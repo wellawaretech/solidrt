@@ -2636,8 +2636,128 @@ shadow-cutout probe, 61 frames each) renders identical to the client
 before the atlas, after two renders of the same client showed the set
 deterministic to the pixel; the examples that never settle (the GPU
 API's, the shaders, the frame animation) are outside the set. `sol
-test` passes whole. The TV read of the fade route against its 25 fps
-waits for the maintainer's look at the device, as the stage 6 reads did.
+test` passes whole.
+
+**The atlas on the TV** (client b7957e96, armeabi-v7a, read by an agent
+the same day; the pictures checked by screen capture against the probes'
+arithmetic, not by eye: every cell of the fade probe within two levels of
+its expected value, A to G, the nested group at a quarter, the rounded
+clip's corner the background, and the bench's twelve cards each white at
+one alpha over the stripe beneath, the alphas symmetric around 0.5 for
+cards half a period apart; no `[anvil]` or `[alloy]` line in any log).
+Timed reads, 12 cards, frames plus missed presents 500 per 10 s:
+
+| route | fps | before | missed / 10 s | draw calls | layers | ahead | passes | blur passes | raster thread |
+|---|---|---|---|---|---|---|---|---|---|
+| fade | 23.3 | 25 | 267 | 60.2 | 11.7 | 11.7 | 1.0 | 0 | 13 % |
+| glass | about 2.0 | 2.1 to 2.2 | 445 to 491 | about 80 | 11.4 | 0 | 11.4 | about 57 | 8 to 9 % |
+| shadow | 43 to 45 | 34.5 | 48 to 71 | 9 to 11 | 0 | 0 | 0 | 0 | 11 % |
+
+The fade ladder by card count, against stage 6 (passes per frame 1.0 at
+every count now):
+
+| cards | fps before | fps | missed / 10 s | draw calls | layers |
+|---|---|---|---|---|---|
+| 1 | 50 | 50 | 0 | 6.0 | 1.0 |
+| 3 | 50 | 45.2 | 48 | 15.9 | 2.9 |
+| 6 | 39.5 | 34.4 | 156 | 30.6 | 5.9 |
+| 12 | 25 | 23.3 | 267 | 60.2 | 11.7 |
+
+So the atlas does what it was built to do, twelve passes to one, and the
+TV's fade route is no faster: the fixed cost per pass was not this GPU's
+cost. What the ladder tracks is the draw calls, about five per card (its
+background, its text, its chip, each a batch of its own inside its layer,
+and the layer's composite), from 6 at one card to 60 at twelve; the stage 5
+follow-up saw the same lever on this GPU (its grid from 62 calls to 4
+took the missed presents from 64 to 38 per 10 s and the raster thread
+from 22 to 18 percent). Whether the calls or the layers' fill is the
+cost is the next read's question. The shadow route's gain is not the atlas's either (it draws no
+layer): it is the repaint patch, which the dev badge overlay no longer
+widens to the window's right edge ([repaint-patch-union](../done/repaint-patch-union.md)),
+so the route repaints the bar's strip alone. The glass route is unchanged,
+by design (a backdrop is inline, a pass each). Odd, recorded: the glass
+route's frame counter (63 then 35 per window) does not match its render
+rate (the layers and blur passes per window are steady, frameMs 492), and
+`cadenceHold` reads 1 under `SOLIDRT_CADENCE_HOLD=off`.
+
+**The atlas on the tablet** (client b7957e96, arm64-v8a, adb over wifi, the
+same day, battery at 28 percent and charging, no thermal throttling
+reported; the pictures by capture: all thirty points of the fade probe
+exact, H's rotated clip among them, the bench's cards each white at their
+own alpha, no `[anvil]` line). Frames plus missed presents 600 per 10 s:
+
+| route | fps | stage 6 | missed / 10 s | draw calls | layers | ahead | passes | blur passes | raster thread |
+|---|---|---|---|---|---|---|---|---|---|
+| fade | 38 to 39 | 50 to 58 | 212 to 223 | 60.6 | 11.8 | 11.8 | 1.0 | 0 | 55 to 57 % |
+| glass | 25 to 28 | 26 to 28 | 324 to 349 | 24 to 35 | 3.4 to 5.0 | 0 | 3.4 to 5.0 | 17 to 25 | 53 to 55 % |
+| shadow | 57 | 53 to 54 | 32 to 34 | 11 to 13 | 0 | 0 | 0 | 0 | 34 to 37 % |
+
+The fade ladder: 1 card 58 to 59 fps, 3 cards 60, 6 cards 60, 12 cards 38
+to 39 (stage 6b: 50 to 58 at twelve), one pass at every count. So the
+tablet reads the fade route slower than stage 6b did, on a device in a
+different state (low battery, days later) and a client with the overlay
+change too. Rather than compare across days, the atlas is read A/B on
+each device, the same commit with `ATLAS` on and off alternated within
+one session; below.
+
+**The TV's fade route cut down** (the atlased client, 12 cards, agent
+runs the same afternoon; frames plus missed 500 per 10 s in each):
+
+| variant | fps | missed / 10 s | draw calls | layers | passes | instances |
+|---|---|---|---|---|---|---|
+| text=0 chip=0 (a card is its background alone: the alpha folds, no layer) | 50.0 | 0 | 24.5 | 0 | 0 | 149 |
+| text=0 (a layer per card, few draws inside) | 23.3 | 268 | 48.4 | 11.7 | 1.0 | 161 |
+| bar=0 stripes=0 (no moving background) | 27.4 | 225 | 59.5 | 11.8 | 1.0 | 436 |
+| columns=3 (every card inside the 960 px window) | 22.7 | 274 | 57.2 | 11.7 | 1.0 | 466 |
+
+The first row folds and draws no layer: 50 fps. The second keeps a layer
+per card with half the draw calls and a third of the instances of the
+full route: 23 fps, the full route's. So neither the draw calls nor the
+instances nor the pass count is this GPU's cost; a layer costs about 2
+ms whatever it holds and however it is passed. What part of a layer
+(its region's clear, the content drawn into the atlas, the composite
+that samples it) is read next with a diagnostic build that switches each
+part off, and the atlas-off A/B; below.
+
+**The atlas A/B on the tablet** (the same commit, `ATLAS` off and on,
+alternated within fourteen minutes, the fade route at 12 cards, battery
+29 to 33 percent on AC; the Adreno 610's GPU timer is real):
+
+| run | build | fps | missed / 10 s | draw calls | layers | passes | GPU ms / frame | raster thread |
+|---|---|---|---|---|---|---|---|---|
+| 1 | atlas off | 56 to 58 | 19 to 37 | 60.5 | 11.8 | 11.8 | 14.0 to 14.6 | 57 to 58 % |
+| 2 | atlas | 37 to 38 | 219 to 225 | 60.5 | 11.8 | 1.0 | 18.6 to 18.8 | 50 to 56 % |
+| 3 | atlas off | 50 to 56 | 42 to 102 | 60.5 | 11.8 | 11.8 | 13.2 to 13.4 | 56 to 58 % |
+| 4 | atlas | 37 to 38 | 215 to 227 | 60.5 | 11.8 | 1.0 | 18.2 to 18.3 | 57 to 58 % |
+
+Each build repeats its own numbers, so the gap is the atlas's, not the
+device's: on the Adreno 610 the atlas costs about 4.5 ms of GPU per frame
+for the same draws, instances and layers, and takes the route from 56 to
+38 fps. The first suspect is the clear: the first build cleared each
+region's color, depth and stencil through its scissor, twelve scissored
+clears inside one pass, where the regions never overlap and one clear of
+the whole atlas at the pass's start gives every region a transparent
+start and a zero stencil (the clear a tiler does for free at a pass's
+start, where a scissored clear mid-pass is a draw, or a pass break). The
+atlas now clears once at its begin and no region clears; the probes
+render identical on the desktop. Its A/B on the tablet, the same
+afternoon (battery 35 to 38 percent on AC):
+
+| run | build | fps | missed / 10 s | passes | GPU ms / frame | raster thread |
+|---|---|---|---|---|---|---|
+| 1 | atlas off | 50 to 57 | 33 to 101 | 11.8 | 13.4 to 14.1 | 58 % |
+| 2 | atlas, one clear | 59 to 60 | 5 to 10 | 1.0 | 14.5 to 15.2 | 56 to 58 % |
+| 3 | atlas off | 46 to 58 | 21 to 144 | 11.8 | 14.5 | 57 to 58 % |
+| 4 | atlas, one clear | 59 to 60 | 1 to 8 | 1.0 | 15.6 to 15.8 | 55 to 56 % |
+
+The scissored clears were the Adreno's cost: with one clear per atlas the
+atlas build holds 60 fps where the atlas-off build drops to 46 to 50 in
+its second windows (its GPU time per frame does not move when it drops,
+so those drops are pacing, twelve pass boundaries a frame), at about 1 ms
+more GPU per frame than twelve small storages (the whole atlas is written
+back where twelve card-sized storages were). Kept. The entry for the
+register: a scissored clear inside a pass on the Adreno 610 costs about
+0.4 ms each (4.5 ms for twelve), on the Mali-T860 nothing measurable.
 
 ### Where anvil lives (2026-11-18)
 

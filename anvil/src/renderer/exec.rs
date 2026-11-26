@@ -2467,8 +2467,25 @@ impl Executor {
           }
           Step::AtlasBegin { atlas: number, size } => {
             // The atlas's storage, held until the draw ends: its regions'
-            // composites sample it one after another.
+            // composites sample it one after another. Cleared whole, once,
+            // here: the regions never overlap, so each one's content starts
+            // transparent and its stencil at zero from this clear, and no
+            // region clears again (a scissored clear inside a pass is a
+            // draw, or worse, on a tiler).
             let storage = self.layers.acquire(gl, size, samples);
+            if let Some(storage) = storage {
+              let whole = Frame {
+                fbo: Some(storage.fbo),
+                origin: (0, 0),
+                size: storage.size,
+                root: false,
+                offset: (0, 0),
+                region: false,
+              };
+              in_use = Some(self.set_frame(&whole, storage.size, None));
+              clear_frame(gl, true);
+              dirty = true;
+            }
             if atlases.len() <= number {
               atlases.resize(number + 1, None);
             }
@@ -2554,10 +2571,14 @@ impl Executor {
                 filled = true;
               }
             }
-            // Unscissored (`set_frame`); the layer's stencil clips count up
-            // from 0 again. A filled backdrop keeps its color.
+            // Unscissored (`set_frame`) in storage of its own; the layer's
+            // stencil clips count up from 0 again. A filled backdrop keeps
+            // its color. A region is scissored to itself and was cleared
+            // with its atlas.
             in_use = Some(self.set_frame(&frame, (width, height), scissor));
-            clear_frame(gl, !filled);
+            if !frame.region {
+              clear_frame(gl, !filled);
+            }
             dirty = false;
             continue;
           }
