@@ -815,7 +815,10 @@ tablet.
   after stage 2 (the vocabulary lives in the `anvil` crate, the pass is
   gone; see Findings, "Where anvil lives").
   The Impeller mentions in `alloy/CLAUDE.md`, the root CLAUDE.md and the
-  `impeller-*` upstream notes are updated or closed.
+  `impeller-*` upstream notes are updated or closed. The arm64 Android
+  APK still packs a stale `libimpeller.so` (7 MB) from
+  `lattice/android/app/libs/arm64-v8a/`, an ignored leftover of the
+  staging step stage 1 removed; it goes, and the APK size is read again.
 
 ## Not in scope
 
@@ -2758,6 +2761,52 @@ more GPU per frame than twelve small storages (the whole atlas is written
 back where twelve card-sized storages were). Kept. The entry for the
 register: a scissored clear inside a pass on the Adreno 610 costs about
 0.4 ms each (4.5 ms for twelve), on the Mali-T860 nothing measurable.
+
+**What a layer costs the TV** (a diagnostic build of the per-region-clear
+atlas with an environment switch that leaves one part of the layer work
+out; the fade route at 12 cards, seven runs in a row, frames plus missed
+500 per 10 s, the baseline repeated at the end with no drift):
+
+| run | build, switch | fps | missed / 10 s | passes | raster thread |
+|---|---|---|---|---|---|
+| 1 | atlas off | 23 to 25 | 251 to 269 | 11.7 | 21 % |
+| 2 | atlas | 23.3 | 266 | 1.0 | 14 % |
+| 3 | atlas, no depth-stencil clear per region | 24.4 | 256 | 1.0 | 14 % |
+| 4 | atlas, no clear per region at all | 24.0 | 260 | 1.0 | 13 % |
+| 5 | atlas, layers drawn but never composited | 50 | 2 to 3 | 1.0 | 25 % |
+| 6 | atlas, regions left empty, composites drawn | 28.6 | 215 | 1.0 | 12 % |
+| 7 | atlas (the baseline again) | 23.3 | 266 | 1.0 | 13 % |
+
+The composites are the Mali's cost: twelve card-sized textured quads,
+about one window of fill, take the route from 50 to 23 fps, where
+drawing the layers' content costs 6 fps and the clears nothing. A plain
+composite drew through the shape program, the uber-program with the kind
+branches, the oval and line arms, the discard and thirteen varyings,
+whose per-fragment price on this GPU stage 2 and stage 5 already paid for
+twice (the fill program, the rounded program). The plain composite now
+has a lean program of its own (`LAYER_FRAGMENT`: the texel times the
+alpha under the clip box and the rounded clip, no branch, no discard, a
+derivative only under a rounded clip), pixel-identical on the desktop
+(the five probes, the lit and theme-toggle examples, hello-world). Its
+A/B on both devices, the same afternoon, the control the one-clear atlas
+with the shape-program composites, alternated twice (frames plus missed
+500 and 600 per 10 s throughout):
+
+| device | build | fps | missed / 10 s | passes | GPU ms / frame | raster thread |
+|---|---|---|---|---|---|---|
+| TV | shape-program composites | 23.3, 23.3 | 267, 266 | 1.0 | (timer not real) | 13 to 14 % |
+| TV | layer program | 38.4, 38.4 | 116, 116 | 1.0 | | 21 % |
+| tablet | shape-program composites | 59.6 to 59.9, 58.5 to 59.9 | 0 to 15 | 1.0 | 12.1 to 16.1 | 55 to 59 % |
+| tablet | layer program | 56.3 to 59.2, 58.8 to 59.0 | 8 to 37 | 1.0 | 14.7 to 15.1 | 55 to 56 % |
+
+On the Mali the lean composite takes the fade route from 23 to 38 fps,
+repeatable to the frame; on the Adreno both builds hold 60 fps and the
+difference is inside the drift between two runs of one build. Kept. The
+fade probe's capture on the TV with this build is exact in every cell.
+What remains of the TV's 50 is still the composites' fill (twelve
+card-sized quads, about a window of textured blended fill, 12 ms at this
+GPU's rate); the fade route is now bound by that, and by nothing in the
+layer machinery.
 
 ### Where anvil lives (2026-11-18)
 

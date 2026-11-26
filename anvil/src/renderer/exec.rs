@@ -320,6 +320,18 @@ void main() {
 }
 ";
 
+// The layer program's vertex stage, after SOURCE_HEADER and VERTEX_COMMON:
+// the quad placed, its uv the texel rows evaluated at the corner (the
+// composite instance is textured, walk.rs `close_layer`: its rows map the
+// layer's device rect onto its image), as the shape program's vertex stage
+// does for a textured instance.
+const LAYER_VERTEX: &str = r"
+void main() {
+  place(quadCorner());
+  vUv = vGrad.xy;
+}
+";
+
 // A paint shader's vertex stage, after SOURCE_HEADER and VERTEX_COMMON:
 // `vUV` is the quad's corner, 0..1 over the draw's rect, top-left origin.
 const PAINT_VERTEX: &str = r"
@@ -639,6 +651,35 @@ void main() {
   vec4 color = textured ? texture(uTexture, vUv) * vColor : vColor;
 #endif
   fragColor = color * c;
+}
+";
+
+// A layer's plain composite (`Step::Composite` of a layer with no shader
+// blend mode, no color matrix and no blur: a group's fade) is one textured
+// quad over the layer's device rect, whole pixels, so it has no edge the
+// fragment stage decides: its texel times the layer's alpha, under the clip
+// box and the rounded clip in effect where the layer opened. A program of
+// its own for the same reason the fill program is one: on the Mali-T860
+// twelve card-sized composites through the shape program (its kind
+// branches, its oval and line arms, its discard, its thirteen varyings)
+// cost the fade route of okf/plans/own-renderer.md's stage 6 bench half
+// its frame rate (stage 7 Findings, "The atlas on the TV": with the
+// composites skipped 50 fps, drawn 23). It reads six varyings: vUv smooth,
+// vColor, vClip, vRClip and vRClipRadii flat (vGrad is written and dropped),
+// clips by multiplying, never discards, and takes a derivative only under
+// a rounded clip (`roundedClip` returns before any on all-zero radii). The
+// result is the shape program's for the same instance: the quad's edges lie
+// on whole pixels, so its coverage there is 1, and the shape program's
+// `min(c, roundedClip()) * inside` is this product.
+//
+// After SOURCE_HEADER and the common fragment parts.
+const LAYER_FRAGMENT: &str = r"
+uniform sampler2D uTexture; // the layer's image
+void main() {
+  vec2 d = device();
+  float inside = float(all(greaterThanEqual(d, vClip.xy)) && all(lessThan(d, vClip.zw)));
+  // Premultiplied texels; vColor is the layer's alpha in every channel.
+  fragColor = texture(uTexture, vUv) * vColor * (inside * roundedClip());
 }
 ";
 
@@ -1396,6 +1437,8 @@ pub(super) struct Executor {
   shape_gradient: Program,
   /// Every glyph batch (a batch with a coverage policy).
   glyph: Program,
+  /// A layer's plain composite (no shader blend mode, matrix or blur).
+  layer: Program,
   /// A path mesh draw without a gradient or a texture: a solid path.
   mesh: MeshProgram,
   /// A path mesh draw with a gradient.
@@ -1966,7 +2009,7 @@ struct GlyphUniforms {
 }
 
 impl Executor {
-  /// Over the context current on the calling thread; compiles the thirteen
+  /// Over the context current on the calling thread; compiles the fourteen
   /// programs now (every frame draws shapes and most draw text, so the
   /// first frame must not pay them).
   ///
@@ -2052,6 +2095,12 @@ impl Executor {
         GLYPH_FRAGMENT,
       ],
     )?;
+    let layer = Program::link(
+      &gl,
+      "layer",
+      &[SOURCE_HEADER, VERTEX_COMMON, LAYER_VERTEX],
+      &[SOURCE_HEADER, FRAGMENT_INPUTS, FRAGMENT_MATH, FRAGMENT_ROUNDED_CLIP, LAYER_FRAGMENT],
+    )?;
     let mesh = MeshProgram::link(&gl, "mesh", &[SOURCE_HEADER, FRAGMENT_MATH, MESH_FRAGMENT], MeshVariant::Solid)?;
     let mesh_gradient = MeshProgram::link(
       &gl,
@@ -2107,6 +2156,7 @@ impl Executor {
       (glyph.program, "glyph"),
       (mesh_textured.program.program, "mesh textured"),
       (composite.program, "composite"),
+      (layer.program, "layer"),
     ] {
       let texture_uniform = uniform(&gl, program, label, "uTexture")?;
       gl.use_program(Some(program));
@@ -2158,6 +2208,7 @@ impl Executor {
       shape,
       shape_gradient,
       glyph,
+      layer,
       mesh,
       mesh_gradient,
       mesh_textured,
@@ -2701,11 +2752,11 @@ impl Executor {
               let [x0, y0, x1, y1] =
                 texel_extent([offset.0, offset.1, offset.0 + shown.0, offset.1 + shown.1], image.size);
               gl.uniform_4_f32(Some(&u.extent), x0, y0, x1, y1);
-            } else if in_use != Some(self.shape.program) {
-              // A plain composite is a textured quad of the shape program,
+            } else if in_use != Some(self.layer.program) {
+              // A plain composite is a textured quad of the layer program,
               // whose `uFrag` the frame's `set_frame` set.
-              gl.use_program(Some(self.shape.program));
-              in_use = Some(self.shape.program);
+              gl.use_program(Some(self.layer.program));
+              in_use = Some(self.layer.program);
             }
             match (composite, &backdrop) {
               (true, Some(scratch)) => {
@@ -2912,12 +2963,13 @@ impl Executor {
     self.shape.program
   }
 
-  // The twelve programs that read `uFrag` (the blur program places its quad
-  // from its own uniforms), the shape program last, so a loop over them
-  // leaves it in use.
-  fn programs(&self) -> [&Program; 12] {
+  // The thirteen programs that read `uFrag` (the blur program places its
+  // quad from its own uniforms), the shape program last, so a loop over
+  // them leaves it in use.
+  fn programs(&self) -> [&Program; 13] {
     [
       &self.composite,
+      &self.layer,
       &self.shadow,
       &self.glyph,
       &self.fill,
