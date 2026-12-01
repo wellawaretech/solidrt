@@ -68,10 +68,7 @@ pub(crate) fn render_display_list_to_texture(
   };
 
   match draw_offscreen_with_fallback(gl, renderer, rig, dl, tex, size, alloc, aa) {
-    Ok(report) => renderer
-      .adopt_texture(tex, ISize::new(alloc_width as i64, alloc_height as i64))
-      .map(|texture| (texture, report))
-      .ok_or_else(|| "failed to adopt offscreen texture".to_string()),
+    Ok(report) => Ok((renderer.adopt_texture(tex, ISize::new(alloc_width as i64, alloc_height as i64)), report)),
     Err(e) => {
       unsafe { gl.delete_texture(tex) };
       Err(e)
@@ -93,7 +90,7 @@ pub(crate) fn render_display_list_into_texture(
   size: ISize,
   aa: bool,
 ) -> Result<DrawReport, String> {
-  let tex = texture.gl_name().ok_or_else(|| "texture has no GL handle".to_string())?;
+  let tex = texture.gl_name();
   let alloc = (size.width as i32, size.height as i32);
   draw_offscreen_with_fallback(gl, renderer, rig, dl, tex, size, alloc, aa)
 }

@@ -631,9 +631,10 @@ export function createShaderTarget(
  * `format` is the color storage: "rgba8" (default), "rgba8-srgb" (encodes
  * what a pass writes, decodes on sample) or "rgba16f" (half float, keeps
  * the range - an HDR view or bake; where `limits.halfFloatRenderable`,
- * else it throws). A target of either non-default format is SAMPLER-ONLY:
- * a pass source, never displayed by a `<texture>` leaf, read back or
- * copied (render it through a pass into an rgba8 target for those).
+ * else it throws). A target of either non-default format draws and binds
+ * as a paint input like any 2D texture (sampled as sampler2D, so a half
+ * float clamps on the rgba8 window), but is never read back or copied
+ * (render it through a pass into an rgba8 target for those).
  *
  * `into` makes a sub-target: a draw target rendering into the rectangle at
  * `x`/`y` (top-left origin) of draw target `into`'s storage, so N views or

@@ -1337,7 +1337,7 @@ export interface ShaderProps extends InputProps {
    * `{ id, filter?, wrap? }` for a per-binding sampling override. Checked
    * against `src`'s program at the write, like `params`: every name is an
    * active `sampler2D`, and every id a 2D color texture (a cube map, a 3D
-   * or array texture, a sampler-only format, or an unknown id throws).
+   * or array texture, or an unknown id throws).
    * When an input's
    * content changes, the element repaints. An undefined or null entry is
    * skipped.

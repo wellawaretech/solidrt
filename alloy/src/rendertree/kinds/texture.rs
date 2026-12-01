@@ -207,13 +207,12 @@ impl Buildable for Texture {
     };
     self.shown.set(Some(Shown { src: src_rect, dst: dst_rect, within, to_frame }));
 
-    // No renderer handle, nothing to draw: a non-2D shape, or a draw target
-    // of a format other than rgba8 (sampler-only, see TextureEntry::handle).
+    // No renderer handle, nothing to draw: a non-2D shape, sampler-only
+    // (see TextureEntry::handle).
     let Some(handle) = &entry.handle else {
       log::warn!(
-        "[texture] build: texture {tex_id} is sampler-only ({} {}); <texture> cannot display it (sample it from a pass)",
-        entry.format.name(),
-        if entry.shape == crate::gpu::TextureShape::D2 { "draw target" } else { entry.shape.describe() }
+        "[texture] build: texture {tex_id} is sampler-only ({}); <texture> cannot display it (sample it from a pass)",
+        entry.shape.describe()
       );
       return;
     };

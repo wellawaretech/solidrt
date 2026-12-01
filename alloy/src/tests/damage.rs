@@ -220,7 +220,7 @@ fn scroll_damage_is_the_viewport_not_the_content() {
 // node (rendertree::Shown). The frames here are present-only reuse frames:
 // nothing in the tree changed.
 
-use crate::gpu::{DirtySet, PxRect, SamplerState, TextureEntry, TextureFormat};
+use crate::gpu::{DirtySet, PxRect, SamplerState, TextureEntry, TextureFormat, TextureShape};
 use crate::rendertree::composite::resolve_reuse_damage;
 
 const TEX: u64 = 7;
@@ -248,7 +248,11 @@ fn shown_texture() -> (RenderTree, PlatformContext, crate::Context) {
   });
   let platform = PlatformContext::new(Vec::new());
   let alloy = headless();
-  alloy.textures.insert(TEX, TextureEntry::d2_sampler_only(100, 50, SamplerState::default(), TextureFormat::Rgba8));
+  // A handle-less entry: the texture sizes its box but draws nothing.
+  alloy.textures.insert(
+    TEX,
+    TextureEntry::volume(TextureShape::D2Array, 100, 50, 1, SamplerState::default(), TextureFormat::Rgba8),
+  );
   platform.set_window_size(WINDOW.width, WINDOW.height);
   assert_eq!(paint(&mut tree, &platform, &alloy), FrameDamage::Full);
   (tree, platform, alloy)
@@ -521,7 +525,11 @@ fn nested_texture(outer: BoundaryMode, inner: BoundaryMode) -> (RenderTree, Plat
   boundary(&mut tree, 4, inner);
   let platform = PlatformContext::new(Vec::new());
   let alloy = headless();
-  alloy.textures.insert(TEX, TextureEntry::d2_sampler_only(100, 50, SamplerState::default(), TextureFormat::Rgba8));
+  // A handle-less entry: the texture sizes its box but draws nothing.
+  alloy.textures.insert(
+    TEX,
+    TextureEntry::volume(TextureShape::D2Array, 100, 50, 1, SamplerState::default(), TextureFormat::Rgba8),
+  );
   platform.set_window_size(WINDOW.width, WINDOW.height);
   assert_eq!(paint(&mut tree, &platform, &alloy), FrameDamage::Full);
   (tree, platform, alloy)

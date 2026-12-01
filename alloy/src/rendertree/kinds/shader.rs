@@ -82,10 +82,9 @@ impl Buildable for Shader {
         };
         let Some(handle) = &texture.handle else {
           log::warn!(
-            "[shader] build: input '{}' texture {} is sampler-only ({} {}); skipped",
+            "[shader] build: input '{}' texture {} is sampler-only ({}); skipped",
             binding.name,
             binding.id,
-            texture.format.name(),
             texture.shape.describe()
           );
           return None;

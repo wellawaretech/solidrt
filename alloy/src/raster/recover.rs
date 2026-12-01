@@ -73,7 +73,6 @@ impl RasterState {
       yuv_latches,
       camera_taps,
       window_taps,
-      unadopted,
       shaders,
       node_shader_passes,
       node_shader_issue_micros,
@@ -176,14 +175,7 @@ impl RasterState {
       };
       if gpu.shape == TextureShape::D2 {
         let size = ISize::new(gpu.width as i64, gpu.height as i64);
-        match state.renderer.adopt_texture(gpu.gl_texture, size) {
-          Some(handle) => handles.push((*id, handle)),
-          None => {
-            log::warn!("[alloy] context recovery: texture {id} not adopted");
-            unsafe { glow::HasContext::delete_texture(&state.gl, gpu.gl_texture) };
-            continue;
-          }
-        }
+        handles.push((*id, state.renderer.adopt_texture(gpu.gl_texture, size)));
       }
       state.textures.insert(*id, gpu);
       if !engine_owned.contains(id) {
@@ -271,19 +263,9 @@ impl RasterState {
         format: shader.format(),
         label: meta.label.clone(),
       };
-      let adopted = meta.shape == TextureShape::D2 && !unadopted.contains(id);
+      let adopted = meta.shape == TextureShape::D2;
       if adopted {
-        match state.renderer.adopt_texture(gpu.gl_texture, size) {
-          Some(handle) => handles.push((*id, handle)),
-          None => {
-            log::warn!("[alloy] context recovery: target {id} not adopted");
-            shader.destroy(&state.gl);
-            unsafe { glow::HasContext::delete_texture(&state.gl, gpu.gl_texture) };
-            continue;
-          }
-        }
-      } else if unadopted.contains(id) {
-        state.unadopted.insert(*id);
+        handles.push((*id, state.renderer.adopt_texture(gpu.gl_texture, size)));
       }
       if let (Some(depth_name), Some(depth_id)) = (shader.depth_texture(), target_depths.get(id)) {
         let depth_gpu = GpuTexture {
@@ -296,15 +278,10 @@ impl RasterState {
           format: TextureFormat::Depth24,
           label: textures.get(depth_id).and_then(|t| t.label.clone()),
         };
-        match state.renderer.adopt_texture(depth_gpu.gl_texture, size) {
-          Some(handle) => {
-            handles.push((*depth_id, handle));
-            state.textures.insert(*depth_id, depth_gpu);
-            state.target_depths.insert(*id, *depth_id);
-            state.depth_owners.insert(*depth_id, *id);
-          }
-          None => log::warn!("[alloy] context recovery: depth texture {depth_id} not adopted"),
-        }
+        handles.push((*depth_id, state.renderer.adopt_texture(depth_gpu.gl_texture, size)));
+        state.textures.insert(*depth_id, depth_gpu);
+        state.target_depths.insert(*id, *depth_id);
+        state.depth_owners.insert(*depth_id, *id);
       }
       if shader.manual() {
         shader.clear(&state.gl);

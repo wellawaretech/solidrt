@@ -10,7 +10,7 @@ use glow::HasContext;
 /// (row 0 first), which is image top-to-bottom for every texture alloy
 /// produces.
 pub(crate) fn read_texture_pixels(gl: &glow::Context, texture: &Texture, size: ISize) -> Result<Vec<u8>, String> {
-  let tex = texture.gl_name().ok_or_else(|| "texture has no GL handle".to_string())?;
+  let tex = texture.gl_name();
   let (width, height) = (size.width as i32, size.height as i32);
 
   unsafe {

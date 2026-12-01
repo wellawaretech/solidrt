@@ -84,7 +84,7 @@ fn walked(b: DisplayListBuilder) -> Vec<Instance> {
 }
 
 fn name(t: &Texture) -> glow::NativeTexture {
-  t.gl_name().expect("an anvil texture always has a GL name")
+  t.gl_name()
 }
 
 fn offset(instance: &Instance) -> [f32; 2] {

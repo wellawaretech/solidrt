@@ -115,13 +115,7 @@ impl RasterState {
   fn create_history_texture(&mut self, width: u32, height: u32) -> Result<Texture, String> {
     let (tex, fbo) = crate::gl::create_layer_target(&self.gl, width, height, [0.0; 4])?;
     unsafe { self.gl.delete_framebuffer(fbo) };
-    match self.renderer.adopt_texture(tex, ISize::new(width as i64, height as i64)) {
-      Some(adopted) => Ok(adopted),
-      None => {
-        unsafe { self.gl.delete_texture(tex) };
-        Err("failed to adopt history texture".to_string())
-      }
-    }
+    Ok(self.renderer.adopt_texture(tex, ISize::new(width as i64, height as i64)))
   }
 
   /// One node shader pass: `shader.program` over `source` into `output`
@@ -144,13 +138,13 @@ impl RasterState {
   ) -> Result<Texture, String> {
     let program =
       self.programs.get(&shader.program).ok_or_else(|| format!("program {} not found", shader.program))?.clone();
-    let source_name = gl_name(source)?;
+    let source_name = source.gl_name();
 
     // Reused output: wrap the existing name in a scratch framebuffer for the
     // one draw. Fresh output: an exact-size layer target (texture + FBO).
     let (out_name, fbo) = match &output {
       Some(texture) => {
-        let name = gl_name(texture)?;
+        let name = texture.gl_name();
         (name, pass_fbo(&self.gl, name)?)
       }
       None => crate::gl::create_layer_target(&self.gl, width, height, [0.0; 4])?,
@@ -159,7 +153,7 @@ impl RasterState {
     let mut textures: Vec<PassInput> =
       vec![PassInput::d2("uSource", source_name, Some(self.samplers.get(SamplerState::default())))];
     if let Some(history) = history {
-      textures.push(PassInput::d2("uPrevious", gl_name(history)?, Some(self.samplers.get(SamplerState::default()))));
+      textures.push(PassInput::d2("uPrevious", history.gl_name(), Some(self.samplers.get(SamplerState::default()))));
     }
     for b in &shader.textures {
       match self.textures.get(&b.id) {
@@ -189,20 +183,9 @@ impl RasterState {
     unsafe { self.gl.delete_framebuffer(fbo) };
     match output {
       Some(texture) => Ok(texture),
-      None => match self.renderer.adopt_texture(out_name, ISize::new(width as i64, height as i64)) {
-        Some(adopted) => Ok(adopted),
-        None => {
-          unsafe { self.gl.delete_texture(out_name) };
-          Err("failed to adopt node shader output".to_string())
-        }
-      },
+      None => Ok(self.renderer.adopt_texture(out_name, ISize::new(width as i64, height as i64))),
     }
   }
-}
-
-/// The GL name behind a renderer texture, for a pass of our own.
-fn gl_name(texture: &Texture) -> Result<glow::NativeTexture, String> {
-  texture.gl_name().ok_or_else(|| "texture has no GL handle".to_string())
 }
 
 /// Wrap `tex` in a scratch framebuffer for one pass; the caller deletes it.

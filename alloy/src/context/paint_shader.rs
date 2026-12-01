@@ -115,8 +115,7 @@ impl Context {
   /// non-array sampler, a declared but inactive name warns. A paint shader
   /// binds 2D color textures only: a slot of another sampler kind is an
   /// error, and so is an id whose registry entry has no renderer handle (a
-  /// sampler-only format, a cube map, a 3D or array texture), which the
-  /// draw could not bind. An id the registry does not know passes: the
+  /// cube map, a 3D or array texture), which the draw could not bind. An id the registry does not know passes: the
   /// As for the params, the caller runs this before setting the inputs.
   pub fn validate_paint_inputs(&self, id: u64, textures: &[TextureBinding]) -> Result<(), String> {
     let uniforms = self.paint_shader_uniforms(id)?;
@@ -142,10 +141,9 @@ impl Context {
       };
       if texture.handle.is_none() {
         return Err(format!(
-          "uniform '{}': texture {} is {} {}, which a paint shader cannot sample; a paint shader input is a 2D color texture",
+          "uniform '{}': texture {} is {}, which a paint shader cannot sample; a paint shader input is a 2D color texture",
           binding.name,
           binding.id,
-          texture.format.name(),
           texture.shape.describe()
         ));
       }

@@ -367,7 +367,7 @@ fn an_image_path_maps_its_path_corner_to_the_first_texel() {
   b.translate(10.0, 20.0).draw_path(&square(5.0, 5.0, 20.0), &paint);
   let out = walked(b);
   assert_eq!(out.batches.len(), 1);
-  let name = texture.gl_name().expect("an anvil texture always has a GL name");
+  let name = texture.gl_name();
   assert_eq!(out.batches[0].texture, Some((name, TextureSampling::Linear)));
   let draw = &out.mesh_draws[0];
   assert_eq!(draw.texture, Some((name, TextureSampling::Linear)));

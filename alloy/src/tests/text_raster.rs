@@ -149,7 +149,7 @@ impl Stage {
   fn atlas_name(&self) -> glow::NativeTexture {
     let id = self.platform.text_atlas_texture_id().expect("a text flushed the atlas");
     let entry = self.alloy.textures.get(id).expect("the atlas is registered");
-    entry.handle.as_ref().and_then(|h| h.gl_name()).expect("the atlas has a handle")
+    entry.handle.as_ref().map(|h| h.gl_name()).expect("the atlas has a handle")
   }
 }
 

@@ -136,9 +136,9 @@ pub enum SamplerWrap {
 /// filter and the mip chain are right - the color-map format of
 /// linear-space lighting. Draw targets (2D and cube) take Rgba8, Rgba8Srgb
 /// or, where half float is color-renderable, Rgba16f
-/// (`GpuLimits::check_render_format`); a non-Rgba8 draw target is
-/// sampler-only like the uploads of those formats. Shader and pipeline
-/// textures are always RGBA8.
+/// (`GpuLimits::check_render_format`); a 2D draw target of any of them
+/// displays and binds as a paint input, but reads back only as Rgba8.
+/// Shader and pipeline textures are always RGBA8.
 ///
 /// The block-compressed formats (`is_compressed`) store 4x4 texel blocks of
 /// 16 bytes, 1 byte per texel, decoded by the sampler: Etc2Rgba8 (and its
@@ -765,11 +765,10 @@ fn parse_base_level(base_level: Option<f64>, mipmap: bool) -> Result<Option<u8>,
 /// thread's map.
 pub struct TextureEntry {
   /// The renderer's handle on the GL name: what the `<texture>` display
-  /// draw and the readback consume. None for a cube map (the renderer
-  /// imports 2D names only, and a cube map is sampling-only anyway, see
-  /// `TextureShape`) and for a 2D draw target of a format other than rgba8
-  /// (half float or sRGB storage the renderer would display raw): both are
-  /// sampler-only, and those two consumers reject them by this field.
+  /// draw and the readback consume. None for a non-2D shape (cube map, 3D,
+  /// array): the renderer draws through sampler2D, so those shapes are
+  /// sampler-only (see `TextureShape`), and those two consumers reject them
+  /// by this field.
   pub handle: Option<Texture>,
   pub width: u32,
   pub height: u32,
@@ -790,12 +789,6 @@ impl TextureEntry {
   /// An ordinary 2D entry over its renderer handle.
   pub fn d2(handle: Texture, width: u32, height: u32, sampler: SamplerState, format: TextureFormat) -> Self {
     TextureEntry { handle: Some(handle), width, height, sampler, format, shape: TextureShape::D2, depth: 1 }
-  }
-
-  /// A 2D entry with no renderer handle: a draw target of a format other
-  /// than rgba8, sampler-only.
-  pub fn d2_sampler_only(width: u32, height: u32, sampler: SamplerState, format: TextureFormat) -> Self {
-    TextureEntry { handle: None, width, height, sampler, format, shape: TextureShape::D2, depth: 1 }
   }
 
   /// A cube map entry: `size` x `size` faces, no renderer handle.

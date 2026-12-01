@@ -334,10 +334,6 @@ impl RasterState {
     samples: Option<u32>,
   ) -> Result<cmd::TargetHandles, String> {
     let shader = self.shaders.get_mut(&id).ok_or_else(|| format!("shader texture {id} not found"))?;
-    // An unadopted target's old name is this thread's to free once the
-    // resize has allocated the new one (the renderer frees every adopted name).
-    let unadopted = self.unadopted.contains(&id);
-    let old_name = self.textures.get(&id).map(|old| old.gl_texture);
     shader.reshape(&self.gl, width, height, samples)?;
     let shader = self.shaders.get(&id).expect("shader present after resize");
     let size = ISize::new(width as i64, height as i64);
@@ -368,33 +364,16 @@ impl RasterState {
           format: TextureFormat::Depth24,
           label,
         };
-        let handle =
-          self.renderer.adopt_texture(depth_gpu.gl_texture, size).ok_or("adopt resized depth texture failed")?;
+        let handle = self.renderer.adopt_texture(depth_gpu.gl_texture, size);
         self.textures.insert(depth_id, depth_gpu);
         Some(handle)
       }
       _ => None,
     };
-    if unadopted {
-      if let Some(old) = old_name {
-        unsafe { glow::HasContext::delete_texture(&self.gl, old) };
-      }
-      self.textures.insert(id, gpu);
-      self.reseed_resized(id);
-      return Ok(cmd::TargetHandles { color: None, depth });
-    }
-    match self.renderer.adopt_texture(gpu.gl_texture, size) {
-      Some(handle) => {
-        self.textures.insert(id, gpu);
-        self.reseed_resized(id);
-        Ok(cmd::TargetHandles { color: Some(handle), depth })
-      }
-      // Should-not-happen path (adoption of a valid GL name): the shader keeps
-      // rendering into the new target, but the registry entry still shows the
-      // old one. The new name stays referenced by the shader, so nothing is
-      // freed here; the error surfaces to the caller.
-      None => Err("adopt resized shader texture failed".to_string()),
-    }
+    let color = self.renderer.adopt_texture(gpu.gl_texture, size);
+    self.textures.insert(id, gpu);
+    self.reseed_resized(id);
+    Ok(cmd::TargetHandles { color, depth })
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -422,7 +401,7 @@ impl RasterState {
       return Err(e);
     }
     shader.merge_params(params);
-    let texture = self.register_shader_target(id, shader, width, height, label, "adopt shader texture failed")?;
+    let texture = self.register_shader_target(id, shader, width, height, label);
     Ok((texture, uniforms))
   }
 
@@ -458,14 +437,7 @@ impl RasterState {
       return Err(e);
     }
     shader.merge_params(&spec.entry.params);
-    let texture = self.register_shader_target(
-      id,
-      shader,
-      spec.target.width,
-      spec.target.height,
-      label,
-      "adopt pipeline texture failed",
-    )?;
+    let texture = self.register_shader_target(id, shader, spec.target.width, spec.target.height, label);
     Ok((texture, uniforms))
   }
 
@@ -500,13 +472,16 @@ impl RasterState {
     .with_manual(spec.manual)
     .with_load(spec.load);
     shader.merge_params(&entry.params);
-    self.register_shader_target(id, shader, spec.width, spec.height, spec.label, "adopt shader target failed")
+    Ok(self.register_shader_target(id, shader, spec.width, spec.height, spec.label))
   }
 
   /// Create a draw target - empty ordered draw list over color plus optional
   /// target-owned depth storage - and adopt it under texture id `id`. A
   /// flush-rendered draw target starts dirty (its first render is the clear);
   /// a manual one is cleared at registration like every manual target.
+  ///
+  /// Every draw target is adopted whatever its color format, so any format
+  /// displays and binds as a paint input; readback stays rgba8.
   ///
   /// With `DepthStorage::Texture` the depth texture is adopted and
   /// registered under `depth_id` beside the color: the same ownership as
@@ -528,24 +503,7 @@ impl RasterState {
         .with_load(spec.load);
     let depth_texture = shader.depth_texture();
     let depth_label = spec.label.as_ref().map(|l| format!("{l}.depth"));
-    // the renderer adopts rgba8 alone (what it displays and reads back); any
-    // other format is a sampler-only target, registered without a handle.
-    let color = if format == TextureFormat::Rgba8 {
-      match self.register_shader_target(id, shader, width, height, spec.label, "adopt draw target failed") {
-        Ok(color) => Some(color),
-        Err(e) => {
-          // register deleted the color name; the depth texture is ours until
-          // adopted.
-          if let Some(tex) = depth_texture {
-            unsafe { glow::HasContext::delete_texture(&self.gl, tex) };
-          }
-          return Err(e);
-        }
-      }
-    } else {
-      self.register_unadopted_target(id, shader, width, height, format, spec.label);
-      None
-    };
+    let color = self.register_shader_target(id, shader, width, height, spec.label);
     let depth = match (depth_texture, depth_id) {
       (Some(gl_texture), Some(depth_id)) => {
         let gpu = GpuTexture {
@@ -558,25 +516,11 @@ impl RasterState {
           format: TextureFormat::Depth24,
           label: depth_label,
         };
-        match self.renderer.adopt_texture(gpu.gl_texture, ISize::new(width as i64, height as i64)) {
-          Some(handle) => {
-            self.textures.insert(depth_id, gpu);
-            self.target_depths.insert(id, depth_id);
-            self.depth_owners.insert(depth_id, id);
-            Some(handle)
-          }
-          None => {
-            // Roll the color registration back: dropping `color` lets
-            // the renderer delete that name; the depth name is still ours.
-            self.textures.remove(&id);
-            self.dirty.remove(&id);
-            if let Some(shader) = self.shaders.remove(&id) {
-              shader.destroy(&self.gl);
-            }
-            unsafe { glow::HasContext::delete_texture(&self.gl, gl_texture) };
-            return Err("adopt depth texture failed (depth \"texture\" is unavailable on this device)".to_string());
-          }
-        }
+        let handle = self.renderer.adopt_texture(gpu.gl_texture, ISize::new(width as i64, height as i64));
+        self.textures.insert(depth_id, gpu);
+        self.target_depths.insert(id, depth_id);
+        self.depth_owners.insert(depth_id, id);
+        Some(handle)
       }
       _ => None,
     };
@@ -728,39 +672,6 @@ impl RasterState {
     self.dirty.insert(id);
   }
 
-  /// Register a 2D target whose format the renderer does not adopt (see
-  /// `create_draw_target`): in the texture map for sampling, in the shader
-  /// map for rendering, and in `unadopted` so `release_texture` deletes
-  /// the name.
-  fn register_unadopted_target(
-    &mut self,
-    id: u64,
-    shader: ShaderTexture,
-    width: u32,
-    height: u32,
-    format: TextureFormat,
-    label: Option<String>,
-  ) {
-    let gpu = GpuTexture {
-      gl_texture: shader.gl_texture(),
-      width,
-      height,
-      depth: 1,
-      shape: TextureShape::D2,
-      sampler: shader.sampler(),
-      format,
-      label,
-    };
-    self.textures.insert(id, gpu);
-    self.unadopted.insert(id);
-    if shader.manual() {
-      shader.clear(&self.gl);
-    } else {
-      self.dirty.insert(id);
-    }
-    self.shaders.insert(id, shader);
-  }
-
   fn register_shader_target(
     &mut self,
     id: u64,
@@ -768,8 +679,7 @@ impl RasterState {
     width: u32,
     height: u32,
     label: Option<String>,
-    adopt_err: &str,
-  ) -> Result<Texture, String> {
+  ) -> Texture {
     let size = ISize::new(width as i64, height as i64);
     let gpu = GpuTexture {
       gl_texture: shader.gl_texture(),
@@ -778,26 +688,18 @@ impl RasterState {
       depth: 1,
       shape: TextureShape::D2,
       sampler: shader.sampler(),
-      format: TextureFormat::Rgba8,
+      format: shader.format(),
       label,
     };
-    match self.renderer.adopt_texture(gpu.gl_texture, size) {
-      Some(handle) => {
-        self.textures.insert(id, gpu);
-        if shader.manual() {
-          shader.clear(&self.gl);
-        } else {
-          self.dirty.insert(id);
-        }
-        self.shaders.insert(id, shader);
-        Ok(handle)
-      }
-      None => {
-        shader.destroy(&self.gl);
-        unsafe { glow::HasContext::delete_texture(&self.gl, gpu.gl_texture) };
-        Err(adopt_err.to_string())
-      }
+    let handle = self.renderer.adopt_texture(gpu.gl_texture, size);
+    self.textures.insert(id, gpu);
+    if shader.manual() {
+      shader.clear(&self.gl);
+    } else {
+      self.dirty.insert(id);
     }
+    self.shaders.insert(id, shader);
+    handle
   }
 
   /// Overwrite manual target `dst` with texture `src`'s current pixels via

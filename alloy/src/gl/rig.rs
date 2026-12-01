@@ -33,7 +33,7 @@ pub(crate) const MSAA_SAMPLES: i32 = 4;
 /// Storage grows monotonically to the largest allocation requested and
 /// smaller rasters render into a subrect, so the sustained allocate/release
 /// cycle a per-call rig would impose on the driver (which ANGLE/D3D11
-/// handles poorly, see okf/backlog/angle-cross-context-impeller-textures.md)
+/// handles poorly, see okf/done/angle-cross-context-impeller-textures.md)
 /// never happens.
 pub(crate) struct OffscreenRig {
   pub(super) draw_fbo: Option<glow::NativeFramebuffer>,

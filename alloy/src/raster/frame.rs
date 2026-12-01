@@ -706,7 +706,7 @@ impl RasterState {
   /// handle (`RasterCmd::ReadTexture`).
   pub(super) fn yuv_output_of(&self, texture: &crate::renderer::Texture) -> Option<u64> {
     use crate::renderer::prelude::*;
-    let name = texture.gl_name()?;
+    let name = texture.gl_name();
     self.yuv_latches.keys().copied().find(|id| self.textures.get(id).is_some_and(|gpu| gpu.gl_texture == name))
   }
 

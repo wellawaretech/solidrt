@@ -16,10 +16,7 @@ use crate::gpu::{
 /// color output, and the depth texture when the target has one
 /// (`DepthStorage::Texture`). The UI side registers each under its own id.
 pub struct TargetHandles {
-  /// The color's renderer adoption; None for a draw target of a format
-  /// other than rgba8 (sampler-only, never displayed: the raster side owns
-  /// and deletes the name, as for a cube map).
-  pub color: Option<Texture>,
+  pub color: Texture,
   pub depth: Option<Texture>,
 }
 use crate::gpu::{SamplerState, TextureBox, TextureFormat, TextureRect, TextureShape};

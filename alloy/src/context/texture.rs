@@ -836,11 +836,7 @@ impl Context {
     let handles = self.rpc(|reply| RasterCmd::ResizeShaderTexture { id, width, height, samples, reply })??;
     let (sampler, format) =
       self.textures.get(id).map(|e| (e.sampler(), e.format)).unwrap_or((SamplerState::default(), TextureFormat::Rgba8));
-    let entry = match handles.color {
-      Some(color) => TextureEntry::d2(color, width, height, sampler, format),
-      None => TextureEntry::d2_sampler_only(width, height, sampler, format),
-    };
-    self.textures.insert(id, entry);
+    self.textures.insert(id, TextureEntry::d2(handles.color, width, height, sampler, format));
     // A depth texture is re-registered at its own stable id with the fresh
     // name the resize allocated (the color rule, applied to depth).
     if let (Some(depth_id), Some(handle)) = (self.depth_of(id), handles.depth) {

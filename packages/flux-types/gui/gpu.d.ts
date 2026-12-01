@@ -1328,11 +1328,11 @@ declare module "flux:gpu" {
    * uploaded sRGB texture) or "rgba16f" (half float: the range a pass
    * writes survives - an HDR view or bake; renderable where
    * `limits.halfFloatRenderable`, throws elsewhere). Other formats throw
-   * (not color-renderable). A target of either non-default format is
-   * SAMPLER-ONLY: bind it to a `sampler2D`; a `<texture>` leaf cannot
-   * display it, {@link readTexture} and {@link copyTexture} refuse it -
-   * render it through a pass into an rgba8 target for those. Multisampling
-   * and resize work at the format.
+   * (not color-renderable). A target of either non-default format draws
+   * and binds like any 2D texture (a `sampler2D`, a `<texture>` leaf), but
+   * {@link readTexture} and {@link copyTexture} refuse it - render it
+   * through a pass into an rgba8 target for those. Multisampling and
+   * resize work at the format.
    *
    * `into` makes a SUB-TARGET: a draw target that renders into the `width`
    * x `height` rectangle at `x`/`y` (top-left origin, the texture leaf's

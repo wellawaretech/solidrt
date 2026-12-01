@@ -140,10 +140,8 @@ impl contract::Renderer for Renderer {
     Ok(Renderer { exec: unsafe { exec::Executor::new(proc_address) }?, queue: Arc::new(DeletionQueue::new()) })
   }
 
-  fn adopt_texture(&self, texture: glow::NativeTexture, size: ISize) -> Option<Texture> {
-    // Every name is adopted, whatever its format: the callers decide by
-    // format whether to adopt at all (raster/targets.rs).
-    Some(Texture(Arc::new(TextureInner { name: texture, size, queue: self.queue.clone() })))
+  fn adopt_texture(&self, texture: glow::NativeTexture, size: ISize) -> Texture {
+    Texture(Arc::new(TextureInner { name: texture, size, queue: self.queue.clone() }))
   }
 
   fn create_paint_shader(&self, fragment_src: &str) -> Result<PaintShader, String> {
@@ -256,8 +254,8 @@ pub fn test_texture(name: u32, size: ISize) -> Texture {
 }
 
 impl contract::Texture for Texture {
-  fn gl_name(&self) -> Option<glow::NativeTexture> {
-    Some(self.0.name)
+  fn gl_name(&self) -> glow::NativeTexture {
+    self.0.name
   }
 }
 

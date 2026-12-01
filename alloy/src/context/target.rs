@@ -39,7 +39,7 @@ impl Context {
       self.check_depth_binding(b)?;
     }
     let id = self.textures.allocate_id();
-    let (impeller, uniforms) = self.rpc(|reply| RasterCmd::CreateShaderTexture {
+    let (handle, uniforms) = self.rpc(|reply| RasterCmd::CreateShaderTexture {
       id,
       width,
       height,
@@ -50,7 +50,7 @@ impl Context {
       label,
       reply,
     })??;
-    self.textures.insert(id, TextureEntry::d2(impeller, width, height, sampler, TextureFormat::Rgba8));
+    self.textures.insert(id, TextureEntry::d2(handle, width, height, sampler, TextureFormat::Rgba8));
     self.targets.borrow_mut().insert(
       id,
       TargetMirror {
@@ -157,7 +157,7 @@ impl Context {
     let sources: HashMap<(u64, String), u64> =
       spec.entry.textures.iter().map(|b| ((0, b.name.clone()), self.source_of(b.id))).collect();
     let created = self.rpc(|reply| RasterCmd::CreatePipelineTexture { id, spec, reply }).and_then(|r| r);
-    let (impeller, uniforms) = match created {
+    let (handle, uniforms) = match created {
       Ok(created) => created,
       Err(e) => {
         if let Some(order) = order {
@@ -166,7 +166,7 @@ impl Context {
         return Err(e);
       }
     };
-    self.textures.insert(id, TextureEntry::d2(impeller, width, height, sampler, TextureFormat::Rgba8));
+    self.textures.insert(id, TextureEntry::d2(handle, width, height, sampler, TextureFormat::Rgba8));
     self
       .targets
       .borrow_mut()
@@ -255,8 +255,8 @@ impl Context {
     let manual = spec.manual;
     let sources: HashMap<(u64, String), u64> =
       entry.textures.iter().map(|b| ((0, b.name.clone()), self.source_of(b.id))).collect();
-    let impeller = match self.rpc(|reply| RasterCmd::CreateShaderTarget { id, spec, entry, reply }).and_then(|r| r) {
-      Ok(impeller) => impeller,
+    let handle = match self.rpc(|reply| RasterCmd::CreateShaderTarget { id, spec, entry, reply }).and_then(|r| r) {
+      Ok(handle) => handle,
       Err(e) => {
         if let Some(order) = order {
           self.abandon_entry_order(order);
@@ -264,7 +264,7 @@ impl Context {
         return Err(e);
       }
     };
-    self.textures.insert(id, TextureEntry::d2(impeller, width, height, sampler, TextureFormat::Rgba8));
+    self.textures.insert(id, TextureEntry::d2(handle, width, height, sampler, TextureFormat::Rgba8));
     self.targets.borrow_mut().insert(id, TargetMirror { uniforms, draw: Some(draw), bounds, buffers, entries: None });
     self.shader_sources.borrow_mut().insert(id, sources);
     if manual {
@@ -297,9 +297,9 @@ impl Context {
     format: TextureFormat,
   ) -> Result<u64, String> {
     self.gpu_limits().check_target(spec.width, spec.height, &spec.sampler)?;
-    // rgba8 is the one format the renderer displays and reads back; rgba8-srgb
-    // (encodes on write) and rgba16f (keeps the range: HDR views, bakes)
-    // make a sampler-only target - a pass source, never a `<texture>`.
+    // The renderable formats: rgba8, rgba8-srgb (encodes on write) and
+    // rgba16f (keeps the range: HDR views, bakes). Each displays as a
+    // `<texture>` and binds as a paint input; readback stays rgba8.
     self.gpu_limits().check_render_format(format)?;
     validate_load(&spec)?;
     if depth == DepthStorage::Texture && spec.samples >= 2 {
@@ -313,15 +313,11 @@ impl Context {
     let (width, height, sampler) = (spec.width, spec.height, spec.sampler);
     let manual = spec.manual;
     let handles = self.rpc(|reply| RasterCmd::CreateDrawTarget { id, depth_id, spec, depth, format, reply })??;
-    let entry = match handles.color {
-      Some(color) => TextureEntry::d2(color, width, height, sampler, format),
-      None => TextureEntry::d2_sampler_only(width, height, sampler, format),
-    };
-    self.textures.insert(id, entry);
-    if let (Some(depth_id), Some(impeller)) = (depth_id, handles.depth) {
+    self.textures.insert(id, TextureEntry::d2(handles.color, width, height, sampler, format));
+    if let (Some(depth_id), Some(handle)) = (depth_id, handles.depth) {
       self
         .textures
-        .insert(depth_id, TextureEntry::d2(impeller, width, height, SamplerState::DEPTH, TextureFormat::Depth24));
+        .insert(depth_id, TextureEntry::d2(handle, width, height, SamplerState::DEPTH, TextureFormat::Depth24));
       self.depth_ids.borrow_mut().insert(depth_id, id);
     }
     self.targets.borrow_mut().insert(

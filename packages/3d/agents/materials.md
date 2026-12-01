@@ -400,9 +400,9 @@ classes do not warn about an inactive uniform.
   cannot be tagged, so as a `map` it needs `srgbToLinear` from SRGB in a
   custom fragment (no material option yet); a draw target you create
   yourself can be `format: "rgba8-srgb"` and then decodes on sample (it
-  is sampler-only: no display, readback or copy).
+  displays and binds, but never reads back or copies).
 - Reading `scene.texture` back (readTexture, a snapshot) gives ENCODED
   pixels: an expected linear value v shows as `linearToSrgb(v) * 255` -
   intensity 0.5 reads 188, not 128. The buffer, `scene.hdrTexture`, is
-  sampler-only (no readback, copy or display): read radiance through a
-  `createShaderTexture` pass over it, scaled into 0..1.
+  never read back or copied (a `<texture>` shows it clamped): read
+  radiance through a `createShaderTexture` pass over it, scaled into 0..1.

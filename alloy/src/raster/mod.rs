@@ -4,7 +4,7 @@
 //! parameter updates always apply before the frames that sample them. This is
 //! the renderer's GLES contract (one context, created and used on exactly one
 //! thread) and it is what keeps ANGLE / D3D11 and mobile GLES drivers stable;
-//! see okf/backlog/angle-cross-context-impeller-textures.md.
+//! see okf/done/angle-cross-context-impeller-textures.md.
 //!
 //! Two calling conventions:
 //! - Fire-and-forget (frames, uploads, param writes, destroys): the UI thread
@@ -663,10 +663,6 @@ pub(crate) struct RasterState {
   // Window taps (see window_tap.rs): each drawn frame is read back into
   // them, asynchronously, and completed at the next frame.
   window_taps: HashMap<u64, window_tap::WindowTapEntry>,
-  /// 2D names the renderer never adopted (draw targets of a format other than
-  /// rgba8: sampler-only, never displayed): this thread's to delete, like
-  /// every cube map's (see `release_texture`).
-  unadopted: HashSet<u64>,
   // Compiled shader targets keyed by the texture id their output is
   // registered under.
   shaders: HashMap<u64, ShaderTexture>,
@@ -968,7 +964,6 @@ impl RasterState {
       yuv_latches: HashMap::new(),
       camera_taps: HashMap::new(),
       window_taps: HashMap::new(),
-      unadopted: HashSet::new(),
       shaders: HashMap::new(),
       node_shader_passes: 0,
       node_shader_issue_micros: 0,
@@ -1329,27 +1324,24 @@ impl RasterState {
               log::warn!("[alloy] texture copy failed: {e}");
             }
           }
-          RasterCmd::AdoptTexture { id, texture, width, height } => match texture.gl_name() {
-            Some(gl_texture) => {
-              let label = Some("snapshot".to_string());
-              self.adopted_snapshots.insert(id);
-              self.textures.insert(
-                id,
-                GpuTexture {
-                  gl_texture,
-                  width,
-                  height,
-                  depth: 1,
-                  shape: TextureShape::D2,
-                  sampler: SamplerState::default(),
-                  format: TextureFormat::Rgba8,
-                  label,
-                },
-              );
-              self.dirty.insert(id);
-            }
-            None => log::warn!("[alloy] adopt snapshot texture {id} failed: texture has no GL handle"),
-          },
+          RasterCmd::AdoptTexture { id, texture, width, height } => {
+            let label = Some("snapshot".to_string());
+            self.adopted_snapshots.insert(id);
+            self.textures.insert(
+              id,
+              GpuTexture {
+                gl_texture: texture.gl_name(),
+                width,
+                height,
+                depth: 1,
+                shape: TextureShape::D2,
+                sampler: SamplerState::default(),
+                format: TextureFormat::Rgba8,
+                label,
+              },
+            );
+            self.dirty.insert(id);
+          }
           RasterCmd::DestroyTexture { id } => {
             self.release_texture(id);
             self.dirty.remove(&id);

@@ -91,12 +91,10 @@ pub trait Renderer: Sized {
   /// entry points.
   unsafe fn new(proc_address: &mut dyn FnMut(&str) -> *mut c_void) -> Result<Self, String>;
 
-  /// Adopt a live 2D RGBA8 GL texture of `size` into the renderer as a
-  /// `Texture` the lists can draw. The renderer owns the GL name from here
-  /// on and deletes it when the last handle drops; the caller never deletes
-  /// it. None when the renderer cannot draw textures of this kind (today a
-  /// format other than RGBA8), in which case the name stays the caller's.
-  fn adopt_texture(&self, texture: glow::NativeTexture, size: ISize) -> Option<super::Texture>;
+  /// Adopt a live 2D GL texture of `size`, any format, as a `Texture` the
+  /// lists can draw. The renderer owns the GL name from here on and deletes
+  /// it when the last handle drops; the caller never deletes it.
+  fn adopt_texture(&self, texture: glow::NativeTexture, size: ISize) -> super::Texture;
 
   /// Compile and link the fragment program `fragment_src` behind the
   /// renderer's own vertex stage into a `PaintShader` the lists can draw
@@ -119,8 +117,8 @@ pub trait Renderer: Sized {
 /// threads, whose last drop releases the storage.
 pub trait Texture: Clone + Send + Sync {
   /// The GL name behind the handle, for alloy's own passes to sample or
-  /// render into; None when the renderer has not materialized one.
-  fn gl_name(&self) -> Option<glow::NativeTexture>;
+  /// render into.
+  fn gl_name(&self) -> glow::NativeTexture;
 }
 
 /// A linked paint shader: a refcounted handle, shared across threads, whose

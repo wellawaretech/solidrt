@@ -1,6 +1,6 @@
 use crate::renderer::{DisplayList, Texture};
 
-use crate::gpu::{validate_params, validate_texture_bindings, NodeShader, TextureShape};
+use crate::gpu::{validate_params, validate_texture_bindings, NodeShader};
 use crate::raster::RasterCmd;
 
 use super::Context;
@@ -218,12 +218,11 @@ impl Context {
       ));
     }
     let Some(handle) = &entry.handle else {
-      let what = if entry.shape == TextureShape::D2 {
-        "a draw target of a format other than rgba8".to_string()
-      } else {
-        format!("{}, bind it to a {}", entry.shape.describe(), entry.shape.sampler_name())
-      };
-      return Err(format!("texture {id} is sampler-only ({what}): render it through a pass to read it"));
+      return Err(format!(
+        "texture {id} is sampler-only ({}, bind it to a {}): render it through a pass to read it",
+        entry.shape.describe(),
+        entry.shape.sampler_name()
+      ));
     };
     let (width, height) = (entry.width(), entry.height());
     let pixels = self.read_texture(handle, width, height)?;
