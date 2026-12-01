@@ -2956,7 +2956,16 @@ before staging since 30b44259).
 
 The maintainer looked at the TV and the Pixel the same day and saw
 nothing odd; the Pixel ran in portrait, so the bench showed about two of
-its four columns there. Screen captures (`adb exec-out screencap`),
+its four columns there. A second look on clients of 1f235e0c, with the
+dev badge off (`POST /stats?badge=false`) and the Pixel turned to
+landscape (three columns): the glass route right on both, the Pixel at
+its full frame rate, the TV slower; the shadow route right on the TV, no
+seam or missing strip seen. The bar crossing a shadow was checked in
+still frames instead (the TV's clock frozen with `/clock?scale=0`, the
+bar stepped across card 1's right edge and the gap below it): over the
+bar, the stripes and the corner where two strips meet, neighbouring
+pixels differ by at most three levels, the shadow's own falloff, with no
+step at a strip's edge. Screen captures (`adb exec-out screencap`),
 checked by Claude: the panes on both devices blur the stripes and the
 bench's dark sweeping bar under them, with no black composite and no
 neighbour's pixels. One defect, in dev sessions only, and older than the
