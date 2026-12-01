@@ -802,7 +802,12 @@ tablet.
   rasterized and blended (the TV's shadow route reads 34.5 fps; with
   the shadow fragment flat, about 42, against 50 with no shadow).
   Drawing the shadow as a frame around its cutout leaves the area under
-  the card undrawn.
+  the card undrawn. Landed on the desktop 2026-12-01 (Findings, "Stage
+  7: the shadow ring"): the walk emits four strips around the hole, same
+  batch, same program. The TV read is open, and its baseline moved: the
+  atlas-era table of b7957e96 reads the shadow route at 43 to 45 fps
+  (the repaint patch fix), so the ring is read against that, with the
+  maintainer's look for a seam or a missing strip at a card's side.
 - Android, Windows and macOS, and the TV again. Before each platform's
   read, its GPUs are checked against the driver faults
   ([gpu-driver-faults](../backlog/gpu-driver-faults.md)), and the read
@@ -2807,6 +2812,63 @@ What remains of the TV's 50 is still the composites' fill (twelve
 card-sized quads, about a window of textured blended fill, 12 ms at this
 GPU's rate); the fade route is now bound by that, and by nothing in the
 layer machinery.
+
+### Stage 7: the shadow ring (2026-12-01)
+
+A shadow with a cutout (a card's box shadow, the components' cards) drew
+as one quad three sigmas past the card, and under the card the fragment
+wrote `vColor * 0`: the cutout's integral skip (e9cff7cf) saved the
+arithmetic, not the fill. The walk (`push_shadow`, walk.rs) now emits the
+quad as up to four strips (top and bottom the quad's width, left and
+right between them) around a hole, through `shadow_hole` and
+`shadow_ring`, pure and tested without GL in `tests/ring.rs`. The hole
+is the cutout inset per side by the larger of that side's two radii
+plus the coverage ramp's width (`ROUNDED_SPLIT_MARGIN` over the map's
+smaller axis scale, so the inset is at least one device pixel on either
+axis), then cut to the quad: a hard offset shadow whose card lies mostly
+outside its quad rings only where the hole meets the quad. Inside the
+hole the fragment's `outside` was exactly 0, so the mask was 0 and
+source-over of a zero source left the destination as it was; a strip's
+edge fragment under MSAA evaluates `vLocal` at the pixel centre, at most
+half a pixel into the hole, still at least half a pixel inside the
+cutout's edge where coverage is exactly 1. The strips are built from the
+same edge values, so a sample falls in exactly one of them (the rule
+`split_rounded` relies on), and they join the same shadow batch: draw
+calls are unchanged, `rendererInstances` rises by three per ringed
+shadow. The ring applies under an axis-aligned map when the hole's
+device area reaches `SHADOW_RING_AREA` (64 by 64 device pixels, a
+tuning value the TV read sets); a rotated shadow, a pill (no hole) or a
+small card stays one quad. Ovals and paths blur through a layer and are
+not touched. A side effect, pixel-exact: an instance lying wholly inside
+the hole no longer meets the shadow, so a faded group with a glyph
+centred on its card folds where it opened a layer before.
+
+Desktop (NVIDIA RTX 3070): the reference set (hello-world, the 29
+settling core and components examples, the fade, blend, glass, shadow
+and shadow-cutout probes, 60 frames each; two renders of the client
+before the change diff at zero on every entry, so the set is
+deterministic) renders identical to the client before the change but
+for one pixel per frame of the shadow probe, one channel level, at one
+spot inside case C's shadow (blur 40, spread 8) seven pixels right of
+the card and away from any strip edge: `vLocal` interpolated from a
+different quad's vertices lands on the other side of a rounding step.
+Not a hole error, not the register's MSAA edge noise; accepted at one
+level like the texture_paint example's tie. `cargo test -p anvil` 236
+passed (9 new), `sol test` 1175 passed. The shadow route at 12 cards
+reads 10.8 draw calls and 49 instances a frame at 60 fps with no missed
+present (the patch repaints the bar's strip, so a frame redraws the
+cards the strip reaches, not all twelve).
+
+Register entries named for this step (okf/notes/gpu-driver-faults.md):
+the instanced draw cap (Adreno 3xx, PowerVR Rogue; shadow instance
+counts quadruple and stay far below it), gl_VertexID reflection on the
+Adreno 610 (no shader change), the one-level MSAA edge difference (the
+explanation to reach for if a device diff shows a level at a strip's
+edge), and the open check on a draw from a nonzero first vertex (anvil
+draws from 0). The TV read waits for the device and the maintainer's
+look: the shadow probe and the shadow-cutout probe for a seam or a
+missing strip at a card's side, then `probes/stage6-bench-tv.sh shadow`
+at 12 cards against the b7957e96 row (43 to 45 fps).
 
 ### Where anvil lives (2026-11-18)
 
