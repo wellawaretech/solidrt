@@ -2954,8 +2954,10 @@ The arm64 APK is 63.7 MB and packs `libmain.so`, `libSDL3.so` and
 `libc++_shared.so` only: no `libimpeller.so` (the stage dir is cleared
 before staging since 30b44259).
 
-Screen captures (`adb exec-out screencap`), checked by Claude, not yet by
-the maintainer's eye: the panes on both devices blur the stripes and the
+The maintainer looked at the TV and the Pixel the same day and saw
+nothing odd; the Pixel ran in portrait, so the bench showed about two of
+its four columns there. Screen captures (`adb exec-out screencap`),
+checked by Claude: the panes on both devices blur the stripes and the
 bench's dark sweeping bar under them, with no black composite and no
 neighbour's pixels. One defect, in dev sessions only, and older than the
 grouping (the A/B client shows it too): when the dev badge changes width,
