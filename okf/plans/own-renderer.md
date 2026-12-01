@@ -2938,8 +2938,10 @@ settle; the figures are frames per 10 s from `stage6-sum.py`.
 On the TV the glass route draws 4.2 layers, 1.6 blur passes and 0.4
 captures a frame and still misses about 310 presents per 10 s: the
 grouping is worth four times the frames, and the route is still GPU
-bound. An A/B client with `GROUP_BACKDROPS` off read 2 to 3 fps on the
-same screen, so the gain is the grouping's. The shadow ring moved the TV
+bound. The badge and the stats' `fps` field read 8 to 9 where the frame
+count gives 18 to 19 a second; the two measures disagree here and the
+cause is not looked at. An A/B client with `GROUP_BACKDROPS` off read 2
+on the badge on the same screen, so the gain is the grouping's. The shadow ring moved the TV
 from 43 to 45 fps to 45 to 46: the ring's saved fill is small next to
 the rest of the frame. The fade route is the control and did not move.
 
