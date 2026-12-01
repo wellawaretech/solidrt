@@ -3,7 +3,7 @@ import { dir } from "flux:fs"
 import type { ServerWebSocket } from "flux:http"
 import { state } from "./state"
 import { rebuildAndBroadcast, showBuildFailure } from "./rebuild"
-import { clientList, loadEntry, setStats, setUserInputMuted, setWatchActive } from "./control"
+import { clientList, loadEntry, setOverlay, setUserInputMuted, setWatchActive } from "./control"
 import { ENTRY_EXTENSIONS, absolute } from "./mode"
 import { startLineEditor } from "./line-editor"
 import { printIdentity } from "./identity"
@@ -106,7 +106,7 @@ function toggle(args: string, current: boolean, usage: string): boolean | undefi
 function cmdStats(args: string) {
   let on = toggle(args, state.stats, "Usage: stats [on|off]")
   if (on === undefined) return
-  setStats(on)
+  setOverlay({ stats: on })
   console.log(`[cli] Stats overlay ${on ? "on" : "off"}`)
 }
 

@@ -898,6 +898,10 @@ fn ui_thread(
     let dev_connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
     // True while a pushed version installs; the overlay badge says so.
     let dev_installing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Whether the overlay draws the dev-session badge (CONN, MUTED,
+    // INSTALLING): on by default, the server's `badge` setting turns it off
+    // (POST /stats?badge=false), so a measurement sees no badge frames.
+    let dev_badge = Arc::new(std::sync::atomic::AtomicBool::new(true));
     // One wasm engine for the process: every app engine runs modules on it,
     // and the store precompiles pushed modules with it, so an install fills
     // exactly the cache slots the app will read.
@@ -1166,6 +1170,7 @@ fn ui_thread(
       capture_enabled,
       dev_connected.clone(),
       dev_installing.clone(),
+      dev_badge.clone(),
       wasm_engine.clone(),
       clock_control.clone(),
       input_inject_tx,
@@ -1342,6 +1347,7 @@ fn ui_thread(
       let draw_history = frame_history.clone();
       let draw_connected = dev_connected.clone();
       let draw_installing = dev_installing.clone();
+      let draw_badge = dev_badge.clone();
       let draw_muted = user_input_muted.clone();
       // The engine's first frame, reported to the dev server as `ready`
       // (go/connection.rs): it holds the queries it got since the push
@@ -1365,6 +1371,7 @@ fn ui_thread(
             draw_history,
             draw_connected,
             draw_installing,
+            draw_badge,
             draw_muted,
             Some(on_first_frame),
           )

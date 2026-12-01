@@ -272,6 +272,7 @@ function onOpen(ws: ServerWebSocket) {
     permission: null,
     queries: [],
     stats: state.stats,
+    badge: state.badge,
     timeScale: 1,
     loading: null,
     clientDir: null,
@@ -287,7 +288,16 @@ function onOpen(ws: ServerWebSocket) {
   console.log(`[cli] Client connected ${ws.remoteAddr ?? "unknown"}`)
   // Advertise the address we are reachable on, so clients dialed over a
   // loopback hop can show/remember it (see connection.rs).
-  ws.send(JSON.stringify({ type: "welcome", address: state.serverUrl, stats: state.stats, capture: !!config.capture, mute: state.userInputMuted }))
+  ws.send(
+    JSON.stringify({
+      type: "welcome",
+      address: state.serverUrl,
+      stats: state.stats,
+      badge: state.badge,
+      capture: !!config.capture,
+      mute: state.userInputMuted,
+    }),
+  )
   if (state.currentReload) {
     ws.send(state.currentReload)
   }
@@ -315,6 +325,7 @@ function onMessage(ws: ServerWebSocket, msg: string | Uint8Array) {
         permission: stateMap(data.permission),
         queries: Array.isArray(data.queries) ? data.queries.map(String) : [],
         stats: existing?.stats ?? state.stats,
+        badge: existing?.badge ?? state.badge,
         timeScale: existing?.timeScale ?? 1,
         // A runtime that reports its first frame (`ready`) is loading from
         // the moment it got the latched push in onOpen; its info always

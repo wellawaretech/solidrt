@@ -37,6 +37,10 @@ pub struct DevFlags {
   /// wasm). Drawn as the overlay badge, with a frame requested on both edges,
   /// so a multi-second install shows as such instead of as a hang.
   pub installing: Arc<AtomicBool>,
+  /// Whether the overlay draws the dev-session badge at all; set from the
+  /// `welcome` and `stats` messages' `badge` field (the server's POST
+  /// /stats?badge=), with a frame requested so the change is drawn.
+  pub badge_enabled: Arc<AtomicBool>,
   /// The process's wasm engine, the one every app engine is built with, so an
   /// install precompiles a version's modules into exactly the cache slots
   /// those engines read. None when the host has no usable engine.
@@ -638,6 +642,12 @@ async fn try_serve(
               flags.stats_enabled.store(stats, Ordering::Relaxed);
               flags.frame_requested.store(true, Ordering::Relaxed);
             }
+            // The server's badge setting, for a client joining after
+            // POST /stats?badge=false.
+            if let Some(badge) = json.get("badge").and_then(|b| b.as_bool()) {
+              flags.badge_enabled.store(badge, Ordering::Relaxed);
+              flags.frame_requested.store(true, Ordering::Relaxed);
+            }
             // The dev server's --capture setting: whether the UI thread should
             // forward key events for this session (see capture_rx below).
             if let Some(capture) = json.get("capture").and_then(|c| c.as_bool()) {
@@ -700,9 +710,14 @@ async fn try_serve(
             }
           }
           Some("stats") => {
-            // Live toggle of the debug overlay from the dev-server REPL.
+            // Live toggle of the debug overlay and its badge (POST /stats,
+            // the repl's `stats`): each field present is applied.
             if let Some(stats) = json.get("stats").and_then(|s| s.as_bool()) {
               flags.stats_enabled.store(stats, Ordering::Relaxed);
+              flags.frame_requested.store(true, Ordering::Relaxed);
+            }
+            if let Some(badge) = json.get("badge").and_then(|b| b.as_bool()) {
+              flags.badge_enabled.store(badge, Ordering::Relaxed);
               flags.frame_requested.store(true, Ordering::Relaxed);
             }
           }

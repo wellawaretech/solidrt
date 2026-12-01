@@ -50,6 +50,8 @@ struct RenderInner {
   dev_connected: Arc<AtomicBool>,
   dev_installing: Arc<AtomicBool>,
   user_input_muted: Arc<AtomicBool>,
+  // Whether the badge is drawn at all (the server's POST /stats?badge=).
+  dev_badge: Arc<AtomicBool>,
   // Called once per engine, after its first rebuild: the tree exists and
   // the JS thread answers dev queries from here on (the go runtime reports
   // it to the dev server, which holds queries for it after a push).
@@ -106,6 +108,7 @@ pub fn store_state(
   history: Arc<Mutex<FrameHistory>>,
   dev_connected: Arc<AtomicBool>,
   dev_installing: Arc<AtomicBool>,
+  dev_badge: Arc<AtomicBool>,
   user_input_muted: Arc<AtomicBool>,
   on_first_frame: Option<Box<dyn Fn() + Send + Sync>>,
 ) {
@@ -120,6 +123,7 @@ pub fn store_state(
       dev_connected,
       dev_installing,
       user_input_muted,
+      dev_badge,
       on_first_frame,
       overlay_installed: Cell::new(false),
       last_slow_warn: Cell::new(None),
@@ -204,7 +208,11 @@ impl RenderInner {
     // before record_js below: its refresh() resets the same once-per-second
     // timer, so a read after it would never see a due overlay.
     let stats_on = platform.stats_enabled();
-    let badge = if self.dev_installing.load(Ordering::Relaxed) {
+    // With the badge off and the stats off there is no overlay at all, so
+    // nothing forces the once-per-second refresh frame.
+    let badge = if !self.dev_badge.load(Ordering::Relaxed) {
+      None
+    } else if self.dev_installing.load(Ordering::Relaxed) {
       Some(overlay::Badge::Installing)
     } else if self.user_input_muted.load(Ordering::Relaxed) {
       Some(overlay::Badge::Muted)

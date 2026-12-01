@@ -56,6 +56,12 @@ export let state = {
   tunnelTicket: null as string | null,
   stats: false,
   /**
+   * Whether clients draw the dev-session badge (CONN, MUTED, INSTALLING) on
+   * their overlay; POST /stats?badge= sets it, `welcome` carries it to a
+   * client joining later. Off, a measurement sees no badge frames.
+   */
+  badge: true,
+  /**
    * Whether the user's own input is muted on every client, for an agent
    * measuring or testing (the `mute` message; `welcome` carries it to a client
    * joining while muted). Set by /mute.

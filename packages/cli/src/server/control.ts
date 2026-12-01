@@ -131,6 +131,7 @@ export function clientList(withAddress = false): (ClientEntry & { address?: stri
     permission: info.permission,
     queries: info.queries,
     stats: info.stats,
+    badge: info.badge,
     timeScale: info.timeScale,
     loading: info.loading,
     clientDir: info.clientDir,
@@ -413,17 +414,24 @@ export function setWatchActive(on: boolean) {
   state.watchPaused = !on
 }
 
-// Toggle the stats overlay on one client, or on every client (the repl's
-// `stats`) - then it is also the server's setting, which the welcome message
-// carries to clients joining later. Each client's entry remembers its own
-// state, so /clients reports what is actually drawn where.
-export function setStats(on: boolean, ws?: ServerWebSocket) {
-  let text = JSON.stringify({ type: "stats", stats: on })
+// Switch the stats overlay and/or the dev-session badge on one client, or on
+// every client (the repl's `stats`) - then it is also the server's setting,
+// which the welcome message carries to clients joining later. A field left
+// undefined is left as it is. Each client's entry remembers its own state,
+// so /clients reports what is actually drawn where.
+export function setOverlay(change: { stats?: boolean; badge?: boolean }, ws?: ServerWebSocket) {
+  let text = JSON.stringify({ type: "stats", ...change })
   let targets = ws ? [ws] : [...state.clients.keys()]
-  if (!ws) state.stats = on
+  if (!ws) {
+    if (change.stats !== undefined) state.stats = change.stats
+    if (change.badge !== undefined) state.badge = change.badge
+  }
   for (let target of targets) {
     let info = state.clients.get(target)
-    if (info) info.stats = on
+    if (info) {
+      if (change.stats !== undefined) info.stats = change.stats
+      if (change.badge !== undefined) info.badge = change.badge
+    }
     target.send(text)
   }
   return targets.length
@@ -503,14 +511,20 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       return handleQuery(query, "tree", extra)
     }
     case "/__control__/stats": {
-      // GET reads one client's statistics; POST switches the overlay, on one
-      // client with ?client=<id> or on all of them without.
+      // GET reads one client's statistics; POST switches the overlay
+      // (?active=) and/or its dev-session badge (?badge=), on one client
+      // with ?client=<id> or on all of them without.
       if (req.method === "POST") {
         let active = query.get("active")
-        if (active !== "true" && active !== "false") {
-          return Response.json({ error: "Stats requires ?active=true or ?active=false" }, { status: 400 })
+        let badge = query.get("badge")
+        let flag = (v: string | undefined) => (v === undefined ? undefined : v === "true")
+        let valid = (v: string | undefined) => v === undefined || v === "true" || v === "false"
+        if ((active === undefined && badge === undefined) || !valid(active) || !valid(badge)) {
+          return Response.json(
+            { error: "Stats requires ?active=true|false, ?badge=true|false, or both" },
+            { status: 400 },
+          )
         }
-        let on = active === "true"
         let target = query.get("client")
         let ws: ServerWebSocket | undefined
         if (target !== undefined) {
@@ -518,7 +532,14 @@ export async function handleControl(req: Request, path: string, query: Map<strin
           if ("error" in found) return found.error
           ws = found.ws
         }
-        let body: StatsResponse = { ok: true, active: on, clients: setStats(on, ws) }
+        let clients = setOverlay({ stats: flag(active), badge: flag(badge) }, ws)
+        let now = ws ? state.clients.get(ws) : undefined
+        let body: StatsResponse = {
+          ok: true,
+          active: now?.stats ?? state.stats,
+          badge: now?.badge ?? state.badge,
+          clients,
+        }
         return Response.json(body)
       }
       let extra: Record<string, unknown> = {}

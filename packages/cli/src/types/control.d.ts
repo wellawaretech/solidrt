@@ -30,6 +30,9 @@ export type ClientEntry = {
   clientDir: string | null
   /** Whether its stats overlay is drawn (see POST /stats). */
   stats: boolean
+  /** Whether its overlay draws the dev-session badge (CONN, MUTED,
+   * INSTALLING; see POST /stats?badge=). */
+  badge: boolean
   /** Its time scale as the client last reported it to POST /clock: 0 paused,
    * 1 real time. Back to 1 on every push (a reload restarts the clock). */
   timeScale: number
@@ -111,8 +114,10 @@ export type LoadResponse = { ok: true; entry: string; clients: number }
 /** POST /mute: the mute state now in force and the clients told. */
 export type MuteResponse = { ok: true; active: boolean; clients: number }
 
-/** POST /stats: whether the overlay is now on, and on how many clients. */
-export type StatsResponse = { ok: true; active: boolean; clients: number }
+/** POST /stats: whether the stats overlay and the badge are now on (the
+ * server's settings, or the one client's with ?client=), and on how many
+ * clients. */
+export type StatsResponse = { ok: true; active: boolean; badge: boolean; clients: number }
 
 /** POST /watch: whether reload-on-save is now active. */
 export type WatchResponse = { ok: true; active: boolean }
