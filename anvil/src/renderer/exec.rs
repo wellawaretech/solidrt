@@ -87,7 +87,7 @@ const ATLAS: bool = true;
 /// and its own passes each. The switch for a driver that misorders work
 /// across the stage storages (okf/notes/gpu-driver-faults.md, Open checks:
 /// work reordered across targets).
-const GROUP_BACKDROPS: bool = false;
+const GROUP_BACKDROPS: bool = true;
 
 // The attribute locations. They must match the `layout(location = N)`
 // literals in VERTEX_COMMON, SHAPE_VERTEX and ROUNDED_VERTEX.

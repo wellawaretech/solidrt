@@ -36,12 +36,28 @@
 //! A pane usually has no content of its own (its view's children draw after
 //! its composite, in the parent's pass): then its first blur stage reads
 //! the scratch, and no storage is filled for it (`BackdropGroup::fill`).
-//! Today every pane is a group of its own. A shader blend mode's
-//! composite copies its destination where it draws; its content is drawn
-//! ahead all the same. A layer that nothing of shows (an empty rect) is
+//! Panes share a group when their captures do not depend on each other:
+//! walking one pass, a group opens at its first pane, its block (the
+//! captures, the filled stage, the blur stages) anchored just before that
+//! pane's composite, and a later pane joins it when nothing the pass wrote
+//! since the anchor (a batch's device box, `bounds`, or a composite's rect,
+//! the group's own panes' among them) meets the pane's rect, and its blur
+//! has the group's shape (`ladder`). Its capture taken at the anchor then
+//! holds the pixels it would hold where it sits. Otherwise the group closes
+//! and the pane opens the next one. Each pane composites where it sits, the
+//! first right after the group's block. Each stage packs the group's panes
+//! into storages bounded by the target's bucket, halved per halving, and
+//! takes only the bucket of what its regions reach (`Stage::size`). A pane
+//! whose content uses the resolve scratch (a backdrop inside it, or a
+//! shader blend mode's composite) is the last of its group: the panes after
+//! it would copy their captures from the scratch after its content drew.
+//!
+//! A shader blend mode's composite copies its destination where it draws;
+//! its content is drawn ahead all the same. A layer that nothing of shows (an empty rect) is
 //! dropped with everything inside it, as the executor always skipped it.
 //! Pure: no GL, so the tests read a schedule off a walk.
 
+use super::blend::shader_mode;
 use super::blur::{blur_levels, halved, level_sigmas, DeviceBlur, BLUR_SIGMA_MIN};
 use super::layers::bucket;
 use super::walk::{Batch, BatchProgram, Layer};
@@ -106,15 +122,17 @@ pub(crate) struct Options {
   /// Whether the backdrop panes whose captures do not depend on each other
   /// share a group; false: every pane a group of its own.
   pub group: bool,
-  /// The target's size, its bucket's (`layers::bucket`): a backdrop
-  /// group's first storage, the stages after it halved from it.
+  /// The target's size, its bucket's (`layers::bucket`): the area a
+  /// backdrop group's first stage packs its regions into, the stages after
+  /// it into that area halved (and bucketed) per halving.
   pub target: (i32, i32),
 }
 
-/// One stage of a backdrop group: storage of `size` pixels, numbered from
-/// `atlas` within the draw (a stage whose regions spill takes the numbers
-/// after it), and each pane's region in it, parallel to the group's panes
-/// (`Placed::atlas` counts a spill within the stage).
+/// One stage of a backdrop group: storage of `size` pixels (the bucket of
+/// the width and height its regions reach, the most over its storages),
+/// numbered from `atlas` within the draw (a stage whose regions spill takes
+/// the numbers after it), and each pane's region in it, parallel to the
+/// group's panes (`Placed::atlas` counts a spill within the stage).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stage {
   pub atlas: usize,
@@ -231,11 +249,11 @@ fn shares_atlas(layer: &Layer) -> bool {
 pub(crate) fn schedule(
   batches: &[Batch],
   layers: &[Layer],
-  _bounds: &dyn Fn(usize) -> Option<Box2D<i32>>,
+  bounds: &dyn Fn(usize) -> Option<Box2D<i32>>,
   options: Options,
 ) -> Schedule {
   let ends = matching_ends(batches);
-  let walk = Walk { batches, layers, ends: &ends, options };
+  let walk = Walk { batches, layers, ends: &ends, bounds, options };
   let mut levels: Vec<Vec<Block>> = Vec::new();
   let mut groups = Vec::new();
   let mut atlases = 0;
@@ -250,11 +268,13 @@ pub(crate) fn schedule(
 }
 
 // What every recursion of `pass` reads: the batches, the layer table, each
-// `LayerBegin`'s `LayerEnd` and the options.
+// `LayerBegin`'s `LayerEnd`, the device box each batch may write (None:
+// unbounded) and the options.
 struct Walk<'a> {
   batches: &'a [Batch],
   layers: &'a [Layer],
   ends: &'a [usize],
+  bounds: &'a dyn Fn(usize) -> Option<Box2D<i32>>,
   options: Options,
 }
 
@@ -289,9 +309,10 @@ struct Block {
 // The steps of the frame drawing batches `from..to` at nesting `depth`
 // (0: the target's pass), a drawn-ahead layer inside it replaced by its
 // composite and its block pushed onto `levels[depth]`, after the blocks of
-// the layers inside it (at deeper levels); a backdrop pane's group
-// (`group_steps`) where the pane sits, before its composite, the group
-// pushed onto `groups` and its storages numbered on from `atlases`.
+// the layers inside it (at deeper levels); the backdrop panes gathered into
+// groups (`Gathering`), each group's steps (`group_steps`) at its anchor,
+// just before its first pane's composite, the group pushed onto `groups`
+// and its storages numbered on from `atlases`.
 fn pass(
   walk: &Walk,
   from: usize,
@@ -303,10 +324,14 @@ fn pass(
 ) -> Vec<Step> {
   let (batches, layers, ends) = (walk.batches, walk.layers, walk.ends);
   let mut steps = Vec::new();
+  let mut open: Option<Gathering> = None;
   let mut i = from;
   while i < to {
     if batches[i].program != BatchProgram::LayerBegin {
       steps.push(Step::Batch(i));
+      if let Some(gathering) = open.as_mut() {
+        gathering.write((walk.bounds)(i));
+      }
       i += 1;
       continue;
     }
@@ -315,8 +340,29 @@ fn pass(
     if !layer.rect.is_empty() {
       let inner = pass(walk, i + 1, end, depth + 1, levels, groups, atlases);
       if layer.backdrop {
+        let shape = ladder(layer.blur);
+        let seals = uses_scratch(walk, &inner);
         let pane = Block { begin: i, end, layer: batches[i].start, inner };
-        steps.extend(group_steps(walk, vec![pane], groups, atlases));
+        let joins = walk.options.group && open.as_ref().is_some_and(|g| g.admits(layer.rect, shape));
+        match open.as_mut().filter(|_| joins) {
+          Some(gathering) => {
+            gathering.panes.push(pane);
+            gathering.sealed |= seals;
+          }
+          None => {
+            if let Some(closed) = open.take() {
+              close(walk, closed, &mut steps, groups, atlases);
+            }
+            open = Some(Gathering {
+              anchor: steps.len(),
+              panes: vec![pane],
+              shape,
+              writes: Vec::new(),
+              everything: false,
+              sealed: seals,
+            });
+          }
+        }
       } else if walk.options.ahead && draws_ahead(layer) {
         if levels.len() <= depth {
           levels.resize_with(depth + 1, Vec::new);
@@ -328,17 +374,92 @@ fn pass(
         steps.push(Step::Close(end, Place::Own));
       }
       steps.push(Step::Composite(end));
+      if let Some(gathering) = open.as_mut() {
+        gathering.write(Some(layer.rect));
+      }
     }
     i = end + 1;
   }
+  if let Some(closed) = open.take() {
+    close(walk, closed, &mut steps, groups, atlases);
+  }
   steps
+}
+
+// A backdrop group gathering in one `pass`: where its steps go (`anchor`,
+// the index in the pass's steps just before its first pane's composite),
+// its panes in walk order, their blur's shape (`ladder`), the device boxes
+// the pass wrote since the anchor (`everything` once one is unbounded), and
+// whether a pane's content used the resolve scratch, so no pane joins
+// after it (`sealed`).
+struct Gathering {
+  anchor: usize,
+  panes: Vec<Block>,
+  shape: (u32, bool, bool),
+  writes: Vec<Box2D<i32>>,
+  everything: bool,
+  sealed: bool,
+}
+
+impl Gathering {
+  // Note a write of the pass since the anchor: a device box, None for an
+  // unbounded one; an empty box (a batch that writes no color) is none.
+  fn write(&mut self, bounds: Option<Box2D<i32>>) {
+    match bounds {
+      None => self.everything = true,
+      Some(b) if !b.is_empty() => self.writes.push(b),
+      Some(_) => {}
+    }
+  }
+
+  // Whether a pane of device rect `rect` and blur shape `shape` joins: its
+  // capture taken at the anchor holds what it would hold where it sits, as
+  // nothing written since meets its rect, and its stages are the group's.
+  fn admits(&self, rect: Box2D<i32>, shape: (u32, bool, bool)) -> bool {
+    !self.sealed && !self.everything && self.shape == shape && !self.writes.iter().any(|w| w.intersects(&rect))
+  }
+}
+
+// Whether a pane's content `inner` uses the resolve scratch, where the
+// group's captures lie until its blur stages and fill copies read them: a
+// backdrop inside it captures there, and a shader blend mode's composite
+// copies its destination there.
+fn uses_scratch(walk: &Walk, inner: &[Step]) -> bool {
+  inner.iter().any(|step| match *step {
+    Step::Capture(_) => true,
+    Step::Composite(end) => shader_mode(walk.layers[walk.batches[end].start].blend).is_some(),
+    _ => false,
+  })
+}
+
+// Close `gathering`: its group's steps spliced into `steps` at its anchor.
+// The executor rebinds the parent's frame at a composite only, so the first
+// pane's composite must follow the group's steps with no batch between.
+fn close(
+  walk: &Walk,
+  gathering: Gathering,
+  steps: &mut Vec<Step>,
+  groups: &mut Vec<BackdropGroup>,
+  atlases: &mut usize,
+) {
+  let first = gathering.panes[0].end;
+  let block = group_steps(walk, gathering.panes, groups, atlases);
+  let after = gathering.anchor + block.len();
+  steps.splice(gathering.anchor..gathering.anchor, block);
+  debug_assert_eq!(
+    steps.get(after),
+    Some(&Step::Composite(first)),
+    "a backdrop group's first composite follows its steps"
+  );
 }
 
 // The steps of the backdrop group of `panes` (blocks of one nesting level,
 // in walk order, of one ladder shape), pushed onto `groups`: its captures,
 // its filled first stage when it fills (`BackdropGroup`), each pane a
-// region of an atlas at the target's size drawn as a plain atlas is, and
-// its blur stages. Each stage's storages are numbered on from `atlases`.
+// region of it drawn as a plain atlas's is, and its blur stages. A stage
+// packs its regions into the target's bucket, halved per halving, and its
+// storages take the bucket of what the regions reach (`extent`). Each
+// stage's storages are numbered on from `atlases`.
 fn group_steps(walk: &Walk, panes: Vec<Block>, groups: &mut Vec<BackdropGroup>, atlases: &mut usize) -> Vec<Step> {
   let target = walk.options.target;
   let first = &walk.layers[panes[0].layer];
@@ -354,11 +475,12 @@ fn group_steps(walk: &Walk, panes: Vec<Block>, groups: &mut Vec<BackdropGroup>, 
   let number = groups.len();
   let mut steps = vec![Step::Capture(number)];
   let mut stages = Vec::new();
-  // A stage of `size` pixels, each pane's region its content halved
-  // `halvings` times.
-  let mut stage = |size: (i32, i32), halvings: u32| {
+  // A stage packed into `bound` pixels, each pane's region its content
+  // halved `halvings` times.
+  let mut stage = |bound: (i32, i32), halvings: u32| {
     let sizes: Vec<(i32, i32)> = content.iter().map(|&c| halved(c, halvings)).collect();
-    let stage = Stage { atlas: *atlases, size, regions: pack(&sizes, size) };
+    let regions = pack(&sizes, bound);
+    let stage = Stage { atlas: *atlases, size: bucket(extent(&sizes, &regions)), regions };
     *atlases += stage.storages();
     stage
   };
@@ -370,9 +492,9 @@ fn group_steps(walk: &Walk, panes: Vec<Block>, groups: &mut Vec<BackdropGroup>, 
   for k in 1..=levels {
     stages.push(stage(bucket(halved(target, k)), k));
   }
-  let last_size = bucket(halved(target, levels));
+  let last_bound = bucket(halved(target, levels));
   for _ in [x, y].into_iter().filter(|&axis| axis) {
-    stages.push(stage(last_size, levels));
+    stages.push(stage(last_bound, levels));
   }
   steps.push(Step::Blur(number));
   groups.push(BackdropGroup {
@@ -382,6 +504,15 @@ fn group_steps(walk: &Walk, panes: Vec<Block>, groups: &mut Vec<BackdropGroup>, 
     stages,
   });
   steps
+}
+
+// The width and height the regions of `sizes` placed at `regions` reach
+// from their storage's corner, the most over every storage.
+fn extent(sizes: &[(i32, i32)], regions: &[Placed]) -> (i32, i32) {
+  sizes
+    .iter()
+    .zip(regions)
+    .fold((0, 0), |(w, h), (&(rw, rh), placed)| (w.max(placed.offset.0 + rw), h.max(placed.offset.1 + rh)))
 }
 
 // The steps that draw `blocks` into the regions of `stage`'s storages, one
