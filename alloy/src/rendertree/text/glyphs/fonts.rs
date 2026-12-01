@@ -30,7 +30,7 @@ const WIDTH_AXIS: &[u8; 4] = b"wdth";
 /// The italic axis tag (OpenType `ital`): a font with one needs no
 /// synthetic slant.
 const ITALIC_AXIS: &[u8; 4] = b"ital";
-/// The weights Impeller's enum spans, CSS numbers: Thin is 100, Black 900.
+/// The step between `FontWeight`'s CSS numbers: Thin is 100, Black 900.
 const WEIGHT_STEP: u16 = 100;
 /// A weight at or above this is drawn emboldened when the font has no
 /// weight axis (the synthetic bold every renderer applies to a static

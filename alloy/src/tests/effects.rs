@@ -135,9 +135,8 @@ fn color_matrix_composition() {
   }
   assert_eq!(&m[15..20], &[0.0, 0.0, 0.0, 1.0, 0.0]);
 
-  // Full invert: slope -1, translation 1 - normalized, because the shipped
-  // Impeller adds the column in 0..1 space despite its header's 0..255
-  // claim (okf/upstream/impeller-color-matrix-translation.md).
+  // Full invert: slope -1, translation 1 - normalized, because the
+  // renderer's ColorMatrix takes its translation column in 0..1 space.
   let m = matrix_for_tests(&FilterState { invert: Some(1.0), ..Default::default() }).expect("matrix");
   assert!((m[0] + 1.0).abs() < 1e-4, "{m:?}");
   assert!((m[4] - 1.0).abs() < 1e-4, "{m:?}");

@@ -2,9 +2,9 @@
 // pixels mapped to the gradient's parameter, and its stops sampled into a
 // ramp (see gpu::RampGradient; anvil owns the affine toolkit, the ramp
 // sampler and the linear and radial arithmetic, this resolver the box
-// units and the layer's scale). What Impeller's color source did per
-// paragraph draw, the program does per fragment, so gradient text draws
-// as a gradient and not in a solid stand-in color. Coordinates: a box
+// units and the layer's scale). The program evaluates the gradient per
+// fragment, so gradient text draws as a gradient and not in a solid
+// stand-in color. Coordinates: a box
 // gradient resolves against the text's own box (its wrap width by its
 // lines' height, at the text origin); an absolute one's coordinates are
 // text-local pixels from that origin, its transform mapping gradient space

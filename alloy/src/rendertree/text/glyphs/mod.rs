@@ -40,8 +40,8 @@
 //
 // Engine-independent by the rendertree rule: nothing here names a
 // scripting engine, and the only renderer it touches is `crate::Context`'s
-// texture registry and glyph pass. `RunStyle` carries Impeller's weight and
-// style enums, which are plain data here (`fonts::weight_value`).
+// texture registry and glyph pass. `RunStyle` carries the weight and style
+// enums of text/runs.rs, which are plain data here (`fonts::weight_value`).
 
 mod atlas;
 mod cells;

@@ -200,7 +200,7 @@ fn recovery_rebuilds_every_object_behind_its_id() {
   // The app re-supplies what only it holds: the upload's pixels and the
   // buffer's bytes. The shader target is the engine's: dirty, re-rendered
   // at the next flush, not reported. Both 2D textures were adopted again
-  // for Impeller.
+  // by the new renderer.
   assert_eq!(lost.textures, vec![UPLOAD_ID]);
   assert_eq!(lost.buffers, vec![BUFFER_ID]);
   assert!(lost.targets.is_empty());

@@ -1,6 +1,6 @@
 // Owned text layout (okf/backlog/text-layout-owned.md): pure arithmetic over
 // pre-measured runs, in the shape of pretext's prepare/layout split. The
-// shaper (today an Impeller single-line paragraph per run) supplies RunMetrics
+// shaper (today the glyph engine's, glyphs/shape.rs) supplies RunMetrics
 // once; this module segments text into wrap units, breaks lines greedily and
 // places runs on baselines. It knows nothing about fonts, paragraphs or the
 // scripting engine, so measurement and drawing can be swapped underneath it.

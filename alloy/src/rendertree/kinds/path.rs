@@ -365,7 +365,7 @@ impl Path {
 
   // The dashed stroke: each subpath walked on its own, since a dash pattern
   // restarts at each subpath, as SVG's does. A curve's dashes are pieces of
-  // the curve, so Impeller strokes them as it strokes the solid path.
+  // the curve, so the renderer strokes them as it strokes the solid path.
   pub(crate) fn walk_dashed(&self, dash: Dash, pen: &mut impl Pen) {
     for subpath in self.pieces() {
       walk_dashes(subpath.into_iter(), dash, pen);

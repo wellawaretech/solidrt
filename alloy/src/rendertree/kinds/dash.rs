@@ -223,7 +223,7 @@ pub fn oval_outline(rect: Rect) -> Vec<Piece> {
   [2, 3, 0, 1].into_iter().map(|corner| quarter_arc(center, rx, ry, corner)).collect()
 }
 
-// The dashed stroke of `pieces` as one path for Impeller to stroke.
+// The dashed stroke of `pieces` as one path for the renderer to stroke.
 pub fn dashed_path(pieces: impl Iterator<Item = Piece>, dash: Dash) -> DrawPath {
   let mut out = PathBuilder::default();
   walk_dashes(pieces, dash, &mut out);
@@ -237,9 +237,9 @@ pub fn walked_length(pieces: impl Iterator<Item = Piece>) -> f32 {
 
 // Emits every "on" run of the pattern as one subpath, carrying the phase
 // across pieces: a run that crosses a piece boundary keeps its subpath (so
-// the join applies inside it), a run that ends mid-piece is capped. Impeller
-// dashes single segments only, so this is ours. Requires a positive period
-// (see `Dash::new`).
+// the join applies inside it), a run that ends mid-piece is capped. The
+// renderer strokes paths and has no dash pattern of its own. Requires a
+// positive period (see `Dash::new`).
 pub fn walk_dashes(pieces: impl Iterator<Item = Piece>, dash: Dash, pen: &mut impl Pen) {
   let period = dash.on + dash.off;
   let phase = dash.offset.rem_euclid(period);
