@@ -7,6 +7,7 @@ mod layers;
 mod mesh;
 mod ramps;
 mod renderer;
+mod ring;
 mod schedule;
 mod shadow;
 mod split;

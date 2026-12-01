@@ -17,11 +17,12 @@
 //! a layer, or on an implicit layer around a draw whose paint has one) and
 //! the backdrop a `save_backdrop_layer` starts from (`open_layer`), and a
 //! paint's mask blur: an analytic shadow instance for a plain rect or
-//! rounded rect fill (`push_shadow`), an implicit blurred layer around any
-//! other op (`masked`). No GL here, so the walk is unit-tested without a
-//! context (`tests/anvil.rs`, `tests/gradient.rs`, `tests/mesh.rs`,
+//! rounded rect fill (`push_shadow`), four strips around a large cutout's
+//! hole (`shadow_ring`), an implicit blurred layer around any other op
+//! (`masked`). No GL here, so the walk is unit-tested without a context
+//! (`tests/anvil.rs`, `tests/gradient.rs`, `tests/mesh.rs`,
 //! `tests/layers.rs`, `tests/blend.rs`, `tests/effects.rs`,
-//! `tests/shadow.rs`).
+//! `tests/shadow.rs`, `tests/ring.rs`).
 
 use super::blend::{gl_factors, keeps_destination};
 use super::blur::{blur_reach, DeviceBlur, BLUR_SIGMA_MIN};
@@ -94,7 +95,8 @@ pub struct Instance {
   /// shadow (`KIND_SHADOW`), which has neither, carries its cutout here
   /// (`push_shadow`): the rect the shadow is not drawn in, x, y, w, h in
   /// local space relative to the shape rect's origin (`tex`'s x, y); all
-  /// zero for none.
+  /// zero for none. Each strip of a ringed shadow (`shadow_ring`) carries
+  /// the whole cutout and shape.
   pub grad_x: [f32; 4],
   /// A gradient's y row (3 floats) and its kind (`GradientKind`'s
   /// discriminant); a textured instance's v row and 0. A kind of 0 means
@@ -188,8 +190,16 @@ pub const ROUNDED_SPLIT_AREA: f32 = 16_384.0;
 /// rounded edge, beyond `ROUNDED_QUAD_PAD`: the width of `coverage()`'s
 /// ramp (exec.rs FRAGMENT_MATH), so a plain fragment, and the rim fragment
 /// beside it, is at least a full ramp inside the edge and its coverage is
-/// exactly 1.
+/// exactly 1. A cutout shadow's hole (`shadow_hole`) lies the same width
+/// inside its cutout's every edge, so the cutout's coverage there is exactly
+/// 1 and the shadow's exactly 0.
 pub const ROUNDED_SPLIT_MARGIN: f32 = 1.0;
+
+/// The device area, in device pixels, of a cutout shadow's hole from which the
+/// shadow draws as four strips around it (64 x 64) instead of one quad: below
+/// it the three extra instances cost more than the hole's fragments they save.
+/// A tuning value; the TV read sets it.
+pub const SHADOW_RING_AREA: f32 = 4096.0;
 
 /// The most instances a layer may hold and still fold its alpha into their
 /// colors (`close_layer`): the fold tests every pair of their device boxes
@@ -2250,6 +2260,41 @@ fn push_piece(pieces: &mut Vec<(Rect, bool)>, x0: f32, x1: f32, y0: f32, y1: f32
   }
 }
 
+/// The hole of a cutout shadow (`push_shadow`): the part of the cutout `cut`
+/// (local space, with its clamped corner radii `radii` in CSS order) where
+/// its coverage is exactly 1, so the shadow's is exactly 0. It is `cut` inset
+/// on each side by the larger of that side's two corner radii and by the
+/// margin `m` (local units, a full coverage ramp), so no corner arc and no
+/// edge ramp reaches it. Empty (a width or height not above 0) when the
+/// radii and the margin leave nothing, as for a pill.
+pub fn shadow_hole(cut: &Rect, radii: Radii, m: f32) -> Rect {
+  let [tl, tr, br, bl] = radii;
+  let x0 = cut.min_x() + tl.max(bl) + m;
+  let x1 = cut.max_x() - tr.max(br) - m;
+  let y0 = cut.min_y() + tl.max(tr) + m;
+  let y1 = cut.max_y() - bl.max(br) - m;
+  Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+}
+
+/// The shadow quad `quad` less its `hole` (local space, the hole inside the
+/// quad), as up to four strips: the top [quad left, quad right] x [quad top,
+/// hole top], the bottom [quad left, quad right] x [hole bottom, quad
+/// bottom], the left [quad left, hole left] x [hole top, hole bottom] and the
+/// right [hole right, quad right] x [hole top, hole bottom], in that order. A
+/// strip of no width or height (the hole on the quad's edge) is left out.
+/// The strips are built from the same edge values, so they share their edges
+/// exactly and do not overlap.
+pub fn shadow_ring(quad: &Rect, hole: &Rect) -> Vec<Rect> {
+  let (qx0, qy0, qx1, qy1) = (quad.min_x(), quad.min_y(), quad.max_x(), quad.max_y());
+  let (hx0, hy0, hx1, hy1) = (hole.min_x(), hole.min_y(), hole.max_x(), hole.max_y());
+  let strips = [(qx0, qy0, qx1, hy0), (qx0, hy1, qx1, qy1), (qx0, hy0, hx0, hy1), (hx1, hy0, qx1, hy1)];
+  strips
+    .into_iter()
+    .filter(|(x0, y0, x1, y1)| x1 > x0 && y1 > y0)
+    .map(|(x0, y0, x1, y1)| Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0)))
+    .collect()
+}
+
 // `image`'s map from the op's space to the normalized texel: its own map
 // over the texture's size.
 fn normalized_texel(image: &super::ops::Image) -> Affine {
@@ -2332,6 +2377,13 @@ fn device_box(instance: &Instance) -> Option<Box2D<f32>> {
 // rect relative to the shape rect's origin in `grad_x`, its radii in
 // `grad_y`, all zero for none; the program multiplies the mask by the
 // cutout's outside coverage, a one-pixel analytic ramp at its edge.
+// Under a 2D axis-aligned map, a cutout whose hole (`shadow_hole`, within
+// the quad) reaches SHADOW_RING_AREA device pixels splits the quad into up
+// to four strips around the hole (`shadow_ring`), so the hole's fragments,
+// whose shadow is exactly 0 and blends to no change, are not drawn: each
+// strip is a shadow instance of the same shape, sigma, color and cutout,
+// in the same shadow batch, and a strip the clip rejects is not pushed. The
+// strips do not overlap, so the pixels are the one quad's.
 // The shadow program evaluates the gaussian-blurred rounded box at the
 // fragment's local point (exec.rs SHADOW_FRAGMENT): the shape blurred in its
 // own space and then mapped, which is exact under any affine map (what a
@@ -2361,7 +2413,27 @@ fn push_shadow(
     None => NO_ROWS,
   };
   let shadow = Quad { rect: quad, kind: KIND_SHADOW, stroke: sigma, color, tex: rect_array(rect), radii, rows };
-  out.push_shadow(instance(state, &p, clip, shadow), state.depth);
+  let hole = cutout.filter(|_| p.is_axis_aligned()).and_then(|(cut, cut_radii)| {
+    let [m11, _, _, m22] = p.linear;
+    // A zero scale makes the margin infinite and the hole empty.
+    let scale = m11.abs().min(m22.abs());
+    let hole = shadow_hole(cut, cut_radii, ROUNDED_SPLIT_MARGIN / scale);
+    if hole.is_empty() {
+      return None;
+    }
+    let hole = hole.intersection(&quad)?;
+    let area = (m11 * m22).abs() * hole.size.width * hole.size.height;
+    (area >= SHADOW_RING_AREA).then_some(hole)
+  });
+  let Some(hole) = hole else {
+    out.push_shadow(instance(state, &p, clip, shadow), state.depth);
+    return;
+  };
+  for piece in shadow_ring(&quad, &hole) {
+    let Some(clip) = placed_under(state, &p, &piece) else { continue };
+    let strip = Quad { rect: piece, ..shadow };
+    out.push_shadow(instance(state, &p, clip, strip), state.depth);
+  }
 }
 
 // A segment stroked `width` wide under the current state, unless it has no
