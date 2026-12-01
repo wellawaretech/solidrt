@@ -60,9 +60,13 @@ pub struct DrawReport {
   /// that frame's pass does not break for them: every layer but a backdrop
   /// layer, which reads the pixels drawn beneath it so far.
   pub layers_ahead: u32,
-  /// The blur passes the drawn layers ran: a backdrop layer's fill copy,
-  /// each halving of a large blur's content and each horizontal and
-  /// vertical gaussian pass, one draw each, not counted in `draw_calls`.
+  /// The blur render passes the drawn layers ran, not counted in
+  /// `draw_calls`: render passes, not draws. A blurred layer in storage of
+  /// its own runs one per halving of a large blur's content and one per
+  /// horizontal and vertical gaussian pass; a group of backdrop panes runs
+  /// each such stage once for all its panes, plus the pass of the atlas
+  /// their captures are copied into when a pane has content of its own (or
+  /// no blur stage follows).
   pub blur_passes: u32,
   /// The render passes the layers took: each atlas (the plain layers drawn
   /// ahead at one nesting level, sharing one storage), each layer in
@@ -71,6 +75,9 @@ pub struct DrawReport {
   /// amount beyond its pixels, so a scene of layers is read by this. Twelve
   /// fading cards read 12 layers, 12 ahead and 1 pass.
   pub layer_passes: u32,
+  /// The resolves of the frame a draw's backdrop layers took, one per
+  /// group of panes captured together: a main-pass break each.
+  pub captures: u32,
 }
 
 /// The drawing half, owned by the raster thread beside the GL context.

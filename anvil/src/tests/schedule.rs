@@ -1,15 +1,20 @@
 // The order a draw runs its batches in (renderer/schedule.rs): a layer that
 // does not read the pixels beneath it drawn ahead of the frame it
-// composites into, children before parents, a backdrop layer inline, an
-// empty layer dropped whole, and the walk's order when drawing ahead is
-// off; read off a walk with no GL context.
+// composites into, children before parents, a backdrop pane where it sits
+// in its group (its captures, its filled first stage when it has content,
+// its blur stages), an empty layer dropped whole, and the walk's order
+// when drawing ahead is off; read off a walk with no GL context.
 
 use crate::prelude::*;
 use crate::renderer::ramps::RampTable;
-use crate::renderer::schedule::{pack, schedule, Place, Placed, Step};
+use crate::renderer::schedule::{atlas_sizes, pack, places, schedule, BackdropGroup, Options, Place, Placed, Schedule};
+use crate::renderer::schedule::{Stage, Step};
 use crate::renderer::walk::{walk, BatchProgram, Walked};
-use crate::renderer::{layer_passes, report};
-use crate::{ClipOperation, Color, DisplayListBuilder, ISize, ImageFilter, Matrix, Paint, Point, Rect, Size, TileMode};
+use crate::renderer::{blur_passes, layer_passes, report};
+use crate::{
+  ClipOperation, Color, ColorFilter, ColorMatrix, DisplayListBuilder, ISize, ImageFilter, Matrix, Paint, Point, Rect,
+  Size, TileMode,
+};
 
 // The target every walk here draws into, in device pixels.
 const TARGET: f32 = 100.0;
@@ -26,11 +31,31 @@ const DEGREES: f32 = 30.0;
 
 use BatchProgram::{Fill, LayerBegin, LayerEnd};
 use Place::Own;
-use Step::{AtlasBegin, AtlasEnd, Batch, Close, Composite, Open, Target};
+use Step::{AtlasBegin, AtlasEnd, Batch, Blur, Capture, Close, Composite, Open, Target};
 
 // The atlas the packing cases share: the target's size, as the executor
 // takes it.
 const ATLAS: (i32, i32) = (TARGET as i32, TARGET as i32);
+
+// A backdrop group's first stage: the target's bucket (layers.rs `bucket`,
+// 64-pixel steps), as the executor takes it.
+const STAGE: (i32, i32) = (128, 128);
+
+// A backdrop blur sigma large enough to halve once (above BLUR_SIGMA_MAX,
+// at most twice it).
+const LARGE_SIGMA: f32 = 6.0;
+
+// A gray color matrix, a backdrop's effect without a blur: each output
+// channel a third of each input's, alpha kept.
+#[rustfmt::skip]
+const GRAY: [f32; 20] = [
+  THIRD, THIRD, THIRD, 0.0, 0.0,
+  THIRD, THIRD, THIRD, 0.0, 0.0,
+  THIRD, THIRD, THIRD, 0.0, 0.0,
+  0.0, 0.0, 0.0, 1.0, 0.0,
+];
+// One third: GRAY's coefficient, the mean of the three color channels.
+const THIRD: f32 = 1.0 / 3.0;
 
 // A region of the atlas numbered `atlas` at `offset`.
 fn region(atlas: usize, offset: (i32, i32)) -> Place {
@@ -56,14 +81,26 @@ fn programs(out: &Walked) -> Vec<BatchProgram> {
   out.batches.iter().map(|b| b.program).collect()
 }
 
+// The schedule of `out` under `options`.
+fn scheduled(out: &Walked, options: Options) -> Schedule {
+  schedule(&out.batches, &out.layers, &|i| out.batch_bounds(i), options)
+}
+
+// The options the executor takes: drawing ahead with `ahead`, atlases of
+// ATLAS when `atlas`, the backdrop panes grouped with `group`, a backdrop
+// group's first stage STAGE in size.
+fn options(ahead: bool, atlas: bool, group: bool) -> Options {
+  Options { ahead, atlas: atlas.then_some(ATLAS), group, target: STAGE }
+}
+
 // The steps with every layer in storage of its own (no atlas).
 fn steps(out: &Walked, ahead: bool) -> Vec<Step> {
-  schedule(&out.batches, &out.layers, ahead, None)
+  scheduled(out, options(ahead, false, false)).steps
 }
 
 // The steps with the drawn-ahead layers packed into atlases of ATLAS.
 fn atlased(out: &Walked) -> Vec<Step> {
-  schedule(&out.batches, &out.layers, true, Some(ATLAS))
+  scheduled(out, options(true, true, false)).steps
 }
 
 // A group fading two overlapping rects at (x, y): overlapping, so its alpha
@@ -251,7 +288,7 @@ fn packing_fills_rows_then_atlases() {
 }
 
 #[test]
-fn a_backdrop_layer_draws_inline_and_a_group_inside_it_ahead() {
+fn a_backdrop_pane_with_content_fills_its_region_and_a_group_inside_it_draws_ahead() {
   let mut b = DisplayListBuilder::new(None);
   b.draw_rect(&rect(0.0, 0.0, 50.0, 50.0), &paint(1.0));
   let blur = ImageFilter::gaussian_blur(SIGMA, SIGMA, TileMode::Clamp);
@@ -260,33 +297,138 @@ fn a_backdrop_layer_draws_inline_and_a_group_inside_it_ahead() {
   b.restore();
   let out = walked(b);
   assert_eq!(programs(&out), [Fill, LayerBegin, LayerBegin, Fill, LayerEnd, LayerEnd]);
-  assert!(out.layers[out.batches[1].start].backdrop);
+  let pane = out.batches[1].start;
+  assert!(out.layers[pane].backdrop);
+  // The pane has content (the group's composite): its capture is copied
+  // into a region of a first stage at the target's size, its content drawn
+  // over it there, then a pass per axis (sigma 2: no halving).
+  let filled = region(0, (0, 0));
   assert_eq!(
     steps(&out, true),
-    [Open(2, Own), Batch(3), Close(4, Own), Target, Batch(0), Open(1, Own), Composite(4), Close(5, Own), Composite(5)]
+    [
+      Open(2, Own),
+      Batch(3),
+      Close(4, Own),
+      Target,
+      Batch(0),
+      Capture(0),
+      AtlasBegin { atlas: 0, size: STAGE },
+      Open(1, filled),
+      Composite(4),
+      Close(5, filled),
+      AtlasEnd(0),
+      Blur(0),
+      Composite(5),
+    ]
   );
   let r = report(&out);
   assert_eq!((r.layers, r.layers_ahead), (2, 1), "the backdrop reads the target: it draws in place");
   // The group inside the backdrop is at the second nesting level: its atlas
-  // is drawn ahead, and the backdrop stays inline, a pass of its own.
-  let inner = region(0, (0, 0));
+  // is drawn ahead, numbered after the pane's stages.
+  let inner = region(3, (0, 0));
+  let sched = scheduled(&out, options(true, true, false));
   assert_eq!(
-    atlased(&out),
+    sched.steps,
     [
-      AtlasBegin { atlas: 0, size: ATLAS },
+      AtlasBegin { atlas: 3, size: ATLAS },
       Open(2, inner),
       Batch(3),
       Close(4, inner),
-      AtlasEnd(0),
+      AtlasEnd(3),
       Target,
       Batch(0),
-      Open(1, Own),
+      Capture(0),
+      AtlasBegin { atlas: 0, size: STAGE },
+      Open(1, filled),
       Composite(4),
-      Close(5, Own),
+      Close(5, filled),
+      AtlasEnd(0),
+      Blur(0),
       Composite(5)
     ]
   );
-  assert_eq!(layer_passes(&atlased(&out)), 2);
+  let corner = vec![Placed { atlas: 0, offset: (0, 0) }];
+  assert_eq!(
+    sched.groups,
+    [BackdropGroup {
+      panes: vec![pane],
+      begins: vec![1],
+      fill: true,
+      stages: (0..3).map(|atlas| Stage { atlas, size: STAGE, regions: corner.clone() }).collect(),
+    }]
+  );
+  assert_eq!(layer_passes(&sched.steps), 2, "the inner atlas and the pane's first stage");
+  assert_eq!(blur_passes(&sched, &out.batches, &out.layers), 3, "the first stage and a pass per axis");
+  assert_eq!(atlas_sizes(&sched), [STAGE, STAGE, STAGE, ATLAS]);
+  // The composite samples the last stage's region.
+  assert_eq!(places(&sched, &out.batches, out.layers.len())[pane], region(2, (0, 0)));
+}
+
+#[test]
+fn a_backdrop_pane_with_no_blur_composites_its_first_stage() {
+  let mut paint = Paint::default();
+  paint.set_color_filter(&ColorFilter::matrix(&ColorMatrix { m: GRAY }));
+  let mut b = DisplayListBuilder::new(None);
+  b.save_backdrop_layer(&rect(10.0, 10.0, 30.0, 20.0), Some(&paint), None).restore();
+  let out = walked(b);
+  assert_eq!(programs(&out), [LayerBegin, LayerEnd]);
+  assert!(out.layers[0].matrix.is_some() && out.layers[0].blur.is_none());
+  // No blur stage reads the capture, so it is copied into the first stage,
+  // and the composite samples it there.
+  let first = region(0, (0, 0));
+  let sched = scheduled(&out, options(true, true, false));
+  assert_eq!(
+    sched.steps,
+    [
+      Target,
+      Capture(0),
+      AtlasBegin { atlas: 0, size: STAGE },
+      Open(0, first),
+      Close(1, first),
+      AtlasEnd(0),
+      Blur(0),
+      Composite(1)
+    ]
+  );
+  assert!(sched.groups[0].fill);
+  assert_eq!(sched.groups[0].stages.len(), 1);
+  assert_eq!(places(&sched, &out.batches, out.layers.len())[0], first);
+  assert_eq!(layer_passes(&sched.steps), 1);
+  assert_eq!(blur_passes(&sched, &out.batches, &out.layers), 1);
+}
+
+#[test]
+fn ungrouped_panes_capture_and_blur_one_by_one() {
+  let blur = ImageFilter::gaussian_blur(LARGE_SIGMA, LARGE_SIGMA, TileMode::Clamp);
+  let mut b = DisplayListBuilder::new(None);
+  b.draw_rect(&rect(0.0, 0.0, 5.0, 5.0), &paint(1.0));
+  b.save_backdrop_layer(&rect(10.0, 10.0, 30.0, 20.0), None, Some(&blur)).restore();
+  b.draw_rect(&rect(15.0, 15.0, 5.0, 5.0), &paint(1.0));
+  b.save_backdrop_layer(&rect(50.0, 50.0, 40.0, 30.0), None, Some(&blur)).restore();
+  let out = walked(b);
+  assert_eq!(programs(&out), [Fill, LayerBegin, LayerEnd, Fill, LayerBegin, LayerEnd]);
+  // Neither pane has content: each one's blur reads its capture from the
+  // scratch, a halving and a pass per axis, no first stage.
+  let sched = scheduled(&out, options(true, true, false));
+  assert_eq!(
+    sched.steps,
+    [Target, Batch(0), Capture(0), Blur(0), Composite(2), Batch(3), Capture(1), Blur(1), Composite(5)]
+  );
+  let corner = vec![Placed { atlas: 0, offset: (0, 0) }];
+  let halved = (STAGE.0 / 2, STAGE.1 / 2);
+  let stages = |from: usize| (from..from + 3).map(|atlas| Stage { atlas, size: halved, regions: corner.clone() });
+  assert_eq!(
+    sched.groups,
+    [
+      BackdropGroup { panes: vec![0], begins: vec![1], fill: false, stages: stages(0).collect() },
+      BackdropGroup { panes: vec![1], begins: vec![4], fill: false, stages: stages(3).collect() },
+    ]
+  );
+  assert_eq!(sched.groups.len(), 2, "a capture per pane");
+  assert_eq!(layer_passes(&sched.steps), 0);
+  assert_eq!(blur_passes(&sched, &out.batches, &out.layers), 6);
+  let placed = places(&sched, &out.batches, out.layers.len());
+  assert_eq!(placed, [region(2, (0, 0)), region(5, (0, 0))]);
 }
 
 #[test]

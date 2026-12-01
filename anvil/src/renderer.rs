@@ -80,7 +80,7 @@ pub(crate) use layers::rescale_composite;
 // The destination copy's read rect and the composite program's blend
 // functions, for the tests.
 #[cfg(test)]
-pub(crate) use exec::{blit_rect, layer_passes, Frame, COMPOSITE_BLEND};
+pub(crate) use exec::{blit_rect, blur_passes, layer_passes, Frame, COMPOSITE_BLEND};
 
 // The backdrop fill's rects and the color matrix's uniforms, pure
 // functions, for the tests.
@@ -164,10 +164,11 @@ impl contract::Renderer for Renderer {
 /// or a stencil clip draw; a layer's two markers are one call, its
 /// composite, and an empty layer's markers and what lies between them none),
 /// the path meshes it drew, how many meshes it tessellated, the stencil clip
-/// draws it made, the layers it drew offscreen, those of them drawn ahead
-/// of the frame they composite into (`schedule`), and their blur passes, a
-/// backdrop's fill copy among them (`blur::blur_passes`). The walk decides
-/// all eight, so the tests read the report off a walk with no GL.
+/// draws it made, the layers it drew offscreen and those of them drawn
+/// ahead of the frame they composite into (`schedule`). The walk decides
+/// these seven, so the tests read them off a walk with no GL; the layers'
+/// render passes, their blur passes and the backdrop captures are the
+/// executor's, from its schedule.
 pub(crate) fn report(walked: &walk::Walked) -> contract::DrawReport {
   contract::DrawReport {
     instances: walked.instances.len() as u32,
@@ -178,18 +179,15 @@ pub(crate) fn report(walked: &walk::Walked) -> contract::DrawReport {
     layers: walked.layers.iter().filter(|l| !l.folded && !l.rect.is_empty()).count() as u32,
     layers_ahead: walked.layers.iter().filter(|l| !l.folded && !l.rect.is_empty() && schedule::draws_ahead(l)).count()
       as u32,
-    blur_passes: walked
-      .layers
-      .iter()
-      .filter(|l| !l.folded && !l.rect.is_empty())
-      .map(|l| {
-        let (sx, sy) = l.blur.map_or((0.0, 0.0), |b| (b.sigma_x, b.sigma_y));
-        blur::blur_passes(sx, sy, l.backdrop)
-      })
-      .sum(),
+    // The executor's, from its schedule (`exec::blur_passes`, the backdrop
+    // groups' stages among them): the schedule needs the target's size,
+    // which the walk does not know.
+    blur_passes: 0,
     // The executor's, from its schedule (`exec::layer_passes`): the
     // schedule needs the atlas size, which the walk does not know.
     layer_passes: 0,
+    // The executor's, from its schedule: one per backdrop group.
+    captures: 0,
   }
 }
 

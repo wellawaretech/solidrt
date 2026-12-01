@@ -177,11 +177,15 @@ pub struct RasterRates {
   /// blend or a blur), those of them drawn ahead of the frame they
   /// composite into, the render passes the layers took (an atlas shared by
   /// the layers drawn ahead at one nesting level counts one) and the blur
-  /// passes it ran per presented frame.
+  /// render passes it ran per presented frame.
   pub renderer_layers_per_frame: f32,
   pub renderer_layers_ahead_per_frame: f32,
   pub renderer_layer_passes_per_frame: f32,
   pub renderer_blur_passes_per_frame: f32,
+  /// The resolves of the frame the backdrop layers took per presented
+  /// frame, one per group of panes captured together: a break of the
+  /// frame's render pass each.
+  pub renderer_captures_per_frame: f32,
   pub cmd_ms_per_sec: f32,
   /// The window's wall time per presented frame (ms): the span between its
   /// first and last record over the presents between them. The denominator
@@ -310,6 +314,7 @@ impl FrameHistory {
           renderer_layers_ahead_per_frame: d(first.raster.renderer_layers_ahead, last.raster.renderer_layers_ahead) / n,
           renderer_layer_passes_per_frame: d(first.raster.renderer_layer_passes, last.raster.renderer_layer_passes) / n,
           renderer_blur_passes_per_frame: d(first.raster.renderer_blur_passes, last.raster.renderer_blur_passes) / n,
+          renderer_captures_per_frame: d(first.raster.renderer_captures, last.raster.renderer_captures) / n,
           cmd_ms_per_sec: d(first.raster.cmd_micros, last.raster.cmd_micros) / 1000.0 / span_s,
           present_ms: span_s * 1000.0 / n,
         })

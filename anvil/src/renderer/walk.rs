@@ -587,6 +587,39 @@ pub struct Walked {
 }
 
 impl Walked {
+  /// The device pixels the batch at `index` may write, rounded out to whole
+  /// pixels: a quad or paint batch's instances' device boxes (`device_box`)
+  /// joined, a mesh batch's mesh bounds under its map cut to its clip.
+  /// None when a box is unbounded (a corner behind the eye), which counts
+  /// as everything. Empty for a batch that writes no color: a stencil clip
+  /// and a layer's two markers (a layer's composite writes its rect, which
+  /// `Layer::rect` holds). For the schedule's backdrop groups.
+  pub(crate) fn batch_bounds(&self, index: usize) -> Option<Box2D<i32>> {
+    let batch = &self.batches[index];
+    match batch.program {
+      BatchProgram::Clip | BatchProgram::LayerBegin | BatchProgram::LayerEnd => Some(Box2D::zero()),
+      BatchProgram::Mesh => {
+        let d = &self.mesh_draws[batch.start];
+        let [x0, y0, x1, y1] = d.clip;
+        let bounds = d.map.bounds(&d.mesh.bounds.to_rect())?;
+        let cut = bounds.intersection_unchecked(&Box2D::new(Point2D::new(x0, y0), Point2D::new(x1, y1)));
+        Some(if cut.is_empty() { Box2D::zero() } else { cut.round_out().to_i32() })
+      }
+      _ => {
+        let boxes = &self.boxes[batch.start..batch.start + batch.count];
+        let mut union: Option<Box2D<f32>> = None;
+        for b in boxes {
+          let b = (*b)?;
+          if b.is_empty() {
+            continue;
+          }
+          union = Some(union.map_or(b, |u| u.union(&b)));
+        }
+        Some(union.map_or(Box2D::zero(), |u| u.round_out().to_i32()))
+      }
+    }
+  }
+
   // Append the shape `instance` to the current batch when it can share its
   // draw, else open a new batch. `gradient`, the instance's gradient kind
   // and tile mode (None for a solid one), is a class key like the program:

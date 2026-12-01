@@ -439,9 +439,10 @@ when exactly one client is connected.
   per presented frame, count the stencil clip draws, the layers the
   renderer drew offscreen (a group fade whose draws overlap, a backdrop,
   a blend the fixed-function stage cannot express, a blur) and the blur
-  passes it ran (a backdrop's capture copy, the halvings of a large blur
-  and its two gaussian passes): a fading card whose draws overlap reads
-  one layer per frame, a frosted pane one layer and three or more passes.
+  render passes it ran (the halvings of a large blur and its two gaussian
+  passes, and a frosted pane's capture copy when the pane has content of
+  its own): a fading card whose draws overlap reads one layer per frame,
+  a frosted pane with no content one layer and two or more passes.
   `rendererLayersAhead` and `window.rendererLayersAheadPerFrame` count,
   of those layers, the ones drawn before the frame they composite into,
   so that frame's pass does not break for them: every layer but a
@@ -449,8 +450,12 @@ when exactly one client is connected.
   where it sits). `rendererLayerPasses` and
   `window.rendererLayerPassesPerFrame` count the render passes those
   layers took: the plain layers drawn ahead at one nesting level share
-  one atlas pass, a blurred layer and a backdrop take a pass each. Twelve
-  fading cards read 12 layers, 12 ahead and 1 pass.
+  one atlas pass, a blurred layer takes a pass, and a frosted pane takes
+  none unless it has content of its own (its copy's atlas pass). Twelve
+  fading cards read 12 layers, 12 ahead and 1 pass. `rendererCaptures`
+  and `window.rendererCapturesPerFrame` count the resolves of the frame
+  the backdrops took, one per group of panes captured together: each
+  breaks the frame's render pass.
   `textAtlasWidth` and
   `textAtlasHeight` are the text atlas's size in texels now (one byte a
   texel on the GPU): it grows by doubling up to a fixed side cap (4096, or

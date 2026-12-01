@@ -175,11 +175,17 @@ pub struct RasterStats {
   /// in storage of its own and each inline layer (anvil
   /// `DrawReport::layer_passes`).
   pub(crate) renderer_layer_passes: AtomicU64,
-  /// Blur passes the renderer drew for its layers across the same draws:
-  /// a backdrop layer's fill copy, each halving of a large blur's content
-  /// and each horizontal and vertical gaussian pass, not among
+  /// Blur render passes the renderer ran for its layers across the same
+  /// draws (anvil `DrawReport::blur_passes`): each halving of a large
+  /// blur's content and each horizontal and vertical gaussian pass, once
+  /// per group of backdrop panes blurred together, and the pass of the
+  /// atlas a group's captures are copied into when one is filled; not among
   /// `renderer_draw_calls`.
   pub(crate) renderer_blur_passes: AtomicU64,
+  /// The resolves of the frame the renderer's backdrop layers took across
+  /// the same draws, one per group of panes captured together: a break of
+  /// the frame's render pass each (anvil `DrawReport::captures`).
+  pub(crate) renderer_captures: AtomicU64,
   /// Submissions issued beyond one per draw by the submission budget
   /// (gl::slicing): a heavy draw cut into slices so no single submission
   /// runs past the kernel's hang timeout. 0 on a healthy desktop; climbing
@@ -311,6 +317,9 @@ pub struct RasterCounters {
   /// Blur passes the renderer drew over the same draws (see
   /// `RasterStats::renderer_blur_passes`).
   pub renderer_blur_passes: u64,
+  /// The backdrop captures over the same draws (see
+  /// `RasterStats::renderer_captures`).
+  pub renderer_captures: u64,
   /// Submissions issued beyond one per draw by the submission budget, and
   /// the raster-thread time spent waiting on their fences (see
   /// `RasterStats`).
@@ -363,6 +372,7 @@ impl RasterStats {
       renderer_layers_ahead: self.renderer_layers_ahead.load(Ordering::Relaxed),
       renderer_layer_passes: self.renderer_layer_passes.load(Ordering::Relaxed),
       renderer_blur_passes: self.renderer_blur_passes.load(Ordering::Relaxed),
+      renderer_captures: self.renderer_captures.load(Ordering::Relaxed),
       draw_slices: self.draw_slices.load(Ordering::Relaxed),
       slice_wait_micros: self.slice_wait_micros.load(Ordering::Relaxed),
       cmd_micros: self.cmd_micros.load(Ordering::Relaxed),
@@ -399,6 +409,7 @@ impl RasterStats {
       renderer_layers_ahead: AtomicU64::new(0),
       renderer_layer_passes: AtomicU64::new(0),
       renderer_blur_passes: AtomicU64::new(0),
+      renderer_captures: AtomicU64::new(0),
       draw_slices: AtomicU64::new(0),
       slice_wait_micros: AtomicU64::new(0),
       timer_queries: AtomicBool::new(false),
@@ -416,7 +427,7 @@ impl RasterStats {
   /// Sum a renderer draw's report into the cumulative counters (see
   /// `renderer_instances`, `renderer_meshes`, `renderer_tessellated`,
   /// `renderer_clips`, `renderer_layers`, `renderer_layers_ahead`,
-  /// `renderer_layer_passes`, `renderer_blur_passes`).
+  /// `renderer_layer_passes`, `renderer_blur_passes`, `renderer_captures`).
   pub(crate) fn note_draw(&self, report: DrawReport) {
     self.renderer_instances.fetch_add(report.instances as u64, Ordering::Relaxed);
     self.renderer_draw_calls.fetch_add(report.draw_calls as u64, Ordering::Relaxed);
@@ -427,6 +438,7 @@ impl RasterStats {
     self.renderer_layers_ahead.fetch_add(report.layers_ahead as u64, Ordering::Relaxed);
     self.renderer_layer_passes.fetch_add(report.layer_passes as u64, Ordering::Relaxed);
     self.renderer_blur_passes.fetch_add(report.blur_passes as u64, Ordering::Relaxed);
+    self.renderer_captures.fetch_add(report.captures as u64, Ordering::Relaxed);
   }
 
   /// The per-target counters as last published (see `targets`).

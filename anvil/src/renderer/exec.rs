@@ -33,18 +33,23 @@
 //! instead, against a blitted copy of the destination under its rect, and
 //! so does a layer with a color matrix or a blur, whose pixels first run
 //! through the blur program's passes into the pool's single-sample storages
-//! (`run_blur`). A backdrop layer starts from the target's pixels under its
-//! rect, resolved into the scratch and drawn into its storage by the blur
-//! program as a one-tap copy. Every other batch blends by its
-//! fixed-function mode (`super::blend`), set where it changes. Raster thread only, with the context current.
+//! (`run_blur`). A backdrop pane starts from the target's pixels under its
+//! rect, resolved into the scratch with the other panes of its group
+//! (`Step::Capture`): its blur stages read it there (`run_ladder`), or,
+//! for a pane with content of its own, it is drawn into the pane's region
+//! of an atlas by the blur program as a one-tap copy first. Every other
+//! batch blends by its fixed-function mode (`super::blend`), set where it
+//! changes. Raster thread only, with the context current.
 
 use super::blend::{gl_factors, shader_mode, BLEND_SOURCE_OVER};
-use super::blur::{blur_levels, gaussian_weights, halved, level_sigmas, DeviceBlur, BLUR_SIGMA_MIN, BLUR_TAPS_MAX};
+use super::blur::{
+  self, blur_levels, gaussian_weights, halved, level_sigmas, DeviceBlur, BLUR_SIGMA_MIN, BLUR_TAPS_MAX,
+};
 use super::layers::{bucket, rescale_composite, LayerPool, LayerTarget};
 use super::mesh::{gpu_slot, GpuMesh, GpuSlot, Mesh};
 use super::ramps::{RampTable, RAMP_ROWS};
 use super::record::DisplayList;
-use super::schedule::{draws_ahead, schedule, Place, Step};
+use super::schedule::{self, atlas_sizes, draws_ahead, ladder, schedule, Options, Place, Schedule, Step};
 use super::walk::MESH_VERTEX_FLOATS;
 use super::walk::{self, Batch, BatchProgram, Instance, MeshDraw, MeshVertex, PaintDraw, Projective, Walked};
 use super::walk::{ClipDraw, ClipShape};
@@ -76,6 +81,13 @@ const DRAW_AHEAD: bool = true;
 /// its own, a pass each. A switch for a device whose driver misdraws the
 /// scissored regions (okf/notes/gpu-driver-faults.md, fbo: partial clears).
 const ATLAS: bool = true;
+/// Whether the backdrop panes whose captures do not depend on each other
+/// are captured once and share their blur passes (`schedule`,
+/// `BackdropGroup`); false makes every pane a group of its own, one capture
+/// and its own passes each. The switch for a driver that misorders work
+/// across the stage storages (okf/notes/gpu-driver-faults.md, Open checks:
+/// work reordered across targets).
+const GROUP_BACKDROPS: bool = false;
 
 // The attribute locations. They must match the `layout(location = N)`
 // literals in VERTEX_COMMON, SHAPE_VERTEX and ROUNDED_VERTEX.
@@ -1716,30 +1728,49 @@ pub(crate) fn matrix_uniforms(m: &ColorMatrix) -> ([f32; 16], [f32; 4]) {
   (columns, [row(0)[4], row(1)[4], row(2)[4], row(3)[4]])
 }
 
-// Draw one blur `pass` (`BlurPass`) through `program`, its source sampled on
-// TEXTURE_UNIT by the nearest sampler of `samplers` (nearest, linear) when
-// the target rect is the source rect's size (a copy, a gaussian pass: every
-// tap at a texel center) and by the linear one for a halving (the 2x2
-// average): the destination bound with the viewport
-// over its whole storage, blending, the stencil test and the scissor off.
-// Blending is on again after; the framebuffer, the viewport and the
-// program are left for the caller's next frame (`set_frame`), the source
-// bound on TEXTURE_UNIT until the caller's next bind.
+// Draw one blur `pass` (`BlurPass`) through `program`: its destination
+// bound (`bind_blur_target`), then its quad (`blur_quad`). Blending is on
+// again after; the framebuffer, the viewport and the program are left for
+// the caller's next frame (`set_frame`), the source bound on TEXTURE_UNIT
+// until the caller's next bind.
 unsafe fn blur_pass(
   gl: &glow::Context,
   program: &BlurProgram,
   samplers: (glow::Sampler, glow::Sampler),
   pass: &BlurPass,
 ) {
-  gl.bind_framebuffer(glow::FRAMEBUFFER, Some(pass.target));
-  gl.viewport(0, 0, pass.target_size.0, pass.target_size.1);
+  bind_blur_target(gl, program, pass.target, pass.target_size);
+  blur_quad(gl, program, samplers, pass);
+  gl.enable(glow::BLEND);
+}
+
+// Bind the framebuffer `target`, a storage of `size` pixels, for blur
+// quads: the viewport over its whole storage, blending, the stencil test
+// and the scissor off, the blur program in use with its `uAlloc`. The
+// caller turns blending on again after its quads.
+unsafe fn bind_blur_target(gl: &glow::Context, program: &BlurProgram, target: glow::Framebuffer, size: (i32, i32)) {
+  gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target));
+  gl.viewport(0, 0, size.0, size.1);
   gl.disable(glow::BLEND);
   gl.disable(glow::STENCIL_TEST);
   gl.disable(glow::SCISSOR_TEST);
   gl.use_program(Some(program.program));
+  gl.uniform_2_f32(Some(&program.alloc), size.0 as f32, size.1 as f32);
+}
+
+// Draw the quad of one blur `pass` into the target `bind_blur_target`
+// bound (`pass.target`), its source sampled on TEXTURE_UNIT by the nearest
+// sampler of `samplers` (nearest, linear) when the target rect is the
+// source rect's size (a copy, a gaussian pass: every tap at a texel center)
+// and by the linear one for a halving (the 2x2 average).
+unsafe fn blur_quad(
+  gl: &glow::Context,
+  program: &BlurProgram,
+  samplers: (glow::Sampler, glow::Sampler),
+  pass: &BlurPass,
+) {
   let [x0, y0, x1, y1] = pass.target_rect.map(|v| v as f32);
   gl.uniform_4_f32(Some(&program.rect), x0, y0, x1, y1);
-  gl.uniform_2_f32(Some(&program.alloc), pass.target_size.0 as f32, pass.target_size.1 as f32);
   let (sw, sh) = (pass.source_size.0 as f32, pass.source_size.1 as f32);
   let [u0, v0, u1, v1] = pass.source_rect.map(|v| v as f32);
   gl.uniform_4_f32(Some(&program.source_rect), u0 / sw, v0 / sh, u1 / sw, v1 / sh);
@@ -1754,7 +1785,6 @@ unsafe fn blur_pass(
   gl.bind_texture(glow::TEXTURE_2D, Some(pass.source));
   gl.bind_sampler(TEXTURE_UNIT, Some(sampler));
   gl.draw_arrays(glow::TRIANGLES, 0, VERTICES_PER_QUAD);
-  gl.enable(glow::BLEND);
 }
 
 // Blur the layer `layer`, its `content` pixels complete in its texture,
@@ -1814,6 +1844,129 @@ unsafe fn run_blur(
     }
   }
   Some(current)
+}
+
+// Run the blur stages of the backdrop `group` (`schedule::BackdropGroup`)
+// that follow its filled stage (all of them when it does not fill), in the
+// order `schedule::ladder` gives: a one-tap linear halving per level, then
+// a horizontal and a vertical gaussian pass at each pane's halved sigmas.
+// Each stage takes its single-sample storages of the pool (one, and one per
+// spill), binds each once and draws a quad per pane into the pane's region,
+// reading the pane's region of the stage before: of the filled stage's
+// atlas (in `atlases`), or for the first stage of a group that does not
+// fill, the pane's capture in `scratch` at `parent`'s window coordinates
+// (`blit_rect`). Every tap clamps to the region read, which holds only the
+// pane's own pixels. A stage's storages are released once the next stage
+// has drawn. Returns the last stage's storages by spill, empty when the
+// group has no blur stage; None, every storage the stages took released,
+// when there is nothing to read (no capture, or a filled stage GL could
+// make no storage for) or GL could make no storage for a stage (the pool
+// warned). Blending is on again after; the framebuffer, the viewport and
+// the program are left for the caller's next frame.
+#[allow(clippy::too_many_arguments)]
+unsafe fn run_ladder(
+  gl: &glow::Context,
+  pool: &mut LayerPool,
+  program: &BlurProgram,
+  samplers: (glow::Sampler, glow::Sampler),
+  group: &schedule::BackdropGroup,
+  layers: &[walk::Layer],
+  parent: &Frame,
+  scratch: Option<Scratch>,
+  atlases: &[Option<LayerTarget>],
+) -> Option<Vec<LayerTarget>> {
+  let stages = if group.fill { &group.stages[1..] } else { &group.stages[..] };
+  if stages.is_empty() {
+    return Some(Vec::new());
+  }
+  let (levels, x, _) = ladder(layers[group.panes[0]].blur);
+  let content = |pane: usize| (layers[pane].rect.width(), layers[pane].rect.height());
+  // Each pane's source: the texture, its storage's size and the pane's
+  // pixels in it.
+  let mut sources: Vec<(glow::Texture, (i32, i32), [i32; 4])> = Vec::with_capacity(group.panes.len());
+  if group.fill {
+    let filled = &group.stages[0];
+    for (&pane, region) in group.panes.iter().zip(&filled.regions) {
+      let storage = atlases.get(filled.atlas + region.atlas).copied().flatten()?;
+      let (w, h) = content(pane);
+      let (ox, oy) = region.offset;
+      sources.push((storage.color, storage.size, [ox, oy, ox + w, oy + h]));
+    }
+  } else {
+    let scratch = scratch?;
+    for &pane in &group.panes {
+      let (x, y, w, h) = blit_rect(parent, layers[pane].rect);
+      sources.push((scratch.color, scratch.size, [x, y, x + w, y + h]));
+    }
+  }
+  // The storages of the stage drawn last, which the next stage reads.
+  let mut held: Vec<LayerTarget> = Vec::new();
+  for (k, stage) in (0u32..).zip(stages) {
+    // A halving, or a gaussian pass along x (when that axis has one) and
+    // then along y.
+    let direction = if k < levels {
+      None
+    } else if k == levels && x {
+      Some([1.0, 0.0])
+    } else {
+      Some([0.0, 1.0])
+    };
+    let halvings = (k + 1).min(levels);
+    let mut storages: Vec<LayerTarget> = Vec::with_capacity(stage.storages());
+    for _ in 0..stage.storages() {
+      match pool.acquire(gl, stage.size, 1) {
+        Some(storage) => storages.push(storage),
+        None => {
+          for storage in held.iter().chain(&storages) {
+            pool.release(storage);
+          }
+          gl.enable(glow::BLEND);
+          return None;
+        }
+      }
+    }
+    let mut targets = Vec::with_capacity(group.panes.len());
+    for (spill, storage) in storages.iter().enumerate() {
+      bind_blur_target(gl, program, storage.fbo, storage.size);
+      for (i, (&pane, region)) in group.panes.iter().zip(&stage.regions).enumerate() {
+        if region.atlas != spill {
+          continue;
+        }
+        let (w, h) = halved(content(pane), halvings);
+        let (ox, oy) = region.offset;
+        let weights = match (direction, layers[pane].blur) {
+          (Some(d), Some(b)) => {
+            let (sx, sy) = level_sigmas(b.sigma_x, b.sigma_y, levels);
+            gaussian_weights(if d[0] > 0.0 { sx } else { sy })
+          }
+          _ => vec![1.0],
+        };
+        let (source, source_size, source_rect) = sources[i];
+        let pass = BlurPass {
+          source,
+          source_size,
+          source_rect,
+          target: storage.fbo,
+          target_size: storage.size,
+          target_rect: [ox, oy, ox + w, oy + h],
+          clamp: None,
+          direction: direction.unwrap_or([0.0, 0.0]),
+          weights: &weights,
+        };
+        blur_quad(gl, program, samplers, &pass);
+        targets.push((i, (storage.color, storage.size, pass.target_rect)));
+      }
+    }
+    for (i, target) in targets {
+      sources[i] = target;
+    }
+    for storage in &held {
+      pool.release(storage);
+    }
+    held = storages;
+  }
+  gl.enable(glow::BLEND);
+  Some(held)
 }
 
 /// Blend by `mode`, a fixed-function one (`super::blend::gl_factors`),
@@ -2328,8 +2481,9 @@ impl Executor {
       region: false,
     };
     let gl = &self.gl;
-    // The render passes the layers took (`layer_passes`), from the schedule.
-    let passes: u32;
+    // The render passes the layers took (`layer_passes`), their blur passes
+    // (`blur_passes`) and the backdrop groups' captures, from the schedule.
+    let (passes, blur_passes_run, captures): (u32, u32, u32);
     unsafe {
       // The target bound, its viewport, every program's `uFrag` and the
       // scissor: bound, not cleared, until the layers drawn ahead are drawn
@@ -2388,15 +2542,23 @@ impl Executor {
       // The steps in their order (`schedule`): the layers drawn ahead, each
       // into its place (storage of its own, or a region of its nesting
       // level's atlas, `ATLAS`, an atlas the target's bucket in size), then
-      // the target bound and cleared, then its pass. Scheduled before the
-      // upload: a composite's texel rows are placed where its layer draws.
+      // the target bound and cleared, then its pass, the backdrop panes in
+      // their groups (`GROUP_BACKDROPS`). Scheduled before the upload: a
+      // composite's texel rows are placed where its layer's image lies.
       let atlas = if ATLAS { Some(bucket((width, height))) } else { None };
-      let steps = schedule(batches, &walked.layers, DRAW_AHEAD, atlas);
-      passes = layer_passes(&steps);
-      let mut places: Vec<Place> = vec![Place::Own; walked.layers.len()];
-      for step in &steps {
-        if let Step::Open(begin, place) = step {
-          places[batches[*begin].start] = *place;
+      let options = Options { ahead: DRAW_AHEAD, atlas, group: GROUP_BACKDROPS, target: bucket((width, height)) };
+      let sched = schedule(batches, &walked.layers, &|i| walked.batch_bounds(i), options);
+      let steps = &sched.steps;
+      passes = layer_passes(steps);
+      blur_passes_run = blur_passes(&sched, batches, &walked.layers);
+      captures = sched.groups.len() as u32;
+      let places = schedule::places(&sched, batches, walked.layers.len());
+      let sizes = atlas_sizes(&sched);
+      // Each backdrop pane's group, by layer.
+      let mut group_of: Vec<Option<usize>> = vec![None; walked.layers.len()];
+      for (g, group) in sched.groups.iter().enumerate() {
+        for &pane in &group.panes {
+          group_of[pane] = Some(g);
         }
       }
       let mut tail = Vec::new();
@@ -2421,7 +2583,7 @@ impl Executor {
           let shown = layer.blur.map_or(content, |b| halved(content, blur_levels(b.sigma_x, b.sigma_y)));
           let (alloc, offset) = match places[index] {
             Place::Own => (bucket(shown), (0, 0)),
-            Place::Region { offset, .. } => (atlas.expect("a region is placed in an atlas"), offset),
+            Place::Region { atlas: number, offset } => (sizes[number], offset),
           };
           tail.push(rescale_composite(&layer.composite, shown, alloc, offset));
           Some(instances.len() + tail.len() - 1)
@@ -2479,6 +2641,9 @@ impl Executor {
       // steps up to its close are skipped, and the images of the layers
       // drawn ahead inside it are released unused.
       let mut skipping: Option<usize> = None;
+      // Whether each backdrop group's captures are in the resolve scratch
+      // (`Step::Capture`): false where GL could make no scratch.
+      let mut captured = vec![false; sched.groups.len()];
       // Whether a layer was drawn ahead, so the target's pass starts after a
       // flush (see `Step::Target`).
       let mut drew_ahead = false;
@@ -2486,7 +2651,7 @@ impl Executor {
       // a close (its finish and blur passes) and a destination copy's
       // scratch leave it dirty, and a composite binds its frame again.
       let mut dirty = false;
-      for &step in &steps {
+      for &step in steps {
         if let Some(skipped) = skipping {
           match step {
             Step::Close(end, _) if batches[end].start == skipped => skipping = None,
@@ -2551,6 +2716,77 @@ impl Executor {
             }
             continue;
           }
+          Step::Capture(g) => {
+            // The parent's pixels under every pane of the group, resolved
+            // into the scratch at the parent's window coordinates, back to
+            // back: the parent's pass breaks once for them. A pane reads
+            // only its own rect (`schedule`), and the rects lie inside the
+            // target, so each blit stays inside both framebuffers. Without a
+            // scratch (warned once) the group captures nothing.
+            if mesh_bound {
+              gl.bind_vertex_array(Some(self.vao));
+              gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.instances));
+              mesh_bound = false;
+            }
+            let parent = *frames.last().expect("the target's frame is at the bottom of the stack");
+            if let Some(scratch) = self.scratch.ensure(gl, (width, height)) {
+              for &pane in &sched.groups[g].panes {
+                resolve_region(gl, &parent, walked.layers[pane].rect, &scratch, scissor.is_some());
+              }
+              captured[g] = true;
+            }
+            dirty = true;
+            continue;
+          }
+          Step::Blur(g) => {
+            let group = &sched.groups[g];
+            if mesh_bound {
+              gl.bind_vertex_array(Some(self.vao));
+              gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.instances));
+              mesh_bound = false;
+            }
+            let parent = *frames.last().expect("the target's frame is at the bottom of the stack");
+            let samplers = self.pass_samplers();
+            let scratch = if captured[g] { self.scratch.current } else { None };
+            let ran =
+              run_ladder(gl, &mut self.layers, &self.blur, samplers, group, &walked.layers, &parent, scratch, &atlases);
+            match ran {
+              Some(last) => {
+                if let (Some(stage), false) = (group.stages.last(), last.is_empty()) {
+                  let (levels, _, _) = ladder(walked.layers[group.panes[0]].blur);
+                  for (spill, storage) in last.into_iter().enumerate() {
+                    let number = stage.atlas + spill;
+                    if atlases.len() <= number {
+                      atlases.resize(number + 1, None);
+                    }
+                    atlases[number] = Some(storage);
+                  }
+                  for (&pane, region) in group.panes.iter().zip(&stage.regions) {
+                    let rect = walked.layers[pane].rect;
+                    let shown = halved((rect.width(), rect.height()), levels);
+                    let place = Place::Region { atlas: stage.atlas + region.atlas, offset: region.offset };
+                    let storage = atlases[stage.atlas + region.atlas].expect("a stage's storage was taken");
+                    images[pane] = Some((storage, shown, place));
+                  }
+                }
+              }
+              // GL could make no storage for a stage (the pool warned), or
+              // nothing was captured to blur: the panes do not draw.
+              None => {
+                for &pane in &group.panes {
+                  images[pane] = None;
+                }
+              }
+            }
+            gl.bind_sampler(TEXTURE_UNIT, None);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            // The Adreno 610 entry of okf/notes/gpu-driver-faults.md (Our
+            // finds; `Step::Target`): the parent's pass resumes right after
+            // the group's passes, so they are flushed first.
+            gl.flush();
+            dirty = true;
+            continue;
+          }
           Step::Open(begin, place) => {
             let layer = &walked.layers[batches[begin].start];
             let content = (layer.rect.width(), layer.rect.height());
@@ -2587,31 +2823,33 @@ impl Executor {
               region: matches!(place, Place::Region { .. }),
             };
             frames.push(frame);
-            // A backdrop layer starts from the parent's pixels under its rect:
-            // resolved into the scratch at the parent's window coordinates,
-            // then drawn into the storage's bottom-left corner by the blur
-            // program as a one-tap copy (a blit cannot write a multisampled
-            // storage under GLES 3.0). Without a scratch (warned once) it
-            // starts transparent. It is never drawn ahead (`schedule`), so
-            // its parent is the frame drawing now.
-            let mut filled = false;
+            // A backdrop pane, a region of its group's first stage, starts
+            // from its capture (`Step::Capture`): the parent's pixels under
+            // its rect, in the scratch at the parent's window coordinates,
+            // drawn into the region by the blur program as a one-tap copy (a
+            // blit cannot write a multisampled storage under GLES 3.0).
+            // Without a capture (no scratch, warned once) it starts
+            // transparent, as its atlas was cleared. It is drawn where it
+            // sits (`schedule`), so its parent is the frame drawing now.
             if layer.backdrop {
-              if mesh_bound {
-                gl.bind_vertex_array(Some(self.vao));
-                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.instances));
-                mesh_bound = false;
-              }
-              let samplers = self.pass_samplers();
-              if let Some(scratch) = self.scratch.ensure(gl, (width, height)) {
-                resolve_region(gl, &parent, layer.rect, &scratch, scissor.is_some());
-                let (source_rect, target_rect) = fill_rects(&parent, layer.rect);
+              debug_assert!(frame.region, "a backdrop pane draws into a region of its group's first stage");
+              let scratch = group_of[batches[begin].start].filter(|&g| captured[g]).and(self.scratch.current);
+              if let Some(scratch) = scratch {
+                if mesh_bound {
+                  gl.bind_vertex_array(Some(self.vao));
+                  gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.instances));
+                  mesh_bound = false;
+                }
+                let samplers = self.pass_samplers();
+                let (source_rect, [x0, y0, x1, y1]) = fill_rects(&parent, layer.rect);
+                let (ox, oy) = offset;
                 let pass = BlurPass {
                   source: scratch.color,
                   source_size: scratch.size,
                   source_rect,
                   target: storage.fbo,
                   target_size: storage.size,
-                  target_rect,
+                  target_rect: [x0 + ox, y0 + oy, x1 + ox, y1 + oy],
                   clamp: None,
                   direction: [0.0, 0.0],
                   weights: &[1.0],
@@ -2619,16 +2857,14 @@ impl Executor {
                 blur_pass(gl, &self.blur, samplers, &pass);
                 gl.bind_sampler(TEXTURE_UNIT, None);
                 gl.bind_texture(glow::TEXTURE_2D, None);
-                filled = true;
               }
             }
             // Unscissored (`set_frame`) in storage of its own; the layer's
-            // stencil clips count up from 0 again. A filled backdrop keeps
-            // its color. A region is scissored to itself and was cleared
-            // with its atlas.
+            // stencil clips count up from 0 again. A region is scissored to
+            // itself and was cleared with its atlas.
             in_use = Some(self.set_frame(&frame, (width, height), scissor));
             if !frame.region {
-              clear_frame(gl, !filled);
+              clear_frame(gl, true);
             }
             dirty = false;
             continue;
@@ -2713,7 +2949,11 @@ impl Executor {
             }
             // The composite's rows were placed in this storage before the
             // upload: the layer's own bucket, or the atlas.
-            debug_assert_eq!(image.size, if place == Place::Own { bucket(shown) } else { atlas.unwrap_or(image.size) });
+            let alloc = match place {
+              Place::Own => bucket(shown),
+              Place::Region { atlas: number, .. } => sizes[number],
+            };
+            debug_assert_eq!(image.size, alloc);
             if let Some(scratch) = &backdrop {
               resolve_region(gl, &parent, layer.rect, scratch, scissor.is_some());
             }
@@ -2926,7 +3166,7 @@ impl Executor {
     }
     // The framebuffer stays bound as the target: the callers in
     // gl/draw.rs restore their own.
-    Ok(DrawReport { layer_passes: passes, ..super::report(&walked) })
+    Ok(DrawReport { layer_passes: passes, blur_passes: blur_passes_run, captures, ..super::report(&walked) })
   }
 
   // Render into `frame` from here on: its framebuffer bound, the viewport
@@ -3279,6 +3519,25 @@ fn clip_test(clip: &ClipDraw) -> ((u32, u8, u32), Cover<'_>) {
 /// each atlas and each layer in storage of its own, drawn ahead or inline.
 pub(crate) fn layer_passes(steps: &[Step]) -> u32 {
   steps.iter().filter(|s| matches!(s, Step::AtlasBegin { .. } | Step::Open(_, Place::Own))).count() as u32
+}
+
+/// The blur render passes a draw's schedule `s` runs, over the `batches`
+/// and `layers` it was made from: each stage of a backdrop group, one per
+/// storage it takes (its filled stage among them, the fill copies drawn in
+/// that atlas's pass), and each pass of a blurred layer in storage of its
+/// own (`blur::blur_passes`).
+pub(crate) fn blur_passes(s: &Schedule, batches: &[Batch], layers: &[walk::Layer]) -> u32 {
+  let groups: usize = s.groups.iter().flat_map(|g| g.stages.iter()).map(|stage| stage.storages()).sum();
+  let own: u32 = s
+    .steps
+    .iter()
+    .filter_map(|step| match *step {
+      Step::Open(begin, Place::Own) => layers[batches[begin].start].blur,
+      _ => None,
+    })
+    .map(|b| blur::blur_passes(b.sigma_x, b.sigma_y, false))
+    .sum();
+  groups as u32 + own
 }
 
 fn instance_bytes(instances: &[Instance]) -> &[u8] {

@@ -9,7 +9,9 @@ use crate::prelude::*;
 use crate::renderer::blend::BLEND_SOURCE_OVER;
 use crate::renderer::blur::{blur_levels, blur_passes, gaussian_weights, halved, DeviceBlur, BLUR_SIGMA_MIN};
 use crate::renderer::ramps::RampTable;
+use crate::renderer::schedule::{schedule, Options, Schedule};
 use crate::renderer::walk::{walk, BatchProgram, Walked};
+use crate::renderer::{blur_passes as scheduled_blur_passes, layer_passes};
 use crate::renderer::{clamp_rect, fill_rects, matrix_uniforms, report, Frame, COMPOSITE_BLEND};
 use crate::{BlendMode, ClipOperation, Color, ColorFilter, ColorMatrix, DisplayListBuilder, ISize, ImageFilter};
 use crate::{Matrix, Paint, Point, Rect, Size, TileMode};
@@ -72,6 +74,21 @@ fn programs(out: &Walked) -> Vec<BatchProgram> {
   out.batches.iter().map(|b| b.program).collect()
 }
 
+// The schedule the executor makes of `out`: layers drawn ahead, atlases
+// and every stage at the target's size, every backdrop pane a group of its
+// own.
+fn scheduled(out: &Walked) -> Schedule {
+  let target = (TARGET as i32, TARGET as i32);
+  let options = Options { ahead: true, atlas: Some(target), group: false, target };
+  schedule(&out.batches, &out.layers, &|i| out.batch_bounds(i), options)
+}
+
+// The blur render passes the executor runs for `out` (exec.rs
+// `blur_passes`).
+fn blur_render_passes(out: &Walked) -> u32 {
+  scheduled_blur_passes(&scheduled(out), &out.batches, &out.layers)
+}
+
 // Brightness BRIGHTNESS on the color channels, plus OFFSET, alpha kept,
 // and GREEN_INTO_RED of green into red.
 fn known_matrix() -> ColorMatrix {
@@ -126,9 +143,15 @@ fn a_backdrop_layer_takes_its_bounds_under_the_map_and_the_clip() {
   assert!(layer.composite.color.iter().all(|c| near(*c, HALF)), "{:?}", layer.composite.color);
   let r = report(&out);
   assert_eq!(r.layers, 1);
-  assert_eq!(r.blur_passes, blur_passes(SIGMA * SCALE_X, SIGMA * SCALE_Y, true));
-  // The fill copy, a halving (4.5 > 4), and a pass per axis.
-  assert_eq!(r.blur_passes, 4);
+  // The pane has no content: its blur reads its capture, no fill copy. A
+  // halving (4.5 > 4) and a pass per axis, as a layer's blur of its own
+  // runs them; no layer pass, one capture.
+  let sched = scheduled(&out);
+  assert_eq!(blur_render_passes(&out), blur_passes(SIGMA * SCALE_X, SIGMA * SCALE_Y, false));
+  assert_eq!(blur_render_passes(&out), 3);
+  assert_eq!(layer_passes(&sched.steps), 0);
+  assert_eq!(sched.groups.len(), 1);
+  assert!(!sched.groups[0].fill);
 }
 
 #[test]
@@ -160,7 +183,7 @@ fn a_blur_inflates_the_layer_by_its_reach() {
   assert_eq!(layer.blur.map(|b| b.tile), Some(TileMode::Decal));
   assert_eq!(layer.clamp, None);
   // No halving at sigma 2, a pass per axis.
-  assert_eq!(report(&decal).blur_passes, 2);
+  assert_eq!(blur_render_passes(&decal), 2);
   // A clamp blur is inflated alike and clamps its first pass to the content.
   let clamp = draw(TileMode::Clamp);
   assert_eq!(clamp.layers[0].rect, ibox(24, 24, 52, 56));
@@ -188,7 +211,7 @@ fn a_blur_below_the_minimum_sigma_draws_no_blur() {
   let layer = &faded.layers[0];
   assert!(layer.blur.is_none() && !layer.folded);
   assert_eq!(layer.rect, ibox(10, 10, 40, 40), "no reach without a blur");
-  assert_eq!(report(&faded).blur_passes, 0);
+  assert_eq!(blur_render_passes(&faded), 0);
 }
 
 #[test]
@@ -205,7 +228,12 @@ fn a_backdrop_behind_the_eye_takes_the_clip_box() {
   assert_eq!(out.layers.len(), 1);
   assert!(out.layers[0].backdrop);
   assert_eq!(out.layers[0].rect, ibox(10, 10, 60, 60));
-  assert_eq!(report(&out).blur_passes, 1, "the fill copy alone");
+  // No blur stage reads the capture: the pane's region is filled from it,
+  // the atlas's pass alone, which is a layer pass too.
+  let sched = scheduled(&out);
+  assert!(sched.groups[0].fill);
+  assert_eq!(blur_render_passes(&out), 1, "the fill copy alone");
+  assert_eq!(layer_passes(&sched.steps), 1);
 }
 
 #[test]
