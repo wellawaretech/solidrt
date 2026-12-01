@@ -144,7 +144,6 @@ androidComponents {
 }
 
 dependencies {
-    implementation fileTree(include: ['*.jar'], dir: 'libs')
     // FileProvider and ShareCompat for the share sheet (SolidRTActivity.share):
     // the provider serves a file in app storage to the target app. The base
     // the other Android libraries the platform features need build on; in

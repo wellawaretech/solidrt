@@ -183,7 +183,8 @@ puts the result into `runtime/dist/`, in the layout that sol reads:
 dist/<platform>/solidrt-go, solidrt     platform: linux-x64-gnu, linux-arm64-gnu,
                                         darwin-arm64, win32-x64-msvc (the npm
                                         platform package name, not the Rust triple)
-dist/android/<abi>/libmain.so           the player .so, with libSDL3.so, libimpeller.so
+dist/android/<abi>/libmain.so           the player .so, with libSDL3.so (and
+                                        libc++_shared.so when a staged lib links it)
 dist/android-runtime/<abi>/libmain.so   the runtime .so, the same beside it
 dist/fonts.txt                          the aliases of the program's font set, one per
                                         line (`solidrt --fonts`), written by the host goals
@@ -457,8 +458,7 @@ The build flags are the flags of the stock program
 
 The build strips the Android libraries at all profiles, because the APK
 contains the folder, and sol puts the libraries into the APK as they are.
-The player `.so` goes from 70 MB to 52 MB, and the prebuilt impeller goes
-from 228 MB to 7 MB. The symbols stay in `target/` for ndk-stack.
+The player `.so` goes from 70 MB to 52 MB. The symbols stay in `target/` for ndk-stack.
 
 The capabilities are not flags. They are the cargo features of lattice,
 which you select in the `Cargo.toml` of the runtime. The usual line that

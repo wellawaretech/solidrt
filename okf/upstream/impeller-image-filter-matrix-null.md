@@ -10,6 +10,9 @@ link:
 
 # ImageFilter::new_matrix asserts on Impeller's by-design null for identity
 
+Moot for SolidRT since 2026-11: SolidRT no longer links Impeller (its own
+renderer, anvil, draws the 2D content).
+
 `ImageFilter::new_matrix(&Matrix::identity(), ...)` panics inside impellers
 0.4.2 (`assertion failed: !result.is_null()`, lib.rs:2090). The fault split,
 traced through the engine source at the pinned SHA:

@@ -594,6 +594,8 @@ Layering:
   to Impeller as RGBA8888. Cube maps skip adoption because they are
   sampler-only; compressed textures are sampler-only too and do not skip
   it. Nothing has gone wrong, and nothing was tested that would show it.
+  (2026-12-01: moot. Impeller is gone; anvil adopts a 2D GL texture of
+  any format and only samples it, so no format is described wrongly.)
 
 Duplication:
 
@@ -989,6 +991,8 @@ alone:
   JavaScript libraries the built-in apps bundle. Identical texts print
   once. About 2.1 MB, of which 1.3 MB is the Flutter engine's license
   file, which is what the Impeller prebuilt names as its license.
+  (Impeller left the table and `third-party-licenses/` with the own
+  renderer, 2026-11; ANGLE and libc++ remain there.)
 - The dist goals run it (`stage-notices` in `lattice/Makefile`), the
   seven platform packages list the file, the release workflow uploads
   it. Generated, so gitignored like the binaries.

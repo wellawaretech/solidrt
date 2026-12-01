@@ -1,12 +1,15 @@
 ---
 title: Impeller wrapped targets clear; EGL buffer age facts per stack
-description: Impeller never loads a wrapped FBO's existing content (every wrap_fbo draw starts cleared), so partial redraw must compose offscreen and blit; buffer-age and damage-extension availability as measured per stack.
+description: EGL buffer-age and damage-extension availability as measured per stack (Mesa Intel, Mali-T860), and how the raster thread queries the age; plus the dated Impeller fact that a wrapped FBO always started cleared.
 created: 2026-09-02
 ---
 
 # Impeller wrapped targets clear; EGL buffer age facts per stack
 
-Measured by `alloy/examples/partial_repaint_probe.rs` (kept runnable) for
+Dated: SolidRT has drawn through its own renderer, anvil, since 2026-11;
+the Impeller facts here are history.
+
+Measured by a probe (since removed) for
 [partial-repaint](../done/partial-repaint.md); true independent of that
 work.
 

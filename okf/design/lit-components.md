@@ -85,8 +85,8 @@ No threshold bloom: the UI frame is 8-bit and white text would glow.
 
 - **No controls rendered in 3D.** Text lives in the rendertree (labels,
   TextInput, IME, selection, the editor), a scene is a cleared HDR target
-  that gives up partial repaint and demand-driven frames, Impeller's vector
-  shapes and text are sharper at 1x than rasterized meshes, and layout, hit
+  that gives up partial repaint and demand-driven frames, the renderer's
+  vector shapes and text are sharper at 1x than rasterized meshes, and layout, hit
   testing and focus would have to be mirrored into mesh transforms. Real 3D
   belongs in a few opt-in components on @solidrt/3d (a cover flow, a dial, a
   hero object, device-tilt parallax), one scene per screen, in a package on
@@ -139,10 +139,15 @@ declared by Window.
 
 ## Readability under light
 
-The sheen lifts the faces text sits on and Impeller renders light-on-dark
-text thin (glyph coverage composites in nonlinear sRGB). On dark palettes the
-prototype starts regular text a weight step heavier (500), lifts muted text
-to about 7:1 or better on every surface, and keeps text at 13px or larger.
+The sheen lifts the faces text sits on, and light-on-dark text reads thin
+when glyph coverage composites in nonlinear sRGB, as it did under Impeller.
+The glyph pass now blends coverage with DirectWrite's grayscale recipe (an
+enhanced-contrast boost and a gamma correction, `CoverageMode::DirectWrite`
+in anvil/src/glyphs.rs, the default policy), which is why the default
+weight went back to regular (okf/done/dpi-aware-default-font-weight.md).
+On dark palettes the prototype starts regular text a weight step heavier
+(500), lifts muted text to about 7:1 or better on every surface, and keeps
+text at 13px or larger.
 The window finish must not crush contrast: no contrast grade, a vignette
 capped so corners keep at least 85% of their light, one strength (default
 about 40%) scaling every layer, and a phosphor halo that adds light only

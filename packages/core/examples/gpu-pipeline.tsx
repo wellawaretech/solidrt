@@ -29,8 +29,8 @@ let VERTEX = glsl`
 
     // Standard right-handed camera at the origin looking down -z, perspective
     // near 1 far 10. Clip y is negated: the target's memory row 0 is clip
-    // y = -1, and Impeller samples row 0 as the top, so camera-up needs the
-    // flip to be displayed up. With this textbook rig the CCW-outward mesh
+    // y = -1, and the renderer samples row 0 as the top, so camera-up needs
+    // the flip to be displayed up. With this textbook rig the CCW-outward mesh
     // winds counter-clockwise AS DISPLAYED on its camera-facing faces -
     // exactly the front-face rule cull: "back" tests against.
     float w = -p.z;

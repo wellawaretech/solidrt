@@ -63,6 +63,6 @@ probe rows. Sequence: 1 first (it also improves greedy), then 2.
 
 ## Not here
 
-Word-spacing caps or letter-spacing tracking to hide loose lines: no
-Impeller support for tracking, and a slack cap only trades a loose line for
-a ragged one. Column width is the app's lever meanwhile.
+Word-spacing caps or letter-spacing tracking to hide loose lines: tracking
+one line changes its texture against its neighbours, and a slack cap only
+trades a loose line for a ragged one. Column width is the app's lever meanwhile.

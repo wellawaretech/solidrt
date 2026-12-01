@@ -49,15 +49,15 @@
 // The pixel contract. Three facts hold for every texture and target:
 //
 // - Clip space is y-down. `gl_Position` y = -1 is the top of the target, +1
-//   the bottom (GL's row 0 is clip y = -1, and Impeller samples row 0 as the
-//   top). A vertex stage carrying camera-up geometry must negate y, or fold
+//   the bottom (GL's row 0 is clip y = -1, and the renderer samples row 0 as
+//   the top). A vertex stage carrying camera-up geometry must negate y, or fold
 //   the flip into its projection, or it draws upside down: Vulkan's
 //   convention, not desktop GL's. The fragment path absorbs the same flip
 //   already, so `vUV` is 0..1 with top-left origin and a fragment-only shader
 //   never sees it.
 // - Color is premultiplied alpha. A target's RGB is expected already
 //   multiplied by its A - `vec4(rgb * a, a)`, not `vec4(rgb, a)`, which
-//   composites as opaque. That is what Impeller composites and what
+//   composites as opaque. That is what the renderer composites and what
 //   `<texture blendMode>` blends; `clearColor` is premultiplied too, so the
 //   default transparent black needs no thought.
 // - Values are non-linear RGBA8, with no color-space concept. Every texture

@@ -133,13 +133,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   paths, full clips, layers and effects, and parity. The end state draws text
   and generator shaders straight into the frame and keeps offscreen passes
   only where a pass reads its own input.
-- **[The partial-repaint patch on the mover probes is a third of the window](plans/repaint-patch-union.md)** [2026-11-18]
-  On the dense and sparse mover probes the window's repaint patch reaches from
-  the mover's older left edge to the window's right edge and from the top of
-  the window to the mover's bottom, about 410,000 device pixels for a 20 px
-  mover, under Impeller and anvil alike; the route's union of this frame's
-  damage with the ring of the last age-1 frames' damage is the suspect, in
-  particular a fold of an empty rect with a non-zero origin.
 - **[Spatial audio - emitter and listener nodes on the spatial core](plans/spatial-audio-emitters.md)** [2026-08-30]
   A playback bound to a spatial node (or a fixed position) and heard by a
   listener (a node, or a target's view - the camera), the core writing its
@@ -362,12 +355,6 @@ Shaped, not started.
   steps, and what fails the review today is the banner (the runner's SolidRT
   logo, without the app's name, on every packed app) plus the bundle,
   32/64-bit and 16 KB rules the AAB work has to meet.
-- **[ANGLE textures and teardown crash](backlog/angle-cross-context-impeller-textures.md)** [2026-07-27]
-  "The two Windows client killers (a snapshot boundary's cross-context texture
-  blacking the window under ANGLE, and the engine-restart GL teardown race)
-  are both fixed by the single-context + raster-thread architecture; stage 2
-  non-blocking creates/readbacks and an unexplained two-client dev-query
-  timeout remain."
 - **[Present-fence pacing on ANGLE (never-blocking waits)](backlog/angle-present-fence-pacing.md)** [2026-08-04]
   ANGLE/D3D11's glClientWaitSync returns immediately instead of blocking, so
   depth-capped present pacing degrades to check-and-proceed there; a
@@ -470,10 +457,10 @@ Shaped, not started.
   needs per-demo identity derived from the slug.
 - **[Desktop MSAA at 8x](backlog/desktop-msaa-8x.md)** [2026-08-27]
   Edges are quantised to 4 coverage levels (4x MSAA on every rig
-  rasterization; Impeller GL has no analytic AA), which reads as slight
-  jaggies on thick diagonal strokes at 1x; desktop could run the offscreen rig
-  at 8x (one constant, already clamped to GL_MAX_SAMPLES) while Android must
-  stay at 4x. Parked 2026-08-27.
+  rasterization; anvil's path meshes have no analytic AA), which reads as
+  slight jaggies on thick diagonal strokes at 1x; desktop could run the
+  offscreen rig at 8x (one constant, already clamped to GL_MAX_SAMPLES) while
+  Android must stay at 4x. Parked 2026-08-27.
 - **[Widget-style desktop windows](backlog/desktop-widget-window.md)** [2026-10-19]
   An app cannot make its window transparent, undecorated or always on top, or
   mark a drag-to-move region, so a desktop widget (a character, a clock, a
@@ -648,7 +635,7 @@ Shaped, not started.
   icon.svg, so a derived icon.png is checked in and every app must maintain
   one by hand; the runtime can rasterize it itself via captureSnapshot +
   encodeImage.
-- **[iOS port readiness](backlog/ios-port-readiness.md)** [2026-09-10]
+- **[iOS port readiness](backlog/ios-target.md)** [2026-09-10]
   The app-facing contracts are designed so an iOS port changes no app code;
   this lists what the port itself still has to supply behind them (the suspend
   hold, the launch fact's source, no GPU work in the background), so nothing
@@ -773,10 +760,10 @@ Shaped, not started.
   packing.
 - **[Apply SVG clipPath in parseSvg](backlog/parse-svg-clip-path.md)** [2026-11-01]
   parseSvg drops clipPath (usvg resolves it, forge never reads it) and the
-  render tree has no path clip at all (Impeller's clip_path is never called,
-  overflow clips need a layout box); add a generic clipPath prop on view,
-  detached view and detached path in alloy, emit per-draw clips from forge in
-  flat mode, and carry the same field on groups once tree mode lands.
+  render tree has no path clip at all (the renderer has no path clip, overflow
+  clips need a layout box); add a generic clipPath prop on view, detached view
+  and detached path in alloy, emit per-draw clips from forge in flat mode, and
+  carry the same field on groups once tree mode lands.
 - **[parseSvg tree output](backlog/parse-svg-tree.md)** [2026-08-28]
   parseSvg flattens usvg's group tree into one draw list, losing group ids,
   group opacity and group transforms; add an opt-in tree output (groups with
@@ -1022,10 +1009,11 @@ Shaped, not started.
   per-line mechanism.
 - **[Center single-line labels by their cap band](backlog/text-label-centering.md)** [2026-09-27]
   Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px
-  base, 0 at 14px), because Impeller splits line leading in proportion to
-  ascent and descent and the baseline snaps to whole pixels; a half-leading
-  placement only moves the error around, so the candidate is cap-band
-  centering, to be simulated before it is built.
+  base, 0 at 14px), because the line leading splits in proportion to ascent
+  and descent (the split Impeller had, kept by the own shaper) and the
+  baseline snaps to whole pixels; a half-leading placement only moves the
+  error around, so the candidate is cap-band centering, to be simulated before
+  it is built.
 - **[Hyphenation and optimal-fit line breaking](backlog/text-line-breaking-quality.md)** [2026-08-17]
   Justified narrow columns show lines with huge word gaps when the next word
   is long, and textWrap="pretty" only rescues a lone last word; TeX solves
@@ -1051,7 +1039,9 @@ Shaped, not started.
 - **[No way to tile or repeat a texture](backlog/texture-tile-mode.md)** [2026-08-14]
   Textures always blit once into their destination rect, so a repeating
   background has to be faked with one element per tile or a shader bake;
-  Impeller already exposes wrap-mode addressing that would make it a prop.
+  anvil's image paint source already takes per-axis tile modes, but clamps
+  every mode other than clamp today; implementing repeat there would make it a
+  prop.
 - **[Zero-copy texture upload leases](backlog/texture-upload-leases.md)** [2026-09-12]
   The remaining half of the staging work - the raster thread now uploads
   through mapped pixel-unpack buffers, but the pixels are still memcpy'd into
@@ -1645,6 +1635,12 @@ Finished, kept for the reasoning.
   adds Opus audio from WebM, with the sink position correcting the clock
   anchor instead of selecting frames. Decided 2026-09-12, reversing the
   2026-08-12 rejection; the texture pipeline keeps every non-fullscreen use.
+- **[ANGLE textures and teardown crash](done/angle-cross-context-impeller-textures.md)** [2026-12-01]
+  "The two Windows client killers (a snapshot boundary's cross-context texture
+  blacking the window under ANGLE, and the engine-restart GL teardown race)
+  are both fixed by the single-context + raster-thread architecture; stage 2
+  moved to its own backlog item and the two-client query timeout closed
+  unreproduced."
 - **[Animation core - clip sampling and blending as a producer into the spatial arena](done/animation-core.md)** [2026-09-03]
   There is no animation system; per-frame clip sampling is O(animated nodes)
   interpreted work and skinning is O(vertices), both below the interpreter
@@ -2951,6 +2947,14 @@ Finished, kept for the reasoning.
   changes (a write inside stops at the frozen node as a stale mark and notes
   no damage), the unfreeze repaints only what changed, and snapshot-no-aa
   splits into its own antialias prop.
+- **[The partial-repaint patch on the mover probes is a third of the window](done/repaint-patch-union.md)** [2026-11-18]
+  On the mover probes the window's repaint patch reached from the mover's old
+  left edge to the window's right edge and from the top of the window to the
+  mover's bottom, under Impeller and anvil alike; the route's union was sound,
+  and the partner rect was the dev session's badge overlay at the top right,
+  unioned into every frame's damage because the overlay was blended over the
+  whole frame. Fixed 2026-11-26: the overlay draws only inside the frame's
+  patch, and a changed overlay folds its own rectangle in.
 - **[Keep a path's mesh on the GPU across frames](done/retained-mesh-buffers.md)** [2026-11-19]
   anvil transforms and uploads every cached path mesh on every frame (about 10
   ms of raster thread per frame for thirty 64-point strokes on the armv7 TV,
@@ -3826,9 +3830,9 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   centered on baseline + underlinePosition, and the C API exposes no underline
   metrics - with the shipped Notos' numbers.
 - **[Impeller wrapped targets clear; EGL buffer age facts per stack](notes/impeller-wrapped-targets-and-buffer-age.md)** [2026-09-02]
-  Impeller never loads a wrapped FBO's existing content (every wrap_fbo draw
-  starts cleared), so partial redraw must compose offscreen and blit;
-  buffer-age and damage-extension availability as measured per stack.
+  EGL buffer-age and damage-extension availability as measured per stack (Mesa
+  Intel, Mali-T860), and how the raster thread queries the age; plus the dated
+  Impeller fact that a wrapped FBO always started cleared.
 - **[Input map design - actions between devices and controls](notes/input-map-design.md)** [2026-09-07]
   The decisions behind core's input map (createInputMap, createAxes, the
   devices and the pointer feed), each against Godot's InputMap and Unity's

@@ -117,8 +117,8 @@ Same encoding, same runner-side section reader; only the locator differs.
 
 - Packed GL libraries (trailer kind 3): on macOS the runner now points
   SDL at the extracted ANGLE dylibs through `SDL_EGL_LIBRARY` /
-  `SDL_OPENGL_LIBRARY` (`lattice/src/gl_libs.rs`), and Impeller is linked
-  statically on macOS (`alloy/Cargo.toml`), so a packed executable is
+  `SDL_OPENGL_LIBRARY` (`lattice/src/gl_libs.rs`), and the 2D renderer
+  (anvil) is Rust inside the binary, so a packed executable is
   self-contained apart from the signature problem above.
 - `okf/backlog/app-icons.md` stage 3 (packed-app icons) touches the same
   container: an icon in a Mach-O/PE lives in the app bundle plist or PE

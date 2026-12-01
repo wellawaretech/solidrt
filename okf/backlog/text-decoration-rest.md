@@ -18,11 +18,10 @@ it looks like when hit:
   underline's thickness. `textDecoration` becomes a space-separated list as
   in CSS (`"underline line-through"`).
 - A decoration in a color other than the text's: `textDecorationColor`,
-  one more override on text and span; Impeller's paragraph path takes a
-  Color already.
-- Dashed, dotted, wavy, double: free on the Impeller paragraph path
-  (`TextDecorationStyle`); the owned path draws them itself (dashes and
-  dots as rects, wavy as a path, double as two rects). Wavy is the
+  one more override on text and span; the owned path draws the decoration
+  as a rect, which takes any color.
+- Dashed, dotted, wavy, double: the owned path draws them itself (dashes
+  and dots as rects, wavy as a path, double as two rects). Wavy is the
   spell-check idiom, otherwise rare in apps.
 
 Not in scope: skip-ink (needs glyph outlines; a documented limitation).

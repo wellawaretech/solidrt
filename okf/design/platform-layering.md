@@ -420,7 +420,7 @@ What the set says:
   of SDL.
 - **C. Merge alloy and forge behind a `window` feature.** One placement
   question, enforced by the compiler, but one very large crate (iroh,
-  sqlite and the codecs with Impeller and ANGLE), worse incremental builds,
+  sqlite and the codecs with the renderer and ANGLE), worse incremental builds,
   `cargo test -p` granularity lost, and still no single platform boundary.
 
 ## Migration

@@ -32,7 +32,7 @@ Order-dependent, the big one:
   `(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)` straight. The GL call is equally
   trivial; what defers it is correctness: it needs sorted geometry (which the
   pipeline API has no story for) and an answer to straight-vs-premultiplied
-  against how Impeller composites the target. Tracked as the remaining
+  against how the renderer composites the target. Tracked as the remaining
   blending piece in [gpu-alpha-translucency](../done/gpu-alpha-translucency.md);
   do not add the mode without deciding those two. The premultiplied half now
   has a first step that costs nothing: document the target pixel contract

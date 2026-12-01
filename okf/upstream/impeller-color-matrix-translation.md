@@ -10,6 +10,9 @@ link:
 
 # ImpellerColorMatrix translation column is normalized, not 0..255
 
+Moot for SolidRT since 2026-11: SolidRT no longer links Impeller (its own
+renderer, anvil, draws the 2D content).
+
 `ImpellerColorMatrix` documents (impeller.h, surfaced verbatim in the
 impellers crate's sys docs): "The translation column (m[4], m[9], m[14],
 m[19]) must be specified in non-normalized 8-bit unsigned integer space (0

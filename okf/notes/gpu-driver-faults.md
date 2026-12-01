@@ -172,7 +172,7 @@ What we use, and where. "Not used yet" names what a step may add.
 - ours | threads | Textures shared across contexts black the window, and a
   teardown racing a GL call crashes | ANGLE over D3D11 | one context on the
   raster thread (`alloy/src/raster/mod.rs`;
-  okf/backlog/angle-cross-context-impeller-textures.md).
+  okf/done/angle-cross-context-impeller-textures.md).
 - ours | threads | Destroying a context after it was released from its
   thread faults (by `eglDestroyContext` or the driver's exit handler); so
   does destroying a context lost to a reset | NVIDIA proprietary, Wayland

@@ -10,6 +10,9 @@ created: 2026-08-18
 
 # Impeller interop: GlyphInfo grapheme bounds are unusable
 
+Moot for SolidRT since 2026-11: SolidRT no longer links Impeller (its own
+renderer, anvil, draws the 2D content).
+
 Found 2026-08-18 while adding caret stops to `prepareText` (editing needs
 the x after each grapheme of a shaped word). Plan A was
 `Paragraph::create_glyph_info_at_code_unit_index_utf16(i)` +

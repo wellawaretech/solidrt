@@ -19,6 +19,7 @@ symptom shows. A heading that outgrows this file splits into its own.
 
 - Layout slide per-axis motion (Reanimated's curved and sequenced presets): `x`/`y` sub-motions on the `layout` entry, additive on okf/done/transition-layout-animations.md.
 - Shared-element layout transitions: a `layoutId` key on the `layout` entry; a node mounting with the id of a node exiting this tick inherits its last box, which the exit ghost already knows (Framer `layoutId`, SwiftUI `matchedGeometryEffect`). On the box lane (okf/done/transition-layout-size.md).
+- `packages/core/agents/performance.md`, "Some paints cost a frame each on a tiled mobile GPU": the Adreno 610 figures were measured on the renderer before anvil; re-read them on the SM-T500 with a release client and replace the numbers (or the advice, where anvil changed the cost).
 
 ## Flux
 
@@ -74,4 +75,5 @@ alloy, forge, flux, lattice.
 - alloy/src/barcode.rs (QR decode over a pixel buffer, no SDL) belongs in forge under the alloy/forge placement rule (CLAUDE.md, Projects); move it with its tests/qr_decode.rs and point the camera scanner and the image scan API at forge.
 - camera open polling: the open task and `watch_scan` (flux/src/alloy_plugins/camera.rs) sleep `OPEN_POLL_MS` in a loop until `pump_camera` leaves Pending; have alloy's camera wake a waiter instead (the init thread finishing, SDL's camera approved/denied events on the main loop in place of the `camera_permission` poll, the tap's first frame) and block on that wait from `spawn_blocking` in the plugin, keeping tokio out of alloy.
 - `alloy/examples/pixel_snap.rs` asserts one snapshot re-make at rest at 1.5x and gets (1, 0) against (0, 1) on main and the branch alike: a stale expectation, not a regression; fix the assertion.
+- Windows static CRT: `+crt-static` (and the cmake /MT forcing with it, `HOST_ENV` in packages/cli/runtime/runtime.mk) was there for the prebuilt Impeller libs; try a /MD build on winbox now that nothing prebuilt pins the CRT, and keep /MT only if the exe needing no VC++ redistributable is worth it (then say so in that comment).
 

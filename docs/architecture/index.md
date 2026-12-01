@@ -7,7 +7,7 @@ above it.
 ```
 lattice   application shell: hosts a SolidRT app on desktop and mobile
 flux      JavaScript runtime: QuickJS, plus plugins that marshal to the cores
-alloy     platform and rendering: SDL, Impeller, GL, the rendertree, devices
+alloy     platform and rendering: SDL, anvil, GL, the rendertree, devices
 forge     engine-free cores: fs, http, sqlite, subprocess, p2p, wasm, ...
 ```
 
@@ -16,8 +16,8 @@ forge     engine-free cores: fs, http, sqlite, subprocess, p2p, wasm, ...
   sockets, image and SVG decoding, WebAssembly, isolates, and the event
   bus. Each embedder can use it, with each language binding.
 - **alloy** controls the window and the pixels. It uses SDL for platform
-  windows and input, Impeller for 2D drawing, and GL through glow below
-  Impeller. It also contains the rendertree, which makes frames from a node
+  windows and input, anvil for 2D drawing, and GL through glow below
+  anvil. It also contains the rendertree, which makes frames from a node
   graph, and the device side (camera, microphone, audio, video playback,
   gamepads).
 - **flux** embeds QuickJS and gives JavaScript access to the layers below

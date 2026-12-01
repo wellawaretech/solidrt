@@ -36,7 +36,7 @@ from a one-off investigation. The first step is an audit of the
 when a dependency lands, so the rest of this list is ranked by measured
 weight instead of by what was looked at last. Candidates the audit should
 settle, none measured yet: the TLS and HTTP stack, the p2p stack, sqlite,
-the image formats, SVG, Impeller.
+the image formats, SVG.
 
 The wasm engine is measured (2026-10-03, linux-x64-gnu builder,
 `release-opt`, four builds of `make runtime` on one working-tree base):

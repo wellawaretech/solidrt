@@ -86,7 +86,7 @@ target dir.
 Open questions, both because nobody has ever built these that way:
 
 - **Client build time under fat LTO.** `solidrt-go` is the big one (SDL +
-  Impeller + QuickJS + the runtime) and the cost lands in all four release
+  QuickJS + the runtime) and the cost lands in all four release
   jobs. Measure `make client PROFILE=release-opt` first. If it is bad, the
   answer may be release-opt for `solidrt`/`fluxrt`/`flux` and plain `release`
   for the client - as a commented decision rather than an accident.

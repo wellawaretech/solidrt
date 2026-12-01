@@ -6,6 +6,9 @@ created: 2026-08-18
 
 # Impeller text decoration, measured
 
+Dated: SolidRT has drawn through its own renderer, anvil, since 2026-11;
+the Impeller facts here are history.
+
 Cut from [text-underline](../done/text-underline.md). Probe:
 `alloy/examples/underline_probe.rs` (offscreen render, red decoration,
 pixel scan). impellers 0.4.2, engine SHA in the crate's `ENGINE_SHA`.

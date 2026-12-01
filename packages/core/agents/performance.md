@@ -377,10 +377,11 @@ not infer it from the desktop number.
   nearly the same rate, you are compositor-bound and tuning the scene is
   wasted effort.
 - **Some paints cost a frame each on a tiled mobile GPU.** Measured on a
-  mid-range 2020 tablet (Adreno 610, Impeller GLES) with ten panes sliding
-  and resizing on a layout transition, each row by subtraction from the
-  compositor's own present record (`sol android --census`), against a
-  frame that ran at 60 fps with a 13 ms GPU span:
+  mid-range 2020 tablet (Adreno 610, on an earlier renderer: the figures are
+  due a re-read) with ten panes sliding and resizing on a layout
+  transition, each row by subtraction from the compositor's own present
+  record (`sol android --census`), against a frame that ran at 60 fps
+  with a 13 ms GPU span:
   - a 3-stop linear-gradient fill per pane: +15 ms, 20 fps. A gradient is
     shaded per pixel per frame; the same tint as a flat `<rect detached>`
     costs nothing, and even a once-rendered 32x32 texture stretched over

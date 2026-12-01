@@ -80,7 +80,8 @@ Rejected and settled, except where noted:
   external-OES texture): not built now. If measurement ever demands it, it
   is a per-player OPT-IN rung, never the default, and lands in alloy (it is
   GL). It forfeits the postprocessing tiers below - external-OES samplers
-  are invisible to Impeller and app shaders.
+  are invisible to the renderer (it samples through sampler2D) and app
+  shaders.
 
 Field evidence for buffer-mode viability on exactly this device class:
 Kodi's non-surface "MediaCodec" toggle (hardware decode into its GL YUV

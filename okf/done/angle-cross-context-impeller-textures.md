@@ -1,12 +1,13 @@
 ---
 title: ANGLE textures and teardown crash
-description: "The two Windows client killers (a snapshot boundary's cross-context texture blacking the window under ANGLE, and the engine-restart GL teardown race) are both fixed by the single-context + raster-thread architecture; stage 2 non-blocking creates/readbacks and an unexplained two-client dev-query timeout remain."
+description: "The two Windows client killers (a snapshot boundary's cross-context texture blacking the window under ANGLE, and the engine-restart GL teardown race) are both fixed by the single-context + raster-thread architecture; stage 2 moved to its own backlog item and the two-client query timeout closed unreproduced."
 created: 2026-07-27
+completed: 2026-12-01
 ---
 
 # ANGLE textures and teardown crash
 
-Source: Windows client debugging session 2026-07-19 (crushy, win32-x64-msvc
+Source: Windows client debugging session 2026-07-19 (a game, win32-x64-msvc
 0.0.30 with the GL serialization fix 8dff06d included; NVIDIA RTX 3070,
 ANGLE 2.1.26628 / D3D11). Two distinct bugs, both ANGLE-only; Linux GL is
 unaffected.
@@ -21,8 +22,8 @@ Bisect result (feature-per-position test app, screenshots of the real
 desktop): plain rects, nested views, transforms, flex, radius, linear and
 radial gradients, and text all render fine on the window path. Adding a
 single `repaintBoundary="snapshot"` view kills the WHOLE frame - including
-unrelated draws before it in the display list and the stats overlay. Crushy
-has two snapshot boundaries (stage backdrop, enemy layer), hence always
+unrelated draws before it in the display list and the stats overlay. The
+game has two snapshot boundaries (a backdrop, a sprite layer), hence always
 black; recurse.tsx has none, hence fine.
 
 Mechanism: `snapshot_node` (alloy/src/rendertree/composite.rs) rasterizes
@@ -61,8 +62,8 @@ Symptom: on nearly every dev-server bundle push or reload, the client dies
 with no stderr output. WER: 0xc0000005 in libGLESv2.dll, repeatedly at
 offset 0x2df506 (0.0.30 build; also 0x304875 once, 0x4e88cd on the pre-fix
 0.0.29 build, once in nvwgf2umx.dll). Content-independent: happened with
-crushy, with a rects-only test app, and with the default app being replaced.
-With larger bundles (crushy) it was 14/14 fatal; with tiny test bundles the
+the game, with a rects-only test app, and with the default app being replaced.
+With larger bundles (the game) it was 14/14 fatal; with tiny test bundles the
 client often survived.
 
 Mechanism (likely): the engine loop in lattice/src/lib.rs drops the old
@@ -200,3 +201,10 @@ convention per op:
 - WSL interop caveat: killing the WSL-side stub (pkill) does not kill the
   Windows exe; the client can survive as a "ghost" and reconnect state gets
   confusing. Kill via Windows (taskkill) when it matters.
+
+## Closed (2026-12-01)
+
+Both bugs were fixed on 2026-07-19 by the single GL context on the raster
+thread (the two Done sections above). Stage 2, non-blocking creates and
+readbacks, is its own item: okf/backlog/gpu-async-compile-readback.md. The
+two-client dev-query timeout was never seen again and closes unreproduced.

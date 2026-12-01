@@ -1,6 +1,6 @@
 ---
 title: Apply SVG clipPath in parseSvg
-description: parseSvg drops clipPath (usvg resolves it, forge never reads it) and the render tree has no path clip at all (Impeller's clip_path is never called, overflow clips need a layout box); add a generic clipPath prop on view, detached view and detached path in alloy, emit per-draw clips from forge in flat mode, and carry the same field on groups once tree mode lands.
+description: parseSvg drops clipPath (usvg resolves it, forge never reads it) and the render tree has no path clip at all (the renderer has no path clip, overflow clips need a layout box); add a generic clipPath prop on view, detached view and detached path in alloy, emit per-draw clips from forge in flat mode, and carry the same field on groups once tree mode lands.
 created: 2026-11-01
 ---
 
@@ -21,9 +21,11 @@ already folded in), `root()` (the clip geometry as a group of paths whose
 fill rule is the `clip-rule`) and an optional nested `clip_path()` to
 intersect with. `collect()` in `forge/src/svg.rs` never reads it.
 
-The render tree cannot express the result either. Impeller has
-`DisplayListBuilder::clip_path(&Path, ClipOperation)`, but alloy only calls
-`clip_rect`, `clip_rounded_rect` and `clip_oval` (the overflow clip in
+The render tree cannot express the result either. anvil's builder has
+`clip_rect`, `clip_rounded_rect` and `clip_oval` only (anvil/src/contract.rs),
+and no `clip_path`: it is new renderer work, a path mesh drawn into the
+stencil that anvil's non-axis-aligned clips already use. alloy calls the
+three (the overflow clip in
 `rendertree/composite.rs` `apply_clip`, the shadow clip-outs). The only clip
 an element can carry is `overflow` + `clipRadius`, which needs a layout
 box, so a `<view detached>` cannot clip at all.

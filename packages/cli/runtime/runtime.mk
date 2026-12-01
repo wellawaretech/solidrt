@@ -151,8 +151,8 @@ ifeq ($(findstring apple-darwin,$(HOST_TARGET)),apple-darwin)
 # The @executable_path rpath comes from config.toml; ore's build script links
 # the compiler-rt builtins the static SDL needs (ore/build.rs).
 HOST_ENV =
-# Impeller is linked statically on macOS, so the only dylibs beside the
-# binary are ANGLE's (GL_LIBS below). Ad-hoc signed, like every local build.
+# The only dylibs beside the binary are ANGLE's (GL_LIBS below). Ad-hoc
+# signed, like every local build.
 # $(1) = target dir, $(2) = binary name
 define stage-host
 	@mkdir -p $(HOST_DIST)
@@ -162,10 +162,10 @@ define stage-host
 	@echo "Staged $(2) into $(HOST_DIST)/"
 endef
 else ifeq ($(findstring windows,$(HOST_TARGET)),windows)
-# The prebuilt impeller libs link the static CRT (/MT). Force Rust std +
-# cc-built code (+crt-static) and every -sys crate that runs its own cmake
-# project (cmake defaults to /MD; a runtime module's whisper-rs-sys, say)
-# to /MT too, or link.exe rejects the RuntimeLibrary mismatch. Such crates
+# Rust std and cc-built code link the static CRT (+crt-static, /MT), so
+# every -sys crate that runs its own cmake project (cmake defaults to /MD; a
+# runtime module's whisper-rs-sys, say) must agree and build /MT too, or
+# link.exe rejects the RuntimeLibrary mismatch. Such crates
 # forward CMAKE_* env vars as cmake -D defines; CMP0091=NEW is required so
 # CMAKE_MSVC_RUNTIME_LIBRARY is honored on a project with an old
 # cmake_minimum_required.
@@ -277,19 +277,21 @@ endef
 # the libs into the stock one as they are; the checkout's Gradle build would
 # strip them, a derived APK does not), and a release libmain.so carries 18 MB
 # of symbols. The symbols stay in the target dir for ndk-stack.
+# The stage dir holds exactly what this build stages: gradle's jniLibs.srcDir
+# packs every .so in it, so a library an earlier build left (libimpeller.so,
+# before own-renderer) would ride into the APK.
 # $(1) = label, $(2) = features, $(3) = target dir, $(4) = dist subdir
 define ndk-build
 	@echo "Building ANDROID $(1) ($(PROFILE), $(ANDROID_ABI)) $(VERSION)"
 	@rustup target add $(ANDROID_TARGET) --toolchain $(TOOLCHAIN)
 	$(ANDROID_ENV) SOLIDRT_VERSION="$(VERSION)" SOLIDRT_PROFILE="$(PROFILE)" cargo ndk -t $(ANDROID_ABI) build $(CONFIG) $(LOCK_FLAG) $(CARGO_PROFILE_FLAG) $(2) --lib --target-dir $(3)
 	@mkdir -p $(DIST_DIR)/$(4)/$(ANDROID_ABI)
+	@rm -f $(DIST_DIR)/$(4)/$(ANDROID_ABI)/*.so
 	$(STRIP) -o $(DIST_DIR)/$(4)/$(ANDROID_ABI)/libmain.so $(3)/$(ANDROID_TARGET)/$(PROFILE)/lib$(LIB).so
 	$(STRIP) -o $(DIST_DIR)/$(4)/$(ANDROID_ABI)/libSDL3.so $(3)/$(ANDROID_TARGET)/$(PROFILE)/libSDL3.so
 	@if $(READELF) -d $(DIST_DIR)/$(4)/$(ANDROID_ABI)/libmain.so $(DIST_DIR)/$(4)/$(ANDROID_ABI)/libSDL3.so | grep -q 'NEEDED.*libc++_shared'; then \
 	  $(STRIP) -o $(DIST_DIR)/$(4)/$(ANDROID_ABI)/libc++_shared.so $(NDK_HOME)/toolchains/llvm/prebuilt/*/sysroot/usr/lib/$(ANDROID_CLANG_TRIPLE)/libc++_shared.so; \
 	  echo "Staged libc++_shared.so beside it (a staged lib links it)"; \
-	else \
-	  rm -f $(DIST_DIR)/$(4)/$(ANDROID_ABI)/libc++_shared.so; \
 	fi
 	$(call check-elf-align,$(DIST_DIR)/$(4)/$(ANDROID_ABI))
 	@echo "$(VERSION)" > $(DIST_DIR)/$(4)/$(ANDROID_ABI)/version.txt

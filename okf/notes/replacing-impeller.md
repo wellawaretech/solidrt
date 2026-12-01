@@ -6,6 +6,9 @@ created: 2026-09-07
 
 # Replacing Impeller with an own renderer
 
+Dated: done. SolidRT has drawn through its own renderer, anvil, since
+2026-11; this is the analysis from before.
+
 The question that started this: we already took paragraph layout out of
 Impeller, the 3d backend renders into a texture Impeller only adopts, paths
 and lines are broken down before they reach it, and effects are the last

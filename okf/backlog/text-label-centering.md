@@ -1,6 +1,6 @@
 ---
 title: Center single-line labels by their cap band
-description: Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px base, 0 at 14px), because Impeller splits line leading in proportion to ascent and descent and the baseline snaps to whole pixels; a half-leading placement only moves the error around, so the candidate is cap-band centering, to be simulated before it is built.
+description: Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px base, 0 at 14px), because the line leading splits in proportion to ascent and descent (the split Impeller had, kept by the own shaper) and the baseline snaps to whole pixels; a half-leading placement only moves the error around, so the candidate is cap-band centering, to be simulated before it is built.
 created: 2026-09-27
 ---
 
@@ -29,14 +29,14 @@ centered; a theme at 15px is the worst case.
 
 ## Cause
 
-1. **Proportional leading.** Text is shaped as an Impeller paragraph
-   (alloy/src/rendertree/text/words.rs) with the line height applied through
-   `set_height`, and the interop API (`impellers` 0.4.2 exposes only
-   `set_height` on `ParagraphStyle`) gives no way to choose how the extra
-   space splits. Flutter's default splits it in proportion to ascent and
-   descent, so the baseline sits at L x A / (A + D), 0.785 L for Noto; the
-   CSS half-leading model puts it at (L - (A + D) s) / 2 + A s. At a line
-   height of 1.5 they differ by 0.039 s: 0.6px at 15px.
+1. **Proportional leading.** The line height re-scales the font's ascent
+   and descent in their own ratio (`vertical_metrics`,
+   alloy/src/rendertree/text/glyphs/shape.rs), the split Impeller's
+   paragraph made and the own shaper kept; the split is ours now and can
+   change. Split in proportion to ascent and descent, the baseline sits
+   at L x A / (A + D), 0.785 L for Noto; the CSS half-leading model puts
+   it at (L - (A + D) s) / 2 + A s. At a line height of 1.5 they differ
+   by 0.039 s: 0.6px at 15px.
 2. **Box rounding.** 15 x 1.5 is 22.5px, the text node's box is 22px; the
    half pixel comes off the bottom.
 3. **Baseline snapping** dominates: glyphs draw on a whole-pixel baseline,

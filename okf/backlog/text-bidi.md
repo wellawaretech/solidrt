@@ -13,9 +13,11 @@ lays out wrong in specific ways: an RTL sentence that crosses styled runs
 (`<span>`) on one line reads in the wrong order, `textAlign` "start"/"end"
 resolve to left/right regardless of paragraph direction, and a line broken
 in the middle of a mixed-direction stretch reorders its units incorrectly.
-Text inside one wrap unit is fine: a unit is a real Impeller paragraph, so an
-RTL word, or a whole RTL sentence in one style, shapes and reorders
-correctly within itself. What is missing is bidi *between* units.
+Text inside one wrap unit is shaped whole by harfrust, its direction
+guessed from its script (`guess_segment_properties`,
+alloy/src/rendertree/text/glyphs/shape.rs), so an RTL word shapes within
+itself; no probe has checked it since the move off Impeller. What is
+missing is bidi *between* units.
 
 ## Why
 
@@ -38,9 +40,9 @@ partly so this door stays open.
 - Span hit testing and `layoutNextLine`'s cursor stay logical; visual order
   is the placer's concern.
 - Probe rows: RTL paragraph, mixed Latin/Hebrew line, RTL rich text across
-  spans, RTL alignment; a whole-text Impeller paragraph (built ad hoc in the
-  probe; the in-tree paragraph engine was deleted 2026-09-02) as the
-  reference to compare against, since Impeller handles bidi natively.
+  spans, RTL alignment; the same text in a browser (Chrome) as the
+  reference to compare against, since no paragraph engine with native bidi
+  is left in the tree to build one from.
 
 ## Involves
 
