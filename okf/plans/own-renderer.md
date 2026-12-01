@@ -795,7 +795,9 @@ tablet.
   the TV": twelve coupled panes run 55 blur passes and twelve captures a
   frame): the panes' blur passes share atlas passes the same way, and
   captures of panes whose read regions do not depend on each other group
-  into one; not started.
+  into one. Landed on the desktop 2026-12-01 (Findings, "Stage 7: the
+  grouped backdrops"): the glass route's panes capture once a frame and
+  share three blur passes. The TV read is open, against its 2 fps.
 - A card's shadow as a ring, measured in stage 6: the shadow quad
   reaches three sigmas past the card and most of it lies under the card,
   where the cutout now skips the integral but the quad is still
@@ -815,7 +817,10 @@ tablet.
   check from that item where it exists by then).
 - The branch merges. Impeller left at stage 1; what goes here is the
   interim machinery it left behind: the adoption bookkeeping
-  (`TextureEntry::handle`'s `Option`, `unadopted` in `raster/targets.rs`).
+  (`unadopted` in `raster/targets.rs`), gone 2026-12-01 (4bb330b5:
+  every 2D texture is adopted, so an rgba8-srgb or rgba16f draw target
+  now displays and binds like any 2D texture; `TextureEntry::handle`
+  stays an `Option` for the non-2D shapes).
   The glyph vocabulary and the old GL glyph pass were dealt with early,
   after stage 2 (the vocabulary lives in the `anvil` crate, the pass is
   gone; see Findings, "Where anvil lives").
@@ -2869,6 +2874,50 @@ draws from 0). The TV read waits for the device and the maintainer's
 look: the shadow probe and the shadow-cutout probe for a seam or a
 missing strip at a card's side, then `probes/stage6-bench-tv.sh shadow`
 at 12 cards against the b7957e96 row (43 to 45 fps).
+
+### Stage 7: the grouped backdrops (2026-12-01)
+
+Two commits. 614e0998: a frosted pane's layer has no content (the
+components emit the backdrop and restore at once; the pane's children
+draw after its composite), so the pane no longer takes a layer pass to
+copy its capture into a storage. The schedule emits a Capture step (the
+resolve of the pane's rect into the scratch) and a Blur step, whose
+ladder's first stage reads the scratch at the pane's rect with its taps
+clamped there. A backdrop reads exactly its device rect: no pixel
+outside it enters the result, so the blur's reach couples panes only in
+alloy's damage, not in the schedule. Blur passes are now counted by the
+executor as render passes, and `rendererCaptures` counts the resolves.
+
+c1edceeb: walking one pass, a group opens at its first pane, its block
+anchored just before that pane's composite. A later pane joins when
+nothing the pass wrote since the anchor (a batch's device box, a
+composite's rect) meets the pane's rect and its blur has the group's
+ladder shape. Each stage packs the group's panes into one storage. A
+pane whose content uses the resolve scratch closes its group. Known
+limits: overlapping panes and mixed blur shapes split the group.
+`GROUP_BACKDROPS` (exec.rs) is the switch for a driver that misorders
+work across the stage storages (register, Open checks: work reordered
+across targets).
+
+Desktop (NVIDIA RTX 3070), glass route at 12 cards, per frame:
+
+| build | layers | layer passes | blur passes | captures |
+| --- | --- | --- | --- | --- |
+| 614e0998 | 8.1 | 0 | 24.4 | 8.1 |
+| c1edceeb | 8.1 | 0 | 2.0 | 0.7 |
+
+All at 60 fps with no missed present. The last row is three blur passes
+and one capture on a frame that redraws panes; the partial repaint
+leaves about a third of the frames with no pane. The fade route is
+unchanged (12 layers, 1 layer pass). The reference set renders identical
+after each commit (zero differing pixels). `cargo test -p anvil` 245,
+alloy lib 1121, `sol test` 1175 passed.
+
+The TV read waits for the device and the maintainer's look: the glass
+probe for a pane that shows a neighbour's pixels or a black composite
+(register: the Adreno 610 stale buffer, covered by a flush after the
+ladder), then `probes/stage6-bench-tv.sh glass` at 12 cards against
+2 fps.
 
 ### Where anvil lives (2026-11-18)
 
