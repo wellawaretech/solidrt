@@ -775,7 +775,9 @@ tablet.
   are retaken on the device.
 - The end state's TV read: the dense mover probe locked at 50 fps, with
   the patch fixed. [display-list-op-cost](display-list-op-cost.md), the
-  performance case this plan started from, closes on it.
+  performance case this plan started from, closes on it. Read 2026-12-01
+  (Findings, "Stage 7: the device reads after the grouping"): 499 and 500
+  frames per 10 s, 0 missed; it closes with the maintainer's look.
 - The layer atlas, measured in stage 6 (Findings, "Step 6b on the
   TV"): on the TV's Mali-T860 each layer drawn ahead costs about 2.5 ms
   of fixed render-pass overhead (the fade route holds 50 fps at one and
@@ -825,10 +827,11 @@ tablet.
   after stage 2 (the vocabulary lives in the `anvil` crate, the pass is
   gone; see Findings, "Where anvil lives").
   The Impeller mentions in `alloy/CLAUDE.md`, the root CLAUDE.md and the
-  `impeller-*` upstream notes are updated or closed. The arm64 Android
-  APK still packs a stale `libimpeller.so` (7 MB) from
-  `lattice/android/app/libs/arm64-v8a/`, an ignored leftover of the
-  staging step stage 1 removed; it goes, and the APK size is read again.
+  `impeller-*` upstream notes are updated or closed (done, 30b44259 and
+  7421daea). The arm64 Android APK packed a stale `libimpeller.so` (7 MB),
+  left in `dist/android/arm64-v8a/` by a main build; the stage dir is
+  cleared before staging since 30b44259, and the APK of 2026-12-01 is
+  63.7 MB with no `libimpeller.so`.
 
 ## Not in scope
 
@@ -2917,7 +2920,52 @@ The TV read waits for the device and the maintainer's look: the glass
 probe for a pane that shows a neighbour's pixels or a black composite
 (register: the Adreno 610 stale buffer, covered by a flush after the
 ladder), then `probes/stage6-bench-tv.sh glass` at 12 cards against
-2 fps.
+2 fps. Read 2026-12-01, below.
+
+### Stage 7: the device reads after the grouping (2026-12-01)
+
+Clients built from e8c608b9 (release): the TV (Mali-T860) took the
+armeabi-v7a APK and the Pixel 7 (Mali-G710, 90 Hz) the arm64 one. The
+stage 6 bench routes at 12 cards, three windows of 10 s after the
+settle; the figures are frames per 10 s from `stage6-sum.py`.
+
+| route | TV before | TV now | Pixel 7 now |
+| --- | --- | --- | --- |
+| fade | 384 (fa4b3d48) | 379 to 383 | 900, 1 missed |
+| glass | 20 to 30 (stage 6) | 182 to 190 | 876 to 888, 13 to 23 missed |
+| shadow | 430 to 450 (b7957e96) | 449 to 459 | 898, 2 to 3 missed |
+
+On the TV the glass route draws 4.2 layers, 1.6 blur passes and 0.4
+captures a frame and still misses about 310 presents per 10 s: the
+grouping is worth four times the frames, and the route is still GPU
+bound. An A/B client with `GROUP_BACKDROPS` off read 2 to 3 fps on the
+same screen, so the gain is the grouping's. The shadow ring moved the TV
+from 43 to 45 fps to 45 to 46: the ring's saved fill is small next to
+the rest of the frame. The fade route is the control and did not move.
+
+The end state's mover read: `probes/damage-probe.tsx` on the TV, cadence
+hold off, clock x5, 100 s idle: 499 and 500 frames per 10 s, 0 missed
+presents, 1.0 draw call and 16 to 24 instances a frame (the stage 2 read
+drew 665 instances a frame in the window-wide patch). Locked at 50 fps.
+
+The arm64 APK is 63.7 MB and packs `libmain.so`, `libSDL3.so` and
+`libc++_shared.so` only: no `libimpeller.so` (the stage dir is cleared
+before staging since 30b44259).
+
+Screen captures (`adb exec-out screencap`), checked by Claude, not yet by
+the maintainer's eye: the panes on both devices blur the stripes and the
+bench's dark sweeping bar under them, with no black composite and no
+neighbour's pixels. One defect, in dev sessions only, and older than the
+grouping (the A/B client shows it too): when the dev badge changes width,
+`set_overlay` (alloy raster compose.rs) folds the badge's rectangle into
+the raster's damage, and that fold never passes through
+`expand_damage_for_backdrops` (rendertree damage.rs), which grows the
+UI's damage to every pane it touches. A pane under the badge's old
+rectangle is then redrawn inside that small patch from a capture cut to
+it: a hard-edged, unblurred patch of the stripe (seen as 48 by 88 px
+left of the badge on the TV). Fixing it means the raster expands its
+own folds (the overlay's, the window shader's) by the frame's backdrop
+regions.
 
 ### Where anvil lives (2026-11-18)
 
