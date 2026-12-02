@@ -205,7 +205,7 @@ absence load-bearing rather than cosmetic.
 - The iOS deadline is the port's to pick, inside what the background task
   assertion buys; Android's is SDL's one-second join, which the runtime fits
   inside with a 700 ms quit deadline. Everything iOS still needs is filed in
-  `okf/backlog/ios-port-readiness.md`.
+  `okf/backlog/ios-target.md`.
 
 ## Proving consumer
 

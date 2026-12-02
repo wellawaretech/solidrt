@@ -147,4 +147,4 @@ the queue length and the availability; POST an answer) and the MCP tools
 - Sharing (`navigator.share`, an Android share intent) stays out: a save
   dialog already gets a file to where another program can open it.
 - iOS has no SDL backend; a `UIDocumentPickerViewController` path belongs
-  with okf/backlog/ios-port-readiness.md.
+  with okf/backlog/ios-target.md.

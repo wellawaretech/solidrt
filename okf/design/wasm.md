@@ -270,7 +270,7 @@ only in an interpreter. So iOS interprets, or a project statically links a
 wasm2c translation into its own signed app binary.
 
 The app contract is unaffected, which is what keeps
-[ios-port-readiness](../backlog/ios-port-readiness.md) intact: `flux:wasm`
+[ios-target](../backlog/ios-target.md) intact: `flux:wasm`
 runs a module everywhere and only the speed differs.
 
 ### Measured cost

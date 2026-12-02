@@ -147,7 +147,7 @@ Taken 2026-11-12. The design note's API sketch is updated to match.
    and hands it over as `Lifecycle::WillBackground(hold)`; alloy wraps it
    into `AlloyEvent::Suspend`. "Taken at the last moment the platform still
    listens" is a platform invariant, and its iOS implementation is an OS
-   assertion (okf/backlog/ios-port-readiness.md).
+   assertion (okf/backlog/ios-target.md).
 8. **SDL init is ore's, on the host's main thread.** lattice builds
    `ore::Platform` before alloy or forge start anything and passes it (and
    the opened `Window`) to `alloy::setup`, which today calls `sdl3::init`
@@ -414,7 +414,7 @@ Each step is a commit that builds and passes the checks below.
    ..."), ore's crate doc, and the backlog items that link the moved files
    by path (android-keyboard-capability, desktop-widget-window,
    window-size-prop, android-microphone-dead-after-background,
-   ios-port-readiness). Done 2026-11-13, with these calls:
+   ios-target). Done 2026-11-13, with these calls:
    `iostream_from_reader` and its test went (no in-tree user) rather than
    moving; the camera's Linux-only `PENDING_DEADLINE` lost its cfg and is
    applied where `ore::camera::permission_prompts()` is false, a fact keyed

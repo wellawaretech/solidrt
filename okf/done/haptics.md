@@ -17,7 +17,7 @@ hits. The project config has a `vibration` capability
 `android.permission.VIBRATE`, but no API uses it.
 
 Android is the platform built now. iOS has to follow (with the port,
-okf/backlog/ios-port-readiness.md), and the desktops where they have
+okf/backlog/ios-target.md), and the desktops where they have
 hardware. The API is designed against all of them now, so a later
 platform is a new backend, never a new shape.
 
