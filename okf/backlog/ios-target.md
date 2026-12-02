@@ -1,51 +1,182 @@
 ---
-title: iOS port readiness
-description: The app-facing contracts are designed so an iOS port changes no app code; this lists what the port itself still has to supply behind them (the suspend hold, the launch fact's source, no GPU work in the background), so nothing is rediscovered when the port starts.
+title: Add iOS as a build target
+description: iOS is a new build target, not a port. With Impeller gone, every native dependency builds for iOS upstream; what is left is our own wiring (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on Metal built from source with an EGL surface ore makes on SDL's Metal view, an app bundle assembled by make, CI on the macOS runners, and the lifecycle seams the app contracts already reserve.
 created: 2026-09-10
 ---
 
-# iOS port readiness
+# Add iOS as a build target
 
-There is no iOS port and no iOS code. The rule since the lifecycle work
-(`okf/done/app-suspend-quit-hooks.md`) is that apps must not change when
-the port arrives: every app-facing contract is written for Android, desktop
-and iOS at once, and the platform-specific half is a seam the port fills.
-This note is the list of those seams, so the port does not have to
-rediscover them. It is not a plan for the port.
+iOS has been a target since the start. Every app-facing contract is written
+for Android, desktop and iOS at once, and apps must not change when iOS
+builds arrive. The renderer was the one native dependency that refused iOS:
+the impellers crate's build script panics there
+([replacing-impeller](../notes/replacing-impeller.md)). The own renderer
+removes it ([own-renderer](../plans/own-renderer.md)). Every native
+dependency that remains (SDL, ANGLE, QuickJS, libvpx, opus, msdfgen, Basis)
+builds for iOS upstream. Nothing here needs a workaround or an upstream fix.
+It is wiring we have not done yet.
 
-## Seams the port fills
+## Decision: ANGLE on Metal from the start
 
-- **The suspend hold.** `ore::lifecycle::SuspendHold` (ore/src/lifecycle.rs)
-  is taken inside ore's lifecycle watch, in the platform callback at
-  `WILL_ENTER_BACKGROUND`, and dropped when the suspend hook answers or times out. On iOS its
-  implementation is a UIKit background task assertion: begin in `take`, end
-  in `Drop`, and end again in the expiration handler. The hook's deadline
-  (`SUSPEND_HOOK_DEADLINE` in lattice/src/lib.rs, 10 s) must sit inside what
-  the assertion buys. No app or lattice change.
+SDL's UIKit driver has no EGL. SDL 3.4's CMakeLists sets
+`SDL_FRAMEWORK_OPENGLES` (EAGL, Apple's deprecated GLES) on iOS and
+`SDL_VIDEO_OPENGL_EGL` only on macOS, so the macOS route (the
+`SDL_OPENGL_ES_DRIVER` hint, ANGLE beside the binary) has nothing to bind
+to. EAGL would work with no new native build, but it caps at GLES 3.0, it is
+deprecated, and it puts a second GL implementation under the one contract
+([graphics-backend-strategy](../notes/graphics-backend-strategy.md)). So iOS
+uses ANGLE on Metal, as macOS does, and ore makes the EGL surface itself.
+
+## Done looks like
+
+- `make ios-client` builds the dev client for the simulator or a device and
+  assembles an `.app`. The simulator build installs and launches with
+  `xcrun simctl`, and connects to a dev server.
+- `ci.yml` builds the simulator target on every push. `release.yml` stages
+  an unsigned `packages/ios-arm64`.
+- The app contracts (`onSuspend`, `onQuit`, `exit`, `env.launch`,
+  `env.visibility`) are unchanged, and their iOS halves are filled.
+
+## Steps
+
+### 1. Compile
+
+- `rust-toolchain.toml`: add `aarch64-apple-ios` and
+  `aarch64-apple-ios-sim`.
+- `ore/Cargo.toml`: a `cfg(target_os = "ios")` table with
+  `sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }`.
+  Every other OS has one; iOS has none, so ore does not compile there.
+- `ore/build.rs`: link `libclang_rt.ios.a` (device) or
+  `libclang_rt.iossim.a` (simulator) the way it links `libclang_rt.osx.a`
+  today. The static SDL has the same `@available` checks, so fat LTO most
+  likely loses `___isPlatformVersionAtLeast` here too.
+- `forge/build.rs` `libvpx_target`: iOS falls to `generic-gnu` today, with
+  no NEON and no iOS SDK. A device build takes libvpx's `arm64-darwin-gcc`
+  (the un-numbered darwin target is iOS). libvpx has no arm64 simulator
+  target, only `x86_64-iphonesimulator-gcc`, so the simulator build passes
+  the cc crate's target flags (`-target arm64-apple-ios-sim`, the simulator
+  sysroot) into configure itself. Decide in this step whether that is
+  `arm64-darwin-gcc` with the simulator sysroot or `generic-gnu` with the
+  flags.
+- The rest of the dependency graph is unknown until something compiles it
+  (iroh, sysinfo, netdev, rquickjs's bindgen against the iOS sysroot). The
+  first CI job is `cargo build -p lattice --target aarch64-apple-ios-sim`.
+  Whatever it finds goes in this file's Findings.
+- `forge` already keeps iOS on wasmi (`emit_wasm_native_cfg`; store policy
+  forbids runtime codegen, see [wasm](../design/wasm.md)). Nothing to do.
+
+### 2. ANGLE for iOS
+
+Electron releases, where `lattice/Makefile.darwin` takes the macOS ANGLE,
+do not ship iOS. Google's ANGLE builds for iOS with gn and ninja: the Metal
+backend only, for device and simulator, packaged as an xcframework of
+`libEGL` and `libGLESv2`.
+
+- A separate workflow builds it, pinned to an ANGLE revision, and keeps the
+  result as a release asset. It does not run on every CI build.
+- `lattice/Makefile.ios` fetches that asset with a version stamp, the way
+  `angle-darwin` fetches Electron's zip.
+- `scripts/build-third-party-notices.ts`: the ANGLE `only` predicate covers
+  `apple`, which already matches the iOS triples. Confirm that the notice
+  ships.
+
+### 3. The GL surface on iOS (ore)
+
+- `SDL_Metal_CreateView` on the window gives a `CAMetalLayer`. ANGLE's
+  Metal backend takes it as the `EGLNativeWindowType`: an
+  `EGL_PLATFORM_ANGLE_ANGLE` display with the Metal type, then
+  `eglCreateWindowSurface` and an ES 3 context. ore owns this path on iOS
+  in place of `SDL_GL_CreateContext`; `GlSurface` above it keeps its shape.
+- The context is still released for the raster thread, as on every other
+  platform.
+- Pacing: the macOS swap pacer is CVDisplayLink
+  (`ore/src/gl_surface/display_link.rs`), because the ANGLE-Metal swap does
+  not block. Measure whether it blocks on iOS. If it does not, the iOS pacer
+  is CADisplayLink. The display vsync source (`ore/src/display_vsync.rs`,
+  Android-only today) gets the same CADisplayLink.
+- Library lookup: `lattice/src/gl_libs.rs` and `ore/src/window/open.rs`
+  look for ANGLE beside the executable on macOS. On iOS it is in the
+  bundle's `Frameworks/`.
+- `ore/src/threads.rs`: the QoS classes are gated `macos`; iOS uses the
+  same ones.
+
+### 4. Entry and bundle
+
+- iOS starts inside `UIApplicationMain`. The runtime's `main` hands control
+  to SDL with `SDL_RunApp`, as the Android cdylib enters through SDL.
+- `lattice/Makefile.ios` assembles the `.app` without an Xcode project: the
+  executable, `Info.plist`, the ANGLE frameworks under `Frameworks/`, and a
+  signature (ad-hoc, `codesign -s -`, for the simulator).
+- `Info.plist` keys: `NSLocalNetworkUsageDescription` and ATS
+  `NSAllowsLocalNetworking`, so the dev client reaches `ws://<lan>:34884`;
+  the camera and microphone usage strings `ore/src/permission.rs` asks for.
+- A device build signs with the developer's own Apple team and installs
+  with `xcrun devicectl`.
+
+### 5. CI
+
+- `ci.yml`: a `macos-15` job that builds the simulator target, boots a
+  simulator, installs and launches the client. Whether the hosted runners
+  give the simulator Metal is not known. If they do not, the job builds and
+  does not launch.
+- `release.yml`: a `build-ios` job that stages an unsigned
+  `packages/ios-arm64` (the runtime and the ANGLE xcframework), beside
+  `build-darwin`. The release signs nothing. An app developer signs with
+  their own team when they pack, on a Mac, as `sol pack --apk` patches a
+  per-ABI runner on Android.
+- Secrets are needed only to sign a dev player we publish ourselves
+  (TestFlight). Fork PRs get no secrets, so such a job runs on push or
+  release only.
+
+### 6. The lifecycle seams
+
+The app contracts reserve these; iOS fills them behind the seam.
+
+- **The suspend hold.** `ore::lifecycle::SuspendHold` is taken inside ore's
+  lifecycle watch at `WILL_ENTER_BACKGROUND` and dropped when the suspend
+  hook answers or times out. On iOS it is a UIKit background task
+  assertion: begin in `take`, end in `Drop`, and end again in the
+  expiration handler. The hook's deadline (`SUSPEND_HOOK_DEADLINE` in
+  lattice/src/lib.rs, 10 s) must sit inside what the assertion buys.
 - **The quit signal.** iOS gives none on a force quit and rarely fires
   `applicationWillTerminate`; SDL maps that to `TERMINATING`, which is
   already `AlloyEvent::Quit`. The docs already say suspend is the
-  persistence moment and a quit signal may never come. Nothing to add.
-- **`exit()`.** Never reached on iOS: no app-initiated exit, no back gesture.
-  The native branch in `ExitPolicy::exit` is per platform; iOS needs none.
+  persistence moment. Nothing to add.
+- **`exit()`.** Never reached on iOS: no app-initiated exit, no back
+  gesture. The native branch in `ExitPolicy::exit` needs no iOS arm.
 - **The launch fact.** `env.launch` is `"fresh" | "restored"`. Android's
-  source is `savedInstanceState`; iOS has no equivalent by default, so the
-  port either always reports `"fresh"` or keeps a runtime marker written at
-  suspend and cleared at a clean end. Both fit the value set and the doc
-  wording; which one is the port's call, made against what iOS actually
-  restores by then.
+  source is `savedInstanceState`. iOS has no equivalent by default: either
+  always report `"fresh"`, or keep a runtime marker written at suspend and
+  cleared at a clean end. Decide against what iOS restores.
 - **No GPU work in the background.** iOS kills an app that touches the GPU
-  while backgrounded. `WINDOW_BACKGROUNDED` (alloy/src/lib.rs, set by the closure alloy
-  registers with `Platform::on_lifecycle`, at the same
-  `WILL_ENTER_BACKGROUND`) already stops window frames; the port also
-  has to hold the offscreen work that still runs at the top of the raster
-  `frame` (`flush_dirty`, shader-target writes) and any texture uploads
-  queued behind it.
-- **Visibility.** `DID_ENTER_BACKGROUND` / foreground map to `env.visibility`
-  as on Android; SDL's UIKit backend sends the same events.
+  while backgrounded. `WINDOW_BACKGROUNDED` (alloy/src/lib.rs, set at
+  `WILL_ENTER_BACKGROUND`) already stops window frames. The offscreen work
+  at the top of the raster `frame` (`flush_dirty`, shader-target writes)
+  and the texture uploads queued behind it must hold too.
+- **Visibility.** `DID_ENTER_BACKGROUND` and foreground map to
+  `env.visibility` as on Android; SDL's UIKit backend sends the same events.
 
-## What the port must not do
+### 7. Facilities on the desktop branch
 
-Change `onSuspend`, `onQuit`, `exit`, `env.launch` or `env.visibility` in
-shape or meaning. If a seam above turns out not to fit, the fix is behind the
-seam, and the app contract is reconsidered only with that evidence in hand.
+These compile on iOS today and take a branch that is not iOS's. Each gets
+its iOS half when a feature touches it, not as part of this item:
+
+- haptics, the share sheet, the video plane and the display vsync source
+  are gated `android` / `not(android)`, so iOS takes the desktop branch;
+- dialogs report `Unavailable` on iOS (`ore/src/dialog.rs`);
+- the link facility reports `Unknown` on iOS (`ore/src/link.rs`).
+
+## What must not change
+
+`onSuspend`, `onQuit`, `exit`, `env.launch` and `env.visibility` keep their
+shape and meaning. If a seam does not fit, the fix is behind the seam, and
+the app contract is reconsidered only with that evidence in hand.
+
+## Open
+
+- How the dev player reaches developers: each builds and signs their own,
+  or we publish one through TestFlight.
+- The minimum iOS version, set once in `Info.plist`, the Rust deployment
+  target and libvpx's configure.
+
+## Findings

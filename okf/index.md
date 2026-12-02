@@ -628,11 +628,13 @@ Shaped, not started.
   icon.svg, so a derived icon.png is checked in and every app must maintain
   one by hand; the runtime can rasterize it itself via captureSnapshot +
   encodeImage.
-- **[iOS port readiness](backlog/ios-target.md)** [2026-09-10]
-  The app-facing contracts are designed so an iOS port changes no app code;
-  this lists what the port itself still has to supply behind them (the suspend
-  hold, the launch fact's source, no GPU work in the background), so nothing
-  is rediscovered when the port starts.
+- **[Add iOS as a build target](backlog/ios-target.md)** [2026-09-10]
+  iOS is a new build target, not a port. With Impeller gone, every native
+  dependency builds for iOS upstream; what is left is our own wiring
+  (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on
+  Metal built from source with an EGL surface ore makes on SDL's Metal view,
+  an app bundle assembled by make, CI on the macOS runners, and the lifecycle
+  seams the app contracts already reserve.
 - **[Make reaching an isolate's memory limit end the child](backlog/isolate-memory-limit-ends-child.md)** [2026-11-16]
   A flux:isolate child at its memoryLimit can stop answering or fail without a
   report, because QuickJS drops a promise reaction it cannot allocate; enforce
