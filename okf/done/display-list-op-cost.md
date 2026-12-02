@@ -1,12 +1,12 @@
 ---
 title: Per-op display-list cost dominates animated frames on slow CPUs
-description: The MediaTek TV's ~40 ms animated-frame cost is NOT GPU fill - saturation runs show it scales with static display-list op count at constant damage (800 ops = 26 fps, 50 ops = 50 fps locked) and is identical on the fast path and the rig partial path; the bottleneck is per-op display-list processing on the armv7 CPU, so the real lever is not handing Impeller the full scene DL every frame.
+description: The MediaTek TV's ~40 ms animated-frame cost is NOT GPU fill - saturation runs show it scales with static display-list op count at constant damage (800 ops = 26 fps, 50 ops = 50 fps locked) and is identical on the fast path and the rig partial path; the bottleneck is per-op display-list processing on the armv7 CPU, so the real lever is not handing Impeller the full scene DL every frame. Closed 2026-12-01 by the own renderer: the dense mover probe holds 50 fps locked on the TV.
 created: 2026-09-02
 ---
 
 # Per-op display-list cost dominates animated frames on slow CPUs
 
-Part of stage 7 of [own-renderer](own-renderer.md): that stage is not done until this item is.
+Part of stage 7 of [own-renderer](../plans/own-renderer.md): that stage is not done until this item is.
 
 Started life as "partial repaint on Android's multisampled fast path";
 renamed once measurement showed the cost has nothing to do with the
@@ -120,3 +120,22 @@ GPU-side change. Levers to weigh (discussion first, none started):
   re-walked at all, on any path.
 - Re-measure per-op cost on the tablet (Adreno, arm64) to see how much
   of this is armv7-specific before sizing the work.
+
+## Closed 2026-12-01, by the own renderer
+
+None of the levers above was taken. The own renderer (anvil, the
+[own-renderer](../plans/own-renderer.md) plan) replaced Impeller, and
+[repaint-patch-union](repaint-patch-union.md) cut the mover probes'
+window-wide patch, which was the dev badge's rectangle unioned into every
+frame. The read that closes this item, from own-renderer's Findings
+("Stage 7: the device reads after the grouping"): `probes/damage-probe.tsx`
+on the same TV, release client of e8c608b9, cadence hold off, clock x5,
+100 s idle:
+
+| static field | client | frames / 10 s | sustained fps | missedPresents |
+|---|---|---|---|---|
+| 800 rects | anvil, e8c608b9 | 499 and 500 | 50.0 (locked) | 0 |
+
+The frame draws 1.0 draw call and 16 to 24 instances, where the stage 2
+read drew 665 instances in the window-wide patch. The maintainer looked
+at the TV the same day and saw nothing odd.

@@ -110,13 +110,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
-- **[Per-op display-list cost dominates animated frames on slow CPUs](plans/display-list-op-cost.md)** [2026-09-02]
-  The MediaTek TV's ~40 ms animated-frame cost is NOT GPU fill - saturation
-  runs show it scales with static display-list op count at constant damage
-  (800 ops = 26 fps, 50 ops = 50 fps locked) and is identical on the fast path
-  and the rig partial path; the bottleneck is per-op display-list processing
-  on the armv7 CPU, so the real lever is not handing Impeller the full scene
-  DL every frame.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -1932,6 +1925,14 @@ Finished, kept for the reasoning.
   mid-range mobile but is wrong by ~8x on TV-class hardware, where the
   compositor can set the frame budget outright; the scaffold AGENTS.md now
   carries the device spread and how to find your own numbers.
+- **[Per-op display-list cost dominates animated frames on slow CPUs](done/display-list-op-cost.md)** [2026-09-02]
+  The MediaTek TV's ~40 ms animated-frame cost is NOT GPU fill - saturation
+  runs show it scales with static display-list op count at constant damage
+  (800 ops = 26 fps, 50 ops = 50 fps locked) and is identical on the fast path
+  and the rig partial path; the bottleneck is per-op display-list processing
+  on the armv7 CPU, so the real lever is not handing Impeller the full scene
+  DL every frame. Closed 2026-12-01 by the own renderer: the dense mover probe
+  holds 50 fps locked on the TV.
 - **[display "none" hides a node but not its subtree](done/display-none-subtree.md)** [2026-08-26]
   Display::None returned LayoutOutput::HIDDEN without taffy's hidden-layout
   pass, so descendants kept their last boxes and kept painting; now the pass

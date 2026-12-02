@@ -20,7 +20,7 @@ arithmetic. Two things have changed since it was written:
   Impeller as one `draw_texture_rect` of its layer.
 
 The performance case is
-[display-list-op-cost](../plans/display-list-op-cost.md): about 30 us of
+[display-list-op-cost](../done/display-list-op-cost.md): about 30 us of
 Impeller's CPU per op on the armv7 TV, paid even for ops the clip rejects,
 so 800 ops miss the 20 ms budget at 50 Hz. The quality case is the
 `upstream/impeller-*` defects nobody can fix for us.
@@ -774,10 +774,11 @@ tablet.
   age, re-verified against the new renderer's output; the TV mover reads
   are retaken on the device.
 - The end state's TV read: the dense mover probe locked at 50 fps, with
-  the patch fixed. [display-list-op-cost](display-list-op-cost.md), the
+  the patch fixed. [display-list-op-cost](../done/display-list-op-cost.md), the
   performance case this plan started from, closes on it. Read 2026-12-01
   (Findings, "Stage 7: the device reads after the grouping"): 499 and 500
-  frames per 10 s, 0 missed; it closes with the maintainer's look.
+  frames per 10 s, 0 missed. Done: the maintainer looked the same day,
+  and display-list-op-cost is closed.
 - The layer atlas, measured in stage 6 (Findings, "Step 6b on the
   TV"): on the TV's Mali-T860 each layer drawn ahead costs about 2.5 ms
   of fixed render-pass overhead (the fade route holds 50 fps at one and
@@ -792,14 +793,18 @@ tablet.
   7: the layer atlas"): the fade route draws its twelve layers in one
   pass, and `rendererLayerPasses` counts the passes. Done when the TV's
   fade route at twelve cards is read against 25 fps, with the device
-  look, which waits for the maintainer. The glass route's cost on the TV
+  look. Done: the TV's fade route reads 38 fps (379 to 383 frames per
+  10 s, fa4b3d48 onward), and the maintainer looked. The glass route's cost on the TV
   is the same per-pass overhead (stage 6 Findings, "The glass stall on
   the TV": twelve coupled panes run 55 blur passes and twelve captures a
   frame): the panes' blur passes share atlas passes the same way, and
   captures of panes whose read regions do not depend on each other group
   into one. Landed on the desktop 2026-12-01 (Findings, "Stage 7: the
   grouped backdrops"): the glass route's panes capture once a frame and
-  share three blur passes. The TV read is open, against its 2 fps.
+  share three blur passes. Done: the TV reads 182 to 190 frames per
+  10 s against its 2 fps (the badge says 8 to 9; that mismatch is not
+  looked at), the Pixel 7 its full 90 Hz, and the maintainer looked at
+  both with the badge off.
 - A card's shadow as a ring, measured in stage 6: the shadow quad
   reaches three sigmas past the card and most of it lies under the card,
   where the cutout now skips the integral but the quad is still
@@ -812,7 +817,12 @@ tablet.
   atlas-era table of b7957e96 reads the shadow route at 43 to 45 fps
   (the repaint patch fix), so the ring is read against that, with the
   maintainer's look for a seam or a missing strip at a card's side.
-- Android, Windows and macOS, and the TV again. Before each platform's
+  Done: 45 to 46 fps on the TV, the maintainer's look found no seam, and
+  frozen-clock screencaps show no step at a strip's edge.
+- Android, Windows and macOS, and the TV again. Android and the TV are
+  done: the TV (Mali-T860), the tablet (Adreno) and the Pixel 7
+  (Mali-G710) were read in this stage, with the maintainer's look at the
+  TV and the Pixel. Windows and macOS are open. Before each platform's
   read, its GPUs are checked against the driver faults
   ([gpu-driver-faults](../backlog/gpu-driver-faults.md)), and the read
   includes the maintainer's look at the device (with the presented-frame
