@@ -99,6 +99,12 @@ impl DamageLedger {
     self.frame_damage
   }
 
+  /// The backdrop regions as of the last paint walk (`resolve_walk` adopts
+  /// them), which a reuse frame keeps too.
+  pub(crate) fn backdrop_regions(&self) -> &[BackdropRegion] {
+    &self.backdrop_regions
+  }
+
   /// Resolve a paint walk's damage union: adopt the walk's fresh backdrop
   /// regions, widen by them, clamp to the window, and record the result as
   /// the painted frame's damage.

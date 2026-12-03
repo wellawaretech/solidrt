@@ -9,8 +9,8 @@
 //! with no EGL behind it.
 
 use crate::raster::{
-  overlay_repair, patch_layer_fit, stepped_patch, window_patch_refusal, DamageRect, DamageTracker, FakeSurface,
-  LayerFit, PresentDamage, WindowBuffer, WindowRoute,
+  expand_for_backdrops, overlay_repair, patch_layer_fit, stepped_patch, window_patch_refusal, DamageRect,
+  DamageTracker, FakeSurface, LayerFit, PresentDamage, WindowBuffer, WindowRoute,
 };
 use crate::renderer::ISize;
 use std::cell::RefCell;
@@ -36,7 +36,7 @@ const AGE_ONE: i32 = 1;
 fn frame_on(tracker: &mut DamageTracker, buffer: WindowBuffer, damage: PresentDamage, known_age: i32) -> WindowRoute {
   tracker.fold(damage);
   let own = tracker.take();
-  let route = tracker.route(own, window(), buffer, false, Some(known_age));
+  let route = tracker.route(own, &[], window(), buffer, false, Some(known_age));
   tracker.presented(own);
   route
 }
@@ -122,6 +122,102 @@ fn a_moved_overlay_repairs_both_aged_buffers() {
   }
 }
 
+// A backdrop pane's read rect (its box grown by its blur reach) left of
+// the overlay, which the overlay's move from OVERLAY to OVERLAY_MOVED cuts.
+const PANE_READ: DamageRect = DamageRect { x: 200, y: 0, width: 110, height: 120 };
+
+#[test]
+fn an_overlay_repair_beside_a_pane_redraws_the_pane_whole() {
+  let mut tracker = started(AGE_ONE);
+  frame(&mut tracker, PresentDamage::Rect(WRITE), AGE_ONE);
+  let repair = OVERLAY.union(OVERLAY_MOVED);
+  tracker.fold(overlay_repair(Some(OVERLAY), Some(OVERLAY_MOVED)).expect("a moved overlay repairs"));
+  let own = tracker.take();
+  match tracker.route(own, &[Some(PANE_READ)], window(), WindowBuffer::SingleSample, false, Some(AGE_ONE)) {
+    WindowRoute::Rig(Some(patch)) => {
+      assert!(contains(patch, PANE_READ), "pane cut: {patch:?}");
+      assert!(contains(patch, repair), "repair cut: {patch:?}");
+    }
+    other => panic!("expected a patch, got {other:?}"),
+  }
+}
+
+// A back buffer three presents old: it misses the last two frames.
+const AGE_THREE: i32 = 3;
+// A pane whose read rect the bounding box of WRITE and a write at the top
+// right cuts at its top edge, while neither write touches it.
+const TOP_RIGHT_WRITE: DamageRect = DamageRect { x: 300, y: 40, width: 10, height: 10 };
+const PANE_UNDER_THE_BOX: DamageRect = DamageRect { x: 150, y: 30, width: 60, height: 60 };
+const LAST_WRITE: DamageRect = DamageRect { x: 40, y: 220, width: 10, height: 10 };
+
+#[test]
+fn a_ring_union_that_cuts_a_pane_no_frame_touched_redraws_the_pane_whole() {
+  let mut tracker = started(AGE_THREE);
+  frame(&mut tracker, PresentDamage::Rect(WRITE), AGE_THREE);
+  frame(&mut tracker, PresentDamage::Rect(TOP_RIGHT_WRITE), AGE_THREE);
+  tracker.fold(PresentDamage::Rect(LAST_WRITE));
+  let own = tracker.take();
+  let route = |tracker: &mut DamageTracker, reads: &[Option<DamageRect>]| {
+    tracker.route(own, reads, window(), WindowBuffer::SingleSample, false, Some(AGE_THREE))
+  };
+  // Unwidened, the union of the three writes cuts the pane.
+  match route(&mut tracker, &[]) {
+    WindowRoute::Rig(Some(patch)) => {
+      assert!(patch.clamped_to(PANE_UNDER_THE_BOX).is_some() && !contains(patch, PANE_UNDER_THE_BOX), "{patch:?}");
+    }
+    other => panic!("expected a patch, got {other:?}"),
+  }
+  match route(&mut tracker, &[Some(PANE_UNDER_THE_BOX)]) {
+    WindowRoute::Rig(Some(patch)) => {
+      assert!(contains(patch, PANE_UNDER_THE_BOX), "pane cut: {patch:?}");
+      for write in [WRITE, TOP_RIGHT_WRITE, LAST_WRITE] {
+        assert!(contains(patch, write), "{write:?} outside {patch:?}");
+      }
+    }
+    other => panic!("expected a patch, got {other:?}"),
+  }
+}
+
+#[test]
+fn backdrop_reads_widen_damage() {
+  // A pane's read rect: its box grown by its blur reach.
+  let read = DamageRect { x: 88, y: 88, width: 224, height: 104 };
+  let rect = |x, y, width, height| PresentDamage::Rect(DamageRect { x, y, width, height });
+
+  // Damage away from the pane passes through untouched.
+  assert_eq!(expand_for_backdrops(rect(500, 500, 10, 10), &[Some(read)]), rect(500, 500, 10, 10));
+  // Damage touching the read rect's edge pulls the whole read rect in.
+  assert_eq!(expand_for_backdrops(rect(85, 110, 5, 5), &[Some(read)]), rect(85, 88, 227, 104));
+  // Damage inside it the same: the read rect.
+  assert_eq!(expand_for_backdrops(rect(150, 120, 5, 5), &[Some(read)]), PresentDamage::Rect(read));
+  // One pane's growth can reach a second (iteration).
+  let second = DamageRect { x: 300, y: 90, width: 60, height: 70 };
+  match expand_for_backdrops(rect(85, 110, 5, 5), &[Some(second), Some(read)]) {
+    PresentDamage::Rect(r) => assert!(contains(r, second) && contains(r, read), "{r:?}"),
+    other => panic!("expected a rect, got {other:?}"),
+  }
+  // An unmappable pane makes rect damage full; no damage and full damage
+  // pass through, and so does any damage with no panes.
+  assert_eq!(expand_for_backdrops(rect(0, 0, 1, 1), &[None]), PresentDamage::Full);
+  assert_eq!(expand_for_backdrops(PresentDamage::None, &[Some(read), None]), PresentDamage::None);
+  assert_eq!(expand_for_backdrops(PresentDamage::Full, &[Some(read)]), PresentDamage::Full);
+  assert_eq!(expand_for_backdrops(rect(150, 120, 5, 5), &[]), rect(150, 120, 5, 5));
+}
+
+#[test]
+fn backdrop_reads_are_the_panes_grown_by_their_reach_in_physical_pixels() {
+  use crate::renderer::{Point, Rect, Size};
+  let pane = Rect::new(Point::new(100.0, 100.0), Size::new(200.0, 80.0));
+  let reach = 12.0;
+  // At scale 2: (88, 88, 224, 104) logical is (176, 176, 448, 208), rounded
+  // out and padded one pixel like a frame's damage.
+  assert_eq!(
+    DamageRect::backdrop_reads(&[Some((pane, reach)), None], 2.0),
+    vec![Some(DamageRect { x: 175, y: 175, width: 450, height: 210 }), None]
+  );
+  assert_eq!(DamageRect::backdrop_reads(&[], 2.0).capacity(), 0, "no panes, no allocation");
+}
+
 #[test]
 fn a_folded_full_damage_redraws_every_aged_buffer_whole() {
   let mut tracker = started(AGE_TWO);
@@ -152,12 +248,12 @@ fn a_known_age_routes_like_a_buffer_age() {
   tracker.fold(PresentDamage::Rect(WRITE));
   let own = tracker.take();
   let single = WindowBuffer::SingleSample;
-  assert!(matches!(tracker.route(own, ISize::new(500, 300), single, false, Some(1)), WindowRoute::Rig(None)));
+  assert!(matches!(tracker.route(own, &[], ISize::new(500, 300), single, false, Some(1)), WindowRoute::Rig(None)));
   // A patch-barred frame, at the size the ring now holds.
-  assert!(matches!(tracker.route(own, ISize::new(500, 300), single, true, Some(1)), WindowRoute::Rig(None)));
+  assert!(matches!(tracker.route(own, &[], ISize::new(500, 300), single, true, Some(1)), WindowRoute::Rig(None)));
   // The same frame unbarred patches.
   assert!(matches!(
-    tracker.route(own, ISize::new(500, 300), single, false, Some(1)),
+    tracker.route(own, &[], ISize::new(500, 300), single, false, Some(1)),
     WindowRoute::Rig(Some(patch)) if patch == WRITE
   ));
 }
@@ -242,12 +338,12 @@ fn a_multisampled_window_draws_whole_where_anything_is_uncertain() {
   assert_eq!(multisampled(&mut fresh, FIRST, AGE_TWO + 1), WindowRoute::FastPath);
   // A size change.
   let own = PresentDamage::Rect(FIRST);
-  assert_eq!(tracker.route(own, ISize::new(500, 300), ms, false, Some(1)), WindowRoute::FastPath);
+  assert_eq!(tracker.route(own, &[], ISize::new(500, 300), ms, false, Some(1)), WindowRoute::FastPath);
   // A patch-barred frame (a window shader, a window tap), at the size the
   // ring now holds.
-  assert_eq!(tracker.route(own, ISize::new(500, 300), ms, true, Some(1)), WindowRoute::FastPath);
+  assert_eq!(tracker.route(own, &[], ISize::new(500, 300), ms, true, Some(1)), WindowRoute::FastPath);
   // The same frame unbarred patches.
-  assert!(matches!(tracker.route(own, ISize::new(500, 300), ms, false, Some(1)), WindowRoute::PatchLayer(_)));
+  assert!(matches!(tracker.route(own, &[], ISize::new(500, 300), ms, false, Some(1)), WindowRoute::PatchLayer(_)));
 }
 
 // A write just under half the 400 x 300 window, which its growth to whole
@@ -348,7 +444,7 @@ fn declared_frame(tracker: &mut DamageTracker, fake: &Rc<RefCell<FakeSurface>>, 
   tracker.fold(PresentDamage::Rect(FIRST));
   let own = tracker.take();
   let before = fake.borrow().declared.len();
-  let route = tracker.route(own, window(), WindowBuffer::Multisampled, false, None);
+  let route = tracker.route(own, &[], window(), WindowBuffer::Multisampled, false, None);
   match present {
     true => tracker.presented(own),
     false => tracker.not_presented(own),
@@ -412,7 +508,10 @@ fn a_rebind_retry_after_a_declaration_distrusts_the_buffer_it_presents() {
   // presents.
   tracker.fold(PresentDamage::Rect(FIRST));
   let own = tracker.take();
-  assert!(matches!(tracker.route(own, window(), WindowBuffer::Multisampled, false, None), WindowRoute::PatchLayer(_)));
+  assert!(matches!(
+    tracker.route(own, &[], window(), WindowBuffer::Multisampled, false, None),
+    WindowRoute::PatchLayer(_)
+  ));
   tracker.invalidated();
   tracker.presented(PresentDamage::Full);
   whole_until_the_chain_is_redrawn(&mut tracker, &fake);
@@ -426,7 +525,7 @@ fn a_surface_replaced_with_no_declaration_outstanding_holds_nothing_against_the_
   tracker.fold(PresentDamage::Rect(FIRST));
   let own = tracker.take();
   let before = fake.borrow().declared.len();
-  assert_eq!(tracker.route(own, window(), WindowBuffer::Multisampled, true, None), WindowRoute::FastPath);
+  assert_eq!(tracker.route(own, &[], window(), WindowBuffer::Multisampled, true, None), WindowRoute::FastPath);
   assert_eq!(fake.borrow().declared.len(), before, "a barred frame declares nothing");
   tracker.invalidated();
   tracker.presented(PresentDamage::Full);
@@ -462,9 +561,12 @@ fn a_refusal_while_our_own_declaration_is_outstanding_keeps_window_patches_on() 
   // driver.
   tracker.fold(PresentDamage::Rect(FIRST));
   let own = tracker.take();
-  assert!(matches!(tracker.route(own, window(), WindowBuffer::Multisampled, false, None), WindowRoute::PatchLayer(_)));
+  assert!(matches!(
+    tracker.route(own, &[], window(), WindowBuffer::Multisampled, false, None),
+    WindowRoute::PatchLayer(_)
+  ));
   fake.borrow_mut().refuse = true;
-  assert_eq!(tracker.route(own, window(), WindowBuffer::Multisampled, false, None), WindowRoute::FastPath);
+  assert_eq!(tracker.route(own, &[], window(), WindowBuffer::Multisampled, false, None), WindowRoute::FastPath);
   assert!(tracker.window_patches());
 }
 

@@ -443,7 +443,11 @@ impl Context {
   /// frame while this one is on the GPU. `damage` is what this frame's
   /// content changed relative to the previous submit, in physical pixels
   /// (see PresentDamage); a caller without damage tracking passes
-  /// `PresentDamage::Full`, which is always correct. `present_at` is the
+  /// `PresentDamage::Full`, which is always correct. `backdrops` are the
+  /// read rects of the frame's backdrop panes, in physical pixels
+  /// (`DamageRect::backdrop_reads` of the tree's regions): the raster
+  /// widens the patch it draws by them, so no patch cuts a pane; a caller
+  /// without panes, or passing `Full`, passes an empty Vec. `present_at` is the
   /// instant the frame is expected to reach the screen (the frame signal's
   /// reference plus the cadence hold; the virtual frame time headless):
   /// the deadline the raster thread latches video frames against (see
@@ -458,12 +462,16 @@ impl Context {
     &self,
     dl: DisplayList,
     damage: crate::PresentDamage,
+    backdrops: Vec<Option<crate::DamageRect>>,
     present_at: Instant,
     frame: u64,
   ) -> Result<(), ()> {
     self.note_submitted(frame);
     self.sync_shown_video();
-    self.raster_tx.send(RasterCmd::Frame { dl, tree_clean: false, damage, present_at, frame }).map_err(|_| ())
+    self
+      .raster_tx
+      .send(RasterCmd::Frame { dl, tree_clean: false, damage, backdrops, present_at, frame })
+      .map_err(|_| ())
   }
 
   // The submitted count (see `submitted_frames`), raised ahead of the send
@@ -481,17 +489,18 @@ impl Context {
   /// resolve; it tracks that itself. Never send this for a rebuilt list:
   /// a wrong clean claim presents a stale frame. `damage` covers the GPU
   /// content that changed behind the unchanged list (texture nodes showing
-  /// fresh uploads). `present_at` and `frame` as for `submit`.
+  /// fresh uploads). `backdrops`, `present_at` and `frame` as for `submit`.
   pub fn submit_clean(
     &self,
     dl: DisplayList,
     damage: crate::PresentDamage,
+    backdrops: Vec<Option<crate::DamageRect>>,
     present_at: Instant,
     frame: u64,
   ) -> Result<(), ()> {
     self.note_submitted(frame);
     self.sync_shown_video();
-    self.raster_tx.send(RasterCmd::Frame { dl, tree_clean: true, damage, present_at, frame }).map_err(|_| ())
+    self.raster_tx.send(RasterCmd::Frame { dl, tree_clean: true, damage, backdrops, present_at, frame }).map_err(|_| ())
   }
 
   /// Rebind the raster thread's context to the window's current EGL surface.

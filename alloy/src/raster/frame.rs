@@ -10,8 +10,8 @@ use crate::renderer::{DisplayList, ISize};
 
 use super::repaint::{WindowBuffer, WindowRoute};
 use super::{
-  FrameSink, HeadlessPatch, PresentDamage, RasterState, PRESENT_FAILURE_EXIT_THRESHOLD, PRESENT_FENCE_DEPTH,
-  PRESENT_FENCE_LOSS_SECS, PRESENT_FENCE_TIMEOUT_NS,
+  DamageRect, FrameSink, HeadlessPatch, PresentDamage, RasterState, PRESENT_FAILURE_EXIT_THRESHOLD,
+  PRESENT_FENCE_DEPTH, PRESENT_FENCE_LOSS_SECS, PRESENT_FENCE_TIMEOUT_NS,
 };
 
 /// How often a headless completion wait re-reads its fence's status once
@@ -99,9 +99,16 @@ impl RasterState {
   /// the headless mode. Then notify the main loop, which only does frame
   /// bookkeeping (fps, FrameRendered). `frame` is the UI frame number the
   /// list was built under, what its GPU completion is published as (see
-  /// `RasterStats::retired_frames`). Err means the main loop is gone and
-  /// this thread should exit.
-  pub(super) fn frame(&mut self, dl: DisplayList, present_at: std::time::Instant, frame: u64) -> Result<(), FrameExit> {
+  /// `RasterStats::retired_frames`). `backdrops` are the frame's backdrop
+  /// read rects (`RasterCmd::Frame`), which widen its patch. Err means the
+  /// main loop is gone and this thread should exit.
+  pub(super) fn frame(
+    &mut self,
+    dl: DisplayList,
+    backdrops: &[Option<DamageRect>],
+    present_at: std::time::Instant,
+    frame: u64,
+  ) -> Result<(), FrameExit> {
     // A context lost since the last present fails every allocation the
     // frame makes, so the draw never reaches the swap where the loss would
     // otherwise be found: ask first (a flag read).
@@ -145,6 +152,8 @@ impl RasterState {
     // The overlay's rectangle is not in it: the overlay is blended over
     // the frame only where the frame redraws (`draw_overlay`), and a change
     // of the overlay folds its rectangle in on its own (`set_overlay`).
+    // Neither fold knows the backdrop panes: the route widens the patch it
+    // draws by them (`backdrops`), after every union.
     let mut own_damage = self.damage.take();
     // The window framebuffer: FBO 0, or the headless window target at this
     // frame's size. A target that cannot be allocated (a size past the
@@ -197,7 +206,7 @@ impl RasterState {
     // The route declares a multisampled window's patch to the driver as
     // the frame's damage region, so nothing may draw to the window before
     // it; everything before this point draws offscreen.
-    let mut route = self.damage.route(own_damage, size, buffer, patch_barred, known_age);
+    let mut route = self.damage.route(own_damage, backdrops, size, buffer, patch_barred, known_age);
     let wait_start = std::time::Instant::now();
     let prep_ms = wait_start.duration_since(prep_start).as_secs_f32() * 1000.0;
     self.await_present_fence()?;

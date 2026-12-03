@@ -459,6 +459,12 @@ impl RenderTree {
     self.damage.frame_damage()
   }
 
+  /// The backdrop regions as of the last paint walk (see
+  /// `DamageRect::backdrop_reads`, which the submits send them as).
+  pub(crate) fn backdrop_regions(&self) -> &[crate::rendertree::BackdropRegion] {
+    self.damage.backdrop_regions()
+  }
+
   /// The damage ledger, for the composite damage resolves (take + resolve;
   /// see damage.rs).
   pub(crate) fn damage_ledger(&mut self) -> &mut DamageLedger {

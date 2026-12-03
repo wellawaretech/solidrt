@@ -319,9 +319,10 @@ pub fn render(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::
   builder.scale(scale, scale);
   let stats = paint_phase(&mut builder, tree, platform, alloy);
   if let Some(dl) = builder.build() {
-    let damage = crate::PresentDamage::from_frame(tree.frame_damage(), platform.display_scale());
+    let damage = crate::PresentDamage::from_frame(tree.frame_damage(), scale);
+    let backdrops = crate::DamageRect::backdrop_reads(tree.backdrop_regions(), scale);
     // No frame signal behind this path: the frame presents as soon as it can.
-    if alloy.submit(dl, damage, crate::clock::now(), frame).is_err() {
+    if alloy.submit(dl, damage, backdrops, crate::clock::now(), frame).is_err() {
       log::warn!("rendertree::render: render thread unavailable, dropping frame");
     }
   }

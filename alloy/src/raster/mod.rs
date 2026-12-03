@@ -43,7 +43,7 @@ use frame::FrameExit;
 pub(crate) use repaint::DamageTracker;
 pub(crate) use repaint::WindowRoute;
 #[cfg(test)]
-pub(crate) use repaint::{patch_layer_fit, stepped_patch, FakeSurface, LayerFit, WindowBuffer};
+pub(crate) use repaint::{expand_for_backdrops, patch_layer_fit, stepped_patch, FakeSurface, LayerFit, WindowBuffer};
 #[cfg(test)]
 pub(crate) use targets::propagation_order;
 pub use window_tap::TapSize;
@@ -1059,17 +1059,19 @@ impl RasterState {
         self.harvest_pass_timings();
         self.poll_slice_bounds();
         match cmd {
-          RasterCmd::Frame { dl, tree_clean, damage, present_at, frame } => {
+          RasterCmd::Frame { dl, tree_clean, damage, backdrops, present_at, frame } => {
             // A load-shed frame that was not clean still changed the tree:
             // the frame that draws in its place must not skip the resolve.
             if !tree_clean {
               self.content_dirty = true;
             }
             // A shed frame's damage folds into the frame that draws in its
-            // place, so its changes still reach the screen.
+            // place, so its changes still reach the screen; its backdrop
+            // panes do not: the drawing frame's tree is the newer, and its
+            // panes widen the whole patch (`DamageTracker::route`).
             self.damage.fold(damage);
             if self.sink.headless() || Some(i) == last_frame {
-              let mut result = self.frame(dl, present_at, frame);
+              let mut result = self.frame(dl, &backdrops, present_at, frame);
               if result.is_ok() && std::mem::take(&mut self.simulated_loss) {
                 result = Err(FrameExit::ContextLost {
                   detail: "simulated loss (no reset)".to_string(),

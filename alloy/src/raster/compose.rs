@@ -229,7 +229,11 @@ impl RasterState {
   /// Apply a SetOverlay command: adopt the new declaration, keeping the
   /// rasterized layer's storage when the size is unchanged (the once-per-
   /// second figure refresh redraws into it), and mark it stale so the next
-  /// frame re-rasterizes. None frees everything.
+  /// frame re-rasterizes. None frees everything. The old and the new
+  /// rectangle fold in as damage here, where the backdrop panes are not
+  /// known: the route widens the patch by the drawing frame's panes
+  /// (`DamageTracker::route`), so a repair beside a pane redraws the pane
+  /// whole.
   pub(super) fn set_overlay(&mut self, overlay: Option<crate::context::Overlay>) {
     let old = self.overlay.as_ref().map(|o| overlay_rect(&o.decl));
     if let Some(repair) = overlay_repair(old, overlay.as_ref().map(overlay_rect)) {

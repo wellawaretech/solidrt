@@ -115,9 +115,11 @@ impl<'d> PendingFrame<'d> {
           let window = crate::renderer::Size::new(w, h);
           let damage = composite::resolve_reuse_damage(tree, window);
           let damage_px = damage.area(window);
+          let scale = platform.display_scale();
           alloy.submit_clean(
             c.dl.clone(),
-            crate::PresentDamage::from_frame(damage, platform.display_scale()),
+            crate::PresentDamage::from_frame(damage, scale),
+            crate::DamageRect::backdrop_reads(tree.backdrop_regions(), scale),
             present_at,
             frame,
           )?;
@@ -190,9 +192,11 @@ impl FrameBuilder<'_> {
         window: platform.window_size(),
         scale: platform.display_scale(),
       });
+      let scale = platform.display_scale();
       alloy.submit(
         dl,
-        crate::PresentDamage::from_frame(tree.frame_damage(), platform.display_scale()),
+        crate::PresentDamage::from_frame(tree.frame_damage(), scale),
+        crate::DamageRect::backdrop_reads(tree.backdrop_regions(), scale),
         present_at,
         frame,
       )?;

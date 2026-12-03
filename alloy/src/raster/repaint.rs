@@ -242,7 +242,11 @@ impl DamageTracker {
 
   /// The frame's route to the window, and for a patch the region it must
   /// redraw: the frame's own delta unioned with the deltas of every frame
-  /// the aged back buffer has not seen (EGL_EXT_buffer_age). `known_age`
+  /// the aged back buffer has not seen (EGL_EXT_buffer_age), widened by the
+  /// frame's backdrop panes (`backdrops`, see `expand_for_backdrops`):
+  /// every union here and in the folds before it is a bounding box, which
+  /// can cut a pane none of its parts touched, so the widening comes last,
+  /// over the final union. `known_age`
   /// is a buffer age the caller knows without asking EGL: the headless
   /// window target, 1 while it holds the last frame and 0 when it holds
   /// none. Any uncertainty - a patch-barred frame (headless without the
@@ -261,6 +265,7 @@ impl DamageTracker {
   pub(crate) fn route(
     &mut self,
     own: PresentDamage,
+    backdrops: &[Option<DamageRect>],
     size: ISize,
     buffer: WindowBuffer,
     patch_barred: bool,
@@ -340,6 +345,7 @@ impl DamageTracker {
     for past in self.ring.iter().rev().take(missing) {
       union = union.union(*past);
     }
+    let union = expand_for_backdrops(union, backdrops);
     let (width, height) = (size.width as i32, size.height as i32);
     let empty = DamageRect { x: 0, y: 0, width: 0, height: 0 };
     let patch = match union {
@@ -421,7 +427,10 @@ impl DamageTracker {
 
   /// The frame reached the screen: the ring records its content delta -
   /// however much was actually drawn - so a future aged buffer can be
-  /// repaired. The swap is the frame boundary: no region is declared any
+  /// repaired. Unwidened by the backdrop panes: a later route widens its
+  /// whole union by the panes of the frame it draws, the tree that is on
+  /// screen then, so a pane widening recorded here would be redundant, or
+  /// stale once the pane moved. The swap is the frame boundary: no region is declared any
   /// more, and after an unsettled frame this present is the one whose
   /// buffer is not trusted.
   pub(crate) fn presented(&mut self, own: PresentDamage) {
@@ -466,6 +475,39 @@ impl DamageTracker {
     }
     self.declared = false;
   }
+}
+
+/// `damage` widened by a frame's backdrop panes (`reads`, each pane's read
+/// rect in physical pixels, see `DamageRect::backdrop_reads`), the raster
+/// side of the UI's `rendertree::damage::expand_damage_for_backdrops`: a
+/// pane whose read rect the damage touches but does not contain pulls the
+/// whole read rect in, so no patch cuts a pane (a patch draws a pane from a
+/// capture cut to the patch, unblurred at its edge). An unmappable pane
+/// (None) makes rect damage full; None and full damage pass through.
+/// Iterates because one pane's growth can reach another; bounded by the
+/// pane count.
+pub(crate) fn expand_for_backdrops(damage: PresentDamage, reads: &[Option<DamageRect>]) -> PresentDamage {
+  let PresentDamage::Rect(mut current) = damage else { return damage };
+  if reads.is_empty() {
+    return damage;
+  }
+  if reads.iter().any(Option::is_none) {
+    return PresentDamage::Full;
+  }
+  for _ in 0..reads.len() {
+    let mut grew = false;
+    for read in reads.iter().flatten() {
+      let grown = current.union(*read);
+      if current.clamped_to(*read).is_some() && grown != current {
+        current = grown;
+        grew = true;
+      }
+    }
+    if !grew {
+      break;
+    }
+  }
+  PresentDamage::Rect(current)
 }
 
 /// What the patch layer does for a patch: keep the layer it has, or

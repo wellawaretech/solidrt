@@ -86,6 +86,29 @@ impl DamageRect {
   pub fn covers(self, width: i32, height: i32) -> bool {
     self.x <= 0 && self.y <= 0 && self.x + self.width >= width && self.y + self.height >= height
   }
+
+  /// A logical rect in physical pixels: scaled by `scale`, rounded out
+  /// and padded by `DAMAGE_PAD_PX`.
+  fn from_logical(r: crate::renderer::Rect, scale: f32) -> DamageRect {
+    let x = (r.origin.x * scale).floor() as i32 - DAMAGE_PAD_PX;
+    let y = (r.origin.y * scale).floor() as i32 - DAMAGE_PAD_PX;
+    let x1 = ((r.origin.x + r.size.width) * scale).ceil() as i32 + DAMAGE_PAD_PX;
+    let y1 = ((r.origin.y + r.size.height) * scale).ceil() as i32 + DAMAGE_PAD_PX;
+    DamageRect { x, y, width: x1 - x, height: y1 - y }
+  }
+
+  /// The window pixels each backdrop pane of a frame reads, in physical
+  /// pixels: the pane's box grown by its blur reach, scaled and rounded
+  /// out as `PresentDamage::from_frame` does; None for a pane the paint
+  /// walk could not map (see `rendertree::BackdropRegion`). The raster
+  /// widens a frame's final patch by them (`repaint::expand_for_backdrops`).
+  /// Empty, with no allocation, for a tree without panes.
+  pub fn backdrop_reads(regions: &[crate::rendertree::BackdropRegion], scale: f32) -> Vec<Option<DamageRect>> {
+    regions
+      .iter()
+      .map(|region| region.map(|(rect, reach)| DamageRect::from_logical(rect.inflate(reach, reach), scale)))
+      .collect()
+  }
 }
 
 /// Screen damage carried with a frame: what its content changed relative to
@@ -116,13 +139,7 @@ impl PresentDamage {
     match damage {
       crate::rendertree::FrameDamage::None => PresentDamage::None,
       crate::rendertree::FrameDamage::Full => PresentDamage::Full,
-      crate::rendertree::FrameDamage::Rect(r) => {
-        let x = (r.origin.x * scale).floor() as i32 - DAMAGE_PAD_PX;
-        let y = (r.origin.y * scale).floor() as i32 - DAMAGE_PAD_PX;
-        let x1 = ((r.origin.x + r.size.width) * scale).ceil() as i32 + DAMAGE_PAD_PX;
-        let y1 = ((r.origin.y + r.size.height) * scale).ceil() as i32 + DAMAGE_PAD_PX;
-        PresentDamage::Rect(DamageRect { x, y, width: x1 - x, height: y1 - y })
-      }
+      crate::rendertree::FrameDamage::Rect(r) => PresentDamage::Rect(DamageRect::from_logical(r, scale)),
     }
   }
 }
@@ -149,7 +166,17 @@ pub(crate) enum RasterCmd {
   /// against (see yuv.rs). `frame` is the number of the UI frame that built
   /// the list (the present index the frame loop stamped it with), what the
   /// frame's completion is published under (see `RasterStats::retired_frames`).
-  Frame { dl: DisplayList, tree_clean: bool, damage: PresentDamage, present_at: std::time::Instant, frame: u64 },
+  /// `backdrops` are the frame's backdrop panes' read rects (see
+  /// `DamageRect::backdrop_reads`): the drawing frame's widen its final
+  /// patch, a shed frame's are superseded by them (its tree is older).
+  Frame {
+    dl: DisplayList,
+    tree_clean: bool,
+    damage: PresentDamage,
+    backdrops: Vec<Option<DamageRect>>,
+    present_at: std::time::Instant,
+    frame: u64,
+  },
   /// The YUV textures something samples from here on (see
   /// `Context::sync_shown_video`): an unshown one parks its frames instead
   /// of uploading them, and one that becomes shown uploads its parked frame
