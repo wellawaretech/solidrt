@@ -30,8 +30,8 @@ export type ClientEntry = {
   clientDir: string | null
   /** Whether its stats overlay is drawn (see POST /stats). */
   stats: boolean
-  /** Whether its overlay draws the dev-session badge (CONN, MUTED,
-   * INSTALLING; see POST /stats?badge=). */
+  /** Whether its overlay draws the dev-session badge (MUTED, INSTALLING;
+   * see POST /stats?badge=). */
   badge: boolean
   /** Its time scale as the client last reported it to POST /clock: 0 paused,
    * 1 real time. Back to 1 on every push (a reload restarts the clock). */

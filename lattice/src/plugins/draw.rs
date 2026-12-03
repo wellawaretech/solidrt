@@ -47,7 +47,6 @@ struct RenderInner {
   // The dev-session facts the overlay's badge shows (see overlay::Badge):
   // written by the dev connection (go/connection.rs), which latches a frame
   // request on every edge so the change is drawn on an idle app.
-  dev_connected: Arc<AtomicBool>,
   dev_installing: Arc<AtomicBool>,
   user_input_muted: Arc<AtomicBool>,
   // Whether the badge is drawn at all (the server's POST /stats?badge=).
@@ -106,7 +105,6 @@ pub fn store_state(
   input_state: Arc<InputState>,
   stats_snapshot: Arc<Mutex<stats::StatsSnapshot>>,
   history: Arc<Mutex<FrameHistory>>,
-  dev_connected: Arc<AtomicBool>,
   dev_installing: Arc<AtomicBool>,
   dev_badge: Arc<AtomicBool>,
   user_input_muted: Arc<AtomicBool>,
@@ -120,7 +118,6 @@ pub fn store_state(
       stats_snapshot,
       stats: RefCell::new(stats::Stats::new()),
       history,
-      dev_connected,
       dev_installing,
       user_input_muted,
       dev_badge,
@@ -208,16 +205,17 @@ impl RenderInner {
     // before record_js below: its refresh() resets the same once-per-second
     // timer, so a read after it would never see a due overlay.
     let stats_on = platform.stats_enabled();
-    // With the badge off and the stats off there is no overlay at all, so
-    // nothing forces the once-per-second refresh frame.
+    // The badge shows only MUTED or INSTALLING (a plain connection shows
+    // nothing) and carries no figures, so a badge alone refreshes to the
+    // same text and draws no frame. With no badge (none due, or switched
+    // off) and the stats off there is no overlay at all, so nothing forces
+    // the once-per-second refresh frame.
     let badge = if !self.dev_badge.load(Ordering::Relaxed) {
       None
     } else if self.dev_installing.load(Ordering::Relaxed) {
       Some(overlay::Badge::Installing)
     } else if self.user_input_muted.load(Ordering::Relaxed) {
       Some(overlay::Badge::Muted)
-    } else if self.dev_connected.load(Ordering::Relaxed) {
-      Some(overlay::Badge::Connected)
     } else {
       None
     };

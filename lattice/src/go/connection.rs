@@ -34,8 +34,9 @@ pub struct DevFlags {
   /// otherwise queue unboundedly while offline (log forwarding).
   pub connected: Arc<AtomicBool>,
   /// True while a pushed version installs (verify, write, precompile its
-  /// wasm). Drawn as the overlay badge, with a frame requested on both edges,
-  /// so a multi-second install shows as such instead of as a hang.
+  /// wasm). Drawn as the overlay's INSTALLING badge, with a frame requested
+  /// on both edges, so a multi-second install shows as such instead of as a
+  /// hang.
   pub installing: Arc<AtomicBool>,
   /// Whether the overlay draws the dev-session badge at all; set from the
   /// `welcome` and `stats` messages' `badge` field (the server's POST
@@ -73,7 +74,7 @@ pub struct DevFlags {
 
 /// Apply the server's mute state to the user-input mute, logging the
 /// transition so the human at the client can tell why input stopped, and
-/// requesting a frame so the overlay badge shows it on an idle app.
+/// requesting a frame so the overlay's MUTED badge shows it on an idle app.
 fn set_mute(flags: &DevFlags, active: bool) {
   if flags.user_input_muted.swap(active, Ordering::Relaxed) != active {
     flags.frame_requested.store(true, Ordering::Relaxed);
@@ -89,14 +90,14 @@ fn set_mute(flags: &DevFlags, active: bool) {
 /// connected flag and the mute must drop with the connection however it
 /// ends - lost (try_serve's loop breaks) or cancelled by a dev command (the
 /// caller's select drops the try_serve future mid-await, so no code after
-/// its loop runs). The frame request draws the change on an idle app (the
-/// overlay badge).
+/// its loop runs). A plain connection draws nothing; the mute's clear
+/// requests its own frame (see `set_mute`) so the MUTED badge leaves an idle
+/// app.
 struct SessionGuard<'a>(&'a DevFlags);
 
 impl Drop for SessionGuard<'_> {
   fn drop(&mut self) {
     self.0.connected.store(false, Ordering::Relaxed);
-    self.0.frame_requested.store(true, Ordering::Relaxed);
     set_mute(self.0, false);
   }
 }
@@ -537,10 +538,7 @@ async fn try_serve(
   log::info!("[sgo] Connected to ws://{addr}");
   let _ = state_tx.send(ConnState::Connected { addr: addr.to_string(), recent: recent_key.map(str::to_string) });
   flags.connected.store(true, Ordering::Relaxed);
-  // Drawn as the overlay badge (see lattice's overlay::Badge): request a
-  // frame so an idle app shows the edge. The guard undoes both when this
-  // session ends, by any path.
-  flags.frame_requested.store(true, Ordering::Relaxed);
+  // The guard clears it, and the mute, when this session ends, by any path.
   let _session = SessionGuard(flags);
 
   // Publish the dialed dev server address so the next engine build installs the

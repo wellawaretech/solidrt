@@ -318,14 +318,16 @@ when exactly one client is connected.
   the picture: the window for a paused clock, where a time window expires
   while you step) - the performance statistics. POST
   `/stats?active=true|false` switches the on-screen stats overlay instead,
-  and `/stats?badge=true|false` the dev-session badge (the CONN line with
-  the fps, on by default; either or both in one call; the
+  and `/stats?badge=true|false` the dev-session badge (MUTED while the
+  user input is muted, INSTALLING while a push installs, nothing on a plain
+  connection; on by default; either or both in one call; the
   `set_stats_overlay` tool): one client with `&client=<id>`, every client
   (and the setting new clients join with) without; `/clients` reports each
-  client's `stats` and `badge`. Turn the badge off before a measurement or
-  a pixel comparison: it redraws once a second, a frame of its own on an
-  idle app, and its rectangle joins the repaint when its text changes
-  width. `frames` counts the frames that changed
+  client's `stats` and `badge`. The badge has no fps and does not redraw
+  once a second, so an idle connected app draws no frames for it. Turn it
+  off before a measurement or a pixel comparison under a mute: the MUTED
+  word is drawn over the frame, and its rectangle joins the repaint when
+  it shows or goes. `frames` counts the frames that changed
   the picture: tree rebuilds, plus GPU content changes presented without
   one (a layer write, a shader param, an upload - a sprite or shader app
   rebuilds nothing, every frame of it is one of these).

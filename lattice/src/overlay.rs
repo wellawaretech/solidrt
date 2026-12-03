@@ -9,8 +9,8 @@ use crate::stats::StatsSnapshot;
 
 const MIB: f32 = 1024.0 * 1024.0;
 // Wrap width of the text, logical px: wide enough that the longest first
-// line (badge + headline figures + FPS, e.g. "MUTED 100% CPU 1024 MEM 120 FPS"
-// in 14 px bold mono) never wraps. The backdrop is sized from the placed
+// line (badge + the HUD's headline figures + FPS, e.g. "MUTED 100% CPU 1024
+// MEM 120 FPS" in 14 px bold mono) never wraps. The backdrop is sized from the placed
 // ink, not this.
 const PARA_WIDTH: f32 = 300.0;
 // The HUD's type: the mono role, bold, at this size.
@@ -54,14 +54,13 @@ pub fn warm(platform: &PlatformContext) {
   });
 }
 
-/// The dev-session fact shown on the overlay's first line: the client is
-/// connected to a dev server (which controls it), its user input is muted by
-/// that server (a mute implies the connection: it clears on disconnect), or
-/// a pushed version is being installed, which can take seconds when it
-/// precompiles wasm modules and would otherwise read as a hang.
+/// The dev-session fact shown on the overlay's first line, one that explains
+/// otherwise confusing behaviour: the client's user input is muted by the
+/// dev server (it clears on disconnect), or a pushed version is being
+/// installed, which can take seconds when it precompiles wasm modules and
+/// would otherwise read as a hang. A plain connection shows nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Badge {
-  Connected,
   Muted,
   Installing,
 }
@@ -72,8 +71,8 @@ pub enum Badge {
 /// pixels - `scale` is the display scale the app's own lists are built
 /// with, so the text lays out in the same logical coordinates `safe_area`
 /// is in). The first line is the badge (if any) and, with `hud` on, the
-/// stats HUD's headline figures, FPS last; the rest of the HUD follows only
-/// with `hud` on. `rates` are the raster rates over the last second's
+/// stats HUD's headline figures, FPS last; the rest of the HUD follows. With
+/// `hud` off the text is the badge word alone. `rates` are the raster rates over the last second's
 /// recorded frames (frame_history::RasterRates, the same figures the stats
 /// query reports: the GPU share, the renderer's instances and draw calls),
 /// None when no frame changed the picture.
@@ -84,22 +83,23 @@ pub enum Badge {
 /// next time, which re-renders into the same texture while the size
 /// holds. None when nothing could be drawn (no fonts yet).
 #[allow(clippy::too_many_arguments)]
-/// The overlay's text for the figures `s`: the badge, the figures when
-/// `hud`, the FPS. Composed apart from the raster so a refresh whose text
-/// is unchanged (a badge over an idle app, the same FPS) is skipped.
+/// The overlay's text for the figures `s`: the badge word, then with `hud`
+/// the HUD's figures and the FPS; without `hud`, the badge word alone (no
+/// trailing space, no FPS). Composed apart from the raster so a refresh
+/// whose text is unchanged (a badge over an idle app, the same FPS) is
+/// skipped.
 pub fn text(s: &StatsSnapshot, rates: Option<&RasterRates>, hud: bool, badge: Option<Badge>) -> String {
   let mut text = String::new();
   match badge {
-    Some(Badge::Connected) => text.push_str("CONN "),
-    Some(Badge::Muted) => text.push_str("MUTED "),
-    Some(Badge::Installing) => text.push_str("INSTALLING "),
+    Some(Badge::Muted) => text.push_str("MUTED"),
+    Some(Badge::Installing) => text.push_str("INSTALLING"),
     None => {}
   }
   if hud {
-    text.push_str(&format!("{:.0}% CPU {:.0} MEM ", s.cpu_pct, s.mem_bytes as f32 / MIB));
-  }
-  text.push_str(&format!("{} FPS", s.fps));
-  if hud {
+    if !text.is_empty() {
+      text.push(' ');
+    }
+    text.push_str(&format!("{:.0}% CPU {:.0} MEM {} FPS", s.cpu_pct, s.mem_bytes as f32 / MIB, s.fps));
     push_hud_lines(&mut text, s, rates);
   }
   text
