@@ -3069,11 +3069,15 @@ the two GPUs' MSAA sample positions, not the renderer. Linux after the
 fix: the 30 renders identical, `sol test` 1175, alloy lib 1127, anvil 245.
 
 Open on Windows: the bench routes in a window and the maintainer's look.
-Open from the review of the fix: alloy's readback and tap blits
+From the review of the fix: alloy's readback and tap blits
 (`alloy/src/gl/readback.rs`, `alloy/src/gl/tap.rs`) leave the scissor as
-they find it, and `alloy/src/gl/pass.rs` can restore it to on; whether a
-readback can follow such a pass is not traced. Same class as the fault
-above; to check before the merge.
+they find it, so they were checked for the same class of fault. None: no
+path leaves the scissor test on for them. anvil's draw turns it off at its
+end (exec.rs, after the steps) and its one early return comes before any
+scissor; the GPU pass turns its group scissor off on exit and re-enables
+the test only where it found it on (`alloy/src/gl/pass.rs`); the storage
+and target copies save and restore it; `gl/draw.rs` and the window prime
+turn it off.
 
 ### Where anvil lives (2026-11-18)
 
