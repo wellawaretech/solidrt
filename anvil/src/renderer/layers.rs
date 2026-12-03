@@ -308,14 +308,19 @@ impl LayerPool {
 
   /// The end of `target`'s content, of `content` pixels, before its
   /// composite samples it: an explicitly multisampled target resolves its
-  /// content corner into the texture by a blit (the scissor is off inside a
-  /// layer, so the blit is whole); then the attachments nothing reads again
-  /// are invalidated where the context can (the depth-stencil always, the
-  /// multisampled color after its resolve). In tile memory the texture is
-  /// complete once the framebuffer is unbound, which the caller's next frame
-  /// does. Leaves the framebuffer bindings dirty; the caller binds its frame.
+  /// content corner into the texture by a blit; then the attachments
+  /// nothing reads again are invalidated where the context can (the
+  /// depth-stencil always, the multisampled color after its resolve). The
+  /// blit honours the scissor test, and an atlas finishes with its last
+  /// region's scissor still on, so the test goes off first: a resolve under
+  /// that scissor kept the last region alone (okf/notes/
+  /// gpu-driver-faults.md, msaa: the explicit resolve under a region's
+  /// scissor). In tile memory the texture is complete once the framebuffer
+  /// is unbound, which the caller's next frame does. Leaves the framebuffer
+  /// bindings dirty and the scissor test off; the caller sets its frame.
   pub(super) unsafe fn finish(&self, gl: &glow::Context, target: &LayerTarget, content: (i32, i32)) {
     let (w, h) = content;
+    gl.disable(glow::SCISSOR_TEST);
     if let Some(resolve) = target.resolve {
       gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.fbo));
       gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(resolve));

@@ -147,6 +147,17 @@ What we use, and where. "Not used yet" names what a step may add.
   attachment through a wrapper FBO fails with `GL_INVALID_OPERATION` on
   frames where the draw did internal texture maintenance | Adreno |
   resolve by a sampling draw, not a blit (`alloy/src/gl/draw.rs`).
+- ours, not a fault | msaa | The explicit resolve under a region's
+  scissor: `glBlitFramebuffer` honours the scissor test, and a layer atlas
+  ends with its last region's scissor on, so the resolve kept that region
+  alone and every other layer of the atlas composited empty (fades,
+  shader-mode blends and faded panes missing) | any context without
+  `EXT_multisampled_render_to_texture`, where layers resolve explicitly:
+  seen on ANGLE 2.1.28027 over D3D11, GeForce GTX 1650, driver
+  30.0.15.1252 (Windows 11, 2026-12-03) |
+  the scissor test goes off before the resolve (`LayerPool::finish`,
+  `anvil/src/renderer/layers.rs`); `alloy/src/tests/layer_resolve.rs`
+  hides the extension's entry points and checks both regions draw.
 - ours | msaa | A driver reports `MAX_SAMPLES` yet rejects the multisampled
   framebuffer as incomplete, and every later try fails too | any | latch
   single-sample for the process on the first rejection
@@ -275,7 +286,11 @@ its workaround; a check that finds none says why here.
   extension off on older Adreno 4xx and 5xx Android releases, Vivante and
   Windows NVIDIA (angle disableMultisampledRenderToTexture). We use the
   extension wherever it is listed. The latch catches only a driver that
-  refuses the framebuffer, not one that draws it wrong.
+  refuses the framebuffer, not one that draws it wrong. Confirmed on
+  Windows NVIDIA (GTX 1650, ANGLE 2.1.28027 over D3D11, 2026-12-03): the
+  extension is not listed, so layers there resolve explicitly; that path
+  had a fault of ours, now in "Our finds" (the explicit resolve under a
+  region's scissor).
 - **Work reordered across targets, on Adreno 620 and 640 below driver
   571.** `DRAW_AHEAD` in `anvil/src/renderer/exec.rs` is that reordering
   (skia fAvoidReorderingRenderTasks). The tablet's 610 draws it correctly

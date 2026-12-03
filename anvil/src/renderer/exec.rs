@@ -79,7 +79,11 @@ const DRAW_AHEAD: bool = true;
 /// Whether the layers drawn ahead of one nesting level share one atlas
 /// storage, drawn in one pass (`schedule`); false draws each in storage of
 /// its own, a pass each. A switch for a device whose driver misdraws the
-/// scissored regions (okf/notes/gpu-driver-faults.md, fbo: partial clears).
+/// scissored regions of one storage. The atlas is cleared once, whole, so
+/// the partial-clears entry does not reach it; its explicit resolve runs
+/// with the scissor off (`LayerPool::finish`; okf/notes/
+/// gpu-driver-faults.md, msaa: the explicit resolve under a region's
+/// scissor).
 const ATLAS: bool = true;
 /// Whether the backdrop panes whose captures do not depend on each other
 /// are captured once and share their blur passes (`schedule`,

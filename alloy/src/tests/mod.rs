@@ -26,6 +26,7 @@ mod gpu_validate;
 mod grid;
 mod hit;
 mod inspect;
+mod layer_resolve;
 mod layout;
 mod layout_slides;
 mod line;

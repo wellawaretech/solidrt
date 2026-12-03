@@ -3032,6 +3032,49 @@ Harmless: a rootless tree draws nothing a pane could blur.
 set (30 renders) is pixel-identical between c1edceeb and d3826cef, the
 head before these commits.
 
+### Stage 7: the Windows read, headless (2026-12-03)
+
+The machine: Windows 11 Home, AMD Ryzen 5 3600, GeForce GTX 1650 (driver
+30.0.15.1252), reached by ssh into a WSL session. The client builds
+natively there (MSVC 14.44 Build Tools, MSYS2, rustup, bun; the checkout
+and toolchains on D:, `D:\dev\env.sh` sets the MSYS2 shell up) in 11
+minutes from cold, and draws through ANGLE 2.1.28027 (Electron v43.8.0)
+over Direct3D 11, GLES 3.0. ANGLE lists no
+`EXT_multisampled_render_to_texture` there, so anvil's layers resolve
+explicitly, a path no device read had taken.
+
+The reference set (`sol render --settle`, 30 entries) rendered on the PC
+against Linux: 27 within GPU rounding, three wrong. The fade probe lost
+the five cells drawn through opacity layers, the blend probe the source
+of every non-separable mode but the last, the glass probe the faded
+pane's frost, corners and label. A/B clients on the device: `ATLAS` or
+`DRAW_AHEAD` off cleared all three, `GROUP_BACKDROPS` off changed
+nothing, a flush at each region's close changed nothing, and the region
+scissor off cleared all three. A Fable read of the code and ANGLE's D3D11
+source found that only the last region of each atlas survived. The
+cause is ours: `glBlitFramebuffer` honours the scissor test, the explicit
+resolve in `LayerPool::finish` assumed the scissor off inside a layer,
+and an atlas ends with its last region's scissor on, so the resolve kept
+that region alone. Fixed by turning the scissor test off before the
+resolve; `alloy/src/tests/layer_resolve.rs` reproduces it on Linux by
+hiding the extension's entry points (two faded groups in one atlas; the
+first read red 0 before the fix). The register has the entry under
+"Our finds" and the in-tile open check its Windows answer.
+
+After the fix the three probes match Linux within 2 levels. The largest
+remaining differences are thin anti-aliased strokes (the text-flow
+circle's 1 px outline, 850 pixels above 3 levels; the lit example's 1 px
+input borders at their corners, 95; a 100 by 30 strip in gestures, 44):
+the two GPUs' MSAA sample positions, not the renderer. Linux after the
+fix: the 30 renders identical, `sol test` 1175, alloy lib 1127, anvil 245.
+
+Open on Windows: the bench routes in a window and the maintainer's look.
+Open from the review of the fix: alloy's readback and tap blits
+(`alloy/src/gl/readback.rs`, `alloy/src/gl/tap.rs`) leave the scissor as
+they find it, and `alloy/src/gl/pass.rs` can restore it to on; whether a
+readback can follow such a pass is not traced. Same class as the fault
+above; to check before the merge.
+
 ### Where anvil lives (2026-11-18)
 
 anvil is a module behind the seam, `alloy/src/renderer/anvil/` (the plan
