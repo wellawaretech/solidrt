@@ -384,6 +384,28 @@ fn the_headless_layer_mode_patches_through_the_layer_and_draws_whole_through_the
   assert_eq!(frame_on(&mut tracker, layer, PresentDamage::Rect(UNDER_UNTIL_STEPPED), 1), WindowRoute::Rig(None));
 }
 
+// A pane's read rect clear of FIRST but inside the margin FIRST's growth
+// to a whole step (20..84, 200..264) reaches.
+const PANE_IN_THE_STEP: DamageRect = DamageRect { x: 70, y: 250, width: 40, height: 40 };
+
+#[test]
+fn a_patch_grown_to_whole_steps_into_a_pane_redraws_the_pane_whole() {
+  let mut tracker = DamageTracker::new();
+  let layer = WindowBuffer::HeadlessLayer;
+  assert_eq!(frame_on(&mut tracker, layer, PresentDamage::Full, 1), WindowRoute::Rig(None));
+  tracker.fold(PresentDamage::Rect(FIRST));
+  let own = tracker.take();
+  match tracker.route(own, &[Some(PANE_IN_THE_STEP)], window(), layer, false, Some(1)) {
+    WindowRoute::PatchLayer(patch) => {
+      assert!(contains(patch, PANE_IN_THE_STEP), "pane cut: {patch:?}");
+      assert!(contains(patch, FIRST), "{patch:?}");
+      // Whole steps, moved up at the bottom edge: (20, 172) to (148, 300).
+      assert_eq!(patch, DamageRect { x: 20, y: 172, width: 2 * PATCH_STEP, height: 2 * PATCH_STEP });
+    }
+    other => panic!("expected a patch-layer patch, got {other:?}"),
+  }
+}
+
 #[test]
 fn a_stepped_patch_holds_the_patch_inside_the_window() {
   let (width, height) = (window().width as i32, window().height as i32);

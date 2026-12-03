@@ -246,11 +246,12 @@ impl DamageTracker {
   /// frame's backdrop panes (`backdrops`, see `expand_for_backdrops`):
   /// every union here and in the folds before it is a bounding box, which
   /// can cut a pane none of its parts touched, so the widening comes last,
-  /// over the final union. `known_age`
-  /// is a buffer age the caller knows without asking EGL: the headless
-  /// window target, 1 while it holds the last frame and 0 when it holds
-  /// none. Any uncertainty - a patch-barred frame (headless without the
-  /// patch switch, an active window shader, a window that is read back), a
+  /// over the final union (and a patch-layer patch's growth to whole steps
+  /// is widened again, `stepped_and_widened`). `known_age` is a buffer age
+  /// the caller knows without asking EGL: the headless window target, 1
+  /// while it holds the last frame and 0 when it holds none. Any
+  /// uncertainty - a patch-barred frame (headless without the patch
+  /// switch, an active window shader, a window that is read back), a
   /// resize, no buffer age, an age deeper than the ring - answers a
   /// whole-window redraw, so correctness never depends on the extension.
   ///
@@ -360,7 +361,7 @@ impl DamageTracker {
     if buffer == WindowBuffer::SingleSample {
       return WindowRoute::Rig(Some(patch));
     }
-    let patch = stepped_patch(patch, width, height);
+    let Some(patch) = stepped_and_widened(patch, backdrops, width, height) else { return whole };
     if patch.width as f64 * patch.height as f64 > PATCH_LAYER_MAX_SHARE * width as f64 * height as f64 {
       return whole;
     }
@@ -430,9 +431,9 @@ impl DamageTracker {
   /// repaired. Unwidened by the backdrop panes: a later route widens its
   /// whole union by the panes of the frame it draws, the tree that is on
   /// screen then, so a pane widening recorded here would be redundant, or
-  /// stale once the pane moved. The swap is the frame boundary: no region is declared any
-  /// more, and after an unsettled frame this present is the one whose
-  /// buffer is not trusted.
+  /// stale once the pane moved. The swap is the frame boundary: no region
+  /// is declared any more, and after an unsettled frame this present is
+  /// the one whose buffer is not trusted.
   pub(crate) fn presented(&mut self, own: PresentDamage) {
     self.ring.push_back(own);
     while self.ring.len() > DAMAGE_RING {
@@ -540,6 +541,38 @@ pub(crate) fn patch_layer_fit(layer: Option<(u32, u32)>, need: (u32, u32), overs
     true => (LayerFit::Allocate(need.0, need.1), 0),
     false => (LayerFit::Keep, oversized + 1),
   }
+}
+
+/// A patch-layer patch `p` (clamped to the `width` x `height` window)
+/// grown to whole steps (`stepped_patch`) and widened by the backdrop
+/// panes (`reads`, see `expand_for_backdrops`) until neither grows it: the
+/// growth to whole steps can reach into a pane the widened patch did not
+/// touch. Compared after the clamp, since a read rect partly off the
+/// window is never contained. Growth only adds, and each round that grows
+/// takes in a pane, so `reads.len() + 1` rounds settle it; None (the frame
+/// draws whole) when a pane is unmappable, the patch covers the window, or
+/// that bound is passed.
+fn stepped_and_widened(p: DamageRect, reads: &[Option<DamageRect>], width: i32, height: i32) -> Option<DamageRect> {
+  let mut patch = p;
+  for _ in 0..=reads.len() {
+    let stepped = stepped_patch(patch, width, height);
+    // An empty patch draws nothing and reads no pane.
+    if stepped.width <= 0 || stepped.height <= 0 {
+      return Some(stepped);
+    }
+    let widened = match expand_for_backdrops(PresentDamage::Rect(stepped), reads) {
+      PresentDamage::Rect(r) => r.clamped(width, height)?,
+      PresentDamage::None | PresentDamage::Full => return None,
+    };
+    if widened.covers(width, height) {
+      return None;
+    }
+    if widened == stepped {
+      return Some(stepped);
+    }
+    patch = widened;
+  }
+  None
 }
 
 /// `p` grown to whole steps of `PATCH_LAYER_STEP` inside a `width` x

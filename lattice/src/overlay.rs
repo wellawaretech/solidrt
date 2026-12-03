@@ -10,8 +10,8 @@ use crate::stats::StatsSnapshot;
 const MIB: f32 = 1024.0 * 1024.0;
 // Wrap width of the text, logical px: wide enough that the longest first
 // line (badge + the HUD's headline figures + FPS, e.g. "MUTED 100% CPU 1024
-// MEM 120 FPS" in 14 px bold mono) never wraps. The backdrop is sized from the placed
-// ink, not this.
+// MEM 120 FPS" in 14 px bold mono) never wraps. The backdrop is sized from
+// the placed ink, not this.
 const PARA_WIDTH: f32 = 300.0;
 // The HUD's type: the mono role, bold, at this size.
 const FONT_SIZE: f32 = 14.0;
@@ -71,11 +71,12 @@ pub enum Badge {
 /// pixels - `scale` is the display scale the app's own lists are built
 /// with, so the text lays out in the same logical coordinates `safe_area`
 /// is in). The first line is the badge (if any) and, with `hud` on, the
-/// stats HUD's headline figures, FPS last; the rest of the HUD follows. With
-/// `hud` off the text is the badge word alone. `rates` are the raster rates over the last second's
-/// recorded frames (frame_history::RasterRates, the same figures the stats
-/// query reports: the GPU share, the renderer's instances and draw calls),
-/// None when no frame changed the picture.
+/// stats HUD's headline figures, FPS last; the rest of the HUD follows.
+/// With `hud` off the text is the badge word alone. `rates` are the raster
+/// rates over the last second's recorded frames
+/// (frame_history::RasterRates, the same figures the stats query reports:
+/// the GPU share, the renderer's instances and draw calls), None when no
+/// frame changed the picture.
 ///
 /// The text is rasterized by the glyph engine (`Text::rasterize`) into a
 /// texture the display list composites; the image comes back with the

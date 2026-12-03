@@ -447,17 +447,17 @@ impl Context {
   /// read rects of the frame's backdrop panes, in physical pixels
   /// (`DamageRect::backdrop_reads` of the tree's regions): the raster
   /// widens the patch it draws by them, so no patch cuts a pane; a caller
-  /// without panes, or passing `Full`, passes an empty Vec. `present_at` is the
-  /// instant the frame is expected to reach the screen (the frame signal's
-  /// reference plus the cadence hold; the virtual frame time headless):
-  /// the deadline the raster thread latches video frames against (see
-  /// yuv.rs). `frame` is the number of the UI frame that built the list
-  /// (the present index the frame loop stamped the frame signal with; a
-  /// submit outside the frame protocol passes the number of the frame it
-  /// repaints): the raster thread publishes the frame's GPU completion
-  /// under it (`retired_frames`), so it must never exceed the number of a
-  /// UI frame computed after this call. Err means the raster thread is gone
-  /// and the engine should shut down.
+  /// without panes, or passing `Full`, passes an empty Vec. `present_at`
+  /// is the instant the frame is expected to reach the screen (the frame
+  /// signal's reference plus the cadence hold; the virtual frame time
+  /// headless): the deadline the raster thread latches video frames
+  /// against (see yuv.rs). `frame` is the number of the UI frame that
+  /// built the list (the present index the frame loop stamped the frame
+  /// signal with; a submit outside the frame protocol passes the number of
+  /// the frame it repaints): the raster thread publishes the frame's GPU
+  /// completion under it (`retired_frames`), so it must never exceed the
+  /// number of a UI frame computed after this call. Err means the raster
+  /// thread is gone and the engine should shut down.
   pub fn submit(
     &self,
     dl: DisplayList,

@@ -8,6 +8,7 @@ mod frame_signal;
 mod input;
 mod manifest;
 mod modules;
+mod overlay;
 mod paced_clock;
 mod paint_policy;
 #[cfg(feature = "go")]
