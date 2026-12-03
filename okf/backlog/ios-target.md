@@ -11,7 +11,7 @@ for Android, desktop and iOS at once, and apps must not change when iOS
 builds arrive. The renderer was the one native dependency that refused iOS:
 the impellers crate's build script panics there
 ([replacing-impeller](../notes/replacing-impeller.md)). The own renderer
-removes it ([own-renderer](../plans/own-renderer.md)). Every native
+removes it ([own-renderer](../done/own-renderer.md)). Every native
 dependency that remains (SDL, ANGLE, QuickJS, libvpx, opus, msdfgen, Basis)
 builds for iOS upstream. Nothing here needs a workaround or an upstream fix.
 It is wiring we have not done yet.

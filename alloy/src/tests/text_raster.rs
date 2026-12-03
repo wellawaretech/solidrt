@@ -1,4 +1,4 @@
-// A `<text>` drawn straight into the frame (okf/plans/own-renderer.md,
+// A `<text>` drawn straight into the frame (okf/done/own-renderer.md,
 // stage 2): its glyph runs recorded as `draw_glyphs` ops under the painted
 // box's origin and density, against the text atlas's texture, and what
 // the tree does when the atlas moves its cells beneath those recordings.

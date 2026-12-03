@@ -41,5 +41,5 @@ for small sizes, where hinting matters. The MSDF cells exist already for
 
 ## When
 
-After [own-renderer](../plans/own-renderer.md) stage 4 (paths), which
+After [own-renderer](../done/own-renderer.md) stage 4 (paths), which
 settles the program set the glyph mode has to fit in.

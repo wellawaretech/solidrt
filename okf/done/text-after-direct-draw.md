@@ -7,7 +7,7 @@ completed: 2026-11-19
 
 # Drop what text kept from its layer era
 
-Stage 2 of [own-renderer](../plans/own-renderer.md) made a `<text>` record
+Stage 2 of [own-renderer](../done/own-renderer.md) made a `<text>` record
 its glyph runs as quads from the text atlas, with no rgba8 layer between
 the atlas and the frame. Several parts of the text path still follow the
 layer model, where a text was rasterized into its own texture and the

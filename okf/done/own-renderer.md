@@ -824,12 +824,13 @@ tablet.
   (Mali-G710) were read in this stage, with the maintainer's look at the
   TV and the Pixel. Windows is done (Findings, "Stage 7: the Windows
   read, headless", with the windowed read and the maintainer's look);
-  macOS is open. Before each platform's
+  macOS moved to a follow-up at the merge
+  ([macos-renderer-read](../backlog/macos-renderer-read.md)). Before each platform's
   read, its GPUs are checked against the driver faults
   ([gpu-driver-faults](../backlog/gpu-driver-faults.md)), and the read
   includes the maintainer's look at the device (with the presented-frame
   check from that item where it exists by then).
-- The branch merges. Impeller left at stage 1; what goes here is the
+- The branch merges: merged into main on 2026-12-03, fast-forward. Impeller left at stage 1; what goes here is the
   interim machinery it left behind: the adoption bookkeeping
   (`unadopted` in `raster/targets.rs`), gone 2026-12-01 (4bb330b5:
   every 2D texture is adopted, so an rgba8-srgb or rgba16f draw target

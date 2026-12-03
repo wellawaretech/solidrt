@@ -108,7 +108,7 @@ the three causes it was.
 
 Closed 2026-11-19 without a fix of its own: the cause was the blocking
 `RasterCmd::RasterizeGlyphs` round trip, and stage 2 of
-okf/plans/own-renderer.md removed it (a text records its glyph quads
+okf/done/own-renderer.md removed it (a text records its glyph quads
 straight into the frame; the atlas uploads are fire-and-forget).
 
 Checked once with a probe: a full-window paint shader costing 15.4 ms of

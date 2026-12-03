@@ -6,14 +6,14 @@ created: 2026-11-19
 
 # A ramp atlas so gradient batches merge
 
-Part of stage 5 of [own-renderer](../plans/own-renderer.md). Closed 2026-11-19 (59baf506 the atlas, c4481ee3, e9b2d2c3 and f7619a58 the gradient program, the TV reads in the stage's Findings): one upload per draw, thirty plain gradient panels draw in three calls at 21.8 ms of GPU where stage 4 sealed a batch per gradient at 21.3; the 1.5 ms residue against stage 4 is the atlas sample and is recorded, not chased.
+Part of stage 5 of [own-renderer](../done/own-renderer.md). Closed 2026-11-19 (59baf506 the atlas, c4481ee3, e9b2d2c3 and f7619a58 the gradient program, the TV reads in the stage's Findings): one upload per draw, thirty plain gradient panels draw in three calls at 21.8 ms of GPU where stage 4 sealed a batch per gradient at 21.3; the 1.5 ms residue against stage 4 is the atlas sample and is recorded, not chased.
 
 anvil evaluates a gradient per device pixel from a `RAMP_WIDTH` x 1 ramp
 texture that the executor rewrites for every gradient batch
 (`exec.rs` `gradient_state`), so the walk seals a batch per gradient op
 (`walk.rs`): a screen of thirty gradient panels with a path in each draws
 in 61 calls where solid panels would draw in three (the stage 4 desktop
-read in okf/plans/own-renderer.md). Glyph gradient runs seal the same way.
+read in okf/done/own-renderer.md). Glyph gradient runs seal the same way.
 
 The stage 4 TV read made it more than a draw-call count: `glTexSubImage2D`
 into the ramp the previous batch's draw still samples makes the Mali

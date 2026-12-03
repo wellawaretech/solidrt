@@ -6,13 +6,13 @@ created: 2026-11-19
 
 # A lean program for rounded rect fills
 
-Part of stage 5 of [own-renderer](../plans/own-renderer.md). Closed 2026-11-19 (2f6fc29f the program, 2937bcb6 the rim split, the TV reads in the stage's Findings): thirty solid rounded panels cost 3.2 ms of GPU over the plain solid floor (10.6 with the program alone, about 18 under the shape program), rounded gradient panels with sparklines 24.5 ms against the plain route's 22.8; what remains is the alternating rim and plain batches, 61 calls for the grid, a follow-up noted in the plan.
+Part of stage 5 of [own-renderer](../done/own-renderer.md). Closed 2026-11-19 (2f6fc29f the program, 2937bcb6 the rim split, the TV reads in the stage's Findings): thirty solid rounded panels cost 3.2 ms of GPU over the plain solid floor (10.6 with the program alone, about 18 under the shape program), rounded gradient panels with sparklines 24.5 ms against the plain route's 22.8; what remains is the alternating rim and plain batches, 61 calls for the grid, a follow-up noted in the plan.
 
 Stage 2's fill program taught that the fragment program's shape, not the
 instance count, sets the Mali's cost, and gave plain rect fills a program
 of their own. Rounded rects, the most common shape in a UI after plain
 rects (every card, panel, button, chip), still draw through the full
-shape program. The stage 4 TV read (okf/plans/own-renderer.md) priced
+shape program. The stage 4 TV read (okf/done/own-renderer.md) priced
 it: thirty 320x180 device-pixel panels (1.7 million fragments) as gradient
 rounded rects cost about 33 ms of GPU a frame, as gradient plain rects
 15.6 ms, as solid plain rects 14.1 ms, so the rounded corners cost about

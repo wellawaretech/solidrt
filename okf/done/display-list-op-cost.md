@@ -6,7 +6,7 @@ created: 2026-09-02
 
 # Per-op display-list cost dominates animated frames on slow CPUs
 
-Part of stage 7 of [own-renderer](../plans/own-renderer.md): that stage is not done until this item is.
+Part of stage 7 of [own-renderer](../done/own-renderer.md): that stage is not done until this item is.
 
 Started life as "partial repaint on Android's multisampled fast path";
 renamed once measurement showed the cost has nothing to do with the
@@ -124,7 +124,7 @@ GPU-side change. Levers to weigh (discussion first, none started):
 ## Closed 2026-12-01, by the own renderer
 
 None of the levers above was taken. The own renderer (anvil, the
-[own-renderer](../plans/own-renderer.md) plan) replaced Impeller, and
+[own-renderer](../done/own-renderer.md) plan) replaced Impeller, and
 [repaint-patch-union](repaint-patch-union.md) cut the mover probes'
 window-wide patch, which was the dev badge's rectangle unioned into every
 frame. The read that closes this item, from own-renderer's Findings

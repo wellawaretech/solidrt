@@ -164,7 +164,7 @@ const TEXTURED_DEFINE: &str = "#define TEXTURED\n";
 // offscreen lists arrive pre-flipped (raster::offscreen::flip_for_fbo),
 // which is what put texel row 0 at the top of a sampled image under
 // Impeller; gl/program.rs describes the same row 0 is top convention for
-// alloy's passes, and the plan (okf/plans/own-renderer.md) pins it.
+// alloy's passes, and the plan (okf/done/own-renderer.md) pins it.
 // Texture sampling reads vUv with v = 0 at texel row 0, no flip.
 //
 // The vertex stage the programs share: the instance attributes they all
@@ -678,7 +678,7 @@ void main() {
 // its own for the same reason the fill program is one: on the Mali-T860
 // twelve card-sized composites through the shape program (its kind
 // branches, its oval and line arms, its discard, its thirteen varyings)
-// cost the fade route of okf/plans/own-renderer.md's stage 6 bench half
+// cost the fade route of okf/done/own-renderer.md's stage 6 bench half
 // its frame rate (stage 7 Findings, "The atlas on the TV": with the
 // composites skipped 50 fps, drawn 23). It reads six varyings: vUv smooth,
 // vColor, vClip, vRClip and vRClipRadii flat (vGrad is written and dropped),

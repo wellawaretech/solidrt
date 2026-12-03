@@ -117,15 +117,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
-- **[Replace Impeller with an own renderer, in stages](plans/own-renderer.md)** [2026-11-17]
-  An own renderer (anvil) behind the renderer seam, built on a branch that
-  deletes Impeller outright, staged so minimal apps run on it first (rects,
-  ovals, lines, texture quads, text through its layers, transforms, rect
-  clips) and the binary size is measured against main at the first commit;
-  then batching and rounded shapes, shaders drawn straight into the frame,
-  paths, full clips, layers and effects, and parity. The end state draws text
-  and generator shaders straight into the frame and keeps offscreen passes
-  only where a pass reads its own input.
 - **[Spatial audio - emitter and listener nodes on the spatial core](plans/spatial-audio-emitters.md)** [2026-08-30]
   A playback bound to a spatial node (or a fixed position) and heard by a
   listener (a node, or a target's view - the camera), the core writing its
@@ -675,6 +666,12 @@ Shaped, not started.
   @solidrt/core subpath modules but has no geolocation API, so apps fall back
   to a coarse IP lookup over fetch; add flux:location and
   @solidrt/core/location in the established device-module shape.
+- **[Read anvil on macOS](backlog/macos-renderer-read.md)** [2026-12-03]
+  The own renderer is read on Linux, three Android devices and Windows, not on
+  macOS, where it draws through ANGLE over Metal. Render the reference set
+  against Linux, run the stage 6 bench routes in a window, and have the
+  maintainer look; the explicit multisampled layer path Windows took is likely
+  here too.
 - **[Make the build goals mean what they say](backlog/make-goals-and-dist-profile.md)** [2026-08-26]
   Goal-name cleanup landed 2026-08-28; the publish profile was decided
   2026-09-28 (one PROFILE for every dist binary, release by default,
@@ -2712,6 +2709,15 @@ Finished, kept for the reasoning.
   A parent's bounds check gates descent into its children as well as its own
   hit, so a child painted outside the parent's layout box under overflow
   visible receives no pointer events.
+- **[Replace Impeller with an own renderer, in stages](done/own-renderer.md)** [2026-11-17]
+  An own renderer (anvil) behind the renderer seam, built on a branch that
+  deletes Impeller outright, staged so minimal apps run on it first (rects,
+  ovals, lines, texture quads, text through its layers, transforms, rect
+  clips) and the binary size is measured against main at the first commit;
+  then batching and rounded shapes, shaders drawn straight into the frame,
+  paths, full clips, layers and effects, and parity. The end state draws text
+  and generator shaders straight into the frame and keeps offscreen passes
+  only where a pass reads its own input.
 - **[Let serveRelay run on a public network](done/p2p-relay-on-a-public-network.md)** [2026-11-16]
   Alice shows a QR code, Bob scans it, they connect through a relay, on a
   public network too. Shipped - the relay takes host, tls (pinned when

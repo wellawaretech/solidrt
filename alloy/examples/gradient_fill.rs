@@ -1,4 +1,4 @@
-//! Gradients on every quad (stage 4, step 1 of okf/plans/own-renderer.md),
+//! Gradients on every quad (stage 4, step 1 of okf/done/own-renderer.md),
 //! on the real GL path: a paint's linear or radial gradient source drawn
 //! by the fill and the shape program's gradient variants, evaluated per
 //! device pixel from the rows the walk composed.

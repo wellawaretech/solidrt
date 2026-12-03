@@ -1,5 +1,5 @@
 //! Draws under a perspective transform (stage 5, step 1 of
-//! okf/plans/own-renderer.md), on the real GL path: every quad program
+//! okf/done/own-renderer.md), on the real GL path: every quad program
 //! placed in homogeneous coordinates under its instance's projective row,
 //! gradients evaluated on the instance in the quad's local space, and the
 //! path meshes placed in homogeneous coordinates under their map as a

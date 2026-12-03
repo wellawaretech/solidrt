@@ -225,7 +225,7 @@ struct RecordedRun {
   styles: Vec<usize>,
 }
 
-/// What the last build of a `<text>` drew (okf/plans/own-renderer.md,
+/// What the last build of a `<text>` drew (okf/done/own-renderer.md,
 /// stage 2): its glyph runs recorded straight into the frame as quads of
 /// text atlas cells, laid out in the pixels of its painted box at a raster
 /// density. The pixels are the frame's; this records at what density and

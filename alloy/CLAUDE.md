@@ -1,6 +1,6 @@
 Alloy is the window's scene and its rendering: anvil for 2D paint, a crate
 of its own behind the renderer seam in `src/renderer/` (the one module that
-names it, see okf/done/renderer-seam.md and okf/plans/own-renderer.md); glow
+names it, see okf/done/renderer-seam.md and okf/done/own-renderer.md); glow
 as the single trusted GL path; the rendertree - Alloy's own scene graph with taffy-based
 layout (cached), hit testing and pointer routing, damage tracking, and
 compositing; and frame timing. It reaches the window, its events, the GL

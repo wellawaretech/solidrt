@@ -13,7 +13,7 @@
 //! drawing it earlier changes no pixel.
 //!
 //! A render pass has a fixed cost of its own on a tiler (about 2.5 ms per
-//! pass on a Mali-T860, okf/plans/own-renderer.md stage 6 Findings), so the
+//! pass on a Mali-T860, okf/done/own-renderer.md stage 6 Findings), so the
 //! layers drawn ahead do not each take a pass: the plain ones of one
 //! nesting level share one atlas storage, each in a region of its own,
 //! drawn in one pass under its own viewport offset and scissor, its stencil

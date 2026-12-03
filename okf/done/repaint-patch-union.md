@@ -18,7 +18,7 @@ instance count is the grid inside a patch about 1100 by 300 pixels, not
 the two quads of the mover. The patch spans from the mover's older left
 edge to the window's right edge and from the top of the window to the
 mover's bottom. Both renderers show it (recorded in
-okf/plans/own-renderer.md, "Stage 2: the measurement"), so it is the
+okf/done/own-renderer.md, "Stage 2: the measurement"), so it is the
 repaint route's, not the renderer's.
 
 ## Where to look

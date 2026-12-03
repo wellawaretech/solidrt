@@ -1,4 +1,4 @@
-//! Clips through the stencil (stage 5, step 2 of okf/plans/own-renderer.md),
+//! Clips through the stencil (stage 5, step 2 of okf/done/own-renderer.md),
 //! on the real GL path: every case a list of its own, drawn by
 //! `render_display_list_to_texture` with antialiasing into the offscreen
 //! rig's multisampled target, whose DEPTH24_STENCIL8 attachment holds the

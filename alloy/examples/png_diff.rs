@@ -1,6 +1,6 @@
 //! Counts the pixels that differ between two PNGs, or between the frames of
 //! two `sol render` output directories paired by name, and writes a diff
-//! image that marks them (okf/plans/own-renderer.md, stage 1: the pixels a
+//! image that marks them (okf/done/own-renderer.md, stage 1: the pixels a
 //! renderer draws are diffed against main's binary, reported, never
 //! asserted). Needs no GL context.
 //!

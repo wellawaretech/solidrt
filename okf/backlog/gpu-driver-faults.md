@@ -9,7 +9,7 @@ created: 2026-11-20
 ## The problem
 
 Impeller absorbed driver faults for us. With anvil
-([own-renderer](../plans/own-renderer.md)) we own them, and we found the
+([own-renderer](../done/own-renderer.md)) we own them, and we found the
 first one by luck. On the tablet (Adreno 610, driver V@0502.0) the stage 6
 layers made the window present the drawn frame once in three, with a black
 buffer and the player's start screen between, and a layer could composite

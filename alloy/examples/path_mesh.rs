@@ -1,5 +1,5 @@
 //! Paths drawn through their tessellated meshes (stage 4, steps 2 and 3 of
-//! okf/plans/own-renderer.md), on the real GL path: anvil's mesh program
+//! okf/done/own-renderer.md), on the real GL path: anvil's mesh program
 //! and its gradient and textured variants, the mesh cache, and the
 //! counts alloy sums into its raster stats.
 //!

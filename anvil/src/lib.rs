@@ -1,5 +1,5 @@
 //! Anvil, the 2D renderer behind alloy's renderer seam
-//! (okf/plans/own-renderer.md). Alloy describes a frame in this crate's
+//! (okf/done/own-renderer.md). Alloy describes a frame in this crate's
 //! vocabulary (`vocab`, the glyph vocabulary of `glyphs` and the gradients
 //! of `gradient`) through the
 //! recording types, and draws it through the renderer, which implements the

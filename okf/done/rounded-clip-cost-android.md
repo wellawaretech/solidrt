@@ -6,7 +6,7 @@ created: 2026-09-22
 
 # A rounded clip on a box whose size is in flight costs a third of the frame on Android
 
-Part of stage 5 of [own-renderer](../plans/own-renderer.md). Closed 2026-11-19 on the tablet read under anvil (the stage's Findings): ten rounded panes reflowing hold 60 fps, interval 16.6 ms p50, the rounded clip about 3.5 ms of GPU span with an image under it.
+Part of stage 5 of [own-renderer](../done/own-renderer.md). Closed 2026-11-19 on the tablet read under anvil (the stage's Findings): ten rounded panes reflowing hold 60 fps, interval 16.6 ms p50, the rounded clip about 3.5 ms of GPU span with an image under it.
 
 ## Symptom
 
@@ -72,7 +72,7 @@ GLES, and why destination-out/over leave the fast blend path.
 
 ## Under the own renderer
 
-The candidates above are Impeller's. In anvil (okf/plans/own-renderer.md)
+The candidates above are Impeller's. In anvil (okf/done/own-renderer.md)
 a rounded clip is no path and no stencil: it is the rounded-box distance
 in device space, carried on every instance under it (`clip_rounded` in
 anvil/src/renderer/walk.rs, `roundedClip()` in exec.rs). A box whose size

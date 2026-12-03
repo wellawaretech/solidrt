@@ -2,7 +2,7 @@
 //! through its recording types, and draws it through one renderer that
 //! implements the contract (`contract`); which renderer is a compile-time
 //! choice, and a build holds exactly one. That is anvil, its own crate
-//! (okf/plans/own-renderer.md). This module is the one place in alloy that
+//! (okf/done/own-renderer.md). This module is the one place in alloy that
 //! names it: it re-exports the crate whole, so nothing outside this module
 //! changes with the renderer.
 //!

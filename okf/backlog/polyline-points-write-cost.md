@@ -8,7 +8,7 @@ created: 2026-11-19
 
 `<line points>` exists so a trace that changes every frame is one array
 write (`packages/core/examples/line-points.tsx`). The stage 4 TV read of
-the path bench (okf/plans/own-renderer.md) priced that write on the
+the path bench (okf/done/own-renderer.md) priced that write on the
 Philips TV: thirty polylines of 64 points rewritten each frame hold the
 UI thread for 19 to 21 ms per frame (the live route's `p50Ms`), 54 ms at
 256 points, where the desktop spends 1.4 and 3.2 ms. The renderer is not
