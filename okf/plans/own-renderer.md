@@ -2986,9 +2986,51 @@ the raster's damage, and that fold never passes through
 UI's damage to every pane it touches. A pane under the badge's old
 rectangle is then redrawn inside that small patch from a capture cut to
 it: a hard-edged, unblurred patch of the stripe (seen as 48 by 88 px
-left of the badge on the TV). Fixing it means the raster expands its
-own folds (the overlay's, the window shader's) by the frame's backdrop
-regions.
+left of the badge on the TV). Fixed on 2026-12-03 (next section).
+
+### Stage 7: the patch widened on the raster side, and a quiet badge (2026-12-03)
+
+The badge's fold was one case of a wider gap. The raster merges damage
+as bounding boxes after the UI has widened it by the panes: the folds of
+load-shed frames, of frames refused while awaiting a context resync, and
+the buffer-age ring's union of the frames an aged buffer missed. The box
+around two widened rectangles can cut a pane neither touched, on any
+device with buffer age, in any app with a backdrop pane. A Fable review
+of the first plan (fold the badge's repair on the UI side) found this.
+
+74c08e67: `RasterCmd::Frame` carries the frame's backdrop read
+rectangles in physical pixels (`DamageRect::backdrop_reads`: a region
+grown by its reach, through the same scale, rounding and pad as
+`PresentDamage::from_frame`; `None` for an unmappable pane, which makes
+any patch whole). `DamageTracker::route` widens the final union (the
+frame's own damage, the overlay and shed folds, the aged ring entries)
+by them with `expand_for_backdrops`, the twin of the UI's
+`expand_damage_for_backdrops`. The ring still records unwidened damage:
+the route widens by the panes of the frame it draws. bdabd27c: on the
+multisampled window and the headless patch layer, the patch grows to
+whole 64 px steps after the widening, and that growth could reach a pane
+again; stepping and widening now repeat until neither grows the patch,
+at most once per pane plus one, else the frame draws whole. Route tests
+cover a badge repair beside a pane, a ring union at age 3 that cuts a
+pane no frame touched, and a step that reaches a pane; each fails
+without its fix. Desktop check: the glass probe with the stats HUD on
+(the overlay changes size), screen captures of the top right against a
+fresh paint differ only inside the overlay's own box.
+
+61cb6098: the dev badge shows only `MUTED` and `INSTALLING`, the states
+that explain an app that ignores input or seems to hang; no `CONN`, and
+the fps figure only with the stats HUD on. A connected idle app no
+longer draws a frame each second for the badge. `POST /stats?badge=false`
+still hides the badge.
+
+Known and left: a rootless tree returns from `paint_phase` early
+(rendertree composite.rs) and the frame still submits the last resolved
+damage, so an overlay change on such a frame repairs one frame late.
+Harmless: a rootless tree draws nothing a pane could blur.
+
+`sol test` 1175 passed, alloy lib 1126, lattice lib 60. The reference
+set (30 renders) is pixel-identical between c1edceeb and d3826cef, the
+head before these commits.
 
 ### Where anvil lives (2026-11-18)
 
