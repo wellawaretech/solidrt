@@ -822,7 +822,9 @@ tablet.
 - Android, Windows and macOS, and the TV again. Android and the TV are
   done: the TV (Mali-T860), the tablet (Adreno) and the Pixel 7
   (Mali-G710) were read in this stage, with the maintainer's look at the
-  TV and the Pixel. Windows and macOS are open. Before each platform's
+  TV and the Pixel. Windows is done (Findings, "Stage 7: the Windows
+  read, headless", with the windowed read and the maintainer's look);
+  macOS is open. Before each platform's
   read, its GPUs are checked against the driver faults
   ([gpu-driver-faults](../backlog/gpu-driver-faults.md)), and the read
   includes the maintainer's look at the device (with the presented-frame
@@ -3068,7 +3070,23 @@ input borders at their corners, 95; a 100 by 30 strip in gestures, 44):
 the two GPUs' MSAA sample positions, not the renderer. Linux after the
 fix: the 30 renders identical, `sol test` 1175, alloy lib 1127, anvil 245.
 
-Open on Windows: the bench routes in a window and the maintainer's look.
+The windowed read the same evening: the client on the PC's desktop
+connected over the LAN to a server-only dev server here, the stage 6 bench
+at 12 cards, windows of 10 s (`stage6-sum.py`):
+
+| route | frames / 10 s | missed | per frame |
+| --- | --- | --- | --- |
+| fade | 600 to 601 | 0 | 12 layers ahead, 1 layer pass |
+| glass | 600 to 601 | 0 | 3 blur passes, 1 capture |
+| shadow | 600 | 0 | 61 draw calls, frame work 2 ms |
+| mover (`damage-probe.tsx`, clock x5) | 561 to 562 | 0 | 1 draw call, 801 instances |
+
+Locked at the 60 Hz display on every route. ANGLE offers neither
+`EGL_EXT_buffer_age` nor `EGL_KHR_partial_update` on this PC, so every
+frame draws whole (`partialPresents` 0, logged once at startup): correct,
+without the partial-repaint saving. The maintainer looked at the glass and
+fade routes on the PC's screen: right on both. The shadow route was read
+by its numbers only.
 From the review of the fix: alloy's readback and tap blits
 (`alloy/src/gl/readback.rs`, `alloy/src/gl/tap.rs`) leave the scissor as
 they find it, so they were checked for the same class of fault. None: no
