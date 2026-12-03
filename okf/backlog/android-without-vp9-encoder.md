@@ -1,6 +1,6 @@
 ---
 title: Record on Android devices that have no VP9 encoder
-description: On a slow-cpu Android device the platform hides its software VP9 encoder (`variant="!slow-cpu"`), so `record()` rejects with "no video/x-vnd.on2.vp9 encoder" while `Flux.capabilities` lists "video-encode"; report the fact as `Flux.availability("video-encode")`, measure the platform VP8 encoder on such a device, and decide on VP8 as a second codec in the player contract.
+description: On an Android device whose codec list offers no VP9 encoder (hardware or software, by type or by name, though the software one is on disk),  `record()` rejects with "no video/x-vnd.on2.vp9 encoder" while `Flux.capabilities` lists "video-encode"; report the fact as `Flux.availability("video-encode")`, measure the platform VP8 encoder on such a device, and decide on VP8 as a second codec in the player contract.
 created: 2026-12-03
 ---
 
@@ -32,14 +32,24 @@ XML files:
 - **The listed software video encoders:** VP8 (`c2.android.vp8.encoder`,
   alias `OMX.google.vp8.encoder`), H.264, HEVC, MPEG-4, H.263. No VP9
   encoder appears under `video/x-vnd.on2.vp9`, only decoders.
-- **The VP9 software encoder is installed, but hidden.** The updatable
-  media APEX holds `libcodec2_soft_vp9enc.so` and `libvpx.so`. Its
-  `/apex/com.android.media.swcodec/etc/media_codecs.xml` declares
-  `c2.android.vp9.encoder` with `variant="!slow-cpu"`, and the platform
-  puts this device in the slow-cpu class. So the codec list leaves it
-  out on purpose. The vendor's `media_codecs_google_c2_video.xml` still
-  lists it, without the variant, which is why a reading of the vendor
-  files alone suggests that VP9 encode is present.
+- **The VP9 software encoder is on disk, but the platform does not
+  offer it.** The updatable media APEX holds `libcodec2_soft_vp9enc.so`
+  and `libvpx.so`, and the vendor's `media_codecs_google_c2_video.xml`
+  lists `c2.android.vp9.encoder` (no variant, not disabled). A reading
+  of the files alone therefore suggests that VP9 encode is present. It
+  is not: `adb shell screenrecord --codec-name c2.android.vp9.encoder`
+  fails with "unable to create c2.android.vp9.encoder codec instance"
+  before any Codec2 allocation is logged. So the name is not in the
+  codec list either, and creating the encoder by name is no way around.
+  Why the list leaves it out is not known. It is not the APEX's
+  `variant="!slow-cpu"` on that entry: slow-cpu is disabled by default
+  there, and `c2.android.hevc.encoder`, with the same variant, is listed.
+  Codec2InfoBuilder lists only the components that the software store
+  offers, so the store most likely does not load this one.
+- **The VP8 software encoder works.** The same screenrecord test with
+  `c2.android.vp8.encoder` creates the component, configures it and
+  encodes frames. It fails only at the muxer, because screenrecord
+  writes MP4, which cannot carry VP8.
 
 A colour-format fix (YUV420Flexible) changes nothing here: no codec is
 created at all.
@@ -78,10 +88,8 @@ created at all.
 
 Not pursued:
 
-- **Creating the VP9 encoder by name** (`c2.android.vp9.encoder`). It
-  goes around a deliberate platform exclusion. It is the same libvpx
-  code as the next item, on a CPU the platform calls slow, and VP8
-  costs less CPU than VP9.
+- **Creating the VP9 encoder by name** (`c2.android.vp9.encoder`). The
+  device refuses it (see above).
 - **Shipping libvpx's encoder in the Android build** (about 1.28 MB,
   `forge/build.rs`). It gives the same speed as the platform's software
   encoder, and the platform's VP8 encoder makes it unnecessary.
