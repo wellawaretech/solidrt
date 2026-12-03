@@ -348,6 +348,12 @@ Shaped, not started.
   steps, and what fails the review today is the banner (the runner's SolidRT
   logo, without the app's name, on every packed app) plus the bundle,
   32/64-bit and 16 KB rules the AAB work has to meet.
+- **[Record on Android devices that have no VP9 encoder](backlog/android-without-vp9-encoder.md)** [2026-12-03]
+  On a slow-cpu Android device the platform hides its software VP9 encoder
+  (`variant="!slow-cpu"`), so `record()` rejects with "no video/x-vnd.on2.vp9
+  encoder" while `Flux.capabilities` lists "video-encode"; report the fact as
+  `Flux.availability("video-encode")`, measure the platform VP8 encoder on
+  such a device, and decide on VP8 as a second codec in the player contract.
 - **[Present-fence pacing on ANGLE (never-blocking waits)](backlog/angle-present-fence-pacing.md)** [2026-08-04]
   ANGLE/D3D11's glClientWaitSync returns immediately instead of blocking, so
   depth-capped present pacing degrades to check-and-proceed there; a
