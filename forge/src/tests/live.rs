@@ -6,6 +6,7 @@
 //! to the latency, through the keyframe before it; a source paced at the
 //! latency floor plays without a buffering episode.
 
+use std::io::Write;
 use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -15,7 +16,7 @@ use crate::source::from_stream;
 use crate::video::reader::{Live, Next, Reader, LIVE_CATCH_UP_MARGIN_US};
 use crate::video::transport::{Clock, FrameSink, LIVE_MIN_LATENCY_US};
 use crate::video::{
-  live_sink, open_texture, EncodeMode, EncoderConfig, PixelLayout, Recorder, RecorderConfig, YuvFrame,
+  live_sink, open_texture, EncodeMode, EncoderConfig, PixelLayout, Recorder, RecorderConfig, WebmSink, YuvFrame,
 };
 
 // The chunk size a transport might deliver the stream in, unrelated to the
@@ -147,7 +148,27 @@ fn open_live() -> (Recorder, Reader) {
 /// `open_live`, the stream re-cut at `TRANSPORT_CHUNK` boundaries when
 /// `rechunk`, the reader at `latency_us`.
 fn open_live_with(rechunk: bool, latency_us: i64) -> (Recorder, Reader) {
+  open_live_through(rechunk, latency_us, |sink| sink)
+}
+
+/// `open_live_with` at `latency_us`, the recorder's output passing a
+/// `Gate` the caller holds and releases.
+fn open_live_gated(latency_us: i64) -> (Recorder, Reader, Gate) {
+  let mut gate = None;
+  let (recorder, reader) = open_live_through(false, latency_us, |sink| {
+    let WebmSink::Stream(inner) = sink else { panic!("the live sink is a stream") };
+    let made = Gate(Arc::new(Mutex::new(GateState { held: None, inner })));
+    gate = Some(made.clone());
+    WebmSink::Stream(Box::new(made))
+  });
+  (recorder, reader, gate.expect("the gate is installed"))
+}
+
+/// `open_live_with`, the recorder writing into what `wrap` makes of the
+/// live sink.
+fn open_live_through(rechunk: bool, latency_us: i64, wrap: impl FnOnce(WebmSink) -> WebmSink) -> (Recorder, Reader) {
   let (sink, stream, _live) = live_sink();
+  let sink = wrap(sink);
   let stream: crate::stream::ByteStream = if rechunk {
     Box::pin(Rechunk { inner: stream, pending: Vec::new(), size: TRANSPORT_CHUNK, ended: false })
   } else {
@@ -176,6 +197,56 @@ fn open_live_with(rechunk: bool, latency_us: i64) -> (Recorder, Reader) {
   assert!(!info.seekable);
   assert_eq!(info.duration_us, None);
   (recorder, reader)
+}
+
+/// A hold on the recorder's output: while held, its writes collect here
+/// instead of reaching the stream, and the release delivers them at once,
+/// one chunk per write as they were made. A burst at the transport,
+/// whatever the encoder's pace.
+#[derive(Clone)]
+struct Gate(Arc<Mutex<GateState>>);
+
+struct GateState {
+  held: Option<Vec<Vec<u8>>>,
+  inner: Box<dyn Write + Send>,
+}
+
+impl Gate {
+  fn hold(&self) {
+    lock(&self.0).held.get_or_insert_with(Vec::new);
+  }
+
+  /// Deliver what was held and let later writes through. It takes the
+  /// caller's handle: the recorder's own is then the last, so the stream
+  /// ends when the recorder drops its sink.
+  fn release(self) {
+    let mut state = lock(&self.0);
+    for chunk in state.held.take().unwrap_or_default() {
+      state.inner.write_all(&chunk).expect("release a held chunk");
+    }
+  }
+}
+
+impl Write for Gate {
+  fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    let mut guard = lock(&self.0);
+    let state = &mut *guard;
+    match &mut state.held {
+      Some(held) => {
+        held.push(buf.to_vec());
+        Ok(buf.len())
+      }
+      None => state.inner.write(buf),
+    }
+  }
+
+  fn flush(&mut self) -> std::io::Result<()> {
+    let mut state = lock(&self.0);
+    if state.held.is_some() {
+      return Ok(());
+    }
+    state.inner.flush()
+  }
 }
 
 /// Feed frames `from..to`, at the frame interval when `paced` (a source in
@@ -439,7 +510,7 @@ fn a_source_paced_at_the_floor_plays_without_buffering() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it() {
-  let (recorder, reader) = open_live_with(false, LIVE_MIN_LATENCY_US);
+  let (recorder, reader, gate) = open_live_gated(LIVE_MIN_LATENCY_US);
   let log = Arc::new(Mutex::new(SinkLog::default()));
   let player =
     open_texture(reader, Box::new(StubSink(log.clone())), Clock::monotonic(), None).expect("open texture player");
@@ -447,9 +518,15 @@ fn a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it() {
   feed(&recorder, 1, STALL_AT, true);
   // The source stalls for STALL_FRAMES frames' worth of time, then its
   // backlog arrives at once (the frames keep their content times), then
-  // it paces on.
-  thread::sleep(Duration::from_nanos(FRAME_NS * STALL_FRAMES as u64));
+  // it paces on. The backlog is encoded behind the gate, so it reaches the
+  // stream in one burst however fast the encoder runs.
+  gate.hold();
+  let stalled = Instant::now();
   feed(&recorder, STALL_AT, STALL_AT + STALL_FRAMES, false);
+  let shared = recorder.shared();
+  wait_until("the backlog to be written", || shared.duration_us() >= pts_us(STALL_AT + STALL_FRAMES - 1));
+  thread::sleep(Duration::from_nanos(FRAME_NS * STALL_FRAMES as u64).saturating_sub(stalled.elapsed()));
+  gate.release();
   feed(&recorder, STALL_AT + STALL_FRAMES, PACED_FRAMES, true);
   recorder.stop().expect("stop");
   wait_until("the stream to end", || player.finished());
@@ -458,10 +535,9 @@ fn a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it() {
   // The backlog is skipped, not played out: the first late frame
   // re-anchors the clock and the backlog plays at the frame interval only
   // until the lead passes the latency and the margin, when the player cuts
-  // to the latency behind the newest frame. The burst arrives at the
-  // encoder's pace here (a few times real time), so a few frames show
-  // between cuts and no run of shown backlog frames gets anywhere near
-  // the whole backlog; a network burst shows one or two. The cut went
+  // to the latency behind the newest frame. The burst arrives at once,
+  // as a network burst does, so a few frames show at most and no run of
+  // shown backlog frames gets anywhere near the whole backlog. The cut went
   // through the keyframe at 2 s (the newest before the target), decoded
   // unshown: it is not shown again.
   let backlog: Vec<i64> =
