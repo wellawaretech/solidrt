@@ -1,6 +1,7 @@
 //! The camera frame slot on its own (see camera/tap.rs): publish, latest,
-//! wait for a newer frame, timeout, close waking waiters, buffer reuse. No
-//! camera needed: the tests play the producer.
+//! wait for a newer frame, timeout, close waking waiters, the producer's
+//! wait on the close, buffer reuse. No camera needed: the tests play the
+//! producer.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -139,4 +140,42 @@ fn two_unheld_frames_come_back_as_two_spares_and_no_more() {
   assert!(!tap.take_spare().is_empty());
   assert!(!tap.take_spare().is_empty());
   assert!(tap.take_spare().is_empty(), "the pool holds two buffers, not every replaced frame");
+}
+
+#[test]
+fn wait_closed_times_out_on_an_open_tap() {
+  let tap = FrameTap::new();
+  tap.publish(0, 2, 2, frame_of(1));
+  let started = Instant::now();
+  assert!(!tap.wait_closed(SHORT), "an open tap is not closed");
+  assert!(started.elapsed() >= SHORT, "the wait runs to its timeout");
+}
+
+#[test]
+fn close_ends_a_wait_closed_early() {
+  let tap = FrameTap::new();
+  let started = Instant::now();
+  let waiter = {
+    let tap = tap.clone();
+    std::thread::spawn(move || tap.wait_closed(WAIT))
+  };
+  // Let the waiter block before the close; a close that lands first is
+  // still seen, so this only makes the wake path the one exercised.
+  std::thread::sleep(SHORT);
+  tap.close();
+  assert!(waiter.join().expect("waiter thread"), "the close ends the wait");
+  assert!(started.elapsed() < WAIT, "the wait ends at the close, not at its timeout");
+}
+
+#[test]
+fn a_timeout_too_long_for_instant_waits_without_a_deadline() {
+  let tap = FrameTap::new();
+  let waiter = {
+    let tap = tap.clone();
+    std::thread::spawn(move || tap.wait_newer(0, Duration::MAX))
+  };
+  std::thread::sleep(SHORT);
+  tap.publish(0, 2, 2, frame_of(1));
+  let woke = waiter.join().expect("waiter thread");
+  assert!(matches!(woke, TapWait::Frame(frame) if frame.seq == 1), "the publish ends the wait");
 }

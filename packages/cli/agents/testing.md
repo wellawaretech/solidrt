@@ -224,6 +224,13 @@ the state another way, and the test uses it:
   before the app opens its camera: the viewfinder shows it and a QR code
   in it is decoded, with no device and no prompt. `settle()` after the
   open waits for the decode.
+  The scanner runs on real time, not on the test's frames: about three
+  decodes a second, and a payload at most once a second. A second still
+  installed into the open camera within a third of a second of a decode
+  is passed over, and a payload within a second of the last report is
+  dropped, even a different one; frames and `settle()` do not change
+  that. To read a second code, install it and open a new camera (mount
+  the scanner again): each open starts its own scanner.
 - `await app.microphone({ sampleRate, samples })` makes a mono float clip
   what the microphone hears, before the app opens its microphone: the
   open resolves at once with no prompt (`settle()` after the mount), its

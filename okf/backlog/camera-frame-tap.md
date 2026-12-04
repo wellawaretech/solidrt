@@ -137,10 +137,13 @@ frame (SDL documents acquire, release and close as callable from any
 thread), convert to RGBA32 when the native format differs, rotate upright
 per SDL's per-frame rotation into the slot's spare buffer, publish with
 SDL's timestamp, release. `SDL_AcquireCameraFrame` never blocks and SDL
-offers no wait, so the thread sleeps a few milliseconds between empty
-polls, well under a display refresh. The thread ends when the tap closes
-and closes the device on its way out; `close_camera` joins it, so the
-device is free when the close returns, which the retry path relies on.
+offers no wait, so between empty polls the thread waits on the tap's
+close: one wait to just before the next frame is due, then short polls
+well under a display refresh. A close ends the wait at once. The thread
+ends when the tap closes and closes the device on its way out;
+`close_camera` joins it, so the device is free when the close returns,
+which the retry path relies on. The device close itself waits for SDL's
+capture thread, up to a frame on v4l2.
 
 The June decision that no camera thread is needed stands corrected: it was
 right that nothing blocks, and wrong about where the per-frame work
@@ -254,7 +257,7 @@ custom runtimes.
 2. The camera thread, the raster attach and take, the UI pump cut down,
    SDL timestamp.
 3. QR onto the tap. Verified by hand with a real camera on Linux and on the
-   tablet: there is no synthetic camera source.
+   tablet, and under `sol test` over a still image.
 4. Docs.
 5. Measure on the tablet at 640x480 and 1280x720, release build: the UI
    thread's frame time with a camera open against today's, and an

@@ -78,7 +78,7 @@ impl FrameTap {
   /// Block until a frame newer than `after` arrives, the session closes, or
   /// `timeout` passes. `after: 0` is any frame.
   pub fn wait_newer(&self, after: u64, timeout: Duration) -> TapWait {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout);
     let mut state = self.lock();
     loop {
       if state.closed {
@@ -89,17 +89,52 @@ impl FrameTap {
           return TapWait::Frame(frame.clone());
         }
       }
-      let now = Instant::now();
-      if now >= deadline {
-        return TapWait::Timeout;
+      match self.wait_change(state, deadline) {
+        Some(next) => state = next,
+        None => return TapWait::Timeout,
       }
-      state = self.0.changed.wait_timeout(state, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
     }
+  }
+
+  /// Wait for the next publish or close, until `deadline`; None once the
+  /// deadline passed. A deadline of None (a timeout too long for `Instant`,
+  /// such as `Duration::MAX`) waits without one.
+  fn wait_change<'a>(
+    &self,
+    state: MutexGuard<'a, TapState>,
+    deadline: Option<Instant>,
+  ) -> Option<MutexGuard<'a, TapState>> {
+    let Some(deadline) = deadline else {
+      return Some(self.0.changed.wait(state).unwrap_or_else(PoisonError::into_inner));
+    };
+    let now = Instant::now();
+    if now >= deadline {
+      return None;
+    }
+    Some(self.0.changed.wait_timeout(state, deadline - now).unwrap_or_else(PoisonError::into_inner).0)
   }
 
   /// Whether the session closed.
   pub fn closed(&self) -> bool {
     self.lock().closed
+  }
+
+  /// Block until the session closes or `timeout` passes; true once closed.
+  /// The producer's wait between empty polls, so a close ends it at once
+  /// instead of after the rest of a frame period. A publish also wakes it;
+  /// the wait just re-checks and goes on until the deadline.
+  pub(crate) fn wait_closed(&self, timeout: Duration) -> bool {
+    let deadline = Instant::now().checked_add(timeout);
+    let mut state = self.lock();
+    loop {
+      if state.closed {
+        return true;
+      }
+      match self.wait_change(state, deadline) {
+        Some(next) => state = next,
+        None => return false,
+      }
+    }
   }
 
   /// A buffer for the producer to fill: a replaced frame's when one came

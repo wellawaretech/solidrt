@@ -108,6 +108,14 @@ agents/testing.md.
   its camera; call it again to show another image. A QR code in it is
   decoded as from a real camera, so `settle()` after the open and read
   the app's barcode state.
+  The scanner runs on real time, not on the test's frames: it decodes
+  about three frames a second and reports a payload at most once a
+  second. A still installed into an open camera within a third of a
+  second of a decode is passed over with no decode, and a payload within
+  a second of the last report is dropped, even a different one; no
+  `frame(n)`, `advance(ms)` or `settle()` changes that. To read a second
+  code, install it and open a new camera (mount the scanner again): each
+  open starts its own scanner, which decodes the image it opens on.
 - `app.dialog(answer)` answers the app's next file dialog (`flux:dialog`):
   `{ files: [path, ...] }`, `{ directory: path }` or `{ cancel: true }`; no
   dialog is shown and the app's call resolves to handles on the paths (an

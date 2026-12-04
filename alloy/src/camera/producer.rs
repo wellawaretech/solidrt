@@ -1,12 +1,14 @@
 //! The camera thread: owns a session's camera (`ore::camera::Camera`) from
 //! the permission grant to the close, and turns every frame the device
 //! delivers into an upright RGBA8 frame in the session's tap. Acquiring a
-//! frame never blocks and SDL offers no wait, so the thread sleeps between
-//! empty polls: one long sleep to just before the next frame is expected
+//! frame never blocks and SDL offers no wait, so the thread waits between
+//! empty polls: one long wait to just before the next frame is expected
 //! from the device's negotiated rate, then short polls until it lands. The
-//! camera is used by one thread at a time (the UI thread until the producer
-//! starts, the producer until it exits), which is why it is `Send` and not
-//! `Sync`.
+//! waits are on the tap's close, so a close ends them at once. The join in
+//! `close_camera` still waits for the device close, which waits for SDL's
+//! own capture thread (up to a frame on v4l2). The camera is used by one
+//! thread at a time (the UI thread until the producer starts, the producer
+//! until it exits), which is why it is `Send` and not `Sync`.
 
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -18,8 +20,8 @@ use super::tap::FrameTap;
 /// this stays well inside one.
 const POLL_INTERVAL: Duration = Duration::from_millis(2);
 
-/// How early before a frame's expected arrival the long sleep ends and the
-/// short polls begin: the cadence jitter of a camera plus the sleep's own
+/// How early before a frame's expected arrival the long wait ends and the
+/// short polls begin: the cadence jitter of a camera plus the wait's own
 /// overshoot. The wakeups per frame are this over `POLL_INTERVAL`, plus
 /// one.
 const EARLY_MARGIN: Duration = Duration::from_millis(5);
@@ -43,13 +45,19 @@ fn run(camera: ore::camera::Camera, tap: FrameTap) {
   while !tap.closed() {
     let Some(frame) = newest_frame(&camera) else {
       let now = Instant::now();
-      match (expected, period) {
-        // Well before the frame is due: one sleep to the margin.
-        (Some(due), Some(_)) if now + EARLY_MARGIN < due => std::thread::sleep(due - EARLY_MARGIN - now),
+      let closed = match (expected, period) {
+        // Well before the frame is due: one wait to the margin.
+        (Some(due), Some(_)) if now + EARLY_MARGIN < due => tap.wait_closed(due - EARLY_MARGIN - now),
         // A full period overdue (the device stalled or paused): expect it a
         // period from now rather than polling short until it comes back.
-        (Some(due), Some(period)) if now > due + period => expected = Some(now + period),
-        _ => std::thread::sleep(POLL_INTERVAL),
+        (Some(due), Some(period)) if now > due + period => {
+          expected = Some(now + period);
+          false
+        }
+        _ => tap.wait_closed(POLL_INTERVAL),
+      };
+      if closed {
+        break;
       }
       continue;
     };
