@@ -63,7 +63,7 @@ fn correlate_browse_assembles_instance() {
   m.additionals.push(Record::from_rdata(
     instance,
     120,
-    RData::TXT(TXT::new(vec!["rp=ipp/print".into(), "color".into()])),
+    RData::TXT(TXT::try_new([&b"rp=ipp/print"[..], &b"color"[..]].into_iter()).expect("TXT strings fit")),
   ));
   m.additionals.push(Record::from_rdata(host, 120, RData::A(A(Ipv4Addr::new(192, 168, 1, 10)))));
 
