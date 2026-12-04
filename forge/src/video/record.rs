@@ -1,5 +1,5 @@
-// The recorder: one thread owning a VP9 encoder, an Opus encoder and the
-// WebM writer, fed plain values over a bounded channel: RGBA frames with
+// The recorder: one thread owning a video encoder (VP9 or VP8,
+// `EncoderConfig::codec`), an Opus encoder and the WebM writer, fed plain values over a bounded channel: RGBA frames with
 // their capture timestamps and PCM blocks with theirs, on one timeline the
 // sources choose (alloy's taps put both on SDL's ticks). Live sources are
 // `VideoInput`s and `AudioInput`s the recorder pulls from with a pump
@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use super::encode::{open_encoder, rgba_to_i420, EncodedFrame, EncoderConfig, VideoEncoder};
 use super::webm::{WebmAudioTrack, WebmSink, WebmVideoTrack, WebmWriter};
-use super::{PixelLayout, StreamError};
+use super::{PixelLayout, StreamError, VideoCodec};
 use crate::audio::{OpusApplication, OpusEncoder};
 use crate::stream::{ByteStream, ChunkSender};
 
@@ -317,6 +317,8 @@ pub struct Recorder {
 #[derive(Clone, Copy)]
 struct Opened {
   video: bool,
+  /// The codec the video track is encoded with; None without video.
+  codec: Option<VideoCodec>,
   /// Samples in one Opus frame, all channels: the block the audio pump
   /// waits for, so the encoder never waits on a half frame.
   audio_block: Option<usize>,
@@ -387,6 +389,12 @@ impl Recorder {
 
   pub fn shared(&self) -> Arc<RecorderShared> {
     self.shared.clone()
+  }
+
+  /// The codec the video is encoded with (the one asked, or the platform
+  /// default `open` resolved); None for an audio-only recording.
+  pub fn codec(&self) -> Option<VideoCodec> {
+    self.tracks.codec
   }
 
   /// Drop every input stamped from `at_ns` (on the feeders' timeline)
@@ -555,6 +563,7 @@ struct Tracks {
 
 struct VideoTrack {
   encoder: Box<dyn VideoEncoder>,
+  codec: VideoCodec,
   width: u32,
   height: u32,
   frame_us: i64,
@@ -588,6 +597,7 @@ fn run(
     Ok(tracks) => {
       let _ = ready.send(Ok(Opened {
         video: tracks.video.is_some(),
+        codec: tracks.video.as_ref().map(|v| v.codec),
         audio_block: tracks.audio.as_ref().map(|a| a.encoder.frame_samples() * a.channels as usize),
       }));
       tracks
@@ -641,9 +651,10 @@ fn open_tracks(config: RecorderConfig) -> Result<Tracks, StreamError> {
     .video
     .as_ref()
     .map(|cfg| {
-      let encoder = open_encoder(cfg).map_err(StreamError::unsupported)?;
+      let (encoder, codec) = open_encoder(cfg).map_err(StreamError::unsupported)?;
       Ok::<_, StreamError>(VideoTrack {
         encoder,
+        codec,
         width: cfg.width,
         height: cfg.height,
         frame_us: (US_PER_S / cfg.frame_rate.max(1) as u64) as i64,
@@ -670,7 +681,7 @@ fn open_tracks(config: RecorderConfig) -> Result<Tracks, StreamError> {
       })
     })
     .transpose()?;
-  let video_track = video.as_ref().map(|v| WebmVideoTrack { width: v.width, height: v.height });
+  let video_track = video.as_ref().map(|v| WebmVideoTrack { width: v.width, height: v.height, codec: v.codec });
   let audio_track = audio.as_ref().map(|a| WebmAudioTrack {
     channels: a.channels,
     input_sample_rate: a.sample_rate,
@@ -724,7 +735,8 @@ impl Tracks {
       write_frames(&mut self.writer, &frames)?;
       let per_frame_ms = video.encode.as_secs_f64() * 1000.0 / video.frames.max(1) as f64;
       log::info!(
-        "[forge::video] recording finished: {} frames of {}x{} at {per_frame_ms:.1} ms each (convert + encode), {:.1} s",
+        "[forge::video] recording finished: {} {} frames of {}x{} at {per_frame_ms:.1} ms each (convert + encode), {:.1} s",
+        video.codec.name(),
         video.frames,
         video.width,
         video.height,

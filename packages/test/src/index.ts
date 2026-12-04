@@ -324,10 +324,11 @@ export interface TestApp {
   /**
    * Sets what this platform has, as `availability(name)` and
    * `Flux.availability(name)` read it: `name` one of "link", "dialog",
-   * "share", "clipboard-image", "haptics", "camera", "microphone" or
-   * "audio", `state` "available", "unavailable" or "unknown". Under test
-   * the first five read "available" (each call is recorded) and the
-   * devices "unknown" until set. The change reaches a reactive reader with
+   * "share", "clipboard-image", "haptics", "camera", "microphone", "audio"
+   * or "video-encode", `state` "available", "unavailable" or "unknown".
+   * Under test the first five read "available" (each call is recorded),
+   * the devices "unknown" until set, and "video-encode" the platform's own
+   * answer ("unknown" until `flux:video` loads or a `record()` ran). The change reaches a reactive reader with
    * the next frame: `settle()` after it. Throws a TypeError on an unknown
    * name or state.
    *

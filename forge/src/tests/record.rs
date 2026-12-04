@@ -1,8 +1,8 @@
 // The recorder end to end: synthetic frames and samples with timestamps in
 // through its feeder, a WebM file out, read back through the demuxer: the
 // frame times follow the timestamps, a pause leaves no gap, a source that
-// stamps nothing still yields a clip at the nominal rate, and audio keeps
-// every sample.
+// stamps nothing still yields a clip at the nominal rate, audio keeps
+// every sample, and each codec records and names itself.
 
 use std::io::Cursor;
 use std::sync::mpsc;
@@ -14,7 +14,7 @@ use crate::audio::OpusApplication;
 use crate::source::Facts;
 use crate::video::{
   AudioBlock, AudioConfig, AudioInput, Demuxer, EncodeMode, EncoderConfig, ErrorKind, Inputs, Next, Packet, Push,
-  Recorder, RecorderConfig, VideoFrame, VideoInput, WebmDemuxer, WebmSink,
+  Recorder, RecorderConfig, VideoCodec, VideoFrame, VideoInput, WebmDemuxer, WebmSink,
 };
 
 const WIDTH: u32 = 160;
@@ -45,7 +45,7 @@ const OPUS_FRAME_SAMPLES: usize = 320;
 // A wait long enough that a pump's step always lands inside it.
 const WAIT: Duration = Duration::from_secs(5);
 
-fn video_config() -> EncoderConfig {
+fn video_config(codec: Option<VideoCodec>) -> EncoderConfig {
   EncoderConfig {
     width: WIDTH,
     height: HEIGHT,
@@ -53,6 +53,7 @@ fn video_config() -> EncoderConfig {
     bitrate_bps: BITRATE_BPS,
     keyframe_interval_us: KEYFRAME_INTERVAL_US,
     mode: EncodeMode::Recording,
+    codec,
   }
 }
 
@@ -72,7 +73,7 @@ fn frame(index: usize) -> Vec<u8> {
 
 fn open(sink: &SharedSink, video: bool, audio: bool) -> Recorder {
   Recorder::open(RecorderConfig {
-    video: video.then(video_config),
+    video: video.then(|| video_config(None)),
     audio: audio.then(audio_config),
     sink: WebmSink::File(Box::new(sink.clone())),
   })
@@ -143,6 +144,33 @@ fn frames_and_samples_follow_their_timestamps() {
   // padded).
   assert_eq!(audio.len(), RATE as usize * AUDIO_SECONDS / 320);
   assert_spacing(&audio, audio.len(), 20_000);
+}
+
+// Each codec asked records in it and says so, before the stop and in the
+// container; none asked takes the platform default, VP9 on a desktop.
+#[test]
+fn each_codec_records_and_names_itself() {
+  for (asked, taken) in
+    [(Some(VideoCodec::Vp9), VideoCodec::Vp9), (Some(VideoCodec::Vp8), VideoCodec::Vp8), (None, VideoCodec::Vp9)]
+  {
+    let sink = SharedSink::default();
+    let recorder = Recorder::open(RecorderConfig {
+      video: Some(video_config(asked)),
+      audio: None,
+      sink: WebmSink::File(Box::new(sink.clone())),
+    })
+    .expect("open recorder");
+    assert_eq!(recorder.codec(), Some(taken), "asked {asked:?}");
+    let feeder = recorder.feeder();
+    for index in 0..FRAMES {
+      feeder.send_video(frame(index), WIDTH, HEIGHT, EPOCH_NS + index as u64 * FRAME_NS).expect("frame queued");
+    }
+    recorder.stop().expect("stop");
+    let mut demux = demux(&sink);
+    assert_eq!(demux.info().codec, taken, "asked {asked:?}");
+    let (video, _) = read_all(&mut demux);
+    assert_eq!(video.len(), FRAMES, "asked {asked:?}");
+  }
 }
 
 #[test]

@@ -23,16 +23,20 @@
 // statically. libvpx has its own configure + make (no cmake); the build runs
 // out of tree in OUT_DIR so the checkout stays clean, and configure runs
 // once per build directory (make is incremental after that; `cargo clean -p
-// forge` after a submodule bump that changes the configure options). The VP9
-// decoder, and with `video-encode` the encoder too: the encoder costs 1.28 MB
-// of linked binary (1732 KiB with it, 448 KiB without, measured x86_64
-// 2026-09-12) and no amount of not calling it helps, because the RTCD tables
-// name every dsp function and pull the encoder objects in regardless, so a
-// build without the feature configures it out. The two configurations build
-// in directories of their own, so flipping the feature never meets a stale
-// config.mk. VP8 is not built, nor are the examples, tools and docs. Android
-// needs none of this: its VP9 codecs are MediaCodec
-// (forge/src/video/mediacodec.rs).
+// forge` after a submodule bump that changes the configure options, or
+// after a change to them here). The VP9 and VP8 decoders, and with
+// `video-encode` both encoders too: the VP9 encoder costs 1.28 MB of linked
+// binary (1732 KiB with it, 448 KiB without, measured x86_64 2026-09-12)
+// and no amount of not calling it helps, because the RTCD tables name every
+// dsp function and pull the encoder objects in regardless, so a build
+// without the feature configures it out. The two configurations build in
+// directories of their own, so flipping the feature never meets a stale
+// config.mk. VP8 (decoder and, under `video-encode`, encoder: `record`'s
+// second codec, tested on desktop) adds 473 KiB to the release client
+// (solidrt-go 92794 KiB before, 93268 KiB after; the encoder archive
+// libvpx.a 2623 KiB before, 3440 KiB after; measured x86_64 2026-12-04).
+// The examples, tools and docs are not built. Android needs none of this:
+// its VP8 and VP9 codecs are MediaCodec (forge/src/video/mediacodec/).
 //
 // On MSVC, libvpx's make only generates a Visual Studio solution (configure
 // --target=x86_64-win64-vs<N>, N matching the installed Visual Studio) and
@@ -344,7 +348,9 @@ fn build_libvpx(target_os: &str, encoder: bool) {
       .arg(format!("--target={target}"))
       .args([
         "--enable-vp9",
-        "--disable-vp8",
+        "--enable-vp8",
+        "--enable-vp9-decoder",
+        "--enable-vp8-decoder",
         "--enable-static",
         "--disable-shared",
         "--enable-pic",
@@ -360,6 +366,7 @@ fn build_libvpx(target_os: &str, encoder: bool) {
         "--disable-libyuv",
       ])
       .arg(if encoder { "--enable-vp9-encoder" } else { "--disable-vp9-encoder" })
+      .arg(if encoder { "--enable-vp8-encoder" } else { "--disable-vp8-encoder" })
       .current_dir(&build_dir);
     if msvc {
       // configure bypasses the compiler for vs targets; msbuild finds cl.

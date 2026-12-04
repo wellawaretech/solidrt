@@ -161,6 +161,7 @@ fn open_live_with(rechunk: bool, latency_us: i64) -> (Recorder, Reader) {
       bitrate_bps: BITRATE_BPS,
       keyframe_interval_us: KEYFRAME_INTERVAL_US,
       mode: EncodeMode::Live,
+      codec: None,
     }),
     audio: None,
     sink,
@@ -500,7 +501,7 @@ fn a_pixel_live_stream_decodes_frame_by_frame() {
   let mut demux = WebmDemuxer::open(Box::new(std::io::Cursor::new(bytes)), Facts { len: None, seekable: false })
     .expect("open the stream");
   let info = demux.info().clone();
-  let mut decoder = crate::video::Vp9Decoder::new(info.width, info.height).expect("decoder");
+  let mut decoder = crate::video::VpxDecoder::new(info.codec, info.width, info.height).expect("decoder");
   let mut frames = 0;
   let mut failures = Vec::new();
   while let Ok(Some(packet)) = demux.next_packet() {

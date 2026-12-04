@@ -1,55 +1,63 @@
-// The software VP9 decoder: libvpx, Google's reference implementation (the
-// one in Chrome, Firefox and ffmpeg), vendored at forge/vendor/libvpx, built
-// by build.rs and bound by hand in ffi.rs. BSD-3 with Google's VP8/VP9
-// patent grant, so unlike H.264 a bundled decoder carries no licensing, and
-// it is the decoder on every platform without a hardware rung (Android
-// decodes through MediaCodec instead). One frame out per coded frame, in
-// decode order, which for VP9 is presentation order: a superframe (a hidden
-// ALT-REF packed with its shown frame) yields only the shown frame.
+// The software VP8 and VP9 decoder: libvpx, Google's reference
+// implementation (the one in Chrome, Firefox and ffmpeg), vendored at
+// forge/vendor/libvpx, built by build.rs and bound by hand in ffi.rs.
+// BSD-3 with Google's VP8/VP9 patent grant, so unlike H.264 a bundled
+// decoder carries no licensing, and it is the decoder on every platform
+// without a hardware rung (Android decodes through MediaCodec instead). One frame out per coded frame, in
+// decode order, which for both codecs is presentation order. VP9 only: a
+// superframe (a hidden ALT-REF packed with its shown frame) yields only the
+// shown frame.
 //
-// `unsafe` stays inside this file; the rest of forge sees `Vp9Decoder`.
+// `unsafe` stays inside this file; the rest of forge sees `VpxDecoder`.
 
 #[cfg(feature = "video-encode")]
 mod encode;
 mod ffi;
 
 #[cfg(feature = "video-encode")]
-pub use encode::Vp9Encoder;
+pub use encode::VpxEncoder;
 
 use std::ffi::{c_long, c_uint, CStr};
 use std::ptr;
 
-use super::{PixelLayout, VideoAu, VideoDecoder, YuvFrame};
+use super::{PixelLayout, VideoAu, VideoCodec, VideoDecoder, YuvFrame};
 
 // libvpx parallelizes a frame across its tiles and rows. Past four threads
 // the gain at 1080p is marginal and the cores are the app's.
 const MAX_DECODE_THREADS: usize = 4;
 
-pub struct Vp9Decoder {
+pub struct VpxDecoder {
   ctx: Box<ffi::vpx_codec_ctx_t>,
+  codec: VideoCodec,
   // The pts handed to frames drained at flush, which have no AU of their
-  // own (libvpx emits VP9 frames synchronously, so this is a formality).
+  // own (libvpx emits frames synchronously, so this is a formality).
   last_pts_us: i64,
 }
 
-impl Vp9Decoder {
-  /// Create a decoder sized for the stream (the size is a hint for the
-  /// frame-buffer pool; the bitstream is the truth). Errs on an ABI
+impl VpxDecoder {
+  /// Create a `codec` decoder sized for the stream (the size is a hint for
+  /// the frame-buffer pool; the bitstream is the truth). Errs on an ABI
   /// mismatch with the linked libvpx or an allocation failure.
-  pub fn new(width: u32, height: u32) -> Result<Self, String> {
+  pub fn new(codec: VideoCodec, width: u32, height: u32) -> Result<Self, String> {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(MAX_DECODE_THREADS);
     let cfg = ffi::vpx_codec_dec_cfg_t { threads: threads as c_uint, w: width, h: height };
     // A zeroed context is what libvpx expects before init (it fills every
     // field); the Box keeps the address stable for the library's lifetime.
     let mut ctx: Box<ffi::vpx_codec_ctx_t> = Box::new(unsafe { std::mem::zeroed() });
-    // SAFETY: ctx and cfg are valid for the call; the iface pointer is a
-    // static inside libvpx. On failure the context needs no destroy.
-    let err =
-      unsafe { ffi::vpx_codec_dec_init_ver(&mut *ctx, ffi::vpx_codec_vp9_dx(), &cfg, 0, ffi::VPX_DECODER_ABI_VERSION) };
+    // SAFETY: the iface pointers are statics inside libvpx.
+    let iface = unsafe {
+      match codec {
+        VideoCodec::Vp8 => ffi::vpx_codec_vp8_dx(),
+        VideoCodec::Vp9 => ffi::vpx_codec_vp9_dx(),
+      }
+    };
+    // SAFETY: ctx and cfg are valid for the call. On failure the context
+    // needs no destroy.
+    let err = unsafe { ffi::vpx_codec_dec_init_ver(&mut *ctx, iface, &cfg, 0, ffi::VPX_DECODER_ABI_VERSION) };
     if err != ffi::VPX_CODEC_OK {
-      return Err(format!("init libvpx VP9 decoder: {}", err_string(err)));
+      return Err(format!("init libvpx {} decoder: {}", codec.name(), err_string(err)));
     }
-    Ok(Vp9Decoder { ctx, last_pts_us: 0 })
+    Ok(VpxDecoder { ctx, codec, last_pts_us: 0 })
   }
 
   /// Feed one coded frame (`None` signals end of stream) and collect every
@@ -137,9 +145,15 @@ fn error_detail(ctx: &ffi::vpx_codec_ctx_t) -> String {
   format!(": {}", unsafe { CStr::from_ptr(detail) }.to_string_lossy())
 }
 
-impl VideoDecoder for Vp9Decoder {
+impl VideoDecoder for VpxDecoder {
   fn decode(&mut self, au: &VideoAu) -> Result<Vec<YuvFrame>, String> {
     self.last_pts_us = au.pts_us;
+    // VP8 has no superframes, and its last partition runs to the end of the
+    // buffer, so the frame is the buffer as it is (MediaCodec's VP8 output
+    // size is exact).
+    if self.codec == VideoCodec::Vp8 {
+      return self.decode_into(Some(&au.data), au.pts_us);
+    }
     if has_superframe_index(&au.data) {
       return self.decode_into(Some(&au.data), au.pts_us);
     }
@@ -155,7 +169,7 @@ impl VideoDecoder for Vp9Decoder {
   }
 }
 
-impl Drop for Vp9Decoder {
+impl Drop for VpxDecoder {
   fn drop(&mut self) {
     // SAFETY: initialized in `new`, destroyed exactly once here.
     unsafe { ffi::vpx_codec_destroy(&mut *self.ctx) };

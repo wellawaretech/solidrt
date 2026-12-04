@@ -129,7 +129,9 @@ declare module "sol:test" {
    * sticky "availability" event with the whole map. A test engine reads
    * "available" for link, dialog, share, clipboard-image and haptics (it
    * records those calls) and "unknown" for camera, microphone and audio
-   * until a test sets them. Throws a TypeError on an unknown name or state.
+   * until a test sets them. "video-encode" is the platform's own answer:
+   * "unknown" until `flux:video` loads or a `record()` ran, "available"
+   * on a desktop test host after that. Throws a TypeError on an unknown name or state.
    */
   export function setAvailability(name: string, state: "available" | "unavailable" | "unknown"): void
   /**

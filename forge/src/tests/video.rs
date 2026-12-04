@@ -190,7 +190,8 @@ fn audio_track_trims_pre_skip_and_maps_the_sink_position_to_content_time() {
 #[test]
 fn libvpx_decodes_every_frame() {
   let mut demux = WebmDemuxer::open_path(&fixture()).expect("open fixture");
-  let mut decoder = crate::video::Vp9Decoder::new(160, 120).expect("create libvpx decoder");
+  let mut decoder =
+    crate::video::VpxDecoder::new(crate::video::VideoCodec::Vp9, 160, 120).expect("create libvpx decoder");
   let mut frames = Vec::new();
   while let Some(au) = demux.next_video().expect("read") {
     frames.extend(decoder.decode(&au).expect("decode"));

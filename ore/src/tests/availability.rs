@@ -8,7 +8,10 @@ use crate::link::{self, LinkError};
 #[test]
 fn every_facility_has_its_name() {
   let names: Vec<&str> = Facility::ALL.iter().map(|f| f.name()).collect();
-  assert_eq!(names, vec!["link", "dialog", "share", "clipboard-image", "haptics", "camera", "microphone", "audio"]);
+  assert_eq!(
+    names,
+    vec!["link", "dialog", "share", "clipboard-image", "haptics", "camera", "microphone", "audio", "video-encode"]
+  );
   assert_eq!(Availability::Available.name(), "available");
   assert_eq!(Availability::Unavailable.name(), "unavailable");
   assert_eq!(Availability::Unknown.name(), "unknown");
@@ -34,6 +37,23 @@ fn a_change_is_recorded_and_queued_once_and_a_repeat_not_at_all() {
   assert!(availability::drain().is_empty());
 
   availability::set(Facility::Camera, Availability::Unknown);
+  availability::drain();
+}
+
+// forge reports the video encoder through its one entry: found reads
+// available, none unavailable. The test owns the state and resets it.
+#[test]
+fn a_video_encoder_report_sets_the_fact() {
+  let _facts = facts_lock();
+  availability::set(Facility::VideoEncode, Availability::Unknown);
+  availability::drain();
+
+  crate::video_encode::report(true);
+  assert_eq!(crate::video_encode::availability(), Availability::Available);
+  crate::video_encode::report(false);
+  assert_eq!(availability::of(Facility::VideoEncode), Availability::Unavailable);
+
+  availability::set(Facility::VideoEncode, Availability::Unknown);
   availability::drain();
 }
 

@@ -1,15 +1,16 @@
 // The Android hardware decoder for textures: AMediaCodec in buffer mode,
-// `video/x-vnd.on2.vp9`, as the presenter the shared worker drives
+// `video/x-vnd.on2.vp9` or `video/x-vnd.on2.vp8` (the track's codec), as
+// the presenter the shared worker drives
 // (worker.rs), plus the codec setup and input step the plane's surface
 // presenter shares. Probed on the Philips TPM171E 2026-08-12 with AVC (see
 // okf/backlog/video-playback.md): the buffer tap emits an honest layout
 // (color-format 21 = NV12, stride/slice-height padded); surface-attached
 // taps are per-device untrustworthy and are not used. The TV's VP9 decoder
 // (OMX.MTK.VIDEO.DECODER.VP9, up to 4096x2304) is the same OMX family, and
-// every Android device has at least the platform's software VP9 decoder
-// behind this mime. VP9 has no out-of-band parameter sets, so there is no
-// csd: the codec takes the container's samples as they are, superframes
-// included.
+// every Android device has at least the platform's software VP8 and VP9
+// decoders behind these mimes. Neither codec has out-of-band parameter
+// sets, so there is no csd: the codec takes the container's samples as
+// they are, VP9 superframes included.
 //
 // The codec's padded output (stride, slice-height, crop) is repacked into
 // the tightly packed frame contract during the mandatory copy out of the
@@ -31,10 +32,12 @@ use super::reader::{Next, Reader};
 use super::texture::sink_lead_ns;
 use super::transport::FrameSink;
 use super::worker::{Feed, Picture, Presenter, PresenterHost};
-use super::{PixelLayout, StreamError, YuvFrame};
+use super::{PixelLayout, StreamError, VideoCodec, YuvFrame};
 
 /// The MediaCodec mime for VP9 (MediaFormat.MIMETYPE_VIDEO_VP9).
 pub(crate) const MIME_VP9: &str = "video/x-vnd.on2.vp9";
+/// The MediaCodec mime for VP8 (MediaFormat.MIMETYPE_VIDEO_VP8).
+pub(crate) const MIME_VP8: &str = "video/x-vnd.on2.vp8";
 pub(crate) const FLAG_END_OF_STREAM: u32 = ndk_sys::AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM as u32;
 pub(crate) const FLAG_CODEC_CONFIG: u32 = ndk_sys::AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG as u32;
 
@@ -61,18 +64,32 @@ pub(crate) fn create_with_retry<T>(mut make: impl FnMut() -> Result<T, String>) 
   }
   Err(format!("{last} (after {DECODER_ATTEMPTS} attempts)"))
 }
-/// Create and start a VP9 decoder for a `width` x `height` stream: in
+/// The MediaCodec mime of `codec`.
+pub(crate) fn mime(codec: VideoCodec) -> &'static str {
+  match codec {
+    VideoCodec::Vp8 => MIME_VP8,
+    VideoCodec::Vp9 => MIME_VP9,
+  }
+}
+
+/// Create and start a `codec` decoder for a `width` x `height` stream: in
 /// surface mode when `window` is given (the plane), buffer mode otherwise.
-pub(crate) fn open_codec(window: Option<&NativeWindow>, width: u32, height: u32) -> Result<MediaCodec, String> {
-  let codec = MediaCodec::from_decoder_type(MIME_VP9).ok_or_else(|| format!("no {MIME_VP9} decoder on this device"))?;
+pub(crate) fn open_codec(
+  window: Option<&NativeWindow>,
+  codec: VideoCodec,
+  width: u32,
+  height: u32,
+) -> Result<MediaCodec, String> {
+  let mime = mime(codec);
+  let codec = MediaCodec::from_decoder_type(mime).ok_or_else(|| format!("no {mime} decoder on this device"))?;
   let mut format = MediaFormat::new();
-  format.set_str("mime", MIME_VP9);
+  format.set_str("mime", mime);
   format.set_i32("width", width as i32);
   format.set_i32("height", height as i32);
   codec
     .configure(&format, window, MediaCodecDirection::Decoder)
-    .map_err(|e| format!("configure {MIME_VP9} decoder: {e:?}"))?;
-  codec.start().map_err(|e| format!("start {MIME_VP9} decoder: {e:?}"))?;
+    .map_err(|e| format!("configure {mime} decoder: {e:?}"))?;
+  codec.start().map_err(|e| format!("start {mime} decoder: {e:?}"))?;
   Ok(codec)
 }
 

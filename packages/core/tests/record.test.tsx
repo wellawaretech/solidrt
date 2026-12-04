@@ -1,7 +1,9 @@
 // record() of flux:video over the test camera and microphone: a clip of
 // the installed image and the installed sound lands in a WebM file the
 // player opens with the camera's size and an audio track; a recording
-// pauses, a missing source rejects, and a bad argument throws. The
+// pauses, a recording names its codec and takes the one asked (a VP8
+// clip plays back too), a missing source rejects, and a bad argument
+// throws. The
 // sessions are opened inside mount through core's wrappers, as the camera
 // and microphone tests do, and handed to record() by texture id and
 // session id. A node source records the window (or a node's box cut out
@@ -112,6 +114,48 @@ test("a paused recording takes nothing and a second stop is a no-op", async app 
   await rec.stop()
   await rec.stop()
   expect(rec.recording()).toBe(false)
+})
+
+test("a recording names its codec and takes the one asked", async app => {
+  await app.camera(still(0))
+  let cam!: CameraStream
+  let [showClip, setShowClip] = createSignal(false)
+  let clip: VideoStream | undefined
+  function Playback() {
+    clip = createVideo(file("vp8.webm"))
+    return <view />
+  }
+  await app.mount(() => {
+    cam = createCamera()
+    return (
+      <view>
+        <Show when={showClip()}>
+          <Playback />
+        </Show>
+      </view>
+    )
+  })
+  await app.settle()
+  // No codec asked: the desktop has a VP9 encoder, so VP9.
+  let byDefault = await record({ video: { texture: cam.texture()! } }, { to: file("default.webm") })
+  expect(byDefault.codec).toBe("vp9")
+  await byDefault.stop()
+  expect(byDefault.error()).toBe(undefined)
+
+  let rec = await record({ video: { texture: cam.texture()! } }, { to: file("vp8.webm"), codec: "vp8" })
+  expect(rec.codec).toBe("vp8")
+  for (let i = 1; i <= STILL_FRAMES; i++) await app.camera(still(i * 40))
+  for (let i = 0; i < RUN_FRAMES; i++) await app.frame()
+  await app.settle()
+  await rec.stop()
+  expect(rec.error()).toBe(undefined)
+  expect(rec.duration()).toBeGreaterThan(0)
+
+  setShowClip(true)
+  await app.settle()
+  expect(clip?.error()).toBe(undefined)
+  expect([clip?.width(), clip?.height()]).toEqual([WIDTH, HEIGHT])
+  expect(Flux.availability("video-encode")).toBe("available")
 })
 
 // The window the screen tests mount, and the size the screencast is asked
@@ -448,4 +492,5 @@ test("a source that is not open rejects, and a bad argument throws", async app =
   expect(() => record({}, { to: file("none.webm") })).toThrow()
   expect(() => record({ video: { texture: 1 as TextureId } }, { to: 5 as never })).toThrow()
   expect(() => record({ video: { node: 1 } }, { to: file("none.webm"), height: 0 })).toThrow()
+  expect(() => record({ video: { node: 1 } }, { to: file("none.webm"), codec: "h264" as never })).toThrow(TypeError)
 })

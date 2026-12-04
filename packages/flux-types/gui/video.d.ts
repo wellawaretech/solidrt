@@ -1,4 +1,5 @@
-// Video playback and recording (gui-enabled runtime only). The imperative primitive;
+// Video playback and recording (gui-enabled runtime only), VP9 or VP8 (8-bit
+// 4:2:0) with Opus in WebM. The imperative primitive;
 // @solidrt/core wraps it with SolidJS reactivity. There is no video element:
 // a texture player's `texture` id is displayed with <texture> or
 // <texture detached>, and a richer Video component composes in a higher
@@ -211,8 +212,9 @@ declare module "flux:video" {
   }
 
   /**
-   * Open a video (WebM with 8-bit 4:2:0 VP9 video, i.e. profile 0; Opus
-   * audio plays, other audio tracks are ignored). Playback starts paused;
+   * Open a video (WebM with VP9 or VP8 (8-bit 4:2:0) video, i.e. VP9
+   * profile 0; Opus audio plays, other audio tracks are ignored). The
+   * container names the codec, so the app passes nothing. Playback starts paused;
    * call `play()`. Rejects with a VideoError: "network" when the source
    * cannot be opened (or does not answer within the open timeout),
    * "unsupported" when its codec is not played, "no-plane" for
@@ -221,8 +223,9 @@ declare module "flux:video" {
    * JS thread; the promise resolves once the player (and, for a plane, the
    * plane) exists.
    *
-   * Encode with `ffmpeg -c:v libvpx-vp9 -c:a libopus out.webm`; VP9 and
-   * Opus are royalty-free, so both decoders ship on every platform.
+   * Encode with `ffmpeg -c:v libvpx-vp9 -c:a libopus out.webm` (or
+   * `-c:v libvpx` for VP8); VP9, VP8 and Opus are royalty-free, so the
+   * decoders ship on every platform.
    */
   export function open(source: VideoSource, options?: VideoOpenOptions): Promise<VideoPlayer>
   export function open(source: VideoSource, options: VideoPlaneOptions): Promise<VideoPlane>
@@ -240,6 +243,9 @@ declare module "flux:video" {
    * the microphone session (anything carrying its id), at a rate Opus
    * takes (8, 12, 16, 24 or 48 kHz; the default 16 kHz is). At least one.
    */
+  /** A video codec `record` encodes with: VP9 or VP8 (8-bit 4:2:0). */
+  export type VideoCodec = "vp9" | "vp8"
+
   export type RecordSources = {
     video?: { texture: TextureId } | { node: number }
     audio?: { id: number }
@@ -280,6 +286,14 @@ declare module "flux:video" {
      * keeps real time either way.
      */
     frameRate?: number
+    /**
+     * The video codec. Default: VP9 where this platform has an encoder for
+     * it, else VP8 (every Android device has the platform's VP8 encoder;
+     * desktops have both in libvpx). A codec this platform cannot encode
+     * rejects with "unsupported"; the runtime never falls back on its own.
+     * `Recording.codec` says which one was taken. Any other value throws.
+     */
+    codec?: VideoCodec
   }
 
   /** A recording in progress, bound to its file or its live stream. */
@@ -292,6 +306,12 @@ declare module "flux:video" {
      * `stop()`.
      */
     readable?: ReadableStream<Uint8Array>
+    /**
+     * The codec the picture is encoded with (absent on an audio-only
+     * recording). The container names it, so a player needs nothing from
+     * the app.
+     */
+    codec?: VideoCodec
     /** Whether frames and samples are being taken: false while paused, after `stop`, and after a failure. */
     recording(): boolean
     /** Seconds of media written so far. */
@@ -318,8 +338,8 @@ declare module "flux:video" {
 
   /**
    * Record the camera or the window, and/or the microphone, to a WebM
-   * file or a live stream (VP9 and Opus, what `open` plays): nothing
-   * crosses into JS but the live form's bytes, the taps feed the encoders
+   * file or a live stream (VP9 or VP8 video and Opus, what `open` plays):
+   * nothing crosses into JS but the live form's bytes, the taps feed the encoders
    * on their own threads; a window source is read
    * back on the raster thread after each drawn frame, asynchronously, and
    * a window at rest adds no frames (the clip holds the last one).
@@ -327,9 +347,11 @@ declare module "flux:video" {
    * VideoError: "unsupported" when a source is not open (no camera streams
    * into that texture, the microphone is closed, the node is not in the
    * tree or has no box), when the microphone's rate is not one Opus takes,
-   * or when this build has no encoder (`Flux.capabilities` lists
-   * "video-encode" where it does); "network" when the file cannot be
-   * created. A malformed argument throws.
+   * when this build has no encoder (`Flux.capabilities` lists
+   * "video-encode" where it does), and when this device has no encoder
+   * for the codec asked, or none at all (`Flux.availability("video-encode")`
+   * reads "unavailable" after such a call); "network" when the file cannot
+   * be created. A malformed argument throws.
    */
   export function record(sources: RecordSources, options: RecordOptions): Promise<Recording>
 }

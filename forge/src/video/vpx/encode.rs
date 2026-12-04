@@ -1,12 +1,13 @@
-// The software VP9 encoder: libvpx's, over the same vendored library as the
-// decoder (build.rs configures the encoder in under `video-encode`). Tuned
-// for realtime: the realtime deadline, no lag, no hidden ALT-REF frames,
-// row-based multithreading, cyclic-refresh adaptive quantization. So one
-// coded frame comes out per frame in, in order, and a packet is exactly one
-// shown frame: what a WebM SimpleBlock holds and what the decoder's
-// superframe handling never has to split.
+// The software VP8 and VP9 encoder: libvpx's, over the same vendored
+// library as the decoder (build.rs configures both encoders in under
+// `video-encode`). Tuned for realtime: the realtime deadline, no lag, no
+// hidden ALT-REF frames, and for VP9 row-based multithreading and
+// cyclic-refresh adaptive quantization. So one coded frame comes out per
+// frame in, in order, and a packet is exactly one shown frame: what a WebM
+// SimpleBlock holds and, for VP9, what the decoder's superframe handling
+// never has to split.
 //
-// `unsafe` stays inside this file; the rest of forge sees `Vp9Encoder`
+// `unsafe` stays inside this file; the rest of forge sees `VpxEncoder`
 // through the `VideoEncoder` contract.
 
 use std::ffi::{c_int, c_long, c_uint, c_ulong};
@@ -14,7 +15,7 @@ use std::ptr;
 
 use super::{err_string, error_detail, ffi};
 use crate::video::encode::{EncodeMode, EncodedFrame, EncoderConfig, VideoEncoder};
-use crate::video::PixelLayout;
+use crate::video::{PixelLayout, VideoCodec};
 
 // libvpx splits a frame across tiles and rows; past four threads the gain
 // is marginal and the cores are the app's (the decoder's cap too).
@@ -22,7 +23,12 @@ const MAX_ENCODE_THREADS: usize = 4;
 // VP8E_SET_CPUUSED for VP9 realtime: 5..9 trade quality for speed. 7 keeps
 // a laptop core well inside a 30 fps frame at 720p and still looks fine
 // (measured in okf/notes/video-encode-measurements.md).
-const CPU_USED: c_int = 7;
+const VP9_CPU_USED: c_int = 7;
+// VP8E_SET_CPUUSED for VP8 realtime: a negative value fixes the speed at
+// its magnitude (0..16, higher is faster; zero or positive lets libvpx pick
+// the speed per frame). 6 is WebRTC's desktop setting; to be measured like
+// VP9_CPU_USED was (okf/notes/video-encode-measurements.md).
+const VP8_CPU_USED: c_int = -6;
 // The narrowest tile column VP9 allows is 256 px: the tile-column count is
 // the largest power of two that keeps every column at least this wide.
 const MIN_TILE_WIDTH: u32 = 256;
@@ -35,8 +41,9 @@ const TIMEBASE_DEN: c_int = 1_000_000;
 // libvpx's bitrate is in kilobits per second; below one it refuses.
 const MIN_BITRATE_KBPS: u32 = 1;
 
-pub struct Vp9Encoder {
+pub struct VpxEncoder {
   ctx: Box<ffi::vpx_codec_ctx_t>,
+  codec: VideoCodec,
   // The live configuration, re-applied whole on a bitrate change
   // (`vpx_codec_enc_config_set` takes the full struct).
   cfg: Box<ffi::vpx_codec_enc_cfg_t>,
@@ -49,28 +56,34 @@ pub struct Vp9Encoder {
 
 // The encoder state is used from one thread at a time (its owner's);
 // libvpx keeps no global state across contexts.
-unsafe impl Send for Vp9Encoder {}
+unsafe impl Send for VpxEncoder {}
 
-impl Vp9Encoder {
-  /// Create an encoder for `config`. Errs on an ABI mismatch with the
+impl VpxEncoder {
+  /// Create a `codec` encoder for `config` (the codec is the resolved one;
+  /// `config.codec` is not read here). Errs on an ABI mismatch with the
   /// linked libvpx, a size it refuses, or a failed control.
-  pub fn new(config: &EncoderConfig) -> Result<Vp9Encoder, String> {
+  pub fn new(config: &EncoderConfig, codec: VideoCodec) -> Result<VpxEncoder, String> {
     if config.width == 0 || config.height == 0 {
       return Err(format!("encoder size {}x{} is empty", config.width, config.height));
     }
     if config.frame_rate == 0 {
       return Err("encoder frame rate is zero".to_string());
     }
-    // SAFETY: the iface pointer is a static inside libvpx.
-    let iface = unsafe { ffi::vpx_codec_vp9_cx() };
+    // SAFETY: the iface pointers are statics inside libvpx.
+    let iface = unsafe {
+      match codec {
+        VideoCodec::Vp8 => ffi::vpx_codec_vp8_cx(),
+        VideoCodec::Vp9 => ffi::vpx_codec_vp9_cx(),
+      }
+    };
     // A zeroed config is what libvpx fills; the Box keeps both structs at
     // stable addresses for the library's lifetime.
     let mut cfg: Box<ffi::vpx_codec_enc_cfg_t> = Box::new(unsafe { std::mem::zeroed() });
     // SAFETY: iface and cfg are valid for the call; usage 0 is the one
-    // usage VP9 defines.
+    // usage both codecs define.
     let err = unsafe { ffi::vpx_codec_enc_config_default(iface, &mut *cfg, 0) };
     if err != ffi::VPX_CODEC_OK {
-      return Err(format!("libvpx VP9 encoder defaults: {}", err_string(err)));
+      return Err(format!("libvpx {} encoder defaults: {}", codec.name(), err_string(err)));
     }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(MAX_ENCODE_THREADS);
     cfg.g_w = config.width;
@@ -100,23 +113,35 @@ impl Vp9Encoder {
     // destroy.
     let err = unsafe { ffi::vpx_codec_enc_init_ver(&mut *ctx, iface, &*cfg, 0, ffi::VPX_ENCODER_ABI_VERSION) };
     if err != ffi::VPX_CODEC_OK {
-      return Err(format!("init libvpx VP9 encoder: {}", err_string(err)));
+      return Err(format!("init libvpx {} encoder: {}", codec.name(), err_string(err)));
     }
     let frame_duration_us = (TIMEBASE_DEN as u64 / config.frame_rate as u64).max(1) as c_ulong;
-    let mut encoder = Vp9Encoder { ctx, cfg, width: config.width, height: config.height, frame_duration_us };
+    let mut encoder = VpxEncoder { ctx, codec, cfg, width: config.width, height: config.height, frame_duration_us };
 
-    let tile_columns = (config.width / MIN_TILE_WIDTH).max(1).ilog2() as c_int;
-    let controls: [(&str, c_int, c_int); 7] = [
-      ("cpu-used", ffi::VP8E_SET_CPUUSED, CPU_USED),
-      ("row-mt", ffi::VP9E_SET_ROW_MT, 1),
-      ("tile-columns", ffi::VP9E_SET_TILE_COLUMNS, tile_columns),
-      ("auto-alt-ref", ffi::VP8E_SET_ENABLEAUTOALTREF, 0),
-      ("aq-mode", ffi::VP9E_SET_AQ_MODE, AQ_MODE_CYCLIC_REFRESH),
-      ("color-space", ffi::VP9E_SET_COLOR_SPACE, ffi::VPX_CS_BT_601),
-      ("color-range", ffi::VP9E_SET_COLOR_RANGE, ffi::VPX_CR_STUDIO_RANGE),
-    ];
-    for (name, id, value) in controls {
+    let cpu_used = match codec {
+      VideoCodec::Vp8 => VP8_CPU_USED,
+      VideoCodec::Vp9 => VP9_CPU_USED,
+    };
+    let common: [(&str, c_int, c_int); 2] =
+      [("cpu-used", ffi::VP8E_SET_CPUUSED, cpu_used), ("auto-alt-ref", ffi::VP8E_SET_ENABLEAUTOALTREF, 0)];
+    for (name, id, value) in common {
       encoder.control(name, id, value)?;
+    }
+    // The VP9E_* ids fail on a VP8 context. VP8 has no colour-space
+    // control: the container's Colour element (the writer's, BT.601
+    // studio range) carries it.
+    if codec == VideoCodec::Vp9 {
+      let tile_columns = (config.width / MIN_TILE_WIDTH).max(1).ilog2() as c_int;
+      let vp9_only: [(&str, c_int, c_int); 5] = [
+        ("row-mt", ffi::VP9E_SET_ROW_MT, 1),
+        ("tile-columns", ffi::VP9E_SET_TILE_COLUMNS, tile_columns),
+        ("aq-mode", ffi::VP9E_SET_AQ_MODE, AQ_MODE_CYCLIC_REFRESH),
+        ("color-space", ffi::VP9E_SET_COLOR_SPACE, ffi::VPX_CS_BT_601),
+        ("color-range", ffi::VP9E_SET_COLOR_RANGE, ffi::VPX_CR_STUDIO_RANGE),
+      ];
+      for (name, id, value) in vp9_only {
+        encoder.control(name, id, value)?;
+      }
     }
     Ok(encoder)
   }
@@ -125,7 +150,12 @@ impl Vp9Encoder {
     // SAFETY: the context is initialized; every id here takes one int.
     let err = unsafe { ffi::vpx_codec_control_(&mut *self.ctx, id, value) };
     if err != ffi::VPX_CODEC_OK {
-      return Err(format!("libvpx VP9 encoder {name}: {}{}", err_string(err), error_detail(&self.ctx)));
+      return Err(format!(
+        "libvpx {} encoder {name}: {}{}",
+        self.codec.name(),
+        err_string(err),
+        error_detail(&self.ctx)
+      ));
     }
     Ok(())
   }
@@ -173,7 +203,7 @@ impl Vp9Encoder {
   }
 }
 
-impl VideoEncoder for Vp9Encoder {
+impl VideoEncoder for VpxEncoder {
   fn encode(&mut self, i420: &[u8], pts_us: i64, force_keyframe: bool) -> Result<Vec<EncodedFrame>, String> {
     let (w, h) = (self.width, self.height);
     let expected = PixelLayout::I420.frame_size(w, h);
@@ -220,13 +250,18 @@ impl VideoEncoder for Vp9Encoder {
     // SAFETY: both structs are initialized and owned by this encoder.
     let err = unsafe { ffi::vpx_codec_enc_config_set(&mut *self.ctx, &*self.cfg) };
     if err != ffi::VPX_CODEC_OK {
-      return Err(format!("libvpx VP9 encoder bitrate: {}{}", err_string(err), error_detail(&self.ctx)));
+      return Err(format!(
+        "libvpx {} encoder bitrate: {}{}",
+        self.codec.name(),
+        err_string(err),
+        error_detail(&self.ctx)
+      ));
     }
     Ok(())
   }
 }
 
-impl Drop for Vp9Encoder {
+impl Drop for VpxEncoder {
   fn drop(&mut self) {
     // SAFETY: initialized in `new`, destroyed exactly once here.
     unsafe { ffi::vpx_codec_destroy(&mut *self.ctx) };

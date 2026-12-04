@@ -1,5 +1,6 @@
 // WebM mux: the EBML subset the reader beside it walks (webm.rs), written
-// from coded VP9 frames and Opus packets as the encoders hand them out.
+// from coded video frames (VP9 or VP8) and Opus packets as the encoders
+// hand them out.
 // Two sinks. A FILE, seekable: the Segment and every Cluster get a real
 // size, the Duration and a SeekHead to tail Cues are patched at finish, and
 // the clip seeks in this player and in others. A STREAM, write-only: the
@@ -17,6 +18,7 @@ use std::io::{Seek, SeekFrom, Write};
 use super::ids::*;
 use super::OPUS_SAMPLE_RATE;
 use crate::video::encode::EncodedFrame;
+use crate::video::VideoCodec;
 
 /// A seekable byte sink: a file, a cursor over memory.
 pub trait WriteSeek: Write + Seek {}
@@ -30,10 +32,12 @@ pub enum WebmSink {
   Stream(Box<dyn Write + Send>),
 }
 
-/// The VP9 track: BT.601 studio range, what `rgba_to_i420` produces.
+/// The video track: its codec and size; BT.601 studio range, what
+/// `rgba_to_i420` produces.
 pub struct WebmVideoTrack {
   pub width: u32,
   pub height: u32,
+  pub codec: VideoCodec,
 }
 
 /// The Opus track, from the encoder: its channels, the rate it was fed
@@ -185,7 +189,7 @@ impl WebmWriter {
           uint(b, ID_TRACK_NUMBER, VIDEO_TRACK);
           uint(b, ID_TRACK_UID, VIDEO_TRACK);
           uint(b, ID_TRACK_TYPE, TRACK_TYPE_VIDEO);
-          string(b, ID_CODEC_ID, CODEC_VP9);
+          string(b, ID_CODEC_ID, codec_id(video.codec));
           master(b, ID_VIDEO, |b| {
             uint(b, ID_PIXEL_WIDTH, video.width as u64);
             uint(b, ID_PIXEL_HEIGHT, video.height as u64);
@@ -215,7 +219,7 @@ impl WebmWriter {
     self.write_bytes(&buf)
   }
 
-  /// Write one coded VP9 frame.
+  /// Write one coded video frame (VP9 or VP8).
   pub fn write_video(&mut self, frame: &EncodedFrame) -> Result<(), String> {
     if self.video.is_none() {
       return Err("webm: no video track".to_string());

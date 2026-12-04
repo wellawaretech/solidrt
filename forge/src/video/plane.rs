@@ -45,9 +45,9 @@ pub fn open(
   lost: LostSampler,
 ) -> Result<Player, String> {
   let info = reader.info().ok_or("stream not opened")?;
-  let (width, height) = (info.width, info.height);
+  let (codec, width, height) = (info.codec, info.width, info.height);
   let make = Box::new(move || {
-    let codec = create_with_retry(|| open_codec(Some(&window), width, height))?;
+    let codec = create_with_retry(|| open_codec(Some(&window), codec, width, height))?;
     Ok(Box::new(SurfaceHost { codec, _window: window, _plane: plane, vsync }) as Box<dyn PresenterHost>)
   });
   Player::open("sol-video-plane", reader, make, Clock::monotonic(), audio, lost)

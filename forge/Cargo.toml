@@ -24,8 +24,9 @@ audio = []
 # needs neither the vendor submodules nor nasm); every lattice Makefile
 # goal enables it. See okf/backlog/video-playback.md.
 video = ["audio", "dep:ndk", "dep:ndk-sys"]
-# forge::video::encode (flux:video's `record`): the VP9 encoder (the same
-# vendored libvpx with its encoder configured in, 1.28 MB of linked binary;
+# forge::video::encode (flux:video's `record`): the VP9 and VP8 encoders (the
+# same vendored libvpx with its encoders configured in, 1.28 MB of linked
+# binary for VP9, see build.rs for VP8;
 # AMediaCodec on Android), the Opus encoder (in the vendored libopus already)
 # and the WebM writer. Implies `video`: the writer shares the container
 # module, and the tests decode what they encode. See

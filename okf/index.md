@@ -339,13 +339,6 @@ Shaped, not started.
   steps, and what fails the review today is the banner (the runner's SolidRT
   logo, without the app's name, on every packed app) plus the bundle,
   32/64-bit and 16 KB rules the AAB work has to meet.
-- **[Record on Android devices that have no VP9 encoder](backlog/android-without-vp9-encoder.md)** [2026-12-03]
-  On an Android device whose codec list offers no VP9 encoder (hardware or
-  software, by type or by name, though the software one is on disk),
-  `record()` rejects with "no video/x-vnd.on2.vp9 encoder" while
-  `Flux.capabilities` lists "video-encode"; report the fact as
-  `Flux.availability("video-encode")`, measure the platform VP8 encoder on
-  such a device, and decide on VP8 as a second codec in the player contract.
 - **[Present-fence pacing on ANGLE (never-blocking waits)](backlog/angle-present-fence-pacing.md)** [2026-08-04]
   ANGLE/D3D11's glClientWaitSync returns immediately instead of blocking, so
   depth-capped present pacing degrades to check-and-proceed there; a
@@ -1634,6 +1627,14 @@ Finished, kept for the reasoning.
   adds Opus audio from WebM, with the sink position correcting the clock
   anchor instead of selecting frames. Decided 2026-09-12, reversing the
   2026-08-12 rejection; the texture pipeline keeps every non-fullscreen use.
+- **[Record on Android devices that have no VP9 encoder](done/android-without-vp9-encoder.md)** [2026-12-03]
+  On an Android device whose codec list offers no VP9 encoder (hardware or
+  software, by type or by name, though the software one is on disk),
+  `record()` rejects with "no video/x-vnd.on2.vp9 encoder" while
+  `Flux.capabilities` lists "video-encode"; add VP8 as a second codec (the
+  platform encoder on Android, libvpx and MediaCodec decoding, `V_VP8` in
+  WebM) behind a `codec` knob and observable, verify it on such a device, and
+  report the no-encoder case as `Flux.availability("video-encode")`.
 - **[ANGLE textures and teardown crash](done/angle-cross-context-impeller-textures.md)** [2026-12-01]
   "The two Windows client killers (a snapshot boundary's cross-context texture
   blacking the window under ANGLE, and the engine-restart GL teardown race)

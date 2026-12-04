@@ -1,8 +1,8 @@
 // forge::video - the video playback capability core, engine-free (see
 // okf/done/android-video-punch-through.md and
 // okf/backlog/video-playback.md). The container is WebM (webm.rs): coded
-// VP9 frames and Opus packets come out of it as they are stored, and two
-// players consume them:
+// VP9 or VP8 frames and Opus packets come out of it as they are stored,
+// and two players consume them:
 //
 // - the TEXTURE player (texture.rs): a decoder produces timestamped planar
 //   YUV frames as plain CPU bytes, pushed with the time each is due to the
@@ -10,8 +10,8 @@
 //   which uploads the planes as textures and converts YUV to RGB on the
 //   GPU when the frame is due. Decoders are swappable producers of the same
 //   frames: MediaCodec buffer mode on Android (mediacodec.rs), libvpx
-//   everywhere else (Google's reference decoder, vendored; VP9 is
-//   royalty-free, so a bundled software decoder carries no codec
+//   everywhere else (Google's reference decoder, vendored; VP9 and VP8
+//   are royalty-free, so a bundled software decoder carries no codec
 //   licensing).
 // - the PLANE player (plane.rs, Android): MediaCodec decodes straight into
 //   a platform surface and the compositor presents it. No frames ever
@@ -53,7 +53,9 @@ pub use crate::audio::{OpusApplication, OpusEncoder};
 pub use crate::audio::{OpusDecoder, PcmChunk};
 pub use audio::{AudioOutput, AUDIO_OUTPUT_LATENCY_US};
 #[cfg(feature = "video-encode")]
-pub use encode::{open_encoder, rgba_to_i420, EncodeMode, EncodedFrame, EncoderConfig, VideoEncoder};
+pub use encode::{
+  default_codec, open_encoder, probe_availability, rgba_to_i420, EncodeMode, EncodedFrame, EncoderConfig, VideoEncoder,
+};
 #[cfg(all(feature = "video-encode", target_os = "android"))]
 pub use mediacodec::encode::MediaCodecEncoder;
 #[cfg(target_os = "android")]
@@ -66,9 +68,9 @@ pub use record::{
 pub use texture::open as open_texture;
 pub use transport::{AudioSink, Clock, FrameSink};
 #[cfg(not(target_os = "android"))]
-pub use vpx::Vp9Decoder;
+pub use vpx::VpxDecoder;
 #[cfg(all(feature = "video-encode", not(target_os = "android")))]
-pub use vpx::Vp9Encoder;
+pub use vpx::VpxEncoder;
 pub use webm::WebmDemuxer;
 #[cfg(feature = "video-encode")]
 pub use webm::{WebmAudioTrack, WebmSink, WebmVideoTrack, WebmWriter};
@@ -159,6 +161,9 @@ impl From<String> for StreamError {
 /// Stream facts read from the container header and the source.
 #[derive(Clone, Debug)]
 pub struct MediaInfo {
+  /// The video track's codec; `Vp9` on an audio-only open, where no
+  /// decoder is made.
+  pub codec: VideoCodec,
   pub width: u32,
   pub height: u32,
   /// None when the source does not say: a live stream, or a container
@@ -193,9 +198,9 @@ pub struct AudioInfo {
   pub seek_preroll_us: i64,
 }
 
-/// One coded VP9 frame (a superframe when the container packs a hidden
-/// ALT-REF with its shown frame), exactly as stored; decoders split
-/// superframes themselves. `sync` marks a keyframe.
+/// One coded VP9 or VP8 frame, exactly as stored (for VP9, a superframe
+/// when the container packs a hidden ALT-REF with its shown frame;
+/// decoders split superframes themselves). `sync` marks a keyframe.
 pub struct VideoAu {
   pub pts_us: i64,
   pub sync: bool,
@@ -217,7 +222,7 @@ pub enum Packet {
   Audio(AudioPacket),
 }
 
-/// A demultiplexed media source: coded VP9 frames and Opus packets, each
+/// A demultiplexed media source: coded VP9 or VP8 frames and Opus packets, each
 /// track in decode order, read from a byte source that may be unbounded (a
 /// live stream) and may not seek. Players never see a container.
 pub trait Demuxer: Send {
@@ -250,6 +255,37 @@ pub fn decoded_layout() -> PixelLayout {
     PixelLayout::Nv12
   } else {
     PixelLayout::I420
+  }
+}
+
+/// The video codec of a stream or a recording: the two libvpx and
+/// MediaCodec both carry, both royalty-free, both in WebM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VideoCodec {
+  Vp8,
+  Vp9,
+}
+
+impl VideoCodec {
+  /// Every codec, in the order `record` prefers them when the app names
+  /// none: VP9 first.
+  pub const PREFERRED: &[VideoCodec] = &[VideoCodec::Vp9, VideoCodec::Vp8];
+
+  /// The codec's name on the JS surface: "vp8" or "vp9".
+  pub fn name(self) -> &'static str {
+    match self {
+      VideoCodec::Vp8 => "vp8",
+      VideoCodec::Vp9 => "vp9",
+    }
+  }
+
+  /// The codec named `name` ("vp8", "vp9"), or None.
+  pub fn from_name(name: &str) -> Option<VideoCodec> {
+    match name {
+      "vp8" => Some(VideoCodec::Vp8),
+      "vp9" => Some(VideoCodec::Vp9),
+      _ => None,
+    }
   }
 }
 

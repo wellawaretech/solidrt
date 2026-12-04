@@ -23,6 +23,11 @@
 //! block). A consumer that stops pulling blocks the recorder within the
 //! channel, and the video pump drops frames meanwhile; a consumer that goes
 //! away fails the recorder's next write, which ends the recording.
+//!
+//! The `codec` option ("vp9" or "vp8") is passed to forge as it is, None
+//! when absent: forge resolves the default and rejects a codec the
+//! platform cannot encode; the recording's `codec` field reads back the one
+//! taken.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -41,7 +46,7 @@ use forge::video::record::{
 };
 use forge::video::{
   live_sink, AudioBlock, AudioConfig, AudioInput, EncodeMode, EncoderConfig, Inputs, LiveSink, Next, Recorder,
-  RecorderConfig, RecorderShared, StreamError, VideoFrame, VideoInput, WebmSink,
+  RecorderConfig, RecorderShared, StreamError, VideoCodec, VideoFrame, VideoInput, WebmSink,
 };
 use rquickjs::promise::Promise;
 use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
@@ -212,6 +217,12 @@ pub(super) fn record_impl<'js>(
   let size = TapSize { width: read_dimension(&ctx, &opts, "width")?, height: read_dimension(&ctx, &opts, "height")? };
   let video_bitrate = opts.get::<_, Option<f64>>("videoBitrate")?;
   let audio_bitrate = read_rate(&ctx, &opts, "audioBitrate", DEFAULT_AUDIO_BITRATE_BPS)?;
+  let codec = match opts.get::<_, Option<String>>("codec")? {
+    None => None,
+    Some(name) => Some(VideoCodec::from_name(&name).ok_or_else(|| {
+      Exception::throw_type(&ctx, &format!("record: codec must be \"vp9\" or \"vp8\", got {name:?}"))
+    })?),
+  };
   if video_bitrate.is_some_and(|v| !v.is_finite() || v <= 0.0) {
     return Err(Exception::throw_type(&ctx, "record: videoBitrate must be a positive number"));
   }
@@ -276,6 +287,7 @@ pub(super) fn record_impl<'js>(
     bitrate_bps: video_bitrate.map_or_else(|| default_video_bitrate(*width, *height, frame_rate), |v| v as u32),
     keyframe_interval_us: KEYFRAME_INTERVAL_US,
     mode: if live { EncodeMode::Live } else { EncodeMode::Recording },
+    codec,
   });
   let audio_config = audio.as_ref().map(|tap| AudioConfig {
     sample_rate: tap.sample_rate(),
@@ -399,6 +411,7 @@ fn start<'js>(
   output: Option<(ByteStream, LiveSink)>,
 ) -> Result<Object<'js>, StreamError> {
   let shared = recorder.shared();
+  let codec = recorder.codec();
   let hold = PendingOps::of(&ctx).standing("video record");
   let id = state.0.next_id.get() + 1;
   state.0.next_id.set(id);
@@ -412,7 +425,7 @@ fn start<'js>(
       _hold: hold,
     },
   );
-  build_object(ctx, id, shared, output.map(|(stream, _)| stream))
+  build_object(ctx, id, shared, output.map(|(stream, _)| stream), codec)
     .map_err(|e| StreamError::decode(format!("build recording object: {e}")))
 }
 
@@ -471,8 +484,11 @@ fn build_object<'js>(
   id: u64,
   shared: Arc<RecorderShared>,
   output: Option<ByteStream>,
+  codec: Option<VideoCodec>,
 ) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
+  // An audio-only recording has no codec: the field lands as undefined.
+  obj.set("codec", codec.map(VideoCodec::name))?;
   if let Some(output) = output {
     // A read waiting on the recorder lasts until the app stops it: standing.
     let pending = PendingOps::of(&ctx);

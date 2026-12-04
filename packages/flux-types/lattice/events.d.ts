@@ -28,6 +28,7 @@ declare module "sol:events" {
     camera: Availability
     microphone: Availability
     audio: Availability
+    "video-encode": Availability
   }
   /**
    * The user's standing answer on a device permission, as

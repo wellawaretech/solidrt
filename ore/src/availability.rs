@@ -32,6 +32,10 @@
 //!   start lazily, at the first list or open (`camera::start`,
 //!   `audio.rs`'s init), so the three read `Unknown` until an app uses
 //!   them: the "only a call can tell" case.
+//! - The video encoder is reported by forge through `video_encode::report`:
+//!   off Android when `flux:video` loads, on Android from a one-time probe
+//!   thread started then, and by every `record()`; `Unknown` until one of
+//!   those ran.
 //!
 //! A change reaches the pump as `PlatformEvent::Availability`: `set`
 //! records the new state, then queues the change, then wakes the pump
@@ -122,6 +126,8 @@ pub enum Facility {
   Microphone,
   /// An audio output (a playback device).
   AudioOutput,
+  /// A video encoder for recording (`crate::video_encode`): some codec, VP9 or VP8.
+  VideoEncode,
 }
 
 impl Facility {
@@ -135,10 +141,11 @@ impl Facility {
     Facility::Camera,
     Facility::Microphone,
     Facility::AudioOutput,
+    Facility::VideoEncode,
   ];
 
   /// The facility's name: "link", "dialog", "share", "clipboard-image",
-  /// "haptics", "camera", "microphone" or "audio".
+  /// "haptics", "camera", "microphone", "audio" or "video-encode".
   pub fn name(self) -> &'static str {
     match self {
       Facility::Link => "link",
@@ -149,6 +156,7 @@ impl Facility {
       Facility::Camera => "camera",
       Facility::Microphone => "microphone",
       Facility::AudioOutput => "audio",
+      Facility::VideoEncode => "video-encode",
     }
   }
 

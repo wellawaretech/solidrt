@@ -11,7 +11,8 @@
 //! the gamepads), the events the pump hands upward (`event`), on Android
 //! the touch side channel (`touch`), the display's vsync source
 //! (`display_vsync`, Android's Choreographer), the video plane beneath the
-//! window (`video_plane`, Android's), the held redraw and its answer
+//! window (`video_plane`, Android's), the video encoder fact forge reports
+//! (`video_encode`), the held redraw and its answer
 //! (`redraw`, Android's surface asks), and the window-free facilities: the
 //! main-thread bridge, the links (opening one, the app's own scheme
 //! registration and its single-instance hand-off), the locale, the share
@@ -75,6 +76,7 @@ pub mod threads;
 pub mod time;
 #[cfg(target_os = "android")]
 pub mod touch;
+pub mod video_encode;
 pub mod video_plane;
 #[cfg(feature = "window")]
 pub mod window;

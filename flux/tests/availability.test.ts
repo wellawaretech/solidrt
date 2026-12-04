@@ -15,6 +15,10 @@ test("a device facility is unknown", () => {
   expect(Flux.availability("camera")).toBe("unknown")
 })
 
+test("video-encode is a facility name", () => {
+  expect(["available", "unavailable", "unknown"]).toContain(Flux.availability("video-encode"))
+})
+
 test("an unknown facility name throws a TypeError", () => {
   expect(() => Flux.availability("teleport")).toThrow(TypeError)
   expect(() => Flux.availability("teleport")).toThrow("Flux.availability: unknown facility teleport")

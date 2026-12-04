@@ -273,7 +273,12 @@ impl ModuleDef for VideoModule {
   fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
     exports.export("open", Function::new(ctx.clone(), open_impl)?)?;
     #[cfg(feature = "video-encode")]
-    exports.export("record", Function::new(ctx.clone(), super::record::record_impl)?)?;
+    {
+      exports.export("record", Function::new(ctx.clone(), super::record::record_impl)?)?;
+      // The "video-encode" fact settles when the module loads, not at
+      // engine init: an app that never imports flux:video pays nothing.
+      forge::video::probe_availability();
+    }
     Ok(())
   }
 }

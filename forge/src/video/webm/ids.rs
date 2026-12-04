@@ -5,6 +5,8 @@
 // cluster policy stay in their own files. An id only the writer uses is
 // gated with it.
 
+use crate::video::VideoCodec;
+
 pub(super) const ID_EBML: u32 = 0x1A45DFA3;
 #[cfg(feature = "video-encode")]
 pub(super) const ID_EBML_VERSION: u32 = 0x4286;
@@ -70,6 +72,7 @@ pub(super) const ID_DISCARD_PADDING: u32 = 0x75A2;
 pub(super) const TRACK_TYPE_VIDEO: u64 = 1;
 pub(super) const TRACK_TYPE_AUDIO: u64 = 2;
 pub(super) const CODEC_VP9: &str = "V_VP9";
+pub(super) const CODEC_VP8: &str = "V_VP8";
 pub(super) const CODEC_OPUS: &str = "A_OPUS";
 // TimestampScale default: cluster and block times in milliseconds.
 pub(super) const DEFAULT_TIMESTAMP_SCALE_NS: u64 = 1_000_000;
@@ -102,3 +105,21 @@ pub(super) const OPUS_HEAD_MAPPING_FAMILY: usize = 18;
 // this far before a seek target so the decoder has converged.
 #[cfg(feature = "video-encode")]
 pub(super) const OPUS_SEEK_PREROLL_NS: u64 = 80_000_000;
+
+/// The codec a WebM CodecID names, or None for one this player does not play.
+pub(super) fn video_codec(id: &str) -> Option<VideoCodec> {
+  match id {
+    CODEC_VP8 => Some(VideoCodec::Vp8),
+    CODEC_VP9 => Some(VideoCodec::Vp9),
+    _ => None,
+  }
+}
+
+/// The WebM CodecID of a codec.
+#[cfg(feature = "video-encode")]
+pub(super) fn codec_id(codec: VideoCodec) -> &'static str {
+  match codec {
+    VideoCodec::Vp8 => CODEC_VP8,
+    VideoCodec::Vp9 => CODEC_VP9,
+  }
+}

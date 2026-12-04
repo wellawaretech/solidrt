@@ -1,11 +1,11 @@
 // The encoders against the decoders beside them: a synthetic sequence
-// through libvpx VP9 and back, a sine through libopus and back, and the
+// through libvpx VP9 and VP8 and back, a sine through libopus and back, and the
 // RGBA to I420 conversion on known colors and odd sizes.
 
 use crate::audio::{OpusApplication, OpusDecoder, OpusEncoder};
 use crate::video::{
-  rgba_to_i420, EncodeMode, EncodedFrame, EncoderConfig, PixelLayout, VideoAu, VideoDecoder, VideoEncoder, Vp9Decoder,
-  Vp9Encoder,
+  rgba_to_i420, EncodeMode, EncodedFrame, EncoderConfig, PixelLayout, VideoAu, VideoCodec, VideoDecoder, VideoEncoder,
+  VpxDecoder, VpxEncoder,
 };
 
 const WIDTH: u32 = 160;
@@ -43,6 +43,7 @@ fn config(mode: EncodeMode) -> EncoderConfig {
     bitrate_bps: BITRATE_BPS,
     keyframe_interval_us: KEYFRAME_INTERVAL_US,
     mode,
+    codec: None,
   }
 }
 
@@ -67,8 +68,8 @@ fn luma_psnr(a: &[u8], b: &[u8]) -> f64 {
   10.0 * (255.0f64 * 255.0 / mse).log10()
 }
 
-fn encode_sequence(mode: EncodeMode) -> (Vec<Vec<u8>>, Vec<EncodedFrame>) {
-  let mut encoder = Vp9Encoder::new(&config(mode)).expect("create encoder");
+fn encode_sequence(mode: EncodeMode, codec: VideoCodec) -> (Vec<Vec<u8>>, Vec<EncodedFrame>) {
+  let mut encoder = VpxEncoder::new(&config(mode), codec).expect("create encoder");
   let mut sources = Vec::new();
   let mut packets = Vec::new();
   let mut i420 = Vec::new();
@@ -82,9 +83,12 @@ fn encode_sequence(mode: EncodeMode) -> (Vec<Vec<u8>>, Vec<EncodedFrame>) {
   (sources, packets)
 }
 
-#[test]
-fn vp9_round_trips_through_the_decoder() {
-  let (sources, packets) = encode_sequence(EncodeMode::Recording);
+// A VP8 keyframe's frame tag has bit 0 clear and the start code at byte 3
+// (RFC 6386, 9.1); an interframe's bit 0 is set.
+const VP8_START_CODE: [u8; 3] = [0x9d, 0x01, 0x2a];
+
+fn round_trips(codec: VideoCodec) {
+  let (sources, packets) = encode_sequence(EncodeMode::Recording, codec);
   assert_eq!(packets.len(), FRAMES, "one packet per frame, no hidden frames");
   assert!(packets[0].keyframe, "the first frame is a keyframe");
   assert!(packets[FORCED_KEYFRAME].keyframe, "a forced keyframe comes out as one");
@@ -92,10 +96,18 @@ fn vp9_round_trips_through_the_decoder() {
   assert_eq!(others, 0, "no other keyframes inside the interval");
   for (index, packet) in packets.iter().enumerate() {
     assert_eq!(packet.pts_us, index as i64 * FRAME_US, "pts passes through the microsecond timebase");
-    assert_eq!(packet.data[0] >> 6, 0b10, "every packet starts at a VP9 frame marker");
+    match codec {
+      VideoCodec::Vp9 => assert_eq!(packet.data[0] >> 6, 0b10, "every packet starts at a VP9 frame marker"),
+      VideoCodec::Vp8 => {
+        assert_eq!(packet.data[0] & 1 == 0, packet.keyframe, "the VP8 frame tag says the frame type");
+        if packet.keyframe {
+          assert_eq!(packet.data[3..6], VP8_START_CODE, "a VP8 keyframe carries the start code");
+        }
+      }
+    }
   }
 
-  let mut decoder = Vp9Decoder::new(WIDTH, HEIGHT).expect("create decoder");
+  let mut decoder = VpxDecoder::new(codec, WIDTH, HEIGHT).expect("create decoder");
   let mut decoded = Vec::new();
   for packet in &packets {
     let au = VideoAu { pts_us: packet.pts_us, sync: packet.keyframe, data: packet.data.clone() };
@@ -111,8 +123,18 @@ fn vp9_round_trips_through_the_decoder() {
 }
 
 #[test]
+fn vp9_round_trips_through_the_decoder() {
+  round_trips(VideoCodec::Vp9);
+}
+
+#[test]
+fn vp8_round_trips_through_the_decoder() {
+  round_trips(VideoCodec::Vp8);
+}
+
+#[test]
 fn live_mode_encodes_and_changes_bitrate() {
-  let mut encoder = Vp9Encoder::new(&config(EncodeMode::Live)).expect("create live encoder");
+  let mut encoder = VpxEncoder::new(&config(EncodeMode::Live), VideoCodec::Vp9).expect("create live encoder");
   let mut i420 = Vec::new();
   rgba_to_i420(&source_frame(0), WIDTH, HEIGHT, &mut i420).expect("convert");
   let first = encoder.encode(&i420, 0, false).expect("encode");
@@ -127,10 +149,10 @@ fn live_mode_encodes_and_changes_bitrate() {
 
 #[test]
 fn encoder_refuses_a_frame_of_the_wrong_size() {
-  let mut encoder = Vp9Encoder::new(&config(EncodeMode::Recording)).expect("create encoder");
+  let mut encoder = VpxEncoder::new(&config(EncodeMode::Recording), VideoCodec::Vp9).expect("create encoder");
   let err = encoder.encode(&[0; 16], 0, false).expect_err("a short frame");
   assert!(err.contains("I420"), "{err}");
-  assert!(Vp9Encoder::new(&EncoderConfig { width: 0, ..config(EncodeMode::Recording) }).is_err());
+  assert!(VpxEncoder::new(&EncoderConfig { width: 0, ..config(EncodeMode::Recording) }, VideoCodec::Vp9).is_err());
 }
 
 #[test]

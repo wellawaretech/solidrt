@@ -207,8 +207,10 @@ the state another way, and the test uses it:
   there for the app to paste; `read()` hands a BMP to the app as PNG.
 - `app.setAvailability(name, state)` sets what this platform has, as
   `availability(name)` reads it: under test link, dialog, share,
-  clipboard-image and haptics read `"available"` (each call is recorded)
-  and camera, microphone and audio `"unknown"`. Set `"unavailable"` to
+  clipboard-image and haptics read `"available"` (each call is recorded),
+  camera, microphone and audio `"unknown"`, and video-encode the
+  platform's own answer (`"unknown"` until `flux:video` loads or a
+  `record()` ran). Set `"unavailable"` to
   test the branch that hides a feature; `settle()` after it, and the
   reader has updated.
 - `app.setPermission(name, state)` sets what the user allows, as

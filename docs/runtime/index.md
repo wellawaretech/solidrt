@@ -467,7 +467,10 @@ stock runtime:
 
 - `video`: playback.
 - `video-encode`: recording, the `record` function of `flux:video`. It
-  includes `video`.
+  includes `video`. `Flux.availability("video-encode")` tells if the
+  device has an encoder. The `codec` option of `record` selects VP9 or
+  VP8. The default is VP9 when the device has a VP9 encoder, else VP8.
+  The `codec` field of the recording tells which one the runtime took.
 - `ktx2`: compressed textures.
 - `http`: `fetch`, the `WebSocket` client, and `flux:http`, with TLS.
   Without it, an app cannot load an image or a video from a URL. It
@@ -575,7 +578,7 @@ call to the module succeeds.
 
 To find if this platform has a facility, use `Flux.availability(name)`.
 The names are `link`, `dialog`, `share`, `clipboard-image`, `haptics`,
-`camera`, `microphone` and `audio`. A different name causes a
+`camera`, `microphone`, `audio` and `video-encode`. A different name causes a
 `TypeError`. The value is one of three states:
 
 - `"available"`: the platform has the facility. A call is expected to

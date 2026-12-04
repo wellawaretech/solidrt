@@ -1,6 +1,6 @@
-//! The Android VP9 encoder: AMediaCodec in buffer mode behind the
+//! The Android VP8 and VP9 encoder: AMediaCodec in buffer mode behind the
 //! `VideoEncoder` contract (encode.rs), the platform's first encoder for the
-//! VP9 mime (hardware where the device has one, the platform's software
+//! codec's mime (hardware where the device has one, the platform's software
 //! encoder otherwise). The input colour format is the first the codec
 //! configures with: planar I420, which the frames already are, else NV12
 //! with the chroma interleaved in the copy into the input buffer. Nothing
@@ -18,9 +18,9 @@ use ndk::media::media_codec::{
 };
 use ndk::media::media_format::MediaFormat;
 
-use super::{FLAG_CODEC_CONFIG, FLAG_END_OF_STREAM, MIME_VP9};
+use super::{FLAG_CODEC_CONFIG, FLAG_END_OF_STREAM};
 use crate::video::encode::{EncodeMode, EncodedFrame, EncoderConfig, VideoEncoder};
-use crate::video::PixelLayout;
+use crate::video::{PixelLayout, VideoCodec};
 
 const FLAG_KEY_FRAME: u32 = ndk_sys::AMEDIACODEC_BUFFER_FLAG_KEY_FRAME as u32;
 
@@ -49,6 +49,8 @@ const FLUSH_ATTEMPTS: u32 = 20;
 
 pub struct MediaCodecEncoder {
   codec: MediaCodec,
+  // The codec it encodes, for the log lines.
+  video_codec: VideoCodec,
   width: u32,
   height: u32,
   color_format: i32,
@@ -63,21 +65,30 @@ pub struct MediaCodecEncoder {
 unsafe impl Send for MediaCodecEncoder {}
 
 impl MediaCodecEncoder {
-  pub fn new(config: &EncoderConfig) -> Result<MediaCodecEncoder, String> {
+  /// Create, configure and start the platform's `codec` encoder for
+  /// `config` (the codec is the resolved one; `config.codec` is not read
+  /// here). A device with no encoder for the codec errs with that, as it
+  /// is; one whose encoder takes neither input colour format errs with the
+  /// last configure error.
+  pub fn new(config: &EncoderConfig, codec: VideoCodec) -> Result<MediaCodecEncoder, String> {
     if config.width == 0 || config.height == 0 {
       return Err("encoder size must be at least 1x1".to_string());
     }
+    let mime = super::mime(codec);
     let mut last = String::new();
     for &color_format in &INPUT_COLOR_FORMATS {
-      match configure(config, color_format) {
-        Ok(codec) => {
+      let created = create(mime)?;
+      match configure(created, mime, config, color_format) {
+        Ok(media_codec) => {
           log::info!(
-            "[forge::video] VP9 encoder opened: {}x{}, input colour format {color_format}",
+            "[forge::video] {} encoder opened: {}x{}, input colour format {color_format}",
+            codec.name(),
             config.width,
             config.height
           );
           return Ok(MediaCodecEncoder {
-            codec,
+            codec: media_codec,
+            video_codec: codec,
             width: config.width,
             height: config.height,
             color_format,
@@ -88,7 +99,7 @@ impl MediaCodecEncoder {
         Err(e) => last = e,
       }
     }
-    Err(format!("no VP9 encoder takes a planar or semi-planar input: {last}"))
+    Err(format!("no {mime} encoder takes a planar or semi-planar input: {last}"))
   }
 
   /// Every output the codec has ready, without waiting; true when the
@@ -201,7 +212,10 @@ impl VideoEncoder for MediaCodecEncoder {
         return Ok(out);
       }
     }
-    log::warn!("[forge::video] VP9 encoder did not finish its stream in time; the clip ends with what came out");
+    log::warn!(
+      "[forge::video] {} encoder did not finish its stream in time; the clip ends with what came out",
+      self.video_codec.name()
+    );
     Ok(out)
   }
 
@@ -220,12 +234,17 @@ impl Drop for MediaCodecEncoder {
   }
 }
 
-/// Create, configure and start a VP9 encoder for `config` with the input
-/// colour format `color_format`.
-fn configure(config: &EncoderConfig, color_format: i32) -> Result<MediaCodec, String> {
-  let codec = MediaCodec::from_encoder_type(MIME_VP9).ok_or_else(|| format!("no {MIME_VP9} encoder on this device"))?;
+/// Create an encoder by type: the one error a device with no encoder for
+/// the codec gives, reported as it is.
+fn create(mime: &str) -> Result<MediaCodec, String> {
+  MediaCodec::from_encoder_type(mime).ok_or_else(|| format!("no {mime} encoder on this device"))
+}
+
+/// Configure and start `codec` for `config` with the input colour format
+/// `color_format`.
+fn configure(codec: MediaCodec, mime: &str, config: &EncoderConfig, color_format: i32) -> Result<MediaCodec, String> {
   let mut format = MediaFormat::new();
-  format.set_str("mime", MIME_VP9);
+  format.set_str("mime", mime);
   format.set_i32("width", config.width as i32);
   format.set_i32("height", config.height as i32);
   format.set_i32("color-format", color_format);
@@ -245,8 +264,8 @@ fn configure(config: &EncoderConfig, color_format: i32) -> Result<MediaCodec, St
   format.set_i32("priority", PRIORITY_REALTIME);
   codec
     .configure(&format, None, MediaCodecDirection::Encoder)
-    .map_err(|e| format!("configure {MIME_VP9} encoder with colour format {color_format}: {e:?}"))?;
-  codec.start().map_err(|e| format!("start {MIME_VP9} encoder: {e:?}"))?;
+    .map_err(|e| format!("configure {mime} encoder with colour format {color_format}: {e:?}"))?;
+  codec.start().map_err(|e| format!("start {mime} encoder: {e:?}"))?;
   Ok(codec)
 }
 

@@ -1,7 +1,8 @@
 // The writer against the reader beside it: a clip of encoded VP9 and Opus
 // written as a file reads back with its facts, its blocks and its seeks;
-// the same clip written as a stream reads back as unbounded; an audio-only
-// file decodes as a clip through forge::audio.
+// the same clip written as a stream reads back as unbounded; a VP8 clip
+// reads back with its codec and decodes; an audio-only file decodes as a
+// clip through forge::audio.
 
 use std::io::Cursor;
 
@@ -9,8 +10,9 @@ use super::sink::SharedSink;
 use crate::audio::{self, OpusApplication, OpusEncoder};
 use crate::source::Facts;
 use crate::video::{
-  rgba_to_i420, Demuxer, EncodeMode, EncodedFrame, EncoderConfig, ErrorKind, Packet, VideoEncoder, Vp9Encoder,
-  WebmAudioTrack, WebmDemuxer, WebmSink, WebmVideoTrack, WebmWriter,
+  rgba_to_i420, Demuxer, EncodeMode, EncodedFrame, EncoderConfig, ErrorKind, Packet, PixelLayout, VideoCodec,
+  VideoDecoder, VideoEncoder, VpxDecoder, VpxEncoder, WebmAudioTrack, WebmDemuxer, WebmSink, WebmVideoTrack,
+  WebmWriter,
 };
 
 const WIDTH: u32 = 160;
@@ -35,7 +37,7 @@ const DURATION_TOLERANCE_US: i64 = 40_000;
 const SEEK_PREROLL_US: i64 = 80_000;
 const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
-fn video_frames() -> Vec<EncodedFrame> {
+fn video_frames(codec: VideoCodec) -> Vec<EncodedFrame> {
   let config = EncoderConfig {
     width: WIDTH,
     height: HEIGHT,
@@ -43,8 +45,9 @@ fn video_frames() -> Vec<EncodedFrame> {
     bitrate_bps: VIDEO_BITRATE_BPS,
     keyframe_interval_us: KEYFRAME_INTERVAL_US,
     mode: EncodeMode::Recording,
+    codec: Some(codec),
   };
-  let mut encoder = Vp9Encoder::new(&config).expect("create encoder");
+  let mut encoder = VpxEncoder::new(&config, codec).expect("create encoder");
   let mut frames = Vec::new();
   let mut i420 = Vec::new();
   for index in 0..FRAMES {
@@ -76,11 +79,17 @@ fn audio_packets() -> (u32, Vec<(i64, Vec<u8>)>) {
   (encoder.pre_skip(), packets)
 }
 
-/// Write a clip of the chosen tracks, interleaved by time.
+/// Write a clip of the chosen tracks, interleaved by time, the video in VP9.
 fn write_clip(sink: WebmSink, video: bool, audio: bool) -> u32 {
-  let frames = if video { video_frames() } else { Vec::new() };
+  write_clip_in(sink, video.then_some(VideoCodec::Vp9), audio)
+}
+
+/// Write a clip of the chosen tracks, the video (when `video` names a
+/// codec) in that codec.
+fn write_clip_in(sink: WebmSink, video: Option<VideoCodec>, audio: bool) -> u32 {
+  let frames = video.map_or_else(Vec::new, video_frames);
   let (pre_skip, packets) = if audio { audio_packets() } else { (0, Vec::new()) };
-  let video_track = video.then_some(WebmVideoTrack { width: WIDTH, height: HEIGHT });
+  let video_track = video.map(|codec| WebmVideoTrack { width: WIDTH, height: HEIGHT, codec });
   let audio_track = audio.then_some(WebmAudioTrack { channels: 1, input_sample_rate: OPUS_RATE, pre_skip });
   let mut writer = WebmWriter::new(sink, video_track, audio_track).expect("create writer");
   let (mut f, mut p) = (0, 0);
@@ -139,6 +148,7 @@ fn file_reads_back_with_its_facts_and_seeks() {
   let mut demux =
     WebmDemuxer::open(Box::new(Cursor::new(bytes)), Facts { len: Some(len), seekable: true }).expect("open");
   let info = demux.info().clone();
+  assert_eq!(info.codec, VideoCodec::Vp9);
   assert_eq!((info.width, info.height), (WIDTH, HEIGHT));
   let duration = info.duration_us.expect("a file has a duration");
   assert!((duration - CLIP_US).abs() <= DURATION_TOLERANCE_US, "duration {duration}");
@@ -171,6 +181,33 @@ fn file_reads_back_with_its_facts_and_seeks() {
 }
 
 #[test]
+fn a_vp8_file_reads_back_with_its_codec() {
+  let sink = SharedSink::default();
+  write_clip_in(WebmSink::File(Box::new(sink.clone())), Some(VideoCodec::Vp8), true);
+  let bytes = sink.bytes();
+  assert!(bytes.windows(b"V_VP8".len()).any(|w| w == b"V_VP8"), "the track names V_VP8");
+  let len = bytes.len() as u64;
+  let mut demux =
+    WebmDemuxer::open(Box::new(Cursor::new(bytes)), Facts { len: Some(len), seekable: true }).expect("open");
+  assert_eq!(demux.info().codec, VideoCodec::Vp8);
+  assert_eq!((demux.info().width, demux.info().height), (WIDTH, HEIGHT));
+
+  let mut decoder = VpxDecoder::new(VideoCodec::Vp8, WIDTH, HEIGHT).expect("create decoder");
+  let mut decoded = Vec::new();
+  let mut frames = 0;
+  while let Some(au) = demux.next_video().expect("read") {
+    frames += 1;
+    decoded.extend(decoder.decode(&au).expect("decode"));
+  }
+  decoded.extend(decoder.flush().expect("flush decoder"));
+  assert_eq!(frames, FRAMES);
+  assert_eq!(decoded.len(), FRAMES, "every frame decodes");
+  for frame in &decoded {
+    assert_eq!((frame.width, frame.height, frame.layout), (WIDTH, HEIGHT, PixelLayout::I420));
+  }
+}
+
+#[test]
 fn stream_reads_back_as_unbounded() {
   let sink = SharedSink::default();
   write_clip(WebmSink::Stream(Box::new(sink.clone())), true, true);
@@ -191,6 +228,7 @@ fn video_only_and_audio_only_files_open() {
   let len = bytes.len() as u64;
   let mut demux =
     WebmDemuxer::open(Box::new(Cursor::new(bytes)), Facts { len: Some(len), seekable: true }).expect("open video only");
+  assert_eq!(demux.info().codec, VideoCodec::Vp9);
   assert!(demux.info().audio.is_none());
   let (video, audio) = read_all(&mut demux);
   assert_eq!((video.len(), audio.len()), (FRAMES, 0));

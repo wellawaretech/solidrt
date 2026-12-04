@@ -1,8 +1,9 @@
-// WebM demux: a reader for the EBML subset our streams use (VP9 video, Opus
-// audio, as ffmpeg and our own writer produce them), nothing more. The
-// container never reaches a decoder: a SimpleBlock's payload is one coded
-// VP9 frame (superframes included) or one Opus packet, exactly as the
-// decoders want it, and VP9 has no out-of-band parameter sets. Written
+// WebM demux: a reader for the EBML subset our streams use (VP9 or VP8
+// video, Opus audio, as ffmpeg and our own writer produce them), nothing
+// more. The container never reaches a decoder: a SimpleBlock's payload is
+// one coded video frame (VP9 superframes included) or one Opus packet,
+// exactly as the decoders want it, and neither VP9 nor VP8 has out-of-band
+// parameter sets. Written
 // rather than taken from a crate because the subset is a few hundred lines
 // and a general Matroska reader links at more than half a VP9 decoder
 // (okf/done/android-video-punch-through.md).
@@ -37,7 +38,7 @@ use std::io::{self, BufReader, Read, Seek};
 
 use ids::*;
 
-use super::{AudioInfo, AudioPacket, Demuxer, ErrorKind, MediaInfo, Packet, StreamError, VideoAu};
+use super::{AudioInfo, AudioPacket, Demuxer, ErrorKind, MediaInfo, Packet, StreamError, VideoAu, VideoCodec};
 use crate::seek::SeekableReader;
 use crate::source::{open_file, Facts};
 
@@ -52,10 +53,17 @@ const HD_LINES: u32 = 720;
 pub const OPUS_SAMPLE_RATE: u32 = 48_000;
 // The most channels libopus's plain decoder takes (mapping family 0).
 const OPUS_MAX_CHANNELS: u16 = 2;
-// A VP9 uncompressed header opens with frame_marker 0b10, then the profile's
-// low and high bits: the pipeline takes profile 0 (8-bit 4:2:0) only.
+// VP9 only: an uncompressed header opens with frame_marker 0b10, then the
+// profile's low and high bits: the pipeline takes profile 0 (8-bit 4:2:0)
+// only.
 const VP9_FRAME_MARKER: u8 = 0b10;
 const VP9_PROFILE_MASK: u8 = 0b0011_0000;
+// A VP8 keyframe: frame tag bit 0 is 0 (key frame), then the 3-byte start
+// code at byte 3 (RFC 6386, 9.1). The pipeline takes 8-bit 4:2:0, which is
+// all VP8 has, so there is no profile to refuse.
+const VP8_FRAME_TYPE_MASK: u8 = 0b0000_0001;
+const VP8_START_CODE_AT: usize = 3;
+const VP8_START_CODE: [u8; 3] = [0x9d, 0x01, 0x2a];
 // The largest element read into memory, or skipped by reading on a source
 // that cannot seek: a coded 4K VP9 keyframe is a few MB, Cues of a long
 // file a few hundred KB. A size past this is garbage from the wire, refused
@@ -66,7 +74,7 @@ const MAX_ELEMENT_BYTES: u64 = 32 * 1024 * 1024;
 // at most a cluster ahead of video; this covers that with room to spare.
 const GATING_HOLD_US: i64 = 2_000_000;
 
-/// A WebM stream: VP9 video, optional Opus audio, read block by block.
+/// A WebM stream: VP9 or VP8 video, optional Opus audio, read block by block.
 pub struct WebmDemuxer {
   reader: Ebml,
   info: MediaInfo,
@@ -195,17 +203,20 @@ impl WebmDemuxer {
     }
 
     let video = if with_video {
-      let video = tracks
+      let (video, codec) = tracks
         .iter()
-        .find(|t| t.kind == TRACK_TYPE_VIDEO && t.codec == CODEC_VP9)
-        .ok_or_else(|| StreamError::unsupported("no VP9 video track"))?;
+        .filter(|t| t.kind == TRACK_TYPE_VIDEO)
+        .find_map(|t| video_codec(&t.codec).map(|codec| (t, codec)))
+        .ok_or_else(|| StreamError::unsupported("no VP9 or VP8 video track"))?;
       if video.width == 0 || video.height == 0 {
-        return Err("VP9 track has no pixel size".into());
+        return Err("video track has no pixel size".into());
       }
-      Some(video)
+      Some((video, codec))
     } else {
       None
     };
+    let codec = video.map_or(VideoCodec::Vp9, |(_, codec)| codec);
+    let video = video.map(|(video, _)| video);
     let (width, height) = video.map_or((0, 0), |v| (v.width, v.height));
     let bt709 = match video.and_then(|v| v.matrix) {
       Some(MATRIX_BT709) => true,
@@ -236,7 +247,17 @@ impl WebmDemuxer {
 
     let mut demux = WebmDemuxer {
       reader,
-      info: MediaInfo { width, height, duration_us, start_us: 0, seekable: facts.seekable, bt709, full_range, audio },
+      info: MediaInfo {
+        codec,
+        width,
+        height,
+        duration_us,
+        start_us: 0,
+        seekable: facts.seekable,
+        bt709,
+        full_range,
+        audio,
+      },
       timestamp_scale_ns,
       segment_start,
       video_track: video.map(|v| v.number),
@@ -260,16 +281,28 @@ impl WebmDemuxer {
     };
     if with_video {
       // The first keyframe: the stream's start, and the frame whose header
-      // says the profile (WebM does not always carry VP9 codec metadata,
-      // the bitstream always does).
+      // says the codec really is the one the track names, and for VP9 the
+      // profile (WebM does not always carry VP9 codec metadata, the
+      // bitstream always does).
       while demux.gating && demux.read_block()? {}
       let first = demux.video_q.front().ok_or("video track has no keyframe")?;
-      let marker = first.data.first().copied().unwrap_or(0);
-      if marker >> 6 != VP9_FRAME_MARKER {
-        return Err(StreamError::unsupported("video track is not VP9 (no frame marker)"));
-      }
-      if marker & VP9_PROFILE_MASK != 0 {
-        return Err(StreamError::unsupported("unsupported VP9 stream: only profile 0 (8-bit 4:2:0) plays"));
+      match codec {
+        VideoCodec::Vp9 => {
+          let marker = first.data.first().copied().unwrap_or(0);
+          if marker >> 6 != VP9_FRAME_MARKER {
+            return Err(StreamError::unsupported("video track is not VP9 (no frame marker)"));
+          }
+          if marker & VP9_PROFILE_MASK != 0 {
+            return Err(StreamError::unsupported("unsupported VP9 stream: only profile 0 (8-bit 4:2:0) plays"));
+          }
+        }
+        VideoCodec::Vp8 => {
+          let key = first.data.first().is_some_and(|tag| tag & VP8_FRAME_TYPE_MASK == 0);
+          let start = first.data.get(VP8_START_CODE_AT..VP8_START_CODE_AT + VP8_START_CODE.len());
+          if !key || start != Some(&VP8_START_CODE[..]) {
+            return Err(StreamError::unsupported("video track is not VP8 (no keyframe start code)"));
+          }
+        }
       }
       demux.info.start_us = demux.resume_us;
     }

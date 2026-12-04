@@ -21,11 +21,12 @@ answer; never fold them into one check, and never guess from the OS.
 | Does the project use it? | `solidrt.uses` in package.json | at pack time; a name switched off leaves `Flux.capabilities` |
 
 The platform names are `link`, `dialog`, `share`, `clipboard-image`,
-`haptics`, `camera`, `microphone` and `audio`. Any other name throws a
-TypeError. camera, microphone and audio are build names too
-(`Flux.capabilities`); the other five are platform facts only, and the
-modules behind them (`flux:link`, `flux:dialog`, `navigator.share`,
-`navigator.clipboard`, `flux:haptics`) exist on every build.
+`haptics`, `camera`, `microphone`, `audio` and `video-encode`. Any other
+name throws a TypeError. camera, microphone, audio and video-encode are
+build names too (`Flux.capabilities`); the other five are platform
+facts only, and the modules behind them (`flux:link`, `flux:dialog`,
+`navigator.share`, `navigator.clipboard`, `flux:haptics`) exist on every
+build.
 
 ## Availability: three states
 
@@ -125,7 +126,9 @@ What each platform reports:
 
 Under `sol test` link, dialog, share, clipboard-image and haptics read
 `"available"` (the test host records those calls and shows nothing);
-camera, microphone and audio read `"unknown"`. A test sets another state
+camera, microphone and audio read `"unknown"`. video-encode is not
+overridden: it is the platform's own answer, `"unknown"` until
+`flux:video` loads or a `record()` ran. A test sets another state
 with `app.setAvailability(name, state)`, and a reader updates after the
 next frame or `settle()`:
 

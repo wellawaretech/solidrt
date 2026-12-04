@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::seek::SeekableReader;
 use crate::source::Facts;
-use crate::video::{Demuxer, ErrorKind, StreamError, WebmDemuxer};
+use crate::video::{Demuxer, ErrorKind, PixelLayout, StreamError, VideoCodec, WebmDemuxer};
 
 const ID_SEGMENT: &[u8] = &[0x18, 0x53, 0x80, 0x67];
 const ID_CLUSTER: &[u8] = &[0x1F, 0x43, 0xB6, 0x75];
@@ -29,6 +29,14 @@ fn av_fixture() -> Vec<u8> {
 fn gop_fixture() -> Vec<u8> {
   std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_gop.webm")).expect("read fixture")
 }
+
+// 2 s of testsrc2 160x120 at 25 fps as VP8 (-g 25), no audio: a V_VP8
+// track from a muxer that is not ours (ffmpeg's, over libvpx).
+fn vp8_fixture() -> Vec<u8> {
+  std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_vp8.webm")).expect("read fixture")
+}
+const VP8_FIXTURE_FRAMES: usize = 50;
+const VP8_FIXTURE_SIZE: (u32, u32) = (160, 120);
 
 fn open_bytes(bytes: Vec<u8>, seekable: bool) -> Result<WebmDemuxer, StreamError> {
   let len = bytes.len() as u64;
@@ -374,4 +382,40 @@ fn an_unplayed_track_is_dropped_at_the_source() {
   let (video, _, end) = drain(&mut demux);
   end.expect("clean end");
   assert_eq!(video.len(), 50);
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn a_vp8_track_opens_with_its_codec_and_decodes() {
+  use crate::video::{VideoDecoder, VpxDecoder};
+
+  let mut demux = open_bytes(vp8_fixture(), true).expect("open");
+  let info = demux.info().clone();
+  assert_eq!(info.codec, VideoCodec::Vp8);
+  assert_eq!((info.width, info.height), VP8_FIXTURE_SIZE);
+  let (width, height) = VP8_FIXTURE_SIZE;
+  let mut decoder = VpxDecoder::new(VideoCodec::Vp8, width, height).expect("create decoder");
+  let mut frames = Vec::new();
+  let mut decoded = Vec::new();
+  while let Some(au) = demux.next_video().expect("read") {
+    frames.push(au.sync);
+    decoded.extend(decoder.decode(&au).expect("decode"));
+  }
+  decoded.extend(decoder.flush().expect("flush decoder"));
+  assert_eq!(frames.len(), VP8_FIXTURE_FRAMES);
+  assert!(frames[0], "the first frame is a keyframe");
+  assert_eq!(decoded.len(), VP8_FIXTURE_FRAMES, "every frame decodes");
+  for frame in &decoded {
+    assert_eq!((frame.width, frame.height, frame.layout), (width, height, PixelLayout::I420));
+  }
+}
+
+#[test]
+fn a_vp9_stream_labelled_vp8_is_refused() {
+  let mut bytes = av_fixture();
+  let at = bytes.windows(b"V_VP9".len()).position(|w| w == b"V_VP9").expect("the fixture names V_VP9");
+  bytes[at..at + b"V_VP8".len()].copy_from_slice(b"V_VP8");
+  let err = open_error(bytes, true, "VP9 frames under a V_VP8 id");
+  assert_eq!(err.kind, ErrorKind::Unsupported);
+  assert!(err.message.contains("VP8"), "{}", err.message);
 }

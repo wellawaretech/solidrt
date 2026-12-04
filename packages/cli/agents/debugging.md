@@ -538,7 +538,7 @@ when exactly one client is connected.
   `flux:fs` handles on them as from a real pick.
 - `/availability` - the live engine's platform facts (`Flux.availability`,
   what core's `availability(name)` reads): `{ link, dialog, share,
-  "clipboard-image", haptics, camera, microphone, audio }`, each
+  "clipboard-image", haptics, camera, microphone, audio, "video-encode" }`, each
   `"available"`, `"unavailable"` (a call rejects with `NotSupportedError`)
   or `"unknown"` (a probe not settled, or only a call can tell), the test
   host's overrides applied. A failed call corrects the fact, so read it

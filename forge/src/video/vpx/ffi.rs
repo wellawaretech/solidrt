@@ -1,6 +1,6 @@
-// Hand-written bindings to the libvpx VP9 decode API, the subset forge uses,
-// against the vendored libvpx (forge/vendor/libvpx, pinned by the
-// submodule; built and linked by build.rs). Declared by hand rather than
+// Hand-written bindings to the libvpx VP8 and VP9 decode API, the subset
+// forge uses, against the vendored libvpx (forge/vendor/libvpx, pinned by
+// the submodule; built and linked by build.rs). Declared by hand rather than
 // generated: the surface is eight functions and three structs whose layout
 // has not changed since these ABI versions were set, and one block is the
 // whole thing a reviewer needs to read. `vpx_codec_dec_init_ver` checks the
@@ -8,9 +8,11 @@
 // fails at open, never silently.
 //
 // Nothing here is for the rest of forge to call: the safe surface is
-// `super::Vp9Decoder`, and under `video-encode` `super::Vp9Encoder` over
-// the encoder block at the end (vpx_codec_vp9_cx and the vpx_encoder.h
-// entry points, which build.rs then configures into the library).
+// `super::VpxDecoder`, and under `video-encode` `super::VpxEncoder` over
+// the encoder block at the end (vpx_codec_vp8_cx, vpx_codec_vp9_cx and the
+// vpx_encoder.h entry points, which build.rs then configures into the
+// library). The structs and ABI versions are the same for both codecs; the
+// VP9-only control ids (`VP9E_*`) are only ever sent on a VP9 context.
 
 #![allow(non_camel_case_types)]
 
@@ -27,7 +29,8 @@ pub const VPX_CODEC_OK: c_int = 0;
 /// vpx_img_fmt_t for 8-bit planar 4:2:0: VPX_IMG_FMT_PLANAR (0x100) | 2.
 pub const VPX_IMG_FMT_I420: c_int = 0x100 | 2;
 
-/// Opaque: the VP9 decoder interface returned by `vpx_codec_vp9_dx`.
+/// Opaque: a codec interface, as `vpx_codec_vp8_dx`, `vpx_codec_vp9_dx` and
+/// the encoder ones return it.
 #[repr(C)]
 pub struct vpx_codec_iface_t {
   _private: [u8; 0],
@@ -89,6 +92,7 @@ pub struct vpx_image_t {
 pub type vpx_codec_iter_t = *const c_void;
 
 extern "C" {
+  pub fn vpx_codec_vp8_dx() -> *mut vpx_codec_iface_t;
   pub fn vpx_codec_vp9_dx() -> *mut vpx_codec_iface_t;
   pub fn vpx_codec_dec_init_ver(
     ctx: *mut vpx_codec_ctx_t,
@@ -277,6 +281,7 @@ mod encoder {
   const _: () = assert!(std::mem::size_of::<vpx_codec_cx_pkt_t>() == 136);
 
   extern "C" {
+    pub fn vpx_codec_vp8_cx() -> *mut vpx_codec_iface_t;
     pub fn vpx_codec_vp9_cx() -> *mut vpx_codec_iface_t;
     pub fn vpx_codec_enc_config_default(
       iface: *mut vpx_codec_iface_t,

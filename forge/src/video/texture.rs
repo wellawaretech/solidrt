@@ -20,6 +20,7 @@ use super::transport::{Clock, FrameSink, RELEASE_LEAD_NS};
 #[cfg(not(target_os = "android"))]
 use super::worker::{Feed, Picture, Presenter};
 use super::worker::{Player, PresenterFactory, PresenterHost};
+use super::VideoCodec;
 #[cfg(not(target_os = "android"))]
 use super::{StreamError, VideoDecoder, YuvFrame};
 
@@ -53,20 +54,30 @@ pub fn open(
   audio: Option<AudioOutput>,
 ) -> Result<Player, String> {
   let info = reader.info().ok_or("stream not opened")?;
-  let (width, height) = (info.width, info.height);
-  let make: PresenterFactory = Box::new(move || make_presenter(width, height, sink));
+  let (codec, width, height) = (info.codec, info.width, info.height);
+  let make: PresenterFactory = Box::new(move || make_presenter(codec, width, height, sink));
   Player::open("sol-video-texture", reader, make, clock, audio, Box::new(|| false))
 }
 
 #[cfg(not(target_os = "android"))]
-fn make_presenter(width: u32, height: u32, sink: Box<dyn FrameSink>) -> Result<Box<dyn PresenterHost>, String> {
-  let decoder = super::vpx::Vp9Decoder::new(width, height)?;
+fn make_presenter(
+  codec: VideoCodec,
+  width: u32,
+  height: u32,
+  sink: Box<dyn FrameSink>,
+) -> Result<Box<dyn PresenterHost>, String> {
+  let decoder = super::vpx::VpxDecoder::new(codec, width, height)?;
   Ok(Box::new(DecoderPresenter::new(decoder, sink)))
 }
 
 #[cfg(target_os = "android")]
-fn make_presenter(width: u32, height: u32, sink: Box<dyn FrameSink>) -> Result<Box<dyn PresenterHost>, String> {
-  let codec = super::mediacodec::create_with_retry(|| super::mediacodec::open_codec(None, width, height))?;
+fn make_presenter(
+  codec: VideoCodec,
+  width: u32,
+  height: u32,
+  sink: Box<dyn FrameSink>,
+) -> Result<Box<dyn PresenterHost>, String> {
+  let codec = super::mediacodec::create_with_retry(|| super::mediacodec::open_codec(None, codec, width, height))?;
   Ok(Box::new(super::mediacodec::BufferPresenter::new(codec, width, height, sink)))
 }
 

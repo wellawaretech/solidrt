@@ -163,9 +163,10 @@ function ensureAvailabilityState() {
 
 /**
  * Whether this platform has the facility `name`: "link", "dialog", "share",
- * "clipboard-image", "haptics", "camera", "microphone" or "audio". A
- * platform fact, beside the build fact `Flux.capabilities` (the module is
- * compiled in) and the project's declaration (`solidrt.uses`).
+ * "clipboard-image", "haptics", "camera", "microphone", "audio" or
+ * "video-encode". A platform fact, beside the build fact
+ * `Flux.capabilities` (the module is compiled in) and the project's
+ * declaration (`solidrt.uses`).
  *
  * - "available": the platform says yes, and a call is expected to work.
  * - "unavailable": a call cannot work here and rejects with a

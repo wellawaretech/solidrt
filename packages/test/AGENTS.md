@@ -87,8 +87,10 @@ agents/testing.md.
   clipboard, never the OS's.
   `app.setAvailability(name, state)` sets what `availability(name)` reads
   (`"available"`, `"unavailable"` or `"unknown"`); under test link,
-  dialog, share, clipboard-image and haptics read `"available"` and
-  camera, microphone and audio `"unknown"`. A reader updates with the next
+  dialog, share, clipboard-image and haptics read `"available"`,
+  camera, microphone and audio `"unknown"`, and video-encode the
+  platform's own answer (`"unknown"` until `flux:video` loads or a
+  `record()` ran). A reader updates with the next
   frame: `settle()` after it.
   `app.setPermission(name, state)` sets what `permission(name)` and
   `Flux.permission(name)` read for `camera` or `microphone` (`"granted"`,

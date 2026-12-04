@@ -86,7 +86,7 @@ declare let Flux: {
   /**
    * Whether this device, platform and session provide the named facility
    * now: "link", "dialog", "share", "clipboard-image", "haptics",
-   * "camera", "microphone" or "audio". Throws a `TypeError` on another
+   * "camera", "microphone", "audio" or "video-encode". Throws a `TypeError` on another
    * name. "unknown" means not settled yet, or only a call can tell. Offer
    * the feature unless it is "unavailable", and handle the call's
    * `NotSupportedError`. The sticky `availability` event on `sol:events`

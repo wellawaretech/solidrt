@@ -1,10 +1,12 @@
 // Encoding: the configuration, the packet, the contract every video encoder
 // backend meets (libvpx off Android, AMediaCodec on it: see
-// okf/done/video-encode.md) and the RGBA to I420 conversion a source's
+// okf/done/video-encode.md), the codec choice and the "video-encode"
+// availability fact it settles, and the RGBA to I420 conversion a source's
 // frames take on the way in. The recorder (record.rs) drives one encoder
-// per clip; nothing here knows a container or a thread.
+// per clip; nothing here knows a container. The one thread here is the
+// Android availability probe's.
 
-use super::PixelLayout;
+use super::{PixelLayout, VideoCodec};
 
 /// What the clip is for: the rate-control mode follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,10 @@ pub struct EncoderConfig {
   /// viewer waits for one).
   pub keyframe_interval_us: i64,
   pub mode: EncodeMode,
+  /// The codec, or None for the platform default: VP9 where this platform
+  /// has an encoder for it, else VP8 (`default_codec`). A named codec the
+  /// platform cannot encode is an error, never a fallback.
+  pub codec: Option<VideoCodec>,
 }
 
 /// One coded frame: what a WebM SimpleBlock holds.
@@ -47,17 +53,94 @@ pub trait VideoEncoder: Send {
   fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), String>;
 }
 
-/// The platform's VP9 encoder for `config`.
-#[cfg(not(target_os = "android"))]
-pub fn open_encoder(config: &EncoderConfig) -> Result<Box<dyn VideoEncoder>, String> {
-  Ok(Box::new(super::vpx::Vp9Encoder::new(config)?))
+/// Whether this platform has an encoder for `codec`: always off Android
+/// (libvpx carries both); on Android, whether MediaCodec creates one by
+/// type (create only, no configure).
+pub fn has_encoder(codec: VideoCodec) -> bool {
+  #[cfg(not(target_os = "android"))]
+  {
+    let _ = codec;
+    true
+  }
+  #[cfg(target_os = "android")]
+  {
+    ndk::media::media_codec::MediaCodec::from_encoder_type(super::mediacodec::mime(codec)).is_some()
+  }
 }
 
-/// The platform's VP9 encoder for `config`: AMediaCodec's, hardware where
-/// the device has one.
+/// The codec `record` takes when the app names none: the first of
+/// `VideoCodec::PREFERRED` this platform has an encoder for. Err when it
+/// has none.
+pub fn default_codec() -> Result<VideoCodec, String> {
+  VideoCodec::PREFERRED
+    .iter()
+    .copied()
+    .find(|codec| has_encoder(*codec))
+    .ok_or_else(|| "no video encoder on this device: neither VP9 nor VP8".to_string())
+}
+
+/// The platform's encoder for `config`, and the codec it encodes: the one
+/// asked, or `default_codec()`. Libvpx off Android; AMediaCodec on it,
+/// hardware where the device has one. Corrects the "video-encode" fact:
+/// an encoder that opens reports it available; a platform with no encoder
+/// for any codec reports it unavailable. An asked codec the platform lacks
+/// errs without touching the fact when another codec exists.
+pub fn open_encoder(config: &EncoderConfig) -> Result<(Box<dyn VideoEncoder>, VideoCodec), String> {
+  let codec = match config.codec {
+    Some(codec) => codec,
+    None => match default_codec() {
+      Ok(codec) => codec,
+      Err(e) => {
+        ore::video_encode::report(false);
+        return Err(e);
+      }
+    },
+  };
+  match create_encoder(config, codec) {
+    Ok(encoder) => {
+      ore::video_encode::report(true);
+      Ok((encoder, codec))
+    }
+    Err(e) => {
+      if !VideoCodec::PREFERRED.iter().any(|c| has_encoder(*c)) {
+        ore::video_encode::report(false);
+      }
+      Err(e)
+    }
+  }
+}
+
+#[cfg(not(target_os = "android"))]
+fn create_encoder(config: &EncoderConfig, codec: VideoCodec) -> Result<Box<dyn VideoEncoder>, String> {
+  Ok(Box::new(super::vpx::VpxEncoder::new(config, codec)?))
+}
+
 #[cfg(target_os = "android")]
-pub fn open_encoder(config: &EncoderConfig) -> Result<Box<dyn VideoEncoder>, String> {
-  Ok(Box::new(super::mediacodec::encode::MediaCodecEncoder::new(config)?))
+fn create_encoder(config: &EncoderConfig, codec: VideoCodec) -> Result<Box<dyn VideoEncoder>, String> {
+  Ok(Box::new(super::mediacodec::encode::MediaCodecEncoder::new(config, codec)?))
+}
+
+/// Settle the "video-encode" fact without recording: off Android at once
+/// (available: libvpx is linked under this feature); on Android on a
+/// short thread of its own, once per process, that creates an encoder by
+/// type (VP9, then VP8; create only) and reports what it found. Called
+/// when `flux:video` loads, never at engine init, so an app that does not
+/// record pays nothing.
+pub fn probe_availability() {
+  #[cfg(not(target_os = "android"))]
+  ore::video_encode::report(true);
+  #[cfg(target_os = "android")]
+  {
+    static PROBED: std::sync::Once = std::sync::Once::new();
+    PROBED.call_once(|| {
+      let spawned = std::thread::Builder::new()
+        .name("sol-video-encode-probe".to_string())
+        .spawn(|| ore::video_encode::report(default_codec().is_ok()));
+      if let Err(e) = spawned {
+        log::warn!("[forge::video] video-encode probe did not start: {e}");
+      }
+    });
+  }
 }
 
 // BT.601 studio-range RGB to YCbCr, fixed point with eight fractional bits
