@@ -4,7 +4,7 @@ description: sdl3::dialog boxes its callback data with Box::into_raw and never f
 created: 2026-10-15
 status: unfiled
 project: sdl3 (Rust bindings)
-versions: sdl3 0.18.4; unchanged in 0.19.0 (our pin since 2026-10-19), 0.20.0 and master as of 2026-10-19
+versions: sdl3 0.18.4; unchanged in 0.19.0, 0.20.0, master as of 2026-10-19 and 0.22.1 (our pin over SDL 3.4.22 since 2026-12-04)
 link:
 ---
 

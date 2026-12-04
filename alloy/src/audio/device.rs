@@ -2,8 +2,7 @@
 // thread, where the engine renders; and the per-voice converter (ore's
 // unbound converter stream, used as resampler and channel converter).
 // Opened once, kept for the process lifetime: the device outlives app runs,
-// as the SDL_mixer device did. ore's Android resume check reopens the
-// device stream on the same mixer state when the platform leaves it dead.
+// as the SDL_mixer device did.
 //
 // The render callback runs inside the device's pull and puts into it. It
 // takes the engine's mutex, which only it ever locks, and tries the command

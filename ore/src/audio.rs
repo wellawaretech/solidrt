@@ -1,8 +1,7 @@
 //! The audio device facility: the playback device pulling a render
 //! callback (`Playback`), the unbound converter stream a voice resamples
 //! through (`Converter`), the recording device pushing a capture callback
-//! (`Recording`, with `recording_devices`), and on Android the resume check
-//! that reopens a playback device SDL's restart left dead.
+//! (`Recording`, with `recording_devices`).
 //!
 //! Every device is SDL's audio subsystem, reached through `sdl3::sys`: the
 //! sdl3 crate's safe `AudioSubsystem` is !Send and main-thread-bound, while
@@ -28,9 +27,7 @@
 use std::ffi::{c_int, c_void, CStr};
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
 
 use sdl3::sys::audio::{
   SDL_AudioDeviceID, SDL_AudioSpec, SDL_AudioStream, SDL_ClearAudioStream, SDL_CreateAudioStream,
@@ -44,25 +41,12 @@ use sdl3::sys::init::{SDL_InitSubSystem, SDL_INIT_AUDIO};
 use sdl3::sys::stdinc::SDL_free;
 
 use crate::availability::{self, Availability, Facility};
-use crate::lifecycle::Lifecycle;
 
 /// The device rate assumed when SDL cannot say (it converts to the real
 /// one either way).
 const FALLBACK_DEVICE_RATE: u32 = 48_000;
 /// Bytes in one f32 sample: every stream here carries f32.
 const SAMPLE_BYTES: usize = std::mem::size_of::<f32>();
-/// How long the device callback has after a return to the foreground to
-/// pull before the device stream counts as dead and is reopened: many
-/// device buffers (AAudio's run 10 to 20 ms), so a slow restart is not
-/// taken for a dead one.
-const RESUME_PULL_WINDOW: Duration = Duration::from_millis(500);
-
-// The open playback device, for the lifecycle hooks below: they run on the
-// main thread, away from its owner. Set at open, taken at drop.
-static OPEN: Mutex<Option<Arc<Inner>>> = Mutex::new(None);
-// Bumped on every background and foreground transition, so a pending
-// resume check knows the app left again before it ran.
-static TRANSITIONS: AtomicU64 = AtomicU64::new(0);
 // The subsystem init's outcome, once it ran (see `ensure_init`).
 static INIT: OnceLock<Result<(), String>> = OnceLock::new();
 // Held across one availability read and its record, so two reads on two
@@ -172,54 +156,26 @@ struct Inner {
   device_rate: u32,
   device_frames: u32,
   channels: u16,
-  /// The device stream, for the owner's queue reads and the reopen; set at
-  /// open and replaced by `reopen`, which holds the lock across the swap.
-  /// The callback never takes it: SDL hands it the stream.
+  /// The device stream, for the owner's queue reads; set at open and
+  /// cleared at drop. The callback never takes it: SDL hands it the stream.
   stream: Mutex<StreamPtr>,
   /// The render callback. The device callback try-locks it: a miss is a
   /// reentry SDL does not do.
   render: Mutex<Render>,
-  /// Callback runs so far: the resume check's sign of a live device.
-  pulls: AtomicU64,
 }
 
 impl Inner {
   /// Open a device stream on the default playback device pulling into
   /// this state; null on failure. The stream starts paused.
   fn open_stream(self: &Arc<Self>) -> *mut SDL_AudioStream {
-    // The callback's reference was leaked at the first open and is alive
-    // for the process: every stream takes the same userdata.
+    // The callback's reference is leaked at open and alive for the
+    // process (see `Playback::open`).
     let userdata = Arc::as_ptr(self) as *mut c_void;
     let spec = spec(self.device_rate, self.channels);
     // SAFETY: the spec is a valid local; `userdata` points at an Inner that
     // is never freed while a stream on it exists (see `Playback::open`), and
     // `on_pull` reads it as exactly that.
     unsafe { SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(on_pull), userdata) }
-  }
-
-  /// Destroy the device stream and open a new one on the default playback
-  /// device, pulling into this same state. Destroying the only stream on
-  /// the device closes SDL's physical device and ends its device thread. A
-  /// device closed since (its `Playback` dropped) is left closed.
-  fn reopen(self: &Arc<Self>) {
-    let mut stream = self.stream.lock().expect("audio stream lock poisoned");
-    let open = OPEN.lock().expect("audio open device lock poisoned").as_ref().is_some_and(|o| Arc::ptr_eq(o, self));
-    if !open {
-      return;
-    }
-    // SAFETY: the stream is ours (or null, which SDL ignores), and no one
-    // else uses it while the lock is held; the callback SDL may be running
-    // finishes before the destroy returns.
-    unsafe { SDL_DestroyAudioStream(stream.0) };
-    stream.0 = self.open_stream();
-    if stream.0.is_null() {
-      log::warn!("[ore::audio] Reopen playback device: {}", crate::sdl_error());
-      return;
-    }
-    // SAFETY: a live stream, opened just above.
-    if !unsafe { SDL_ResumeAudioStreamDevice(stream.0) } {
-      log::warn!("[ore::audio] Resume reopened device stream: {}", crate::sdl_error());
-    }
   }
 }
 
@@ -245,7 +201,6 @@ impl Playback {
       channels,
       stream: Mutex::new(StreamPtr(std::ptr::null_mut())),
       render: Mutex::new(Box::new(render)),
-      pulls: AtomicU64::new(0),
     });
     let stream = inner.open_stream();
     if stream.is_null() {
@@ -258,7 +213,6 @@ impl Playback {
     if !unsafe { SDL_ResumeAudioStreamDevice(stream) } {
       log::warn!("[ore::audio] Resume device stream: {}", crate::sdl_error());
     }
-    *OPEN.lock().expect("audio open device lock poisoned") = Some(Arc::clone(&inner));
     Ok(Playback { inner })
   }
 
@@ -291,11 +245,6 @@ impl Drop for Playback {
   fn drop(&mut self) {
     // A dropped device must not leave SDL pulling into a render callback
     // its owner thinks gone; the callback itself stays alive (leaked).
-    let mut open = OPEN.lock().expect("audio open device lock poisoned");
-    if open.as_ref().is_some_and(|o| Arc::ptr_eq(o, &self.inner)) {
-      open.take();
-    }
-    drop(open);
     let mut stream = self.inner.stream.lock().expect("audio stream lock poisoned");
     // SAFETY: the stream is ours (or null, which SDL ignores); SDL waits for
     // a callback in progress and fires none after.
@@ -345,7 +294,6 @@ unsafe extern "C" fn on_pull(userdata: *mut c_void, stream: *mut SDL_AudioStream
   // SAFETY: the userdata is the leaked Arc<Inner> of `Playback::open`,
   // alive for the process.
   let inner = unsafe { &*(userdata as *const Inner) };
-  inner.pulls.fetch_add(1, Ordering::AcqRel);
   let frame_bytes = SAMPLE_BYTES * inner.channels as usize;
   // SAFETY: the stream SDL is calling back for, alive for the call.
   let queued = unsafe { SDL_GetAudioStreamQueued(stream) };
@@ -362,51 +310,6 @@ unsafe extern "C" fn on_pull(userdata: *mut c_void, stream: *mut SDL_AudioStream
   };
   if std::panic::catch_unwind(AssertUnwindSafe(|| render(&mut pull))).is_err() {
     log::error!("[ore::audio] The playback render callback panicked");
-  }
-}
-
-/// The lifecycle hook ore's watch runs ahead of the host's (see
-/// `crate::platform::Platform::on_lifecycle`): the Android resume check.
-pub(crate) fn on_lifecycle(lifecycle: &Lifecycle) {
-  if !cfg!(target_os = "android") {
-    return;
-  }
-  match lifecycle {
-    Lifecycle::DidBackground => backgrounded(),
-    Lifecycle::DidForeground => foregrounded(),
-    Lifecycle::WillBackground(_) => {}
-  }
-}
-
-/// The app went to the background (Android). Cancels a pending resume
-/// check.
-fn backgrounded() {
-  TRANSITIONS.fetch_add(1, Ordering::AcqRel);
-}
-
-/// The app came back to the foreground (Android): reopen the device stream
-/// if it does not pull again within `RESUME_PULL_WINDOW`. Works around SDL's
-/// AAudio backend, which ignores a failed restart of a stream Android
-/// disconnected while it was paused and then never pulls again
-/// (okf/upstream/sdl-android-aaudio-resume-disconnected-never-recovers.md).
-/// Runs on the main thread, inside SDL's event watch: the check waits on a
-/// thread of its own.
-fn foregrounded() {
-  let transition = TRANSITIONS.fetch_add(1, Ordering::AcqRel) + 1;
-  let Some(inner) = OPEN.lock().expect("audio open device lock poisoned").clone() else {
-    return;
-  };
-  let pulls = inner.pulls.load(Ordering::Acquire);
-  let spawned = std::thread::Builder::new().name("sol-audio-resume".into()).spawn(move || {
-    std::thread::sleep(RESUME_PULL_WINDOW);
-    if TRANSITIONS.load(Ordering::Acquire) != transition || inner.pulls.load(Ordering::Acquire) != pulls {
-      return;
-    }
-    log::warn!("[ore::audio] Playback device did not restart after resume; reopening it");
-    inner.reopen();
-  });
-  if let Err(e) = spawned {
-    log::warn!("[ore::audio] Spawn resume check: {e}");
   }
 }
 

@@ -2,9 +2,21 @@
 title: Reopen a microphone that SDL leaves dead after an Android resume
 description: When Android disconnects the AAudio recording stream while the app is in the background, SDL's resume ignores the failed restart and the session delivers no samples ever again, with no error; alloy needs the same reopen-after-resume workaround it has for playback, per recording stream.
 created: 2026-11-03
+completed: 2026-12-04
 ---
 
 # Reopen a microphone that SDL leaves dead after an Android resume
+
+## Outcome
+
+Closed without a workaround of our own. SDL 3.4.22 (our pin since
+2026-12-04) carries the upstream fix, which covers recording: a failed
+restart now sends the recording device through `RecoverAAudioDevice`, as
+playback already did. Verified 2026-12-04 on the Pixel 7: after the freeze
+cycle SDL logged `aaudio: Recording device triggered error -899`, built a new
+recording stream, and the open session delivered 16000 samples/s again
+within a second, with the same session and no reopen of ours. See
+`okf/upstream/sdl-android-aaudio-resume-disconnected-never-recovers.md`.
 
 ## Problem
 

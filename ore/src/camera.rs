@@ -32,7 +32,7 @@ use sdl3::sys::camera::{
   SDL_GetCameraSupportedFormats, SDL_GetCameras, SDL_GetCurrentCameraDriver, SDL_OpenCamera, SDL_ReleaseCameraFrame,
 };
 use sdl3::sys::init::{SDL_InitSubSystem, SDL_INIT_CAMERA};
-use sdl3::sys::pixels::{SDL_COLORSPACE_SRGB, SDL_PIXELFORMAT_MJPG, SDL_PIXELFORMAT_RGBA32};
+use sdl3::sys::pixels::{SDL_PixelFormat, SDL_COLORSPACE_SRGB, SDL_PIXELFORMAT_MJPG, SDL_PIXELFORMAT_RGBA32};
 use sdl3::sys::properties::SDL_GetFloatProperty;
 use sdl3::sys::stdinc::SDL_free;
 use sdl3::sys::surface::{SDL_ConvertPixels, SDL_GetSurfaceProperties, SDL_Surface, SDL_PROP_SURFACE_ROTATION_FLOAT};
@@ -490,26 +490,91 @@ impl Frame<'_> {
       let rows = unsafe { std::slice::from_raw_parts(surface.pixels as *const u8, pitch * height) };
       return Ok((rows, pitch));
     }
-    let row_bytes = width * RGBA_BYTES;
-    scratch.resize(row_bytes * height, 0);
-    // SAFETY: the source is the live surface's own pixels, format and
-    // pitch; the destination holds `row_bytes` for each of `height` rows.
-    let converted = unsafe {
-      SDL_ConvertPixels(
-        surface.w,
-        surface.h,
-        surface.format,
-        surface.pixels,
-        surface.pitch,
-        SDL_PIXELFORMAT_RGBA32,
-        scratch.as_mut_ptr() as *mut std::ffi::c_void,
-        row_bytes as std::ffi::c_int,
-      )
-    };
-    if !converted {
-      return Err(format!("conversion failed: {}", crate::sdl_error()));
+    let pitch = surface.pitch.max(0) as usize;
+    #[cfg(target_os = "android")]
+    if surface.format == sdl3::sys::pixels::SDL_PIXELFORMAT_NV12 && !surface.pixels.is_null() {
+      // SDL's Android backend copies a YUV_420_888 chroma plane as if it
+      // were interleaved U,V from the U pointer; on a V-first buffer that
+      // leaves the last V of every chroma row a padding byte (see
+      // okf/upstream/sdl-android-camera-yuv420-plane-layout.md). On a
+      // U-first buffer the mend only repeats one real edge sample, which no
+      // one can see, so it needs no plane-order detection.
+      // SAFETY: SDL's Android backend hands each frame its own copy
+      // (SDL_aligned_alloc in AcquireFrame, freed at release), so writing
+      // into it races nothing and is gone with the frame. That copy holds
+      // `pitch` bytes for each of `height` luma rows, then at least `pitch`
+      // bytes for each of the `(height + 1) / 2` chroma rows.
+      let chroma = unsafe {
+        std::slice::from_raw_parts_mut((surface.pixels as *mut u8).add(pitch * height), pitch * height.div_ceil(2))
+      };
+      mend_last_chroma_column(chroma, width, pitch, height.div_ceil(2));
     }
+    // SAFETY: the source is the live surface's own pixels, in its own
+    // format and pitch, valid until the frame is released at drop.
+    let row_bytes = unsafe { convert_to_rgba(width, height, surface.format, surface.pixels, pitch, scratch) }?;
     Ok((scratch.as_slice(), row_bytes))
+  }
+}
+
+/// Converts `width` by `height` pixels in `format` into tightly packed
+/// RGBA32 in `scratch` (resized to fit) and returns its row pitch in bytes.
+///
+/// # Safety
+/// `pixels` must point to a whole image in `format` with `pitch` bytes per
+/// row (and its planes after it, for a planar format), readable for the
+/// call.
+pub(crate) unsafe fn convert_to_rgba(
+  width: usize,
+  height: usize,
+  format: SDL_PixelFormat,
+  pixels: *const std::ffi::c_void,
+  pitch: usize,
+  scratch: &mut Vec<u8>,
+) -> Result<usize, String> {
+  let row_bytes = width * RGBA_BYTES;
+  scratch.resize(row_bytes * height, 0);
+  // SAFETY: the caller vouches for the source; the destination holds
+  // `row_bytes` for each of `height` rows.
+  let converted = unsafe {
+    SDL_ConvertPixels(
+      width as std::ffi::c_int,
+      height as std::ffi::c_int,
+      format,
+      pixels,
+      pitch as std::ffi::c_int,
+      SDL_PIXELFORMAT_RGBA32,
+      scratch.as_mut_ptr() as *mut std::ffi::c_void,
+      row_bytes as std::ffi::c_int,
+    )
+  };
+  if !converted {
+    return Err(format!("conversion failed: {}", crate::sdl_error()));
+  }
+  Ok(row_bytes)
+}
+
+/// Works around SDL's Android camera backend, which copies the
+/// YUV_420_888 chroma into an NV12 plane by reading the U plane as an
+/// interleaved U,V stream. On a V-first buffer (V,U,V,U, the U pointer one
+/// byte past V) that read is shifted by one: the last V of every chroma row
+/// comes from the row padding (0), and in the last row it is never written.
+/// A V of 0 turns the frame's last two pixel columns orange. This sets the
+/// last V of each of the `rows` chroma rows (`pitch` bytes apart, `width`
+/// luma pixels wide) to the V of the pair before it. A row too narrow for
+/// two chroma pairs, or shorter than its last pair, stays as it is.
+/// Android only, and the tests.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn mend_last_chroma_column(chroma: &mut [u8], width: usize, pitch: usize, rows: usize) {
+  // Interleaved U,V: one pair per two luma columns, V second.
+  let pairs = width.div_ceil(2);
+  if pairs < 2 || pitch == 0 {
+    return;
+  }
+  let last_v = 2 * pairs - 1;
+  for row in chroma.chunks_mut(pitch).take(rows) {
+    if last_v < row.len() {
+      row[last_v] = row[last_v - 2];
+    }
   }
 }
 

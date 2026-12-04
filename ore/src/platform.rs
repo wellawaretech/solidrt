@@ -122,18 +122,6 @@ impl Platform {
       // set here, before SDL starts anything.
       sdl3::hint::set("SDL_AUDIO_DRIVER", "dummy");
     }
-    // On Android SDL's event wait (SDL_WaitEventTimeout) never blocks with
-    // the poll sentinel enabled: every pump pushes a sentinel event, every
-    // pushed event sends the Android lifecycle WAKE, and that WAKE is what
-    // the wait's semaphore blocks on, so the wait spins through its whole
-    // timeout (SDL 3.4.10 through 3.4.18 and main, measured 100% CPU on an idle app; see
-    // okf/upstream/sdl-android-wait-event-poll-sentinel-spin.md). Without
-    // the sentinel the pump pushes nothing of its own and the wait blocks.
-    // The sentinel only bounds a poll drain against an event flood, and the
-    // event loop drains one queue per iteration.
-    if cfg!(target_os = "android") {
-      sdl3::hint::set("SDL_POLL_SENTINEL", "0");
-    }
 
     let sdl = sdl3::init().map_err(|e| format!("SDL init: {e}"))?;
     // On Android, publish the JavaVM and the activity in ndk-context so
@@ -315,13 +303,9 @@ unsafe extern "C" fn lifecycle_watch(userdata: *mut c_void, event: *mut sdl3::sy
   // SAFETY: `userdata` is the Box leaked in `on_lifecycle`, never freed
   // while the watch is installed, and only read here (the closure is Sync).
   let f = unsafe { &*userdata.cast::<Box<dyn Fn(Lifecycle) + Send + Sync>>() };
-  // ore's own hooks first: the Android audio resume check (crate::audio),
-  // the cancel of a playing haptic effect (crate::haptics) and the
-  // permission states read again on return to the foreground
-  // (crate::permission).
-  if std::panic::catch_unwind(AssertUnwindSafe(|| crate::audio::on_lifecycle(&lifecycle))).is_err() {
-    log::error!("[ore] the audio lifecycle hook panicked");
-  }
+  // ore's own hooks first: the cancel of a playing haptic effect
+  // (crate::haptics) and the permission states read again on return to the
+  // foreground (crate::permission).
   if std::panic::catch_unwind(AssertUnwindSafe(|| crate::haptics::on_lifecycle(&lifecycle))).is_err() {
     log::error!("[ore] the haptics lifecycle hook panicked");
   }

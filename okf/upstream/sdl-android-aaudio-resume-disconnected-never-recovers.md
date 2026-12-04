@@ -1,10 +1,10 @@
 ---
 title: SDL AAudio never recovers a playback stream that was disconnected while paused
-description: On Android, when AAudio disconnects a stream while the app is in the background, SDL's resume calls requestStart, ignores the error it returns, and its device thread then waits forever on a data callback that never comes, so playback (and recording) stays dead until the device is closed; alloy reopens the playback stream when it does not pull after a resume.
+description: On Android, when AAudio disconnects a stream while the app is in the background, SDL's resume calls requestStart, ignores the error it returns, and its device thread then waits forever on a data callback that never comes, so playback (and recording) stays dead until the device is closed. Fixed in SDL 3.4.22, our pin since 2026-12-04; SDL now rebuilds both streams itself and our reopen workaround is gone.
 created: 2026-11-03
-status: fixed-upstream
+status: resolved
 project: SDL (libsdl-org/SDL)
-versions: SDL 3.4.18 (sdl3-src 3.4.18); same code on main as of 2026-11-03; fixed on main and release-3.4.x 2026-11-03, after the 3.4.20 tag
+versions: SDL 3.4.18 (sdl3-src 3.4.18); fixed in 3.4.22 (sdl3-sys 0.7.4+SDL-3.4.22), our pin since 2026-12-04
 link: https://github.com/libsdl-org/SDL/issues/16640
 ---
 
@@ -19,14 +19,28 @@ a failed `requestStart` sets `error_callback_triggered` and signals the
 semaphore, and `AAUDIO_RecordDevice` now calls `RecoverAAudioDevice` as
 `AAUDIO_PlayDevice` does, instead of failing the read.
 
-Not in a release yet as of 2026-11-10: the newest tag is 3.4.20
-(2026-11-03), whose notes do not list it, and the 3.4.x commit sits above
-3.4.20's float-recording fix. Our pin is `sdl3-src` 3.4.18. Check that the
-3.4.x branch also carries 36864b6 (main-only in the file history seen), the
-crash fix for a failed `RecoverAAudioDevice`, which the new recording path
-relies on. When a 3.4.x release with 8548caa is pinned: set `resolved`,
-remove the workaround listed under "Our workaround", and close
-`okf/backlog/android-microphone-dead-after-background.md`.
+Released in SDL 3.4.22 (2026-12-01), our pin since 2026-12-04. The crash
+fix for a failed `RecoverAAudioDevice` (36864b6, "Fixed crash when we can't
+recover the audio device under Android") is still only on main: 3.4.22 and
+the release-3.4.x branch as of 2026-12-04 do not carry it. With 3.4.22 a
+resume whose stream rebuild fails can therefore crash inside SDL, where
+3.4.18 stayed silent. Our removed workaround could not have prevented that
+(it only acted after SDL's own recovery), so it is no reason to keep it.
+
+## Outcome
+
+Verified 2026-12-04 on the Pixel 7 with SDL 3.4.22 and the workaround
+removed, by the freeze cycle under Verify, with an app that played a looped
+tone and read a 16 kHz microphone session once a second. Both restarts
+failed (`requestStart` returned -899, "stream was probably stolen"), SDL
+logged `aaudio: Recording device triggered error -899` and `aaudio: Audio
+device triggered error -899`, built new streams for both and started them
+with result 0. Within a second the microphone delivered 16000 samples/s
+again and the playback device pulled.
+
+The workaround (the resume check in `ore/src/audio.rs`, by then moved there
+from alloy) is removed, and the microphone backlog item it left open is
+closed: `okf/done/android-microphone-dead-after-background.md`.
 
 ## Upstream (as filed)
 
@@ -106,22 +120,13 @@ if (res != AAUDIO_OK) {
 For playback devices only: `AAUDIO_RecordDevice` reads the flag as a read
 error and does not recover.
 
-## Our workaround
+## Our workaround (removed 2026-12-04)
 
-`alloy/src/audio/device.rs` (`device_foregrounded`, called from the event
-watch in `alloy/src/app.rs` on `AppDidEnterForeground`, Android only):
-after a return to the foreground, if the device callback has not pulled
-within `RESUME_PULL_WINDOW`, the device stream is destroyed and opened
-again on the same mixer state. Destroying the only stream on the device
-closes the physical device, which ends the wedged device thread; the new
-open builds a fresh AAudio stream.
-
-To remove once the fix is in our SDL: delete `device_foregrounded`,
-`device_backgrounded`, `RESUME_PULL_WINDOW`, `OPEN`, `TRANSITIONS`,
-`Shared::reopen` and the `pulls` counter in `alloy/src/audio/device.rs`,
-their re-export in `alloy/src/audio/mod.rs`, and the two calls in the event
-watch in `alloy/src/app.rs`. The stream pointer can go back to an
-`AtomicPtr` set once at open.
+After a return to the foreground, if the playback device callback had not
+pulled within 500 ms, ore destroyed the device stream and opened it again on
+the same mixer state. Destroying the only stream on the device closed the
+physical device, which ended the wedged device thread; the new open built a
+fresh AAudio stream. It covered playback only.
 
 ## Recording devices
 
@@ -146,11 +151,9 @@ From then on the recording stream delivered no samples at all, on every
 read, and no error reached the app. This is a dead stream, not Android's
 background-capture silencing, which delivers exact zeros.
 
-alloy has no workaround for the microphone yet:
-`okf/backlog/android-microphone-dead-after-background.md`. Each session
-there owns its own logical device, and SDL closes the wedged physical
-device only when its last logical device closes, so a reopen has to close
-every session on that device first.
+alloy never had a workaround for the microphone; the backlog item for one
+(`okf/done/android-microphone-dead-after-background.md`) closed when SDL
+3.4.22's fix, which covers recording, was pinned.
 
 The suggested fix above does not cover recording. In `AAUDIO_RecordDevice`
 a set `error_callback_triggered` makes the read fail, and SDL then drops
@@ -177,11 +180,12 @@ Run it with an app that plays a looped sound (`examples/audio`). Then check
 logcat and `/stats` (`audioRenderMaxMs` resets on each read, so a value
 above zero on every read means the device pulls).
 
-- With the workaround: `requestStart` fails, 500 ms later
+- With the workaround (SDL 3.4.18): `requestStart` fails, 500 ms later
   `[alloy::audio] Playback device did not restart after resume; reopening
   it`, then a new stream (`s#2`) opens and starts with result 0, and
   `audioRenderMaxMs` stays above zero. Verified 2026-11-03 on the Pixel 7.
   The clean restarts above did not log the warning or reopen.
 - With a fixed SDL and the workaround removed: SDL logs
   `aaudio: Audio device triggered error -899` and rebuilds the stream
-  itself.
+  itself (the recording stream likewise). Verified 2026-12-04 on the
+  Pixel 7 with SDL 3.4.22 (see Outcome).

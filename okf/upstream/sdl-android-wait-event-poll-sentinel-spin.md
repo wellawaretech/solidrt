@@ -1,14 +1,26 @@
 ---
 title: SDL_WaitEventTimeout busy-waits on Android because the poll sentinel wakes the lifecycle semaphore
-description: On Android every SDL_PumpEvents pushes a poll sentinel, every pushed event sends the lifecycle WAKE, and the event wait blocks on that same semaphore, so SDL_WaitEvent/SDL_WaitEventTimeout spin through their whole timeout at 100% CPU; SDL_POLL_SENTINEL=0 is the workaround.
+description: On Android every SDL_PumpEvents pushes a poll sentinel, every pushed event sends the lifecycle WAKE, and the event wait blocks on that same semaphore, so SDL_WaitEvent/SDL_WaitEventTimeout spin through their whole timeout at 100% CPU. Filed by someone else as SDL#16713 and fixed in SDL 3.4.22, our pin since 2026-12-04; our SDL_POLL_SENTINEL=0 workaround is removed.
 created: 2026-09-21
-status: unfiled
+status: resolved
 project: SDL (libsdl-org/SDL)
-versions: SDL 3.4.10 (sdl3-src 3.4.10); same code in 3.4.18 (our pin since 2026-10-19) and main as of 2026-10-19
-link:
+versions: SDL 3.4.10 (sdl3-src 3.4.10) through 3.4.18; fixed in 3.4.22 (sdl3-sys 0.7.4+SDL-3.4.22), our pin since 2026-12-04
+link: https://github.com/libsdl-org/SDL/issues/16713
 ---
 
 # SDL_WaitEventTimeout busy-waits on Android because the poll sentinel wakes the lifecycle semaphore
+
+## Upstream outcome
+
+Someone else filed it as libsdl-org/SDL#16713 before we did, and it is
+closed. The fix is "Don't wake up for poll sentinel events" (main 8dc8694,
+release-3.4.x 84a065a): `SDL_PeepEventsInternal` sends the wakeup only when
+it added an event other than the sentinel, the first suggested fix below.
+It is in SDL 3.4.22 (2026-12-01).
+
+Verified 2026-12-04 on the Pixel 7 with SDL 3.4.22 and the hint removed:
+an idle app (a looped tone, a one-second timer) kept its SDL main thread at
+about 1% CPU, where 3.4.18 without the hint held it at 100%.
 
 ## Summary
 
@@ -142,10 +154,9 @@ Android `SDL_SendWakeupEvent` only queue the WAKE while the main thread is
 inside `Android_PumpEvents` with a non-zero timeout, mirroring the
 `wakeup_window` gate the desktop path already has.
 
-## Our workaround
+## Our workaround (removed 2026-12-04)
 
-`alloy/src/app.rs` sets `SDL_POLL_SENTINEL` to `0` on Android before
-`SDL_Init`. The cost is that every `SDL_PollEvent` then pumps and a poll
-drain is no longer bounded against an event flood; acceptable for our
-loop, which drains one queue per iteration. Remove the hint once a fix
-lands and the pinned SDL carries it.
+ore set `SDL_POLL_SENTINEL` to `0` on Android before `SDL_Init` (it sat in
+`alloy/src/app.rs` when this note was written, later in
+`ore/src/platform.rs`). The cost was that every `SDL_PollEvent` then pumped
+and a poll drain was no longer bounded against an event flood.

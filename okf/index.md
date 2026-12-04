@@ -291,11 +291,6 @@ Shaped, not started.
   keyboardHeight stays 0 - the activity's inset listener never reaches ore's
   keyboard_inset_px; seen on the current build and on the older installed
   player alike, so it is not a regression of the pump move.
-- **[Reopen a microphone that SDL leaves dead after an Android resume](backlog/android-microphone-dead-after-background.md)** [2026-11-03]
-  When Android disconnects the AAudio recording stream while the app is in the
-  background, SDL's resume ignores the failed restart and the session delivers
-  no samples ever again, with no error; alloy needs the same
-  reopen-after-resume workaround it has for playback, per recording stream.
 - **[Make a panic on Android end in the clean exit the panic hook intends](backlog/android-panic-exit-aborts.md)** [2026-11-16]
   On Android a panic on a runtime thread aborts with SIGABRT on the view
   system's RenderThread (a destroyed mutex) instead of exiting with status 101
@@ -1577,6 +1572,12 @@ Finished, kept for the reasoning.
   the reflector itself; the mesh filter exists internally for shadow views and
   is not public. Expose it on ViewOptions, and widen depth "texture" to the
   scene's own target so a depth-reading post effect has an input.
+- **[Remove the orange column at the right edge of the Android camera texture](done/android-camera-right-edge-column.md)** [2026-12-04]
+  On the Android test tablet a back camera texture carried a 2-pixel orange
+  column along its right edge, in the uploaded pixels; SDL's Android backend
+  copies YUV_420_888 chroma as interleaved U,V from the U pointer, so on a
+  V-first buffer the last V of each chroma row came from the row padding; ore
+  mends that byte until SDL is fixed.
 - **[A record-mesh caster that starts empty casts no shadow after a cold start on Android](done/android-cold-start-shadow-loss.md)** [2026-10-06]
   On the SM-T500 a physics demo (a tower of bricks) casts no shadows when the
   Player starts cold, while a reload of the same app, or any 3d scene run
@@ -1601,6 +1602,11 @@ Finished, kept for the reasoning.
   alloy main loop) was switched out 259 times and only 15 of those were
   sleeps; the client's stats read 135% CPU against 7% for the same probe on
   Linux. The loop is meant to block on the SDL event queue between wakes.
+- **[Reopen a microphone that SDL leaves dead after an Android resume](done/android-microphone-dead-after-background.md)** [2026-12-04]
+  When Android disconnects the AAudio recording stream while the app is in the
+  background, SDL's resume ignores the failed restart and the session delivers
+  no samples ever again, with no error; alloy needs the same
+  reopen-after-resume workaround it has for playback, per recording stream.
 - **[A display refresh-rate change is not observed by the client](done/android-refresh-rate-change-unobserved.md)** [2026-09-24]
   A Pixel 7 forced from 90 to 60 Hz while the client ran kept reporting
   periodMs 11.11, so the jank accounting counted every frame against 90 Hz
@@ -4142,13 +4148,21 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   On Android, when AAudio disconnects a stream while the app is in the
   background, SDL's resume calls requestStart, ignores the error it returns,
   and its device thread then waits forever on a data callback that never
-  comes, so playback (and recording) stays dead until the device is closed;
-  alloy reopens the playback stream when it does not pull after a resume.
+  comes, so playback (and recording) stays dead until the device is closed.
+  Fixed in SDL 3.4.22, our pin since 2026-12-04; SDL now rebuilds both streams
+  itself and our reopen workaround is gone.
+- **[SDL's Android camera backend copies YUV_420_888 chroma as if it were interleaved U,V](upstream/sdl-android-camera-yuv420-plane-layout.md)** [2026-12-04]
+  ANDROIDCAMERA_AcquireFrame turns a YUV_420_888 AImage into NV12 by
+  memcpy'ing the U plane as an interleaved U,V stream, never reading the pixel
+  stride, the plane order or the crop rect; on a V-first buffer the last V of
+  every chroma row comes from the row padding, which paints a 2-pixel orange
+  column along the frame's right edge.
 - **[SDL_WaitEventTimeout busy-waits on Android because the poll sentinel wakes the lifecycle semaphore](upstream/sdl-android-wait-event-poll-sentinel-spin.md)** [2026-09-21]
   On Android every SDL_PumpEvents pushes a poll sentinel, every pushed event
   sends the lifecycle WAKE, and the event wait blocks on that same semaphore,
   so SDL_WaitEvent/SDL_WaitEventTimeout spin through their whole timeout at
-  100% CPU; SDL_POLL_SENTINEL=0 is the workaround.
+  100% CPU. Filed by someone else as SDL#16713 and fixed in SDL 3.4.22, our
+  pin since 2026-12-04; our SDL_POLL_SENTINEL=0 workaround is removed.
 - **[SDL's macOS EGL path does not pace the swap (ANGLE-Metal swaps never block)](upstream/sdl-macos-egl-swap-unpaced-on-angle.md)** [2026-09-26]
   With SDL_OPENGL_ES_DRIVER=1 on macOS, SDL swaps through eglSwapBuffers on
   ANGLE, whose Metal backend honours eglSwapInterval(1) without blocking;
