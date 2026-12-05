@@ -384,33 +384,21 @@ jobs:
         working-directory: ${{ runner.temp }}/scaffold-app
         run: bun "$CHECKOUT/packages/cli/src/main.ts" test tests/runtime.test.tsx
 
-  # iOS, step 1 of okf/backlog/ios-target.md: lattice with the dev client's
-  # module set compiles for the simulator and for a device. A library
-  # build: nothing links or launches yet (no entry, no bundle, no ANGLE).
-  # The targets are added here, not in rust-toolchain.toml, so a checkout
-  # that never builds iOS does not fetch their std.
-  # The environment is the iOS build's (step 4 moves it into runtime.mk as
-  # IOS_ENV, beside ANDROID_ENV, and this job calls the make goal): the
-  # minimum iOS version, and the Objective-C target, which the cmake crate
-  # does not pass and which SDL's configure otherwise takes from
-  # MACOSX_DEPLOYMENT_TARGET (.cargo/config.toml) as a macOS one.
+  # iOS (okf/backlog/ios-target.md): the dev client's executable builds and
+  # links for the simulator and for a device, through the goal a developer
+  # runs. The goal carries the iOS environment (runtime.mk, IOS_ENV) and
+  # adds the rust target, so a checkout that never builds iOS does not
+  # fetch its std. No app bundle and no launch here: the bundle needs
+  # ANGLE's frameworks, which are not packaged yet. A debug build: nothing
+  # runs it. The target dir is the checkout's, where the cache looks.
   build-ios:
-    name: build-ios (${{ matrix.platform }})
+    name: build-ios (${{ matrix.sdk }})
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: simulator
-            target: aarch64-apple-ios-sim
-            clang-target: arm64-apple-ios17.0-simulator
-          - platform: device
-            target: aarch64-apple-ios
-            clang-target: arm64-apple-ios17.0
-    env:
-      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-      OBJCFLAGS: --target=${{ matrix.clang-target }}
+        sdk: [simulator, device]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -418,15 +406,16 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - name: Add the iOS target
-        run: rustup target add ${{ matrix.target }}
-
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: build-ios-${{ matrix.platform }}
+          key: build-ios-${{ matrix.sdk }}
 
-      - name: Build lattice
-        run: cargo build -p lattice --features go --target ${{ matrix.target }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - uses: ./.github/actions/js-install
+
+      - name: Build the iOS client
+        run: make -C lattice ios-client IOS_SDK=${{ matrix.sdk }} PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
 
   types:
     runs-on: ubuntu-24.04

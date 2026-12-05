@@ -19,6 +19,8 @@
 #   runtime          the production runtime, solidrt: what sol pack wraps
 #   android          the player and runtime .so for ANDROID_ABI
 #   android-client, android-runtime   one of the two
+#   ios              the player and runtime executables for IOS_SDK (on a Mac)
+#   ios-client, ios-runtime           one of the two
 #   clean            remove target/ and dist/ here
 #
 # Staged into DIST_DIR (default: dist/ beside the Makefile), the layout sol
@@ -29,6 +31,9 @@
 #   android/<abi>/libmain.so                      the player .so and the libs
 #   android-runtime/<abi>/libmain.so              beside it (sol derives the
 #                                                 APKs from the stock ones)
+#   ios/<sdk>/solidrt-go, ios/<sdk>/solidrt       the iOS executables, sdk:
+#                                                 simulator or device; an app
+#                                                 bundle is made from them
 #   fonts.txt                                     the aliases of the program's
 #                                                 font set, one per line
 #                                                 (`solidrt --fonts`), written
@@ -51,6 +56,7 @@
 #                you ship
 #   ANDROID_ABI  arm64-v8a (default), armeabi-v7a, x86_64 (the emulator)
 #   NDK_HOME     the Android NDK (default: /opt/android-ndk)
+#   IOS_SDK      simulator (default) or device
 #   TEST=0       leave the test host out of the player (default: in)
 #   VERSION      what the runtime reports (default: the lattice tag in
 #                Cargo.toml, else git describe)
@@ -298,10 +304,38 @@ define ndk-build
 	@echo "Staged the $(ANDROID_ABI) libs into $(DIST_DIR)/$(4)/$(ANDROID_ABI)/"
 endef
 
+# -- iOS -------------------------------------------------------------------
+
+# IOS_SDK and the rust and clang target of each: platform.mk.
+#
+# What the C builds need for iOS. IPHONEOS_DEPLOYMENT_TARGET is the oldest
+# iOS the objects run on; without it they target the SDK's own version.
+# OBJCFLAGS names the clang target for Objective-C: the cmake crate passes
+# the target flags for C, C++ and assembly but not for Objective-C, and the
+# MACOSX_DEPLOYMENT_TARGET config.toml sets for every build would otherwise
+# make SDL's Objective-C compiler check target macOS.
+IOS_ENV = IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN_VERSION) OBJCFLAGS=--target=$(IOS_CLANG_TARGET)
+
+# Cross-compile the binary and stage it as it is: a bare executable, which
+# runs only inside an app bundle with ANGLE's frameworks in its Frameworks/
+# folder (the bundle is the checkout's lattice/Makefile.ios for now). The
+# font and engine lists are the host goals' to write: this binary cannot run
+# here.
+# $(1) = label, $(2) = binary name, $(3) = features, $(4) = target dir
+define ios-build
+	@echo "Building IOS $(1) ($(PROFILE), $(IOS_SDK)) $(VERSION)"
+	@rustup target add $(IOS_TARGET) --toolchain $(TOOLCHAIN)
+	$(IOS_ENV) SOLIDRT_VERSION="$(VERSION)" SOLIDRT_PROFILE="$(PROFILE)" cargo build $(CONFIG) $(LOCK_FLAG) $(CARGO_PROFILE_FLAG) $(3) --bin $(2) --target $(IOS_TARGET) --target-dir $(4)
+	@mkdir -p $(DIST_DIR)/ios/$(IOS_SDK)
+	@cp $(4)/$(IOS_TARGET)/$(PROFILE)/$(2) $(DIST_DIR)/ios/$(IOS_SDK)/$(2)
+	@echo "$(VERSION)" > $(DIST_DIR)/ios/$(IOS_SDK)/version.txt
+	@echo "Staged $(2) into $(DIST_DIR)/ios/$(IOS_SDK)/"
+endef
+
 # -- Goals -----------------------------------------------------------------
 
 .DEFAULT_GOAL := all
-.PHONY: all client runtime android android-client android-runtime help clean
+.PHONY: all client runtime android android-client android-runtime ios ios-client ios-runtime help clean
 
 all: client runtime
 
@@ -319,6 +353,14 @@ android-client:
 android-runtime:
 	$(call ndk-build,RUNTIME,$(RUNTIME_FEATURES),$(RUNTIME_ANDROID_TARGET_DIR),android-runtime)
 
+ios: ios-client ios-runtime
+
+ios-client:
+	$(call ios-build,SOLIDRT-GO,solidrt-go,$(GO_FEATURES),$(GO_TARGET_DIR))
+
+ios-runtime:
+	$(call ios-build,RUNTIME,solidrt,$(RUNTIME_FEATURES),$(RUNTIME_TARGET_DIR))
+
 help:
 	@echo "Host ($(HOST_TARGET), staged into $(DIST_DIR)/$(HOST_PLATFORM)/):"
 	@echo "  all              The player and the runtime (default)"
@@ -329,6 +371,12 @@ help:
 	@echo "  android          The player and runtime .so"
 	@echo "  android-client   The player .so (sol android)"
 	@echo "  android-runtime  The runtime .so (sol pack --apk)"
+	@echo ""
+	@echo "iOS, on a Mac (IOS_SDK=$(IOS_SDK), staged into $(DIST_DIR)/ios/$(IOS_SDK)/):"
+	@echo "  ios              The player and runtime executables"
+	@echo "  ios-client       The player executable"
+	@echo "  ios-runtime      The runtime executable"
+	@echo "  IOS_SDK=device builds for a device; the default is the simulator."
 	@echo ""
 	@echo "Pass PROFILE=debug for a debug build (default: release)."
 	@echo "Pass PROFILE=release-opt for the publish build: fat LTO and stripped, much slower; what you ship."

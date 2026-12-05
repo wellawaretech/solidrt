@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The dev client's Info.plist, a template: lattice/Makefile.ios fills the
+  @NAME@ fields in and writes the result into the app bundle.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>@BUNDLE_ID@</string>
+  <key>CFBundleExecutable</key>
+  <string>@EXECUTABLE@</string>
+  <key>CFBundleName</key>
+  <string>Player.dev</string>
+  <key>CFBundleDisplayName</key>
+  <string>Player.dev</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>CFBundleSupportedPlatforms</key>
+  <array>
+    <string>@PLATFORM@</string>
+  </array>
+  <key>MinimumOSVersion</key>
+  <string>@MIN_VERSION@</string>
+  <key>UIDeviceFamily</key>
+  <array>
+    <integer>1</integer>
+    <integer>2</integer>
+  </array>
+  <key>LSRequiresIPhoneOS</key>
+  <true/>
+  <!-- Without a launch screen UIKit runs the app in a small compatibility
+       size. An empty one is enough: the app draws its own first frame. -->
+  <key>UILaunchScreen</key>
+  <dict/>
+  <key>UISupportedInterfaceOrientations</key>
+  <array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationPortraitUpsideDown</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <!-- A mouse or trackpad on an iPad reaches SDL as a mouse, not as touch. -->
+  <key>UIApplicationSupportsIndirectInputEvents</key>
+  <true/>
+  <!-- The dev server is on the local network, over plain ws and http. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Player connects to the SolidRT dev server on your local network.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <!-- What the camera and microphone prompts say (ore's permission facility
+       asks; an app under development may use either). -->
+  <key>NSCameraUsageDescription</key>
+  <string>The app you run in Player uses the camera.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The app you run in Player uses the microphone.</string>
+</dict>
+</plist>

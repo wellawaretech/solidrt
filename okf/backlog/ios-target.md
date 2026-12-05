@@ -60,7 +60,8 @@ The iOS build sets `IPHONEOS_DEPLOYMENT_TARGET` and
 go into `packages/cli/runtime/runtime.mk` as `IOS_ENV`, beside
 `ANDROID_ENV`, so a custom runtime's iOS goals get them as its Android ones
 get the NDK setup; `.cargo/config.toml` keeps `MACOSX_DEPLOYMENT_TARGET`.
-Until step 4 adds the goals, the `build-ios` CI job sets them itself.
+Done in step 4: the goals are `ios-client`, `ios-runtime` and `ios`, with
+`IOS_SDK=simulator|device`, and the `build-ios` CI job calls the goal.
 
 ## Steps
 
@@ -134,16 +135,26 @@ Done; see Findings.
 
 ### 4. Entry and bundle
 
-- iOS starts inside `UIApplicationMain`. The runtime's `main` hands control
-  to SDL with `SDL_RunApp`, as the Android cdylib enters through SDL.
-- `lattice/Makefile.ios` assembles the `.app` without an Xcode project: the
-  executable, `Info.plist`, the ANGLE frameworks under `Frameworks/`, and a
-  signature (ad-hoc, `codesign -s -`, for the simulator).
-- `Info.plist` keys: `NSLocalNetworkUsageDescription` and ATS
-  `NSAllowsLocalNetworking`, so the dev client reaches `ws://<lan>:34884`;
-  the camera and microphone usage strings `ore/src/permission.rs` asks for.
-- A device build signs with the developer's own Apple team and installs
-  with `xcrun devicectl`.
+Done for the simulator; see Findings.
+
+- iOS starts inside `UIApplicationMain`. `lattice::main` runs behind
+  `ore::app_entry::run`, which on iOS hands the process to SDL with
+  `SDL_RunApp`; SDL calls the main function back on the main thread once
+  the app has launched, and the loop runs there as on a desktop. The
+  command line is the desktop's, so `--dev-server` works as it is.
+- `packages/cli/runtime/runtime.mk` builds and stages the executable
+  (`dist/ios/<sdk>/`). `lattice/Makefile.ios` makes the `.app` without an
+  Xcode project (`ios-app`): the executable, `Info.plist` from the template
+  `lattice/ios/Info.plist`, the ANGLE frameworks under `Frameworks/` from
+  `IOS_ANGLE_DIR`, and an ad-hoc signature. `ios-run` installs it on a
+  simulator and launches it at a dev server.
+- `Info.plist` keys: the launch screen (without it UIKit gives a small
+  compatibility screen), the four orientations,
+  `NSLocalNetworkUsageDescription` and ATS `NSAllowsLocalNetworking`, the
+  camera and microphone usage strings.
+- Still open: a device build signs with the developer's own Apple team and
+  installs with `xcrun devicectl`. The bundle for an app developer (what
+  `sol` makes from the staged executable) is not designed yet.
 
 ### 5. CI
 
@@ -206,6 +217,10 @@ the app contract is reconsidered only with that evidence in hand.
 
 ## Open
 
+- The pump has no blocking wait on iOS: the client at rest takes about 12%
+  of one core in the simulator (step 4 findings). The fix is a wait the
+  run loop wakes, or SDL's main callbacks; decide with the pacer question
+  of step 3.
 - How the dev player reaches developers: each builds and signs their own,
   or we publish one through TestFlight.
 - Whether macOS, and Windows, move onto ore's own ANGLE path later (ore
@@ -314,3 +329,38 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   the size after a rotation (SDL and ANGLE both set the layer's drawable
   size), touch through the Metal view, the pacing read, and the recovery
   (`GL_CHROMIUM_lose_context`).
+
+### Step 4, 2026-12-05 (the dev client in the iPhone 17 simulator, iOS 27)
+
+A release build, made with `make -C lattice ios-app` and started with
+`simctl launch ... --dev-server 127.0.0.1:<port>`; the dev server ran on
+another machine behind an ssh reverse tunnel.
+
+- It launched at the first try. No `UIApplicationSceneManifest` key is
+  needed under the iOS 27 SDK: SDL supplies its scene delegate in code.
+- The picture is right and upright: the player's home screen, and apps a
+  dev server pushes. The window is 1206x2622 pixels, 402x874 points; the
+  screenshot of the simulator has the same pixel size, and the safe area
+  holds the status bar clear.
+- Pacing without a pacer: 300 frames in 5.0 s on the 60 Hz display, no
+  missed present, one frame step per refresh, wall-clock frame intervals
+  16.665 ms on average (deviation 0.65 ms), two frames in flight. The
+  wait at the next drawable paces the loop, as step 3 read in ANGLE.
+- At rest the client takes about 12% of one core (10 to 13% in three
+  reads): SDL's UIKit pump has no blocking wait. See Open.
+- A forced context loss (`/gpu?lose=1`, `GL_CHROMIUM_lose_context`)
+  recovers on the same window in about 0.25 s: the display terminated and
+  initialized again, a new Metal view, frames go on.
+- The first launch after the simulator booted took 6 s in ANGLE's display
+  init and 6 s more to the first GPU work; a later launch takes 1.2 s from
+  start to connected. The 60 s of step 3's test did not come back.
+- One hang, not reproduced: the first process, about two minutes after its
+  start, took a pushed app and never built a frame (no log line, the
+  process in an uninterruptible wait, `simctl terminate` hanging on it).
+  Six more pushes on later processes, one of them after 150 s at rest,
+  went through.
+- `sample` on the hung process, from an ssh session, hung too and wrote
+  nothing, so the hang has no stack.
+- Not run: rotation, and touch through the Metal view. `simctl` has no
+  command for either, and Simulator.app cannot be driven without a login
+  session of the build user.

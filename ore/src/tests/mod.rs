@@ -1,3 +1,4 @@
+mod app_entry;
 mod audio;
 mod availability;
 mod camera;

@@ -6,8 +6,8 @@
 # the same file a custom runtime includes from its node_modules, so the
 # checkout and an app build a runtime one way. The goals here wrap that call
 # with what is the checkout's: the player bundles the program embeds, the
-# ANGLE libraries on Windows and macOS, the Gradle APKs, the flux binaries,
-# the platform packages and their notices.
+# ANGLE libraries on Windows and macOS, the Gradle APKs, the iOS app bundle,
+# the flux binaries, the platform packages and their notices.
 #
 # The build flags are the runtime's (PROFILE, TEST, ANDROID_ABI, NDK_HOME,
 # documented by `make -C runtime help`); a value on this command line
@@ -50,6 +50,7 @@ endef
 include Makefile.android
 ifeq ($(findstring apple-darwin,$(HOST_TARGET)),apple-darwin)
 include Makefile.darwin
+include Makefile.ios
 else ifeq ($(findstring windows,$(HOST_TARGET)),windows)
 include Makefile.windows
 else
@@ -101,6 +102,11 @@ help:
 	@echo ""
 	@echo "  ANDROID_ABI=x86_64 builds for the emulator; it has no platform"
 	@echo "  package, so the APKs stay in dist/android/ where sol android finds them."
+	@echo ""
+	@echo "iOS, on a Mac (IOS_SDK=$(IOS_SDK): simulator or device):"
+	@echo "  ios-client           Build the client executable into dist/ios/<sdk>/"
+	@echo "  ios-app              The same, and the app bundle from it (needs IOS_ANGLE_DIR)"
+	@echo "  ios-run              Build the bundle, install and launch it on a simulator"
 	@echo ""
 	@echo "The build flags (PROFILE=debug|release|release-opt, TEST=0, NDK_HOME)"
 	@echo "are the runtime's: make -C runtime help."

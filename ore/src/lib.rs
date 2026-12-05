@@ -6,7 +6,8 @@
 //! It depends on nothing of ours, and names no scripting-engine types: the
 //! hosts (lattice) and the marshalling (flux `ore_plugins/`) call it.
 //!
-//! The platform (`platform`: SDL's init and the hints that precede it, on
+//! The app entry (`app_entry`: where a program's main function runs, behind
+//! UIKit's on iOS). The platform (`platform`: SDL's init and the hints that precede it, on
 //! the host's main thread, the event pump's waker, the lifecycle watch and
 //! the gamepads), the events the pump hands upward (`event`), on Android
 //! the touch side channel (`touch`), the display's vsync source
@@ -37,6 +38,7 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
+pub mod app_entry;
 pub mod audio;
 pub mod availability;
 pub mod camera;

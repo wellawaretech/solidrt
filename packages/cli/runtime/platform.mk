@@ -71,3 +71,21 @@ CLANG_TRIPLE_armeabi-v7a = arm-linux-androideabi
 CLANG_TRIPLE_x86_64      = x86_64-linux-android
 CLANG_TRIPLE_x86         = i686-linux-android
 ANDROID_CLANG_TRIPLE     = $(CLANG_TRIPLE_$(ANDROID_ABI))
+
+# -- iOS -------------------------------------------------------------------
+#
+# Every iOS build is for one SDK, selected by IOS_SDK: the simulator (the
+# default, an Apple Silicon Mac's) or a device. The rust target and the
+# clang target of each; the clang one carries the oldest iOS a build runs
+# on, IOS_MIN_VERSION.
+IOS_SDK         ?= simulator
+IOS_MIN_VERSION  = 17.0
+
+IOS_RUST_TARGET_simulator = aarch64-apple-ios-sim
+IOS_RUST_TARGET_device    = aarch64-apple-ios
+IOS_CLANG_TARGET_simulator = arm64-apple-ios$(IOS_MIN_VERSION)-simulator
+IOS_CLANG_TARGET_device    = arm64-apple-ios$(IOS_MIN_VERSION)
+
+# Deferred, so a wrong IOS_SDK aborts where an iOS goal uses it.
+IOS_TARGET       = $(or $(IOS_RUST_TARGET_$(IOS_SDK)),$(error IOS_SDK is simulator or device, not "$(IOS_SDK)"))
+IOS_CLANG_TARGET = $(IOS_CLANG_TARGET_$(IOS_SDK))

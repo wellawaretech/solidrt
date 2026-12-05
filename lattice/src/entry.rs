@@ -267,8 +267,23 @@ fn usage(msg: &str) -> ! {
 /// The stock program: the desktop command line (a source path, a .solapp,
 /// `--render`, `--test` and their flags), or the packed payload this binary
 /// carries. What the stock binaries (the `runtime` crate) call with no
-/// modules, and a custom runtime's `main` with its own.
+/// modules, and a custom runtime's `main` with its own. It runs behind the
+/// platform's app entry (`ore::app_entry`): at once on a desktop, and on
+/// iOS, where the same command line applies (the dev client takes its
+/// `--dev-server` from the launch arguments), once UIKit has launched the
+/// app.
 pub fn main(program: Program) {
+  let code = ore::app_entry::run(move || {
+    command_line(program);
+    0
+  });
+  if code != 0 {
+    std::process::exit(code);
+  }
+}
+
+// The command line `main` runs.
+fn command_line(program: Program) {
   // A distribution owns its entire command line (fluxrt parity): when this
   // binary carries a packed payload - embedded trailer or adjacent folder -
   // everything after the executable is the app's argument vector, and none of
