@@ -375,6 +375,9 @@ fn build_libvpx(target_os: &str, encoder: bool) {
       }
     } else {
       configure.env("CC", cc::Build::new().get_compiler().path());
+      if ios_simulator() {
+        ios_simulator_flags(&mut configure);
+      }
     }
     run("configure libvpx", &mut configure);
   }
@@ -462,7 +465,11 @@ fn libvpx_msvc_target(arch: &str) -> String {
 
 /// The libvpx configure target for the Rust target. The darwin suffix is the
 /// Darwin kernel major (20 = macOS 11, the oldest macOS Rust itself
-/// supports); libvpx only uses it for the deployment-target flag.
+/// supports); libvpx only uses it for the deployment-target flag. The
+/// un-numbered darwin target is the iOS device one (NEON, the iphoneos SDK
+/// through xcrun). libvpx has no arm64 simulator target and its darwin one
+/// forces the device SDK, so the simulator builds generic C with the target
+/// compiler's flags (see ios_simulator_flags).
 fn libvpx_target(arch: &str, os: &str) -> String {
   let target = match (arch, os) {
     ("x86_64", "linux") => "x86_64-linux-gcc",
@@ -471,10 +478,28 @@ fn libvpx_target(arch: &str, os: &str) -> String {
     ("arm", "linux") => "armv7-linux-gcc",
     ("x86_64", "macos") => "x86_64-darwin20-gcc",
     ("aarch64", "macos") => "arm64-darwin20-gcc",
+    ("aarch64", "ios") if !ios_simulator() => "arm64-darwin-gcc",
     (_, "windows") => panic!("libvpx: only the MSVC Windows targets are wired; build without the video feature"),
     _ => "generic-gnu",
   };
   target.to_string()
+}
+
+/// Whether the Rust target is an iOS simulator one.
+fn ios_simulator() -> bool {
+  std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "ios")
+    && std::env::var("CARGO_CFG_TARGET_ABI").is_ok_and(|abi| abi == "sim")
+}
+
+/// Point libvpx's generic configure at the iOS simulator: the target
+/// compiler's flags (`-target arm64-apple-ios-sim`, the simulator sysroot)
+/// for compiling and for its link probes, and that compiler as the linker,
+/// since the generic default (`gcc`) links for the host. configure appends
+/// its own flags to CFLAGS and LDFLAGS from the environment.
+fn ios_simulator_flags(configure: &mut Command) {
+  let compiler = cc::Build::new().get_compiler();
+  let flags = compiler.cflags_env();
+  configure.env("CFLAGS", &flags).env("LDFLAGS", &flags).env("LD", compiler.path());
 }
 
 /// Whether the Rust target is a Windows MSVC one.

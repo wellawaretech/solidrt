@@ -37,6 +37,22 @@ uses ANGLE on Metal, as macOS does, and ore makes the EGL surface itself.
 - The app contracts (`onSuspend`, `onQuit`, `exit`, `env.launch`,
   `env.visibility`) are unchanged, and their iOS halves are filled.
 
+## Decision: iOS 17.0 as the minimum
+
+The year of the macOS 14 floor, the iPhone XS/XR (2018) and later; nothing
+in this plan needs a newer API. It is `IPHONEOS_DEPLOYMENT_TARGET` and the
+OBJCFLAGS target in the iOS build's environment, and `Info.plist`'s
+`MinimumOSVersion` once there is a bundle.
+
+## Decision: the iOS environment lives in runtime.mk
+
+The iOS build sets `IPHONEOS_DEPLOYMENT_TARGET` and
+`OBJCFLAGS=--target=arm64-apple-ios17.0[-simulator]` (see Findings). They
+go into `packages/cli/runtime/runtime.mk` as `IOS_ENV`, beside
+`ANDROID_ENV`, so a custom runtime's iOS goals get them as its Android ones
+get the NDK setup; `.cargo/config.toml` keeps `MACOSX_DEPLOYMENT_TARGET`.
+Until step 4 adds the goals, the `build-ios` CI job sets them itself.
+
 ## Steps
 
 ### 1. Compile
@@ -176,7 +192,36 @@ the app contract is reconsidered only with that evidence in hand.
 
 - How the dev player reaches developers: each builds and signs their own,
   or we publish one through TestFlight.
-- The minimum iOS version, set once in `Info.plist`, the Rust deployment
-  target and libvpx's configure.
 
 ## Findings
+
+### Step 1, 2026-12-05 (Xcode 27, Rust 1.96, on an Apple Silicon Mac)
+
+`cargo build -p lattice --features go` compiles for `aarch64-apple-ios-sim`
+and `aarch64-apple-ios`. The Rust graph needed no change: iroh, sysinfo,
+netdev and rquickjs's bindgen all build for iOS as they are.
+
+- ore: the iOS sdl3 table, and the darwin builtins archive per platform
+  (`libclang_rt.ios.a`, `libclang_rt.iossim.a`). rustc cannot read
+  `libclang_rt.iossim.a` to bundle it into ore's rlib ("Unsupported
+  archive identifier"), so the iOS archives are linked `-bundle` and the
+  final link takes them from the search path. Nothing links a binary yet,
+  so the `___isPlatformVersionAtLeast` need is still unproven on iOS.
+- libvpx: the device takes `arm64-darwin-gcc` (NEON on). Its objects carry
+  a minimum of iOS 7.0, which libvpx's darwin target hard-codes; older
+  objects link into a newer app. The simulator takes `generic-gnu` with the
+  `cc` crate's flags as CFLAGS and LDFLAGS and the target compiler as LD
+  (NEON off, multithreading on, objects for the simulator platform).
+- The deployment target. Without `IPHONEOS_DEPLOYMENT_TARGET`, the C builds
+  target the SDK's own version (iOS 27). The `MACOSX_DEPLOYMENT_TARGET` that
+  `.cargo/config.toml` sets for every build breaks the iOS one: the `cmake`
+  crate passes the target flags for C, C++ and ASM but not for OBJC, so
+  SDL's Objective-C compiler check targets `macosx14.0-simulator` and the
+  link fails. clang refuses both variables at once, and an empty
+  `MACOSX_DEPLOYMENT_TARGET` stops rustc for the host build scripts. The
+  builds above set `OBJCFLAGS=--target=arm64-apple-ios17.0[-simulator]`.
+- Not a finding for iOS, a trap for a local build: with
+  `CARGO_PROFILE_DEV_DEBUG=0` cargo strips the build-time crates, and Xcode
+  27's strip leaves proc-macro dylibs rustc cannot load (E0463), as the
+  release profile note in `.cargo/config.toml` describes. Keep
+  `build-override` unstripped.

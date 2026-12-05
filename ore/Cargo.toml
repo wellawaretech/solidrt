@@ -49,6 +49,9 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, optional
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
 
