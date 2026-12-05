@@ -3559,6 +3559,7 @@ version = "0.0.0"
 dependencies = [
  "cc",
  "jni 0.22.4",
+ "khronos-egl",
  "libc",
  "libloading 0.9.1",
  "log",

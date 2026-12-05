@@ -45,7 +45,7 @@ pub fn raise(tier: Tier) {
     Tier::Deadline => DEADLINE_NICE,
     Tier::Interactive => INTERACTIVE_NICE,
   });
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", target_os = "ios"))]
   {
     let class = match tier {
       Tier::Deadline => libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
@@ -72,7 +72,13 @@ pub fn raise(tier: Tier) {
       log::debug!("[ore] SetThreadPriority({priority}) failed");
     }
   }
-  #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "windows")))]
+  #[cfg(not(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+  )))]
   let _ = tier;
 }
 

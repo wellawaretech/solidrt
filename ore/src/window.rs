@@ -98,7 +98,7 @@ pub struct Window {
   // created on; the window before the video subsystem handle, whose last
   // drop quits video.
   cursors: cursors::Cursors,
-  gl_context: Option<sdl3::video::GLContext>,
+  gl_context: Option<crate::gl_surface::Context>,
   /// Always present: empty only inside `recreate_gl`, between destroying
   /// the old window and building the new (an error there leaves it empty,
   /// and the caller ends the process).
@@ -178,7 +178,7 @@ impl Window {
   fn new(
     video: sdl3::VideoSubsystem,
     window: sdl3::video::Window,
-    gl_context: Option<sdl3::video::GLContext>,
+    gl_context: Option<crate::gl_surface::Context>,
     backing: Backing,
   ) -> Window {
     DIALOG_PARENT.store(window.raw(), Ordering::Relaxed);
@@ -459,8 +459,7 @@ impl Window {
   }
 
   /// After a context loss, with the old context released by its thread:
-  /// let go of it (forgotten on the same window, destroyed with the window
-  /// when asked, see inside), recreate the window when asked (same title,
+  /// let go of it (`gl_surface::discard_lost`), recreate the window when asked (same title,
   /// size, position, fullscreen and maximized state), create a fresh
   /// context released for the caller's thread, and reapply what was set on
   /// the window (the icon, the text input session, the pointer lock).
@@ -468,17 +467,12 @@ impl Window {
     if self.backing != Backing::Gl {
       return Err("the window has no GL context to recreate".to_string());
     }
-    // The dead context goes first, before the window it was created on. It
-    // is destroyed only when the window goes with it: SDL_GL_DestroyContext
-    // on a context another thread released faults inside the NVIDIA
-    // proprietary driver under Wayland (measured, okf/done/
-    // context-recovery-nvidia-wayland.md), so on the same-window path the
-    // handle is forgotten instead. What leaks is the driver's bookkeeping
-    // of one dead context per loss; its GL objects died with the reset.
-    // With the window the destroy was measured safe (ANGLE), and the
-    // window's destruction terminates the display anyway.
+    // The dead context goes first, before the window it was created on
+    // (how it goes is the GL surface's: `gl_surface::discard_lost`).
+    if let Some(dead) = self.gl_context.take() {
+      crate::gl_surface::discard_lost(dead, recreate_window);
+    }
     if recreate_window {
-      self.gl_context = None;
       let old = self.window.take().expect(WINDOW_HELD);
       let title = old.title().to_string();
       let (width, height) = old.size();
@@ -491,7 +485,8 @@ impl Window {
       clear_dialog_parent(&old);
       drop(old);
       let mut builder = self.video.window(&title, width, height);
-      builder.opengl().position(x, y).high_pixel_density().resizable();
+      open::graphics_backend(&mut builder);
+      builder.position(x, y).high_pixel_density().resizable();
       let mut window = builder.build().map_err(|e| format!("window recreation: {e}"))?;
       if maximized && !window.maximize() {
         log::warn!("[ore] recreated window: maximize failed: {}", crate::sdl_error());
@@ -502,8 +497,6 @@ impl Window {
         }
       }
       self.window = Some(window);
-    } else if let Some(dead) = self.gl_context.take() {
-      std::mem::forget(dead);
     }
     self.gl_context = Some(crate::gl_surface::create_context(self.held())?);
     let surface = self
@@ -528,17 +521,10 @@ impl Window {
   }
 
   // Release the held context from this thread and hand out a surface onto
-  // it; the error is SDL's.
+  // it; the error is the GL surface's.
   fn release_context(&self) -> Result<GlSurface, String> {
-    let window = self.held().raw();
     let context = self.gl_context.as_ref().expect("a GL window holds its context");
-    // SAFETY: a live window; a null context unbinds this thread.
-    if !unsafe { sdl3::sys::video::SDL_GL_MakeCurrent(window, std::ptr::null_mut()) } {
-      return Err(crate::sdl_error());
-    }
-    // SAFETY: the raw handle is only read here; the Window keeps the
-    // context alive for every use of the surface (see GlSurface).
-    Ok(GlSurface::new(window, unsafe { context.raw() }))
+    crate::gl_surface::release_for_drawing(self.held(), context)
   }
 }
 

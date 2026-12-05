@@ -79,13 +79,17 @@ fn open_gl(sdl: &sdl3::Sdl, config: &WindowConfig<'_>, interactive: bool) -> Res
   // warp, coordinate spaces) differs per driver (wayland vs x11/XWayland).
   log::info!("[ore] video driver: {driver}");
 
+  // iOS: SDL configures no GL there; the GL surface asks ANGLE's EGL for
+  // its config itself (gl_surface/metal_surface.rs).
+  #[cfg(not(target_os = "ios"))]
   configure_opengl(&video, config.backbuffer_samples);
 
   let logical = (config.width, config.height);
   let content_scale = if interactive { primary_content_scale(&video) } else { 0.0 };
   let units = if interactive { start_units(logical, driver, content_scale) } else { logical };
   let mut builder = video.window(config.title, units.0, units.1);
-  builder.opengl().position_centered().high_pixel_density();
+  graphics_backend(&mut builder);
+  builder.position_centered().high_pixel_density();
   // A headless window is hidden and fixed-size: keeping it non-resizable
   // stops the compositor from negotiating a different surface size on a
   // scaled display, which would diverge from the requested dimensions.
@@ -115,6 +119,20 @@ fn open_gl(sdl: &sdl3::Sdl, config: &WindowConfig<'_>, interactive: bool) -> Res
     check_start_size(&mut window, logical, units, driver, start_factor(driver, content_scale));
   }
   Ok(window)
+}
+
+/// Mark the window `builder` makes for the graphics backend its GL surface
+/// is created on: SDL's OpenGL (EGL) everywhere but iOS. SDL's UIKit driver
+/// has no EGL, and a window with no graphics flag there gets its EAGL one
+/// by default, so an iOS window is a Metal one and the GL surface is ANGLE's
+/// on its Metal view (gl_surface/metal_surface.rs). Call it before any
+/// other flag is set on the builder: the iOS half replaces the flags.
+pub(super) fn graphics_backend(builder: &mut sdl3::video::WindowBuilder) {
+  #[cfg(not(target_os = "ios"))]
+  builder.opengl();
+  // The flag fits the builder's 32 bits (SDL_WINDOW_METAL is bit 29).
+  #[cfg(target_os = "ios")]
+  builder.set_window_flags(sdl3::sys::video::SDL_WINDOW_METAL.0 as u32);
 }
 
 // The primary display's content scale, the one scale there is before a
@@ -252,8 +270,10 @@ fn drop_window_multisampling(video: &sdl3::VideoSubsystem) -> bool {
 }
 
 /// Must be called before window creation so SDL selects ANGLE (EGL) on macOS.
+/// Not on iOS, where SDL creates no GL context (see `graphics_backend`).
 /// `samples` is the multisample count asked for on the window backbuffer
 /// where the platform honors it (Android; see below), 0 for single-sample.
+#[cfg(not(target_os = "ios"))]
 fn configure_opengl(video: &sdl3::VideoSubsystem, samples: u32) {
   #[cfg(any(target_os = "windows", target_os = "macos"))]
   pin_gl_libraries();

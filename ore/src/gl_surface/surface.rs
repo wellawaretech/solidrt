@@ -1,6 +1,8 @@
 //! The GL surface: a `Send` handle onto the window's GL context for the
 //! thread that draws, and the context's creation on the main thread (with
-//! reset notification where EGL grants it).
+//! reset notification where EGL grants it). The SDL path: every platform
+//! but iOS, where SDL has no EGL and `metal_surface.rs` holds the same
+//! contract over ANGLE's own EGL.
 //!
 //! Thread rule: `create_context` runs on the main thread (SDL creates and
 //! destroys GL contexts there, `crate::window::Window` owns them); every
@@ -15,13 +17,7 @@ use sdl3::sys::video::{
   SDL_GL_MakeCurrent, SDL_GL_SetSwapInterval, SDL_GL_SwapWindow, SDL_Window,
 };
 
-use super::DeviceProbe;
-
-/// The swap interval for window presents: 1 everywhere. The blocking swap
-/// is the frame pacer on desktop and the stock EGL sync path on Android;
-/// async mode (0) was measured no better on the 2017 MediaTek TV during the
-/// swap-latency investigation (okf/backlog/android-surface-swap-latency.md).
-const WINDOW_SWAP_INTERVAL: i32 = 1;
+use super::{DeviceProbe, WINDOW_SWAP_INTERVAL};
 
 /// A Send handle onto a window's GL context for the thread that draws:
 /// make-current, swap, proc address. Non-owning: the Window owns the
@@ -198,4 +194,38 @@ pub(crate) fn create_context(window: &sdl3::video::Window) -> Result<sdl3::video
     }
   }
   window.gl_create_context().map_err(|e| format!("Failed to create GL context: {e}"))
+}
+
+/// The window's GL context as the window owns it: SDL's, destroyed when it
+/// drops.
+pub(crate) type Context = sdl3::video::GLContext;
+
+/// Release `context` from the calling (main) thread and hand out a surface
+/// onto it for the drawing thread; the error is SDL's.
+pub(crate) fn release_for_drawing(window: &sdl3::video::Window, context: &Context) -> Result<GlSurface, String> {
+  let window = window.raw();
+  // SAFETY: a live window; a null context unbinds this thread.
+  if !unsafe { SDL_GL_MakeCurrent(window, std::ptr::null_mut()) } {
+    return Err(crate::sdl_error());
+  }
+  // SAFETY: the raw handle is only read here; the Window keeps the
+  // context alive for every use of the surface (see GlSurface).
+  Ok(GlSurface::new(window, unsafe { context.raw() }))
+}
+
+/// Let go of a context lost to a reset, which its thread released. It is
+/// destroyed only when the window goes with it (`with_window`):
+/// SDL_GL_DestroyContext on a context another thread released faults
+/// inside the NVIDIA proprietary driver under Wayland (measured, okf/done/
+/// context-recovery-nvidia-wayland.md), so on the same-window path the
+/// handle is forgotten instead. What leaks is the driver's bookkeeping of
+/// one dead context per loss; its GL objects died with the reset. With the
+/// window the destroy was measured safe (ANGLE), and the window's
+/// destruction terminates the display anyway.
+pub(crate) fn discard_lost(context: Context, with_window: bool) {
+  if with_window {
+    drop(context);
+  } else {
+    std::mem::forget(context);
+  }
 }

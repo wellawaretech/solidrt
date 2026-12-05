@@ -8,7 +8,7 @@ edition = "2021"
 # its GL surface, the system theme, the file dialogs, the cursor and text
 # input types, the GL library path). Enabled by alloy, flux's gui and lattice;
 # headless flux leaves it out.
-window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:windows", "dep:libloading"]
+window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:windows", "dep:libloading", "dep:khronos-egl"]
 
 # SDL, built from source as alloy builds it: per target, the same pin and
 # features, so the two crates unify on one SDL in a GUI build.
@@ -51,6 +51,14 @@ objc2-av-foundation = { version = "=0.3.2", default-features = false, features =
 
 [target.'cfg(target_os = "ios")'.dependencies]
 sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+# EGL on ANGLE for the iOS GL surface (src/gl_surface/metal_surface.rs):
+# SDL's UIKit driver has no EGL, so ore loads ANGLE's libEGL from the
+# bundle's Frameworks/ and creates the display, the surface on the window's
+# Metal layer and the context itself. The safe EGL binding alloy already
+# pins for its headless context, with the same features, so the unified
+# build compiles no extra crate; `dynamic` loads the library at run time,
+# so the build needs no ANGLE.
+khronos-egl = { version = "=6.0.0", default-features = false, features = ["dynamic", "1_5"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }

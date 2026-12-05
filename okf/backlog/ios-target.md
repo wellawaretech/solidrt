@@ -27,6 +27,15 @@ deprecated, and it puts a second GL implementation under the one contract
 ([graphics-backend-strategy](../notes/graphics-backend-strategy.md)). So iOS
 uses ANGLE on Metal, as macOS does, and ore makes the EGL surface itself.
 
+SDL tracks the gap in two open issues, both on its 3.x milestone with no
+pull request: libsdl-org/SDL#8292 (ANGLE for iOS, 2023) and #15310 (proper
+ANGLE support on iOS, 2026, "feel free to create a PR"). Others work around
+it the way ore does: Kivy (kivy/kivy#8534) and a public SDL3 example create
+the window without the OpenGL flag, take SDL's Metal view and hand its layer
+to ANGLE's EGL. If SDL ships EGL on UIKit, `metal_surface.rs` goes and iOS
+takes the SDL path. SDL accepts no AI-written contributions, so a patch for
+it is the maintainer's own.
+
 ## Done looks like
 
 - `make ios-client` builds the dev client for the simulator or a device and
@@ -98,23 +107,30 @@ backend only, for device and simulator, packaged as an xcframework of
 
 ### 3. The GL surface on iOS (ore)
 
-- `SDL_Metal_CreateView` on the window gives a `CAMetalLayer`. ANGLE's
-  Metal backend takes it as the `EGLNativeWindowType`: an
+Done; see Findings.
+
+- The window is a Metal one (`SDL_WINDOW_METAL`, set explicitly: with no
+  graphics flag SDL gives an iOS window its EAGL one). `SDL_Metal_CreateView`
+  gives the window a UIView, and `SDL_Metal_GetLayer` its `CAMetalLayer`.
+  ANGLE's Metal backend takes the layer as the `EGLNativeWindowType`: an
   `EGL_PLATFORM_ANGLE_ANGLE` display with the Metal type, then
   `eglCreateWindowSurface` and an ES 3 context. ore owns this path on iOS
-  in place of `SDL_GL_CreateContext`; `GlSurface` above it keeps its shape.
-- The context is still released for the raster thread, as on every other
-  platform.
-- Pacing: the macOS swap pacer is CVDisplayLink
-  (`ore/src/gl_surface/display_link.rs`), because the ANGLE-Metal swap does
-  not block. Measure whether it blocks on iOS. If it does not, the iOS pacer
-  is CADisplayLink. The display vsync source (`ore/src/display_vsync.rs`,
-  Android-only today) gets the same CADisplayLink.
-- Library lookup: `lattice/src/gl_libs.rs` and `ore/src/window/open.rs`
-  look for ANGLE beside the executable on macOS. On iOS it is in the
-  bundle's `Frameworks/`.
-- `ore/src/threads.rs`: the QoS classes are gated `macos`; iOS uses the
-  same ones.
+  in place of `SDL_GL_CreateContext` (`ore/src/gl_surface/metal_surface.rs`);
+  `GlSurface` above it keeps its shape.
+- The context is created on the main thread and bound by the raster thread
+  alone, as on every other platform.
+- Pacing: `eglSwapInterval` does nothing in ANGLE's Metal backend on iOS
+  and the swap does not wait; the wait is where ANGLE takes the layer's
+  next drawable, at the first draw of the frame after. The loop cannot
+  outrun the display, so the first version has no pacer. Step 4's first
+  run reads the presented frame rate and the swap call's duration on an
+  animating app. If latency or cadence is off, the pacer is CADisplayLink,
+  and the display vsync source (`ore/src/display_vsync.rs`, Android-only
+  today) gets the same CADisplayLink.
+- Library lookup: ore loads ANGLE's libEGL itself, from the bundle's
+  `Frameworks/`. `lattice/src/gl_libs.rs` and the SDL library hints are
+  not used on iOS.
+- `ore/src/threads.rs`: iOS takes the QoS classes macOS takes.
 
 ### 4. Entry and bundle
 
@@ -192,6 +208,10 @@ the app contract is reconsidered only with that evidence in hand.
 
 - How the dev player reaches developers: each builds and signs their own,
   or we publish one through TestFlight.
+- Whether macOS, and Windows, move onto ore's own ANGLE path later (ore
+  loads EGL and makes the display, the surface and the context, as on
+  iOS), once the iOS path has proven itself. It would drop SDL's EGL
+  loader, the library path hints and the attribute callback there.
 
 ## Findings
 
@@ -225,3 +245,72 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   27's strip leaves proc-macro dylibs rustc cannot load (E0463), as the
   release profile note in `.cargo/config.toml` describes. Keep
   `build-override` unstripped.
+
+### Step 2, 2026-12-05 (ANGLE, built by hand on the Apple Silicon Mac)
+
+- The revision is the one macOS ships: Electron v43.8.0 is Chromium
+  150.0.7871.250, whose DEPS pins ANGLE `c5bf49e78850a5335a8fa2a7bfb53b559fbfc927`.
+  The iOS pin follows `ELECTRON_VERSION` in `lattice/Makefile.darwin`.
+- The checkout: ANGLE at that revision, `scripts/bootstrap.py`,
+  `target_os = ['ios']` in its `.gclient`, `gclient sync --no-history
+  --shallow`. It takes 12 GB; VK-GL-CTS, dawn and SwiftShader (4.5 GB) are
+  not built.
+- The gn args: `target_os = "ios"`, `target_cpu = "arm64"`,
+  `target_environment = "simulator"` or `"device"`,
+  `ios_deployment_target = "17.0"`, `ios_enable_code_signing = false`,
+  `is_debug = false`, `is_component_build = false`, `symbol_level = 0`,
+  `angle_enable_metal = true`, and `angle_enable_gl`, `angle_enable_vulkan`,
+  `angle_enable_swiftshader`, `angle_enable_null`, `angle_build_tests`,
+  `angle_has_rapidjson`, `treat_warnings_as_errors`, `use_remoteexec` all
+  false. The targets are `libEGL_framework` and `libGLESv2_framework`; a
+  clean build takes 4 minutes and 80 MB. libGLESv2 is 11 MB (simulator) and
+  12 MB (device), libEGL 100 KB.
+- The device build needs `use_lld = false`. The iOS 27 device SDK's .tbd
+  stubs list only `arm64e-ios` and `arm64e.x1-ios`, and Chromium's lld
+  refuses the `.x1` architecture ("malformed file"); Apple's linker reads
+  them. The simulator SDK still lists `arm64-ios-simulator`.
+- libEGL does not link libGLESv2; it loads
+  `<executable dir>/Frameworks/libGLESv2.framework/libGLESv2` at the first
+  EGL call (`OpenSystemLibraryAndGetError`, the iOS branch). The bundle
+  layout of step 4 must match it.
+- A probe (`xcrun simctl spawn` of a bare executable with `Frameworks/`
+  beside it, no bundle) on an iOS 27 iPhone simulator: EGL 1.5 on the Metal
+  platform type, an ES 3 context on a pbuffer, a clear read back exactly.
+  `GL_VERSION` is `OpenGL ES 3.0 (ANGLE 2.1.1 git hash: c5bf49e78850)`, the
+  renderer `ANGLE Metal Renderer: Apple iOS simulator GPU`. ES 3.0 is the
+  same ceiling as ANGLE's Metal backend on macOS.
+
+### Step 3, 2026-12-05 (ore's GL surface over ANGLE's EGL)
+
+- EGL goes through khronos-egl, the binding alloy already pins, loaded at
+  run time from `<executable dir>/Frameworks/libEGL.framework/libEGL`.
+  Nothing links ANGLE, so the build needs none.
+- The sdl3 crate's Metal view builder is macOS-only and hides the view, so
+  the view goes through `sdl3::sys::metal`.
+- khronos-egl's error text for a lost context does not hold
+  `EGL_CONTEXT_LOST`, which alloy tells a loss by. ore words its own EGL
+  failures the way SDL does, with the error's name
+  (`ore/src/gl_surface/egl_error.rs`).
+- A context loss: `RECOVERY_RECREATES_WINDOW` stays false on iOS. ore
+  destroys the surface and the context, terminates its own display and
+  makes all three anew, with a new Metal view on the same window. At the
+  process end nothing of EGL is destroyed; only the Metal view goes.
+- alloy's own EGL lookup (`egl_headless::load_egl`: buffer age, the Android
+  frame timestamps, the surface's sample count) finds no library on iOS
+  and reports so. ANGLE's Metal backend has no buffer age, so nothing is
+  lost.
+- An ore test (`ore/src/tests/gl_surface.rs`) loads ANGLE, opens the Metal
+  display, takes the window config, creates the context with reset
+  notification (granted), binds it without a surface and reads
+  `GL_VERSION` through `eglGetProcAddress`. It runs as a bare executable:
+  `cargo test -p ore --features window --target aarch64-apple-ios-sim
+  --no-run`, the binary beside a `Frameworks/` folder, `xcrun simctl
+  spawn`. This is the first iOS link of ore: it links, so the builtins
+  archive answers `___isPlatformVersionAtLeast` there too.
+- The first run of that test after the simulator booted took 60 s inside
+  the test; every later run took about a second. Not explained.
+- Left for step 4's launch: the Metal window and its view under
+  `UIApplicationMain`, `eglCreateWindowSurface` on the layer, the picture,
+  the size after a rotation (SDL and ANGLE both set the layer's drawable
+  size), touch through the Metal view, the pacing read, and the recovery
+  (`GL_CHROMIUM_lose_context`).

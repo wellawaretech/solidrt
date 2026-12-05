@@ -51,7 +51,9 @@ Entry shape: `source | path | symptom | GPUs | upstream's answer`.
 What we use, and where. "Not used yet" names what a step may add.
 
 - **context**: GLES 3.0 context through SDL and EGL (`ore/src/window/open.rs`,
-  `alloy/src/gl/context.rs`); robustness and reset status
+  `alloy/src/gl/context.rs`), and on iOS through ANGLE's EGL on a Metal
+  layer, which ore drives itself (`ore/src/gl_surface/metal_surface.rs`);
+  robustness and reset status
   (`alloy/src/gl/robustness.rs`, `EXT/KHR_robustness`,
   `EGL_EXT_create_context_robustness`); `GL_CHROMIUM_lose_context`;
   `EGL_KHR_surfaceless_context` and EGL device enumeration for headless
@@ -179,7 +181,9 @@ What we use, and where. "Not used yet" names what a step may add.
   (okf/backlog/angle-present-fence-pacing.md).
 - ours | present | `eglSwapInterval(1)` does not block the swap, and SDL's
   macOS swap wait covers only CGL | ANGLE over Metal |
-  open (okf/upstream/sdl-macos-egl-swap-unpaced-on-angle.md).
+  open (okf/upstream/sdl-macos-egl-swap-unpaced-on-angle.md). On iOS the
+  swap interval is a no-op in ANGLE and the wait is at the next drawable;
+  no pacer there yet (`ore/src/gl_surface/metal_surface.rs`).
 - ours | threads | Textures shared across contexts black the window, and a
   teardown racing a GL call crashes | ANGLE over D3D11 | one context on the
   raster thread (`alloy/src/raster/mod.rs`;

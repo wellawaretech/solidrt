@@ -5,6 +5,8 @@ mod clipboard;
 #[cfg(feature = "window")]
 mod dialog;
 mod folders;
+#[cfg(feature = "window")]
+mod gl_surface;
 mod haptics;
 mod input;
 mod link;
