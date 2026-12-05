@@ -42,8 +42,9 @@ pub(crate) type Egl = egl::DynamicInstance<egl::EGL1_5>;
 
 /// Where ANGLE's libEGL sits, from the executable's folder: a framework in
 /// the app bundle. libEGL loads libGLESv2 itself, from the framework beside
-/// it.
-const EGL_FRAMEWORK_BINARY: &str = "Frameworks/libEGL.framework/libEGL";
+/// it. Public for alloy's own EGL queries (buffer age, the surface's sample
+/// count), which must load the same library.
+pub const EGL_FRAMEWORK_BINARY: &str = "Frameworks/libEGL.framework/libEGL";
 
 // EGL_ANGLE_platform_angle and EGL_ANGLE_platform_angle_metal
 // (EGL/eglext_angle.h): the platform of an ANGLE display, the attribute

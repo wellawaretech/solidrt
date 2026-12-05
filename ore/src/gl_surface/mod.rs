@@ -34,9 +34,9 @@ mod surface;
 
 pub use device_loss::DeviceProbe;
 #[cfg(target_os = "ios")]
-pub use metal_surface::GlSurface;
-#[cfg(target_os = "ios")]
 pub(crate) use metal_surface::{create_context, discard_lost, release_for_drawing, Context};
+#[cfg(target_os = "ios")]
+pub use metal_surface::{GlSurface, EGL_FRAMEWORK_BINARY};
 #[cfg(not(target_os = "ios"))]
 pub use surface::GlSurface;
 #[cfg(not(target_os = "ios"))]

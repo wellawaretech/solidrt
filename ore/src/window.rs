@@ -213,8 +213,11 @@ impl Window {
     self.video.current_video_driver().to_string()
   }
 
-  /// The window's size in logical points (SDL_GetWindowSize; see
-  /// `safe_area` for the one platform where SDL's units differ).
+  /// The window's size in SDL window units (SDL_GetWindowSize): logical
+  /// points on macOS, iOS and Wayland, physical pixels on X11, Windows and
+  /// Android (the `window_units` formula; see `safe_area` for the Android
+  /// case). The layout's logical points are `size_in_pixels` over
+  /// `display_scale`.
   pub fn size(&self) -> (u32, u32) {
     self.held().size()
   }

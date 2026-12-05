@@ -41,24 +41,37 @@ const GLES_LIB: &[&str] = &["libGLESv2.dll"];
 const EGL_LIB: &[&str] = &["libEGL.dylib"];
 #[cfg(target_os = "macos")]
 const GLES_LIB: &[&str] = &["libGLESv2.dylib"];
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+// iOS: the ANGLE framework in the app bundle that ore's GL surface loaded,
+// found beside the executable. No GLES library: ANGLE resolves every entry
+// point through eglGetProcAddress (libEGL loads its libGLESv2 itself).
+#[cfg(target_os = "ios")]
+const EGL_LIB: &[&str] = &[ore::gl_surface::EGL_FRAMEWORK_BINARY];
+#[cfg(target_os = "ios")]
+const GLES_LIB: &[&str] = &[];
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
 const EGL_LIB: &[&str] = &["libEGL.so.1", "libEGL.so"];
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
 const GLES_LIB: &[&str] = &["libGLESv2.so.2", "libGLESv2.so"];
 
 // The candidate paths for a library: next to the executable first (where the
-// packaged ANGLE lives), then the loader's own search.
+// packaged ANGLE lives), then the loader's own search. A name with a
+// directory in it (a framework in an app bundle) has one place only, beside
+// the executable, and is listed there whether or not it exists, so a
+// failure names the absolute path that was tried.
 fn library_candidates(names: &[&str]) -> Vec<std::path::PathBuf> {
   let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
   let mut out = Vec::new();
   for name in names {
+    let in_bundle = std::path::Path::new(name).parent().is_some_and(|dir| !dir.as_os_str().is_empty());
     if let Some(dir) = &exe_dir {
       let local = dir.join(name);
-      if local.exists() {
+      if in_bundle || local.exists() {
         out.push(local);
       }
     }
-    out.push(std::path::PathBuf::from(name));
+    if !in_bundle {
+      out.push(std::path::PathBuf::from(name));
+    }
   }
   out
 }

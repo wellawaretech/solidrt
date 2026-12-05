@@ -179,9 +179,8 @@ Done for the simulator; see Findings.
 
 - `ci.yml`: `build-ios` builds both SDKs and assembles the bundle; the
   simulator leg boots a simulator, installs and launches the client, and
-  reads its log for the first frame. Whether the hosted runners give the
-  simulator Metal is not known, so the launch does not fail the job yet.
-  If they do not, the launch goes and the job stops at the bundle.
+  reads its log for the first frame. Done; the hosted runner's simulator
+  has Metal, so a launch with no first frame fails the job (see Findings).
 - `release.yml`: a `build-ios` job that stages an unsigned
   `packages/ios-arm64` (the runtime and the ANGLE xcframework), beside
   `build-darwin`. The release signs nothing. An app developer signs with
@@ -344,12 +343,9 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   (sha256 `2e8c1cab41176c88d65625bfbd88e9d17eb3d0aef44a77e3370d08d578f3e794`).
   The client launched on the Mac with that zip reaches its first frame
   (1206x2622, the player's home screen).
-- Still open: whether the runner's simulator has Metal (the `build-ios`
-  job's launch step reports it in the run's summary).
-- On iOS, alloy logs "Partial repaint off: libEGL not loadable
-  (libEGL.so ...)": its buffer-age query loads libEGL by the Linux name.
-  Harmless, since ANGLE's Metal backend has no buffer age, but the line
-  misleads; the query should skip iOS or ask ore's loaded EGL.
+- On iOS, alloy logged "Partial repaint off: libEGL not loadable
+  (libEGL.so ...)": its own EGL lookup used the Linux name. It now loads
+  the framework ore loads (`ore::gl_surface::EGL_FRAMEWORK_BINARY`).
 
 ### Step 3, 2026-12-05 (ore's GL surface over ANGLE's EGL)
 
@@ -367,9 +363,8 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   makes all three anew, with a new Metal view on the same window. At the
   process end nothing of EGL is destroyed; only the Metal view goes.
 - alloy's own EGL lookup (`egl_headless::load_egl`: buffer age, the Android
-  frame timestamps, the surface's sample count) finds no library on iOS
-  and reports so. ANGLE's Metal backend has no buffer age, so nothing is
-  lost.
+  frame timestamps, the surface's sample count) found no library on iOS.
+  It now takes ANGLE's framework from the bundle, the library ore loaded.
 - An ore test (`ore/src/tests/gl_surface.rs`) loads ANGLE, opens the Metal
   display, takes the window config, creates the context with reset
   notification (granted), binds it without a surface and reads
@@ -420,3 +415,15 @@ another machine behind an ssh reverse tunnel.
 - Not run: rotation, and touch through the Metal view. `simctl` has no
   command for either, and Simulator.app cannot be driven without a login
   session of the build user.
+
+### Step 5, 2026-12-05 (the `build-ios` job on the macos-15 runner)
+
+- The first run (CI run 47560991676, Xcode 26.3, an iPhone 17 simulator on
+  iOS 26.2) built both SDKs and launched the debug client: EGL 1.5 on
+  ANGLE's Metal backend, `ANGLE Metal Renderer: Apple iOS simulator GPU`,
+  the first frame at 1206x2622 about 12 s after the start, the player's
+  home screen in the screenshot. The hosted runner's simulator has Metal,
+  so the launch step now fails the job.
+- ore's window line printed the size asked for (1280x720) as the window's.
+  A UIKit window fills the screen; the line now gives both what was asked
+  and what the window got.

@@ -396,9 +396,9 @@ jobs:
   # The simulator leg then boots a simulator and launches the client there,
   # with no dev server: the player's home screen. The log lines of ore's EGL
   # display, alloy's GPU and the first frame size say that ANGLE's Metal
-  # back end works on this runner. The launch does not fail the job yet
-  # (continue-on-error): whether the hosted runners give the simulator Metal
-  # is what the first runs find out, and the summary carries the answer.
+  # back end works on this runner (it does: the runner's simulator has
+  # Metal). A launch that reaches no first frame fails the job; the summary
+  # carries the log lines, and the log and a screenshot are uploaded.
   build-ios:
     name: build-ios (${{ matrix.sdk }})
     runs-on: macos-15
@@ -444,7 +444,6 @@ jobs:
       - name: Boot a simulator
         if: matrix.sdk == 'simulator'
         id: simulator
-        continue-on-error: true
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -457,13 +456,13 @@ jobs:
             xcrun simctl list devices available
             exit 1
           fi
-          xcrun simctl boot "$UDID"
+          # bootstatus -b boots the simulator when it is not booted yet and
+          # waits for it; a plain boot fails on one that is already booted.
           xcrun simctl bootstatus "$UDID" -b
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
       - name: Launch the client in the simulator
-        if: matrix.sdk == 'simulator' && steps.simulator.outcome == 'success'
-        continue-on-error: true
+        if: matrix.sdk == 'simulator'
         timeout-minutes: 10
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
@@ -473,13 +472,18 @@ jobs:
           set -uo pipefail
           make -C lattice ios-run IOS_SDK=simulator PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios" \
             IOS_DEVICE="$UDID" IOS_DEV_SERVER= IOS_LOG="$LOG" || exit 1
+          # Wait for the first frame, or for a panic (no frame is coming) or
+          # the deadline.
           deadline=$((SECONDS + IOS_LAUNCH_DEADLINE_S))
-          until grep -q '\[alloy\] frame size' "$LOG" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; do
+          until grep -qE '\[alloy\] frame size|panicked' "$LOG" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; do
             sleep "$IOS_LAUNCH_POLL_S"
           done
           sleep "$IOS_SCREENSHOT_DELAY_S"
           xcrun simctl io "$UDID" screenshot "$SCREENSHOT" || true
           verdict="No: the client reported no frame within $IOS_LAUNCH_DEADLINE_S s"
+          if grep -q 'panicked' "$LOG" 2>/dev/null; then
+            verdict="No: the client panicked before its first frame"
+          fi
           if grep -q '\[alloy\] GPU ready' "$LOG" && grep -q '\[alloy\] frame size' "$LOG"; then
             verdict="Yes: the client reached its first frame on ANGLE's Metal back end"
           fi

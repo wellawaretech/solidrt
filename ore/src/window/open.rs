@@ -159,6 +159,11 @@ fn check_start_size(window: &mut Window, logical: (u32, u32), units: (u32, u32),
   let pixel_density = window.held().pixel_density();
   let actual = window_factor(display_scale, pixel_density);
   let actual_units = window_units(logical, display_scale, pixel_density);
+  // What the window came up as, read before any correction: a resize
+  // applies when the compositor acks it, so a size read right after
+  // set_size is still the old one. A mobile window fills the screen, and a
+  // compositor may maximize a desktop one.
+  let (got, got_pixels) = (window.size(), window.size_in_pixels());
   if actual_units != units {
     log::warn!(
       "[ore] window start size: the {driver} driver's window factor is {actual}, not the estimated {estimated}; resizing"
@@ -171,11 +176,15 @@ fn check_start_size(window: &mut Window, logical: (u32, u32), units: (u32, u32),
     }
   }
   log::info!(
-    "[ore] window: {}x{} logical points, {}x{} units (factor {actual} on {driver})",
+    "[ore] window: asked {}x{} logical points ({}x{} units), got {}x{} units, {}x{} pixels (factor {actual} on {driver})",
     logical.0,
     logical.1,
     actual_units.0,
-    actual_units.1
+    actual_units.1,
+    got.0,
+    got.1,
+    got_pixels.0,
+    got_pixels.1
   );
 }
 
