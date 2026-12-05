@@ -384,13 +384,21 @@ jobs:
         working-directory: ${{ runner.temp }}/scaffold-app
         run: bun "$CHECKOUT/packages/cli/src/main.ts" test tests/runtime.test.tsx
 
-  # iOS (okf/backlog/ios-target.md): the dev client's executable builds and
-  # links for the simulator and for a device, through the goal a developer
-  # runs. The goal carries the iOS environment (runtime.mk, IOS_ENV) and
-  # adds the rust target, so a checkout that never builds iOS does not
-  # fetch its std. No app bundle and no launch here: the bundle needs
-  # ANGLE's frameworks, which are not packaged yet. A debug build: nothing
-  # runs it. The target dir is the checkout's, where the cache looks.
+  # iOS (okf/backlog/ios-target.md): the dev client builds and links for the
+  # simulator and for a device, and its app bundle is assembled, through the
+  # goals a developer runs. The goal carries the iOS environment (runtime.mk,
+  # IOS_ENV) and adds the rust target, so a checkout that never builds iOS
+  # does not fetch its std; ANGLE's frameworks come from the release asset
+  # (Makefile.ios, angle-ios). A debug build: the launch below checks that it
+  # comes up, not how fast. The target dir is the checkout's, where the cache
+  # looks.
+  #
+  # The simulator leg then boots a simulator and launches the client there,
+  # with no dev server: the player's home screen. The log lines of ore's EGL
+  # display, alloy's GPU and the first frame size say that ANGLE's Metal
+  # back end works on this runner. The launch does not fail the job yet
+  # (continue-on-error): whether the hosted runners give the simulator Metal
+  # is what the first runs find out, and the summary carries the answer.
   build-ios:
     name: build-ios (${{ matrix.sdk }})
     runs-on: macos-15
@@ -399,6 +407,20 @@ jobs:
       fail-fast: false
       matrix:
         sdk: [simulator, device]
+    env:
+      # The Xcode of the build, the one ANGLE's frameworks are built with
+      # (angle.yml), and a simulator of that Xcode's iOS.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      IOS_SIM_RUNTIME: iOS-26-2
+      IOS_SIM_DEVICE: iPhone 17
+      # How long the launched client gets to report its first frame size. A
+      # first launch after a boot spends several seconds in ANGLE's display.
+      IOS_LAUNCH_DEADLINE_S: 180
+      # The pause between two reads of the client's log.
+      IOS_LAUNCH_POLL_S: 2
+      # The time the first frames get to reach the screen before the
+      # screenshot.
+      IOS_SCREENSHOT_DELAY_S: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -406,16 +428,82 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
+      # Keyed by the Xcode too: the C objects in the target dir are built
+      # against its SDK, and cargo does not see an SDK change.
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: build-ios-${{ matrix.sdk }}
+          key: build-ios-xcode-26.3-${{ matrix.sdk }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - uses: ./.github/actions/js-install
 
-      - name: Build the iOS client
-        run: make -C lattice ios-client IOS_SDK=${{ matrix.sdk }} PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
+      - name: Build the iOS client and its app bundle
+        run: make -C lattice ios-app IOS_SDK=${{ matrix.sdk }} PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
+
+      - name: Boot a simulator
+        if: matrix.sdk == 'simulator'
+        id: simulator
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available --json \
+            | jq -r --arg runtime "$IOS_SIM_RUNTIME" --arg name "$IOS_SIM_DEVICE" \
+              '.devices | to_entries[] | select(.key | endswith($runtime)) | .value[] | select(.name == $name) | .udid' \
+            | head -n 1)
+          if [ -z "$UDID" ]; then
+            echo "::error::No $IOS_SIM_DEVICE simulator on $IOS_SIM_RUNTIME"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Launch the client in the simulator
+        if: matrix.sdk == 'simulator' && steps.simulator.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          LOG: ${{ runner.temp }}/ios-client.log
+          SCREENSHOT: ${{ runner.temp }}/ios-simulator.png
+        run: |
+          set -uo pipefail
+          make -C lattice ios-run IOS_SDK=simulator PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios" \
+            IOS_DEVICE="$UDID" IOS_DEV_SERVER= IOS_LOG="$LOG" || exit 1
+          deadline=$((SECONDS + IOS_LAUNCH_DEADLINE_S))
+          until grep -q '\[alloy\] frame size' "$LOG" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; do
+            sleep "$IOS_LAUNCH_POLL_S"
+          done
+          sleep "$IOS_SCREENSHOT_DELAY_S"
+          xcrun simctl io "$UDID" screenshot "$SCREENSHOT" || true
+          verdict="No: the client reported no frame within $IOS_LAUNCH_DEADLINE_S s"
+          if grep -q '\[alloy\] GPU ready' "$LOG" && grep -q '\[alloy\] frame size' "$LOG"; then
+            verdict="Yes: the client reached its first frame on ANGLE's Metal back end"
+          fi
+          {
+            echo "### ANGLE on Metal in this runner's iOS simulator"
+            echo
+            echo "$verdict"
+            echo
+            echo '```'
+            grep -E '\[ore\] EGL|\[alloy\] GPU ready|\[alloy\] frame size|EGL_|[Ee]rror|panicked' "$LOG" || echo "(no such line in the client's log)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$verdict"
+          case "$verdict" in Yes*) exit 0 ;; *) exit 1 ;; esac
+
+      - name: Upload the client's log and the screenshot
+        if: always() && matrix.sdk == 'simulator'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-launch
+          path: |
+            ${{ runner.temp }}/ios-client.log
+            ${{ runner.temp }}/ios-simulator.png
+          if-no-files-found: ignore
 
   types:
     runs-on: ubuntu-24.04

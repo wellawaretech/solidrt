@@ -98,13 +98,32 @@ do not ship iOS. Google's ANGLE builds for iOS with gn and ninja: the Metal
 backend only, for device and simulator, packaged as an xcframework of
 `libEGL` and `libGLESv2`.
 
-- A separate workflow builds it, pinned to an ANGLE revision, and keeps the
-  result as a release asset. It does not run on every CI build.
-- `lattice/Makefile.ios` fetches that asset with a version stamp, the way
-  `angle-darwin` fetches Electron's zip.
-- `scripts/build-third-party-notices.ts`: the ANGLE `only` predicate covers
-  `apple`, which already matches the iOS triples. Confirm that the notice
-  ships.
+Done up to the first workflow run; see Findings.
+
+- A separate workflow (`.github/workflows/angle.yml`, started by hand)
+  builds it with `scripts/build-angle.sh ios` and keeps the zip
+  `angle-ios-<revision, 12 characters>.zip` as an asset of the release
+  `angle-<revision, 12 characters>`, behind the `angle` environment's
+  approval. It does not run on every CI build. Neither the workflow nor
+  the script is iOS's alone: the release is per ANGLE revision with one
+  asset per platform, and a platform that stops taking Electron's ANGLE
+  is another leg and another branch of the script.
+- The pin is `ANGLE_REVISION` beside `ELECTRON_VERSION` in
+  `lattice/Makefile`, where every platform's Makefile reads both (they
+  were defined in Makefile.darwin and Makefile.windows each). The workflow
+  looks the revision up from the Electron version and fails a push where
+  the two disagree.
+- `lattice/Makefile.ios` fetches that asset with a stamp and a checksum
+  (`angle-ios`), the way `angle-darwin` fetches Electron's zip.
+  `IOS_ANGLE_DIR` stays as the override for an ANGLE built by hand.
+- The zip holds a framework pair per SDK (`simulator/`, `device/`), not an
+  xcframework: the bundle is made by make, which copies one SDK's pair. An
+  xcframework can be made from the same pairs when an Xcode project needs
+  one.
+- `scripts/build-third-party-notices.ts`: the ANGLE row covers the iOS
+  triples, and the libraries ANGLE links in statically have rows of their
+  own, on every platform that ships ANGLE. No iOS goal stages the notices
+  yet; that comes with step 5's release job.
 
 ### 3. The GL surface on iOS (ore)
 
@@ -158,10 +177,11 @@ Done for the simulator; see Findings.
 
 ### 5. CI
 
-- `ci.yml`: a `macos-15` job that builds the simulator target, boots a
-  simulator, installs and launches the client. Whether the hosted runners
-  give the simulator Metal is not known. If they do not, the job builds and
-  does not launch.
+- `ci.yml`: `build-ios` builds both SDKs and assembles the bundle; the
+  simulator leg boots a simulator, installs and launches the client, and
+  reads its log for the first frame. Whether the hosted runners give the
+  simulator Metal is not known, so the launch does not fail the job yet.
+  If they do not, the launch goes and the job stops at the bundle.
 - `release.yml`: a `build-ios` job that stages an unsigned
   `packages/ios-arm64` (the runtime and the ANGLE xcframework), beside
   `build-darwin`. The release signs nothing. An app developer signs with
@@ -265,7 +285,7 @@ netdev and rquickjs's bindgen all build for iOS as they are.
 
 - The revision is the one macOS ships: Electron v43.8.0 is Chromium
   150.0.7871.250, whose DEPS pins ANGLE `c5bf49e78850a5335a8fa2a7bfb53b559fbfc927`.
-  The iOS pin follows `ELECTRON_VERSION` in `lattice/Makefile.darwin`.
+  The iOS pin follows `ELECTRON_VERSION` (now in `lattice/Makefile`).
 - The checkout: ANGLE at that revision, `scripts/bootstrap.py`,
   `target_os = ['ios']` in its `.gclient`, `gclient sync --no-history
   --shallow`. It takes 12 GB; VK-GL-CTS, dawn and SwiftShader (4.5 GB) are
@@ -294,6 +314,42 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   `GL_VERSION` is `OpenGL ES 3.0 (ANGLE 2.1.1 git hash: c5bf49e78850)`, the
   renderer `ANGLE Metal Renderer: Apple iOS simulator GPU`. ES 3.0 is the
   same ceiling as ANGLE's Metal backend on macOS.
+
+### Step 2, 2026-12-05 (the workflow's recipe, run on the same Mac)
+
+- The hand-built libGLESv2 above held ANGLE's WebGPU back end and dawn:
+  `angle_enable_wgpu` is on by default. With `angle_enable_wgpu = false`
+  libGLESv2 is 5.6 MB (simulator) and 5.9 MB (device), and gn no longer
+  reads `third_party/dawn`. Without that argument gn fails once dawn is
+  gone from the checkout.
+- The checkout the build needs is 4.7 GB, not 12: `custom_deps` drops
+  VK-GL-CTS, dawn and SwiftShader, and `custom_vars` turns
+  `checkout_angle_dawn_deps` and `checkout_angle_cl_deps` off (llvm's
+  sources go with the second). depot_tools with its own python is 0.8 GB
+  more. GitHub documents 14 GB for the macOS arm64 runners.
+- depot_tools at a pinned commit with `DEPOT_TOOLS_UPDATE=0` needs
+  `ensure_bootstrap` run once: nothing else fetches its python.
+- `scripts/build-angle.sh ios` from an empty folder to the zip took 4
+  minutes 14 seconds on the Mac (Xcode 27). The zip is 3.6 MB.
+- With those frameworks, fetched by `angle-ios` from a `file://` URL: the
+  probe passes (EGL 1.5, the clear read back as 255 128 64 255), the ore
+  test passes, and the client launched by `ios-run` reaches its first
+  frame (1206x2622) with the player's home screen on it.
+- Besides abseil-cpp, zlib, astc-encoder, xxhash and libc++/libc++abi, the
+  standalone build links volk (through the GPU info code), so the iOS
+  notice carries volk's license too.
+- The first run of the ANGLE workflow (2026-12-05) built the iOS zip on
+  the macos-15 runner with Xcode 26.3 in 10 minutes and published it as
+  `angle-ios-c5bf49e78850.zip` in the release `angle-c5bf49e78850`
+  (sha256 `2e8c1cab41176c88d65625bfbd88e9d17eb3d0aef44a77e3370d08d578f3e794`).
+  The client launched on the Mac with that zip reaches its first frame
+  (1206x2622, the player's home screen).
+- Still open: whether the runner's simulator has Metal (the `build-ios`
+  job's launch step reports it in the run's summary).
+- On iOS, alloy logs "Partial repaint off: libEGL not loadable
+  (libEGL.so ...)": its buffer-age query loads libEGL by the Linux name.
+  Harmless, since ANGLE's Metal backend has no buffer age, but the line
+  misleads; the query should skip iOS or ask ore's loaded EGL.
 
 ### Step 3, 2026-12-05 (ore's GL surface over ANGLE's EGL)
 

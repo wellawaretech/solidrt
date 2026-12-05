@@ -11,17 +11,42 @@
 # build needs a signature of the developer's own team, which is not made
 # here.
 #
-# ANGLE: libEGL.framework and libGLESv2.framework for the SDK being built,
-# in the folder IOS_ANGLE_DIR names. There is no download yet: they are
-# built from ANGLE's source (okf/backlog/ios-target.md, step 2).
+# ANGLE: libEGL.framework and libGLESv2.framework for the SDK being built.
+# They are built from ANGLE's source at ANGLE_REVISION (Makefile: the commit
+# the macOS libraries are built from) by the "ANGLE" workflow, which keeps
+# the zip of both SDKs as a release asset of this repository; angle-ios
+# fetches it. IOS_ANGLE_DIR=<folder> takes the two
+# frameworks from a folder instead, for an ANGLE built by hand
+# (scripts/build-angle.sh, okf/backlog/ios-target.md step 2).
 
 IOS_DIST      = $(SOLIDRT_HOME)/dist/ios/$(IOS_SDK)
 IOS_APP       = $(IOS_DIST)/Player.app
 IOS_BUNDLE_ID = com.solidrt.player.dev
 IOS_BINARY    = solidrt-go
 
-IOS_ANGLE_DIR ?=
 IOS_FRAMEWORKS = libEGL.framework libGLESv2.framework
+
+# The iOS asset of the ANGLE release (Makefile, ANGLE_RELEASE_URL), held to
+# the checksum the workflow run printed for it. A bump changes
+# ANGLE_REVISION and this together (Makefile says in which order).
+ANGLE_IOS_NAME    = angle-ios-$(ANGLE_REVISION_SHORT)
+ANGLE_IOS_SHA256  = 2e8c1cab41176c88d65625bfbd88e9d17eb3d0aef44a77e3370d08d578f3e794
+ANGLE_IOS_URL    ?= $(ANGLE_RELEASE_URL)/$(ANGLE_IOS_NAME).zip
+
+# The downloaded zip, named by its revision so a bump never unpacks an
+# older cached one, and the folder it is unpacked into: <sdk>/ with the two
+# frameworks, for each SDK.
+IOS_ANGLE_ZIP  = $(SOLIDRT_HOME)/dist/ios/$(ANGLE_IOS_NAME).zip
+IOS_ANGLE_DIST = $(SOLIDRT_HOME)/dist/ios/angle
+
+# The folder the bundle takes the frameworks from: the fetched one, unless
+# the caller names another.
+ifdef IOS_ANGLE_DIR
+IOS_ANGLE_GOAL =
+else
+IOS_ANGLE_DIR  = $(IOS_ANGLE_DIST)/$(IOS_SDK)
+IOS_ANGLE_GOAL = angle-ios
+endif
 
 IOS_PLATFORM_simulator = iPhoneSimulator
 IOS_PLATFORM_device    = iPhoneOS
@@ -41,17 +66,39 @@ IOS_DEV_SERVER ?= 127.0.0.1:$(DEV_PORT)
 # Where the launched client's standard error goes (its log lines).
 IOS_LOG ?= $(IOS_DIST)/client.log
 
-.PHONY: ios-client ios-app ios-run
+.PHONY: ios-client ios-app ios-run angle-ios
 
 ios-client: $(PLAYER_JS) $(BSOD_JS)
 	$(RUNTIME_MAKE) ios-client
 
+# ANGLE's frameworks for both SDKs, from the release asset. The stamp holds
+# the checksum, so a new revision and a replaced asset both fetch again. A
+# cached zip with another checksum is fetched anew once; a download with
+# another checksum is refused.
+angle-ios:
+	@cur=$$(cat $(IOS_ANGLE_DIST)/$(ANGLE_STAMP_FILE) 2>/dev/null); \
+	if [ "$$cur" = "$(ANGLE_IOS_SHA256)" ]; then \
+	  exit 0; \
+	fi; \
+	matches() { echo "$(ANGLE_IOS_SHA256)  $(IOS_ANGLE_ZIP)" | shasum -a 256 -c - > /dev/null 2>&1; }; \
+	rm -rf $(IOS_ANGLE_DIST) $(filter-out $(IOS_ANGLE_ZIP),$(wildcard $(SOLIDRT_HOME)/dist/ios/angle-ios-*.zip)); \
+	mkdir -p $(IOS_ANGLE_DIST); \
+	if [ -f $(IOS_ANGLE_ZIP) ] && ! matches; then rm -f $(IOS_ANGLE_ZIP); fi; \
+	if [ ! -f $(IOS_ANGLE_ZIP) ]; then \
+	  echo "Downloading ANGLE for iOS ($(ANGLE_REVISION_SHORT))..."; \
+	  curl --progress-bar --fail -L $(ANGLE_IOS_URL) -o $(IOS_ANGLE_ZIP) || exit 1; \
+	  if ! matches; then \
+	    echo "$(ANGLE_IOS_URL) does not have the checksum ANGLE_IOS_SHA256 names ($(ANGLE_IOS_SHA256))"; \
+	    rm -f $(IOS_ANGLE_ZIP); exit 1; \
+	  fi; \
+	fi; \
+	echo "Extracting ANGLE into $(IOS_ANGLE_DIST)..."; \
+	unzip -qo $(IOS_ANGLE_ZIP) -d $(IOS_ANGLE_DIST) && \
+	echo "$(ANGLE_IOS_SHA256)" > $(IOS_ANGLE_DIST)/$(ANGLE_STAMP_FILE)
+
 # The bundle is made anew every time, so it holds exactly this build. Every
 # framework is signed before the bundle that holds it.
-ios-app: ios-client
-	@if [ -z "$(IOS_ANGLE_DIR)" ]; then \
-	  echo "Set IOS_ANGLE_DIR to the folder that holds ANGLE's libEGL.framework and libGLESv2.framework for the $(IOS_SDK)"; exit 1; \
-	fi
+ios-app: ios-client $(IOS_ANGLE_GOAL)
 	@for framework in $(IOS_FRAMEWORKS); do \
 	  if [ ! -d "$(IOS_ANGLE_DIR)/$$framework" ]; then \
 	    echo "$(IOS_ANGLE_DIR)/$$framework not found"; exit 1; \
