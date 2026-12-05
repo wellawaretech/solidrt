@@ -98,7 +98,7 @@ endif
 
 # What lattice::VERSION and every log line report; a build without it says
 # 0.0.0-dev. The checkout's Makefiles pass their git describe.
-VERSION ?= $(or $(LATTICE_TAG),$(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//'),0.0.0-dev)
+VERSION ?= $(or $(LATTICE_TAG),$(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null | sed 's/^v//'),0.0.0-dev)
 
 # -- The toolchain and cargo's config --------------------------------------
 

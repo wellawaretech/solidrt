@@ -1,0 +1,288 @@
+name: ANGLE
+
+# ANGLE's libEGL and libGLESv2, built from ANGLE's source for the platforms
+# that have no other source of it, and kept as release assets of this
+# repository, where a platform's Makefile fetches its own. iOS is the one
+# platform today (lattice/Makefile.ios, angle-ios): Electron's releases,
+# where the macOS and Windows libraries come from, have no iOS build. Every
+# platform runs one ANGLE: the commit inside the Electron version that
+# lattice/Makefile names (okf/backlog/ios-target.md, step 2). Another
+# platform is another entry in LEGS below and another branch in
+# scripts/build-angle.sh.
+#
+# Started by hand, once per ANGLE revision and platform:
+#   Actions -> ANGLE -> Run workflow
+#     platform: all, or one of them
+#     electron_version: empty, or the version a bump is about to move to
+#
+# `pin` finds the ANGLE revision of that Electron (Electron's DEPS names a
+# chromium_version, Chromium's DEPS at that tag an angle_revision). `build`
+# makes each platform's zip on that platform's runner
+# (scripts/build-angle.sh) and keeps it as a workflow artifact. `publish`
+# waits for the approval the `angle` environment requires (a required
+# reviewer, set in the repository settings); it makes the release
+# angle-<revision, shortened> if there is none and adds each zip with its
+# checksum: angle-<platform>-<revision, shortened>.zip. Declining the
+# approval is the dry run: the artifacts are there to try, and nothing
+# public exists.
+#
+# An asset is published once. A run for a platform whose asset the release
+# holds already is refused: a second build would change the bytes under a
+# checksum that checkouts hold.
+#
+# The run's summary prints each checksum; it goes into that platform's
+# Makefile (ANGLE_IOS_SHA256 in lattice/Makefile.ios) in the commit that
+# bumps the pin.
+#
+# A push that touches the pin runs `pin` alone: it fails where
+# ANGLE_REVISION is not the revision inside ELECTRON_VERSION, so the two
+# cannot drift apart unseen.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'The platform to build ANGLE for'
+        type: choice
+        options: [all, ios]
+        default: all
+      electron_version:
+        description: 'Electron version to build the ANGLE of (v43.8.0); empty for ELECTRON_VERSION in lattice/Makefile'
+        type: string
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - lattice/Makefile
+      - .github/workflows/angle.yml
+  pull_request:
+    paths:
+      - lattice/Makefile
+      - .github/workflows/angle.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: angle-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The release and its assets carry this many characters of the ANGLE
+  # revision; the same number is in scripts/build-angle.sh and
+  # lattice/Makefile (ANGLE_SHORT_LENGTH).
+  REVISION_SHORT_LENGTH: 12
+  # The platforms ANGLE is built for, each with the runner that builds it.
+  # ios: `xcode` is the Xcode the frameworks are built with, the one
+  # ci.yml's build-ios job builds and runs the client with.
+  LEGS: >-
+    [
+      { "platform": "ios", "runner": "macos-15", "xcode": "/Applications/Xcode_26.3.app/Contents/Developer" }
+    ]
+
+jobs:
+  pin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      electron: ${{ steps.lookup.outputs.electron }}
+      chromium: ${{ steps.lookup.outputs.chromium }}
+      revision: ${{ steps.lookup.outputs.revision }}
+      short: ${{ steps.lookup.outputs.short }}
+      tag: ${{ steps.lookup.outputs.tag }}
+      legs: ${{ steps.legs.outputs.legs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Electron's DEPS at the version's tag names the Chromium version, and
+      # Chromium's DEPS at that tag (base64 from gitiles) the ANGLE commit.
+      - name: Find the ANGLE revision
+        id: lookup
+        env:
+          INPUT_ELECTRON: ${{ inputs.electron_version }}
+          # Attempts at each of the two downloads.
+          FETCH_RETRIES: 3
+        run: |
+          set -euo pipefail
+          FILE_ELECTRON=$(sed -n 's/^ELECTRON_VERSION *= *//p' lattice/Makefile)
+          FILE_REVISION=$(sed -n 's/^ANGLE_REVISION *= *//p' lattice/Makefile)
+          ELECTRON="${INPUT_ELECTRON:-$FILE_ELECTRON}"
+          if [[ ! "$ELECTRON" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::The Electron version must be vX.Y.Z, got: $ELECTRON"
+            exit 1
+          fi
+          CHROMIUM=$(curl -fsSL --retry "$FETCH_RETRIES" "https://raw.githubusercontent.com/electron/electron/$ELECTRON/DEPS" \
+            | tr -d '\n ' | sed -n "s/.*'chromium_version':'\([0-9.]*\)'.*/\1/p")
+          if [ -z "$CHROMIUM" ]; then
+            echo "::error::No chromium_version in the DEPS of Electron $ELECTRON"
+            exit 1
+          fi
+          REVISION=$(curl -fsSL --retry "$FETCH_RETRIES" "https://chromium.googlesource.com/chromium/src/+/refs/tags/$CHROMIUM/DEPS?format=TEXT" \
+            | base64 -d | sed -n "s/^ *'angle_revision': '\([0-9a-f]\{40\}\)',.*/\1/p")
+          if [ -z "$REVISION" ]; then
+            echo "::error::No angle_revision in the DEPS of Chromium $CHROMIUM"
+            exit 1
+          fi
+          echo "Electron $ELECTRON is Chromium $CHROMIUM, ANGLE $REVISION" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$ELECTRON" = "$FILE_ELECTRON" ] && [ "$REVISION" != "$FILE_REVISION" ]; then
+            echo "::error file=lattice/Makefile::ANGLE_REVISION is $FILE_REVISION, but Electron $ELECTRON holds ANGLE $REVISION"
+            exit 1
+          fi
+          SHORT="${REVISION:0:$REVISION_SHORT_LENGTH}"
+          {
+            echo "electron=$ELECTRON"
+            echo "chromium=$CHROMIUM"
+            echo "revision=$REVISION"
+            echo "short=$SHORT"
+            echo "tag=angle-$SHORT"
+          } >> "$GITHUB_OUTPUT"
+
+      # The legs a started run builds: the chosen platform's, or all of
+      # them. A platform whose asset is in the release already is refused
+      # here, before anything is built. A push builds nothing; its list is
+      # only there so that the build job's matrix is never empty.
+      - name: Choose the platforms
+        id: legs
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+          TAG: ${{ steps.lookup.outputs.tag }}
+          SHORT: ${{ steps.lookup.outputs.short }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CHOSEN=$(jq -c --arg platform "$PLATFORM" 'map(select($platform == "all" or .platform == $platform))' <<< "$LEGS")
+          if [ "$(jq length <<< "$CHOSEN")" -eq 0 ]; then
+            echo "::error::No leg builds ANGLE for the platform $PLATFORM"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            # No release yet reads as a release with no assets.
+            PUBLISHED=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2> /dev/null || true)
+            for platform in $(jq -r '.[].platform' <<< "$CHOSEN"); do
+              if grep -qx "angle-$platform-$SHORT.zip" <<< "$PUBLISHED"; then
+                echo "::error::The release $TAG holds angle-$platform-$SHORT.zip already; delete that asset and its .sha256 first to build it again"
+                exit 1
+              fi
+            done
+          fi
+          echo "legs=$CHOSEN" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.platform }})
+    needs: pin
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.pin.outputs.legs) }}
+    env:
+      REVISION: ${{ needs.pin.outputs.revision }}
+      ELECTRON_VERSION: ${{ needs.pin.outputs.electron }}
+      CHROMIUM_VERSION: ${{ needs.pin.outputs.chromium }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select the Xcode
+        if: matrix.xcode
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: echo "DEVELOPER_DIR=$XCODE" >> "$GITHUB_ENV"
+
+      # The checkout is several GB, and a hosted macOS runner is documented
+      # at 14 GB: the numbers before and after say how close it gets.
+      - name: Disk before
+        shell: bash
+        run: df -h "$RUNNER_TEMP"
+
+      - name: Build and pack
+        shell: bash
+        run: scripts/build-angle.sh "${{ matrix.platform }}" "$REVISION" "$RUNNER_TEMP/angle-work" "$RUNNER_TEMP/angle-out"
+
+      - name: Disk after
+        if: always()
+        shell: bash
+        run: |
+          df -h "$RUNNER_TEMP"
+          du -sh "$RUNNER_TEMP/angle-work"/* || true
+
+      - name: Report
+        shell: bash
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/angle-out"
+          {
+            echo "### ANGLE for ${{ matrix.platform }}, $REVISION"
+            echo
+            echo "The checksum for this platform's Makefile:"
+            echo
+            echo '```'
+            cat ./*.sha256
+            echo '```'
+            echo
+            echo '```'
+            unzip -l ./*.zip
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: angle-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/angle-out/*.zip
+            ${{ runner.temp }}/angle-out/*.sha256
+          if-no-files-found: error
+
+  # The public step, behind the `angle` environment's approval. It builds
+  # nothing: it publishes the zips `build` made.
+  publish:
+    needs: [pin, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: angle
+    permissions:
+      # For the release, its tag and its assets.
+      contents: write
+    env:
+      TAG: ${{ needs.pin.outputs.tag }}
+      SHORT: ${{ needs.pin.outputs.short }}
+      REVISION: ${{ needs.pin.outputs.revision }}
+      ELECTRON_VERSION: ${{ needs.pin.outputs.electron }}
+      CHROMIUM_VERSION: ${{ needs.pin.outputs.chromium }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the zips
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: angle-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/angle-out
+
+      # One release per ANGLE revision, made by the first platform published
+      # and added to by the others. Not the latest release: the repository's
+      # versions are the v tags, and this is a build dependency kept beside
+      # them. An asset the release holds is never replaced.
+      - name: Publish the assets
+        working-directory: ${{ runner.temp }}/angle-out
+        run: |
+          set -euo pipefail
+          for sum in ./*.sha256; do sha256sum -c "$sum"; done
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --latest=false \
+              --title "ANGLE $SHORT" \
+              --notes "ANGLE $REVISION, the ANGLE of Electron $ELECTRON_VERSION (Chromium $CHROMIUM_VERSION), built from source: one zip per platform, angle-<platform>-$SHORT.zip. Built by .github/workflows/angle.yml, fetched by the platform's Makefile in lattice/. Not a SolidRT version."
+          fi
+          PUBLISHED=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for zip in ./*.zip; do
+            name=$(basename "$zip")
+            if grep -qx "$name" <<< "$PUBLISHED"; then
+              echo "::error::The release $TAG holds $name already"
+              exit 1
+            fi
+          done
+          gh release upload "$TAG" ./*.zip ./*.sha256 --repo "$GITHUB_REPOSITORY"

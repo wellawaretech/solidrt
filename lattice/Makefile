@@ -14,7 +14,9 @@
 # reaches it. The capabilities are lattice's default features
 # (lattice/Cargo.toml), not flags.
 
-VERSION ?= $(shell git describe --tags --always --dirty | sed 's/^v//')
+# The release tags only (v0.0.78): the repository has other tags (the ANGLE
+# releases, angle-<revision>), which are not versions.
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty | sed 's/^v//')
 
 SOLIDRT_HOME ?= $(abspath $(CURDIR)/..)
 
@@ -46,6 +48,36 @@ NOTICES = THIRD-PARTY-NOTICES.txt
 define stage-notices
 	bun $(SOLIDRT_HOME)/scripts/build-third-party-notices.ts --target $(1) --out $(2)/$(NOTICES)
 endef
+
+# -- ANGLE -----------------------------------------------------------------
+#
+# libEGL and libGLESv2, the GL of Windows, macOS and iOS. Windows and macOS
+# take theirs from the Electron release named here (Makefile.windows,
+# Makefile.darwin). Electron has no iOS build, so iOS takes the same ANGLE
+# built from its source: ANGLE_REVISION is the ANGLE commit inside that
+# Electron (its DEPS names a chromium_version, and Chromium's DEPS at that
+# tag an angle_revision). The "ANGLE" workflow (.github/workflows/angle.yml)
+# builds it and keeps one zip per platform in the release angle-<revision,
+# shortened>; Makefile.ios fetches the iOS one.
+#
+# The two change together, in this order: run the workflow for the new
+# Electron version, then bump ELECTRON_VERSION, ANGLE_REVISION and the
+# checksum of each built platform's zip (ANGLE_IOS_SHA256 in Makefile.ios)
+# in one commit. The workflow fails a push where the two here disagree.
+ELECTRON_VERSION = v43.8.0
+ANGLE_REVISION   = c5bf49e78850a5335a8fa2a7bfb53b559fbfc927
+
+ELECTRON_URL     = https://github.com/electron/electron/releases/download/$(ELECTRON_VERSION)
+# The file beside a platform's staged libraries that says which ANGLE they
+# are.
+ANGLE_STAMP_FILE = .angle-version
+
+# The release of our own builds: named by the first characters of the
+# revision (the count scripts/build-angle.sh and the workflow name it by),
+# holding angle-<platform>-<revision, shortened>.zip for each platform.
+ANGLE_SHORT_LENGTH   = 12
+ANGLE_REVISION_SHORT = $(shell printf '%.$(ANGLE_SHORT_LENGTH)s' $(ANGLE_REVISION))
+ANGLE_RELEASE_URL    = https://github.com/wellawaretech/solidrt/releases/download/angle-$(ANGLE_REVISION_SHORT)
 
 include Makefile.android
 ifeq ($(findstring apple-darwin,$(HOST_TARGET)),apple-darwin)

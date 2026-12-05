@@ -67,12 +67,24 @@ type Native = {
 
 const desktop = (target: string) => !target.includes("android")
 const angle = (target: string) => target.includes("windows") || target.includes("apple")
+// ANGLE built from its own source (the iOS frameworks), not taken from an
+// Electron release: it links what a Chromium build of ANGLE leaves out.
+const angleStandalone = (target: string) => target.includes("apple-ios")
 
 const NATIVE: Native[] = [
   { name: "SDL", what: "windowing, input and audio devices; built from source", crate: "sdl3-src", linkedBy: "sdl3-sys", files: ["SDL/LICENSE.txt"] },
   { name: "SDL_image", what: "image loading for SDL; built from source", crate: "sdl3-image-src", linkedBy: "sdl3-image-sys", files: ["SDL_image/LICENSE.txt"] },
   { name: "SDL_ttf", what: "font rendering for SDL; built from source", crate: "sdl3-ttf-src", linkedBy: "sdl3-ttf-sys", files: ["SDL_ttf/LICENSE.txt"] },
   { name: "ANGLE", what: "OpenGL ES over the platform's graphics API; prebuilt libEGL and libGLESv2 shipped beside the binary", files: ["third-party-licenses/angle/LICENSE"], only: angle },
+  // What ANGLE's libGLESv2 links in statically; the texts are the ones in
+  // ANGLE's checkout at the pinned revision (third-party-licenses/README.md).
+  { name: "Abseil", what: "C++ library code linked into ANGLE's libGLESv2", files: ["third-party-licenses/abseil-cpp/LICENSE"], only: angle },
+  { name: "zlib", what: "compression linked into ANGLE's libGLESv2", files: ["third-party-licenses/zlib/LICENSE"], only: angle },
+  { name: "astc-encoder", what: "ASTC texture codec linked into ANGLE's libGLESv2", files: ["third-party-licenses/astc-encoder/LICENSE.txt"], only: angle },
+  { name: "xxHash", what: "hashing linked into ANGLE's libGLESv2", files: ["third-party-licenses/xxhash/LICENSE"], only: angle },
+  { name: "libc++ (ANGLE)", what: "the C++ runtime linked into ANGLE's libEGL and libGLESv2", files: ["third-party-licenses/libcxx/LICENSE.TXT"], only: angle },
+  { name: "libc++abi", what: "the C++ ABI runtime linked into ANGLE's libEGL and libGLESv2", files: ["third-party-licenses/libcxxabi/LICENSE.TXT"], only: angle },
+  { name: "volk", what: "Vulkan loader code linked into ANGLE's libGLESv2 where ANGLE is built from its own source", files: ["third-party-licenses/volk/LICENSE.md"], only: angleStandalone },
   { name: "QuickJS", what: "the JavaScript engine; built from source", crate: "rquickjs-sys", linkedBy: "rquickjs-sys", files: ["quickjs/LICENSE"] },
   { name: "Basis Universal", what: "compressed texture transcoder and encoder; built from source", files: ["forge/vendor/basis_universal/LICENSE", "forge/vendor/basis_universal/NOTICE"] },
   { name: "Zstandard", what: "decompression inside Basis Universal; built from source", files: ["forge/vendor/basis_universal/zstd/LICENSE"] },

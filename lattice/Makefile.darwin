@@ -1,8 +1,7 @@
 # lattice/Makefile.darwin
 
-ELECTRON_VERSION   = v43.8.0
-ELECTRON_URL       = https://github.com/electron/electron/releases/download/$(ELECTRON_VERSION)
-ANGLE_STAMP_FILE   = .angle-version
+# ANGLE comes from the Electron release that Makefile names
+# (ELECTRON_VERSION, ELECTRON_URL, ANGLE_STAMP_FILE).
 
 DARWIN_ARCH = arm64
 
