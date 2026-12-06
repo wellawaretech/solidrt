@@ -4,8 +4,9 @@
 // text_baseline.rs.
 use crate::gpu::{CoverageMode, CoveragePolicy, TextureFormat};
 use crate::rendertree::text::glyphs::{
-  split_phase, AtlasPacker, Cell, CellKind, CellRequest, Dirty, FontBytes, FontSet, Hint, InsertOutcome, Rasterizer,
-  ShapeStyle, ShapedGlyphs, StyleKey, TextAtlas, TextRendering, WarmRequest, MSDF_BYTES_PER_TEXEL, PHASES,
+  split_phase, text_cell_request, AtlasPacker, Cell, CellKind, CellRequest, CellsDone, Dirty, FaceId, FallbackChain,
+  FontBytes, FontHandle, FontSet, Hint, InsertOutcome, Rasterizer, ShapeStyle, ShapedGlyphs, StyleKey, TextAtlas,
+  TextRendering, WarmRequest, MSDF_BYTES_PER_TEXEL, PHASES,
 };
 use crate::rendertree::text::{prepare_units, Fallback, RunStyle};
 use crate::rendertree::text::{FontStyle, FontWeight};
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 
 const NOTO_SANS: &[u8] = include_bytes!("../../assets/fonts/NotoSans.ttf");
 const NOTO_SANS_MONO: &[u8] = include_bytes!("../../assets/fonts/NotoSansMono.ttf");
+const NOTO_SERIF: &[u8] = include_bytes!("../../assets/fonts/NotoSerif.ttf");
 // A code point no font has: the last private-use character.
 const UNCOVERED: char = '\u{10FFFD}';
 
@@ -36,6 +38,10 @@ fn mono() -> FontPayload {
   FontPayload { alias: Some("mono".to_string()), bytes: Cow::Borrowed(NOTO_SANS_MONO) }
 }
 
+fn serif() -> FontPayload {
+  FontPayload { alias: Some("serif".to_string()), bytes: Cow::Borrowed(NOTO_SERIF) }
+}
+
 fn fonts(payloads: &[FontPayload]) -> FontSet {
   FontSet::from_payloads(payloads, |alias, e| panic!("{alias}: {e}"))
 }
@@ -46,7 +52,7 @@ fn shaping(size: f32, letter_spacing: f32) -> ShapeStyle {
 }
 
 fn shape_one(fonts: &FontSet, text: &str, size: f32) -> ShapedGlyphs {
-  ShapedGlyphs::shape(fonts, 0, text, &shaping(size, 0.0), Fallback::None).expect("shaped")
+  ShapedGlyphs::shape(fonts, 0, text, &shaping(size, 0.0), Fallback::Faces(&[])).expect("shaped")
 }
 
 fn style(weight: FontWeight) -> RunStyle {
@@ -81,7 +87,7 @@ fn shipped_noto_is_variable_in_weight() {
   // Bold advances differ from regular ones on a variable font.
   let regular = shape_one(&fonts, "Hamburg", SIZE);
   let bold =
-    ShapedGlyphs::shape(&fonts, 0, "Hamburg", &ShapeStyle { weight: 700, ..shaping(SIZE, 0.0) }, Fallback::None)
+    ShapedGlyphs::shape(&fonts, 0, "Hamburg", &ShapeStyle { weight: 700, ..shaping(SIZE, 0.0) }, Fallback::Faces(&[]))
       .expect("shaped");
   assert!(bold.metrics.advance > regular.metrics.advance);
 }
@@ -762,7 +768,7 @@ fn fallback_borrows_a_missing_glyph_from_the_next_covering_face() {
   // rather than assumed, so a font update cannot rot the test.
   let sans_alone = self::fonts(&[noto()]);
   let own_cluster = |c: char| {
-    ShapedGlyphs::shape(&sans_alone, 0, &format!("a{c}"), &shaping(SIZE, 0.0), Fallback::None)
+    ShapedGlyphs::shape(&sans_alone, 0, &format!("a{c}"), &shaping(SIZE, 0.0), Fallback::Faces(&[]))
       .is_some_and(|shaped| shaped.glyphs.iter().any(|g| g.cluster == 1 && g.id != 0))
   };
   let ch = (0x80u32..0x3000)
@@ -770,13 +776,13 @@ fn fallback_borrows_a_missing_glyph_from_the_next_covering_face() {
     .find(|&c| {
       sans.glyph_id(c).is_some()
         && own_cluster(c)
-        && ShapedGlyphs::shape(&fonts, 0, &c.to_string(), &shaping(SIZE, 0.0), Fallback::None)
+        && ShapedGlyphs::shape(&fonts, 0, &c.to_string(), &shaping(SIZE, 0.0), Fallback::Faces(&[]))
           .is_some_and(|shaped| shaped.glyphs.iter().any(|g| g.id == 0))
     })
     .expect("the sans face covers something the mono face does not");
   let text = format!("a{ch}b");
   let with = ShapedGlyphs::shape(&fonts, 0, &text, &shaping(SIZE, 0.0), Fallback::Registered).expect("shaped");
-  let without = ShapedGlyphs::shape(&fonts, 0, &text, &shaping(SIZE, 0.0), Fallback::None).expect("shaped");
+  let without = ShapedGlyphs::shape(&fonts, 0, &text, &shaping(SIZE, 0.0), Fallback::Faces(&[])).expect("shaped");
   // The middle cluster (one glyph, or a base and its marks) comes from the
   // covering face; the letters around it stay on the primary.
   let middle = |shaped: &ShapedGlyphs| shaped.glyphs.iter().filter(|g| g.cluster == 1).copied().collect::<Vec<_>>();
@@ -827,7 +833,7 @@ const DARKEN: f32 = 0.02;
 fn letter_spacing_adds_after_every_cluster() {
   let fonts = fonts(&[noto()]);
   let plain = shape_one(&fonts, "abc", SIZE);
-  let spaced = ShapedGlyphs::shape(&fonts, 0, "abc", &shaping(SIZE, SPACING), Fallback::None).expect("shaped");
+  let spaced = ShapedGlyphs::shape(&fonts, 0, "abc", &shaping(SIZE, SPACING), Fallback::Faces(&[])).expect("shaped");
   assert_eq!(spaced.glyphs[0].x, plain.glyphs[0].x, "the first letter does not move");
   assert_eq!(spaced.glyphs[1].x, plain.glyphs[1].x + SPACING);
   assert_eq!(spaced.glyphs[2].x, plain.glyphs[2].x + 2.0 * SPACING);
@@ -844,13 +850,23 @@ fn the_width_axis_condenses_and_clamps() {
   assert_eq!(face.width_setting(CONDENSED), Some(CONDENSED), "the shipped Noto Sans has a width axis");
   assert_eq!(face.width_setting(150.0), Some(100.0), "a stretch past the axis clamps to it");
   let normal = shape_one(&fonts, "Hamburg", SIZE);
-  let condensed =
-    ShapedGlyphs::shape(&fonts, 0, "Hamburg", &ShapeStyle { stretch: CONDENSED, ..shaping(SIZE, 0.0) }, Fallback::None)
-      .expect("shaped");
+  let condensed = ShapedGlyphs::shape(
+    &fonts,
+    0,
+    "Hamburg",
+    &ShapeStyle { stretch: CONDENSED, ..shaping(SIZE, 0.0) },
+    Fallback::Faces(&[]),
+  )
+  .expect("shaped");
   assert!(condensed.metrics.advance < normal.metrics.advance, "condensed advances are narrower");
-  let widest =
-    ShapedGlyphs::shape(&fonts, 0, "Hamburg", &ShapeStyle { stretch: 150.0, ..shaping(SIZE, 0.0) }, Fallback::None)
-      .expect("shaped");
+  let widest = ShapedGlyphs::shape(
+    &fonts,
+    0,
+    "Hamburg",
+    &ShapeStyle { stretch: 150.0, ..shaping(SIZE, 0.0) },
+    Fallback::Faces(&[]),
+  )
+  .expect("shaped");
   assert_eq!(widest.metrics.advance, normal.metrics.advance, "clamped to normal");
 }
 
@@ -986,4 +1002,257 @@ fn a_synthetic_outset_grows_a_hinted_axis_by_whole_pixels() {
   // to texels either way, so only the ink tells, and it has no step in it.
   let (plain, bold) = (cell(false, Hint::Off), cell(true, Hint::Off));
   assert!(bold.width > plain.width && bold.height > plain.height);
+}
+
+// The font handle (glyphs/font_handle.rs): its explicit fallback chain,
+// its (face, glyph) cells and their parity with a `<text>`'s. Registered
+// mono first, so mono is face 0, sans 1 and serif 2.
+fn handle_platform() -> PlatformContext {
+  PlatformContext::new(vec![mono(), noto(), serif()])
+}
+
+// The faces of `handle_platform` by registration.
+const MONO: FaceId = 0;
+const SANS: FaceId = 1;
+const SERIF: FaceId = 2;
+// The growth cap of a handle's atlas in these checks.
+const HANDLE_MAX_SIDE: u32 = 2048;
+
+// A regular style of `family` at SIZE.
+fn family_style(family: &str) -> RunStyle {
+  RunStyle { font_family: family.to_string(), ..style(FontWeight::Regular) }
+}
+
+// A mask handle over `family` with `chain`, unhinted.
+fn handle(platform: &PlatformContext, family: &str, chain: FallbackChain<'_>) -> Result<FontHandle, String> {
+  let kind = CellKind::Mask { ppem: SIZE };
+  FontHandle::new(&platform.glyphs(), family_style(family), kind, Hint::Off, chain, HANDLE_MAX_SIDE)
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+  list.iter().map(|s| s.to_string()).collect()
+}
+
+// A character the face `primary` shapes to its notdef as a cluster of its
+// own after a letter, and every face of `lenders` covers: found rather
+// than assumed, so a font update cannot rot the tests.
+fn lacked_char(fonts: &FontSet, primary: FaceId, lenders: &[FaceId]) -> char {
+  (0x80u32..0x20000)
+    .filter_map(char::from_u32)
+    .find(|&c| {
+      lenders.iter().all(|&id| fonts.face(id).is_some_and(|f| f.glyph_id(c).is_some()))
+        && ShapedGlyphs::shape(fonts, primary, &format!("a{c}"), &shaping(SIZE, 0.0), Fallback::Faces(&[]))
+          .is_some_and(|shaped| shaped.glyphs.iter().any(|g| g.cluster == 1 && g.id == 0))
+    })
+    .expect("the lenders cover something the primary does not")
+}
+
+// The (face index, glyph id) pairs a handle prepares `text` to.
+fn prepared_pairs(platform: &PlatformContext, handle: &FontHandle, text: &str) -> Vec<(usize, u16)> {
+  let columns = handle.prepare(platform, text, handle.style(), false).expect("current fonts");
+  let table = columns.glyphs.expect("a handle prepares glyphs");
+  table.face.iter().copied().zip(table.id.iter().copied()).collect()
+}
+
+#[test]
+fn a_handle_borrows_only_from_its_chain() {
+  let platform = handle_platform();
+  let ch = lacked_char(&platform.glyphs(), MONO, &[SANS]);
+  let text = ch.to_string();
+  let chained = handle(&platform, "mono", FallbackChain::Names(&names(&["sans"]))).expect("handle");
+  assert_eq!(chained.families(), ["Noto Sans Mono", "Noto Sans"]);
+  let borrowed = prepared_pairs(&platform, &chained, &text);
+  assert!(!borrowed.is_empty());
+  assert!(borrowed.iter().all(|&(face, id)| face == 1 && id != 0), "{ch:?} comes from the chain: {borrowed:?}");
+  // The same text with no chain, through the same word cache: the cache
+  // keys on the chain, so this is the primary's notdef, not the word the
+  // chained handle shaped.
+  let alone = handle(&platform, "mono", FallbackChain::None).expect("handle");
+  assert_eq!(alone.families().len(), 1);
+  assert_eq!(prepared_pairs(&platform, &alone, &text), vec![(0, 0)]);
+  // A character no face covers is the primary's notdef either way.
+  let uncovered = UNCOVERED.to_string();
+  assert_eq!(prepared_pairs(&platform, &chained, &uncovered), vec![(0, 0)]);
+  assert_eq!(prepared_pairs(&platform, &alone, &uncovered), vec![(0, 0)]);
+}
+
+#[test]
+fn a_handles_chain_order_decides_the_lender() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let ch = lacked_char(&fonts, MONO, &[SANS, SERIF]);
+  let text = ch.to_string();
+  for (order, lender) in [(["sans", "serif"], SANS), (["serif", "sans"], SERIF)] {
+    let handle = handle(&platform, "mono", FallbackChain::Names(&names(&order))).expect("handle");
+    let pairs = prepared_pairs(&platform, &handle, &text);
+    let face = fonts.face(lender).expect("lender");
+    assert_eq!(pairs, vec![(1, face.glyph_id(ch).expect("covered"))], "{order:?}");
+    assert_eq!(handle.families()[1], face.family());
+  }
+}
+
+#[test]
+fn a_registered_chain_lends_what_a_text_borrows() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let ch = lacked_char(&fonts, MONO, &[SANS]);
+  let handle = handle(&platform, "mono", FallbackChain::Registered).expect("handle");
+  // Every other registered face, roles first.
+  assert_eq!(handle.families().len(), 3);
+  let text =
+    ShapedGlyphs::shape(&fonts, MONO, &ch.to_string(), &shaping(SIZE, 0.0), Fallback::Registered).expect("shaped");
+  let pairs = prepared_pairs(&platform, &handle, &ch.to_string());
+  assert_eq!(pairs.len(), text.glyphs.len());
+  for (&(face, id), glyph) in pairs.iter().zip(&text.glyphs) {
+    assert!(face > 0, "{ch:?} is borrowed");
+    assert_eq!(handle.families()[face], fonts.face(glyph.face).expect("face").family());
+    assert_eq!(id, glyph.id);
+  }
+}
+
+#[test]
+fn a_handle_refuses_unknown_primary_and_bad_chains() {
+  let platform = handle_platform();
+  let fails = |family: &str, chain: &[&str]| handle(&platform, family, FallbackChain::Names(&names(chain))).is_err();
+  assert!(fails("No Such Font", &[]), "an unknown primary is refused, not substituted");
+  assert!(fails("mono", &["No Such Font"]), "an unregistered chain entry");
+  assert!(fails("mono", &["Noto Sans Mono"]), "the primary in its own chain");
+  assert!(fails("mono", &["sans", "Noto Sans"]), "a face twice in the chain");
+  assert!(!fails("Noto Sans Mono", &["sans", "serif"]));
+}
+
+#[test]
+fn a_handle_requests_per_face_and_lands_what_the_rasterizer_made() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let ch = lacked_char(&fonts, MONO, &[SANS]);
+  let mut handle = handle(&platform, "mono", FallbackChain::Names(&names(&["sans"]))).expect("handle");
+  let a = fonts.face(MONO).expect("mono").glyph_id('a').expect("a");
+  let b = fonts.face(MONO).expect("mono").glyph_id('b').expect("b");
+  let lent = fonts.face(SANS).expect("sans").glyph_id(ch).expect("covered");
+  let keys = handle.keys(&[0, 1, 0, 0], &[a, lent, b, a]).expect("keys");
+  let requests = handle.requests(&fonts, &keys);
+  // One request per face, each glyph once, with that face's bytes.
+  assert_eq!(requests.len(), 2);
+  assert_eq!((requests[0].face, requests[0].request.glyphs.clone()), (0, vec![a, b]));
+  assert_eq!((requests[1].face, requests[1].request.glyphs.clone()), (1, vec![lent]));
+  assert!(Arc::ptr_eq(&requests[0].bytes, fonts.face(MONO).expect("mono").bytes()));
+  assert!(Arc::ptr_eq(&requests[1].bytes, fonts.face(SANS).expect("sans").bytes()));
+  let mut rasterizer = Rasterizer::default();
+  let made: Vec<(usize, CellsDone)> = requests
+    .iter()
+    .map(|r| {
+      let cells = rasterizer.rasterize(&r.bytes, &r.styles, &r.request).expect("rasterized");
+      (r.face, CellsDone { owner: 0, cells, failed: Vec::new() })
+    })
+    .collect();
+  for r in &requests {
+    handle.mark_requested(r.face, &r.request.glyphs);
+  }
+  assert!(!handle.settled(&keys));
+  for (face, done) in made {
+    handle.land(face, done);
+  }
+  assert!(handle.settled(&keys));
+  assert!(handle.placement(0, a).is_some() && handle.placement(1, lent).is_some());
+  assert!(handle.placement(2, a).is_none(), "a face index outside the chain");
+  assert!(handle.requests(&fonts, &keys).is_empty(), "nothing left to make");
+  // The pairs are checked: lengths, face indices and glyph ids.
+  assert!(handle.keys(&[0], &[]).is_err());
+  assert!(handle.keys(&[2], &[a]).is_err());
+}
+
+#[test]
+fn a_handle_fails_a_glyph_whose_face_is_gone() {
+  let platform = handle_platform();
+  let mut handle = handle(&platform, "mono", FallbackChain::Names(&names(&["sans"]))).expect("handle");
+  // The registered set without the lending face (sans is face 1 of the
+  // handle's platform) and with the very mono face: the lent glyph cannot
+  // be made, and fails rather than waiting forever.
+  let mut shrunk = FontSet::default();
+  let mono_bytes = platform.glyphs().face(MONO).expect("mono").bytes().clone();
+  shrunk.register(mono_bytes, Some("mono")).expect("registered");
+  let keys = handle.keys(&[0, 1], &[1, 1]).expect("keys");
+  let requests = handle.requests(&shrunk, &keys);
+  assert_eq!(requests.len(), 1);
+  assert_eq!(requests[0].face, 0);
+  handle.mark_requested(0, &requests[0].request.glyphs);
+  assert!(handle.settled(&keys[1..]), "the gone face's glyph settled as failed");
+  assert!(handle.placement(1, 1).is_none());
+}
+
+#[test]
+fn a_handle_over_replaced_fonts_errs_and_fails_its_requests() {
+  let platform = handle_platform();
+  let mut handle = handle(&platform, "mono", FallbackChain::Names(&names(&["sans"]))).expect("handle");
+  // The same payloads registered again (what a font reset does): equal
+  // names and ids, other faces, so the handle is stale.
+  let replaced = handle_platform();
+  let err = handle.prepare(&replaced, "a", handle.style(), false).expect_err("a stale handle errs");
+  assert!(err.contains("create the font again"), "{err}");
+  let keys = handle.keys(&[0, 1], &[1, 1]).expect("keys");
+  assert!(handle.requests(&replaced.glyphs(), &keys).is_empty());
+  assert!(handle.settled(&keys), "its requests settle as failed");
+}
+
+// The full-atlas check: a cap at which a handful of large cells fill the
+// atlas.
+const FULL_MAX_SIDE: u32 = 128;
+const FULL_PPEM: f32 = 96.0;
+
+#[test]
+fn a_full_handle_atlas_fails_what_does_not_fit() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let kind = CellKind::Mask { ppem: FULL_PPEM };
+  let style = family_style("mono");
+  let mut handle = FontHandle::new(&fonts, style, kind, Hint::Off, FallbackChain::None, FULL_MAX_SIDE).expect("handle");
+  let face = fonts.face(MONO).expect("mono");
+  let ids: Vec<u16> = "ABCDEFGHIJKLMNOP".chars().map(|c| face.glyph_id(c).expect("covered")).collect();
+  let keys = handle.keys(&vec![0; ids.len()], &ids).expect("keys");
+  let requests = handle.requests(&fonts, &keys);
+  let r = &requests[0];
+  let cells = Rasterizer::default().rasterize(&r.bytes, &r.styles, &r.request).expect("made");
+  handle.mark_requested(0, &r.request.glyphs);
+  handle.land(0, CellsDone { owner: 0, cells, failed: Vec::new() });
+  assert_eq!(handle.size(), (FULL_MAX_SIDE, FULL_MAX_SIDE));
+  let missing: Vec<u16> = ids.iter().copied().filter(|&id| handle.placement(0, id).is_none()).collect();
+  assert!(!missing.is_empty(), "the cap holds fewer cells than asked for");
+  assert!(missing.len() < ids.len(), "some cells fit");
+  // What did not fit is failed: the request settles, nothing is asked again.
+  assert!(handle.settled(&keys));
+  assert!(handle.requests(&fonts, &keys).is_empty());
+}
+
+#[test]
+fn a_handles_mask_cell_is_the_text_atlas_cell_at_phase_zero() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  // Bold and italic so the weight and slant reach the cell too.
+  let run = RunStyle { font_style: FontStyle::Italic, ..family_style("sans") };
+  let run = RunStyle { font_weight: FontWeight::Bold, ..run };
+  let kind = CellKind::Mask { ppem: SIZE };
+  let mut handle =
+    FontHandle::new(&fonts, run, kind, Hint::Full, FallbackChain::None, HANDLE_MAX_SIDE).expect("handle");
+  let face = fonts.face(SANS).expect("sans");
+  let g = face.glyph_id('g').expect("g");
+  let keys = handle.keys(&[0], &[g]).expect("keys");
+  let requests = handle.requests(&fonts, &keys);
+  let mut rasterizer = Rasterizer::default();
+  let mine = rasterizer.rasterize(&requests[0].bytes, &requests[0].styles, &requests[0].request).expect("made");
+  let key = StyleKey::new(SANS, SIZE, 700, 100.0, true, 0.0, Hint::Full);
+  let text = text_cell_request(face, key, 0, vec![g]);
+  let theirs = rasterizer.rasterize(face.bytes(), face.styles(), &text).expect("made");
+  assert_eq!(mine.len(), 1);
+  assert_eq!(mine, theirs);
+}
+
+#[test]
+fn a_face_names_its_family_and_resolves_exactly() {
+  let fonts = fonts(&[mono(), noto()]);
+  assert_eq!(fonts.face(MONO).expect("mono").family(), "Noto Sans Mono");
+  assert_eq!(fonts.resolve_exact("mono"), Some(MONO));
+  assert_eq!(fonts.resolve_exact("Noto Sans"), Some(1));
+  assert_eq!(fonts.resolve_exact("No Such Font"), None, "no default, unlike resolve");
+  assert_eq!(fonts.fallback_chain(MONO), vec![1]);
 }

@@ -4,7 +4,7 @@
 // breaking itself is text::layout.
 use super::{OverflowWrap, Text, TextAnchor, TextOverflow, TextRun, ATOM_CHAR, MAX_CACHED_WIDTHS};
 use crate::renderer::Size;
-use crate::rendertree::text::glyphs::{Fallback, ShapedGlyphs};
+use crate::rendertree::text::glyphs::{FaceId, Fallback, ShapedGlyphs};
 use crate::rendertree::text::layout::{self, Align, Layout, LineCursor, LineExtent, Run, RunMetrics, Wrap};
 use crate::rendertree::text::CaretStop;
 use crate::rendertree::text::RunStyle;
@@ -199,9 +199,9 @@ pub struct PreparedRun {
 /// a `<text>` does for itself in `prepare_owned` (no atoms). A wrap unit
 /// that crosses a run boundary comes back as one piece per run, the pieces
 /// after the first glued. With `carets`, each unit also carries its
-/// grapheme caret stops (for editing). `fallback` says whether a cluster
-/// the style's face lacks may come from another registered face (what a
-/// `<text>` does) or stays its notdef (a font handle over one face). Stops
+/// grapheme caret stops (for editing). `fallback` says where a cluster
+/// the style's face lacks may come from: another registered face (what a
+/// `<text>` does), a font handle's chain, or nowhere (its notdef). Stops
 /// at the first unit the shaper refuses.
 pub fn prepare_units(
   platform: &PlatformContext,
@@ -209,7 +209,7 @@ pub fn prepare_units(
   style: &RunStyle,
   runs: &[PreparedRun],
   carets: bool,
-  fallback: Fallback,
+  fallback: Fallback<'_>,
 ) -> Vec<PreparedUnit> {
   let fonts = platform.glyphs();
   let mut words = platform.words();
@@ -293,11 +293,13 @@ pub struct CaretColumns {
 }
 
 /// Every unit's glyphs in one table: unit `i`'s are entries
-/// `first[i]..first[i + 1]`, each the font's glyph id and its origin and
-/// advance from the unit's pen position.
+/// `first[i]..first[i + 1]`, each the face it came from (a `FaceId`; a
+/// `FontHandle` rewrites it to an index into its own faces), the face's
+/// glyph id and its origin and advance from the unit's pen position.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlyphColumns {
   pub first: Vec<u32>,
+  pub face: Vec<FaceId>,
   pub id: Vec<u16>,
   pub x: Vec<f32>,
   pub y: Vec<f32>,
@@ -354,6 +356,7 @@ impl PreparedColumns {
       if let Some(table) = &mut out.glyphs {
         table.first.push(table.id.len() as u32);
         for glyph in &unit.glyphs.glyphs {
+          table.face.push(glyph.face);
           table.id.push(glyph.id);
           table.x.push(glyph.x);
           table.y.push(glyph.y);

@@ -15,8 +15,9 @@
 // - Under `Fallback::Registered`, every other such cluster is re-shaped on
 //   the next registered face that covers its first character, roles
 //   (aliased faces) first, consecutive clusters that pick the same face as
-//   one piece so they kern and ligate among themselves. A glyph carries
-//   the face it came from. What no registered face covers stays the
+//   one piece so they kern and ligate among themselves; under
+//   `Fallback::Faces`, the same on the first listed face that covers it.
+//   A glyph carries the face it came from. What no face covers stays the
 //   primary face's notdef box. The line box is the primary face's.
 use super::fonts::{axis_location, Face, FaceId, FontSet};
 use crate::rendertree::text::layout::RunMetrics;
@@ -46,14 +47,15 @@ pub struct ShapeStyle {
 
 /// Whether a cluster the run's face lacks may come from another face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Fallback {
+pub enum Fallback<'a> {
   /// The next registered face that covers it, roles first: what a `<text>`
   /// draws.
   Registered,
-  /// No other face: a glyph is the face's own or its notdef. What a font
-  /// handle over one face's atlas wants (`flux:font`), whose cells are that
-  /// face's only.
-  None,
+  /// The first of these faces that covers it, in this order: a font
+  /// handle's explicit chain (`FontHandle`), whose atlas holds these faces'
+  /// cells only. An empty list is no fallback: a glyph is the face's own or
+  /// its notdef.
+  Faces(&'a [FaceId]),
 }
 
 /// One glyph of a shaped word, in run pixels from the word's pen origin.
@@ -103,13 +105,17 @@ impl ShapedGlyphs {
   /// and the font's ascent and descent scale into it in their own ratio.
   /// Returns None when the face is unknown or harfrust cannot shape the
   /// text (a malformed font).
-  pub fn shape(fonts: &FontSet, primary: FaceId, text: &str, style: &ShapeStyle, fallback: Fallback) -> Option<Self> {
+  pub fn shape(
+    fonts: &FontSet,
+    primary: FaceId,
+    text: &str,
+    style: &ShapeStyle,
+    fallback: Fallback<'_>,
+  ) -> Option<Self> {
     let face = fonts.face(primary)?;
     let mut raw = shape_on(face, primary, style, text, 0)?;
     blank_controls(face, primary, style, text, &mut raw);
-    if fallback == Fallback::Registered {
-      fill_from_fallbacks(fonts, primary, style, text, &mut raw);
-    }
+    fill_from_fallbacks(fonts, primary, style, text, fallback, &mut raw);
     if style.letter_spacing != 0.0 {
       space_clusters(&mut raw, style.letter_spacing);
     }
@@ -211,15 +217,29 @@ fn blank_controls(face: &Face, face_id: FaceId, style: &ShapeStyle, text: &str, 
   }
 }
 
-// Every run of notdef glyphs re-shaped on the faces that cover its
-// clusters: consecutive clusters covered by the same face go as one piece.
-// A cluster no face covers keeps its notdef.
-fn fill_from_fallbacks(fonts: &FontSet, primary: FaceId, style: &ShapeStyle, text: &str, raw: &mut Vec<RawGlyph>) {
+// Every run of notdef glyphs re-shaped on the faces `fallback` names that
+// cover its clusters: consecutive clusters covered by the same face go as
+// one piece. A cluster no face covers keeps its notdef.
+fn fill_from_fallbacks(
+  fonts: &FontSet,
+  primary: FaceId,
+  style: &ShapeStyle,
+  text: &str,
+  fallback: Fallback<'_>,
+  raw: &mut Vec<RawGlyph>,
+) {
   if raw.iter().all(|g| g.id != NOTDEF) {
     return;
   }
   let len = text.len();
-  let covering = |at: usize| text[at..].chars().next().and_then(|ch| fonts.fallback_face(primary, ch));
+  let covers = |id: FaceId, ch: char| id != primary && fonts.face(id).is_some_and(|f| f.glyph_id(ch).is_some());
+  let covering = |at: usize| {
+    let ch = text[at..].chars().next()?;
+    match fallback {
+      Fallback::Registered => fonts.fallback_face(primary, ch),
+      Fallback::Faces(faces) => faces.iter().copied().find(|&id| covers(id, ch)),
+    }
+  };
   let mut out = Vec::with_capacity(raw.len());
   let mut i = 0;
   while i < raw.len() {

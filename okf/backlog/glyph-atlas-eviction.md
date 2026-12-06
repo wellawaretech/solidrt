@@ -53,3 +53,19 @@ from JS for every glyph on screen is the cost to avoid.
   and re-set.
 - A full atlas with releasable cells evicts and repacks instead of
   failing the glyph; one with none still fails it, as today.
+- A cell that is not ready says why. Today `ready` is 0 alike for a glyph
+  with no outline (a color glyph), a full atlas and a stale font (the
+  registered fonts were replaced), so the app cannot tell a wait from a
+  failure. A reason or state column beside the move count.
+- The atlas cap is the app's to set and to read. `flux:font` caps the
+  side at the device's limit or 65535 with no knob and no observable,
+  where the text atlas has `set_side_cap`; the API rule wants both.
+
+## Also in the request path
+
+`requestGlyphs` submits one worker job per face, whole: it is not split
+into chunks the way the text atlas's warm jobs are (`WARM_CHUNK`), so a
+large request holds the worker, and an engine teardown waits for it.
+`destroyFont` does not cancel jobs still queued; they run and land as
+nothing. Both were true before the fallback chain made it one job per
+face.

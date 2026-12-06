@@ -396,6 +396,10 @@ Shaped, not started.
   never run on Windows; a write offers only the registered PNG format, so a
   Windows app that pastes only CF_DIB gets nothing from us; and a macOS app
   that copies TIFF only likely reads as no image. None of it run yet."
+- **[Draw color glyphs (emoji) in text and font handles](backlog/color-glyph-cells.md)** [2026-12-06]
+  Emoji and other color glyphs draw as nothing or as the missing-glyph box in
+  a `<text>` and in a `flux:font` handle, because both atlases hold coverage
+  cells only; color cells need an rgba8 cell beside the coverage cells.
 - **[A 3d scene mounted after a context recovery draws black on the SM-T500](backlog/context-recovery-3d-scene-black.md)** [2026-10-19]
   On the Samsung SM-T500 (Adreno 610) a splat scene created fifteen seconds
   after a guilty-reset recovery renders black at 2 ms per pass although its
@@ -495,6 +499,10 @@ Shaped, not started.
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
   evaluation of the same contract.
+- **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
+  A grid app that draws regular, bold, italic and bold italic needs four
+  flux:font handles, so four atlas textures and four texture bindings or
+  draws, where the text atlas holds every style on screen in one texture.
 - **[Frame driver pacing contract](backlog/frame-driver-pacing-contract.md)** [2026-08-14]
   Pacing verdicts cost 90 s on-device censuses because the frame driver cannot
   run against a synthetic vsync grid; stage 1, the harness in alloy's tests,
@@ -906,6 +914,11 @@ Shaped, not started.
   A numeric pixel-delta mode on get_snapshot against the previous capture of
   the same node, so "does it still render the same" is one call with a number
   instead of two images an agent has to eyeball.
+- **[A captureSnapshot of a node outside the window comes back empty](backlog/snapshot-outside-window-empty.md)** [2026-12-04]
+  Reported: a laid-out node placed outside the window captures as blank pixels
+  with no error, so a bake has to mount its cells in batches that fit the
+  screen; the paint walk suspends culling while a capture is pending, so the
+  code intends this to work, and no test covers it.
 - **[An app's knob for the snapshot raster budget](backlog/snapshot-raster-budget-knob.md)** [2026-11-17]
   The runtime defers snapshot re-rasters made for density past a time budget
   of 4 ms per frame, which lattice sets and an app cannot change; a budget
@@ -2123,6 +2136,12 @@ Finished, kept for the reasoning.
   over getFocusables(), scopes for modals, the player folded onto it,
   device-verified) and 2026-09-07 (the nav consumes navigate/cycle/select from
   the input map). The three small deferrals are tiny.md lines.
+- **[A glyph atlas app cannot reach fallback faces or find the glyph engine](done/font-handle-fallback-and-discovery.md)** [2026-12-06]
+  flux:font mask cells are the runtime's glyph rasterizer for an app-drawn
+  grid, but a font handle is one face with fallback off and an unknown family
+  silently becomes sans, so CJK and emoji draw as notdef; and nothing an app
+  author reads points at flux:font, so an app rebuilds glyph rasterization out
+  of element snapshots.
 - **[fontStretch / width axis](done/font-stretch-axis.md)** [2026-07-27]
   The bundled Noto variables carry a wdth axis the text API could not reach
   while Impeller shaped text; exposed as fontStretch once the glyph engine
@@ -2725,6 +2744,11 @@ Finished, kept for the reasoning.
   paths, full clips, layers and effects, and parity. The end state draws text
   and generator shaders straight into the frame and keeps offscreen passes
   only where a pass reads its own input.
+- **[Route p2p accepts by protocol](done/p2p-accept-per-protocol.md)** [2026-12-06]
+  Two concurrent accept loops on one endpoint, each for a different protocol,
+  race on the one iroh accept queue, and the loop that takes the other
+  protocol's connection closes it, so the dialer reads "connection lost";
+  serve over p2p races the same way.
 - **[Let serveRelay run on a public network](done/p2p-relay-on-a-public-network.md)** [2026-11-16]
   Alice shows a QR code, Bob scans it, they connect through a relay, on a
   public network too. Shipped - the relay takes host, tls (pinned when

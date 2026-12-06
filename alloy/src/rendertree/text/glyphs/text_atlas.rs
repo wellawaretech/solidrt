@@ -608,8 +608,10 @@ impl TextAtlas {
   }
 }
 
-// The request that makes `glyphs` of `style` at `phase`.
-fn request(face: &Face, style: StyleKey, phase: u8, glyphs: Vec<u16>) -> CellRequest {
+/// The request that makes `glyphs` of `style` at `phase`: the one recipe
+/// for a mask cell of a style, which a `FontHandle` builds its requests
+/// with too (at phase 0), so its cells and a `<text>`'s agree.
+pub(crate) fn request(face: &Face, style: StyleKey, phase: u8, glyphs: Vec<u16>) -> CellRequest {
   let ppem = style.ppem();
   CellRequest {
     kind: CellKind::Mask { ppem },

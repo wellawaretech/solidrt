@@ -4,7 +4,8 @@
 // group of reused sprites that moves and re-lays out, a glyph the atlas
 // lacks draws nothing at its advance until the cell lands, a run whose
 // group died without destroy leaves its font and writes nothing into
-// its recycled slots, and an atlas
+// its recycled slots, a character the face lacks is borrowed from the
+// chain a <text> uses unless the font names none, and an atlas
 // declared `sdf` decodes a synthetic field: a disc's edge is sharp at 2x
 // magnification and an outline paints its colour in a ring. GPU state
 // throughout, so this is an app test.
@@ -15,6 +16,7 @@ import { createSignal, Show } from "@solidrt/core"
 import type { DecodedImage } from "@solidrt/core"
 import { readTexture } from "@solidrt/core/gpu"
 import type { TextureId } from "@solidrt/core/gpu"
+import { glyphCells } from "flux:font"
 import { addGroup, addText, createAtlas, createSpriteFont, createSpriteLayer, destroy, fullFrame, addSprite, getSprite, setText, SpriteLayer, Text2d, worldPosition } from "../src/index.ts"
 import type { SpriteFont, SpriteLayerHandle, TextRun } from "../src/index.ts"
 
@@ -376,7 +378,8 @@ test("a run whose group died another way leaves its font, and its cells landing 
   layer._outline(sprite, 1, 0, 0, OUTLINE_PX)
   let ringAt = SIZE / 2 + RADIUS * ZOOM + OUTLINE_PX / 2
   await app.frame()
-  expect(font.glyph(run._layout.glyphs[0]!.id)).toBe(null)
+  let first = run._layout.glyphs[0]!
+  expect(font.glyph(first.face, first.id)).toBe(null)
   expect(pixel(view.texture, ringAt, SIZE / 2)[0]).toBeGreaterThanOrEqual(255 - CHANNEL_SLACK)
   // The cell lands: the slot's outline is the live sprite's still, and
   // the dead run has left its font.
@@ -386,4 +389,85 @@ test("a run whose group died another way leaves its font, and its cells landing 
   expect(ring[0]).toBeGreaterThanOrEqual(255 - CHANNEL_SLACK)
   expect(ring[3]).toBeGreaterThanOrEqual(255 - CHANNEL_SLACK)
   expect(font._listeners.has(run)).toBe(false)
+})
+
+// A character the sans face lacks and another stock face (serif or mono)
+// covers: a rightwards arrow.
+const LACKED = "\u2192"
+
+test("a sprite font borrows a character its face lacks from the registered chain, and not with no chain", async app => {
+  let { view, run, font, plain } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "text-fallback" })
+    let plain = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, fallback: [], label: "text-no-fallback" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 8, label: "text-fallback" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-fallback" })
+    let run = addText(layer, { font, text: LACKED, x: 8, y: 8 })
+    return { font, plain, layer, view, run, texture: view.texture }
+  })
+  // Borrowed: the glyph names a face of the chain, not the font's own.
+  let glyph = run._layout.glyphs[0]!
+  expect(glyph.face).toBeGreaterThan(0)
+  expect(glyph.id).toBeGreaterThan(0)
+  await app.settle()
+  await app.frame()
+  expect(font.glyph(glyph.face, glyph.id)).not.toBe(null)
+  expect(run.sprites[0]!._visible).toBe(true)
+  expect(inkIn(view.texture, 8, 8, 8 + run.width, 8 + run.height)).toBeGreaterThan(0)
+  // With no chain the same character is the face's missing glyph.
+  let table = plain.prepare(LACKED).glyphs
+  expect([table.face[0], table.id[0]]).toEqual([0, 0])
+})
+
+test("an msdf sprite font, the default kind, draws a borrowed glyph", async app => {
+  let { view, run, font } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { chars: false, label: "text-msdf-fallback" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 8, label: "text-msdf-fallback" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-msdf-fallback" })
+    let run = addText(layer, { font, text: LACKED, x: 8, y: 8 })
+    return { font, layer, view, run, texture: view.texture }
+  })
+  expect(font.atlas.sdf).toEqual({ range: MSDF_RANGE })
+  let glyph = run._layout.glyphs[0]!
+  expect(glyph.face).toBeGreaterThan(0)
+  await app.settle()
+  await app.frame()
+  expect(font.glyph(glyph.face, glyph.id)).not.toBe(null)
+  expect(run.sprites[0]!._visible).toBe(true)
+  expect(inkIn(view.texture, 8, 8, 8 + run.width, 8 + run.height)).toBeGreaterThan(0)
+})
+
+// A face size at which the letters below overflow the atlas's initial
+// 512 texel side, so landing them grows it.
+const GROW_PX = 160
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+test("a sprite font whose atlas grows re-reads every face's cells", async app => {
+  let { font } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: GROW_PX }, { cells: "mask", chars: false, label: "text-grow" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 4, label: "text-grow" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-grow" })
+    return { font, view, texture: view.texture }
+  })
+  // A borrowed glyph lands first, at the initial size.
+  let lent = font.prepare(LACKED).glyphs
+  let pair = [lent.face[0]!, lent.id[0]!] as const
+  expect(pair[0]).toBeGreaterThan(0)
+  font.request([pair])
+  await app.settle()
+  expect(font.glyph(...pair)).not.toBe(null)
+  let area = font.atlas.width * font.atlas.height
+  // Large glyphs of the font's own face: the atlas grows, moving every cell.
+  let own = font.prepare(LETTERS).glyphs
+  font.request(Array.from(own.id, (id, k) => [own.face[k]!, id] as const))
+  await app.settle()
+  expect(font.atlas.width * font.atlas.height).toBeGreaterThan(area)
+  // The borrowed glyph's frame was re-read from the grown atlas, as was
+  // one of the font's own.
+  for (let [face, id] of [pair, [own.face[0]!, own.id[0]!] as const]) {
+    let cells = glyphCells(font.id, [face], [id])
+    let frame = font.glyph(face, id)!.frame
+    expect(cells.ready[0]).toBe(1)
+    expect(frame.u0).toBe(cells.x[0]! / font.atlas.width)
+    expect(frame.v0).toBe(cells.y[0]! / font.atlas.height)
+  }
 })

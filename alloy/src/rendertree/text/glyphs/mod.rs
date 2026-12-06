@@ -37,6 +37,9 @@
 //   keyed on face, size, weight, style, phase and glyph, every cell a
 //   frame draws made in that frame, and a warm-up on the worker ahead of
 //   it.
+// - font_handle.rs: a font an app draws glyphs from itself (`flux:font`):
+//   one face, its explicit fallback chain and one atlas of cells keyed on
+//   (face, glyph), made with the text atlas's recipe.
 //
 // Engine-independent by the rendertree rule: nothing here names a
 // scripting engine, and the only renderer it touches is `crate::Context`'s
@@ -46,6 +49,7 @@
 mod atlas;
 mod cells;
 mod ffi;
+mod font_handle;
 mod fonts;
 mod msdf;
 mod outline;
@@ -55,7 +59,12 @@ mod worker;
 
 pub use atlas::{AtlasPacker, CellKey as AtlasKey, CellPlacement, Dirty, GlyphAtlas, InsertOutcome};
 pub use cells::{Cell, CellKind, CellRequest, Hint, Rasterizer, MSDF_BYTES_PER_TEXEL};
+pub use font_handle::{FaceRequest, FallbackChain, FontHandle, GlyphKey};
 pub use fonts::{family_names, weight_value, Face, FaceId, FontBytes, FontSet};
 pub use shape::{Fallback, PlacedGlyph, ShapeStyle, ShapedGlyphs};
 pub use text_atlas::{split_phase, CellKey, StyleKey, TextAtlas, TextRendering, WarmRequest, PHASES, WARM_CHUNK};
+// The text atlas's cell recipe, for the tests that pin a handle's cells to
+// a `<text>`'s.
+#[cfg(test)]
+pub(crate) use text_atlas::request as text_cell_request;
 pub use worker::{CellJob, CellWorker, CellsDone, JobPriority};

@@ -1,12 +1,14 @@
 //! JS bindings for the glyph engine: `flux:font`, a thin marshaling layer
-//! over `alloy::rendertree::text::glyphs`. A font handle is one registered
-//! face at one weight and style with an atlas of cells of one kind; the app
+//! over `alloy::rendertree::text::glyphs::FontHandle`. A font handle is one
+//! registered face at one weight and style, its explicit fallback chain,
+//! and an atlas of cells of one kind keyed on (face, glyph); the app
 //! prepares text over it (the engine shaper, every unit carrying its
 //! glyphs), asks for the glyph cells it needs and samples the atlas texture
-//! itself. Cells are made on the engine's worker thread and land in the
-//! atlas at `tick` (the per-frame hook, see frame::advance), which also
-//! settles the `requestGlyphs` promises whose glyphs have all arrived; a
-//! request is work in flight, so `settle` waits for it.
+//! itself. Cells are made on the engine's worker thread, one job per face
+//! of a request, and land in the atlas at `tick` (the per-frame hook, see
+//! frame::advance), which also settles the `requestGlyphs` promises whose
+//! glyphs have all arrived; a request is work in flight, so `settle` waits
+//! for it.
 //!
 //! Every font this engine created is released with it (the plugin owns
 //! what it opens): its atlas texture goes, the worker thread is joined.
@@ -16,17 +18,16 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use alloy::rendertree::text::glyphs::{
-  weight_value, AtlasPacker, CellJob, CellKind, CellPlacement, CellRequest, CellWorker, GlyphAtlas, Hint,
-  InsertOutcome, JobPriority,
+  CellJob, CellKind, CellWorker, FallbackChain, FontHandle, GlyphKey, Hint, JobPriority,
 };
-use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, RunStyle};
+use alloy::rendertree::text::RunStyle;
 use alloy::rendertree::Text;
-use alloy::{SamplerState, TextureFormat};
+use alloy::SamplerState;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promise;
-use rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Object, Persistent};
+use rquickjs::{Ctx, Exception, FromJs, Function, JsLifetime, Object, Persistent, TypedArray, Value};
 
-use crate::plugins::marshal::OptArg;
+use crate::plugins::marshal::{elements_of, OptArg};
 
 /// Texels per em of a distance-field atlas when the app names none: what
 /// Godot's MSDF import samples at, sharp through the zoom range labels see.
@@ -36,25 +37,14 @@ const DEFAULT_MSDF_SIZE: f32 = 48.0;
 const DEFAULT_MSDF_RANGE: f32 = 8.0;
 /// The thread the engine's cells are made on.
 const WORKER_NAME: &str = "flux-glyph-cells";
+/// The largest atlas side a font grows to whatever the device takes: the
+/// cell columns are Uint16Array, and on an atlas this side every texel
+/// coordinate and every cell size, one as large as the whole side
+/// included, is at most 65535 and holds exactly.
+const MAX_COLUMN_SIDE: u32 = u16::MAX as u32;
 
 fn throw_str(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
   rquickjs::Exception::throw_message(ctx, msg)
-}
-
-/// One created font: the face and style it shapes with, its atlas, and
-/// which glyphs are in flight or could not be made.
-struct FontEntry {
-  face: usize,
-  style: RunStyle,
-  kind: CellKind,
-  /// How a mask atlas's cells are hinted (a distance field never is).
-  hint: Hint,
-  atlas: GlyphAtlas<u16>,
-  /// Glyphs handed to the worker or already placed.
-  requested: HashSet<u16>,
-  /// Glyphs the worker could not rasterize, or the full atlas refused:
-  /// a request for them settles with null instead of waiting forever.
-  failed: HashSet<u16>,
 }
 
 // A `requestGlyphs` promise waiting for its glyphs. The work in flight is
@@ -65,7 +55,7 @@ struct FontEntry {
 // in flight and one is demanded.
 struct PendingRequest {
   font: u64,
-  glyphs: Vec<u16>,
+  glyphs: Vec<GlyphKey>,
   resolve: Persistent<Function<'static>>,
   reject: Persistent<Function<'static>>,
 }
@@ -74,8 +64,12 @@ struct Inner {
   gui: Rc<super::Gui>,
   /// None when the thread could not start; requests then reject.
   worker: Option<CellWorker>,
-  fonts: RefCell<HashMap<u64, FontEntry>>,
+  fonts: RefCell<HashMap<u64, FontHandle>>,
   next_id: std::cell::Cell<u64>,
+  /// The worker jobs in flight, by job id: the font and the face (an
+  /// index into its faces) their cells land under.
+  jobs: RefCell<HashMap<u64, (u64, usize)>>,
+  next_job: std::cell::Cell<u64>,
   pending: RefCell<Vec<PendingRequest>>,
 }
 
@@ -83,8 +77,8 @@ impl Drop for Inner {
   // Engine teardown: the app's handles died with it, so nothing else will
   // ever destroy its fonts. The worker joins when the field drops.
   fn drop(&mut self) {
-    for entry in self.fonts.get_mut().values_mut() {
-      entry.atlas.destroy(&self.gui.alloy);
+    for handle in self.fonts.get_mut().values_mut() {
+      handle.destroy(&self.gui.alloy);
     }
   }
 }
@@ -114,6 +108,8 @@ pub(crate) fn store_state(ctx: &Ctx<'_>) {
       worker,
       fonts: RefCell::new(HashMap::new()),
       next_id: std::cell::Cell::new(1),
+      jobs: RefCell::new(HashMap::new()),
+      next_job: std::cell::Cell::new(1),
       pending: RefCell::new(Vec::new()),
     })))
     .expect("store font state");
@@ -164,6 +160,8 @@ fn create_font<'js>(ctx: Ctx<'js>, face: OptArg<Object<'js>>, options: OptArg<Ob
   let mut mipmap: Option<bool> = None;
   let mut label: Option<String> = None;
   let mut hint = Hint::Off;
+  let mut fallback: Option<Vec<String>> = None;
+  let mut registered = false;
   if let Some(opts) = options.0 {
     if let Some(value) = opts.get::<_, Option<String>>("cells")? {
       cells = value;
@@ -177,7 +175,21 @@ fn create_font<'js>(ctx: Ctx<'js>, face: OptArg<Object<'js>>, options: OptArg<Ob
       hint = super::tree::hint_mode(&value)
         .ok_or_else(|| throw_str(&ctx, &format!("createFont: hint {}", super::tree::HINT_VALUES)))?;
     }
+    let value: Value<'js> = opts.get("fallback")?;
+    if value.as_string().is_some_and(|s| s.to_string().ok().as_deref() == Some("registered")) {
+      registered = true;
+    } else if !value.is_undefined() {
+      fallback = Some(
+        Vec::<String>::from_js(&ctx, value)
+          .map_err(|_| throw_str(&ctx, "createFont: fallback must be \"registered\" or an array of family names"))?,
+      );
+    }
   }
+  let chain = match (&fallback, registered) {
+    (Some(names), _) => FallbackChain::Names(names),
+    (None, true) => FallbackChain::Registered,
+    (None, false) => FallbackChain::None,
+  };
   let kind = match cells.as_str() {
     // A mask atlas is drawn 1:1, so its cells are the face's own size.
     "mask" => CellKind::Mask { ppem: size.unwrap_or(style.font_size) },
@@ -188,58 +200,52 @@ fn create_font<'js>(ctx: Ctx<'js>, face: OptArg<Object<'js>>, options: OptArg<Ob
     return Err(throw_str(&ctx, &format!("createFont: size must be a positive number, got {}", kind.ppem())));
   }
   let st = state(&ctx);
-  let face = {
-    let fonts = st.gui.platform.glyphs();
-    fonts.resolve(&style.font_family).ok_or_else(|| throw_str(&ctx, "createFont: no fonts are registered"))?
-  };
+  let max_side = st.gui.alloy.gpu_limits().max_texture_size.min(MAX_COLUMN_SIDE);
+  let mut handle = FontHandle::new(&st.gui.platform.glyphs(), style, kind, hint, chain, max_side)
+    .map_err(|e| throw_str(&ctx, &format!("createFont: {e}")))?;
   let sampler = SamplerState {
     // A distance field is sampled at every zoom, so it minifies through a
     // chain by default; a mask is drawn 1:1.
     mipmap: mipmap.unwrap_or(matches!(kind, CellKind::Msdf { .. })),
     ..SamplerState::default()
   };
-  let max_side = st.gui.alloy.gpu_limits().max_texture_size;
   let id = st.next_id.get();
   let label = label.unwrap_or_else(|| format!("font-{id}"));
-  // The app samples the atlas as a plain texture, so a mask atlas holds
-  // premultiplied white rather than the one-channel form the runtime's
-  // own glyph pass reads; a distance field is rgba8 either way.
-  let packer = AtlasPacker::new(kind, max_side).with_format(TextureFormat::Rgba8);
-  let atlas = GlyphAtlas::new(&st.gui.alloy, packer, sampler, &label)
-    .map_err(|e| throw_str(&ctx, &format!("createFont: {e}")))?;
+  handle.create_texture(&st.gui.alloy, sampler, &label).map_err(|e| throw_str(&ctx, &format!("createFont: {e}")))?;
   st.next_id.set(id + 1);
-  st.fonts
-    .borrow_mut()
-    .insert(id, FontEntry { face, style, kind, hint, atlas, requested: HashSet::new(), failed: HashSet::new() });
+  st.fonts.borrow_mut().insert(id, handle);
   Ok(id)
 }
 
 fn destroy_font(ctx: Ctx<'_>, font: u64) {
   let st = state(&ctx);
   let removed = st.fonts.borrow_mut().remove(&font);
-  if let Some(mut entry) = removed {
-    entry.atlas.destroy(&st.gui.alloy);
+  if let Some(mut handle) = removed {
+    handle.destroy(&st.gui.alloy);
   }
-  // Requests on it settle at the next tick (rejected: the font is gone).
+  // Requests on it settle at the next tick (rejected: the font is gone),
+  // and its jobs land as nothing.
 }
 
 fn font_atlas(ctx: Ctx<'_>, font: u64) -> rquickjs::Result<Object<'_>> {
   let st = state(&ctx);
   let fonts = st.fonts.borrow();
-  let entry = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("fontAtlas: unknown font {font}")))?;
-  let (width, height) = entry.atlas.packer().size();
+  let handle = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("fontAtlas: unknown font {font}")))?;
+  let texture = handle.texture().ok_or_else(|| throw_str(&ctx, &format!("fontAtlas: font {font} has no texture")))?;
+  let (width, height) = handle.size();
   let obj = Object::new(ctx.clone())?;
-  obj.set("texture", entry.atlas.texture())?;
+  obj.set("texture", texture)?;
   obj.set("width", width)?;
   obj.set("height", height)?;
-  obj.set("fontSize", entry.style.font_size)?;
-  let hint = match entry.hint {
+  obj.set("fontSize", handle.style().font_size)?;
+  obj.set("faces", handle.families().to_vec())?;
+  let hint = match handle.hint() {
     Hint::Off => "off",
     Hint::Light => "light",
     Hint::Full => "full",
   };
   obj.set("hint", hint)?;
-  match entry.kind {
+  match handle.kind() {
     CellKind::Mask { ppem } => {
       obj.set("cells", "mask")?;
       obj.set("size", ppem)?;
@@ -261,10 +267,10 @@ fn prepare_text<'js>(
   options: OptArg<Object<'js>>,
 ) -> rquickjs::Result<Object<'js>> {
   let st = state(&ctx);
-  let mut style = {
+  let mut style: RunStyle = {
     let fonts = st.fonts.borrow();
-    let entry = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("prepareText: unknown font {font}")))?;
-    entry.style.clone()
+    let handle = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("prepareText: unknown font {font}")))?;
+    handle.style().clone()
   };
   let mut carets = false;
   if let Some(opts) = options.0 {
@@ -294,61 +300,93 @@ fn prepare_text<'js>(
     }
     carets = opts.get::<_, bool>("carets").unwrap_or(false);
   }
-  // One face per handle, so a character it lacks is its notdef: this
-  // atlas holds no other face's cells.
-  let units = prepare_units(&st.gui.platform, &text, &style, &[], carets, Fallback::None);
-  let columns = PreparedColumns::from_units(&text, &units, false, carets, true);
-  super::tree::prepared_to_js(&ctx, text, columns)
+  let mut columns = {
+    let fonts = st.fonts.borrow();
+    let handle = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("prepareText: unknown font {font}")))?;
+    handle
+      .prepare(&st.gui.platform, &text, &style, carets)
+      .map_err(|e| throw_str(&ctx, &format!("prepareText: {e}")))?
+  };
+  // The face column is this module's: flux:rendertree's prepareText has
+  // none. A face index is below the registered face count.
+  let faces: Vec<u16> = columns
+    .glyphs
+    .as_mut()
+    .map(|t| std::mem::take(&mut t.face).into_iter().map(|f| f as u16).collect())
+    .unwrap_or_default();
+  let prepared = super::tree::prepared_to_js(&ctx, text, columns)?;
+  let glyphs: Object<'js> = prepared.get("glyphs")?;
+  glyphs.set("face", TypedArray::<u16>::new(ctx.clone(), faces)?)?;
+  Ok(prepared)
 }
 
-// Glyph ids from JS: non-negative integers within the font's id range.
-fn glyph_ids(ctx: &Ctx<'_>, what: &str, glyphs: Vec<f64>) -> rquickjs::Result<Vec<u16>> {
-  glyphs
-    .into_iter()
-    .map(|g| {
-      if g.fract() == 0.0 && g >= 0.0 && g <= u16::MAX as f64 {
-        Ok(g as u16)
-      } else {
-        Err(throw_str(ctx, &format!("{what}: glyph ids are integers in 0..65535, got {g}")))
-      }
-    })
-    .collect()
+// An array-like argument of integers in 0..65535: a Uint16Array (what
+// prepareText's columns are), read in place where it is used, or any other
+// array-like, decoded here. Decoded before the fonts are borrowed: reading
+// a plain array's elements may run the app's JS.
+enum U16s<'js> {
+  Typed(TypedArray<'js, u16>),
+  Plain(Vec<u16>),
 }
 
-fn request_glyphs<'js>(ctx: Ctx<'js>, font: u64, glyphs: Vec<f64>) -> rquickjs::Result<Promise<'js>> {
-  let glyphs = glyph_ids(&ctx, "requestGlyphs", glyphs)?;
+impl<'js> U16s<'js> {
+  fn of(ctx: &Ctx<'js>, api: &str, what: &str, value: Value<'js>) -> rquickjs::Result<Self> {
+    if let Ok(array) = TypedArray::<u16>::from_js(ctx, value.clone()) {
+      return Ok(U16s::Typed(array));
+    }
+    let fail = || throw_str(ctx, &format!("{api}: {what} must be an array or typed array of integers in 0..65535"));
+    let length = |n: f64| (n.fract() == 0.0 && n >= 0.0 && n <= u32::MAX as f64).then_some(n as u32);
+    let entry = |n: f64| (n.fract() == 0.0 && n >= 0.0 && n <= u16::MAX as f64).then_some(n as u16);
+    let object = value.into_object().ok_or_else(fail)?;
+    let count = object.get::<_, f64>("length").ok().and_then(length).ok_or_else(fail)?;
+    let entries = (0..count).map(|i| object.get::<_, f64>(i).ok().and_then(entry).ok_or_else(fail));
+    Ok(U16s::Plain(entries.collect::<rquickjs::Result<Vec<u16>>>()?))
+  }
+
+  // The entries: a typed array's, borrowed while no JS runs.
+  fn slice<'a>(&'a self, ctx: &Ctx<'js>, api: &str) -> rquickjs::Result<&'a [u16]> {
+    match self {
+      U16s::Typed(array) => elements_of(ctx, array, api),
+      U16s::Plain(entries) => Ok(entries),
+    }
+  }
+}
+
+// The (face, glyph) pairs of two parallel array-like arguments, checked by
+// the font.
+fn glyph_keys<'js>(
+  ctx: &Ctx<'js>,
+  api: &str,
+  handle: &FontHandle,
+  faces: &U16s<'js>,
+  glyphs: &U16s<'js>,
+) -> rquickjs::Result<Vec<GlyphKey>> {
+  let (faces, glyphs) = (faces.slice(ctx, api)?, glyphs.slice(ctx, api)?);
+  handle.keys(faces, glyphs).map_err(|e| throw_str(ctx, &format!("{api}: {e}")))
+}
+
+fn request_glyphs<'js>(
+  ctx: Ctx<'js>,
+  font: u64,
+  faces: Value<'js>,
+  glyphs: Value<'js>,
+) -> rquickjs::Result<Promise<'js>> {
+  let faces = U16s::of(&ctx, "requestGlyphs", "faces", faces)?;
+  let glyphs = U16s::of(&ctx, "requestGlyphs", "glyphs", glyphs)?;
   let st = state(&ctx);
   let (promise, resolve, reject) = Promise::new(&ctx)?;
-  let submitted = {
+  let (keys, submitted) = {
     let mut fonts = st.fonts.borrow_mut();
-    let entry = fonts.get_mut(&font).ok_or_else(|| throw_str(&ctx, &format!("requestGlyphs: unknown font {font}")))?;
-    let missing: Vec<u16> =
-      glyphs.iter().copied().filter(|g| !entry.requested.contains(g) && !entry.failed.contains(g)).collect();
-    if missing.is_empty() {
-      true
-    } else {
-      let face = st.gui.platform.glyphs();
-      let face = face
-        .face(entry.face)
-        .ok_or_else(|| throw_str(&ctx, "requestGlyphs: the font's face is no longer registered"))?;
-      let weight = weight_value(entry.style.font_weight);
-      let request = CellRequest {
-        kind: entry.kind,
-        weight: face.weight_setting(weight),
-        width: face.width_setting(entry.style.font_stretch),
-        synthetic_bold: face.synthetic_bold(weight),
-        synthetic_italic: entry.style.font_style == alloy::rendertree::FontStyle::Italic && face.synthetic_italic(),
-        // A handle's cells are placed by their sampler (msdf) or drawn at
-        // whole pixels (mask): one phase, no darkening policy, the hinting
-        // the handle was created with.
-        phase: 0.0,
-        darken: 0.0,
-        hint: entry.hint,
-        glyphs: missing.clone(),
-      };
-      // The hold ends on the worker thread when the cells are made; the
-      // latch and the wake bring the frame that lands them, and go first,
-      // so whoever the hold's end releases finds the frame demanded.
+    let handle = fonts.get_mut(&font).ok_or_else(|| throw_str(&ctx, &format!("requestGlyphs: unknown font {font}")))?;
+    let keys = glyph_keys(&ctx, "requestGlyphs", handle, &faces, &glyphs)?;
+    let requests = handle.requests(&st.gui.platform.glyphs(), &keys);
+    let mut submitted = true;
+    for face_request in requests {
+      // Each job holds the engine until its cells are made; the latch and
+      // the wake bring the frame that lands them, and go first, so
+      // whoever the hold's end releases finds the frame demanded. A request
+      // over several faces is several jobs, and settles once the last
+      // one's cells landed.
       let hold = crate::pending::PendingOps::of(&ctx).in_flight("glyph cells");
       let latch = st.gui.platform.frame_request_handle();
       let wake = st.gui.alloy.frame_wake();
@@ -359,20 +397,26 @@ fn request_glyphs<'js>(ctx: Ctx<'js>, font: u64, glyphs: Vec<f64>) -> rquickjs::
         }
         drop(hold);
       });
+      let job_id = st.next_job.get();
+      st.next_job.set(job_id + 1);
+      let face = face_request.face;
+      let glyphs = face_request.request.glyphs.clone();
       let job = CellJob {
-        owner: font,
-        bytes: face.bytes().clone(),
-        styles: face.styles().clone(),
-        request,
+        owner: job_id,
+        bytes: face_request.bytes,
+        styles: face_request.styles,
+        request: face_request.request,
         priority: JobPriority::Needed,
         done: Some(done),
       };
-      let submitted = st.worker.as_ref().is_some_and(|w| w.submit(job));
-      if submitted {
-        entry.requested.extend(missing);
+      if st.worker.as_ref().is_some_and(|w| w.submit(job)) {
+        st.jobs.borrow_mut().insert(job_id, (font, face));
+        handle.mark_requested(face, &glyphs);
+      } else {
+        submitted = false;
       }
-      submitted
     }
+    (keys, submitted)
   };
   if !submitted {
     let error = Exception::from_message(ctx.clone(), "requestGlyphs: the glyph worker is not running")?;
@@ -381,7 +425,7 @@ fn request_glyphs<'js>(ctx: Ctx<'js>, font: u64, glyphs: Vec<f64>) -> rquickjs::
   }
   st.pending.borrow_mut().push(PendingRequest {
     font,
-    glyphs,
+    glyphs: keys,
     resolve: Persistent::save(&ctx, resolve),
     reject: Persistent::save(&ctx, reject),
   });
@@ -390,36 +434,43 @@ fn request_glyphs<'js>(ctx: Ctx<'js>, font: u64, glyphs: Vec<f64>) -> rquickjs::
   Ok(promise)
 }
 
-fn glyph_cells(ctx: Ctx<'_>, font: u64, glyphs: Vec<f64>) -> rquickjs::Result<Array<'_>> {
-  let glyphs = glyph_ids(&ctx, "glyphCells", glyphs)?;
+fn glyph_cells<'js>(ctx: Ctx<'js>, font: u64, faces: Value<'js>, glyphs: Value<'js>) -> rquickjs::Result<Object<'js>> {
+  let faces = U16s::of(&ctx, "glyphCells", "faces", faces)?;
+  let glyphs = U16s::of(&ctx, "glyphCells", "glyphs", glyphs)?;
   let st = state(&ctx);
   let fonts = st.fonts.borrow();
-  let entry = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("glyphCells: unknown font {font}")))?;
-  cells_array(&ctx, entry, &glyphs)
+  let handle = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("glyphCells: unknown font {font}")))?;
+  let keys = glyph_keys(&ctx, "glyphCells", handle, &faces, &glyphs)?;
+  cell_columns(&ctx, handle, &keys)
 }
 
-// `{ glyph, x, y, width, height, left, top }` per requested glyph, null
-// for one not in the atlas.
-fn cells_array<'js>(ctx: &Ctx<'js>, entry: &FontEntry, glyphs: &[u16]) -> rquickjs::Result<Array<'js>> {
-  let array = Array::new(ctx.clone())?;
-  for (i, glyph) in glyphs.iter().enumerate() {
-    match entry.atlas.packer().placement(*glyph) {
-      Some(placement) => array.set(i, cell_object(ctx, *glyph, placement)?)?,
-      None => array.set(i, rquickjs::Value::new_null(ctx.clone()))?,
-    }
+// The cells of `keys` as columns parallel to them: `ready` 1 where the cell
+// is in the atlas, its rect `x`, `y`, `width`, `height` (texels, exact in
+// u16 under MAX_COLUMN_SIDE) and its bearings `left`, `top`; 0 in every
+// column for a glyph not in the atlas.
+fn cell_columns<'js>(ctx: &Ctx<'js>, handle: &FontHandle, keys: &[GlyphKey]) -> rquickjs::Result<Object<'js>> {
+  let n = keys.len();
+  let mut ready = vec![0u8; n];
+  let (mut x, mut y, mut width, mut height) = (vec![0u16; n], vec![0u16; n], vec![0u16; n], vec![0u16; n]);
+  let (mut left, mut top) = (vec![0i32; n], vec![0i32; n]);
+  for (i, key) in keys.iter().enumerate() {
+    let Some(placement) = handle.placement(key.face, key.glyph) else { continue };
+    ready[i] = 1;
+    x[i] = placement.x as u16;
+    y[i] = placement.y as u16;
+    width[i] = placement.width as u16;
+    height[i] = placement.height as u16;
+    left[i] = placement.left;
+    top[i] = placement.top;
   }
-  Ok(array)
-}
-
-fn cell_object<'js>(ctx: &Ctx<'js>, glyph: u16, placement: CellPlacement) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("glyph", glyph as u32)?;
-  obj.set("x", placement.x)?;
-  obj.set("y", placement.y)?;
-  obj.set("width", placement.width)?;
-  obj.set("height", placement.height)?;
-  obj.set("left", placement.left)?;
-  obj.set("top", placement.top)?;
+  obj.set("ready", TypedArray::<u8>::new(ctx.clone(), ready)?)?;
+  obj.set("x", TypedArray::<u16>::new(ctx.clone(), x)?)?;
+  obj.set("y", TypedArray::<u16>::new(ctx.clone(), y)?)?;
+  obj.set("width", TypedArray::<u16>::new(ctx.clone(), width)?)?;
+  obj.set("height", TypedArray::<u16>::new(ctx.clone(), height)?)?;
+  obj.set("left", TypedArray::<i32>::new(ctx.clone(), left)?)?;
+  obj.set("top", TypedArray::<i32>::new(ctx.clone(), top)?)?;
   Ok(obj)
 }
 
@@ -434,7 +485,7 @@ fn reject_with(ctx: &Ctx<'_>, reject: Persistent<Function<'static>>, msg: &str) 
 }
 
 // Settle every pending request whose glyphs are all placed or failed. The
-// cells array is built before the fonts borrow ends and the resolve runs:
+// cell columns are built before the fonts borrow ends and the resolve runs:
 // the callback may call back into this module.
 fn settle_pending(ctx: &Ctx<'_>, st: &Rc<Inner>) {
   if st.pending.borrow().is_empty() {
@@ -445,17 +496,15 @@ fn settle_pending(ctx: &Ctx<'_>, st: &Rc<Inner>) {
     enum Outcome<'js> {
       Wait,
       Gone,
-      Ready(Array<'js>),
+      Ready(Object<'js>),
     }
     let outcome = {
       let fonts = st.fonts.borrow();
       match fonts.get(&request.font) {
         None => Outcome::Gone,
-        Some(entry) => {
-          let done =
-            request.glyphs.iter().all(|g| entry.atlas.packer().placement(*g).is_some() || entry.failed.contains(g));
-          if done {
-            match cells_array(ctx, entry, &request.glyphs) {
+        Some(handle) => {
+          if handle.settled(&request.glyphs) {
+            match cell_columns(ctx, handle, &request.glyphs) {
               Ok(array) => Outcome::Ready(array),
               Err(e) => {
                 log::warn!("[font] building a cells result failed: {e}");
@@ -496,30 +545,21 @@ pub(crate) fn tick(ctx: &Ctx<'_>) -> bool {
     let mut fonts = st.fonts.borrow_mut();
     let mut changed = HashSet::new();
     for batch in done {
-      // A font destroyed while its cells were in the making: nothing to land.
-      let Some(entry) = fonts.get_mut(&batch.owner) else {
+      let Some((font, face)) = st.jobs.borrow_mut().remove(&batch.owner) else {
         continue;
       };
-      for cell in batch.cells {
-        let glyph = cell.key;
-        if entry.atlas.insert(cell) == InsertOutcome::Full {
-          log::warn!(
-            "[font] atlas of font {} is full at its {}x{} cap; glyph {glyph} stays missing",
-            batch.owner,
-            entry.atlas.packer().size().0,
-            entry.atlas.packer().size().1
-          );
-          entry.failed.insert(glyph);
-        }
-      }
-      entry.failed.extend(batch.failed);
-      changed.insert(batch.owner);
+      // A font destroyed while its cells were in the making: nothing to land.
+      let Some(handle) = fonts.get_mut(&font) else {
+        continue;
+      };
+      handle.land(face, batch);
+      changed.insert(font);
     }
     for id in changed {
-      let Some(entry) = fonts.get_mut(&id) else {
+      let Some(handle) = fonts.get_mut(&id) else {
         continue;
       };
-      match entry.atlas.flush(&st.gui.alloy) {
+      match handle.flush(&st.gui.alloy) {
         Ok(sent) => uploaded |= sent,
         Err(e) => log::warn!("[font] atlas upload failed: {e}"),
       }

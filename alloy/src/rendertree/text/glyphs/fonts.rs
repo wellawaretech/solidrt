@@ -48,6 +48,9 @@ pub type FontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 /// One registered font file.
 pub struct Face {
   bytes: FontBytes,
+  /// The face's name: its first family name, else the alias it was
+  /// registered under, else empty.
+  family: String,
   /// The font at its default location; instances derive from it.
   font: Font,
   units_per_em: f32,
@@ -86,6 +89,11 @@ impl Face {
 
   pub fn units_per_em(&self) -> f32 {
     self.units_per_em
+  }
+
+  /// The face's name: its first family name, else its alias, else empty.
+  pub fn family(&self) -> &str {
+    &self.family
   }
 
   /// The weight axis value a requested weight resolves to, clamped into
@@ -186,8 +194,10 @@ impl FontSet {
     let underline = underline_metrics(&skrifa_font);
     let styles = GlyphStyles::new(&skrifa_font.outline_glyphs());
     let id = self.faces.len();
+    let family = families.first().cloned().or_else(|| alias.map(str::to_string)).unwrap_or_default();
     self.faces.push(Face {
       bytes,
+      family,
       units_per_em: font.units_per_em() as f32,
       font,
       weight_axis,
@@ -230,19 +240,38 @@ impl FontSet {
       .or_else(|| (!self.faces.is_empty()).then_some(0))
   }
 
+  /// The face registered under exactly `family` (an alias or a family
+  /// name), with no default: None for a name nothing registered.
+  pub fn resolve_exact(&self, family: &str) -> Option<FaceId> {
+    self.by_name.get(family).copied()
+  }
+
   pub fn face(&self, id: FaceId) -> Option<&Face> {
     self.faces.get(id)
   }
 
-  /// The face a cluster `primary` cannot shape is re-shaped on: the first
-  /// face other than `primary` whose character map has `ch`, the faces
+  /// The faces a cluster `primary` cannot shape may come from, in the
+  /// order they are tried: every face other than `primary`, the faces
   /// registered under a role alias first, then the rest, each in
-  /// registration order. None when no registered face covers `ch`.
+  /// registration order. What `fallback_face` searches, as a list.
+  pub fn fallback_chain(&self, primary: FaceId) -> Vec<FaceId> {
+    self.fallback_order(primary).collect()
+  }
+
+  /// The face a cluster `primary` cannot shape is re-shaped on: the first
+  /// face of `fallback_chain` whose character map has `ch`. None when no
+  /// registered face covers `ch`.
   pub fn fallback_face(&self, primary: FaceId, ch: char) -> Option<FaceId> {
-    let candidates = self.faces.iter().enumerate().filter(|(id, _)| *id != primary);
-    let roles = candidates.clone().filter(|(_, face)| face.role);
-    let others = candidates.filter(|(_, face)| !face.role);
-    roles.chain(others).find(|(_, face)| face.glyph_id(ch).is_some()).map(|(id, _)| id)
+    self.fallback_order(primary).find(|&id| self.faces[id].glyph_id(ch).is_some())
+  }
+
+  // The one definition of the fallback order (see `fallback_chain`).
+  fn fallback_order(&self, primary: FaceId) -> impl Iterator<Item = FaceId> + '_ {
+    let faces = &self.faces;
+    let candidates = (0..faces.len()).filter(move |&id| id != primary);
+    let roles = candidates.clone().filter(move |&id| faces[id].role);
+    let others = candidates.filter(move |&id| !faces[id].role);
+    roles.chain(others)
   }
 
   pub fn is_empty(&self) -> bool {

@@ -7,7 +7,7 @@ the types in src/types.d.ts and jsx-runtime.d.ts.
 SolidRT is a custom SolidJS renderer: it paints through a Rust runtime, not the
 DOM. There is no HTML, no CSS cascade, no `className`.
 
-Four companion files carry the depth this one leaves out; read the one that
+Five companion files carry the depth this one leaves out; read the one that
 matches the work before starting it:
 - agents/painting.md - what you paint with, and what replaces each CSS
   reflex. Read before styling a screen: a background, a gradient, a shadow,
@@ -24,6 +24,10 @@ matches the work before starting it:
   show-unless-unavailable rule. Read before gating a feature on the
   platform or on the user's answer: a file dialog, a link, the share
   sheet, the clipboard image, haptics, a camera, a microphone.
+- agents/glyph-atlas.md - `flux:font` mask cells, the glyph rasterizer
+  behind a grid drawn in one shader pass. Read before drawing text the app
+  lays out itself: a terminal grid, a code editor, thousands of cells that
+  change every frame.
 
 When SolidRT itself gets in the way (a bug, a missing export, a doc that
 misled you, a trap nothing warned about), append it to SOLIDRT-FEEDBACK.md
@@ -400,7 +404,8 @@ moves core's peerDependencies and the scaffold's pins
   the ONLY kerned per-glyph source; per-character `measureText` drops
   kerning and visibly drifts on pairs like AV/TA. Styled runs come from
   `runs` (draw such a line with a `<span>` per run). See
-  examples/text-flow.tsx and examples/text-glyphs.tsx.
+  examples/text-flow.tsx and examples/text-glyphs.tsx. For a grid of glyphs
+  drawn in a shader pass, see agents/glyph-atlas.md.
 
 - Events: there is NO `onClick`/`onPress`. A "button" is a `<view>`/`<rect>`
   with `onPointerDown`. Handlers: onPointerDown/Up/Move/Enter/Leave, onWheel,

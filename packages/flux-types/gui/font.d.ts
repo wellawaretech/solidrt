@@ -4,13 +4,23 @@
 // grid, anything that draws glyph quads. `<text>` does not draw through
 // this; it is the primitive beneath that for text the tree cannot carry.
 //
-// A font handle is one face (family, weight, style) with one atlas of one
-// cell kind. Prepare text over it to get units whose glyphs are named and
+// A font handle is one face (family, weight, style), the fallback faces
+// the app names for it, and one atlas of one cell kind holding cells of
+// those faces. Prepare text over it to get units whose glyphs are named and
 // placed, ask for the cells of the glyphs you draw, then draw each glyph as
-// a quad at its placement sampling the atlas rect. Cells are made on a
-// worker thread and land at a later frame: draw a glyph whose cell has not
-// arrived as nothing at its advance, and re-read the cells when the promise
-// resolves.
+// a quad at its placement sampling the atlas rect. A glyph is a pair: glyph
+// k of a prepared text is (`face[k]`, `id[k]`), the face an index into
+// `fontAtlas(font).faces` and the id that face's own glyph id. Cells are
+// made on a worker thread and land at a later frame: draw a glyph whose
+// cell has not arrived as nothing at its advance, and re-read the cells
+// when the promise resolves.
+//
+// Matching `<text>`: a mask cell equals the cell a `<text>` makes when the
+// face, the size in pixels per em, the weight, the stretch, the italic and
+// the hinting match, at sub-pixel phase 0 and no stem darkening. The pixels
+// on screen still differ on purpose: a `<text>` applies its coverage policy
+// in its glyph pass, places glyphs at three sub-pixel phases unless its
+// hinting is "full", and picks its hinting and darkening by display scale.
 
 declare module "flux:font" {
   import type { TextureId } from "flux:gpu"
@@ -21,11 +31,11 @@ declare module "flux:font" {
 
   /**
    * The face a font shapes and rasterizes with: the same vocabulary as a
-   * `<text>`'s font props, resolved the same way (a role alias such as
-   * "sans", "serif" or "mono", or a registered family name; an unknown
-   * family falls back to sans). `fontSize` is the size a "mask" atlas is
-   * made at and the default size {@link prepareText} shapes at; an "msdf"
-   * atlas is size-independent.
+   * `<text>`'s font props (a role alias such as "sans", "serif" or "mono",
+   * or a registered family name), but resolved exactly: an unknown family
+   * throws at {@link createFont} where a `<text>` would fall back to sans.
+   * `fontSize` is the size a "mask" atlas is made at and the default size
+   * {@link prepareText} shapes at; an "msdf" atlas is size-independent.
    */
   type FontFace = {
     fontFamily?: "sans" | "serif" | "mono" | (string & {})
@@ -73,6 +83,16 @@ declare module "flux:font" {
     hint?: boolean | "light" | "full"
     /** Debug label of the atlas texture. */
     label?: string
+    /**
+     * The faces a character the font's own face lacks may be borrowed
+     * from, tried in order: role aliases or registered family names, or
+     * "registered" for the chain a `<text>` uses (role-aliased faces first,
+     * then the rest, in registration order), fixed at creation. Default:
+     * none, so a missing character is the face's missing glyph. Throws on a
+     * name that is not registered, names the font's own face, or repeats a
+     * face in the chain. {@link fontAtlas} reports the chain as `faces`.
+     */
+    fallback?: "registered" | string[]
   }
 
   /** The atlas of a font: its texture, its current size and what its cells are. */
@@ -90,24 +110,35 @@ declare module "flux:font" {
     range: number
     /** How the cells are hinted; "off" for an msdf atlas. */
     hint: "off" | "light" | "full"
+    /**
+     * Family names of the font's faces: `faces[0]` is the font's own face
+     * as resolved, the rest its fallback chain in order. A prepared glyph's
+     * `face` indexes this list.
+     */
+    faces: string[]
   }
 
   /**
-   * Where a glyph's cell sits in the atlas (`x`, `y`, `width`, `height`,
-   * texels) and how the cell sits on the glyph: `left` texels right of the
-   * glyph origin, `top` texels above the baseline. To draw a glyph placed
-   * at pen (px, py) in a text prepared at `fontSize`, scale by
-   * `fontSize / atlas.size` and put the cell's top-left at
-   * `(px + left * s, py + ascent - top * s)`.
+   * The cells of a list of glyphs as columns, entry `i` of each the cell of
+   * glyph `i` of the list asked for (the caller holds its face and id):
+   * `ready[i]` is 1 where the cell is in the atlas and 0 where it is not
+   * (yet) or failed, every other column 0 then. `x`, `y`, `width` and
+   * `height` are where the cell sits in the atlas, in texels; `left` and
+   * `top` how it sits on the glyph, `left` texels right of the glyph origin
+   * and `top` texels above the baseline. To draw a glyph placed at pen
+   * (px, py) in a text prepared at `fontSize`, scale by
+   * `s = fontSize / atlas.size` and put the cell's top-left at
+   * `(px + left * s, py + ascent - top * s)`. Columns, not an object per
+   * glyph, so a grid of thousands of cells is a handful of allocations.
    */
-  type GlyphCell = {
-    glyph: number
-    x: number
-    y: number
-    width: number
-    height: number
-    left: number
-    top: number
+  type GlyphCells = {
+    ready: Uint8Array
+    x: Uint16Array
+    y: Uint16Array
+    width: Uint16Array
+    height: Uint16Array
+    left: Int32Array
+    top: Int32Array
   }
 
   /** Options for {@link prepareText} over a font. */
@@ -126,19 +157,33 @@ declare module "flux:font" {
    * A text shaped on a font: `flux:rendertree`'s `PreparedText` plus every
    * unit's glyphs in one table. Unit `i`'s glyphs are entries `first[i]`
    * to `first[i + 1]` (exclusive) of the other arrays (`first` has
-   * `length + 1` entries): the font's glyph `id` (a cell of this font's
-   * atlas), the glyph origin `x`/`y` from the unit's pen position (kerned,
-   * letter-spaced, y down) and the pen `advance` it contributes, all in
-   * pixels at the shaping size.
+   * `length + 1` entries). Glyph k is the pair (`face[k]`, `id[k]`): the
+   * face an index into `fontAtlas(font).faces` (0 the font's own face, more
+   * for a glyph borrowed from its fallback chain) and `id` that face's
+   * glyph id (a cell of this font's atlas). Then the glyph origin `x`/`y`
+   * from the unit's pen position (kerned, letter-spaced, y down) and the
+   * pen `advance` it contributes, all in pixels at the shaping size. A
+   * borrowed glyph's advance is its own face's; the line box (`ascent`,
+   * `descent`) is the font's own face's. A character no face covers is
+   * (0, 0), the font's own missing glyph.
    */
   type FontPreparedText = PreparedText & {
-    glyphs: { first: Uint32Array, id: Uint16Array, x: Float32Array, y: Float32Array, advance: Float32Array }
+    glyphs: {
+      first: Uint32Array
+      face: Uint16Array
+      id: Uint16Array
+      x: Float32Array
+      y: Float32Array
+      advance: Float32Array
+    }
   }
 
   /**
-   * Create a font: one face with an empty atlas. Throws on an unknown cells
-   * kind or a non-positive size. The atlas texture exists from here, so a
-   * layer can declare it at creation and draw from it as cells arrive.
+   * Create a font: one face and its fallback chain with an empty atlas.
+   * Throws on an unknown family (no silent substitution), a bad
+   * `fallback`, an unknown cells kind or a non-positive size. The atlas
+   * texture exists from here, so a layer can declare it at creation and
+   * draw from it as cells arrive.
    */
   function createFont(face?: FontFace, options?: FontAtlasOptions): FontId
   /** Free the font and its atlas texture. Requests still pending on it reject. */
@@ -149,22 +194,36 @@ declare module "flux:font" {
    * Shape `text` on the font (the runtime's own shaper): the units of
    * `flux:rendertree`'s prepareText, with their glyphs, for
    * app-side line breaking with `layoutNextLine` and glyph placement.
-   * The font is one face and its atlas holds that face's cells only, so a
-   * character the face lacks shapes to its missing glyph (id 0) with no
-   * fallback to another font, where a `<text>` would borrow the glyph;
-   * whitespace and control characters the face lacks take the space's
-   * advance.
+   * A character the font's face lacks is borrowed from the first face of
+   * its fallback chain that covers it (`glyphs.face` says which), and is
+   * the face's missing glyph (0, 0) when none does or the font has no
+   * chain; whitespace and control characters the face lacks take the
+   * space's advance. Throws when the runtime replaced its registered fonts
+   * since the font was created (the app's fonts change with the app):
+   * create the font again.
    */
   function prepareText(font: FontId, text: string, options?: FontPrepareOptions): FontPreparedText
   /**
-   * Make the cells of `glyphs` (ids from prepared units) that the atlas
-   * does not hold yet, on the worker thread. Resolves once every glyph is
-   * placed or has failed (a glyph the font cannot rasterize, or an atlas
-   * at the device's texture size cap), with one {@link GlyphCell} per
-   * requested glyph, null for a failed one. Work in flight: `settle`
-   * waits for it. Rejects if the font is destroyed first.
+   * Make the cells the atlas does not hold yet of the glyphs (`faces[i]`,
+   * `glyphs[i]`) (the `face` and `id` columns of prepared units, or any
+   * part of them), on the worker thread. Resolves once every glyph is
+   * placed or has failed, with {@link GlyphCells} parallel to the pairs,
+   * `ready` 0 for a failed one: a glyph with no outline (a color glyph,
+   * such as an emoji, from a face of the chain that maps it; a character no
+   * face maps is (0, 0), the missing glyph, already in {@link prepareText}),
+   * an id the face does not have, or an atlas at its size cap (the
+   * device's texture size limit or 65535 texels a side, whichever is
+   * smaller; the atlas does not evict). Work in flight: `settle` waits for it.
+   * Rejects if the font is destroyed first. Throws on arrays of different
+   * length, an entry that is not an integer in 0..65535, or a face index
+   * outside `faces`. A Uint16Array (what {@link prepareText}'s columns are)
+   * is read in place.
    */
-  function requestGlyphs(font: FontId, glyphs: number[]): Promise<(GlyphCell | null)[]>
-  /** The cells of `glyphs` as the atlas holds them now, null for a glyph not (yet) in it. */
-  function glyphCells(font: FontId, glyphs: number[]): (GlyphCell | null)[]
+  function requestGlyphs(font: FontId, faces: ArrayLike<number>, glyphs: ArrayLike<number>): Promise<GlyphCells>
+  /**
+   * The cells of the glyphs (`faces[i]`, `glyphs[i]`) as the atlas holds
+   * them now, `ready` 0 for a glyph not (yet) in it. Throws as
+   * {@link requestGlyphs}.
+   */
+  function glyphCells(font: FontId, faces: ArrayLike<number>, glyphs: ArrayLike<number>): GlyphCells
 }

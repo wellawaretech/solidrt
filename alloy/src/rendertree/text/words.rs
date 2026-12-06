@@ -22,7 +22,7 @@
 // from here (a miss shapes on the spot and counts as a wordShape). So the
 // working set is what was recently drawn or prepared, bounded by the two
 // budgets, however long the mounted content is.
-use super::glyphs::{weight_value, Fallback, FontSet, PlacedGlyph, ShapeStyle, ShapedGlyphs};
+use super::glyphs::{weight_value, FaceId, Fallback, FontSet, PlacedGlyph, ShapeStyle, ShapedGlyphs};
 use super::{FontStyle, FontWeight, RunStyle};
 use crate::rendertree::text::layout::RunMetrics;
 use lru::LruCache;
@@ -63,15 +63,44 @@ struct ShapingKey {
   letter_spacing: u32,
 }
 
+/// The fallback a word was shaped under, owned: a font handle's face list
+/// is part of the key, so a word shaped on one chain is never another
+/// chain's, nor a `<text>`'s.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum FallbackKey {
+  Registered,
+  Faces(Box<[FaceId]>),
+}
+
+impl FallbackKey {
+  fn of(fallback: Fallback<'_>) -> Self {
+    match fallback {
+      Fallback::Registered => FallbackKey::Registered,
+      Fallback::Faces(faces) => FallbackKey::Faces(faces.into()),
+    }
+  }
+
+  // The bytes of the face list, for the entry's cost.
+  fn bytes(&self) -> usize {
+    match self {
+      // An empty list is no allocation.
+      FallbackKey::Faces(faces) if !faces.is_empty() => {
+        faces.len() * std::mem::size_of::<FaceId>() + ALLOCATION_OVERHEAD
+      }
+      FallbackKey::Faces(_) | FallbackKey::Registered => 0,
+    }
+  }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct WordKey {
   text: String,
   style: ShapingKey,
-  fallback: Fallback,
+  fallback: FallbackKey,
 }
 
 impl WordKey {
-  fn new(text: &str, style: &RunStyle, fallback: Fallback) -> Self {
+  fn new(text: &str, style: &RunStyle, fallback: Fallback<'_>) -> Self {
     let style = ShapingKey {
       font_family: style.font_family.clone(),
       font_size: style.font_size.to_bits(),
@@ -81,7 +110,7 @@ impl WordKey {
       line_height: style.line_height.to_bits(),
       letter_spacing: style.letter_spacing.to_bits(),
     };
-    Self { text: text.to_string(), style, fallback }
+    Self { text: text.to_string(), style, fallback: FallbackKey::of(fallback) }
   }
 }
 
@@ -116,7 +145,7 @@ fn entry_bytes(key: &WordKey, word: &ShapedWord) -> usize {
   let carets = word.carets.as_ref().map_or(0, |stops| {
     2 * std::mem::size_of::<usize>() + stops.len() * std::mem::size_of::<CaretStop>() + ALLOCATION_OVERHEAD
   });
-  node + HASH_SLOT_BYTES + record + glyphs + strings + carets + 5 * ALLOCATION_OVERHEAD
+  node + HASH_SLOT_BYTES + record + glyphs + strings + carets + key.fallback.bytes() + 5 * ALLOCATION_OVERHEAD
 }
 
 // One segment: an LRU bounded by the bytes its entries cost.
@@ -199,14 +228,20 @@ impl WordCache {
     fonts: &FontSet,
     text: &str,
     style: &RunStyle,
-    fallback: Fallback,
+    fallback: Fallback<'_>,
   ) -> Option<ShapedWord> {
     self.with_word(fonts, text, style, fallback, ShapedWord::clone)
   }
 
   /// `get_or_shape` for a reader that needs only the metrics (layout): read
   /// in place, so a hit clones nothing.
-  pub fn metrics(&mut self, fonts: &FontSet, text: &str, style: &RunStyle, fallback: Fallback) -> Option<RunMetrics> {
+  pub fn metrics(
+    &mut self,
+    fonts: &FontSet,
+    text: &str,
+    style: &RunStyle,
+    fallback: Fallback<'_>,
+  ) -> Option<RunMetrics> {
     self.with_word(fonts, text, style, fallback, |word| word.metrics)
   }
 
@@ -219,7 +254,7 @@ impl WordCache {
     fonts: &FontSet,
     text: &str,
     style: &RunStyle,
-    fallback: Fallback,
+    fallback: Fallback<'_>,
   ) -> Option<Rc<[CaretStop]>> {
     let key = WordKey::new(text, style, fallback);
     let held = self.protected.peek(&key).or_else(|| self.probation.peek(&key));
@@ -255,7 +290,7 @@ impl WordCache {
   /// Whether `text` in `style` is in the protected segment: what the tests
   /// read to pin which words a pass may not evict.
   #[cfg(test)]
-  pub(crate) fn is_protected(&self, text: &str, style: &RunStyle, fallback: Fallback) -> bool {
+  pub(crate) fn is_protected(&self, text: &str, style: &RunStyle, fallback: Fallback<'_>) -> bool {
     self.protected.words.contains(&WordKey::new(text, style, fallback))
   }
 
@@ -273,7 +308,7 @@ impl WordCache {
     fonts: &FontSet,
     text: &str,
     style: &RunStyle,
-    fallback: Fallback,
+    fallback: Fallback<'_>,
     read: impl FnOnce(&ShapedWord) -> R,
   ) -> Option<R> {
     let key = WordKey::new(text, style, fallback);
@@ -303,7 +338,7 @@ impl WordCache {
 // One piece of text on the glyph engine: the face the style's family
 // resolves to, at the style's weight. An empty piece (a blank line) shapes
 // to no glyphs and the face's line box.
-fn shape(fonts: &FontSet, text: &str, style: &RunStyle, fallback: Fallback) -> Option<ShapedWord> {
+fn shape(fonts: &FontSet, text: &str, style: &RunStyle, fallback: Fallback<'_>) -> Option<ShapedWord> {
   crate::rendertree::counters::note_word_shape();
   let primary = fonts.resolve(&style.font_family)?;
   let shaping = ShapeStyle {

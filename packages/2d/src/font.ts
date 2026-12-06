@@ -12,10 +12,12 @@
 // cell kinds: "msdf" (the default, what a zooming label wants), one atlas
 // sharp at every zoom with the layer's fragment stage decoding the field
 // (`Atlas.sdf`), and "mask", coverage at the face's exact size for drawing
-// 1:1.
+// 1:1. A glyph is a (face, id) pair: the face an index into the engine
+// font's faces (its own face, then the fallback chain, `"registered"` by
+// default: what a `<text>` borrows from), the id that face's glyph.
 import { getOwner, onCleanup } from "@solidrt/core"
 import { createFont, destroyFont, fontAtlas, glyphCells, prepareText, requestGlyphs } from "flux:font"
-import type { FontAtlasOptions, FontFace, FontId, FontPreparedText, FontPrepareOptions, GlyphCell } from "flux:font"
+import type { FontAtlasOptions, FontFace, FontId, FontPreparedText, FontPrepareOptions, GlyphCells } from "flux:font"
 import type { Atlas } from "./atlas.ts"
 import type { Frame } from "./frames.ts"
 
@@ -32,6 +34,12 @@ export type SpriteFontOptions = FontAtlasOptions & {
    * land (`ready` awaits that).
    */
   chars?: string | false
+  /**
+   * Where a character the face lacks is borrowed from (see flux:font
+   * `fallback`): default "registered", the chain a `<text>` uses; `[]` for
+   * none, so it draws as the face's missing glyph.
+   */
+  fallback?: FontAtlasOptions["fallback"]
   /** Skip the owner-scoped auto-free (the core createTexture contract). */
   autoFree?: boolean
 }
@@ -48,8 +56,9 @@ export type Glyph = {
 }
 
 /** What a text run registers with its font: the call that re-reads its
- * glyphs after cells landed or moved. */
-export type FontListener = { _reframe(grew: boolean, arrived: ReadonlySet<number>): void }
+ * glyphs after cells landed or moved. `arrived` holds a set of glyph ids
+ * per face index. */
+export type FontListener = { _reframe(grew: boolean, arrived: ReadonlyArray<ReadonlySet<number> | undefined>): void }
 
 export type SpriteFont = {
   /** The engine's handle. */
@@ -68,12 +77,13 @@ export type SpriteFont = {
   /** Shape `text` on the engine (see flux:font prepareText): every unit
    * carries its glyphs, for `layoutText`. */
   prepare(text: string, options?: FontPrepareOptions): FontPreparedText
-  /** The glyph's frame and placement, or null while its cell is not in
-   * the atlas (request it with `request`). */
-  glyph(id: number): Glyph | null
-  /** Ask for the cells of `ids` the atlas lacks; they land at a later
-   * frame and every listening run is re-framed. */
-  request(ids: Iterable<number>): void
+  /** The glyph's frame and placement (`face` an index into the font's
+   * faces, `id` that face's glyph, as a prepared text names them), or null
+   * while its cell is not in the atlas (request it with `request`). */
+  glyph(face: number, id: number): Glyph | null
+  /** Ask for the cells of the (face, id) `pairs` the atlas lacks; they
+   * land at a later frame and every listening run is re-framed. */
+  request(pairs: Iterable<readonly [face: number, id: number]>): void
   /** Resolves once no cells are in the making: the font is drawable as
    * asked. */
   ready(): Promise<void>
@@ -93,52 +103,73 @@ export type SpriteFont = {
  */
 export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): SpriteFont {
   let { chars, autoFree, ...atlasOptions } = opts ?? {}
-  let id = createFont(face, { cells: "msdf", ...atlasOptions })
+  let id = createFont(face, { cells: "msdf", ...atlasOptions, fallback: atlasOptions.fallback ?? "registered" })
   let info = fontAtlas(id)
   let atlas: Atlas = { texture: info.texture, width: info.width, height: info.height }
   if (info.cells === "msdf") atlas.sdf = { range: info.range }
-  let glyphs = new Map<number, Glyph>()
-  let known = new Set<number>()
+  // Per face index: the glyphs in the atlas, and the ids asked for.
+  let glyphs: Map<number, Glyph>[] = info.faces.map(() => new Map())
+  let known: Set<number>[] = info.faces.map(() => new Set())
   // Requests in flight, and who waits for all of them to land.
   let inFlight = 0
   let waiting: (() => void)[] = []
   let disposed = false
 
-  let toGlyph = (cell: GlyphCell): Glyph => ({
-    frame: {
-      texture: atlas.texture,
-      u0: cell.x / atlas.width,
-      v0: cell.y / atlas.height,
-      u1: (cell.x + cell.width) / atlas.width,
-      v1: (cell.y + cell.height) / atlas.height,
-    },
-    width: cell.width,
-    height: cell.height,
-    left: cell.left,
-    top: cell.top,
-  })
+  // Entry `i` of the engine's cell columns as a glyph.
+  let toGlyph = (cells: GlyphCells, i: number): Glyph => {
+    let x = cells.x[i]!
+    let y = cells.y[i]!
+    let width = cells.width[i]!
+    let height = cells.height[i]!
+    return {
+      frame: {
+        texture: atlas.texture,
+        u0: x / atlas.width,
+        v0: y / atlas.height,
+        u1: (x + width) / atlas.width,
+        v1: (y + height) / atlas.height,
+      },
+      width,
+      height,
+      left: cells.left[i]!,
+      top: cells.top[i]!,
+    }
+  }
+
+  // Record the ready entries of `cells`, parallel to the pairs.
+  let record = (faces: Uint16Array, ids: Uint16Array, cells: GlyphCells) => {
+    for (let i = 0; i < ids.length; i++) {
+      // A failed glyph stays absent: drawn as nothing at its advance.
+      if (cells.ready[i]) glyphs[faces[i]!]!.set(ids[i]!, toGlyph(cells, i))
+    }
+  }
 
   // Cells landed: take the atlas's size (a change means every cell moved
   // and every frame is re-cut), record the arrivals, tell the runs.
-  let landed = (ids: number[], cells: (GlyphCell | null)[]) => {
+  let landed = (faces: Uint16Array, ids: Uint16Array, cells: GlyphCells) => {
     if (disposed) return
     let now = fontAtlas(id)
     let grew = now.width !== atlas.width || now.height !== atlas.height
     atlas.width = now.width
     atlas.height = now.height
-    let arrived = new Set<number>()
+    let arrived: Set<number>[] = []
     if (grew) {
-      let all = [...known]
-      glyphs.clear()
-      glyphCells(id, all).forEach((cell, i) => {
-        if (cell !== null) glyphs.set(all[i]!, toGlyph(cell))
+      let allFaces: number[] = []
+      let allIds: number[] = []
+      known.forEach((set, f) => {
+        for (let g of set) {
+          allFaces.push(f)
+          allIds.push(g)
+        }
       })
+      for (let map of glyphs) map.clear()
+      // Uint16Array columns: the engine reads them in place.
+      let faceColumn = Uint16Array.from(allFaces)
+      let idColumn = Uint16Array.from(allIds)
+      record(faceColumn, idColumn, glyphCells(id, faceColumn, idColumn))
     }
-    cells.forEach((cell, i) => {
-      // A failed glyph (null) stays absent: drawn as nothing at its advance.
-      if (cell !== null) glyphs.set(ids[i]!, toGlyph(cell))
-      arrived.add(ids[i]!)
-    })
+    record(faces, ids, cells)
+    faces.forEach((f, i) => (arrived[f] ??= new Set()).add(ids[i]!))
     for (let listener of font._listeners) listener._reframe(grew, arrived)
   }
 
@@ -152,22 +183,29 @@ export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): Spri
       if (disposed) throw new Error("prepare: the sprite font is disposed")
       return prepareText(id, text, options)
     },
-    glyph(glyph) {
-      return glyphs.get(glyph) ?? null
+    glyph(face, glyph) {
+      return glyphs[face]?.get(glyph) ?? null
     },
-    request(ids) {
+    request(pairs) {
       if (disposed) return
+      let faces: number[] = []
       let missing: number[] = []
-      for (let glyph of ids) {
-        if (!known.has(glyph)) {
-          known.add(glyph)
+      for (let [face, glyph] of pairs) {
+        let set = known[face]
+        if (set === undefined) throw new Error(`request: face ${face} is not one of the font's ${known.length} faces`)
+        if (!set.has(glyph)) {
+          set.add(glyph)
+          faces.push(face)
           missing.push(glyph)
         }
       }
       if (missing.length === 0) return
       inFlight++
-      requestGlyphs(id, missing)
-        .then(cells => landed(missing, cells))
+      // Uint16Array columns: the engine reads them in place.
+      let faceColumn = Uint16Array.from(faces)
+      let idColumn = Uint16Array.from(missing)
+      requestGlyphs(id, faceColumn, idColumn)
+        .then(cells => landed(faceColumn, idColumn, cells))
         .catch(error => console.warn(`[2d] glyph request failed: ${error}`))
         .finally(() => {
           inFlight--
@@ -191,9 +229,10 @@ export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): Spri
   }
   if (chars !== false) {
     let warm = chars ?? ascii()
-    let ids = new Set<number>()
-    for (let g of font.prepare(warm).glyphs.id) ids.add(g)
-    font.request(ids)
+    let table = font.prepare(warm).glyphs
+    let pairs: [number, number][] = []
+    for (let k = 0; k < table.id.length; k++) pairs.push([table.face[k]!, table.id[k]!])
+    font.request(pairs)
   }
   if (autoFree !== false && getOwner()) onCleanup(() => font.dispose())
   return font

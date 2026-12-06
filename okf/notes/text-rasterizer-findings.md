@@ -214,7 +214,9 @@ refer to that plan.
   them takes the space glyph at the space's advance (a tab is a space
   wide), which moved the baseline's tab line and one heading break and
   nothing else. `flux:font` shapes with `Fallback::None`: a handle is one
-  face over one atlas. A test finds its character by shaping (the first
+  face over one atlas (since 2026-12-06 a handle names its own chain,
+  `Fallback::Faces`, see
+  [font-handle-fallback-and-discovery](../done/font-handle-fallback-and-discovery.md)). A test finds its character by shaping (the first
   code point the mono face shapes to notdef, that sans covers, and that
   stays a cluster of its own after a letter): a character-map difference
   is not enough, since harfrust composes some precomposed letters from a

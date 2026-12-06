@@ -1676,9 +1676,10 @@ declare module "flux:gpu" {
    *
    * Intended for one-shot bakes and inspection: turning something the engine
    * can draw but the app cannot compute - shaped text, an SVG, a themed view -
-   * into pixels the app processes on the CPU. Baking a glyph atlas by laying
-   * out cells, capturing them and keeping the coverage channel is the worked
-   * example. Tests and freeze-frames are the same shape.
+   * into pixels the app processes on the CPU. Tests and freeze-frames are the
+   * same shape. For glyphs, do not capture: `flux:font` mask cells are the
+   * rasterizer (cells at the exact pixel size, hinting control, cells made
+   * off the frame into an atlas texture a shader samples).
    *
    * Not a rendering primitive. Every call rasterizes the subtree into a fresh
    * offscreen MSAA target and reads the pixels back to the CPU: a GPU -> CPU

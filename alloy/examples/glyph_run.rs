@@ -221,7 +221,7 @@ fn main() {
     );
     let face = fonts.face(0).expect("the shipped face");
     let style = ShapeStyle { weight: WEIGHT, stretch: 100.0, size: SIZE, line_height: 0.0, letter_spacing: 0.0 };
-    let shaped = ShapedGlyphs::shape(&fonts, 0, WORD, &style, Fallback::None).expect("shaped");
+    let shaped = ShapedGlyphs::shape(&fonts, 0, WORD, &style, Fallback::Faces(&[])).expect("shaped");
     let request = CellRequest {
       kind: CellKind::Mask { ppem: SIZE },
       weight: face.weight_setting(WEIGHT),

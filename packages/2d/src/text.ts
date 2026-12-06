@@ -83,9 +83,10 @@ export type TextRun = {
   readonly text: string
   _style: TextStyle
   _layout: TextLayout
-  /** Glyph ids with no cell yet: what a landing re-frames. */
-  _pending: Set<number>
-  _reframe(grew: boolean, arrived: ReadonlySet<number>): void
+  /** Glyphs with no cell yet, ids per face index: what a landing
+   * re-frames. */
+  _pending: Set<number>[]
+  _reframe(grew: boolean, arrived: ReadonlyArray<ReadonlySet<number> | undefined>): void
   /** Leave the font and drop the glyph handles: destroy's text half, the
    * group going separately. */
   _release(): void
@@ -114,7 +115,7 @@ export function addText(layer: SpriteLayer, opts: AddTextOptions): TextRun {
     text: style.text,
     _style: style,
     _layout: { glyphs: [], lines: [], width: 0, height: 0, ascent: 0 },
-    _pending: new Set(),
+    _pending: [],
     _reframe(grew, arrived) {
       // The group died without destroy(run) (an enclosing group's or a
       // region's teardown): the glyph sprites went with it, the run goes
@@ -123,7 +124,11 @@ export function addText(layer: SpriteLayer, opts: AddTextOptions): TextRun {
         run._release()
         return
       }
-      if (!grew && ![...run._pending].some(id => arrived.has(id))) return
+      let hit = run._pending.some((ids, face) => {
+        let landed = arrived[face]
+        return landed !== undefined && [...ids].some(id => landed.has(id))
+      })
+      if (!grew && !hit) return
       place(run)
     },
     _release() {
@@ -238,16 +243,16 @@ function place(run: RunState): void {
   let scale = fontSize / font.size
   let { tint, outline, renderOrder } = paintOf(style)
   let placements = run._layout.glyphs
-  run._pending.clear()
-  let missing: number[] = []
+  run._pending = []
+  let missing: [number, number][] = []
   // The pool: reuse sprites in order, add what is short, drop the rest.
   let sprites = run.sprites
   let used = 0
   for (let p of placements) {
-    let glyph = font.glyph(p.id)
+    let glyph = font.glyph(p.face, p.id)
     if (glyph === null) {
-      run._pending.add(p.id)
-      missing.push(p.id)
+      ;(run._pending[p.face] ??= new Set()).add(p.id)
+      missing.push([p.face, p.id])
     }
     // A glyph with no cell yet, or an empty one (a space), draws nothing:
     // its sprite stays hidden at a point, so a landing cell re-frames in

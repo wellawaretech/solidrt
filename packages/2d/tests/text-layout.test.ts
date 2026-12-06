@@ -13,14 +13,19 @@ import { layoutText } from "../src/text-layout.ts"
 const ADVANCE = 10
 const ASCENT = 8
 const DESCENT = 2
+// The last ASCII code point: a character past it stands for one the
+// primary face lacks.
+const ASCII_LAST = 0x7e
 
 // One hand-built unit: its range, metrics, flags and glyphs.
-type Unit = { start: number; end: number; advance: number; width: number; hardBreak: boolean; glyphs: { id: number; x: number }[] }
+type Unit = { start: number; end: number; advance: number; width: number; hardBreak: boolean; glyphs: Glyph[] }
+// One hand-built glyph: the (face, id) pair and its pen x.
+type Glyph = { face: number; id: number; x: number }
 
 // Units as the columns a sprite font's prepare returns.
 function columns(text: string, units: Unit[]): FontPreparedText {
   let first: number[] = []
-  let glyphs: { id: number; x: number }[] = []
+  let glyphs: Glyph[] = []
   for (let unit of units) {
     first.push(glyphs.length)
     glyphs.push(...unit.glyphs)
@@ -39,6 +44,7 @@ function columns(text: string, units: Unit[]): FontPreparedText {
     glue: new Uint8Array(units.length),
     glyphs: {
       first: Uint32Array.from(first),
+      face: Uint16Array.from(glyphs.map(g => g.face)),
       id: Uint16Array.from(glyphs.map(g => g.id)),
       x: Float32Array.from(glyphs.map(g => g.x)),
       y: new Float32Array(glyphs.length),
@@ -48,7 +54,9 @@ function columns(text: string, units: Unit[]): FontPreparedText {
 }
 
 // `text` as units: words split at spaces, each unit's advance including
-// its trailing space, glyph ids the char codes, pen positions per glyph.
+// its trailing space, glyph ids the char codes, pen positions per glyph;
+// a character past ASCII is borrowed from face 1, as a font's fallback
+// chain would.
 function prepare(text: string): FontPreparedText {
   let units: Unit[] = []
   let at = 0
@@ -56,7 +64,7 @@ function prepare(text: string): FontPreparedText {
     let words = line.split(" ")
     for (let [i, word] of words.entries()) {
       let last = i === words.length - 1
-      let glyphs = [...word].map((ch, j) => ({ id: ch.charCodeAt(0), x: j * ADVANCE }))
+      let glyphs = [...word].map((ch, j) => ({ face: ch.charCodeAt(0) > ASCII_LAST ? 1 : 0, id: ch.charCodeAt(0), x: j * ADVANCE }))
       let width = word.length * ADVANCE
       let advance = width + (last ? 0 : ADVANCE)
       let end = at + word.length + (last ? 0 : 1)
@@ -78,6 +86,15 @@ test("a single line places every glyph at its pen position on one baseline", () 
   expect(layout.width).toBe(50)
   expect(layout.height).toBe(ASCENT + DESCENT)
   expect(layout.ascent).toBe(ASCENT)
+})
+
+test("a placement carries its glyph's face and id", () => {
+  let layout = layoutText(prepare("a\u00e9 b"))
+  expect(layout.glyphs.map(g => [g.face, g.id])).toEqual([
+    [0, 0x61],
+    [1, 0xe9],
+    [0, 0x62],
+  ])
 })
 
 test("a hard break starts a new line one line box down", () => {

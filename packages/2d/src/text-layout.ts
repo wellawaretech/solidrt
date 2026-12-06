@@ -34,9 +34,10 @@ export type TextLayoutOptions = {
   lineHeight?: number
 }
 
-/** One glyph to draw: the font's glyph id and its origin (pen x, baseline
- * y) in run pixels from the anchor point. */
-export type GlyphPlacement = { id: number; x: number; y: number }
+/** One glyph to draw: the (face, id) pair the font names it by (`face` an
+ * index into the font's faces, `id` that face's glyph) and its origin (pen
+ * x, baseline y) in run pixels from the anchor point. */
+export type GlyphPlacement = { face: number; id: number; x: number; y: number }
 
 /** One laid-out line. */
 export type TextLine = {
@@ -108,7 +109,7 @@ export function layoutText(prepared: FontPreparedText, opts?: TextLayoutOptions)
     let pen = line.x
     for (let i = line.from; i < line.to; i++) {
       for (let k = table.first[i]!; k < table.first[i + 1]!; k++) {
-        glyphs.push({ id: table.id[k]!, x: pen + table.x[k]!, y: line.y + table.y[k]! })
+        glyphs.push({ face: table.face[k]!, id: table.id[k]!, x: pen + table.x[k]!, y: line.y + table.y[k]! })
       }
       pen += prepared.advance[i]!
     }

@@ -34,6 +34,12 @@ wraps with core's greedy rule, `align` per line, `anchor`
 `width`, `height`, `ascent` and `lines`. A run's `fontSize` defaults to
 the face's; glyphs scale their cells by `fontSize / font.size`.
 
+A character the face lacks is borrowed from the faces a `<text>` would
+use (`fallback: "registered"`, the sprite font's default), so a glyph is
+a (face, id) pair: `font.glyph(face, id)`. Name the chain yourself with
+`fallback: ["serif", "mono"]`, or pass `fallback: []` to draw the face's
+missing glyph instead. An unknown `fontFamily` throws.
+
 ## Traps
 
 - A run draws nothing for a glyph whose cell is not in the atlas yet:
