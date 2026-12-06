@@ -10,6 +10,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rquickjs::class::Trace;
 use rquickjs::function::Opt;
@@ -23,8 +24,21 @@ use crate::plugins::value::Neutral;
 use crate::standards_plugins::body::byte_stream_readable;
 use crate::standards_plugins::streams::writable_to;
 use forge::p2p::{
-  decode_hex32, parse_ticket as parse_ticket_core, ConnectOptions, Endpoint, Stream, TicketAddresses, TicketOptions,
+  decode_hex32, parse_ticket as parse_ticket_core, BindOptions, ConnectOptions, Endpoint, Stream, TicketAddresses,
+  TicketOptions,
 };
+
+/// What `create` throws for a `firstStreamTimeoutMs` that is not a finite
+/// number of milliseconds, 0 or more.
+const FIRST_STREAM_TIMEOUT_INVALID: &str = "firstStreamTimeoutMs must be a finite number of milliseconds, 0 or more";
+
+/// What `create` throws for a `firstStreamTimeoutMs` longer than a duration
+/// can hold.
+const FIRST_STREAM_TIMEOUT_TOO_LARGE: &str = "firstStreamTimeoutMs is too large";
+
+/// What `accept` throws after `Protocol "<protocol>"` for a protocol the
+/// endpoint was not created with.
+const NOT_A_PROTOCOL: &str = "is not in this endpoint's protocols";
 
 /// What `setRelayUrl` throws for an argument that is not a string: the
 /// endpoint cannot drop its relay (iroh never clears a home relay).
@@ -59,7 +73,8 @@ impl P2pEndpoint {
     Err(Exception::throw_message(&ctx, "use Endpoint.create() to bind a p2p endpoint"))
   }
 
-  /// Bind an endpoint. `opts`: `{ secretKey?, relayUrl?, relayCaCerts?, protocols?, port?, paths? }`.
+  /// Bind an endpoint. `opts`: `{ secretKey?, relayUrl?, relayCaCerts?, protocols?, port?, paths?,
+  /// firstStreamTimeoutMs? }`.
   /// `secretKey` is 64 hex chars (omit for an ephemeral key); `relayUrl`
   /// selects a self-hosted relay (omit for none of its own: direct paths,
   /// plus the relays `connect` adopts from tickets);
@@ -68,19 +83,17 @@ impl P2pEndpoint {
   /// omit for an ephemeral port. `paths` is `"any"` (the default) or
   /// `"relay"` (no UDP socket; every packet through the relay).
   /// `relayCaCerts` are extra PEM roots for the relays' certificates (a
-  /// `relayUrl` with `?pin=` is checked by the pin instead). See
+  /// `relayUrl` with `?pin=` is checked by the pin instead).
+  /// `firstStreamTimeoutMs` closes an incoming connection that opens no
+  /// stream in time (default 10 s, 0 for no limit). See
   /// `forge::p2p::Endpoint::bind`.
   #[qjs(static)]
   pub fn create<'js>(
     ctx: Ctx<'js>,
     opts: OptArg<Object<'js>>,
   ) -> rquickjs::Result<Promised<impl Future<Output = JsResult<P2pEndpoint>>>> {
-    let (secret, relay_url, alpns, port, relay_only, relay_ca_certs) = parse_create_opts(&ctx, opts.0)?;
-    Ok(with_in_flight(&ctx, "p2p", async move {
-      Endpoint::bind(secret, relay_url, alpns, port, relay_only, relay_ca_certs)
-        .await
-        .map(|inner| P2pEndpoint { inner })
-    }))
+    let options = parse_create_opts(&ctx, opts.0)?;
+    Ok(with_in_flight(&ctx, "p2p", async move { Endpoint::bind(options).await.map(|inner| P2pEndpoint { inner }) }))
   }
 
   /// This endpoint's dial address: the string peers pass to `connect`.
@@ -184,28 +197,28 @@ impl P2pEndpoint {
   }
 
   /// An async-iterable of incoming streams whose protocol matches `protocol`.
-  /// Iterating ends (`done`) when the endpoint is closed.
+  /// Iterating ends (`done`) when the endpoint is closed. Throws for a
+  /// protocol the endpoint was not created with.
   pub fn accept<'js>(&self, ctx: Ctx<'js>, protocol: String) -> rquickjs::Result<Object<'js>> {
-    let inner = self.inner.clone();
-    let alpn = Rc::new(protocol.into_bytes());
+    let Some(acceptor) = self.inner.acceptor(protocol.as_bytes()) else {
+      return Err(Exception::throw_message(&ctx, &format!("Protocol \"{protocol}\" {NOT_A_PROTOCOL}")));
+    };
     let iter = Object::new(ctx.clone())?;
 
     let next_fn = Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<AcceptStep<'js>> {
-      let inner = inner.clone();
-      let alpn = alpn.clone();
+      let acceptor = acceptor.clone();
       // A pending accept waits on a peer: standing, like the endpoint.
       let hold = PendingOps::of(&ctx).standing("p2p accept");
       let ctx2 = ctx.clone();
       Ok(Promised(Box::pin(async move {
-        let r = inner.accept_one(&alpn).await;
+        let next = acceptor.next().await;
         drop(hold);
-        match r {
-          Ok(Some(stream)) => {
+        match next {
+          Some(stream) => {
             let stream = P2pStream::create(&ctx2, stream)?;
             iter_result(&ctx2, Some(stream.into_js(&ctx2)?))
           }
-          Ok(None) => iter_result(&ctx2, None),
-          Err(msg) => Err(Exception::throw_message(&ctx2, &msg)),
+          None => iter_result(&ctx2, None),
         }
       })))
     })?;
@@ -310,15 +323,11 @@ pub fn parse_ticket(ctx: Ctx<'_>, ticket: String) -> rquickjs::Result<Neutral> {
   parse_ticket_core(&ticket).map(|t| Neutral(t.into())).map_err(|m| Exception::throw_message(&ctx, &m))
 }
 
-/// Parsed `create` options: `(secretKey bytes, relayUrl, protocols/alpns,
-/// bind port, relay-only, relayCaCerts PEM blobs)`, the native config
-/// `Endpoint::bind` takes.
-type CreateOpts = (Option<[u8; 32]>, Option<String>, Vec<Vec<u8>>, Option<u16>, bool, Vec<Vec<u8>>);
-
-/// Parse the `create` options object into native config. `opts` may be absent.
-fn parse_create_opts<'js>(ctx: &Ctx<'js>, opts: Option<Object<'js>>) -> rquickjs::Result<CreateOpts> {
+/// Parse the `create` options object into the `BindOptions` of
+/// `Endpoint::bind`. `opts` may be absent.
+fn parse_create_opts<'js>(ctx: &Ctx<'js>, opts: Option<Object<'js>>) -> rquickjs::Result<BindOptions> {
   let Some(opts) = opts else {
-    return Ok((None, None, Vec::new(), None, false, Vec::new()));
+    return Ok(BindOptions::default());
   };
   let secret = match opts.get::<_, Option<String>>("secretKey")? {
     Some(s) => Some(decode_hex32(&s).map_err(|m| Exception::throw_message(ctx, &m))?),
@@ -343,5 +352,27 @@ fn parse_create_opts<'js>(ctx: &Ctx<'js>, opts: Option<Object<'js>>) -> rquickjs
     .into_iter()
     .map(String::into_bytes)
     .collect();
-  Ok((secret, relay_url, alpns, port, relay_only, relay_ca_certs))
+  let mut options =
+    BindOptions { secret, relay_url, alpns, bind_port: port, relay_only, relay_ca_certs, ..BindOptions::default() };
+  let timeout: Value<'js> = opts.get("firstStreamTimeoutMs")?;
+  if !timeout.is_undefined() && !timeout.is_null() {
+    // 0 is no limit.
+    let ms = match timeout.as_number() {
+      Some(ms) if ms.is_finite() && ms >= 0.0 => ms,
+      Some(ms) => return Err(Exception::throw_message(ctx, &format!("{FIRST_STREAM_TIMEOUT_INVALID}, not {ms}"))),
+      None => {
+        return Err(Exception::throw_message(
+          ctx,
+          &format!("{FIRST_STREAM_TIMEOUT_INVALID} ({} given)", timeout.type_name()),
+        ))
+      }
+    };
+    options.first_stream_timeout = if ms == 0.0 {
+      None
+    } else {
+      let too_large = |_| Exception::throw_message(ctx, &format!("{FIRST_STREAM_TIMEOUT_TOO_LARGE}, not {ms}"));
+      Some(Duration::try_from_secs_f64(ms / 1000.0).map_err(too_large)?)
+    };
+  }
+  Ok(options)
 }

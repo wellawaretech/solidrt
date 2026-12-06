@@ -2,10 +2,12 @@
 //!
 //! The scripting-engine-independent half of `flux:p2p`: the bound `Endpoint`
 //! (keypair identity, dial/accept, ticket encoding, path introspection), the
-//! bidirectional `Stream` (a byte duplex), and the iroh-facing free functions. It names no scripting-engine types, and no iroh types cross
-//! its boundary: `connect`/`accept_one` hand back an assembled `Stream`, and
-//! `connect_io`/`accept_io` a byte duplex. The marshalling layer (flux
-//! `forge_plugins/p2p.rs`) decodes JS args into these types, builds the JS
+//! bidirectional `Stream` (a byte duplex), and the iroh-facing free
+//! functions. It names no scripting-engine types, and no iroh types cross
+//! its boundary: `connect` and `Acceptor::next` hand back an assembled
+//! `Stream`, and `connect_io` and `Acceptor::next_io` a byte duplex. The
+//! marshalling layer (flux `forge_plugins/p2p.rs`) decodes JS args into
+//! these types, builds the JS
 //! classes and the accept async-iterable, and encodes results back to JS.
 //!
 //! "protocol" is the JS-facing name for what QUIC/iroh call the connection's
@@ -16,16 +18,28 @@
 //! half is a `ByteStream` view (`readable()`) that advances only as it is
 //! polled; a write awaits the transport under a lock, so a fast producer sees
 //! QUIC's flow control as backpressure and a failed write reaches the caller.
-//! Nothing runs in the background.
+//! Nothing runs in the background for a `Stream`.
+//!
+//! Accepting runs on iroh's `Router`, started at bind for an endpoint with
+//! protocols (an endpoint without any starts nothing). The router pulls
+//! every incoming connection and runs each handshake in its own task, so a
+//! slow peer does not hold up the others; a connection whose first stream
+//! arrives goes into the queue of its protocol, one queue per protocol given
+//! at bind. An `Acceptor` takes from its protocol's queue only, so accept
+//! loops on different protocols never see each other's connections. `close`
+//! shuts the router down, which drops the queues' senders, so every pending
+//! and later accept ends with `None`.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex, Semaphore};
 use url::Url;
 
-use iroh::endpoint::{presets, Connection, RecvStream, RelayMode, SendStream, TransportAddrUsage, VarInt};
+use iroh::endpoint::{presets, Accepting, Connection, RecvStream, RelayMode, SendStream, TransportAddrUsage, VarInt};
+use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::tls::CaTlsConfig;
 use iroh::{
   Endpoint as IrohEndpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayUrl, SecretKey, TransportAddr,
@@ -77,6 +91,226 @@ const RELAY_CA_CERTS: &str = "relayCaCerts";
 /// What a write reports once the stream was closed (not aborted).
 const STREAM_CLOSED: &str = "stream is closed";
 
+/// Connections with their first stream that wait for an accept call, per
+/// protocol (the role of a TCP listen backlog): a full queue closes the
+/// newest. Bounds what a protocol nobody accepts can pin.
+pub(crate) const ACCEPT_BACKLOG: usize = 32;
+
+/// Connections in their handshake or waiting for their first stream, across
+/// all protocols: beyond it an incoming connection is rejected. A queued
+/// connection holds no slot; a slot is held only until the first stream
+/// arrives, and at most the endpoint's first-stream timeout after the
+/// handshake. So silent dialers can fill the pool for that long at most, and
+/// connections that wait in a queue never block new handshakes. Twice the
+/// backlog, so a burst of dials that fills one protocol's queue still leaves
+/// slots free. A rejected connection is dropped before its handshake
+/// completes, so its dialer sees the connection fail without a reason.
+const ACCEPT_PENDING_MAX: usize = 2 * ACCEPT_BACKLOG;
+
+/// The default first-stream timeout (`BindOptions::first_stream_timeout`):
+/// how long a handshaken connection may wait to open its first stream
+/// before it is closed, freeing its slot in `ACCEPT_PENDING_MAX`. iroh's
+/// keep-alive stops a silent connection from timing out on its own.
+const ACCEPT_FIRST_STREAM_WAIT: Duration = Duration::from_secs(10);
+
+/// The application error code the accept side closes a connection with.
+/// Nothing reads it: the peer sees the reason.
+const ACCEPT_CLOSE_CODE: u32 = 0;
+
+/// The close reason a connection gets when its protocol's queue is full.
+pub(crate) const ACCEPT_QUEUE_FULL: &[u8] = b"Accept queue full";
+
+/// The close reason a connection gets when it opens no stream within the
+/// first-stream timeout.
+pub(crate) const ACCEPT_NO_STREAM: &[u8] = b"No stream opened";
+
+/// The error an incoming connection is rejected with beyond
+/// `ACCEPT_PENDING_MAX`.
+const ACCEPT_PENDING_FULL: &str = "Too many connections in their handshake";
+
+/// An accepted connection with its first bidirectional stream.
+type Accepted = (Connection, SendStream, RecvStream);
+
+/// The receiving end of one protocol's queue. An async lock, so the
+/// acceptors of one protocol take its connections in turn, each connection
+/// to exactly one of them.
+type Queue = Arc<Mutex<mpsc::Receiver<Accepted>>>;
+
+/// The accept side of an endpoint: one queue per protocol given at bind,
+/// and the router that fills them.
+struct Accepts {
+  queues: HashMap<Vec<u8>, Queue>,
+  /// The router, from bind (when there are protocols) until `close` takes
+  /// it. A std mutex, never held across an await. No Drop: the `Router`
+  /// aborts its task when its last handle drops, so an endpoint dropped
+  /// without `close` stops it too.
+  router: std::sync::Mutex<Option<Router>>,
+}
+
+impl Accepts {
+  /// One queue and one router handler per distinct protocol, registered in
+  /// bind order (the order iroh offers them in the handshake). No protocols:
+  /// no router, so an endpoint that only dials runs nothing for accepting.
+  fn start(endpoint: &IrohEndpoint, alpns: &[Vec<u8>], first_stream: Option<Duration>) -> Accepts {
+    let mut queues = HashMap::new();
+    if alpns.is_empty() {
+      return Accepts { queues, router: std::sync::Mutex::new(None) };
+    }
+    let mut builder = Router::builder(endpoint.clone());
+    let pending = Arc::new(Semaphore::new(ACCEPT_PENDING_MAX));
+    for alpn in alpns {
+      if queues.contains_key(alpn) {
+        continue;
+      }
+      let (queue, rx) = mpsc::channel(ACCEPT_BACKLOG);
+      queues.insert(alpn.clone(), Arc::new(Mutex::new(rx)));
+      let handler = AcceptHandler { alpn: alpn.clone(), queue, pending: pending.clone(), first_stream };
+      builder = builder.accept(alpn, handler);
+    }
+    Accepts { queues, router: std::sync::Mutex::new(Some(builder.spawn())) }
+  }
+}
+
+/// The router's handler for one protocol: waits for a connection's first
+/// stream and puts it into the protocol's queue.
+#[derive(Debug)]
+struct AcceptHandler {
+  /// The protocol, as the warnings name it.
+  alpn: Vec<u8>,
+  queue: mpsc::Sender<Accepted>,
+  /// `ACCEPT_PENDING_MAX` permits, shared by every protocol's handler.
+  pending: Arc<Semaphore>,
+  /// The first-stream timeout; `None` waits as long as the peer stays.
+  first_stream: Option<Duration>,
+}
+
+impl ProtocolHandler for AcceptHandler {
+  /// All the work is here (iroh's docs allow a long-running
+  /// `on_accepting`): the permit is held until this future ends, on any
+  /// exit, the router's abort included.
+  async fn on_accepting(&self, accepting: Accepting) -> Result<Connection, AcceptError> {
+    let protocol = String::from_utf8_lossy(&self.alpn);
+    let Ok(_permit) = self.pending.try_acquire() else {
+      log::warn!("[forge::p2p] Rejected a connection on {protocol:?}: {ACCEPT_PENDING_MAX} are in their handshake");
+      return Err(AcceptError::from_err(std::io::Error::other(ACCEPT_PENDING_FULL)));
+    };
+    let conn = accepting.await?;
+    let first = match self.first_stream {
+      Some(wait) => match tokio::time::timeout(wait, conn.accept_bi()).await {
+        Ok(first) => first,
+        Err(_elapsed) => {
+          log::warn!("[forge::p2p] Closed a connection on {protocol:?}: it opened no stream in {wait:?}");
+          conn.close(VarInt::from_u32(ACCEPT_CLOSE_CODE), ACCEPT_NO_STREAM);
+          return Err(AcceptError::from_err(std::io::Error::other(String::from_utf8_lossy(ACCEPT_NO_STREAM))));
+        }
+      },
+      None => conn.accept_bi().await,
+    };
+    let (send, recv) = first?;
+    if self.queue.try_send((conn.clone(), send, recv)).is_err() {
+      log::warn!("[forge::p2p] Closed a connection on {protocol:?}: {ACCEPT_BACKLOG} wait for an accept already");
+      conn.close(VarInt::from_u32(ACCEPT_CLOSE_CODE), ACCEPT_QUEUE_FULL);
+    }
+    Ok(conn)
+  }
+
+  async fn accept(&self, _conn: Connection) -> Result<(), AcceptError> {
+    Ok(())
+  }
+}
+
+/// The accept side of one protocol of an `Endpoint` (`Endpoint::acceptor`).
+/// Cheaply cloned; every clone takes from the same queue, so concurrent
+/// `next` calls share the protocol's connections, each to exactly one call.
+/// Both `next` and `next_io` are cancel-safe: dropping the future loses no
+/// connection. An acceptor keeps the endpoint's router running: accepting
+/// ends at `close`, not when the last `Endpoint` handle drops while an
+/// acceptor still waits.
+#[derive(Clone)]
+pub struct Acceptor {
+  queue: Queue,
+  _accepts: Arc<Accepts>,
+}
+
+impl Acceptor {
+  /// The next connection from the queue, with its first bi-stream. Skips a
+  /// connection closed while it waited (the peer left, or the queue was
+  /// full). `None` once the endpoint closed (its router dropped the queue's
+  /// sender).
+  async fn accepted(&self) -> Option<Accepted> {
+    loop {
+      let accepted = self.queue.lock().await.recv().await?;
+      if accepted.0.close_reason().is_none() {
+        return Some(accepted);
+      }
+    }
+  }
+
+  /// The next incoming connection on this protocol, its first bidirectional
+  /// stream as a `Stream`: it arrives with the dialer's first bytes, since
+  /// QUIC announces a stream by its data. `None` once the endpoint closed.
+  pub async fn next(&self) -> Option<Stream> {
+    self.accepted().await.map(|(conn, send, recv)| Stream::open(conn, send, recv))
+  }
+
+  /// Like `next`, but packaged as a byte duplex: the remote peer's id plus a
+  /// `ConnIo` over the connection's first bi-stream, ready for a
+  /// byte-oriented consumer (the HTTP server serves it like an accepted TCP
+  /// socket).
+  pub async fn next_io(&self) -> Option<(String, ConnIo)> {
+    let (conn, send, recv) = self.accepted().await?;
+    let remote = conn.remote_id().to_string();
+    Some((remote, ConnIo { io: tokio::io::join(RecvHalf(recv), SendHalf(send)), conn }))
+  }
+}
+
+/// What `Endpoint::bind` takes. `Default` is an ephemeral key, no relay of
+/// its own, no protocols, an ephemeral port, every path, no extra relay
+/// roots, and the default first-stream timeout (`ACCEPT_FIRST_STREAM_WAIT`).
+pub struct BindOptions {
+  /// The 32-byte secret key; `None` generates one.
+  pub secret: Option<[u8; 32]>,
+  /// The self-hosted relay, its token as the URL's user part when the relay
+  /// admits one; an HTTPS relay's `?pin=<hex>` replaces the chain and name
+  /// check of its certificate by the key check (see `parse_relay_url`).
+  /// `None`: no relay of its own, only those `connect` adopts from tickets.
+  /// `set_relay_url` changes it later.
+  pub relay_url: Option<String>,
+  /// The protocols this endpoint accepts, in order of preference, each with
+  /// its own queue from bind on, which `Endpoint::acceptor` hands out.
+  pub alpns: Vec<Vec<u8>>,
+  /// Pins the UDP port (IPv4-only) so the ticket's direct address stays
+  /// fixed across restarts; paired with a persisted `secret` this makes the
+  /// whole ticket stable, so a client can re-dial the old ticket after a
+  /// restart. `None` lets iroh pick an ephemeral port.
+  pub bind_port: Option<u16>,
+  /// Binds no UDP socket at all: every packet goes through the relay (which
+  /// must then be given), for a device whose UDP sends fail
+  /// (okf/upstream/noq-udp-android-gso-eio-first-call-stall.md).
+  pub relay_only: bool,
+  /// Extra roots (PEM blobs), on top of the web roots, for every HTTPS
+  /// relay without a pin, the configured one and adopted ones alike.
+  pub relay_ca_certs: Vec<Vec<u8>>,
+  /// How long an incoming connection may take to open its first stream
+  /// before it is closed with "No stream opened"; `None` waits as long as
+  /// the peer stays, holding a slot of the pending pool all that time.
+  pub first_stream_timeout: Option<Duration>,
+}
+
+impl Default for BindOptions {
+  fn default() -> BindOptions {
+    BindOptions {
+      secret: None,
+      relay_url: None,
+      alpns: Vec::new(),
+      bind_port: None,
+      relay_only: false,
+      relay_ca_certs: Vec::new(),
+      first_stream_timeout: Some(ACCEPT_FIRST_STREAM_WAIT),
+    }
+  }
+}
+
 /// A bound iroh endpoint with a stable keypair. Cheaply cloned (the iroh handle
 /// is itself a clone of shared state plus the 32-byte secret), so the caller can
 /// move a clone into each async op rather than borrowing across an await.
@@ -99,6 +333,8 @@ pub struct Endpoint {
   /// No UDP socket (`paths: "relay"`): no direct address, so a ticket
   /// without the relay is refused.
   relay_only: bool,
+  /// The accept side: a queue per protocol and the router.
+  accepts: Arc<Accepts>,
 }
 
 /// The relays an endpoint knows, each with the token and pin it was first
@@ -357,40 +593,20 @@ impl From<KnownRelay> for Value {
 }
 
 impl Endpoint {
-  /// Bind an endpoint. `secret` is the 32-byte key (generated when `None`);
-  /// `relay_url` selects a self-hosted relay (`None`: no relay of its own,
-  /// only those `connect` adopts from tickets; `set_relay_url` changes it
-  /// later), its token as the URL's user part when the relay admits one;
-  /// an HTTPS relay's `?pin=<hex>` replaces the chain and name check of its
-  /// certificate by the key check (see `parse_relay_url`); `relay_ca_certs`
-  /// (PEM blobs) are extra roots, on top of the web roots, for every HTTPS
-  /// relay without a pin, the configured one and adopted ones alike;
-  /// `alpns` lists the protocols this endpoint will `accept`. No public
-  /// infrastructure is ever used: no public relay and no address publishing or
-  /// lookup, so nothing about the endpoint leaves the machine except the
+  /// Bind an endpoint with `options` (see `BindOptions`). No public
+  /// infrastructure is ever used: no public relay and no address publishing
+  /// or lookup, so nothing about the endpoint leaves the machine except the
   /// ticket, the sole carrier of addressing (the relay when one is
   /// configured, else the default-route interface's IPv4; see
-  /// `TicketAddresses`). `bind_port` pins the UDP
-  /// port (IPv4-only) so the ticket's direct address stays fixed across
-  /// restarts; paired with a persisted `secret` this makes the whole ticket
-  /// stable, so a client can re-dial the old ticket after a restart. `None`
-  /// lets iroh pick an ephemeral port. `relay_only` binds no UDP socket at
-  /// all: every packet goes through the relay (which must then be given),
-  /// for a device whose UDP sends fail
-  /// (okf/upstream/noq-udp-android-gso-eio-first-call-stall.md).
+  /// `TicketAddresses`). With protocols the accept router starts here;
+  /// without them nothing accepts.
   ///
   /// Bind runs on a worker thread (`tokio::spawn`), not the caller's thread:
   /// iroh's bind does blocking work that otherwise stalls a single-threaded host
   /// (observed on Android, starving the render/init commands). This also turns a
   /// bind panic into a returned error instead of a silent teardown.
-  pub async fn bind(
-    secret: Option<[u8; 32]>,
-    relay_url: Option<String>,
-    alpns: Vec<Vec<u8>>,
-    bind_port: Option<u16>,
-    relay_only: bool,
-    relay_ca_certs: Vec<Vec<u8>>,
-  ) -> Result<Endpoint, String> {
+  pub async fn bind(options: BindOptions) -> Result<Endpoint, String> {
+    let BindOptions { secret, relay_url, alpns, bind_port, relay_only, relay_ca_certs, first_stream_timeout } = options;
     let relay = relay_url.as_deref().map(parse_relay_url).transpose()?;
     if relay_only && relay.is_none() {
       return Err("Paths \"relay\" needs a relayUrl".to_string());
@@ -410,8 +626,10 @@ impl Endpoint {
     let ca_tls = CaTlsConfig::custom_server_cert_verifier(Arc::new(move |provider| {
       verifier.verifier(roots.clone(), provider, RELAY_CA_CERTS).map_err(std::io::Error::other)
     }));
+    let protocols = alpns.clone();
     match tokio::spawn(build_endpoint(secret, relays, ca_tls, alpns, bind_port, relay_only)).await {
       Ok(Ok((inner, secret))) => Ok(Endpoint {
+        accepts: Arc::new(Accepts::start(&inner, &protocols, first_stream_timeout)),
         inner,
         secret,
         relays: Arc::new(std::sync::Mutex::new(Relays { configured: relay, ..Relays::default() })),
@@ -670,11 +888,11 @@ impl Endpoint {
     Ok(Stream::open(conn, send, recv))
   }
 
-  /// Like `connect`, but packaged as a byte duplex (see `accept_io`): for a
-  /// byte-oriented consumer such as the dev tunnel's TCP forwarder.
+  /// Like `connect`, but packaged as a byte duplex (see `Acceptor::next_io`):
+  /// for a byte-oriented consumer such as the dev tunnel's TCP forwarder.
   pub async fn connect_io(&self, peer: String, protocol: String, opts: ConnectOptions) -> Result<ConnIo, String> {
     let (conn, send, recv) = self.connect_raw(peer, protocol, opts).await?;
-    Ok(ConnIo { io: tokio::io::join(recv, send), conn })
+    Ok(ConnIo { io: tokio::io::join(RecvHalf(recv), SendHalf(send)), conn })
   }
 
   async fn connect_raw(
@@ -695,8 +913,8 @@ impl Endpoint {
       }
       None => None,
     };
-    let conn = self.inner.connect(ticket.addr(relay), &alpn).await.map_err(|e| e.to_string())?;
-    let (send, recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+    let conn = self.inner.connect(ticket.addr(relay), &alpn).await.map_err(|e| error_message(&e))?;
+    let (send, recv) = conn.open_bi().await.map_err(|e| error_message(&e))?;
     Ok((conn, send, recv))
   }
 
@@ -769,25 +987,11 @@ impl Endpoint {
     Ok(Some(&relay.url))
   }
 
-  /// Accept the next incoming connection matching `alpn` and open its first
-  /// bidirectional stream as a `Stream`: it arrives with the dialer's first
-  /// bytes, since QUIC announces a stream by its data. `Ok(None)` once the
-  /// endpoint stops accepting (closed).
-  pub async fn accept_one(&self, alpn: &[u8]) -> Result<Option<Stream>, String> {
-    Ok(accept_one(&self.inner, alpn).await?.map(|(conn, send, recv)| Stream::open(conn, send, recv)))
-  }
-
-  /// Like `accept_one`, but packaged as a byte duplex: the remote peer's id plus
-  /// a `ConnIo` over the connection's first bi-stream, ready for a byte-oriented
-  /// consumer (the HTTP server serves it like an accepted TCP socket).
-  pub async fn accept_io(&self, alpn: &[u8]) -> Result<Option<(String, ConnIo)>, String> {
-    match accept_one(&self.inner, alpn).await? {
-      Some((conn, send, recv)) => {
-        let remote = conn.remote_id().to_string();
-        Ok(Some((remote, ConnIo { io: tokio::io::join(recv, send), conn })))
-      }
-      None => Ok(None),
-    }
+  /// The accept side of `alpn`, one of the protocols given at bind; `None`
+  /// for any other protocol. Every acceptor of a protocol takes from its one
+  /// queue, which holds the connections dialed with it since bind.
+  pub fn acceptor(&self, alpn: &[u8]) -> Option<Acceptor> {
+    self.accepts.queues.get(alpn).map(|queue| Acceptor { queue: queue.clone(), _accepts: self.accepts.clone() })
   }
 
   /// Snapshot of how the connection to `id` is currently carried; see `ConnInfo`.
@@ -823,8 +1027,14 @@ impl Endpoint {
     Ok(ConnInfo { path, addrs })
   }
 
-  /// Close the endpoint, ending any `accept_one` loop.
+  /// Close the endpoint, ending every pending and later `Acceptor::next`
+  /// and `next_io` with `None`: the router shuts down (closing the iroh
+  /// endpoint too) and drops the queues' senders with its handlers.
   pub async fn close(&self) {
+    let router = self.accepts.router.lock().expect("router lock").take();
+    if let Some(router) = router {
+      let _ = router.shutdown().await;
+    }
     self.inner.close().await;
   }
 }
@@ -888,7 +1098,7 @@ impl From<ConnInfo> for Value {
 /// consumer still reading keeps it up after the `Stream` is gone.
 pub struct Stream {
   conn: Connection,
-  recv: ReadSlot<RecvStream>,
+  recv: ReadSlot<RecvHalf>,
   send: Mutex<Option<SendStream>>,
   closing: Closing,
 }
@@ -896,7 +1106,7 @@ pub struct Stream {
 impl Stream {
   /// Assemble a stream from an opened bi-stream.
   fn open(conn: Connection, send: SendStream, recv: RecvStream) -> Stream {
-    Stream { conn, recv: ReadSlot::new(recv), send: Mutex::new(Some(send)), closing: Closing::new() }
+    Stream { conn, recv: ReadSlot::new(RecvHalf(recv)), send: Mutex::new(Some(send)), closing: Closing::new() }
   }
 
   /// The recv half as a `ByteStream`: at most `READ_CHUNK` bytes per chunk,
@@ -917,7 +1127,7 @@ impl Stream {
       return Err(self.write_closed());
     };
     let r = tokio::select! {
-      r = send.write_all(&bytes) => r.map_err(|e| e.to_string()),
+      r = send.write_all(&bytes) => r.map_err(|e| error_message(&e)),
       _ = self.closing.closed() => Err(self.closing.write_error(STREAM_CLOSED)),
     };
     if self.closing.is_closed() {
@@ -941,7 +1151,7 @@ impl Stream {
       self.end_send(send);
       return Err(self.closing.write_error(STREAM_CLOSED));
     }
-    send.finish().map_err(|e| e.to_string())
+    send.finish().map_err(|e| error_message(&e))
   }
 
   /// Tear the stream down gracefully: a pending read ends, the recv half is
@@ -991,12 +1201,69 @@ impl Stream {
   }
 }
 
+/// A p2p error as a message with its causes, so a dialer reads why the
+/// peer closed (`connection lost: closed by peer: Accept queue full`), not
+/// just that it did.
+fn error_message(e: &(dyn std::error::Error + 'static)) -> String {
+  crate::tls::error_chain_message(e)
+}
+
+/// An io error with its causes in its text (`error_message`), its kind
+/// kept: an io error's own text is only the outer error's, which for a lost
+/// connection is just "connection lost".
+fn with_causes(e: std::io::Error) -> std::io::Error {
+  std::io::Error::new(e.kind(), error_message(&e))
+}
+
+/// A recv half whose read errors carry their causes (`with_causes`), for
+/// `Stream` and `ConnIo`.
+struct RecvHalf(RecvStream);
+
+impl tokio::io::AsyncRead for RecvHalf {
+  fn poll_read(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+    buf: &mut tokio::io::ReadBuf<'_>,
+  ) -> std::task::Poll<std::io::Result<()>> {
+    tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut self.0), cx, buf).map_err(with_causes)
+  }
+}
+
+/// A send half whose write errors carry their causes (`with_causes`), for
+/// `ConnIo`; data, flush and shutdown pass through.
+struct SendHalf(SendStream);
+
+impl tokio::io::AsyncWrite for SendHalf {
+  fn poll_write(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+    buf: &[u8],
+  ) -> std::task::Poll<std::io::Result<usize>> {
+    tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(&mut self.0), cx, buf).map_err(with_causes)
+  }
+
+  fn poll_flush(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+  ) -> std::task::Poll<std::io::Result<()>> {
+    tokio::io::AsyncWrite::poll_flush(std::pin::Pin::new(&mut self.0), cx).map_err(with_causes)
+  }
+
+  fn poll_shutdown(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+  ) -> std::task::Poll<std::io::Result<()>> {
+    tokio::io::AsyncWrite::poll_shutdown(std::pin::Pin::new(&mut self.0), cx).map_err(with_causes)
+  }
+}
+
 /// One connection as a tokio byte duplex: the joined recv/send halves of its
 /// first bi-stream, holding the `Connection` so the QUIC connection lives
-/// exactly as long as the io handle. Built by `Endpoint::accept_io`.
+/// exactly as long as the io handle. Built by `Endpoint::connect_io` and `Acceptor::next_io`; its errors
+/// carry their causes, as a `Stream`'s do.
 pub struct ConnIo {
   conn: Connection,
-  io: tokio::io::Join<RecvStream, SendStream>,
+  io: tokio::io::Join<RecvHalf, SendHalf>,
 }
 
 impl ConnIo {
@@ -1236,29 +1503,6 @@ async fn build_endpoint(
   }
   let endpoint = builder.bind().await.map_err(|e| e.to_string())?;
   Ok((endpoint, bytes))
-}
-
-/// Accept the next incoming connection matching `alpn` and open its first
-/// bidirectional stream. Returns `None` once the endpoint stops accepting.
-/// Non-matching or failed connections are skipped.
-async fn accept_one(ep: &IrohEndpoint, alpn: &[u8]) -> Result<Option<(Connection, SendStream, RecvStream)>, String> {
-  loop {
-    let Some(incoming) = ep.accept().await else {
-      return Ok(None);
-    };
-    let conn = match incoming.await {
-      Ok(conn) => conn,
-      Err(_) => continue,
-    };
-    if conn.alpn() != alpn {
-      conn.close(0u32.into(), b"alpn mismatch");
-      continue;
-    }
-    match conn.accept_bi().await {
-      Ok((send, recv)) => return Ok(Some((conn, send, recv))),
-      Err(_) => continue,
-    }
-  }
 }
 
 /// A relay URL as an app or a ticket gives it, `http://<token>@host:port/`

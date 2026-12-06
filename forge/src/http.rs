@@ -580,28 +580,23 @@ pub async fn accept_loop<F>(
 }
 
 #[cfg(feature = "p2p")]
-/// The p2p sibling of `accept_loop`: accept incoming connections on `endpoint`
-/// whose ALPN matches `alpn` until shutdown (or the endpoint closes), handing
-/// each connection's first bi-stream to `on_conn` as a byte duplex plus the
-/// remote peer. One QUIC connection carries one HTTP connection, mirroring how
-/// the dev tunnel client dials (lattice/src/go/tunnel.rs). The shutdown only
-/// stops accepting; the endpoint stays open for its owner.
-pub async fn accept_loop_p2p<F>(
-  endpoint: crate::p2p::Endpoint,
-  alpn: Vec<u8>,
-  logger: Logger,
-  mut shutdown_rx: watch::Receiver<bool>,
-  mut on_conn: F,
-) where
+/// The p2p sibling of `accept_loop`: accept the incoming connections of one
+/// protocol of an endpoint (its `acceptor`) until shutdown (or the endpoint
+/// closes), handing each connection's first bi-stream to `on_conn` as a byte
+/// duplex plus the remote peer. One QUIC connection carries one HTTP
+/// connection, mirroring how the dev tunnel client dials
+/// (lattice/src/go/tunnel.rs). The shutdown only stops accepting; the
+/// endpoint stays open for its owner.
+pub async fn accept_loop_p2p<F>(acceptor: crate::p2p::Acceptor, mut shutdown_rx: watch::Receiver<bool>, mut on_conn: F)
+where
   F: FnMut(Remote, crate::p2p::ConnIo),
 {
   loop {
     tokio::select! {
-      accepted = endpoint.accept_io(&alpn) => {
+      accepted = acceptor.next_io() => {
         match accepted {
-          Ok(Some((remote, io))) => on_conn(Remote::Peer(remote), io),
-          Ok(None) => break,
-          Err(e) => logger.warn(&format!("[flux] serve p2p accept error: {e}")),
+          Some((remote, io)) => on_conn(Remote::Peer(remote), io),
+          None => break,
         }
       }
       _ = wait_for_stop(&mut shutdown_rx) => break,

@@ -35,6 +35,11 @@ use forge::websocket::{accept_upgrade, Topics};
 /// HTTP/2 first, as `Deno.serve` does, then HTTP/1.1 (the WebSocket upgrade).
 const SERVE_TLS_ALPN: [&str; 2] = ["h2", "http/1.1"];
 
+/// What `serve` throws after `p2p protocol "<protocol>"` for a protocol the
+/// endpoint was not created with.
+#[cfg(feature = "p2p")]
+const NOT_A_PROTOCOL: &str = "is not in the endpoint's protocols";
+
 /// Read a Response's buffered bytes. A stream body (a `ReadableStream` given
 /// to the constructor, or the network stream of a fetched Response) is
 /// relayed separately; an `Incoming` body seen here was already consumed, so
@@ -547,8 +552,9 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
   let websocket = parse_ws_handlers(&opts)?;
 
   // The `p2p: { endpoint, protocol }` option: a flux:p2p Endpoint to accept
-  // connections on next to the TCP listener, and the protocol (ALPN) to accept.
-  // Cloning the forge core out here keeps the accept loop free of JS types.
+  // connections on next to the TCP listener, and the protocol (ALPN) to accept,
+  // one of the endpoint's protocols. Taking its acceptor out here keeps the
+  // accept loop free of JS types.
   // A build without the p2p feature has no Endpoint to accept on: the option
   // throws rather than serving TCP alone.
   #[cfg(not(feature = "p2p"))]
@@ -560,7 +566,12 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     Some(o) => {
       let endpoint: Option<Class<'js, P2pEndpoint>> = o.get("endpoint")?;
       match (endpoint, o.get::<_, Option<String>>("protocol")?) {
-        (Some(ep), Some(protocol)) => Some((ep.borrow().core(), protocol.into_bytes())),
+        (Some(ep), Some(protocol)) => match ep.borrow().core().acceptor(protocol.as_bytes()) {
+          Some(acceptor) => Some(acceptor),
+          None => {
+            return Err(Exception::throw_message(&ctx, &format!("serve: p2p protocol \"{protocol}\" {NOT_A_PROTOCOL}")))
+          }
+        },
         _ => return Err(Exception::throw_message(&ctx, "serve: p2p requires an endpoint and a protocol")),
       }
     }
@@ -649,14 +660,13 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
   // p2p connection already, so it is served as plain HTTP/1.1. `close()` stops both loops through the
   // shared shutdown signal; the endpoint itself stays open for its owner.
   #[cfg(feature = "p2p")]
-  if let Some((endpoint, alpn)) = p2p {
+  if let Some(acceptor) = p2p {
     let loop_hold = pending.standing("server");
     let loop_ctx = ctx.clone();
     let loop_logger = logger.clone();
     let loop_shared = shared.clone();
     ctx.spawn(async move {
       let shutdown_rx = loop_shared.subscribe();
-      let accept_logger = loop_logger.clone();
       let on_conn = move |remote, io: forge::p2p::ConnIo| {
         let conn_rx = loop_shared.subscribe();
         let handler = request_handler(handlers.clone(), loop_logger.clone());
@@ -670,7 +680,7 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
           closed.await;
         });
       };
-      accept_loop_p2p(endpoint, alpn, accept_logger, shutdown_rx, on_conn).await;
+      accept_loop_p2p(acceptor, shutdown_rx, on_conn).await;
       drop(loop_hold);
     });
   }

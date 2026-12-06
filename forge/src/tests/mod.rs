@@ -19,6 +19,9 @@ mod ktx2;
 mod live;
 mod mdns;
 mod net;
+// Accepts routed by protocol, one queue each.
+#[cfg(feature = "p2p")]
+mod p2p_accept;
 // The addresses a p2p ticket carries.
 #[cfg(feature = "p2p")]
 mod p2p_ticket;

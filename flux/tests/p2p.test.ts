@@ -13,10 +13,17 @@
 // dial), the local address beside a loopback relay, setRelayUrl (the
 // switch to another relay, a known relay's token kept, the throw without a
 // URL), and a ticket without the relay (refused on a relay-only endpoint)
-// and the addresses it carries.
+// and the addresses it carries; then accepts routed by protocol: a loop per
+// protocol gets its own streams, two loops on one protocol share them, close
+// ends every loop, accept throws for a protocol the endpoint was not created
+// with, serve over p2p shares an endpoint with an accept loop, a dial that
+// opens no stream is closed after firstStreamTimeoutMs with a reason its
+// dialer reads, and an invalid firstStreamTimeoutMs (negative, not finite,
+// too large, not a number) throws.
 import { expect, test } from "flux:test"
 import { Endpoint, parseTicket, serveRelay, type P2pStream } from "flux:p2p"
 import { generateCertificate } from "flux:net"
+import { serve } from "flux:http"
 
 const PROTOCOL = "flux-test/1"
 // A write on a connection the peer closed fails once the close has been
@@ -549,4 +556,111 @@ test("ticket without the relay is direct-only, and refused on a relay-only endpo
   let relayOnlyEndpoint = await Endpoint.create({ relayUrl: `http://${TOKEN_A}@127.0.0.1:1/`, paths: "relay" })
   await expect(relayOnlyEndpoint.ticket({ relay: false })).rejects.toThrow("paths \"relay\"")
   await relayOnlyEndpoint.close()
+})
+
+// Accepts routed by protocol: each protocol of an endpoint has its own queue.
+const PROTOCOL_A = "flux-test/a"
+const PROTOCOL_B = "flux-test/b"
+const PROTOCOL_HTTP = "flux-test/http"
+const PROTOCOL_NONE = "flux-test/none"
+// How many dials the two loops on one protocol share.
+const SHARED_DIALS = 6
+// A first-stream timeout short enough for a test to wait it out.
+const SHORT_FIRST_STREAM_MS = 300
+
+// Answer every stream on `protocol` with "pong" after its first chunk, and
+// hand that chunk to `seen`. Resolves when the endpoint closes.
+async function answer(endpoint: Endpoint, protocol: string, seen: (first: string) => void = () => {}) {
+  for await (let s of endpoint.accept(protocol)) {
+    let reader = s.readable.getReader()
+    seen(new TextDecoder().decode((await reader.read()).value))
+    reader.releaseLock()
+    let writer = s.writable.getWriter()
+    await writer.write("pong")
+    await writer.close()
+  }
+}
+
+// Dial `protocol`, write `message`, and read the answer to its end.
+async function ask(client: Endpoint, ticket: string, protocol: string, message: string) {
+  let s = await client.connect(ticket, protocol)
+  let writer = s.writable.getWriter()
+  await writer.write(message)
+  writer.releaseLock()
+  return await new Response(s.readable).text()
+}
+
+test("each accept loop gets the streams of its protocol", async () => {
+  let srv = await Endpoint.create({ protocols: [PROTOCOL_A, PROTOCOL_B] })
+  let cli = await Endpoint.create()
+  let loops = [answer(srv, PROTOCOL_A), answer(srv, PROTOCOL_B)]
+  let ticket = await srv.ticket({ addresses: "all" })
+  expect(await ask(cli, ticket, PROTOCOL_B, "ping")).toBe("pong")
+  expect(await ask(cli, ticket, PROTOCOL_A, "ping")).toBe("pong")
+  await srv.close()
+  // Close ends every iteration.
+  await Promise.all(loops)
+  await cli.close()
+})
+
+test("two loops on one protocol share its streams", async () => {
+  let srv = await Endpoint.create({ protocols: [PROTOCOL_A] })
+  let cli = await Endpoint.create()
+  let first: string[] = []
+  let second: string[] = []
+  let loops = [answer(srv, PROTOCOL_A, (m) => first.push(m)), answer(srv, PROTOCOL_A, (m) => second.push(m))]
+  let ticket = await srv.ticket({ addresses: "all" })
+  let dials = Array.from({ length: SHARED_DIALS }, (_, i) => ask(cli, ticket, PROTOCOL_A, `dial-${i}`))
+  expect(await Promise.all(dials)).toEqual(Array(SHARED_DIALS).fill("pong"))
+  let all = [...first, ...second]
+  expect(all.length).toBe(SHARED_DIALS)
+  expect(new Set(all).size).toBe(SHARED_DIALS)
+  await srv.close()
+  await Promise.all(loops)
+  await cli.close()
+})
+
+test("accept throws for a protocol the endpoint was not created with", async () => {
+  let srv = await Endpoint.create({ protocols: [PROTOCOL_A] })
+  expect(() => srv.accept(PROTOCOL_NONE)).toThrow("protocols")
+  let bare = await Endpoint.create()
+  expect(() => bare.accept(PROTOCOL_A)).toThrow("protocols")
+  await srv.close()
+  await bare.close()
+})
+
+test("serve over p2p and an accept loop share an endpoint", async () => {
+  let srv = await Endpoint.create({ protocols: [PROTOCOL_HTTP, PROTOCOL_A] })
+  let cli = await Endpoint.create()
+  let server = serve({ port: 0, fetch: () => "up", p2p: { endpoint: srv, protocol: PROTOCOL_HTTP } })
+  let loop = answer(srv, PROTOCOL_A)
+  let ticket = await srv.ticket({ addresses: "all" })
+  let request = "GET / HTTP/1.1\r\nHost: p2p\r\nConnection: close\r\n\r\n"
+  expect(await ask(cli, ticket, PROTOCOL_HTTP, request)).toContain("up")
+  expect(await ask(cli, ticket, PROTOCOL_A, "ping")).toBe("pong")
+  expect(() => serve({ port: 0, fetch: () => "up", p2p: { endpoint: srv, protocol: PROTOCOL_NONE } })).toThrow(
+    "protocols",
+  )
+  server.close()
+  await srv.close()
+  await loop
+  await cli.close()
+})
+
+test("a dial that opens no stream is closed with a reason the dialer reads", async () => {
+  let srv = await Endpoint.create({ protocols: [PROTOCOL_A], firstStreamTimeoutMs: SHORT_FIRST_STREAM_MS })
+  let cli = await Endpoint.create()
+  let silent = await cli.connect(await srv.ticket({ addresses: "all" }), PROTOCOL_A)
+  await expect(silent.readable.getReader().read()).rejects.toThrow("closed by peer: No stream opened")
+  await srv.close()
+  await cli.close()
+})
+
+test("an invalid firstStreamTimeoutMs throws", () => {
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: -1 })).toThrow("firstStreamTimeoutMs")
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: Infinity })).toThrow("firstStreamTimeoutMs")
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: NaN })).toThrow("firstStreamTimeoutMs")
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: 1e30 })).toThrow("firstStreamTimeoutMs is too large")
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: "10" as never })).toThrow("(string given)")
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: {} as never })).toThrow("(object given)")
 })

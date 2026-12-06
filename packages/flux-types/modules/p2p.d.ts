@@ -63,7 +63,11 @@ declare module "flux:p2p" {
      * a PEM certificate.
      */
     relayCaCerts?: string[]
-    /** Protocols this endpoint will {@link Endpoint.accept}. */
+    /**
+     * Protocols this endpoint will {@link Endpoint.accept}, and the only ones
+     * it takes: each protocol has its own queue of incoming streams from
+     * creation on. An endpoint without protocols accepts nothing.
+     */
     protocols?: string[]
     /**
      * Pin the UDP bind port (IPv4-only). With a persisted `secretKey` this keeps
@@ -80,6 +84,16 @@ declare module "flux:p2p" {
      * directions while it still looks alive to it.
      */
     paths?: "any" | "relay"
+    /**
+     * How long, in milliseconds, an incoming connection may take to open its
+     * first stream. A connection that opens none in time is closed with
+     * "No stream opened", which its dialer's read reports. Default 10000; 0
+     * is no limit, and then a dial that never writes holds one of the
+     * endpoint's limited slots for connections that wait for their first
+     * stream for as long as it stays. A value that is not a number, negative,
+     * not finite or too large throws.
+     */
+    firstStreamTimeoutMs?: number
   }
 
   /** One transport address from {@link Endpoint.connInfo}. */
@@ -402,6 +416,18 @@ declare module "flux:p2p" {
      * announced by its data), so the dialer writes first and the acceptor
      * reads first: two sides that both wait for the other never meet.
      * Iterating ends when the endpoint is closed.
+     *
+     * Each protocol has its own queue, so loops on different protocols never
+     * see each other's streams. Iterators on one protocol share its queue:
+     * each stream goes to exactly one of them. A protocol not in the
+     * endpoint's `protocols` throws. A dial on a listed protocol that nobody
+     * accepts yet waits in that protocol's queue, and a later `accept` on
+     * it receives the waiting streams first. Beyond a private bound a
+     * waiting dial is closed ("Accept queue full"), and so is a dial that
+     * opens no stream within `firstStreamTimeoutMs` ("No stream opened").
+     * A dial that arrives while too many connections are still in their
+     * handshake or waiting for their first stream is closed without a
+     * reason.
      */
     accept(protocol: string): AsyncIterable<P2pStream>
     /** Snapshot of how the connection to `id` is currently carried. */

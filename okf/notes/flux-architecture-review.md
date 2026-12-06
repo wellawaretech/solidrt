@@ -81,7 +81,7 @@ marshalling crate. The symptoms:
 
 What done looks like: a forge client driver with a dispatch trait like the
 server's `WsDispatch`; `try_upgrade` and the request-dispatch policy in
-`forge::http`; `Endpoint::connect`/`accept_one` returning the forge
+`forge::http`; `Endpoint::connect`/`Acceptor::next` returning the forge
 `Stream`; a forge body type in the fetch helper. The acceptance test is
 mechanical: flux's `[dependencies]` lists forge, alloy, rquickjs, tokio, log
 and taffy, nothing else.

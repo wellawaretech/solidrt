@@ -208,7 +208,10 @@ declare module "flux:http" {
   type P2pOptions = {
     /** The `flux:p2p` Endpoint to accept connections on. */
     endpoint: Endpoint
-    /** ALPN protocol matched against each incoming connection. */
+    /**
+     * ALPN protocol matched against each incoming connection. It must be one
+     * of the endpoint's `protocols`, else `serve` throws.
+     */
     protocol: string
   }
 
@@ -261,7 +264,12 @@ declare module "flux:http" {
     /**
      * Accept connections on a `flux:p2p` Endpoint alongside the TCP listener:
      * each incoming connection whose ALPN matches `protocol` has the HTTP/WS
-     * protocol spoken over its first bidirectional stream. `server.close()`
+     * protocol spoken over its first bidirectional stream. `protocol` must be
+     * one of the endpoint's `protocols`, else `serve` throws; an accept loop
+     * on another protocol of the same endpoint gets its own streams. A
+     * connection that sends no request within the endpoint's
+     * `firstStreamTimeoutMs` is closed before it reaches the server.
+     * `server.close()`
      * stops accepting; the endpoint itself stays open for its owner. Needs
      * the "p2p" capability as well; without it the option throws. A p2p
      * connection is encrypted by iroh and serves plain HTTP/1.1, with or

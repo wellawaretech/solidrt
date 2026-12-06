@@ -47,7 +47,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::p2p::relay::relay_host_ipv4;
 use crate::p2p::{
-  parse_ticket, ConnectOptions, Endpoint, Relay, RelayOptions, RelayTls, TicketAddresses, TicketOptions,
+  parse_ticket, BindOptions, ConnectOptions, Endpoint, Relay, RelayOptions, RelayTls, TicketAddresses, TicketOptions,
 };
 use crate::stream::ByteStream;
 use crate::tls::{generate_certificate, CertificateRequest, GeneratedCertificate, DEFAULT_CERT_VALID_DAYS};
@@ -79,9 +79,13 @@ async fn relay_admits_its_token_only() {
   let at = url.find('@').expect("token");
   let bare = format!("http://{}", &url[at + 1..]);
 
-  let server = Endpoint::bind(None, Some(url.clone()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-    .await
-    .expect("the server binds");
+  let server = Endpoint::bind(BindOptions {
+    relay_url: Some(url.clone()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("the server binds");
   let ticket = server.ticket(TicketOptions::default()).await.expect("the server's relay comes online");
   let status = server.relay_status().expect("a configured relay has a status");
   assert!(status.connected && status.error.is_none(), "the server is on its relay");
@@ -92,23 +96,23 @@ async fn relay_admits_its_token_only() {
   );
 
   // With the token, and no UDP socket: the dial lands, through the relay.
-  let insider =
-    Endpoint::bind(None, Some(url.clone()), Vec::new(), None, true, Vec::new()).await.expect("the insider binds");
-  let accepting = server.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let insider = Endpoint::bind(BindOptions { relay_url: Some(url.clone()), relay_only: true, ..Default::default() })
+    .await
+    .expect("the insider binds");
+  let accepting = server.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let dialed =
     tokio::time::timeout(DIAL_WAIT, insider.connect(ticket.clone(), PROTOCOL.to_string(), ConnectOptions::default()))
       .await;
   let stream = dialed.expect("the dial through the relay completes in time").expect("the dial succeeds");
   stream.write(b"hello".to_vec()).await.expect("a write over the relayed stream");
-  let incoming =
-    tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task").expect("accept");
+  let incoming = tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task");
   assert!(incoming.is_some(), "the server accepted the relayed stream");
 
   // Without the token: the relay denies the endpoint at the handshake, so
   // a ticket naming only the relay leads nowhere.
   let outsider =
-    Endpoint::bind(None, Some(bare), Vec::new(), None, false, Vec::new()).await.expect("the outsider binds");
+    Endpoint::bind(BindOptions { relay_url: Some(bare), ..Default::default() }).await.expect("the outsider binds");
   let refused =
     tokio::time::timeout(REFUSED_WAIT, outsider.connect(ticket, PROTOCOL.to_string(), ConnectOptions::default())).await;
   assert!(!matches!(refused, Ok(Ok(_))), "an endpoint without the token must not get through the relay");
@@ -140,7 +144,7 @@ async fn ticket_fails_on_a_refused_token() {
   let bare = format!("http://{}", &url[at + 1..]);
   let wrong = format!("http://wrong-token@{}", &url[at + 1..]);
   let endpoint =
-    Endpoint::bind(None, Some(wrong), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(wrong), ..Default::default() }).await.expect("the endpoint binds");
   assert_ticket_fails(&endpoint, &bare, "Authentication denied").await;
   let status = endpoint.relay_status().expect("a configured relay has a status");
   assert!(status.error.is_some(), "the status carries the denial");
@@ -173,7 +177,7 @@ fn dead_relay_url() -> (String, String) {
 async fn ticket_fails_on_a_relay_nobody_serves() {
   let (url, bare) = dead_relay_url();
   let endpoint =
-    Endpoint::bind(None, Some(url), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(url), ..Default::default() }).await.expect("the endpoint binds");
   assert_ticket_fails(&endpoint, &bare, crate::p2p::RELAY_NOT_REACHED).await;
   endpoint.close().await;
 }
@@ -182,7 +186,7 @@ async fn ticket_fails_on_a_relay_nobody_serves() {
 async fn ticket_without_the_relay_is_direct_only() {
   let (url, _) = dead_relay_url();
   let endpoint =
-    Endpoint::bind(None, Some(url), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(url), ..Default::default() }).await.expect("the endpoint binds");
   let started = tokio::time::Instant::now();
   let ticket = endpoint
     .ticket(TicketOptions { relay: false, ..TicketOptions::default() })
@@ -203,15 +207,18 @@ async fn ticket_without_the_relay_is_direct_only() {
 #[tokio::test]
 async fn ticket_fails_when_an_adopted_relay_is_home_instead() {
   let relay = Relay::serve(RelayOptions::default()).await.expect("the relay serves");
-  let alice =
-    Endpoint::bind(None, Some(relay.url().to_string()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-      .await
-      .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(relay.url().to_string()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let ticket = alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online");
   let (dead, dead_bare) = dead_relay_url();
-  let bob = Endpoint::bind(None, Some(dead), Vec::new(), None, false, Vec::new()).await.expect("bob binds");
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let bob = Endpoint::bind(BindOptions { relay_url: Some(dead), ..Default::default() }).await.expect("bob binds");
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let dialed = tokio::time::timeout(DIAL_WAIT, bob.connect(ticket, PROTOCOL.to_string(), ConnectOptions::default()))
     .await
     .expect("the dial completes in time")
@@ -244,9 +251,13 @@ async fn ticket_fails_when_an_adopted_relay_is_home_instead() {
 async fn a_relay_ticket_carries_no_addresses_and_goes_direct() {
   let relay = Relay::serve(RelayOptions::default()).await.expect("the relay serves");
   let url = relay.url().to_string();
-  let alice = Endpoint::bind(None, Some(url.clone()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-    .await
-    .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(url.clone()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let ticket = alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online");
   let parts = parse_ticket(&ticket).expect("a valid ticket");
   assert_eq!(parts.relay_url.as_deref(), Some(url.as_str()), "the ticket names the relay: {ticket}");
@@ -255,16 +266,15 @@ async fn a_relay_ticket_carries_no_addresses_and_goes_direct() {
   let full = parse_ticket(&alice.ticket(all).await.expect("every address")).expect("a valid ticket");
   assert!(!full.addresses.is_empty(), "addresses: all writes the direct addresses beside the relay");
 
-  let bob = Endpoint::bind(None, Some(url), Vec::new(), None, false, Vec::new()).await.expect("bob binds");
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let bob = Endpoint::bind(BindOptions { relay_url: Some(url), ..Default::default() }).await.expect("bob binds");
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let stream = tokio::time::timeout(DIAL_WAIT, bob.connect(ticket, PROTOCOL.to_string(), ConnectOptions::default()))
     .await
     .expect("the dial completes in time")
     .expect("the dial through the relay succeeds");
   stream.write(b"hello".to_vec()).await.expect("a write over the stream");
-  let incoming =
-    tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task").expect("accept");
+  let incoming = tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task");
   assert!(incoming.is_some(), "alice accepted the stream bob dialed from the relay ticket");
 
   let deadline = tokio::time::Instant::now() + DIAL_WAIT;
@@ -285,22 +295,25 @@ async fn a_relay_ticket_carries_no_addresses_and_goes_direct() {
 async fn connect_adopts_the_ticket_relay() {
   let relay = Relay::serve(RelayOptions::default()).await.expect("the relay serves");
   let url = relay.url().to_string();
-  let alice = Endpoint::bind(None, Some(url.clone()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-    .await
-    .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(url.clone()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   // A relay ticket carries no direct addresses: the relay is the way to Alice.
   let ticket = alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online");
-  let bob = Endpoint::bind(None, None, Vec::new(), None, false, Vec::new()).await.expect("bob binds");
+  let bob = Endpoint::bind(BindOptions { ..Default::default() }).await.expect("bob binds");
   assert!(bob.relay_status().is_none(), "bob has no relay of his own");
 
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let dialed =
     tokio::time::timeout(DIAL_WAIT, bob.connect(ticket.clone(), PROTOCOL.to_string(), ConnectOptions::default())).await;
   let stream = dialed.expect("the dial through the ticket's relay completes in time").expect("the dial succeeds");
   stream.write(b"hello".to_vec()).await.expect("a write over the stream");
-  let incoming =
-    tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task").expect("accept");
+  let incoming = tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task");
   assert!(incoming.is_some(), "alice accepted the stream bob dialed from the ticket alone");
 
   // iroh may make the adopted relay Bob's home relay; his surface still
@@ -369,7 +382,7 @@ async fn relay_on_loopback_admits_its_second_token() {
   assert_eq!(url, format!("http://{TOKEN_A}@127.0.0.1:{}/", relay.port()), "the first token, the bound host");
   let second = with_token(&url, TOKEN_B);
   let endpoint =
-    Endpoint::bind(None, Some(second), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(second), ..Default::default() }).await.expect("the endpoint binds");
   endpoint.ticket(TicketOptions::default()).await.expect("the second token is admitted");
   assert_eq!(wait_clients(&relay, &[endpoint.id()]).await, vec![endpoint.id()], "the relay lists the client");
   endpoint.close().await;
@@ -400,10 +413,13 @@ async fn allowlist_admits_and_set_allow_drops(tls: Option<&GeneratedCertificate>
   let bare = format!("{scheme}://127.0.0.1:{}/", relay.port());
 
   let alice =
-    Endpoint::bind(Some(alice_key), Some(url.clone()), Vec::new(), None, false, Vec::new()).await.expect("alice binds");
+    Endpoint::bind(BindOptions { secret: Some(alice_key), relay_url: Some(url.clone()), ..Default::default() })
+      .await
+      .expect("alice binds");
   alice.ticket(TicketOptions::default()).await.expect("an allowed id is admitted");
-  let bob =
-    Endpoint::bind(Some(bob_key), Some(url.clone()), Vec::new(), None, false, Vec::new()).await.expect("bob binds");
+  let bob = Endpoint::bind(BindOptions { secret: Some(bob_key), relay_url: Some(url.clone()), ..Default::default() })
+    .await
+    .expect("bob binds");
   assert_ticket_fails(&bob, &bare, "does not admit this endpoint").await;
   let denial = bob.relay_status().expect("a status").error.expect("the status carries the denial");
   assert!(denial.contains("does not admit this endpoint"), "the status names the denial: {denial}");
@@ -597,9 +613,13 @@ async fn an_unpinned_relay_renews_its_certificate() {
   handshake(relay.port(), &second.pin).await.expect("the new key");
   assert!(handshake(relay.port(), &first.pin).await.is_err(), "the first key is gone");
   assert_eq!(relay.url(), url, "the URL stays");
-  let endpoint = Endpoint::bind(None, Some(url), Vec::new(), None, false, vec![ca.cert.clone().into_bytes()])
-    .await
-    .expect("the endpoint binds");
+  let endpoint = Endpoint::bind(BindOptions {
+    relay_url: Some(url),
+    relay_ca_certs: vec![ca.cert.clone().into_bytes()],
+    ..Default::default()
+  })
+  .await
+  .expect("the endpoint binds");
   endpoint.ticket(TicketOptions::default()).await.expect("the renewed relay is reached through relayCaCerts");
   endpoint.close().await;
   relay.close().await;
@@ -640,9 +660,13 @@ async fn endpoint_reaches_a_self_signed_relay_by_its_pin() {
   let leaf = certificate("127.0.0.1", false, None);
   let relay = tls_relay(&leaf, None).await;
   let url = relay.url().to_string();
-  let alice = Endpoint::bind(None, Some(url.clone()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-    .await
-    .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(url.clone()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let ticket = alice.ticket(TicketOptions::default()).await.expect("the pinned relay comes online");
   let status = alice.relay_status().expect("a configured relay has a status");
   assert!(status.connected && status.error.is_none(), "alice is on her relay");
@@ -651,16 +675,15 @@ async fn endpoint_reaches_a_self_signed_relay_by_its_pin() {
 
   // Bob has no relay: he adopts the ticket's, pin included, and checks it.
   // The ticket is cut to the relay, so the relay is his only way to Alice.
-  let bob = Endpoint::bind(None, None, Vec::new(), None, false, Vec::new()).await.expect("bob binds");
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let bob = Endpoint::bind(BindOptions { ..Default::default() }).await.expect("bob binds");
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let ticket = without_addresses(&ticket);
   let dialed =
     tokio::time::timeout(DIAL_WAIT, bob.connect(ticket, PROTOCOL.to_string(), ConnectOptions::default())).await;
   let stream = dialed.expect("the dial completes in time").expect("the dial succeeds");
   stream.write(b"hello".to_vec()).await.expect("a write over the stream");
-  let incoming =
-    tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task").expect("accept");
+  let incoming = tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task");
   assert!(incoming.is_some(), "alice accepted the stream bob dialed through her pinned relay");
   let bare = format!("https://127.0.0.1:{}/", relay.port());
   let known = bob.relays();
@@ -677,8 +700,8 @@ async fn endpoint_reaches_a_self_signed_relay_by_its_pin() {
     url.set_query(None);
     format!("{}|{url}|", alice.id())
   };
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let stream = tokio::time::timeout(DIAL_WAIT, bob.connect(pinless, PROTOCOL.to_string(), ConnectOptions::default()))
     .await
     .expect("the pinless dial completes in time")
@@ -703,7 +726,7 @@ async fn a_wrong_pin_fails_the_ticket() {
   let other = certificate("127.0.0.1", false, None);
   let wrong = with_pin(relay.url(), &other.pin);
   let endpoint =
-    Endpoint::bind(None, Some(wrong), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(wrong), ..Default::default() }).await.expect("the endpoint binds");
   let bare = format!("https://127.0.0.1:{}/", relay.port());
   assert_ticket_fails(&endpoint, &bare, "the server's key does not match the pin").await;
   let error = endpoint.relay_status().expect("a status").error.expect("the status carries the certificate error");
@@ -718,13 +741,17 @@ async fn a_ca_signed_relay_is_reached_through_relay_ca_certs_only() {
   let leaf = certificate("127.0.0.1", false, Some(&ca));
   let relay = tls_relay(&leaf, None).await;
   let url = relay.url().to_string();
-  let trusting = Endpoint::bind(None, Some(url.clone()), Vec::new(), None, false, vec![ca.cert.clone().into_bytes()])
-    .await
-    .expect("the endpoint binds");
+  let trusting = Endpoint::bind(BindOptions {
+    relay_url: Some(url.clone()),
+    relay_ca_certs: vec![ca.cert.clone().into_bytes()],
+    ..Default::default()
+  })
+  .await
+  .expect("the endpoint binds");
   trusting.ticket(TicketOptions::default()).await.expect("the relay's chain ends at relayCaCerts");
   let bare = format!("https://127.0.0.1:{}/", relay.port());
   let untrusting =
-    Endpoint::bind(None, Some(url), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(url), ..Default::default() }).await.expect("the endpoint binds");
   // Without the CA the chain check fails (see `a_wrong_pin_fails_the_ticket`).
   assert_ticket_fails(&untrusting, &bare, "invalid peer certificate").await;
   let error = untrusting.relay_status().expect("a status").error.expect("the status carries the certificate error");
@@ -748,24 +775,32 @@ async fn a_pinned_relay_and_relay_ca_certs_work_side_by_side() {
   let pinned_relay = tls_relay(&pinned_leaf, None).await;
   let roots = vec![ca.cert.clone().into_bytes()];
 
-  let alice = Endpoint::bind(None, Some(ca_url), vec![PROTOCOL.as_bytes().to_vec()], None, false, roots.clone())
-    .await
-    .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(ca_url),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    relay_ca_certs: roots.clone(),
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let ticket = alice.ticket(TicketOptions::default()).await.expect("alice's CA-signed relay comes online");
-  let bob = Endpoint::bind(None, Some(pinned_relay.url().to_string()), Vec::new(), None, false, roots)
-    .await
-    .expect("bob binds");
+  let bob = Endpoint::bind(BindOptions {
+    relay_url: Some(pinned_relay.url().to_string()),
+    relay_ca_certs: roots,
+    ..Default::default()
+  })
+  .await
+  .expect("bob binds");
   bob.ticket(TicketOptions::default()).await.expect("bob's pinned relay comes online beside relayCaCerts");
 
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let ticket = without_addresses(&ticket);
   let dialed =
     tokio::time::timeout(DIAL_WAIT, bob.connect(ticket, PROTOCOL.to_string(), ConnectOptions::default())).await;
   let stream = dialed.expect("the dial completes in time").expect("the dial succeeds");
   stream.write(b"hello".to_vec()).await.expect("a write over the stream");
-  let incoming =
-    tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task").expect("accept");
+  let incoming = tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task");
   assert!(incoming.is_some(), "alice accepted the stream bob dialed through her CA-signed relay");
 
   bob.close().await;
@@ -781,7 +816,7 @@ async fn a_second_pin_for_one_host_is_refused_at_connect() {
   let id = "116072673e30625053b0a67b3b8abf3de89f0a7aa99737b259f802423a1cf9ab";
   let own = format!("https://token@127.0.0.1:1/?pin={}", leaf.pin);
   let endpoint =
-    Endpoint::bind(None, Some(own), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(own), ..Default::default() }).await.expect("the endpoint binds");
   let ticket = format!("{id}|https://token@127.0.0.1:2/?pin={}|", other.pin);
   let error = endpoint
     .connect(ticket, PROTOCOL.to_string(), ConnectOptions::default())
@@ -826,7 +861,7 @@ async fn a_pin_for_a_chain_checked_relay_and_a_token_for_a_token_less_one_are_re
   let leaf = certificate("127.0.0.1", false, None);
   let id = "116072673e30625053b0a67b3b8abf3de89f0a7aa99737b259f802423a1cf9ab";
   let endpoint =
-    Endpoint::bind(None, Some("https://token@127.0.0.1:1/".to_string()), Vec::new(), None, false, Vec::new())
+    Endpoint::bind(BindOptions { relay_url: Some("https://token@127.0.0.1:1/".to_string()), ..Default::default() })
       .await
       .expect("the endpoint binds");
   let ticket = format!("{id}|https://token@127.0.0.1:1/?pin={}|", leaf.pin);
@@ -852,7 +887,7 @@ async fn a_pin_for_a_chain_checked_relay_and_a_token_for_a_token_less_one_are_re
 
 #[tokio::test]
 async fn relay_urls_endpoints_refuse() {
-  let refused = |url: &str| Endpoint::bind(None, Some(url.to_string()), Vec::new(), None, false, Vec::new());
+  let refused = |url: &str| Endpoint::bind(BindOptions { relay_url: Some(url.to_string()), ..Default::default() });
   for (url, what) in [
     ("wss://token@127.0.0.1:1/", "not http or https"),
     ("ftp://127.0.0.1:1/", "not http or https"),
@@ -870,7 +905,9 @@ async fn relay_urls_endpoints_refuse() {
 #[tokio::test]
 async fn a_relay_only_ticket_without_the_relay_is_refused_at_once() {
   let (url, _) = dead_relay_url();
-  let endpoint = Endpoint::bind(None, Some(url), Vec::new(), None, true, Vec::new()).await.expect("the endpoint binds");
+  let endpoint = Endpoint::bind(BindOptions { relay_url: Some(url), relay_only: true, ..Default::default() })
+    .await
+    .expect("the endpoint binds");
   let started = tokio::time::Instant::now();
   let error = endpoint
     .ticket(TicketOptions { relay: false, ..TicketOptions::default() })
@@ -916,10 +953,13 @@ async fn a_known_relay_keeps_its_token_and_adopt_relay_false_adopts_nothing() {
   };
   let relay = Relay::serve(opts).await.expect("the relay serves");
   let bare = format!("http://127.0.0.1:{}/", relay.port());
-  let alice =
-    Endpoint::bind(None, Some(relay.url().to_string()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-      .await
-      .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(relay.url().to_string()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let local = alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online");
   // A loopback relay reaches no other machine: the ticket carries the
   // local address beside it.
@@ -927,12 +967,12 @@ async fn a_known_relay_keeps_its_token_and_adopt_relay_false_adopts_nothing() {
   let ticket = without_addresses(&local);
   let all = TicketOptions { addresses: TicketAddresses::All, ..TicketOptions::default() };
   let full = alice.ticket(all).await.expect("alice's ticket with every address");
-  let accepting = alice.clone();
-  let accepts = tokio::spawn(async move { while let Ok(Some(_)) = accepting.accept_one(PROTOCOL.as_bytes()).await {} });
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepts = tokio::spawn(async move { while accepting.next().await.is_some() {} });
 
   // Bob adopts the relay with token A; token B for it is refused, no token
   // uses the known one.
-  let bob = Endpoint::bind(None, None, Vec::new(), None, false, Vec::new()).await.expect("bob binds");
+  let bob = Endpoint::bind(BindOptions { ..Default::default() }).await.expect("bob binds");
   dial(&bob, &ticket, ConnectOptions::default()).await.expect("bob adopts the relay");
   let known = bob.relays();
   assert!(known.len() == 1 && known[0].url == bare && !known[0].configured && known[0].pin.is_none());
@@ -947,7 +987,7 @@ async fn a_known_relay_keeps_its_token_and_adopt_relay_false_adopts_nothing() {
 
   // Carol's configured relay admits her own token (B): a ticket naming it
   // with token A is fine.
-  let carol = Endpoint::bind(None, Some(with_token(relay.url(), TOKEN_B)), Vec::new(), None, false, Vec::new())
+  let carol = Endpoint::bind(BindOptions { relay_url: Some(with_token(relay.url(), TOKEN_B)), ..Default::default() })
     .await
     .expect("carol binds");
   dial(&carol, &ticket, ConnectOptions::default()).await.expect("the configured relay takes another token");
@@ -959,7 +999,7 @@ async fn a_known_relay_keeps_its_token_and_adopt_relay_false_adopts_nothing() {
   // Dave adopts nothing: the ticket cut to the relay is refused before the
   // dial, naming the relay without its token; the loopback relay's own
   // ticket and the full one reach Alice directly.
-  let dave = Endpoint::bind(None, None, Vec::new(), None, false, Vec::new()).await.expect("dave binds");
+  let dave = Endpoint::bind(BindOptions { ..Default::default() }).await.expect("dave binds");
   let error = dial(&dave, &ticket, no_adopt).await.expect_err("no relay adopted, no path");
   assert!(
     error.contains(&format!("Relay {bare}: not known to this endpoint and adoptRelay is false"))
@@ -1014,15 +1054,21 @@ async fn wait_home(endpoint: &Endpoint, want: &[String]) -> Vec<String> {
 async fn set_relay_url_moves_the_endpoint_to_another_relay() {
   let (first, first_bare) = loopback_relay(None).await;
   let (second, second_bare) = loopback_relay(None).await;
-  let alice =
-    Endpoint::bind(None, Some(first.url().to_string()), vec![PROTOCOL.as_bytes().to_vec()], None, true, Vec::new())
-      .await
-      .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(first.url().to_string()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    relay_only: true,
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let old = alice.ticket(TicketOptions::default()).await.expect("alice's first relay comes online");
   let bob =
-    Endpoint::bind(None, Some(first.url().to_string()), Vec::new(), None, true, Vec::new()).await.expect("bob binds");
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+    Endpoint::bind(BindOptions { relay_url: Some(first.url().to_string()), relay_only: true, ..Default::default() })
+      .await
+      .expect("bob binds");
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let stream = tokio::time::timeout(DIAL_WAIT, bob.connect(old, PROTOCOL.to_string(), ConnectOptions::default()))
     .await
     .expect("the dial completes in time")
@@ -1032,7 +1078,6 @@ async fn set_relay_url_moves_the_endpoint_to_another_relay() {
     .await
     .expect("accept in time")
     .expect("accept task")
-    .expect("accept")
     .expect("alice accepted the stream");
   let mut from_bob = incoming.readable();
   assert_eq!(read_chunk(&mut from_bob).await, b"before");
@@ -1056,19 +1101,19 @@ async fn set_relay_url_moves_the_endpoint_to_another_relay() {
   assert_eq!(read_chunk(&mut stream.readable()).await, b"reply");
 
   // A peer on the second relay reaches Alice by her new ticket alone.
-  let carol = Endpoint::bind(None, Some(second.url().to_string()), Vec::new(), None, true, Vec::new())
-    .await
-    .expect("carol binds");
-  let accepting = alice.clone();
-  let accepted = tokio::spawn(async move { accepting.accept_one(PROTOCOL.as_bytes()).await });
+  let carol =
+    Endpoint::bind(BindOptions { relay_url: Some(second.url().to_string()), relay_only: true, ..Default::default() })
+      .await
+      .expect("carol binds");
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
   let cut = without_addresses(&ticket);
   let dialed = tokio::time::timeout(DIAL_WAIT, carol.connect(cut, PROTOCOL.to_string(), ConnectOptions::default()))
     .await
     .expect("carol's dial completes in time")
     .expect("carol dials the new ticket");
   dialed.write(b"hello".to_vec()).await.expect("a write over carol's stream");
-  let incoming2 =
-    tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task").expect("accept");
+  let incoming2 = tokio::time::timeout(DIAL_WAIT, accepted).await.expect("accept in time").expect("accept task");
   assert!(incoming2.is_some(), "alice accepted the stream carol dialed through the second relay");
 
   drop(incoming2);
@@ -1087,15 +1132,19 @@ async fn set_relay_url_moves_the_endpoint_to_another_relay() {
 async fn set_relay_url_keeps_a_known_relays_token() {
   let (relay, bare) = loopback_relay(Some(vec![TOKEN_A.to_string(), TOKEN_B.to_string()])).await;
   let url = relay.url().to_string();
-  let alice = Endpoint::bind(None, Some(url.clone()), vec![PROTOCOL.as_bytes().to_vec()], None, false, Vec::new())
-    .await
-    .expect("alice binds");
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(url.clone()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
   let ticket = without_addresses(&alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online"));
-  let accepting = alice.clone();
-  let accepts = tokio::spawn(async move { while let Ok(Some(_)) = accepting.accept_one(PROTOCOL.as_bytes()).await {} });
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepts = tokio::spawn(async move { while accepting.next().await.is_some() {} });
 
   // Bob adopts the relay with token A, then makes it his own.
-  let bob = Endpoint::bind(None, None, Vec::new(), None, false, Vec::new()).await.expect("bob binds");
+  let bob = Endpoint::bind(BindOptions { ..Default::default() }).await.expect("bob binds");
   dial(&bob, &ticket, ConnectOptions::default()).await.expect("bob adopts the relay");
   bob.set_relay_url(url.clone()).await.expect("the adopted relay becomes bob's own");
   let known = bob.relays();
@@ -1141,7 +1190,7 @@ async fn set_relay_url_keeps_a_known_relays_token() {
 #[tokio::test]
 async fn set_relay_url_to_a_dead_relay_leaves_the_old_one_home() {
   let (relay, bare) = loopback_relay(None).await;
-  let alice = Endpoint::bind(None, Some(relay.url().to_string()), Vec::new(), None, false, Vec::new())
+  let alice = Endpoint::bind(BindOptions { relay_url: Some(relay.url().to_string()), ..Default::default() })
     .await
     .expect("alice binds");
   alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online");
@@ -1164,7 +1213,7 @@ async fn set_relay_url_refuses_a_second_check_for_one_host() {
   let other = certificate("127.0.0.1", false, None);
   let own = format!("https://token@127.0.0.1:1/?pin={}", leaf.pin);
   let endpoint =
-    Endpoint::bind(None, Some(own), Vec::new(), None, false, Vec::new()).await.expect("the endpoint binds");
+    Endpoint::bind(BindOptions { relay_url: Some(own), ..Default::default() }).await.expect("the endpoint binds");
   let unchanged = |endpoint: &Endpoint| {
     let status = endpoint.relay_status().expect("a configured relay has a status");
     assert_eq!(status.url, "https://127.0.0.1:1/", "the status names the relay as before");
