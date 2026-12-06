@@ -26,6 +26,22 @@
 // made with the text atlas's own recipe (text_atlas::request) at phase 0,
 // no darkening and the handle's hinting, so it equals the `<text>` cell
 // of the same face, size, weight, stretch, italic and hinting.
+//
+// The atlas grows up to `max_side` and, there, evicts the cells nobody
+// holds. The owner holds what it hands out (`hold`, `release`, counted
+// per glyph): an app draws from placements it keeps, so a hold, not a
+// frame stamp, is a handle's use signal. The frame (`tick`) only gives a
+// fresh cell its grace (EVICT_GRACE_FRAMES). Every move of the cells, a
+// growth or an eviction repack (the size stays then), counts in `moves`:
+// a change means every placement handed out is void. An evicted glyph is
+// forgotten as requested, so a later request makes it again. `state`
+// tells a glyph's cell apart: absent, pending, ready, missing (nothing to
+// make), full (the atlas refused it at its cap with nothing to evict) or
+// stale (the registered fonts changed). A full glyph is full until the
+// next move: a move is what frees room, so from there it reads absent and
+// a request makes it again. The refusal is stamped with `moves` rather
+// than cleared at the move, so a request already waiting on it still
+// counts it settled (as absent) instead of waiting for a cell nobody makes.
 use super::atlas::{create_texture, flush_texture, AtlasPacker, CellPlacement, InsertOutcome};
 use super::cells::{CellKind, CellRequest, Hint};
 use super::fonts::{weight_value, Face, FaceId, FontBytes, FontSet};
@@ -37,12 +53,17 @@ use crate::rendertree::text::{prepare_units, FontStyle, PreparedColumns, RunStyl
 use crate::rendertree::PlatformContext;
 use crate::Context;
 use skrifa::outline::GlyphStyles;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// What `prepare` says for a handle made over fonts that were replaced
 /// since.
 const STALE: &str = "the registered fonts changed since the font was created; create the font again";
+/// How many frames a cell is safe from eviction after it lands: one, so a
+/// cell placed this frame or the last never goes and a batch landing in
+/// one tick cannot evict its own siblings. Past that only a hold keeps a
+/// cell: holds, not stamps, are the use signal for a handle.
+const EVICT_GRACE_FRAMES: u64 = 1;
 
 /// Where a handle's characters the primary face lacks may come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +86,33 @@ pub struct GlyphKey {
 
 /// The cells one face of a handle is asked for: what the owner hands the
 /// worker as one job, and lands back under `face`.
+/// Why a glyph has no cell and will not get one from its request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+  /// Nothing to make: no outline (a color glyph), or an id past the face,
+  /// or a face the registered fonts no longer hold.
+  Missing,
+  /// The atlas refused the cell at its cap with nothing to evict.
+  Full,
+}
+
+/// Where a glyph's cell stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellState {
+  /// Not asked for, or evicted since.
+  Absent,
+  /// Asked for; the worker has not made it yet.
+  Pending,
+  /// In the atlas.
+  Ready,
+  /// Failed: nothing to make (see `Failure::Missing`).
+  Missing,
+  /// Failed: the atlas is full at its cap (see `Failure::Full`).
+  Full,
+  /// The registered fonts changed since the handle was made.
+  Stale,
+}
+
 pub struct FaceRequest {
   /// Index into the handle's faces.
   pub face: usize,
@@ -91,11 +139,18 @@ pub struct FontHandle {
   /// Glyphs handed to the worker or already placed.
   requested: HashSet<GlyphKey>,
   /// Glyphs the worker could not make (no outline: a color glyph, an id
-  /// past the font), or the full atlas refused: a request for them
+  /// past the font), or the full atlas refused, why, and `moves` when it
+  /// happened (a Full one is retried after a move): a request for them
   /// settles with nothing instead of waiting forever.
-  failed: HashSet<GlyphKey>,
+  failed: HashMap<GlyphKey, (Failure, u64)>,
   /// Whether a full atlas was reported; once per handle is enough.
   full_logged: bool,
+  /// The atlas's growth cap.
+  max_side: u32,
+  /// The owner's frame counter (see `tick`).
+  frame: u64,
+  /// Moves of the cells: growths and eviction repacks.
+  moves: u64,
 }
 
 impl FontHandle {
@@ -138,7 +193,7 @@ impl FontHandle {
     let registered: Vec<&Face> = faces.iter().filter_map(|&id| fonts.face(id)).collect();
     let families = registered.iter().map(|f| f.family().to_string()).collect();
     let bytes = registered.iter().map(|f| f.bytes().clone()).collect();
-    let packer = AtlasPacker::new(kind, max_side).with_format(TextureFormat::Rgba8);
+    let packer = AtlasPacker::new(kind, max_side).with_format(TextureFormat::Rgba8).with_eviction(EVICT_GRACE_FRAMES);
     Ok(Self {
       faces,
       families,
@@ -149,8 +204,11 @@ impl FontHandle {
       packer,
       texture: None,
       requested: HashSet::new(),
-      failed: HashSet::new(),
+      failed: HashMap::new(),
       full_logged: false,
+      max_side,
+      frame: 0,
+      moves: 0,
     })
   }
 
@@ -183,6 +241,40 @@ impl FontHandle {
   /// The atlas's current size in texels.
   pub fn size(&self) -> (u32, u32) {
     self.packer.size()
+  }
+
+  /// The side the atlas grows to at most.
+  pub fn max_side(&self) -> u32 {
+    self.max_side
+  }
+
+  /// How many times the cells moved (a growth, or an eviction repack at
+  /// the same size): a change means every placement handed out is void.
+  pub fn moves(&self) -> u64 {
+    self.moves
+  }
+
+  /// Start the owner's next frame: the cells landing from here on are
+  /// safe from eviction for EVICT_GRACE_FRAMES.
+  pub fn tick(&mut self) {
+    self.frame += 1;
+    self.packer.begin_frame(self.frame);
+  }
+
+  /// Hold the cells of `keys` (counted per key): an eviction never takes a
+  /// held cell. A key may be held before its cell lands.
+  pub fn hold(&mut self, keys: &[GlyphKey]) {
+    for &key in keys {
+      self.packer.hold(key);
+    }
+  }
+
+  /// Release one hold of each of `keys`; a cell with none left may be
+  /// evicted. A key not held is a no-op.
+  pub fn release(&mut self, keys: &[GlyphKey]) {
+    for &key in keys {
+      self.packer.release(key);
+    }
   }
 
   /// The atlas texture, once `create_texture` made it.
@@ -268,7 +360,15 @@ impl FontHandle {
   pub fn requests(&mut self, fonts: &FontSet, keys: &[GlyphKey]) -> Vec<FaceRequest> {
     let mut out: Vec<FaceRequest> = Vec::new();
     for &key in keys {
-      if self.requested.contains(&key) || self.failed.contains(&key) {
+      match self.failed.get(&key) {
+        Some(&(Failure::Full, at)) if at != self.moves => {
+          // The cells moved since the refusal: there may be room now.
+          self.failed.remove(&key);
+        }
+        Some(_) => continue,
+        None => {}
+      }
+      if self.requested.contains(&key) {
         continue;
       }
       if let Some(pending) = out.iter_mut().find(|r| r.face == key.face) {
@@ -278,7 +378,7 @@ impl FontHandle {
         continue;
       }
       let Some(face) = self.face(fonts, key.face) else {
-        self.failed.insert(key);
+        self.failed.insert(key, (Failure::Missing, self.moves));
         continue;
       };
       let id = self.faces[key.face];
@@ -305,27 +405,68 @@ impl FontHandle {
   }
 
   /// Land a job's cells, made for `face`: each placed in the atlas (which
-  /// grows as needed), or failed when the atlas is full at its cap (logged
-  /// once per handle); the glyphs the worker could not make fail too.
+  /// grows, and at its cap evicts what nobody holds, as needed), or failed
+  /// when the atlas is full at its cap with nothing to evict (logged once
+  /// per handle); the glyphs the worker could not make fail too. A growth
+  /// or an eviction counts in `moves`, once per insert; an evicted glyph is
+  /// no longer requested.
   pub fn land(&mut self, face: usize, done: CellsDone) {
     for cell in done.cells {
       let key = GlyphKey { face, glyph: cell.key };
-      if self.packer.insert(cell.with_key(key)) == InsertOutcome::Full {
+      let outcome = self.packer.insert(cell.with_key(key));
+      // A growth or an eviction repacks even when the cell still does not
+      // fit (`Full { moved: true }`): a move either way, counted once.
+      let evicted = self.packer.take_evicted();
+      if outcome.moved() || !evicted.is_empty() {
+        self.moves += 1;
+      }
+      for gone in &evicted {
+        self.requested.remove(gone);
+      }
+      if matches!(outcome, InsertOutcome::Full { .. }) {
         if !self.full_logged {
           let (width, height) = self.packer.size();
-          log::warn!("[font] a font atlas is full at its {width}x{height} cap: glyphs that do not fit stay missing");
+          log::warn!("[font] a font atlas is full at its {width}x{height} cap: glyphs that do not fit stay missing until the cells move");
           self.full_logged = true;
         }
-        self.failed.insert(key);
+        // Not in the making any more: a request after the next move
+        // makes it again (see `requests`).
+        self.requested.remove(&key);
+        self.failed.insert(key, (Failure::Full, self.moves));
       }
     }
-    self.failed.extend(done.failed.into_iter().map(|glyph| GlyphKey { face, glyph }));
+    let moves = self.moves;
+    self.failed.extend(done.failed.into_iter().map(|glyph| (GlyphKey { face, glyph }, (Failure::Missing, moves))));
   }
 
-  /// Whether every one of `keys` is placed or failed: a request for them
-  /// can settle.
+  /// Whether every one of `keys` is placed or failed (a Full refusal
+  /// counts, current or not): a request for them can settle.
   pub fn settled(&self, keys: &[GlyphKey]) -> bool {
-    keys.iter().all(|key| self.packer.placement(*key).is_some() || self.failed.contains(key))
+    keys.iter().all(|key| self.packer.placement(*key).is_some() || self.failed.contains_key(key))
+  }
+
+  /// Where the cell of glyph `glyph` of face `face` stands (see
+  /// `CellState`); a face outside the list is Absent. Stale wins: a handle
+  /// over fonts replaced since draws nothing it holds.
+  pub fn state(&self, fonts: &FontSet, face: usize, glyph: u16) -> CellState {
+    if face >= self.faces.len() {
+      return CellState::Absent;
+    }
+    if self.face(fonts, face).is_none() {
+      return CellState::Stale;
+    }
+    let key = GlyphKey { face, glyph };
+    if self.packer.placement(key).is_some() {
+      return CellState::Ready;
+    }
+    match self.failed.get(&key) {
+      Some((Failure::Missing, _)) => CellState::Missing,
+      Some(&(Failure::Full, at)) if at == self.moves => CellState::Full,
+      // Refused before the last move: room may have freed since.
+      Some((Failure::Full, _)) => CellState::Absent,
+      None if self.requested.contains(&key) => CellState::Pending,
+      None => CellState::Absent,
+    }
   }
 
   /// Where the cell of glyph `glyph` of face `face` (an index into

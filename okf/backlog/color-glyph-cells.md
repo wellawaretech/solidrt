@@ -16,7 +16,7 @@ box when no registered face maps the character:
   rasterizer draws, so its cell fails and the glyph draws as nothing at
   its advance.
 - In a `flux:font` handle, the same glyph fails on the worker, so
-  `requestGlyphs` resolves it not ready (`ready` 0) and an app draws
+  `requestGlyphs` resolves it not ready (`ready` 0, `state` missing) and an app draws
   nothing. A handle whose chain names no face with the character gets the
   notdef instead.
 
@@ -32,7 +32,9 @@ one (an emoji font) and expects it to draw.
   either a second atlas and a draw that does not tint, or one rgba8 atlas
   with a per-glyph flag. A `flux:font` mask atlas is rgba8 already
   (premultiplied white), so a color cell fits its texture, but the app's
-  shader must know not to tint it: the cell has to say so.
+  shader must know not to tint it: the cell has to say so. The `state`
+  column of `glyphCells` is where a color cell would say it: a new state
+  value beside ready.
 - Which formats first: COLR v0/v1 (vector, scales) against bitmap strikes
   (CBDT, sbix), which come at fixed sizes and need a pick and a resample.
 

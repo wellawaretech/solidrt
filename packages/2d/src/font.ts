@@ -2,11 +2,15 @@
 // a layer declares plus a frame per glyph. The engine shapes the text and
 // makes the glyph cells on its worker thread; this keeps the cells as
 // frames, asks for the ones a run needs, and re-frames the runs whose
-// glyphs arrive - including every run when the atlas grew, which moves
-// every cell (a growth is a size change of `font.atlas`). The font is a
-// handle from the first call: its atlas texture exists at once, so a layer
-// declares it at creation and draws from it as cells land, a label's
-// unbaked glyphs drawing as nothing at the right advance until then.
+// glyphs arrive - including every run when the cells moved (a growth, or
+// an eviction repack at the same size: the engine's `moves` count, not a
+// size change of `font.atlas`). At its `maxSide` the engine evicts the
+// cells nobody holds: a run holds the glyphs it draws, so only glyphs no
+// run draws go (the warm-up set is not held); an evicted glyph leaves the
+// font and is asked for again on its next use. The font is a handle from
+// the first call: its atlas texture exists at once, so a layer declares it
+// at creation and draws from it as cells land, a label's unbaked glyphs
+// drawing as nothing at the right advance until then.
 //
 // XNA's SpriteFont, PixiJS's BitmapFont: a font asset drawn as quads. Two
 // cell kinds: "msdf" (the default, what a zooming label wants), one atlas
@@ -16,7 +20,16 @@
 // font's faces (its own face, then the fallback chain, `"registered"` by
 // default: what a `<text>` borrows from), the id that face's glyph.
 import { getOwner, onCleanup } from "@solidrt/core"
-import { createFont, destroyFont, fontAtlas, glyphCells, prepareText, requestGlyphs } from "flux:font"
+import {
+  createFont,
+  destroyFont,
+  fontAtlas,
+  glyphCells,
+  holdGlyphs,
+  prepareText,
+  releaseGlyphs,
+  requestGlyphs,
+} from "flux:font"
 import type { FontAtlasOptions, FontFace, FontId, FontPreparedText, FontPrepareOptions, GlyphCells } from "flux:font"
 import type { Atlas } from "./atlas.ts"
 import type { Frame } from "./frames.ts"
@@ -25,6 +38,9 @@ import type { Frame } from "./frames.ts"
  * and HUD text are made of, so a run of them never waits for a cell. */
 const ASCII_FIRST = 0x20
 const ASCII_LAST = 0x7e
+/** `glyphCells` state of a glyph not in the atlas and not asked for: never
+ * requested, or evicted since. */
+const STATE_ABSENT = 0
 
 export type SpriteFontOptions = FontAtlasOptions & {
   /**
@@ -56,9 +72,9 @@ export type Glyph = {
 }
 
 /** What a text run registers with its font: the call that re-reads its
- * glyphs after cells landed or moved. `arrived` holds a set of glyph ids
- * per face index. */
-export type FontListener = { _reframe(grew: boolean, arrived: ReadonlyArray<ReadonlySet<number> | undefined>): void }
+ * glyphs after cells landed or moved (`moved`: every cell did). `arrived`
+ * holds a set of glyph ids per face index. */
+export type FontListener = { _reframe(moved: boolean, arrived: ReadonlyArray<ReadonlySet<number> | undefined>): void }
 
 export type SpriteFont = {
   /** The engine's handle. */
@@ -92,6 +108,11 @@ export type SpriteFont = {
   dispose(): void
   /** Internal: the runs to re-frame when cells land. */
   _listeners: Set<FontListener>
+  /** Internal: hold the cells of the (faces[i], ids[i]) pairs a run draws,
+   * so the engine never evicts them (counted; see flux:font holdGlyphs). */
+  _hold(faces: Uint16Array, ids: Uint16Array): void
+  /** Internal: release what `_hold` took. Both are no-ops once disposed. */
+  _release(faces: Uint16Array, ids: Uint16Array): void
 }
 
 /**
@@ -100,12 +121,17 @@ export type SpriteFont = {
  * mask atlas is made at and text shapes at by default). Printable ASCII
  * is made right away; `ready()` tells when. Freed with the owning
  * reactive scope like a texture (opt out with `{ autoFree: false }`).
+ * `maxSide` caps the atlas side (see flux:font): there the engine evicts
+ * the glyphs no run draws, and the font asks for them again when a run
+ * does.
  */
 export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): SpriteFont {
   let { chars, autoFree, ...atlasOptions } = opts ?? {}
   let id = createFont(face, { cells: "msdf", ...atlasOptions, fallback: atlasOptions.fallback ?? "registered" })
   let info = fontAtlas(id)
   let atlas: Atlas = { texture: info.texture, width: info.width, height: info.height }
+  // The engine's count of cell moves last seen: a change re-cuts every frame.
+  let moves = info.moves
   if (info.cells === "msdf") atlas.sdf = { range: info.range }
   // Per face index: the glyphs in the atlas, and the ids asked for.
   let glyphs: Map<number, Glyph>[] = info.faces.map(() => new Map())
@@ -144,16 +170,18 @@ export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): Spri
     }
   }
 
-  // Cells landed: take the atlas's size (a change means every cell moved
-  // and every frame is re-cut), record the arrivals, tell the runs.
+  // Cells landed: take the atlas's size and its move count (a change means
+  // every cell moved, a growth or an eviction, and every frame is re-cut),
+  // record the arrivals, tell the runs.
   let landed = (faces: Uint16Array, ids: Uint16Array, cells: GlyphCells) => {
     if (disposed) return
     let now = fontAtlas(id)
-    let grew = now.width !== atlas.width || now.height !== atlas.height
+    let moved = now.moves !== moves
+    moves = now.moves
     atlas.width = now.width
     atlas.height = now.height
     let arrived: Set<number>[] = []
-    if (grew) {
+    if (moved) {
       let allFaces: number[] = []
       let allIds: number[] = []
       known.forEach((set, f) => {
@@ -166,11 +194,18 @@ export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): Spri
       // Uint16Array columns: the engine reads them in place.
       let faceColumn = Uint16Array.from(allFaces)
       let idColumn = Uint16Array.from(allIds)
-      record(faceColumn, idColumn, glyphCells(id, faceColumn, idColumn))
+      let now = glyphCells(id, faceColumn, idColumn)
+      record(faceColumn, idColumn, now)
+      // An evicted glyph leaves `known`, so `request` asks for it again on
+      // its next use; one in the making, or failed, stays.
+      for (let i = 0; i < idColumn.length; i++) {
+        if (now.state[i] === STATE_ABSENT) known[faceColumn[i]!]!.delete(idColumn[i]!)
+      }
+    } else {
+      record(faces, ids, cells)
     }
-    record(faces, ids, cells)
     faces.forEach((f, i) => (arrived[f] ??= new Set()).add(ids[i]!))
-    for (let listener of font._listeners) listener._reframe(grew, arrived)
+    for (let listener of font._listeners) listener._reframe(moved, arrived)
   }
 
   let font: SpriteFont = {
@@ -215,6 +250,12 @@ export function createSpriteFont(face: FontFace, opts?: SpriteFontOptions): Spri
             for (let r of resolve) r()
           }
         })
+    },
+    _hold(faces, ids) {
+      if (!disposed && ids.length > 0) holdGlyphs(id, faces, ids)
+    },
+    _release(faces, ids) {
+      if (!disposed && ids.length > 0) releaseGlyphs(id, faces, ids)
     },
     ready() {
       if (inFlight === 0) return Promise.resolve()

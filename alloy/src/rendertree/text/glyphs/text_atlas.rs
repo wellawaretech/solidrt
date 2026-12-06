@@ -544,20 +544,21 @@ impl TextAtlas {
 
   // Add a cell, growing or evicting as needed; a growth or a repack moves
   // the generation and asks for the frame that re-records the texts, so a
-  // screen at rest lets go of the texture they were drawn against. An
-  // eviction always repacks, also when the cell still does not fit (the
-  // packer answers Full then), so an eviction is a move too. A cell the
+  // screen at rest lets go of the texture they were drawn against. A
+  // growth or an eviction always repacks, also when the cell still does
+  // not fit (the packer answers `Full { moved: true }` then), so it is a
+  // move too. A cell the
   // atlas cannot place at its cap is failed (not asked for again) and the
   // cap reported once. A key already present is a touch.
   fn insert(&mut self, cell: Cell<CellKey>) {
     let key = cell.key;
     let outcome = self.packer.insert(cell);
     let evicted = self.forget_evicted();
-    if outcome == InsertOutcome::Moved || evicted {
+    if outcome.moved() || evicted {
       self.generation += 1;
       self.frame_request.store(true, Ordering::Relaxed);
     }
-    if outcome == InsertOutcome::Full {
+    if matches!(outcome, InsertOutcome::Full { .. }) {
       self.failed.insert(key);
       if !self.full_logged {
         let (width, height) = self.packer.size();

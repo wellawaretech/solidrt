@@ -16,7 +16,7 @@ import { createSignal, Show } from "@solidrt/core"
 import type { DecodedImage } from "@solidrt/core"
 import { readTexture } from "@solidrt/core/gpu"
 import type { TextureId } from "@solidrt/core/gpu"
-import { glyphCells } from "flux:font"
+import { fontAtlas, glyphCells } from "flux:font"
 import { addGroup, addText, createAtlas, createSpriteFont, createSpriteLayer, destroy, fullFrame, addSprite, getSprite, setText, SpriteLayer, Text2d, worldPosition } from "../src/index.ts"
 import type { SpriteFont, SpriteLayerHandle, TextRun } from "../src/index.ts"
 
@@ -367,11 +367,12 @@ test("a run whose group died another way leaves its font, and its cells landing 
     return { layer, view, font, frame, field, texture: view.texture }
   })
   // The run's cell is still in the making when its enclosing group goes:
-  // the glyph sprite dies with the group and its slot recycles at once.
+  // the glyph sprite dies with the group and its slot recycles at once,
+  // and the run leaves its font with it.
   let run = addText(layer, { font, text: "H", parent: frame })
   let slot = run.sprites[0]!._slot
   destroy(frame, { snap: true })
-  expect(font._listeners.has(run)).toBe(true)
+  expect(font._listeners.has(run)).toBe(false)
   // A live sprite takes the slot and wears an outline ring.
   let sprite = addSprite(layer, { x: SIZE / 2, y: SIZE / 2, w: FIELD * ZOOM, h: FIELD * ZOOM, frame: fullFrame(field), tint: [0, 0, 1, 1] })
   expect(sprite._slot).toBe(slot)
@@ -470,4 +471,69 @@ test("a sprite font whose atlas grows re-reads every face's cells", async app =>
     expect(frame.u0).toBe(cells.x[0]! / font.atlas.width)
     expect(frame.v0).toBe(cells.y[0]! / font.atlas.height)
   }
+})
+
+// The atlas cap of the eviction check: a square that holds a handful of
+// FONT_PX cells.
+const EVICT_MAX_SIDE = 64
+// Frames run after each landing, past the one-frame grace a fresh cell
+// has against eviction.
+const PAST_GRACE = 2
+
+test("a run over a capped font keeps its glyphs drawable while other glyphs evict each other", async app => {
+  let { font, run } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "mono", fontSize: FONT_PX }, { cells: "mask", chars: false, maxSide: EVICT_MAX_SIDE, label: "text-evict" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 4, label: "text-evict" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-evict" })
+    let run = addText(layer, { font, text: "HI", x: 8, y: 8 })
+    return { font, run, view, texture: view.texture }
+  })
+  await app.settle()
+  await app.frame(PAST_GRACE)
+  let drawn = run._layout.glyphs.map(g => [g.face, g.id] as const)
+  for (let pair of drawn) expect(font.glyph(...pair)).not.toBe(null)
+  let moves = fontAtlas(font.id).moves
+  // Other glyphs one at a time, more than the cap holds: they evict each
+  // other, never the run's.
+  let others = font.prepare("ABCDEFGJKLMNOPQRSTUVWXYZ").glyphs
+  for (let k = 0; k < others.id.length; k++) {
+    font.request([[others.face[k]!, others.id[k]!]])
+    await app.settle()
+    await app.frame(PAST_GRACE)
+  }
+  expect(fontAtlas(font.id).moves).toBeGreaterThan(moves)
+  for (let pair of drawn) expect(font.glyph(...pair)).not.toBe(null)
+  expect(run.sprites.every(s => s._visible)).toBe(true)
+  // An early other glyph no run draws went, and left the font.
+  expect(font.glyph(others.face[0]!, others.id[0]!)).toBe(null)
+})
+
+test("a run whose group is destroyed lets go of its glyphs at once, so they can be evicted", async app => {
+  let { font, layer } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "mono", fontSize: FONT_PX }, { cells: "mask", chars: false, maxSide: EVICT_MAX_SIDE, label: "text-unhold" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 4, label: "text-unhold" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-unhold" })
+    return { font, layer, view, texture: view.texture }
+  })
+  let frame = addGroup(layer)
+  let run = addText(layer, { font, text: "HI", parent: frame })
+  await app.settle()
+  await app.frame(PAST_GRACE)
+  let drawn = run._layout.glyphs.map(g => [g.face, g.id] as const)
+  for (let pair of drawn) expect(font.glyph(...pair)).not.toBe(null)
+  // The group goes, not the run: no re-frame comes in between, and still
+  // the run's holds are released now.
+  destroy(frame, { snap: true })
+  expect(font._listeners.has(run)).toBe(false)
+  let others = font.prepare("ABCDEFGJKLMNOPQRSTUVWXYZ").glyphs
+  for (let k = 0; k < others.id.length; k++) {
+    font.request([[others.face[k]!, others.id[k]!]])
+    await app.settle()
+    await app.frame(PAST_GRACE)
+  }
+  // Nobody held them: the first eviction took them.
+  let faces = Uint16Array.from(drawn.map(([face]) => face))
+  let ids = Uint16Array.from(drawn.map(([, id]) => id))
+  expect(Array.from(glyphCells(font.id, faces, ids).ready)).toEqual(drawn.map(() => 0))
+  for (let pair of drawn) expect(font.glyph(...pair)).toBe(null)
 })

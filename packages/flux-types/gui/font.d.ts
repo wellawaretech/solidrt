@@ -15,6 +15,12 @@
 // cell has not arrived as nothing at its advance, and re-read the cells
 // when the promise resolves.
 //
+// The atlas grows up to `maxSide`, and there evicts the cells nobody holds.
+// Hold the glyphs you draw from a placement you keep (`holdGlyphs`), and
+// release them when you stop (`releaseGlyphs`). Every move of the cells, a
+// growth or an eviction repack, bumps `fontAtlas(font).moves`: re-read
+// every placement you keep when it changed.
+//
 // Matching `<text>`: a mask cell equals the cell a `<text>` makes when the
 // face, the size in pixels per em, the weight, the stretch, the italic and
 // the hinting match, at sub-pixel phase 0 and no stem darkening. The pixels
@@ -84,6 +90,15 @@ declare module "flux:font" {
     /** Debug label of the atlas texture. */
     label?: string
     /**
+     * The largest side the atlas grows to, in texels: a positive integer,
+     * clamped to the default, which is the device's texture size limit or
+     * 65535, whichever is smaller. At this side the atlas evicts the cells
+     * nobody holds (see {@link holdGlyphs}). Throws on a value that is not
+     * a positive integer. {@link fontAtlas} reports the side in force as
+     * `maxSide`.
+     */
+    maxSide?: number
+    /**
      * The faces a character the font's own face lacks may be borrowed
      * from, tried in order: role aliases or registered family names, or
      * "registered" for the chain a `<text>` uses (role-aliased faces first,
@@ -98,9 +113,18 @@ declare module "flux:font" {
   /** The atlas of a font: its texture, its current size and what its cells are. */
   type FontAtlas = {
     texture: TextureId
-    /** Current size in texels. The atlas grows as glyphs arrive; a change of size means EVERY cell moved, so re-read placements with {@link glyphCells}. */
+    /** Current size in texels. The atlas grows as glyphs arrive, up to `maxSide`. A move of the cells is told by `moves`, not by the size: a repack keeps it. */
     width: number
     height: number
+    /**
+     * Grows on every move of the cells: a growth and an eviction repack
+     * alike. A change means EVERY cell moved: re-read the placements you
+     * keep with {@link glyphCells}. The size alone does not tell, a repack
+     * keeps it.
+     */
+    moves: number
+    /** The largest side the atlas grows to (the `maxSide` option, clamped). */
+    maxSide: number
     cells: "mask" | "msdf"
     /** Texels per em the cells were made at. */
     size: number
@@ -122,8 +146,17 @@ declare module "flux:font" {
    * The cells of a list of glyphs as columns, entry `i` of each the cell of
    * glyph `i` of the list asked for (the caller holds its face and id):
    * `ready[i]` is 1 where the cell is in the atlas and 0 where it is not
-   * (yet) or failed, every other column 0 then. `x`, `y`, `width` and
-   * `height` are where the cell sits in the atlas, in texels; `left` and
+   * (yet) or failed, every other column but `state` 0 then. `state[i]`
+   * says where the cell stands: 0 absent (never asked for, or evicted
+   * since: request it again), 1 ready (in the atlas), 2 pending (asked for,
+   * not made yet: wait), 3 missing (nothing to make: no outline, such as a
+   * color glyph, or an id the face does not have), 4 full (the atlas is at
+   * `maxSide` and nothing in it could be evicted: every cell is held or
+   * landed within the last frame; it reads absent again after the next
+   * change of `moves`, and can be requested then), 5 stale (the runtime
+   * replaced its registered fonts since the font was created: create it
+   * again). `x`, `y`, `width` and `height` are where the cell sits in the
+   * atlas, in texels; `left` and
    * `top` how it sits on the glyph, `left` texels right of the glyph origin
    * and `top` texels above the baseline. To draw a glyph placed at pen
    * (px, py) in a text prepared at `fontSize`, scale by
@@ -132,6 +165,7 @@ declare module "flux:font" {
    * glyph, so a grid of thousands of cells is a handful of allocations.
    */
   type GlyphCells = {
+    state: Uint8Array
     ready: Uint8Array
     x: Uint16Array
     y: Uint16Array
@@ -186,7 +220,11 @@ declare module "flux:font" {
    * draw from it as cells arrive.
    */
   function createFont(face?: FontFace, options?: FontAtlasOptions): FontId
-  /** Free the font and its atlas texture. Requests still pending on it reject. */
+  /**
+   * Free the font and its atlas texture. Its queued cell work is
+   * cancelled: only a chunk already being made finishes, and it lands as
+   * nothing. Requests still pending on it reject.
+   */
   function destroyFont(font: FontId): void
   /** The font's atlas as it is now. */
   function fontAtlas(font: FontId): FontAtlas
@@ -206,14 +244,28 @@ declare module "flux:font" {
   /**
    * Make the cells the atlas does not hold yet of the glyphs (`faces[i]`,
    * `glyphs[i]`) (the `face` and `id` columns of prepared units, or any
-   * part of them), on the worker thread. Resolves once every glyph is
-   * placed or has failed, with {@link GlyphCells} parallel to the pairs,
-   * `ready` 0 for a failed one: a glyph with no outline (a color glyph,
-   * such as an emoji, from a face of the chain that maps it; a character no
-   * face maps is (0, 0), the missing glyph, already in {@link prepareText}),
-   * an id the face does not have, or an atlas at its size cap (the
-   * device's texture size limit or 65535 texels a side, whichever is
-   * smaller; the atlas does not evict). Work in flight: `settle` waits for it.
+   * part of them), on the worker thread, in chunks of a few glyphs, so a
+   * large request does not hold the thread whole and a
+   * {@link destroyFont} cancels what is not made yet. Resolves once every
+   * glyph is placed or has failed, with {@link GlyphCells} parallel to the pairs,
+   * `ready` 0 for a failed one and `state` saying why: a glyph with no
+   * outline (a color glyph, such as an emoji, from a face of the chain that
+   * maps it; a character no face maps is (0, 0), the missing glyph, already
+   * in {@link prepareText}) or an id the face does not have (missing), or
+   * a full atlas (full). When the atlas is full at its `maxSide`, it evicts
+   * the cells nobody holds and repacks (`moves` grows); a glyph fails as
+   * full only when nothing can be evicted (every cell is held or landed
+   * within the last frame). A full glyph is retried after the cells move:
+   * wait for `moves` to change, then it reads absent and a new request
+   * makes it again; a glyph refused before a later move reads absent in
+   * the result, so request it again. Cells land per request: every glyph of a request
+   * lands in the same frame, which settles it, so every move of the cells
+   * (`moves`) is reported by a request settling in the same frame; re-read
+   * placements then. A request holds its own glyphs
+   * until it settles, so none of them is evicted before the promise
+   * resolves. The request's hold ends when it settles: hold the ones you
+   * keep drawing with {@link holdGlyphs}, at the latest in the `then`.
+   * Work in flight: `settle` waits for it.
    * Rejects if the font is destroyed first. Throws on arrays of different
    * length, an entry that is not an integer in 0..65535, or a face index
    * outside `faces`. A Uint16Array (what {@link prepareText}'s columns are)
@@ -226,4 +278,19 @@ declare module "flux:font" {
    * {@link requestGlyphs}.
    */
   function glyphCells(font: FontId, faces: ArrayLike<number>, glyphs: ArrayLike<number>): GlyphCells
+  /**
+   * Hold the cells of the glyphs (`faces[i]`, `glyphs[i]`): a held cell is
+   * never evicted. Holds are counted per glyph, so two holders release
+   * twice. Hold what you draw from a placement you keep, and release it
+   * when you stop drawing it; a glyph may be held before its cell lands.
+   * A request holds its own glyphs until it settles. Throws as
+   * {@link requestGlyphs}.
+   */
+  function holdGlyphs(font: FontId, faces: ArrayLike<number>, glyphs: ArrayLike<number>): void
+  /**
+   * Release one hold of each of the glyphs (`faces[i]`, `glyphs[i]`); a
+   * cell with no hold left may be evicted when the atlas is full. A glyph
+   * not held is ignored. Throws as {@link requestGlyphs}.
+   */
+  function releaseGlyphs(font: FontId, faces: ArrayLike<number>, glyphs: ArrayLike<number>): void
 }

@@ -4,9 +4,9 @@
 // text_baseline.rs.
 use crate::gpu::{CoverageMode, CoveragePolicy, TextureFormat};
 use crate::rendertree::text::glyphs::{
-  split_phase, text_cell_request, AtlasPacker, Cell, CellKind, CellRequest, CellsDone, Dirty, FaceId, FallbackChain,
-  FontBytes, FontHandle, FontSet, Hint, InsertOutcome, Rasterizer, ShapeStyle, ShapedGlyphs, StyleKey, TextAtlas,
-  TextRendering, WarmRequest, MSDF_BYTES_PER_TEXEL, PHASES,
+  split_phase, text_cell_request, AtlasPacker, Cell, CellJob, CellKind, CellRequest, CellState, CellWorker, CellsDone,
+  Dirty, FaceId, FallbackChain, FontBytes, FontHandle, FontSet, GlyphKey, Hint, InsertOutcome, JobPriority, Rasterizer,
+  ShapeStyle, ShapedGlyphs, StyleKey, TextAtlas, TextRendering, WarmRequest, MSDF_BYTES_PER_TEXEL, PHASES,
 };
 use crate::rendertree::text::{prepare_units, Fallback, RunStyle};
 use crate::rendertree::text::{FontStyle, FontWeight};
@@ -228,7 +228,7 @@ fn packer_grows_by_repacking_and_then_fills() {
   for glyph in 0..60u16 {
     match packer.insert(solid(glyph, 100)) {
       InsertOutcome::Moved => grew = true,
-      InsertOutcome::Full => panic!("full before the cap"),
+      InsertOutcome::Full { .. } => panic!("full before the cap"),
       InsertOutcome::Placed => {}
     }
   }
@@ -248,7 +248,7 @@ fn packer_grows_by_repacking_and_then_fills() {
   let mut big = 1000u16;
   loop {
     match packer.insert(solid(big, 100)) {
-      InsertOutcome::Full => break,
+      InsertOutcome::Full { .. } => break,
       _ => big += 1,
     }
     assert!(big < 2000, "an atlas capped at 1024 cannot hold that many");
@@ -398,7 +398,7 @@ fn packer_evicts_what_a_full_atlas_stopped_using() {
   let mut packer = AtlasPacker::new(CellKind::Mask { ppem: 16.0 }, 512).with_eviction(2);
   packer.begin_frame(1);
   let mut glyph = 0u16;
-  while packer.insert(solid(glyph, 100)) != InsertOutcome::Full {
+  while packer.insert(solid(glyph, 100)) != (InsertOutcome::Full { moved: false }) {
     glyph += 1;
     assert!(glyph < 100, "a 512 square holds fewer than a hundred 100-texel cells");
   }
@@ -424,6 +424,155 @@ fn packer_evicts_what_a_full_atlas_stopped_using() {
   assert!(packer.placement(held).is_some());
   assert_eq!(packer.size(), (512, 512));
   assert_eq!(packer.take_dirty(), Some(Dirty::Whole { resized: false }));
+}
+
+// The side of a 100-texel cell in the hold checks: a 512 square holds a
+// couple of dozen.
+const HOLD_CELL: u32 = 100;
+// A key the hold checks hold before its cell lands, far past the fill ids.
+const EARLY: u16 = 1000;
+
+// Start `frame` and insert cells from `next` on until the atlas refuses
+// one; whether any insert moved the cells. The refused id stays `next`.
+fn fill_round(packer: &mut AtlasPacker<u16>, frame: u64, next: &mut u16) -> bool {
+  packer.begin_frame(frame);
+  let mut moved = false;
+  loop {
+    match packer.insert(solid(*next, HOLD_CELL)) {
+      InsertOutcome::Full { moved: grew } => return moved || grew,
+      InsertOutcome::Moved => moved = true,
+      InsertOutcome::Placed => {}
+    }
+    *next += 1;
+    assert!(*next < EARLY, "a 512 square holds fewer than a thousand 100-texel cells");
+  }
+}
+
+#[test]
+fn packer_keeps_held_cells_through_eviction_and_repack() {
+  let mut packer = AtlasPacker::new(CellKind::Mask { ppem: 16.0 }, 512).with_eviction(1);
+  // Glyph 0 held twice, 1 and 2 once, EARLY before its cell exists.
+  for key in [0, 0, 1, 2, EARLY] {
+    packer.hold(key);
+  }
+  let mut next = 0u16;
+  assert!(!fill_round(&mut packer, 1, &mut next), "a first fill only places");
+  let first = next;
+  assert!(first > 3, "the square holds a few: {first}");
+  // Two frames on, the unheld cells are past the grace: the held early key
+  // lands by evicting them and repacking at the same size.
+  packer.begin_frame(3);
+  assert_eq!(packer.insert(solid(EARLY, HOLD_CELL)), InsertOutcome::Moved);
+  assert_eq!(packer.size(), (512, 512));
+  for key in 0..3 {
+    assert!(packer.placement(key).is_some(), "held glyph {key} stays");
+  }
+  for key in 3..first {
+    assert!(packer.placement(key).is_none(), "unheld glyph {key} went");
+  }
+  let mut evicted = packer.take_evicted();
+  evicted.sort();
+  assert_eq!(evicted, (3..first).collect::<Vec<_>>());
+  fill_round(&mut packer, 3, &mut next);
+  // The next round evicts that round's fills, never the early key, held
+  // before it landed.
+  let second = next;
+  assert!(fill_round(&mut packer, 5, &mut next), "a full round evicts");
+  assert!(packer.placement(EARLY).is_some(), "a hold before the cell protects it");
+  assert!((first..second).all(|key| packer.placement(key).is_none()));
+  // One release each: 1 and 2 are free, 0 keeps its second hold; releasing
+  // an unheld key is a no-op.
+  for key in [0, 1, 2, EARLY - 1] {
+    packer.release(key);
+  }
+  fill_round(&mut packer, 7, &mut next);
+  assert!(packer.placement(0).is_some(), "a counted hold keeps the cell");
+  assert!(packer.placement(1).is_none() && packer.placement(2).is_none(), "released to zero, evicted");
+  packer.release(0);
+  fill_round(&mut packer, 9, &mut next);
+  assert!(packer.placement(0).is_none(), "the last release frees it");
+  assert!(packer.placement(EARLY).is_some());
+}
+
+// The cap of the growth-without-fit check: one doubling of each side
+// past the initial 512.
+const GROW_CAP: u32 = 1024;
+// A cell almost the cap's side: it fits only in an empty atlas at the cap.
+const NEAR_CAP_CELL: u32 = 1000;
+
+#[test]
+fn a_growth_whose_cell_still_does_not_fit_is_full_and_moved() {
+  let mut packer = AtlasPacker::new(CellKind::Mask { ppem: 16.0 }, GROW_CAP);
+  for glyph in 0..4u16 {
+    assert_eq!(packer.insert(solid(glyph, HOLD_CELL)), InsertOutcome::Placed);
+  }
+  let before: Vec<_> = (0..4u16).map(|glyph| packer.placement(glyph)).collect();
+  assert_eq!(packer.size(), (512, 512));
+  packer.take_dirty();
+  // Wider than the initial side, under the cap, but the cells already in
+  // leave no room for it even at the cap: the growth repacked all the same.
+  let outcome = packer.insert(solid(9, NEAR_CAP_CELL));
+  assert_eq!(outcome, InsertOutcome::Full { moved: true });
+  assert!(outcome.moved());
+  assert_eq!(packer.size(), (GROW_CAP, GROW_CAP));
+  let after: Vec<_> = (0..4u16).map(|glyph| packer.placement(glyph)).collect();
+  assert!(after.iter().all(|p| p.is_some()), "the cells in it stay");
+  assert!(after != before || packer.size() != (512, 512), "the cells moved or the atlas grew");
+  assert_eq!(packer.take_dirty(), Some(Dirty::Whole { resized: true }));
+  // At the cap with nothing to evict, the same refusal moves nothing.
+  assert_eq!(packer.insert(solid(9, NEAR_CAP_CELL)), InsertOutcome::Full { moved: false });
+}
+
+// A job for glyph `glyph` of the Noto face of `fonts`, owned by `owner`.
+fn cell_job(fonts: &FontSet, owner: u64, glyph: u16, done: Box<dyn FnOnce() + Send>) -> CellJob {
+  let face = fonts.face(0).expect("face");
+  let request = CellRequest {
+    kind: CellKind::Mask { ppem: SIZE },
+    weight: face.weight_setting(400),
+    width: None,
+    synthetic_bold: false,
+    synthetic_italic: false,
+    phase: 0.0,
+    darken: 0.0,
+    hint: Hint::Off,
+    glyphs: vec![glyph],
+  };
+  CellJob {
+    owner,
+    bytes: face.bytes().clone(),
+    styles: face.styles().clone(),
+    request,
+    priority: JobPriority::Needed,
+    done: Some(done),
+  }
+}
+
+#[test]
+fn a_cancelled_job_is_dropped_unmade_and_its_done_still_runs() {
+  let fonts = fonts(&[noto()]);
+  let glyph = shape_one(&fonts, "H", SIZE).glyphs[0].id;
+  let worker = CellWorker::spawn("cells-cancel-check").expect("thread");
+  // The first job's done holds the thread until the cancel is in, so the
+  // second job is still queued when it arrives.
+  let (go, wait) = std::sync::mpsc::channel::<()>();
+  let first: Box<dyn FnOnce() + Send> = Box::new(move || {
+    wait.recv_timeout(WORKER_WAIT).ok();
+  });
+  let second_done = Arc::new(AtomicBool::new(false));
+  let flag = second_done.clone();
+  let second: Box<dyn FnOnce() + Send> = Box::new(move || flag.store(true, Ordering::SeqCst));
+  assert!(worker.submit(cell_job(&fonts, 1, glyph, first)));
+  assert!(worker.submit(cell_job(&fonts, 2, glyph, second)));
+  worker.cancel_owners(&[2]);
+  go.send(()).expect("the first job waits");
+  let start = Instant::now();
+  while !second_done.load(Ordering::SeqCst) {
+    assert!(start.elapsed() < WORKER_WAIT, "the cancelled job's done ran");
+    std::thread::yield_now();
+  }
+  // Only the first job came back: the second was never made.
+  let owners: Vec<u64> = worker.drain().iter().map(|batch| batch.owner).collect();
+  assert_eq!(owners, vec![1]);
 }
 
 #[test]
@@ -1222,6 +1371,156 @@ fn a_full_handle_atlas_fails_what_does_not_fit() {
   // What did not fit is failed: the request settles, nothing is asked again.
   assert!(handle.settled(&keys));
   assert!(handle.requests(&fonts, &keys).is_empty());
+}
+
+// Make and land the cells `keys` lack on `handle`, as the owner's worker
+// would, in the current frame.
+fn land_keys(handle: &mut FontHandle, fonts: &FontSet, keys: &[GlyphKey]) {
+  let mut rasterizer = Rasterizer::default();
+  for r in handle.requests(fonts, keys) {
+    let cells = rasterizer.rasterize(&r.bytes, &r.styles, &r.request).expect("made");
+    handle.mark_requested(r.face, &r.request.glyphs);
+    handle.land(r.face, CellsDone { owner: 0, cells, failed: Vec::new() });
+  }
+}
+
+#[test]
+fn a_full_handle_atlas_evicts_what_nobody_holds_and_counts_the_move() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let kind = CellKind::Mask { ppem: FULL_PPEM };
+  let mut handle =
+    FontHandle::new(&fonts, family_style("mono"), kind, Hint::Off, FallbackChain::None, FULL_MAX_SIDE).expect("handle");
+  assert_eq!(handle.max_side(), FULL_MAX_SIDE);
+  let face = fonts.face(MONO).expect("mono");
+  let id = |c: char| face.glyph_id(c).expect("covered");
+  let key = |c: char| GlyphKey { face: 0, glyph: id(c) };
+  let batch: Vec<GlyphKey> = "ABCDEFGHIJKLMNOP".chars().map(key).collect();
+  assert_eq!(handle.state(&fonts, 0, batch[0].glyph), CellState::Absent);
+  assert_eq!(handle.state(&fonts, 1, batch[0].glyph), CellState::Absent, "a face outside the chain");
+  handle.tick();
+  let requests = handle.requests(&fonts, &batch);
+  handle.mark_requested(0, &requests[0].request.glyphs);
+  assert_eq!(handle.state(&fonts, 0, batch[0].glyph), CellState::Pending);
+  // One batch in one frame: what does not fit fails, it never evicts its
+  // own siblings.
+  let cells =
+    Rasterizer::default().rasterize(&requests[0].bytes, &requests[0].styles, &requests[0].request).expect("made");
+  handle.land(0, CellsDone { owner: 0, cells, failed: Vec::new() });
+  assert_eq!(handle.size(), (FULL_MAX_SIDE, FULL_MAX_SIDE));
+  assert_eq!(handle.moves(), 0, "at the cap from the start: no growth, no eviction");
+  let placed: Vec<GlyphKey> = batch.iter().copied().filter(|k| handle.placement(0, k.glyph).is_some()).collect();
+  assert!(!placed.is_empty() && placed.len() < batch.len());
+  assert_eq!(handle.state(&fonts, 0, placed[0].glyph), CellState::Ready);
+  let refused = batch.iter().copied().find(|k| !placed.contains(k)).expect("one refused");
+  assert_eq!(handle.state(&fonts, 0, refused.glyph), CellState::Full);
+  // Past the grace, nobody holds the batch: a new glyph evicts it, and the
+  // repack at the same size is a move.
+  handle.tick();
+  handle.tick();
+  land_keys(&mut handle, &fonts, &[key('Q')]);
+  assert_eq!(handle.state(&fonts, 0, id('Q')), CellState::Ready);
+  assert_eq!(handle.moves(), 1);
+  assert_eq!(handle.size(), (FULL_MAX_SIDE, FULL_MAX_SIDE));
+  assert!(placed.iter().all(|k| handle.state(&fonts, 0, k.glyph) == CellState::Absent), "evicted is absent");
+  assert_eq!(handle.requests(&fonts, &placed[..1]).len(), 1, "an evicted glyph is made again on request");
+  // Held cells stay: fill the atlas holding every cell, past the grace,
+  // and the next glyph fails full with nothing to evict and nothing moved.
+  let mut held = vec![key('Q')];
+  handle.hold(&held);
+  let mut letters = "RSTUVWXY".chars();
+  let refused = loop {
+    let next = key(letters.next().expect("the cap holds fewer than eight more"));
+    handle.hold(&[next]);
+    held.push(next);
+    handle.tick();
+    handle.tick();
+    land_keys(&mut handle, &fonts, &[next]);
+    if handle.state(&fonts, 0, next.glyph) == CellState::Full {
+      break next;
+    }
+  };
+  assert!(held.iter().filter(|&&k| k != refused).all(|k| handle.state(&fonts, 0, k.glyph) == CellState::Ready));
+  assert_eq!(handle.moves(), 1);
+  // Released, they go for the next glyph.
+  handle.release(&held);
+  handle.tick();
+  handle.tick();
+  let after = key(letters.next().expect("a letter left"));
+  land_keys(&mut handle, &fonts, &[after]);
+  assert_eq!(handle.state(&fonts, 0, id('Q')), CellState::Absent);
+  assert_eq!(handle.state(&fonts, 0, after.glyph), CellState::Ready);
+  assert_eq!(handle.moves(), 2);
+  // A glyph the worker could not make is missing.
+  let t = id('Z');
+  handle.mark_requested(0, &[t]);
+  handle.land(0, CellsDone { owner: 0, cells: Vec::new(), failed: vec![t] });
+  assert_eq!(handle.state(&fonts, 0, t), CellState::Missing);
+  // Over replaced fonts, every glyph is stale.
+  let replaced = handle_platform();
+  assert_eq!(handle.state(&replaced.glyphs(), 0, after.glyph), CellState::Stale);
+}
+
+#[test]
+fn a_full_glyph_is_retried_after_a_move_frees_room() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let kind = CellKind::Mask { ppem: FULL_PPEM };
+  let mut handle =
+    FontHandle::new(&fonts, family_style("mono"), kind, Hint::Off, FallbackChain::None, FULL_MAX_SIDE).expect("handle");
+  let face = fonts.face(MONO).expect("mono");
+  let key = |c: char| GlyphKey { face: 0, glyph: face.glyph_id(c).expect("covered") };
+  // Every cell held, one glyph a frame past the grace, until one is
+  // refused: nothing could be evicted.
+  let mut held = Vec::new();
+  let mut letters = "ABCDEFGH".chars();
+  let refused = loop {
+    let next = key(letters.next().expect("the cap holds fewer than eight"));
+    handle.hold(&[next]);
+    handle.tick();
+    handle.tick();
+    land_keys(&mut handle, &fonts, &[next]);
+    if handle.state(&fonts, 0, next.glyph) == CellState::Full {
+      break next;
+    }
+    held.push(next);
+  };
+  handle.release(&[refused]);
+  let moves = handle.moves();
+  assert!(handle.settled(&[refused]), "a full glyph settles its request");
+  assert!(handle.requests(&fonts, &[refused]).is_empty(), "full until the cells move");
+  // Released, a new glyph lands by evicting them: a move, which frees room.
+  handle.release(&held);
+  handle.tick();
+  handle.tick();
+  land_keys(&mut handle, &fonts, &[key(letters.next().expect("a letter left"))]);
+  assert!(handle.moves() > moves);
+  assert_eq!(handle.state(&fonts, 0, refused.glyph), CellState::Absent, "retryable after the move");
+  assert!(handle.settled(&[refused]), "a request already waiting on it still settles");
+  assert_eq!(handle.requests(&fonts, &[refused]).len(), 1, "a request makes it again");
+  handle.tick();
+  handle.tick();
+  land_keys(&mut handle, &fonts, &[refused]);
+  assert_eq!(handle.state(&fonts, 0, refused.glyph), CellState::Ready);
+}
+
+// A face size whose capital cells are taller and wider than GROW_CAP.
+const OVER_CAP_PPEM: f32 = 2000.0;
+
+#[test]
+fn a_handles_growth_that_still_does_not_fit_counts_a_move() {
+  let platform = handle_platform();
+  let fonts = platform.glyphs();
+  let kind = CellKind::Mask { ppem: OVER_CAP_PPEM };
+  let mut handle =
+    FontHandle::new(&fonts, family_style("mono"), kind, Hint::Off, FallbackChain::None, GROW_CAP).expect("handle");
+  let w = GlyphKey { face: 0, glyph: fonts.face(MONO).expect("mono").glyph_id('W').expect("covered") };
+  assert_eq!(handle.size(), (512, 512));
+  land_keys(&mut handle, &fonts, &[w]);
+  // It grew to the cap on the way to refusing the cell: a move.
+  assert_eq!(handle.state(&fonts, 0, w.glyph), CellState::Full);
+  assert_eq!(handle.size(), (GROW_CAP, GROW_CAP));
+  assert_eq!(handle.moves(), 1);
 }
 
 #[test]

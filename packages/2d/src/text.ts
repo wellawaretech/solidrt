@@ -5,7 +5,14 @@
 // `orderBy`, picking, transitions and bubbled pointer events already work,
 // and a run moves as one handle. A glyph whose cell is not in the atlas
 // yet is a hidden sprite at the right place; the font re-frames the run
-// when the cell lands (or every run when the atlas grew).
+// when the cell lands (or every run when the cells moved: the engine's
+// `moves`, a growth or an eviction repack, not a size change).
+//
+// A run holds the glyphs it draws (flux:font holdGlyphs, through the
+// font): at its cap the engine evicts only cells nobody holds, so a live
+// run's glyphs stay. Every placing holds the new set before it releases
+// the old; destroying the run or its group (directly, with an enclosing
+// group, or with the layer) releases the rest at once.
 //
 // The node layer only: a run is a group. Three verbs like the sprites':
 // addText, setText (re-laid out, the sprite pool reused), and the shared
@@ -86,9 +93,11 @@ export type TextRun = {
   /** Glyphs with no cell yet, ids per face index: what a landing
    * re-frames. */
   _pending: Set<number>[]
-  _reframe(grew: boolean, arrived: ReadonlyArray<ReadonlySet<number> | undefined>): void
-  /** Leave the font and drop the glyph handles: destroy's text half, the
-   * group going separately. */
+  /** The (face, id) pairs the run holds on its font, deduplicated. */
+  _held: { faces: Uint16Array; ids: Uint16Array }
+  _reframe(moved: boolean, arrived: ReadonlyArray<ReadonlySet<number> | undefined>): void
+  /** Leave the font, release the glyphs held and drop the glyph handles:
+   * destroy's text half, the group going separately. */
   _release(): void
 }
 
@@ -116,10 +125,10 @@ export function addText(layer: SpriteLayer, opts: AddTextOptions): TextRun {
     _style: style,
     _layout: { glyphs: [], lines: [], width: 0, height: 0, ascent: 0 },
     _pending: [],
-    _reframe(grew, arrived) {
-      // The group died without destroy(run) (an enclosing group's or a
-      // region's teardown): the glyph sprites went with it, the run goes
-      // here.
+    _held: { faces: new Uint16Array(0), ids: new Uint16Array(0) },
+    _reframe(moved, arrived) {
+      // The group is gone: its teardown released the run already
+      // (`_onDestroy`); a guard, so a dead run never re-places.
       if (group.layer === null) {
         run._release()
         return
@@ -128,14 +137,19 @@ export function addText(layer: SpriteLayer, opts: AddTextOptions): TextRun {
         let landed = arrived[face]
         return landed !== undefined && [...ids].some(id => landed.has(id))
       })
-      if (!grew && !hit) return
+      if (!moved && !hit) return
       place(run)
     },
     _release() {
+      group._onDestroy = null
       font._listeners.delete(run)
+      font._release(run._held.faces, run._held.ids)
+      run._held = { faces: new Uint16Array(0), ids: new Uint16Array(0) }
       run.sprites = []
     },
   }
+  // The group's death, however it comes, releases the run at once.
+  group._onDestroy = () => run._release()
   relayout(run, style)
   font._listeners.add(run)
   return run
@@ -282,7 +296,31 @@ function place(run: RunState): void {
   }
   for (let i = used; i < sprites.length; i++) destroy(sprites[i]!)
   sprites.length = used
+  hold(run)
   if (missing.length > 0) font.request(missing)
+}
+
+// The id range a pair key leaves per face: every glyph id is below it.
+const PAIR_STRIDE = 0x10000
+
+// Hold the run's glyphs on its font: the new set first, then release the
+// old, so a glyph in both never drops to no hold in between.
+function hold(run: RunState): void {
+  let seen = new Set<number>()
+  let faces: number[] = []
+  let ids: number[] = []
+  for (let p of run._layout.glyphs) {
+    // A face index and a glyph id are both under 65536: one number a pair.
+    let pair = p.face * PAIR_STRIDE + p.id
+    if (seen.has(pair)) continue
+    seen.add(pair)
+    faces.push(p.face)
+    ids.push(p.id)
+  }
+  let held = { faces: Uint16Array.from(faces), ids: Uint16Array.from(ids) }
+  run.font._hold(held.faces, held.ids)
+  run.font._release(run._held.faces, run._held.ids)
+  run._held = held
 }
 
 function checkStyle(style: TextStyle): void {

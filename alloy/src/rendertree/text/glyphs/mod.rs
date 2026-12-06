@@ -59,7 +59,7 @@ mod worker;
 
 pub use atlas::{AtlasPacker, CellKey as AtlasKey, CellPlacement, Dirty, GlyphAtlas, InsertOutcome};
 pub use cells::{Cell, CellKind, CellRequest, Hint, Rasterizer, MSDF_BYTES_PER_TEXEL};
-pub use font_handle::{FaceRequest, FallbackChain, FontHandle, GlyphKey};
+pub use font_handle::{CellState, FaceRequest, Failure, FallbackChain, FontHandle, GlyphKey};
 pub use fonts::{family_names, weight_value, Face, FaceId, FontBytes, FontSet};
 pub use shape::{Fallback, PlacedGlyph, ShapeStyle, ShapedGlyphs};
 pub use text_atlas::{split_phase, CellKey, StyleKey, TextAtlas, TextRendering, WarmRequest, PHASES, WARM_CHUNK};

@@ -643,6 +643,10 @@ export type SpriteGroup = {
    * internal - membership writes go through addSprite/addGroup/
    * setParent. */
   readonly _children: Set<SpriteState | GroupState>
+  /** Internal: the owner's teardown, run when the group dies (destroyed,
+   * directly or with an enclosing group, or its layer disposed): a text
+   * run releases its font's glyphs here. */
+  _onDestroy?: (() => void) | null
   /** See Sprite._transition. */
   readonly _transition: NodeTransition | string | null
   /** Bubbled from a hit child sprite; see SpritePointerEvent. A group
@@ -1425,6 +1429,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       byNode.clear()
       for (let group of layer._groups) {
         group.layer = null
+        group._onDestroy?.()
         declared.delete(group.node)
         spatial.destroyNode(group.node)
       }
@@ -1713,6 +1718,7 @@ export function destroy(target: Sprite | SpriteGroup | TextRun, opts?: DestroyOp
   // Children first, over a snapshot (each removal edits _children).
   for (let child of [...g._children]) destroy(child, opts)
   g.layer = null
+  g._onDestroy?.()
   if (g._parent) {
     g._parent._children.delete(g)
     g._parent = null

@@ -4,11 +4,38 @@
 //! and an atlas of cells of one kind keyed on (face, glyph); the app
 //! prepares text over it (the engine shaper, every unit carrying its
 //! glyphs), asks for the glyph cells it needs and samples the atlas texture
-//! itself. Cells are made on the engine's worker thread, one job per face
-//! of a request, and land in the atlas at `tick` (the per-frame hook, see
+//! itself. Cells are made on the engine's worker thread, in jobs of at most
+//! REQUEST_CHUNK glyphs of one face each, and land in the atlas at `tick` (the per-frame hook, see
 //! frame::advance), which also settles the `requestGlyphs` promises whose
 //! glyphs have all arrived; a request is work in flight, so `settle` waits
 //! for it.
+//!
+//! At its cap (`maxSide`) the atlas evicts the cells nobody holds: the app
+//! holds what it draws (`holdGlyphs`, `releaseGlyphs`), and a request holds
+//! its own glyphs from submit until it settles, so a cell cannot go between
+//! landing and its promise. `fontAtlas` reports `moves`, which grows on
+//! every move of the cells (a growth or an eviction repack alike), and
+//! `glyphCells` a `state` per glyph. The policy is the handle's
+//! (`FontHandle`); this module marshals it.
+//!
+//! Cells land per request: a request's batches (its jobs, every chunk of
+//! every face) wait until its last job is done and land together in that tick, which then
+//! settles it. So every move of the cells is reported by a request
+//! settling in the same frame, and an app that re-reads its placements
+//! when `moves` changed at a settle never draws from moved cells. A
+//! request whose glyph rides on an earlier request's job (already in the
+//! making, so not submitted again) sees that request land first: the
+//! worker runs the jobs in submission order on one thread, so the earlier
+//! request's last job is done before the later request's last job. A
+//! submit fails only once the worker thread is gone: the request rejects,
+//! and a job of it submitted before comes back only if it was done before
+//! the thread went, landing in a frame that settles nothing.
+//!
+//! A request is several jobs, so a `destroyFont` or an engine teardown
+//! waits for one chunk at most: `destroyFont` cancels its font's queued
+//! jobs (their engine holds end, nothing of them lands, and its pending
+//! requests reject at the next tick), and a teardown drops every queued
+//! job when the worker is dropped.
 //!
 //! Every font this engine created is released with it (the plugin owns
 //! what it opens): its atlas texture goes, the worker thread is joined.
@@ -18,7 +45,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use alloy::rendertree::text::glyphs::{
-  CellJob, CellKind, CellWorker, FallbackChain, FontHandle, GlyphKey, Hint, JobPriority,
+  CellJob, CellKind, CellRequest, CellState, CellWorker, CellsDone, FallbackChain, FontHandle, FontSet, GlyphKey, Hint,
+  JobPriority, WARM_CHUNK,
 };
 use alloy::rendertree::text::RunStyle;
 use alloy::rendertree::Text;
@@ -37,11 +65,31 @@ const DEFAULT_MSDF_SIZE: f32 = 48.0;
 const DEFAULT_MSDF_RANGE: f32 = 8.0;
 /// The thread the engine's cells are made on.
 const WORKER_NAME: &str = "flux-glyph-cells";
+/// Glyphs per worker job of a request: the text atlas's warm chunk, for
+/// the same reason. The worker runs a job whole, so a chunk bounds what a
+/// destroy or a teardown waits for, and a needed job of another request
+/// queues behind one chunk, not behind a whole large request.
+const REQUEST_CHUNK: usize = WARM_CHUNK;
 /// The largest atlas side a font grows to whatever the device takes: the
 /// cell columns are Uint16Array, and on an atlas this side every texel
 /// coordinate and every cell size, one as large as the whole side
 /// included, is at most 65535 and holds exactly.
 const MAX_COLUMN_SIDE: u32 = u16::MAX as u32;
+
+// The `state` column of `glyphCells`, the JS encoding of `CellState`: the
+// numbers are the surface flux-types documents.
+/// Not asked for, or evicted since.
+const STATE_ABSENT: u8 = 0;
+/// In the atlas.
+const STATE_READY: u8 = 1;
+/// Asked for, not made yet.
+const STATE_PENDING: u8 = 2;
+/// Nothing to make (no outline, no such id).
+const STATE_MISSING: u8 = 3;
+/// The atlas is full at its cap with nothing to evict.
+const STATE_FULL: u8 = 4;
+/// The registered fonts changed since the font was created.
+const STATE_STALE: u8 = 5;
 
 fn throw_str(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
   rquickjs::Exception::throw_message(ctx, msg)
@@ -60,16 +108,29 @@ struct PendingRequest {
   reject: Persistent<Function<'static>>,
 }
 
+// The batches of one request's jobs, held until its last job is done so
+// they land in one tick (see the module header).
+struct Landing {
+  font: u64,
+  /// Jobs of the request not done yet.
+  left: usize,
+  /// The face and the cells of every job done so far.
+  batches: Vec<(usize, CellsDone)>,
+}
+
 struct Inner {
   gui: Rc<super::Gui>,
   /// None when the thread could not start; requests then reject.
   worker: Option<CellWorker>,
   fonts: RefCell<HashMap<u64, FontHandle>>,
   next_id: std::cell::Cell<u64>,
-  /// The worker jobs in flight, by job id: the font and the face (an
-  /// index into its faces) their cells land under.
-  jobs: RefCell<HashMap<u64, (u64, usize)>>,
+  /// The worker jobs in flight, by job id: the font, the face (an index
+  /// into its faces) their cells land under, and the request they belong to.
+  jobs: RefCell<HashMap<u64, (u64, usize, u64)>>,
   next_job: std::cell::Cell<u64>,
+  /// The requests with jobs in flight, by request id.
+  landings: RefCell<HashMap<u64, Landing>>,
+  next_request: std::cell::Cell<u64>,
   pending: RefCell<Vec<PendingRequest>>,
 }
 
@@ -110,6 +171,8 @@ pub(crate) fn store_state(ctx: &Ctx<'_>) {
       next_id: std::cell::Cell::new(1),
       jobs: RefCell::new(HashMap::new()),
       next_job: std::cell::Cell::new(1),
+      landings: RefCell::new(HashMap::new()),
+      next_request: std::cell::Cell::new(1),
       pending: RefCell::new(Vec::new()),
     })))
     .expect("store font state");
@@ -126,6 +189,8 @@ impl ModuleDef for FontModule {
     decl.declare("prepareText")?;
     decl.declare("requestGlyphs")?;
     decl.declare("glyphCells")?;
+    decl.declare("holdGlyphs")?;
+    decl.declare("releaseGlyphs")?;
     Ok(())
   }
 
@@ -136,6 +201,8 @@ impl ModuleDef for FontModule {
     exports.export("prepareText", Function::new(ctx.clone(), prepare_text)?)?;
     exports.export("requestGlyphs", Function::new(ctx.clone(), request_glyphs)?)?;
     exports.export("glyphCells", Function::new(ctx.clone(), glyph_cells)?)?;
+    exports.export("holdGlyphs", Function::new(ctx.clone(), hold_glyphs)?)?;
+    exports.export("releaseGlyphs", Function::new(ctx.clone(), release_glyphs)?)?;
     Ok(())
   }
 }
@@ -162,6 +229,7 @@ fn create_font<'js>(ctx: Ctx<'js>, face: OptArg<Object<'js>>, options: OptArg<Ob
   let mut hint = Hint::Off;
   let mut fallback: Option<Vec<String>> = None;
   let mut registered = false;
+  let mut max_side: Option<f64> = None;
   if let Some(opts) = options.0 {
     if let Some(value) = opts.get::<_, Option<String>>("cells")? {
       cells = value;
@@ -170,6 +238,14 @@ fn create_font<'js>(ctx: Ctx<'js>, face: OptArg<Object<'js>>, options: OptArg<Ob
     range = opts.get("range")?;
     mipmap = opts.get("mipmap")?;
     label = opts.get("label")?;
+    let value: Value<'js> = opts.get("maxSide")?;
+    if !value.is_undefined() {
+      let side = value.as_number().filter(|n| n.is_finite() && n.fract() == 0.0 && *n > 0.0).ok_or_else(|| {
+        let shown = value.as_number().map_or_else(|| value.type_name().to_string(), |n| n.to_string());
+        throw_str(&ctx, &format!("createFont: maxSide must be a positive integer, got {shown}"))
+      })?;
+      max_side = Some(side);
+    }
     let value: rquickjs::Value<'js> = opts.get("hint")?;
     if !value.is_undefined() {
       hint = super::tree::hint_mode(&value)
@@ -200,7 +276,9 @@ fn create_font<'js>(ctx: Ctx<'js>, face: OptArg<Object<'js>>, options: OptArg<Ob
     return Err(throw_str(&ctx, &format!("createFont: size must be a positive number, got {}", kind.ppem())));
   }
   let st = state(&ctx);
-  let max_side = st.gui.alloy.gpu_limits().max_texture_size.min(MAX_COLUMN_SIDE);
+  let limit = st.gui.alloy.gpu_limits().max_texture_size.min(MAX_COLUMN_SIDE);
+  // Above the limit clamps to it; the cast saturates a huge integer.
+  let max_side = max_side.map_or(limit, |side| (side as u32).min(limit));
   let mut handle = FontHandle::new(&st.gui.platform.glyphs(), style, kind, hint, chain, max_side)
     .map_err(|e| throw_str(&ctx, &format!("createFont: {e}")))?;
   let sampler = SamplerState {
@@ -223,8 +301,16 @@ fn destroy_font(ctx: Ctx<'_>, font: u64) {
   if let Some(mut handle) = removed {
     handle.destroy(&st.gui.alloy);
   }
-  // Requests on it settle at the next tick (rejected: the font is gone),
-  // and its jobs land as nothing.
+  // Its queued jobs are dropped unmade (their holds end); one already
+  // running comes back to no job and lands as nothing. Requests on it
+  // settle at the next tick, rejected: the font is gone.
+  let cancelled: Vec<u64> =
+    st.jobs.borrow().iter().filter(|(_, (owner, _, _))| *owner == font).map(|(job, _)| *job).collect();
+  if let Some(worker) = &st.worker {
+    worker.cancel_owners(&cancelled);
+  }
+  st.jobs.borrow_mut().retain(|_, (owner, _, _)| *owner != font);
+  st.landings.borrow_mut().retain(|_, landing| landing.font != font);
 }
 
 fn font_atlas(ctx: Ctx<'_>, font: u64) -> rquickjs::Result<Object<'_>> {
@@ -237,6 +323,9 @@ fn font_atlas(ctx: Ctx<'_>, font: u64) -> rquickjs::Result<Object<'_>> {
   obj.set("texture", texture)?;
   obj.set("width", width)?;
   obj.set("height", height)?;
+  // A count of moves; f64 is exact far past any count a font reaches.
+  obj.set("moves", handle.moves() as f64)?;
+  obj.set("maxSide", handle.max_side())?;
   obj.set("fontSize", handle.style().font_size)?;
   obj.set("faces", handle.families().to_vec())?;
   let hint = match handle.hint() {
@@ -379,46 +468,58 @@ fn request_glyphs<'js>(
     let mut fonts = st.fonts.borrow_mut();
     let handle = fonts.get_mut(&font).ok_or_else(|| throw_str(&ctx, &format!("requestGlyphs: unknown font {font}")))?;
     let keys = glyph_keys(&ctx, "requestGlyphs", handle, &faces, &glyphs)?;
+    // The request holds its glyphs until it settles (`settle_pending`
+    // releases them), so none is evicted between landing and its promise.
+    handle.hold(&keys);
     let requests = handle.requests(&st.gui.platform.glyphs(), &keys);
+    let request_id = st.next_request.get();
+    st.next_request.set(request_id + 1);
     let mut submitted = true;
     for face_request in requests {
-      // Each job holds the engine until its cells are made; the latch and
-      // the wake bring the frame that lands them, and go first, so
-      // whoever the hold's end releases finds the frame demanded. A request
-      // over several faces is several jobs, and settles once the last
-      // one's cells landed.
-      let hold = crate::pending::PendingOps::of(&ctx).in_flight("glyph cells");
-      let latch = st.gui.platform.frame_request_handle();
-      let wake = st.gui.alloy.frame_wake();
-      let done: Box<dyn FnOnce() + Send> = Box::new(move || {
-        latch.store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(wake) = &wake {
-          wake();
-        }
-        drop(hold);
-      });
-      let job_id = st.next_job.get();
-      st.next_job.set(job_id + 1);
       let face = face_request.face;
-      let glyphs = face_request.request.glyphs.clone();
-      let job = CellJob {
-        owner: job_id,
-        bytes: face_request.bytes,
-        styles: face_request.styles,
-        request: face_request.request,
-        priority: JobPriority::Needed,
-        done: Some(done),
-      };
-      if st.worker.as_ref().is_some_and(|w| w.submit(job)) {
-        st.jobs.borrow_mut().insert(job_id, (font, face));
-        handle.mark_requested(face, &glyphs);
-      } else {
-        submitted = false;
+      for chunk in face_request.request.glyphs.chunks(REQUEST_CHUNK) {
+        // Each job holds the engine until its cells are made; the latch
+        // and the wake bring the frame that lands them, and go first, so
+        // whoever the hold's end releases finds the frame demanded. A
+        // request is several jobs (a chunk of a face each), whose cells
+        // land together once the last one is done (see the module header).
+        let hold = crate::pending::PendingOps::of(&ctx).in_flight("glyph cells");
+        let latch = st.gui.platform.frame_request_handle();
+        let wake = st.gui.alloy.frame_wake();
+        let done: Box<dyn FnOnce() + Send> = Box::new(move || {
+          latch.store(true, std::sync::atomic::Ordering::Relaxed);
+          if let Some(wake) = &wake {
+            wake();
+          }
+          drop(hold);
+        });
+        let job_id = st.next_job.get();
+        st.next_job.set(job_id + 1);
+        let job = CellJob {
+          owner: job_id,
+          bytes: face_request.bytes.clone(),
+          styles: face_request.styles.clone(),
+          request: CellRequest { glyphs: chunk.to_vec(), ..face_request.request.clone() },
+          priority: JobPriority::Needed,
+          done: Some(done),
+        };
+        if st.worker.as_ref().is_some_and(|w| w.submit(job)) {
+          st.jobs.borrow_mut().insert(job_id, (font, face, request_id));
+          let mut landings = st.landings.borrow_mut();
+          let landing = landings.entry(request_id).or_insert(Landing { font, left: 0, batches: Vec::new() });
+          landing.left += 1;
+          handle.mark_requested(face, chunk);
+        } else {
+          submitted = false;
+        }
       }
     }
     (keys, submitted)
   };
   if !submitted {
+    if let Some(handle) = st.fonts.borrow_mut().get_mut(&font) {
+      handle.release(&keys);
+    }
     let error = Exception::from_message(ctx.clone(), "requestGlyphs: the glyph worker is not running")?;
     reject.call::<_, ()>((error,))?;
     return Ok(promise);
@@ -441,19 +542,57 @@ fn glyph_cells<'js>(ctx: Ctx<'js>, font: u64, faces: Value<'js>, glyphs: Value<'
   let fonts = st.fonts.borrow();
   let handle = fonts.get(&font).ok_or_else(|| throw_str(&ctx, &format!("glyphCells: unknown font {font}")))?;
   let keys = glyph_keys(&ctx, "glyphCells", handle, &faces, &glyphs)?;
-  cell_columns(&ctx, handle, &keys)
+  let registered = st.gui.platform.glyphs();
+  cell_columns(&ctx, handle, &registered, &keys)
 }
 
-// The cells of `keys` as columns parallel to them: `ready` 1 where the cell
-// is in the atlas, its rect `x`, `y`, `width`, `height` (texels, exact in
-// u16 under MAX_COLUMN_SIDE) and its bearings `left`, `top`; 0 in every
-// column for a glyph not in the atlas.
-fn cell_columns<'js>(ctx: &Ctx<'js>, handle: &FontHandle, keys: &[GlyphKey]) -> rquickjs::Result<Object<'js>> {
+fn hold_glyphs<'js>(ctx: Ctx<'js>, font: u64, faces: Value<'js>, glyphs: Value<'js>) -> rquickjs::Result<()> {
+  let faces = U16s::of(&ctx, "holdGlyphs", "faces", faces)?;
+  let glyphs = U16s::of(&ctx, "holdGlyphs", "glyphs", glyphs)?;
+  let st = state(&ctx);
+  let mut fonts = st.fonts.borrow_mut();
+  let handle = fonts.get_mut(&font).ok_or_else(|| throw_str(&ctx, &format!("holdGlyphs: unknown font {font}")))?;
+  let keys = glyph_keys(&ctx, "holdGlyphs", handle, &faces, &glyphs)?;
+  handle.hold(&keys);
+  Ok(())
+}
+
+fn release_glyphs<'js>(ctx: Ctx<'js>, font: u64, faces: Value<'js>, glyphs: Value<'js>) -> rquickjs::Result<()> {
+  let faces = U16s::of(&ctx, "releaseGlyphs", "faces", faces)?;
+  let glyphs = U16s::of(&ctx, "releaseGlyphs", "glyphs", glyphs)?;
+  let st = state(&ctx);
+  let mut fonts = st.fonts.borrow_mut();
+  let handle = fonts.get_mut(&font).ok_or_else(|| throw_str(&ctx, &format!("releaseGlyphs: unknown font {font}")))?;
+  let keys = glyph_keys(&ctx, "releaseGlyphs", handle, &faces, &glyphs)?;
+  handle.release(&keys);
+  Ok(())
+}
+
+// The cells of `keys` as columns parallel to them: `state` (the STATE_*
+// encoding, over `fonts` for the stale check), `ready` 1 where the cell is
+// in the atlas, its rect `x`, `y`, `width`, `height` (texels, exact in u16
+// under MAX_COLUMN_SIDE) and its bearings `left`, `top`; 0 in every column
+// but `state` for a glyph not in the atlas.
+fn cell_columns<'js>(
+  ctx: &Ctx<'js>,
+  handle: &FontHandle,
+  fonts: &FontSet,
+  keys: &[GlyphKey],
+) -> rquickjs::Result<Object<'js>> {
   let n = keys.len();
   let mut ready = vec![0u8; n];
+  let mut states = vec![STATE_ABSENT; n];
   let (mut x, mut y, mut width, mut height) = (vec![0u16; n], vec![0u16; n], vec![0u16; n], vec![0u16; n]);
   let (mut left, mut top) = (vec![0i32; n], vec![0i32; n]);
   for (i, key) in keys.iter().enumerate() {
+    states[i] = match handle.state(fonts, key.face, key.glyph) {
+      CellState::Absent => STATE_ABSENT,
+      CellState::Ready => STATE_READY,
+      CellState::Pending => STATE_PENDING,
+      CellState::Missing => STATE_MISSING,
+      CellState::Full => STATE_FULL,
+      CellState::Stale => STATE_STALE,
+    };
     let Some(placement) = handle.placement(key.face, key.glyph) else { continue };
     ready[i] = 1;
     x[i] = placement.x as u16;
@@ -464,6 +603,7 @@ fn cell_columns<'js>(ctx: &Ctx<'js>, handle: &FontHandle, keys: &[GlyphKey]) -> 
     top[i] = placement.top;
   }
   let obj = Object::new(ctx.clone())?;
+  obj.set("state", TypedArray::<u8>::new(ctx.clone(), states)?)?;
   obj.set("ready", TypedArray::<u8>::new(ctx.clone(), ready)?)?;
   obj.set("x", TypedArray::<u16>::new(ctx.clone(), x)?)?;
   obj.set("y", TypedArray::<u16>::new(ctx.clone(), y)?)?;
@@ -484,9 +624,10 @@ fn reject_with(ctx: &Ctx<'_>, reject: Persistent<Function<'static>>, msg: &str) 
   }
 }
 
-// Settle every pending request whose glyphs are all placed or failed. The
-// cell columns are built before the fonts borrow ends and the resolve runs:
-// the callback may call back into this module.
+// Settle every pending request whose glyphs are all placed or failed, and
+// release the holds it took at submit (a gone font needs none released).
+// The cell columns are built before the fonts borrow ends and the resolve
+// runs: the callback may call back into this module.
 fn settle_pending(ctx: &Ctx<'_>, st: &Rc<Inner>) {
   if st.pending.borrow().is_empty() {
     return;
@@ -499,13 +640,16 @@ fn settle_pending(ctx: &Ctx<'_>, st: &Rc<Inner>) {
       Ready(Object<'js>),
     }
     let outcome = {
-      let fonts = st.fonts.borrow();
-      match fonts.get(&request.font) {
+      let mut fonts = st.fonts.borrow_mut();
+      match fonts.get_mut(&request.font) {
         None => Outcome::Gone,
         Some(handle) => {
           if handle.settled(&request.glyphs) {
-            match cell_columns(ctx, handle, &request.glyphs) {
-              Ok(array) => Outcome::Ready(array),
+            match cell_columns(ctx, handle, &st.gui.platform.glyphs(), &request.glyphs) {
+              Ok(array) => {
+                handle.release(&request.glyphs);
+                Outcome::Ready(array)
+              }
               Err(e) => {
                 log::warn!("[font] building a cells result failed: {e}");
                 Outcome::Wait
@@ -531,7 +675,8 @@ fn settle_pending(ctx: &Ctx<'_>, st: &Rc<Inner>) {
 }
 
 /// Per-frame hook (see `frame::advance`): land the cells the worker made
-/// in their atlases, upload, and settle the requests they complete.
+/// in their atlases, a request's all at once when its last job is done,
+/// upload, and settle the requests they complete.
 /// Returns true when an atlas texture changed, so the caller requests a
 /// redraw.
 pub(crate) fn tick(ctx: &Ctx<'_>) -> bool {
@@ -539,21 +684,43 @@ pub(crate) fn tick(ctx: &Ctx<'_>) -> bool {
     return false;
   };
   let st = &state.0;
+  // A new frame for every font before its cells land: what landed a frame
+  // ago is past the eviction grace from here.
+  for handle in st.fonts.borrow_mut().values_mut() {
+    handle.tick();
+  }
   let done = st.worker.as_ref().map(|w| w.drain()).unwrap_or_default();
   let mut uploaded = false;
   if !done.is_empty() {
     let mut fonts = st.fonts.borrow_mut();
     let mut changed = HashSet::new();
+    // In the order the jobs were done, which is the order they were
+    // submitted in: a request lands after every request it rides on.
     for batch in done {
-      let Some((font, face)) = st.jobs.borrow_mut().remove(&batch.owner) else {
+      let Some((_, face, request)) = st.jobs.borrow_mut().remove(&batch.owner) else {
         continue;
       };
-      // A font destroyed while its cells were in the making: nothing to land.
-      let Some(handle) = fonts.get_mut(&font) else {
+      let mut landings = st.landings.borrow_mut();
+      let Some(landing) = landings.get_mut(&request) else {
         continue;
       };
-      handle.land(face, batch);
-      changed.insert(font);
+      landing.batches.push((face, batch));
+      landing.left -= 1;
+      if landing.left > 0 {
+        continue;
+      }
+      let Some(landing) = landings.remove(&request) else {
+        continue;
+      };
+      // A font destroyed while its cells were in the making: the stash
+      // goes, nothing to land.
+      let Some(handle) = fonts.get_mut(&landing.font) else {
+        continue;
+      };
+      for (face, batch) in landing.batches {
+        handle.land(face, batch);
+      }
+      changed.insert(landing.font);
     }
     for id in changed {
       let Some(handle) = fonts.get_mut(&id) else {

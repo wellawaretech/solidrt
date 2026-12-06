@@ -47,9 +47,16 @@ missing glyph instead. An unknown `fontFamily` throws.
   run when the cell lands a frame or two later (`font.ready()` awaits
   that; `settle` does in a test). Printable ASCII is made at font
   creation so a run of it never waits; `chars: false` skips that.
-- The atlas grows by doubling and EVERY cell moves when it does:
-  `font.atlas.width`/`height` change in place and every run over the
-  font is re-framed. Never cache a glyph's frame outside the font.
+- The atlas grows by doubling, and at its `maxSide` evicts the glyphs no
+  run draws. EVERY cell moves on a growth or an eviction: the font sees
+  the engine's move count change, `font.atlas.width`/`height` change in
+  place on a growth, and every run over the font is re-framed. A run
+  holds the glyphs it draws, so they are never evicted; an evicted glyph
+  is made again when a run draws it. Never cache a glyph's frame outside
+  the font.
+- A run's glyph holds are released when the run or its group is
+  destroyed: `destroy(run)`, `destroy` of an enclosing group, or the
+  layer's disposal. From then on its glyphs can be evicted.
 - A sprite font over "msdf" cells (the default) is sharp at every zoom;
   one over "mask" cells is exact at the face's size, resamples under zoom
   like any texture, and silently ignores `outline`.

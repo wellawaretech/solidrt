@@ -23,6 +23,14 @@
 // never repacks, and keeps what did not fit for an `insert` at its next
 // frame start, when nobody holds a placement.
 //
+// An owner that knows who uses a cell instead of when (a `flux:font`
+// handle, whose cells the app draws from placements it keeps) holds it:
+// `hold` and `release` count holds per key, and an eviction skips a held
+// cell whatever its stamp. A hold may come before its cell lands; the cell
+// is protected from the moment it does. Holds live beside the cells, not
+// in them, so a growth or a repack leaves them alone; `clear` voids the
+// owner's keys and drops the holds with them.
+//
 // What the packer keeps is every cell's pixels (`sources`), for a repack and
 // for an upload; it keeps no copy of the texture. A whole upload (`texels`)
 // is built from the cells on demand and dropped after it. That rests on one
@@ -74,8 +82,17 @@ pub enum InsertOutcome {
   /// moved, re-read all placements.
   Moved,
   /// The atlas is at its maximum side, nothing could be evicted, and the
-  /// cell does not fit.
-  Full,
+  /// cell does not fit. `moved`: a growth or an eviction repacked on the
+  /// way there, so EVERY cell may have moved all the same.
+  Full { moved: bool },
+}
+
+impl InsertOutcome {
+  /// Whether the insert moved the cells: `Moved`, or a `Full` that grew or
+  /// evicted first. Re-read every placement then.
+  pub fn moved(self) -> bool {
+    matches!(self, InsertOutcome::Moved | InsertOutcome::Full { moved: true })
+  }
 }
 
 /// What changed in the atlas since the last `take_dirty`.
@@ -124,6 +141,8 @@ pub struct AtlasPacker<K: CellKey> {
   evict_after: u64,
   /// Keys an eviction took since the last `take_evicted`.
   evicted: Vec<K>,
+  /// How many holds each held key has (see `hold`); never zero.
+  holds: HashMap<K, u32>,
 }
 
 impl<K: CellKey> AtlasPacker<K> {
@@ -152,6 +171,7 @@ impl<K: CellKey> AtlasPacker<K> {
       frame: 0,
       evict_after: u64::MAX,
       evicted: Vec::new(),
+      holds: HashMap::new(),
     }
   }
 
@@ -241,11 +261,30 @@ impl<K: CellKey> AtlasPacker<K> {
     self.frame = frame;
   }
 
+  /// Hold `key`'s cell: an eviction never takes it until every hold is
+  /// released. Counted; a key may be held before its cell lands.
+  pub fn hold(&mut self, key: K) {
+    *self.holds.entry(key).or_insert(0) += 1;
+  }
+
+  /// Release one hold of `key`; at zero its cell is evictable again. A key
+  /// not held is a no-op.
+  pub fn release(&mut self, key: K) {
+    if let Some(count) = self.holds.get_mut(&key) {
+      *count -= 1;
+      if *count == 0 {
+        self.holds.remove(&key);
+      }
+    }
+  }
+
   /// Drop every cell, keeping the size: the owner's keys are void (its
-  /// fonts changed). The whole atlas uploads afterwards.
+  /// fonts changed), and so are the holds on them. The whole atlas uploads
+  /// afterwards.
   pub fn clear(&mut self) {
     self.cells.clear();
     self.sources.clear();
+    self.holds.clear();
     self.allocator = AtlasAllocator::new(size2(self.width as i32, self.height as i32));
     self.dirty.clear();
     if self.whole.is_none() {
@@ -319,7 +358,9 @@ impl<K: CellKey> AtlasPacker<K> {
       return InsertOutcome::Placed;
     }
     // Grow until it fits or the cap is reached, repacking what is there.
+    let mut moved = false;
     while self.grow() {
+      moved = true;
       if self.place(&cell) {
         self.sources.insert(cell.key, cell);
         return InsertOutcome::Moved;
@@ -328,12 +369,13 @@ impl<K: CellKey> AtlasPacker<K> {
     // At the cap: let go of what the owner stopped using, repack, retry.
     if self.evict() > 0 {
       self.repack();
+      moved = true;
       if self.place(&cell) {
         self.sources.insert(cell.key, cell);
         return InsertOutcome::Moved;
       }
     }
-    InsertOutcome::Full
+    InsertOutcome::Full { moved }
   }
 
   /// What changed since the last call, None when nothing did.
@@ -397,8 +439,8 @@ impl<K: CellKey> AtlasPacker<K> {
     true
   }
 
-  // Free every cell unused for longer than `evict_after`, oldest first;
-  // how many went. Blank cells hold no space and stay.
+  // Free every cell unused for longer than `evict_after` that nobody
+  // holds; how many went. Blank cells hold no space and stay.
   fn evict(&mut self) -> usize {
     let Some(cutoff) = self.frame.checked_sub(self.evict_after) else {
       return 0;
@@ -406,7 +448,7 @@ impl<K: CellKey> AtlasPacker<K> {
     let stale: Vec<K> = self
       .cells
       .iter()
-      .filter(|(_, slot)| slot.alloc.is_some() && slot.last_used < cutoff)
+      .filter(|(key, slot)| slot.alloc.is_some() && slot.last_used < cutoff && !self.holds.contains_key(key))
       .map(|(key, _)| *key)
       .collect();
     for key in &stale {

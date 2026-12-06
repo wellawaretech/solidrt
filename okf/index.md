@@ -520,11 +520,6 @@ Shaped, not started.
   not felt. SDL3 has SDL_RumbleGamepad (low/high frequency motors, duration)
   and trigger rumble on pads that support it; one call to plumb, keyed by the
   pad's slot.
-- **[The sprite font's side of glyph atlas eviction](backlog/glyph-atlas-eviction.md)** [2026-10-06]
-  The glyph atlas evicts at its cap and the text atlas uses it, but flux:font
-  never turns it on, so a sprite font's full atlas still drops glyphs; turning
-  it on needs a release surface and a move signal from fontAtlas, since a
-  same-size eviction repack moves cells under the runs without a re-frame.
 - **[Go client crashes at launch on the x86_64 emulator](backlog/go-client-emulator-launch-crash.md)** [2026-09-01]
   The currently staged solidrt-go.apk aborts within a second of launch on the
   srt_pixel6 emulator (FORTIFY, destroyed mutex inside libhwui's CommonPool);
@@ -2218,6 +2213,11 @@ Finished, kept for the reasoning.
   non-root mesh is emitted once with its composed world matrix and once
   against the identity - duplicate parts, one at the wrong transform, and
   bounds covering both.
+- **[The sprite font's side of glyph atlas eviction](done/glyph-atlas-eviction.md)** [2026-12-06]
+  flux:font evicts the cells nobody holds at its cap; holdGlyphs/releaseGlyphs
+  say what is drawn, fontAtlas reports moves and maxSide, glyphCells a state
+  per glyph, requests land whole in chunked and cancellable jobs, and
+  @solidrt/2d holds what its runs draw and re-frames on a move.
 - **[Go-client launcher](done/go-client-launcher.md)** [2026-07-21]
   "The default app becomes the client's compiled-in launcher: version-store
   apps with tap-to-launch and delete, manual address entry, and a boot rule

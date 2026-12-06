@@ -31,8 +31,10 @@ hinting) and every style on screen draws from one texture.
   a style column beside `face`; or fonts created into a shared atlas (an
   atlas object several `createFont` calls name), each keeping its own
   style and chain.
-- The growth signal is shared: a growth moves every cell of every style,
-  so every font over the atlas re-reads its cells.
+- The move signal is shared: `fontAtlas(font).moves` is that signal. It
+  grows on a move of any cell, a growth or an eviction repack, so every
+  font over a shared atlas re-reads its cells on a change of it. Holds are
+  per atlas too: a cell one style holds is held for all of them.
 
 ## Done looks like
 
@@ -44,5 +46,5 @@ cell was made in.
 
 - [font-handle-fallback-and-discovery](../done/font-handle-fallback-and-discovery.md):
   the handle this extends.
-- [glyph-atlas-eviction](glyph-atlas-eviction.md): a shared atlas reaches
+- [glyph-atlas-eviction](../done/glyph-atlas-eviction.md): a shared atlas reaches
   its cap sooner.
