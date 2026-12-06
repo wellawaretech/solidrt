@@ -343,10 +343,7 @@ fn main() {
     );
 
     atlas.destroy(&ctx);
-    if !report.failed.is_empty() {
-      println!("glyph run example: {} checks failed", report.failed.len());
-      std::process::exit(1);
-    }
+    assert!(report.failed.is_empty(), "glyph run example: {} checks failed", report.failed.len());
     println!("glyph run example: all checks passed");
   });
 }

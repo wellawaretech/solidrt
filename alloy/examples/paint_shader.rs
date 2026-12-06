@@ -269,6 +269,5 @@ fn main() {
     println!("ok: a retained list recorded before destroy_paint_shader still paints");
 
     println!("all paint shader cases verified");
-    std::process::exit(0);
   });
 }

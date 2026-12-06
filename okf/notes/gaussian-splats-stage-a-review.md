@@ -91,8 +91,10 @@ list. The what-was-built record is
   the end-to-end guard for all three gpu-instance-order stages, so the
   engine-level retained-order path currently has no compiled
   self-asserting example - the lib tests and probes/order-3d-probe.tsx
-  carry the coverage. Porting it (and adding a feed section while there)
-  is the right fix. The general lesson: untracked examples carry real
+  carry the coverage. (Update 2026-12-06: it was ported to compile, but
+  its readbacks assert the gathered record order, which the sort
+  worker's id permutation replaced; it was removed rather than
+  rewritten.) The general lesson: untracked examples carry real
   verification value and rot silently because nothing builds them.
 
 ## Decisions I would revisit when a consumer forces it
@@ -163,7 +165,8 @@ list. The what-was-built record is
 - The context-level direction-write path (Writer::write_order_direction
   routing to rematerialize, with its RefCell ordering) has no Rust test;
   the spatial tests stop at the recorder and the live probe covered the
-  context path. The ported draw_ordered example is the natural home.
+  context path. (The draw_ordered example meant to hold it was removed
+  2026-12-06; the gap stands.)
 - Adding a `SinkWriter` method meant touching three implementors, and
   testing per-kind write failure grew the test Recorder a
   `dead_directions` list beside `dead`. If the trait keeps growing,

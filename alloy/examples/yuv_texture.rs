@@ -210,6 +210,5 @@ fn main() {
     let (_, _, pixels) = ctx.read_texture_by_id(i420).expect("final readback");
     image::save_buffer("/tmp/yuv_texture.png", &pixels, W, H, image::ColorType::Rgba8).expect("save png");
     println!("saved /tmp/yuv_texture.png; NV12/I420 conversion, updates, ranges, and destroy verified");
-    std::process::exit(0);
   });
 }

@@ -303,6 +303,5 @@ fn main() {
     println!("ok: a gradient at half alpha is premultiplied, {center_pixel:?} at the center (difference {worst:.2})");
 
     println!("all gradient fill cases verified");
-    std::process::exit(0);
   });
 }

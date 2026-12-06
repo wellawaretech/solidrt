@@ -392,6 +392,5 @@ fn main() {
     println!("ok: an axis-aligned rounded clip above a perspective draw stays per instance (0 clip draws)");
 
     println!("all clip cases verified");
-    std::process::exit(0);
   });
 }

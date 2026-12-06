@@ -50,11 +50,12 @@ close; each bullet is dated by the work it came out of.
   removeDraw). A failed direction write stops the feed but keeps the
   sink - the cull path's release-on-false would kill uModel over a lost
   order.
-- `alloy/examples/draw_ordered.rs` (uncommitted) no longer compiles, and
-  not from this work: it predates the open-vertex-layouts API churn
-  (`PipelineDesc.attributes`, `DrawSpec.buffer`,
-  `BufferUpdate.instance_buffer`). The lib tests and the JS probes carry
-  its coverage meanwhile.
+- `alloy/examples/draw_ordered.rs` (never committed) was removed
+  2026-12-06: it asserted the gathered record order through
+  `read_gpu_buffer`, a model the sort worker's id permutation replaced
+  (a draw-list buffer reads back from its mirror, in slot order). The
+  lib tests (`alloy/src/tests/gpu_order.rs`) and the JS probes carry the
+  coverage.
 
 - Stage B landed 2026-09-26 (uncommitted): `@solidrt/3d/splat`
   (src/splat-data.ts, runtime-free like model-data) with `parseSplat`

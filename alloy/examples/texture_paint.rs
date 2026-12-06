@@ -236,6 +236,5 @@ fn main() {
 
     image::save_buffer("/tmp/texture_paint.png", &pixels, TARGET, TARGET, image::ColorType::Rgba8).expect("save png");
     println!("saved /tmp/texture_paint.png; all paint cases verified");
-    std::process::exit(0);
   });
 }

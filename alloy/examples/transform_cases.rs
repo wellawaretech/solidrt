@@ -442,6 +442,5 @@ fn main() {
     println!("ok: solid and gradient rects draw in {mixed_calls} calls, two gradient rects in {graded_calls}");
 
     println!("all transform cases verified");
-    std::process::exit(0);
   });
 }

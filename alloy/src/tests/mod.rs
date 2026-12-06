@@ -1,4 +1,5 @@
 mod audio;
+mod barcode;
 mod boundary;
 mod boundary_freeze;
 mod boundary_move;

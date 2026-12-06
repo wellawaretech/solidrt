@@ -535,6 +535,5 @@ fn main() {
     println!("ok: a stroke-and-fill star fills its center and strokes past the fill's tip");
 
     println!("all path mesh cases verified");
-    std::process::exit(0);
   });
 }

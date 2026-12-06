@@ -1,6 +1,6 @@
 //! Barcode decoding on CPU pixel buffers, shared by the camera stream scanner
 //! (see camera/) and the standalone image scan API. Decoder tolerance is
-//! pinned by tests/qr_decode.rs.
+//! pinned by src/tests/barcode.rs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
