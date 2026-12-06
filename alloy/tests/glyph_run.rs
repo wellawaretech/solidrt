@@ -9,7 +9,7 @@
 //! light word and a dark one, and a gradient run whose color follows the
 //! ramp across the word.
 //!
-//! Run: cargo run -p alloy --example glyph_run
+//! Run: cargo test -p alloy --test glyph_run
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{DisplayListBuilder, ISize, Texture, TileMode};
@@ -211,7 +211,7 @@ fn solid(quads: Vec<GlyphQuad>, color: [f32; 4]) -> Run {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "glyph run", ISize::new(640, 240), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

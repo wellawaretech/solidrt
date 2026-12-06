@@ -7,11 +7,9 @@ completed: 2026-08-08
 
 # The MCP verification surface - input, clock, crop, props
 
-Source: five external agent-built app reports (2026-08-04 to 2026-08-06,
-issues extracted in okf/feedback/: [[cedar-lock]], [[velvet-acre]],
-[[marble-fox]], [[tin-orchard]], [[willow-stamp]]). Core-only apps, all five
-built end to end by an agent driving the app over `sol mcp`, on
-0.0.44/0.0.45.
+Source: five agent-built app reports (2026-08-04 to 2026-08-06). Core-only
+apps, all five built end to end by an agent driving the app over `sol mcp`,
+on 0.0.44/0.0.45.
 
 All five shipped. All five reported the same four gaps, independently. This
 file bundles them because they are one story - an agent can *read* a running
@@ -266,7 +264,7 @@ decisions that differ from the proposal above:
 
 ## External-verification follow-up (2026-08-08)
 
-The first external verification pass ([[paper-crane]], 2026-08-07) confirmed
+The first external verification pass (2026-08-07) confirmed
 the whole surface end to end and produced five fixes, all landed:
 
 - `props: true` now includes overflow/overflowX/Y (off-default; uniform name
@@ -275,15 +273,13 @@ the whole surface end to end and produced five fixes, all landed:
   the style via the new `Element::style()` accessor; round-trip pinned in
   flux/src/tests/properties.rs on the report's exact overflow+viewBox combo.
   (Only the tooling half lives here; the clip defect itself is
-  [[overflow-viewbox-clip]], root-caused by a vehicle demo's postmortem and fixed
-  2026-08-08.)
+  [[overflow-viewbox-clip]], root-caused and fixed 2026-08-08.)
 - The unknown-query-kind reply no longer leaks Rust debug formatting
   (`Some("input")`); it names the kind and the client's own runtime version
   so a mixed-version fleet self-diagnoses.
 - The client `info` message advertises `queries` (supported query kinds,
   QUERY_KINDS const beside the match); /clients and list_clients surface it.
-  Closes the query-planning ask ([[willow-stamp]] item 5, re-raised by
-  [[paper-crane]]); an empty list = a runtime
+  Closes the query-planning ask; an empty list = a runtime
   predating the advertisement.
 - `load` with an entry outside projectDir now names the real constraint
   instead of the bundler's "bun install" advice.

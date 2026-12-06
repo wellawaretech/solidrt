@@ -5,12 +5,13 @@
 //! render-target allocation; storage is exact-size now, and this example
 //! guards that the readback still reads exactly the content extent.) Saves
 //! /tmp/capture_crop.png, then re-uploads the pixels (the compose-a-texture
-//! path the capture API no longer does for you) and shows it in the window.
+//! path the capture API no longer does for you) and reads the upload back
+//! unchanged.
 //!
-//! Run: cargo run -p alloy --example capture_crop
+//! Run: cargo test -p alloy --test capture_crop
 
 use alloy::renderer::prelude::*;
-use alloy::renderer::{Color, DisplayList, DisplayListBuilder, ISize, Paint, Point, Rect, Size, TextureSampling};
+use alloy::renderer::{Color, DisplayList, DisplayListBuilder, ISize, Paint, Point, Rect, Size};
 
 const TEX_W: u32 = 100;
 const TEX_H: u32 = 70;
@@ -49,7 +50,7 @@ fn expect_color(pixels: &[u8], x: u32, y: u32, expected: (u8, u8, u8, u8), what:
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "capture crop", ISize::new(600, 400), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
@@ -69,9 +70,8 @@ fn main() {
     image::save_buffer("/tmp/capture_crop.png", &pixels, TEX_W, TEX_H, image::ColorType::Rgba8).expect("save png");
     println!("saved /tmp/capture_crop.png; all corners + crop verified");
 
-    // Re-upload the captured pixels and show them on screen (magenta
-    // background so the transparent field blends visibly), confirming the
-    // pixels are directly usable as texture content.
+    // Re-upload the captured pixels: they are directly usable as texture
+    // content, and read back unchanged.
     let id = ctx
       .create_texture_from_pixels(
         TEX_W,
@@ -82,24 +82,8 @@ fn main() {
         None,
       )
       .expect("upload captured pixels");
-    let entry = ctx.textures.get(id).expect("uploaded texture registered");
-    let tex = entry.handle.as_ref().expect("captured texture is 2D");
-    let src = Rect::new(Point::new(0.0, 0.0), Size::new(TEX_W as f32, TEX_H as f32));
-    let mut frame = 0u64;
-    loop {
-      let mut b = DisplayListBuilder::new(None);
-      b.draw_rect(
-        &Rect::new(Point::new(0.0, 0.0), Size::new(4096.0, 4096.0)),
-        &fill(Color::new_srgba(1.0, 0.0, 1.0, 1.0)),
-      );
-      let dst = Rect::new(Point::new(40.0, 40.0), Size::new(TEX_W as f32 * 2.0, TEX_H as f32 * 2.0));
-      b.draw_texture_rect(tex, &src, &dst, TextureSampling::Linear, None);
-      let window_dl = b.build().expect("build window display list");
-      if ctx.submit(window_dl, alloy::PresentDamage::Full, Vec::new(), std::time::Instant::now(), frame).is_err() {
-        break;
-      }
-      frame += 1;
-      std::thread::sleep(std::time::Duration::from_millis(16));
-    }
+    let (_, _, uploaded) = ctx.read_texture_by_id(id).expect("read the upload back");
+    assert!(uploaded == pixels, "the uploaded texture reads back as the captured pixels");
+    println!("ok: the captured pixels upload and read back unchanged");
   });
 }

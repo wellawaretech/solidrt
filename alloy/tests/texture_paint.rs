@@ -14,7 +14,7 @@
 //! Renders a source texture, draws it nine ways into a target texture, reads
 //! the pixels back and asserts every cell.
 //!
-//! Run: cargo run -p alloy --example texture_paint
+//! Run: cargo test -p alloy --test texture_paint
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -191,7 +191,7 @@ fn check(pixels: &[u8], index: usize, case: &Case) {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "texture paint probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

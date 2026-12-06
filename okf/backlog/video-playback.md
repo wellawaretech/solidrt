@@ -581,7 +581,7 @@ Two bugs fixed the same session, both in the player:
    @solidrt/core/video; play/pause only; verified in an example app on
    desktop. IMPLEMENTED 2026-08-12: alloy yuv.rs (NV12/I420 registry
    composition over plane textures + shader target, example
-   alloy/examples/yuv_texture.rs), forge/src/video/ (demux/h264/aac/player,
+   alloy/tests/yuv_texture.rs), forge/src/video/ (demux/h264/aac/player,
    tests in forge/src/tests/video.rs with a B-frame-free fixture clip),
    alloy PCM sink (plain SDL3 stream in audio.rs, sink position = master
    clock), flux alloy_plugins/video.rs (flux:video, tick in lattice

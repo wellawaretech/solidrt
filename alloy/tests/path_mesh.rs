@@ -30,7 +30,7 @@
 //!   8. a stroke-and-fill star: the center is painted, and the stroke
 //!      paints past the fill's tip where the fill alone is clear.
 //!
-//! Run: cargo run -p alloy --example path_mesh
+//! Run: cargo test -p alloy --test path_mesh
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -304,7 +304,7 @@ fn counted(ctx: &Context, draw: impl FnOnce()) -> (u64, u64) {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "path mesh probe", ISize::new(400, 300), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

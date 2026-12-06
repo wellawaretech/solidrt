@@ -18,7 +18,7 @@
 //!       hidden: BLUE_FILL d-rect 100x50, RED_MAG d-rect y=10 w=150 h=10
 //!       (overhangs the design width; box x 0..300 against a 200-wide box).
 //!
-//! Run: cargo run -p alloy --example overflow_design_size
+//! Run: cargo test -p alloy --test overflow_design_size
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -182,7 +182,7 @@ const BLUE_PX: (u8, u8, u8, u8) = (0, 0, 255, 255);
 const EMPTY_PX: (u8, u8, u8, u8) = (0, 0, 0, 0);
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "overflow viewbox", ISize::new(600, 400), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

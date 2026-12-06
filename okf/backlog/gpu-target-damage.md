@@ -127,7 +127,7 @@ comes (an absent declaration keeps meaning full).
   clear, and blits the whole surface into the texture, so the clean tiles
   take undefined pixels on a driver that honours the invalidate. Damage
   does not reach it (a multisampled pass renders in full), but the
-  sub-target tile path does. Confirm with `alloy/examples/sub_target.rs`
+  sub-target tile path does. Confirm with `alloy/tests/sub_target.rs`
   at `samples: 4` and a partial render; if it holds it is its own item,
   and the guard is the same rule damage uses.
 

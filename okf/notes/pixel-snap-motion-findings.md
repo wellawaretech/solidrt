@@ -8,7 +8,7 @@ created: 2026-11-10
 
 From okf/done/pixel-snap-at-draw.md. The reads are
 `packages/core/tests/pixel-snap-motion.test.tsx` and
-`alloy/examples/pixel_snap.rs`.
+`alloy/tests/pixel_snap.rs`.
 
 - The frame a track settles on moves the ink by one rounding on top of the
   motion's own last step, so a read of it is bounded by half a device pixel

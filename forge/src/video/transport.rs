@@ -521,6 +521,11 @@ impl Buffering {
 pub trait AudioSink: Send {
   /// Queue samples (a whole number of frames) after what is queued.
   fn push(&mut self, samples: &[f32]) -> Result<(), String>;
+  /// Whether the sink was closed by its owner: a push it refuses then ends
+  /// the audio as expected, not as a failure.
+  fn closed(&self) -> bool {
+    false
+  }
   /// Microseconds queued and not yet consumed.
   fn queued_us(&self) -> i64;
   /// Microseconds consumed since the sink was created (a cleared queue

@@ -2725,12 +2725,9 @@ Finished, kept for the reasoning.
 - **[overflow + viewBox clips the wrong rectangle](done/overflow-viewbox-clip.md)** [2026-08-08]
   The overflow clip rect took the element's box extent as a raw number and
   applied it in the child's design (pre-viewBox) space, so a magnifying fit
-  escaped the clip entirely and a minifying one cropped content early.
-  Reported three times across four months (marble-fox F1, paper-crane 1, a
-  vehicle demo's postmortem that supplied the root cause) with no dedicated
-  item until now. Fixed 2026-08-08 - the clip is emitted in box space, under
-  the user chain before the fit, on both the paint and hit paths, pinned at
-  both scales.
+  escaped the clip entirely and a minifying one cropped content early. Fixed
+  2026-08-08 - the clip is emitted in box space, under the user chain before
+  the fit, on both the paint and hit paths, pinned at both scales.
 - **[Children drawn outside their parent's box are not hit-testable](done/overflow-visible-hit-testing.md)** [2026-09-24]
   A parent's bounds check gates descent into its children as well as its own
   hit, so a child painted outside the parent's layout box under overflow

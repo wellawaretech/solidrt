@@ -213,7 +213,7 @@ in `sol:test`) reads the window target as the last frame left it.
   age-2 chain, and a known buffer age routes like an EGL one.
   `alloy/src/tests/gpu_graph.rs`: a sampler noted inside rectangles
   widens to full.
-- `alloy/examples/target_damage.rs` (real GL): a write on a tile notes
+- `alloy/tests/target_damage.rs` (real GL): a write on a tile notes
   the parent's id with the tile's two rectangles in the parent's pixels,
   and in full under the switch.
 - `packages/2d/tests/target-damage.test.tsx`: a sprite and a record

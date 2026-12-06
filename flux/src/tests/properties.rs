@@ -358,7 +358,7 @@ fn freeze_takes_a_boolean_on_a_view() {
   // value in force is no damage, and a write off a snapshot never throws (JSX
   // writes props in any order). Null resets to the default, live. An
   // unfreeze over a stale snapshot is Paint, which needs a raster (the GL
-  // example's, alloy/examples/boundary_freeze.rs).
+  // test's, alloy/tests/boundary_freeze.rs).
   let mut el = Element::from_kind("view").expect("known kind");
   assert!(!el.freeze, "live by default");
   assert_eq!(apply_el(&mut el, "freeze", PropValue::Bool(true)), Ok(Damage::Compose), "off a snapshot");

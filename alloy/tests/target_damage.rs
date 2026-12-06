@@ -46,7 +46,7 @@
 //! The view is the y-down orthographic matrix of the pixel contract: world
 //! y 0 at clip y -1, the target's top row; one world unit per pixel.
 //!
-//! Run: cargo run -p alloy --example target_damage
+//! Run: cargo test -p alloy --test target_damage
 
 use alloy::renderer::ISize;
 use alloy::spatial::Lattice;
@@ -1141,7 +1141,7 @@ fn scenario_random(run: &mut Run, rig: &Rig) {
 type Scenario = fn(&mut Run, &Rig);
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "target damage probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

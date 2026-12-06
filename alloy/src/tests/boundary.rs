@@ -4,7 +4,7 @@
 // (boundary::whole_texels). And the raster budget's arithmetic
 // (boundary::RasterBudget): the grant order, the grants, the room left, and
 // what a walk defers, over costs given here instead of measured. The rasters
-// themselves are the GL example's (alloy/examples/boundary_scale.rs): the
+// themselves are the GL test's (alloy/tests/boundary_scale.rs): the
 // headless raster here refuses them.
 use std::time::Duration;
 

@@ -15,7 +15,9 @@
 //!   4. a difference rect, rounded rect and oval under a translucent fill
 //!      covering the target: inside the cutout the target's clear shows,
 //!      outside it the fill; the rounded cutout's corner outside the arc is
-//!      filled;
+//!      filled. A rect or rounded difference clip over one plain rect fill
+//!      is cut out per instance (anvil's walk.rs `cutout_shadow`), with no
+//!      stencil draw; the oval goes through the stencil;
 //!   5. nested rounded clips, the outer per instance and the inner through
 //!      the stencil: kept inside both, cut in the inner's corner outside its
 //!      arc and inside the outer only;
@@ -30,7 +32,7 @@
 //! `Context::raster_counters` (`renderer_clips`, the renderer's
 //! `DrawReport::clips`).
 //!
-//! Run: cargo run -p alloy --example clip_cases
+//! Run: cargo test -p alloy --test clip_cases
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -221,7 +223,7 @@ fn arc_probes(r: &Rect, radius: f32) -> ((f32, f32), (f32, f32)) {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "clip cases probe", ISize::new(400, 300), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {
@@ -293,7 +295,9 @@ fn main() {
     let cutout = centered(2.0 * CUTOUT);
     let corner = (cutout.min_x() + 1.0, cutout.min_y() + 1.0);
     let cutout_radii = RoundingRadii::circular([CUTOUT_RADIUS; 4]);
-    for (name, clip) in [("difference rect", 0), ("difference rounded", 1), ("difference oval", 2)] {
+    // The rect and rounded cutouts take the per-instance path, the oval the
+    // stencil: its stencil clip draws.
+    for (name, clip, stencil) in [("difference rect", 0, 0), ("difference rounded", 1, 0), ("difference oval", 2, 3)] {
       let (pixels, clips) = render_counted(
         &ctx,
         &list(|b| {
@@ -321,7 +325,7 @@ fn main() {
         expect_clear(name, &pixels, pixel_of(inside));
         expect_color(name, &pixels, pixel_of(outside), fill);
       }
-      expect_clips(name, clips, 3);
+      expect_clips(name, clips, stencil);
       println!("ok: a {name} clip shows the clear inside its cutout and the fill outside ({clips} clip draws)");
     }
 

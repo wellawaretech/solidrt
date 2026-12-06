@@ -38,7 +38,7 @@ Texture }` in alloy, `createDrawTarget(..., { depth: "texture" })` and
 `depthTexture(target)` in flux:gpu and `@solidrt/core/gpu`, the depth id
 sampler-only (nearest/clamp fixed; readback, copy and destroy refuse;
 dies with the target; MSAA refused) and an alias of its owner in every
-graph question. Assertion: `cargo run -p alloy --example depth_texture`.
+graph question. Assertion: `cargo test -p alloy --test depth_texture`.
 First consumer: the scene's shadow view. Comparison sampling is
 [gpu-depth-compare-sampling](../backlog/gpu-depth-compare-sampling.md).
 

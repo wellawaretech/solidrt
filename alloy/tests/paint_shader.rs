@@ -16,7 +16,7 @@
 //!   - a retained list recorded before `destroy_paint_shader` still draws:
 //!     the list holds the handle.
 //!
-//! Run: cargo run -p alloy --example paint_shader
+//! Run: cargo test -p alloy --test paint_shader
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -121,7 +121,7 @@ fn direct(
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "paint shader probe", ISize::new(400, 300), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

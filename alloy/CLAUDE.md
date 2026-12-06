@@ -63,4 +63,13 @@ list returns its ops through `DisplayList::ops()`, and
 feature, which alloy enables as a dev-dependency only: no cost to a shipped
 build). A claim about a shape's ops (its box, its
 stroke width, its paint) goes there; pixels and texture draws stay with the
-GL examples.
+GL tests.
+
+The GL tests are `tests/<name>.rs`, each a `[[test]]` with `harness = false`
+in the manifest: it owns `main` (SDL runs on the main thread), opens a
+headless platform (`PlatformConfig { headless: true }`, SDL's offscreen
+driver; Mesa's software renderer on CI), checks a real GL context and panics
+on a failed check. `cargo test -p alloy --test <name>` runs one. A lib test
+whose other half needs pixels shares its name and points at it.
+`examples/` holds only what is run and read by eye: demos and diagnostic
+probes, never a pass/fail check.

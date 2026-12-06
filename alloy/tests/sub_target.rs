@@ -8,7 +8,7 @@
 //! under the tiles, and the rejections: a tile as a sampler source, the
 //! parent as a tile's input (same-pass feedback), nesting, depth texture.
 //!
-//! Run: cargo run -p alloy --example sub_target
+//! Run: cargo test -p alloy --test sub_target
 
 use alloy::renderer::ISize;
 use alloy::TextureBinding;
@@ -80,7 +80,7 @@ fn vec3(r: f32, g: f32, b: f32) -> alloy::ParamValue {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "sub-target probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

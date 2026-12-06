@@ -612,7 +612,7 @@ verified on a device after step 1 before anything else touches it.
    skipped and counted, nothing due, the lookahead at the boundary, closed
    latch drops pushes, the playback wait ending on a later frame and on
    `end`, the blocking push releasing on a take), and
-   `alloy/examples/yuv_texture.rs` moved onto the sink: its uploads become
+   `alloy/tests/yuv_texture.rs` moved onto the sink: its uploads become
    pushes with a due time of zero, a pushed frame with a deadline latches
    and converts, a frame due later does not, and a stream's pcm handle
    outlives its registry entry.

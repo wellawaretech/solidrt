@@ -41,6 +41,7 @@ pub struct App {
 pub fn setup(platform: Platform, title: &str, size: ISize, mode: Mode) -> App {
   let (width, height) = (size.width as u32, size.height as u32);
 
+  crate::clock::start();
   if mode.is_headless() {
     // The process clock is the host's virtual frame time from before any
     // app code runs (see clock.rs), so a producer opened at mount already

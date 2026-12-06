@@ -6,12 +6,13 @@
 //! NV12, full range skips the studio-swing expansion, and destroy takes the
 //! planes down with the output id.
 //!
-//! Run: cargo run -p alloy --example yuv_texture
+//! Run: cargo test -p alloy --test yuv_texture
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use alloy::renderer::ISize;
+use alloy::renderer::prelude::*;
+use alloy::renderer::{DisplayListBuilder, ISize};
 use alloy::yuv::coefficients;
 use alloy::{SamplerState, YuvLayout, YuvMatrix, YuvRange};
 
@@ -97,8 +98,18 @@ fn expect_quads(pixels: &[u8], matrix: YuvMatrix, range: YuvRange, quads: [(u8, 
   }
 }
 
+// Present an empty frame: a frame takes the video frames due by its present
+// time into their textures (an unshown texture parks them for the readback
+// that follows). Submits share the readback's ordered channel, so the
+// readback after this sees what the frame latched.
+fn present(ctx: &alloy::Context, frame: &mut u64) {
+  let dl = DisplayListBuilder::new(None).build().expect("build empty display list");
+  ctx.submit(dl, alloy::PresentDamage::Full, Vec::new(), std::time::Instant::now(), *frame).expect("submit frame");
+  *frame += 1;
+}
+
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "yuv texture probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
@@ -118,11 +129,13 @@ fn main() {
     expect_color(&pixels, W / 4, H / 4, (0, 0, 0), "seeded content is black");
 
     // Frames reach the texture through its sink; a due time of zero latches
-    // at the next frame, which the readback's frame is.
+    // at the next frame.
+    let mut frame = 0;
     let request = Arc::new(AtomicBool::new(false));
     let sink = ctx.yuv_frame_sink(nv12, request.clone()).expect("frame sink");
     sink.push(nv12_frame(W as usize, H as usize, QUADS), 0, 0).expect("push nv12");
     assert!(request.load(std::sync::atomic::Ordering::Relaxed), "a push requests a frame");
+    present(&ctx, &mut frame);
     let (_, _, pixels) = ctx.read_texture_by_id(nv12).expect("readback nv12");
     expect_quads(&pixels, YuvMatrix::Bt601, YuvRange::Limited, QUADS, "nv12 bt601");
     assert_eq!(sink.shown_pts_us(), Some(0), "the latched frame is the shown one");
@@ -130,12 +143,14 @@ fn main() {
     // A second push re-renders the conversion (quadrants rotated one step).
     let rotated = [QUADS[1], QUADS[3], QUADS[0], QUADS[2]];
     sink.push(nv12_frame(W as usize, H as usize, rotated), 40_000, 0).expect("push rotated");
+    present(&ctx, &mut frame);
     let (_, _, pixels) = ctx.read_texture_by_id(nv12).expect("readback rotated");
     expect_quads(&pixels, YuvMatrix::Bt601, YuvRange::Limited, rotated, "nv12 update");
     assert_eq!(sink.shown_pts_us(), Some(40_000));
 
     // A frame due far in the future is not latched: the picture holds.
     sink.push(nv12_frame(W as usize, H as usize, QUADS), 80_000, FAR_FUTURE_NS).expect("push future");
+    present(&ctx, &mut frame);
     let (_, _, pixels) = ctx.read_texture_by_id(nv12).expect("readback held");
     expect_quads(&pixels, YuvMatrix::Bt601, YuvRange::Limited, rotated, "frame due later stays queued");
     assert_eq!(sink.shown_pts_us(), Some(40_000));
@@ -154,6 +169,7 @@ fn main() {
       .expect("create i420");
     let i420_sink = ctx.yuv_frame_sink(i420, request.clone()).expect("frame sink");
     i420_sink.push(i420_frame(W as usize, H as usize, QUADS), 0, 0).expect("push i420");
+    present(&ctx, &mut frame);
     let (_, _, pixels) = ctx.read_texture_by_id(i420).expect("readback i420");
     expect_quads(&pixels, YuvMatrix::Bt601, YuvRange::Limited, QUADS, "i420 bt601");
 
@@ -172,6 +188,7 @@ fn main() {
       .expect("create full-range");
     let full_sink = ctx.yuv_frame_sink(full, request.clone()).expect("frame sink");
     full_sink.push(nv12_frame(W as usize, H as usize, full_quads), 0, 0).expect("push full-range");
+    present(&ctx, &mut frame);
     let (_, _, pixels) = ctx.read_texture_by_id(full).expect("readback full-range");
     expect_quads(&pixels, YuvMatrix::Bt709, YuvRange::Full, full_quads, "nv12 bt709 full");
 
@@ -187,22 +204,20 @@ fn main() {
     // a target whose planes are going away.
     ctx.destroy_texture(nv12);
     sink.push(nv12_frame(W as usize, H as usize, QUADS), 120_000, 0).expect("a push after destroy is a no-op");
+    present(&ctx, &mut frame);
     assert_eq!(sink.shown_pts_us(), Some(40_000), "nothing latched after destroy");
     println!("ok: push after destroy is dropped");
 
-    // A PCM sink's handle outlives its registry entry: the stream goes with
-    // the last holder, on whatever thread that is.
+    // A PCM sink's handle outlives its registry entry: on whatever thread
+    // holds it, it stays safe to use and refuses pushes as a closed sink.
     if let Ok(pcm) = ctx.create_pcm_sink(48_000, 1, None) {
       let mut handle = ctx.pcm_sink_handle(pcm).expect("pcm handle");
       ctx.destroy_pcm_sink(pcm);
-      let pushed = std::thread::spawn(move || {
-        handle.push(&[0.0f32; 480]).expect("a push on a destroyed sink's handle still lands");
-        handle.queued_us()
-      })
-      .join()
-      .expect("handle thread");
-      assert!(pushed >= 0);
-      println!("ok: pcm handle outlives its registry entry ({pushed}us queued on a paused stream)");
+      let err = std::thread::spawn(move || handle.push(&[0.0f32; 480]).expect_err("a destroyed sink refuses pushes"))
+        .join()
+        .expect("handle thread");
+      assert!(err.contains("closed"), "unexpected error: {err}");
+      println!("ok: pcm handle outlives its registry entry ({err})");
     } else {
       println!("skip: no audio device for the pcm handle check");
     }

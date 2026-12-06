@@ -8,7 +8,7 @@
 //! ordering verbs - insert-before placement, setDrawOrder as the draw
 //! order, and the full-permutation guard rails.
 //!
-//! Run: cargo run -p alloy --example draw_list
+//! Run: cargo test -p alloy --test draw_list
 
 use alloy::renderer::ISize;
 use alloy::TextureBinding;
@@ -102,7 +102,7 @@ fn vec3(r: f32, g: f32, b: f32) -> alloy::ParamValue {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "draw list probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

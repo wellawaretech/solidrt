@@ -14,7 +14,7 @@ The paint walk snaps every axis-aligned box to the device grid
 crisp at any scale. The stroke's inner edge is one stroke width in, and
 at 1.5x (the tablet) a 1 logical px stroke is 1.5 device pixels: the
 inner edge sits on a half pixel and the border reads as one solid row and
-one half-covered row. `alloy/examples/pixel_snap.rs` works around it with
+one half-covered row. `alloy/tests/pixel_snap.rs` works around it with
 a 2 px stroke at 1.5x.
 
 Every stock border is a detached rect: `View`, `Pressable`, `ScrollView`,
@@ -51,7 +51,7 @@ one.
   snapshot boundary needs nothing: it re-rasters on a density change
   already, and inside it the grid is its texture's.
 - Hit testing keeps the declared width.
-- `alloy/examples/pixel_snap.rs` asserts a 1 px stroke at 1.5x with no
+- `alloy/tests/pixel_snap.rs` asserts a 1 px stroke at 1.5x with no
   partial pixel, for a laid-out rect and for a `<rect detached>` border in
   a view.
 
@@ -209,7 +209,7 @@ declared, on edges that are resampled anyway.
 - `alloy/src/tests/box_dash.rs` and `alloy/src/tests/paint.rs` call
   `dashed_outline` and `stroke_inset` directly and follow their new
   arguments.
-- `alloy/examples/pixel_snap.rs`: the 1.5x entry of `SCALES` goes from a
+- `alloy/tests/pixel_snap.rs`: the 1.5x entry of `SCALES` goes from a
   2 px stroke to 1 px. Its scenes already hold the laid-out rects and the
   detached border in a view (`build_nested`), which reads the stroke as
   `stroke * scale` device pixels and takes the floor instead. It measures

@@ -64,7 +64,7 @@ a later stage changes an earlier stage's surface.
 
 Landed 2026-08-26 (uncommitted): `DepthStorage` in alloy, `depth: true |
 "texture"` and `depthTexture(target)` in `flux:gpu` and `@solidrt/core/gpu`,
-`alloy/examples/depth_texture.rs` as the assertion. The shape below is what
+`alloy/tests/depth_texture.rs` as the assertion. The shape below is what
 shipped; the display probe's answer is in Findings.
 
 The shape:

@@ -390,7 +390,7 @@ as baked" rule of addition 1 are about that state alone.
   scale was not observed while off, so the frame of the switch back is
   its first look (stretched, then one raster at rest; at once past the
   bound).
-- Tests: `alloy/examples/boundary_switch.rs` (GL),
+- Tests: `alloy/tests/boundary_switch.rs` (GL),
   `alloy/src/tests/boundary_switch.rs`, and a property test in flux.
 
 ## The antialias prop as built (2026-11-17)
@@ -404,7 +404,7 @@ as baked" rule of addition 1 are about that state alone.
 - `BoundaryMode::SnapshotNoAa` is gone. `repaintBoundary="snapshot-no-aa"`
   throws and names its replacement.
 - The tree read shows `antialias: false` only when it is off.
-- Tests: three cases in `alloy/examples/boundary_switch.rs` (an oval's
+- Tests: three cases in `alloy/tests/boundary_switch.rs` (an oval's
   edge has blended pixels with antialiasing and none without), lib tests
   in `alloy/src/tests/boundary_switch.rs`, property tests in flux.
 
@@ -452,7 +452,7 @@ under the written scale: 16.9 fps, 40 snapshots re-rendered per frame.
 Frozen: 59.95 fps, no frame over 16.7 ms, 43 of 16083 nodes painted, no
 raster. That is the translate row.
 
-Tests: `alloy/examples/boundary_freeze.rs` (GL),
+Tests: `alloy/tests/boundary_freeze.rs` (GL),
 `alloy/src/tests/boundary_freeze.rs`, property tests in flux. Not
 covered by either harness: a failed raster that leaves an older valid
 cache behind.
@@ -539,7 +539,7 @@ Tests:
   is noted (`frame_damage`) for a property write, an insert under the
   frozen node, a relayout inside and a texture content change inside.
   The frozen node's own box change does clear the ancestors.
-- A GL example beside `alloy/examples/boundary_transform.rs` for the
+- A GL example beside `alloy/tests/boundary_transform.rs` for the
   texture half: the switch (reused, one raster after a change while off,
   released past the age), the hold, the stale mark and the unfreeze
   damage. A lib test cannot hold these: its stand-in raster thread

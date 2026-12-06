@@ -97,6 +97,9 @@ impl forge::video::AudioSink for SinkAdapter {
   fn push(&mut self, samples: &[f32]) -> Result<(), String> {
     self.0.push(samples)
   }
+  fn closed(&self) -> bool {
+    self.0.closed()
+  }
   fn queued_us(&self) -> i64 {
     self.0.queued_us()
   }

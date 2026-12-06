@@ -9,7 +9,7 @@
 //! at create); and that the adopted depth texture displays through a
 //! display list (the red channel carries the depth).
 //!
-//! Run: cargo run -p alloy --example depth_texture
+//! Run: cargo test -p alloy --test depth_texture
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{DisplayListBuilder, ISize, Point, Rect, Size, TextureSampling};
@@ -92,7 +92,7 @@ fn depth_grey(z: f32) -> u8 {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "depth texture probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

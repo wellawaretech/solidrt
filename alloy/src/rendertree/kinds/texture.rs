@@ -159,7 +159,7 @@ pub struct Texture {
   // the tree instead of hand-writing a compositing shader pass). A raster draw
   // uses only part of a paint - alpha multiplies opacity, blend mode composites
   // - and ignores the color's RGB, any color source, and the stroke fields.
-  // See examples/texture_paint.rs, which asserts each of those.
+  // See alloy/tests/texture_paint.rs, which asserts each of those.
   pub paint: PaintState,
   // How the last paint walk that built the node placed its draw (`Shown`);
   // None until a walk builds it, and after one that found no texture.

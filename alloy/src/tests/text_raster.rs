@@ -8,7 +8,7 @@
 // (`DisplayList::ops`, `renderer::oplog::placed`, and anvil's own walk for
 // the texture a run samples), and which runs a text recorded by reference
 // from its record (anvil's `DisplayList::glyph_runs`). The pixels are
-// alloy/examples/glyph_run.rs.
+// alloy/tests/glyph_run.rs.
 use crate::gpu::GlyphQuad;
 use crate::raster::RasterCmd;
 use crate::renderer::anvil::ramps::RampTable;

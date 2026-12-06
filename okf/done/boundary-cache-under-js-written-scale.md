@@ -345,7 +345,7 @@ native scale track and after a content change while the raster is
 stretched, an independent review found three more cases that still
 re-rasterized, and a snapshot holding text paid for every raster made
 in motion four times. These rules were added. The GL example
-`alloy/examples/boundary_scale.rs` and `alloy/src/tests/boundary.rs`
+`alloy/tests/boundary_scale.rs` and `alloy/src/tests/boundary.rs`
 hold them.
 
 1. **The raster is laid out at the key's box.** The record walk laid the
@@ -547,7 +547,7 @@ Open, each its own item if it is taken up:
   decided.
 - Tests:
   - The snapshot half is a GL example beside
-    `alloy/examples/boundary_transform.rs`. A lib test cannot hold it: its
+    `alloy/tests/boundary_transform.rs`. A lib test cannot hold it: its
     stand-in raster thread refuses every raster
     (`alloy/src/tests/yuv.rs`), so no snapshot cache forms. Under an
     ancestor scale written every frame: `snapshotsReused` while moving,

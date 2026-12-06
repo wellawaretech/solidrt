@@ -24,7 +24,7 @@
 //!   8. a gradient rect at half paint alpha: the center pixel is the
 //!      middle color premultiplied, about half alpha.
 //!
-//! Run: cargo run -p alloy --example gradient_fill
+//! Run: cargo test -p alloy --test gradient_fill
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -154,7 +154,7 @@ fn three_probes(case: &str, pixels: &[u8]) -> f32 {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "gradient fill probe", ISize::new(400, 300), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

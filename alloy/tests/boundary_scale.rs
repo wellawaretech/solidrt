@@ -44,7 +44,7 @@
 //!   text tiles under a budget: four text tiles, a one-shot write and its
 //!     hold: the re-renders for rest come one a frame, and end hinted.
 //!
-//! Run: cargo run -p alloy --example boundary_scale
+//! Run: cargo test -p alloy --test boundary_scale
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
@@ -1830,7 +1830,7 @@ fn pair_track_case(
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "boundary scale", ISize::new(600, 450), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

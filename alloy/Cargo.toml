@@ -6,6 +6,92 @@ edition = "2021"
 [[example]]
 name = "basic"
 
+# The GL tests: each drives a real GL context through a headless platform
+# (SDL's offscreen driver; Mesa's software renderer on CI) and must own
+# main, since SDL runs on the main thread, so none uses the libtest harness.
+# A failed check panics and the process exits non-zero.
+[[test]]
+name = "boundary_detached"
+harness = false
+[[test]]
+name = "boundary_freeze"
+harness = false
+[[test]]
+name = "boundary_layout_move"
+harness = false
+[[test]]
+name = "boundary_scale"
+harness = false
+[[test]]
+name = "boundary_switch"
+harness = false
+[[test]]
+name = "boundary_transform"
+harness = false
+[[test]]
+name = "capture_crop"
+harness = false
+[[test]]
+name = "capture_detached"
+harness = false
+[[test]]
+name = "clip_cases"
+harness = false
+[[test]]
+name = "depth_texture"
+harness = false
+[[test]]
+name = "draw_indexed"
+harness = false
+[[test]]
+name = "draw_instanced"
+harness = false
+[[test]]
+name = "draw_list"
+harness = false
+[[test]]
+name = "glyph_run"
+harness = false
+[[test]]
+name = "gradient_fill"
+harness = false
+[[test]]
+name = "offscreen_raster"
+harness = false
+[[test]]
+name = "overflow_design_size"
+harness = false
+[[test]]
+name = "paint_shader"
+harness = false
+[[test]]
+name = "path_mesh"
+harness = false
+[[test]]
+name = "pipeline_blend"
+harness = false
+[[test]]
+name = "pixel_snap"
+harness = false
+[[test]]
+name = "shader_uniforms"
+harness = false
+[[test]]
+name = "sub_target"
+harness = false
+[[test]]
+name = "target_damage"
+harness = false
+[[test]]
+name = "texture_paint"
+harness = false
+[[test]]
+name = "transform_cases"
+harness = false
+[[test]]
+name = "yuv_texture"
+harness = false
+
 # clock_gettime(CLOCK_MONOTONIC) on Android for the frame timestamp clock
 # (frame_timestamps.rs).
 [target.'cfg(unix)'.dependencies]

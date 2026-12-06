@@ -28,7 +28,7 @@ construction. The `-(x, y)` counter-translate applies to non-View kinds only:
 a View's offset (translate) lives in the matrix that `Hoist::Transform`
 already keeps out of the recording. Zero painted size still rejects, with a
 message naming the detached case. Doc text in flux-types/core/MCP updated to
-the new contract. Verified by `alloy/examples/capture_detached.rs`: offset
+the new contract. Verified by `alloy/tests/capture_detached.rs`: offset
 d-rect with w/h (offset countered), full-bleed d-rect (ancestor box, no
 siblings), d-view with rotate (matrix hoisted), zero-size rejection,
 unchanged laid-out capture, and display scale 2 (catches scale/translate

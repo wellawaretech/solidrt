@@ -26,6 +26,14 @@ fn epoch() -> Instant {
   *EPOCH.get_or_init(Instant::now)
 }
 
+/// Pin the epoch now, at startup. Left to its first reading, the epoch can
+/// land after an `Instant` taken just before it, and that instant then
+/// converts below zero: a first frame's deadline would come out earlier
+/// than a frame pushed due at zero ("the next frame"), and miss it.
+pub fn start() {
+  epoch();
+}
+
 /// The clock's reading now, in nanoseconds: the virtual frame time headless,
 /// real elapsed time otherwise.
 pub fn now_ns() -> i64 {

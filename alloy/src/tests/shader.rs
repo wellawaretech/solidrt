@@ -2,7 +2,7 @@
 //! frame's display list (`DisplayList::ops` and `renderer::oplog::placed`):
 //! one paint shader draw at its box, the rounded clip around it, nothing
 //! for an id the registry does not hold; its damage and the texture ids it
-//! references. No pixels: those are alloy/examples/paint_shader.rs.
+//! references. No pixels: those are alloy/tests/paint_shader.rs.
 use crate::context::PaintShaderEntry;
 use crate::gpu::{DirtySet, ParamValue, SamplerState, TextureBinding, TextureEntry, TextureFormat, UniformTable};
 use crate::renderer::oplog::{placed, Op};

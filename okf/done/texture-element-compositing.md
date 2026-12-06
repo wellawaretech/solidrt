@@ -49,7 +49,7 @@ texture and `blendMode` came back as an unknown property.
 Done as the full `PaintState`, not a narrow blend-mode field, so the texture
 kind reads like every other kind. That choice depended on what a paint does to
 a raster draw, which was unknown and is now verified on the real GL path by
-`alloy/examples/texture_paint.rs` (nine asserting cases plus a source-texture
+`alloy/tests/texture_paint.rs` (nine asserting cases plus a source-texture
 readback):
 
 - the paint's RGB does not tint, and a gradient color source does not replace

@@ -187,6 +187,11 @@ impl PcmSinkHandle {
     Ok(())
   }
 
+  /// Whether the sink was destroyed: a closed sink refuses pushes.
+  pub fn closed(&self) -> bool {
+    self.voice.ended()
+  }
+
   /// Microseconds pushed and not yet heard: what the ring holds plus what
   /// the voice's converter took ahead of the mix (as of the last block).
   pub fn queued_us(&self) -> i64 {

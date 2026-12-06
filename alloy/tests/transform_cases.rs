@@ -36,7 +36,7 @@
 //! And through `Context::raster_counters`: a solid rect then a gradient
 //! rect draw in two draw calls, two gradient rects in one.
 //!
-//! Run: cargo run -p alloy --example transform_cases
+//! Run: cargo test -p alloy --test transform_cases
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -266,7 +266,7 @@ fn draw_calls(ctx: &Context, draw: impl FnOnce()) -> u64 {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "transform cases probe", ISize::new(400, 300), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

@@ -38,7 +38,7 @@
 //! (recorded, reused) Recording boundaries. Every case sets the snapshot
 //! raster budget itself, never the default.
 //!
-//! Run: cargo run -p alloy --example boundary_freeze
+//! Run: cargo test -p alloy --test boundary_freeze
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
@@ -1198,7 +1198,7 @@ fn mix_program(ctx: &alloy::Context) -> u64 {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "boundary freeze", ISize::new(600, 450), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

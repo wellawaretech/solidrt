@@ -7,7 +7,7 @@
 //! single-draw create, the attributeless + instanced combination, and the
 //! introspection fields.
 //!
-//! Run: cargo run -p alloy --example draw_instanced
+//! Run: cargo test -p alloy --test draw_instanced
 
 use alloy::renderer::ISize;
 
@@ -130,7 +130,7 @@ fn target_spec() -> alloy::TargetSpec {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "draw instanced probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

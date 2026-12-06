@@ -7,8 +7,8 @@
 // switch to a snapshot marks dirty, and the release registry of the nodes
 // switched off with a snapshot. The headless raster here refuses every
 // raster, so no snapshot cache forms: the kept snapshot, its reuse at the
-// switch back, its stale mark and its release are the GL example's
-// (alloy/examples/boundary_switch.rs).
+// switch back, its stale mark and its release are the GL test's
+// (alloy/tests/boundary_switch.rs).
 use crate::gpu::{DirtySet, NodeShader};
 use crate::renderer::prelude::*;
 use crate::renderer::{Color, DisplayListBuilder};
@@ -137,7 +137,7 @@ fn an_antialias_write_is_paint_on_a_snapshot_and_inert_elsewhere() {
   // stale for an in-place re-render. Off holding no snapshot, or a
   // recording, the field is inert: no damage. The value in force is none
   // anywhere. Off holding a snapshot is Paint too, which needs a raster
-  // (the GL example's).
+  // (the GL test's).
   let mut el = View::default().with_layout();
   assert!(el.antialias, "antialiased by default");
   assert_eq!(el.set_antialias(false), Damage::None, "off, nothing kept");

@@ -20,7 +20,7 @@
 //!     D_ZERO d-rect w=0 (rejection case).
 //!   view PARENT2 (200x150): D_FULL blue full-bleed d-rect.
 //!
-//! Run: cargo run -p alloy --example capture_detached
+//! Run: cargo test -p alloy --test capture_detached
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -173,7 +173,7 @@ const YELLOW_PX: (u8, u8, u8, u8) = (255, 255, 0, 255);
 const EMPTY_PX: (u8, u8, u8, u8) = (0, 0, 0, 0);
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "capture detached", ISize::new(600, 400), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

@@ -905,9 +905,9 @@ export interface ViewOwnProps extends TransformProps, InputProps {
    * How a repaint boundary's snapshot rasterizes (the web canvas name).
    * true, the default, is 4x multisampled. false rasterizes it without
    * antialiasing: cheaper (no multisampled scratch, one render pass), but
-   * vector content - svg paths, rounded corners, rotated edges - comes out
-   * hard-edged. Text and axis-aligned rects look identical, so prefer it for
-   * plain UI panels. A write re-renders a kept snapshot once, at its next
+   * svg paths and rotated edges come out hard-edged. Text, axis-aligned
+   * rects, ovals and rounded corners look identical (their edges are
+   * smoothed either way), so prefer it for plain UI panels. A write re-renders a kept snapshot once, at its next
    * paint as a snapshot.
    *
    * Inert off a snapshot boundary (repaintBoundary={false} or {true}): it

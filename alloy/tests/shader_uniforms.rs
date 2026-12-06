@@ -9,7 +9,7 @@
 //! uniforms to a readback color; the array band splits horizontally to
 //! sample both elements.
 //!
-//! Run: cargo run -p alloy --example shader_uniforms
+//! Run: cargo test -p alloy --test shader_uniforms
 
 use alloy::renderer::ISize;
 use alloy::ParamValue;
@@ -82,7 +82,7 @@ const Y_ARR0: u32 = 16;
 const Y_ARR1: u32 = 48;
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "typed uniforms probe", ISize::new(400, 300), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

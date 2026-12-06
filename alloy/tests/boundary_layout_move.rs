@@ -18,7 +18,7 @@
 //!     turn); a green card is inserted at the top, and every card below
 //!     moves down.
 //!
-//! Run: cargo run -p alloy --example boundary_layout_move
+//! Run: cargo test -p alloy --test boundary_layout_move
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
@@ -312,7 +312,7 @@ fn list_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<String>) {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "boundary layout move", ISize::new(600, 450), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

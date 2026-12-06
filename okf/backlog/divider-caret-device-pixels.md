@@ -18,7 +18,7 @@ box to the device grid, each edge by itself
 pixels high, and its two edges round apart or together by where the box
 starts: 2 device pixels when the top sits under half a pixel past a whole
 one, 1 otherwise. A box at logical y 0 is 2 device pixels, one at y 1 is
-1. The 1 px divider of `alloy/examples/pixel_snap.rs` at 16.98 is 2. In a
+1. The 1 px divider of `alloy/tests/pixel_snap.rs` at 16.98 is 2. In a
 list the dividers change thickness from row to row. Each edge is crisp, so
 nothing that looks for a partial pixel sees it.
 
@@ -102,7 +102,7 @@ any scale it is a whole number of device pixels wide (1 at 1x and at
 the scroll still touch no layout, and the column `CARET_WIDTH` reserves in
 the scroll offset does not change.
 
-`alloy/examples/pixel_snap.rs` asserts it: a rule in a 1 px high view at
+`alloy/tests/pixel_snap.rs` asserts it: a rule in a 1 px high view at
 1.5x is 1 device pixel thick with no partial pixel, on a row where the box
 snaps to 1 device pixel and on a row where it snaps to 2; and a vertical
 rule with endpoints of its own at a fractional x is 1 device pixel wide

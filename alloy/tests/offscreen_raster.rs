@@ -1,11 +1,13 @@
 //! Validates offscreen display-list rasterization (stage 1 of snapshot
 //! repaint boundaries): renders shapes, including a clip, into a 256x256
 //! texture via Context::render_display_list_to_texture, reads the pixels back
-//! and asserts colors, saves /tmp/offscreen_raster.png, then shows the adopted
-//! texture in the window (validates the sampling path and the UI -> render
-//! thread visibility of the offscreen contents).
+//! and asserts colors, saves /tmp/offscreen_raster.png, then composites the
+//! adopted texture into window frames for STRESS_FRAMES frames while
+//! re-rasterizing it every RERASTER_EVERY frames, each re-raster read back
+//! and asserted (the UI -> render thread visibility of the offscreen
+//! contents under load).
 //!
-//! Run: cargo run -p alloy --example offscreen_raster
+//! Run: cargo test -p alloy --test offscreen_raster
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -15,6 +17,12 @@ use alloy::renderer::{
 
 const TEX_W: u32 = 256;
 const TEX_H: u32 = 256;
+// How many window frames the stress phase draws, and how often it
+// re-rasterizes the texture in between: ten verified re-rasters.
+const STRESS_FRAMES: u64 = 300;
+const RERASTER_EVERY: u64 = 30;
+// The frame pacing of the stress phase, about one refresh.
+const FRAME_SLEEP_MS: u64 = 16;
 
 fn fill(color: Color) -> Paint {
   let mut paint = Paint::default();
@@ -70,7 +78,7 @@ fn expect_color(pixels: &[u8], x: u32, y: u32, expected: (u8, u8, u8, u8), what:
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "offscreen raster", ISize::new(600, 400), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
@@ -95,22 +103,19 @@ fn main() {
     // context group. Every rasterization is readback-verified; the latest
     // texture is composited over a magenta background, so on screen the
     // texture's transparent strip must show magenta (blending) and the shapes
-    // must stay intact (no garbage). Closing the window ends the loop.
+    // must stay intact (no garbage).
     let src = Rect::new(Point::new(0.0, 0.0), Size::new(TEX_W as f32, TEX_H as f32));
     let mut texture = texture;
     let mut frame: u64 = 0;
     let mut rasterizations: u64 = 0;
-    loop {
+    while frame < STRESS_FRAMES {
       frame += 1;
-      if frame % 30 == 0 {
+      if frame % RERASTER_EVERY == 0 {
         texture = ctx.render_display_list_to_texture(&dl, TEX_W, TEX_H, true).expect("offscreen re-rasterization");
         let pixels = ctx.read_texture(&texture, TEX_W, TEX_H).expect("texture readback");
         expect_color(&pixels, 160, 40, (0, 0, 255, 255), "re-raster background (blue)");
         expect_color(&pixels, 240, 40, (0, 0, 0, 0), "re-raster concave notch");
         rasterizations += 1;
-        if rasterizations % 10 == 0 {
-          println!("{rasterizations} rasterizations under load, all verified");
-        }
       }
       let mut b = DisplayListBuilder::new(None);
       let bg = Rect::new(Point::new(0.0, 0.0), Size::new(4096.0, 4096.0));
@@ -121,7 +126,8 @@ fn main() {
       if ctx.submit(window_dl, alloy::PresentDamage::Full, Vec::new(), std::time::Instant::now(), frame).is_err() {
         break;
       }
-      std::thread::sleep(std::time::Duration::from_millis(16));
+      std::thread::sleep(std::time::Duration::from_millis(FRAME_SLEEP_MS));
     }
+    println!("ok: {rasterizations} re-rasterizations under load, all verified");
   });
 }

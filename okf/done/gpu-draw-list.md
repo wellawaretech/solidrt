@@ -90,7 +90,7 @@ die with the target); the verbs re-export raw.
 - flux-types gui/gpu.d.ts (DrawId brand + docs), core gpu.ts
   (createDrawTarget wrapper + raw re-exports), docs/core.md ("Draw targets"
   section), lattice connection.rs (draws JSON, off-default conventions).
-- Examples: alloy/examples/draw_list.rs (headless assertions),
+- Examples: alloy/tests/draw_list.rs (headless assertions),
   packages/core/examples/gpu-draw-list.tsx.
 
 ## Stage 2 (DONE 2026-08-04): ordering verbs

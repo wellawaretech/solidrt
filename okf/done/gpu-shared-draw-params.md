@@ -23,7 +23,7 @@ before entries vs a write after), and the 3d scene's standard uniform set
 needs to publish `uCamPos` beside `uViewProj` whatever materials are
 attached. The typo guard moved up a layer: `shaderMaterial()` validates
 its vertex source at creation. Pixel-asserted in
-`alloy/examples/draw_list.rs` (stored-then-applies-later, arity-where-
+`alloy/tests/draw_list.rs` (stored-then-applies-later, arity-where-
 declared, strict fixed-target routing). `@solidrt/3d` now writes per-mesh `uModel` +
 target-shared `uViewProj`; the `shaderMaterial` vertex contract requires
 both. Introspection reports a draw target's shared params in the flat
@@ -36,7 +36,7 @@ the sampler graph (propagation and cycle rules unchanged, recorded under
 entry key 0 - draw ids start at 1), and the unit budget checks each entry's
 own bindings PLUS the applicable shared names at `setTargetTextures`,
 `addDraw`, and `setDrawTextures`, so overflow throws at the call site.
-Both halves are pixel-asserted headlessly in `alloy/examples/draw_list.rs`
+Both halves are pixel-asserted headlessly in `alloy/tests/draw_list.rs`
 (apply/override/partial-coverage, seed-then-add persistence, live
 dependency through a shared edge, self-bind and coverage guard rails).
 Still deferred: program-sorted draw ordering (separate optimization, as

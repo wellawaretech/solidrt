@@ -16,7 +16,7 @@
 //
 // The headless raster here refuses every raster, so no snapshot forms: the
 // held picture, its stale mark, the unfreeze that repaints it and the pixels
-// are the GL example's (alloy/examples/boundary_freeze.rs). A refused raster
+// are the GL test's (alloy/tests/boundary_freeze.rs). A refused raster
 // draws the snapshot inline, which makes the node not frozen
 // (Element::snapshot_inline); the stage stands in for a raster that drew a
 // texture, unless a case asks for the harness as it is (`Stage::inline`).
@@ -257,7 +257,7 @@ fn a_freeze_write_reports_its_damage_in_each_state() {
   // is Compose, so the node is painted and the warning can fire there. On a
   // snapshot boundary a freeze is Compose (the paint that takes the picture),
   // and so is an unfreeze where no stale snapshot is held (here none: the
-  // stale one is the GL example's, Paint). The value in force is none.
+  // stale one is the GL test's, Paint). The value in force is none.
   for mode in [None, Recording, Snapshot] {
     let mut el = View::default().with_layout();
     el.set_repaint_boundary(mode);
@@ -670,7 +670,7 @@ fn a_span_destroyed_under_a_frozen_node_moves_the_revision() {
 fn a_write_between_two_frozen_nodes_stops_at_the_nearer() {
   // tile (frozen) > mid > nested (frozen): a write on mid stops at the tile,
   // and the outer replays. The nested node is below the write: no walk
-  // reaches it (its validity is the GL example's).
+  // reaches it (its validity is the GL test's).
   let stage = Stage::new();
   let mut tree = build(Scene::default());
   tree.create_node(MID, View::default().with_layout());

@@ -117,7 +117,13 @@ impl AudioTrack {
       // Where this chunk lands in the sink: after everything queued now.
       let starts_at = self.sink.position_us() + self.sink.queued_us();
       if let Err(e) = self.sink.push(samples) {
-        log::warn!("[forge::video] {e}");
+        // The owner closed the sink (the player closed mid-push): the
+        // expected end of the audio, not a failure.
+        if self.sink.closed() {
+          log::debug!("[forge::video] {e}");
+        } else {
+          log::warn!("[forge::video] {e}");
+        }
         self.done = true;
         return;
       }

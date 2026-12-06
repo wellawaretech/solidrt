@@ -16,7 +16,7 @@
 //!     d-rect DR (x=10,y=10,w=50,h=50) magenta, itself a Snapshot boundary
 //!     (exercises the non-View paint-offset path).
 //!
-//! Run: cargo run --release -p alloy --example boundary_detached
+//! Run: cargo test -p alloy --test boundary_detached
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
@@ -150,7 +150,7 @@ const MAGENTA_PX: (u8, u8, u8, u8) = (255, 0, 255, 255);
 const EMPTY_PX: (u8, u8, u8, u8) = (0, 0, 0, 0);
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "boundary detached", ISize::new(600, 400), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

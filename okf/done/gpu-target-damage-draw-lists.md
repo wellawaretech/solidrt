@@ -121,7 +121,7 @@ All in alloy (`gpu/damage.rs`, `raster/dirt.rs`, `raster/targets.rs`
 
 ## Verified
 
-- `alloy/examples/target_damage.rs`: fifteen scenarios on the real GL
+- `alloy/tests/target_damage.rs`: fifteen scenarios on the real GL
   path, each run once as it is and once under the switch, the whole
   readback byte-identical after every step, with the facts and pixels
   inside and outside the damage asserted. The unit tests in

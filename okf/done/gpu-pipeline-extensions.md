@@ -89,7 +89,7 @@ The landed extensions, in the order demand arrived:
   `instanceBuffer` per entry/flat target and `instanceAttributes` on render
   pipelines. No matrix attribute formats (a mat4 is four vec4 columns, as
   in WebGPU) and no base instance (unchanged, ES 3.0). Probe-pinned in
-  alloy/examples/draw_instanced.rs (20 assertions incl. attributeless +
+  alloy/tests/draw_instanced.rs (20 assertions incl. attributeless +
   instanced and index + instance combined); gpu-instancing.tsx converted to
   records.
 - **Blending toggle.** Additive half DONE 2026-07-29: `blend: "add"`
@@ -109,7 +109,7 @@ The landed extensions, in the order demand arrived:
   displayed image is the y flip of GL window space. Chosen for the standard
   rig: a CCW-front mesh through a right-handed camera (looking down -z)
   with the usual y negation for display culls correctly with "back"
-  (probe-pinned in alloy/examples/draw_indexed.rs). Caveat learned live: a
+  (probe-pinned in alloy/tests/draw_indexed.rs). Caveat learned live: a
   left-handed DIY rig - camera looking toward +z without mirroring x, which
   gpu-pipeline.tsx originally did - mirrors the winding and shows the mesh
   interior; the fix is the rig, and the example now carries the textbook

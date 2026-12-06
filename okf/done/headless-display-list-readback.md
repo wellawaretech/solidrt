@@ -28,7 +28,7 @@ of the contract records and builds, and no more.
 So a claim about the picture has two places to go. A pure helper gets a
 unit test (`grid.rs`, a kind's method called by itself). Everything
 between the helper and the pixels gets a GL example
-(`alloy/examples/pixel_snap.rs`), which needs a GL context, is not a
+(`alloy/tests/pixel_snap.rs`), which needs a GL context, is not a
 `cargo test`, and which CI compiles (`cargo check --all-targets`) and does
 not run.
 

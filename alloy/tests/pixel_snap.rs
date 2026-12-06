@@ -31,7 +31,7 @@
 //!   a recording boundary holding a stroked box;
 //!   a snapshot boundary holding a stroked box.
 //!
-//! Run: cargo run -p alloy --example pixel_snap
+//! Run: cargo test -p alloy --test pixel_snap
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, DrawStyle, ISize};
@@ -316,7 +316,7 @@ fn inked_rows(pixels: &[u8], w: u32) -> Vec<u32> {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "pixel snap", ISize::new(600, 450), alloy::Mode::Run);
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {

@@ -112,7 +112,7 @@ re-rasters at 2.0 when the scale has held.
   and no boundary origin in it is rounded. The title's letters under it end
   their motion where the motion put them: the frame-by-frame read has no
   step on any frame, the settling frames included.
-- `alloy/examples/pixel_snap.rs` still holds, asserts a nested fractional
+- `alloy/tests/pixel_snap.rs` still holds, asserts a nested fractional
   box landing on its single-rounded pixel, and asserts no partial pixel for
   a `d-rect` that fills a view at a fractional position.
 
@@ -316,7 +316,7 @@ rest scale.
   correction, and pixel tests need re-reading with that in mind. A
   statically translated box can land up to 1 device px from its ideal
   position instead of 0.5: the translation and the box each round once.
-- `alloy/examples/pixel_snap.rs` has laid-out rects only, so it passes
+- `alloy/tests/pixel_snap.rs` has laid-out rects only, so it passes
   while every detached background is off the grid. The `d-rect` case in
   Done looks like is what guards the box offset.
 - `alloy/src/tests/text_motion.rs` pins "headed down, keep and minify". It

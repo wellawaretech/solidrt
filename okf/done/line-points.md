@@ -11,10 +11,9 @@ created: 2026-08-27
 The only way to draw a polyline today is a `path` with a `d` string. For
 geometry that changes every frame (a chart trace, a drawn stroke, a projected
 wireframe) that means formatting thousands of numbers into an SVG string in JS
-and having the runtime parse them back, per frame. The external report
-[velvet-acre](../feedback/velvet-acre.md) item 4 measured exactly this
-(~4,000 numbers per frame) and asked for a numeric points primitive between
-`d-line` and `d-path`. The line-vs-path decision
+and having the runtime parse them back, per frame: a live trace easily
+reaches ~4,000 numbers per frame. What is missing is a numeric points
+primitive between `d-line` and `d-path`. The line-vs-path decision
 ([line-layout-endpoints](line-layout-endpoints.md)) already recorded
 "a polyline points array - the numbers-not-string middle ground" as line's
 natural growth direction, to be opened when a design asks. This is that item.

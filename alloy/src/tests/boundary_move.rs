@@ -7,7 +7,7 @@
 // a layout write and clears its own cache, as any layout write does. Read
 // through PaintStats, the frame damage and the ops the walk drew
 // (`DisplayList::ops`, `renderer::oplog::placed`). The snapshot half needs
-// GL rasters: alloy/examples/boundary_layout_move.rs.
+// GL rasters: alloy/tests/boundary_layout_move.rs.
 use crate::renderer::oplog::{placed, Op};
 use crate::renderer::prelude::*;
 use crate::renderer::{Color, DisplayList, DisplayListBuilder, DrawStyle, Rect};

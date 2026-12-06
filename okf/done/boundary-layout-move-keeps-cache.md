@@ -87,7 +87,7 @@ the repaint covers the parent.
 
 Tests: `alloy/src/tests/boundary_move.rs`, the clip test in
 `alloy/src/tests/composite.rs`, and the GL example
-`alloy/examples/boundary_layout_move.rs`.
+`alloy/tests/boundary_layout_move.rs`.
 
 ## Involves
 

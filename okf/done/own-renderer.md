@@ -496,7 +496,7 @@ path of its own beside the renderer's.
 **In alloy (step 3).** `kinds/path.rs` drops its own lyon builder and
 reads the geometry from the drawn path (`Path::geometry()`): bounds,
 stroke shape, dash pieces and the hit test over the one path. The raster
-stats carry the two new counts. `alloy/examples/path_mesh.rs` on the real
+stats carry the two new counts. `alloy/tests/path_mesh.rs` on the real
 GL path: a nonzero and an even-odd star, a stroke's miter tip against a
 bevel, round caps, a dashed curve, a gradient rect against CPU-evaluated
 expected colors, a gradient and an image-filled path, each under a rect
@@ -1022,7 +1022,7 @@ where `a` and `b` are two PNGs or two `sol render` output directories
 - The 1/255 rounding class: anvil writes 0.5 from a highp float and the
   driver's unorm8 conversion rounds the 127.5 tie down to 127, where
   Impeller produced 128. It shows in 13 pixels of text-flow and fails
-  the strict precheck of `alloy/examples/texture_paint.rs` (a white rect
+  the strict precheck of `alloy/tests/texture_paint.rs` (a white rect
   at alpha 0.5); that example's other cases pass under anvil except the
   plus blend mode (stage 6). Stage 7's parity pass decides its
   tolerance.
@@ -1037,7 +1037,7 @@ where `a` and `b` are two PNGs or two `sol render` output directories
 - `packages/cli/runtime/runtime.mk` keeps the armv7
   `BINDGEN_EXTRA_CLANG_ARGS` variables: rquickjs-sys runs bindgen for any
   non-host target, so they were never Impeller's alone.
-- `alloy/examples/pixel_snap.rs` passes its coverage assertions under
+- `alloy/tests/pixel_snap.rs` passes its coverage assertions under
   anvil; its snapshot re-make count at 1.5x fails identically on main, a
   stale expectation of the example.
 
@@ -1046,7 +1046,7 @@ where `a` and `b` are two PNGs or two `sol render` output directories
 A rounded rect is its own kind in the shape program (`KIND_ROUNDED_RECT`
 in `alloy/src/renderer/anvil/walk.rs`): fill and stroke band are both
 analytic over the per-quadrant rounded-box distance, and the plain rect
-keeps its exact on-grid path, which `alloy/examples/pixel_snap.rs`
+keeps its exact on-grid path, which `alloy/tests/pixel_snap.rs`
 checks. The quad is padded one local pixel past the edge
 (`ROUNDED_QUAD_PAD`) so a straight run is not attenuated by MSAA and the
 ramp both. Radii are circular, in CSS order, clamped at record time as
@@ -1127,7 +1127,7 @@ premultiplied in the fragment stage, the glyph pass's five coverage
 modes and the gradient ramp (four tile modes) ported, the ramp texture
 on a second unit rewritten per gradient batch. Batches key on the atlas,
 the policy and the gradient; a gradient run is its own batch.
-`alloy/examples/glyph_run.rs` draws a word through it and matches the
+`alloy/tests/glyph_run.rs` draws a word through it and matches the
 old glyph pass within 3 levels per channel in every mode. A glyph's
 alpha multiplies the rounded clip's coverage (a texel under a stencil
 clip scales by the sample fraction), where a shape composes with the
@@ -1447,7 +1447,7 @@ design above:
 - Sampler objects are per (filter, wrap), created on first use; a paint
   batch binds its inputs on units 0.. and the gradient ramp is rebound
   after it when the frame has glyph runs.
-- `alloy/examples/paint_shader.rs`: the direct draw equals the same
+- `alloy/tests/paint_shader.rs`: the direct draw equals the same
   source through a shader texture at 128x128 with a largest channel
   difference of 0, and the rect clip, the rounded clip, a 45 degree
   rotation and the retained list behave.
@@ -1560,10 +1560,10 @@ commit. What the implementation settled beyond the design above:
 - A tessellation error, and a path that yields no triangle, are cached
   as an empty mesh: the tessellator is deterministic, so the costly case
   is not repeated every frame; the miss flag still counts the run.
-- The GL examples are two: `alloy/examples/gradient_fill.rs` (eight
+- The GL examples are two: `alloy/tests/gradient_fill.rs` (eight
   gradient cases against CPU-evaluated colors, the line case starting
   inside the target so a frame-space evaluation would fail it) and
-  `alloy/examples/path_mesh.rs` (both fill rules, the miter tip against a
+  `alloy/tests/path_mesh.rs` (both fill rules, the miter tip against a
   bevel and a round join, the three caps, a dashed curve, gradient and
   image fills under a rect clip, a rounded clip and a rotation, a
   stroke-and-fill star, and the cache's 1/0/1 tessellations across a

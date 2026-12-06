@@ -23,8 +23,8 @@ two bullets are done (the first was already in place), the hot-path bullet
 stays deliberately unpicked; item 5 shipped first as the safety net; item 6's
 parity automation is already a candidate in
 [release-readiness-checks](../backlog/release-readiness-checks.md). Verified three ways:
-`alloy/examples/pipeline_blend.rs` (fused + split paths pixel-match,
-headless), `alloy/examples/shader_uniforms.rs` (typed dispatch + params
+`alloy/tests/pipeline_blend.rs` (fused + split paths pixel-match,
+headless), `alloy/tests/shader_uniforms.rs` (typed dispatch + params
 merge), and `flux/examples/gpu_split.rs` (the whole JS surface end to end,
 including the boundary throws). What shipped, per layer:
 
@@ -135,7 +135,7 @@ signatures instead of growing them.
 - **`last_params` should merge, not replace.** DONE (was already in place by
   the time this item was picked up: `ShaderTexture::merge_params` folds
   updates by name, and it is `last_params`' only writer). The merge contract
-  is now asserted headlessly by `alloy/examples/shader_uniforms.rs`.
+  is now asserted headlessly by `alloy/tests/shader_uniforms.rs`.
 - **Parse the vocabulary at the JS boundary.** `blend`, `topology` and
   attribute formats all cross as strings and are parsed on the raster thread,
   so `blend: "addd"` fails through an RPC reply instead of at the
@@ -154,10 +154,10 @@ signatures instead of growing them.
 DONE (2026-07-30). Two self-asserting examples in the `texture_paint.rs`
 mold, both run-verified:
 
-- `alloy/examples/pipeline_blend.rs`: two overlapping additive splats;
+- `alloy/tests/pipeline_blend.rs`: two overlapping additive splats;
   asserts the overlap pixel is the sum of both (brighter than either alone),
   the "none" control overwrites, and background pixels carry the clear color.
-- `alloy/examples/shader_uniforms.rs`: four bands pinning the full typed
+- `alloy/tests/shader_uniforms.rs`: four bands pinning the full typed
   dispatch table (float and int scalars, vec2/vec3/vec4, mat4 in column-major
   order - the rotation matrix catches a transposed upload), plus a partial
   params update asserting merge-by-name semantics.

@@ -13,8 +13,8 @@
 //! keeps its last raster while off and past the release.
 //!
 //! An `antialias` write (Element::set_antialias) on a snapshot boundary
-//! re-renders it in place, and the oval's edge is blended with antialiasing
-//! and hard without; written while off it marks the kept snapshot stale, so
+//! re-renders it in place, and the triangle's diagonal is blended with
+//! antialiasing and hard without; written while off it marks the kept snapshot stale, so
 //! the switch back re-renders once without antialiasing; on a view that is
 //! no snapshot boundary and holds none it damages and repaints nothing.
 //!
@@ -24,21 +24,21 @@
 //! a Recording boundary filling it >] tile (the boundary switched,
 //! absolute) > fill (a detached rect filling it, blue), and in some cases a
 //! texture element at the tile's top-left, or a boundary shader on the tile
-//! that mixes the source with magenta by a uniform, or a red oval (a
-//! detached oval filling it) over the fill, whose curved edge shows how the
-//! raster was antialiased.
+//! that mixes the source with magenta by a uniform, or a red triangle (a
+//! detached path over the tile's top-left half) over the fill, whose
+//! diagonal shows how the raster was antialiased.
 //!
 //! Counters are (reused, rerendered, rasterized, deferred) snapshots and
 //! (recorded, reused) Recording boundaries. Every case sets the snapshot
 //! raster budget itself (none), never the default.
 //!
-//! Run: cargo run -p alloy --example boundary_switch
+//! Run: cargo test -p alloy --test boundary_switch
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
 use alloy::rendertree::composite::{paint_phase, PaintStats};
 use alloy::rendertree::{
-  BoundaryMode, Damage, ElementKind, FrameDamage, OriginCoord, Oval, PaintCache, PlatformContext, Rectangle,
+  BoundaryMode, Damage, ElementKind, FrameDamage, OriginCoord, PaintCache, Path, PlatformContext, Rectangle,
   RenderTree, Texture, View, Window,
 };
 use alloy::{NodeShader, ParamValue, SamplerState, ShaderStage, TextureFormat};
@@ -92,7 +92,7 @@ const OUTER: u64 = 3;
 const TILE: u64 = 4;
 const FILL: u64 = 5;
 const TEX: u64 = 6;
-const OVAL: u64 = 7;
+const TRIANGLE: u64 = 7;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
@@ -301,8 +301,8 @@ struct Scene {
   texture: Option<u64>,
   // A boundary shader over this program.
   shader: Option<u64>,
-  // A red oval filling the tile, over the fill.
-  oval: bool,
+  // A red triangle over the tile's top-left half, over the fill.
+  triangle: bool,
 }
 
 fn mix_shader(program: u64, amount: f32) -> NodeShader {
@@ -355,10 +355,15 @@ fn build(display_scale: f32, scene: &Scene) -> RenderTree {
   if let Some(program) = scene.shader {
     write_view(&mut tree, TILE, |v| v.set_shader(Some(mix_shader(program, 0.0))));
   }
-  if scene.oval {
-    tree.create_node(OVAL, Oval::default().no_layout());
-    tree.insert_node(TILE, OVAL, None).expect("insert");
-    write_color(&mut tree, OVAL, RED);
+  if scene.triangle {
+    // The tile's top-left half: the diagonal is a tessellated edge, which
+    // only the multisampled raster blends (anvil gives ovals and rounded
+    // corners analytic coverage, antialiased either way).
+    let mut path = Path::default();
+    path.set_d(format!("M0 0 L{w} 0 L0 {h} Z", w = logical(TILE_W), h = logical(TILE_H)));
+    tree.create_node(TRIANGLE, path.no_layout());
+    tree.insert_node(TILE, TRIANGLE, None).expect("insert");
+    write_color(&mut tree, TRIANGLE, RED);
   }
   switch(&mut tree, BoundaryMode::Snapshot);
   tree
@@ -747,8 +752,8 @@ fn vended_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<String>) 
   case.finish(all);
 }
 
-// The tile's pixels that are neither the oval's red nor the fill's blue:
-// the oval's edge pixels a multisampled raster blends.
+// The tile's pixels that are neither the triangle's red nor the fill's
+// blue: the diagonal's pixels a multisampled raster blends.
 fn blended(f: &Frame) -> usize {
   let rows = TILE_TOP as u32..(TILE_TOP + TILE_H) as u32;
   rows
@@ -761,15 +766,15 @@ fn blended(f: &Frame) -> usize {
 }
 
 // An antialias write on a snapshot boundary keeps the storage and changes
-// the raster: Paint, one re-render in place (no new texture), and the oval's
-// blended edge goes hard; written back, the antialiased picture again.
+// the raster: Paint, one re-render in place (no new texture), and the
+// triangle's blended diagonal goes hard; written back, the antialiased picture again.
 fn antialias_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<String>) {
   let mut case = Case::new(format!("an antialias write re-renders a snapshot in place, at {display_scale}x"));
   let platform = platform_at(display_scale);
-  let mut tree = build(display_scale, &Scene { oval: true, ..Scene::default() });
+  let mut tree = build(display_scale, &Scene { triangle: true, ..Scene::default() });
   let soft = rastered(&mut case, &mut tree, &platform, ctx, false);
   let edge = blended(&soft);
-  case.expect(edge > 0, || "antialiased, the oval's edge has no blended pixel".to_string());
+  case.expect(edge > 0, || "antialiased, the triangle's diagonal has no blended pixel".to_string());
   let damage = write_antialias(&mut tree, TILE, false);
   case.expect(damage == Damage::Paint, || format!("the write reported {damage:?}, expected Paint"));
   case.expect(kept(&tree) == Some(false), || format!("the write marks the snapshot stale: {:?}", kept(&tree)));
@@ -798,11 +803,11 @@ fn off_antialias_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<St
     "an antialias write while off re-renders once without antialiasing at the switch back, at {display_scale}x"
   ));
   let platform = platform_at(display_scale);
-  let mut reference = build(display_scale, &Scene { oval: true, ..Scene::default() });
+  let mut reference = build(display_scale, &Scene { triangle: true, ..Scene::default() });
   write_antialias(&mut reference, TILE, false);
   let hard = frame(&mut reference, &platform, ctx);
   case.counts("the reference without", &hard, RASTERIZED);
-  let mut tree = build(display_scale, &Scene { oval: true, ..Scene::default() });
+  let mut tree = build(display_scale, &Scene { triangle: true, ..Scene::default() });
   let soft = rastered(&mut case, &mut tree, &platform, ctx, false);
   case.expect(differs(&hard, &soft).is_some(), || "the reference shows the antialiased picture".to_string());
   switch(&mut tree, BoundaryMode::None);
@@ -830,7 +835,7 @@ fn off_antialias_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<St
 fn inert_antialias_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<String>) {
   let mut case = Case::new(format!("an antialias write off a snapshot repaints nothing, at {display_scale}x"));
   let platform = platform_at(display_scale);
-  let mut tree = build(display_scale, &Scene { outer: true, oval: true, ..Scene::default() });
+  let mut tree = build(display_scale, &Scene { outer: true, triangle: true, ..Scene::default() });
   let before = rastered(&mut case, &mut tree, &platform, ctx, true);
   for (name, id) in [("the holder", HOLDER), ("the outer recording", OUTER)] {
     let revision = tree.revision();
@@ -860,7 +865,7 @@ fn mix_program(ctx: &alloy::Context) -> u64 {
 }
 
 fn main() {
-  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: false })
+  let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(platform, "boundary switch", ISize::new(600, 450), alloy::Mode::Run);
   app.run(|ctx, _cmd_tx, _event_rx| {

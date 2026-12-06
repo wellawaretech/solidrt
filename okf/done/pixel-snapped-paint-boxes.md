@@ -72,7 +72,7 @@ transform nothing snaps: there is no grid to land on.
 
 Verified: the unit tests (`src/tests/grid.rs`, the walk test in
 `src/tests/composite.rs`), the boundary and capture examples unchanged,
-and `alloy/examples/pixel_snap.rs`: a scene of dividers and stroked
+and `alloy/tests/pixel_snap.rs`: a scene of dividers and stroked
 boxes at fractional rows, under a 0.3 scroll, a 0.5 translate, a
 recording and a snapshot boundary, rendered at 1x and 1.5x, holds no
 partially covered pixel at all, and a cache-hit frame equals the frame

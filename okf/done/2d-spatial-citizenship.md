@@ -203,7 +203,7 @@ one buffer per slot (WebGPU's vertex-buffer-layout model):
   `instance_buffer_ids` list; attributes carry `slot`; the go connection
   emits `instanceBuffer` (single) / `instanceBuffers` (plural) and
   `slot` only off default.
-- Verified: alloy/examples/draw_instanced.rs grew a two-slot section
+- Verified: alloy/tests/draw_instanced.rs grew a two-slot section
   (split fetch, tightest-slot derivation, slot-1 write re-renders, full
   swap, density + missing-slot errors) - all pass on real GL; flux
   gpu_split.rs likewise (slot render + both-keys / gap throws),

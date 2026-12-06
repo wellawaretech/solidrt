@@ -6,7 +6,7 @@
 //! Headless: the walk's counters, the tree's own answers, and what the walk
 //! drew, read back from the frame's display list (`DisplayList::ops` and
 //! `renderer::oplog::placed`, test builds only): a rect's stroke width and
-//! its device edges. No pixels (the pixels are alloy/examples/pixel_snap.rs
+//! its device edges. No pixels (the pixels are alloy/tests/pixel_snap.rs
 //! and the core app tests).
 use crate::renderer::oplog::{placed, Op, Placed};
 use crate::renderer::prelude::*;
