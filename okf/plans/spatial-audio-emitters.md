@@ -47,7 +47,8 @@ per target), so a listener needs a view source beside a node source.
   and cutoff and hands the writer what changed past an epsilon. A still
   scene writes nothing; twenty karts write twenty placements a frame.
   `/stats audioSpatialWrites` is the figure.
-- **The mixer** (`alloy/src/audio/engine.rs`): `spatial_gain` and
+- **The mixer** (`forge/src/audio/mixer/engine.rs`, moved from alloy
+  with the mixer, okf/done/mixer-and-barcode-to-forge.md): `spatial_gain` and
   `spatial_rate` ramps UNDER the voice's own gain and rate (setGain on a
   placed voice keeps meaning "how loud is this thing"), the pan through
   the existing ramp, and a per-voice RBJ low-pass (Butterworth Q,
@@ -68,7 +69,7 @@ per target), so a listener needs a view source beside a node source.
 - Tests: `alloy/src/tests/spatial_emitters.rs` (the laws against closed
   forms, the writes-only-on-change rule, the velocity tail and the
   teleport rule, node and view listeners, occlusion composition and
-  release, every release path, validation), `alloy/src/tests/audio.rs`
+  release, every release path, validation), `forge/src/tests/mixer.rs`
   (the spatial layers under the voice's own, the filter), the app tests
   `packages/core/tests/audio.test.tsx` and `packages/3d/tests/sound.test.tsx`,
   and `probes/spatial-audio-probe.tsx` (twenty karts circling a wall).

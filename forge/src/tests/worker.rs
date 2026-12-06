@@ -11,9 +11,12 @@ use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "http")]
 use tokio::sync::Notify;
 
+#[cfg(feature = "http")]
 use super::reader::stalling;
+#[cfg(feature = "http")]
 use super::source::serve;
 use super::video::{FakeSink, FakeSinkState};
 use crate::source::Source;
@@ -71,6 +74,7 @@ fn av_path() -> String {
 }
 
 // 4 s with audio, several GOPs: the streaming fixture.
+#[cfg(feature = "http")]
 fn gop_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_gop.webm").to_string()
 }
@@ -564,6 +568,7 @@ fn the_first_frame_waits_for_an_audio_packet_still_on_its_way() {
   assert!(audio.as_ref().expect("the track").ended());
 }
 
+#[cfg(feature = "http")]
 #[test]
 fn buffering_starts_on_a_stall_and_ends_when_the_source_resumes() {
   let data = Arc::new(std::fs::read(gop_path()).expect("read fixture"));

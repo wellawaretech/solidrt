@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "http")]
 use super::source::serve;
 use crate::source::Source;
 use crate::video::reader::Reader;
@@ -27,6 +28,7 @@ fn kf_path() -> String {
 }
 
 // 4 s with audio, several GOPs: the streaming fixture.
+#[cfg(feature = "http")]
 fn gop_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_gop.webm").to_string()
 }
@@ -143,7 +145,7 @@ fn a_seek_while_paused_flushes_the_sink_and_pushes_the_target_frame_once() {
   assert_eq!(frames[2].0, target + 2 * FRAME_US);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(feature = "http", not(target_os = "android")))]
 #[test]
 fn a_url_source_plays_through_the_reader() {
   let data = Arc::new(std::fs::read(gop_path()).expect("read fixture"));

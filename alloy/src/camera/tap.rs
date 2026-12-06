@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// One upright camera frame: RGBA8, tightly packed rows top to bottom, the
-/// layout `read_texture` and `barcode::scan_rgba` use. What the viewfinder
+/// layout `read_texture` and forge's `barcode::scan_rgba` use. What the viewfinder
 /// shows: rotated upright, not mirrored, at the open size.
 pub struct CameraFrame {
   /// Increases by one per frame the camera produced; a gap is a dropped

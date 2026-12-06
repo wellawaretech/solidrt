@@ -495,6 +495,12 @@ Shaped, not started.
   such minimum and React Native layouts never need the escape. Decide which
   default solidrt wants, with the text and scroll contracts measured against
   it.
+- **[Play sound from headless flux](backlog/flux-audio-headless.md)** [2026-12-06]
+  The mixer is forge's now (okf/done/mixer-and-barcode-to-forge.md), but
+  flux:audio is still a gui module in alloy_plugins/, so a headless flux
+  script cannot play a clip, a bus or a fade; move it to forge_plugins/ behind
+  a flux `audio` feature and keep only the scene half (attach, detach, the
+  emitter option, createListener) on the gui side.
 - **[Honor binary and text import attributes in flux's module loader](backlog/flux-import-attributes.md)** [2026-10-14]
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
@@ -2650,6 +2656,12 @@ Finished, kept for the reasoning.
   resting; a bounded ring per session, filled from SDL's put callback, read by
   cursor from any thread (JS, a module's worker, the speech recognizer), keyed
   by a session id the app passes, with a test source under sol test.
+- **[Move the audio mixer and barcode decoding from alloy to forge](done/mixer-and-barcode-to-forge.md)** [2026-12-06]
+  The last of alloy's migration (okf/design/platform-layering.md) - the mixer
+  to forge::audio::mixer, which opens ore's playback device itself, and
+  barcode.rs to forge::barcode behind a `barcode` feature - with no alloy ->
+  forge dependency: the halves meet on plain values in flux, which keeps one
+  mixer per JS thread.
 - **[Pause and time-scale the spatial core's motion](done/native-motion-time-scale.md)** [2026-10-10]
   An app cannot pause the motion the spatial core runs - node transitions with
   their delays, enters, exits and stagger, morph weight tracks, clip players -

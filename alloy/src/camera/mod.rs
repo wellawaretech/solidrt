@@ -107,9 +107,6 @@ struct Session {
   /// The newest frame seq the UI side has acted on (texture created or
   /// content noted).
   noted_seq: u64,
-  /// The QR scanner over the tap, shared with its thread; None for a
-  /// session opened without scan.
-  scanner: Option<Arc<crate::barcode::StreamScanner>>,
 }
 
 /// How long a session may sit `Pending` before it is failed and the device
@@ -132,9 +129,9 @@ const INIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Session {
   /// Release the device and end the session's threads: close the tap (every
-  /// waiter wakes with `Closed`, the scanner ends on its own) and join the
-  /// producer, which closes the device on its way out; a device the producer
-  /// never took is closed here. A deferred open that never got one has
+  /// waiter wakes with `Closed`, so a consumer's thread ends on its own) and
+  /// join the producer, which closes the device on its way out; a device the
+  /// producer never took is closed here. A deferred open that never got one has
   /// nothing to close. Idempotent.
   fn stop(&mut self) {
     self.tap.close();
@@ -251,7 +248,6 @@ impl crate::context::Context {
     device: Option<u32>,
     facing: Option<ore::camera::Facing>,
     size: Option<(u32, u32)>,
-    scan_qr: bool,
   ) -> Result<u64, String> {
     let still = self.cameras.still.borrow().clone();
     let (camera, request, producer) = match still {
@@ -275,7 +271,6 @@ impl crate::context::Context {
     if let Some(still) = &still {
       tap.publish(0, still.width, still.height, still.pixels.clone());
     }
-    let scanner = scan_qr.then(|| crate::barcode::spawn_stream_scanner(tap.clone()));
     self.cameras.sessions.borrow_mut().insert(
       sid,
       Session {
@@ -288,33 +283,19 @@ impl crate::context::Context {
         tap,
         producer,
         noted_seq: 0,
-        scanner,
       },
     );
     Ok(sid)
   }
 
-  /// Drain the QR payloads decoded since the last call.
-  pub fn take_camera_barcodes(&self, sid: u64) -> Vec<String> {
-    let sessions = self.cameras.sessions.borrow();
-    match sessions.get(&sid).and_then(|session| session.scanner.as_ref()) {
-      Some(scanner) => scanner.take(),
-      None => Vec::new(),
-    }
-  }
-
-  /// Whether the scanning session `sid` holds a frame its scanner has not
-  /// examined yet, so a payload may still be on its way: what a settle
-  /// waits on. None for a closed session or one opened without scan.
-  pub fn camera_scan_pending(&self, sid: u64) -> Option<bool> {
-    let sessions = self.cameras.sessions.borrow();
-    let session = sessions.get(&sid)?;
-    let scanner = session.scanner.as_ref()?;
-    Some(scanner.pending(&session.tap))
-  }
-
   pub fn camera_status(&self, sid: u64) -> Option<CameraStatus> {
     self.cameras.sessions.borrow().get(&sid).map(|s| s.status.clone())
+  }
+
+  /// The tap of the open session `sid`; None for a closed session. Usable
+  /// from any thread; it reports `Closed` once the session closes.
+  pub fn camera_session_tap(&self, sid: u64) -> Option<FrameTap> {
+    self.cameras.sessions.borrow().get(&sid).map(|s| s.tap.clone())
   }
 
   /// A tap on the open camera streaming into `texture_id` (the id JS holds

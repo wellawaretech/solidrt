@@ -5,7 +5,6 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
-use crate::audio::AudioRegistry;
 use crate::camera::CameraRegistry;
 use crate::gpu::{
   AttributeTable, DirtySet, GpuLimits, GpuResources, ShaderStage, TextureRegistry, UniformTable, WriteLeases,
@@ -29,6 +28,7 @@ mod window_tap;
 
 pub use capture::{CaptureDone, CaptureInfo};
 pub use paint_shader::{PaintShaderEntry, PaintShaderRegistry};
+pub use spatial::EmitterWrite;
 pub use texture::YuvFrameSink;
 
 #[cfg(test)]
@@ -155,7 +155,6 @@ pub struct Context {
   limits: Cell<Option<GpuLimits>>,
   pub(crate) cameras: CameraRegistry,
   pub(crate) microphones: MicrophoneRegistry,
-  pub(crate) audio: AudioRegistry,
   // Open window taps' id allocation (see context/window_tap.rs).
   window_taps: window_tap::WindowTapRegistry,
   // On-demand node captures (captureSnapshot, dev-server snapshot). Requests are
@@ -257,7 +256,6 @@ impl Context {
       limits: Cell::new(None),
       cameras: CameraRegistry::default(),
       microphones: MicrophoneRegistry::default(),
-      audio: AudioRegistry::default(),
       window_taps: window_tap::WindowTapRegistry::default(),
       capture_requests: RefCell::new(HashMap::new()),
       capture_ready: RefCell::new(Vec::new()),

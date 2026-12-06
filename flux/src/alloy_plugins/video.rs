@@ -49,6 +49,7 @@ use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promise;
 use rquickjs::{Class, Ctx, Exception, Function, JsLifetime, Object, Value};
 
+use super::audio::mixer;
 use crate::plugins::marshal::{bool_opt, OptArg};
 use crate::plugins::seekable::{SeekableOpener, SeekableSource};
 use crate::standards_plugins::abort::AbortSignal;
@@ -89,9 +90,9 @@ enum Kind {
   Plane,
 }
 
-// alloy's cross-thread PCM sink handle under forge's audio sink contract:
-// pure forwarding, the marshalling between the two crates.
-struct SinkAdapter(alloy::audio::PcmSinkHandle);
+// The mixer's cross-thread PCM sink handle under video's audio sink
+// contract: pure forwarding between the two forge modules.
+struct SinkAdapter(forge::audio::mixer::PcmSinkHandle);
 
 impl forge::video::AudioSink for SinkAdapter {
   fn push(&mut self, samples: &[f32]) -> Result<(), String> {
@@ -148,36 +149,30 @@ impl forge::video::FrameSink for FrameSinkAdapter {
 // under forge's contract, with the app's output delay, None when the stream has no audio or no output
 // device could be opened (the video then plays silent rather than
 // failing). A `silenced` sink starts at gain 0 (see `Entry::silenced`).
-fn open_sink(
-  gui: &super::Gui,
-  info: &MediaInfo,
-  bus: Option<&str>,
-  delay_us: i64,
-  silenced: bool,
-) -> (Option<u64>, Option<AudioOutput>) {
+fn open_sink(info: &MediaInfo, bus: Option<&str>, delay_us: i64, silenced: bool) -> (Option<u64>, Option<AudioOutput>) {
   let Some(audio) = info.audio.as_ref() else {
     return (None, None);
   };
-  let sink = match gui.alloy.create_pcm_sink(audio.sample_rate, audio.channels, bus) {
+  let sink = match mixer().create_pcm_sink(audio.sample_rate, audio.channels, bus) {
     Ok(sink) => sink,
     Err(e) => {
       log::warn!("[video] no audio sink, playing silent: {e}");
       return (None, None);
     }
   };
-  if let Err(e) = gui.alloy.set_pcm_sink_paused(sink, true) {
+  if let Err(e) = mixer().set_pcm_sink_paused(sink, true) {
     log::warn!("[video] {e}");
   }
   if silenced {
-    if let Err(e) = gui.alloy.set_pcm_sink_gain(sink, 0.0, 0.0) {
+    if let Err(e) = mixer().set_pcm_sink_gain(sink, 0.0, 0.0) {
       log::warn!("[video] {e}");
     }
   }
-  match gui.alloy.pcm_sink_handle(sink) {
+  match mixer().pcm_sink_handle(sink) {
     Ok(handle) => (Some(sink), Some(AudioOutput { sink: Box::new(SinkAdapter(handle)), delay_us })),
     Err(e) => {
       log::warn!("[video] no audio sink handle, playing silent: {e}");
-      gui.alloy.destroy_pcm_sink(sink);
+      mixer().destroy_pcm_sink(sink);
       (None, None)
     }
   }
@@ -231,7 +226,7 @@ fn close_entry(gui: &super::Gui, entry: Entry) -> Arc<Shared> {
     Kind::Plane => {}
   }
   if let Some(sink) = sink {
-    gui.alloy.destroy_pcm_sink(sink);
+    mixer().destroy_pcm_sink(sink);
   }
   shared
 }
@@ -608,7 +603,7 @@ fn build_player<'js>(
 ) -> Result<Object<'js>, StreamError> {
   let gui = &state.0.gui;
   let silenced = alloy::clock::stepped();
-  let (sink, audio) = open_sink(gui, &info, bus.as_deref(), audio_delay_us, silenced);
+  let (sink, audio) = open_sink(&info, bus.as_deref(), audio_delay_us, silenced);
   let has_audio = sink.is_some();
   let opened = match present {
     Present::Texture => open_texture_player(gui, reader, &info, audio, &label),
@@ -618,7 +613,7 @@ fn build_player<'js>(
     Ok(opened) => opened,
     Err(e) => {
       if let Some(sink) = sink {
-        gui.alloy.destroy_pcm_sink(sink);
+        mixer().destroy_pcm_sink(sink);
       }
       return Err(e);
     }
@@ -809,12 +804,7 @@ fn set_gain_impl<'js>(ctx: Ctx<'js>, id: u64, gain: f32, options: OptArg<Object<
     return Err(Exception::throw_type(&ctx, "setGain: rampMs must be a finite number >= 0"));
   }
   let Some(Some(sink)) = with_entry(&ctx, id, |e| e.sink.filter(|_| !e.silenced)) else { return Ok(()) };
-  state(&ctx)
-    .0
-    .gui
-    .alloy
-    .set_pcm_sink_gain(sink, gain, ramp_ms)
-    .map_err(|e| Exception::throw_message(&ctx, &format!("setGain: {e}")))
+  mixer().set_pcm_sink_gain(sink, gain, ramp_ms).map_err(|e| Exception::throw_message(&ctx, &format!("setGain: {e}")))
 }
 
 // Run `f` on the entry `id`, None once closed (a late call on a closed

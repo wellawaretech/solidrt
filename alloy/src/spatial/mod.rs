@@ -34,7 +34,7 @@ pub use bvh::{ray_box_distance, Box3};
 pub use collide::{Impact, Overlap, Volume};
 pub use emitters::{
   DistanceModel, EmitterOutput, EmitterParams, EmitterRamp, EmitterSource, EmitterStats, ListenerId, ListenerSource,
-  SPEED_OF_SOUND,
+  OPEN_CUTOFF_HZ, SPEED_OF_SOUND,
 };
 pub use ik::{
   ChainMethod, ChainSpec, FeetSpec, IkId, IkLimit, IkPoint, IkSolverSpec, IkTarget, IkTick, IkUp, LegSpec, LookAtBone,

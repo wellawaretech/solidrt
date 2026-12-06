@@ -5,7 +5,7 @@
 //!
 //! Every device is SDL's audio subsystem, reached through `sdl3::sys`: the
 //! sdl3 crate's safe `AudioSubsystem` is !Send and main-thread-bound, while
-//! the mixer and capture sessions live on the UI thread. SDL's stream calls
+//! forge's mixer and the capture sessions live on the JS thread. SDL's stream calls
 //! are thread-safe, so every type here is `Send` and callable from any one
 //! thread at a time. The callbacks run on SDL's audio thread; a panic in one
 //! is caught and logged, never unwound into SDL.

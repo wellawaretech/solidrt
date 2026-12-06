@@ -3,6 +3,7 @@
 //! `forge` holds the portable capabilities, the same code on every
 //! platform: the HTTP server core, the engine-free halves of sqlite/p2p/
 //! subprocess/fetch/fs/path/process/events/websocket, the decoders, the
+//! audio mixer (which opens ore's playback device), barcode decoding, the
 //! shared byte-stream primitive, and the logging sink. What reaches the OS
 //! or SDL (anything per platform, any `cfg(target_os)`) is ore's, the OS
 //! layer; forge calls ore where a capability touches the OS. The OS code
@@ -17,6 +18,8 @@
 
 #[cfg(feature = "audio")]
 pub mod audio;
+#[cfg(feature = "barcode")]
+pub mod barcode;
 #[cfg(feature = "http")]
 pub mod cache;
 pub mod compression;

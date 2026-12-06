@@ -1,5 +1,7 @@
 #[cfg(feature = "audio")]
 mod audio;
+#[cfg(feature = "barcode")]
+mod barcode;
 #[cfg(feature = "http")]
 mod cache;
 mod compression;
@@ -18,6 +20,8 @@ mod ktx2;
 #[cfg(all(feature = "video-encode", not(target_os = "android")))]
 mod live;
 mod mdns;
+#[cfg(feature = "audio")]
+mod mixer;
 mod net;
 // Accepts routed by protocol, one queue each.
 #[cfg(feature = "p2p")]
@@ -30,7 +34,8 @@ mod p2p_ticket;
 mod p2p_relay;
 mod path;
 mod process;
-#[cfg(feature = "video")]
+// Most of its cases feed the reader from the HTTP test server (`source`).
+#[cfg(all(feature = "video", feature = "http"))]
 mod reader;
 #[cfg(all(feature = "video-encode", not(target_os = "android")))]
 mod record;

@@ -5,11 +5,10 @@
 // rule, bindings released with their voice, node or listener, and the
 // validation. A recording writer stands in for the mixer.
 
-use crate::audio::OPEN_CUTOFF_HZ;
 use crate::spatial::{
   invert_affine, DistanceModel, EmitterOutput, EmitterParams, EmitterRamp, EmitterSource, ListenerSource, Mat4, Mat4f,
   Occluder, OccluderAudio, SinkWriter, Spatial, IDENTITY, OCCLUSION_AUDIO_CUTOFF_HZ, OCCLUSION_AUDIO_GAIN,
-  SPEED_OF_SOUND,
+  OPEN_CUTOFF_HZ, SPEED_OF_SOUND,
 };
 
 const Q: [f64; 4] = [0.0, 0.0, 0.0, 1.0];

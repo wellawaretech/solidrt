@@ -56,7 +56,10 @@ use std::collections::HashMap;
 use super::cull::world_box;
 use super::math::{invert_affine, transform_point, transform_vector};
 use super::{math, Mat4, NodeId, SinkWriter, Spatial};
-use crate::audio::OPEN_CUTOFF_HZ;
+
+/// The cutoff (Hz) an unoccluded emitter reports: at or above it a mixer
+/// does not filter. Above hearing, so an open filter colors nothing.
+pub const OPEN_CUTOFF_HZ: f32 = 20_000.0;
 
 pub type ListenerId = u64;
 

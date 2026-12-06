@@ -1,5 +1,6 @@
-//! JS bindings for sound playback: a thin marshaling layer over alloy::audio
-//! (the mixer) and forge::audio (the decoders). Loading (`load`, `loadPcm`,
+//! JS bindings for sound playback: a thin marshaling layer over
+//! forge::audio (the decoders, and the mixer in forge::audio::mixer) and
+//! alloy's spatial core (listeners and emitters). Loading (`load`, `loadPcm`,
 //! `stream`) yields a clip handle; starting a clip (or the fire-and-forget
 //! `play`) yields a playback handle with live controls; `createSink` yields
 //! a sink handle for samples pushed as they are produced; `createListener`
@@ -12,8 +13,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use alloy::audio::{AudioTrackReader, ClipFormat, ClipSource, Pcm, SpatialParams};
 use alloy::spatial::{DistanceModel, EmitterParams, EmitterSource, ListenerSource, SPEED_OF_SOUND};
+use forge::audio::mixer::{AudioTrackReader, Mixer, PlayOptions, SpatialParams};
+use forge::audio::Pcm;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, FromJs, Function, JsLifetime, Object, TypedArray, Value};
 
@@ -29,32 +31,23 @@ fn throw_str(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
 // not inherit a mute or a paused bus.
 const DEFAULT_GAIN: f32 = 1.0;
 
-/// forge's decoded clip as alloy's: the same fields, two crates.
-fn to_alloy(pcm: forge::audio::Pcm) -> Pcm {
-  Pcm { sample_rate: pcm.sample_rate, channels: pcm.channels, samples: pcm.samples }
+thread_local! {
+  /// This thread's mixer: one per JS thread, opened (with the device) on
+  /// first use and kept for the thread's life, so the device outlives the
+  /// engines that run here one after another. Each engine's end undoes
+  /// what it did to it (see `Inner`'s drop).
+  static MIXER: Rc<Mixer> = Rc::new(Mixer::default());
 }
 
-/// forge's clip decoder under alloy's streaming contract: pure forwarding,
-/// the marshalling between the two crates (alloy knows no format).
-struct ClipAdapter(Box<dyn forge::audio::AudioDecoder>);
-
-impl ClipSource for ClipAdapter {
-  fn format(&self) -> ClipFormat {
-    let format = self.0.format();
-    ClipFormat { sample_rate: format.sample_rate, channels: format.channels, frames: format.frames }
-  }
-  fn read(&mut self, out: &mut [f32]) -> Result<usize, String> {
-    self.0.read(out)
-  }
-  fn seek(&mut self, frame: u64) -> Result<(), String> {
-    self.0.seek(frame)
-  }
+/// The mixer of the calling thread (see `MIXER`).
+pub(crate) fn mixer() -> Rc<Mixer> {
+  MIXER.with(Rc::clone)
 }
 
 struct Inner {
   gui: Rc<super::Gui>,
   /// The tracks this engine started and may still be playing: what its
-  /// end stops. Pruned of finished ones at each start (alloy sweeps them
+  /// end stops. Pruned of finished ones at each start (the mixer sweeps them
   /// from its registry; a stale id here would only hit a no-op).
   tracks: RefCell<HashSet<u64>>,
   /// The clips this engine loaded and has not unloaded: what its end frees.
@@ -77,26 +70,27 @@ impl Drop for Inner {
   // plugin's.)
   fn drop(&mut self) {
     let alloy = &self.gui.alloy;
+    let mixer = mixer();
     for track in self.tracks.get_mut().drain() {
-      alloy.stop_audio(track, 0.0);
+      mixer.stop_audio(track, 0.0);
     }
     for sink in self.sinks.get_mut().drain() {
-      alloy.destroy_pcm_sink(sink);
+      mixer.destroy_pcm_sink(sink);
     }
     for sound in self.sounds.get_mut().drain() {
-      alloy.unload_sound(sound);
+      mixer.unload_sound(sound);
     }
     for listener in self.listeners.get_mut().drain() {
       // Already gone when the spatial plugin reset the arena first.
       let _ = alloy.spatial().destroy_listener(listener);
     }
     for bus in self.buses.get_mut().drain() {
-      if let Err(e) = alloy.set_bus_gain(&bus, DEFAULT_GAIN, 0.0).and_then(|()| alloy.set_bus_paused(&bus, false)) {
+      if let Err(e) = mixer.set_bus_gain(&bus, DEFAULT_GAIN, 0.0).and_then(|()| mixer.set_bus_paused(&bus, false)) {
         log::warn!("[audio] reset bus {bus}: {e}");
       }
     }
     if self.master_gain_set.get() {
-      if let Err(e) = alloy.set_master_gain(DEFAULT_GAIN, 0.0) {
+      if let Err(e) = mixer.set_master_gain(DEFAULT_GAIN, 0.0) {
         log::warn!("[audio] restore master gain: {e}");
       }
     }
@@ -106,8 +100,9 @@ impl Drop for Inner {
 impl Inner {
   // Note a started track, letting go of the ones that finished since.
   fn track_started(&self, id: u64) {
+    let mixer = mixer();
     let mut tracks = self.tracks.borrow_mut();
-    tracks.retain(|track| !self.gui.alloy.audio_ended(*track));
+    tracks.retain(|track| !mixer.audio_ended(*track));
     tracks.insert(id);
   }
 }
@@ -220,8 +215,8 @@ where
 }
 
 /// Read the shared `{ loop?, gain?, pan?, rate?, fadeInMs?, bus? }` play options.
-fn read_options(ctx: &Ctx<'_>, options: &OptArg<Object<'_>>) -> rquickjs::Result<alloy::audio::PlayOptions> {
-  let mut parsed = alloy::audio::PlayOptions::default();
+fn read_options(ctx: &Ctx<'_>, options: &OptArg<Object<'_>>) -> rquickjs::Result<PlayOptions> {
+  let mut parsed = PlayOptions::default();
   if let Some(opts) = &options.0 {
     parsed.looping = opts.get::<_, Option<bool>>("loop")?.unwrap_or(false);
     parsed.gain = opts.get::<_, Option<f32>>("gain")?.unwrap_or(1.0);
@@ -452,11 +447,11 @@ fn started<'js>(
   options: &OptArg<Object<'js>>,
 ) -> rquickjs::Result<Object<'js>> {
   state.track_started(id);
-  let reader = state.gui.alloy.audio_track_reader(id).ok_or_else(|| throw_str(ctx, "play: track vanished"))?;
+  let reader = mixer().audio_track_reader(id).ok_or_else(|| throw_str(ctx, "play: track vanished"))?;
   if let Some(emitter) = emitter_of(options)? {
     if let Err(e) = attach(ctx, "play", id, &emitter) {
       // A refused emitter must not leave a plain voice playing at full level.
-      state.gui.alloy.stop_audio(id, 0.0);
+      mixer().stop_audio(id, 0.0);
       state.tracks.borrow_mut().remove(&id);
       return Err(e);
     }
@@ -470,7 +465,8 @@ fn started<'js>(
 fn attach(ctx: &Ctx<'_>, who: &str, track_id: u64, emitter: &Object<'_>) -> rquickjs::Result<()> {
   let (source, listener, params) = read_emitter(ctx, who, emitter)?;
   let alloy = &super::gui(ctx).alloy;
-  if alloy.audio_ended(track_id) {
+  let mixer = mixer();
+  if mixer.audio_ended(track_id) {
     return Ok(());
   }
   let output = alloy
@@ -478,7 +474,7 @@ fn attach(ctx: &Ctx<'_>, who: &str, track_id: u64, emitter: &Object<'_>) -> rqui
     .bind_emitter(track_id, source, listener, params)
     .map_err(|e| throw_str(ctx, &format!("{who}: {e}")))?;
   let placed = SpatialParams { pan: output.pan, gain: output.gain, rate: output.rate, cutoff: output.cutoff };
-  let landed = alloy.set_audio_spatial(track_id, placed, 0.0).map_err(|e| throw_str(ctx, &format!("{who}: {e}")))?;
+  let landed = mixer.set_audio_spatial(track_id, placed, 0.0).map_err(|e| throw_str(ctx, &format!("{who}: {e}")))?;
   if !landed {
     alloy.spatial().unbind_emitter(track_id);
   }
@@ -498,7 +494,7 @@ fn detach_impl<'js>(ctx: Ctx<'js>, track_id: u64, options: OptArg<Object<'js>>) 
   let ramp_ms = read_ramp_ms(&ctx, "detach", &options)?;
   let alloy = &super::gui(&ctx).alloy;
   alloy.spatial().unbind_emitter(track_id);
-  alloy.clear_audio_spatial(track_id, ramp_ms).map_err(|e| throw_str(&ctx, &format!("detach: {e}")))
+  mixer().clear_audio_spatial(track_id, ramp_ms).map_err(|e| throw_str(&ctx, &format!("detach: {e}")))
 }
 
 /// createListener(source, { speedOfSound? }) -> listener: what emitters
@@ -574,8 +570,7 @@ fn play_impl<'js>(
   let bytes = bytes_of(&ctx, &data, "play")?;
   let pcm = forge::audio::decode(bytes).map_err(|e| throw_str(&ctx, &format!("play: {e}")))?;
   let state = state(&ctx);
-  let id =
-    state.gui.alloy.play_audio(to_alloy(pcm), &play_options).map_err(|e| throw_str(&ctx, &format!("play: {e}")))?;
+  let id = mixer().play_audio(pcm, &play_options).map_err(|e| throw_str(&ctx, &format!("play: {e}")))?;
   started(&ctx, &state, id, &options)
 }
 
@@ -584,7 +579,7 @@ fn play_impl<'js>(
 fn clip_handle<'js>(ctx: &Ctx<'js>, sound_id: u64) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   // None (undefined in JS) for a stream whose container states no length.
-  obj.set("duration", state(ctx).gui.alloy.sound_duration(sound_id))?;
+  obj.set("duration", mixer().sound_duration(sound_id))?;
   let play_fn =
     Function::new(ctx.clone(), object_builder(move |ctx, options| play_sound_impl(ctx, sound_id, options)))?;
   obj.set("play", play_fn)?;
@@ -599,7 +594,7 @@ fn load_impl<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>) -> rquickjs::Result<
   let bytes = bytes_of(&ctx, &data, "load")?;
   let pcm = forge::audio::decode(bytes).map_err(|e| throw_str(&ctx, &format!("load: {e}")))?;
   let state = state(&ctx);
-  let sound_id = state.gui.alloy.load_sound(to_alloy(pcm)).map_err(|e| throw_str(&ctx, &format!("load: {e}")))?;
+  let sound_id = mixer().load_sound(pcm).map_err(|e| throw_str(&ctx, &format!("load: {e}")))?;
   state.sounds.borrow_mut().insert(sound_id);
   clip_handle(&ctx, sound_id)
 }
@@ -643,7 +638,7 @@ fn load_pcm_impl<'js>(
   };
   let pcm = Pcm { sample_rate, channels, samples };
   let state = state(&ctx);
-  let sound_id = state.gui.alloy.load_sound(pcm).map_err(|e| throw_str(&ctx, &format!("loadPcm: {e}")))?;
+  let sound_id = mixer().load_sound(pcm).map_err(|e| throw_str(&ctx, &format!("loadPcm: {e}")))?;
   state.sounds.borrow_mut().insert(sound_id);
   clip_handle(&ctx, sound_id)
 }
@@ -658,11 +653,7 @@ fn stream_impl<'js>(ctx: Ctx<'js>, source: Object<'js>) -> rquickjs::Result<Obje
   let reader = SeekableSource::open_from(&source).map_err(|e| throw_str(&ctx, &format!("stream: {e}")))?;
   let decoder = forge::audio::open(reader).map_err(|e| throw_str(&ctx, &format!("stream: {e}")))?;
   let state = state(&ctx);
-  let sound_id = state
-    .gui
-    .alloy
-    .stream_sound(Box::new(ClipAdapter(decoder)))
-    .map_err(|e| throw_str(&ctx, &format!("stream: {e}")))?;
+  let sound_id = mixer().stream_sound(decoder).map_err(|e| throw_str(&ctx, &format!("stream: {e}")))?;
   state.sounds.borrow_mut().insert(sound_id);
   clip_handle(&ctx, sound_id)
 }
@@ -670,37 +661,34 @@ fn stream_impl<'js>(ctx: Ctx<'js>, source: Object<'js>) -> rquickjs::Result<Obje
 fn play_sound_impl<'js>(ctx: Ctx<'js>, sound_id: u64, options: OptArg<Object<'js>>) -> rquickjs::Result<Object<'js>> {
   let play_options = read_options(&ctx, &options)?;
   let state = state(&ctx);
-  let id = state.gui.alloy.play_sound(sound_id, &play_options).map_err(|e| throw_str(&ctx, &format!("play: {e}")))?;
+  let id = mixer().play_sound(sound_id, &play_options).map_err(|e| throw_str(&ctx, &format!("play: {e}")))?;
   started(&ctx, &state, id, &options)
 }
 
 fn set_gain_impl<'js>(ctx: Ctx<'js>, id: u64, gain: f32, options: OptArg<Object<'js>>) -> rquickjs::Result<()> {
   check_gain(&ctx, "setGain", gain)?;
   let ramp_ms = read_ramp_ms(&ctx, "setGain", &options)?;
-  let gui = super::gui(&ctx);
-  gui.alloy.set_audio_gain(id, gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setGain: {e}")))
+  mixer().set_audio_gain(id, gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setGain: {e}")))
 }
 
 fn set_pan_impl<'js>(ctx: Ctx<'js>, id: u64, pan: f32, options: OptArg<Object<'js>>) -> rquickjs::Result<()> {
   check_pan(&ctx, "setPan", pan)?;
   let ramp_ms = read_ramp_ms(&ctx, "setPan", &options)?;
-  let gui = super::gui(&ctx);
-  gui.alloy.set_audio_pan(id, pan, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setPan: {e}")))
+  mixer().set_audio_pan(id, pan, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setPan: {e}")))
 }
 
 fn set_rate_impl<'js>(ctx: Ctx<'js>, id: u64, rate: f32, options: OptArg<Object<'js>>) -> rquickjs::Result<()> {
   check_rate(&ctx, "setRate", rate)?;
   let ramp_ms = read_ramp_ms(&ctx, "setRate", &options)?;
-  let gui = super::gui(&ctx);
-  gui.alloy.set_audio_rate(id, rate, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setRate: {e}")))
+  mixer().set_audio_rate(id, rate, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setRate: {e}")))
 }
 
-fn set_loop_impl(ctx: Ctx<'_>, id: u64, looping: bool) {
-  super::gui(&ctx).alloy.set_audio_loop(id, looping);
+fn set_loop_impl(_ctx: Ctx<'_>, id: u64, looping: bool) {
+  mixer().set_audio_loop(id, looping);
 }
 
-fn set_paused_impl(ctx: Ctx<'_>, id: u64, paused: bool) {
-  super::gui(&ctx).alloy.set_audio_paused(id, paused);
+fn set_paused_impl(_ctx: Ctx<'_>, id: u64, paused: bool) {
+  mixer().set_audio_paused(id, paused);
 }
 
 fn set_master_gain_impl<'js>(ctx: Ctx<'js>, gain: f32, options: OptArg<Object<'js>>) -> rquickjs::Result<()> {
@@ -708,7 +696,7 @@ fn set_master_gain_impl<'js>(ctx: Ctx<'js>, gain: f32, options: OptArg<Object<'j
   let ramp_ms = read_ramp_ms(&ctx, "setMasterGain", &options)?;
   let state = state(&ctx);
   state.master_gain_set.set(true);
-  state.gui.alloy.set_master_gain(gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setMasterGain: {e}")))
+  mixer().set_master_gain(gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setMasterGain: {e}")))
 }
 
 /// setBusGain(bus, gain, { rampMs? }): a bus's own gain layer, under the
@@ -718,26 +706,25 @@ fn set_bus_gain_impl<'js>(ctx: Ctx<'js>, bus: String, gain: f32, options: OptArg
   check_gain(&ctx, "setBusGain", gain)?;
   let ramp_ms = read_ramp_ms(&ctx, "setBusGain", &options)?;
   let state = state(&ctx);
-  state.gui.alloy.set_bus_gain(&bus, gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setBusGain: {e}")))?;
+  mixer().set_bus_gain(&bus, gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setBusGain: {e}")))?;
   state.buses.borrow_mut().insert(bus);
   Ok(())
 }
 
 fn output_sample_rate_impl(ctx: Ctx<'_>) -> rquickjs::Result<i32> {
-  let gui = super::gui(&ctx);
-  gui.alloy.audio_output_sample_rate().map_err(|e| throw_str(&ctx, &format!("outputSampleRate: {e}")))
+  mixer().audio_output_sample_rate().map_err(|e| throw_str(&ctx, &format!("outputSampleRate: {e}")))
 }
 
 fn unload_impl(ctx: Ctx<'_>, sound_id: u64) {
   let state = state(&ctx);
-  state.gui.alloy.unload_sound(sound_id);
+  mixer().unload_sound(sound_id);
   state.sounds.borrow_mut().remove(&sound_id);
 }
 
 fn stop_impl<'js>(ctx: Ctx<'js>, id: u64, options: OptArg<Object<'js>>) -> rquickjs::Result<()> {
   let fade_out_ms = read_fade_out_ms(&ctx, "stop", &options)?;
   let state = state(&ctx);
-  state.gui.alloy.stop_audio(id, fade_out_ms);
+  mixer().stop_audio(id, fade_out_ms);
   // A fading track plays on until the fade ends; the next start prunes it.
   if fade_out_ms == 0.0 {
     state.tracks.borrow_mut().remove(&id);
@@ -750,9 +737,9 @@ fn stop_all_impl<'js>(ctx: Ctx<'js>, options: OptArg<Object<'js>>) -> rquickjs::
   let bus = read_bus(&ctx, "stop", &options)?;
   let state = state(&ctx);
   match bus {
-    Some(bus) => state.gui.alloy.stop_bus_audio(&bus, fade_out_ms),
+    Some(bus) => mixer().stop_bus_audio(&bus, fade_out_ms),
     None => {
-      state.gui.alloy.stop_all_audio(fade_out_ms);
+      mixer().stop_all_audio(fade_out_ms);
       if fade_out_ms == 0.0 {
         state.tracks.borrow_mut().clear();
       }
@@ -768,10 +755,10 @@ fn set_all_paused<'js>(ctx: Ctx<'js>, who: &str, paused: bool, options: OptArg<O
   let state = state(&ctx);
   match bus {
     Some(bus) => {
-      state.gui.alloy.set_bus_paused(&bus, paused).map_err(|e| throw_str(&ctx, &format!("{who}: {e}")))?;
+      mixer().set_bus_paused(&bus, paused).map_err(|e| throw_str(&ctx, &format!("{who}: {e}")))?;
       state.buses.borrow_mut().insert(bus);
     }
-    None => state.gui.alloy.pause_all_audio(paused),
+    None => mixer().pause_all_audio(paused),
   }
   Ok(())
 }
@@ -798,9 +785,7 @@ fn create_sink_impl<'js>(ctx: Ctx<'js>, options: Object<'js>) -> rquickjs::Resul
     check_bus(&ctx, "createSink", bus)?;
   }
   let state = state(&ctx);
-  let id = state
-    .gui
-    .alloy
+  let id = mixer()
     .create_pcm_sink(sample_rate, channels, bus.as_deref())
     .map_err(|e| throw_str(&ctx, &format!("createSink: {e}")))?;
   state.sinks.borrow_mut().insert(id);
@@ -828,36 +813,36 @@ fn sink_handle<'js>(ctx: &Ctx<'js>, id: u64) -> rquickjs::Result<Object<'js>> {
 
 fn sink_push_impl<'js>(ctx: Ctx<'js>, id: u64, samples: TypedArray<'js, f32>) -> rquickjs::Result<()> {
   let samples = elements_of(&ctx, &samples, "push")?;
-  super::gui(&ctx).alloy.pcm_sink_push(id, samples).map_err(|e| throw_str(&ctx, &format!("push: {e}")))
+  mixer().pcm_sink_push(id, samples).map_err(|e| throw_str(&ctx, &format!("push: {e}")))
 }
 
 fn sink_queued_ms_impl(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<f64> {
-  let us = super::gui(&ctx).alloy.pcm_sink_queued_us(id).map_err(|e| throw_str(&ctx, &format!("queuedMs: {e}")))?;
+  let us = mixer().pcm_sink_queued_us(id).map_err(|e| throw_str(&ctx, &format!("queuedMs: {e}")))?;
   Ok(us as f64 / 1000.0)
 }
 
 fn sink_position_ms_impl(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<f64> {
-  let us = super::gui(&ctx).alloy.pcm_sink_position_us(id).map_err(|e| throw_str(&ctx, &format!("positionMs: {e}")))?;
+  let us = mixer().pcm_sink_position_us(id).map_err(|e| throw_str(&ctx, &format!("positionMs: {e}")))?;
   Ok(us as f64 / 1000.0)
 }
 
 fn sink_set_paused_impl(ctx: Ctx<'_>, id: u64, paused: bool) -> rquickjs::Result<()> {
   let who = if paused { "pause" } else { "resume" };
-  super::gui(&ctx).alloy.set_pcm_sink_paused(id, paused).map_err(|e| throw_str(&ctx, &format!("{who}: {e}")))
+  mixer().set_pcm_sink_paused(id, paused).map_err(|e| throw_str(&ctx, &format!("{who}: {e}")))
 }
 
 fn sink_clear_impl(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<()> {
-  super::gui(&ctx).alloy.clear_pcm_sink(id).map_err(|e| throw_str(&ctx, &format!("clear: {e}")))
+  mixer().clear_pcm_sink(id).map_err(|e| throw_str(&ctx, &format!("clear: {e}")))
 }
 
 fn sink_set_gain_impl<'js>(ctx: Ctx<'js>, id: u64, gain: f32, options: OptArg<Object<'js>>) -> rquickjs::Result<()> {
   check_gain(&ctx, "setGain", gain)?;
   let ramp_ms = read_ramp_ms(&ctx, "setGain", &options)?;
-  super::gui(&ctx).alloy.set_pcm_sink_gain(id, gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setGain: {e}")))
+  mixer().set_pcm_sink_gain(id, gain, ramp_ms).map_err(|e| throw_str(&ctx, &format!("setGain: {e}")))
 }
 
 fn sink_close_impl(ctx: Ctx<'_>, id: u64) {
   let state = state(&ctx);
-  state.gui.alloy.destroy_pcm_sink(id);
+  mixer().destroy_pcm_sink(id);
   state.sinks.borrow_mut().remove(&id);
 }

@@ -3,7 +3,6 @@ use crate::raster::RasterCmd;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::audio::SpatialParams;
 use crate::spatial::{
   DrawSink, EmitterOutput, EmitterRamp, InstanceRecordSink, Mat4f, NodeId, SharedSlotSink, SinkWriter, Spatial,
   TextureSlotSink, WeightsSlotSink,
@@ -28,6 +27,9 @@ use super::Context;
 /// Writes to a target still land in call order: a write that must follow
 /// the pending placements (`shift_params`, on the same `uModel`) sends
 /// them first. Every writer ends in `finish`.
+///
+/// Emitter writes do not leave alloy: they collect in `emitters` for the
+/// flush's caller, which owns the mixer and applies them.
 struct Writer<'a> {
   ctx: &'a Context,
   wrote: bool,
@@ -37,6 +39,20 @@ struct Writer<'a> {
   /// This pass's placements so far, per target, each validated against
   /// the mirror when it was collected (see `finish`).
   placements: HashMap<u64, Vec<DrawPlacement>>,
+  /// Where this pass's emitter writes go; None for a pass that writes no
+  /// emitters (`spatial_set_count`).
+  emitters: Option<&'a mut Vec<EmitterWrite>>,
+}
+
+/// One emitter placement from a flush, for the caller to apply to its
+/// mixer: the voice, what the pass computed for it, and the interval its
+/// values ramp over. A caller whose voice has ended (or whose write fails)
+/// releases the binding with `Spatial::unbind_emitter`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmitterWrite {
+  pub voice: u64,
+  pub output: EmitterOutput,
+  pub ramp_ms: f64,
 }
 
 /// A placed voice reaches each flush's values over the interval since the
@@ -51,8 +67,8 @@ const EMITTER_RAMP_MAX_MS: f64 = 100.0;
 const OCCLUSION_RAMP_MS: f64 = 150.0;
 
 impl<'a> Writer<'a> {
-  fn new(ctx: &'a Context, frame_ramp_ms: f64) -> Self {
-    Writer { ctx, wrote: false, frame_ramp_ms, placements: HashMap::new() }
+  fn new(ctx: &'a Context, frame_ramp_ms: f64, emitters: Option<&'a mut Vec<EmitterWrite>>) -> Self {
+    Writer { ctx, wrote: false, frame_ramp_ms, placements: HashMap::new(), emitters }
   }
 
   fn landed(&mut self, result: Result<(), String>) -> bool {
@@ -220,22 +236,18 @@ impl SinkWriter for Writer<'_> {
     self.landed(self.ctx.update_texture(texture, &data, 0))
   }
 
-  // A spatial placement into the mixer. Not a paint: `wrote` stays. A
-  // voice that has ended releases its emitter silently (live control
-  // races with natural completion by design); a mixer error warns once.
+  // A spatial placement for the mixer, collected for the flush's caller.
+  // Not a paint: `wrote` stays. The binding stays until the caller finds
+  // the voice gone and releases it.
   fn write_emitter(&mut self, voice: u64, output: &EmitterOutput, ramp: EmitterRamp) -> bool {
     let ramp_ms = match ramp {
       EmitterRamp::Frame => self.frame_ramp_ms,
       EmitterRamp::Occlusion => OCCLUSION_RAMP_MS,
     };
-    let params = SpatialParams { pan: output.pan, gain: output.gain, rate: output.rate, cutoff: output.cutoff };
-    match self.ctx.set_audio_spatial(voice, params, ramp_ms) {
-      Ok(landed) => landed,
-      Err(e) => {
-        log::warn!("[spatial] emitter write dropped, binding released: {e}");
-        false
-      }
+    if let Some(emitters) = self.emitters.as_deref_mut() {
+      emitters.push(EmitterWrite { voice, output: *output, ramp_ms });
     }
+    true
   }
 }
 
@@ -409,15 +421,18 @@ impl Context {
   /// Change a sink's "on" instance count; written at once if the entry is
   /// on. The caller must request a frame when this returns true.
   pub fn spatial_set_count(&self, node: NodeId, count: u32) -> Result<bool, String> {
-    let mut writer = Writer::new(self, EMITTER_RAMP_MIN_MS);
+    let mut writer = Writer::new(self, EMITTER_RAMP_MIN_MS, None);
     let written = self.spatial.borrow_mut().set_sink_count(node, count, &mut writer);
     writer.finish();
     written
   }
 
   /// Recompute every changed subtree and write the sinks. Returns whether
-  /// anything was written (the caller requests a frame if so).
-  pub fn spatial_flush(&self) -> bool {
+  /// anything was written (the caller requests a frame if so). Voices for
+  /// which `voice_ended` says true free their emitters before the pass;
+  /// the pass's emitter writes are appended to `writes` for the caller to
+  /// apply to its mixer.
+  pub fn spatial_flush(&self, voice_ended: impl FnMut(u64) -> bool, writes: &mut Vec<EmitterWrite>) -> bool {
     let now = Instant::now();
     let frame_ramp_ms = match self.spatial_flushed_at.replace(Some(now)) {
       Some(last) => {
@@ -426,9 +441,9 @@ impl Context {
       None => EMITTER_RAMP_MIN_MS,
     };
     // Voices that ended free their emitters before the pass, by the
-    // registry's word (the core never learns a voice's state otherwise).
-    self.spatial.borrow_mut().release_emitters(|voice| self.audio_ended(voice));
-    let mut writer = Writer::new(self, frame_ramp_ms);
+    // mixer's word (the core never learns a voice's state otherwise).
+    self.spatial.borrow_mut().release_emitters(voice_ended);
+    let mut writer = Writer::new(self, frame_ramp_ms, Some(writes));
     self.spatial.borrow_mut().flush(&mut writer);
     writer.finish()
   }

@@ -46,7 +46,7 @@ pub(crate) struct StatsQuery<'a> {
   /// Occlusion culling's figures, read live (alloy `Spatial::occlusion_stats`).
   pub(crate) occlusion: Option<alloy::spatial::OcclusionStats>,
   /// The mixer's counters; None until the audio device has been opened.
-  pub(crate) audio: Option<alloy::audio::AudioStats>,
+  pub(crate) audio: Option<forge::audio::mixer::AudioStats>,
   pub(crate) app: Option<serde_json::Map<String, serde_json::Value>>,
 }
 

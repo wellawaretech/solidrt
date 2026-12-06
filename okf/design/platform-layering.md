@@ -107,8 +107,8 @@ pass-through for work it has no part in.
 
 Headless `flux` links ore without `window`: the SDL cost measured below.
 ore never depends on forge, though the audio device is ore's and the
-mixer forge's: the device takes a render callback, the host plugs the
-mixer into it, and they meet on rendered frames.
+mixer forge's: forge's mixer opens the device with its own render
+callback, and they meet on rendered frames.
 
 Placement, in order:
 
@@ -290,27 +290,32 @@ splits along them:
   spatial nodes; a pass at the end of `flush` reads their transforms and
   derives distance, lateral angle, doppler from the motion and occlusion
   against the culling occluders.
-- Mixer, forge: today in `alloy/src/audio/` (voices, buses, the spatial
+- Mixer, forge: `forge/src/audio/mixer/` (voices, buses, the spatial
   layers, the low-pass, the resampler). It applies gain, pan, rate and the
   cutoff, ramped, and never sees a node or a transform. Portable code.
 - Audio device, OS layer: opening the device, its callback that pulls
   from the mixer, the Android background and foreground restarts.
-- Seams: `SpatialParams` per voice plus a ramp, written by
-  `context/spatial.rs` through `set_audio_spatial`; and the device
-  callback pulling rendered frames from the mixer. Moving them changes
-  the crate each call reaches, not its shape.
+- Seams: alloy's flush hands back a list of `EmitterWrite`s (voice,
+  pan, gain, rate, cutoff, ramp), which flux's spatial glue
+  (`flux/src/alloy_plugins/spatial.rs`) applies to the mixer as
+  `SpatialParams` through `set_audio_spatial`, releasing the emitter of a
+  voice that ended; and the device callback pulling rendered frames from
+  the mixer. alloy does not depend on forge: the halves meet on plain
+  values in flux, the one crate naming both.
 
-Headless `flux` then plays sounds, buses and fades with no window, but has
-no emitters or listeners: those are positions in a scene. A script that
-wants panning sets it directly with `setPan`.
+Once `flux:audio` moves to `forge_plugins/`
+(okf/backlog/flux-audio-headless.md), headless `flux` plays sounds, buses
+and fades with no window, but has no emitters or listeners: those are
+positions in a scene. A script that wants panning sets it directly with
+`setPan`.
 
 ## Today
 
 OS integration is spread over three crates:
 
 - **alloy**: names no SDL type since okf/done/ore-pump-and-window.md.
-  What remains of the migration there is the mixer (`alloy/src/audio/`)
-  and `barcode.rs` (rxing, portable), both to forge.
+  Nothing of the migration is left there: the mixer and `barcode.rs`
+  moved to forge (okf/done/mixer-and-barcode-to-forge.md).
 - **forge**: content providers, process facts, subprocess, tty, the
   AMediaCodec decoder's JNI side, the WAV decoder in place of
   `SDL_LoadWAV`. `process::home_dir` delegates to `ore::folders::home_dir`
@@ -320,8 +325,9 @@ OS integration is spread over three crates:
   forge start, and reaches ore for host concerns only. Nothing of the
   storage roots: the pref path is `ore::folders::pref_dir`.
 
-A headless `flux` script has no per-app data directory, no locale, no
-power info and cannot open a link.
+A headless `flux` script reads the locale (`navigator.languages`) and
+opens a link (`flux:link`), but has no per-app data directory and no
+power info.
 
 ## Test set
 
@@ -393,8 +399,9 @@ What the set says:
   `.so` files into it, so the Java side cannot change per app or per
   runtime (okf/backlog/android-per-app-libraries.md).
 - **Permissions**: one model across camera, microphone, location,
-  notifications and exact alarms; today `ore::permission::request` holds
-  the microphone alone. The camera's prompt is SDL's own at the device
+  notifications and exact alarms; today `ore::permission` holds the
+  camera and the microphone (`request` prompts ahead of use on Android
+  only). The camera's prompt is SDL's own at the device
   open, read back through `ore::camera::Camera::permission`, and whether a
   backend prompts at all is `ore::camera::permission_prompts`.
 - **Availability**: whether a facility can be used here, one of three
@@ -444,8 +451,9 @@ it, not as a big-bang refactor.
    glue and the pref-path calls moved (okf/done/ore-first-moves.md,
    okf/done/ore-pump-and-window.md). The scheme registration and the
    single-instance hand-off (`links.rs`) moved with the link facility
-   (okf/done/ore-landing-zone.md). Remaining: the mixer to forge, forge's
-   OS modules, `barcode.rs` to forge.
+   (okf/done/ore-landing-zone.md). The mixer and `barcode.rs` moved to
+   forge (okf/done/mixer-and-barcode-to-forge.md). Remaining: forge's OS
+   modules.
 4. **Windowless run mode**, its own backlog item, before push, alarms or
    background sync.
 
@@ -464,8 +472,9 @@ it, not as a big-bang refactor.
 - iOS (a future target): APNs, BGTaskScheduler and entitlements fit the
   same pieces; not checked further.
 - None of the test-set features has a backlog item except those already
-  in `backlog/` (deep-links, share-sheet, location-module,
-  gamepad-haptics, desktop-widget-window), opening a link, now part of
-  okf/done/ore-landing-zone.md, and the clipboard image, now
+  in `backlog/` (deep-links, location-module, gamepad-haptics,
+  desktop-widget-window), opening a link, now part of
+  okf/done/ore-landing-zone.md, the share sheet, now
+  okf/done/share-sheet.md, and the clipboard image, now
   okf/done/clipboard-image.md (its Windows bitmap rest is
   okf/backlog/clipboard-image-windows-bitmap.md).

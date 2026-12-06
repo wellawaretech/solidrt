@@ -16,6 +16,10 @@ path = "src/lib.rs"
 # build needs no submodule); `video` turns it on. See
 # okf/plans/audio-unification.md.
 audio = []
+# forge::barcode (flux:camera's QR scanning and scanImage): QR decoding on
+# RGBA8 and luma buffers over rxing. Not a cargo default; flux's `gui`
+# turns it on.
+barcode = ["dep:rxing"]
 # forge::video: WebM demux (own reader) plus the video decoder: AMediaCodec
 # on Android, the vendored libvpx (forge/vendor/libvpx, built by build.rs)
 # everywhere else; the Opus track decodes through `audio`, and the WebM
@@ -215,6 +219,15 @@ usvg = { version = "=0.50.0", default-features = false }
 # crate only encodes avif in pure Rust; decoding needs the dav1d C system
 # dependency), see okf/backlog/avif-decode.md.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
+
+# QR decoding for camera streams and images, behind `barcode`. Chosen over
+# rqrr after a tolerance probe on camera-realistic frames (blur + noise + low contrast): rxing decoded 9/9,
+# rqrr 3/9. ~3.4ms/frame with a code present, ~0.75ms without (desktop release).
+# Default features off: they pull image with every format enabled (rav1e, exr,
+# webp, ...) into the whole workspace via feature unification. The luma helpers
+# we use need only decoders + multi_barcode_readers + qrcode; encoding_rs
+# covers non-UTF-8 QR payload character sets.
+rxing = { version = "=0.9.4", default-features = false, features = ["decoders", "multi_barcode_readers", "qrcode", "encoding_rs"], optional = true }
 
 # forge::audio and forge::video have no crate dependencies of their own: the
 # WebM reader is ours (src/video/webm.rs), the WAV reader is ours

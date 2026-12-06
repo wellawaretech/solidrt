@@ -208,20 +208,6 @@ fn main() {
     assert_eq!(sink.shown_pts_us(), Some(40_000), "nothing latched after destroy");
     println!("ok: push after destroy is dropped");
 
-    // A PCM sink's handle outlives its registry entry: on whatever thread
-    // holds it, it stays safe to use and refuses pushes as a closed sink.
-    if let Ok(pcm) = ctx.create_pcm_sink(48_000, 1, None) {
-      let mut handle = ctx.pcm_sink_handle(pcm).expect("pcm handle");
-      ctx.destroy_pcm_sink(pcm);
-      let err = std::thread::spawn(move || handle.push(&[0.0f32; 480]).expect_err("a destroyed sink refuses pushes"))
-        .join()
-        .expect("handle thread");
-      assert!(err.contains("closed"), "unexpected error: {err}");
-      println!("ok: pcm handle outlives its registry entry ({err})");
-    } else {
-      println!("skip: no audio device for the pcm handle check");
-    }
-
     let (_, _, pixels) = ctx.read_texture_by_id(i420).expect("final readback");
     image::save_buffer("/tmp/yuv_texture.png", &pixels, W, H, image::ColorType::Rgba8).expect("save png");
     println!("saved /tmp/yuv_texture.png; NV12/I420 conversion, updates, ranges, and destroy verified");

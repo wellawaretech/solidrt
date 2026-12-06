@@ -1,16 +1,18 @@
 // The mixer's device side: ore's playback device, pulling on its audio
 // thread, where the engine renders; and the per-voice converter (ore's
 // unbound converter stream, used as resampler and channel converter).
-// Opened once, kept for the process lifetime: the device outlives app runs,
-// as the SDL_mixer device did.
+// Opened on the mixer's first use and kept until the host closes it, before
+// SDL quits; the host keeps one mixer per thread for the thread's life, so
+// the device outlives app runs, as the SDL_mixer device did.
 //
 // The render callback runs inside the device's pull and puts into it. It
-// takes the engine's mutex, which only it ever locks, and tries the command
+// takes the engine's mutex, which nothing else locks while the device is
+// open (`close` takes it once the callback is gone), and tries the command
 // and retired vectors' locks: a miss defers them to the next block rather
 // than blocking the audio thread on the control thread.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use super::engine::{Command, Converter, Engine, EngineStats, Voice, SCRATCH_FRAMES};
@@ -124,6 +126,28 @@ pub(crate) struct Device {
 }
 
 impl Device {
+  /// Close the device, then free every voice here, with their converters:
+  /// after it, no SDL stream of the mixer's is left. Closing first matters:
+  /// the playback's drop waits out a callback in progress and fires none
+  /// after, so the engine is ours alone when the voices go.
+  pub(crate) fn close(self) {
+    let Device { shared, playback } = self;
+    drop(playback);
+    let mut voices = shared.take_retired();
+    shared.engine.lock().unwrap_or_else(PoisonError::into_inner).take_all(&mut voices);
+    // A voice not yet started rides in its Start command.
+    let commands = std::mem::take(&mut *shared.commands.lock().unwrap_or_else(PoisonError::into_inner));
+    // The last callback's pending vectors, left when it missed a try-lock;
+    // the playback leaks its callback and with it `shared`, so nothing else
+    // would ever free them.
+    let mut scratch = shared.scratch.lock().unwrap_or_else(PoisonError::into_inner);
+    voices.append(&mut scratch.retired);
+    let pending = std::mem::take(&mut scratch.commands);
+    drop(scratch);
+    drop((commands, pending));
+    drop(voices);
+  }
+
   /// Open the default playback device at its own rate and start pulling.
   pub(crate) fn open() -> Result<Device, String> {
     let (device_rate, device_frames) = ore::audio::default_playback_format()?;

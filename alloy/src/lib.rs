@@ -2,9 +2,7 @@ pub mod color;
 mod gl;
 
 mod app;
-pub mod audio;
 mod backend;
-pub mod barcode;
 mod cadence;
 pub mod camera;
 pub mod clock;
@@ -40,7 +38,8 @@ pub use app::{setup, App};
 pub use backend::DisplayContext;
 pub use cadence::CadenceHold;
 pub use context::{
-  CaptureDone, CaptureInfo, Context, Overlay, PaintShaderEntry, PaintShaderRegistry, WindowTap, YuvFrameSink,
+  CaptureDone, CaptureInfo, Context, EmitterWrite, Overlay, PaintShaderEntry, PaintShaderRegistry, WindowTap,
+  YuvFrameSink,
 };
 pub use event::{AlloyCommand, AlloyEvent, Arrival, EventSender};
 pub use gl::TapRect;

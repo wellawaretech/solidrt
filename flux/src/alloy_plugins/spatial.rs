@@ -4,6 +4,7 @@
 //! scale xyz) so a hot-path write is one argument, and node ids are plain
 //! numbers (generation-tagged, never reused).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rquickjs::module::{Declarations, Exports, ModuleDef};
@@ -24,6 +25,7 @@ use alloy::spatial::{
   SharedSlotSink, SpringCollider, SpringJoint, SpringJointUpdate, SpringShape, SyncMode, TextureSlotSink, TwoBoneSpec,
   ViewFeed, Volume,
 };
+use forge::audio::mixer::SpatialParams;
 
 /// Floats per joint in createSpring's joint payload (see `create_spring`).
 const SPRING_JOINT_FLOATS: usize = 10;
@@ -58,6 +60,9 @@ pub struct SpatialModule;
 // looping player left behind would write into nothing every frame.
 struct Inner {
   gui: Rc<super::Gui>,
+  /// The flush's emitter writes on their way to the mixer, kept between
+  /// flushes so a flush allocates nothing (see `flush_spatial`).
+  emitter_writes: RefCell<Vec<alloy::EmitterWrite>>,
 }
 
 impl Drop for Inner {
@@ -66,18 +71,49 @@ impl Drop for Inner {
   }
 }
 
-// Held for its drop alone, so never read.
 #[derive(Clone, JsLifetime)]
-struct SpatialPluginState(
-  #[qjs(skip_trace)]
-  #[allow(dead_code)]
-  Rc<Inner>,
-);
+struct SpatialPluginState(#[qjs(skip_trace)] Rc<Inner>);
 
 /// Take the engine's hold on the spatial core (see `Inner`). Runs at engine
 /// init, before any module import.
 pub(crate) fn store_state(ctx: &Ctx<'_>) {
-  ctx.store_userdata(SpatialPluginState(Rc::new(Inner { gui: super::gui(ctx) }))).expect("store spatial state");
+  ctx
+    .store_userdata(SpatialPluginState(Rc::new(Inner {
+      gui: super::gui(ctx),
+      emitter_writes: RefCell::new(Vec::new()),
+    })))
+    .expect("store spatial state");
+}
+
+/// Flush the spatial core and apply its emitter writes to the mixer: the
+/// halves meet here, alloy's scene and the mixer. A write whose voice has
+/// ended releases its emitter silently (live control races with natural
+/// completion by design); a mixer error warns and releases it too.
+/// Returns whether the flush wrote anything (the caller requests a frame).
+fn flush_spatial(ctx: &Ctx<'_>, gui: &super::Gui) -> bool {
+  let alloy = &gui.alloy;
+  let state = ctx.userdata::<SpatialPluginState>();
+  let mut writes = state.as_ref().map(|s| std::mem::take(&mut *s.0.emitter_writes.borrow_mut())).unwrap_or_default();
+  let mixer = super::audio::mixer();
+  let wrote = alloy.spatial_flush(|voice| mixer.audio_ended(voice), &mut writes);
+  for write in writes.drain(..) {
+    let output = write.output;
+    let params = SpatialParams { pan: output.pan, gain: output.gain, rate: output.rate, cutoff: output.cutoff };
+    let landed = match mixer.set_audio_spatial(write.voice, params, write.ramp_ms) {
+      Ok(landed) => landed,
+      Err(e) => {
+        log::warn!("[spatial] emitter write dropped, binding released: {e}");
+        false
+      }
+    };
+    if !landed {
+      alloy.spatial().unbind_emitter(write.voice);
+    }
+  }
+  if let Some(state) = state {
+    *state.0.emitter_writes.borrow_mut() = writes;
+  }
+  wrote
 }
 
 impl ModuleDef for SpatialModule {
@@ -618,7 +654,7 @@ fn shown(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<bool> {
 fn flush(ctx: Ctx<'_>) -> rquickjs::Result<()> {
   let st = super::gui(&ctx);
   // A residency change the flush produced waits for the frame's delivery.
-  if st.alloy.spatial_flush() || st.alloy.spatial().residency_demand() {
+  if flush_spatial(&ctx, &st) || st.alloy.spatial().residency_demand() {
     st.platform.request_frame();
   }
   Ok(())
@@ -2743,7 +2779,7 @@ pub(crate) fn tick(ctx: &Ctx<'_>) -> SpatialTick {
   let springs = st.alloy.spatial().advance_springs();
   let active = active || ik.active || springs.active;
   let freed = st.alloy.spatial().take_freed();
-  let wrote = st.alloy.spatial_flush();
+  let wrote = flush_spatial(ctx, &st);
   let regions = st.alloy.spatial().residency_demand();
   for node in freed {
     let obj = Object::new(ctx.clone()).expect("create spatialNodeFreed object");

@@ -1,15 +1,17 @@
 //! Clip decoding: WAV, Opus in Ogg (.opus) and Opus in WebM, to interleaved
-//! f32. Engine-free and device-free: a headless `flux` decodes a file here
-//! without alloy, and alloy's mixer plays what comes out. One trait covers
-//! the three containers, so a decoder streams (the mixer's decode thread
-//! pulls it) or decodes whole (`decode`). The Opus decoder itself (the
-//! vendored libopus) lives here too; video's audio track uses it.
+//! f32, and the mixer that plays it (`mixer`, which opens ore's playback
+//! device on first use). The decoders are engine-free and device-free: a
+//! headless `flux` decodes a file here without alloy. One trait covers the
+//! three containers, so a decoder streams (the mixer's decode thread pulls
+//! it) or decodes whole (`decode`). The Opus decoder itself (the vendored
+//! libopus) lives here too; video's audio track uses it.
 //!
 //! Formats are Opus and WAV by decision (okf/plans/audio-unification.md):
 //! one codec across video and audio, and WAV needs no codec. Anything else
 //! is refused by name, so a Vorbis file says to re-encode as Opus rather
 //! than failing on a malformed header.
 
+pub mod mixer;
 mod opus;
 mod opusfile;
 // The Opus discard rule has two users, video's audio track and the WebM clip

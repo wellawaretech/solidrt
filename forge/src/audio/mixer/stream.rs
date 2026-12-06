@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::ring::RingProducer;
-use super::ClipSource;
+use crate::audio::AudioDecoder;
 
 /// How far ahead of the mix a streaming clip is decoded, in seconds of its
 /// own rate: deep enough to ride out a slow source read, shallow enough
@@ -55,7 +55,7 @@ impl StreamControl {
 }
 
 struct Job {
-  source: Box<dyn ClipSource>,
+  source: Box<dyn AudioDecoder>,
   ring: RingProducer,
   control: Arc<StreamControl>,
   channels: usize,
@@ -74,7 +74,7 @@ impl Job {
           self.ring.restart(restart);
           self.ended = false;
         }
-        Err(e) => log::warn!("[alloy::audio] stream seek: {e}"),
+        Err(e) => log::warn!("[forge::audio] stream seek: {e}"),
       }
     }
     while !self.ended && self.ring.shared().queued() < self.lookahead as u64 {
@@ -85,14 +85,14 @@ impl Job {
       let frames = match self.source.read(&mut self.chunk[..room * self.channels]) {
         Ok(frames) => frames,
         Err(e) => {
-          log::warn!("[alloy::audio] stream decode: {e}");
+          log::warn!("[forge::audio] stream decode: {e}");
           0
         }
       };
       if frames == 0 {
         if self.control.looping.load(Ordering::Acquire) {
           if let Err(e) = self.source.seek(0) {
-            log::warn!("[alloy::audio] stream loop: {e}");
+            log::warn!("[forge::audio] stream loop: {e}");
             self.end();
           }
           // The ring runs on across the wrap; the position wraps on the
@@ -143,7 +143,7 @@ impl Decoder {
   }
 
   /// Hand a decoder to the thread, filling `ring` from it at once.
-  pub(crate) fn add(&self, source: Box<dyn ClipSource>, ring: RingProducer, channels: u16) -> Arc<StreamControl> {
+  pub(crate) fn add(&self, source: Box<dyn AudioDecoder>, ring: RingProducer, channels: u16) -> Arc<StreamControl> {
     let format = source.format();
     let control = Arc::new(StreamControl::new());
     let job = Job {

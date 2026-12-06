@@ -653,6 +653,17 @@ fn reentry_link(last_location: &Option<(Option<String>, String)>, run_id: &Optio
   last_location.as_ref().filter(|(id, _)| id == run_id).map(|(_, location)| location.clone())
 }
 
+/// Closes the UI thread's mixer device (`flux::gui::close_audio`) when
+/// `ui_thread` returns: its streams must go before SDL quits, which a drop
+/// at thread exit would not guarantee.
+struct CloseAudio;
+
+impl Drop for CloseAudio {
+  fn drop(&mut self) {
+    flux::gui::close_audio();
+  }
+}
+
 fn ui_thread(
   handle: tokio::runtime::Handle,
   atx: Arc<alloy::Context>,
@@ -662,6 +673,9 @@ fn ui_thread(
   user_input_muted: Arc<AtomicBool>,
   opts: RunOptions,
 ) {
+  // Declared first, so it drops last of the locals: after every engine,
+  // before the parameters whose drop lets the main thread quit SDL.
+  let _close_audio = CloseAudio;
   let RunOptions {
     app,
     launch,

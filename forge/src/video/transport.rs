@@ -514,10 +514,10 @@ impl Buffering {
 /// A PCM sink a caller provides for a player's audio: interleaved f32 at
 /// the track's rate and channel count, consumed at the sink's own pace.
 /// The player pushes ahead up to a lookahead and reads the consumed
-/// position back as its audio clock. Implemented by the platform (an SDL
-/// audio stream in alloy) and handed to the player, which uses it from its
-/// worker thread; the implementation must therefore be safe to drive from
-/// that thread while the caller owns the device.
+/// position back as its audio clock. Implemented by the host (a PCM sink
+/// of `audio::mixer`, through flux) and handed to the player, which uses
+/// it from its worker thread; the implementation must therefore be safe to
+/// drive from that thread while the caller owns the device.
 pub trait AudioSink: Send {
   /// Queue samples (a whole number of frames) after what is queued.
   fn push(&mut self, samples: &[f32]) -> Result<(), String>;

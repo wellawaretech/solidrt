@@ -1,11 +1,12 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::audio::engine::{
+use crate::audio::mixer::engine::{
   clamp_rate, pan_gains, pcm_all_finite, Command, Converter, Engine, LowPass, Ramp, Slot, Source, Voice, VoiceShared,
   OPEN_CUTOFF_HZ,
 };
-use crate::audio::ring::{ring, RingConsumer};
+use crate::audio::mixer::ring::{ring, RingConsumer};
+use crate::audio::mixer::Mixer;
 use crate::audio::Pcm;
 
 const EPS: f32 = 1e-6;
@@ -588,4 +589,41 @@ fn an_open_cutoff_bypasses_the_filter_exactly_and_a_closed_one_filters() {
   let out = render(&mut engine, 100);
   let half = std::f32::consts::FRAC_1_SQRT_2;
   assert_near(out[20].abs(), half, "bypassed: the alternating signal at center pan");
+}
+
+// A PCM sink's handle outlives its registry entry: on whatever thread
+// holds it, it stays safe to use and refuses pushes as a closed sink. Needs
+// an audio device; a box without one skips.
+#[test]
+fn a_destroyed_sink_refuses_pushes_from_its_handle() {
+  let mixer = Mixer::default();
+  let Ok(sink) = mixer.create_pcm_sink(RATE, 1, None) else {
+    println!("skip: no audio device for the pcm handle check");
+    return;
+  };
+  let mut handle = mixer.pcm_sink_handle(sink).expect("pcm handle");
+  mixer.destroy_pcm_sink(sink);
+  // A tenth of a second of mono silence.
+  let samples = vec![0.0f32; RATE as usize / 10];
+  let err = std::thread::spawn(move || handle.push(&samples).expect_err("a destroyed sink refuses pushes"))
+    .join()
+    .expect("handle thread");
+  assert!(err.contains("closed"), "unexpected error: {err}");
+}
+
+#[test]
+fn close_ends_every_sink_and_a_later_use_opens_a_fresh_device() {
+  let mixer = Mixer::default();
+  let Ok(sink) = mixer.create_pcm_sink(RATE, 1, None) else {
+    println!("skip: no audio device for the close check");
+    return;
+  };
+  assert!(mixer.audio_stats().is_some(), "the device is open");
+  mixer.close();
+  assert!(mixer.audio_stats().is_none(), "close drops the device");
+  assert!(mixer.pcm_sink_queued_us(sink).is_err(), "close ends the sink");
+  let again = mixer.create_pcm_sink(RATE, 1, None).expect("a fresh device opens");
+  assert!(mixer.audio_stats().is_some(), "the fresh device is open");
+  mixer.destroy_pcm_sink(again);
+  mixer.close();
 }

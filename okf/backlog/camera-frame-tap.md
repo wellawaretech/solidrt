@@ -203,7 +203,10 @@ modules use. Types are named through `lattice::flux::alloy`.
 A session opened with `scan: ["qr"]` spawns a `sol-qr` thread over a tap
 clone: wait for a frame newer than the last seen, decode it when the
 interval is due (time-based, about three a second as now), push payloads
-into a shared list that `take_camera_barcodes` drains. The one-second
+into a shared list that `dispatch_barcodes` (flux's camera plugin) drains:
+since okf/done/mixer-and-barcode-to-forge.md the decoder and the scan
+state are `forge::barcode` and the plugin runs the thread over
+`camera_session_tap`. The one-second
 re-report throttle stays, and the JS API does not change. The decoder stays
 off the camera thread so a slow decode on a phone never delays a published
 frame.
@@ -275,7 +278,7 @@ open still session. No thread runs for it and it holds no frame demand,
 so an app test settles. `@solidrt/test` exposes it as `app.camera({ width,
 height, pixels })` over the `sol:test` verb `camera`. The barcode path
 stays the real one: the scanner thread decodes the still, the plugin holds
-the engine while the scanner has an unexamined frame (`camera_scan_pending`)
+the engine while the scanner has an unexamined frame (`StreamScanner::pending`)
 and demands the frame that delivers the payload, and registering a barcode
 handler demands a frame so a payload decoded before the handler existed is
 delivered. `packages/core/tests/camera.test.tsx` runs the viewfinder, the

@@ -24,7 +24,8 @@ The rest are unconditional. `iroh` is an unconditional dependency in
 `flux/src/plugins/mod.rs`, and `"p2p"` is a fixed capability. The same is
 true of `flux:wasm` (only the lane is a feature; wasmi is always compiled),
 `flux:sqlite`, `flux:subprocess`, `flux:mdns`, and QR scanning (rxing in
-`alloy/src/barcode.rs`, behind the camera's scan option). A custom runtime
+`forge/src/barcode.rs`, behind forge's `barcode` feature, which flux's
+`gui` turns on unconditionally). A custom runtime
 that has no use for peer-to-peer gets iroh and its TLS and QUIC stack
 anyway.
 
@@ -76,7 +77,7 @@ The `video` pattern, per module:
 - **forge** owns the dependency: `p2p = ["dep:iroh"]`, with `pub mod p2p`
   and the iroh-only dependencies behind `cfg(feature = "p2p")`. A feature
   that gates the module but not the dependency shrinks nothing. QR
-  scanning is the exception: alloy owns rxing (`barcode = ["dep:rxing"]`).
+  scanning follows it: forge owns rxing (`barcode = ["dep:rxing"]`).
 - **flux** passes it through: `p2p = ["forge/p2p"]`, gating the plugin
   module, the `add_module` lines and the capability entry, so
   `Flux.capabilities` tells the truth for a build without it. The flux

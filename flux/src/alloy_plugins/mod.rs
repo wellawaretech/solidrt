@@ -164,6 +164,20 @@ pub fn alloy_context(ctx: &Ctx<'_>) -> Option<Arc<alloy::Context>> {
   try_gui(ctx).map(|g| g.alloy.clone())
 }
 
+/// The counters of the calling thread's mixer (`flux:audio`'s), for the
+/// runner's stats queries, which run on the JS thread. None while the
+/// mixer has not opened its device.
+pub fn audio_stats() -> Option<forge::audio::mixer::AudioStats> {
+  audio::mixer().audio_stats()
+}
+
+/// Close the calling thread's mixer device and free its voices: the host
+/// calls it on the JS thread once its engines are gone, before SDL shuts
+/// down (`forge::audio::mixer::Mixer::close`).
+pub fn close_audio() {
+  audio::mixer().close();
+}
+
 /// The UI side of a GL context recovery (okf/done/gpu-context-loss.md),
 /// from alloy's `ContextRestored` event: the render tree's paint caches and
 /// text layers go (textures of the dead context), the platform's text

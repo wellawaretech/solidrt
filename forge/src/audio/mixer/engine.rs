@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::ring::RingConsumer;
+use crate::audio::Pcm;
 
 /// Live-voice ceiling: the voice table has this many slots. Far above any
 /// real mix (real mixes run dozens); the cap turns a runaway play() loop
@@ -82,20 +83,6 @@ pub(crate) fn clamp_rate(rate: f32) -> f32 {
 /// instead of playing a pop.
 pub(crate) fn pcm_all_finite(samples: &[f32]) -> bool {
   samples.iter().all(|s| s.is_finite())
-}
-
-/// A decoded clip: interleaved f32 at its own rate. Shared between the
-/// registry (until unloaded) and every voice playing it.
-pub struct Pcm {
-  pub sample_rate: u32,
-  pub channels: u16,
-  pub samples: Vec<f32>,
-}
-
-impl Pcm {
-  pub fn frames(&self) -> usize {
-    self.samples.len() / self.channels as usize
-  }
 }
 
 /// A linear parameter ramp in frames: `set` aims at a target over a frame
@@ -762,6 +749,17 @@ impl Engine {
   /// Move the retired voices into `into` (which the control thread frees).
   pub(crate) fn take_retired(&mut self, into: &mut Vec<Box<Voice>>) {
     into.append(&mut self.retired);
+  }
+
+  /// Move every voice, playing or retired, into `into`, each marked ended:
+  /// the device's close frees them all on the control thread.
+  pub(crate) fn take_all(&mut self, into: &mut Vec<Box<Voice>>) {
+    for voice in self.slots.iter_mut().filter_map(Option::take) {
+      voice.shared.ended.store(true, Ordering::Release);
+      into.push(voice);
+    }
+    into.append(&mut self.retired);
+    self.live = 0;
   }
 
   /// Render `out.len() / 2` stereo frames (at most SCRATCH_FRAMES) at

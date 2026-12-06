@@ -50,6 +50,15 @@ its root `LICENSE`. The source repository ships no separate NOTICE file.
 This file is test data. It is not compiled into or distributed with any
 binary.
 
+## qr_* (generated)
+
+`src/tests/barcode.rs`. Raw 8-bit luma with no header, made with
+qrencode and ImageMagick, all encoding the same payload:
+
+- `qr_clean.gray`: 232x232, a clean render.
+- `qr_camera.gray`: 640x480, a 240 px code on a grey background, with
+  blur and noise.
+
 ## tls/ (generated)
 
 `src/tests/tls.rs`, `src/tests/fetch.rs` and `src/tests/websocket.rs`,

@@ -4,17 +4,20 @@
 //!
 //! The pieces: `engine` is the realtime core (the voice table, buses, the
 //! master, ramps, pan, the mix), platform-free; `device` is ore's playback
-//! device whose render callback runs the engine, and ore's converter each
-//! voice resamples through; `ring` carries frames from a producer thread
-//! to the callback; `stream` is the decode thread filling streaming clips'
-//! rings. This module is the registry the control thread (UI/JS) talks to:
-//! it owns clips, tracks, sinks and bus names, hands out ids, and turns
-//! calls into engine commands. Everything here is touched only from the
-//! UI/JS thread, like the microphone; the callback and the decode thread
-//! reach shared state through atomics and the command queue.
+//! device, opened on first use, whose render callback runs the engine, and
+//! ore's converter each voice resamples through; `ring` carries frames
+//! from a producer thread to the callback; `stream` is the decode thread
+//! filling streaming clips' rings. `Mixer` is the registry the control
+//! thread talks to: it owns clips, tracks, sinks and bus names, hands out
+//! ids, and turns calls into engine commands. A `Mixer` is touched only
+//! from the thread that made it (it is not `Send`); the host keeps one per
+//! thread that plays sound. The callback and the decode thread reach
+//! shared state through atomics and the command queue.
 //!
-//! Decoding is not here: alloy takes decoded `Pcm` and `ClipSource`s (the
-//! host decodes with forge::audio), so this module knows no format.
+//! Decoding is the parent module's: the mixer plays decoded `Pcm` and
+//! streams an `AudioDecoder`. Positions in a scene are not here either: a
+//! placement arrives as plain `SpatialParams` (alloy's spatial core
+//! computes them; the host applies them with `set_audio_spatial`).
 
 mod device;
 pub(crate) mod engine;
@@ -27,7 +30,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use engine::{clamp_rate, pcm_all_finite, Command, Ramp, Slot, Source, Voice, SLOT_TABLE};
-pub use engine::{Pcm, VoiceShared, MAX_BUSES, MAX_LIVE_TRACKS, OPEN_CUTOFF_HZ};
+pub use engine::{VoiceShared, MAX_BUSES, MAX_LIVE_TRACKS, OPEN_CUTOFF_HZ};
+
+use crate::audio::{AudioDecoder, AudioFormat, Pcm};
 
 use device::Device;
 use ring::{RingConsumer, RingProducer, RingShared};
@@ -37,26 +42,6 @@ use stream::{Decoder, StreamControl};
 /// half a second queued, a JS pusher is told the same; room for a few of
 /// those between blocks.
 const SINK_RING_SECONDS: f64 = 2.0;
-
-/// What a streaming clip's source says about itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClipFormat {
-  pub sample_rate: u32,
-  pub channels: u16,
-  /// The length in frames when the container says.
-  pub frames: Option<u64>,
-}
-
-/// A clip decoded on request from the decode thread: the host's decoder
-/// (forge::audio's) behind alloy's own contract, so alloy knows no format.
-pub trait ClipSource: Send {
-  fn format(&self) -> ClipFormat;
-  /// Decode whole frames into `out` (interleaved); the frames written, 0 at
-  /// the end.
-  fn read(&mut self, out: &mut [f32]) -> Result<usize, String>;
-  /// Reposition so the next read starts at `frame`.
-  fn seek(&mut self, frame: u64) -> Result<(), String>;
-}
 
 /// Options for starting a voice. `gain` defaults to 1.0 (as loaded);
 /// `pan`/`rate` of None leave the voice unspatialized / at the loaded rate;
@@ -118,7 +103,7 @@ enum LoadedSound {
 struct StreamClip {
   control: Arc<StreamControl>,
   ring: Arc<RingShared>,
-  format: ClipFormat,
+  format: AudioFormat,
   /// A play has happened: the next one restarts the decoder at 0 (the
   /// first finds the ring prefetched from 0 already).
   played: Cell<bool>,
@@ -263,8 +248,8 @@ fn sink_position_frames(ring: &RingShared, voice: &VoiceShared) -> u64 {
 }
 
 #[derive(Default)]
-pub struct AudioRegistry {
-  // Opened on first use, kept for the process lifetime.
+pub struct Mixer {
+  // Opened on first use, kept until the host's `close`.
   device: RefCell<Option<Device>>,
   decoder: RefCell<Option<Decoder>>,
   tracks: RefCell<HashMap<u64, TrackHandle>>,
@@ -281,7 +266,26 @@ pub struct AudioRegistry {
   spatial_writes: Cell<u64>,
 }
 
-impl AudioRegistry {
+impl Mixer {
+  /// Close the device and free every voice now, before SDL shuts down: the
+  /// host's teardown, where a drop at thread exit would come too late. Every
+  /// track and sink ends; a later play opens a fresh device, whose master
+  /// and bus gains start at 1. Loaded sounds stay.
+  pub fn close(&self) {
+    let Some(device) = self.device.borrow_mut().take() else { return };
+    for track in self.tracks.borrow_mut().drain() {
+      Self::mark_ended(&track.1);
+    }
+    // A sink not yet started is in no slot `close` sweeps: end it here, so a
+    // handle on another thread reads it closed.
+    for (_, sink) in self.sinks.borrow_mut().drain() {
+      sink.shared.ended.store(true, std::sync::atomic::Ordering::Release);
+    }
+    // The fresh engine starts with every slot empty.
+    *self.free_slots.borrow_mut() = None;
+    device.close();
+  }
+
   /// The shared device state, opening the device on first use.
   fn device(&self) -> Result<Arc<device::Shared>, String> {
     let mut device = self.device.borrow_mut();
@@ -431,7 +435,7 @@ fn check_pcm(sample_rate: u32, channels: u16) -> Result<(), String> {
   Ok(())
 }
 
-impl crate::context::Context {
+impl Mixer {
   /// Start a decoded clip with the given `PlayOptions`, fire-and-forget:
   /// the voice alone holds the clip. Returns the track id, usable with
   /// `stop_audio`.
@@ -439,7 +443,7 @@ impl crate::context::Context {
     check_pcm(pcm.sample_rate, pcm.channels)?;
     let (sample_rate, channels) = (pcm.sample_rate, pcm.channels);
     let source = Source::Clip { pcm: Arc::new(pcm), cursor: 0 };
-    self.audio.start_voice(source, sample_rate, channels, options, None, None)
+    self.start_voice(source, sample_rate, channels, options, None, None)
   }
 
   /// Retain a decoded clip, returning a sound id. Replay it cheaply with
@@ -451,9 +455,9 @@ impl crate::context::Context {
     if !pcm_all_finite(&pcm.samples) {
       return Err("samples must be finite (found NaN or infinity)".into());
     }
-    self.audio.device()?;
-    let id = self.audio.next(&self.audio.next_sound_id);
-    self.audio.sounds.borrow_mut().insert(id, LoadedSound::Clip(Arc::new(pcm)));
+    self.device()?;
+    let id = self.next(&self.next_sound_id);
+    self.sounds.borrow_mut().insert(id, LoadedSound::Clip(Arc::new(pcm)));
     Ok(id)
   }
 
@@ -461,18 +465,17 @@ impl crate::context::Context {
   /// playback, so a large track needs little RAM. Returns a sound id used
   /// like `load_sound`'s. A streaming clip plays one voice at a time: a
   /// `play_sound` while it plays restarts it from the beginning.
-  pub fn stream_sound(&self, source: Box<dyn ClipSource>) -> Result<u64, String> {
+  pub fn stream_sound(&self, source: Box<dyn AudioDecoder>) -> Result<u64, String> {
     let format = source.format();
     check_pcm(format.sample_rate, format.channels)?;
-    self.audio.device()?;
+    self.device()?;
     let capacity = (format.sample_rate as f64 * stream::STREAM_RING_SECONDS) as usize;
     let (producer, consumer) = ring::ring(capacity, format.channels as usize);
     let ring = Arc::clone(consumer.shared());
     drop(consumer);
-    let control = self.audio.decoder().add(source, producer, format.channels);
-    let id = self.audio.next(&self.audio.next_sound_id);
+    let control = self.decoder().add(source, producer, format.channels);
+    let id = self.next(&self.next_sound_id);
     self
-      .audio
       .sounds
       .borrow_mut()
       .insert(id, LoadedSound::Stream(StreamClip { control, ring, format, played: Cell::new(false) }));
@@ -484,18 +487,18 @@ impl crate::context::Context {
   /// voice; on a streaming clip it restarts the single voice. Ids never
   /// leave the runtime, so an unknown id means the clip was unloaded.
   pub fn play_sound(&self, sound_id: u64, options: &PlayOptions) -> Result<u64, String> {
-    let sounds = self.audio.sounds.borrow();
+    let sounds = self.sounds.borrow();
     let sound = sounds.get(&sound_id).ok_or_else(|| "clip has been unloaded".to_string())?;
     match sound {
       LoadedSound::Clip(pcm) => {
         let source = Source::Clip { pcm: Arc::clone(pcm), cursor: 0 };
-        self.audio.start_voice(source, pcm.sample_rate, pcm.channels, options, None, Some(sound_id))
+        self.start_voice(source, pcm.sample_rate, pcm.channels, options, None, Some(sound_id))
       }
       LoadedSound::Stream(clip) => {
         // The voice playing it, if any, stops first (in command order,
         // before the new one starts).
         let playing: Vec<u64> =
-          self.audio.tracks.borrow().iter().filter(|(_, t)| t.sound == Some(sound_id)).map(|(id, _)| *id).collect();
+          self.tracks.borrow().iter().filter(|(_, t)| t.sound == Some(sound_id)).map(|(id, _)| *id).collect();
         for id in playing {
           self.stop_audio(id, 0.0);
         }
@@ -506,10 +509,10 @@ impl crate::context::Context {
         } else {
           clip.ring.generation()
         };
-        self.audio.decoder().wake();
+        self.decoder().wake();
         let source =
           Source::Stream { ring: RingConsumer::over(Arc::clone(&clip.ring)), frames: clip.format.frames, generation };
-        self.audio.start_voice(
+        self.start_voice(
           source,
           clip.format.sample_rate,
           clip.format.channels,
@@ -526,11 +529,11 @@ impl crate::context::Context {
   /// voice that already finished is silently skipped: live control races
   /// with natural completion by design, so a late set is not an error.
   pub fn set_audio_gain(&self, id: u64, gain: f32, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    self.audio.send_to_track(id, |slot| Command::SetGain {
+    let device = self.device()?;
+    self.send_to_track(id, |slot| Command::SetGain {
       slot,
       gain: gain.max(0.0),
-      frames: self.audio.frames(&device, ramp_ms),
+      frames: self.frames(&device, ramp_ms),
     });
     Ok(())
   }
@@ -541,11 +544,11 @@ impl crate::context::Context {
   /// while the track is placed by an emitter (`set_audio_spatial`): the
   /// pan is the emitter's then.
   pub fn set_audio_pan(&self, id: u64, pan: f32, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    if self.audio.tracks.borrow().get(&id).is_some_and(|t| t.spatial && !t.shared.ended()) {
+    let device = self.device()?;
+    if self.tracks.borrow().get(&id).is_some_and(|t| t.spatial && !t.shared.ended()) {
       return Err("the playback is attached to an emitter, which owns its pan; detach it first".into());
     }
-    self.audio.send_to_track(id, |slot| Command::SetPan { slot, pan, frames: self.audio.frames(&device, ramp_ms) });
+    self.send_to_track(id, |slot| Command::SetPan { slot, pan, frames: self.frames(&device, ramp_ms) });
     Ok(())
   }
 
@@ -553,11 +556,11 @@ impl crate::context::Context {
   /// is faster and higher-pitched (clamped to the resampler's range).
   /// Ramps over `ramp_ms`, stepped per mix block.
   pub fn set_audio_rate(&self, id: u64, rate: f32, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    self.audio.send_to_track(id, |slot| Command::SetRate {
+    let device = self.device()?;
+    self.send_to_track(id, |slot| Command::SetRate {
       slot,
       rate: clamp_rate(rate),
-      frames: self.audio.frames(&device, ramp_ms),
+      frames: self.frames(&device, ramp_ms),
     });
     Ok(())
   }
@@ -570,8 +573,8 @@ impl crate::context::Context {
   /// binding produced the write; a placement is never an error there,
   /// since live control races with natural completion by design.
   pub fn set_audio_spatial(&self, id: u64, params: SpatialParams, ramp_ms: f64) -> Result<bool, String> {
-    let device = self.audio.device()?;
-    let mut tracks = self.audio.tracks.borrow_mut();
+    let device = self.device()?;
+    let mut tracks = self.tracks.borrow_mut();
     let Some(track) = tracks.get_mut(&id).filter(|t| !t.shared.ended()) else {
       return Ok(false);
     };
@@ -582,9 +585,9 @@ impl crate::context::Context {
       gain: params.gain.max(0.0),
       rate: params.rate,
       cutoff: params.cutoff,
-      frames: self.audio.frames(&device, ramp_ms),
+      frames: self.frames(&device, ramp_ms),
     });
-    self.audio.spatial_writes.set(self.audio.spatial_writes.get() + 1);
+    self.spatial_writes.set(self.spatial_writes.get() + 1);
     Ok(true)
   }
 
@@ -593,11 +596,11 @@ impl crate::context::Context {
   /// (there is no "unpanned" to return to), and `set_audio_pan` is
   /// accepted again. A no-op for a track that is gone.
   pub fn clear_audio_spatial(&self, id: u64, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    let mut tracks = self.audio.tracks.borrow_mut();
+    let device = self.device()?;
+    let mut tracks = self.tracks.borrow_mut();
     if let Some(track) = tracks.get_mut(&id).filter(|t| !t.shared.ended()) {
       track.spatial = false;
-      device.send(Command::ClearSpatial { slot: track.slot, frames: self.audio.frames(&device, ramp_ms) });
+      device.send(Command::ClearSpatial { slot: track.slot, frames: self.frames(&device, ramp_ms) });
     }
     Ok(())
   }
@@ -605,33 +608,33 @@ impl crate::context::Context {
   /// Whether a playing track repeats: turned off, it finishes its current
   /// pass and ends.
   pub fn set_audio_loop(&self, id: u64, looping: bool) {
-    if let Some(track) = self.audio.tracks.borrow().get(&id) {
+    if let Some(track) = self.tracks.borrow().get(&id) {
       if let Some(stream) = &track.stream {
         stream.looping.store(looping, std::sync::atomic::Ordering::Release);
-        self.audio.decoder().wake();
+        self.decoder().wake();
       }
     }
-    self.audio.send_to_track(id, |slot| Command::SetLoop { slot, looping });
+    self.send_to_track(id, |slot| Command::SetLoop { slot, looping });
   }
 
   /// Pause or resume a track: paused, it renders nothing and its position
   /// stands.
   pub fn set_audio_paused(&self, id: u64, paused: bool) {
-    self.audio.send_to_track(id, |slot| Command::SetPaused { slot, paused });
+    self.send_to_track(id, |slot| Command::SetPaused { slot, paused });
   }
 
   /// A reader on a track's state (position, paused, ended) that stays valid
   /// after the registry forgets the track; None for an unknown id.
   pub fn audio_track_reader(&self, id: u64) -> Option<AudioTrackReader> {
-    let tracks = self.audio.tracks.borrow();
+    let tracks = self.tracks.borrow();
     let track = tracks.get(&id)?;
     Some(AudioTrackReader { shared: Arc::clone(&track.shared), sample_rate: track.sample_rate })
   }
 
   /// Pause or resume every track (sinks excepted: their owners pause them).
   pub fn pause_all_audio(&self, paused: bool) {
-    let Some(device) = self.audio.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
-    for track in self.audio.tracks.borrow().values().filter(|t| !t.shared.ended()) {
+    let Some(device) = self.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
+    for track in self.tracks.borrow().values().filter(|t| !t.shared.ended()) {
       device.send(Command::SetPaused { slot: track.slot, paused });
     }
   }
@@ -639,7 +642,7 @@ impl crate::context::Context {
   /// A loaded sound's length in seconds, when known; None for an unknown
   /// id or a stream whose container does not say.
   pub fn sound_duration(&self, sound_id: u64) -> Option<f64> {
-    match self.audio.sounds.borrow().get(&sound_id)? {
+    match self.sounds.borrow().get(&sound_id)? {
       LoadedSound::Clip(pcm) => Some(pcm.frames() as f64 / pcm.sample_rate as f64),
       LoadedSound::Stream(clip) => clip.format.frames.map(|f| f as f64 / clip.format.sample_rate as f64),
     }
@@ -649,25 +652,25 @@ impl crate::context::Context {
   /// = silence), ramping over `ramp_ms` like `set_audio_gain`. Opens the
   /// device if needed, so a gain set before the first play still applies.
   pub fn set_master_gain(&self, gain: f32, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    device.send(Command::SetMasterGain { gain: gain.max(0.0), frames: self.audio.frames(&device, ramp_ms) });
+    let device = self.device()?;
+    device.send(Command::SetMasterGain { gain: gain.max(0.0), frames: self.frames(&device, ramp_ms) });
     Ok(())
   }
 
   /// Scale one bus: every voice on it, live and future, under its own gain
   /// and over the master (1.0 = unchanged). Ramps like `set_audio_gain`.
   pub fn set_bus_gain(&self, bus: &str, gain: f32, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    let bus = self.audio.bus_index(bus)?;
-    device.send(Command::SetBusGain { bus, gain: gain.max(0.0), frames: self.audio.frames(&device, ramp_ms) });
+    let device = self.device()?;
+    let bus = self.bus_index(bus)?;
+    device.send(Command::SetBusGain { bus, gain: gain.max(0.0), frames: self.frames(&device, ramp_ms) });
     Ok(())
   }
 
   /// Pause or resume one bus: its voices, live and future, render nothing
   /// while it is paused.
   pub fn set_bus_paused(&self, bus: &str, paused: bool) -> Result<(), String> {
-    let device = self.audio.device()?;
-    let bus = self.audio.bus_index(bus)?;
+    let device = self.device()?;
+    let bus = self.bus_index(bus)?;
     device.send(Command::SetBusPaused { bus, paused });
     Ok(())
   }
@@ -675,23 +678,23 @@ impl crate::context::Context {
   /// The device's sample rate in Hz. Synthesizing PCM at this rate avoids a
   /// resample on every voice. Opens the device if needed.
   pub fn audio_output_sample_rate(&self) -> Result<i32, String> {
-    Ok(self.audio.device()?.device_rate as i32)
+    Ok(self.device()?.device_rate as i32)
   }
 
   /// Whether a track finished playing, naturally or via stop. An unknown
   /// id reads as ended: finished tracks are swept from the registry, so
   /// absence means the voice is gone.
   pub fn audio_ended(&self, id: u64) -> bool {
-    self.audio.tracks.borrow().get(&id).map_or(true, |t| t.shared.ended())
+    self.tracks.borrow().get(&id).map_or(true, |t| t.shared.ended())
   }
 
   /// Release a loaded sound. Voices playing a decoded clip keep going (they
   /// share the samples) until they stop on their own; a streaming clip's
   /// voice plays out what its ring holds and ends.
   pub fn unload_sound(&self, sound_id: u64) {
-    if let Some(LoadedSound::Stream(clip)) = self.audio.sounds.borrow_mut().remove(&sound_id) {
+    if let Some(LoadedSound::Stream(clip)) = self.sounds.borrow_mut().remove(&sound_id) {
       clip.control.close();
-      self.audio.decoder().wake();
+      self.decoder().wake();
     }
   }
 
@@ -699,12 +702,12 @@ impl crate::context::Context {
   /// it is > 0 (the track keeps playing while it fades and reads as ended
   /// once the fade completes). A no-op if it already finished.
   pub fn stop_audio(&self, id: u64, fade_out_ms: f64) {
-    let Some(device) = self.audio.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
-    let fade_frames = self.audio.frames(&device, fade_out_ms);
-    self.audio.send_to_track(id, |slot| Command::Stop { slot, fade_frames });
+    let Some(device) = self.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
+    let fade_frames = self.frames(&device, fade_out_ms);
+    self.send_to_track(id, |slot| Command::Stop { slot, fade_frames });
     if fade_frames == 0 {
-      if let Some(track) = self.audio.tracks.borrow().get(&id) {
-        AudioRegistry::mark_ended(track);
+      if let Some(track) = self.tracks.borrow().get(&id) {
+        Mixer::mark_ended(track);
       }
     }
   }
@@ -712,12 +715,12 @@ impl crate::context::Context {
   /// Stop every voice, sinks excepted (they are closed by their owners),
   /// fading the whole mix out over `fade_out_ms` first when it is > 0.
   pub fn stop_all_audio(&self, fade_out_ms: f64) {
-    let Some(device) = self.audio.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
-    let fade_frames = self.audio.frames(&device, fade_out_ms);
-    for track in self.audio.tracks.borrow().values().filter(|t| !t.shared.ended()) {
+    let Some(device) = self.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
+    let fade_frames = self.frames(&device, fade_out_ms);
+    for track in self.tracks.borrow().values().filter(|t| !t.shared.ended()) {
       device.send(Command::Stop { slot: track.slot, fade_frames });
       if fade_frames == 0 {
-        AudioRegistry::mark_ended(track);
+        Mixer::mark_ended(track);
       }
     }
   }
@@ -725,27 +728,27 @@ impl crate::context::Context {
   /// Stop every voice on one bus (see `PlayOptions::bus`), fading it out
   /// over `fade_out_ms` first when it is > 0.
   pub fn stop_bus_audio(&self, bus: &str, fade_out_ms: f64) {
-    let Some(device) = self.audio.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
-    let Some(&bus) = self.audio.buses.borrow().get(bus) else { return };
-    let fade_frames = self.audio.frames(&device, fade_out_ms);
+    let Some(device) = self.device.borrow().as_ref().map(|d| Arc::clone(&d.shared)) else { return };
+    let Some(&bus) = self.buses.borrow().get(bus) else { return };
+    let fade_frames = self.frames(&device, fade_out_ms);
     device.send(Command::StopBus { bus, fade_frames });
     if fade_frames == 0 {
-      for track in self.audio.tracks.borrow().values().filter(|t| t.bus == Some(bus)) {
-        AudioRegistry::mark_ended(track);
+      for track in self.tracks.borrow().values().filter(|t| t.bus == Some(bus)) {
+        Mixer::mark_ended(track);
       }
     }
   }
 
   /// The mixer's counters, for stats.
   pub fn audio_stats(&self) -> Option<AudioStats> {
-    let device = self.audio.device.borrow();
+    let device = self.device.borrow();
     let device = device.as_ref()?;
     let shared = &device.shared;
     let (engine, render_max_nanos, device_queued_frames) = shared.stats(device.playback.queued_frames());
     Some(AudioStats {
       live_voices: engine.live_voices,
       underruns: engine.underruns,
-      spatial_writes: self.audio.spatial_writes.get(),
+      spatial_writes: self.spatial_writes.get(),
       render_max_ms: render_max_nanos as f64 / 1_000_000.0,
       device_rate: shared.device_rate,
       device_frames: shared.device_frames,
@@ -760,18 +763,18 @@ impl crate::context::Context {
   /// Returns the sink id.
   pub fn create_pcm_sink(&self, sample_rate: u32, channels: u16, bus: Option<&str>) -> Result<u64, String> {
     check_pcm(sample_rate, channels).map_err(|e| format!("invalid pcm sink spec: {e}"))?;
-    self.audio.sweep_finished();
-    let device = self.audio.device()?;
+    self.sweep_finished();
+    let device = self.device()?;
     let bus_index = match bus {
-      Some(name) => Some(self.audio.bus_index(name)?),
+      Some(name) => Some(self.bus_index(name)?),
       None => None,
     };
     let capacity = (sample_rate as f64 * SINK_RING_SECONDS) as usize;
     let (producer, consumer) = ring::ring(capacity, channels as usize);
     let ring = Arc::clone(consumer.shared());
-    let slot = self.audio.alloc_slot()?;
+    let slot = self.alloc_slot()?;
     let shared = VoiceShared::new();
-    let started = self.audio.with_device(|dev| {
+    let started = self.with_device(|dev| {
       let converter = dev.converter(sample_rate, channels)?;
       let mut voice = Voice::new(
         slot,
@@ -787,12 +790,11 @@ impl crate::context::Context {
       Ok(())
     });
     if let Err(e) = started {
-      self.audio.free_slots.borrow_mut().get_or_insert_with(Vec::new).push(slot.index);
+      self.free_slots.borrow_mut().get_or_insert_with(Vec::new).push(slot.index);
       return Err(e);
     }
-    let id = self.audio.next(&self.audio.next_sink_id);
+    let id = self.next(&self.next_sink_id);
     self
-      .audio
       .sinks
       .borrow_mut()
       .insert(id, SinkEntry { slot, shared, producer: Arc::new(Mutex::new(producer)), ring, sample_rate, channels });
@@ -801,10 +803,10 @@ impl crate::context::Context {
 
   /// A handle on a sink for another thread to drive (see `PcmSinkHandle`).
   pub fn pcm_sink_handle(&self, id: u64) -> Result<PcmSinkHandle, String> {
-    let sinks = self.audio.sinks.borrow();
+    let sinks = self.sinks.borrow();
     let sink = sinks.get(&id).ok_or_else(|| format!("pcm sink {id} not found"))?;
     Ok(PcmSinkHandle {
-      device: self.audio.device()?,
+      device: self.device()?,
       producer: Arc::clone(&sink.producer),
       ring: Arc::clone(&sink.ring),
       voice: Arc::clone(&sink.shared),
@@ -841,10 +843,10 @@ impl crate::context::Context {
 
   /// Scale the sink's volume (1.0 = unchanged), ramping over `ramp_ms`.
   pub fn set_pcm_sink_gain(&self, id: u64, gain: f32, ramp_ms: f64) -> Result<(), String> {
-    let device = self.audio.device()?;
-    let sinks = self.audio.sinks.borrow();
+    let device = self.device()?;
+    let sinks = self.sinks.borrow();
     let sink = sinks.get(&id).ok_or_else(|| format!("pcm sink {id} not found"))?;
-    device.send(Command::SetGain { slot: sink.slot, gain: gain.max(0.0), frames: self.audio.frames(&device, ramp_ms) });
+    device.send(Command::SetGain { slot: sink.slot, gain: gain.max(0.0), frames: self.frames(&device, ramp_ms) });
     Ok(())
   }
 
@@ -857,8 +859,8 @@ impl crate::context::Context {
   /// Close a sink: queued audio is dropped, not drained (closing is a stop,
   /// not a fade-out); handles out on it refuse further pushes.
   pub fn destroy_pcm_sink(&self, id: u64) {
-    if let Some(sink) = self.audio.sinks.borrow_mut().remove(&id) {
-      if let Some(device) = self.audio.device.borrow().as_ref() {
+    if let Some(sink) = self.sinks.borrow_mut().remove(&id) {
+      if let Some(device) = self.device.borrow().as_ref() {
         device.shared.send(Command::Stop { slot: sink.slot, fade_frames: 0 });
       }
       sink.shared.ended.store(true, std::sync::atomic::Ordering::Release);

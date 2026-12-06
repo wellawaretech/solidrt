@@ -16,8 +16,10 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use alloy::camera::CameraStatus;
+use alloy::camera::{CameraStatus, FrameTap, TapWait};
+use forge::barcode::{StreamScan, StreamScanner};
 use ore::camera::Facing;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promise;
@@ -59,6 +61,9 @@ struct Inner {
   sessions: RefCell<HashSet<u64>>,
   /// Per-session JS barcode callback (sessions opened with scan).
   barcode_handlers: RefCell<HashMap<u64, Persistent<Function<'static>>>>,
+  /// Per-session QR scanner (sessions opened with scan), shared with its
+  /// `sol-qr` thread.
+  scanners: RefCell<HashMap<u64, Arc<StreamScanner>>>,
 }
 
 impl Drop for Inner {
@@ -85,6 +90,7 @@ pub(crate) fn store_state(ctx: &Ctx<'_>) {
       pending: RefCell::new(HashMap::new()),
       sessions: RefCell::new(HashSet::new()),
       barcode_handlers: RefCell::new(HashMap::new()),
+      scanners: RefCell::new(HashMap::new()),
     })))
     .expect("store camera state");
 }
@@ -173,7 +179,7 @@ fn open_impl<'js>(ctx: Ctx<'js>, options: OptArg<Object<'js>>) -> rquickjs::Resu
   // sync throw here unwinds through the caller's reactive computation, which
   // no .catch can intercept (observed as REACTIVITY_HALTED in the player).
   let (promise, resolve, reject) = Promise::new(&ctx)?;
-  match state.0.gui.alloy.open_camera(device, facing, size, scan_qr) {
+  match state.0.gui.alloy.open_camera(device, facing, size) {
     Ok(session) => {
       state.0.sessions.borrow_mut().insert(session);
       state.0.pending.borrow_mut().insert(
@@ -206,11 +212,14 @@ fn open_impl<'js>(ctx: Ctx<'js>, options: OptArg<Object<'js>>) -> rquickjs::Resu
         }
         drop(hold);
       });
-      if scan_qr {
+      let tap = if scan_qr { state.0.gui.alloy.camera_session_tap(session) } else { None };
+      if let Some(tap) = tap {
         // Held from the open on: the first frame is in the scanner's hands
         // before any settle can look, not from the task's first poll.
         let scan_hold = crate::pending::PendingOps::of(&ctx).in_flight("barcode scan");
-        watch_scan(&ctx, &state, session, scan_hold);
+        let scanner = spawn_scanner(tap.clone());
+        state.0.scanners.borrow_mut().insert(session, scanner.clone());
+        watch_scan(&ctx, &state, session, tap, scanner, scan_hold);
       }
     }
     Err(e) => {
@@ -221,33 +230,59 @@ fn open_impl<'js>(ctx: Ctx<'js>, options: OptArg<Object<'js>>) -> rquickjs::Resu
   Ok(promise)
 }
 
+/// Decode QR codes from a camera stream on a `sol-qr` thread over `tap`,
+/// into the returned scanner, which `dispatch_barcodes` drains. The thread
+/// ends when the tap closes. A thread that cannot start leaves the list
+/// empty for good, with a warning.
+fn spawn_scanner(tap: FrameTap) -> Arc<StreamScanner> {
+  let (mut scan, scanner) = StreamScan::new();
+  let run = move || {
+    let mut seen = 0;
+    loop {
+      match tap.wait_newer(seen, scan.wait()) {
+        TapWait::Frame(frame) => {
+          seen = frame.seq;
+          scan.frame(frame.seq, &frame.pixels, frame.width, frame.height);
+        }
+        TapWait::Timeout => {}
+        TapWait::Closed => return,
+      }
+    }
+  };
+  if let Err(e) = std::thread::Builder::new().name("sol-qr".into()).spawn(run) {
+    log::warn!("[camera] barcode scanner thread failed to start: {e}");
+  }
+  scanner
+}
+
 /// Hold the engine while the scanner of `session` has a frame it has not
 /// examined (a payload may be on its way), and demand a frame when it has
 /// caught up, so the payload reaches `dispatch_barcodes`: what lets a test
 /// `settle` on a decode. Polled on the task's own cadence like the open
 /// wait; the task ends with the session.
-fn watch_scan(ctx: &Ctx<'_>, state: &CameraPluginState, session: u64, first: crate::pending::Hold) {
+fn watch_scan(
+  ctx: &Ctx<'_>,
+  state: &CameraPluginState,
+  session: u64,
+  tap: FrameTap,
+  scanner: Arc<StreamScanner>,
+  first: crate::pending::Hold,
+) {
   let ops = crate::pending::PendingOps::of(ctx);
   let latch = state.0.gui.platform.frame_request_handle();
   let wake = state.0.gui.alloy.frame_wake();
   let gui = state.0.gui.clone();
   ctx.spawn(async move {
     let mut hold: Option<crate::pending::Hold> = Some(first);
-    loop {
-      match gui.alloy.camera_scan_pending(session) {
-        None => break,
-        Some(true) => {
-          if hold.is_none() {
-            hold = Some(ops.in_flight("barcode scan"));
-          }
+    while gui.alloy.camera_status(session).is_some() {
+      if scanner.pending(tap.latest().map(|frame| frame.seq)) {
+        if hold.is_none() {
+          hold = Some(ops.in_flight("barcode scan"));
         }
-        Some(false) => {
-          if hold.take().is_some() {
-            latch.store(true, std::sync::atomic::Ordering::Relaxed);
-            if let Some(wake) = &wake {
-              wake();
-            }
-          }
+      } else if hold.take().is_some() {
+        latch.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(wake) = &wake {
+          wake();
         }
       }
       tokio::time::sleep(std::time::Duration::from_millis(super::OPEN_POLL_MS)).await;
@@ -260,6 +295,7 @@ fn close_impl(ctx: Ctx<'_>, session: u64) {
   state.0.gui.alloy.close_camera(session);
   state.0.sessions.borrow_mut().remove(&session);
   state.0.barcode_handlers.borrow_mut().remove(&session);
+  state.0.scanners.borrow_mut().remove(&session);
 }
 
 /// Register (or replace) the JS callback receiving decoded barcodes for a
@@ -289,7 +325,7 @@ fn scan_image_impl<'js>(
   }
 
   let arr = Array::new(ctx.clone())?;
-  for (i, content) in alloy::barcode::scan_rgba(pixels, width, height).into_iter().enumerate() {
+  for (i, content) in forge::barcode::scan_rgba(pixels, width, height).into_iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
     obj.set("data", content)?;
     obj.set("format", "qr")?;
@@ -394,7 +430,8 @@ fn dispatch_barcodes(ctx: &Ctx<'_>, state: &CameraPluginState) {
       state.0.barcode_handlers.borrow_mut().remove(&session);
       continue;
     }
-    for data in state.0.gui.alloy.take_camera_barcodes(session) {
+    let scanner = state.0.scanners.borrow().get(&session).cloned();
+    for data in scanner.map(|scanner| scanner.take()).unwrap_or_default() {
       let call = || -> rquickjs::Result<()> {
         let obj = Object::new(ctx.clone())?;
         obj.set("data", data.as_str())?;

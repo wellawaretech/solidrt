@@ -1,8 +1,8 @@
 //! Pins the QR decoder's tolerance on camera-realistic frames, so a future
 //! decoder upgrade (or swap) cannot silently regress scanning. rxing replaced
-//! rqrr precisely because rqrr failed the camera-like fixture; the camera
-//! pump's scan path (crate::camera) feeds `decode_qr` the same kind of luma
-//! buffer used here.
+//! rqrr precisely because rqrr failed the camera-like fixture; the stream
+//! scanner (`StreamScan`) feeds `decode_qr` the same kind of luma buffer
+//! used here.
 //!
 //! Fixtures are raw 8-bit luma, generated with qrencode + ImageMagick:
 //! - data/qr_clean.gray: 232x232, clean render
