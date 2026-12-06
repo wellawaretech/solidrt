@@ -88,7 +88,7 @@ rquickjs = { version = "=0.14.0", features = ["rust-alloc", "futures", "macro", 
 # which decides whether bytecode loads, and a custom runtime (a build outside
 # this Cargo.lock) must resolve the same one as the fluxc beside it.
 rquickjs-core = { version = "=0.14.0", default-features = false }
-rquickjs-macro = "=0.14.0"
+rquickjs-macro = "=0.15.0"
 rquickjs-sys = { version = "=0.14.0", default-features = false }
 tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros", "rt", "net", "signal", "process"] }
 # The capability cores and every transport crate (reqwest, hyper, iroh,
