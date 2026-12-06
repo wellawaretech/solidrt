@@ -99,7 +99,8 @@ agents/testing.md.
   it.
   `await app.debug(name, args)` calls a command the
   app registered with `registerDebug` and returns its value: the way to
-  put a loaded app into a state its UI reaches slowly. A `gamepad` event
+  put a loaded app into a state its UI reaches slowly. An async command
+  is awaited, as `until` waits (frames run for its timers). A `gamepad` event
   in `app.input` seats and drives a synthetic pad, as `send_input` does.
 - `await app.camera({ width, height, data })` makes an RGBA8 image (a
   `decodeImage` result, or pixels the test builds) what the camera sees:

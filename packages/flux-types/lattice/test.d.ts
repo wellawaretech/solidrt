@@ -144,10 +144,13 @@ declare module "sol:test" {
   export function setPermission(name: string, state: "granted" | "denied" | "prompt"): void
   /**
    * Calls a debug command the app registered with `registerDebug`. `args`
-   * and the result are JSON text (null for no args). Throws on an unknown
-   * name, a throwing command and a result JSON cannot carry.
+   * and the result are JSON text (null for no args). A command that returns
+   * a Promise is awaited the way `until` waits: work in flight lands with
+   * no app time passing, and frames run between. Rejects on an unknown
+   * name, a throw or a rejection, a result JSON cannot carry, and once
+   * `maxMs` of app time have passed with the promise pending.
    */
-  export function debug(name: string, args: string | null): string
+  export function debug(name: string, args: string | null, maxMs: number): Promise<string>
   /** The performance statistics as `/stats` reports them, JSON text; the
    * window in ms (null = default) or in frames (wins when given). */
   export function stats(windowMs: number | null, windowFrames: number | null): string

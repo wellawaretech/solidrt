@@ -344,17 +344,75 @@ fn set_permission(ctx: Ctx<'_>, name: String, state: String) -> flux::rquickjs::
   flux::permission::emit(&ctx)
 }
 
-/// `debug(name, args)`: call a debug command the app registered
+/// `debug(name, args, maxMs)`: call a debug command the app registered
 /// (`registerDebug` of `sol:dev`), `args` and the result as JSON text
-/// (null for none).
-fn debug(ctx: Ctx<'_>, name: String, args: Option<String>) -> flux::rquickjs::Result<String> {
-  stepper(&ctx, "debug()")?;
+/// (null for none). Fulfills with what it returned. A command that returns
+/// a Promise is awaited the way `until` waits (settle.rs): work in flight
+/// lands with no app time passing and frames run between, so a command
+/// that waits on a timer or a frame finishes too. Rejects on an unknown
+/// name, a throw or a rejection, a result JSON cannot carry, and once
+/// `maxMs` of app time have passed with the promise still pending.
+fn debug<'js>(ctx: Ctx<'js>, name: String, args: Option<String>, max_ms: f64) -> flux::rquickjs::Result<Promise<'js>> {
+  let stepper = stepper(&ctx, "debug()")?;
   let throw = |message: String| Exception::throw_message(&ctx, &format!("sol:test debug: {message}"));
+  if !max_ms.is_finite() || max_ms < 0.0 {
+    return Err(throw("the cap must be a non-negative number of milliseconds".to_string()));
+  }
   let args = match args {
     Some(text) => Some(serde_json::from_str(&text).map_err(|e| throw(format!("args: {e}")))?),
     None => None,
   };
-  crate::plugins::dev::call_debug(&ctx, &name, args).map(|value| value.to_string()).map_err(throw)
+  let (promise, resolve, reject) = ctx.promise()?;
+  // Where the outcome lands: Rust state only, held by the promise's
+  // reactions until it settles (dev.rs `call_debug`). Once the reactions
+  // are freed without running (the promise was collected while pending),
+  // this task holds the only reference: nothing can fill it any more.
+  let outcome: Rc<RefCell<Option<crate::plugins::dev::DebugOutcome>>> = Rc::default();
+  let fill = outcome.clone();
+  crate::plugins::dev::call_debug(&ctx, &name, args, move |result| *fill.borrow_mut() = Some(result));
+  let task_ctx = ctx.clone();
+  ctx.spawn(async move {
+    let ended = || outcome.borrow().is_some() || Rc::strong_count(&outcome) == 1;
+    if !ended() {
+      let now_ms = || stepper.time_ms();
+      let step = || stepper.step();
+      let read = || Ok(ended());
+      let waited =
+        crate::settle::settle(&task_ctx, Until::Holds(&read), Cap::AppTime { max_ms, now_ms: &now_ms }, Some(&step))
+          .await;
+      if let Err(stopped) = waited {
+        let doing = match stopped {
+          Stopped::Cap(left) => left.describe(),
+          // The read above cannot fail.
+          Stopped::Read => String::new(),
+        };
+        let message = format!(
+          "sol:test debug: command '{name}' returned a Promise that did not settle within {max_ms} ms of app time ({})",
+          if doing.is_empty() { "the app is at rest".to_string() } else { doing }
+        );
+        let rejected =
+          Exception::from_message(task_ctx.clone(), &message).and_then(|error| reject.call::<_, ()>((error,)));
+        if let Err(e) = rejected {
+          flux::report_uncaught(&task_ctx, e, "sol:test debug()");
+        }
+        return;
+      }
+    }
+    let settled = match outcome.borrow_mut().take() {
+      Some(Ok(value)) => resolve.call::<_, ()>((value.to_string(),)),
+      Some(Err(e)) => Exception::from_message(task_ctx.clone(), &format!("sol:test debug: {e}"))
+        .and_then(|error| reject.call::<_, ()>((error,))),
+      None => Exception::from_message(
+        task_ctx.clone(),
+        &format!("sol:test debug: command '{name}' returned a Promise that can never settle"),
+      )
+      .and_then(|error| reject.call::<_, ()>((error,))),
+    };
+    if let Err(e) = settled {
+      flux::report_uncaught(&task_ctx, e, "sol:test debug()");
+    }
+  });
+  Ok(promise)
 }
 
 /// `camera(width, height, pixels)`: install an RGBA8 image as the camera

@@ -8,13 +8,15 @@
 //! `ReadableStream`, the net `Listener`, the p2p accept iterator). More (an `object_builder` HRTB coercion, an actor request/reply
 //! bridge) land here as the plugins shrink.
 
+use std::cell::Cell;
 use std::future::Future;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use rquickjs::atom::PredefinedAtom;
-use rquickjs::function::{FromParam, ParamRequirement, ParamsAccessor, This};
+use rquickjs::function::{FromParam, OnceFn, ParamRequirement, ParamsAccessor, This};
 use rquickjs::promise::Promised;
-use rquickjs::{qjs, Array, ArrayBuffer, Ctx, Exception, FromJs, Function, IntoJs, Object, TypedArray, Value};
+use rquickjs::{qjs, Array, ArrayBuffer, Ctx, Exception, FromJs, Function, IntoJs, Object, Promise, TypedArray, Value};
 
 use crate::pending::PendingOps;
 use crate::plugins::js_error::JsResult;
@@ -187,6 +189,41 @@ pub fn mark_observed<'js>(val: &Value<'js>) {
   let Ok(noop) = Function::new(promise.ctx().clone(), || {}) else { return };
   let Ok(catch) = promise.catch() else { return };
   let _ = catch.call::<_, Value<'_>>((This(promise.clone()), noop));
+}
+
+/// Run `done` once `promise` settles: `Ok` with the value it fulfilled
+/// with, `Err` with the reason it rejected with. Both reactions are real
+/// functions, so the promise `then` derives settles too and a rejection is
+/// not reported a second time as unhandled (see `mark_observed`). The
+/// reactions hold `done` until one runs: when the promise may still be
+/// pending at teardown, `done` captures Rust state only, never a JS value
+/// (flux/CLAUDE.md, "Persistent handles and classes"). `done` never runs
+/// for a promise that never settles; it drops with the reactions, when the
+/// promise is collected or the engine ends.
+pub fn on_settled<'js, D>(ctx: &Ctx<'js>, promise: Promise<'js>, done: D) -> rquickjs::Result<()>
+where
+  D: FnOnce(Ctx<'js>, Result<Value<'js>, Value<'js>>) + 'js,
+{
+  let done = Rc::new(Cell::new(Some(done)));
+  let on_fulfilled = done.clone();
+  let fulfilled = Function::new(
+    ctx.clone(),
+    OnceFn::from(move |ctx: Ctx<'js>, value: Value<'js>| {
+      if let Some(done) = on_fulfilled.take() {
+        done(ctx, Ok(value));
+      }
+    }),
+  )?;
+  let rejected = Function::new(
+    ctx.clone(),
+    OnceFn::from(move |ctx: Ctx<'js>, reason: Value<'js>| {
+      if let Some(done) = done.take() {
+        done(ctx, Err(reason));
+      }
+    }),
+  )?;
+  let then = promise.then()?;
+  then.call::<_, ()>((This(promise), fulfilled, rejected))
 }
 
 /// A JS buffer whose bytes native code can read in place: an ArrayBuffer, or

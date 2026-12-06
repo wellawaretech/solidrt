@@ -447,10 +447,17 @@ let TOOLS: {
     name: "call_debug",
     annotations: DRIVES_APP,
     description:
-      "Call a debug command the running app registered via registerDebug from sol:dev, by name (from list_debug). `args` is passed to the command's function as its single argument, as the value itself - the bridge serializes it, so do not JSON-encode it yourself: a string goes bare (`arcana`, not `\"arcana\"`, which arrives as a string with literal quote characters), a number as a number, structured input as an object; omit it for none. The command's return value comes back JSON-serialized (undefined as null). Commands run synchronously on the app's JS thread - use them to query app state (positions, counters, internal flags) or trigger app behavior (toggle a mode, open a door) without touching its real input handling.",
+      "Call a debug command the running app registered via registerDebug from sol:dev, by name (from list_debug). `args` is passed to the command's function as its single argument, as the value itself - the bridge serializes it, so do not JSON-encode it yourself: a string goes bare (`arcana`, not `\"arcana\"`, which arrives as a string with literal quote characters), a number as a number, structured input as an object; omit it for none. The command's return value comes back JSON-serialized (undefined as null). Commands run on the app's JS thread - use them to query app state (positions, counters, internal flags) or trigger app behavior (toggle a mode, open a door) without touching its real input handling. An async command (one touching a database, the network or a peer) is awaited: the call returns what its promise fulfilled with, or fails with what it rejected with, or once max_ms pass with the promise pending, naming the work still in flight. Its promise settling is the end: call settle after it before reading what the command started and did not await.",
     inputSchema: {
       name: z.string().describe("Debug command name, from list_debug"),
       args: z.any().describe("Argument passed to the command, as the value itself, not JSON text: a bare string (arcana, not \"arcana\"), a number, a boolean, or an object/array (default: none)").optional(),
+      max_ms: z
+        .number()
+        .int()
+        .min(0)
+        .max(30000)
+        .describe("How long to wait for an async command's promise to settle, in milliseconds of wall time (default 10000, max 30000)")
+        .optional(),
       client: CLIENT_ARG,
     },
   },
@@ -819,6 +826,7 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
     case "call_debug": {
       if (typeof args?.name !== "string") return { ok: false, message: "call_debug requires a command name" }
       let params = new URLSearchParams({ name: args.name })
+      if (typeof args?.max_ms === "number") params.set("max", String(args.max_ms))
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/debug?${params.toString()}`, "POST", args?.args)
     }

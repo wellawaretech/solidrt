@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use flux::rquickjs::function::MutFn;
 use flux::rquickjs::module::{Declarations, Exports, ModuleDef};
-use flux::rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Null, Object, Persistent, Value};
+use flux::rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Null, Persistent, Value};
 
 // The `sol:dev` module: the dev-server control surface (connect / discover /
 // stop) used by the default app's connection UI. The actual command plumbing
@@ -87,12 +87,61 @@ impl DebugRegistry {
   }
 }
 
-/// Call a registered debug command with JSON args and return what it
-/// returned, as JSON (undefined is null). An unknown name, a throw, a
-/// promise or a value JSON cannot carry is the error. One call path for the
-/// control API (`debug_call`) and for a test (`sol:test` `debug`).
+/// The time a debug command's promise is given to settle over the control
+/// API (`debug_call`), in wall-clock ms, unless the caller says otherwise:
+/// past what a query, a file read or a local fetch takes, short enough that
+/// a command waiting on nothing fails promptly. A test gives it app time
+/// instead (`sol:test` `debug`, the settle default).
+#[cfg_attr(not(feature = "go"), allow(dead_code))]
+pub const DEBUG_MAX_MS: f64 = 10000.0;
+
+/// What a debug call came to: what the command returned (or its promise
+/// fulfilled with) as JSON, undefined as null; or why there is none.
+pub type DebugOutcome = Result<serde_json::Value, String>;
+
+/// Call a registered debug command with JSON args; `done` gets what it
+/// came to. A command that returns a Promise is awaited: `done` runs when
+/// the promise settles, with the value it fulfilled with, or with its
+/// rejection as the error, formatted as a throw is. Anything else (an
+/// unknown name, a throw, a plain value) runs `done` before this returns.
+/// `done` never runs for a promise that never settles: it drops with the
+/// promise's reactions, so it captures Rust state only (flux `on_settled`).
+/// One call path for the control API (`debug_call`) and for a test
+/// (`sol:test` `debug`).
 #[cfg_attr(not(any(feature = "go", feature = "test")), allow(dead_code))]
-pub fn call_debug(ctx: &Ctx<'_>, name: &str, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+pub fn call_debug<'js>(
+  ctx: &Ctx<'js>,
+  name: &str,
+  args: Option<serde_json::Value>,
+  done: impl FnOnce(DebugOutcome) + 'js,
+) {
+  let value = match start_debug(ctx, name, args) {
+    Ok(value) => value,
+    Err(e) => return done(Err(e)),
+  };
+  let Some(promise) = value.as_promise().cloned() else {
+    return done(encode_debug(ctx, value));
+  };
+  // Shared with the reactions, so a failure to attach them still answers.
+  let done = Rc::new(std::cell::Cell::new(Some(done)));
+  let settle = done.clone();
+  let attached = flux::on_settled(ctx, promise, move |ctx, outcome| {
+    let Some(done) = settle.take() else { return };
+    done(match outcome {
+      Ok(value) => encode_debug(&ctx, value),
+      Err(reason) => Err(caught(reason).to_string()),
+    })
+  });
+  if let Err(e) = attached {
+    if let Some(done) = done.take() {
+      done(Err(format!("awaiting its promise failed: {}", flux::rquickjs::CaughtError::from_error(ctx, e))));
+    }
+  }
+}
+
+/// Look the command up and call it with `args`: what it returned, or the
+/// error.
+fn start_debug<'js>(ctx: &Ctx<'js>, name: &str, args: Option<serde_json::Value>) -> Result<Value<'js>, String> {
   let Some(registry) = ctx.userdata::<DebugRegistry>() else {
     return Err(format!("no debug command '{name}' (none registered)"));
   };
@@ -103,23 +152,19 @@ pub fn call_debug(ctx: &Ctx<'_>, name: &str, args: Option<serde_json::Value>) ->
     return Err(format!("no debug command '{name}' ({hint})"));
   };
   let func = persistent.restore(ctx).map_err(|e| format!("restore failed: {e}"))?;
-
-  let result: Result<flux::rquickjs::Value, flux::rquickjs::Error> = match args {
+  let result: flux::rquickjs::Result<Value<'js>> = match args {
     Some(a) => match ctx.json_parse(a.to_string()) {
       Ok(parsed) => func.call((parsed,)),
       Err(e) => return Err(format!("args parse failed: {e}")),
     },
     None => func.call(()),
   };
-  let value = result.map_err(|e| flux::rquickjs::CaughtError::from_error(ctx, e).to_string())?;
-  // An async command returns a Promise, which would stringify as {} and
-  // read as a silent success. The value is encoded right here - nothing
-  // awaits it - so reject loudly instead.
-  if value.as_promise().is_some() {
-    return Err(format!(
-      "debug command '{name}' returned a Promise; commands must return synchronously (not be async)"
-    ));
-  }
+  result.map_err(|e| flux::rquickjs::CaughtError::from_error(ctx, e).to_string())
+}
+
+/// A command's result as JSON (undefined is null), or why JSON cannot
+/// carry it.
+fn encode_debug<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> DebugOutcome {
   match ctx.json_stringify(value) {
     Ok(Some(s)) => {
       let text = s.to_string().unwrap_or_default();
@@ -129,6 +174,15 @@ pub fn call_debug(ctx: &Ctx<'_>, name: &str, args: Option<serde_json::Value>) ->
     Err(e) => {
       Err(format!("return value is not JSON-serializable: {}", flux::rquickjs::CaughtError::from_error(ctx, e)))
     }
+  }
+}
+
+/// A rejection reason as a throw of it is caught: an Error with its
+/// message and stack, any other value as itself.
+fn caught(reason: Value<'_>) -> flux::rquickjs::CaughtError<'_> {
+  match reason.as_object().and_then(|o| flux::rquickjs::Exception::from_object(o.clone())) {
+    Some(exception) => flux::rquickjs::CaughtError::Exception(exception),
+    None => flux::rquickjs::CaughtError::Value(reason),
   }
 }
 
@@ -179,22 +233,10 @@ fn report_location_impl<'js>(ctx: Ctx<'js>, location: Value<'js>) -> flux::rquic
 /// in a cleanup list, the documented pattern) is finalized after the
 /// runtime's leak check, so a handle it shares with the registry would keep
 /// every command's function alive past that check, and QuickJS aborts the
-/// process on it (`JS_FreeRuntime: list_empty(&rt->gc_obj_list)`).
+/// process on it (`JS_FreeRuntime: list_empty(&rt->gc_obj_list)`). A
+/// command may return a Promise (an async function): `call_debug` awaits
+/// it.
 fn register_debug_impl<'js>(ctx: Ctx<'js>, name: String, func: Function<'js>) -> flux::rquickjs::Result<Function<'js>> {
-  // A command's return value is JSON-encoded for the caller, so an async
-  // function's Promise would encode as `{}` with nothing said: refuse it
-  // here, where the throw names the registration.
-  let is_async = func
-    .as_object()
-    .and_then(|f| f.get::<_, Object>("constructor").ok())
-    .and_then(|c| c.get::<_, String>("name").ok())
-    .is_some_and(|n| n == "AsyncFunction");
-  if is_async {
-    return Err(Exception::throw_type(
-      &ctx,
-      &format!("registerDebug(\"{name}\"): an async command is not supported (its promise would encode as {{}}); compute the result synchronously"),
-    ));
-  }
   let registry = ctx.userdata::<DebugRegistry>().expect("debug registry installed").clone();
   let persistent = Persistent::save(&ctx, func);
   let id = {

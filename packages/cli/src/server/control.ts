@@ -51,6 +51,10 @@ const MAX_WAIT_MS = 30000
 // caller says otherwise (the client's own default, stated here so the
 // query timeout can be stretched by it).
 const SETTLE_MAX_MS = 5000
+// How long a debug command's promise is given to settle unless the caller
+// says otherwise (the client's own default, lattice dev.rs DEBUG_MAX_MS,
+// stated here so the query timeout can be stretched by it).
+const DEBUG_MAX_MS = 10000
 // Delay between acking POST /shutdown and closing the listeners, so the
 // response reaches the caller before its connection goes.
 const SHUTDOWN_ACK_MS = 100
@@ -608,15 +612,24 @@ export async function handleControl(req: Request, path: string, query: Map<strin
     }
     case "/__control__/debug": {
       // GET lists the app's registered debug commands; POST calls one, with
-      // an optional JSON body as its args.
+      // an optional JSON body as its args. An async command is awaited by
+      // the client: ?max=<ms> bounds that wait (wall time), and the query
+      // timeout stretches by it.
       if (req.method !== "POST") return handleQuery(query, "debug_list")
       let name = query.get("name")
       if (!name) return Response.json({ error: "Debug call requires ?name=<command>" }, { status: 400 })
+      let maxMs = DEBUG_MAX_MS
+      let maxParam = query.get("max")
+      if (maxParam !== undefined) {
+        maxMs = parseInt(maxParam, 10)
+        if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs > MAX_WAIT_MS)
+          return Response.json({ error: `Debug max must be an integer between 0 and ${MAX_WAIT_MS}` }, { status: 400 })
+      }
       let args: unknown = null
       try {
         args = await req.json()
       } catch {}
-      return handleQuery(query, "debug_call", { name, args })
+      return handleQuery(query, "debug_call", { name, args, maxMs }, QUERY_TIMEOUT_MS + maxMs)
     }
     case "/__control__/dialog": {
       // GET reads the file dialog state (the request waiting for an answer,

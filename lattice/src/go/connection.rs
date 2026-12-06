@@ -851,15 +851,17 @@ async fn try_serve(
                 // in the reply.
                 let max_ms = json.get("maxMs").and_then(|m| m.as_f64()).unwrap_or(crate::settle::DEFAULT_MAX_MS);
                 let frames = json.get("frames").and_then(|f| f.as_bool()).unwrap_or(true);
+                // None for a negative, non-finite or overflowing cap.
+                let wall = Duration::try_from_secs_f64(max_ms / 1000.0).ok();
                 let exec = queries.exec.lock().expect("exec handle lock poisoned").clone();
-                match exec {
-                  Some(eh) if max_ms.is_finite() && max_ms >= 0.0 => {
+                match (exec, wall) {
+                  (Some(eh), Some(wall)) => {
                     let reply_tx = queries.outbound_tx.clone();
                     eh.exec(move |ctx| {
                       let task_ctx = ctx.clone();
                       ctx.spawn(async move {
                         let started = std::time::Instant::now();
-                        let cap = crate::settle::Cap::Wall(Duration::from_secs_f64(max_ms / 1000.0));
+                        let cap = crate::settle::Cap::Wall(wall);
                         let until = if frames { crate::settle::Until::Rest } else { crate::settle::Until::Work };
                         let left = match crate::settle::settle(&task_ctx, until, cap, None).await {
                           Ok(()) => None,
@@ -889,11 +891,11 @@ async fn try_serve(
                       });
                     });
                   }
-                  Some(_) => {
+                  (Some(_), None) => {
                     let e = "settle: maxMs must be a non-negative number of milliseconds";
                     let _ = client.send(tokio_websockets::Message::text(error_reply(id, e))).await;
                   }
-                  None => {
+                  (None, _) => {
                     let _ = client.send(tokio_websockets::Message::text(error_reply(id, "no running engine"))).await;
                   }
                 }
@@ -1320,18 +1322,27 @@ async fn try_serve(
               }
               Some("debug_call") => {
                 // Call an app-registered debug command on the JS thread, args
-                // in and return value out as JSON.
+                // in and return value out as JSON. A command that returns a
+                // Promise is answered when it settles, or once `maxMs` of
+                // wall time pass first.
                 let name = json.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
                 let args = json.get("args").filter(|a| !a.is_null()).cloned();
+                let max_ms =
+                  json.get("maxMs").and_then(|m| m.as_f64()).unwrap_or(crate::plugins::dev::DEBUG_MAX_MS);
+                // None for a negative, non-finite or overflowing cap.
+                let cap = Duration::try_from_secs_f64(max_ms / 1000.0).ok();
                 let exec = queries.exec.lock().expect("exec handle lock poisoned").clone();
-                match exec {
-                  Some(eh) => {
-                    let reply_tx = queries.outbound_tx.clone();
-                    eh.exec(move |ctx| {
-                      let _ = reply_tx.send(debug_call_reply(&ctx, id, &name, args));
-                    });
+                match (exec, cap) {
+                  (Some(eh), Some(cap)) => {
+                    let reply = DebugReply { id, name, tx: Some(queries.outbound_tx.clone()) };
+                    let clock = flags.clock.clone();
+                    eh.exec(move |ctx| debug_call(&ctx, reply, args, cap, clock));
                   }
-                  None => {
+                  (Some(_), None) => {
+                    let e = "debug: maxMs must be a non-negative number of milliseconds";
+                    let _ = client.send(tokio_websockets::Message::text(error_reply(id, e))).await;
+                  }
+                  (None, _) => {
                     let _ = client.send(tokio_websockets::Message::text(error_reply(id, "no running engine"))).await;
                   }
                 }
@@ -1806,11 +1817,93 @@ fn debug_list_reply(ctx: &flux::rquickjs::Ctx<'_>, id: u64) -> String {
   serde_json::json!({"type": "result", "id": id, "data": {"commands": commands}}).to_string()
 }
 
-/// Call a registered debug command (dev.rs `call_debug`, which a test calls
-/// too) and encode the outcome as a query reply. Runs on the JS thread.
-fn debug_call_reply(ctx: &flux::rquickjs::Ctx<'_>, id: u64, name: &str, args: Option<serde_json::Value>) -> String {
-  match crate::plugins::dev::call_debug(ctx, name, args) {
-    Ok(value) => serde_json::json!({"type": "result", "id": id, "data": {"value": value}}).to_string(),
-    Err(e) => error_reply(id, &e),
+/// The reply a debug call owes its query: sent once, by whichever comes
+/// first - the command's outcome or the cap - and, when neither does (the
+/// engine ended while the command's promise was pending), by the drop.
+/// Rust state only, so it may drop during an engine's teardown.
+struct DebugReply {
+  id: u64,
+  name: String,
+  tx: Option<UnboundedSender<String>>,
+}
+
+impl DebugReply {
+  fn send(&mut self, reply: String) {
+    if let Some(tx) = self.tx.take() {
+      let _ = tx.send(reply);
+    }
   }
+
+  fn outcome(&mut self, outcome: crate::plugins::dev::DebugOutcome) {
+    let reply = match outcome {
+      Ok(value) => serde_json::json!({"type": "result", "id": self.id, "data": {"value": value}}).to_string(),
+      Err(e) => error_reply(self.id, &e),
+    };
+    self.send(reply);
+  }
+}
+
+impl Drop for DebugReply {
+  fn drop(&mut self) {
+    let message = format!(
+      "debug command '{}': the engine ended before its promise settled (a reload or the app's exit)",
+      self.name
+    );
+    let reply = error_reply(self.id, &message);
+    self.send(reply);
+  }
+}
+
+/// Call a registered debug command (dev.rs `call_debug`, which a test calls
+/// too) and answer the query with its outcome: at once when the command
+/// returned at once, else when its promise settles, or once `cap` of wall
+/// time has passed, naming the work the app still has in flight and a
+/// paused clock (under which no timer fires). Runs on the JS thread.
+fn debug_call(
+  ctx: &flux::rquickjs::Ctx<'_>,
+  mut reply: DebugReply,
+  args: Option<serde_json::Value>,
+  cap: Duration,
+  clock: crate::runtime::ClockControl,
+) {
+  let (tx, mut rx) = tokio::sync::oneshot::channel();
+  crate::plugins::dev::call_debug(ctx, &reply.name, args, move |outcome| {
+    let _ = tx.send(outcome);
+  });
+  // The reactions dropped without running: the promise was collected
+  // while pending (nothing referenced it), so nothing can settle it.
+  let orphaned = |name: &str| format!("debug command '{name}' returned a Promise that can never settle");
+  match rx.try_recv() {
+    Ok(outcome) => return reply.outcome(outcome),
+    // A receiver that reported closed is complete: it is not awaited.
+    Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+      let message = orphaned(&reply.name);
+      return reply.outcome(Err(message));
+    }
+    Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+  }
+  let task_ctx = ctx.clone();
+  ctx.spawn(async move {
+    match tokio::time::timeout(cap, rx).await {
+      Ok(Ok(outcome)) => reply.outcome(outcome),
+      Ok(Err(_)) => {
+        let message = orphaned(&reply.name);
+        reply.outcome(Err(message));
+      }
+      Err(_) => {
+        let in_flight = flux::in_flight(&task_ctx);
+        let mut doing = if in_flight.is_empty() {
+          "nothing in flight".to_string()
+        } else {
+          format!("still in flight: {}", flux::describe_in_flight(&in_flight))
+        };
+        if clock.scale() == 0.0 {
+          doing.push_str("; the clock is paused (scale 0), so no timer fires");
+        }
+        let message =
+          format!("debug command '{}': its promise did not settle within {} ms ({doing})", reply.name, cap.as_millis());
+        reply.outcome(Err(message));
+      }
+    }
+  });
 }

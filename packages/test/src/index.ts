@@ -34,7 +34,8 @@ const FIND_LIMIT = 1000
 const FOUND_INSTEAD_MAX = 12
 // How much app time `settle` gives an app to come to rest unless the call
 // says otherwise: far past any transition an app runs, short enough that a
-// frame callback that never stops fails promptly.
+// frame callback that never stops fails promptly. `until` and an async
+// `debug` command get the same.
 const SETTLE_MAX_MS = 5000
 // Bytes per pixel of a capture.
 const RGBA = 4
@@ -406,9 +407,25 @@ export interface TestApp {
    * `sol:dev`), runs a frame, and returns what the command returned. The
    * way to put a loaded app into a state its UI reaches slowly or not at
    * all: the same commands an agent calls over MCP. Throws on an unknown
-   * name, listing the registered ones.
+   * name, listing the registered ones, and with what the command threw.
+   *
+   * An async command is awaited, the way `until` waits: work in flight (a
+   * fetch, a query) lands with no app time passing, and frames run between,
+   * so a command that waits on a timer or a frame finishes too. It returns
+   * what the promise fulfilled with, and throws with what it rejected
+   * with, or once `maxMs` of app time (default 5000) have passed with the
+   * promise pending, saying what the app was doing. Work in flight passes
+   * no app time, so a fetch that never lands is bounded by the test's own
+   * timeout instead. A promise nothing references any more (it can never
+   * settle) throws at once. The command's promise
+   * settling is the end: what it started and did not await may still run,
+   * so `settle` after it when the test reads that.
+   *
+   * @example
+   * // in the app: registerDebug("seed", async () => { await db.run(SEED); return count() })
+   * expect(await app.debug("seed")).toBe(20)
    */
-  debug(name: string, args?: unknown): Promise<unknown>
+  debug(name: string, args?: unknown, options?: { maxMs?: number }): Promise<unknown>
   /**
    * The GPU resource inventory, as the control API's `/gpu` reports it:
    * textures, buffers, pipelines and every draw target's entries with
@@ -851,8 +868,10 @@ let app: TestApp = {
     if (!ok) throw new TypeError("dialog: pass { files: [path, ...] }, { directory: path } or { cancel: true }")
     return JSON.parse(await answerDialog(JSON.stringify(answer))) as DialogRequest
   },
-  async debug(name, args) {
-    let result = debug(name, args === undefined ? null : JSON.stringify(args))
+  async debug(name, args, options = {}) {
+    let maxMs = options.maxMs ?? SETTLE_MAX_MS
+    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs)) throw new TypeError(`debug: maxMs must be a non-negative number of milliseconds, got ${maxMs}`)
+    let result = await debug(name, args === undefined ? null : JSON.stringify(args), maxMs)
     await app.frame()
     return JSON.parse(result)
   },

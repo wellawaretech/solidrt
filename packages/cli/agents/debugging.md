@@ -521,7 +521,9 @@ when exactly one client is connected.
   per-frame GPU span, the figures every pacing and paint-cost verdict is
   checked against.
 - `/debug` - the app's registered debug commands; POST
-  `/debug?name=<cmd>` with a JSON body as its args to call one.
+  `/debug?name=<cmd>` with a JSON body as its args to call one. An async
+  command is awaited; `?max=<ms>` bounds that wait (wall time, default
+  10000, max 30000), and the error past it names the work in flight.
 - `/dialog` - the file dialog state (`flux:dialog`): `pending`, the request
   waiting for an answer (`kind` openFiles/saveFile/openDirectory and its
   options) or null; `last`, the last request made with its `answer`
@@ -696,10 +698,19 @@ The loop is the same as over MCP: `/reload`, then `/logs?since=`, then
   one-frame stale draw), pause and call get_snapshot with `step: true`: it
   advances that one frame and captures inside it, where a plain snapshot
   after step_frames paints afresh and shows the settled state.
-  Registrations reset on hot reload, so register at module init;
-  sync return values only - and note a signal you just wrote flushes on a
-  microtask, so returning a signal read straight after setting it returns
-  the OLD value.
+  Registrations reset on hot reload, so register at module init.
+  A command may be async (it reads a database, fetches, dials a peer):
+  call_debug awaits its promise, up to `max_ms` (default 10 s), and
+  returns what it fulfilled with. The promise settling is the end, not
+  the app at rest: settle after it before reading what it started and
+  did not await. While it waits the app runs on, so another query, a
+  second command or a reload can come in between; a command with awaits
+  tolerates that. Call an async command before you pause the clock
+  (set_time_scale 0): a paused clock fires no timer, so a command that
+  waits on one does not finish. A signal you just wrote flushes on a microtask, so a
+  sync command returning a signal read straight after setting it returns
+  the OLD value; an async one that awaits before the read returns the
+  new one.
 - call_debug sets state directly, skipping focus, key routing, and
   TextInput - fine for SETUP, but "the interaction works" is only shown by
   the real pipeline: verify clicks, typing, and drags with send_input,

@@ -15,13 +15,17 @@ declare module "sol:dev" {
   export function stop(): void
   /**
    * Register a named debug command, listable and callable from the dev server
-   * (the list_debug / call_debug MCP tools). `args` arrives JSON-parsed; the
-   * return value must be JSON-serializable and synchronous (an async command's
-   * Promise is not awaited - the call errors). Re-registering a name replaces
-   * it; registrations reset on hot reload, so a command over app-wide state
-   * is registered at module init. Returns the unregister: a command that
-   * reads one screen's state is registered when the screen mounts and
-   * unregistered in its onCleanup, so a caller never reads a dead screen.
+   * (the list_debug / call_debug MCP tools) and from a test (`app.debug`).
+   * `args` arrives JSON-parsed; the return value must be JSON-serializable.
+   * A command may be async: its Promise is awaited, and the caller gets what
+   * it fulfilled with, or its rejection as the error. The wait is bounded
+   * (wall time over the dev server, app time in a test), and the app runs
+   * on meanwhile: other queries and commands can come in between.
+   * Re-registering a name replaces it; registrations reset on hot reload, so
+   * a command over app-wide state is registered at module init. Returns the
+   * unregister: a command that reads one screen's state is registered when
+   * the screen mounts and unregistered in its onCleanup, so a caller never
+   * reads a dead screen.
    * A stale unregister (the name registered again since) removes nothing.
    * Callable in every build, but only dev clients ever invoke commands.
    */

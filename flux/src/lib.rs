@@ -47,10 +47,11 @@ pub use standards_plugins::clipboard;
 pub use standards_plugins::share;
 // The marshalling toolkit a module over flux uses as its plugins do (a
 // custom runtime's `runtime:*` module, docs/runtime "Native code"): the
-// promise-with-hold shape of every async binding, the bytes of a JS buffer,
-// the Rust-backed async iterator, and an options object's fields.
+// promise-with-hold shape of every async binding, awaiting a JS promise, the
+// bytes of a JS buffer, the Rust-backed async iterator, and an options
+// object's fields.
 pub use plugins::marshal::{
-  attach_async_iterator, bytes_of, elements_mut_of, elements_of, iter_result, string_opt, with_in_flight,
+  attach_async_iterator, bytes_of, elements_mut_of, elements_of, iter_result, on_settled, string_opt, with_in_flight,
   with_standing, CopyBytes, OptArg, Step,
 };
 pub use plugins::seekable::{SeekableOpener, SeekableSource};

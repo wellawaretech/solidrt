@@ -182,7 +182,12 @@ the state another way, and the test uses it:
 
 - `registerDebug(name, fn)` from `sol:dev` in the app; `await
   app.debug(name, args)` in the test calls it, runs a frame and returns
-  what it returned. The same commands an agent calls over MCP.
+  what it returned. The same commands an agent calls over MCP. An async
+  command is awaited the way `until` waits: a fetch or a query lands with
+  no app time passing, and frames run for a timer or a transition the
+  command waits on. `{ maxMs }` bounds it in app time (default 5000).
+  Work in flight passes no app time, so a fetch that never lands is
+  bounded by the test's own timeout, not by `maxMs`.
 - `await app.link("myapp://item/42")` delivers a link the way the OS does
   (throws when the app has no `onLink`); with a router, that renders the
   screen the link names.

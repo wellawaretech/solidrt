@@ -506,15 +506,21 @@ impl FluxEngine {
           }
         };
         report_rejection(&ctx, promise.clone());
-        on_settled(
-          &ctx,
-          promise,
-          move |ctx| match module.namespace() {
+        // The rejection itself is report_rejection's to report; it is
+        // observed here all the same (on_settled attaches both reactions).
+        // `done` holds `module`, a JS value, against on_settled's rule: an
+        // entry module still on a top-level await at teardown would keep it
+        // past the leak check. Unchanged from before on_settled was shared.
+        let attached = plugins::marshal::on_settled(&ctx, promise, move |ctx, outcome| match outcome {
+          Ok(_) => match module.namespace() {
             Ok(ns) => on_ready(ctx, ns),
             Err(e) => report_error(&ctx, &format!("module namespace error: {e}")),
           },
-          on_failed,
-        );
+          Err(_) => on_failed(ctx),
+        });
+        if let Err(e) = attached {
+          ctx.logger().error(&format!("failed to attach fulfillment handler: {e}"));
+        }
       })
       .await;
   }
@@ -639,35 +645,6 @@ fn flush_rejections(rejections: &plugins::RejectionLog, logger: &Logger, on_unca
     if let Some(hook) = on_uncaught {
       hook.call(&message);
     }
-  }
-}
-
-/// Run `fulfilled` once `promise` fulfills, `rejected` once it rejects. The
-/// rejection itself is somebody else's report (`report_rejection`); it has
-/// to be observed here all the same: `then` derives a promise that rejects
-/// along with `promise`, and with no handler of its own that one would be
-/// reported as unhandled, the same error a second time.
-fn on_settled<'js, F, E>(ctx: &Ctx<'js>, promise: rquickjs::Promise<'js>, fulfilled: F, rejected: E)
-where
-  F: FnOnce(Ctx<'js>) + 'js,
-  E: FnOnce(Ctx<'js>) + 'js,
-{
-  use rquickjs::function::{OnceFn, This};
-  use rquickjs::Function;
-
-  let handlers = Function::new(ctx.clone(), OnceFn::from(move |ctx: Ctx<'js>| fulfilled(ctx))).and_then(|fulfilled| {
-    Function::new(ctx.clone(), OnceFn::from(move |ctx: Ctx<'js>| rejected(ctx))).map(|rejected| (fulfilled, rejected))
-  });
-  let (fulfilled, rejected) = match handlers {
-    Ok(handlers) => handlers,
-    Err(e) => return ctx.logger().error(&format!("failed to build fulfillment handler: {e}")),
-  };
-  let then = match promise.then() {
-    Ok(then) => then,
-    Err(e) => return ctx.logger().error(&format!("failed to attach fulfillment handler: {e}")),
-  };
-  if let Err(e) = then.call::<_, ()>((This(promise), fulfilled, rejected)) {
-    ctx.logger().error(&format!("failed to attach fulfillment handler: {e}"));
   }
 }
 
