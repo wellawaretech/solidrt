@@ -158,7 +158,7 @@ libloading = "=0.9.1"
 [build-dependencies]
 # Compiles the vendored msdfgen core and the C shim over it (build.rs), the
 # glyph engine's distance-field generator; forge's pin.
-cc = "=1.12.0"
+cc = "=1.13.0"
 
 [dev-dependencies]
 # The tests read back what the paint walk drew: anvil's op log

@@ -180,11 +180,11 @@ netwatch = { version = "=0.20.3", optional = true }
 # The relay's access token behind `p2p-relay`: a fresh secret key's bytes,
 # from the CSPRNG iroh draws its own keys from. `key` is what iroh-relay
 # turns on already, so this adds nothing to the tree.
-iroh-base = { version = "=1.5.0", default-features = false, features = ["key"], optional = true }
+iroh-base = { version = "=1.6.0", default-features = false, features = ["key"], optional = true }
 # The relay server behind `p2p-relay`. `default-features = false` as iroh
 # declares the crate; `server` is the HTTP relay, and the metrics and ring
 # TLS it implies are what iroh picks for the client half too.
-iroh-relay = { version = "=1.5.0", default-features = false, features = ["server"], optional = true }
+iroh-relay = { version = "=1.6.0", default-features = false, features = ["server"], optional = true }
 # Cross-platform PATH lookup for the subprocess `which` (handles Windows PATHEXT).
 which = "=8.0.6"
 # UDP socket options the flux:net multicast beacon needs (SO_REUSEADDR/REUSEPORT)
@@ -207,7 +207,7 @@ url = { version = "=2.5.9", optional = true }
 # The default `wat` feature also accepts text-format sources, handy for tests
 # and small inline modules. `simd` (also relaxed-simd) so modules compiled
 # with SIMD validate; v128 still never crosses the host boundary.
-wasmi = { version = "=2.0.4", features = ["simd"], optional = true }
+wasmi = { version = "=2.0.5", features = ["simd"], optional = true }
 # Full SVG document parsing/normalization for forge::svg / parseSvg (resolves
 # CSS, transforms, use/defs, gradients into a flat path tree). default-features
 # off drops the text/font stack (fontdb, rustybuzz, unicode-*); we only emit
@@ -274,7 +274,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 [build-dependencies]
 # Compiles the vendored opusfile and Basis Universal sources, supplies
 # libvpx's CC, and finds MSBuild on Windows (build.rs).
-cc = "=1.12.0"
+cc = "=1.13.0"
 # Drives the vendored libopus's CMake project (build.rs); already in the tree
 # (sdl3-sys builds SDL with it).
 cmake = "=0.1.58"
