@@ -25,6 +25,9 @@ pub const EMBED_MAGIC: &[u8; 9] = b"SOLIDRT\x88\x44";
 
 pub struct FactoryPayload {
   pub app: crate::AppSource,
+  // The app's background entry (the manifest's `background`), what a wake
+  // runs; None when the app declares none.
+  pub background: Option<crate::AppSource>,
   /// The app's own fonts, to register over the program's (see fonts::merge_fonts).
   pub fonts: crate::manifest::AppFonts,
   pub app_id: String,
@@ -56,11 +59,27 @@ fn warn_version_mismatch(manifest: &crate::manifest::Manifest) {
   }
 }
 
+// The name the manifest's bundle entry leaves out falls back to.
+const DEFAULT_BUNDLE_NAME: &str = "bundle.js";
+
 // A plain filename, as the manifest's bundle entry must be: it cannot reach
 // outside its distribution.
 fn plain_bundle_name(manifest: &crate::manifest::Manifest) -> Option<&str> {
-  let name = manifest.bundle.path.as_deref().unwrap_or("bundle.js");
-  (!name.contains('/') && !name.contains('\\') && !name.starts_with('.')).then_some(name)
+  manifest.bundle.plain_path(DEFAULT_BUNDLE_NAME)
+}
+
+// The background entry `manifest` lists, read through `read`: Ok(None) when
+// it lists none, Err when it lists one that cannot be read (a packaging
+// error, like an unreadable main bundle).
+fn background_with(
+  manifest: &crate::manifest::Manifest,
+  read: impl FnOnce(&str) -> Option<Vec<u8>>,
+) -> Result<Option<crate::AppSource>, ()> {
+  let Some(bundle) = &manifest.background else {
+    return Ok(None);
+  };
+  let name = bundle.plain_path(crate::manifest::BACKGROUND_DEFAULT_NAME).ok_or(())?;
+  app_from_bundle(name, read(name).ok_or(())?).map(Some).ok_or(())
 }
 
 fn app_from_bundle(name: &str, bytes: Vec<u8>) -> Option<crate::AppSource> {
@@ -86,6 +105,7 @@ pub fn load(trailer: forge::trailer::Trailer) -> Option<FactoryPayload> {
   };
   let bundle_name = plain_bundle_name(&manifest)?;
   let app = app_from_bundle(bundle_name, read_file(bundle_name)?)?;
+  let background = background_with(&manifest, read_file).ok()?;
   let fonts = manifest.fonts_with(read_file);
   // Section order, which gl_libs.rs relies on for preload order.
   let gl_libs = trailer
@@ -97,6 +117,7 @@ pub fn load(trailer: forge::trailer::Trailer) -> Option<FactoryPayload> {
   let exe = trailer.exe;
   Some(FactoryPayload {
     app,
+    background,
     fonts,
     window_size: manifest.window_size(),
     excluded_capabilities: manifest.excluded_capabilities(),
@@ -121,9 +142,11 @@ pub fn load_adjacent_folder() -> Option<FactoryPayload> {
   warn_version_mismatch(&manifest);
   let bundle_name = plain_bundle_name(&manifest)?;
   let app = app_from_bundle(bundle_name, std::fs::read(dir.join(bundle_name)).ok()?)?;
+  let background = background_with(&manifest, |name| std::fs::read(dir.join(name)).ok()).ok()?;
   let fonts = manifest.load_fonts(&dir);
   Some(FactoryPayload {
     app,
+    background,
     fonts,
     window_size: manifest.window_size(),
     excluded_capabilities: manifest.excluded_capabilities(),

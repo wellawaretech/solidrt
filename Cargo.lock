@@ -1520,7 +1520,6 @@ dependencies = [
  "iroh",
  "iroh-base",
  "iroh-relay",
- "jni 0.22.4",
  "libc",
  "log",
  "ndk",

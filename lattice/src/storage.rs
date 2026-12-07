@@ -265,3 +265,28 @@ pub fn get() -> Option<&'static Storage> {
 pub fn claim_app(app_id: &str) -> Result<(), String> {
   get().map_or(Ok(()), |store| store.claim_app(app_id))
 }
+
+/// Enter the storage `spec` names, before any app code runs, in every host:
+/// resolve and publish the tree (`init`), claim the app on a dev tree, and
+/// anchor the process into the app's data sandbox, so relative paths (a
+/// flux:sqlite database) resolve to persistent per-app storage. The launch
+/// cwd is unreliable: on Android it is "/" (read-only); on desktop it is
+/// wherever the process was spawned. The resolved storage, None without a
+/// writable location (warned; the cwd stays). Err when the claim is refused
+/// (a second live client of the app on the tree): the host decides (the GUI
+/// host ends the process, the windowless host fails its run).
+pub(crate) fn enter(spec: &StorageSpec) -> Result<Option<&'static Storage>, String> {
+  init(spec);
+  if let Some(app_id) = &spec.app_id {
+    claim_app(app_id)?;
+  }
+  let store = get();
+  match store {
+    Some(store) => match std::env::set_current_dir(&store.data_dir) {
+      Ok(()) => log::info!("[sol] working directory set to {}", store.data_dir.display()),
+      Err(e) => log::warn!("[sol] could not set working directory to {}: {e}", store.data_dir.display()),
+    },
+    None => log::warn!("[sol] no writable storage, leaving working directory unchanged"),
+  }
+  Ok(store)
+}

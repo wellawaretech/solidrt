@@ -111,12 +111,14 @@ pub struct Program {
   pub player: &'static str,
 }
 
-/// The Android entry of a runtime's cdylib: expands to the `SDL_main` the
-/// SDL shell calls, over `android_main` with the given program. Nothing on
-/// other targets, so a custom runtime's lib.rs carries the line
-/// unconditionally. lattice itself defines no entry: a dependency's
-/// `#[no_mangle]` symbols are exported from a cdylib too, so the one
-/// `SDL_main` is the program crate's.
+/// The Android entries of a runtime's cdylib: expands to the `SDL_main` the
+/// SDL shell calls, over `android_main` with the given program, and to the
+/// windowless entry `SolidRTWindowless.nativeRun` calls, over
+/// `android_windowless` with the same program. Nothing on other targets,
+/// so a custom runtime's lib.rs carries the line unconditionally. lattice
+/// itself defines neither: a dependency's `#[no_mangle]` symbols are
+/// exported from a cdylib too, so the entries that need the program are
+/// the program crate's.
 #[macro_export]
 macro_rules! android_entry {
   ($program:expr) => {
@@ -124,6 +126,21 @@ macro_rules! android_entry {
     #[no_mangle]
     pub extern "C" fn SDL_main(argc: i32, argv: *mut *mut i8) -> i32 {
       $crate::android_main(argc, argv, $program)
+    }
+
+    #[cfg(target_os = "android")]
+    #[no_mangle]
+    pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeRun(
+      env: *mut ::core::ffi::c_void,
+      _class: *mut ::core::ffi::c_void,
+      context: *mut ::core::ffi::c_void,
+      helpers: *mut ::core::ffi::c_void,
+      reason: *mut ::core::ffi::c_void,
+      keys: *mut ::core::ffi::c_void,
+      values: *mut ::core::ffi::c_void,
+      deadline_ms: i64,
+    ) -> i32 {
+      $crate::android_windowless(env, context, helpers, reason, keys, values, deadline_ms, $program)
     }
   };
 }
@@ -143,6 +160,7 @@ pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
   let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: None };
   crate::start(
     &rt,
+    None,
     None,
     launch,
     None,
@@ -192,6 +210,7 @@ pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
   crate::start(
     &rt,
     Some(payload.app),
+    payload.background,
     launch,
     payload.display_name,
     // The app is the whole screen: the manifest's windowSize does nothing
@@ -206,6 +225,84 @@ pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
     program,
   );
   0
+}
+
+/// The Android windowless entry, what `SolidRTWindowless.nativeRun` runs
+/// (see `android_entry!`) on its own thread, after `SDL.setupJNI()`: the
+/// receiver's application context and `SolidRTContext.class` published
+/// for ore, then the packed payload's background entry run for the wake
+/// (`reason`, the intent's action; `keys` and `values`, its extras) within
+/// `deadline_ms`. The exit code of the run (`WindowlessOutcome`); 2 when
+/// the APK has no payload or the app no background entry.
+#[cfg(all(target_os = "android", not(feature = "go")))]
+#[allow(clippy::too_many_arguments)]
+pub fn android_windowless(
+  env: *mut core::ffi::c_void,
+  context: *mut core::ffi::c_void,
+  helpers: *mut core::ffi::c_void,
+  reason: *mut core::ffi::c_void,
+  keys: *mut core::ffi::c_void,
+  values: *mut core::ffi::c_void,
+  deadline_ms: i64,
+  program: Program,
+) -> i32 {
+  use crate::windowless_host::WindowlessOutcome;
+  crate::prelude();
+  if !ore::android::publish_raw(env, context, helpers) {
+    return WindowlessOutcome::Failed.exit_code();
+  }
+  let wake = crate::wake::Wake {
+    reason: ore::android::java_string_raw(env, reason),
+    data: ore::android::java_string_pairs_raw(env, keys, values),
+  };
+  let Some((apk, offset, len)) = ore::android::packed_asset_location(PACKED_PAYLOAD_ASSET) else {
+    log::error!("[sol] no {PACKED_PAYLOAD_ASSET} asset in this APK; nothing to run for wake \"{}\"", wake.reason);
+    return NO_BACKGROUND_EXIT;
+  };
+  let Some(payload) =
+    forge::trailer::read_at(apk, offset, len, crate::payload::EMBED_MAGIC).and_then(crate::payload::load)
+  else {
+    log::error!("[sol] {PACKED_PAYLOAD_ASSET} is not a SolidRT app pack; nothing to run for wake \"{}\"", wake.reason);
+    return NO_BACKGROUND_EXIT;
+  };
+  let Some(entry) = payload.background else {
+    log::info!("[sol] no background entry in this app; nothing to run for wake \"{}\"", wake.reason);
+    return NO_BACKGROUND_EXIT;
+  };
+  forge::fs::set_assets_base(Some(payload.base));
+  let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
+  let run = crate::windowless_host::WindowlessRun {
+    entry,
+    wake,
+    deadline: std::time::Duration::from_millis(u64::try_from(deadline_ms).unwrap_or(0)),
+    excluded_capabilities: payload.excluded_capabilities,
+    args: Vec::new(),
+  };
+  crate::windowless_host::run(run, storage, program).exit_code()
+}
+
+/// The dev client's windowless entry: the player has no windowless host
+/// (no installed app is selected for a wake), so the wake is logged and
+/// nothing runs.
+#[cfg(all(target_os = "android", feature = "go"))]
+#[allow(clippy::too_many_arguments)]
+pub fn android_windowless(
+  env: *mut core::ffi::c_void,
+  context: *mut core::ffi::c_void,
+  helpers: *mut core::ffi::c_void,
+  reason: *mut core::ffi::c_void,
+  _keys: *mut core::ffi::c_void,
+  _values: *mut core::ffi::c_void,
+  _deadline_ms: i64,
+  _program: Program,
+) -> i32 {
+  crate::prelude();
+  ore::android::publish_raw(env, context, helpers);
+  log::info!(
+    "[sol] the player has no windowless host; nothing to run for wake \"{}\"",
+    ore::android::java_string_raw(env, reason)
+  );
+  NO_BACKGROUND_EXIT
 }
 
 // The C argv SDL hands SDL_main, populated from the activity's
@@ -261,7 +358,98 @@ fn dev_server_arg(args: &[String]) -> Option<String> {
 // backtrace note. Exit code 2 matches the "no app to run" path below.
 fn usage(msg: &str) -> ! {
   eprintln!("{msg}");
-  std::process::exit(2);
+  std::process::exit(USAGE_EXIT);
+}
+
+/// The exit code of a usage mistake, and of a windowless run with nothing
+/// to run (no app, no background entry).
+const USAGE_EXIT: i32 = 2;
+/// The exit code of a windowless start with no background entry to run.
+#[cfg(target_os = "android")]
+const NO_BACKGROUND_EXIT: i32 = USAGE_EXIT;
+/// What a windowless start without a background entry says.
+const NO_BACKGROUND_MESSAGE: &str = "This app has no background entry (solidrt.background)";
+/// The reason a wake from the command line carries when `--wake` names
+/// none.
+pub(crate) const COMMAND_LINE_WAKE: &str = "command-line";
+
+/// `--windowless` and its flags: run the app's background entry with no
+/// window (windowless_host.rs) for one wake: `--wake <reason>`,
+/// `--wake-data <key>=<value>` (repeatable), `--deadline <seconds>`.
+pub(crate) struct WindowlessFlags {
+  pub on: bool,
+  pub reason: Option<String>,
+  pub data: Vec<(String, String)>,
+  pub deadline: std::time::Duration,
+}
+
+impl WindowlessFlags {
+  pub(crate) fn new() -> Self {
+    WindowlessFlags { on: false, reason: None, data: Vec::new(), deadline: crate::windowless_host::DEFAULT_DEADLINE }
+  }
+
+  /// Take `arg` (and its value from `args`) when it is one of the
+  /// windowless flags: Ok(true); Ok(false) for any other argument; Err with
+  /// the usage message for a flag without a valid value.
+  pub(crate) fn take(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, String> {
+    match arg {
+      "--windowless" => self.on = true,
+      "--wake" => self.reason = Some(args.next().ok_or("--wake requires a reason")?),
+      "--wake-data" => {
+        let pair = args.next().ok_or("--wake-data requires a key=value pair")?;
+        let (key, value) = pair.split_once('=').ok_or("--wake-data must be in key=value format")?;
+        self.data.push((key.to_string(), value.to_string()));
+      }
+      "--deadline" => {
+        let seconds = args
+          .next()
+          .ok_or("--deadline requires a value")?
+          .parse()
+          .ok()
+          .filter(|d: &f64| d.is_finite() && *d > 0.0)
+          .ok_or("--deadline value must be a positive number of seconds")?;
+        self.deadline = std::time::Duration::from_secs_f64(seconds);
+      }
+      _ => return Ok(false),
+    }
+    Ok(true)
+  }
+
+  /// The wake the flags name: `--wake`'s reason (the command line's own
+  /// when it names none) and the `--wake-data` pairs in order.
+  pub(crate) fn wake(&self) -> crate::wake::Wake {
+    crate::wake::Wake {
+      reason: self.reason.clone().unwrap_or_else(|| COMMAND_LINE_WAKE.to_string()),
+      data: self.data.clone(),
+    }
+  }
+}
+
+/// What `--windowless` runs with (see `run_windowless`).
+struct WindowlessArgs {
+  entry: crate::AppSource,
+  flags: WindowlessFlags,
+  excluded_capabilities: Vec<&'static str>,
+  storage: crate::storage::StorageSpec,
+  app_args: Vec<String>,
+  program: Program,
+}
+
+// `--windowless`: run the background entry for one wake and exit with the
+// outcome (WindowlessOutcome::exit_code), hard, here in the binary, for the
+// reason `run_render` gives.
+fn run_windowless(args: WindowlessArgs) -> ! {
+  let wake = args.flags.wake();
+  let run = crate::windowless_host::WindowlessRun {
+    entry: args.entry,
+    wake,
+    deadline: args.flags.deadline,
+    excluded_capabilities: args.excluded_capabilities,
+    args: args.app_args,
+  };
+  crate::prelude();
+  let outcome = crate::windowless_host::run(run, args.storage, args.program);
+  std::process::exit(outcome.exit_code())
 }
 
 /// The stock program: the desktop command line (a source path, a .solapp,
@@ -293,11 +481,36 @@ fn command_line(program: Program) {
   if let Some(payload) =
     std::env::current_exe().ok().and_then(crate::payload::load_path).or_else(crate::payload::load_adjacent_folder)
   {
+    // `--windowless` as the first argument: the packed app's background
+    // entry for one wake (its flags right after it, the rest the app's
+    // argument vector), with no window.
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("--windowless") {
+      let mut flags = WindowlessFlags::new();
+      let mut app_args = Vec::new();
+      while let Some(arg) = args.next() {
+        if !flags.take(&arg, &mut args).unwrap_or_else(|e| usage(&e)) {
+          app_args.push(arg);
+          app_args.extend(args.by_ref());
+        }
+      }
+      let entry = payload.background.unwrap_or_else(|| usage(NO_BACKGROUND_MESSAGE));
+      forge::fs::set_assets_base(Some(payload.base));
+      let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
+      run_windowless(WindowlessArgs {
+        entry,
+        flags,
+        excluded_capabilities: payload.excluded_capabilities,
+        storage,
+        app_args,
+        program,
+      });
+    }
     // Before crate::start: alloy's window setup runs inside it, and the GL
     // libraries must be loaded by then.
     crate::gl_libs::provision(&payload.app_id, &payload.gl_libs);
     forge::fs::set_assets_base(Some(payload.base));
-    let mut app_args: Vec<String> = std::env::args().skip(1).collect();
+    let mut app_args: Vec<String> = args.collect();
     // A link of the app's own scheme as the first argument is how the OS
     // hands a registered scheme to its handler (`"<exe>" "%1"`, `%u`): the
     // launch link, not an app argument. An instance already running takes
@@ -320,6 +533,7 @@ fn command_line(program: Program) {
     crate::start(
       &rt,
       Some(payload.app),
+      payload.background,
       launch,
       payload.display_name,
       payload.window_size.unwrap_or(DEFAULT_WINDOW_SIZE),
@@ -367,7 +581,14 @@ fn command_line(program: Program) {
   let mut failures: Option<String> = None;
   let mut source_path: Option<String> = None;
   let mut app_args: Vec<String> = Vec::new();
+  // `--windowless`: run the app's background entry with no window (a `.js`
+  // path is the entry itself, a .solapp gives its `background`), for one
+  // wake; see WindowlessFlags.
+  let mut windowless = WindowlessFlags::new();
   while let Some(arg) = args.next() {
+    if windowless.take(&arg, &mut args).unwrap_or_else(|e| usage(&e)) {
+      continue;
+    }
     if arg == "--fonts" {
       // The aliases of the program's font set, one per line: what the
       // runtime build (runtime.mk) lists beside the staged binaries for sol
@@ -479,14 +700,24 @@ fn command_line(program: Program) {
   // The build capabilities the app's project declared it does not use, from
   // the same manifest as its fonts.
   let mut excluded_capabilities: Vec<&'static str> = Vec::new();
+  // The app's background entry: a .solapp's `background`, or the
+  // `--assets` manifest's below. `packed` says the source was a .solapp,
+  // whose background entry (not the app) a windowless run takes.
+  let mut background: Option<crate::AppSource> = None;
+  #[cfg_attr(feature = "go", allow(unused_mut))]
+  let mut packed = false;
   #[cfg(not(feature = "go"))]
   let (app, mut fonts, mut app_id): (_, crate::manifest::AppFonts, Option<String>) =
     match source_path.as_deref().and_then(|p| crate::payload::load_path(std::path::PathBuf::from(p))) {
       Some(payload) => {
-        crate::gl_libs::provision(&payload.app_id, &payload.gl_libs);
+        if !windowless.on {
+          crate::gl_libs::provision(&payload.app_id, &payload.gl_libs);
+        }
         forge::fs::set_assets_base(Some(payload.base));
         manifest_size = payload.window_size;
         excluded_capabilities = payload.excluded_capabilities;
+        background = payload.background;
+        packed = true;
         (Some(payload.app), payload.fonts, Some(payload.app_id))
       }
       None => {
@@ -521,6 +752,10 @@ fn command_line(program: Program) {
     // a version-store boot reads them: the app runs in its own sandbox with
     // its fonts registered over the program's set.
     if let Some(manifest) = crate::manifest::Manifest::load(&dir) {
+      // A pack folder's background entry, read from the folder.
+      if background.is_none() {
+        background = manifest.load_background(&dir);
+      }
       fonts = manifest.load_fonts(&dir);
       excluded_capabilities = manifest.excluded_capabilities();
       manifest_size = manifest.window_size();
@@ -530,6 +765,14 @@ fn command_line(program: Program) {
     forge::fs::set_assets_base(Some(forge::fs::AssetsBase::Dir(dir)));
   }
   let storage = crate::storage::StorageSpec { data_root: data_root.map(Into::into), client, app_id };
+  if windowless.on {
+    // A .solapp runs its background entry; a script path is the entry
+    // itself (`sol bundle --flux src/background.ts`); else the `--assets`
+    // pack folder's.
+    let entry = if packed { background } else { app.or(background) };
+    let entry = entry.unwrap_or_else(|| usage(NO_BACKGROUND_MESSAGE));
+    run_windowless(WindowlessArgs { entry, flags: windowless, excluded_capabilities, storage, app_args, program });
+  }
   if test {
     let size = size.unwrap_or(DEFAULT_WINDOW_SIZE);
     run_tests(TestArgs { app, filter, seed, failures, size, fonts, excluded_capabilities, storage, app_args, program });
@@ -560,6 +803,7 @@ fn command_line(program: Program) {
   crate::start(
     &rt,
     app,
+    background,
     launch,
     display_name,
     size,

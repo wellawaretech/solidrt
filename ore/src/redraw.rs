@@ -40,7 +40,7 @@ pub fn take() -> Option<i32> {
 /// reached the surface.
 pub fn answer(generation: i32) {
   #[cfg(target_os = "android")]
-  if let Err(e) = crate::android::with_activity("redraw answer", |env, activity| {
+  match crate::android::with_activity("redraw answer", |env, activity| {
     let class = env.get_object_class(activity)?;
     env.call_static_method(
       &class,
@@ -50,7 +50,11 @@ pub fn answer(generation: i32) {
     )?;
     Ok(())
   }) {
-    log::warn!("[ore] {e}; the platform shows the window at its own timeout");
+    // No activity: nothing asked for a redraw, so nothing to answer.
+    Ok(()) | Err(crate::android::ActivityError::NoActivity) => {}
+    Err(crate::android::ActivityError::Failed(e)) => {
+      log::warn!("[ore] {e}; the platform shows the window at its own timeout")
+    }
   }
   #[cfg(not(target_os = "android"))]
   let _ = generation;

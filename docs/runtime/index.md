@@ -626,6 +626,47 @@ sol pack --flux src/main.ts     # standalone executable
 
 [Tools](/tools/) describes the two commands.
 
+### Run with no window
+
+An app can have a background entry (`solidrt.background` in
+package.json): a TypeScript file over the flux modules, with no Solid and
+no window. The runtime runs it in a JavaScript engine of its own when the
+app gets a wake. The entry gets the wake as the `wake` event of
+`sol:events`, with `reason` and `data`:
+
+```ts
+import { on } from "sol:events"
+on("wake", ({ reason, data }) => console.log(reason, data))
+```
+
+Start the runtime with no window to run the background entry on the
+desktop:
+
+```sh
+sol bundle --flux src/background.ts
+solidrt --windowless --wake test --wake-data note=hello dist/bundle/background.flux.js
+solidrt --windowless --wake test app.solapp
+```
+
+- Give a `.js` file to run that file as the background entry. Give a
+  `.solapp` to run its background entry in the storage of the app.
+- `--wake <reason>` sets the reason. The default is `command-line`.
+- `--wake-data <key>=<value>` adds one item to `data`. You can use it more
+  than one time.
+- `--deadline <seconds>` sets the time limit. The default is 30 seconds.
+
+The run ends when the engine has no more work, when the entry calls
+`exit()` from `sol:app`, or at the time limit. The exit code is 0 when the
+run ends on its own or with `exit()`, 1 after an uncaught error, 2 when
+there is no background entry, and 3 at the time limit.
+
+On Android, an explicit broadcast to `com.solidrt.app.SolidRTReceiver`
+wakes the app. If the app is not open, the background entry runs with no
+window. If the app is open, the background entry runs beside the window,
+and the app gets the same `wake` event as a notification. The app runs one windowless run at a
+time. If a broadcast arrives while a windowless run is going, the app
+refuses it, and the sender must send it again.
+
 ## Reference
 
 The reference has one page for each declaration file. The pages are in

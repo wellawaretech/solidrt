@@ -144,6 +144,16 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from
   types, examples from the repo)."
+- **[Run the app's JS with no window](plans/windowless-run-mode.md)** [2026-12-07]
+  "Push, alarms, background sync and media session start or keep the app's
+  process without a window (on Android a receiver, service or worker, never
+  the activity), and the app's JS must run there. The 2026-12-07 probe found
+  SDL loads and initializes with no activity after SDL.setupJNI(), and that
+  one process holds one SDL pump. Decided: a separate background entry
+  (solidrt.background) runs in a flux engine of its own on every wake; one
+  ore::Platform per process, held by a lease; with no host the windowless host
+  makes it (Android SolidRTReceiver, solidrt --windowless), under the GUI host
+  the engine uses the live one and the window gets a wake notification."
 
 ## Backlog
 
@@ -379,6 +389,15 @@ Shaped, not started.
 - **[AVIF decoding in decodeImage](backlog/avif-decode.md)** [2026-07-19]
   The one practical web image format decodeImage lacks; pure-Rust decode does
   not exist in the image crate, so it needs the dav1d C system dependency.
+- **[Develop the background entry under sol run](backlog/background-entry-dev-loop.md)** [2026-12-07]
+  "The windowless run mode (okf/plans/windowless-run-mode.md) left the
+  developer loop out by decision (its D6 and D7): sol run does not serve the
+  background entry, so a wake under the dev client only notifies the window,
+  and the dev Player has no windowless host, so a broadcast into it logs and
+  ends. Editing background.ts and seeing it run live needs both: the dev
+  server watching, bundling and pushing the background entry into the running
+  client's second engine, and the Player starting windowless for a named
+  installed app."
 - **[Native modules cannot read camera frames](backlog/camera-frame-tap.md)** [2026-10-08]
   alloy's camera pump holds every frame as upright RGBA on the CPU and hands
   it only to the texture upload and the QR decoder, so a custom runtime module

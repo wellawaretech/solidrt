@@ -1,4 +1,4 @@
-//! The platform: SDL, initialized once on the host's main thread, with the
+//! The platform: SDL, initialized on the host's main thread, with the
 //! hints that must precede its subsystems, and the event pump. The host
 //! (lattice) builds it before alloy or forge start anything, so the first
 //! `SDL_Init` runs on the main thread. `Platform` is not `Send`: it and
@@ -8,15 +8,18 @@
 //!
 //! The pump is a plain function: `wait` blocks on SDL's queue until an
 //! event, a wake (`Waker`, from any thread) or the timeout, and returns the
-//! drained events translated and timestamped (`crate::event`). The
-//! lifecycle transitions that must not wait for the queue come through
-//! `on_lifecycle`, synchronously on the pushing thread. The gamepads open
-//! on first use (`gamepads`) and are fed by the pump from then on.
+//! drained events translated and timestamped (`crate::event`). A windowless
+//! host pumps with `wait_windowless`, which hands out only the window-free
+//! events (`translate_app`). The lifecycle transitions that must not wait
+//! for the queue come through `on_lifecycle`, synchronously on the pushing
+//! thread. The gamepads (window part) open on first use (`gamepads`) and
+//! are fed by the pump from then on.
 
 #[cfg(feature = "window")]
 mod keymap;
 #[cfg(feature = "window")]
 mod translate;
+pub(crate) mod translate_app;
 #[cfg(feature = "window")]
 mod watch;
 
@@ -25,6 +28,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(feature = "window")]
 use crate::gamepad::Gamepads;
 use crate::lifecycle::{Lifecycle, SuspendHold};
 
@@ -53,10 +57,10 @@ pub struct Platform {
   freeze: translate::PointerFreeze,
   /// None until the first `gamepads` call; then the table, or None for
   /// good where a subsystem was unavailable (the open is not retried).
+  #[cfg(feature = "window")]
   gamepads: Option<Option<Gamepads>>,
-  /// The one event pump SDL allows, which `wait` blocks on. Taken at init
-  /// either way, so a windowless host's pump lands here unchanged.
-  #[cfg_attr(not(feature = "window"), allow(dead_code))]
+  /// The one event pump SDL allows, which `wait` (or, in a windowless
+  /// host, `wait_windowless`) blocks on.
   event_pump: sdl3::EventPump,
   /// Held so the event subsystem (and the wake's registered event type)
   /// stays up for the platform's life.
@@ -64,8 +68,10 @@ pub struct Platform {
   /// Wakes a blocked `wait` from any thread (see `Waker`).
   waker: Waker,
   /// SDL's tick base, which its event timestamps count from.
-  #[cfg_attr(not(feature = "window"), allow(dead_code))]
   epoch: Instant,
+  /// SDL itself, held for the platform's life; the window part opens the
+  /// window and the gamepads from it.
+  #[cfg_attr(not(feature = "window"), allow(dead_code))]
   sdl: sdl3::Sdl,
 }
 
@@ -75,6 +81,10 @@ pub struct Platform {
 /// a touch sample) travels over the waker's caller's own channel, which the
 /// woken loop drains.
 struct Wake;
+
+/// Whether `Wake` is registered with SDL in this process (see
+/// `Platform::init`).
+static WAKE_REGISTERED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 
 /// Wakes the pump: pushes a payload-less event onto SDL's queue, so a
 /// `wait` blocked on it returns at once instead of at its timeout. Any
@@ -93,7 +103,9 @@ impl Waker {
 }
 
 impl Platform {
-  /// Set the startup hints and initialize SDL. Main thread only, once. An
+  /// Set the startup hints and initialize SDL. Main thread only; one
+  /// platform per process at a time (a later one after the earlier dropped
+  /// is fine: a windowless run, then the GUI host). An
   /// SDL that does not start is an `Err`; the caller decides.
   pub fn init(config: PlatformConfig<'_>) -> Result<Platform, String> {
     // Must precede the video subsystem: SDL reads it when it creates a window.
@@ -124,14 +136,27 @@ impl Platform {
     }
 
     let sdl = sdl3::init().map_err(|e| format!("SDL init: {e}"))?;
-    // On Android, publish the JavaVM and the activity in ndk-context so
-    // JNI-using deps (iroh's network monitoring via flux:p2p) can reach the
-    // Android context. A no-op when the host already did.
+    // On Android, publish the JavaVM and the application context in
+    // ndk-context so JNI-using deps (iroh's network monitoring via
+    // flux:p2p) can reach the Android context. A no-op when it is published
+    // already (the windowless entry, `android::publish_raw`, or an earlier
+    // platform of the process).
     #[cfg(target_os = "android")]
     crate::android::init_context();
 
     let events = sdl.event().map_err(|e| format!("SDL event subsystem: {e}"))?;
-    events.register_custom_event::<Wake>().map_err(|e| format!("SDL wake event: {e}"))?;
+    // The wake's event type, once per process: the sdl3 crate keeps a
+    // type's id for the process and refuses a second registration, and SDL
+    // never hands an id out twice (its user event counter survives
+    // SDL_Quit), so a later platform of the same process (a windowless run,
+    // then the GUI host) reuses the first one's.
+    {
+      let mut registered = WAKE_REGISTERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+      if !*registered {
+        events.register_custom_event::<Wake>().map_err(|e| format!("SDL wake event: {e}"))?;
+        *registered = true;
+      }
+    }
     let waker = Waker(Arc::new(events.event_sender()));
     // Android's finger samples arrive beside SDL's queue (see touch.rs); a
     // sample queued while the pump sleeps wakes it.
@@ -154,6 +179,7 @@ impl Platform {
       watch: None,
       #[cfg(feature = "window")]
       freeze: translate::PointerFreeze::default(),
+      #[cfg(feature = "window")]
       gamepads: None,
       event_pump,
       _events: events,
@@ -200,7 +226,10 @@ impl Platform {
   /// emits on subsystem init, so call this before the first `wait` that
   /// should see them), and the pump feeds the table from then on. None
   /// where SDL has no gamepad support on this platform (warned once, not
-  /// retried).
+  /// retried). Gamepads start with the window part: on Android their init
+  /// reads the controller database through the APK assets and aborts
+  /// without an activity.
+  #[cfg(feature = "window")]
   pub fn gamepads(&mut self) -> Option<&mut Gamepads> {
     let sdl = &self.sdl;
     self.gamepads.get_or_insert_with(|| Gamepads::new(sdl)).as_mut()
@@ -211,6 +240,26 @@ impl Platform {
   #[cfg(feature = "window")]
   pub fn open_window(&self, config: crate::window::WindowConfig<'_>) -> Result<crate::window::Window, String> {
     crate::window::open(&self.sdl, config)
+  }
+
+  /// The pump without a window: wait on SDL's queue until an event, a wake
+  /// or `timeout` (zero: no wait, only the drain), then drain it. Only the
+  /// window-free events come out (`translate_app`: quit, the app's
+  /// background and foreground transitions, a dropped link), at SDL's event
+  /// time, then the queued availability and permission changes, stamped
+  /// now; input, window and display events need a window and are dropped
+  /// here. Main thread only. Runs queued main-thread callbacks as `wait`
+  /// does (SDL runs them inside the wait).
+  pub fn wait_windowless(&mut self, timeout: std::time::Duration) -> Vec<(crate::event::PlatformEvent, Instant)> {
+    let first_event = if timeout.is_zero() { None } else { self.event_pump.wait_event_timeout_ms(wait_ms(timeout)) };
+    let mut events = Vec::new();
+    for sdl_event in first_event.into_iter().chain(self.event_pump.poll_iter()) {
+      if let Some(e) = translate_app::translate(&sdl_event) {
+        events.push((e, crate::time::event_instant(self.epoch, sdl_event.get_timestamp())));
+      }
+    }
+    events.extend(translate_app::drain_facts(Instant::now()));
+    events
   }
 
   /// The pump: wait on SDL's queue until an event, a wake or `timeout`
@@ -230,8 +279,8 @@ impl Platform {
   ///    availability changes, stamped now.
   ///
   /// Behind the `window` feature because translation reads the window's
-  /// scale, size and safe area live, per event; the windowless host lifts
-  /// the window-free part of the translation out when it is built.
+  /// scale, size and safe area live, per event; the window-free part of the
+  /// translation (`translate_app`) is shared with `wait_windowless`.
   #[cfg(feature = "window")]
   pub fn wait(
     &mut self,
@@ -240,14 +289,7 @@ impl Platform {
   ) -> Vec<(crate::event::PlatformEvent, Instant)> {
     let watch = self.watch.get_or_insert_with(|| watch::Watch::new(window));
     self.freeze.follow(window.pointer_locked());
-    let first_event = if timeout.is_zero() {
-      None
-    } else {
-      // SDL waits in whole milliseconds; round up so a sub-millisecond
-      // remainder does not degrade into a spin on zero-length waits.
-      let ms = timeout.as_millis() as u32 + (!timeout.as_micros().is_multiple_of(1000)) as u32;
-      self.event_pump.wait_event_timeout_ms(ms)
-    };
+    let first_event = if timeout.is_zero() { None } else { self.event_pump.wait_event_timeout_ms(wait_ms(timeout)) };
 
     let mut events = Vec::new();
     for sdl_event in first_event.into_iter().chain(self.event_pump.poll_iter()) {
@@ -278,6 +320,12 @@ impl Platform {
     events.extend(watch.poll(window).into_iter().map(|e| (e, now)));
     events
   }
+}
+
+// SDL waits in whole milliseconds; round up so a sub-millisecond remainder
+// does not degrade into a spin on zero-length waits.
+fn wait_ms(timeout: std::time::Duration) -> u32 {
+  timeout.as_millis() as u32 + (!timeout.as_micros().is_multiple_of(1000)) as u32
 }
 
 // The lifecycle watch's SDL callback (see `Platform::on_lifecycle`): runs on
@@ -323,7 +371,6 @@ unsafe extern "C" fn lifecycle_watch(userdata: *mut c_void, event: *mut sdl3::sy
 // (a letter, then letters, digits, `+`, `-` or `.`, then `:`) at least two
 // characters long, so a Windows drive path (`C:\...`) is not mistaken for a
 // scheme. Paths (`/...`) and bare names have no scheme and return None.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn link_from_drop(payload: &str) -> Option<String> {
   let colon = payload.find(':')?;
   let scheme = &payload[..colon];

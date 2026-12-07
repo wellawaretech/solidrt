@@ -1,42 +1,85 @@
-//! The JNI way into the activity, and the facts only Android has. The
-//! process-wide JavaVM and activity are published once in ndk-context
-//! (`init_context`), where this crate, forge and JNI-using dependencies
-//! read them; a facility reaches the activity through `with_activity`
-//! from whatever thread it is called on (the thread is attached to the VM
-//! for its lifetime). The activity's static helpers on `SolidRTActivity`
-//! are what a facility calls through it.
+//! The JNI way into Android, and the facts only Android has. Published once
+//! per process in ndk-context: the JavaVM and the *application* context
+//! (never the activity: a windowless process has none, and ndk-context
+//! takes one publish). Two ways in: `init_context` on the activity path
+//! (from SDL, after SDLActivity ran `SDL.setupJNI()`), `publish_raw` on the
+//! windowless path (from the receiver's JNI call, after
+//! `SolidRTWindowless` ran `SDL.setupJNI()` itself). JNI-using
+//! dependencies (a network monitor on its own threads) read the context
+//! there too.
 //!
-//! `with_activity` and `java_strings` are public for forge's content
-//! providers only, whose activity calls have not moved here yet. They hand
-//! out `jni` types, which no ore contract does; they go back to
-//! crate-private when those calls move.
+//! A facility reaches Java through one of two calls, from whatever thread
+//! it is called on (the thread is attached to the VM for its lifetime):
+//! `with_context` for what needs any `Context` (content providers, haptics,
+//! the permission bits, the pref path, the battery), with the static
+//! helpers of `com.solidrt.app.SolidRTContext`; `with_activity` for what
+//! needs the activity (dialogs, the share sheet, the video plane, a
+//! permission prompt), which answers `ActivityError::NoActivity` in a
+//! windowless process, and each facility maps that to its own
+//! `Unavailable`.
 
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use jni::objects::{JObject, JObjectArray, JString, JValue};
+use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
 
-/// Publish the JavaVM and the activity in the process-wide ndk-context,
-/// once: later calls answer what the first one did. JNI-using dependencies
-/// read them there (a network monitor on its own threads, forge's content
-/// providers), and so does `with_activity`, which makes this call itself;
-/// a host calls it at startup so that a dependency that never goes through
-/// ore finds the context too. Both come from SDL, which holds them from
-/// the moment the activity loaded the native side, before `SDL_Init`.
-/// False (logged) when SDL has no JNI env or no activity: nothing is
-/// published then, and every facility here reports no Android context.
-pub fn init_context() -> bool {
-  static PUBLISHED: OnceLock<bool> = OnceLock::new();
-  *PUBLISHED.get_or_init(|| match publish_context() {
-    Ok(()) => true,
-    Err(e) => {
-      log::error!("[ore] Android context not published: {e}");
-      false
-    }
-  })
+/// The class of the context helpers, loaded through the app's class loader
+/// (a native thread's `FindClass` uses the system class loader and cannot
+/// see app classes).
+const HELPERS_CLASS: &str = "com.solidrt.app.SolidRTContext";
+
+/// What a publish left beside ndk-context: the helper class
+/// `SolidRTContext` as a raw global reference, kept for the process (never
+/// deleted), so any thread can call its static methods.
+struct Published {
+  helpers: usize,
 }
 
-fn publish_context() -> Result<(), String> {
+/// The one publish of the process, by whichever path came first: `None`
+/// when that publish failed (logged), and nothing is published then.
+static PUBLISHED: OnceLock<Option<Published>> = OnceLock::new();
+
+/// Activity path: publish the JavaVM and the activity's application
+/// context in ndk-context, once, and load `SolidRTContext` through the
+/// activity's class loader. Later calls answer what the first one did; a
+/// process the windowless path published answers true without asking SDL.
+/// Both come from SDL, which holds them from the moment the activity loaded
+/// the native side, before `SDL_Init`. False (logged) when SDL has no JNI
+/// env or no activity: nothing is published then, and every facility here
+/// reports no Android context. Called by `Platform::init`, and by the first
+/// facility call.
+pub fn init_context() -> bool {
+  PUBLISHED
+    .get_or_init(|| match publish_from_sdl() {
+      Ok(published) => Some(published),
+      Err(e) => {
+        log::error!("[ore] Android context not published: {e}");
+        None
+      }
+    })
+    .is_some()
+}
+
+/// Windowless path: publish the receiver's application context and
+/// `SolidRTContext.class`, as the raw JNI pointers an embedder's `Java_*`
+/// export received (the env, a `Context`, a `Class`). Promotes both to
+/// global references kept for the process. Once: a second call answers
+/// what the first publish (of either path) did. Mirrors
+/// `dialog::android_result_raw`.
+pub fn publish_raw(env: *mut c_void, context: *mut c_void, helpers: *mut c_void) -> bool {
+  PUBLISHED
+    .get_or_init(|| match publish_from_raw(env, context, helpers) {
+      Ok(published) => Some(published),
+      Err(e) => {
+        log::error!("[ore] Android context not published: {e}");
+        None
+      }
+    })
+    .is_some()
+}
+
+fn publish_from_sdl() -> Result<Published, String> {
   use sdl3::sys::system::{SDL_GetAndroidActivity, SDL_GetAndroidJNIEnv};
   // SAFETY: both calls take no arguments; SDL attaches the calling thread
   // to the VM and returns null when it has no env or no activity.
@@ -49,62 +92,180 @@ fn publish_context() -> Result<(), String> {
   if activity_ptr.is_null() {
     return Err("SDL has no activity".to_string());
   }
-  // SAFETY: `env_ptr` is the non-null JNI env of this thread, checked above.
-  let mut unowned = unsafe { jni::EnvUnowned::from_raw(env_ptr) };
-  let outcome = unowned
-    .with_env(|env| -> Result<(), jni::errors::Error> {
-      let vm = env.get_java_vm()?;
-      // SAFETY: `activity_ptr` is the non-null local reference SDL handed
-      // out for this thread, wrapped once and deleted below.
-      let activity = unsafe { JObject::from_raw(env, activity_ptr) };
-      // A local reference is valid on this thread only, and the context is
-      // read from any thread: promote it to a global one, kept for the
-      // life of the process (`into_raw`, never deleted).
-      let global = env.new_global_ref(&activity)?.into_raw();
-      env.delete_local_ref(activity);
-      // SAFETY: the VM and the global reference live as long as the
-      // process, and the `OnceLock` in `init_context` makes this the only
-      // publish (ndk-context asserts on a second one).
-      unsafe {
-        ndk_context::initialize_android_context(vm.get_raw() as *mut std::ffi::c_void, global as *mut std::ffi::c_void);
-      }
-      Ok(())
-    })
-    .into_outcome();
-  match outcome {
-    jni::Outcome::Ok(()) => Ok(()),
+  with_raw_env(env_ptr, |env| {
+    // SAFETY: `activity_ptr` is the non-null local reference SDL handed
+    // out for this thread, wrapped once and deleted below.
+    let activity = unsafe { JObject::from_raw(env, activity_ptr) };
+    // SDL's thread never returns to Java, so its local references are only
+    // freed by hand: the ones made here go with their own frame.
+    let published = env.with_local_frame(PUBLISH_LOCAL_REFS, |env| {
+      let application = env
+        .call_method(
+          &activity,
+          jni::jni_str!("getApplicationContext"),
+          jni::jni_sig!("()Landroid/content/Context;"),
+          &[],
+        )?
+        .l()?;
+      let loader = env
+        .call_method(&activity, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])?
+        .l()?;
+      let name = env.new_string(HELPERS_CLASS)?;
+      let helpers = env
+        .call_method(
+          &loader,
+          jni::jni_str!("loadClass"),
+          jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+          &[JValue::Object(&name)],
+        )?
+        .l()?;
+      publish(env, &application, &helpers)
+    });
+    env.delete_local_ref(activity);
+    published
+  })
+}
+
+/// The local references the activity path's publish makes in its frame (the
+/// application context, the class loader, the class name, the class).
+const PUBLISH_LOCAL_REFS: usize = 4;
+
+fn publish_from_raw(env: *mut c_void, context: *mut c_void, helpers: *mut c_void) -> Result<Published, String> {
+  if env.is_null() || context.is_null() || helpers.is_null() {
+    return Err("the windowless entry passed a null env, context or class".to_string());
+  }
+  with_raw_env(env as *mut jni::sys::JNIEnv, |env| {
+    // SAFETY: both are the non-null local references the embedder's native
+    // method received, valid for that call on this env; neither is deleted
+    // here (the native method's frame owns them).
+    let context = unsafe { JObject::from_raw(env, context as jni::sys::jobject) };
+    // SAFETY: as above.
+    let helpers = unsafe { JObject::from_raw(env, helpers as jni::sys::jobject) };
+    publish(env, &context, &helpers)
+  })
+}
+
+// Promote the context and the helper class to global references kept for
+// the life of the process (`into_raw`, never deleted: other threads read
+// them at any time) and publish the context with the VM in ndk-context.
+fn publish(
+  env: &mut jni::Env<'_>,
+  context: &JObject<'_>,
+  helpers: &JObject<'_>,
+) -> Result<Published, jni::errors::Error> {
+  let vm = env.get_java_vm()?;
+  let context = env.new_global_ref(context)?.into_raw();
+  let helpers = env.new_global_ref(helpers)?.into_raw();
+  // SAFETY: the VM and the global reference live as long as the process,
+  // and the `OnceLock` in `PUBLISHED` makes this the only publish
+  // (ndk-context asserts on a second one).
+  unsafe {
+    ndk_context::initialize_android_context(vm.get_raw() as *mut c_void, context as *mut c_void);
+  }
+  Ok(Published { helpers: helpers as usize })
+}
+
+// Run `f` on a raw env a native method (or SDL) handed this thread.
+fn with_raw_env<T>(
+  env: *mut jni::sys::JNIEnv,
+  f: impl FnOnce(&mut jni::Env<'_>) -> Result<T, jni::errors::Error>,
+) -> Result<T, String> {
+  // SAFETY: `env` is the non-null JNI env of this thread, checked by every
+  // caller.
+  let mut unowned = unsafe { jni::EnvUnowned::from_raw(env) };
+  match unowned.with_env(f).into_outcome() {
+    jni::Outcome::Ok(value) => Ok(value),
     jni::Outcome::Err(e) => Err(e.to_string()),
     jni::Outcome::Panic(payload) => std::panic::resume_unwind(payload),
   }
 }
 
-/// Run `f` with a JNI env on this thread and the activity. A JNI failure
-/// or a Java exception comes back as the error, prefixed with `what`.
-/// Local references `f` makes are freed when it returns (the call runs in
-/// a JNI frame of its own), so it hands back plain values or global
-/// references only.
-pub fn with_activity<T>(
+/// Why a call that needs the activity did not run.
+#[derive(Debug)]
+pub(crate) enum ActivityError {
+  /// No activity to reach: a windowless process, or one whose activity
+  /// has not started. A facility answers its own `Unavailable`.
+  NoActivity,
+  /// A JNI failure, a Java exception, or no Android context at all.
+  Failed(String),
+}
+
+impl std::fmt::Display for ActivityError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      ActivityError::NoActivity => f.write_str("no Android activity"),
+      ActivityError::Failed(message) => f.write_str(message),
+    }
+  }
+}
+
+/// Run `f` with a JNI env on this thread, the application context and the
+/// helper class `SolidRTContext`. Any thread. A JNI failure or a Java
+/// exception comes back as the error, prefixed with `what`; so does a
+/// process with nothing published. Local references `f` makes are freed
+/// when it returns (the call runs in a JNI frame of its own: the attach
+/// pushes one), so it hands back plain values or global references only.
+pub(crate) fn with_context<T>(
   what: &str,
-  f: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>) -> Result<T, jni::errors::Error>,
+  f: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, jni::errors::Error>,
 ) -> Result<T, String> {
   if !init_context() {
     return Err(format!("no Android context for the {what}"));
   }
+  let Some(Some(published)) = PUBLISHED.get() else {
+    return Err(format!("no Android context for the {what}"));
+  };
   let context = ndk_context::android_context();
   // SAFETY: ndk-context holds the process's JavaVM, valid for the life of
   // the process once published.
   let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
   vm.attach_current_thread(|env| {
-    // SAFETY: the activity is a global reference kept for the process;
-    // this wrapper does not own it and never deletes it.
-    let activity = unsafe { JObject::from_raw(env, context.context().cast()) };
-    f(env, &activity)
+    // SAFETY: the context is a global reference kept for the process; this
+    // wrapper does not own it and never deletes it.
+    let application = unsafe { JObject::from_raw(env, context.context().cast()) };
+    // SAFETY: the helper class is a global reference kept for the process,
+    // never deleted.
+    let helpers = unsafe { JClass::from_raw(env, published.helpers as jni::sys::jclass) };
+    f(env, &application, &helpers)
   })
   .map_err(|e: jni::errors::Error| format!("{what} JNI call failed: {e}"))
 }
 
+/// Run `f` with the current activity, read from SDL
+/// (`SDL_GetAndroidActivity`, a local reference deleted after `f`), which
+/// is null in a windowless process: `NoActivity`, which a facility answers
+/// with its own `Unavailable`. Needs a published context, so SDL's JNI is
+/// set up by then (before `SDL.setupJNI()` the SDL call aborts the
+/// process). SDL clears its activity only at the next `onCreate`, so
+/// between a finished activity and the next one this hands out the
+/// finished activity (a known limit, not fixed here).
+pub(crate) fn with_activity<T>(
+  what: &str,
+  f: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>) -> Result<T, jni::errors::Error>,
+) -> Result<T, ActivityError> {
+  let outcome = with_context(what, |env, _, _| {
+    // SAFETY: no arguments; SDL's JNI is set up (a context is published),
+    // and the result is a local reference in this call's frame or null.
+    let raw = unsafe { sdl3::sys::system::SDL_GetAndroidActivity() } as jni::sys::jobject;
+    if raw.is_null() {
+      return Ok(None);
+    }
+    // SAFETY: the non-null local reference SDL made on this thread, in the
+    // frame the attach pushed; wrapped once and deleted below.
+    let activity = unsafe { JObject::from_raw(env, raw) };
+    let result = f(env, &activity);
+    env.delete_local_ref(activity);
+    result.map(Some)
+  });
+  match outcome {
+    Ok(Some(value)) => Ok(value),
+    Ok(None) => Err(ActivityError::NoActivity),
+    Err(e) => Err(ActivityError::Failed(e)),
+  }
+}
+
 /// The strings of a Java `String[]`, in order.
-pub fn java_strings(
+pub(crate) fn java_strings(
   env: &mut jni::Env<'_>,
   array: &JObjectArray<'_, JString<'_>>,
 ) -> Result<Vec<String>, jni::errors::Error> {
@@ -115,6 +276,46 @@ pub fn java_strings(
     out.push(element.mutf8_chars(env)?.to_str().into_owned());
   }
   Ok(out)
+}
+
+/// A Java string an embedder's `Java_*` export received, as the raw env
+/// and `jstring`; empty for a null string or a JNI failure (logged).
+pub fn java_string_raw(env: *mut c_void, s: *mut c_void) -> String {
+  if env.is_null() || s.is_null() {
+    return String::new();
+  }
+  let read = with_raw_env(env as *mut jni::sys::JNIEnv, |env| {
+    // SAFETY: the non-null `jstring` the native method received, valid for
+    // that call on this env.
+    let string = unsafe { JString::from_raw(env, s as jni::sys::jstring) };
+    let owned = string.mutf8_chars(env)?.to_str().into_owned();
+    Ok(owned)
+  });
+  read.unwrap_or_else(|e| {
+    log::warn!("[ore] a Java string could not be read: {e}");
+    String::new()
+  })
+}
+
+/// Two parallel `String[]` an embedder's `Java_*` export received (keys
+/// and values), as pairs in order; empty for a null array or a JNI failure
+/// (logged). A longer array's tail is dropped.
+pub fn java_string_pairs_raw(env: *mut c_void, keys: *mut c_void, values: *mut c_void) -> Vec<(String, String)> {
+  if env.is_null() || keys.is_null() || values.is_null() {
+    return Vec::new();
+  }
+  let read = with_raw_env(env as *mut jni::sys::JNIEnv, |env| {
+    // SAFETY: the non-null `String[]` local references the native method
+    // received, valid for that call on this env.
+    let keys = unsafe { JObjectArray::<JString>::from_raw(env, keys as jni::sys::jobjectArray) };
+    // SAFETY: as above.
+    let values = unsafe { JObjectArray::<JString>::from_raw(env, values as jni::sys::jobjectArray) };
+    Ok(java_strings(env, &keys)?.into_iter().zip(java_strings(env, &values)?).collect())
+  });
+  read.unwrap_or_else(|e| {
+    log::warn!("[ore] a Java string array could not be read: {e}");
+    Vec::new()
+  })
 }
 
 /// Android's own answer to "does this device have a touchscreen"
@@ -129,10 +330,10 @@ pub fn java_strings(
 pub fn has_touchscreen_feature() -> bool {
   static FEATURE: OnceLock<bool> = OnceLock::new();
   *FEATURE.get_or_init(|| {
-    let queried = with_activity("touchscreen feature query", |env, activity| {
+    let queried = with_context("touchscreen feature query", |env, context, _| {
       let pm = env
         .call_method(
-          activity,
+          context,
           jni::jni_str!("getPackageManager"),
           jni::jni_sig!("()Landroid/content/pm/PackageManager;"),
           &[],
@@ -164,10 +365,10 @@ pub fn has_touchscreen_feature() -> bool {
 /// absent or compressed - the caller treats that as "no payload".
 pub fn packed_asset_location(name: &str) -> Option<(PathBuf, u64, u64)> {
   let asset_name = std::ffi::CString::new(name).ok()?;
-  let located = with_activity("packed asset lookup", |env, activity| {
+  let located = with_context("packed asset lookup", |env, context, _| {
     let info = env
       .call_method(
-        activity,
+        context,
         jni::jni_str!("getApplicationInfo"),
         jni::jni_sig!("()Landroid/content/pm/ApplicationInfo;"),
         &[],
@@ -176,14 +377,14 @@ pub fn packed_asset_location(name: &str) -> Option<(PathBuf, u64, u64)> {
     let source_dir = env.get_field(&info, jni::jni_str!("sourceDir"), jni::jni_sig!("Ljava/lang/String;"))?.l()?;
     let apk = env.cast_local::<JString>(source_dir)?.try_to_string(env)?;
     let assets = env
-      .call_method(activity, jni::jni_str!("getAssets"), jni::jni_sig!("()Landroid/content/res/AssetManager;"), &[])?
+      .call_method(context, jni::jni_str!("getAssets"), jni::jni_sig!("()Landroid/content/res/AssetManager;"), &[])?
       .l()?;
     // The casts bridge the jni crate (jni-sys 0.4) and ndk-sys (jni-sys
     // 0.3), which name the same ABI types in different crates.
     // SAFETY: the env is this thread's and `assets` a live local reference
     // to the Java AssetManager. The AAssetManager it returns is owned by
-    // that Java object, which the activity keeps for the life of the
-    // process; no ownership transfers here.
+    // that Java object, which the application context keeps for the life
+    // of the process; no ownership transfers here.
     let manager = unsafe { ndk_sys::AAssetManager_fromJava(env.get_raw() as *mut _, assets.as_raw() as *mut _) };
     let Some(manager) = std::ptr::NonNull::new(manager) else { return Ok(None) };
     // SAFETY: non-null, and valid for the life of the process (see above).

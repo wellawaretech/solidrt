@@ -329,6 +329,7 @@ impl Gamepads {
     }
   }
 
+  #[cfg(feature = "window")]
   pub(crate) fn new(sdl: &sdl3::Sdl) -> Option<Gamepads> {
     let gamepad = match sdl.gamepad() {
       Ok(subsystem) => subsystem,

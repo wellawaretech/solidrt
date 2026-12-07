@@ -215,7 +215,6 @@ pub(crate) fn install_waker(waker: Waker) {
 
 /// The changes queued since the last drain, oldest first. The pump's
 /// watch poll and the tests.
-#[cfg_attr(not(any(feature = "window", test)), allow(dead_code))]
 pub(crate) fn drain() -> Vec<(Facility, Availability)> {
   std::mem::take(&mut *CHANGES.lock().unwrap_or_else(PoisonError::into_inner))
 }

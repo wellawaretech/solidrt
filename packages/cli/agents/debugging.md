@@ -561,6 +561,16 @@ when exactly one client is connected.
   arrives (raw, on `onLink`) and answers `{ delivered }`, false when
   nothing listened. The way to open a screen directly, and to test link
   handling with no scheme registered anywhere.
+- `/wake` - POST `/wake?reason=<reason>&<key>=<value>...` delivers a wake
+  the way the OS pokes an app while its window runs (MCP `send_wake`): the
+  app's background entry (`solidrt.background`) runs in a JavaScript
+  engine of its own, and the running app gets a plain `wake` event `{
+  reason, data }` on `sol:events` (`data`: every parameter but `reason`
+  and `client`). Answers `{ delivered, background }`; `background` is
+  false under `sol run`, which does not push the background entry, so
+  there only the notification arrives. The background entry's own lines
+  come through `/logs`. To run the background entry itself, start the
+  runtime with `--windowless` (the runtime docs, "Run a program").
 - `/requested-links` - the links the app asked to open with `openLink`
   (`{ links }`, oldest first, the last 64, refused ones too). The client
   opens each one for real and records it: read it after tapping a button that opens a

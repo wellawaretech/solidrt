@@ -39,6 +39,8 @@ mod stepped;
 mod storage;
 #[cfg(feature = "test")]
 mod test_host;
+mod wake;
+mod windowless_host;
 #[cfg(feature = "go")]
 use render_host::RenderRun;
 #[cfg(feature = "test")]
@@ -53,7 +55,7 @@ pub use fonts::Fonts;
 // What a custom runtime writes its modules against (`flux::gui::frame`,
 // `flux::rquickjs`, `flux::alloy`), through the one dependency it names.
 #[cfg(target_os = "android")]
-pub use entry::android_main;
+pub use entry::{android_main, android_windowless};
 pub use flux;
 
 #[cfg_attr(not(feature = "go"), allow(dead_code))]
@@ -353,6 +355,50 @@ pub extern "C" fn Java_com_solidrt_app_SolidRTSurface_nativeRedrawNeeded(
   ore::redraw::request(generation as i32);
 }
 
+// The windowless entry (SolidRTWindowless.deliver, from the receiver): hand
+// a wake to the GUI host when one holds the process. True when it took it
+// (the background entry runs under the live platform and the GUI's engine
+// is notified); false when no GUI host runs, and the receiver starts the
+// windowless host instead (nativeRun, the android_entry! macro's).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeDeliver(
+  env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  reason: *mut core::ffi::c_void,
+  keys: *mut core::ffi::c_void,
+  values: *mut core::ffi::c_void,
+) -> u8 {
+  let wake = wake::Wake {
+    reason: ore::android::java_string_raw(env, reason),
+    data: ore::android::java_string_pairs_raw(env, keys, values),
+  };
+  wake::deliver_under_gui(wake).taken() as u8
+}
+
+// The activity's yield (SolidRTWindowless.yieldToActivity, before SDL's own
+// setup in onCreate): stop the windowless run, if one is going.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeStop(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+) {
+  wake::request_windowless_stop();
+}
+
+// The activity that yielded went away without the GUI host taking the
+// platform (SolidRTWindowless.releaseFromActivity, from onDestroy, or from
+// onCreate when SDL does not run main): the windowless runs may run again.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeStopEnded(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+) {
+  wake::release_windowless_stop();
+}
+
 // --- End Android entry point ------------------------------
 
 pub const VERSION: &str = match option_env!("SOLIDRT_VERSION") {
@@ -388,6 +434,7 @@ const APP_ID: &str = "solidrt";
 const JS_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// The app to run: either JS source (dev/default) or precompiled bytecode (packed binary).
+#[derive(Clone)]
 pub(crate) enum AppSource {
   Text(String),
   #[cfg_attr(feature = "go", allow(dead_code))]
@@ -458,6 +505,10 @@ struct RunOptions {
   test_passed: Arc<AtomicBool>,
   // The render host (render_host.rs), on a stepped run that renders.
   render: Option<RenderSetup>,
+  // The app's background entry (a packed payload's, a `--assets`
+  // manifest's): what a wake runs in an engine of its own while this host
+  // holds the process (wake.rs); None when the app has none.
+  background: Option<AppSource>,
   // The program (entry.rs): its modules, registered on every engine, and
   // the screens the runtime boots on its own.
   program: Program,
@@ -692,11 +743,15 @@ fn ui_thread(
     test,
     test_passed,
     render,
+    background,
     program,
   } = opts;
   #[cfg(feature = "go")]
   let player = program.player;
   let Program { modules, bsod, fonts: base_fonts, .. } = program;
+  // Shared with the background engines a wake runs under this host
+  // (wake.rs), which register the same modules.
+  let modules = Arc::new(Mutex::new(modules));
   #[cfg(not(feature = "test"))]
   let _ = (&test, &test_passed);
   #[cfg(not(feature = "go"))]
@@ -704,27 +759,13 @@ fn ui_thread(
   // Only the go dev client consumes the launch dev-server address.
   #[cfg(not(feature = "go"))]
   let _ = dev_server;
-  // Resolve the client storage tree, then anchor the process to the app's
-  // data sandbox before any app code runs, so relative paths (e.g. a
-  // flux:sqlite database) resolve to persistent per-app storage. The launch
-  // cwd is unreliable: on Android it is "/" (read-only); on desktop it is
-  // wherever the client was spawned. The dev server is a separate process
-  // and unaffected.
-  storage::init(&storage_spec);
-  // A client started on an app (a render) claims it like a push does: a
-  // second live client of the app on this dev tree is refused at once.
-  if let Some(app_id) = &storage_spec.app_id {
-    if let Err(e) = storage::claim_app(app_id) {
-      log::error!("[sol] {e}");
-      std::process::exit(1);
-    }
-  }
-  match storage::get() {
-    Some(store) => match std::env::set_current_dir(&store.data_dir) {
-      Ok(()) => log::info!("[sol] working directory set to {}", store.data_dir.display()),
-      Err(e) => log::warn!("[sol] could not set working directory to {}: {e}", store.data_dir.display()),
-    },
-    None => log::warn!("[sol] no writable storage, leaving working directory unchanged"),
+  // Resolve the client storage tree, claim the app (a client started on an
+  // app, a render, claims it like a push does) and anchor the process to
+  // the app's data sandbox before any app code runs (see storage::enter).
+  // The dev server is a separate process and unaffected.
+  if let Err(e) = storage::enter(&storage_spec) {
+    log::error!("[sol] {e}");
+    std::process::exit(1);
   }
   // The startup app id: the anchor before any named reload, and what Stop
   // re-anchors to so the player never squats in a stopped app's sandbox
@@ -743,6 +784,12 @@ fn ui_thread(
   // fonts); the player declares nothing.
   #[cfg_attr(not(feature = "go"), allow(unused_mut))]
   let mut app_excluded = excluded_capabilities;
+  // What a wake runs while this host holds the process.
+  wake::set_gui_background(background.map(|entry| wake::Background {
+    entry,
+    excluded_capabilities: app_excluded.clone(),
+    modules: modules.clone(),
+  }));
 
   // The program's fonts, with the app's own over them. The dev client keeps
   // the program's so app switches rebuild the set from scratch (see
@@ -1198,7 +1245,7 @@ fn ui_thread(
         exec: query_exec.clone(),
         outbound_tx: outbound_tx.clone(),
         location: location_slot.clone(),
-        modules: modules.capabilities(),
+        modules: modules.lock().expect("modules lock poisoned").capabilities(),
       },
       dev_server,
     );
@@ -1455,7 +1502,7 @@ fn ui_thread(
       // The runtime's own modules: after the built-ins and the app surface,
       // so a module's init finds the gui state, before the hosts' stepping
       // setup below, so a test or render engine carries them too.
-      let builder = modules.install(builder);
+      let builder = modules.lock().expect("modules lock poisoned").install(builder);
       // What the app's project declared it does not use leaves
       // Flux.capabilities, and the module calls behind it refuse.
       let builder = {
@@ -1519,12 +1566,17 @@ fn ui_thread(
       };
       let engine = builder.build();
       *current_exec.borrow_mut() = Some(engine.exec_handle());
+      wake::set_gui_engine(engine.exec_handle());
       // The launch fact is process-level, replayed into every engine (a dev
       // reload runs in the same process and the answer has not changed); the
       // launch link is per run (see next_link). A new run starts with no
       // reported location.
       flux::gui::events::emit_launch(&engine.exec_handle(), launch.restored);
       flux::gui::events::emit_launch_link(&engine.exec_handle(), next_link.clone());
+      // The wakes that arrived while there was no engine (wake.rs).
+      for wake in wake::take_pending_notifications() {
+        wake::emit(&engine.exec_handle(), &wake, false);
+      }
       location_slot.set(None);
       engine_generation.fetch_add(1, Ordering::Relaxed);
       #[cfg(feature = "go")]
@@ -1574,6 +1626,8 @@ fn ui_thread(
           AppSource::Bytecode(bytes) => flux::ModuleCode::Bytecode(bytes.clone()),
         };
         let over = local.run_until(run.drive(session, engine, code, |record| println!("{}", record.line()))).await;
+        // The engine is gone: a wake's notification waits for the next.
+        wake::clear_gui_engine();
         if !run.passed() {
           test_passed.store(false, Ordering::Relaxed);
         }
@@ -1654,6 +1708,9 @@ fn ui_thread(
           }
         })
         .await;
+      // The engine is gone (it ended, or a reload replaces it): a wake's
+      // notification waits for the next build.
+      wake::clear_gui_engine();
       if let Some(location) = location_slot.get() {
         last_location = Some((run_id.clone(), location));
       }
@@ -1739,6 +1796,23 @@ fn ui_thread(
       }
     }
   });
+  // No engine for a wake to notify any more, and a background run still
+  // going ends before the platform does.
+  wake::end_gui_host();
+}
+
+/// What every host does first, once per process (a windowless run and a
+/// GUI host may share one): the allocator setting, the logger, the panic
+/// hook, the crash report, and the version line on every start.
+fn prelude() {
+  static ONCE: std::sync::Once = std::sync::Once::new();
+  ONCE.call_once(|| {
+    forge::process::return_large_allocations();
+    alloy::install_logger();
+    install_panic_hook();
+    forge::process::report_crashes();
+  });
+  log::info!("[sol] SolidRT version {VERSION}");
 }
 
 /// A panic on any runtime thread ends the process. Rust's default only
@@ -1767,6 +1841,7 @@ fn install_panic_hook() {
 pub(crate) fn start(
   rt: &tokio::runtime::Runtime,
   app_source: Option<AppSource>,
+  background: Option<AppSource>,
   launch: Launch,
   display_name: Option<String>,
   size: (u32, u32),
@@ -1782,6 +1857,7 @@ pub(crate) fn start(
   let _ = start_with(
     rt,
     app_source,
+    background,
     launch,
     display_name,
     alloy::Mode::Run,
@@ -1825,6 +1901,7 @@ pub(crate) fn start_render(
   start_with(
     rt,
     Some(app),
+    None,
     launch,
     None,
     mode,
@@ -1864,6 +1941,7 @@ pub(crate) fn start_tests(
   start_with(
     rt,
     Some(app),
+    None,
     launch,
     None,
     mode,
@@ -1890,6 +1968,7 @@ struct Hosts {
 fn start_with(
   rt: &tokio::runtime::Runtime,
   app_source: Option<AppSource>,
+  background: Option<AppSource>,
   launch: Launch,
   display_name: Option<String>,
   mode: alloy::Mode,
@@ -1903,11 +1982,7 @@ fn start_with(
   hosts: Hosts,
   program: Program,
 ) -> Result<(), String> {
-  forge::process::return_large_allocations();
-  alloy::install_logger();
-  install_panic_hook();
-  forge::process::report_crashes();
-  log::info!("[sol] SolidRT version {VERSION}");
+  prelude();
 
   let handle = rt.handle().clone();
   // The frame rate of the mode whose time is frame / fps.
@@ -1915,6 +1990,9 @@ fn start_with(
     alloy::Mode::Stepped(stepped) => Some(stepped.fps),
     alloy::Mode::Run => None,
   };
+  // One platform per process (wake.rs): a windowless run still going ends
+  // first. Held until the run returns, after the platform is dropped.
+  let _lease = wake::lease(wake::Holder::Gui);
   // SDL's first init, on this (the main) thread, before alloy or forge start
   // anything (okf/design/platform-layering.md).
   let platform =
@@ -1940,6 +2018,7 @@ fn start_with(
     test,
     test_passed: test_passed.clone(),
     render,
+    background,
     program,
   };
   let resampler = app.resampler();

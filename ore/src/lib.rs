@@ -17,7 +17,8 @@
 //! (`redraw`, Android's surface asks), and the window-free facilities: the
 //! main-thread bridge, the links (opening one, the app's own scheme
 //! registration and its single-instance hand-off), the locale, the share
-//! sheet, haptic feedback (`haptics`), the clipboard, the audio devices
+//! sheet, haptic feedback (`haptics`), the clipboard, Android's content
+//! providers (`content`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
 //! placement, the clock (`time`), the log sink, each facility's
@@ -31,8 +32,9 @@
 //! screen keyboard inset), the GL surface and its context-loss recreation
 //! (`gl_surface`, with the GL library path), the system theme, the file
 //! dialogs with their session (`dialog`), and the cursor and text input
-//! vocabulary. On Android it publishes the JavaVM and the activity and is
-//! the JNI way into the activity (`android`). forge's and lattice's OS code
+//! vocabulary. On Android it publishes the JavaVM and the application
+//! context (from the activity, or from the windowless entry) and is the JNI
+//! way into the context and the activity (`android`). forge's and lattice's OS code
 //! moves in as features touch it, not before
 //! (okf/design/platform-layering.md, Migration).
 
@@ -43,6 +45,7 @@ pub mod audio;
 pub mod availability;
 pub mod camera;
 pub mod clipboard;
+pub mod content;
 #[cfg(feature = "window")]
 pub mod cursor;
 #[cfg(feature = "window")]

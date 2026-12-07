@@ -46,6 +46,11 @@ import { checkWindowSize, type WindowSize } from "./window-size"
 //                                   // <uses-permission> names beyond what
 //                                   // "uses" implies, fully qualified
 //     },
+//     "background": "src/background.ts",
+//                                   // the background entry: plain TS over the
+//                                   // flux modules, run with no window in an
+//                                   // engine of its own on every wake (pack
+//                                   // only; packed as background.fluxbc)
 //     "runtime": "runtime/dist"     // the project's own runtime (a cargo
 //                                   // project over lattice with the project's
 //                                   // modules), a directory in the
@@ -106,6 +111,12 @@ export type ProjectConfig = {
   backup?: boolean
   android?: AndroidConfig
   /**
+   * The background entry, relative to the project: plain TS over the flux
+   * modules (no Solid, no window), run on every wake in an engine of its
+   * own. Packed as background.fluxbc; the dev server does not push it.
+   */
+  background?: string
+  /**
    * The project's own runtime binaries (lib/runtime.ts): a directory in the
    * SOLIDRT_HOME/dist layout, relative to the project. The app runtime
    * (solidrt, solidrt-go, the APKs) resolves there first.
@@ -161,7 +172,7 @@ function parseAndroidConfig(raw: unknown): AndroidConfig {
 export type Project = { dir: string; name: string | undefined; version: string | undefined; config: ProjectConfig }
 
 // Every key the `solidrt` object accepts (the ProjectConfig fields).
-const PROJECT_KEYS = ["entry", "appId", "org", "displayName", "windowSize", "icon", "iconBackground", "uses", "backup", "fonts", "textures", "android", "runtime"]
+const PROJECT_KEYS = ["entry", "appId", "org", "displayName", "windowSize", "icon", "iconBackground", "uses", "backup", "fonts", "textures", "android", "background", "runtime"]
 
 /**
  * The font aliases a runtime binds, as its build listed them beside its
@@ -203,7 +214,7 @@ function parseProjectConfig(raw: unknown, dir: string): ProjectConfig {
     if (!PROJECT_KEYS.includes(key)) fail(`"solidrt": unknown key "${key}"`)
     if (config[key] === null) delete config[key]
   }
-  for (let key of ["entry", "appId", "org", "displayName", "icon", "runtime"]) {
+  for (let key of ["entry", "appId", "org", "displayName", "icon", "background", "runtime"]) {
     if (key in config && typeof config[key] !== "string") fail(`"solidrt": "${key}" must be a string`)
   }
   if ("iconBackground" in config && !(typeof config.iconBackground === "string" && iconBackgroundRgb(config.iconBackground))) {

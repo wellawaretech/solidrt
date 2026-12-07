@@ -30,6 +30,15 @@ per engine (`link::Session`), the same shape as the dialog session: the log a
 test or an agent reads back, and a mode in which the platform is never
 reached.
 
+# Android: context or activity
+A facility reaches Java through `android::with_context` (any `Context`;
+works in a windowless process, where no activity exists) or
+`android::with_activity`, which answers `ActivityError::NoActivity` when
+there is no activity. The facility maps that to its own `Unavailable`
+answer, never an abort: a windowless process must never crash on a
+context-bound call (okf/design/platform-layering.md, the windowless run
+mode).
+
 # Threads
 SDL's thread rules decide how a facility is called (the table in the design
 note). "Not thread safe" means one caller at a time: a lock in the module

@@ -45,6 +45,11 @@ pub struct Manifest {
   #[serde(default = "unknown_version", rename = "solidrtVersion")]
   pub solidrt_version: String,
   pub bundle: ManifestBundle,
+  // The app's background entry (the project's `solidrt.background`, packed
+  // as background.fluxbc): what a wake runs in an engine of its own
+  // (wake.rs, windowless_host.rs). Absent when the app has none.
+  #[serde(default)]
+  pub background: Option<ManifestBundle>,
   #[serde(default)]
   pub assets: Vec<AssetEntry>,
   #[serde(default)]
@@ -58,6 +63,16 @@ pub struct ManifestBundle {
   pub path: Option<String>,
   pub sha256: String,
   pub size: u64,
+}
+
+impl ManifestBundle {
+  /// The bundle's file name, `default` when the manifest names none; None
+  /// unless it is a plain file name (no separator, not hidden): a bundle
+  /// cannot reach outside its distribution.
+  pub fn plain_path<'a>(&'a self, default: &'a str) -> Option<&'a str> {
+    let name = self.path.as_deref().unwrap_or(default);
+    (!name.contains('/') && !name.contains('\\') && !name.starts_with('.')).then_some(name)
+  }
 }
 
 /// The size the desktop window opens at, in logical points.
@@ -100,6 +115,10 @@ pub struct AppFonts {
 /// `uses` is excluded from the engine. `internet` is a declaration with no
 /// build name (`http` is the build fact), so it stays a packaging fact.
 pub const DECLARED_CAPABILITIES: &[&str] = &["camera", "microphone", "haptics"];
+
+/// The file a background entry the manifest names no path for is read
+/// from: the pack's.
+pub const BACKGROUND_DEFAULT_NAME: &str = "background.fluxbc";
 
 pub(crate) fn unknown_version() -> String {
   "unknown".to_string()
@@ -147,6 +166,25 @@ impl Manifest {
         log::warn!("[sol] {} in {}", e, dir.display());
         None
       }
+    }
+  }
+
+  /// The background entry this manifest lists, read from `dir` (a pack
+  /// folder): a `.js` file is source, anything else bytecode. None when it
+  /// lists none, or when the file cannot be read (warned).
+  pub fn load_background(&self, dir: &Path) -> Option<crate::AppSource> {
+    let name = self.background.as_ref()?.plain_path(BACKGROUND_DEFAULT_NAME)?;
+    let bytes = match std::fs::read(dir.join(name)) {
+      Ok(bytes) => bytes,
+      Err(e) => {
+        log::warn!("[sol] Could not read the background entry {name}: {e}");
+        return None;
+      }
+    };
+    if name.ends_with(".js") {
+      String::from_utf8(bytes).ok().map(crate::AppSource::Text)
+    } else {
+      Some(crate::AppSource::Bytecode(bytes))
     }
   }
 

@@ -14,11 +14,13 @@ window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:windows", "d
 # features, so the two crates unify on one SDL in a GUI build.
 [target.'cfg(target_os = "android")'.dependencies]
 sdl3 = { version = "=0.22.1", features = ["build-from-source"] }
-# The activity's helpers (src/android.rs: the share sheet, the touchscreen
-# feature, the packed asset lookup; src/dialog/android.rs: the document
-# intents), over JNI on the process-wide JavaVM and activity that
-# src/android.rs publishes in ndk-context; the jni pin is forge's, so the
-# unified build compiles no extra crate.
+# The Android helpers over JNI (src/android.rs): the application context's
+# (SolidRTContext: content providers, haptics, the permission bits, the
+# battery, the files dir, the touchscreen feature, the packed asset lookup)
+# and the activity's (the share sheet, the document intents, the video
+# plane), on the process-wide JavaVM and application context that
+# src/android.rs publishes in ndk-context. The pin alloy's graph already
+# has, so the unified build compiles no extra crate.
 jni = "=0.22.4"
 ndk-context = "=0.1.1"
 # The APK's AAssetManager for the packed asset lookup (src/android.rs): ndk

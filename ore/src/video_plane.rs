@@ -199,9 +199,13 @@ impl Drop for VideoPlane {
   }
 }
 
+// The plane lives in the activity's layout: no activity, no plane.
 #[cfg(target_os = "android")]
 fn with_activity<T>(
   f: impl FnOnce(&mut jni::Env<'_>, &jni::objects::JObject<'_>) -> Result<T, jni::errors::Error>,
 ) -> Result<T, String> {
-  crate::android::with_activity("video plane", f)
+  crate::android::with_activity("video plane", f).map_err(|e| match e {
+    crate::android::ActivityError::NoActivity => "video plane: no activity".to_string(),
+    crate::android::ActivityError::Failed(e) => e,
+  })
 }

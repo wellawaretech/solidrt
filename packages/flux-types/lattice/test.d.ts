@@ -93,6 +93,14 @@ declare module "sol:test" {
    */
   export function link(link: string): boolean
   /**
+   * Delivers a wake the way the OS pokes an app while its window runs: the
+   * app's background entry runs in an engine of its own, and this engine
+   * gets a plain `wake` event `{ reason, data }` on `sol:events`, ahead of
+   * the next frame. Returns whether a background entry runs for it (a
+   * test bundle has none, so only the notification arrives).
+   */
+  export function wake(reason: string, data?: Record<string, string>): boolean
+  /**
    * The links the app asked to open (`openLink` of `flux:link`), oldest
    * first, the last 64. A test engine records them and opens none.
    */

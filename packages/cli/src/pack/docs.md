@@ -57,6 +57,7 @@ platform-neutral terms; the `android` group holds what only Android needs:
     "versionCode": 1,
     "permissions": ["com.android.vending.BILLING"]
   },
+  "background": "src/background.ts",
   "runtime": "runtime/dist"
 }
 ```
@@ -68,6 +69,17 @@ wins over it. Android and the TV ignore it, because the app is the whole
 screen. The size is not clamped: a size larger than the display goes to
 the OS as asked, and the window manager decides. To change the size while
 the app runs, declare `<window size>`.
+
+`background` is the path of the background entry of the app, relative to
+the project. The background entry is plain TypeScript over the flux
+modules: no Solid and no window. On each wake, the runtime runs it in a
+JavaScript engine of its own, and the entry gets the `wake` event from
+`sol:events`. Pack bundles the entry, compiles it, and puts it in the pack
+as `background.fluxbc`. The manifest lists it as `background`. Without the
+key, the app has no background entry, and a wake runs no code. `run` does
+not push the background entry to a client. To test the entry on the
+desktop, start the runtime with `--windowless` (see the runtime docs, "Run
+a program").
 
 `runtime` names the project's own runtime binaries, when the project builds
 a custom runtime (a cargo project over lattice with the project's native

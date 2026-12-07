@@ -5,8 +5,9 @@
 // all of a frame's pointer moves have dispatched, every pointer the same age -
 // multi-pointer recognizers measure there; its `timeStamp` is theirs),
 // "render" (the per-frame signal), "availability" (sticky: the platform
-// facts, `AvailabilityMap`), and "permission" (sticky: the user's standing
-// answers, `PermissionMap`).
+// facts, `AvailabilityMap`), "permission" (sticky: the user's standing
+// answers, `PermissionMap`) and "wake" (why the OS or the command line woke
+// the app, `Wake`).
 declare module "sol:events" {
   /**
    * Whether this platform has a facility, as `Flux.availability` reads it.
@@ -54,8 +55,26 @@ declare module "sol:events" {
    * foreground with a new answer).
    */
   export function on(event: "permission", callback: (map: PermissionMap) => void): () => void
+  /**
+   * Why the OS or the command line woke the app: `reason` names the
+   * trigger (an Android intent's action, the command line's `--wake`),
+   * `data` its string extras (an intent's string, number and boolean
+   * extras, as strings).
+   */
+  export type Wake = { reason: string; data: Record<string, string> }
+  /**
+   * The "wake" event. In the background entry (`solidrt.background`, run
+   * with no window in an engine of its own) it is sticky: the run's one
+   * wake, the first event of the run, so a handler registered at the top
+   * level gets it at once. In the app's own (windowed) engine it is a plain
+   * notification that a wake ran the background entry beside the window,
+   * so the window can refresh what the entry stored; a late subscriber gets
+   * no old wake.
+   */
+  export function on(event: "wake", callback: (wake: Wake) => void): () => void
   export function on(event: string, callback: (data: any) => void): () => void
   export function once(event: "availability", callback: (map: AvailabilityMap) => void): () => void
   export function once(event: "permission", callback: (map: PermissionMap) => void): () => void
+  export function once(event: "wake", callback: (wake: Wake) => void): () => void
   export function once(event: string, callback: (data: any) => void): () => void
 }

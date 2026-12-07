@@ -1,0 +1,13 @@
+{
+  "name": "wake",
+  "version": "0.0.0",
+  "private": true,
+  "solidrt": {
+    "appId": "com.solidrt.example.wake",
+    "displayName": "Wake",
+    "background": "src/background.ts"
+  },
+  "dependencies": {
+    "@solidrt/core": "workspace:*"
+  }
+}

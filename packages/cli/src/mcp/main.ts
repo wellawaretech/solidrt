@@ -505,6 +505,17 @@ let TOOLS: {
     },
   },
   {
+    name: "send_wake",
+    annotations: DRIVES_APP,
+    description:
+      "Deliver a wake to the running app, the way the OS pokes an app while its window runs (an Android broadcast to the app's receiver): the app's background entry (solidrt.background) runs in a JavaScript engine of its own, and the running app gets a `wake` event `{ reason, data }` on sol:events, a notification that it can refresh what the background entry stored. Returns delivered (the client took the wake) and background (a background entry runs for it; false under sol run, which does not push the background entry). Read get_logs for the background entry's output.",
+    inputSchema: {
+      reason: z.string().describe("Why the app wakes, as its handler reads `reason`: an intent action on Android, any name here"),
+      data: z.record(z.string(), z.string()).optional().describe("String extras, as the handler reads `data`"),
+      client: CLIENT_ARG,
+    },
+  },
+  {
     name: "get_requested_links",
     annotations: READ_ONLY,
     description:
@@ -798,6 +809,19 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       let params = new URLSearchParams({ link: args.link })
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/link?${params.toString()}`, "POST")
+    }
+    case "send_wake": {
+      if (typeof args?.reason !== "string" || !args.reason) return { ok: false, message: "send_wake requires a reason" }
+      let params = new URLSearchParams()
+      if (args.data && typeof args.data === "object") {
+        // "reason" and "client" are the endpoint's own parameters.
+        for (let [key, value] of Object.entries(args.data as Record<string, unknown>)) {
+          if (key !== "reason" && key !== "client") params.set(key, String(value))
+        }
+      }
+      params.set("reason", args.reason)
+      if (typeof args?.client === "number") params.set("client", String(args.client))
+      return control(`/wake?${params.toString()}`, "POST")
     }
     case "get_requested_links":
       return control(`/requested-links${clientParam(args)}`)

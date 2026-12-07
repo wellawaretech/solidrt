@@ -488,15 +488,18 @@ export function readPrebuiltIsolates(bundlePath: string): { id: string; code: st
   return out
 }
 
-// Bundle for the bare Flux runtime: no Solid plugin, flux: modules stay
-// external, binary and text imports inline as in an app bundle.
+// Bundle for the bare Flux runtime: no Solid plugin, the runtime modules
+// stay external, binary and text imports inline as in an app bundle. The
+// sol: and runtime: modules stay external beside flux: for an app's
+// background entry (solidrt.background), which runs on the app runtime and
+// imports sol:events; on the bare flux binary such an import fails at load.
 export async function bundleFlux(entry: string): Promise<string> {
   let result = await Bun.build({
     entrypoints: [entry],
     target: "browser",
     format: "esm",
     minify: values.minify,
-    external: ["flux:*"],
+    external: RUNTIME_MODULES,
     plugins: [inlinePlugin(new Set())],
   })
   if (!result.success) {

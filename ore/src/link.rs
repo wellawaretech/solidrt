@@ -11,7 +11,8 @@
 //! reports what the other app does with the link.
 //!
 //! Availability (`availability`, see `crate::availability`) is probed
-//! once, at the first read. Available on Windows, macOS and Android, and on
+//! once, at the first read. Available on Windows, macOS and Android (an open
+//! with no activity, in a windowless process, records Unavailable), and on
 //! a Linux session with `xdg-open` on the path. Unavailable on a Linux
 //! session with neither the portal nor `xdg-open` (a server). Unknown on a
 //! Linux session with the portal alone, until the portal introspection
@@ -176,6 +177,13 @@ pub fn own_link(scheme: &str, arg: &str) -> bool {
 /// first and a failure with none set is the refusal; the crate would read
 /// back a stale message from an earlier, unrelated call.
 fn open_now(link: &str) -> Result<(), LinkError> {
+  // Android opens through the activity: a windowless process has none,
+  // and SDL would only answer false. No opener here, which the session
+  // records (`correct`).
+  #[cfg(target_os = "android")]
+  if let Err(crate::android::ActivityError::NoActivity) = crate::android::with_activity("link", |_, _| Ok(())) {
+    return Err(LinkError::Unavailable);
+  }
   let link =
     std::ffi::CString::new(link).map_err(|_| LinkError::Failed("the link contains a NUL character".to_string()))?;
   // SAFETY: both calls take no pointers but `link`, a valid C string that

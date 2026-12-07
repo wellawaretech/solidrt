@@ -138,6 +138,7 @@ const QUERY_KINDS: &[&str] = &[
   "debug_list",
   "debug_call",
   "link",
+  "wake",
   "location",
   "dialog",
   "dialog_answer",
@@ -1159,6 +1160,26 @@ async fn try_serve(
                     let _ = client.send(tokio_websockets::Message::text(error_reply(id, "no running engine"))).await;
                   }
                 }
+              }
+              Some("wake") => {
+                // Deliver a wake as the OS does while the window runs
+                // (wake.rs): the app's background entry in an engine of its
+                // own, and the running engine's `wake` notification. The
+                // reply says whether this host took it and whether a
+                // background entry runs for it (none under `sol run`: the
+                // dev server does not push one).
+                let reason = json.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+                let data = json
+                  .get("data")
+                  .and_then(|d| d.as_object())
+                  .map(|d| d.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+                  .unwrap_or_default();
+                let delivery = crate::wake::deliver_under_gui(crate::wake::Wake { reason, data });
+                let reply = serde_json::json!({"type": "result", "id": id, "data": {
+                  "delivered": delivery.taken(),
+                  "background": delivery.runs_background(),
+                }});
+                let _ = client.send(tokio_websockets::Message::text(reply.to_string())).await;
               }
               Some("dialog") => {
                 // The file dialog state (flux:dialog): the request waiting

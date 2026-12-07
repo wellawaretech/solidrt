@@ -458,6 +458,7 @@ const CONTROL_ENDPOINTS = [
   "/__control__/availability",
   "/__control__/permission",
   "/__control__/link",
+  "/__control__/wake",
   "/__control__/requested-links",
   "/__control__/requested-shares",
   "/__control__/requested-haptics",
@@ -664,6 +665,20 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       let link = query.get("link")
       if (!link) return Response.json({ error: "Link delivery requires ?link=<link>" }, { status: 400 })
       return handleQuery(query, "link", { link })
+    }
+    case "/__control__/wake": {
+      // POST ?reason=<reason>&<key>=<value>...: deliver a wake as the OS
+      // does while the window runs. The app's background entry runs in an
+      // engine of its own, and the running app gets a `wake` event with
+      // { reason, data } (every query parameter but reason and client).
+      // Answers { delivered, background }: background is false under `sol
+      // run`, which does not push the background entry.
+      if (req.method !== "POST") return Response.json({ error: "Wake delivery is a POST" }, { status: 405 })
+      let reason = query.get("reason")
+      if (!reason) return Response.json({ error: "Wake delivery requires ?reason=<reason>" }, { status: 400 })
+      let data: Record<string, string> = {}
+      for (let [key, value] of query) if (key !== "reason" && key !== "client") data[key] = value
+      return handleQuery(query, "wake", { reason, data })
     }
     case "/__control__/requested-links":
       // The links the app asked to open (openLink), oldest first, refused

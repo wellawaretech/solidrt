@@ -148,27 +148,31 @@ pub(crate) fn platform_availability() -> Availability {
   Availability::Available
 }
 
-// `SolidRTActivity.dialogsAvailable`'s answer: 0 no document picker (none
+// `SolidRTContext.dialogsAvailable`'s answer: 0 no document picker (none
 // resolves, or only the TV framework's stub, which cancels every request),
-// 1 a picker resolves, 2 not known yet (no activity to ask).
+// 1 a picker resolves. Read through the application context's
+// PackageManager, so it needs no activity.
 #[cfg(target_os = "android")]
-const ACTIVITY_NO_PICKER: i32 = 0;
+const CONTEXT_NO_PICKER: i32 = 0;
 #[cfg(target_os = "android")]
-const ACTIVITY_PICKER: i32 = 1;
-#[cfg(target_os = "android")]
-const ACTIVITY_UNKNOWN: i32 = 2;
+const CONTEXT_PICKER: i32 = 1;
 
 #[cfg(target_os = "android")]
 pub(crate) fn platform_availability() -> Availability {
-  match crate::android::with_activity("dialog availability", |env, activity| {
-    let class = env.get_object_class(activity)?;
-    env.call_static_method(&class, jni::jni_str!("dialogsAvailable"), jni::jni_sig!("()I"), &[])?.i()
+  match crate::android::with_context("dialog availability", |env, context, helpers| {
+    env
+      .call_static_method(
+        helpers,
+        jni::jni_str!("dialogsAvailable"),
+        jni::jni_sig!("(Landroid/content/Context;)I"),
+        &[jni::objects::JValue::Object(context)],
+      )?
+      .i()
   }) {
-    Ok(ACTIVITY_NO_PICKER) => Availability::Unavailable,
-    Ok(ACTIVITY_PICKER) => Availability::Available,
-    Ok(ACTIVITY_UNKNOWN) => Availability::Unknown,
+    Ok(CONTEXT_NO_PICKER) => Availability::Unavailable,
+    Ok(CONTEXT_PICKER) => Availability::Available,
     Ok(other) => {
-      log::warn!("[ore] dialog availability: the activity answered {other}; reporting it unknown");
+      log::warn!("[ore] dialog availability: the context answered {other}; reporting it unknown");
       Availability::Unknown
     }
     Err(e) => {

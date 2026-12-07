@@ -17,12 +17,14 @@
 //! every return to the foreground probes again, `on_lifecycle`):
 //! - Android: `checkSelfPermission` granted is `Granted`. Else
 //!   `shouldShowRequestPermissionRationale` true is `Prompt` (denied once,
-//!   a request still shows the dialog). Else the asked-before bit set is
+//!   a request still shows the dialog; read on the activity, false with
+//!   none, and a request without one is refused). Else the asked-before bit set is
 //!   `Denied` (denied for good, or "don't ask again"). Else `Prompt` (never
 //!   asked). Android answers "not granted, no rationale" both before the
 //!   first request and after a final denial, so ore remembers that it asked:
-//!   the bit per permission lives in the activity's SharedPreferences
-//!   (`SolidRTActivity.permissionAsked`/`notePermissionAsked`), set before a
+//!   the bit per permission lives in the app's SharedPreferences, read
+//!   with the application context (`SolidRTContext.permissionAsked`/
+//!   `notePermissionAsked`, so a windowless process reads it too), set before a
 //!   request or a camera open, and cleared when the permission becomes
 //!   granted. A read on return to the foreground catches an "only this time"
 //!   grant that ended in the background and a change made in the settings.
@@ -194,7 +196,6 @@ pub(crate) fn install_waker(waker: Waker) {
 
 /// The changes queued since the last drain, oldest first. The pump's
 /// watch poll and the tests.
-#[cfg_attr(not(any(feature = "window", test)), allow(dead_code))]
 pub(crate) fn drain() -> Vec<(Permission, PermissionState)> {
   std::mem::take(&mut *CHANGES.lock().unwrap_or_else(PoisonError::into_inner))
 }
@@ -407,6 +408,7 @@ mod android {
   use sdl3::sys::system::SDL_RequestAndroidPermission;
 
   use super::{android_state, answered_state, record, Permission, PermissionState};
+  use crate::android::ActivityError;
 
   type Answer = Box<dyn FnOnce(PermissionState) + Send>;
 
@@ -426,39 +428,33 @@ mod android {
     name(permission).to_str().expect("an Android permission name is ASCII")
   }
 
-  /// The mapping's three facts, read from the activity; None (warned) when
-  /// the activity cannot be asked.
+  /// The mapping's three facts: the grant and the asked-before bit from the
+  /// application context, the rationale from the activity (false without
+  /// one: a windowless process shows no prompt). None (warned) when the
+  /// context cannot be asked.
   pub(super) fn probe(permission: Permission) -> Option<PermissionState> {
-    let facts = crate::android::with_activity("permission state", |env, activity| {
+    let facts = crate::android::with_context("permission state", |env, context, helpers| {
       let jname = env.new_string(name_str(permission))?;
       let granted = env
         .call_method(
-          activity,
+          context,
           jni::jni_str!("checkSelfPermission"),
           jni::jni_sig!("(Ljava/lang/String;)I"),
           &[JValue::Object(&jname)],
         )?
         .i()?
         == PERMISSION_GRANTED;
-      let rationale = env
-        .call_method(
-          activity,
-          jni::jni_str!("shouldShowRequestPermissionRationale"),
-          jni::jni_sig!("(Ljava/lang/String;)Z"),
-          &[JValue::Object(&jname)],
-        )?
-        .z()?;
-      let class = env.get_object_class(activity)?;
       let asked = env
         .call_static_method(
-          &class,
+          helpers,
           jni::jni_str!("permissionAsked"),
-          jni::jni_sig!("(Ljava/lang/String;)Z"),
-          &[JValue::Object(&jname)],
+          jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
+          &[JValue::Object(context), JValue::Object(&jname)],
         )?
         .z()?;
-      Ok((granted, rationale, asked))
+      Ok((granted, asked))
     });
+    let facts = facts.map(|(granted, asked)| (granted, rationale(permission), asked));
     match facts {
       Ok((granted, rationale, asked)) => {
         if granted && asked {
@@ -473,17 +469,40 @@ mod android {
     }
   }
 
+  /// Whether the activity would show a rationale for `permission`; false
+  /// with no activity (warned only on a JNI failure).
+  fn rationale(permission: Permission) -> bool {
+    let shown = crate::android::with_activity("permission rationale", |env, activity| {
+      let jname = env.new_string(name_str(permission))?;
+      env
+        .call_method(
+          activity,
+          jni::jni_str!("shouldShowRequestPermissionRationale"),
+          jni::jni_sig!("(Ljava/lang/String;)Z"),
+          &[JValue::Object(&jname)],
+        )?
+        .z()
+    });
+    match shown {
+      Ok(shown) => shown,
+      Err(ActivityError::NoActivity) => false,
+      Err(ActivityError::Failed(e)) => {
+        log::warn!("[ore] {e}; reading no rationale for the {} permission", permission.name());
+        false
+      }
+    }
+  }
+
   /// Set or clear the asked-before bit of `permission`.
   pub(super) fn note_asked(permission: Permission, asked: bool) {
-    let noted = crate::android::with_activity("permission note", |env, activity| {
+    let noted = crate::android::with_context("permission note", |env, context, helpers| {
       let jname = env.new_string(name_str(permission))?;
-      let class = env.get_object_class(activity)?;
       env
         .call_static_method(
-          &class,
+          helpers,
           jni::jni_str!("notePermissionAsked"),
-          jni::jni_sig!("(Ljava/lang/String;Z)V"),
-          &[JValue::Object(&jname), JValue::Bool(asked)],
+          jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Z)V"),
+          &[JValue::Object(context), JValue::Object(&jname), JValue::Bool(asked)],
         )?
         .v()
     });
@@ -493,6 +512,13 @@ mod android {
   }
 
   pub(super) fn request(permission: Permission, on_answer: Answer) -> Result<(), String> {
+    // SDL's request goes through its activity singleton: without one there
+    // is nothing to ask through.
+    match crate::android::with_activity("permission request", |_, _| Ok(())) {
+      Ok(()) => {}
+      Err(ActivityError::NoActivity) => return Err("no activity to ask".to_string()),
+      Err(ActivityError::Failed(e)) => return Err(e),
+    }
     let lent = Box::into_raw(Box::new((permission, on_answer)));
     // SAFETY: the name is a static C string; `lent` is an owned allocation
     // that `answered` takes back exactly once, or this function does below

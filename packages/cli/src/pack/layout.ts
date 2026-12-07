@@ -15,6 +15,9 @@ import { isolateAssetPath } from "../bundle/bundler"
 // layers over the fonts its program carries (lattice::Fonts); the defaults
 // live in the runtime, so a default app packs no font file at all.
 
+// The background entry's file in the pack (the manifest's `background`).
+const BACKGROUND_FILE = "background.fluxbc"
+
 function hashHex(bytes: Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
 }
@@ -32,8 +35,16 @@ export type PackFolder = {
 
 // `isolates` are the app's isolate bundles compiled to bytecode; they ship as
 // the manifest assets isolates/<id>.fluxbc (the production runtime has no
-// compiler, so pack never ships isolate source).
-export function buildPackFolder(mode: Mode, bytecode: Buffer, isolates: { id: string; bytecode: Buffer }[]): PackFolder {
+// compiler, so pack never ships isolate source). `background` is the
+// project's background entry compiled to bytecode, or null when it declares
+// none: a bundle like bundle.fluxbc (background.fluxbc, the manifest's
+// `background`), not an asset.
+export function buildPackFolder(
+  mode: Mode,
+  bytecode: Buffer,
+  isolates: { id: string; bytecode: Buffer }[],
+  background: Buffer | null,
+): PackFolder {
   let identity = loadAppIdentity(mode.entry, mode.projectDir)
   // File mode collects no assets, so the dir is only ever joined in project
   // mode; the entry's dir stands in to keep the paths absolute.
@@ -42,6 +53,7 @@ export function buildPackFolder(mode: Mode, bytecode: Buffer, isolates: { id: st
   let copies = assets.map((a) => ({ from: join(projectDir, a.path), to: a.path }))
   let files = isolates.map((i) => ({ to: isolateAssetPath(i.id, "fluxbc"), bytes: i.bytecode }))
   for (let f of files) assets.push({ path: f.to, sha256: hashHex(f.bytes), size: f.bytes.length })
+  if (background) files.push({ to: BACKGROUND_FILE, bytes: background })
   assets.sort((a, b) => (a.path < b.path ? -1 : 1))
 
   let manifest = JSON.stringify({
@@ -54,6 +66,7 @@ export function buildPackFolder(mode: Mode, bytecode: Buffer, isolates: { id: st
     runtimeVersion: RUNTIME_VERSION,
     solidrtVersion: SOLIDRT_VERSION,
     bundle: { path: "bundle.fluxbc", sha256: hashHex(bytecode), size: bytecode.length },
+    ...(background ? { background: { path: BACKGROUND_FILE, sha256: hashHex(background), size: background.length } } : {}),
     ...(assets.length ? { assets } : {}),
     ...(fonts.length ? { fonts } : {}),
   })
@@ -77,7 +90,7 @@ export function writePackFolder(outDir: string, runnerPath: string, bytecode: Bu
   mkdirSync(outDir, { recursive: true })
   rmSync(join(outDir, "assets"), { recursive: true, force: true })
   rmSync(join(outDir, "isolates"), { recursive: true, force: true })
-  for (let name of ["manifest.json", "bundle.fluxbc", runnerName, ...glLibs.map((lib) => lib.name)]) {
+  for (let name of ["manifest.json", "bundle.fluxbc", BACKGROUND_FILE, runnerName, ...glLibs.map((lib) => lib.name)]) {
     rmSync(join(outDir, name), { force: true })
   }
 

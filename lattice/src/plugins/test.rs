@@ -221,6 +221,28 @@ fn link(ctx: Ctx<'_>, link: String) -> flux::rquickjs::Result<bool> {
   Ok(listening)
 }
 
+/// `wake(reason, data?)`: deliver a wake the way the OS does while the
+/// window runs (wake.rs): the app's background entry in an engine of its
+/// own, and this engine's `wake` notification, which arrives through the
+/// exec queue like any event. Whether a background entry runs for it (a
+/// test bundle has none).
+fn wake<'js>(
+  ctx: Ctx<'js>,
+  reason: String,
+  data: flux::rquickjs::function::Opt<flux::rquickjs::Object<'js>>,
+) -> flux::rquickjs::Result<bool> {
+  stepper(&ctx, "wake()")?;
+  let mut pairs = Vec::new();
+  if let Some(data) = data.0 {
+    for entry in data.props::<String, flux::rquickjs::Coerced<String>>() {
+      let (key, value) = entry?;
+      pairs.push((key, value.0));
+    }
+  }
+  let delivery = crate::wake::deliver_under_gui(crate::wake::Wake { reason, data: pairs });
+  Ok(delivery.runs_background())
+}
+
 /// `requestedLinks()`: the links the app asked to open (`flux:link`),
 /// oldest first; a test engine records them and opens none.
 fn requested_links(ctx: Ctx<'_>) -> flux::rquickjs::Result<Vec<String>> {
@@ -739,6 +761,7 @@ impl ModuleDef for SolTestModule {
     decl.declare("settle")?;
     decl.declare("until")?;
     decl.declare("link")?;
+    decl.declare("wake")?;
     decl.declare("requestedLinks")?;
     decl.declare("requestedShares")?;
     decl.declare("requestedHaptics")?;
@@ -778,6 +801,7 @@ impl ModuleDef for SolTestModule {
       ctx.store_userdata(Pads(Rc::new(RefCell::new(ore::gamepad::Gamepads::synthetic())))).expect("store pads");
     }
     exports.export("link", Function::new(ctx.clone(), link)?)?;
+    exports.export("wake", Function::new(ctx.clone(), wake)?)?;
     exports.export("requestedLinks", Function::new(ctx.clone(), requested_links)?)?;
     exports.export("requestedShares", Function::new(ctx.clone(), requested_shares)?)?;
     exports.export("requestedHaptics", Function::new(ctx.clone(), requested_haptics)?)?;

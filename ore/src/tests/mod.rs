@@ -3,6 +3,7 @@ mod audio;
 mod availability;
 mod camera;
 mod clipboard;
+mod content;
 #[cfg(feature = "window")]
 mod dialog;
 mod folders;

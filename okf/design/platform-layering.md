@@ -51,8 +51,8 @@ crate; no other crate names it.
   crypto, image, svg, wasm, the audio mixer. Calls the OS layer where a
   capability touches the OS (a `content://` document, a hardware decoder's
   JNI side).
-- **lattice**: the hosts (GUI, test, render, and the windowless host to
-  come) and their policy.
+- **lattice**: the hosts (GUI, test, render, windowless) and their
+  policy.
 - **flux**: JS marshalling, one plugin layer per crate it marshals.
 
 ```
@@ -161,9 +161,22 @@ SDL's Android OS helpers go through the activity singleton:
 loading and JNI setup run from `SDLActivity.onCreate`. A process the OS
 starts for a receiver, a service or a worker (push, alarms, background
 sync) has no activity, so these helpers are not available there. Our own
-JNI through ndk-context with the application context is, and
-`forge/src/fs/content.rs` already works that way. In a windowless start,
-nothing has published ndk-context yet; the windowless entry must do it.
+JNI through ndk-context with the application context is. The hosts publish
+the application context in ndk-context (never the activity): the GUI host
+from SDL's activity (`ore::android::init_context`), the windowless entry
+from the receiver (`ore::android::publish_raw`). ore reaches Java through
+`with_context` (any `Context`: content providers, haptics, the permission
+bits, the battery, the pref path) or `with_activity`, which answers
+`NoActivity` in a windowless process, and each facility maps that to its
+own `Unavailable`.
+
+A probe on 2026-12-07 (okf/plans/windowless-run-mode.md) confirmed this.
+SDL's library loads with no activity. After a static `SDL.setupJNI()`,
+`SDL_Init`, the events, audio, sensor and camera subsystems, the pump and
+`SDL_RunOnMainThread` all work there. Every SDL JNI call before
+`setupJNI` aborts the process. After it, the helpers that ask for the
+context fail or abort (power, gamepad init). SDL's event queue and
+main-thread callbacks are process-wide, so one process holds one pump.
 
 ### The headless link cost
 
@@ -316,14 +329,17 @@ OS integration is spread over three crates:
 - **alloy**: names no SDL type since okf/done/ore-pump-and-window.md.
   Nothing of the migration is left there: the mixer and `barcode.rs`
   moved to forge (okf/done/mixer-and-barcode-to-forge.md).
-- **forge**: content providers, process facts, subprocess, tty, the
-  AMediaCodec decoder's JNI side, the WAV decoder in place of
+- **forge**: process facts, subprocess, tty, the AMediaCodec decoder's
+  JNI side, the WAV decoder in place of
   `SDL_LoadWAV`. `process::home_dir` delegates to `ore::folders::home_dir`
   (still a slice of `SDL_GetUserFolder` rebuilt from
   `HOME`/`USERPROFILE`).
 - **lattice**: builds `ore::Platform` on the main thread before alloy or
   forge start, and reaches ore for host concerns only. Nothing of the
   storage roots: the pref path is `ore::folders::pref_dir`.
+- **ore** took the content providers from forge with the windowless run
+  mode (`ore::content`, on the application context); forge's `fs` maps
+  them to its types.
 
 A headless `flux` script reads the locale (`navigator.languages`) and
 opens a link (`flux:link`), but has no per-app data directory and no
@@ -386,11 +402,18 @@ What the set says:
 
 - **Main-thread bridge**: one way to run a main-thread-only call from any
   thread: `SDL_RunOnMainThread`, processed by the pump (above).
-- **Windowless run mode**: our own Java entry points (receiver, service,
-  worker) beside `SolidRTActivity` that start the native side without the
-  activity and publish ndk-context with the application context; a
-  lattice host that runs the app's JS with no window. The vendored SDL
-  files stay untouched.
+- **Windowless run mode**: `SolidRTWindowless` (Java, beside
+  `SolidRTActivity`) loads the native libraries, runs `SDL.setupJNI()`
+  once per process and hands the application context to native
+  (`ore::android::publish_raw`); `SolidRTReceiver`, an exported receiver
+  behind `android.permission.DUMP`, is its first caller (the service and
+  worker bases come with the features that need them). The host is
+  `lattice/src/windowless_host.rs`: ore's platform without a window, pumped
+  by `Platform::wait_windowless` (the window-free events only), and the
+  app's background entry (`solidrt.background`) in a flux engine of its
+  own, with the wake as a sticky `wake` event. The desktop command line
+  runs the same host (`solidrt --windowless`). The vendored SDL files stay
+  untouched.
 - **Packaging half**: capabilities to manifest entries, entitlements and
   Gradle dependencies. A library goes into the stock runner, as everything
   does (the stock runtime carries every capability; a custom runtime is
@@ -454,8 +477,34 @@ it, not as a big-bang refactor.
    (okf/done/ore-landing-zone.md). The mixer and `barcode.rs` moved to
    forge (okf/done/mixer-and-barcode-to-forge.md). Remaining: forge's OS
    modules.
-4. **Windowless run mode**, its own backlog item, before push, alarms or
-   background sync.
+4. **Windowless run mode** (okf/plans/windowless-run-mode.md), before
+   push, alarms or background sync.
+
+## How the two hosts share a process
+
+Decided with the windowless run mode (okf/plans/windowless-run-mode.md).
+One `ore::Platform` (one SDL init, one pump) is alive per process at a
+time, held by a process-wide lease in lattice (`wake.rs`). Every wake runs
+the app's background entry in a flux engine of its own, never in the GUI's
+engine: the main bundle cannot run without the window (core imports the
+GUI modules at its top level), and a separate engine cannot reach the GUI
+by construction. What differs is who owns the platform:
+
+- No host runs (a cold process, or the activity finished and the process
+  stayed): the windowless host makes the platform, runs the engine, drops
+  the platform (SDL_Quit) and gives the lease back.
+- The GUI host runs: the engine runs on a thread of its own under the live
+  platform, one run at a time (later wakes queue), and the GUI's engine
+  gets the same wake as a plain `wake` event, a notification that it can
+  refresh what the background entry stored.
+- The activity starts during a windowless run: `SolidRTActivity.onCreate`
+  stops the run and waits for it (bounded) before SDL's own setup, and the
+  GUI host's lease waits for the platform to go before its `SDL_Init`. The
+  vendored `SDLActivity.onCreate` still calls `SDL.setupJNI()` itself, so
+  after a windowless run in the same process SDL's JNI setup runs a
+  second time; the probe saw no crash from it, but it replaces SDL's
+  lifecycle mutexes, so a run that outlives the bounded wait is a residual
+  risk.
 
 ## Open
 
@@ -466,11 +515,14 @@ it, not as a big-bang refactor.
   okf/backlog/android-per-app-libraries.md.
 - The SDL main thread: confirm that the first `SDL_Init` fixes it (the
   bridge's wake and run are confirmed, see "The main loop").
-- The windowless Android start: whether SDL's native library loads and
-  initializes without `SDLActivity`, or the windowless host uses only our
-  own JNI.
 - iOS (a future target): APNs, BGTaskScheduler and entitlements fit the
-  same pieces; not checked further.
+  same pieces; not checked further. The wakes take one path there: SDL
+  owns `UIApplicationMain`, so the GUI host's platform exists while the
+  process lives, and every wake (a `BGAppRefreshTask` or
+  `BGProcessingTask` handler, a silent push, a launch into the background
+  with no scene) runs the background entry in its own engine under the
+  live platform, its budget from the task's expiration handler. The
+  windowless host is Android's and the command line's.
 - None of the test-set features has a backlog item except those already
   in `backlog/` (deep-links, location-module, gamepad-haptics,
   desktop-widget-window), opening a link, now part of

@@ -134,36 +134,48 @@ pub fn is_content_uri(path: &str) -> bool {
   path.starts_with(CONTENT_SCHEME)
 }
 
-#[cfg(target_os = "android")]
-mod content;
-
-// Off Android there is no content provider: a content URI resolves nowhere.
-#[cfg(not(target_os = "android"))]
+// The content providers are ore's (`ore::content`, which answers an error
+// off Android); this adapter maps its types onto forge's.
 mod content {
   use super::{DirEntry, OpenMode, StatInfo};
+  use ore::content::{ContentKind, ContentMode};
 
-  fn unavailable(uri: &str) -> String {
-    format!("{uri}: content URIs are not available on this platform")
+  fn kind_name(kind: ContentKind) -> &'static str {
+    match kind {
+      ContentKind::File => "file",
+      ContentKind::Directory => "directory",
+    }
   }
 
-  pub(super) fn open(uri: &str, _mode: OpenMode) -> Result<std::fs::File, String> {
-    Err(unavailable(uri))
+  pub(super) fn open(uri: &str, mode: OpenMode) -> Result<std::fs::File, String> {
+    let mode = match mode {
+      OpenMode::Read => ContentMode::Read,
+      OpenMode::Write => ContentMode::Write,
+      OpenMode::Append => ContentMode::Append,
+    };
+    ore::content::open(uri, mode)
   }
 
   pub(super) fn stat(uri: &str) -> Result<StatInfo, String> {
-    Err(unavailable(uri))
+    let stat = ore::content::stat(uri)?;
+    Ok(StatInfo { size: stat.size, file_type: kind_name(stat.kind), mtime_ms: stat.mtime_ms })
   }
 
   pub(super) fn display_name(uri: &str) -> Result<String, String> {
-    Err(unavailable(uri))
+    ore::content::display_name(uri)
   }
 
   pub(super) fn list(uri: &str) -> Result<Vec<DirEntry>, String> {
-    Err(unavailable(uri))
+    Ok(
+      ore::content::children(uri)?
+        .into_iter()
+        .map(|child| DirEntry { name: child.name, kind: kind_name(child.kind), path: child.uri })
+        .collect(),
+    )
   }
 
   pub(super) fn remove(uri: &str) -> Result<(), String> {
-    Err(unavailable(uri))
+    ore::content::remove(uri)
   }
 }
 

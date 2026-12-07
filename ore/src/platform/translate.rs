@@ -64,11 +64,11 @@ fn is_back_trigger(scancode: Option<Scancode>, keymod: sdl3::keyboard::Mod) -> b
 /// upward (the pump's own wake, a custom event, anything unmapped) come back
 /// None.
 pub(super) fn translate(sdl_event: SdlEvent, window: &Window) -> Option<PlatformEvent> {
+  // The window-free arms first, shared with the windowless pump.
+  if let Some(event) = super::translate_app::translate(&sdl_event) {
+    return Some(event);
+  }
   match sdl_event {
-    SdlEvent::Quit { .. } => Some(PlatformEvent::Quit),
-    // iOS applicationWillTerminate (Android sends it alongside Quit at
-    // destroy, where the second copy is moot: Quit ends the process).
-    SdlEvent::AppTerminating { .. } => Some(PlatformEvent::Quit),
     SdlEvent::KeyDown { keycode, scancode, keymod, repeat, .. } => {
       if is_back_trigger(scancode, keymod) {
         // Repeats collapse: holding the trigger is one request.
@@ -99,13 +99,11 @@ pub(super) fn translate(sdl_event: SdlEvent, window: &Window) -> Option<Platform
     }
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::FocusGained, .. } => Some(PlatformEvent::WindowFocus),
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::FocusLost, .. } => Some(PlatformEvent::WindowBlur),
-    // Lifecycle: Android pause/resume arrives on the app path, desktop
-    // minimize/restore on the window path. DID (not WILL) on both Android
-    // sides: the transition is only fact once it completed, and on resume the
-    // recreated EGL surface exists by then. Occluded is deliberately not
-    // mapped (noisy on macOS, and partial occlusion is not "hidden").
-    SdlEvent::AppDidEnterBackground { .. } => Some(PlatformEvent::Visibility { visible: false }),
-    SdlEvent::AppDidEnterForeground { .. } => Some(PlatformEvent::Visibility { visible: true }),
+    // Lifecycle: Android pause/resume arrives on the app path
+    // (translate_app; on resume the recreated EGL surface exists by the DID
+    // event), desktop minimize/restore on the window path. Occluded is
+    // deliberately not mapped (noisy on macOS, and partial occlusion is not
+    // "hidden").
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::Minimized, .. }
     | SdlEvent::Window { win_event: sdl3::event::WindowEvent::Hidden, .. } => {
       Some(PlatformEvent::Visibility { visible: false })
@@ -266,11 +264,11 @@ pub(super) fn translate(sdl_event: SdlEvent, window: &Window) -> Option<Platform
       crate::audio::refresh_availability();
       None
     }
-    // SDL's drop path doubles as its URL delivery (Cocoa's kAEGetURL handler
-    // and UIKit's openURL send the URL string as a drop file; the Android
-    // activity forwards a warm intent's data the same way). A payload with a
-    // scheme is a link; a real file drop is a path and stays unhandled.
-    SdlEvent::DropFile { filename, .. } => super::link_from_drop(&filename).map(|link| PlatformEvent::Link { link }),
+    // A DropFile is translate_app's: SDL's drop path doubles as its URL
+    // delivery (Cocoa's kAEGetURL handler and UIKit's openURL send the URL
+    // string as a drop file; the Android activity forwards a warm intent's
+    // data the same way). A payload with a scheme is a link; a real file
+    // drop is a path and stays unhandled.
     // The pump's wake (super::Wake) and any other custom event fall through
     // here: the wake only ends the wait, its work is the caller's.
     _ => None,

@@ -123,7 +123,16 @@ async function buildApp(mode: Mode) {
   // A module only the project's runtime has: the runner packed must be the
   // project's, so a target it did not build is an error (lib/runtime.ts).
   let needed = bundled.projectModules[0] ?? null
-  let folder = buildPackFolder(mode, bytecode, isolates)
+  // The background entry (solidrt.background): a flux bundle (no Solid
+  // transform), compiled like the app; module name "background", for stack
+  // attribution.
+  let backgroundPath = loadProject(mode.projectDir)?.config.background
+  let background = null
+  if (backgroundPath && mode.projectDir) {
+    background = await compileToBytecode(await bundleFlux(resolve(mode.projectDir, backgroundPath)), "background")
+    console.log(`>> background: ${backgroundPath}`)
+  }
+  let folder = buildPackFolder(mode, bytecode, isolates, background)
   let runtime = projectRuntime()
   if (runtime) await checkEngine(runtime)
   console.log(`>> fonts: ${describeFonts(folder.fonts, runtime ? runtime.fonts() : STOCK_FONT_ROLES)}`)

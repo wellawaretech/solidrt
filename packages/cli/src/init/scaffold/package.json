@@ -15,6 +15,7 @@
       "internet": true
     },
     "backup": false,
+    "background": null,
     "runtime": null,
     "android": {
       "versionCode": null,

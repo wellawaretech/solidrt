@@ -39,7 +39,7 @@ pub use ore_plugins::haptics;
 pub use ore_plugins::link;
 pub use ore_plugins::permission;
 pub use pending::{describe_in_flight, hold_engine, in_flight, settled, Hold};
-pub use plugins::events::{emit_event, emit_sticky, has_listeners, register_listener, sticky_cached};
+pub use plugins::events::{clear_listeners, emit_event, emit_sticky, has_listeners, register_listener, sticky_cached};
 pub use plugins::js_error::JsResult;
 pub use plugins::{add_capability, capability_excluded, exclude_capability, listed_capabilities};
 #[cfg(feature = "gui")]

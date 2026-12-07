@@ -2,6 +2,8 @@
 //! (`SolidRTActivity.showDialog`): the activity owns the intents and
 //! reports the result over JNI (`nativeDialogResult`, which the embedder
 //! forwards to `result_raw`). Any thread: `with_activity` attaches it.
+//! Without an activity (a windowless process) a dialog answers
+//! `DialogError::Unavailable`.
 
 use super::{DialogError, DialogKind, DialogRequest, DialogResponder, Picked};
 use std::collections::HashMap;
@@ -63,12 +65,13 @@ pub(super) fn show(request: DialogRequest, respond: DialogResponder) {
   });
   let failed = match launched {
     Ok(true) => None,
-    Ok(false) => Some("dialog: no document picker on this device".to_string()),
-    Err(e) => Some(e),
+    Ok(false) => Some(DialogError::Failed("dialog: no document picker on this device".to_string())),
+    Err(crate::android::ActivityError::NoActivity) => Some(DialogError::Unavailable),
+    Err(crate::android::ActivityError::Failed(e)) => Some(DialogError::Failed(e)),
   };
-  if let Some(message) = failed {
+  if let Some(error) = failed {
     if let Some(respond) = take(id) {
-      respond(Err(DialogError::Failed(message)));
+      respond(Err(error));
     }
   }
 }

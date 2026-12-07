@@ -5,13 +5,15 @@
 //! setting always wins), and plays a nearest effect or nothing where it
 //! has none. No platform constant appears here.
 //!
-//! Android only, for now: the activity's static helpers
-//! (`SolidRTActivity.haptic`, `hapticSupport`, `hapticStop`, reached over
-//! JNI on the JavaVM and activity alloy publishes in ndk-context; no SDL,
-//! whose haptic API plays one-shots only) map an intent by SDK level to
-//! `View.performHapticFeedback`, which needs no permission, or to the
-//! `Vibrator` with usage TOUCH, which needs VIBRATE (the haptics
-//! capability). Every other platform has no actuator here: support is
+//! Android only, for now: the context helpers (`SolidRTContext.haptic`,
+//! `hapticSupport`, `hapticStop`, reached over JNI with the application
+//! context ore publishes in ndk-context, `crate::android::with_context`; no
+//! SDL, whose haptic API plays one-shots only) map an intent by SDK level to
+//! `View.performHapticFeedback` on the activity's window, which needs no
+//! permission, or to the `Vibrator` with usage TOUCH, which needs VIBRATE
+//! (the haptics capability). With no activity (a windowless process) an
+//! intent of the view path plays the Vibrator's tick (selection, alignment)
+//! or click (the rest) under VIBRATE, and is unsupported without it. Every other platform has no actuator here: support is
 //! `Support::none()` and every call a no-op. iOS, macOS and Windows are
 //! backends added later behind the same intents.
 //!
@@ -378,17 +380,17 @@ mod android {
   use jni::objects::{JIntArray, JValue};
   use std::sync::atomic::{AtomicBool, Ordering};
 
-  // What `SolidRTActivity.haptic` returns.
+  // What `SolidRTContext.haptic` returns.
   const PLAYED: i32 = 0;
   const NO_ACTUATOR: i32 = 1;
   const NO_PERMISSION: i32 = 2;
   const UNSUPPORTED: i32 = 3;
 
-  // An intent's level in what `SolidRTActivity.hapticSupport` returns.
+  // An intent's level in what `SolidRTContext.hapticSupport` returns.
   const LEVEL_NATIVE: i32 = 0;
   const LEVEL_APPROXIMATE: i32 = 1;
 
-  // The slots of `SolidRTActivity.hapticSupport`'s array: three flags
+  // The slots of `SolidRTContext.hapticSupport`'s array: three flags
   // (1 true, 0 false), then one level per intent in `Intent::ALL` order.
   const ACTUATOR_SLOT: usize = 0;
   const IMPACT_INTENSITY_SLOT: usize = 1;
@@ -402,9 +404,15 @@ mod android {
   static FAILURE_WARNED: AtomicBool = AtomicBool::new(false);
 
   pub(super) fn support() -> Support {
-    let queried = crate::android::with_activity("haptic support query", |env, activity| {
-      let class = env.get_object_class(activity)?;
-      let facts = env.call_static_method(&class, jni::jni_str!("hapticSupport"), jni::jni_sig!("()[I"), &[])?.l()?;
+    let queried = crate::android::with_context("haptic support query", |env, context, helpers| {
+      let facts = env
+        .call_static_method(
+          helpers,
+          jni::jni_str!("hapticSupport"),
+          jni::jni_sig!("(Landroid/content/Context;)[I"),
+          &[JValue::Object(context)],
+        )?
+        .l()?;
       let facts = env.cast_local::<JIntArray>(facts)?;
       let mut out = [0; SUPPORT_LEN];
       facts.get_region(env, 0, &mut out)?;
@@ -433,14 +441,14 @@ mod android {
 
   pub(super) fn play(call: Call) {
     let impact = call.impact.unwrap_or_default();
-    let played = crate::android::with_activity("haptic feedback", |env, activity| {
-      let class = env.get_object_class(activity)?;
+    let played = crate::android::with_context("haptic feedback", |env, context, helpers| {
       env
         .call_static_method(
-          &class,
+          helpers,
           jni::jni_str!("haptic"),
-          jni::jni_sig!("(IIF)I"),
+          jni::jni_sig!("(Landroid/content/Context;IIF)I"),
           &[
+            JValue::Object(context),
             JValue::Int(call.intent.index() as i32),
             JValue::Int(impact.weight.index() as i32),
             JValue::Float(impact.intensity),
@@ -464,9 +472,15 @@ mod android {
   }
 
   pub(super) fn stop() {
-    let stopped = crate::android::with_activity("haptic stop", |env, activity| {
-      let class = env.get_object_class(activity)?;
-      env.call_static_method(&class, jni::jni_str!("hapticStop"), jni::jni_sig!("()V"), &[])?.v()
+    let stopped = crate::android::with_context("haptic stop", |env, context, helpers| {
+      env
+        .call_static_method(
+          helpers,
+          jni::jni_str!("hapticStop"),
+          jni::jni_sig!("(Landroid/content/Context;)V"),
+          &[JValue::Object(context)],
+        )?
+        .v()
     });
     if let Err(e) = stopped {
       warn_failure(&e);

@@ -4,7 +4,9 @@ declare module "sol:app" {
    * End the current app now, without running the quit hooks: back to the
    * player in a dev client, quit when standalone or at the player root (on
    * Android the activity finishes). Prefer the @solidrt/core `exit`, which
-   * runs `onQuit` first.
+   * runs `onQuit` first. In the background entry (`solidrt.background`)
+   * it ends the run at once; `background`, `setCadenceHold` and
+   * `resetCadenceHold` do nothing there.
    */
   export function exit(): void
   /**

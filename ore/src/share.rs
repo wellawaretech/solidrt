@@ -1,9 +1,12 @@
 //! The share sheet: the platform's own panel that hands files and a text
 //! to another app the user picks (a messenger, mail, a cloud drive).
 //! Android only, for now: an `ACTION_SEND` through the chooser, started by
-//! the activity (`SolidRTActivity.share`, reached over JNI on the JavaVM
-//! and activity alloy publishes in ndk-context; no SDL). Desktop sheets
-//! (macOS's picker, Windows' share UI) are additive later.
+//! the activity (`SolidRTActivity.share`, reached over JNI through
+//! `ore::android::with_activity`; no SDL). Without an activity (a
+//! windowless process) a share answers `ShareError::Unavailable` and
+//! records the share sheet unavailable; a sheet that shows records it
+//! available again. Desktop sheets (macOS's picker, Windows' share UI) are
+//! additive later.
 //!
 //! A share settles when the sheet closes: shared once the user picked a
 //! target (the chooser's chosen-target broadcast, at the pick) or used one
@@ -153,6 +156,8 @@ pub fn android_result(id: i64, shared: bool) {
 #[cfg(target_os = "android")]
 mod android {
   use super::{ShareError, ShareRequest, ShareResponder};
+  use crate::android::ActivityError;
+  use crate::availability::{self, Availability, Facility};
   use std::sync::atomic::{AtomicI64, Ordering};
   use std::sync::{Mutex, PoisonError};
 
@@ -227,13 +232,21 @@ mod android {
         )?
         .i()
     });
+    // A call corrects the fact (crate::availability): no activity is no
+    // sheet, a sheet shown is one.
+    match &started {
+      Err(ActivityError::NoActivity) => availability::set(Facility::Share, Availability::Unavailable),
+      Ok(STARTED) => availability::set(Facility::Share, Availability::Available),
+      _ => {}
+    }
     let failed = match started {
       Ok(STARTED) => None,
       Ok(NOT_STARTED) => Some(ShareError::Failed("share: the sheet could not be shown".to_string())),
       Ok(index) => Some(ShareError::NotShareable(
         usize::try_from(index).ok().and_then(|i| locations.get(i)).cloned().unwrap_or_default(),
       )),
-      Err(e) => Some(ShareError::Failed(e)),
+      Err(ActivityError::NoActivity) => Some(ShareError::Unavailable),
+      Err(ActivityError::Failed(e)) => Some(ShareError::Failed(e)),
     };
     if let Some(error) = failed {
       if let Some(respond) = take(id) {

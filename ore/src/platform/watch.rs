@@ -95,12 +95,7 @@ impl Watch {
         events.push(e);
       }
     }
-    events.extend(
-      crate::availability::drain().into_iter().map(|(facility, state)| PlatformEvent::Availability { facility, state }),
-    );
-    events.extend(
-      crate::permission::drain().into_iter().map(|(permission, state)| PlatformEvent::Permission { permission, state }),
-    );
+    events.extend(super::translate_app::drain_facts(Instant::now()).into_iter().map(|(e, _)| e));
     events
   }
 }
