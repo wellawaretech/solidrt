@@ -1,4 +1,3 @@
-mod alarm;
 mod app_entry;
 mod audio;
 mod availability;
@@ -21,6 +20,7 @@ mod platform;
 mod portal;
 mod power;
 mod share;
+mod wake;
 #[cfg(feature = "window")]
 mod window;
 

@@ -121,7 +121,7 @@ Where today's names sit:
   share will be probed when a desktop backend comes), haptics (an
   actuator), and the device half of camera, microphone and audio.
 - **Permission facts**: camera, microphone, later geolocation,
-  notifications and exact alarms (okf/design/platform-layering.md,
+  notifications and exact wakes (okf/design/platform-layering.md,
   "Permissions"). Not haptics and not internet: Android's `VIBRATE` and
   `INTERNET` are install-time declarations, and no other platform asks
   the user for either. They are declaration facts (below).

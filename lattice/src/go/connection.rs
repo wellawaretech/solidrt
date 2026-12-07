@@ -1168,18 +1168,25 @@ async fn try_serve(
                 // reply says whether this host took it and whether a
                 // background entry runs for it (none under `sol run`: the
                 // dev server does not push one).
+                // The reason the scheduled wakes reserve is refused.
                 let reason = json.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
-                let data = json
-                  .get("data")
-                  .and_then(|d| d.as_object())
-                  .map(|d| d.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
-                  .unwrap_or_default();
-                let delivery = crate::wake::deliver(crate::wake::Wake::plain(reason, data));
-                let reply = serde_json::json!({"type": "result", "id": id, "data": {
-                  "delivered": delivery.taken(),
-                  "background": delivery.runs_background(),
-                }});
-                let _ = client.send(tokio_websockets::Message::text(reply.to_string())).await;
+                let reply = match crate::wake::check_reason(&reason) {
+                  Err(e) => error_reply(id, &e),
+                  Ok(()) => {
+                    let data = json
+                      .get("data")
+                      .and_then(|d| d.as_object())
+                      .map(|d| d.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+                      .unwrap_or_default();
+                    let delivery = crate::wake::deliver(crate::wake::Wake::plain(reason, data));
+                    serde_json::json!({"type": "result", "id": id, "data": {
+                      "delivered": delivery.taken(),
+                      "background": delivery.runs_background(),
+                    }})
+                    .to_string()
+                  }
+                };
+                let _ = client.send(tokio_websockets::Message::text(reply)).await;
               }
               Some("dialog") => {
                 // The file dialog state (flux:dialog): the request waiting

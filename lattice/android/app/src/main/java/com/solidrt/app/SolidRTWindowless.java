@@ -30,9 +30,9 @@ import org.libsdl.app.SDL;
 // own receiver budget, which counts from its receipt; queueing would trade a
 // refused wake for one cut at its deadline or an unresponsive receiver. The
 // sender retries; a feature that must not lose a wake takes its own policy.
-// The alarms do (SolidRTAlarmReceiver): their fire is acknowledged natively
-// before the run is decided (deliver), so a refused alarm broadcast only
-// asks for a run once the current one ends (SolidRTContext.alarmRedeliver,
+// The wakes do (SolidRTWakeReceiver): their fire is acknowledged natively
+// before the run is decided (deliver), so a refused wake broadcast only
+// asks for a run once the current one ends (SolidRTContext.wakeRedeliver,
 // REDELIVER_MS out), and that run drains every fire that waits.
 public final class SolidRTWindowless {
     private static final String TAG = "SolidRT";
@@ -44,14 +44,14 @@ public final class SolidRTWindowless {
     // to wind down before SDL's own setup runs: under the 5 s input dispatch
     // budget.
     static final long ACTIVITY_YIELD_MS = 3000;
-    // How far out a refused alarm broadcast asks for its run again: the fire
+    // How far out a refused wake broadcast asks for its run again: the fire
     // already waits natively; this only asks for a run once the current one
     // ends.
     static final long REDELIVER_MS = 2000;
 
     // What deliver answers (lattice lib.rs, the DELIVERED_* constants there):
     // a GUI host took the wake; nothing to run (a boot or a permission change
-    // with no alarm fire waiting); no host took it, run the windowless host.
+    // with no scheduled fire waiting); no host took it, run the windowless host.
     static final int DELIVERED_GUI = 0;
     static final int DELIVERED_HANDLED = 1;
     static final int DELIVERED_NONE = 2;
@@ -86,8 +86,8 @@ public final class SolidRTWindowless {
         }
     }
 
-    // Tell native what the intent means (an alarm fire is recorded, a boot
-    // re-arms the alarms), then hand the wake to the GUI host when one holds
+    // Tell native what the intent means (a scheduled fire is recorded, a boot
+    // re-arms the wakes), then hand the wake to the GUI host when one holds
     // the process: DELIVERED_GUI, DELIVERED_HANDLED (nothing to run) or
     // DELIVERED_NONE, and the caller runs the windowless host instead.
     static int deliver(Context application, Intent intent) {
@@ -109,8 +109,8 @@ public final class SolidRTWindowless {
         final String reason = reasonOf(intent);
         if (running != null && running.isAlive()) {
             Log.w(TAG, "Wake " + reason + " refused: a windowless run is going");
-            if (SolidRTContext.ACTION_ALARM.equals(reason)) {
-                SolidRTContext.alarmRedeliver(application, REDELIVER_MS);
+            if (SolidRTContext.ACTION_WAKE.equals(reason)) {
+                SolidRTContext.wakeRedeliver(application, REDELIVER_MS);
             }
             return false;
         }

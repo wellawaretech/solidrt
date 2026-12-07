@@ -396,9 +396,9 @@ const DELIVERED_NONE: i32 = 2;
 
 // The windowless entry (SolidRTWindowless.deliver, from the receiver): the
 // application context and SolidRTContext.class published for ore (a
-// receiver may come first in its process), the alarm schedule opened and
-// told what the trigger means (an alarm fire recorded and its repeat
-// re-armed, the alarms re-armed at a boot), all before the run is decided,
+// receiver may come first in its process), the schedule of wakes opened and
+// told what the trigger means (a scheduled fire recorded and its repeat
+// re-armed, the scheduled wakes re-armed at a boot), all before the run is decided,
 // so a refused broadcast loses no fire. Then the wake goes to the GUI host
 // when one holds the process (the background entry runs under the live
 // platform and the GUI's engine is notified): DELIVERED_GUI. A trigger
@@ -417,7 +417,7 @@ pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeDeliver(
   values: *mut core::ffi::c_void,
 ) -> i32 {
   ore::android::publish_raw(env, context, helpers);
-  storage::open_alarms();
+  storage::open_schedule();
   let reason = ore::android::java_string_raw(env, reason);
   let data = ore::android::java_string_pairs_raw(env, keys, values);
   let delivery = match wake::wake_from_trigger(reason, data) {
@@ -822,7 +822,7 @@ fn ui_thread(
   // app, a render, claims it like a push does) and anchor the process to
   // the app's data sandbox before any app code runs (see storage::enter).
   // The dev server is a separate process and unaffected.
-  // The test and render hosts keep alarms in their engines: the tree's
+  // The test and render hosts keep scheduled wakes in their engines: the tree's
   // schedule is not theirs to open (or its timer to fire into them).
   if let Err(e) = storage::enter(&storage_spec, test.is_none() && render.is_none()) {
     log::error!("[sol] {e}");
@@ -1764,7 +1764,7 @@ fn ui_thread(
                 return engine.eval_module_or(flux::ENTRY_MODULE.to_string(), code, on_ready, on_failed).await;
               }
               // The entry's end is where the engine starts taking wakes: a
-              // wake (and its alarm fires) that came before reaches the
+              // wake (and its scheduled fires) that came before reaches the
               // top-level subscribers then (wake.rs, gui_engine_ready).
               let code = match &current_app {
                 AppSource::Text(source) => flux::ModuleCode::Source(source.clone()),
@@ -1900,7 +1900,7 @@ fn ui_thread(
 
 /// What every host does first, once per process (a windowless run and a
 /// GUI host may share one): the allocator setting, the logger, the panic
-/// hook, the crash report, the alarm sink (`wake::alarm_fired`: the fires
+/// hook, the crash report, the wake sink (`wake::scheduled_fired`: the fires
 /// that wait go to whichever host runs), and the version line on every
 /// start.
 fn prelude() {
@@ -1910,7 +1910,7 @@ fn prelude() {
     alloy::install_logger();
     install_panic_hook();
     forge::process::report_crashes();
-    ore::alarm::on_fire(wake::alarm_fired);
+    ore::wake::on_fire(wake::scheduled_fired);
   });
   log::info!("[sol] SolidRT version {VERSION}");
 }
@@ -2145,7 +2145,7 @@ fn start_with(
 /// What every stepped engine gets beside the stepper: the window state a
 /// host waits on, the wall taken out (performance.now() reads 0, the
 /// calendar is the fixed epoch plus frame time), links, shares, haptic
-/// feedback and alarms recorded instead of opened, shown, played or armed,
+/// feedback and wakes recorded instead of opened, shown, played or armed,
 /// and the clipboard the engine's own
 /// instead of the OS's. Registered after `flux::gui::install`, so the
 /// clipboard session the gui seam stores is there.
@@ -2155,7 +2155,7 @@ fn stepped_engine(ctx: &flux::rquickjs::Ctx<'_>) {
   flux::link::set_record_only(ctx);
   flux::share::set_record_only(ctx);
   flux::haptics::set_record_only(ctx);
-  flux::alarm::set_record_only(ctx);
+  flux::wake::set_record_only(ctx);
   flux::clipboard::set_record_only(ctx);
   if let Err(e) = flux::freeze_wall(ctx, stepped::EPOCH_MS) {
     log::error!("[sol] stepped engine: failed to freeze the wall clock: {e}");

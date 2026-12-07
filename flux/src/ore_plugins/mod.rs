@@ -9,10 +9,10 @@
 //! (`Flux.permission`) are marshalled in `availability` and `permission`,
 //! on every build.
 
-pub mod alarm;
 pub mod availability;
 #[cfg(feature = "gui")]
 pub mod dialog;
 pub mod haptics;
 pub mod link;
 pub mod permission;
+pub mod wake;

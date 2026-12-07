@@ -2,14 +2,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::alarm::{next_at, request_code, settle_exact, Alarm, AlarmError, Fire, Schedule, Session};
+use crate::wake::{next_at, request_code, settle_exact, Fire, Schedule, ScheduledWake, Session, WakeError};
 
-fn once(id: &str, at: i64) -> Alarm {
-  Alarm { id: id.to_string(), at, every: None, data: format!("{id}-data"), exact: false }
+fn once(id: &str, at: i64) -> ScheduledWake {
+  ScheduledWake { id: id.to_string(), at, every: None, data: format!("{id}-data"), exact: false }
 }
 
-fn repeat(id: &str, at: i64, every: i64) -> Alarm {
-  Alarm { every: Some(every), ..once(id, at) }
+fn repeat(id: &str, at: i64, every: i64) -> ScheduledWake {
+  ScheduledWake { every: Some(every), ..once(id, at) }
 }
 
 #[test]
@@ -28,7 +28,7 @@ fn a_set_with_the_same_id_replaces_and_returns_the_previous() {
   assert_eq!(schedule.set(repeat("a", 3000, 100), true), Some(once("a", 1000)));
   let records = schedule.records();
   assert_eq!(records.len(), 2);
-  assert_eq!(records[0].alarm, repeat("a", 3000, 100));
+  assert_eq!(records[0].wake, repeat("a", 3000, 100));
   assert!(records[0].armed_exact);
   assert_eq!(schedule.clear("a"), Some(repeat("a", 3000, 100)));
   assert_eq!(schedule.clear("a"), None);
@@ -36,7 +36,7 @@ fn a_set_with_the_same_id_replaces_and_returns_the_previous() {
 }
 
 #[test]
-fn fired_pushes_the_fire_removes_a_once_alarm_and_advances_a_repeat() {
+fn fired_pushes_the_fire_removes_a_once_wake_and_advances_a_repeat() {
   let mut schedule = Schedule::default();
   schedule.set(once("once", 1000), false);
   schedule.set(repeat("daily", 1000, 100), false);
@@ -48,7 +48,7 @@ fn fired_pushes_the_fire_removes_a_once_alarm_and_advances_a_repeat() {
   assert_eq!(schedule.fired("once", 1010), None);
   assert!(schedule.get("once").is_none());
   assert_eq!(schedule.fired("daily", 1250), Some(repeat("daily", 1300, 100)));
-  assert_eq!(schedule.get("daily").map(|stored| stored.alarm.at), Some(1300));
+  assert_eq!(schedule.get("daily").map(|stored| stored.wake.at), Some(1300));
   // A second report of the same fire is no second fire.
   assert_eq!(schedule.fired("daily", 1250), None);
   assert_eq!(schedule.fired("once", 1250), None);
@@ -72,9 +72,9 @@ fn fire_due_marks_every_past_record_missed_once() {
 
   assert_eq!(schedule.fire_due(2000), vec![repeat("tick", 2500, 1000)]);
   let missed: Vec<(String, bool)> =
-    schedule.records().into_iter().map(|record| (record.alarm.id, record.missed)).collect();
+    schedule.records().into_iter().map(|record| (record.wake.id, record.missed)).collect();
   assert_eq!(missed, vec![("tick".to_string(), true), ("future".to_string(), false)]);
-  // The once alarm left the records; its fire still waits.
+  // The once wake left the records; its fire still waits.
   assert!(schedule.get("past").is_none());
   // Due again at the same time: nothing more fires.
   assert!(schedule.fire_due(2000).is_empty());
@@ -112,7 +112,7 @@ fn the_file_round_trips() {
 
 #[test]
 fn a_broken_file_is_an_error_not_a_panic() {
-  for broken in ["", "{", "[]", r#"{"records": 3, "pending": []}"#, r#"{"records": [{"alarm": {}}], "pending": []}"#] {
+  for broken in ["", "{", "[]", r#"{"records": 3, "pending": []}"#, r#"{"records": [{"wake": {}}], "pending": []}"#] {
     assert!(Schedule::decode(broken).is_err(), "{broken:?} decoded");
   }
 }
@@ -124,7 +124,7 @@ fn a_broken_file_is_an_error_not_a_panic() {
 fn a_file_record_that_set_would_refuse_is_a_broken_file() {
   let record = |id: &str, at: i64, every: &str| {
     format!(
-      r#"{{"records": [{{"alarm": {{"id": "{id}", "at": {at}, "every": {every}, "data": "", "exact": false}}, "armed_exact": false}}], "pending": []}}"#
+      r#"{{"records": [{{"wake": {{"id": "{id}", "at": {at}, "every": {every}, "data": "", "exact": false}}, "armed_exact": false}}], "pending": []}}"#
     )
   };
   assert!(Schedule::decode(&record("ok", 1000, "100")).is_ok());
@@ -141,17 +141,17 @@ fn next_at_saturates_instead_of_overflowing() {
   assert_eq!(next_at(i64::MIN, 1, i64::MAX), i64::MAX);
 }
 
-// The exact-alarm answer re-reads the record: the latest set wins, an
+// The exact-wake answer re-reads the record: the latest set wins, an
 // exact record is re-armed only on a grant, and a clear meanwhile wins.
 #[test]
 fn an_exact_answer_rearms_the_latest_set_and_a_clear_wins() {
   let arms = AtomicUsize::new(0);
-  let exact_arm = |alarm: &Alarm| {
+  let exact_arm = |wake: &ScheduledWake| {
     arms.fetch_add(1, Ordering::Relaxed);
-    Ok(alarm.exact)
+    Ok(wake.exact)
   };
   let mut schedule = Schedule::default();
-  schedule.set(Alarm { exact: true, ..once("sync", 1000) }, false);
+  schedule.set(ScheduledWake { exact: true, ..once("sync", 1000) }, false);
 
   let refused = settle_exact(&mut schedule, "sync", false, exact_arm).expect("the record is there");
   assert!(!refused.armed_exact);
@@ -159,18 +159,18 @@ fn an_exact_answer_rearms_the_latest_set_and_a_clear_wins() {
 
   let granted = settle_exact(&mut schedule, "sync", true, exact_arm).expect("the record is there");
   assert!(granted.armed_exact);
-  assert!(granted.alarm.exact);
+  assert!(granted.wake.exact);
   assert_eq!(arms.load(Ordering::Relaxed), 1);
 
   // A later set that asks for no exact wins over the answer.
   schedule.set(once("sync", 2000), false);
   let latest = settle_exact(&mut schedule, "sync", true, exact_arm).expect("the record is there");
-  assert_eq!(latest.alarm, once("sync", 2000));
+  assert_eq!(latest.wake, once("sync", 2000));
   assert!(!latest.armed_exact);
   assert_eq!(arms.load(Ordering::Relaxed), 1);
 
   schedule.clear("sync");
-  assert!(matches!(settle_exact(&mut schedule, "sync", true, exact_arm), Err(AlarmError::Failed(_))));
+  assert!(matches!(settle_exact(&mut schedule, "sync", true, exact_arm), Err(WakeError::Failed(_))));
 }
 
 // SolidRTContext.requestCode computes the same values over the same bytes.
@@ -186,10 +186,10 @@ fn a_record_only_session_arms_nothing_and_answers_exact_as_asked() {
   let session = Session::new();
   session.set_record_only();
   let answers = Arc::new(Mutex::new(Vec::new()));
-  for alarm in [Alarm { exact: true, ..once("exact", 1000) }, once("plain", 2000)] {
+  for wake in [ScheduledWake { exact: true, ..once("exact", 1000) }, once("plain", 2000)] {
     let answers = answers.clone();
     session.set(
-      alarm,
+      wake,
       Box::new(|| {}),
       Box::new(move |answer| answers.lock().unwrap_or_else(PoisonError::into_inner).push(answer)),
     );
@@ -210,38 +210,38 @@ fn a_record_only_session_arms_nothing_and_answers_exact_as_asked() {
     Box::new(|| {}),
     Box::new(move |answer| *answered.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer)),
   );
-  assert!(matches!(*refused.lock().unwrap_or_else(PoisonError::into_inner), Some(Err(AlarmError::Invalid(_)))));
+  assert!(matches!(*refused.lock().unwrap_or_else(PoisonError::into_inner), Some(Err(WakeError::Invalid(_)))));
 }
 
-// The desktop arm: a schedule opened in a temp dir, an alarm a moment out,
+// The desktop arm: a schedule opened in a temp dir, a wake a moment out,
 // the sink a channel. The process schedule and the sink are global; this is
 // the one test that opens one.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[test]
-fn the_timer_fires_a_near_alarm_and_signals_the_sink() {
+fn the_timer_fires_a_near_wake_and_signals_the_sink() {
   use std::sync::mpsc;
   use std::time::Duration;
 
-  use crate::alarm;
+  use crate::wake;
 
-  // How far out the alarm is set, and how long the test waits for its fire.
+  // How far out the wake is set, and how long the test waits for its fire.
   const NEAR_MS: i64 = 50;
   const FIRE_WAIT: Duration = Duration::from_secs(5);
   // How long the test listens for a signal a quiet open must not send.
   const QUIET_WAIT: Duration = Duration::from_millis(100);
 
   let _facts = super::facts_lock();
-  let dir = std::env::temp_dir().join(format!("ore-alarm-test-{}", std::process::id()));
+  let dir = std::env::temp_dir().join(format!("ore-wake-test-{}", std::process::id()));
   std::fs::create_dir_all(&dir).expect("a temp dir");
   let (tx, rx) = mpsc::channel();
   let tx = Mutex::new(tx);
-  alarm::on_fire(move || {
+  wake::on_fire(move || {
     let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(());
   });
-  alarm::open(&dir).expect("the schedule opens");
+  wake::open(&dir).expect("the schedule opens");
   let (answer_tx, answer_rx) = mpsc::channel();
-  alarm::set(
-    once("near", alarm::now_ms() + NEAR_MS),
+  wake::set(
+    once("near", wake::now_ms() + NEAR_MS),
     Box::new(|| {}),
     Box::new(move |answer| {
       let _ = answer_tx.send(answer);
@@ -250,26 +250,26 @@ fn the_timer_fires_a_near_alarm_and_signals_the_sink() {
   let record = answer_rx.recv_timeout(FIRE_WAIT).expect("the set answers").expect("the set works");
   assert!(record.armed_exact);
   rx.recv_timeout(FIRE_WAIT).expect("the sink is signalled");
-  let fires = alarm::take_pending();
+  let fires = wake::take_pending();
   assert_eq!(fires.len(), 1);
   assert_eq!(fires[0].id, "near");
-  assert_eq!(alarm::list().expect("the schedule lists"), Vec::new());
+  assert_eq!(wake::list().expect("the schedule lists"), Vec::new());
   // The file holds what the process holds.
-  let file = std::fs::read_to_string(dir.join("alarms.json")).expect("the schedule is written");
+  let file = std::fs::read_to_string(dir.join("wakes.json")).expect("the schedule is written");
   assert_eq!(Schedule::decode(&file).expect("the file decodes"), Schedule::default());
   // A host that opens the open schedule again (the Android activity after
   // the receiver's run, in one process) is signalled the fires that wait.
-  alarm::requeue(fires);
-  alarm::open(&dir).expect("the schedule is open");
+  wake::requeue(fires);
+  wake::open(&dir).expect("the schedule is open");
   rx.recv_timeout(FIRE_WAIT).expect("the second open signals the sink");
-  let fires = alarm::take_pending();
+  let fires = wake::take_pending();
   assert_eq!(fires.len(), 1);
   // A quiet open (the Android receiver, whose trigger drains the queue
   // itself) signals nothing; the fires still wait for that drain.
-  alarm::requeue(fires);
-  alarm::open_quiet(&dir).expect("the schedule is open");
+  wake::requeue(fires);
+  wake::open_quiet(&dir).expect("the schedule is open");
   assert!(rx.recv_timeout(QUIET_WAIT).is_err(), "a quiet open signalled the sink");
-  assert_eq!(alarm::take_pending().len(), 1);
-  alarm::close();
+  assert_eq!(wake::take_pending().len(), 1);
+  wake::close();
   let _ = std::fs::remove_dir_all(&dir);
 }

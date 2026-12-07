@@ -1,4 +1,4 @@
-//! The desktop arm: no OS scheduler, one timer thread (`ore-alarm`) for
+//! The desktop arm: no OS scheduler, one timer thread (`ore-wake`) for
 //! the process. It sleeps until the schedule's earliest `at` (parked with
 //! no record), is woken early by every arm and disarm, and when a record is
 //! due runs `fire_due_now` (the fires, the re-armed repeats, the file, the
@@ -7,7 +7,7 @@
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use super::Alarm;
+use super::ScheduledWake;
 
 /// The timer's wake: `changed` is set by an arm or a disarm, so a change
 /// made while the thread reads the schedule is not slept through.
@@ -26,22 +26,22 @@ fn timer() -> &'static Timer {
     Timer { changed: Mutex::new(false), wake: Condvar::new() }
   });
   if started {
-    let spawned = std::thread::Builder::new().name("ore-alarm".to_string()).spawn(run);
+    let spawned = std::thread::Builder::new().name("ore-wake".to_string()).spawn(run);
     if let Err(e) = spawned {
-      log::error!("[ore] The alarm timer could not start: {e}");
+      log::error!("[ore] The wake timer could not start: {e}");
     }
   }
   timer
 }
 
-/// Arm `alarm`: the timer re-reads the schedule. Always exact.
-pub(super) fn arm(_alarm: &Alarm) -> Result<bool, String> {
+/// Arm `wake`: the timer re-reads the schedule. Always exact.
+pub(super) fn arm(_wake: &ScheduledWake) -> Result<bool, String> {
   kick();
   Ok(true)
 }
 
-/// Disarm `alarm`: the timer re-reads the schedule.
-pub(super) fn disarm(_alarm: &Alarm) {
+/// Disarm `wake`: the timer re-reads the schedule.
+pub(super) fn disarm(_wake: &ScheduledWake) {
   kick();
 }
 

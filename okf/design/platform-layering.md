@@ -1,6 +1,6 @@
 ---
 title: Platform layering
-description: Where OS integration lives - our own OS layer (`ore`) that wraps SDL where SDL reaches and our native code where it stops (SDL is the OS abstraction, decided 2026-11-04), with alloy reduced to the window's scene, rendering and frame timing (facts-based; policy stays lattice's) and forge to portable capabilities; the main loop's split along the existing SDL pump, the facts that constrain it (SDL's thread rules, its activity-bound Android helpers, the headless link cost), the test set of platform features an app platform needs (push, alarms, background sync, secure storage, printing and more), the alternatives rejected, and the landing zone that makes new work land right before any existing code moves. Read before placing any platform or OS feature.
+description: Where OS integration lives - our own OS layer (`ore`) that wraps SDL where SDL reaches and our native code where it stops (SDL is the OS abstraction, decided 2026-11-04), with alloy reduced to the window's scene, rendering and frame timing (facts-based; policy stays lattice's) and forge to portable capabilities; the main loop's split along the existing SDL pump, the facts that constrain it (SDL's thread rules, its activity-bound Android helpers, the headless link cost), the test set of platform features an app platform needs (push, scheduled wakes, background sync, secure storage, printing and more), the alternatives rejected, and the landing zone that makes new work land right before any existing code moves. Read before placing any platform or OS feature.
 created: 2026-11-04
 ---
 
@@ -18,7 +18,7 @@ The cause: both crates were defined by SDL. alloy was "what needs SDL",
 forge "what does not". Talking to the OS on the app's behalf had no home,
 so each feature landed by its implementation, and swapping the
 implementation would move it across crates. Meanwhile a growing set of
-platform work (push, alarms, background sync, secure storage, printing)
+platform work (push, scheduled wakes, background sync, secure storage, printing)
 was postponed, and every item of it would have hit the same question.
 
 ## Decision
@@ -37,7 +37,7 @@ crate; no other crate names it.
   contract each. The window and its events, input devices, the GL surface,
   the display's vsync source, the audio device, the camera, sensors,
   gamepads, clipboard, dialogs, opening a link, locale, power, user
-  folders, notifications, alarms, secure storage, content providers, the
+  folders, notifications, scheduled wakes, secure storage, content providers, the
   main-thread bridge, the Android entry points and JNI glue. The window
   part sits behind a `window` feature, so headless `flux` leaves it out.
   Depends on SDL, libc, ndk, jni, windows-sys, objc2; on nothing of ours.
@@ -159,7 +159,7 @@ Where JS runs:
 SDL's Android OS helpers go through the activity singleton:
 `SDLActivity.openURL` calls `mSingleton.startActivity`, and the library
 loading and JNI setup run from `SDLActivity.onCreate`. A process the OS
-starts for a receiver, a service or a worker (push, alarms, background
+starts for a receiver, a service or a worker (push, scheduled wakes, background
 sync) has no activity, so these helpers are not available there. Our own
 JNI through ndk-context with the application context is. The hosts publish
 the application context in ndk-context (never the activity): the GUI host
@@ -366,8 +366,8 @@ covers; the web name to borrow, if any.
 | Power and battery | no | no | no | `SDL_GetPowerInfo` | Battery Status |
 | Device haptics | no | no | Android permission | one-shot only (`SDL_OpenHaptic`); own JNI instead | `navigator.vibrate` |
 | Wake lock | yes | no | Android permission | `SDL_DisableScreenSaver` | Screen Wake Lock |
-| Local notifications | no | delivery yes | permission, receiver | none | Notifications API |
-| Alarms (scheduled) | no | yes | exact-alarm permission, own receiver (okf/plans/alarms.md) | none | none (Notification Triggers dropped) |
+| Local notifications | no | delivery yes | permission, receiver (okf/backlog/notify.md) | none | Notifications API |
+| Scheduled wakes | no | yes | exact-wake permission (SCHEDULE_EXACT_ALARM), own receiver (okf/plans/scheduled-wakes.md) | none | none (Notification Triggers dropped) |
 | Push notifications | no | yes | Firebase Gradle setup, APNs entitlement | none | Push API |
 | Background sync | no | yes | WorkManager / BGTaskScheduler | none | Background Sync |
 | Secure storage | no | no | none | none | none |
@@ -385,7 +385,7 @@ What the set says:
    large body of our own native code beside it, behind the same kind of
    contract. That is the layer's purpose, not a gap in the decision.
 2. **Windowless execution is a run mode of the app, not a separate
-   binary.** Push, alarms, background sync and media session start or keep
+   binary.** Push, scheduled wakes, background sync and media session start or keep
    the app's process without a window, on Android into a receiver, service
    or worker, not the activity. The app's JS must run there. OS facilities
    cannot be tied to the window, and the windowless host is a lattice
@@ -394,7 +394,7 @@ What the set says:
    Android project template** beside the Rust. The existing pattern (a
    `Flux.capabilities` entry, the camera capability adding the permission)
    extends to it.
-4. **Desktop has no equivalent for several** (push, alarms without a
+4. **Desktop has no equivalent for several** (push, scheduled wakes without a
    running process). Each needs its desktop contract stated plainly, one
    behavior.
 
@@ -422,7 +422,7 @@ What the set says:
   `.so` files into it, so the Java side cannot change per app or per
   runtime (okf/backlog/android-per-app-libraries.md).
 - **Permissions**: one model across camera, microphone, location,
-  notifications and exact alarms; today `ore::permission` holds the
+  notifications and exact wakes; today `ore::permission` holds the
   camera and the microphone (`request` prompts ahead of use on Android
   only). The camera's prompt is SDL's own at the device
   open, read back through `ore::camera::Camera::permission`, and whether a
@@ -478,7 +478,7 @@ it, not as a big-bang refactor.
    forge (okf/done/mixer-and-barcode-to-forge.md). Remaining: forge's OS
    modules.
 4. **Windowless run mode** (okf/done/windowless-run-mode.md), before
-   push, alarms or background sync.
+   push, scheduled wakes or background sync.
 
 ## How the two hosts share a process
 

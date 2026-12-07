@@ -20,7 +20,7 @@ fn every_facility_has_its_name() {
       "microphone",
       "audio",
       "video-encode",
-      "alarm"
+      "wake"
     ]
   );
   assert_eq!(Availability::Available.name(), "available");

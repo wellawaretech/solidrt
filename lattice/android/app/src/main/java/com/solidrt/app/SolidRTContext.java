@@ -41,7 +41,7 @@ import org.libsdl.app.SDL;
 // with no activity, in a windowless process (SolidRTWindowless) as under
 // the activity. The content providers behind content:// URIs, the
 // permission bits, the document picker's presence, haptic feedback, the
-// battery, the app's files dir and the alarms. What needs the activity itself (dialogs,
+// battery, the app's files dir and the wakes. What needs the activity itself (dialogs,
 // the share sheet, the video plane) stays on SolidRTActivity.
 public final class SolidRTContext {
     private static final String TAG = "SolidRT";
@@ -157,32 +157,34 @@ public final class SolidRTContext {
         }
     }
 
-    // Alarms (ore alarm.rs, alarm/android.rs): AlarmManager with the
-    // application context, so a windowless process arms too. The
-    // PendingIntent targets SolidRTAlarmReceiver (not exported; the app's
-    // own PendingIntent reaches it) with ACTION_ALARM, the alarm's id, at
+    // Scheduled wakes (ore wake.rs, wake/android.rs; Android calls them
+    // alarms): AlarmManager with the application context, so a windowless
+    // process arms too. The
+    // PendingIntent targets SolidRTWakeReceiver (not exported; the app's
+    // own PendingIntent reaches it) with ACTION_WAKE, the wake's id, at
     // and data as extras, a data URI of the id (so two ids of one request
     // code stay two PendingIntents: Intent.filterEquals compares the data)
-    // and requestCode(id). The results of alarmSet are ore's (ARMED_EXACT,
+    // and requestCode(id). The results of wakeSet are ore's (ARMED_EXACT,
     // ARMED_INEXACT, FAILED there). Nothing here throws into native.
-    public static final String ACTION_ALARM = "com.solidrt.app.ALARM";
-    private static final String ALARM_URI_SCHEME = "solidrt-alarm";
-    private static final int ALARM_ARMED_EXACT = 0;
-    private static final int ALARM_ARMED_INEXACT = 1;
-    private static final int ALARM_FAILED = 2;
+    public static final String ACTION_WAKE = "com.solidrt.app.WAKE";
+    private static final String WAKE_URI_SCHEME = "solidrt-wake";
+    private static final int WAKE_ARMED_EXACT = 0;
+    private static final int WAKE_ARMED_INEXACT = 1;
+    private static final int WAKE_FAILED = 2;
     // The drain intent's request code: it carries no id, and its data URI
-    // (none) keeps it apart from every alarm's PendingIntent.
-    private static final int ALARM_DRAIN_REQUEST_CODE = 0;
-    // FNV-1a 32's offset basis and prime (ore alarm/schedule.rs,
+    // (none) keeps it apart from every wake's PendingIntent.
+    private static final int WAKE_DRAIN_REQUEST_CODE = 0;
+    // FNV-1a 32's offset basis and prime (ore wake/schedule.rs,
     // request_code): requestCode("a") is -468965076, requestCode("daily-sync")
     // 841927910, as ore's test asserts.
     private static final int FNV_OFFSET = 0x811c9dc5;
     private static final int FNV_PRIME = 0x01000193;
     private static final int BYTE_MASK = 0xff;
 
-    // Whether AlarmManager arms exact alarms for this app: always below
-    // Android 12, else the user's "alarms and reminders" switch.
-    public static boolean alarmCanScheduleExact(Context context) {
+    // Whether AlarmManager arms exact wakes for this app: always below
+    // Android 12, else the user's switch for the app (Android calls
+    // these alarms: "Alarms & reminders" in the settings).
+    public static boolean wakeCanScheduleExact(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             return true;
         }
@@ -190,12 +192,12 @@ public final class SolidRTContext {
         return manager != null && manager.canScheduleExactAlarms();
     }
 
-    // Start the settings screen where the user allows exact alarms for this
+    // Start the settings screen where the user allows exact wakes for this
     // app. False when it cannot start (or below Android 12, where there is
     // nothing to ask). No resolveActivity check: package visibility (API
     // 30+) hides the settings app from it without a <queries> entry, while
     // startActivity reaches it; a missing screen throws instead.
-    public static boolean alarmRequestExact(Activity activity) {
+    public static boolean wakeRequestExact(Activity activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             return false;
         }
@@ -204,45 +206,45 @@ public final class SolidRTContext {
             activity.startActivity(intent);
             return true;
         } catch (ActivityNotFoundException e) {
-            Log.w(TAG, "No exact alarm settings screen: " + e);
+            Log.w(TAG, "No exact wake settings screen: " + e);
             return false;
         } catch (Exception e) {
-            Log.w(TAG, "Cannot open the exact alarm settings: " + e);
+            Log.w(TAG, "Cannot open the exact wake settings: " + e);
             return false;
         }
     }
 
-    // Arm the alarm `id` at `at` (epoch ms, RTC_WAKEUP), replacing the one
+    // Arm the wake `id` at `at` (epoch ms, RTC_WAKEUP), replacing the one
     // armed for the same id: exact when asked and allowed, else inexact.
-    public static int alarmSet(Context context, String id, long at, String data, boolean exact) {
+    public static int wakeSet(Context context, String id, long at, String data, boolean exact) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         if (manager == null) {
-            return ALARM_FAILED;
+            return WAKE_FAILED;
         }
         try {
-            PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), alarmIntent(context, id, at, data),
+            PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), wakeIntent(context, id, at, data),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            if (exact && alarmCanScheduleExact(context)) {
+            if (exact && wakeCanScheduleExact(context)) {
                 try {
                     manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
-                    return ALARM_ARMED_EXACT;
+                    return WAKE_ARMED_EXACT;
                 } catch (SecurityException e) {
-                    Log.w(TAG, "Exact alarm " + id + " refused, arming it inexact: " + e);
+                    Log.w(TAG, "Exact wake " + id + " refused, arming it inexact: " + e);
                 }
             }
             manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
-            return ALARM_ARMED_INEXACT;
+            return WAKE_ARMED_INEXACT;
         } catch (Exception e) {
-            Log.w(TAG, "Cannot arm alarm " + id + ": " + e);
-            return ALARM_FAILED;
+            Log.w(TAG, "Cannot arm wake " + id + ": " + e);
+            return WAKE_FAILED;
         }
     }
 
-    // Cancel the alarm `id`, if armed.
-    public static void alarmCancel(Context context, String id) {
+    // Cancel the wake `id`, if armed.
+    public static void wakeCancel(Context context, String id) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         try {
-            PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), alarmIntent(context, id, 0, ""),
+            PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), wakeIntent(context, id, 0, ""),
                     PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
             if (pending == null) {
                 return;
@@ -252,33 +254,33 @@ public final class SolidRTContext {
             }
             pending.cancel();
         } catch (Exception e) {
-            Log.w(TAG, "Cannot cancel alarm " + id + ": " + e);
+            Log.w(TAG, "Cannot cancel wake " + id + ": " + e);
         }
     }
 
-    // Ask for an alarm run `delayMs` from now with no fire of its own: the
+    // Ask for a wake run `delayMs` from now with no fire of its own: the
     // fires already wait natively, and the run drains them
     // (SolidRTWindowless.run, after a refusal).
-    public static void alarmRedeliver(Context context, long delayMs) {
+    public static void wakeRedeliver(Context context, long delayMs) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         if (manager == null) {
-            Log.w(TAG, "No AlarmManager: the waiting alarm fires go to the next run");
+            Log.w(TAG, "No AlarmManager: the waiting scheduled fires go to the next run");
             return;
         }
         try {
-            Intent intent = new Intent(ACTION_ALARM).setClass(context, SolidRTAlarmReceiver.class);
-            PendingIntent pending = PendingIntent.getBroadcast(context, ALARM_DRAIN_REQUEST_CODE, intent,
+            Intent intent = new Intent(ACTION_WAKE).setClass(context, SolidRTWakeReceiver.class);
+            PendingIntent pending = PendingIntent.getBroadcast(context, WAKE_DRAIN_REQUEST_CODE, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             manager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, pending);
         } catch (Exception e) {
-            Log.w(TAG, "Cannot ask for the alarm redelivery: " + e);
+            Log.w(TAG, "Cannot ask for the wake redelivery: " + e);
         }
     }
 
-    private static Intent alarmIntent(Context context, String id, long at, String data) {
-        return new Intent(ACTION_ALARM)
-                .setClass(context, SolidRTAlarmReceiver.class)
-                .setData(Uri.fromParts(ALARM_URI_SCHEME, id, null))
+    private static Intent wakeIntent(Context context, String id, long at, String data) {
+        return new Intent(ACTION_WAKE)
+                .setClass(context, SolidRTWakeReceiver.class)
+                .setData(Uri.fromParts(WAKE_URI_SCHEME, id, null))
                 .putExtra("id", id)
                 .putExtra("at", at)
                 .putExtra("data", data);

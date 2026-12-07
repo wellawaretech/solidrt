@@ -13,8 +13,8 @@
       "microphone": true,
       "haptics": true,
       "internet": true,
-      "alarm": true,
-      "exact-alarm": false
+      "wake": true,
+      "exact-wake": false
     },
     "backup": false,
     "background": null,

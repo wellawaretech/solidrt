@@ -17,7 +17,7 @@
 //! (`redraw`, Android's surface asks), and the window-free facilities: the
 //! main-thread bridge, the links (opening one, the app's own scheme
 //! registration and its single-instance hand-off), the locale, the share
-//! sheet, haptic feedback (`haptics`), alarms (`alarm`: the app woken at
+//! sheet, haptic feedback (`haptics`), wakes (`wake`: the app woken at
 //! a time, its schedule file and the OS's or a timer's arm), the clipboard, Android's content
 //! providers (`content`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
@@ -39,7 +39,6 @@
 //! moves in as features touch it, not before
 //! (okf/design/platform-layering.md, Migration).
 
-pub mod alarm;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod app_entry;
@@ -68,6 +67,7 @@ pub mod logging;
 pub mod main_thread;
 pub mod permission;
 pub mod platform;
+pub mod wake;
 // The portal introspection (zbus), where the dialog and link probes reach
 // the xdg-desktop-portal.
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android", target_os = "ios")))]

@@ -14,17 +14,20 @@
 //! with a plain `wake` event, queued while it has no engine (`deliver_under_gui`)
 //! or its entry's top level has not ended yet (`gui_engine_ready`).
 //! With no GUI host, a desktop `--windowless` run's own engine takes a wake
-//! that arrives during the run (a timer's alarm fire), plain. `deliver` is
-//! the one way in for all of them. Nothing here names a platform: the
+//! that arrives during the run (a timer's scheduled fire), plain. `deliver`
+//! is the one way in for all of them. Nothing here names a platform: the
 //! platform entries (the desktop command line, the Android receiver)
 //! decide which path a wake takes from what `deliver` answers.
 //!
-//! A wake carries the alarm fires that wait (`ore::alarm`): each reaches
-//! the engines as a plain `alarm` event beside the `wake` (in the
-//! background entry's engine once its top level ran, one per fire). What
-//! an OS trigger means is decided here from its action and extras alone
-//! (`classify`): an alarm fire, a drain of the waiting fires, a boot, the
-//! exact-alarm permission change, or a plain wake.
+//! One event, `wake`, for every trigger. A wake carries the scheduled
+//! fires that wait (`ore::wake`), and each fire is a `wake` event of its
+//! own, `{ reason: "schedule", id, at, data }`; an OS or command-line wake
+//! is one more, `{ reason, data }`, before them. Every engine gets them
+//! plain once its entry's top level ran (the background entry's at that
+//! point, then its `wake` listeners are dropped). What an OS trigger means
+//! is decided here from its action and extras alone (`classify`): a
+//! scheduled fire, a drain of the waiting fires, a boot, the exact-wake
+//! permission change, or a plain wake.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,112 +35,126 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use flux::ExecHandle;
-use ore::alarm::Fire;
+use ore::wake::Fire;
 
 use crate::windowless_host::{self, WindowlessRun};
 use crate::{AppSource, Modules};
 
 /// Why the OS or the command line started or poked the app, as the app
 /// sees it: `reason` names the trigger (an intent action, the command
-/// line's `--wake`), `data` its string extras; `fires` the alarm fires it
-/// delivers, each an `alarm` event.
+/// line's `--wake`), `data` its string extras; `fires` the scheduled fires
+/// it delivers, each a `wake` event of its own. `fires_only` marks the
+/// fires alone (`Wake::scheduled`): no event of its own; a plain wake
+/// always has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wake {
   pub reason: String,
   pub data: Vec<(String, String)>,
   pub fires: Vec<Fire>,
+  pub fires_only: bool,
 }
 
 impl Wake {
-  /// A wake with no alarm fire.
+  /// A wake with no scheduled fire, with an event of its own.
   pub(crate) fn plain(reason: String, data: Vec<(String, String)>) -> Wake {
-    Wake { reason, data, fires: Vec::new() }
+    Wake { reason, data, fires: Vec::new(), fires_only: false }
   }
 
-  /// An alarm wake: reason "alarm", data the first fire's id, at and data
-  /// as strings, every fire carried.
-  pub(crate) fn alarms(fires: Vec<Fire>) -> Wake {
-    let data = fires
-      .first()
-      .map(|fire| {
-        vec![
-          ("id".to_string(), fire.id.clone()),
-          ("at".to_string(), fire.at.to_string()),
-          ("data".to_string(), fire.data.clone()),
-        ]
-      })
-      .unwrap_or_default();
-    Wake { reason: ALARM_REASON.to_string(), data, fires }
+  /// Scheduled fires alone: reason `SCHEDULE_REASON`, no data, one `wake`
+  /// event per fire and none of its own.
+  pub(crate) fn scheduled(fires: Vec<Fire>) -> Wake {
+    Wake { reason: SCHEDULE_REASON.to_string(), data: Vec::new(), fires, fires_only: true }
   }
 }
 
-/// The reason of a wake that delivers alarm fires, and their event's name.
-pub(crate) const ALARM_REASON: &str = "alarm";
-/// The intent action of an alarm (`SolidRTContext.ACTION_ALARM`): with an
-/// id, a fire; without one, a drain of the fires that wait.
-pub(crate) const ACTION_ALARM: &str = "com.solidrt.app.ALARM";
-/// The boot: AlarmManager forgot every alarm.
+/// The reason of a scheduled fire's `wake` event (and of a wake that is
+/// the fires alone). Reserved: a trigger's wake never carries it
+/// (`check_reason`), so the app can tell the two apart.
+pub(crate) const SCHEDULE_REASON: &str = "schedule";
+
+/// Refuse a trigger reason the scheduled wakes reserve (the test verb, the
+/// dev server's wake command, `--wake`): the error names it.
+pub(crate) fn check_reason(reason: &str) -> Result<(), String> {
+  if reason == SCHEDULE_REASON {
+    return Err(format!("the wake reason \"{SCHEDULE_REASON}\" is reserved for scheduled wakes; pick another"));
+  }
+  Ok(())
+}
+/// The event every wake reaches the app on.
+pub(crate) const WAKE_EVENT: &str = "wake";
+/// The intent action of a scheduled wake (`SolidRTContext.ACTION_WAKE`):
+/// with an id, a fire; without one, a drain of the fires that wait.
+pub(crate) const ACTION_WAKE: &str = "com.solidrt.app.WAKE";
+/// The boot: AlarmManager forgot every scheduled wake.
 pub(crate) const ACTION_BOOT: &str = "android.intent.action.BOOT_COMPLETED";
-/// The exact-alarm permission changed: the alarms re-arm, exact or not.
-pub(crate) const ACTION_EXACT_ALARM_CHANGED: &str = "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED";
+/// The exact-wake permission changed: the scheduled wakes re-arm, exact or
+/// not.
+pub(crate) const ACTION_EXACT_WAKE_CHANGED: &str = "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED";
 
 /// What an OS trigger means, from its action and extras alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Trigger {
-  /// The alarm `id` fired, due at `at`.
-  AlarmFired { id: String, at: i64 },
-  /// An alarm intent with no fire of its own (a redelivery): the fires
-  /// that wait.
-  DrainAlarms,
+  /// The scheduled wake `id` fired, due at `at`.
+  Scheduled { id: String, at: i64 },
+  /// A scheduled-wake intent with no fire of its own (a redelivery): the
+  /// fires that wait.
+  Drain,
   /// The device booted.
   Boot,
-  /// The exact-alarm permission changed.
-  ExactAlarmChanged,
+  /// The exact-wake permission changed.
+  ExactWakeChanged,
   /// Anything else: a wake as it came.
   Plain,
 }
 
 /// What the trigger `reason` with the extras `data` means (see `Trigger`).
-/// An alarm intent whose id or at is missing or not a number is a drain.
+/// A scheduled-wake intent whose id or at is missing or not a number is a
+/// drain.
 pub(crate) fn classify(reason: &str, data: &[(String, String)]) -> Trigger {
   let extra = |key: &str| data.iter().find(|(k, _)| k == key).map(|(_, value)| value.as_str());
   match reason {
-    ACTION_ALARM => match (extra("id"), extra("at").and_then(|at| at.parse::<i64>().ok())) {
-      (Some(id), Some(at)) if !id.is_empty() => Trigger::AlarmFired { id: id.to_string(), at },
-      _ => Trigger::DrainAlarms,
+    ACTION_WAKE => match (extra("id"), extra("at").and_then(|at| at.parse::<i64>().ok())) {
+      (Some(id), Some(at)) if !id.is_empty() => Trigger::Scheduled { id: id.to_string(), at },
+      _ => Trigger::Drain,
     },
     ACTION_BOOT => Trigger::Boot,
-    ACTION_EXACT_ALARM_CHANGED => Trigger::ExactAlarmChanged,
+    ACTION_EXACT_WAKE_CHANGED => Trigger::ExactWakeChanged,
     _ => Trigger::Plain,
   }
 }
 
-/// Tell ore what the trigger means (a fire recorded, the alarms re-armed),
-/// then the wake to deliver with every fire that waits (every arm takes
-/// the whole queue, so a quiet open before it loses nothing); None when there is
-/// nothing to run (a drain, a boot or a permission change with no fire
+/// Tell ore what the trigger means (a fire recorded, the scheduled wakes
+/// re-armed), then the wake to deliver with every fire that waits (every
+/// arm takes the whole queue, so a quiet open before it loses nothing);
+/// None when there is nothing to run (a drain, a boot or a permission change with no fire
 /// waiting). A plain wake carries the waiting fires too.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn wake_from_trigger(reason: String, data: Vec<(String, String)>) -> Option<Wake> {
   match classify(&reason, &data) {
-    Trigger::AlarmFired { id, at } => {
-      ore::alarm::fired(&id, at);
-      alarms_waiting()
+    Trigger::Scheduled { id, at } => {
+      ore::wake::fired(&id, at);
+      scheduled_waiting()
     }
-    Trigger::DrainAlarms => alarms_waiting(),
-    Trigger::Boot | Trigger::ExactAlarmChanged => {
-      ore::alarm::rearm();
-      alarms_waiting()
+    Trigger::Drain => scheduled_waiting(),
+    Trigger::Boot | Trigger::ExactWakeChanged => {
+      ore::wake::rearm();
+      scheduled_waiting()
     }
-    Trigger::Plain => Some(Wake { fires: ore::alarm::take_pending(), ..Wake::plain(reason, data) }),
+    // An OS broadcast with the reserved reason is refused like the other
+    // entry points; only the fires that wait ride it.
+    Trigger::Plain if check_reason(&reason).is_err() => {
+      log::warn!("[sol] wake \"{reason}\" refused: the reason is reserved for scheduled wakes");
+      scheduled_waiting()
+    }
+    Trigger::Plain => Some(Wake { fires: ore::wake::take_pending(), ..Wake::plain(reason, data) }),
   }
 }
 
-// The waiting fires as an alarm wake; None with none.
+// The waiting fires as a scheduled wake; None with none.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn alarms_waiting() -> Option<Wake> {
-  let fires = ore::alarm::take_pending();
-  (!fires.is_empty()).then(|| Wake::alarms(fires))
+fn scheduled_waiting() -> Option<Wake> {
+  let fires = ore::wake::take_pending();
+  (!fires.is_empty()).then(|| Wake::scheduled(fires))
 }
 
 /// Which host holds the platform.
@@ -248,7 +265,7 @@ fn gui() -> MutexGuard<'static, GuiState> {
 /// What became of a wake handed to `deliver`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Delivery {
-  /// No host takes it: the caller runs the windowless host. Its alarm
+  /// No host takes it: the caller runs the windowless host. Its wake
   /// fires went back to ore's queue for the run (or the next host).
   NoHost,
   /// The GUI host took it before registering its background entry: it
@@ -295,49 +312,45 @@ pub(crate) fn clear_windowless_engine() {
 }
 
 /// Deliver `wake`: to the GUI host when one holds the process
-/// (`deliver_under_gui`), else to the `--windowless` run's own engine as a
-/// plain `wake` and one plain `alarm` per fire (back to ore's queue when
-/// the entry no longer listens for `alarm`), else `NoHost`, and the
-/// wake's fires go back to ore's queue, so the run the caller starts (or
-/// the next host) delivers them.
+/// (`deliver_under_gui`), else to the `--windowless` run's own engine as
+/// plain `wake` events (its fires back to ore's queue when the entry no
+/// longer listens for `wake`), else `NoHost`, and the wake's fires go back
+/// to ore's queue, so the run the caller starts (or the next host) delivers
+/// them.
 pub(crate) fn deliver(wake: Wake) -> Delivery {
   let wake = match deliver_under_gui(wake) {
     Ok(delivery) => return delivery,
     Err(wake) => wake,
   };
   if let Some(exec) = WINDOWLESS_ENGINE.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-    let Wake { reason, data, fires } = wake;
-    let wake = Wake::plain(reason, data);
-    let fires = Undelivered::new(fires, Keep::Ore);
+    let mut wake = wake;
+    let fires = Undelivered::new(std::mem::take(&mut wake.fires), Keep::Ore);
     exec.exec(move |ctx| {
-      match wake_event(&ctx, &wake) {
-        Ok(event) => flux::emit_event(&ctx, "wake", event),
-        Err(e) => log::error!("[sol] the wake event could not be built: {e}"),
-      }
-      // A run whose entry does not listen for alarms any more leaves its
+      emit_own_event(&ctx, &wake);
+      // A run whose entry does not listen for wakes any more leaves its
       // fires waiting (the guard's drop), never dropped.
-      if flux::has_listeners(&ctx, ALARM_REASON) {
+      if flux::has_listeners(&ctx, WAKE_EVENT) {
         emit_fires(&ctx, fires.fires());
         fires.delivered();
       }
     });
     return Delivery::Windowless;
   }
-  ore::alarm::requeue(wake.fires);
+  ore::wake::requeue(wake.fires);
   Delivery::NoHost
 }
 
-/// The alarm sink (`ore::alarm::on_fire`, set in the prelude): the fires
-/// that wait, as an alarm wake. With no host they stay waiting for the
-/// next one.
-pub(crate) fn alarm_fired() {
-  let fires = ore::alarm::take_pending();
+/// The schedule's sink (`ore::wake::on_fire`, set in the prelude): the
+/// fires that wait, as a scheduled wake. With no host they stay waiting
+/// for the next one.
+pub(crate) fn scheduled_fired() {
+  let fires = ore::wake::take_pending();
   if fires.is_empty() {
     return;
   }
   let count = fires.len();
-  if deliver(Wake::alarms(fires)) == Delivery::NoHost {
-    log::info!("[sol] {count} alarm fires wait for the next host");
+  if deliver(Wake::scheduled(fires)) == Delivery::NoHost {
+    log::info!("[sol] {count} scheduled fires wait for the next host");
   }
 }
 
@@ -351,7 +364,7 @@ pub(crate) fn set_gui_background(background: Option<Background>) {
   match background {
     Some(background) => start_runner(&mut state, background),
     None => {
-      // Their notifications (and alarm fires) reached the GUI's engine, or
+      // Their notifications (and scheduled fires) reached the GUI's engine, or
       // wait in `pending` for its first build: only the run is dropped.
       for wake in state.queue.drain(..) {
         log::info!("[sol] wake \"{}\": this app has no background entry (solidrt.background)", wake.reason);
@@ -372,8 +385,8 @@ pub(crate) fn set_gui_engine(exec: ExecHandle) {
 /// The GUI host's engine `exec`, on its JS thread (`ctx`), once its
 /// entry's top level ran: from now on a wake notifies it, and the wakes
 /// that came while the host had no engine, or before this engine's top
-/// level ended, reach its top-level subscribers now (a plain `wake`, then
-/// one `alarm` per fire). Emitted earlier, into an engine whose entry had
+/// level ended, reach its top-level subscribers now (the wake's own
+/// event, then one per fire). Emitted earlier, into an engine whose entry had
 /// not subscribed yet, they would reach no one.
 pub(crate) fn gui_engine_ready(ctx: &flux::rquickjs::Ctx<'_>, exec: ExecHandle) {
   let pending = {
@@ -385,10 +398,7 @@ pub(crate) fn gui_engine_ready(ctx: &flux::rquickjs::Ctx<'_>, exec: ExecHandle) 
     std::mem::take(&mut state.pending)
   };
   for wake in &pending {
-    match wake_event(ctx, wake) {
-      Ok(event) => flux::emit_event(ctx, "wake", event),
-      Err(e) => log::error!("[sol] the wake event could not be built: {e}"),
-    }
+    emit_own_event(ctx, wake);
     emit_fires(ctx, &wake.fires);
   }
 }
@@ -400,15 +410,15 @@ pub(crate) fn clear_gui_engine() {
 }
 
 /// The GUI host's end: it takes no more wakes (a later one goes the
-/// windowless way and waits for the lease), the alarm fires of the wakes
-/// no engine got go back to ore's queue, and a background run still
+/// windowless way and waits for the lease), the scheduled fires of the
+/// wakes no engine got go back to ore's queue, and a background run still
 /// going is stopped and waited for (bounded by `BACKGROUND_STOP_WAIT`), so
 /// it is gone before the platform is.
 pub(crate) fn end_gui_host() {
   let mut state = gui();
   state.ended = true;
   state.engine = None;
-  // The alarm fires of the wakes no engine got (no run started for a
+  // The scheduled fires of the wakes no engine got (no run started for a
   // queued one, no engine built for a pending one) wait in ore for the
   // next host: a repeated fire beats a lost one. A wake in both lists
   // (queued before the background registration) counts once.
@@ -420,7 +430,7 @@ pub(crate) fn end_gui_host() {
       fires.extend(wake.fires.iter().cloned());
     }
   }
-  ore::alarm::requeue(fires);
+  ore::wake::requeue(fires);
   GUI_BACKGROUND_STOP.store(true, Ordering::Relaxed);
   if state.running {
     let (state, waited) = GUI_IDLE
@@ -439,8 +449,8 @@ pub(crate) fn end_gui_host() {
 /// engine run under the live platform (`windowless_host::run_engine` on a
 /// thread of its own, one at a time, later wakes queued, and the wakes
 /// before the host registered its entry held until it does), plus the live
-/// GUI engine notified with a plain `wake` event and a plain `alarm` per
-/// fire (queued for the next engine build when there is none). The wake
+/// GUI engine notified with plain `wake` events, its own and one per fire
+/// (queued for the next engine build when there is none). The wake
 /// back when no GUI host takes wakes.
 fn deliver_under_gui(wake: Wake) -> Result<Delivery, Wake> {
   if *HOLDER.lock().unwrap_or_else(PoisonError::into_inner) != Some(Holder::Gui) {
@@ -542,7 +552,7 @@ pub(crate) fn take_pending_notifications() -> Vec<Wake> {
 }
 
 /// Notify the test engine just built of the wakes that arrived while the
-/// GUI host had none (plain `wake` and `alarm` events). With no background
+/// GUI host had none (plain `wake` events). With no background
 /// entry the fires ride only this notification, so an engine that ends
 /// before it runs keeps them for the next.
 #[cfg_attr(not(feature = "test"), allow(dead_code))]
@@ -601,15 +611,15 @@ impl Drop for Undelivered {
       Keep::No => {}
       Keep::Gui => {
         if let Err(fires) = hold_for_next_gui_engine(fires) {
-          ore::alarm::requeue(fires);
+          ore::wake::requeue(fires);
         }
       }
-      Keep::Ore => ore::alarm::requeue(fires),
+      Keep::Ore => ore::wake::requeue(fires),
     }
   }
 }
 
-/// Put `fires` in the live GUI host's `pending` as an alarm wake, for its
+/// Put `fires` in the live GUI host's `pending` as a scheduled wake, for its
 /// next engine; the fires back when no GUI host takes wakes. Never called
 /// with the GUI lock held (a closure dropped by a failed send runs this).
 fn hold_for_next_gui_engine(fires: Vec<Fire>) -> Result<(), Vec<Fire>> {
@@ -620,24 +630,20 @@ fn hold_for_next_gui_engine(fires: Vec<Fire>) -> Result<(), Vec<Fire>> {
   if state.ended {
     return Err(fires);
   }
-  state.pending.push(Wake::alarms(fires));
+  state.pending.push(Wake::scheduled(fires));
   Ok(())
 }
 
-/// Emit `wake` into the background entry's engine `exec` on `sol:events`
-/// as `{ reason, data }` (data a plain object of strings), sticky: the one
-/// wake of the run, read at subscribe. Its fires go out once the top level
-/// ran (`windowless_host::run_engine`).
-pub(crate) fn emit_sticky_wake(exec: &ExecHandle, wake: &Wake) {
-  let wake = wake.clone();
-  exec.exec(move |ctx| match wake_event(&ctx, &wake) {
-    Ok(event) => flux::emit_sticky(&ctx, "wake", event),
-    Err(e) => log::error!("[sol] the wake event could not be built: {e}"),
-  });
+/// Emit every event of `wake` into the engine of `ctx`, plain: its own
+/// (a plain wake's), then one per fire. The background entry's engine
+/// gets them once its top level ran (`windowless_host::run_engine`).
+pub(crate) fn emit_wake(ctx: &flux::rquickjs::Ctx<'_>, wake: &Wake) {
+  emit_own_event(ctx, wake);
+  emit_fires(ctx, &wake.fires);
 }
 
-/// Notify the GUI's engine `exec` of `wake`: a plain `wake` (a late
-/// subscriber must not get an old wake), then one plain `alarm` per fire.
+/// Notify the GUI's engine `exec` of `wake`: plain `wake` events (a late
+/// subscriber must not get an old wake), its own and one per fire.
 /// With `keep_fires`, fires the engine never got (it ended first, a
 /// reload) wait in `pending` for the next engine. Called without the GUI
 /// lock held.
@@ -646,27 +652,38 @@ fn notify(exec: &ExecHandle, wake: &Wake, keep_fires: bool) {
   let keep = if keep_fires { Keep::Gui } else { Keep::No };
   let fires = Undelivered::new(std::mem::take(&mut wake.fires), keep);
   exec.exec(move |ctx| {
-    match wake_event(&ctx, &wake) {
-      Ok(event) => flux::emit_event(&ctx, "wake", event),
-      Err(e) => log::error!("[sol] the wake event could not be built: {e}"),
-    }
+    emit_own_event(&ctx, &wake);
     emit_fires(&ctx, fires.fires());
     fires.delivered();
   });
 }
 
-/// Emit one plain `alarm` event per fire, `{ id, at, data }`.
+/// Emit the wake's own event, `{ reason, data }` (data a plain object of
+/// strings), plain; nothing for the fires alone.
+fn emit_own_event(ctx: &flux::rquickjs::Ctx<'_>, wake: &Wake) {
+  if wake.fires_only {
+    return;
+  }
+  match wake_event(ctx, wake) {
+    Ok(event) => flux::emit_event(ctx, WAKE_EVENT, event),
+    Err(e) => log::error!("[sol] the wake event could not be built: {e}"),
+  }
+}
+
+/// Emit one plain `wake` event per fire, `{ reason: "schedule", id, at,
+/// data }`.
 pub(crate) fn emit_fires(ctx: &flux::rquickjs::Ctx<'_>, fires: &[Fire]) {
   for fire in fires {
     match fire_event(ctx, fire) {
-      Ok(event) => flux::emit_event(ctx, ALARM_REASON, event),
-      Err(e) => log::error!("[sol] the alarm event could not be built: {e}"),
+      Ok(event) => flux::emit_event(ctx, WAKE_EVENT, event),
+      Err(e) => log::error!("[sol] the wake event could not be built: {e}"),
     }
   }
 }
 
 fn fire_event<'js>(ctx: &flux::rquickjs::Ctx<'js>, fire: &Fire) -> flux::rquickjs::Result<flux::rquickjs::Object<'js>> {
   let event = flux::rquickjs::Object::new(ctx.clone())?;
+  event.set("reason", SCHEDULE_REASON)?;
   event.set("id", fire.id.as_str())?;
   // Epoch ms stay exact in a double up to 2^53.
   event.set("at", fire.at as f64)?;

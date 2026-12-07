@@ -14,7 +14,7 @@
 /// <reference path="./modules/isolate.d.ts" />
 /// <reference path="./modules/link.d.ts" />
 /// <reference path="./modules/haptics.d.ts" />
-/// <reference path="./modules/alarm.d.ts" />
+/// <reference path="./modules/wake.d.ts" />
 /// <reference path="./modules/test.d.ts" />
 
 // Web-standard globals. The runtime is QuickJS, not a browser or Node, so it
@@ -87,7 +87,7 @@ declare let Flux: {
   /**
    * Whether this device, platform and session provide the named facility
    * now: "link", "dialog", "share", "clipboard-image", "haptics",
-   * "camera", "microphone", "audio", "video-encode" or "alarm". Throws a
+   * "camera", "microphone", "audio", "video-encode" or "wake". Throws a
    * `TypeError` on another name. "unknown" means not settled yet, or only a call can tell. Offer
    * the feature unless it is "unavailable", and handle the call's
    * `NotSupportedError`. The sticky `availability` event on `sol:events`
@@ -96,11 +96,11 @@ declare let Flux: {
   availability(name: string): "available" | "unavailable" | "unknown"
   /**
    * The user's standing answer on the named permission: "camera",
-   * "microphone" or "exact-alarm" (waking the app at the exact time of an
-   * alarm; "granted" or "denied", never "prompt", and asked for by an exact
-   * `setAlarm` from `flux:alarm`). Throws a `TypeError` on another name,
+   * "microphone" or "exact-wake" (waking the app at the exact time of a
+   * scheduled wake; "granted" or "denied", never "prompt", and asked for by an exact
+   * `scheduleWake` from `flux:wake`). Throws a `TypeError` on another name,
    * and on a name the app's project declared it does not use
-   * (`uses.camera: false`; `exact-alarm` is off unless declared): that is
+   * (`uses.camera: false`; `exact-wake` is off unless declared): that is
    * a packaging fact, not a permission state. "granted": an open is
    * expected to stream. "denied": the user refused; an open fails until
    * they allow it in the system settings. "prompt": not answered yet; the

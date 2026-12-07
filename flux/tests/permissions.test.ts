@@ -1,5 +1,5 @@
 // Flux.permission: the user's standing answer on a device permission, in
-// this engine. The names are "camera", "microphone" and "exact-alarm"; the
+// this engine. The names are "camera", "microphone" and "exact-wake"; the
 // state is one of three strings, read live; anything else throws a
 // TypeError. The same shape as Flux.availability.
 import { expect, test } from "flux:test"
@@ -14,8 +14,8 @@ test("the microphone reads one of the three states", () => {
   expect(STATES.includes(Flux.permission("microphone"))).toBe(true)
 })
 
-test("the exact alarm reads one of the three states", () => {
-  expect(STATES.includes(Flux.permission("exact-alarm"))).toBe(true)
+test("the exact wake reads one of the three states", () => {
+  expect(STATES.includes(Flux.permission("exact-wake"))).toBe(true)
 })
 
 test("an unknown name throws a TypeError", () => {

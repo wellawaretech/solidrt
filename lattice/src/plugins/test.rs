@@ -232,6 +232,9 @@ fn wake<'js>(
   data: flux::rquickjs::function::Opt<flux::rquickjs::Object<'js>>,
 ) -> flux::rquickjs::Result<bool> {
   stepper(&ctx, "wake()")?;
+  if let Err(e) = crate::wake::check_reason(&reason) {
+    return Err(flux::rquickjs::Exception::throw_type(&ctx, &format!("wake(): {e}")));
+  }
   let mut pairs = Vec::new();
   if let Some(data) = data.0 {
     for entry in data.props::<String, flux::rquickjs::Coerced<String>>() {

@@ -11,8 +11,8 @@ import android.os.SystemClock;
 // app's background entry runs with no window (SolidRTWindowless), and the
 // broadcast stays open (goAsync) until that run ends, within the budget
 // counted from this receipt. A broadcast that needs no run (a boot with no
-// alarm fire waiting) ends at once. A broadcast that arrives while a run
-// goes is refused (SolidRTWindowless's class comment). SolidRTAlarmReceiver
+// scheduled fire waiting) ends at once. A broadcast that arrives while a run
+// goes is refused (SolidRTWindowless's class comment). SolidRTWakeReceiver
 // shares this body for the OS's own broadcasts.
 public class SolidRTReceiver extends BroadcastReceiver {
     // What a refused broadcast answers its sender.

@@ -1,13 +1,13 @@
-//! `flux:alarm`: `setAlarm`, `clearAlarm` and `listAlarms`, a thin
-//! marshalling layer over `ore::alarm`'s `Session`, the session this
+//! `flux:wake`: `scheduleWake`, `cancelWake` and `scheduledWakes`, a thin
+//! marshalling layer over `ore::wake`'s `Session`, the session this
 //! engine keeps. ore owns the schedule, its file and the platform arm;
 //! this validates the arguments, reads the project's declarations (an
-//! excluded `alarm` refuses every call, an excluded `exact-alarm` never
+//! excluded `wake` refuses every call, an excluded `exact-wake` never
 //! asks for exact) and turns a record into a frozen object. A set holds
-//! the engine as work in flight until the alarm is stored and armed, so
+//! the engine as work in flight until the wake is stored and armed, so
 //! `settle` waits on that. An exact set whose permission is asked for
-//! resolves later, at the user's answer (`ore::alarm::set`), without a
-//! hold: the alarm is safe, stored and armed inexact, and an engine that
+//! resolves later, at the user's answer (`ore::wake::set`), without a
+//! hold: the wake is safe, stored and armed inexact, and an engine that
 //! ends first (a background run going idle) leaves that promise unsettled
 //! rather than wait on the user. A session
 //! set to record only arms nothing and writes nothing, as a test host's
@@ -16,9 +16,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use ore::alarm::{Alarm, AlarmError, Record, Session};
 use ore::availability::{Availability, Facility};
 use ore::permission::Permission;
+use ore::wake::{Record, ScheduledWake, Session, WakeError};
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promised;
 use rquickjs::{Ctx, Exception, Function, IntoJs, JsLifetime, Object, Value};
@@ -27,22 +27,22 @@ use tokio::sync::oneshot;
 use crate::plugins::js_error::named_error;
 
 #[derive(Clone, JsLifetime)]
-struct AlarmState(#[qjs(skip_trace)] Arc<Session>);
+struct WakeState(#[qjs(skip_trace)] Arc<Session>);
 
-/// Store the alarm session in userdata. Runs at engine init, before any
+/// Store the wake session in userdata. Runs at engine init, before any
 /// module import.
 pub(crate) fn store_state(ctx: &Ctx<'_>) {
-  ctx.store_userdata(AlarmState(Session::new())).expect("store alarm state");
+  ctx.store_userdata(WakeState(Session::new())).expect("store wake state");
 }
 
-/// This engine's alarm session, for the embedder's test verb and control
+/// This engine's wake session, for the embedder's test verb and control
 /// surface.
 pub fn session(ctx: &Ctx<'_>) -> Option<Arc<Session>> {
-  ctx.userdata::<AlarmState>().map(|s| s.0.clone())
+  ctx.userdata::<WakeState>().map(|s| s.0.clone())
 }
 
 /// Never reach the platform or the schedule file in this engine: the
-/// alarms live in the session, armed nowhere (a test host's engine, a
+/// wakes live in the session, armed nowhere (a test host's engine, a
 /// render). Every call then works, so the engine reports the facility
 /// available in this session whatever the platform has.
 pub fn set_record_only(ctx: &Ctx<'_>) {
@@ -53,45 +53,45 @@ pub fn set_record_only(ctx: &Ctx<'_>) {
     return;
   }
   session.set_record_only();
-  crate::availability::set_override(ctx, Facility::Alarm, Availability::Available);
+  crate::availability::set_override(ctx, Facility::Wake, Availability::Available);
 }
 
-/// The `flux:alarm` module.
-pub struct AlarmModule;
+/// The `flux:wake` module.
+pub struct WakeModule;
 
-impl ModuleDef for AlarmModule {
+impl ModuleDef for WakeModule {
   fn declare<'js>(decl: &Declarations<'js>) -> rquickjs::Result<()> {
-    decl.declare("setAlarm")?;
-    decl.declare("clearAlarm")?;
-    decl.declare("listAlarms")?;
+    decl.declare("scheduleWake")?;
+    decl.declare("cancelWake")?;
+    decl.declare("scheduledWakes")?;
     Ok(())
   }
 
   fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
-    exports.export("setAlarm", Function::new(ctx.clone(), set_alarm)?)?;
-    exports.export("clearAlarm", Function::new(ctx.clone(), clear_alarm)?)?;
-    exports.export("listAlarms", Function::new(ctx.clone(), list_alarms)?)?;
+    exports.export("scheduleWake", Function::new(ctx.clone(), schedule_wake)?)?;
+    exports.export("cancelWake", Function::new(ctx.clone(), cancel_wake)?)?;
+    exports.export("scheduledWakes", Function::new(ctx.clone(), scheduled_wakes)?)?;
     Ok(())
   }
 }
 
 /// The session, or the refusal of `api`: the project declared it does not
-/// use alarms (`NotSupportedError`, as where the platform has none), or
+/// use wakes (`NotSupportedError`, as where the platform has none), or
 /// the engine keeps no session.
 fn usable_session(ctx: &Ctx<'_>, api: &str) -> rquickjs::Result<Arc<Session>> {
-  if crate::capability_excluded(ctx, Facility::Alarm.name()) {
-    return Err(ctx.throw(named_error(ctx, "NotSupportedError", &format!("{api}: the project does not use alarm"))?));
+  if crate::capability_excluded(ctx, Facility::Wake.name()) {
+    return Err(ctx.throw(named_error(ctx, "NotSupportedError", &format!("{api}: the project does not use wake"))?));
   }
-  session(ctx).ok_or_else(|| Exception::throw_message(ctx, &format!("{api}: no alarm session in this engine")))
+  session(ctx).ok_or_else(|| Exception::throw_message(ctx, &format!("{api}: no wake session in this engine")))
 }
 
 /// The id argument: a non-empty string.
 fn id_of(ctx: &Ctx<'_>, id: Value<'_>, api: &str) -> rquickjs::Result<String> {
   let Some(id) = id.as_string().map(|s| s.to_string()).transpose()? else {
-    return Err(Exception::throw_type(ctx, &format!("{api}: pass the alarm id as a string")));
+    return Err(Exception::throw_type(ctx, &format!("{api}: pass the wake id as a string")));
   };
   if id.is_empty() {
-    return Err(Exception::throw_type(ctx, &format!("{api}: the alarm id must not be empty")));
+    return Err(Exception::throw_type(ctx, &format!("{api}: the wake id must not be empty")));
   }
   Ok(id)
 }
@@ -109,11 +109,11 @@ fn whole_ms(value: f64) -> Option<i64> {
   (value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER).then_some(value as i64)
 }
 
-/// The alarm `id` and `options` name: `at` a whole number of epoch ms not
+/// The wake `id` and `options` name: `at` a whole number of epoch ms not
 /// before the epoch, `every` a whole number of ms above zero, `data` a
 /// string, `exact` a boolean.
-fn alarm_of<'js>(ctx: &Ctx<'js>, id: String, options: Value<'js>) -> rquickjs::Result<Alarm> {
-  const API: &str = "setAlarm";
+fn wake_of<'js>(ctx: &Ctx<'js>, id: String, options: Value<'js>) -> rquickjs::Result<ScheduledWake> {
+  const API: &str = "scheduleWake";
   let Some(options) = options.as_object() else {
     return Err(Exception::throw_type(
       ctx,
@@ -145,51 +145,51 @@ fn alarm_of<'js>(ctx: &Ctx<'js>, id: String, options: Value<'js>) -> rquickjs::R
       None => return Err(Exception::throw_type(ctx, &format!("{API}: exact must be true or false"))),
     },
   };
-  // A project that does not declare exact-alarm has no such permission to
-  // ask for: the alarm is set inexact, as the record then says.
-  let exact = exact && !crate::capability_excluded(ctx, Permission::ExactAlarm.name());
-  Ok(Alarm { id, at, every, data, exact })
+  // A project that does not declare exact-wake has no such permission to
+  // ask for: the wake is set inexact, as the record then says.
+  let exact = exact && !crate::capability_excluded(ctx, Permission::ExactWake.name());
+  Ok(ScheduledWake { id, at, every, data, exact })
 }
 
-/// `setAlarm(id, options)`: set (or replace) the alarm `id`; resolves with
+/// `scheduleWake(id, options)`: set (or replace) the wake `id`; resolves with
 /// its record.
-fn set_alarm<'js>(
+fn schedule_wake<'js>(
   ctx: Ctx<'js>,
   id: Value<'js>,
   options: Value<'js>,
 ) -> rquickjs::Result<Promised<impl Future<Output = Answered<RecordJs>>>> {
-  const API: &str = "setAlarm";
+  const API: &str = "scheduleWake";
   let id = id_of(&ctx, id, API)?;
-  let alarm = alarm_of(&ctx, id, options)?;
+  let wake = wake_of(&ctx, id, options)?;
   let session = usable_session(&ctx, API)?;
   let hold = crate::pending::PendingOps::of(&ctx).in_flight(API);
   let (tx, rx) = oneshot::channel();
   session.set(
-    alarm,
+    wake,
     Box::new(move || drop(hold)),
     Box::new(move |answer| {
       tx.send(answer).ok();
     }),
   );
   Ok(Promised(async move {
-    let answer = rx.await.unwrap_or_else(|_| Err(AlarmError::Failed("the platform did not answer".to_string())));
+    let answer = rx.await.unwrap_or_else(|_| Err(WakeError::Failed("the platform did not answer".to_string())));
     Answered(API, answer.map(RecordJs))
   }))
 }
 
-/// `clearAlarm(id)`: remove the alarm `id`; resolves true when there was
+/// `cancelWake(id)`: remove the wake `id`; resolves true when there was
 /// one.
-fn clear_alarm<'js>(ctx: Ctx<'js>, id: Value<'js>) -> rquickjs::Result<Promised<impl Future<Output = Answered<bool>>>> {
-  const API: &str = "clearAlarm";
+fn cancel_wake<'js>(ctx: Ctx<'js>, id: Value<'js>) -> rquickjs::Result<Promised<impl Future<Output = Answered<bool>>>> {
+  const API: &str = "cancelWake";
   let id = id_of(&ctx, id, API)?;
   let session = usable_session(&ctx, API)?;
   let answer = session.clear(&id);
   Ok(Promised(async move { Answered(API, answer) }))
 }
 
-/// `listAlarms()`: every alarm's record, in the order they were first set.
-fn list_alarms(ctx: Ctx<'_>) -> rquickjs::Result<Promised<impl Future<Output = Answered<Vec<RecordJs>>>>> {
-  const API: &str = "listAlarms";
+/// `scheduledWakes()`: every wake's record, in the order they were first set.
+fn scheduled_wakes(ctx: Ctx<'_>) -> rquickjs::Result<Promised<impl Future<Output = Answered<Vec<RecordJs>>>>> {
+  const API: &str = "scheduledWakes";
   let session = usable_session(&ctx, API)?;
   let answer = session.list().map(|records| records.into_iter().map(RecordJs).collect());
   Ok(Promised(async move { Answered(API, answer) }))
@@ -201,15 +201,15 @@ struct RecordJs(Record);
 
 impl<'js> IntoJs<'js> for RecordJs {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-    let Record { alarm, armed_exact, missed } = self.0;
+    let Record { wake, armed_exact, missed } = self.0;
     let record = Object::new(ctx.clone())?;
-    record.set("id", alarm.id)?;
+    record.set("id", wake.id)?;
     // Epoch ms stay exact in a double up to 2^53.
-    record.set("at", alarm.at as f64)?;
-    if let Some(every) = alarm.every {
+    record.set("at", wake.at as f64)?;
+    if let Some(every) = wake.every {
       record.set("every", every as f64)?;
     }
-    record.set("data", alarm.data)?;
+    record.set("data", wake.data)?;
     record.set("exact", armed_exact)?;
     record.set("missed", missed)?;
     let object: Object = ctx.globals().get("Object")?;
@@ -221,18 +221,18 @@ impl<'js> IntoJs<'js> for RecordJs {
 
 /// A settled call of `api`: its value, or a rejection named for why it
 /// did not work.
-struct Answered<T>(&'static str, Result<T, AlarmError>);
+struct Answered<T>(&'static str, Result<T, WakeError>);
 
 impl<'js, T: IntoJs<'js>> IntoJs<'js> for Answered<T> {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     let Answered(api, answer) = self;
     match answer {
       Ok(value) => value.into_js(ctx),
-      Err(error @ AlarmError::Unavailable) => {
+      Err(error @ WakeError::Unavailable) => {
         Err(ctx.throw(named_error(ctx, "NotSupportedError", &format!("{api}: {error}"))?))
       }
-      Err(AlarmError::Invalid(message)) => Err(Exception::throw_type(ctx, &format!("{api}: {message}"))),
-      Err(error @ (AlarmError::NotOpen | AlarmError::Failed(_))) => {
+      Err(WakeError::Invalid(message)) => Err(Exception::throw_type(ctx, &format!("{api}: {message}"))),
+      Err(error @ (WakeError::NotOpen | WakeError::Failed(_))) => {
         Err(Exception::throw_message(ctx, &format!("{api}: {error}")))
       }
     }

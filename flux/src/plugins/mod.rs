@@ -159,8 +159,8 @@ pub(crate) async fn init_context(
   resolver.add_module("flux:haptics");
   loader.add_module("flux:haptics", crate::ore_plugins::haptics::HapticsModule);
 
-  resolver.add_module("flux:alarm");
-  loader.add_module("flux:alarm", crate::ore_plugins::alarm::AlarmModule);
+  resolver.add_module("flux:wake");
+  loader.add_module("flux:wake", crate::ore_plugins::wake::WakeModule);
 
   #[cfg(feature = "test")]
   {
@@ -195,7 +195,7 @@ pub(crate) async fn init_context(
       ctx.store_userdata(CapabilityRegistry::seeded()).expect("store capability registry");
       crate::ore_plugins::link::store_state(&ctx);
       crate::ore_plugins::haptics::store_state(&ctx);
-      crate::ore_plugins::alarm::store_state(&ctx);
+      crate::ore_plugins::wake::store_state(&ctx);
       crate::standards_plugins::share::store_state(&ctx);
       crate::ore_plugins::availability::store_state(&ctx);
       crate::ore_plugins::permission::store_state(&ctx);

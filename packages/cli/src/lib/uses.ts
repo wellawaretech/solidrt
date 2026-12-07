@@ -3,7 +3,7 @@
 //
 //   "solidrt": {
 //     "uses": { "camera": true, "microphone": true, "haptics": true, "internet": true,
-//               "alarm": true, "exact-alarm": false }
+//               "wake": true, "exact-wake": false }
 //   }
 //
 // Each packer maps a name to its platform's own declaration (an Android
@@ -21,7 +21,7 @@
 // testable on flux (tests/project-uses.test.ts).
 
 /** The declaration vocabulary; an unknown name fails. */
-export const USES = ["camera", "microphone", "haptics", "internet", "alarm", "exact-alarm"] as const
+export const USES = ["camera", "microphone", "haptics", "internet", "wake", "exact-wake"] as const
 export type Use = (typeof USES)[number]
 
 /**
@@ -29,7 +29,7 @@ export type Use = (typeof USES)[number]
  * store reviews, or one a platform denies by default, never lands in an app
  * that did not ask for it.
  */
-export const DEFAULT_OFF: readonly Use[] = ["exact-alarm"]
+export const DEFAULT_OFF: readonly Use[] = ["exact-wake"]
 
 /** The `uses` map: a name to true/false; an absent name takes its default. */
 export type UsesMap = Partial<Record<Use, boolean>>

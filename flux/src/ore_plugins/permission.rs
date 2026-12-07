@@ -7,11 +7,11 @@
 //! ore change, and by a test's override.
 //!
 //! The contract (packages/flux-types/index.d.ts): the names are "camera",
-//! "microphone" and "exact-alarm", the state is "granted", "denied" or
+//! "microphone" and "exact-wake", the state is "granted", "denied" or
 //! "prompt". Any other name, and a name the app's project declared it does
 //! not use (`crate::capability_excluded`), throws a `TypeError`. There is
-//! no request call: an open is the request (for the exact alarm, an exact
-//! `setAlarm`).
+//! no request call: an open is the request (for the exact wake, an exact
+//! `scheduleWake`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ pub fn snapshot(ctx: &Ctx<'_>) -> Vec<(&'static str, &'static str)> {
   Permission::ALL.iter().map(|permission| (permission.name(), of(ctx, *permission).name())).collect()
 }
 
-/// The permission named `name` ("camera", "microphone", "exact-alarm"), or
+/// The permission named `name` ("camera", "microphone", "exact-wake"), or
 /// None.
 pub fn permission_named(name: &str) -> Option<Permission> {
   Permission::ALL.iter().copied().find(|permission| permission.name() == name)

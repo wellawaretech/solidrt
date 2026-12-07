@@ -54,10 +54,10 @@ The architecture of an area and the decisions behind it, kept current. Read befo
   capabilities; the main loop's split along the existing SDL pump, the facts
   that constrain it (SDL's thread rules, its activity-bound Android helpers,
   the headless link cost), the test set of platform features an app platform
-  needs (push, alarms, background sync, secure storage, printing and more),
-  the alternatives rejected, and the landing zone that makes new work land
-  right before any existing code moves. Read before placing any platform or OS
-  feature.
+  needs (push, scheduled wakes, background sync, secure storage, printing and
+  more), the alternatives rejected, and the landing zone that makes new work
+  land right before any existing code moves. Read before placing any platform
+  or OS feature.
 - **[Gaussian splats](design/splats.md)** [2026-10-18]
   The splat viewer in one place - the .sol3s bake and its chunked 16-bit
   record, the data textures and the one-texel vertex decode, the packed depth
@@ -95,13 +95,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   unloaded (HLOD), streaming sources beyond cameras, and the handler lifecycle
   (load, abort, sliced build, unload, retain, state) in core so a 2d
   population handler is the same machinery one dimension down.
-- **[Alarms: wake the app at a time](plans/alarms.md)** [2026-12-07]
-  "ore::alarm (a pure schedule core with a file, an Android arm over
-  AlarmManager, a desktop timer arm), one pending-fires queue every host
-  drains, a generalized wake with fires, the Android intent mapping (ALARM,
-  BOOT_COMPLETED, exact-permission change) on a second non-exported receiver,
-  flux:alarm, exact alarms through ore::permission, and the pack's uses
-  patching extended with alarm and exact-alarm."
 - **[Report what an app can use as states, not as one yes/no list](plans/capability-states.md)** [2026-11-13]
   Flux.capabilities is a flat list of names fixed for the process, so it
   cannot say "not known yet", "only a call can tell", "the user has not
@@ -124,6 +117,13 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
+- **[Scheduled wakes: run the app at a time](plans/scheduled-wakes.md)** [2026-12-07]
+  "ore::wake (a pure schedule core with a file, an Android arm over
+  AlarmManager, a desktop timer arm), one pending-fires queue every host
+  drains, a generalized wake with fires, the Android intent mapping (WAKE,
+  BOOT_COMPLETED, exact-permission change) on a second non-exported receiver,
+  flux:wake, exact wakes through ore::permission, and the pack's uses patching
+  extended with wake and exact-wake."
 - **[Spatial audio - emitter and listener nodes on the spatial core](plans/spatial-audio-emitters.md)** [2026-08-30]
   A playback bound to a spatial node (or a fixed position) and heard by a
   listener (a node, or a target's view - the camera), the core writing its
@@ -725,6 +725,13 @@ Shaped, not started.
   the Babel plugin, but it only lowers JSX, so adopting it means finding new
   homes for TypeScript stripping and the binary/text import inlining that live
   in our Babel pipeline.
+- **["flux:notify: what the OS shows the user"](backlog/notify.md)** [2026-12-07]
+  "Local notifications at a time, the user-facing alarm clock (AlarmKit on iOS
+  26, the alarm-clock API with a full-screen notification on Android),
+  displayed push, with the permission, channels, sounds and actions, and the
+  hand-off to flux:wake when the user acts. The other half of the split made
+  2026-12-07: flux:wake is the OS running the app's code, flux:notify is the
+  OS presenting something to the person."
 - **[A throwing onFrame callback needs a dev-mode banner, not just a log line](backlog/onframe-throw-dev-banner.md)** [2026-09-07]
   A throw inside an onFrame callback is caught, logged and repeated every
   frame while the app keeps presenting partial frames, so on screen it reads

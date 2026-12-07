@@ -230,9 +230,9 @@ pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
 /// The Android windowless entry, what `SolidRTWindowless.nativeRun` runs
 /// (see `android_entry!`) on its own thread, after `SDL.setupJNI()`: the
 /// receiver's application context and `SolidRTContext.class` published
-/// for ore, the alarm schedule opened and told what the trigger means
+/// for ore, the schedule of wakes opened and told what the trigger means
 /// (`wake::wake_from_trigger`: a fire recorded, a repeat re-armed, the
-/// alarms re-armed at a boot), then the packed payload's background entry
+/// scheduled wakes re-armed at a boot), then the packed payload's background entry
 /// run for the wake (`reason`, the intent's action; `keys` and `values`,
 /// its extras) within `deadline_ms`. The schedule work comes before the
 /// "no background entry" exit, so an app without one still re-arms. The
@@ -267,7 +267,7 @@ pub fn android_windowless(
     log::error!("[sol] {PACKED_PAYLOAD_ASSET} is not a SolidRT app pack; nothing to run for wake \"{reason}\"");
     return NO_BACKGROUND_EXIT;
   };
-  crate::storage::open_alarms();
+  crate::storage::open_schedule();
   let Some(wake) = crate::wake::wake_from_trigger(reason.clone(), data) else {
     // The receiver's deliver answered this trigger already; reached only
     // when a run took the fires in between.
@@ -277,7 +277,7 @@ pub fn android_windowless(
   let Some(entry) = payload.background else {
     log::info!("[sol] no background entry in this app; nothing to run for wake \"{}\"", wake.reason);
     // The fires wait for the window's next start.
-    ore::alarm::requeue(wake.fires);
+    ore::wake::requeue(wake.fires);
     return NO_BACKGROUND_EXIT;
   };
   forge::fs::set_assets_base(Some(payload.base));
@@ -408,7 +408,11 @@ impl WindowlessFlags {
   pub(crate) fn take(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, String> {
     match arg {
       "--windowless" => self.on = true,
-      "--wake" => self.reason = Some(args.next().ok_or("--wake requires a reason")?),
+      "--wake" => {
+        let reason = args.next().ok_or("--wake requires a reason")?;
+        crate::wake::check_reason(&reason).map_err(|e| format!("--wake: {e}"))?;
+        self.reason = Some(reason);
+      }
       "--wake-data" => {
         let pair = args.next().ok_or("--wake-data requires a key=value pair")?;
         let (key, value) = pair.split_once('=').ok_or("--wake-data must be in key=value format")?;

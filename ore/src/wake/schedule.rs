@@ -1,13 +1,13 @@
-//! The alarm schedule as data: the records, the fires that wait for a
+//! The wake schedule as data: the records, the fires that wait for a
 //! host, the repeat arithmetic and the file format. No platform, no I/O,
-//! no statics: `crate::alarm` owns the process schedule and its file.
+//! no statics: `crate::wake` owns the process schedule and its file.
 
 use serde::{Deserialize, Serialize};
 
-/// An alarm as the app sets it: `at` in epoch ms, `every` the repeat in
+/// A wake as the app sets it: `at` in epoch ms, `every` the repeat in
 /// ms (from the previous `at`), `data` the app's string, `exact` as asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Alarm {
+pub struct ScheduledWake {
   pub id: String,
   pub at: i64,
   pub every: Option<i64>,
@@ -15,7 +15,7 @@ pub struct Alarm {
   pub exact: bool,
 }
 
-/// One fire of an alarm, with the `at` it was due at (a missed fire keeps
+/// One fire of a wake, with the `at` it was due at (a missed fire keeps
 /// its original `at`, so the app can tell).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fire {
@@ -24,11 +24,11 @@ pub struct Fire {
   pub data: String,
 }
 
-/// What the app reads back: the alarm, what the arm got, and whether its
+/// What the app reads back: the wake, what the arm got, and whether its
 /// fire waits for a host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
-  pub alarm: Alarm,
+  pub wake: ScheduledWake,
   pub armed_exact: bool,
   pub missed: bool,
 }
@@ -40,10 +40,10 @@ pub(crate) struct Schedule {
   pending: Vec<Fire>,
 }
 
-/// One record: the alarm and whether the platform armed it exact.
+/// One record: the wake and whether the platform armed it exact.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Stored {
-  pub(crate) alarm: Alarm,
+  pub(crate) wake: ScheduledWake,
   pub(crate) armed_exact: bool,
 }
 
@@ -55,9 +55,9 @@ impl Schedule {
   pub(crate) fn decode(json: &str) -> Result<Schedule, String> {
     let schedule: Schedule = serde_json::from_str(json).map_err(|e| e.to_string())?;
     for stored in &schedule.records {
-      let alarm = &stored.alarm;
-      if alarm.id.is_empty() || alarm.at < 0 || alarm.every.is_some_and(|every| every <= 0) {
-        return Err(format!("the record {:?} is not a valid alarm", alarm.id));
+      let wake = &stored.wake;
+      if wake.id.is_empty() || wake.at < 0 || wake.every.is_some_and(|every| every <= 0) {
+        return Err(format!("the record {:?} is not a valid wake", wake.id));
       }
     }
     Ok(schedule)
@@ -68,12 +68,12 @@ impl Schedule {
     serde_json::to_string(self).expect("a schedule of strings, integers and booleans encodes")
   }
 
-  /// Replace the record with the alarm's id, or insert it; returns the
-  /// slot's previous alarm (to cancel on the platform).
-  pub(crate) fn set(&mut self, alarm: Alarm, armed_exact: bool) -> Option<Alarm> {
-    let stored = Stored { alarm, armed_exact };
-    match self.records.iter_mut().find(|slot| slot.alarm.id == stored.alarm.id) {
-      Some(slot) => Some(std::mem::replace(slot, stored).alarm),
+  /// Replace the record with the wake's id, or insert it; returns the
+  /// slot's previous wake (to cancel on the platform).
+  pub(crate) fn set(&mut self, wake: ScheduledWake, armed_exact: bool) -> Option<ScheduledWake> {
+    let stored = Stored { wake, armed_exact };
+    match self.records.iter_mut().find(|slot| slot.wake.id == stored.wake.id) {
+      Some(slot) => Some(std::mem::replace(slot, stored).wake),
       None => {
         self.records.push(stored);
         None
@@ -81,15 +81,15 @@ impl Schedule {
     }
   }
 
-  /// Remove the record `id`; returns its alarm.
-  pub(crate) fn clear(&mut self, id: &str) -> Option<Alarm> {
-    let index = self.records.iter().position(|slot| slot.alarm.id == id)?;
-    Some(self.records.remove(index).alarm)
+  /// Remove the record `id`; returns its wake.
+  pub(crate) fn clear(&mut self, id: &str) -> Option<ScheduledWake> {
+    let index = self.records.iter().position(|slot| slot.wake.id == id)?;
+    Some(self.records.remove(index).wake)
   }
 
   /// The record `id`, as stored.
   pub(crate) fn get(&self, id: &str) -> Option<&Stored> {
-    self.records.iter().find(|slot| slot.alarm.id == id)
+    self.records.iter().find(|slot| slot.wake.id == id)
   }
 
   /// The record `id` as the app reads it.
@@ -105,37 +105,37 @@ impl Schedule {
 
   fn record_of(&self, stored: &Stored) -> Record {
     Record {
-      alarm: stored.alarm.clone(),
+      wake: stored.wake.clone(),
       armed_exact: stored.armed_exact,
-      missed: self.pending.iter().any(|fire| fire.id == stored.alarm.id),
+      missed: self.pending.iter().any(|fire| fire.id == stored.wake.id),
     }
   }
 
-  /// The alarms of every record, to arm on the platform.
-  pub(crate) fn alarms(&self) -> Vec<Alarm> {
-    self.records.iter().map(|stored| stored.alarm.clone()).collect()
+  /// The wakes of every record, to arm on the platform.
+  pub(crate) fn wakes(&self) -> Vec<ScheduledWake> {
+    self.records.iter().map(|stored| stored.wake.clone()).collect()
   }
 
   /// Note what the platform armed for `id`.
   pub(crate) fn note_armed(&mut self, id: &str, armed_exact: bool) {
-    if let Some(slot) = self.records.iter_mut().find(|slot| slot.alarm.id == id) {
+    if let Some(slot) = self.records.iter_mut().find(|slot| slot.wake.id == id) {
       slot.armed_exact = armed_exact;
     }
   }
 
   /// `id` fired: when its record is due at `now`, push the fire with the
   /// record's `at`, then advance a repeat to its next `at` or remove a
-  /// once alarm. Returns the advanced repeat, to re-arm. A record not due
+  /// once wake. Returns the advanced repeat, to re-arm. A record not due
   /// (fired already, re-set, cleared) changes nothing, so a second report
   /// of one fire is no second fire.
-  pub(crate) fn fired(&mut self, id: &str, now: i64) -> Option<Alarm> {
-    let index = self.records.iter().position(|slot| slot.alarm.id == id && slot.alarm.at <= now)?;
-    let alarm = self.records[index].alarm.clone();
-    self.pending.push(Fire { id: alarm.id.clone(), at: alarm.at, data: alarm.data.clone() });
-    match alarm.every {
+  pub(crate) fn fired(&mut self, id: &str, now: i64) -> Option<ScheduledWake> {
+    let index = self.records.iter().position(|slot| slot.wake.id == id && slot.wake.at <= now)?;
+    let wake = self.records[index].wake.clone();
+    self.pending.push(Fire { id: wake.id.clone(), at: wake.at, data: wake.data.clone() });
+    match wake.every {
       Some(every) => {
-        let slot = &mut self.records[index].alarm;
-        slot.at = next_at(alarm.at, every, now);
+        let slot = &mut self.records[index].wake;
+        slot.at = next_at(wake.at, every, now);
         Some(slot.clone())
       }
       None => {
@@ -147,15 +147,15 @@ impl Schedule {
 
   /// Every record due at `now` fires once (`fired`); returns the advanced
   /// repeats, to re-arm.
-  pub(crate) fn fire_due(&mut self, now: i64) -> Vec<Alarm> {
+  pub(crate) fn fire_due(&mut self, now: i64) -> Vec<ScheduledWake> {
     let due: Vec<String> =
-      self.records.iter().filter(|slot| slot.alarm.at <= now).map(|slot| slot.alarm.id.clone()).collect();
+      self.records.iter().filter(|slot| slot.wake.at <= now).map(|slot| slot.wake.id.clone()).collect();
     due.iter().filter_map(|id| self.fired(id, now)).collect()
   }
 
   /// The earliest `at` of any record.
   pub(crate) fn next_due(&self) -> Option<i64> {
-    self.records.iter().map(|slot| slot.alarm.at).min()
+    self.records.iter().map(|slot| slot.wake.at).min()
   }
 
   /// The fires that wait, oldest first, taken.

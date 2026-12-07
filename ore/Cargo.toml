@@ -97,7 +97,7 @@ log = { workspace = true }
 # The single-instance link listener (src/link/instance.rs): a Unix domain
 # socket or a named pipe, served on the host's runtime.
 tokio = { workspace = true, features = ["io-util"] }
-# The alarm schedule file (src/alarm/schedule.rs): records and pending
+# The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
 serde = { version = "=1.0.229", features = ["derive"] }

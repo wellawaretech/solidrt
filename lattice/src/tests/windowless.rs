@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::entry::{WindowlessFlags, COMMAND_LINE_WAKE};
-use ore::alarm::Fire;
+use ore::wake::Fire;
 
 use crate::wake::{self, Holder, Wake};
 use crate::windowless_host::{run_engine, WindowlessOutcome, WindowlessRun};
@@ -104,32 +104,51 @@ fn a_late_wake_subscriber_holds_the_run_to_its_deadline() {
 }
 
 #[test]
-fn fires_reach_top_level_alarm_listeners_and_the_run_ends() {
-  // Each fire arrives once, after the wake, with its id, at and data; the
-  // entry exits on the second.
+fn every_wake_of_the_run_reaches_top_level_listeners_and_the_run_ends() {
+  // A plain wake with two fires: its own event first, then one per fire,
+  // each with its id, at and data; the entry exits on the third.
+  let mut with_fires = wake();
+  with_fires.fires = vec![fire("first", 1000), fire("second", 2000)];
   let (outcome, _) = run_with(
     r#"
     import { on } from "sol:events"
     import { exit } from "sol:app"
     let seen = []
-    let woke = false
-    on("wake", (wake) => { woke = wake.reason === "alarm" && wake.data.id === "first" && wake.data.at === "1000" })
-    on("alarm", (fire) => {
-      seen.push(`${fire.id}@${fire.at}:${fire.data}`)
-      if (seen.length === 2) {
-        if (woke && seen.join(",") === "first@1000:first-data,second@2000:second-data") exit()
-        else throw new Error(`unexpected fires: ${woke} ${seen.join(",")}`)
+    on("wake", (wake) => {
+      seen.push(wake.id !== undefined ? `${wake.reason}:${wake.id}@${wake.at}:${wake.data}` : `${wake.reason}:${wake.data.note}`)
+      if (seen.length === 3) {
+        if (seen.join(",") === "test:hello,schedule:first@1000:first-data,schedule:second@2000:second-data") exit()
+        else throw new Error(`unexpected wakes: ${seen.join(",")}`)
       }
     })
     "#,
-    Wake::alarms(vec![fire("first", 1000), fire("second", 2000)]),
+    with_fires,
     false,
   );
   assert_eq!(outcome, WindowlessOutcome::Exited);
 }
 
 #[test]
-fn a_mid_run_fire_reaches_a_late_alarm_subscriber() {
+fn a_scheduled_wake_alone_is_one_event_per_fire() {
+  let (outcome, _) = run_with(
+    r#"
+    import { on } from "sol:events"
+    import { exit } from "sol:app"
+    let seen = []
+    on("wake", (wake) => {
+      if (wake.reason !== "schedule") throw new Error(`unexpected reason ${wake.reason}`)
+      seen.push(wake.id)
+      if (seen.join(",") === "only") exit()
+    })
+    "#,
+    Wake::scheduled(vec![fire("only", 1000)]),
+    false,
+  );
+  assert_eq!(outcome, WindowlessOutcome::Exited);
+}
+
+#[test]
+fn a_mid_run_fire_reaches_a_late_wake_subscriber() {
   // How often the test fires again until the late subscriber takes one: a
   // fire before the engine is registered finds no host, one before the
   // subscription goes back to the queue.
@@ -146,7 +165,7 @@ fn a_mid_run_fire_reaches_a_late_alarm_subscriber() {
       let until = Instant::now() + TEST_DEADLINE;
       let mut reached = false;
       while !done.load(Ordering::Relaxed) && Instant::now() < until {
-        reached |= wake::deliver(Wake::alarms(vec![fire("late", 1000)])) == wake::Delivery::Windowless;
+        reached |= wake::deliver(Wake::scheduled(vec![fire("late", 1000)])) == wake::Delivery::Windowless;
         std::thread::sleep(FIRE_EVERY);
       }
       reached
@@ -156,7 +175,7 @@ fn a_mid_run_fire_reaches_a_late_alarm_subscriber() {
     r#"
     import { on } from "sol:events"
     import { exit } from "sol:app"
-    setTimeout(() => on("alarm", (fire) => { if (fire.id === "late") exit() }), 0)
+    setTimeout(() => on("wake", (wake) => { if (wake.id === "late") exit() }), 0)
     "#,
     wake(),
     true,
@@ -175,16 +194,16 @@ fn a_run_cut_before_its_top_level_ended_requeues_its_fires() {
   let (outcome, _) = run_with(
     r#"
     import { on } from "sol:events"
-    on("alarm", () => { throw new Error("the fire must not be handed out") })
+    on("wake", () => { throw new Error("the fire must not be handed out") })
     for (;;) {}
     "#,
-    Wake::alarms(vec![fire("cut", 1000)]),
+    Wake::scheduled(vec![fire("cut", 1000)]),
     false,
   );
   // JS that never yields is interrupted by the watchdog: no failure of
   // the app's, and no top level that ended.
   assert_ne!(outcome, WindowlessOutcome::Failed);
-  assert_eq!(ore::alarm::take_pending(), vec![fire("cut", 1000)]);
+  assert_eq!(ore::wake::take_pending(), vec![fire("cut", 1000)]);
 }
 
 // A run that yields to a starting window before its engine (the Android
@@ -198,7 +217,7 @@ fn a_run_stopped_before_its_engine_leaves_its_fires_pending() {
   }
   let run = WindowlessRun {
     entry: AppSource::Text(String::new()),
-    wake: Wake::alarms(vec![fire("yielded", 1000)]),
+    wake: Wake::scheduled(vec![fire("yielded", 1000)]),
     deadline: TEST_DEADLINE,
     excluded_capabilities: Vec::new(),
     args: Vec::new(),
@@ -217,7 +236,7 @@ fn a_run_stopped_before_its_engine_leaves_its_fires_pending() {
     let _lease = wake::lease(Holder::Windowless);
     wake::release_windowless_stop();
   }
-  assert_eq!(ore::alarm::take_pending(), vec![fire("yielded", 1000)]);
+  assert_eq!(ore::wake::take_pending(), vec![fire("yielded", 1000)]);
 }
 
 fn args(list: &[&str]) -> std::vec::IntoIter<String> {
@@ -237,6 +256,14 @@ fn flags_take_their_values() {
   assert_eq!(flags.deadline, Duration::from_millis(2500));
   // A value may hold "=": the key ends at the first one.
   assert_eq!(flags.wake(), Wake::plain("boot".to_string(), vec![("note".to_string(), "a=b".to_string())]));
+}
+
+#[test]
+fn the_reason_the_scheduled_wakes_reserve_is_a_usage_error() {
+  let mut flags = WindowlessFlags::new();
+  let refused = flags.take("--wake", &mut args(&["schedule"]));
+  assert!(refused.as_ref().is_err_and(|e| e.contains("reserved")), "{refused:?}");
+  assert_eq!(flags.reason, None);
 }
 
 #[test]

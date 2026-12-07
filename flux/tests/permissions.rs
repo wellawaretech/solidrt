@@ -56,5 +56,5 @@ async fn an_override_reaches_the_read_and_the_sticky_payload() {
     .await;
   let out = sink.captured();
   let lines = out.lines_at(flux::LogLevel::Log);
-  assert_eq!(lines, ["denied", "denied", "camera,microphone,exact-alarm", "granted", "granted"], "log: {lines:?}");
+  assert_eq!(lines, ["denied", "denied", "camera,microphone,exact-wake", "granted", "granted"], "log: {lines:?}");
 }
