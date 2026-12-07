@@ -654,8 +654,9 @@ Shaped, not started.
   dependency builds for iOS upstream; what is left is our own wiring
   (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on
   Metal built from source with an EGL surface ore makes on SDL's Metal view,
-  an app bundle assembled by make, CI on the macOS runners, and the lifecycle
-  seams the app contracts already reserve.
+  an app bundle assembled by make, CI on the macOS runners, the lifecycle
+  seams the app contracts already reserve, and the iOS half of every ore
+  facility.
 - **[Make reaching an isolate's memory limit end the child](backlog/isolate-memory-limit-ends-child.md)** [2026-11-16]
   A flux:isolate child at its memoryLimit can stop answering or fail without a
   report, because QuickJS drops a promise reaction it cannot allocate; enforce

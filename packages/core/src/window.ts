@@ -95,6 +95,12 @@ on("quit", (e: { done: () => void }) => {
  * platform proceed. Nothing decides for you whether to restore afterwards;
  * that is the app's call.
  *
+ * On iOS this is every resign-active: the app switcher, Control Center, a
+ * call, as well as a real background. Keep the handler cheap and
+ * idempotent. From then on frames are built but not drawn until the app is
+ * active again (the picture holds under Control Center); the app also sees
+ * the window blur and can pause itself.
+ *
  * Returns a cleanup function; also auto-cleans within an owned scope.
  */
 export function onSuspend(fn: LifecycleHandler) {
@@ -166,7 +172,8 @@ export function onContextRestored(fn: (e: ContextRestoredEvent) => void) {
  * event on desktop; call it directly to exit programmatically, e.g. after
  * intercepting back for an unsaved-changes dialog. Runs the `onQuit`
  * handlers first and leaves once their promises settle (or the deadline
- * passes); returns immediately.
+ * passes); returns immediately. On iOS the process ends (Apple discourages
+ * apps that exit themselves; the call is yours).
  */
 export function exit() {
   let deadline = new Promise<void>((resolve) => setTimeout(resolve, EXIT_HOOK_DEADLINE_MS))
@@ -180,7 +187,7 @@ export function exit() {
  * minimizes. The default action of an unprevented `back` event on Android,
  * where that is what the system itself does at the root of an app. No
  * `onQuit` runs (the app is not ending); `onSuspend` fires on Android on the
- * way, as for any background.
+ * way, as for any background. Does nothing on iOS, which has no such API.
  */
 export function background() {
   nativeBackground()

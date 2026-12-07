@@ -63,6 +63,7 @@ use crate::gl::{
 };
 use crate::gpu::{BufferIds, DirtySet, GpuLimits, WindowShader};
 use crate::gpu::{SamplerState, TextureFormat, TextureShape};
+use crate::gpu_gate::{self, GateState, Wake};
 use crate::renderer::contract::DrawReport;
 
 /// Counters shared between the raster thread, the frame loop, and the UI
@@ -226,6 +227,12 @@ pub struct RasterStats {
   /// seq gaps between consecutive uploads (the raster take fell behind the
   /// camera, or the loop ran below the camera's rate).
   pub(crate) camera_skipped: AtomicU64,
+  /// GPU pauses the raster thread acknowledged (the GPU gate closed for a
+  /// background, gpu_gate.rs).
+  pub(crate) gpu_pauses: AtomicU64,
+  /// Commands executed from a hold at resume (queued while the gate was
+  /// closed, run once it opened, before the rebind), cumulative.
+  pub(crate) gpu_held_commands: AtomicU64,
   /// Wall time spent executing non-Frame raster commands, in microseconds:
   /// texture uploads, readbacks, offscreen rasterizations, compiles, param
   /// writes, and the pass flushes those commands trigger. This is the work
@@ -339,6 +346,10 @@ pub struct RasterCounters {
   /// Camera frames uploaded and skipped (see `RasterStats`).
   pub camera_uploaded: u64,
   pub camera_skipped: u64,
+  /// GPU pauses acknowledged and commands run from a hold at resume (see
+  /// `RasterStats`).
+  pub gpu_pauses: u64,
+  pub gpu_held_commands: u64,
 }
 
 impl RasterStats {
@@ -382,6 +393,8 @@ impl RasterStats {
       video_late: self.video_late.load(Ordering::Relaxed),
       camera_uploaded: self.camera_uploaded.load(Ordering::Relaxed),
       camera_skipped: self.camera_skipped.load(Ordering::Relaxed),
+      gpu_pauses: self.gpu_pauses.load(Ordering::Relaxed),
+      gpu_held_commands: self.gpu_held_commands.load(Ordering::Relaxed),
     }
   }
 
@@ -420,6 +433,8 @@ impl RasterStats {
       video_late: AtomicU64::new(0),
       camera_uploaded: AtomicU64::new(0),
       camera_skipped: AtomicU64::new(0),
+      gpu_pauses: AtomicU64::new(0),
+      gpu_held_commands: AtomicU64::new(0),
       targets: std::sync::Mutex::new(std::sync::Arc::new(Vec::new())),
     }
   }
@@ -518,6 +533,11 @@ const GUILTY_RESET_WINDOW_SECS: u64 = 60;
 // latency, the fallback is adaptive depth - see
 // okf/backlog/adaptive-present-fence-depth.md.
 const PRESENT_FENCE_DEPTH: usize = 2;
+
+// The DID drain's poll (gate_checkpoint): how often a closing gate looks
+// again at the UI thread's busy flag while no command arrives. Short
+// against GPU_PAUSE_ACK_TIMEOUT, which bounds the whole drain.
+const DRAIN_POLL: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// The raster side of one YUV output (see yuv.rs): its latch, its two
 /// plane sets (uniform name, plane id, byte offset in a packed frame) and
@@ -759,6 +779,23 @@ pub(crate) struct RasterState {
   // Wakes the main thread's event wait after a present; None headless,
   // where nothing is presented.
   wake: Option<Arc<dyn Fn() + Send + Sync>>,
+  // The GPU gate's bookkeeping (gpu_gate.rs): when the last pause began,
+  // the commands run and the frames dropped since its wake (the resumed
+  // line), and the stop's drain, in which every command is refused without
+  // GL until the stop.
+  gpu_paused_at: Option<std::time::Instant>,
+  gpu_held: u64,
+  gpu_frames_dropped: u64,
+  draining: bool,
+  // The DID drain's bound (gate_checkpoint): set while a closing gate waits
+  // for the UI thread's batch to end.
+  drain_until: Option<std::time::Instant>,
+  // What this thread did last, for the pause's debug line (pause_gpu): the
+  // activity (a command kind, or a frame's phase), when it started and when
+  // it ended. Kept as plain values, a few stores per command.
+  activity: &'static str,
+  activity_started: std::time::Instant,
+  activity_ended: Option<std::time::Instant>,
 }
 
 /// The active window shader: the declared spec, the program it resolved to
@@ -990,6 +1027,14 @@ impl RasterState {
       damage: DamageTracker::new(),
       tx,
       wake,
+      gpu_paused_at: None,
+      gpu_held: 0,
+      gpu_frames_dropped: 0,
+      draining: false,
+      drain_until: None,
+      activity: "idle",
+      activity_started: std::time::Instant::now(),
+      activity_ended: None,
     }
   }
 
@@ -998,6 +1043,85 @@ impl RasterState {
   /// Frame draws (superseded frames drop); the commands between frames still
   /// apply in order, so state is never sampled out of sequence. Exits when the
   /// UI thread drops its sender or the main loop stops receiving frames.
+  /// The GPU gate's checkpoint (gpu_gate.rs), at the top of every command
+  /// (`in_hand`) and on the DID drain's poll (None). Under a closing gate
+  /// (the DID drain):
+  /// - a Frame in hand: pause now, holding it;
+  /// - the GpuPause nudge, or nothing in hand: pause when the UI thread is
+  ///   not inside a batch, or once the drain's bound has passed; otherwise
+  ///   start (or go on with) the drain, in which the commands that arrive
+  ///   execute (the batch's requests: GPU work is still legal inside the
+  ///   platform callback the main thread holds open);
+  /// - any other command: execute it.
+  ///
+  /// A pause drains the GPU (`pause_gpu`), acknowledges, and parks until
+  /// the gate opens (the held commands then run in order) or the process
+  /// stops (every command refused, no GL).
+  fn gate_checkpoint(&mut self, in_hand: Option<&RasterCmd>) {
+    if self.draining {
+      return;
+    }
+    // Closed is reached only from here; met at the top of a command it is
+    // treated like Closing.
+    if !matches!(gpu_gate::state(), GateState::Closing | GateState::Closed) {
+      self.drain_until = None;
+      return;
+    }
+    let pause = match in_hand {
+      Some(RasterCmd::Frame { .. }) => true,
+      Some(RasterCmd::GpuPause) | None => {
+        // The bound starts where the main thread's wait does, at the move
+        // to Closing, not when this thread reaches the nudge.
+        let now = std::time::Instant::now();
+        let since = gpu_gate::closing_since().unwrap_or(now);
+        let busy = gpu_gate::ui_busy();
+        if busy && self.drain_until.is_none() {
+          log::debug!("[alloy] GPU pause waits for the UI thread's batch");
+        }
+        let until = *self.drain_until.get_or_insert(since + gpu_gate::GPU_PAUSE_ACK_TIMEOUT);
+        if busy && now >= until {
+          log::debug!("[alloy] GPU pause: the UI thread's batch outlasted the drain's bound");
+        }
+        !busy || now >= until
+      }
+      Some(_) => false,
+    };
+    if !pause {
+      return;
+    }
+    self.drain_until = None;
+    self.pause_gpu();
+    gpu_gate::paused();
+    match gpu_gate::wait_open() {
+      Wake::Resumed => {
+        log::debug!("[alloy] GPU gate open; running the held commands");
+      }
+      Wake::Stopping => {
+        log::debug!("[alloy] GPU gate released for the stop; refusing the held commands");
+        self.draining = true;
+      }
+    }
+  }
+
+  /// Record what this thread started doing at `at` (see `activity`).
+  pub(super) fn note_activity(&mut self, what: &'static str, at: std::time::Instant) {
+    self.activity = what;
+    self.activity_started = at;
+    self.activity_ended = None;
+  }
+
+  /// The resume, at the rebind that opens the gate for frames: one line
+  /// with what the pause held (the held count reaches the counters as each
+  /// command runs).
+  fn note_resumed(&mut self) {
+    let held = std::mem::take(&mut self.gpu_held);
+    let dropped = std::mem::take(&mut self.gpu_frames_dropped);
+    let paused_for = self.gpu_paused_at.take().map_or(0.0, |at| at.elapsed().as_secs_f32());
+    log::info!(
+      "[alloy] GPU resumed after {paused_for:.1} s: {held} held commands run, {dropped} frames dropped during resume"
+    );
+  }
+
   /// The thread's stop (RasterCmd::Stop, see threads::stop_raster): every
   /// command queued ahead has executed, so nothing is drawing. Answer, then
   /// park for the rest of the process with the context still current. The
@@ -1019,11 +1143,27 @@ impl RasterState {
       // A window tap readback in flight is completed at the next frame; when
       // no frame follows (the window went idle) the wait is bounded so the
       // frame still reaches the tap within a refresh period.
-      let first = if self.window_tap_pending() {
+      // The DID drain (gate_checkpoint): while the UI thread finishes its
+      // batch under a closing gate, the wait is a short poll, so the pause
+      // follows the batch's end without a command to carry it.
+      let first = if !self.draining && self.drain_until.is_some() {
+        match rx.recv_timeout(DRAIN_POLL) {
+          Ok(cmd) => cmd,
+          Err(mpsc::RecvTimeoutError::Timeout) => {
+            self.gate_checkpoint(None);
+            continue;
+          }
+          Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+      } else if !self.draining && self.window_tap_pending() {
         match rx.recv_timeout(Self::pending_wait()) {
           Ok(cmd) => cmd,
           Err(mpsc::RecvTimeoutError::Timeout) => {
-            self.complete_window_taps();
+            // No GL while the gate is not open for it; a closing gate's
+            // nudge is on its way and the pause completes the taps.
+            if gpu_gate::gl_allowed() {
+              self.complete_window_taps();
+            }
             continue;
           }
           Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1038,6 +1178,36 @@ impl RasterState {
       let last_frame =
         if self.sink.headless() { None } else { batch.iter().rposition(|cmd| matches!(cmd, RasterCmd::Frame { .. })) };
       for (i, cmd) in batch.into_iter().enumerate() {
+        // The GPU gate's checkpoint: a closing gate pauses here, between
+        // commands, and the command in hand waits with the rest of the
+        // queue until the gate opens.
+        self.gate_checkpoint(Some(&cmd));
+        // Only this thread moves the gate into Closed, so past the
+        // checkpoint the gate is open for GL (Open, Resuming) or the main
+        // thread closed it since (Closing: work in flight before the
+        // acknowledgment, which the next checkpoint drains).
+        debug_assert!(self.draining || gpu_gate::state() != GateState::Closed);
+        // The stop's drain (gpu_gate::release_for_stop): no GL on the way
+        // out. Every command is refused until the stop, which stops; the
+        // limits are answered from this thread's cache.
+        if self.draining {
+          match cmd {
+            RasterCmd::Stop { reply: tx } => {
+              drop(rx);
+              self.stop(tx);
+            }
+            RasterCmd::Limits { reply: tx } => reply(tx, self.limits),
+            other => other.refuse("the raster thread is stopping"),
+          }
+          self.stats.queue_depth.fetch_sub(1, Ordering::Release);
+          continue;
+        }
+        if gpu_gate::state() == GateState::Resuming
+          && !matches!(cmd, RasterCmd::Frame { .. } | RasterCmd::RebindWindowSurface | RasterCmd::GpuPause)
+        {
+          self.gpu_held += 1;
+          self.stats.gpu_held_commands.fetch_add(1, Ordering::Relaxed);
+        }
         if cmd.invalidates_resolved_content() {
           self.content_dirty = true;
         }
@@ -1056,6 +1226,15 @@ impl RasterState {
         // else the loop executes is otherwise invisible to timing.
         let timed = !matches!(cmd, RasterCmd::Frame { .. });
         let cmd_start = std::time::Instant::now();
+        self.note_activity(
+          match cmd {
+            RasterCmd::Frame { .. } => "frame",
+            RasterCmd::GpuPause => "the pause nudge",
+            RasterCmd::RebindWindowSurface => "the window surface rebind",
+            _ => "a command",
+          },
+          cmd_start,
+        );
         self.harvest_pass_timings();
         self.poll_slice_bounds();
         match cmd {
@@ -1113,17 +1292,28 @@ impl RasterState {
             self.demand_latch = Some(latch);
           }
           RasterCmd::RebindWindowSurface => {
-            // Event-driven (return-to-visible): the window is back, so
-            // frames queued from here on draw again (see WINDOW_BACKGROUNDED
-            // in lib.rs), and a failure recorded against the surface that
-            // died with the background (a frame in flight at pause) is stale
-            // evidence; reset so the exit threshold cannot misfire across a
-            // background/resume.
-            crate::set_window_backgrounded(false);
+            // Event-driven (return-to-visible): the window is back, and a
+            // failure recorded against the surface that died with the
+            // background (a frame in flight at pause) is stale evidence;
+            // reset so the exit threshold cannot misfire across a
+            // background/resume. The rebind is GL, run while Resuming; the
+            // gate then opens for frames (gpu_gate.rs), so frames queued
+            // from here on draw again.
             if self.rebind_window_surface() {
               self.present_failures = 0;
             }
+            if gpu_gate::state() == GateState::Resuming {
+              let next = gpu_gate::rebound();
+              self.note_resumed();
+              // A close that came while Resuming lands here: the thread may
+              // go idle after the rebind, so it is not left for a command
+              // that may never come.
+              if next == GateState::Closing {
+                self.gate_checkpoint(None);
+              }
+            }
           }
+          RasterCmd::GpuPause => {}
           RasterCmd::CreateTexture { id, width, height, pixels, sampler, format, label, reply: tx } => {
             reply(tx, self.create_texture(id, width, height, &pixels, sampler, format, label));
           }
@@ -1498,6 +1688,7 @@ impl RasterState {
         if timed {
           self.stats.cmd_micros.fetch_add(cmd_start.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
+        self.activity_ended = Some(std::time::Instant::now());
         self.stats.queue_depth.fetch_sub(1, Ordering::Release);
       }
     }

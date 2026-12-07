@@ -12,6 +12,7 @@ mod folders;
 mod gl_surface;
 mod haptics;
 mod input;
+mod lifecycle;
 mod link;
 mod locale;
 mod permission;

@@ -119,6 +119,10 @@ pub(crate) fn stats_data(r: StatsQuery<'_>) -> serde_json::Map<String, serde_jso
       put("submittedFrames", submitted.into());
     }
     put("contextLosses", rc.context_losses.into());
+    // The GPU gate (alloy's gpu_gate.rs): pauses acknowledged at the
+    // background, and commands run from a hold at resume.
+    put("gpuPauses", rc.gpu_pauses.into());
+    put("gpuHeldCommands", rc.gpu_held_commands.into());
     put("missedPresents", rc.missed_presents.into());
     put("cadenceHold", rc.cadence_hold.into());
     put("frameWorkMeanMs", round2(rc.work_mean_ms).into());

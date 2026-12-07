@@ -53,6 +53,9 @@ harness = false
 name = "glyph_run"
 harness = false
 [[test]]
+name = "gpu_pause"
+harness = false
+[[test]]
 name = "gradient_fill"
 harness = false
 [[test]]

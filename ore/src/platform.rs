@@ -25,12 +25,13 @@ mod watch;
 
 use std::ffi::c_void;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 #[cfg(feature = "window")]
 use crate::gamepad::Gamepads;
-use crate::lifecycle::{Lifecycle, SuspendHold};
+use crate::lifecycle::{self, Lifecycle, SuspendHold, Transition};
 
 /// How the platform starts.
 pub struct PlatformConfig<'a> {
@@ -136,6 +137,8 @@ impl Platform {
     }
 
     let sdl = sdl3::init().map_err(|e| format!("SDL init: {e}"))?;
+    // A new platform starts with no transition delivered (the dedupe).
+    LAST_TRANSITION.store(0, Ordering::Release);
     // On Android, publish the JavaVM and the application context in
     // ndk-context so JNI-using deps (iroh's network monitoring via
     // flux:p2p) can reach the Android context. A no-op when it is published
@@ -200,6 +203,10 @@ impl Platform {
   /// ore's own lifecycle handling (the audio resume check) runs there too. `f`
   /// must be quick and must not call back into the pump. The watch lives
   /// for the process: it is never removed, and `f` is never dropped.
+  ///
+  /// This is the only path for the app lifecycle: SDL delivers its app
+  /// events to event watchers only and never queues them (see `Lifecycle`).
+  /// A transition repeated by the platform is dropped here, once.
   ///
   /// Through `SDL_AddEventWatch` directly: the sdl3 crate's `add_event_watch`
   /// removes its watch when the returned guard drops, which would have the
@@ -328,25 +335,50 @@ fn wait_ms(timeout: std::time::Duration) -> u32 {
   timeout.as_millis() as u32 + (!timeout.as_micros().is_multiple_of(1000)) as u32
 }
 
+// The last transition the lifecycle watch delivered (`lifecycle::dedupe`),
+// reset by `Platform::init`.
+static LAST_TRANSITION: AtomicU8 = AtomicU8::new(0);
+
 // The lifecycle watch's SDL callback (see `Platform::on_lifecycle`): runs on
 // whatever thread pushes an event, for every event pushed, so it matches the
-// raw type and touches nothing else. Never unwinds into SDL: a panic in the
-// caller's closure is caught and logged.
+// raw type and touches nothing else. A repeated transition is dropped
+// (`lifecycle::dedupe`) before the hold is taken. Never unwinds into SDL: a
+// panic in the caller's closure is caught and logged.
 unsafe extern "C" fn lifecycle_watch(userdata: *mut c_void, event: *mut sdl3::sys::events::SDL_Event) -> bool {
   use sdl3::sys::events::{
-    SDL_EVENT_DID_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_FOREGROUND, SDL_EVENT_WILL_ENTER_BACKGROUND,
+    SDL_EVENT_DID_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_FOREGROUND, SDL_EVENT_TERMINATING,
+    SDL_EVENT_WILL_ENTER_BACKGROUND,
   };
   // SAFETY: SDL passes the event it is pushing, valid for the call; every
   // variant of the union starts with the type word.
   let event_type = unsafe { (*event).r#type };
-  let lifecycle = if event_type == SDL_EVENT_WILL_ENTER_BACKGROUND.0 {
-    Lifecycle::WillBackground(SuspendHold::take())
+  let transition = if event_type == SDL_EVENT_WILL_ENTER_BACKGROUND.0 {
+    Transition::WillBackground
   } else if event_type == SDL_EVENT_DID_ENTER_BACKGROUND.0 {
-    Lifecycle::DidBackground
+    Transition::DidBackground
   } else if event_type == SDL_EVENT_DID_ENTER_FOREGROUND.0 {
-    Lifecycle::DidForeground
+    Transition::DidForeground
+  } else if event_type == SDL_EVENT_TERMINATING.0 {
+    Transition::Terminating
   } else {
     return true;
+  };
+  if !lifecycle::dedupe(&LAST_TRANSITION, transition) {
+    log::debug!("[ore] lifecycle: repeated {} dropped", transition.name());
+    return true;
+  }
+  log::info!("[ore] lifecycle: {}", transition.name());
+  let lifecycle = match transition {
+    Transition::WillBackground => Lifecycle::WillBackground(SuspendHold::take()),
+    Transition::DidBackground => {
+      // The budget UIKit granted, readable now that the app is in the
+      // background (observability only).
+      #[cfg(target_os = "ios")]
+      lifecycle::ios::log_background_budget();
+      Lifecycle::DidBackground
+    }
+    Transition::DidForeground => Lifecycle::DidForeground,
+    Transition::Terminating => Lifecycle::Terminating,
   };
   // SAFETY: `userdata` is the Box leaked in `on_lifecycle`, never freed
   // while the watch is installed, and only read here (the closure is Sync).

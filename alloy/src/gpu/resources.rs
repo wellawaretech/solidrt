@@ -20,6 +20,7 @@ pub struct LostContent {
   pub targets: Vec<u64>,
 }
 
+#[derive(Default)]
 pub struct GpuResources {
   pub textures: Vec<GpuTextureInfo>,
   pub buffers: Vec<GpuBufferInfo>,

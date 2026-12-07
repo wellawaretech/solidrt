@@ -103,11 +103,21 @@ let visibilityAccessor: (() => Visibility) | undefined
 function ensureVisibilityState() {
   if (visibilityAccessor) return
   runWithOwner(null, () => {
-    let [visibility, setVisibility] = createSignal<Visibility>("visible")
-    // Sticky. The runtime may report the same state through several platform
-    // paths; the signal's equality check turns repeats into no-ops for
-    // reactive consumers.
-    on("visibility", (e: { state?: Visibility }) => setVisibility(e.state === "hidden" ? "hidden" : "visible"))
+    // Sticky, and replayed synchronously on subscribe: the replay (an app
+    // started while the window is hidden, the runner's seed) is taken as the
+    // signal's initial value rather than written into a fresh signal, whose
+    // write would not be visible to a read in the same pass. The runtime may
+    // report the same state through several platform paths; the signal's
+    // equality check turns repeats into no-ops for reactive consumers.
+    let initial: Visibility = "visible"
+    let setVisibility: ((v: Visibility) => void) | undefined
+    on("visibility", (e: { state?: Visibility }) => {
+      let state: Visibility = e.state === "hidden" ? "hidden" : "visible"
+      if (setVisibility) setVisibility(state)
+      else initial = state
+    })
+    let [visibility, set] = createSignal<Visibility>(initial)
+    setVisibility = set
     visibilityAccessor = visibility
   })
 }
@@ -363,7 +373,9 @@ export let env = {
   },
   /**
    * Whether the app is on screen: "hidden" while backgrounded (Android) or
-   * minimized (desktop), "visible" again on return. The web's
+   * minimized (desktop), "visible" again on return. iOS: hidden once the
+   * app has entered the background; Control Center, the app switcher and a
+   * call banner do not hide it (the window blurs). The web's
    * `visibilityState` vocabulary without the `document` machinery - react
    * to it in a tracked scope (JSX, memo, effect).
    *
@@ -380,8 +392,8 @@ export let env = {
    * from a session it ended on its own (a suspended app reclaimed in the
    * background; Android's saved instance state). "fresh": launched anew, a
    * first start or one after `exit()` or a close ended the previous
-   * instance, and always on desktop. Reported, not interpreted: whether to
-   * load what `onSuspend` saved is the app's decision. Fixed for the
+   * instance, and always on desktop and iOS. Reported, not interpreted:
+   * whether to load what `onSuspend` saved is the app's decision. Fixed for the
    * process, so it needs no tracked scope.
    */
   get launch(): Launch {

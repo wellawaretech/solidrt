@@ -64,6 +64,10 @@ const RASTER_STOP_DEADLINE: Duration = Duration::from_millis(250);
 /// the raster thread itself it returns at once, since that thread is the
 /// only GL user and nothing races it. A thread that does not answer within
 /// RASTER_STOP_DEADLINE is left running, with a warning.
+///
+/// A raster thread parked by the GPU gate (the app in the background,
+/// gpu_gate.rs) is released first: it refuses everything queued ahead of
+/// the stop without touching the GPU, then stops, inside the same bound.
 pub fn stop_raster() {
   if IS_RASTER_THREAD.with(Cell::get) {
     return;
@@ -75,6 +79,7 @@ pub fn stop_raster() {
     return;
   };
   let (reply_tx, reply_rx) = mpsc::channel();
+  crate::gpu_gate::release_for_stop();
   if raster.send(RasterCmd::Stop { reply: reply_tx }).is_err() {
     // The thread already ended on its own (its channel is closed).
     return;

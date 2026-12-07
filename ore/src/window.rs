@@ -374,6 +374,11 @@ impl Window {
   }
 
   pub fn minimize(&mut self) -> Result<(), String> {
+    // iOS has no public API that sends an app to the background; say so
+    // rather than pass on SDL's failure string.
+    if cfg!(target_os = "ios") {
+      return Err("iOS has no way for an app to background itself".into());
+    }
     if self.held_mut().minimize() {
       Ok(())
     } else {

@@ -33,6 +33,13 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(500);
 // repaint's frame is only built after the event is dispatched, so the raster
 // thread picks up the current surface before that frame arrives.
 //
+// The return to visibility is also where the GPU gate (gpu_gate.rs) opens
+// for frames: the lifecycle closure has opened the gate (Resuming: the held
+// commands run, frames drop) before the loop delivers the visibility here,
+// and the rebind this reports moves it Resuming -> Open on the raster
+// thread, so the repaint's frame is the first to draw, whole, on the
+// rebound surface.
+//
 // Held redraws: a platform that will not show the window until the surface
 // has a frame (Android's SurfaceView, see ore's redraw.rs) asks with a
 // generation, and the answer is the first swap of a frame built after the

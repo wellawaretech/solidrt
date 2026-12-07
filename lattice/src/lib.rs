@@ -98,8 +98,10 @@ enum EngineCmd {
 // otherwise the OS takes the client to the background - moveTaskToBack on
 // Android, which is what the system does for back at the root since
 // Android 12 and core's default action for an unprevented `back` there; a
-// minimized window on desktop. The suspend hook runs on the way on Android,
-// through the event watch, and no quit hook does: the app is not ending.
+// minimized window on desktop; nothing on iOS, which has no such API
+// (ore's minimize says so, and alloy logs it). The suspend hook runs on
+// the way on Android, through the event watch, and no quit hook does: the
+// app is not ending.
 #[derive(Clone)]
 struct ExitPolicy {
   // A render's stop flag: exit() ends the run after the frame it is in, the
@@ -156,7 +158,10 @@ impl ExitPolicy {
       // failed send means the engine loop is already gone.
       let _ = self.engine_tx.send(EngineCmd::Quit);
     } else {
-      // Nothing may be in a GL call when the exit unloads the driver.
+      // Desktop and iOS: the process ends (on iOS the user sees the home
+      // screen; Apple discourages apps that exit themselves, which is the
+      // app's call). Nothing may be in a GL call when the exit unloads the
+      // driver.
       alloy::stop_raster();
       std::process::exit(0);
     }
@@ -179,7 +184,13 @@ const QUIT_HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2
 // iOS grants a background task about 30 s; Android keeps a backgrounded
 // process running anyway. A finishing Android activity gets onDestroy's
 // Quit within this window, and the quit hook waits for the suspend work
-// still in flight under its own, tighter, deadline.
+// still in flight under its own, tighter, deadline. A constant, not the
+// platform's budget: iOS reports the budget only once the app is in the
+// background, and the hold is taken earlier, at resign-active. The budget's
+// end is a fact the hold reports as it happens (`SuspendHold::expired`),
+// which run_hook logs. 10 s sits inside the iOS budget with room for the
+// system to grant far less, and is also our own cap on how long an app may
+// keep the process alive after the user left.
 const SUSPEND_HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 // How often the gate advances JS virtual time while a hook is pending. The
 // timers are frame-driven (the frame verb advances them on every tick), and
@@ -198,8 +209,16 @@ const HOOK_TIMER_PUMP: std::time::Duration = std::time::Duration::from_millis(16
 // gets the app killed outright. No engine means nothing to ask. Runs as its
 // own task beside the events task, never inside it: the events task is what
 // forwards frame signals and later events, and a hook that stalled it would
-// stall the app it is waiting for.
-async fn run_hook(exec: Option<ExecHandle>, name: &'static str, deadline: std::time::Duration) -> bool {
+// stall the app it is waiting for. `budget`: the suspend hold, whose
+// platform budget ending with the hook still running is logged once (the
+// process is frozen moments later; the wait goes on, there is nothing else
+// to do).
+async fn run_hook(
+  exec: Option<ExecHandle>,
+  name: &'static str,
+  deadline: std::time::Duration,
+  budget: Option<&ore::lifecycle::SuspendHold>,
+) -> bool {
   let Some(exec) = exec else {
     return true;
   };
@@ -211,13 +230,23 @@ async fn run_hook(exec: Option<ExecHandle>, name: &'static str, deadline: std::t
       let _ = done_tx.send(());
     }),
   );
+  let mut budget_noted = false;
   let wait = async {
     loop {
       tokio::select! {
         // A closed channel means the engine went away with the hook
         // unanswered; that is as final as an answer.
         _ = &mut done_rx => break,
-        _ = tokio::time::sleep(HOOK_TIMER_PUMP) => exec.exec(|ctx| flux::advance_virtual_time_to_now(&ctx)),
+        _ = tokio::time::sleep(HOOK_TIMER_PUMP) => {
+          exec.exec(|ctx| flux::advance_virtual_time_to_now(&ctx));
+          if let Some(hold) = budget.filter(|h| !budget_noted && h.expired()) {
+            log::warn!(
+              "[sol] {name}: the platform's background budget ended with the {name} handler still running (after {} ms)",
+              hold.age().as_millis()
+            );
+            budget_noted = true;
+          }
+        }
       }
     }
   };
@@ -472,8 +501,12 @@ pub(crate) enum AppSource {
 /// The launch facts, reported to the app and never interpreted by the
 /// runtime. `restored`: the system recreated the app from a session it ended
 /// on its own (a suspended app reclaimed in the background) rather than
-/// launching it anew; only Android reports it today (SolidRTActivity's
-/// savedInstanceState), desktop launches are always fresh. Behind
+/// launching it anew; only Android reports it (SolidRTActivity's
+/// savedInstanceState). Launches are always fresh on desktop and iOS: iOS
+/// has no such signal (state restoration is opt-in and SDL does not
+/// implement it), and a marker of our own could not tell a system reclaim
+/// from the user's swipe-kill, after which restoring the session would be
+/// the wrong answer. Behind
 /// `env.launch`. `link`: the link the process was started with (an Android
 /// VIEW intent's data, the runner's `--link`), raw; behind `env.launchLink`.
 /// A link arriving while the app runs is an event instead (AlloyEvent::Link).
@@ -909,6 +942,18 @@ fn ui_thread(
     let current_exec_events = current_exec.clone();
     // The lifecycle gate's view of the engine (see run_hook).
     let current_exec_hooks = current_exec.clone();
+    // Whether the quit hook is running: a second Quit is dropped.
+    let quitting = std::rc::Rc::new(std::cell::Cell::new(false));
+    // The last delivered visibility, replayed into every engine built (see
+    // the engine build below). The window facts reach a fresh engine through
+    // alloy's EmitInitEvents, which the main loop answers on its next turn;
+    // on Android that loop sits in the blocked pump while the app is hidden,
+    // so an engine built then (a dev push, a player navigation) would read
+    // the default `visible` until the return. Visibility is the one window
+    // fact that differs exactly then, so it is replayed here, beside the
+    // launch fact, the same way.
+    let window_visible = std::rc::Rc::new(std::cell::Cell::new(true));
+    let window_visible_build = window_visible.clone();
     // The back watchdog's probe handle and its engine-change guard: bumped on
     // every engine build so a watchdog armed against a dead app never fires
     // into its successor.
@@ -1103,10 +1148,17 @@ fn ui_thread(
               // waits for any suspend work still in flight on the JS side),
               // then end the process as before. Beside this task, not in it
               // (see run_hook): frames keep ticking until the exit.
+              // Once: Android sends its queued Quit beside the lifecycle
+              // watch's TERMINATING, so a second Quit finds the first's
+              // hook already running.
+              if quitting.replace(true) {
+                log::debug!("[sol] quit (repeated)");
+                continue;
+              }
               log::info!("[sol] quit");
               let exec = current_exec_hooks.borrow().clone();
               tokio::task::spawn_local(async move {
-                run_hook(exec, "quit", QUIT_HOOK_DEADLINE).await;
+                run_hook(exec, "quit", QUIT_HOOK_DEADLINE, None).await;
                 alloy::stop_raster();
                 std::process::exit(0)
               });
@@ -1215,6 +1267,7 @@ fn ui_thread(
               // whether and when the platform reported them (the resume
               // repaint pipeline depends on it).
               log::info!("[sol] visibility: {}", if visible { "visible" } else { "hidden" });
+              window_visible.set(visible);
               // Forward to the engine as the sticky `visibility` event.
               // Same-state repeats are normal here (app + window paths, plus
               // the Android background watch); core's env signal dedupes.
@@ -1229,7 +1282,10 @@ fn ui_thread(
               // JS side progresses meanwhile.
               let exec = current_exec_hooks.borrow().clone();
               tokio::task::spawn_local(async move {
-                run_hook(exec, "suspend", SUSPEND_HOOK_DEADLINE).await;
+                let began = std::time::Instant::now();
+                if run_hook(exec, "suspend", SUSPEND_HOOK_DEADLINE, Some(&hold)).await {
+                  log::info!("[sol] suspend handler finished in {} ms; hold released", began.elapsed().as_millis());
+                }
                 drop(hold);
               });
             }
@@ -1600,6 +1656,10 @@ fn ui_thread(
       // reported location.
       flux::gui::events::emit_launch(&engine.exec_handle(), launch.restored);
       flux::gui::events::emit_launch_link(&engine.exec_handle(), next_link.clone());
+      // The current visibility, so an engine built while the app is hidden
+      // starts hidden (see window_visible).
+      let visible = window_visible_build.get();
+      flux::gui::events::forward(&engine.exec_handle(), &AlloyEvent::Visibility { visible }, 0.0);
       location_slot.set(None);
       engine_generation.fetch_add(1, Ordering::Relaxed);
       #[cfg(feature = "go")]

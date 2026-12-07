@@ -362,6 +362,10 @@ when exactly one client is connected.
   raster thread uploaded into a camera texture, and frames the camera
   produced that no upload showed (gaps in the frame sequence), so a camera
   verdict is uploads per second at the camera's rate with skipped at 0;
+  `gpuPauses` and `gpuHeldCommands` are the background's: the GPU pauses
+  the raster thread acknowledged (one per trip to the background on
+  Android and iOS, 0 on desktop), and the commands it ran from a hold at
+  resume (cumulative);
   the residency gate's figures are `regionsWanted` (resident plus
   pending), `regionsResident`, `regionsPending` (enters not delivered
   yet) of which `regionsStalled` (held back by a limit, waiting on a view

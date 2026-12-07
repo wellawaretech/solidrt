@@ -20,6 +20,10 @@ use super::{
 /// milliseconds, so a millisecond's sleep neither spins the core nor
 /// overshoots the completion by much.
 const FENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1);
+// A swap this long is logged at debug with the GPU gate's state at its
+// return (present): one 60 Hz period is too tight for a device whose swap
+// waits a refresh or two for a buffer; 50 ms is a stall, not pacing.
+const SLOW_SWAP_LOG: std::time::Duration = std::time::Duration::from_millis(50);
 use crate::backend::FrameOutput;
 use crate::gl;
 use crate::gl::{ResetStatus, Timed};
@@ -190,13 +194,18 @@ impl RasterState {
     // frame, and outside a declared damage region the driver may never
     // have loaded the pixels it would read.
     //
-    // A backgrounded window has no surface to draw to (see
-    // WINDOW_BACKGROUNDED in lib.rs): the frame is dropped like an undrawn
-    // one, its damage kept for the frame that follows the return-to-visible
-    // rebind. Such a frame, like one with no target or of zero size, is
-    // known not to draw before it is routed: it is barred from a patch, so
-    // no damage region is declared for a frame that reaches no swap.
-    let backgrounded = crate::window_backgrounded();
+    // While the GPU gate is not open for frames (gpu_gate.rs: the app is
+    // going to or coming back from the background, before the rebind) the
+    // window has no surface to draw to: the frame is dropped like an
+    // undrawn one, its damage kept for the frame that follows the
+    // return-to-visible rebind. Such a frame, like one with no target or of
+    // zero size, is known not to draw before it is routed: it is barred
+    // from a patch, so no damage region is declared for a frame that
+    // reaches no swap.
+    let backgrounded = !crate::gpu_gate::frames_allowed();
+    if backgrounded && crate::gpu_gate::state() == crate::gpu_gate::GateState::Resuming {
+      self.gpu_frames_dropped += 1;
+    }
     let undrawable = backgrounded || !target_ok || size.width <= 0 || size.height <= 0;
     let patch_barred = (headless && self.patch_headless_window == HeadlessPatch::Off)
       || self.window_shader.is_some()
@@ -209,9 +218,11 @@ impl RasterState {
     let mut route = self.damage.route(own_damage, backdrops, size, buffer, patch_barred, known_age);
     let wait_start = std::time::Instant::now();
     let prep_ms = wait_start.duration_since(prep_start).as_secs_f32() * 1000.0;
+    self.note_activity("frame: present fence wait", wait_start);
     self.await_present_fence()?;
     let wait_ms = wait_start.elapsed().as_secs_f32() * 1000.0;
     let draw_start = std::time::Instant::now();
+    self.note_activity("frame: window draw", draw_start);
     // The frame's GPU time comes from the frame timestamps where they are
     // armed; the timer query around the window draw is then not issued, but
     // the span is still held so the offscreen rasters inside the frame stay
@@ -221,11 +232,11 @@ impl RasterState {
     } else {
       self.pass_timer.begin(&self.gl);
     }
-    // Asked again: the window may have gone to the background since the
+    // Asked again: the gate may have closed for the background since the
     // route. A frame that draws nothing after a declaration (that, or a
     // failed draw) or does not present leaves the region declared;
     // `not_presented` hears of it.
-    let drawn = !crate::window_backgrounded() && target_ok && self.draw_to_window(&dl, size, route, window);
+    let drawn = crate::gpu_gate::frames_allowed() && target_ok && self.draw_to_window(&dl, size, route, window);
     self.pass_timer.end(&self.gl, Timed::Frame);
     let draw_ms = draw_start.elapsed().as_secs_f32() * 1000.0;
     // The overlay composites over the finished frame (shaded or not), so a
@@ -259,12 +270,19 @@ impl RasterState {
     if self.sink == FrameSink::Window {
       let present_start = std::time::Instant::now();
       let mut presented = false;
-      if drawn {
+      // Asked once more, right before the swap: frames may have gone off
+      // (resign-active) since the draw. A swap into a window the platform
+      // is taking away can block in the driver until the surface teardown,
+      // and on Android that teardown waits for our DID callback, which is
+      // waiting for this thread. The frame is then not presented: its damage
+      // is kept, the same path as a dropped frame.
+      if drawn && crate::gpu_gate::frames_allowed() {
+        self.note_activity("frame: present", present_start);
         match self.present(frame) {
           Presented::Yes => presented = true,
           Presented::Lost { detail, status } => return Err(FrameExit::ContextLost { detail, status }),
           Presented::No => {
-            if !crate::window_backgrounded() && self.rebind_window_surface() {
+            if crate::gpu_gate::frames_allowed() && self.rebind_window_surface() {
               // The failed swap's frame is lost with the dead binding (Android
               // replaces the EGL surface across background/resume, and a frame
               // latched by resize or expose can reach this thread before the
@@ -300,7 +318,7 @@ impl RasterState {
       let presented_at = std::time::Instant::now();
       let present_ms = presented_at.duration_since(present_start).as_secs_f32() * 1000.0;
       self.timing.record(prep_ms, wait_ms, draw_ms, present_ms, || self.frame_timestamps.take_split());
-      let demanded = self.demand_at_present(drawn);
+      let demanded = self.demand_at_present(presented);
       // A frame's native cost beyond ~2 vsync periods means this thread is
       // being stalled in the driver; log which step, rate-limited to one line
       // per second so a sustained stall stays readable. Debug, not warn: a
@@ -338,7 +356,12 @@ impl RasterState {
         .map_err(|_| FrameExit::MainGone)?;
     }
     // Wake only after the frame is in the channel, so the woken loop finds it.
-    if let Some(wake) = &self.wake {
+    // Not while the GPU gate holds wakes back (gpu_gate::wakes_allowed): the
+    // wake is an SDL event push, which blocks on SDL's watch-list mutex while
+    // the main thread waits for this thread inside the DID watcher. The
+    // report stays in the channel; the loop drops its signal then anyway and
+    // finds it on its next turn.
+    if let Some(wake) = self.wake.as_ref().filter(|_| crate::gpu_gate::wakes_allowed()) {
       wake();
     }
     Ok(())
@@ -350,10 +373,11 @@ impl RasterState {
   /// intervals a demanded present opens, since the demand gate makes
   /// presents legitimately stop when nothing changes - a gap with no demand
   /// is idle, not jank. A present that swapped nothing (minimized zero-size
-  /// window, failed draw) paces nothing and opens no demanded interval.
-  fn demand_at_present(&self, drawn: bool) -> bool {
+  /// window, failed draw, a frame drawn while frames went off) paces nothing
+  /// and opens no demanded interval.
+  fn demand_at_present(&self, swapped: bool) -> bool {
     // Sampled, never consumed - the UI thread's draw gate owns take().
-    drawn && self.demand_latch.as_ref().is_some_and(|latch| latch.load(Ordering::Relaxed))
+    swapped && self.demand_latch.as_ref().is_some_and(|latch| latch.load(Ordering::Relaxed))
   }
 
   /// Block until outstanding presents are back under PRESENT_FENCE_DEPTH (or
@@ -487,7 +511,17 @@ impl RasterState {
     }
     // The id this swap's buffer is queued under, asked before the swap.
     self.frame_timestamps.before_present();
-    if self.binding.swap() {
+    let swap_start = std::time::Instant::now();
+    let swapped = self.binding.swap();
+    let swap_took = swap_start.elapsed();
+    if swap_took >= SLOW_SWAP_LOG {
+      log::debug!(
+        "[alloy] slow swap: {} ms, the GPU gate {:?} at its return",
+        swap_took.as_millis(),
+        crate::gpu_gate::state()
+      );
+    }
+    if swapped {
       self.present_failures = 0;
       self.frame_timestamps.presented();
       // At most one fence joins per frame (a retried present only follows a
@@ -514,9 +548,10 @@ impl RasterState {
       }
       return Presented::Yes;
     }
-    // The surface went away under this swap (the window was backgrounded
-    // while the frame was drawing): expected, not evidence of a loss.
-    if crate::window_backgrounded() {
+    // The surface went away under this swap (the GPU gate closed for the
+    // background while the frame was drawing): expected, not evidence of a
+    // loss.
+    if !crate::gpu_gate::frames_allowed() {
       log::debug!("[alloy] present skipped: window backgrounded ({})", self.binding.error());
       return Presented::No;
     }
@@ -545,6 +580,42 @@ impl RasterState {
       detail.push_str(&reason);
     }
     detail
+  }
+
+  /// The GPU gate's pause (gpu_gate.rs, the checkpoint in `run`): finish
+  /// every GPU command issued, so nothing is in flight when the platform
+  /// freezes or forbids the GPU (iOS kills a process that submits GPU work
+  /// from the background). The finish completes every present fence (each
+  /// published retired and deleted), the window taps' readbacks, the timer
+  /// queries and the slice bounds, so nothing is left to poll while parked.
+  pub(super) fn pause_gpu(&mut self) {
+    let start = std::time::Instant::now();
+    log::debug!(
+      "[alloy] GPU pause: before it this thread was in {}, begun {} ms ago, {}",
+      self.activity,
+      start.duration_since(self.activity_started).as_millis(),
+      match self.activity_ended {
+        Some(ended) => format!("ended {} ms ago", start.duration_since(ended).as_millis()),
+        None => "not ended".to_string(),
+      }
+    );
+    unsafe { glow::HasContext::finish(&self.gl) };
+    for (frame, fence, _) in std::mem::take(&mut self.present_fences) {
+      unsafe { glow::HasContext::delete_sync(&self.gl, fence) };
+      self.publish_retired(frame);
+    }
+    self.complete_window_taps();
+    self.harvest_pass_timings();
+    self.poll_slice_bounds();
+    self.stats.gpu_pauses.fetch_add(1, Ordering::Relaxed);
+    self.gpu_paused_at = Some(std::time::Instant::now());
+    self.gpu_held = 0;
+    self.gpu_frames_dropped = 0;
+    log::info!(
+      "[alloy] GPU paused: {} commands held, drained in {} ms",
+      self.stats.queue_depth.load(Ordering::Acquire),
+      start.elapsed().as_millis()
+    );
   }
 
   /// Block until the work drawn into this frame has completed on the GPU, so

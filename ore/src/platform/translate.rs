@@ -99,17 +99,30 @@ pub(super) fn translate(sdl_event: SdlEvent, window: &Window) -> Option<Platform
     }
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::FocusGained, .. } => Some(PlatformEvent::WindowFocus),
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::FocusLost, .. } => Some(PlatformEvent::WindowBlur),
-    // Lifecycle: Android pause/resume arrives on the app path
-    // (translate_app; on resume the recreated EGL surface exists by the DID
-    // event), desktop minimize/restore on the window path. Occluded is
+    // Visibility: on Android and iOS it comes from the lifecycle watch
+    // alone (crate::lifecycle: hidden at DID_ENTER_BACKGROUND, visible at
+    // DID_ENTER_FOREGROUND). SDL synthesizes WINDOW_MINIMIZED and
+    // WINDOW_RESTORED from those app transitions on both mobile platforms,
+    // so there they are not visibility. On desktop they are the real
+    // minimize and restore. Hidden and Shown stay on every platform (a real
+    // window hide/show, the launch-time Shown included). Occluded is
     // deliberately not mapped (noisy on macOS, and partial occlusion is not
     // "hidden").
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::Minimized, .. }
-    | SdlEvent::Window { win_event: sdl3::event::WindowEvent::Hidden, .. } => {
+    | SdlEvent::Window { win_event: sdl3::event::WindowEvent::Restored, .. } => None,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    SdlEvent::Window { win_event: sdl3::event::WindowEvent::Minimized, .. } => {
       Some(PlatformEvent::Visibility { visible: false })
     }
-    SdlEvent::Window { win_event: sdl3::event::WindowEvent::Restored, .. }
-    | SdlEvent::Window { win_event: sdl3::event::WindowEvent::Shown, .. } => {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    SdlEvent::Window { win_event: sdl3::event::WindowEvent::Restored, .. } => {
+      Some(PlatformEvent::Visibility { visible: true })
+    }
+    SdlEvent::Window { win_event: sdl3::event::WindowEvent::Hidden, .. } => {
+      Some(PlatformEvent::Visibility { visible: false })
+    }
+    SdlEvent::Window { win_event: sdl3::event::WindowEvent::Shown, .. } => {
       Some(PlatformEvent::Visibility { visible: true })
     }
     SdlEvent::Window { win_event: sdl3::event::WindowEvent::Exposed, .. } => Some(PlatformEvent::Exposed),

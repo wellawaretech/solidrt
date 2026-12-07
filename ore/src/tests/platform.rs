@@ -28,21 +28,17 @@ mod translate_app {
   use sdl3::event::Event;
 
   #[test]
-  fn quit_and_terminating_are_quit() {
+  fn quit_is_quit() {
     assert!(matches!(translate(&Event::Quit { timestamp: 0 }), Some(PlatformEvent::Quit)));
-    assert!(matches!(translate(&Event::AppTerminating { timestamp: 0 }), Some(PlatformEvent::Quit)));
   }
 
+  // SDL never queues its app events (they reach the lifecycle watch
+  // only), so the pump translates none of them.
   #[test]
-  fn app_transitions_are_visibility() {
-    assert!(matches!(
-      translate(&Event::AppDidEnterBackground { timestamp: 0 }),
-      Some(PlatformEvent::Visibility { visible: false })
-    ));
-    assert!(matches!(
-      translate(&Event::AppDidEnterForeground { timestamp: 0 }),
-      Some(PlatformEvent::Visibility { visible: true })
-    ));
+  fn app_transitions_are_not_translated() {
+    assert!(translate(&Event::AppTerminating { timestamp: 0 }).is_none());
+    assert!(translate(&Event::AppDidEnterBackground { timestamp: 0 }).is_none());
+    assert!(translate(&Event::AppDidEnterForeground { timestamp: 0 }).is_none());
     assert!(translate(&Event::AppWillEnterForeground { timestamp: 0 }).is_none());
   }
 

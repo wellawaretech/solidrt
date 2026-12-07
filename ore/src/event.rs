@@ -13,10 +13,11 @@ use crate::power::PowerInfo;
 #[derive(Clone, Debug)]
 pub enum PlatformEvent {
   /// The platform is ending this app instance: desktop window close or
-  /// SIGTERM, Android onDestroy, iOS applicationWillTerminate (SDL's Quit
-  /// and AppTerminating both normalize to it). A command, not a request
-  /// (compare Back): the embedder runs the app's quit hook under a deadline
-  /// and then ends the process.
+  /// SIGTERM, Android onDestroy (SDL's queued Quit). iOS's
+  /// applicationWillTerminate is not here: SDL delivers TERMINATING to event
+  /// watchers only, so it arrives as `crate::lifecycle::Lifecycle::Terminating`.
+  /// A command, not a request (compare Back): the embedder runs the app's
+  /// quit hook under a deadline and then ends the process.
   Quit,
   /// The user's back intent: Android's back button/gesture (AC_BACK), or the
   /// desktop chord Ctrl+Shift+Backspace (Cmd+Shift+Backspace on macOS).
@@ -39,11 +40,12 @@ pub enum PlatformEvent {
   },
   WindowFocus,
   WindowBlur,
-  /// App/window visibility state: false when backgrounded (Android
-  /// DID_ENTER_BACKGROUND) or minimized/hidden on desktop, true on the way
-  /// back. State transitions only, never damage (that is Exposed); platforms
-  /// may report the same transition through both the app and window paths,
-  /// so consumers must tolerate repeats of the same value.
+  /// Window visibility state: false when minimized or hidden, true when
+  /// restored or shown. On Android and iOS the minimize and restore are
+  /// SDL's synthesis from the app transitions and are not reported here;
+  /// visibility there comes from the lifecycle watch
+  /// (`crate::lifecycle::Lifecycle`). State transitions only, never damage
+  /// (that is Exposed); consumers must tolerate repeats of the same value.
   Visibility {
     visible: bool,
   },

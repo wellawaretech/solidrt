@@ -293,21 +293,61 @@ impl App {
 
     // The lifecycle transitions, forwarded the moment the platform pushes
     // them, ahead of the pump (see ore::lifecycle::Lifecycle for why and on
-    // which thread).
+    // which thread). The GPU gate (gpu_gate.rs) follows the platform's two
+    // steps: frames stop at WillBackground, before the suspend goes out
+    // (every other GPU command still runs, so a UI thread waiting on one is
+    // answered and the suspend handlers can run); the gate closes at
+    // DidBackground and the pause is awaited there, bounded, so no GPU work
+    // is in flight once the platform's background callback returns. At
+    // DidForeground the gate opens here, in order with the other two steps,
+    // and the visibility goes through the loop (`lifecycle_rx` below), not
+    // straight to the embedder: the loop delivers it through liveness,
+    // which rebinds the surface and repaints.
     let lifecycle_event_tx = event_tx.clone();
+    let lifecycle_raster = raster.clone();
+    let (lifecycle_tx, lifecycle_rx) = mpsc::channel::<Lifecycle>();
+    let lifecycle_waker = waker.clone();
     platform.on_lifecycle(move |lifecycle| match lifecycle {
       Lifecycle::WillBackground(hold) => {
-        // Before the suspend goes out: frames already queued on the raster
-        // thread must stop touching the window from here on (see
-        // WINDOW_BACKGROUNDED in lib.rs).
-        crate::set_window_backgrounded(true);
+        crate::gpu_gate::stop_frames();
+        log::debug!("[alloy] GPU frames off");
         lifecycle_event_tx.send(AlloyEvent::Suspend { hold }).ok();
       }
       Lifecycle::DidBackground => {
+        if crate::gpu_gate::close() {
+          log::debug!("[alloy] GPU gate closing");
+        }
+        // The nudge, always: an idle raster thread blocked on its channel
+        // wakes and reaches the checkpoint (a close that only set a pending
+        // step while Resuming is taken up at the rebind, which the nudge
+        // may follow; a spurious one executes as nothing).
+        lifecycle_raster.send(RasterCmd::GpuPause).ok();
+        let asked = Instant::now();
+        let timeout = crate::gpu_gate::GPU_PAUSE_ACK_TIMEOUT;
+        let settled = crate::gpu_gate::wait_closed(timeout);
+        match crate::gpu_gate::state() {
+          crate::gpu_gate::GateState::Closed => {
+            log::info!("[alloy] GPU pause acknowledged in {} ms", asked.elapsed().as_millis());
+          }
+          _ if !settled => log::warn!(
+            "[alloy] GPU pause not acknowledged within {} ms; the raster thread is busy or wedged",
+            timeout.as_millis()
+          ),
+          state => log::debug!("[alloy] GPU gate {state:?} at did background; no pause to acknowledge"),
+        }
         lifecycle_event_tx.send(AlloyEvent::Visibility { visible: false }).ok();
       }
-      // ore handles the audio restart here (see ore::audio).
-      Lifecycle::DidForeground => {}
+      // ore handles the audio restart before this (see ore::audio).
+      Lifecycle::DidForeground => {
+        crate::gpu_gate::open();
+        lifecycle_tx.send(Lifecycle::DidForeground).ok();
+        // Send, then wake: the loop drains the channel after its wait, and
+        // a wait with nothing else queued would otherwise sleep through it.
+        lifecycle_waker.wake();
+      }
+      Lifecycle::Terminating => {
+        lifecycle_event_tx.send(AlloyEvent::Quit).ok();
+      }
     });
 
     // Where a platform vsync backend exists (Android today), FrameRendered is
@@ -477,45 +517,56 @@ impl App {
             work_split = (work_split.0 + cpu_ms, work_split.1 + gpu_ms, work_split.2 + 1);
             let work = (cpu_ms, gpu_ms);
             let work_ms = cpu_ms + gpu_ms;
-            match release.on_present(at, tick_period) {
-              // No vsync backend, or SwapPaced policy: the frame signal
-              // follows the present directly and the blocking swap paces,
-              // unless a cadence hold defers it to the slot end. Under
-              // VsyncLocked, a present whose vsync signal was banked
-              // (arrived while the frame was still in the swap) releases
-              // here too, referenced at its banked vsync; otherwise the
-              // swap's return is the reference the refreshes are counted
-              // from.
-              crate::vsync::Release::Emit { arm, vsync: banked } => {
-                let reference = banked.unwrap_or(at);
-                let counted = count_signal(&mut refreshes, reference, frame, true, demanded, Some(work_ms));
-                learn(&mut cadence, &mut release, &mut refreshes, counted, work, at, tick_period);
-                // The next frame presents at the end of the slot the hold
-                // opens from this reference (one period without a hold).
-                let present_at = reference + tick_period * cadence.hold();
-                let grid = grid_instant(counted);
-                event_tx
-                  .send(AlloyEvent::FrameRendered {
-                    frame,
-                    fps,
-                    refreshes: counted.refreshes,
-                    present_at,
-                    reference,
-                    grid,
-                  })
-                  .ok();
-                frame += 1;
-                last_frame_signal = Instant::now();
-                last_emission = last_frame_signal;
-                liveness.on_frame_signal(last_frame_signal, frame);
-                if let (Some(v), Some(delay)) = (&vsync, arm) {
-                  v.request(delay);
+            // No frame signal while the GPU gate is closing or closed (the
+            // bookkeeping above still runs). The last FramesOff frame's
+            // Presented is in this channel while the main thread is inside
+            // the DID callback; emitted after the raster thread parked, it
+            // would start a UI batch the DID drain never saw, whose paint
+            // request (a glyph atlas grown) the parked thread would hold
+            // until the foreground, the suspend handler's continuation
+            // with it. The UI side takes a missing signal as a load-shed
+            // frame; signals resume in Resuming (see gpu_gate.rs).
+            if crate::gpu_gate::gl_allowed() {
+              match release.on_present(at, tick_period) {
+                // No vsync backend, or SwapPaced policy: the frame signal
+                // follows the present directly and the blocking swap paces,
+                // unless a cadence hold defers it to the slot end. Under
+                // VsyncLocked, a present whose vsync signal was banked
+                // (arrived while the frame was still in the swap) releases
+                // here too, referenced at its banked vsync; otherwise the
+                // swap's return is the reference the refreshes are counted
+                // from.
+                crate::vsync::Release::Emit { arm, vsync: banked } => {
+                  let reference = banked.unwrap_or(at);
+                  let counted = count_signal(&mut refreshes, reference, frame, true, demanded, Some(work_ms));
+                  learn(&mut cadence, &mut release, &mut refreshes, counted, work, at, tick_period);
+                  // The next frame presents at the end of the slot the hold
+                  // opens from this reference (one period without a hold).
+                  let present_at = reference + tick_period * cadence.hold();
+                  let grid = grid_instant(counted);
+                  event_tx
+                    .send(AlloyEvent::FrameRendered {
+                      frame,
+                      fps,
+                      refreshes: counted.refreshes,
+                      present_at,
+                      reference,
+                      grid,
+                    })
+                    .ok();
+                  frame += 1;
+                  last_frame_signal = Instant::now();
+                  last_emission = last_frame_signal;
+                  liveness.on_frame_signal(last_frame_signal, frame);
+                  if let (Some(v), Some(delay)) = (&vsync, arm) {
+                    v.request(delay);
+                  }
                 }
-              }
-              crate::vsync::Release::Deferred { arm } => {
-                deferred.push_back((demanded, work));
-                if let (Some(v), Some(delay)) = (&vsync, arm) {
-                  v.request(delay);
+                crate::vsync::Release::Deferred { arm } => {
+                  deferred.push_back((demanded, work));
+                  if let (Some(v), Some(delay)) = (&vsync, arm) {
+                    v.request(delay);
+                  }
                 }
               }
             }
@@ -624,7 +675,10 @@ impl App {
       // period of the queue draining.
       if release.idle() && last_frame_signal.elapsed() >= tick_period {
         let ui_free = !ui_busy.as_ref().is_some_and(|b| b.load(Ordering::Acquire));
-        if stats.queue_depth.load(Ordering::Acquire) == 0 && ui_free {
+        // And no idle Tick while the GPU gate is closing or closed (the app
+        // in the background): a Tick is a UI batch that may paint and send
+        // a GPU request the parked raster thread would hold.
+        if stats.queue_depth.load(Ordering::Acquire) == 0 && ui_free && crate::gpu_gate::gl_allowed() {
           // The Tick is the loop's heartbeat, so an idle app with a finished
           // producer winds down within one tick period (see 'run).
           let now = Instant::now();
@@ -700,6 +754,18 @@ impl App {
           }
           delivered
         };
+        // The return to the foreground (the lifecycle closure above opened
+        // the gate: the held commands run in order), ahead of this wait's
+        // pump events: the visibility goes through `deliver`, so liveness
+        // queues the rebind (which opens the gate for frames) and latches
+        // the repaint, built after it, before the embedder hears of it.
+        for lifecycle in lifecycle_rx.try_iter() {
+          if let Lifecycle::DidForeground = lifecycle {
+            if !deliver(AlloyEvent::Visibility { visible: true }, Instant::now()) {
+              break 'run;
+            }
+          }
+        }
         for (e, at) in events {
           if let PlatformEvent::DisplayRefreshRate { hz } = &e {
             refresh_rate = *hz;
@@ -752,33 +818,44 @@ impl App {
               // itself.
               log::debug!("[alloy] vsync signal missed; emitting frame signal after timeout");
             }
-            // Several presents released at once share one reference: the
-            // first takes the refreshes, the rest count as zero.
-            for _ in 0..emit {
-              let (demanded, work) = deferred.pop_front().map_or((true, None), |(d, w)| (d, Some(w)));
-              let counted = count_signal(&mut refreshes, reference, frame, true, demanded, work.map(|(c, g)| c + g));
-              if let Some(work) = work {
-                learn(&mut cadence, &mut release, &mut refreshes, counted, work, reference, tick_period);
+            // No frame signal while the GPU gate is closing or closed: the
+            // released presents are dropped (the same reason as at the
+            // Presented arm above: a signal after the raster thread parked
+            // starts a UI batch whose GPU request would be held until the
+            // foreground). Signals resume in Resuming.
+            if !crate::gpu_gate::gl_allowed() {
+              for _ in 0..emit {
+                deferred.pop_front();
               }
-              let present_at = reference + tick_period * cadence.hold();
-              let grid = grid_instant(counted);
-              event_tx
-                .send(AlloyEvent::FrameRendered {
-                  frame,
-                  fps,
-                  refreshes: counted.refreshes,
-                  present_at,
-                  reference,
-                  grid,
-                })
-                .ok();
-              frame += 1;
-            }
-            last_frame_signal = Instant::now();
-            last_emission = last_frame_signal;
-            liveness.on_frame_signal(last_frame_signal, frame);
-            if let (Some(v), Some(delay)) = (&vsync, arm) {
-              v.request(delay);
+            } else {
+              // Several presents released at once share one reference: the
+              // first takes the refreshes, the rest count as zero.
+              for _ in 0..emit {
+                let (demanded, work) = deferred.pop_front().map_or((true, None), |(d, w)| (d, Some(w)));
+                let counted = count_signal(&mut refreshes, reference, frame, true, demanded, work.map(|(c, g)| c + g));
+                if let Some(work) = work {
+                  learn(&mut cadence, &mut release, &mut refreshes, counted, work, reference, tick_period);
+                }
+                let present_at = reference + tick_period * cadence.hold();
+                let grid = grid_instant(counted);
+                event_tx
+                  .send(AlloyEvent::FrameRendered {
+                    frame,
+                    fps,
+                    refreshes: counted.refreshes,
+                    present_at,
+                    reference,
+                    grid,
+                  })
+                  .ok();
+                frame += 1;
+              }
+              last_frame_signal = Instant::now();
+              last_emission = last_frame_signal;
+              liveness.on_frame_signal(last_frame_signal, frame);
+              if let (Some(v), Some(delay)) = (&vsync, arm) {
+                v.request(delay);
+              }
             }
           }
         }
@@ -858,6 +935,8 @@ impl App {
             }
           },
           AlloyCommand::SetUiBusyFlag(flag) => {
+            // The GPU gate's DID drain reads it too (gpu_gate.rs).
+            crate::gpu_gate::set_ui_busy_flag(flag.clone());
             ui_busy = Some(flag);
           }
           AlloyCommand::SetCadenceHold(p) => {

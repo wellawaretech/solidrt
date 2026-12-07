@@ -1,6 +1,6 @@
 ---
 title: Add iOS as a build target
-description: iOS is a new build target, not a port. With Impeller gone, every native dependency builds for iOS upstream; what is left is our own wiring (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on Metal built from source with an EGL surface ore makes on SDL's Metal view, an app bundle assembled by make, CI on the macOS runners, and the lifecycle seams the app contracts already reserve.
+description: iOS is a new build target, not a port. With Impeller gone, every native dependency builds for iOS upstream; what is left is our own wiring (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on Metal built from source with an EGL surface ore makes on SDL's Metal view, an app bundle assembled by make, CI on the macOS runners, the lifecycle seams the app contracts already reserve, and the iOS half of every ore facility.
 created: 2026-09-10
 ---
 
@@ -41,10 +41,20 @@ it is the maintainer's own.
 - `make ios-client` builds the dev client for the simulator or a device and
   assembles an `.app`. The simulator build installs and launches with
   `xcrun simctl`, and connects to a dev server.
-- `ci.yml` builds the simulator target on every push. `release.yml` stages
-  an unsigned `packages/ios-arm64`.
+- `ci.yml` builds the simulator target on every push.
 - The app contracts (`onSuspend`, `onQuit`, `exit`, `env.launch`,
   `env.visibility`) are unchanged, and their iOS halves are filled.
+- Every ore facility does on iOS what it does on Android: no facility
+  takes the desktop branch on iOS by default.
+
+## Order of the remaining work
+
+1. The lifecycle seams (step 6), first: the GPU work in the background and
+   the suspend hold can get the app killed on a device, and every later
+   step runs on top of the lifecycle.
+2. The pump's wait and the pacer (Open), together: the CADisplayLink they
+   may share is also the display vsync source of step 7.
+3. The facilities (step 7).
 
 ## Decision: iOS 17.0 as the minimum
 
@@ -181,52 +191,107 @@ Done for the simulator; see Findings.
   simulator leg boots a simulator, installs and launches the client, and
   reads its log for the first frame. Done; the hosted runner's simulator
   has Metal, so a launch with no first frame fails the job (see Findings).
-- `release.yml`: a `build-ios` job that stages an unsigned
-  `packages/ios-arm64` (the runtime and the ANGLE xcframework), beside
-  `build-darwin`. The release signs nothing. An app developer signs with
-  their own team when they pack, on a Mac, as `sol pack --apk` patches a
-  per-ABI runner on Android.
-- Secrets are needed only to sign a dev player we publish ourselves
-  (TestFlight). Fork PRs get no secrets, so such a job runs on push or
-  release only.
+- Not in this item: a release job. iOS is not released yet. When it is,
+  `release.yml` gets a `build-ios` job that stages an unsigned
+  `packages/ios-arm64` (the runtime and an ANGLE xcframework, made from
+  the per-SDK pairs), with the third-party notices, beside
+  `build-darwin`. The release signs nothing; an app developer signs with
+  their own team when they pack. Secrets are needed only to sign a dev
+  player we publish ourselves (TestFlight), on push or release only.
 
 ### 6. The lifecycle seams
 
-The app contracts reserve these; iOS fills them behind the seam.
+Decided 2026-12-07; the app contracts are unchanged. SDL delivers its
+app events to event watchers only (never queued, every SDL 3.4 we
+pinned), so ore's lifecycle watch is the one source of the lifecycle,
+and it is deduplicated there (SDL's scene delegate and its notification
+observer can both send a transition on iOS).
 
-- **The suspend hold.** `ore::lifecycle::SuspendHold` is taken inside ore's
-  lifecycle watch at `WILL_ENTER_BACKGROUND` and dropped when the suspend
-  hook answers or times out. On iOS it is a UIKit background task
-  assertion: begin in `take`, end in `Drop`, and end again in the
-  expiration handler. The hook's deadline (`SUSPEND_HOOK_DEADLINE` in
-  lattice/src/lib.rs, 10 s) must sit inside what the assertion buys.
-- **The quit signal.** iOS gives none on a force quit and rarely fires
-  `applicationWillTerminate`; SDL maps that to `TERMINATING`, which is
-  already `AlloyEvent::Quit`. The docs already say suspend is the
-  persistence moment. Nothing to add.
-- **`exit()`.** Never reached on iOS: no app-initiated exit, no back
-  gesture. The native branch in `ExitPolicy::exit` needs no iOS arm.
-- **The launch fact.** `env.launch` is `"fresh" | "restored"`. Android's
-  source is `savedInstanceState`. iOS has no equivalent by default: either
-  always report `"fresh"`, or keep a runtime marker written at suspend and
-  cleared at a clean end. Decide against what iOS restores.
-- **No GPU work in the background.** iOS kills an app that touches the GPU
-  while backgrounded. `WINDOW_BACKGROUNDED` (alloy/src/lib.rs, set at
-  `WILL_ENTER_BACKGROUND`) already stops window frames. The offscreen work
-  at the top of the raster `frame` (`flush_dirty`, shader-target writes)
-  and the texture uploads queued behind it must hold too.
-- **Visibility.** `DID_ENTER_BACKGROUND` and foreground map to
-  `env.visibility` as on Android; SDL's UIKit backend sends the same events.
+- **The suspend hold.** `ore::lifecycle::SuspendHold` is a UIKit
+  background task assertion on iOS: begun on the main thread inside the
+  watch at WILL_ENTER_BACKGROUND (legal while still active), ended once
+  through the main-thread bridge when the last clone drops or by the
+  expiration handler, whichever first (`BackgroundTask`, end-once under
+  a mutex). The hook deadline stays the constant 10 s: the budget cannot
+  be read at resign-active, and the budget's end is a fact the hold
+  reports (`expired`), which lattice logs. objc2-ui-kit, pinned.
+- **No GPU work in the background.** alloy's `gpu_gate` replaces
+  `WINDOW_BACKGROUNDED`, in the platform's two steps. At
+  WILL_ENTER_BACKGROUND frames stop (no window draw, no present: the
+  picture holds), and every other GPU command still runs, so a UI thread
+  waiting on a GPU reply is answered and the suspend handlers run. At
+  DID_ENTER_BACKGROUND the gate closes: the raster thread lets a batch the
+  UI thread is inside finish (its busy flag, bounded), drains (glFinish)
+  and parks; the main thread waits for the acknowledgment, bounded
+  (400 ms, under SDL's 500 ms surface wait on Android). At
+  DID_ENTER_FOREGROUND the gate opens, the held commands run in order,
+  frames drop until the rebind, and the first visible frame is drawn whole
+  after it. The same on Android. No idle Tick while closed. The residual:
+  a blocking GPU request from JS outside a batch the drain waited for (a
+  network callback creating a texture, a suspend handler that creates GPU
+  resources) waits for the foreground, with the UI thread blocked.
+- **Visibility.** hidden = DID_ENTER_BACKGROUND, visible =
+  DID_ENTER_FOREGROUND, both from the watch (visible routed through
+  alloy's loop so liveness rebinds). SDL's synthetic WINDOW_MINIMIZED /
+  RESTORED are not visibility on Android and iOS. A resign-active
+  (Control Center, the switcher, a call) is not hidden: the window
+  blurs, `onSuspend` runs, frames stop, the picture holds.
+- **The quit signal.** TERMINATING reaches `onQuit` through the watch
+  (`Lifecycle::Terminating`); before this it reached nothing. A
+  suspended app gets no signal; suspend is the persistence moment.
+- **`exit()`.** Reachable on iOS and ends the process, as on desktop;
+  no iOS arm. `background()` does nothing on iOS (no API; ore says so).
+- **The launch fact.** iOS reports "fresh" always: nothing distinguishes
+  a system reclaim from the user's swipe-kill, and a marker would restore
+  a session the user ended.
+- Later: LOW_MEMORY as `Lifecycle::LowMemory` for a cache trim.
+- Later: non-blocking GPU creates (ids are UI-allocated already) retire the
+  residual.
+- Later: visibility is the one window fact seeded into an engine built
+  while the pump is blocked; the geometry still comes through
+  EmitInitEvents, answered when the loop next turns. The same seeding
+  pattern applies if a host needs another fact there.
 
-### 7. Facilities on the desktop branch
+### 7. The facilities
 
-These compile on iOS today and take a branch that is not iOS's. Each gets
-its iOS half when a feature touches it, not as part of this item:
+Every facility works on Android, the desktops and iOS, so each gets its
+iOS half in this item. Most are gated `android` / `not(android)` and so
+take the desktop branch on iOS, which on a phone is the wrong answer.
+A read of ore on 2026-12-07:
 
-- haptics, the share sheet, the video plane and the display vsync source
-  are gated `android` / `not(android)`, so iOS takes the desktop branch;
-- dialogs report `Unavailable` on iOS (`ore/src/dialog.rs`);
-- the link facility reports `Unknown` on iOS (`ore/src/link.rs`).
+Wrong on iOS today (a desktop or Linux branch that does not fit):
+
+- **Haptics** (`ore/src/haptics.rs`): the desktop's `Support::none()`.
+  A phone has a haptic engine: UIFeedbackGenerator or Core Haptics.
+- **Share** (`ore/src/share.rs`): answers `Unavailable`. iOS has the share
+  sheet, `UIActivityViewController`.
+- **Dialogs** (`ore/src/dialog.rs`): `Unavailable`. SDL has no file dialog
+  on UIKit, so ore presents `UIDocumentPickerViewController` itself.
+- **Content** (`ore/src/content.rs`): every call errors off Android. The
+  documents the picker gives are security-scoped URLs, which need a start
+  and stop of their access around each use; content is the picker's other
+  half, as on Android.
+- **Link, opening** (`ore/src/link.rs`): iOS takes the Linux probe (xdg-open,
+  the portal), finds neither and reads `Unavailable`, so an open is refused
+  before it reaches `SDL_OpenURL`, which works on UIKit. iOS takes the
+  Windows, macOS and Android probe.
+- **Link, the own scheme** (`ore/src/link/registration.rs`): iOS takes the
+  freedesktop branch (`all(unix, not(macos, android))`) and would write a
+  .desktop file. On iOS, as on macOS, the bundle declares the scheme
+  (`CFBundleURLTypes` in `Info.plist`); a link that opens the app arrives
+  through the app delegate, which the link's incoming side must take.
+- **Display vsync source** (`ore/src/display_vsync.rs`): none off Android.
+  CADisplayLink, with the pacer question (Order, 2).
+
+To verify on iOS (through SDL or shared with macOS, so most likely right):
+
+- the camera (SDL's CoreMedia backend) and the permission probe and request
+  (the AVFoundation code macOS shares, `ore/src/permission.rs`);
+- the clipboard, the audio devices, gamepads, power, the locale, the system
+  theme, text input (the on-screen keyboard over the Metal view), the pref
+  folder (inside the app's container);
+- the video plane: off Android, video decodes into a texture; iOS keeps
+  that path, a plane is not needed for the contract.
 
 ## What must not change
 
@@ -427,3 +492,152 @@ another machine behind an ssh reverse tunnel.
 - ore's window line printed the size asked for (1280x720) as the window's.
   A UIKit window fills the screen; the line now gives both what was asked
   and what the window got.
+
+### Step 6, 2026-12-07 (the lifecycle seams, iPhone 17e simulator, iOS 27)
+
+A debug build, made with `make -C lattice ios-app IOS_SDK=simulator
+PROFILE=debug` and launched with `simctl launch ... --dev-server`; the dev
+server ran on another machine behind an ssh reverse tunnel. A probe app
+with a counter on `onFrame`, an `onSuspend` that answers after 3 s, and a
+second one whose `onSuspend` never answers. The app was sent to the
+background by launching Settings with `simctl`, and brought back by
+launching it again. The figures are functional reads of a debug build.
+
+- The objc2-ui-kit 0.3.2 features are `UIResponder` (the class is behind
+  its superclass's feature), `UIApplication` and `block2`. In this version
+  `beginBackgroundTaskWithExpirationHandler:` is a safe method.
+- First read, the one-level gate. The sequence is as designed, once per
+  transition: `will background`,
+  `suspend hold begun (background task 2)`, `GPU paused: 1 commands held,
+  drained in 0 ms`, `[sol] suspend`, the handler's 3 s, `suspend handler
+  finished in 3012 ms; hold released`, `suspend hold released after
+  3020 ms`, then `did background`, `GPU pause acknowledged in 0 ms`,
+  `visibility: hidden`, and at the return `did foreground`, `GPU resumed
+  after 16.7 s: 0 held commands run, 1 frames dropped`, `visibility:
+  visible`. Between the pause and the resume no other `[alloy]` line.
+- SDL sends every transition twice on iOS, as F3 of the plan expected.
+  At debug level each of `will background`, `did background` and `did
+  foreground` is followed within 1 to 8 ms by `repeated ... dropped`, so
+  without the dedupe each would begin a second hold and pause twice.
+- iOS sends DID_ENTER_FOREGROUND at launch as well (the first
+  `applicationDidBecomeActive`); the gate is open then, and the
+  visibility repeats `visible`, which the contract tolerates.
+- In the simulator DID_ENTER_BACKGROUND came 1 to 14 s after
+  WILL_ENTER_BACKGROUND when Settings was launched over the app. The
+  suspend handler often finished before it.
+- `backgroundTimeRemaining` read at DID_ENTER_BACKGROUND was unlimited
+  (`over 3600 s`) in every run, also with the hold still taken.
+  The simulator enforces no budget, so the expiration path was not seen.
+- The never-answering handler: `suspend handler did not finish within
+  10000 ms`, then `suspend hold released after 10003 ms`.
+- The system log shows our task (2) created at resign-active and ended
+  once, with no complaint about a task running too long or an invalid
+  identifier, and no Metal activity of the process between the pause and
+  the resume.
+- Two screenshots 1 s apart after the return show the counter advancing
+  (556, then 659): the first frames after the rebind are live.
+- `env.launch` read `fresh` on every launch, also after `simctl
+  terminate`.
+- `exit()` in the dev client goes back to the player, as documented; the
+  process-ending branch is the standalone runtime's and was not run.
+  `applicationWillTerminate` cannot be driven from `simctl` (its
+  `terminate` kills), so `Lifecycle::Terminating` was not seen.
+- First read (the gate closed at WILL_ENTER_BACKGROUND), found once:
+  backgrounded about 1 s after the mount, the UI thread was inside a
+  paint that waited on a GPU request held behind the closed gate
+  (`Slow frame: 17872.9 ms ... paint 17872.3, wordShapes 1`). The JS side
+  did not run in the background at all: the suspend handler started only
+  at the resume, 18 s later. The review made this the design defect it
+  is (the same holds on Android for the quit hook), and the gate became
+  the two-level one in step 6 above.
+- Second read, the two-level gate, the same simulator: `GPU frames off`
+  at will background, the handler starting at once (`probe: suspend
+  start` in the same millisecond as `[sol] suspend`, before `did
+  background`), and at did background `GPU gate closing`, `GPU paused: 1
+  commands held, drained in 0 ms`, `GPU pause acknowledged in 0 ms`. Seven
+  runs backgrounded 0 to 1.5 s after the mount, five with the
+  never-answering handler and two with the 3 s one: the 3 s handler
+  finished about 2 s into the background (`suspend handler finished in
+  3005 ms`), and the never-answering one hit its 10 s deadline in the
+  background in four of five runs. The resumed line read `0 held
+  commands run, 1 frames dropped during resume` in every run. The system
+  log has no complaint about the background tasks.
+- In one of those runs the whole process logged nothing for 16 s in the
+  background, the main thread included, with our task still held, and
+  the 10 s deadline fired late (`hold released after 19105 ms`). Two
+  facts exclude a GPU request held by the gate: the deadline fired
+  0.66 s before `did foreground` and before the gate opened, and the
+  resumed line says `0 held commands run`. It reads like the simulator
+  suspending the process despite the task; not seen again; no
+  expiration line. The device read settles it.
+- Third read, after the frame signal was also gated on the GPU gate (no
+  FrameRendered while closing or closed): a probe that draws a new random
+  word at a random size every frame, so the glyph atlas grows under every
+  paint, with the never-answering handler. Five runs backgrounded 0.5 to
+  1.5 s after the mount:
+  - every run: `probe: suspend start` before `did background`, `0 held
+    commands run` at the resume, and no paint between the pause and the
+    resume;
+  - three runs: the deadline fired in the background at 10004 to
+    11313 ms;
+  - two runs: the deadline came late (15079 and 15345 ms), with the
+    whole process silent in the system log for 13 s and 9 s, the same
+    pattern as the second read, and before the gate opened;
+  - one run: the UI thread was still inside a batch 400 ms after did
+    background (debug build, paints of up to 135 ms back to back). The
+    main thread warned `GPU pause not acknowledged within 400 ms`, and the
+    raster thread paused at the same bound. Nothing was held: `0 held
+    commands run`.
+- Android, 2026-12-07 (the SM-T500, release dev client, a home press and
+  a return, the 3 s handler and the churn one):
+  - WILL and DID arrive back to back inside `nativePause`. The log reads
+    `will background`, `GPU frames off`, `did background`, `[sol]
+    suspend`, `GPU gate closing`, `GPU paused`, the ack, then `[sol]
+    visibility: hidden`. The handler starts before the pause and runs in
+    the background (`finished in 3054 ms`, the churn one's deadline at
+    10021 to 10027 ms).
+  - At the return: `did foreground`, `GPU resumed ... held commands run`,
+    `visibility: visible`. hidden and visible each come once per cycle;
+    the queued MINIMIZED no longer repeats hidden. The picture after
+    every return is live, also after a 60 s background.
+  - A dev push while hidden mounts the new app in the background; at the
+    resume `1 held commands run`, and the pushed content is on screen.
+    The new engine first read `env.visibility` as `visible` while the app
+    was hidden. Fixed: lattice replays the last delivered visibility into
+    every engine it builds, beside the launch fact (alloy's EmitInitEvents
+    is answered only when the main loop turns, which it does not while the
+    Android pump is blocked). Core's visibility signal now starts at the
+    replayed value, so a read in the same pass sees it. On the tablet, a
+    push while hidden now mounts with `visibility: hidden`.
+  - `/stats` after four cycles: `gpuPauses` 4, `gpuHeldCommands` 1.
+  - Dismissing the app from recents is the platform's kill:
+    ActivityManager `remove task` SIGKILLs the process 1 ms after
+    `onDestroy()`, so no quit hook runs. The suspend hook had already run
+    at the background.
+  - The first background after a cold start timed out the ack
+    (`GPU pause not acknowledged within 400 ms`, 7 of 7 tries). The cause
+    was not the swap but SDL's event-watch mutex. A debug line on the
+    pause named what the raster thread did before it (`frame: present,
+    begun 447 ms ago, ended 0 ms ago`, with no slow swap logged): the
+    thread was stuck after the swap, in the wake it sends with the frame's
+    report, an SDL event push. SDL runs event watchers with the watch
+    list's mutex held (SDL_DispatchEventWatchList), and every
+    SDL_PushEvent takes that mutex. Our wait for the acknowledgment runs
+    inside the lifecycle watch, so the wake blocked until the wait gave
+    up. Fixed: the raster thread wakes the main loop only while the gate
+    allows it (`gpu_gate::wakes_allowed`: Open and Resuming), since the
+    loop drops a frame signal while the gate is not open anyway. The swap
+    and make-current go through SDL's GL hooks and SDL's log through its
+    own lock, so neither takes the event mutex. Re-read: four cold starts
+    and two warm cycles all acknowledge in 0 to 13 ms. A frame that passed
+    the top-of-frame gate also re-reads it right before its swap and skips
+    the swap when frames went off.
+  - Residual: a wake push that read Open a moment before WILL's
+    `stop_frames` can still be caught by the WILL and DID dispatch: the
+    watch-list mutex is held for the whole dispatch, so a push arriving
+    meanwhile waits on it. The ack then times out,
+    bounded by the 400 ms and warned, and the raster thread parks when
+    the callback returns. On iOS, the hold's end hop (SDL_RunOnMainThread,
+    an event push) can wait on the same mutex while the main thread is in
+    the DID watch, bounded the same way, and harmless.
+

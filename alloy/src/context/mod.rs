@@ -404,6 +404,32 @@ impl Context {
     limits
   }
 
+  /// The GL tests' seams onto the GPU gate (gpu_gate.rs, tests/gpu_pause.rs),
+  /// doing what the platform loop does. This one, at WILL_ENTER_BACKGROUND:
+  /// frames stop. Not API: a stepped run has no lifecycle.
+  #[doc(hidden)]
+  pub fn test_gpu_frames_off(&self) {
+    crate::gpu_gate::stop_frames();
+  }
+
+  /// At DID_ENTER_BACKGROUND: close the gate and nudge the raster thread to
+  /// its checkpoint. Whether the gate moved to Closing.
+  #[doc(hidden)]
+  pub fn test_gpu_pause(&self) -> bool {
+    let closing = crate::gpu_gate::close();
+    self.raster_tx.send(RasterCmd::GpuPause).ok();
+    closing
+  }
+
+  /// The other half, what the platform loop does at
+  /// DID_ENTER_FOREGROUND: open the gate and queue the rebind liveness
+  /// sends, which opens it for frames.
+  #[doc(hidden)]
+  pub fn test_gpu_resume(&self) {
+    crate::gpu_gate::open();
+    self.raster_tx.send(RasterCmd::RebindWindowSurface).ok();
+  }
+
   /// The raster thread's live counters (see RasterCounters), read at this
   /// instant rather than from any frame-latched snapshot: a backlogged
   /// raster thread produces no frames, so a latch goes stale exactly when

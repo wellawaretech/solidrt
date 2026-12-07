@@ -194,6 +194,9 @@ pub(crate) enum RasterCmd {
   /// return-to-visible, ahead of the resume repaint's Frame on this ordered
   /// channel.
   RebindWindowSurface,
+  /// The nudge behind a GPU gate close (gpu_gate.rs): wakes an idle raster
+  /// thread so it reaches the checkpoint; executes as nothing.
+  GpuPause,
   /// Create (or replace, same id) a sampleable pixel texture (RGBA8 or R8)
   /// and adopt it into the renderer. Replies with the adopted handle for UI-side
   /// registration.
@@ -650,6 +653,7 @@ impl RasterCmd {
         | RasterCmd::SetOverlay { .. }
         | RasterCmd::Stop { .. }
         | RasterCmd::Resync
+        | RasterCmd::GpuPause
         | RasterCmd::LoseContext { .. }
         | RasterCmd::AttachWindowTap { .. }
         | RasterCmd::SetWindowTapRect { .. }
@@ -697,25 +701,65 @@ impl RasterCmd {
   }
 
   /// Answer a refused command's reply, where it has one, with `error`: the
-  /// requester is blocked on it. Fire-and-forget commands have nothing to
-  /// answer; a refused frame folds its damage into the next (the caller's
-  /// job, since the damage is the frame's).
+  /// requester is blocked on it. Every reply-carrying command is answered
+  /// (a refusal by the awaiting-resync path or the stop's drain,
+  /// gpu_gate.rs), so no requester hangs on a command that will not run.
+  /// `Resources` answers an empty inventory and `LoseContext` "not forced"
+  /// (both reply with plain values, not results); `Limits` and `Stop` are
+  /// not refused here: the stop's drain answers the limits from the
+  /// thread's cache and stops on Stop. Fire-and-forget commands have
+  /// nothing to answer; a refused frame folds its damage into the next (the
+  /// caller's job, since the damage is the frame's).
   pub(crate) fn refuse(self, error: &str) {
+    let error = || error.to_string();
     match self {
-      RasterCmd::RasterizeDl { reply, .. } => {
-        reply.send(Err(error.to_string())).ok();
+      RasterCmd::CreateTexture { reply, .. } => {
+        reply.send(Err(error())).ok();
       }
-      RasterCmd::RasterizeDlInto { reply, .. } => {
-        reply.send(Err(error.to_string())).ok();
+      RasterCmd::CreateCubeTexture { reply, .. }
+      | RasterCmd::CreateVolumeTexture { reply, .. }
+      | RasterCmd::CompileStage { reply, .. }
+      | RasterCmd::CreateRenderPipeline { reply, .. }
+      | RasterCmd::CreateCubeDrawTarget { reply, .. }
+      | RasterCmd::CreateSubTarget { reply, .. }
+      | RasterCmd::CreateBuffer { reply, .. }
+      | RasterCmd::RasterizeDlInto { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::AttachWindowTap { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::CreateShaderTexture { reply, .. } | RasterCmd::CreatePipelineTexture { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::LinkProgram { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::CreateShaderTarget { reply, .. } | RasterCmd::RasterizeDl { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::CreateDrawTarget { reply, .. } | RasterCmd::ResizeShaderTexture { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::CreatePaintShader { reply, .. } => {
+        reply.send(Err(error())).ok();
       }
       RasterCmd::RasterizeDlShaded { reply, .. } => {
-        reply.send(Err(error.to_string())).ok();
+        reply.send(Err(error())).ok();
       }
-      RasterCmd::RasterizeReadback { reply, .. } => {
-        reply.send(Err(error.to_string())).ok();
+      RasterCmd::ReadBuffer { reply, .. }
+      | RasterCmd::RasterizeReadback { reply, .. }
+      | RasterCmd::ReadTexture { reply, .. } => {
+        reply.send(Err(error())).ok();
       }
-      RasterCmd::ReadTexture { reply, .. } => {
-        reply.send(Err(error.to_string())).ok();
+      RasterCmd::ReadWindow { reply } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::Resources { reply } => {
+        reply.send(crate::gpu::GpuResources::default()).ok();
+      }
+      RasterCmd::LoseContext { reply } => {
+        reply.send(false).ok();
       }
       _ => {}
     }

@@ -151,13 +151,15 @@ pub enum AlloyEvent {
     losses: u64,
   },
   // The platform is ending this app instance: desktop window close or
-  // SIGTERM, Android onDestroy, iOS applicationWillTerminate. A command, not
-  // a request (compare Back): the embedder runs the app's quit hook under a
+  // SIGTERM, Android onDestroy, iOS applicationWillTerminate (TERMINATING,
+  // through the lifecycle watch; Android's destroy sends it beside its
+  // queued Quit, so the embedder may see Quit twice). A command, not a
+  // request (compare Back): the embedder runs the app's quit hook under a
   // deadline and then ends the process.
   Quit,
   // The app is being suspended and may be killed without further notice:
-  // WILL_ENTER_BACKGROUND, delivered at push time by the event watch (the
-  // queued copy is not translated, so a resume never replays it). Carries the
+  // WILL_ENTER_BACKGROUND, delivered at push time by the event watch (SDL
+  // never queues it; on iOS it is every resign-active). Carries the
   // hold that keeps the platform running while the app's suspend handlers
   // execute; see SuspendHold. Never fires on desktop: a minimized desktop app
   // is not killed, so there is nothing to report.
@@ -183,11 +185,13 @@ pub enum AlloyEvent {
   },
   WindowFocus,
   WindowBlur,
-  // App/window visibility state: false when backgrounded (Android
-  // DID_ENTER_BACKGROUND) or minimized/hidden on desktop, true on the way
-  // back. State transitions only, never damage (that is Exposed); platforms
-  // may report the same transition through both the app and window paths, so
-  // consumers must tolerate repeats of the same value.
+  // App/window visibility state. On Android and iOS it comes from the app
+  // lifecycle (false at DID_ENTER_BACKGROUND, true at DID_ENTER_FOREGROUND,
+  // both through the lifecycle watch), never from the window's minimize;
+  // on desktop from the window (minimized/hidden, restored/shown). State
+  // transitions only, never damage (that is Exposed); consumers must
+  // tolerate repeats of the same value (a hidden window shown at launch, an
+  // iOS resign-active that goes active again).
   Visibility {
     visible: bool,
   },
