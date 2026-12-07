@@ -6,11 +6,12 @@
 //! map on one sticky event, emitted once after the plugin chain, on every
 //! ore change, and by a test's override.
 //!
-//! The contract (packages/flux-types/index.d.ts): the names are "camera"
-//! and "microphone", the state is "granted", "denied" or "prompt". Any
-//! other name, and a name the app's project declared it does not use
-//! (`crate::capability_excluded`), throws a `TypeError`. There is no
-//! request: an open is the request.
+//! The contract (packages/flux-types/index.d.ts): the names are "camera",
+//! "microphone" and "exact-alarm", the state is "granted", "denied" or
+//! "prompt". Any other name, and a name the app's project declared it does
+//! not use (`crate::capability_excluded`), throws a `TypeError`. There is
+//! no request call: an open is the request (for the exact alarm, an exact
+//! `setAlarm`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -57,7 +58,8 @@ pub fn snapshot(ctx: &Ctx<'_>) -> Vec<(&'static str, &'static str)> {
   Permission::ALL.iter().map(|permission| (permission.name(), of(ctx, *permission).name())).collect()
 }
 
-/// The permission named `name` ("camera", "microphone"), or None.
+/// The permission named `name` ("camera", "microphone", "exact-alarm"), or
+/// None.
 pub fn permission_named(name: &str) -> Option<Permission> {
   Permission::ALL.iter().copied().find(|permission| permission.name() == name)
 }

@@ -239,7 +239,7 @@ fn wake<'js>(
       pairs.push((key, value.0));
     }
   }
-  let delivery = crate::wake::deliver_under_gui(crate::wake::Wake { reason, data: pairs });
+  let delivery = crate::wake::deliver(crate::wake::Wake::plain(reason, pairs));
   Ok(delivery.runs_background())
 }
 

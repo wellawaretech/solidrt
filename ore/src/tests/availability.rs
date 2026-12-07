@@ -10,7 +10,18 @@ fn every_facility_has_its_name() {
   let names: Vec<&str> = Facility::ALL.iter().map(|f| f.name()).collect();
   assert_eq!(
     names,
-    vec!["link", "dialog", "share", "clipboard-image", "haptics", "camera", "microphone", "audio", "video-encode"]
+    vec![
+      "link",
+      "dialog",
+      "share",
+      "clipboard-image",
+      "haptics",
+      "camera",
+      "microphone",
+      "audio",
+      "video-encode",
+      "alarm"
+    ]
   );
   assert_eq!(Availability::Available.name(), "available");
   assert_eq!(Availability::Unavailable.name(), "unavailable");

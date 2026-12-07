@@ -8,7 +8,7 @@ use crate::permission::{
 #[test]
 fn every_permission_and_state_has_its_name() {
   let names: Vec<&str> = Permission::ALL.iter().map(|p| p.name()).collect();
-  assert_eq!(names, vec!["camera", "microphone"]);
+  assert_eq!(names, vec!["camera", "microphone", "exact-alarm"]);
   let states: Vec<&str> = PermissionState::ALL.iter().map(|s| s.name()).collect();
   assert_eq!(states, vec!["granted", "denied", "prompt"]);
 }
@@ -114,4 +114,7 @@ fn linux_grants_outside_a_sandbox_and_the_flatpak_camera_prompts() {
   assert_eq!(unix_state(Permission::Microphone, false), PermissionState::Granted);
   assert_eq!(unix_state(Permission::Camera, true), PermissionState::Prompt);
   assert_eq!(unix_state(Permission::Microphone, true), PermissionState::Granted);
+  // A timer is exact, in a sandbox or not.
+  assert_eq!(unix_state(Permission::ExactAlarm, false), PermissionState::Granted);
+  assert_eq!(unix_state(Permission::ExactAlarm, true), PermissionState::Granted);
 }

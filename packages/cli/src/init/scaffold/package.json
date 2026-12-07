@@ -12,7 +12,9 @@
       "camera": true,
       "microphone": true,
       "haptics": true,
-      "internet": true
+      "internet": true,
+      "alarm": true,
+      "exact-alarm": false
     },
     "backup": false,
     "background": null,

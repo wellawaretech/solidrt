@@ -4,15 +4,17 @@
 //! `run_engine` is the engine alone: a second QuickJS runtime on the
 //! calling thread (a current-thread tokio runtime), the non-GUI modules
 //! only (`sol:events`, `sol:app` and the flux modules; no `sol:render`,
-//! `sol:dev`, `sol:apps` or `sol:test`), the wake sticky and its listeners
-//! dropped once the entry's top level has run (the source has ended: they
-//! hold the engine no longer), ended by idleness, `exit()`, the deadline or
-//! a stop. Timers run on wall time, as
+//! `sol:dev`, `sol:apps` or `sol:test`), the wake sticky, its alarm fires
+//! emitted plain once the entry's top level has run, then the `wake` and
+//! `alarm` listeners dropped (the source has ended: they hold the engine
+//! no longer), ended by idleness, `exit()`, the deadline or a stop. Timers run on wall time, as
 //! in headless flux. It uses whatever `ore::Platform` the process holds and
 //! never the pump, so the GUI host runs it too (`wake::deliver_under_gui`).
 //! `run` is the host: it holds the platform lease, owns `ore::Platform`,
 //! pumps `wait_windowless` on its own thread, and runs `run_engine` beside
-//! it on `sol-bg`. No alloy. Nothing here names a platform.
+//! it on `sol-bg`; on the desktop its engine is the one a wake during the
+//! run reaches (`wake::deliver`: a timer's alarm fire). No alloy. Nothing here
+//! names a platform.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -43,14 +45,18 @@ const ENGINE_STOP_WAIT: Duration = Duration::from_millis(500);
 const IN_FLIGHT_REPORT_WAIT: Duration = Duration::from_millis(100);
 
 /// One background run: the entry, the wake it handles, its budget, the
-/// capabilities the app's project left out, and the argument vector
-/// (`flux:process` argv).
+/// capabilities the app's project left out, the argument vector
+/// (`flux:process` argv), and whether its engine takes the wakes that
+/// arrive during the run (`wake::deliver`): the desktop `--windowless` run,
+/// which owns the platform; not a run under the GUI host, nor Android's,
+/// where a broadcast during a run is refused and redelivered once it ends.
 pub(crate) struct WindowlessRun {
   pub entry: AppSource,
   pub wake: Wake,
   pub deadline: Duration,
   pub excluded_capabilities: Vec<&'static str>,
   pub args: Vec<String>,
+  pub own_platform: bool,
 }
 
 /// How a background run ended.
@@ -111,6 +117,8 @@ pub(crate) fn run_engine(
   let failed = Arc::new(AtomicBool::new(false));
   let cut = Arc::new(AtomicU8::new(CUT_NONE));
   let over = Arc::new(AtomicBool::new(false));
+  // Whether the entry's top level ran to its end, its fires handed out.
+  let top_level_ran = Arc::new(AtomicBool::new(false));
 
   // The watchdog: JS that never yields cannot see a deadline from its own
   // thread, so the deadline and the stop are read here, on a thread of
@@ -207,7 +215,10 @@ pub(crate) fn run_engine(
   };
   let engine = builder.build();
   let exec = engine.exec_handle();
-  wake::emit(&exec, &run.wake, true);
+  wake::emit_sticky_wake(&exec, &run.wake);
+  if run.own_platform {
+    wake::set_windowless_engine(exec.clone());
+  }
 
   let local = tokio::task::LocalSet::new();
   let ended_by = runtime.block_on(local.run_until(async {
@@ -216,11 +227,26 @@ pub(crate) fn run_engine(
       AppSource::Bytecode(bytes) => flux::ModuleCode::Bytecode(bytes.clone()),
     };
     // Once the entry's top level has run, the run's one wake has reached
-    // its handlers (sticky: at subscribe), and the wake source has ended
-    // for good: its listeners are dropped, so they hold the engine no
+    // its handlers (sticky: at subscribe), and its alarm fires reach the
+    // top-level subscribers now, one plain event each. Then the source has
+    // ended for good: the listeners are dropped, so they hold the engine no
     // longer and the run ends when the work the handlers started is done.
-    let wake_delivered = |ctx: flux::rquickjs::Ctx<'_>, _: flux::rquickjs::Object<'_>| {
+    // A late subscriber holds the run again, which is how a desktop run
+    // waits for a timer's fire.
+    // A desktop run's own fires: those that came in during the top level
+    // (requeued, no alarm listener yet) ride this run too, when the entry
+    // listens. Not under the GUI host, whose own engine takes the queue.
+    let fires = run.wake.fires.clone();
+    let own_platform = run.own_platform;
+    let top_level_ran = top_level_ran.clone();
+    let wake_delivered = move |ctx: flux::rquickjs::Ctx<'_>, _: flux::rquickjs::Object<'_>| {
+      top_level_ran.store(true, Ordering::Relaxed);
+      wake::emit_fires(&ctx, &fires);
+      if own_platform && flux::has_listeners(&ctx, wake::ALARM_REASON) {
+        wake::emit_fires(&ctx, &ore::alarm::take_pending());
+      }
       flux::clear_listeners(&ctx, "wake");
+      flux::clear_listeners(&ctx, wake::ALARM_REASON);
     };
     let eval = engine.eval_module_or(flux::ENTRY_MODULE.to_string(), code, wake_delivered, |_| {});
     tokio::pin!(eval);
@@ -243,6 +269,19 @@ pub(crate) fn run_engine(
       }
     }
   }));
+  if run.own_platform {
+    wake::clear_windowless_engine();
+  }
+  // A run cut (a stop, the deadline, exit() or an error) before its top
+  // level ended never handed its alarm fires out: they wait for the next
+  // run or host. A repeated fire beats a lost one.
+  if !top_level_ran.load(Ordering::Relaxed) && !run.wake.fires.is_empty() {
+    log::info!(
+      "[sol] the background run ended before its top level did; its {} alarm fires wait",
+      run.wake.fires.len()
+    );
+    ore::alarm::requeue(run.wake.fires.clone());
+  }
   interrupt.store(true, Ordering::Relaxed);
   over.store(true, Ordering::Relaxed);
   if watchdog.join().is_err() {
@@ -291,19 +330,62 @@ async fn report_in_flight(exec: &flux::ExecHandle, eval: &mut (impl std::future:
 /// while this thread pumps, drops the platform. The deadline counts from
 /// this call, the wait for the lease included. A run that finds the
 /// windowless runs stopped for a GUI host to come (`wake::windowless_stopped`)
-/// ends at once, `Stopped`, with no platform.
+/// ends at once, `Stopped`, with no platform. Every alarm fire that waits
+/// once storage is anchored rides the run (`run.wake.fires`).
 pub(crate) fn run(mut run: WindowlessRun, spec: StorageSpec, program: Program) -> WindowlessOutcome {
   let called = Instant::now();
   let _lease = wake::lease(Holder::Windowless);
+  run.deadline = run.deadline.saturating_sub(called.elapsed());
+  // Declared after the lease, so a run that never reaches its engine
+  // requeues its fires before the lease goes, and the GUI host that takes
+  // the lease next finds them.
+  let run = Unstarted::new(run);
   if wake::windowless_stopped() {
-    log::info!("[sol] windowless run for wake \"{}\" not started: a window is starting", run.wake.reason);
+    log::info!("[sol] windowless run for wake \"{}\" not started: a window is starting", run.get().wake.reason);
     return WindowlessOutcome::Stopped;
   }
-  run.deadline = run.deadline.saturating_sub(called.elapsed());
   run_with_platform(run, &spec, program)
 }
 
-fn run_with_platform(run: WindowlessRun, spec: &StorageSpec, program: Program) -> WindowlessOutcome {
+/// A run not handed to its engine yet: dropped so (a window is starting,
+/// the platform or the storage failed, no thread), its alarm fires go back
+/// to ore's queue, the one exit every early return shares. `run_engine`
+/// takes over from `take`, and requeues them itself when the run ends
+/// before its top level did.
+struct Unstarted(Option<WindowlessRun>);
+
+impl Unstarted {
+  fn new(run: WindowlessRun) -> Unstarted {
+    Unstarted(Some(run))
+  }
+
+  fn get(&self) -> &WindowlessRun {
+    self.0.as_ref().expect("an unstarted run is there until taken")
+  }
+
+  fn get_mut(&mut self) -> &mut WindowlessRun {
+    self.0.as_mut().expect("an unstarted run is there until taken")
+  }
+
+  fn take(mut self) -> WindowlessRun {
+    self.0.take().expect("an unstarted run is taken once")
+  }
+}
+
+impl Drop for Unstarted {
+  fn drop(&mut self) {
+    if let Some(run) = self.0.take().filter(|run| !run.wake.fires.is_empty()) {
+      log::info!(
+        "[sol] windowless run for wake \"{}\" not run; its {} alarm fires wait",
+        run.wake.reason,
+        run.wake.fires.len()
+      );
+      ore::alarm::requeue(run.wake.fires);
+    }
+  }
+}
+
+fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -> WindowlessOutcome {
   // This run's stop: a quit from the pump, or the windowless runs stopped
   // for a GUI host to come; the engine reads it.
   let stop = Arc::new(AtomicBool::new(false));
@@ -317,20 +399,26 @@ fn run_with_platform(run: WindowlessRun, spec: &StorageSpec, program: Program) -
         return WindowlessOutcome::Failed;
       }
     };
-  let store = match storage::enter(spec) {
+  let store = match storage::enter(spec, true) {
     Ok(store) => store,
     Err(e) => {
       log::error!("[sol] {e}");
       return WindowlessOutcome::Failed;
     }
   };
-  let reason = run.wake.reason.clone();
+  // The schedule is open (storage::enter): every alarm fire that waits
+  // rides this run.
+  run.get_mut().wake.fires.extend(ore::alarm::take_pending());
+  let reason = run.get().wake.reason.clone();
   log::info!("[sol] windowless run for wake \"{reason}\"");
   let done = Arc::new(AtomicBool::new(false));
   let engine = {
     let (done, waker, stop) = (done.clone(), platform.waker(), stop.clone());
     let modules = program.modules;
+    // The guard moves into the thread: a thread that cannot start drops it
+    // with its fires requeued.
     std::thread::Builder::new().name("sol-bg".to_string()).spawn(move || {
+      let run = run.take();
       let outcome = run_engine(&run, store, &|builder| modules.install(builder), stop);
       done.store(true, Ordering::Release);
       waker.wake();

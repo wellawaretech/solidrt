@@ -50,7 +50,9 @@ platform-neutral terms; the `android` group holds what only Android needs:
     "camera": true,
     "microphone": true,
     "haptics": true,
-    "internet": true
+    "internet": true,
+    "alarm": true,
+    "exact-alarm": false
   },
   "backup": false,
   "android": {
@@ -109,9 +111,13 @@ twice and shows at about half the size. Use at least 238 px square (59.4dp
 at xxxhdpi). The Play Console store listing needs its own 512x512 PNG icon;
 pack does not make it.
 `uses` tells what the app uses. Its names are the same on all platforms.
-All names are on by default, so a packed app can do the same things that
-it did in the player. The scaffold lists all the names. To drop a name, set
-it to `false` (`"camera": false`) or delete its line. Each packer changes a
+Almost all names are on by default, so a packed app can do the same things
+that it did in the player. `exact-alarm` is off by default: Android denies
+the exact alarm permission by default, and Google Play asks for a reason
+for it. Set it to `true` only when the app must fire at the exact time (an
+alarm clock, a calendar). The scaffold lists all the names. To drop a name,
+set it to `false` (`"camera": false`) or delete its line. To add
+`exact-alarm`, set it to `true`. Each packer changes a
 name that is on into the declaration of its platform. The runner declares
 no permission of its own, and the app can only ask for a permission that
 the APK declares. The manifest also holds the names that are on. The
@@ -128,6 +134,8 @@ packer will declare when it is available.
 | `microphone` | `RECORD_AUDIO` | `NSMicrophoneUsageDescription`; sandbox `com.apple.security.device.audio-input` | `microphone` | `--socket=pulseaudio` | `audio-record` plug |
 | `haptics` | `VIBRATE` | nothing | nothing | nothing | nothing |
 | `internet` | `INTERNET` | sandbox `com.apple.security.network.client`; iOS nothing | `internetClient` | `--share=network` | `network` plug |
+| `alarm` | `RECEIVE_BOOT_COMPLETED` | iOS `UIBackgroundModes` `fetch` and `BGTaskSchedulerPermittedIdentifiers` (later); macOS nothing | nothing | nothing | nothing |
+| `exact-alarm` | `SCHEDULE_EXACT_ALARM` | nothing | nothing | nothing | nothing |
 
 `android.permissions` adds fully qualified `<uses-permission>` names
 beyond those (billing, push, vendor).

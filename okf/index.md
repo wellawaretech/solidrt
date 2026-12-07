@@ -95,6 +95,13 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   unloaded (HLOD), streaming sources beyond cameras, and the handler lifecycle
   (load, abort, sliced build, unload, retain, state) in core so a 2d
   population handler is the same machinery one dimension down.
+- **[Alarms: wake the app at a time](plans/alarms.md)** [2026-12-07]
+  "ore::alarm (a pure schedule core with a file, an Android arm over
+  AlarmManager, a desktop timer arm), one pending-fires queue every host
+  drains, a generalized wake with fires, the Android intent mapping (ALARM,
+  BOOT_COMPLETED, exact-permission change) on a second non-exported receiver,
+  flux:alarm, exact alarms through ore::permission, and the pack's uses
+  patching extended with alarm and exact-alarm."
 - **[Report what an app can use as states, not as one yes/no list](plans/capability-states.md)** [2026-11-13]
   Flux.capabilities is a flat list of names fixed for the process, so it
   cannot say "not known yet", "only a call can tell", "the user has not

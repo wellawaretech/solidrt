@@ -367,7 +367,7 @@ covers; the web name to borrow, if any.
 | Device haptics | no | no | Android permission | one-shot only (`SDL_OpenHaptic`); own JNI instead | `navigator.vibrate` |
 | Wake lock | yes | no | Android permission | `SDL_DisableScreenSaver` | Screen Wake Lock |
 | Local notifications | no | delivery yes | permission, receiver | none | Notifications API |
-| Alarms (scheduled) | no | yes | exact-alarm permission, receiver | none | none (Notification Triggers dropped) |
+| Alarms (scheduled) | no | yes | exact-alarm permission, own receiver (okf/plans/alarms.md) | none | none (Notification Triggers dropped) |
 | Push notifications | no | yes | Firebase Gradle setup, APNs entitlement | none | Push API |
 | Background sync | no | yes | WorkManager / BGTaskScheduler | none | Background Sync |
 | Secure storage | no | no | none | none | none |

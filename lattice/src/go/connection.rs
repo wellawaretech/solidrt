@@ -1174,7 +1174,7 @@ async fn try_serve(
                   .and_then(|d| d.as_object())
                   .map(|d| d.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
                   .unwrap_or_default();
-                let delivery = crate::wake::deliver_under_gui(crate::wake::Wake { reason, data });
+                let delivery = crate::wake::deliver(crate::wake::Wake::plain(reason, data));
                 let reply = serde_json::json!({"type": "result", "id": id, "data": {
                   "delivered": delivery.taken(),
                   "background": delivery.runs_background(),

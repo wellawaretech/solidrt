@@ -243,7 +243,16 @@ pub(crate) fn with_activity<T>(
   what: &str,
   f: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>) -> Result<T, jni::errors::Error>,
 ) -> Result<T, ActivityError> {
-  let outcome = with_context(what, |env, _, _| {
+  with_activity_and_helpers(what, |env, activity, _| f(env, activity))
+}
+
+/// `with_activity`, with the helper class `SolidRTContext` too, for a
+/// static helper that takes the activity.
+pub(crate) fn with_activity_and_helpers<T>(
+  what: &str,
+  f: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, jni::errors::Error>,
+) -> Result<T, ActivityError> {
+  let outcome = with_context(what, |env, _, helpers| {
     // SAFETY: no arguments; SDL's JNI is set up (a context is published),
     // and the result is a local reference in this call's frame or null.
     let raw = unsafe { sdl3::sys::system::SDL_GetAndroidActivity() } as jni::sys::jobject;
@@ -253,7 +262,7 @@ pub(crate) fn with_activity<T>(
     // SAFETY: the non-null local reference SDL made on this thread, in the
     // frame the attach pushed; wrapped once and deleted below.
     let activity = unsafe { JObject::from_raw(env, raw) };
-    let result = f(env, &activity);
+    let result = f(env, &activity, helpers);
     env.delete_local_ref(activity);
     result.map(Some)
   });

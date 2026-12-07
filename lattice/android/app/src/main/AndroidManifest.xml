@@ -134,6 +134,21 @@
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
+        <!-- The alarms' receiver (SolidRTAlarmReceiver, the same body): the
+             app's own alarm PendingIntents, the boot that re-arms them and
+             the exact-alarm permission change. Not exported: the system's
+             broadcasts and the app's own PendingIntents reach it, nothing
+             else does. Its permissions (RECEIVE_BOOT_COMPLETED,
+             SCHEDULE_EXACT_ALARM) are flavor-scoped, like the others. -->
+        <receiver android:name="com.solidrt.app.SolidRTAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.solidrt.app.ALARM" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <activity android:name=".MainActivity"
             android:label="@string/app_name"
             android:alwaysRetainTaskState="true"

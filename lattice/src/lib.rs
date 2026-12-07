@@ -355,25 +355,51 @@ pub extern "C" fn Java_com_solidrt_app_SolidRTSurface_nativeRedrawNeeded(
   ore::redraw::request(generation as i32);
 }
 
-// The windowless entry (SolidRTWindowless.deliver, from the receiver): hand
-// a wake to the GUI host when one holds the process. True when it took it
-// (the background entry runs under the live platform and the GUI's engine
-// is notified); false when no GUI host runs, and the receiver starts the
-// windowless host instead (nativeRun, the android_entry! macro's).
+// What nativeDeliver answers (SolidRTWindowless, the DELIVERED_* constants
+// there): a GUI host took the wake; the trigger needed no run; no host took
+// it, and the receiver runs the windowless host.
+#[cfg(target_os = "android")]
+const DELIVERED_GUI: i32 = 0;
+#[cfg(target_os = "android")]
+const DELIVERED_HANDLED: i32 = 1;
+#[cfg(target_os = "android")]
+const DELIVERED_NONE: i32 = 2;
+
+// The windowless entry (SolidRTWindowless.deliver, from the receiver): the
+// application context and SolidRTContext.class published for ore (a
+// receiver may come first in its process), the alarm schedule opened and
+// told what the trigger means (an alarm fire recorded and its repeat
+// re-armed, the alarms re-armed at a boot), all before the run is decided,
+// so a refused broadcast loses no fire. Then the wake goes to the GUI host
+// when one holds the process (the background entry runs under the live
+// platform and the GUI's engine is notified): DELIVERED_GUI. A trigger
+// with nothing to run (a boot with no fire waiting): DELIVERED_HANDLED.
+// No GUI host: DELIVERED_NONE, the fires wait in ore, and the receiver
+// starts the windowless host (nativeRun, the android_entry! macro's).
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeDeliver(
   env: *mut core::ffi::c_void,
   _class: *mut core::ffi::c_void,
+  context: *mut core::ffi::c_void,
+  helpers: *mut core::ffi::c_void,
   reason: *mut core::ffi::c_void,
   keys: *mut core::ffi::c_void,
   values: *mut core::ffi::c_void,
-) -> u8 {
-  let wake = wake::Wake {
-    reason: ore::android::java_string_raw(env, reason),
-    data: ore::android::java_string_pairs_raw(env, keys, values),
+) -> i32 {
+  ore::android::publish_raw(env, context, helpers);
+  storage::open_alarms();
+  let reason = ore::android::java_string_raw(env, reason);
+  let data = ore::android::java_string_pairs_raw(env, keys, values);
+  let delivery = match wake::wake_from_trigger(reason, data) {
+    None => wake::Delivery::Handled,
+    Some(wake) => wake::deliver(wake),
   };
-  wake::deliver_under_gui(wake).taken() as u8
+  match delivery {
+    wake::Delivery::Handled => DELIVERED_HANDLED,
+    wake::Delivery::NoHost => DELIVERED_NONE,
+    _ => DELIVERED_GUI,
+  }
 }
 
 // The activity's yield (SolidRTWindowless.yieldToActivity, before SDL's own
@@ -763,7 +789,9 @@ fn ui_thread(
   // app, a render, claims it like a push does) and anchor the process to
   // the app's data sandbox before any app code runs (see storage::enter).
   // The dev server is a separate process and unaffected.
-  if let Err(e) = storage::enter(&storage_spec) {
+  // The test and render hosts keep alarms in their engines: the tree's
+  // schedule is not theirs to open (or its timer to fire into them).
+  if let Err(e) = storage::enter(&storage_spec, test.is_none() && render.is_none()) {
     log::error!("[sol] {e}");
     std::process::exit(1);
   }
@@ -1566,17 +1594,12 @@ fn ui_thread(
       };
       let engine = builder.build();
       *current_exec.borrow_mut() = Some(engine.exec_handle());
-      wake::set_gui_engine(engine.exec_handle());
       // The launch fact is process-level, replayed into every engine (a dev
       // reload runs in the same process and the answer has not changed); the
       // launch link is per run (see next_link). A new run starts with no
       // reported location.
       flux::gui::events::emit_launch(&engine.exec_handle(), launch.restored);
       flux::gui::events::emit_launch_link(&engine.exec_handle(), next_link.clone());
-      // The wakes that arrived while there was no engine (wake.rs).
-      for wake in wake::take_pending_notifications() {
-        wake::emit(&engine.exec_handle(), &wake, false);
-      }
       location_slot.set(None);
       engine_generation.fetch_add(1, Ordering::Relaxed);
       #[cfg(feature = "go")]
@@ -1621,6 +1644,10 @@ fn ui_thread(
       // evaluation: the listing, or one test's result, then the next engine.
       #[cfg(feature = "test")]
       if let (Some(run), Some(session)) = (test_run.as_mut(), session) {
+        // A test engine takes wakes from its build: the test's own `wake()`
+        // runs once the file's top level has.
+        wake::set_gui_engine(engine.exec_handle());
+        wake::replay_pending(&engine.exec_handle());
         let code = match &current_app {
           AppSource::Text(source) => flux::ModuleCode::Source(source.clone()),
           AppSource::Bytecode(bytes) => flux::ModuleCode::Bytecode(bytes.clone()),
@@ -1656,7 +1683,9 @@ fn ui_thread(
         let failed = host.clone();
         let quit_on_done = cmd_tx.clone();
         let quit_on_failure = cmd_tx.clone();
+        let ready_exec = engine.exec_handle();
         let on_ready = move |ctx: flux::rquickjs::Ctx<'_>, _ns: flux::rquickjs::Object<'_>| {
+          wake::gui_engine_ready(&ctx, ready_exec);
           started.start(&ctx, move || drop(quit_on_done.send(EngineCmd::Quit)));
         };
         let on_failed = move |_: flux::rquickjs::Ctx<'_>| {
@@ -1674,10 +1703,18 @@ fn ui_thread(
               if let Some((code, on_ready, on_failed)) = render_eval {
                 return engine.eval_module_or(flux::ENTRY_MODULE.to_string(), code, on_ready, on_failed).await;
               }
-              match &current_app {
-                AppSource::Text(src) => engine.eval_source(src).await,
-                AppSource::Bytecode(bytes) => engine.eval(bytes.clone()).await,
-              }
+              // The entry's end is where the engine starts taking wakes: a
+              // wake (and its alarm fires) that came before reaches the
+              // top-level subscribers then (wake.rs, gui_engine_ready).
+              let code = match &current_app {
+                AppSource::Text(source) => flux::ModuleCode::Source(source.clone()),
+                AppSource::Bytecode(bytes) => flux::ModuleCode::Bytecode(bytes.clone()),
+              };
+              let ready_exec = engine.exec_handle();
+              let on_ready = move |ctx: flux::rquickjs::Ctx<'_>, _ns: flux::rquickjs::Object<'_>| {
+                wake::gui_engine_ready(&ctx, ready_exec);
+              };
+              engine.eval_module_or(flux::ENTRY_MODULE.to_string(), code, on_ready, |_| {}).await
             } => {}
             Some(cmd) = cmd_rx.recv() => {
               match cmd {
@@ -1803,7 +1840,9 @@ fn ui_thread(
 
 /// What every host does first, once per process (a windowless run and a
 /// GUI host may share one): the allocator setting, the logger, the panic
-/// hook, the crash report, and the version line on every start.
+/// hook, the crash report, the alarm sink (`wake::alarm_fired`: the fires
+/// that wait go to whichever host runs), and the version line on every
+/// start.
 fn prelude() {
   static ONCE: std::sync::Once = std::sync::Once::new();
   ONCE.call_once(|| {
@@ -1811,6 +1850,7 @@ fn prelude() {
     alloy::install_logger();
     install_panic_hook();
     forge::process::report_crashes();
+    ore::alarm::on_fire(wake::alarm_fired);
   });
   log::info!("[sol] SolidRT version {VERSION}");
 }
@@ -2044,8 +2084,9 @@ fn start_with(
 
 /// What every stepped engine gets beside the stepper: the window state a
 /// host waits on, the wall taken out (performance.now() reads 0, the
-/// calendar is the fixed epoch plus frame time), links, shares and haptic
-/// feedback recorded instead of opened, shown or played, and the clipboard the engine's own
+/// calendar is the fixed epoch plus frame time), links, shares, haptic
+/// feedback and alarms recorded instead of opened, shown, played or armed,
+/// and the clipboard the engine's own
 /// instead of the OS's. Registered after `flux::gui::install`, so the
 /// clipboard session the gui seam stores is there.
 #[cfg(any(feature = "go", feature = "test"))]
@@ -2054,6 +2095,7 @@ fn stepped_engine(ctx: &flux::rquickjs::Ctx<'_>) {
   flux::link::set_record_only(ctx);
   flux::share::set_record_only(ctx);
   flux::haptics::set_record_only(ctx);
+  flux::alarm::set_record_only(ctx);
   flux::clipboard::set_record_only(ctx);
   if let Err(e) = flux::freeze_wall(ctx, stepped::EPOCH_MS) {
     log::error!("[sol] stepped engine: failed to freeze the wall clock: {e}");

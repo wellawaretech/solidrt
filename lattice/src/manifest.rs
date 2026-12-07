@@ -114,7 +114,10 @@ pub struct AppFonts {
 /// build capability (`Flux.capabilities`): a name the project leaves out of
 /// `uses` is excluded from the engine. `internet` is a declaration with no
 /// build name (`http` is the build fact), so it stays a packaging fact.
-pub const DECLARED_CAPABILITIES: &[&str] = &["camera", "microphone", "haptics"];
+/// `alarm` and `exact-alarm` name no build capability either, but flux reads
+/// their exclusion (`flux:alarm` refuses its calls, `Flux.permission`
+/// refuses the name).
+pub const DECLARED_CAPABILITIES: &[&str] = &["camera", "microphone", "haptics", "alarm", "exact-alarm"];
 
 /// The file a background entry the manifest names no path for is read
 /// from: the pack's.

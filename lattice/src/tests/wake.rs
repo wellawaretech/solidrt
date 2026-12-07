@@ -1,7 +1,13 @@
-use crate::wake::{self, Delivery, Holder, Wake};
+use ore::alarm::Fire;
+
+use crate::wake::{self, classify, Delivery, Holder, Trigger, Wake};
 
 fn wake_of(reason: &str) -> Wake {
-  Wake { reason: reason.to_string(), data: vec![("note".to_string(), "hello".to_string())] }
+  Wake::plain(reason.to_string(), vec![("note".to_string(), "hello".to_string())])
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+  list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
 // The lease is process-wide: each test holds it for its whole run, which
@@ -11,7 +17,7 @@ fn wake_of(reason: &str) -> Wake {
 fn no_gui_host_takes_no_wake() {
   let _lease = wake::lease(Holder::Windowless);
   assert!(!wake::gui_active());
-  assert_eq!(wake::deliver_under_gui(wake_of("test")), Delivery::NoGuiHost);
+  assert_eq!(wake::deliver(wake_of("test")), Delivery::NoHost);
   assert!(wake::take_pending_notifications().is_empty());
 }
 
@@ -20,12 +26,12 @@ fn a_wake_before_the_background_registration_is_held_not_lost() {
   let _lease = wake::lease(Holder::Gui);
   assert!(wake::gui_active());
   // The host holds the lease but has registered nothing yet.
-  assert_eq!(wake::deliver_under_gui(wake_of("early")), Delivery::Pending);
-  assert!(wake::deliver_under_gui(wake_of("early")).runs_background());
+  assert_eq!(wake::deliver(wake_of("early")), Delivery::Pending);
+  assert!(wake::deliver(wake_of("early")).runs_background());
   // Registered with no entry: the held wakes are dropped (logged), and
   // later ones only notify.
   wake::set_gui_background(None);
-  assert_eq!(wake::deliver_under_gui(wake_of("later")), Delivery::NoBackground);
+  assert_eq!(wake::deliver(wake_of("later")), Delivery::NoBackground);
   // No engine yet: every notification waits for the first build.
   assert_eq!(wake::take_pending_notifications(), vec![wake_of("early"), wake_of("early"), wake_of("later")]);
   assert!(wake::take_pending_notifications().is_empty());
@@ -39,11 +45,11 @@ fn a_notification_between_engines_waits_for_the_next() {
   let engine = flux::FluxEngine::new();
   wake::set_gui_engine(engine.exec_handle());
   // Sent into the live engine: nothing waits.
-  assert_eq!(wake::deliver_under_gui(wake_of("live")), Delivery::NoBackground);
+  assert_eq!(wake::deliver(wake_of("live")), Delivery::NoBackground);
   assert!(wake::take_pending_notifications().is_empty());
   // A reload dropped the engine.
   wake::clear_gui_engine();
-  assert_eq!(wake::deliver_under_gui(wake_of("reload")), Delivery::NoBackground);
+  assert_eq!(wake::deliver(wake_of("reload")), Delivery::NoBackground);
   assert_eq!(wake::take_pending_notifications(), vec![wake_of("reload")]);
   wake::end_gui_host();
 }
@@ -55,7 +61,7 @@ fn an_ended_gui_host_takes_no_wake() {
   wake::end_gui_host();
   // Still holding the lease, but ended: the wake goes the windowless way.
   assert!(!wake::gui_active());
-  assert_eq!(wake::deliver_under_gui(wake_of("late")), Delivery::NoGuiHost);
+  assert_eq!(wake::deliver(wake_of("late")), Delivery::NoHost);
 }
 
 #[test]
@@ -107,4 +113,171 @@ fn the_lease_holder_clears_on_drop() {
   }
   let _lease = wake::lease(Holder::Windowless);
   assert!(!wake::gui_active());
+}
+
+#[test]
+fn classify_reads_the_alarm_action_its_drain_the_boot_and_the_permission_change() {
+  assert_eq!(
+    classify(wake::ACTION_ALARM, &pairs(&[("id", "sync"), ("at", "1000"), ("data", "x")])),
+    Trigger::AlarmFired { id: "sync".to_string(), at: 1000 }
+  );
+  // No id, an empty id, or an at that is no number: a drain.
+  assert_eq!(classify(wake::ACTION_ALARM, &[]), Trigger::DrainAlarms);
+  assert_eq!(classify(wake::ACTION_ALARM, &pairs(&[("id", ""), ("at", "1000")])), Trigger::DrainAlarms);
+  assert_eq!(classify(wake::ACTION_ALARM, &pairs(&[("id", "sync"), ("at", "soon")])), Trigger::DrainAlarms);
+  assert_eq!(classify(wake::ACTION_BOOT, &[]), Trigger::Boot);
+  assert_eq!(classify(wake::ACTION_EXACT_ALARM_CHANGED, &[]), Trigger::ExactAlarmChanged);
+  assert_eq!(classify("test", &pairs(&[("id", "sync"), ("at", "1000")])), Trigger::Plain);
+}
+
+#[test]
+fn an_alarm_wake_carries_its_first_fire_as_string_data() {
+  let fires = vec![
+    Fire { id: "first".to_string(), at: 1000, data: "one".to_string() },
+    Fire { id: "second".to_string(), at: 2000, data: "two".to_string() },
+  ];
+  let wake = Wake::alarms(fires.clone());
+  assert_eq!(wake.reason, wake::ALARM_REASON);
+  assert_eq!(wake.data, pairs(&[("id", "first"), ("at", "1000"), ("data", "one")]));
+  assert_eq!(wake.fires, fires);
+  assert_eq!(Wake::alarms(Vec::new()).data, Vec::new());
+}
+
+#[test]
+fn the_windowless_engine_takes_a_wake_when_no_gui_host_runs() {
+  let _lease = wake::lease(Holder::Windowless);
+  let engine = flux::FluxEngine::new();
+  wake::set_windowless_engine(engine.exec_handle());
+  assert_eq!(wake::deliver(wake_of("during")), Delivery::Windowless);
+  assert!(wake::deliver(wake_of("during")).runs_background());
+  wake::clear_windowless_engine();
+  assert_eq!(wake::deliver(wake_of("after")), Delivery::NoHost);
+}
+
+// The process schedule is one for the test binary: a test that opens one,
+// or that hands fires to ore's queue, holds this for its whole run. Taken
+// before the platform lease (a windowless run takes the lease itself).
+static SCHEDULE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn schedule_lock() -> std::sync::MutexGuard<'static, ()> {
+  SCHEDULE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A process schedule in a temp dir of its own, holding `schedule_lock`:
+/// opened empty, closed and removed again when dropped, so the test
+/// binary's other tests run with no schedule open and no dir is left
+/// behind. Declared before the platform lease.
+pub(crate) struct TestSchedule {
+  dir: std::path::PathBuf,
+  _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl TestSchedule {
+  pub(crate) fn open(name: &str) -> TestSchedule {
+    let lock = schedule_lock();
+    let dir = std::env::temp_dir().join(format!("lattice-alarm-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temp dir");
+    ore::alarm::open(&dir).expect("the schedule opens");
+    ore::alarm::take_pending();
+    TestSchedule { dir, _lock: lock }
+  }
+}
+
+impl Drop for TestSchedule {
+  fn drop(&mut self) {
+    ore::alarm::close();
+    let _ = std::fs::remove_dir_all(&self.dir);
+  }
+}
+
+fn fire(id: &str) -> Fire {
+  Fire { id: id.to_string(), at: 1000, data: String::new() }
+}
+
+// A fire queued into an engine that ends before it runs the closure goes
+// back to ore's queue: the exec queue drops the closure with its engine.
+#[test]
+fn a_fire_queued_into_an_ended_engine_waits_again() {
+  let _schedule = TestSchedule::open("ended-engine");
+  let _lease = wake::lease(Holder::Windowless);
+  let engine = flux::FluxEngine::new();
+  wake::set_windowless_engine(engine.exec_handle());
+  drop(engine);
+  assert_eq!(wake::deliver(Wake::alarms(vec![fire("dropped")])), Delivery::Windowless);
+  wake::clear_windowless_engine();
+  assert_eq!(ore::alarm::take_pending(), vec![fire("dropped")]);
+}
+
+// Under a GUI host with no background entry, a fire sent into an engine a
+// reload ended waits in `pending` for the next engine.
+#[test]
+fn a_fire_sent_into_a_reloaded_gui_engine_waits_for_the_next() {
+  let _lease = wake::lease(Holder::Gui);
+  wake::set_gui_background(None);
+  let engine = flux::FluxEngine::new();
+  wake::set_gui_engine(engine.exec_handle());
+  drop(engine);
+  assert_eq!(wake::deliver(Wake::alarms(vec![fire("reload")])), Delivery::NoBackground);
+  assert_eq!(wake::take_pending_notifications(), vec![Wake::alarms(vec![fire("reload")])]);
+  wake::end_gui_host();
+}
+
+// The GUI host's end hands the fires no engine got back to ore, once each:
+// a wake held for the first engine build, and one also queued for a run
+// that never started.
+#[test]
+fn the_gui_host_end_requeues_the_fires_no_engine_got() {
+  {
+    let _schedule = TestSchedule::open("gui-end-pending");
+    let _lease = wake::lease(Holder::Gui);
+    wake::set_gui_background(None);
+    assert_eq!(wake::deliver(Wake::alarms(vec![fire("missed")])), Delivery::NoBackground);
+    wake::end_gui_host();
+    assert_eq!(ore::alarm::take_pending(), vec![fire("missed")]);
+  }
+  let _schedule = TestSchedule::open("gui-end-queued");
+  let _lease = wake::lease(Holder::Gui);
+  // Before the registration: queued for the run and held for the engine.
+  assert_eq!(wake::deliver(Wake::alarms(vec![fire("early")])), Delivery::Pending);
+  wake::end_gui_host();
+  assert_eq!(ore::alarm::take_pending(), vec![fire("early")]);
+}
+
+// The window's engine takes wakes once its entry's top level ran: a wake
+// and its fires that came before reach the top-level subscribers then,
+// not into an engine whose entry had not subscribed yet.
+#[test]
+fn a_wake_before_the_window_entry_ran_reaches_its_top_level_subscribers() {
+  let _lease = wake::lease(Holder::Gui);
+  wake::set_gui_background(None);
+  // Before the first engine: held in `pending`.
+  assert_eq!(wake::deliver(Wake::alarms(vec![fire("early")])), Delivery::NoBackground);
+  let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let engine = {
+    let lines = lines.clone();
+    flux::FluxEngine::builder()
+      .module("sol:events", crate::plugins::events::SolEventsModule)
+      .logger(move |_, message| {
+        lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(message.to_string())
+      })
+      .build()
+  };
+  let exec = engine.exec_handle();
+  let entry = r#"
+    import { on } from "sol:events"
+    let offWake = on("wake", (wake) => { offWake(); console.log(`wake ${wake.reason} ${wake.data.id}`) })
+    let offAlarm = on("alarm", (fire) => { offAlarm(); console.log(`alarm ${fire.id} ${fire.at}`) })
+  "#;
+  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+  let local = tokio::task::LocalSet::new();
+  runtime.block_on(local.run_until(engine.eval_module_or(
+    flux::ENTRY_MODULE.to_string(),
+    flux::ModuleCode::Source(entry.to_string()),
+    move |ctx, _| wake::gui_engine_ready(&ctx, exec),
+    |_| {},
+  )));
+  let lines = lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+  assert_eq!(lines, vec!["wake alarm early".to_string(), "alarm early 1000".to_string()]);
+  assert!(wake::take_pending_notifications().is_empty());
+  wake::end_gui_host();
 }

@@ -24,14 +24,15 @@ fn excluded_capabilities_is_empty_without_uses() {
 
 #[test]
 fn excluded_capabilities_is_empty_when_every_declaration_is_used() {
-  let manifest = manifest(r#","uses":["camera","microphone","haptics","internet"]"#);
+  let manifest = manifest(r#","uses":["camera","microphone","haptics","internet","alarm","exact-alarm"]"#);
   assert!(manifest.excluded_capabilities().is_empty());
 }
 
 #[test]
 fn excluded_capabilities_lists_a_declaration_left_out() {
-  let manifest = manifest(r#","uses":["microphone","haptics"]"#);
-  assert_eq!(manifest.excluded_capabilities(), vec!["camera"]);
+  let manifest = manifest(r#","uses":["microphone","haptics","alarm"]"#);
+  // exact-alarm is off unless the project declares it.
+  assert_eq!(manifest.excluded_capabilities(), vec!["camera", "exact-alarm"]);
 }
 
 #[test]

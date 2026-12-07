@@ -1,0 +1,208 @@
+//! The alarm schedule as data: the records, the fires that wait for a
+//! host, the repeat arithmetic and the file format. No platform, no I/O,
+//! no statics: `crate::alarm` owns the process schedule and its file.
+
+use serde::{Deserialize, Serialize};
+
+/// An alarm as the app sets it: `at` in epoch ms, `every` the repeat in
+/// ms (from the previous `at`), `data` the app's string, `exact` as asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alarm {
+  pub id: String,
+  pub at: i64,
+  pub every: Option<i64>,
+  pub data: String,
+  pub exact: bool,
+}
+
+/// One fire of an alarm, with the `at` it was due at (a missed fire keeps
+/// its original `at`, so the app can tell).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fire {
+  pub id: String,
+  pub at: i64,
+  pub data: String,
+}
+
+/// What the app reads back: the alarm, what the arm got, and whether its
+/// fire waits for a host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record {
+  pub alarm: Alarm,
+  pub armed_exact: bool,
+  pub missed: bool,
+}
+
+/// The records and the pending fires, as the file holds them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Schedule {
+  records: Vec<Stored>,
+  pending: Vec<Fire>,
+}
+
+/// One record: the alarm and whether the platform armed it exact.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Stored {
+  pub(crate) alarm: Alarm,
+  pub(crate) armed_exact: bool,
+}
+
+impl Schedule {
+  /// The schedule `json` holds; the parser's text when it is not one, and
+  /// what is wrong when a record is not one `set` would take (an empty id,
+  /// an `at` before the epoch, a repeat not above zero), so what the file
+  /// brings in is held to the same rules.
+  pub(crate) fn decode(json: &str) -> Result<Schedule, String> {
+    let schedule: Schedule = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    for stored in &schedule.records {
+      let alarm = &stored.alarm;
+      if alarm.id.is_empty() || alarm.at < 0 || alarm.every.is_some_and(|every| every <= 0) {
+        return Err(format!("the record {:?} is not a valid alarm", alarm.id));
+      }
+    }
+    Ok(schedule)
+  }
+
+  /// The schedule as the file holds it.
+  pub(crate) fn encode(&self) -> String {
+    serde_json::to_string(self).expect("a schedule of strings, integers and booleans encodes")
+  }
+
+  /// Replace the record with the alarm's id, or insert it; returns the
+  /// slot's previous alarm (to cancel on the platform).
+  pub(crate) fn set(&mut self, alarm: Alarm, armed_exact: bool) -> Option<Alarm> {
+    let stored = Stored { alarm, armed_exact };
+    match self.records.iter_mut().find(|slot| slot.alarm.id == stored.alarm.id) {
+      Some(slot) => Some(std::mem::replace(slot, stored).alarm),
+      None => {
+        self.records.push(stored);
+        None
+      }
+    }
+  }
+
+  /// Remove the record `id`; returns its alarm.
+  pub(crate) fn clear(&mut self, id: &str) -> Option<Alarm> {
+    let index = self.records.iter().position(|slot| slot.alarm.id == id)?;
+    Some(self.records.remove(index).alarm)
+  }
+
+  /// The record `id`, as stored.
+  pub(crate) fn get(&self, id: &str) -> Option<&Stored> {
+    self.records.iter().find(|slot| slot.alarm.id == id)
+  }
+
+  /// The record `id` as the app reads it.
+  pub(crate) fn record(&self, id: &str) -> Option<Record> {
+    self.get(id).map(|stored| self.record_of(stored))
+  }
+
+  /// Every record as the app reads it, in the order they were first set:
+  /// `missed` while a fire of the id waits in `pending`.
+  pub(crate) fn records(&self) -> Vec<Record> {
+    self.records.iter().map(|stored| self.record_of(stored)).collect()
+  }
+
+  fn record_of(&self, stored: &Stored) -> Record {
+    Record {
+      alarm: stored.alarm.clone(),
+      armed_exact: stored.armed_exact,
+      missed: self.pending.iter().any(|fire| fire.id == stored.alarm.id),
+    }
+  }
+
+  /// The alarms of every record, to arm on the platform.
+  pub(crate) fn alarms(&self) -> Vec<Alarm> {
+    self.records.iter().map(|stored| stored.alarm.clone()).collect()
+  }
+
+  /// Note what the platform armed for `id`.
+  pub(crate) fn note_armed(&mut self, id: &str, armed_exact: bool) {
+    if let Some(slot) = self.records.iter_mut().find(|slot| slot.alarm.id == id) {
+      slot.armed_exact = armed_exact;
+    }
+  }
+
+  /// `id` fired: when its record is due at `now`, push the fire with the
+  /// record's `at`, then advance a repeat to its next `at` or remove a
+  /// once alarm. Returns the advanced repeat, to re-arm. A record not due
+  /// (fired already, re-set, cleared) changes nothing, so a second report
+  /// of one fire is no second fire.
+  pub(crate) fn fired(&mut self, id: &str, now: i64) -> Option<Alarm> {
+    let index = self.records.iter().position(|slot| slot.alarm.id == id && slot.alarm.at <= now)?;
+    let alarm = self.records[index].alarm.clone();
+    self.pending.push(Fire { id: alarm.id.clone(), at: alarm.at, data: alarm.data.clone() });
+    match alarm.every {
+      Some(every) => {
+        let slot = &mut self.records[index].alarm;
+        slot.at = next_at(alarm.at, every, now);
+        Some(slot.clone())
+      }
+      None => {
+        self.records.remove(index);
+        None
+      }
+    }
+  }
+
+  /// Every record due at `now` fires once (`fired`); returns the advanced
+  /// repeats, to re-arm.
+  pub(crate) fn fire_due(&mut self, now: i64) -> Vec<Alarm> {
+    let due: Vec<String> =
+      self.records.iter().filter(|slot| slot.alarm.at <= now).map(|slot| slot.alarm.id.clone()).collect();
+    due.iter().filter_map(|id| self.fired(id, now)).collect()
+  }
+
+  /// The earliest `at` of any record.
+  pub(crate) fn next_due(&self) -> Option<i64> {
+    self.records.iter().map(|slot| slot.alarm.at).min()
+  }
+
+  /// The fires that wait, oldest first, taken.
+  pub(crate) fn take_pending(&mut self) -> Vec<Fire> {
+    std::mem::take(&mut self.pending)
+  }
+
+  /// Whether a fire waits.
+  pub(crate) fn has_pending(&self) -> bool {
+    !self.pending.is_empty()
+  }
+
+  /// Put `fires` back in front of what waits (a delivery no host took).
+  pub(crate) fn requeue(&mut self, fires: Vec<Fire>) {
+    let later = std::mem::replace(&mut self.pending, fires);
+    self.pending.extend(later);
+  }
+}
+
+/// The next `at` of a repeat after `now`: `at + every * k` for the
+/// smallest `k >= 1` above `now`. From the previous `at`, never from the
+/// run's time: the phase is kept, and the periods that passed are skipped,
+/// not replayed. Where the sum leaves the i64 range (a record no `set` or
+/// file takes), the answer is the end of time, never a time at or before
+/// `now`.
+pub(crate) fn next_at(at: i64, every: i64, now: i64) -> i64 {
+  let periods = if now < at { 1 } else { (now.saturating_sub(at) / every).saturating_add(1) };
+  let next = at.saturating_add(every.saturating_mul(periods));
+  if next > now {
+    next
+  } else {
+    i64::MAX
+  }
+}
+
+/// FNV-1a's 32-bit offset basis and prime.
+const FNV_OFFSET: u32 = 0x811c_9dc5;
+const FNV_PRIME: u32 = 0x0100_0193;
+
+/// The request code of `id`'s PendingIntent on Android: FNV-1a 32 over the
+/// id's UTF-8 bytes, read as an i32. `SolidRTContext.requestCode` computes
+/// the same bytes; the intent's data URI keeps two ids of one code apart.
+pub fn request_code(id: &str) -> i32 {
+  let mut hash = FNV_OFFSET;
+  for byte in id.bytes() {
+    hash ^= u32::from(byte);
+    hash = hash.wrapping_mul(FNV_PRIME);
+  }
+  hash as i32
+}

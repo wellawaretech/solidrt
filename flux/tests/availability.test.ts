@@ -1,6 +1,6 @@
 // Flux.availability: whether a platform facility is there now, in this
-// engine. The test host records links, shares and haptics, so it reports
-// those available whatever the machine has; the device facilities stay
+// engine. The test host records links, shares, haptics and alarms, so it
+// reports those available whatever the machine has; the device facilities stay
 // unknown until their enumeration lands. The platform names are no longer
 // in the build's list.
 import { expect, test } from "flux:test"
@@ -15,6 +15,10 @@ test("a device facility is unknown", () => {
   expect(Flux.availability("camera")).toBe("unknown")
 })
 
+test("the test host keeps alarms in its engine, so it reports them available", () => {
+  expect(Flux.availability("alarm")).toBe("available")
+})
+
 test("video-encode is a facility name", () => {
   expect(["available", "unavailable", "unknown"]).toContain(Flux.availability("video-encode"))
 })
@@ -25,7 +29,7 @@ test("an unknown facility name throws a TypeError", () => {
 })
 
 test("Flux.capabilities holds no platform facility", () => {
-  for (let name of ["link", "share", "haptics", "dialog", "clipboard-image"]) {
+  for (let name of ["link", "share", "haptics", "dialog", "clipboard-image", "alarm"]) {
     expect(Flux.capabilities.includes(name)).toBe(false)
   }
 })

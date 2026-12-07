@@ -1,3 +1,4 @@
+mod alarm;
 mod app_entry;
 mod audio;
 mod availability;

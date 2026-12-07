@@ -1,0 +1,579 @@
+//! Alarms: the app asks to be woken at a time, once or repeating, window
+//! or not. One contract, the schedule as data (`schedule.rs`), kept in a
+//! file the host names (`open`), and one arm per platform that asks the OS
+//! (or a timer) to fire it.
+//!
+//! - An alarm has an app-chosen `id` (a second `set` with the same id
+//!   replaces it), a time `at` (epoch ms, wall clock), an optional repeat
+//!   `every` (ms; the next `at` is the previous one plus whole periods, so
+//!   the phase holds and the periods that passed are skipped), a string
+//!   `data`, and `exact` as asked.
+//! - A fire is pushed to one pending queue (`Fire`, with the `at` it was due
+//!   at), persisted with the records. Every delivery path pushes into it or
+//!   drains it: the OS's alarm (`fired`), a boot or a permission change
+//!   (`rearm`), the desktop timer (the sink, `on_fire`), and the host start
+//!   (`open`: a record whose `at` passed while nothing ran is a missed fire,
+//!   pending with its original `at`). The host drains it (`take_pending`)
+//!   into the app as `alarm` events. A listed record is `missed` while its
+//!   fire waits.
+//! - A record's `exact` as the app reads it is what the arm got
+//!   (`Record::armed_exact`), never a promise.
+//! - The file is rewritten whole on every change. Two processes of one app
+//!   share it last-writer-wins: the desktop windowless and GUI runs of one
+//!   app are not expected to run at once (on Android the receiver and the
+//!   activity share one process, so one schedule).
+//!
+//! Per platform:
+//! - Android: AlarmManager through `SolidRTContext.alarmSet`/`alarmCancel`
+//!   (application context, so a windowless process schedules too):
+//!   `setExactAndAllowWhileIdle` when exact was asked and the exact-alarm
+//!   permission (`crate::permission::Permission::ExactAlarm`) is granted,
+//!   else `setAndAllowWhileIdle`. The PendingIntent targets the app's own
+//!   non-exported alarm receiver; its request code is `request_code(id)`.
+//!   AlarmManager forgets everything at a reboot: the boot broadcast
+//!   re-arms (`rearm`). `set` with `exact` asked and the permission not
+//!   granted arms inexact at once, asks for it (the settings screen), and
+//!   re-arms exact in the answer.
+//! - The desktops: no OS scheduler. A timer thread (`ore-alarm`) fires the
+//!   records while the process runs (always exact); nothing fires while it
+//!   is down, and the next start delivers what was missed (`open`).
+//! - iOS: no arm yet (`Unavailable`). Its arm will submit a
+//!   `BGAppRefreshTaskRequest` with `earliestBeginDate = at`, record
+//!   `armed_exact = false` (the OS picks the time; the exact-alarm
+//!   permission reads denied there), and report the fire through `fired`
+//!   in the app's own process. Nothing in the record, the fire or the file
+//!   is Android-shaped: the request code is derived, never stored.
+//!
+//! Availability (`availability`): Available on Android and the desktops
+//! (with the desktop meaning above), Unavailable where no arm exists.
+//!
+//! `Session` is the session an embedder keeps per engine (the
+//! `link::Session` shape): a session set to record only keeps a schedule of
+//! its own in memory, arms nothing, writes nothing, and answers every set
+//! with `exact` as asked, as a test host's engine does.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::availability::{self, Availability, Facility};
+use crate::permission::{self, Permission, PermissionState};
+
+mod schedule;
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod desktop;
+
+#[cfg(target_os = "android")]
+use android as arm;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use desktop as arm;
+
+#[cfg(test)]
+pub(crate) use schedule::next_at;
+pub(crate) use schedule::Schedule;
+pub use schedule::{request_code, Alarm, Fire, Record};
+
+/// The schedule's file in the dir the host names.
+const FILE_NAME: &str = "alarms.json";
+/// Where a schedule file that does not parse is moved, beside it.
+const BROKEN_FILE_NAME: &str = "alarms.json.broken";
+/// The file a write goes to before it replaces the schedule's, with the
+/// process id between the two parts, so two processes never write the same
+/// temp file.
+const TEMP_FILE_PREFIX: &str = "alarms.json.";
+const TEMP_FILE_SUFFIX: &str = ".tmp";
+
+/// Why an alarm call did not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlarmError {
+  /// This platform has no alarm arm.
+  Unavailable,
+  /// No host opened a schedule in this process (no storage).
+  NotOpen,
+  /// The alarm is not well-formed; the text says what.
+  Invalid(String),
+  /// The platform refused or failed.
+  Failed(String),
+}
+
+impl std::fmt::Display for AlarmError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      AlarmError::Unavailable => f.write_str("no alarms on this platform"),
+      AlarmError::NotOpen => f.write_str("no alarm schedule is open in this process"),
+      AlarmError::Invalid(message) | AlarmError::Failed(message) => f.write_str(message),
+    }
+  }
+}
+
+/// What a set is answered through, once, from the thread it finished on.
+pub type AlarmResponder = Box<dyn FnOnce(Result<Record, AlarmError>) + Send>;
+
+/// What a set runs once the caller no longer waits on the schedule (see
+/// `set`), from the thread that got there.
+pub type AlarmStored = Box<dyn FnOnce() + Send>;
+
+/// The process schedule and the dir its file is in.
+struct Store {
+  dir: PathBuf,
+  schedule: Schedule,
+}
+
+static STATE: Mutex<Option<Store>> = Mutex::new(None);
+
+/// What the host runs when fires are pending (`on_fire`).
+type Sink = Arc<dyn Fn() + Send + Sync>;
+
+static SINK: Mutex<Option<Sink>> = Mutex::new(None);
+
+fn state() -> MutexGuard<'static, Option<Store>> {
+  STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether this platform schedules alarms (see the module doc).
+pub fn availability() -> Availability {
+  availability::of(Facility::Alarm)
+}
+
+/// The first answer, run once by `crate::availability`.
+pub(crate) fn probe() -> Availability {
+  if cfg!(target_os = "ios") {
+    Availability::Unavailable
+  } else {
+    Availability::Available
+  }
+}
+
+/// The wall clock in epoch ms, the contract's time.
+pub(crate) fn now_ms() -> i64 {
+  SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as i64).unwrap_or(0)
+}
+
+/// Open the schedule at `dir/alarms.json` (a host concern, before any JS):
+/// load it (a file that does not parse is moved aside, logged, and the
+/// schedule starts empty), turn every record due now into a pending fire
+/// (advanced or removed), arm every record on the platform, persist. Then,
+/// when fires wait, signal the sink (`on_fire`). A second open of the same
+/// dir only signals the sink when fires wait (a host that starts after a
+/// run in the same process requeued them); another dir replaces the
+/// schedule. The error is the
+/// file's read error; nothing is open then.
+pub fn open(dir: &Path) -> Result<(), String> {
+  open_with(dir, true)
+}
+
+/// `open` without the sink's signal: for a caller about to drain the
+/// queue itself (the Android receiver's trigger takes every waiting fire
+/// into its own wake), so the fires that wait ride that one wake instead
+/// of a second delivery.
+pub fn open_quiet(dir: &Path) -> Result<(), String> {
+  open_with(dir, false)
+}
+
+fn open_with(dir: &Path, signal_pending: bool) -> Result<(), String> {
+  let pending = {
+    let mut state = state();
+    if let Some(store) = state.as_ref().filter(|store| store.dir == dir) {
+      // Already open (the Android receiver and the activity share one
+      // process): what waits now (a run that yielded requeued its fires)
+      // goes to the host that opens it again.
+      store.schedule.has_pending()
+    } else {
+      let path = dir.join(FILE_NAME);
+      let schedule = match std::fs::read_to_string(&path) {
+        Ok(text) => Schedule::decode(&text).unwrap_or_else(|e| {
+          let aside = dir.join(BROKEN_FILE_NAME);
+          log::warn!("[ore] The alarm schedule {} does not parse ({e}); moved to {}", path.display(), aside.display());
+          if let Err(e) = std::fs::rename(&path, &aside) {
+            log::warn!("[ore] The broken alarm schedule could not be moved: {e}");
+          }
+          Schedule::default()
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Schedule::default(),
+        Err(e) => return Err(format!("the alarm schedule {} cannot be read: {e}", path.display())),
+      };
+      let mut store = Store { dir: dir.to_path_buf(), schedule };
+      store.schedule.fire_due(now_ms());
+      arm_all(&mut store.schedule);
+      persist(&store);
+      let pending = store.schedule.has_pending();
+      *state = Some(store);
+      pending
+    }
+  };
+  if pending && signal_pending {
+    signal();
+  }
+  Ok(())
+}
+
+/// Set `alarm` in the process schedule. `stored` runs once, when the
+/// caller no longer waits on the schedule: the alarm is stored and armed,
+/// or the set failed (then before `respond`). `respond` answers with the
+/// record as stored, `armed_exact` what the arm got: validated first
+/// (`Invalid`), refused where alarms are `Unavailable` and with no
+/// schedule open (`NotOpen`).
+///
+/// With `exact` asked and the exact-alarm permission not granted, the
+/// alarm is stored and armed inexact at once (`stored` runs), then the
+/// permission is asked for. The answer re-reads the record by id, so the
+/// latest set wins: when that record still asks for exact and the answer
+/// is granted, it is re-armed exact; `respond` answers with the record as
+/// it is then, or with `Failed` when a clear removed it meanwhile (the
+/// clear won, as `list` shows). Android answers at the next return to the
+/// foreground; a process that ends before it never answers, and the alarm
+/// stays stored and armed inexact.
+pub fn set(alarm: Alarm, stored: AlarmStored, respond: AlarmResponder) {
+  let fail = |stored: AlarmStored, respond: AlarmResponder, error: AlarmError| {
+    stored();
+    respond(Err(error));
+  };
+  if let Err(e) = validate(&alarm) {
+    return fail(stored, respond, e);
+  }
+  if availability() == Availability::Unavailable {
+    return fail(stored, respond, AlarmError::Unavailable);
+  }
+  if state().is_none() {
+    return fail(stored, respond, AlarmError::NotOpen);
+  }
+  if !alarm.exact || permission::state(Permission::ExactAlarm) == PermissionState::Granted {
+    let record = arm_and_store(alarm, true);
+    stored();
+    return respond(record);
+  }
+  let id = alarm.id.clone();
+  let first = arm_and_store(alarm, false);
+  stored();
+  if let Err(e) = first {
+    return respond(Err(e));
+  }
+  // The answer runs once; the slot lets the path below answer when the
+  // request could not be made at all.
+  let waiting = Arc::new(Mutex::new(Some(respond)));
+  let answered = waiting.clone();
+  let answer_id = id.clone();
+  let asked = permission::request(Permission::ExactAlarm, move |state| {
+    if let Some(respond) = answered.lock().unwrap_or_else(PoisonError::into_inner).take() {
+      respond(answer_exact(&answer_id, state == PermissionState::Granted));
+    }
+  });
+  if let Err(e) = asked {
+    log::warn!("[ore] The exact-alarm permission could not be asked for ({e}); alarm \"{id}\" stays inexact");
+    if let Some(respond) = waiting.lock().unwrap_or_else(PoisonError::into_inner).take() {
+      respond(answer_exact(&id, false));
+    }
+  }
+}
+
+/// The exact-alarm answer for the record `id` of the process schedule
+/// (see `settle_exact`).
+fn answer_exact(id: &str, granted: bool) -> Result<Record, AlarmError> {
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    return Err(AlarmError::NotOpen);
+  };
+  let answer = settle_exact(&mut store.schedule, id, granted, arm::arm);
+  persist(store);
+  answer
+}
+
+/// The exact-alarm permission answered for the record `id`: the record as
+/// it is now (the latest set wins), re-armed through `arm` when it still
+/// asks for exact and the answer is granted; `Failed` when a clear removed
+/// it meanwhile.
+pub(crate) fn settle_exact(
+  schedule: &mut Schedule,
+  id: &str,
+  granted: bool,
+  arm: impl Fn(&Alarm) -> Result<bool, String>,
+) -> Result<Record, AlarmError> {
+  let Some(stored) = schedule.get(id) else {
+    return Err(AlarmError::Failed(format!("alarm \"{id}\" was cleared while the exact-alarm permission was asked")));
+  };
+  let alarm = stored.alarm.clone();
+  if granted && alarm.exact {
+    match arm(&alarm) {
+      Ok(armed_exact) => schedule.note_armed(id, armed_exact),
+      Err(e) => log::warn!("[ore] Alarm \"{id}\" could not be re-armed exact: {e}"),
+    }
+  }
+  schedule.record(id).ok_or_else(|| AlarmError::Failed("the alarm was not stored".to_string()))
+}
+
+/// Remove the record `id` and cancel it on the platform: true when there
+/// was one. A fire of it that waits still reaches the app.
+pub fn clear(id: &str) -> Result<bool, AlarmError> {
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    return Err(AlarmError::NotOpen);
+  };
+  let Some(alarm) = store.schedule.clear(id) else {
+    return Ok(false);
+  };
+  arm::disarm(&alarm);
+  persist(store);
+  Ok(true)
+}
+
+/// Every record, in the order they were first set.
+pub fn list() -> Result<Vec<Record>, AlarmError> {
+  state().as_ref().map(|store| store.schedule.records()).ok_or(AlarmError::NotOpen)
+}
+
+/// The OS says `id` fired, due at `at` (the Android intent): the fire is
+/// pushed, a repeat advanced and re-armed, a once alarm removed, the file
+/// written. A second report of the same fire changes nothing.
+pub fn fired(id: &str, at: i64) {
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    log::warn!("[ore] Alarm \"{id}\" fired with no schedule open; it is not recorded");
+    return;
+  };
+  // An OS that fires a moment early still fires this `at`.
+  let now = now_ms().max(at);
+  if let Some(next) = store.schedule.fired(id, now) {
+    arm_one(&mut store.schedule, &next);
+  }
+  persist(store);
+}
+
+/// Re-arm every record (a boot, the exact-alarm permission changed); the
+/// exact-alarm permission is read afresh, and the records due now become
+/// pending fires first.
+pub fn rearm() {
+  // The exact-alarm permission may be what changed: its state is read
+  // afresh before the arms read it.
+  permission::refresh(Permission::ExactAlarm);
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    log::warn!("[ore] No alarm schedule is open; nothing to re-arm");
+    return;
+  };
+  store.schedule.fire_due(now_ms());
+  arm_all(&mut store.schedule);
+  persist(store);
+}
+
+/// The fires that wait, oldest first, taken (and the file written).
+pub fn take_pending() -> Vec<Fire> {
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    return Vec::new();
+  };
+  let fires = store.schedule.take_pending();
+  if !fires.is_empty() {
+    persist(store);
+  }
+  fires
+}
+
+/// Whether a fire waits.
+pub fn has_pending() -> bool {
+  state().as_ref().is_some_and(|store| store.schedule.has_pending())
+}
+
+/// Put `fires` back in front of what waits: a delivery that no host took.
+/// With no schedule open they cannot be kept, which is logged.
+pub fn requeue(fires: Vec<Fire>) {
+  if fires.is_empty() {
+    return;
+  }
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    log::warn!("[ore] {} alarm fires cannot wait: no schedule is open", fires.len());
+    return;
+  };
+  store.schedule.requeue(fires);
+  persist(store);
+}
+
+/// Close the process schedule (its file stays): for an embedder's tests,
+/// which open one in a temp dir and must leave the process as they found
+/// it. No host calls this.
+#[doc(hidden)]
+pub fn close() {
+  *state() = None;
+}
+
+/// What runs when fires are pending: the desktop timer's fires, and an
+/// `open` that found missed ones. Set once per process by the host; a
+/// later call replaces it. Runs on the thread that found the fires, with
+/// no lock of this module held.
+pub fn on_fire(sink: impl Fn() + Send + Sync + 'static) {
+  *SINK.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(sink));
+}
+
+/// Run the sink, if one is set.
+fn signal() {
+  let sink = SINK.lock().unwrap_or_else(PoisonError::into_inner).clone();
+  if let Some(sink) = sink {
+    sink();
+  }
+}
+
+/// The desktop timer's turn: every record due now fires, repeats are
+/// re-armed, the file written, and the sink signalled when fires wait.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub(crate) fn fire_due_now() {
+  let pending = {
+    let mut state = state();
+    let Some(store) = state.as_mut() else {
+      return;
+    };
+    let advanced = store.schedule.fire_due(now_ms());
+    let fired = !advanced.is_empty() || store.schedule.has_pending();
+    for alarm in &advanced {
+      arm_one(&mut store.schedule, alarm);
+    }
+    if fired {
+      persist(store);
+    }
+    store.schedule.has_pending()
+  };
+  if pending {
+    signal();
+  }
+}
+
+/// The earliest `at` of the open schedule, for the desktop timer.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub(crate) fn next_due() -> Option<i64> {
+  state().as_ref().and_then(|store| store.schedule.next_due())
+}
+
+/// The alarm's shape: a non-empty id, `at` not before the epoch, a repeat
+/// above zero.
+fn validate(alarm: &Alarm) -> Result<(), AlarmError> {
+  if alarm.id.is_empty() {
+    return Err(AlarmError::Invalid("the id must not be empty".to_string()));
+  }
+  if alarm.at < 0 {
+    return Err(AlarmError::Invalid("at must not be before the epoch".to_string()));
+  }
+  if alarm.every.is_some_and(|every| every <= 0) {
+    return Err(AlarmError::Invalid("every must be above zero".to_string()));
+  }
+  Ok(())
+}
+
+/// Arm `alarm` on the platform (exact only when it asks and `allow_exact`)
+/// and store it, `exact` as asked, with what the arm got; the stored
+/// record, or the arm's refusal (the schedule unchanged).
+fn arm_and_store(alarm: Alarm, allow_exact: bool) -> Result<Record, AlarmError> {
+  let mut state = state();
+  let Some(store) = state.as_mut() else {
+    return Err(AlarmError::NotOpen);
+  };
+  let armed = Alarm { exact: alarm.exact && allow_exact, ..alarm.clone() };
+  let armed_exact = arm::arm(&armed).map_err(AlarmError::Failed)?;
+  let id = alarm.id.clone();
+  // The same id is the same PendingIntent: the arm above replaced the
+  // previous one, so nothing is left to cancel.
+  store.schedule.set(alarm, armed_exact);
+  persist(store);
+  store.schedule.record(&id).ok_or_else(|| AlarmError::Failed("the alarm was not stored".to_string()))
+}
+
+/// Arm every record, noting what each arm got; a refusal is logged and
+/// leaves the record as it was.
+fn arm_all(schedule: &mut Schedule) {
+  for alarm in schedule.alarms() {
+    arm_one(schedule, &alarm);
+  }
+}
+
+fn arm_one(schedule: &mut Schedule, alarm: &Alarm) {
+  match arm::arm(alarm) {
+    Ok(armed_exact) => schedule.note_armed(&alarm.id, armed_exact),
+    Err(e) => log::warn!("[ore] Alarm \"{}\" could not be armed: {e}", alarm.id),
+  }
+}
+
+/// Write the schedule to its file: a temp file, then a rename over the
+/// old one. A failure is logged; the schedule in memory stays.
+fn persist(store: &Store) {
+  let temp = store.dir.join(format!("{TEMP_FILE_PREFIX}{}{TEMP_FILE_SUFFIX}", std::process::id()));
+  let written = std::fs::create_dir_all(&store.dir)
+    .and_then(|()| std::fs::write(&temp, store.schedule.encode()))
+    .and_then(|()| std::fs::rename(&temp, store.dir.join(FILE_NAME)));
+  if let Err(e) = written {
+    log::warn!("[ore] The alarm schedule could not be written to {}: {e}", store.dir.display());
+  }
+}
+
+/// The alarm session of one engine (see the module doc).
+pub struct Session {
+  record_only: AtomicBool,
+  private: Mutex<Schedule>,
+}
+
+impl Session {
+  pub fn new() -> Arc<Session> {
+    Arc::new(Session { record_only: AtomicBool::new(false), private: Mutex::new(Schedule::default()) })
+  }
+
+  /// Never reach the platform or the file in this session: the alarms live
+  /// in a schedule of the session's own, armed nowhere, each answered with
+  /// `exact` as asked (a test host's engine, a render).
+  pub fn set_record_only(&self) {
+    self.record_only.store(true, Ordering::Relaxed);
+  }
+
+  pub fn is_record_only(&self) -> bool {
+    self.record_only.load(Ordering::Relaxed)
+  }
+
+  fn private(&self) -> MutexGuard<'_, Schedule> {
+    self.private.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// Set `alarm` (see `set`); a record-only session stores it in its own
+  /// schedule and answers at once.
+  pub fn set(&self, alarm: Alarm, stored: AlarmStored, respond: AlarmResponder) {
+    if !self.is_record_only() {
+      return set(alarm, stored, respond);
+    }
+    stored();
+    if let Err(e) = validate(&alarm) {
+      return respond(Err(e));
+    }
+    let id = alarm.id.clone();
+    let exact = alarm.exact;
+    let record = {
+      let mut private = self.private();
+      private.set(alarm, exact);
+      private.record(&id)
+    };
+    respond(record.ok_or_else(|| AlarmError::Failed("the alarm was not stored".to_string())))
+  }
+
+  /// Remove the record `id` (see `clear`).
+  pub fn clear(&self, id: &str) -> Result<bool, AlarmError> {
+    if !self.is_record_only() {
+      return clear(id);
+    }
+    Ok(self.private().clear(id).is_some())
+  }
+
+  /// Every record (see `list`).
+  pub fn list(&self) -> Result<Vec<Record>, AlarmError> {
+    if !self.is_record_only() {
+      return list();
+    }
+    Ok(self.private().records())
+  }
+}
+
+/// No arm on iOS yet: it comes with the iOS target (see the module doc).
+#[cfg(target_os = "ios")]
+mod arm {
+  pub(super) fn arm(_alarm: &super::Alarm) -> Result<bool, String> {
+    Err(super::AlarmError::Unavailable.to_string())
+  }
+  pub(super) fn disarm(_alarm: &super::Alarm) {}
+}

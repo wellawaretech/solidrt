@@ -32,6 +32,7 @@ pub use forge::process::{arch, platform};
 pub use forge::seek::{SeekableRead, SeekableReader};
 pub use forge_plugins::process::{ProcessArgs, ProcessExit};
 pub use logger::{report_uncaught, CtxLogger, LogLevel, Logger};
+pub use ore_plugins::alarm;
 pub use ore_plugins::availability;
 #[cfg(feature = "gui")]
 pub use ore_plugins::dialog;

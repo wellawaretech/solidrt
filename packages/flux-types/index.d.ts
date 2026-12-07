@@ -14,6 +14,7 @@
 /// <reference path="./modules/isolate.d.ts" />
 /// <reference path="./modules/link.d.ts" />
 /// <reference path="./modules/haptics.d.ts" />
+/// <reference path="./modules/alarm.d.ts" />
 /// <reference path="./modules/test.d.ts" />
 
 // Web-standard globals. The runtime is QuickJS, not a browser or Node, so it
@@ -86,17 +87,20 @@ declare let Flux: {
   /**
    * Whether this device, platform and session provide the named facility
    * now: "link", "dialog", "share", "clipboard-image", "haptics",
-   * "camera", "microphone", "audio" or "video-encode". Throws a `TypeError` on another
-   * name. "unknown" means not settled yet, or only a call can tell. Offer
+   * "camera", "microphone", "audio", "video-encode" or "alarm". Throws a
+   * `TypeError` on another name. "unknown" means not settled yet, or only a call can tell. Offer
    * the feature unless it is "unavailable", and handle the call's
    * `NotSupportedError`. The sticky `availability` event on `sol:events`
    * carries the whole map and fires when a state changes.
    */
   availability(name: string): "available" | "unavailable" | "unknown"
   /**
-   * The user's standing answer on the named device permission: "camera" or
-   * "microphone". Throws a `TypeError` on another name, and on a name the
-   * app's project declared it does not use (`uses.camera: false`): that is
+   * The user's standing answer on the named permission: "camera",
+   * "microphone" or "exact-alarm" (waking the app at the exact time of an
+   * alarm; "granted" or "denied", never "prompt", and asked for by an exact
+   * `setAlarm` from `flux:alarm`). Throws a `TypeError` on another name,
+   * and on a name the app's project declared it does not use
+   * (`uses.camera: false`; `exact-alarm` is off unless declared): that is
    * a packaging fact, not a permission state. "granted": an open is
    * expected to stream. "denied": the user refused; an open fails until
    * they allow it in the system settings. "prompt": not answered yet; the
@@ -104,8 +108,8 @@ declare let Flux: {
    * the first request, the camera inside a Flatpak sandbox). Where a
    * platform has no prompt for a name (Linux outside a sandbox) the state
    * is "granted"; Windows reads its privacy switches, "granted" or
-   * "denied", never "prompt". There is no request: opening the device is
-   * the request, and a refused open settles the state to "denied". The
+   * "denied", never "prompt". There is no request call: opening the device
+   * is the request, and a refused open settles the state to "denied". The
    * sticky `permission` event on `sol:events` carries the whole map and
    * fires when a state changes.
    */

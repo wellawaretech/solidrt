@@ -4,7 +4,7 @@ mod common;
 
 use common::{run_source, LogSink};
 use flux::rquickjs::{function::MutFn, Ctx, Function, JsLifetime};
-use flux::{compile_source, on_shutdown, CtxLogger, FluxEngine, LogLevel};
+use flux::{compile_source, on_shutdown, CtxLogger, FluxEngine, LogLevel, ModuleCode};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -116,4 +116,22 @@ async fn memory_limit_below_baseline_spares_startup_and_fails_entry() {
   assert_eq!(errors.len(), 1, "expected one error, got {errors:?}");
   assert!(errors[0].starts_with("module error: "), "expected the failed module load, got {errors:?}");
   assert!(captured.lines_at(LogLevel::Log).is_empty(), "the entry ran: {:?}", captured.lines_at(LogLevel::Log));
+}
+
+#[tokio::test]
+async fn a_cut_run_with_a_pending_top_level_await_tears_down() {
+  // An embedder that drops the evaluation (a cut background run) while the
+  // entry still awaits at its top level: the runtime frees cleanly, which it
+  // did not while the completion handler held the module as a Rust capture.
+  let sink = LogSink::new();
+  let engine = FluxEngine::builder().logger(sink.logger()).interrupt_flag(Arc::new(AtomicBool::new(false))).build();
+  let eval = engine.eval_module_or(
+    "main".into(),
+    ModuleCode::Source("await new Promise(r => setTimeout(r, 60000))".into()),
+    |_, _| {},
+    |_| {},
+  );
+  let cut = tokio::time::timeout(std::time::Duration::from_millis(300), eval).await;
+  assert!(cut.is_err(), "the entry must still be awaiting when it is cut");
+  assert!(!sink.captured().has_error());
 }

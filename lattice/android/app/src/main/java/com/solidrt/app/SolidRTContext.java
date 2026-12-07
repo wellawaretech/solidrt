@@ -2,6 +2,9 @@ package com.solidrt.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -21,11 +24,13 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -36,7 +41,7 @@ import org.libsdl.app.SDL;
 // with no activity, in a windowless process (SolidRTWindowless) as under
 // the activity. The content providers behind content:// URIs, the
 // permission bits, the document picker's presence, haptic feedback, the
-// battery and the app's files dir. What needs the activity itself (dialogs,
+// battery, the app's files dir and the alarms. What needs the activity itself (dialogs,
 // the share sheet, the video plane) stays on SolidRTActivity.
 public final class SolidRTContext {
     private static final String TAG = "SolidRT";
@@ -150,6 +155,143 @@ public final class SolidRTContext {
             Log.w(TAG, "No canonical files dir: " + e);
             return null;
         }
+    }
+
+    // Alarms (ore alarm.rs, alarm/android.rs): AlarmManager with the
+    // application context, so a windowless process arms too. The
+    // PendingIntent targets SolidRTAlarmReceiver (not exported; the app's
+    // own PendingIntent reaches it) with ACTION_ALARM, the alarm's id, at
+    // and data as extras, a data URI of the id (so two ids of one request
+    // code stay two PendingIntents: Intent.filterEquals compares the data)
+    // and requestCode(id). The results of alarmSet are ore's (ARMED_EXACT,
+    // ARMED_INEXACT, FAILED there). Nothing here throws into native.
+    public static final String ACTION_ALARM = "com.solidrt.app.ALARM";
+    private static final String ALARM_URI_SCHEME = "solidrt-alarm";
+    private static final int ALARM_ARMED_EXACT = 0;
+    private static final int ALARM_ARMED_INEXACT = 1;
+    private static final int ALARM_FAILED = 2;
+    // The drain intent's request code: it carries no id, and its data URI
+    // (none) keeps it apart from every alarm's PendingIntent.
+    private static final int ALARM_DRAIN_REQUEST_CODE = 0;
+    // FNV-1a 32's offset basis and prime (ore alarm/schedule.rs,
+    // request_code): requestCode("a") is -468965076, requestCode("daily-sync")
+    // 841927910, as ore's test asserts.
+    private static final int FNV_OFFSET = 0x811c9dc5;
+    private static final int FNV_PRIME = 0x01000193;
+    private static final int BYTE_MASK = 0xff;
+
+    // Whether AlarmManager arms exact alarms for this app: always below
+    // Android 12, else the user's "alarms and reminders" switch.
+    public static boolean alarmCanScheduleExact(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return true;
+        }
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        return manager != null && manager.canScheduleExactAlarms();
+    }
+
+    // Start the settings screen where the user allows exact alarms for this
+    // app. False when it cannot start (or below Android 12, where there is
+    // nothing to ask). No resolveActivity check: package visibility (API
+    // 30+) hides the settings app from it without a <queries> entry, while
+    // startActivity reaches it; a missing screen throws instead.
+    public static boolean alarmRequestExact(Activity activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return false;
+        }
+        Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", activity.getPackageName(), null));
+        try {
+            activity.startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "No exact alarm settings screen: " + e);
+            return false;
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot open the exact alarm settings: " + e);
+            return false;
+        }
+    }
+
+    // Arm the alarm `id` at `at` (epoch ms, RTC_WAKEUP), replacing the one
+    // armed for the same id: exact when asked and allowed, else inexact.
+    public static int alarmSet(Context context, String id, long at, String data, boolean exact) {
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        if (manager == null) {
+            return ALARM_FAILED;
+        }
+        try {
+            PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), alarmIntent(context, id, at, data),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            if (exact && alarmCanScheduleExact(context)) {
+                try {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+                    return ALARM_ARMED_EXACT;
+                } catch (SecurityException e) {
+                    Log.w(TAG, "Exact alarm " + id + " refused, arming it inexact: " + e);
+                }
+            }
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+            return ALARM_ARMED_INEXACT;
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot arm alarm " + id + ": " + e);
+            return ALARM_FAILED;
+        }
+    }
+
+    // Cancel the alarm `id`, if armed.
+    public static void alarmCancel(Context context, String id) {
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        try {
+            PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), alarmIntent(context, id, 0, ""),
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+            if (pending == null) {
+                return;
+            }
+            if (manager != null) {
+                manager.cancel(pending);
+            }
+            pending.cancel();
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot cancel alarm " + id + ": " + e);
+        }
+    }
+
+    // Ask for an alarm run `delayMs` from now with no fire of its own: the
+    // fires already wait natively, and the run drains them
+    // (SolidRTWindowless.run, after a refusal).
+    public static void alarmRedeliver(Context context, long delayMs) {
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        if (manager == null) {
+            Log.w(TAG, "No AlarmManager: the waiting alarm fires go to the next run");
+            return;
+        }
+        try {
+            Intent intent = new Intent(ACTION_ALARM).setClass(context, SolidRTAlarmReceiver.class);
+            PendingIntent pending = PendingIntent.getBroadcast(context, ALARM_DRAIN_REQUEST_CODE, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            manager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, pending);
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot ask for the alarm redelivery: " + e);
+        }
+    }
+
+    private static Intent alarmIntent(Context context, String id, long at, String data) {
+        return new Intent(ACTION_ALARM)
+                .setClass(context, SolidRTAlarmReceiver.class)
+                .setData(Uri.fromParts(ALARM_URI_SCHEME, id, null))
+                .putExtra("id", id)
+                .putExtra("at", at)
+                .putExtra("data", data);
+    }
+
+    // FNV-1a 32 over the id's UTF-8 bytes, the same as ore's request_code.
+    private static int requestCode(String id) {
+        int hash = FNV_OFFSET;
+        for (byte b : id.getBytes(StandardCharsets.UTF_8)) {
+            hash ^= b & BYTE_MASK;
+            hash *= FNV_PRIME;
+        }
+        return hash;
     }
 
     // Haptic feedback (ore haptics.rs): an intent's effect, by SDK level at

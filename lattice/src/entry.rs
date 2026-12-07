@@ -230,10 +230,14 @@ pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
 /// The Android windowless entry, what `SolidRTWindowless.nativeRun` runs
 /// (see `android_entry!`) on its own thread, after `SDL.setupJNI()`: the
 /// receiver's application context and `SolidRTContext.class` published
-/// for ore, then the packed payload's background entry run for the wake
-/// (`reason`, the intent's action; `keys` and `values`, its extras) within
-/// `deadline_ms`. The exit code of the run (`WindowlessOutcome`); 2 when
-/// the APK has no payload or the app no background entry.
+/// for ore, the alarm schedule opened and told what the trigger means
+/// (`wake::wake_from_trigger`: a fire recorded, a repeat re-armed, the
+/// alarms re-armed at a boot), then the packed payload's background entry
+/// run for the wake (`reason`, the intent's action; `keys` and `values`,
+/// its extras) within `deadline_ms`. The schedule work comes before the
+/// "no background entry" exit, so an app without one still re-arms. The
+/// exit code of the run (`WindowlessOutcome`); 2 when the APK has no
+/// payload, the app no background entry, or the trigger nothing to run.
 #[cfg(all(target_os = "android", not(feature = "go")))]
 #[allow(clippy::too_many_arguments)]
 pub fn android_windowless(
@@ -251,22 +255,29 @@ pub fn android_windowless(
   if !ore::android::publish_raw(env, context, helpers) {
     return WindowlessOutcome::Failed.exit_code();
   }
-  let wake = crate::wake::Wake {
-    reason: ore::android::java_string_raw(env, reason),
-    data: ore::android::java_string_pairs_raw(env, keys, values),
-  };
+  let reason = ore::android::java_string_raw(env, reason);
+  let data = ore::android::java_string_pairs_raw(env, keys, values);
   let Some((apk, offset, len)) = ore::android::packed_asset_location(PACKED_PAYLOAD_ASSET) else {
-    log::error!("[sol] no {PACKED_PAYLOAD_ASSET} asset in this APK; nothing to run for wake \"{}\"", wake.reason);
+    log::error!("[sol] no {PACKED_PAYLOAD_ASSET} asset in this APK; nothing to run for wake \"{reason}\"");
     return NO_BACKGROUND_EXIT;
   };
   let Some(payload) =
     forge::trailer::read_at(apk, offset, len, crate::payload::EMBED_MAGIC).and_then(crate::payload::load)
   else {
-    log::error!("[sol] {PACKED_PAYLOAD_ASSET} is not a SolidRT app pack; nothing to run for wake \"{}\"", wake.reason);
+    log::error!("[sol] {PACKED_PAYLOAD_ASSET} is not a SolidRT app pack; nothing to run for wake \"{reason}\"");
+    return NO_BACKGROUND_EXIT;
+  };
+  crate::storage::open_alarms();
+  let Some(wake) = crate::wake::wake_from_trigger(reason.clone(), data) else {
+    // The receiver's deliver answered this trigger already; reached only
+    // when a run took the fires in between.
+    log::info!("[sol] wake \"{reason}\" has nothing to run");
     return NO_BACKGROUND_EXIT;
   };
   let Some(entry) = payload.background else {
     log::info!("[sol] no background entry in this app; nothing to run for wake \"{}\"", wake.reason);
+    // The fires wait for the window's next start.
+    ore::alarm::requeue(wake.fires);
     return NO_BACKGROUND_EXIT;
   };
   forge::fs::set_assets_base(Some(payload.base));
@@ -277,6 +288,9 @@ pub fn android_windowless(
     deadline: std::time::Duration::from_millis(u64::try_from(deadline_ms).unwrap_or(0)),
     excluded_capabilities: payload.excluded_capabilities,
     args: Vec::new(),
+    // A broadcast during this run is refused and redelivered once it ends
+    // (SolidRTWindowless): its fires ride the next run, not this engine.
+    own_platform: false,
   };
   crate::windowless_host::run(run, storage, program).exit_code()
 }
@@ -418,10 +432,7 @@ impl WindowlessFlags {
   /// The wake the flags name: `--wake`'s reason (the command line's own
   /// when it names none) and the `--wake-data` pairs in order.
   pub(crate) fn wake(&self) -> crate::wake::Wake {
-    crate::wake::Wake {
-      reason: self.reason.clone().unwrap_or_else(|| COMMAND_LINE_WAKE.to_string()),
-      data: self.data.clone(),
-    }
+    crate::wake::Wake::plain(self.reason.clone().unwrap_or_else(|| COMMAND_LINE_WAKE.to_string()), self.data.clone())
   }
 }
 
@@ -446,6 +457,7 @@ fn run_windowless(args: WindowlessArgs) -> ! {
     deadline: args.flags.deadline,
     excluded_capabilities: args.excluded_capabilities,
     args: args.app_args,
+    own_platform: true,
   };
   crate::prelude();
   let outcome = crate::windowless_host::run(run, args.storage, args.program);

@@ -32,6 +32,8 @@ const ANDROID_DECLARATIONS: Record<Use, string> = {
   microphone: "android.permission.RECORD_AUDIO",
   haptics: "android.permission.VIBRATE",
   internet: "android.permission.INTERNET",
+  alarm: "android.permission.RECEIVE_BOOT_COMPLETED",
+  "exact-alarm": "android.permission.SCHEDULE_EXACT_ALARM",
 }
 
 // The app's Android launcher icon as PNG bytes: assets/icon.png, by

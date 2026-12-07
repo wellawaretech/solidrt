@@ -506,18 +506,24 @@ impl FluxEngine {
           }
         };
         report_rejection(&ctx, promise.clone());
-        // The rejection itself is report_rejection's to report; it is
-        // observed here all the same (on_settled attaches both reactions).
-        // `done` holds `module`, a JS value, against on_settled's rule: an
-        // entry module still on a top-level await at teardown would keep it
-        // past the leak check. Unchanged from before on_settled was shared.
-        let attached = plugins::marshal::on_settled(&ctx, promise, move |ctx, outcome| match outcome {
-          Ok(_) => match module.namespace() {
-            Ok(ns) => on_ready(ctx, ns),
-            Err(e) => report_error(&ctx, &format!("module namespace error: {e}")),
-          },
-          Err(_) => on_failed(ctx),
-        });
+        // The namespace exists once the module is linked, before its top
+        // level has run; its exports read once the promise settles. It
+        // reaches `on_ready` as a bound argument of the fulfillment handler,
+        // a JS value the runtime owns, never a capture of the Rust closure:
+        // a captured JS value stays alive in the closure's finalizer when an
+        // entry still on a top-level await is torn down (a cut run), and
+        // trips QuickJS's shutdown assertion (see flux/CLAUDE.md,
+        // "Persistent handles and classes"). The rejection itself is
+        // report_rejection's to report; it is observed here all the same.
+        let namespace = match module.namespace() {
+          Ok(ns) => ns,
+          Err(e) => {
+            report_error(&ctx, &format!("module namespace error: {e}"));
+            return on_failed(ctx);
+          }
+        };
+        drop(module);
+        let attached = attach_entry_handlers(&ctx, promise, namespace, on_ready, on_failed);
         if let Err(e) = attached {
           ctx.logger().error(&format!("failed to attach fulfillment handler: {e}"));
         }
@@ -646,6 +652,35 @@ fn flush_rejections(rejections: &plugins::RejectionLog, logger: &Logger, on_unca
       hook.call(&message);
     }
   }
+}
+
+/// Attach the entry module's completion handlers: `on_ready` with the
+/// module namespace when the promise fulfills, `on_failed` when it rejects.
+/// The namespace travels as a bound argument (`Function.prototype.bind`), so
+/// the handler closures capture Rust state only; see `eval_module_or`.
+fn attach_entry_handlers<'js, F, E>(
+  ctx: &Ctx<'js>,
+  promise: rquickjs::Promise<'js>,
+  namespace: rquickjs::Object<'js>,
+  on_ready: F,
+  on_failed: E,
+) -> rquickjs::Result<()>
+where
+  F: FnOnce(Ctx<'js>, rquickjs::Object<'js>) + 'js,
+  E: FnOnce(Ctx<'js>) + 'js,
+{
+  use rquickjs::function::{OnceFn, This};
+  use rquickjs::{Function, Undefined, Value};
+
+  let fulfilled = Function::new(
+    ctx.clone(),
+    OnceFn::from(move |ctx: Ctx<'js>, namespace: rquickjs::Object<'js>, _value: Value<'js>| on_ready(ctx, namespace)),
+  )?;
+  let bind: Function<'js> = fulfilled.get("bind")?;
+  let fulfilled: Function<'js> = bind.call((This(fulfilled), Undefined, namespace))?;
+  let rejected = Function::new(ctx.clone(), OnceFn::from(move |ctx: Ctx<'js>, _reason: Value<'js>| on_failed(ctx)))?;
+  let then = promise.then()?;
+  then.call::<_, ()>((This(promise), fulfilled, rejected))
 }
 
 /// Attach a rejection handler to the entry module promise so a rejection is

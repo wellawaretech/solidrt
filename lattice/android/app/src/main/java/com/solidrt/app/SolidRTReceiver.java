@@ -10,8 +10,10 @@ import android.os.SystemClock;
 // With the activity running, the GUI host takes the wake; otherwise the
 // app's background entry runs with no window (SolidRTWindowless), and the
 // broadcast stays open (goAsync) until that run ends, within the budget
-// counted from this receipt. A broadcast that arrives while a run goes is
-// refused (SolidRTWindowless's class comment).
+// counted from this receipt. A broadcast that needs no run (a boot with no
+// alarm fire waiting) ends at once. A broadcast that arrives while a run
+// goes is refused (SolidRTWindowless's class comment). SolidRTAlarmReceiver
+// shares this body for the OS's own broadcasts.
 public class SolidRTReceiver extends BroadcastReceiver {
     // What a refused broadcast answers its sender.
     private static final String REFUSED = "refused: a windowless run is going";
@@ -21,7 +23,7 @@ public class SolidRTReceiver extends BroadcastReceiver {
         long receivedAt = SystemClock.elapsedRealtime();
         Context application = context.getApplicationContext();
         SolidRTWindowless.prepare(application);
-        if (SolidRTWindowless.deliver(intent)) {
+        if (SolidRTWindowless.deliver(application, intent) != SolidRTWindowless.DELIVERED_NONE) {
             return;
         }
         // Read before goAsync, which takes the result this reads.

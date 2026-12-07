@@ -73,6 +73,7 @@ serve({
 | `flux:isolate` | Run a module on its own thread, and call it as an object. |
 | `flux:link` | Open a link in the app of the platform that handles it: a browser, the mail app, a store. `Flux.availability("link")` tells if this platform has an opener. |
 | `flux:haptics` | Give touch feedback on the haptic actuator of the device. The app names the event, for example `toggleOn`, `error` or `impact`. The platform plays its own effect for that event and obeys the settings of the user. Where nothing plays, a call does nothing. `Flux.availability("haptics")` tells if this device has an actuator. |
+| `flux:alarm` | Wake the app at a time, one time or again and again. The background entry gets the `alarm` event when the alarm fires. `Flux.availability("alarm")` tells if this platform has alarms. |
 | `flux:image` | Decode and encode images. Transcode and encode compressed textures (KTX2). |
 | `flux:svg` | Parse an SVG document into draw data. |
 | `flux:test` | Tests for a flux program: `test` and `expect`. Only the `flux` binary has this module. It runs a test file with `--test`, and each test runs in its own engine. `sol test` runs on this module. |
@@ -578,8 +579,8 @@ call to the module succeeds.
 
 To find if this platform has a facility, use `Flux.availability(name)`.
 The names are `link`, `dialog`, `share`, `clipboard-image`, `haptics`,
-`camera`, `microphone`, `audio` and `video-encode`. A different name causes a
-`TypeError`. The value is one of three states:
+`camera`, `microphone`, `audio`, `video-encode` and `alarm`. A different
+name causes a `TypeError`. The value is one of three states:
 
 - `"available"`: the platform has the facility. A call is expected to
   work.
@@ -601,11 +602,13 @@ change. In a SolidRT app, `availability(name)` from `@solidrt/core` reads
 the state and updates the UI when it changes.
 
 To find if the user gives permission for a device, use
-`Flux.permission(name)`. The names are `camera` and `microphone`. A
-different name, or a name that the project does not use, causes a
-`TypeError`. The answer is `"granted"`, `"denied"` or `"prompt"`. With
-`"prompt"`, the platform asks the user when the app opens the device.
-There is no request call: the app asks when it opens the device. The
+`Flux.permission(name)`. The names are `camera`, `microphone` and
+`exact-alarm`. A different name, or a name that the project does not use,
+causes a `TypeError`. The answer is `"granted"`, `"denied"` or `"prompt"`.
+With `"prompt"`, the platform asks the user when the app opens the device.
+There is no request call: the app asks when it opens the device. For
+`exact-alarm`, the answer is `"granted"` or `"denied"`, and an exact
+`setAlarm` asks. The
 web has `navigator.permissions` for this question. Flux keeps the
 web's names and states, but not its shape: the answer is one
 synchronous read, the same shape as `Flux.availability`, and not a
@@ -665,7 +668,50 @@ wakes the app. If the app is not open, the background entry runs with no
 window. If the app is open, the background entry runs beside the window,
 and the app gets the same `wake` event as a notification. The app runs one windowless run at a
 time. If a broadcast arrives while a windowless run is going, the app
-refuses it, and the sender must send it again.
+refuses it, and the sender must send it again. The alarms of the app do
+not use this receiver. They use `com.solidrt.app.SolidRTAlarmReceiver`,
+which only the system and the app can reach.
+
+#### Alarms
+
+An alarm wakes the app at a time. Set it with `setAlarm` from
+`flux:alarm`:
+
+```ts
+import { setAlarm } from "flux:alarm"
+await setAlarm("daily-sync", { at: Date.now() + HOUR, every: DAY, data: "sync" })
+```
+
+```ts
+import { on } from "sol:events"
+on("alarm", ({ id, at, data }) => console.log(id, at, data))
+```
+
+- `at` is the time in milliseconds since the epoch.
+- `every` repeats the alarm. The next time is the last time plus whole
+  periods. The app does not get the periods that went by while it did not
+  run.
+- A second `setAlarm` with the same id replaces the alarm.
+- `clearAlarm(id)` removes the alarm. `listAlarms()` gives all the alarms.
+
+When an alarm fires, the background entry runs. It gets the `wake` event
+with the reason `alarm`, then one `alarm` event for each fire. If the app
+is open, the window also gets the two events. If the app has no
+background entry, the window gets them.
+
+On Android, the system fires the alarm, also when the app is closed. After
+a restart of the device, the runtime sets the alarms again. On the
+desktop, no system service fires an alarm. The alarm fires only while the
+runtime runs. A fire that did not occur at its time comes when the app
+starts again. Such a fire keeps its first `at`, so the app can see that it
+is late.
+
+An alarm can fire some minutes late. To fire at the exact time, set
+`exact: true`. On Android 12 and later, this needs the `exact-alarm`
+permission. Set `"exact-alarm": true` in `uses`, because it is off by
+default. If the user did not give the permission, `setAlarm` opens the
+settings of the device. The record that `setAlarm` gives back has
+`exact: false` when the platform did not set the alarm as exact.
 
 ## Reference
 

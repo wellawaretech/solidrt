@@ -274,19 +274,52 @@ pub fn claim_app(app_id: &str) -> Result<(), String> {
 /// wherever the process was spawned. The resolved storage, None without a
 /// writable location (warned; the cwd stays). Err when the claim is refused
 /// (a second live client of the app on the tree): the host decides (the GUI
-/// host ends the process, the windowless host fails its run).
-pub(crate) fn enter(spec: &StorageSpec) -> Result<Option<&'static Storage>, String> {
+/// host ends the process, the windowless host fails its run). With
+/// `alarms`, the alarm schedule opens in the client's root: the GUI and
+/// windowless hosts; the test and render hosts keep their alarms in their
+/// engine (record only) and leave the tree's schedule alone.
+pub(crate) fn enter(spec: &StorageSpec, alarms: bool) -> Result<Option<&'static Storage>, String> {
   init(spec);
   if let Some(app_id) = &spec.app_id {
     claim_app(app_id)?;
   }
   let store = get();
   match store {
-    Some(store) => match std::env::set_current_dir(&store.data_dir) {
-      Ok(()) => log::info!("[sol] working directory set to {}", store.data_dir.display()),
-      Err(e) => log::warn!("[sol] could not set working directory to {}: {e}", store.data_dir.display()),
-    },
+    Some(store) => {
+      match std::env::set_current_dir(&store.data_dir) {
+        Ok(()) => log::info!("[sol] working directory set to {}", store.data_dir.display()),
+        Err(e) => log::warn!("[sol] could not set working directory to {}: {e}", store.data_dir.display()),
+      }
+      if alarms {
+        open_alarms_in(&store.client_dir, ore::alarm::open);
+      }
+    }
     None => log::warn!("[sol] no writable storage, leaving working directory unchanged"),
   }
   Ok(store)
+}
+
+/// Open the alarm schedule with `open` (`ore::alarm::open`, or its quiet
+/// form) in `dir`: the client's
+/// root, which for a packed app is its pref dir (`pref_dir(app_id)`, on
+/// Android the files dir). Before any JS; a failure is warned, and the
+/// app's alarm calls then answer that no schedule is open.
+fn open_alarms_in(dir: &std::path::Path, open: fn(&std::path::Path) -> Result<(), String>) {
+  if let Err(e) = open(dir) {
+    log::warn!("[sol] {e}; alarms are off for this run");
+  }
+}
+
+/// Open the alarm schedule before storage is anchored: the Android
+/// receiver's path, which must record a fire before it knows whether a run
+/// follows (or which app the APK packs). Quiet (`ore::alarm::open_quiet`):
+/// the trigger that follows takes every waiting fire into its own wake. Android's pref dir is the files
+/// dir whatever the app (`ore::folders::pref_dir` ignores it), the dir
+/// `enter` opens later for a packed app and the player alike, so that open
+/// finds the schedule already open.
+#[cfg(target_os = "android")]
+pub(crate) fn open_alarms() {
+  if let Some(dir) = pref_dir("") {
+    open_alarms_in(&dir, ore::alarm::open_quiet);
+  }
 }
