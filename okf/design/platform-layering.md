@@ -170,7 +170,7 @@ bits, the battery, the pref path) or `with_activity`, which answers
 `NoActivity` in a windowless process, and each facility maps that to its
 own `Unavailable`.
 
-A probe on 2026-12-07 (okf/plans/windowless-run-mode.md) confirmed this.
+A probe on 2026-12-07 (okf/done/windowless-run-mode.md) confirmed this.
 SDL's library loads with no activity. After a static `SDL.setupJNI()`,
 `SDL_Init`, the events, audio, sensor and camera subsystems, the pump and
 `SDL_RunOnMainThread` all work there. Every SDL JNI call before
@@ -477,12 +477,12 @@ it, not as a big-bang refactor.
    (okf/done/ore-landing-zone.md). The mixer and `barcode.rs` moved to
    forge (okf/done/mixer-and-barcode-to-forge.md). Remaining: forge's OS
    modules.
-4. **Windowless run mode** (okf/plans/windowless-run-mode.md), before
+4. **Windowless run mode** (okf/done/windowless-run-mode.md), before
    push, alarms or background sync.
 
 ## How the two hosts share a process
 
-Decided with the windowless run mode (okf/plans/windowless-run-mode.md).
+Decided with the windowless run mode (okf/done/windowless-run-mode.md).
 One `ore::Platform` (one SDL init, one pump) is alive per process at a
 time, held by a process-wide lease in lattice (`wake.rs`). Every wake runs
 the app's background entry in a flux engine of its own, never in the GUI's

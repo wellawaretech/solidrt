@@ -1,12 +1,12 @@
 ---
 title: Develop the background entry under sol run
-description: "The windowless run mode (okf/plans/windowless-run-mode.md) left the developer loop out by decision (its D6 and D7): sol run does not serve the background entry, so a wake under the dev client only notifies the window, and the dev Player has no windowless host, so a broadcast into it logs and ends. Editing background.ts and seeing it run live needs both: the dev server watching, bundling and pushing the background entry into the running client's second engine, and the Player starting windowless for a named installed app."
+description: "The windowless run mode (okf/done/windowless-run-mode.md) left the developer loop out by decision (its D6 and D7): sol run does not serve the background entry, so a wake under the dev client only notifies the window, and the dev Player has no windowless host, so a broadcast into it logs and ends. Editing background.ts and seeing it run live needs both: the dev server watching, bundling and pushing the background entry into the running client's second engine, and the Player starting windowless for a named installed app."
 created: 2026-12-07
 ---
 
 # Develop the background entry under sol run
 
-Follow-up of okf/plans/windowless-run-mode.md. That item made the
+Follow-up of okf/done/windowless-run-mode.md. That item made the
 background entry (`solidrt.background`) run in its own engine on every
 wake, for a packed app on Android and desktop. It chose to leave the
 developer loop for later (decisions D6 and D7 there). This is that loop.

@@ -151,16 +151,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from
   types, examples from the repo)."
-- **[Run the app's JS with no window](plans/windowless-run-mode.md)** [2026-12-07]
-  "Push, alarms, background sync and media session start or keep the app's
-  process without a window (on Android a receiver, service or worker, never
-  the activity), and the app's JS must run there. The 2026-12-07 probe found
-  SDL loads and initializes with no activity after SDL.setupJNI(), and that
-  one process holds one SDL pump. Decided: a separate background entry
-  (solidrt.background) runs in a flux engine of its own on every wake; one
-  ore::Platform per process, held by a lease; with no host the windowless host
-  makes it (Android SolidRTReceiver, solidrt --windowless), under the GUI host
-  the engine uses the live one and the window gets a wake notification."
 
 ## Backlog
 
@@ -397,7 +387,7 @@ Shaped, not started.
   The one practical web image format decodeImage lacks; pure-Rust decode does
   not exist in the image crate, so it needs the dav1d C system dependency.
 - **[Develop the background entry under sol run](backlog/background-entry-dev-loop.md)** [2026-12-07]
-  "The windowless run mode (okf/plans/windowless-run-mode.md) left the
+  "The windowless run mode (okf/done/windowless-run-mode.md) left the
   developer loop out by decision (its D6 and D7): sol run does not serve the
   background entry, so a wake under the dev client only notifies the window,
   and the dev Player has no windowless host, so a broadcast into it logs and
@@ -3625,6 +3615,16 @@ Finished, kept for the reasoning.
   has no path to, so a start size in the project config, carried by the
   manifest and read before the window exists, is the missing piece, with no
   resize flash and no startup change.
+- **[Run the app's JS with no window](done/windowless-run-mode.md)** [2026-12-07]
+  "Push, alarms, background sync and media session start or keep the app's
+  process without a window (on Android a receiver, service or worker, never
+  the activity), and the app's JS must run there. The 2026-12-07 probe found
+  SDL loads and initializes with no activity after SDL.setupJNI(), and that
+  one process holds one SDL pump. Decided: a separate background entry
+  (solidrt.background) runs in a flux engine of its own on every wake; one
+  ore::Platform per process, held by a lease; with no host the windowless host
+  makes it (Android SolidRTReceiver, solidrt --windowless), under the GUI host
+  the engine uses the live one and the window gets a wake notification."
 
 ## Notes
 
@@ -4118,6 +4118,14 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   interpreted lane 4-88x, so "a small constant factor" and "portability tool,
   not a speed tool" were both wrong; the one inversion is a host call out of
   the module, 3-7x the cost of a plain JavaScript call.
+- **[What a process without a window does on Android and in SDL](notes/windowless-process-facts.md)** [2026-12-07]
+  Facts found while building the windowless run mode - a flux event listener
+  holds its engine; SDL's custom event type and audio subsystem across two
+  platforms in one process; SDLActivity ends a process whose main finished;
+  Android serializes manifest-receiver broadcasts per queue; Back does not
+  finish the activity; a second SDL.setupJNI after a run is benign; content
+  grants reach the application context; run times on desktop and a 2020
+  Android 12 tablet.
 
 ## Upstream
 

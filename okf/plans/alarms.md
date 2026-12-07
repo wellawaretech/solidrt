@@ -6,7 +6,7 @@ created: 2026-12-07
 
 # Alarms: wake the app at a time
 
-Plan for okf/backlog/alarms.md, over okf/plans/windowless-run-mode.md (done 2026-12-07).
+Plan for okf/backlog/alarms.md, over okf/done/windowless-run-mode.md (done 2026-12-07).
 
 ## Decisions that need the maintainer (planned with the recommendation; not blocking)
 
