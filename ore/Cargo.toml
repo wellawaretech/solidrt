@@ -71,7 +71,7 @@ khronos-egl = { version = "=6.0.0", default-features = false, features = ["dynam
 objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "UIResponder", "UIApplication", "block2"] }
 # The main-thread marker UIKit's main-thread-only calls take; the version
 # already in the graph.
-objc2 = "=0.6.4"
+objc2 = "=0.6.5"
 # The expiration handler block; the version already in the graph.
 block2 = "=0.6.2"
 
@@ -135,4 +135,4 @@ zbus = { workspace = true }
 [build-dependencies]
 # Locates the target C compiler so the macOS build can link
 # libclang_rt.osx.a; see build.rs. forge's pin, already in the tree.
-cc = "=1.12.0"
+cc = "=1.13.0"
