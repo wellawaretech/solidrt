@@ -61,6 +61,19 @@ sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
 # build compiles no extra crate; `dynamic` loads the library at run time,
 # so the build needs no ANGLE.
 khronos-egl = { version = "=6.0.0", default-features = false, features = ["dynamic", "1_5"], optional = true }
+# The suspend hold (src/lifecycle/ios.rs): a UIKit background task
+# assertion. The UIKit bindings of the objc2 family, the same publisher,
+# version line and generation as the objc2-* crates above; one class, two
+# methods and one property used (sharedApplication,
+# beginBackgroundTaskWithExpirationHandler:, endBackgroundTask:,
+# backgroundTimeRemaining); the class sits behind UIResponder, its
+# superclass, and the expiration handler behind block2.
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "UIResponder", "UIApplication", "block2"] }
+# The main-thread marker UIKit's main-thread-only calls take; the version
+# already in the graph.
+objc2 = "=0.6.4"
+# The expiration handler block; the version already in the graph.
+block2 = "=0.6.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
