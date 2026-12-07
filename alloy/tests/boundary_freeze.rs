@@ -1197,10 +1197,19 @@ fn mix_program(ctx: &alloy::Context) -> u64 {
   program
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "boundary freeze", ISize::new(600, 450), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "boundary freeze",
+    ISize::new(600, 450),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   app.run(|ctx, _cmd_tx, _event_rx| {
     let mut all = Vec::new();
     let program = mix_program(&ctx);

@@ -222,10 +222,19 @@ fn arc_probes(r: &Rect, radius: f32) -> ((f32, f32), (f32, f32)) {
   (along(radius - ARC_PROBE), along(radius + ARC_PROBE))
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "clip cases probe", ISize::new(400, 300), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "clip cases probe",
+    ISize::new(400, 300),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   app.run(|ctx, _cmd_tx, _event_rx| {
     let c = center();
     let green = levels(GREEN);

@@ -81,10 +81,19 @@ const Y: u32 = 32;
 const Y_ARR0: u32 = 16;
 const Y_ARR1: u32 = 48;
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "typed uniforms probe", ISize::new(400, 300), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "typed uniforms probe",
+    ISize::new(400, 300),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let id = ctx
       .create_shader_texture(W, H, FRAGMENT_SRC, &params(), &[], alloy::SamplerState::default(), None)

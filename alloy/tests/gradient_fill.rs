@@ -153,10 +153,19 @@ fn three_probes(case: &str, pixels: &[u8]) -> f32 {
   [LEFT, RIGHT, MIDDLE].iter().map(|x| expect(case, pixels, *x, MIDDLE, linear_at(*x, length, 1.0))).fold(0.0, f32::max)
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "gradient fill probe", ISize::new(400, 300), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "gradient fill probe",
+    ISize::new(400, 300),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   app.run(|ctx, _cmd_tx, _event_rx| {
     let opaque = linear(SIZE as f32, TileMode::Clamp, 1.0);
     let half = SIZE as f32 / 2.0;

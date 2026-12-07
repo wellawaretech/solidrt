@@ -1829,10 +1829,19 @@ fn pair_track_case(
   rasters.finish(all);
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "boundary scale", ISize::new(600, 450), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "boundary scale",
+    ISize::new(600, 450),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   app.run(|ctx, _cmd_tx, _event_rx| {
     let mut all = Vec::new();
     for display_scale in DISPLAY_SCALES {

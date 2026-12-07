@@ -79,10 +79,19 @@ fn vec3(r: f32, g: f32, b: f32) -> alloy::ParamValue {
   alloy::ParamValue::Array(vec![r, g, b])
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "sub-target probe", ISize::new(400, 300), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "sub-target probe",
+    ISize::new(400, 300),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let buffer = ctx.create_gpu_buffer(&vertex_bytes(), None).expect("create vertex buffer");
     let vs = ctx.compile_shader_stage(alloy::ShaderStage::Vertex, VERTEX_SRC, true).expect("compile vertex stage");

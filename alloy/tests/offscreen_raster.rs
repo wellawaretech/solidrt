@@ -77,10 +77,19 @@ fn expect_color(pixels: &[u8], x: u32, y: u32, expected: (u8, u8, u8, u8), what:
   println!("ok: {what} at ({x},{y}) = ({r},{g},{b},{a})");
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "offscreen raster", ISize::new(600, 400), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "offscreen raster",
+    ISize::new(600, 400),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let dl = offscreen_content();
     let texture = ctx.render_display_list_to_texture(&dl, TEX_W, TEX_H, true).expect("offscreen rasterization");

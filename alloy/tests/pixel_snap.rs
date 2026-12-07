@@ -315,10 +315,15 @@ fn inked_rows(pixels: &[u8], w: u32) -> Vec<u32> {
     .collect()
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "pixel snap", ISize::new(600, 450), alloy::Mode::Run);
+  let app =
+    alloy::setup(platform, "pixel snap", ISize::new(600, 450), alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }));
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     for (scale, stroke) in SCALES {
       let platform = PlatformContext::new(Vec::new());

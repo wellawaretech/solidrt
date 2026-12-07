@@ -61,10 +61,19 @@ fn to_u8(v: f32) -> u8 {
   (v.min(1.0) * 255.0).round() as u8
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "pipeline blend probe", ISize::new(400, 300), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "pipeline blend probe",
+    ISize::new(400, 300),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let buffer = ctx.create_gpu_buffer(&vertex_bytes(), None).expect("create vertex buffer");
 

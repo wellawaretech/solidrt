@@ -190,10 +190,19 @@ fn check(pixels: &[u8], index: usize, case: &Case) {
   println!("ok: {:20} ({r:3},{g:3},{b:3},{a:3})  {}", case.what, case.why);
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "texture paint probe", ISize::new(400, 300), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "texture paint probe",
+    ISize::new(400, 300),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let source = ctx.render_display_list_to_texture(&source_content(), SRC, SRC, true).expect("source rasterization");
 

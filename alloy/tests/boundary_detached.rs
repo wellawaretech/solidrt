@@ -149,10 +149,19 @@ const RED_PX: (u8, u8, u8, u8) = (255, 0, 0, 255);
 const MAGENTA_PX: (u8, u8, u8, u8) = (255, 0, 255, 255);
 const EMPTY_PX: (u8, u8, u8, u8) = (0, 0, 0, 0);
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "boundary detached", ISize::new(600, 400), alloy::Mode::Run);
+  let app = alloy::setup(
+    platform,
+    "boundary detached",
+    ISize::new(600, 400),
+    alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }),
+  );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let platform = PlatformContext::new(Vec::new());
     platform.set_window_size(W as f32, H as f32);

@@ -210,10 +210,15 @@ fn solid(quads: Vec<GlyphQuad>, color: [f32; 4]) -> Run {
   Run { quads, color, gradient: None }
 }
 
+// The refresh rate the headless (stepped) run reports; no check here reads
+// the frame clock.
+const FPS: u32 = 60;
+
 fn main() {
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
-  let app = alloy::setup(platform, "glyph run", ISize::new(640, 240), alloy::Mode::Run);
+  let app =
+    alloy::setup(platform, "glyph run", ISize::new(640, 240), alloy::Mode::Stepped(alloy::SteppedConfig { fps: FPS }));
   app.run(|ctx, _cmd_tx, _event_rx| {
     let fonts = FontSet::from_payloads(
       &[FontPayload { alias: Some("sans".to_string()), bytes: Cow::Borrowed(NOTO_SANS) }],

@@ -67,8 +67,10 @@ GL tests.
 
 The GL tests are `tests/<name>.rs`, each a `[[test]]` with `harness = false`
 in the manifest: it owns `main` (SDL runs on the main thread), opens a
-headless platform (`PlatformConfig { headless: true }`, SDL's offscreen
-driver; Mesa's software renderer on CI), checks a real GL context and panics
+headless platform (`PlatformConfig { headless: true }`) and a stepped app
+(`Mode::Stepped`, SDL's offscreen driver; Mesa's software renderer on CI;
+`Mode::Run` opens a real window and fails where no display is, as on CI),
+checks a real GL context and panics
 on a failed check. `cargo test -p alloy --test <name>` runs one. A lib test
 whose other half needs pixels shares its name and points at it.
 `examples/` holds only what is run and read by eye: demos and diagnostic
