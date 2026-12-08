@@ -55,7 +55,8 @@
 #                the publish build, fat LTO and stripped, much slower; what
 #                you ship
 #   ANDROID_ABI  arm64-v8a (default), armeabi-v7a, x86_64 (the emulator)
-#   NDK_HOME     the Android NDK (default: /opt/android-ndk)
+#   NDK_HOME     the Android NDK (default: the newest NDK the SDK manager
+#                installed under $ANDROID_HOME/ndk, else /opt/android-ndk)
 #   IOS_SDK      simulator (default) or device
 #   TEST=0       leave the test host out of the player (default: in)
 #   VERSION      what the runtime reports (default: the lattice tag in
@@ -228,7 +229,10 @@ endef
 # -- Android ---------------------------------------------------------------
 
 # ANDROID_ABI and the rust target and clang triple of each ABI: platform.mk.
-NDK_HOME ?= /opt/android-ndk
+# The SDK manager installs each NDK under <sdk>/ndk/<version>; take the
+# newest. A plain `?=` is lazy, so non-Android goals never run the ls.
+ANDROID_SDK_DIR = $(or $(ANDROID_HOME),$(ANDROID_SDK_ROOT))
+NDK_HOME ?= $(or $(if $(ANDROID_SDK_DIR),$(shell ls -d $(ANDROID_SDK_DIR)/ndk/*/ 2>/dev/null | sort -V | tail -n 1 | sed 's:/$$::')),/opt/android-ndk)
 
 # armv7's target-side bindgen run (rquickjs-sys, built with the workspace's
 # `bindgen` feature) needs pointing at the real 32-bit target. Use the

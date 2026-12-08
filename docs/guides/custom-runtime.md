@@ -43,8 +43,9 @@ it, you must also have:
   lists them.
 - On Windows, MSVC and MSYS2. Run `make` from an MSYS2 shell. In MSYS2,
   install `make`, `diffutils` and `nasm`.
-- For Android: the Android NDK and `cargo-ndk`. Set `NDK_HOME` to the NDK
-  path.
+- For Android: the Android NDK and `cargo-ndk`. The Makefile uses the
+  newest NDK in `$ANDROID_HOME/ndk`. To use a different NDK, set `NDK_HOME`
+  to its path.
 
 This software is necessary only on the machine that builds the runtime. The
 users of your app do not have to install anything.

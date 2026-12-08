@@ -529,7 +529,8 @@ uses them from there:
   target.
 - The Makefile gives the configuration to cargo with `--config`.
 - The Makefile gives the cmake files to `cargo ndk`, with the NDK
-  environment (`NDK_HOME`, default `/opt/android-ndk`).
+  environment (`NDK_HOME`). The default is the newest NDK in
+  `$ANDROID_HOME/ndk`, else `/opt/android-ndk`.
 
 The project does not repeat these items. Only the editor does not use
 make. The rust-analyzer of an IDE uses the default toolchain, unless the
