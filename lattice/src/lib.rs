@@ -402,7 +402,8 @@ const DELIVERED_NONE: i32 = 2;
 // so a refused broadcast loses no fire. Then the wake goes to the GUI host
 // when one holds the process (the background entry runs under the live
 // platform and the GUI's engine is notified): DELIVERED_GUI. A trigger
-// with nothing to run (a boot with no fire waiting): DELIVERED_HANDLED.
+// that leaves no windowless run to start (a boot with no fire waiting, a
+// tap the schedule's sink delivered already): DELIVERED_HANDLED.
 // No GUI host: DELIVERED_NONE, the fires wait in ore, and the receiver
 // starts the windowless host (nativeRun, the android_entry! macro's).
 #[cfg(target_os = "android")]
@@ -1741,6 +1742,9 @@ fn ui_thread(
       }
 
       log::info!("[sol] flux engine start");
+      // Until the entry's top level has run, a wake is held for this engine,
+      // and its log says so (wake.rs, gui_engine_starting).
+      wake::gui_engine_starting(engine.exec_handle());
       let mut next_app: Option<AppSource> = None;
       let mut next_app_id: Option<String> = None;
       let mut next_run_id: Option<String> = None;

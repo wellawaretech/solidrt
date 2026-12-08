@@ -275,7 +275,7 @@ pub fn android_windowless(
     return NO_BACKGROUND_EXIT;
   };
   let Some(entry) = payload.background else {
-    log::info!("[sol] no background entry in this app; nothing to run for wake \"{}\"", wake.reason);
+    log::info!("[sol] No background entry in this app; nothing to run for {wake}");
     // The fires wait for the window's next start.
     ore::wake::requeue(wake.fires);
     return NO_BACKGROUND_EXIT;

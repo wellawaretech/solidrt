@@ -70,6 +70,28 @@ impl Wake {
   }
 }
 
+/// How a log line names a wake: by what it carries, not by its carrier. A
+/// plain wake is `wake "<reason>"`, then its fires; a scheduled wake is its
+/// fires alone, each `scheduled wake "<id>"` or, for a tap,
+/// `notification tap "<id>" (action "<action>")` (`(body)` for the body),
+/// so a tap never reads as the "schedule" wake that carries it.
+impl std::fmt::Display for Wake {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let mut parts = Vec::new();
+    if !self.fires_only || self.fires.is_empty() {
+      parts.push(format!("wake \"{}\"", self.reason));
+    }
+    for fire in &self.fires {
+      parts.push(match fire.id.strip_prefix(ore::notify::WAKE_PREFIX) {
+        Some(id) if fire.data.is_empty() => format!("notification tap \"{id}\" (body)"),
+        Some(id) => format!("notification tap \"{id}\" (action \"{}\")", fire.data),
+        None => format!("scheduled wake \"{}\"", fire.id),
+      });
+    }
+    f.write_str(&parts.join(", "))
+  }
+}
+
 /// The reason of a scheduled fire's `wake` event (and of a wake that is
 /// the fires alone). Reserved: a trigger's wake never carries it
 /// (`check_reason`), so the app can tell the two apart.
@@ -268,9 +290,12 @@ pub(crate) struct Background {
 // The GUI host's side of the registry, started afresh at its lease.
 #[derive(Default)]
 struct GuiState {
-  // The live engine, set at every engine build, None between engines (a
-  // reload, the start).
+  // The live engine, set once its entry's top level ran (a test engine's
+  // at its build), None before and between engines (a reload, the start).
   engine: Option<ExecHandle>,
+  // The engine built whose entry's top level has not run yet: a wake held
+  // for it says so in its log, the one the dev server reads.
+  starting: Option<ExecHandle>,
   // Notifications for the next engine, when one arrived with none.
   pending: Vec<Wake>,
   // What a wake runs: None until the host registers it (its start, before
@@ -405,7 +430,7 @@ pub(crate) fn set_gui_background(background: Option<Background>) {
       // Their notifications (and scheduled fires) reached the GUI's engine, or
       // wait in `pending` for its first build: only the run is dropped.
       for wake in state.queue.drain(..) {
-        log::info!("[sol] wake \"{}\": this app has no background entry (solidrt.background)", wake.reason);
+        log::info!("[sol] No background entry (solidrt.background) for {wake}; held for the window's first engine");
       }
     }
   }
@@ -418,6 +443,16 @@ pub(crate) fn set_gui_background(background: Option<Background>) {
 #[cfg_attr(not(feature = "test"), allow(dead_code))]
 pub(crate) fn set_gui_engine(exec: ExecHandle) {
   gui().engine = Some(exec);
+}
+
+/// The GUI host built an app engine whose entry is about to run: until its
+/// top level has (`gui_engine_ready`), a wake is held for it, and says so
+/// in this engine's log.
+pub(crate) fn gui_engine_starting(exec: ExecHandle) {
+  let mut state = gui();
+  if !state.ended {
+    state.starting = Some(exec);
+  }
 }
 
 /// The GUI host's engine `exec`, on its JS thread (`ctx`), once its
@@ -433,6 +468,7 @@ pub(crate) fn gui_engine_ready(ctx: &flux::rquickjs::Ctx<'_>, exec: ExecHandle) 
       return;
     }
     state.engine = Some(exec);
+    state.starting = None;
     std::mem::take(&mut state.pending)
   };
   for wake in &pending {
@@ -444,7 +480,9 @@ pub(crate) fn gui_engine_ready(ctx: &flux::rquickjs::Ctx<'_>, exec: ExecHandle) 
 /// The GUI host's engine ended (a reload, a return to the player): until
 /// the next build a wake's notification is queued for it.
 pub(crate) fn clear_gui_engine() {
-  gui().engine = None;
+  let mut state = gui();
+  state.engine = None;
+  state.starting = None;
 }
 
 /// The GUI host's end: it takes no more wakes (a later one goes the
@@ -456,6 +494,7 @@ pub(crate) fn end_gui_host() {
   let mut state = gui();
   state.ended = true;
   state.engine = None;
+  state.starting = None;
   // The scheduled fires of the wakes no engine got (no run started for a
   // queued one, no engine built for a pending one) wait in ore for the
   // next host: a repeated fire beats a lost one. A wake in both lists
@@ -503,6 +542,10 @@ fn deliver_under_gui(wake: Wake) -> Result<Delivery, Wake> {
   // notification keeps them for the next one.
   let only_carrier = matches!(state.background, Some(None));
   let engine = state.engine.clone();
+  // An engine whose entry's top level has not run yet hears of a wake held
+  // for it, in the log the dev server reads: its listeners get it only
+  // once that top level has run, which may be never.
+  let starting = if engine.is_none() { state.starting.clone() } else { None };
   if engine.is_none() {
     state.pending.push(wake.clone());
   }
@@ -514,7 +557,14 @@ fn deliver_under_gui(wake: Wake) -> Result<Delivery, Wake> {
       Delivery::Pending
     }
     Some(None) => {
-      log::info!("[sol] wake \"{}\": this app has no background entry (solidrt.background)", wake.reason);
+      let destination = if engine.is_some() {
+        "the window gets it"
+      } else if starting.is_some() {
+        "held until the window's entry has run its top level"
+      } else {
+        "held for the window's next engine"
+      };
+      log::info!("[sol] No background entry (solidrt.background) for {wake}; {destination}");
       Delivery::NoBackground
     }
     Some(Some(background)) => {
@@ -528,6 +578,13 @@ fn deliver_under_gui(wake: Wake) -> Result<Delivery, Wake> {
   drop(state);
   if let Some(exec) = engine {
     notify(&exec, &wake, only_carrier);
+  }
+  if let Some(exec) = starting {
+    let message = format!("A wake waits for this entry's top level to finish: {wake}. Its wake listeners get it then");
+    exec.exec(move |ctx| {
+      use flux::CtxLogger;
+      ctx.logger().warn(&message);
+    });
   }
   Ok(delivery)
 }
@@ -560,7 +617,7 @@ fn work_off(background: Arc<Background>, generation: u64) {
       state.queue.pop_front()
     };
     let Some(wake) = next else { break };
-    let reason = wake.reason.clone();
+    let label = wake.to_string();
     let run = WindowlessRun {
       entry: background.entry.clone(),
       wake,
@@ -572,7 +629,7 @@ fn work_off(background: Arc<Background>, generation: u64) {
     let modules = background.modules.clone();
     let install = move |builder| modules.lock().expect("modules lock poisoned").install(builder);
     let outcome = windowless_host::run_engine(&run, crate::storage::get(), &install, GUI_BACKGROUND_STOP.clone());
-    log::info!("[sol] wake \"{reason}\" handled under the GUI host: {outcome:?}");
+    log::info!("[sol] Background run for {label} under the GUI host: {outcome:?}");
   }
   let mut state = gui();
   if state.generation == generation {

@@ -339,7 +339,7 @@ pub(crate) fn run(mut run: WindowlessRun, spec: StorageSpec, program: Program) -
   // the lease next finds them.
   let run = Unstarted::new(run);
   if wake::windowless_stopped() {
-    log::info!("[sol] windowless run for wake \"{}\" not started: a window is starting", run.get().wake.reason);
+    log::info!("[sol] Windowless run for {} not started: a window is starting", run.get().wake);
     return WindowlessOutcome::Stopped;
   }
   run_with_platform(run, &spec, program)
@@ -373,11 +373,7 @@ impl Unstarted {
 impl Drop for Unstarted {
   fn drop(&mut self) {
     if let Some(run) = self.0.take().filter(|run| !run.wake.fires.is_empty()) {
-      log::info!(
-        "[sol] windowless run for wake \"{}\" not run; its {} scheduled fires wait",
-        run.wake.reason,
-        run.wake.fires.len()
-      );
+      log::info!("[sol] Windowless run for {} not run; its {} fires wait", run.wake, run.wake.fires.len());
       ore::wake::requeue(run.wake.fires);
     }
   }
@@ -407,8 +403,8 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
   // The schedule is open (storage::enter): every scheduled fire that waits
   // rides this run.
   run.get_mut().wake.fires.extend(ore::wake::take_pending());
-  let reason = run.get().wake.reason.clone();
-  log::info!("[sol] windowless run for wake \"{reason}\"");
+  let label = run.get().wake.to_string();
+  log::info!("[sol] Windowless run for {label}");
   let done = Arc::new(AtomicBool::new(false));
   let engine = {
     let (done, waker, stop) = (done.clone(), platform.waker(), stop.clone());
@@ -458,7 +454,7 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
     log::error!("[sol] the background run panicked");
     WindowlessOutcome::Failed
   });
-  log::info!("[sol] windowless run for wake \"{reason}\" ended: {outcome:?}");
+  log::info!("[sol] Windowless run for {label} ended: {outcome:?}");
   drop(platform);
   outcome
 }

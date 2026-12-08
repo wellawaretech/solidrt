@@ -51,8 +51,10 @@ public final class SolidRTWindowless {
     static final long REDELIVER_MS = 2000;
 
     // What deliver answers (lattice lib.rs, the DELIVERED_* constants there):
-    // a GUI host took the wake; nothing to run (a boot or a permission change
-    // with no scheduled fire waiting); no host took it, run the windowless host.
+    // a GUI host took the wake; no windowless run needed (a boot or a
+    // permission change with no scheduled fire waiting, a tap native
+    // delivered already, its own log line says where); no host took it, run
+    // the windowless host.
     static final int DELIVERED_GUI = 0;
     static final int DELIVERED_HANDLED = 1;
     static final int DELIVERED_NONE = 2;
@@ -89,7 +91,7 @@ public final class SolidRTWindowless {
 
     // Tell native what the intent means (a scheduled fire is recorded, a boot
     // re-arms the wakes), then hand the wake to the GUI host when one holds
-    // the process: DELIVERED_GUI, DELIVERED_HANDLED (nothing to run) or
+    // the process: DELIVERED_GUI, DELIVERED_HANDLED (no windowless run) or
     // DELIVERED_NONE, and the caller runs the windowless host instead.
     static int deliver(Context application, Intent intent) {
         String[][] extras = extrasOf(intent);
@@ -97,7 +99,7 @@ public final class SolidRTWindowless {
         if (delivered == DELIVERED_GUI) {
             Log.i(TAG, "Wake " + reasonOf(intent) + " delivered to the running app");
         } else if (delivered == DELIVERED_HANDLED) {
-            Log.i(TAG, "Wake " + reasonOf(intent) + " handled, nothing to run");
+            Log.i(TAG, "Wake " + reasonOf(intent) + ": no windowless run needed");
         }
         return delivered;
     }

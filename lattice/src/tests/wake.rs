@@ -355,3 +355,65 @@ fn a_prefixed_fire_is_emitted_as_the_notify_event() {
   let lines = lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
   assert_eq!(lines, vec!["notify reminder snooze false".to_string(), "notify reminder null false".to_string()]);
 }
+
+// A log line names a wake by what it carries: a tap as a tap, never as
+// the "schedule" wake that carries it.
+#[test]
+fn a_wake_is_logged_by_what_it_carries() {
+  let tap =
+    |action: &str| Fire { id: format!("{}reminder", ore::notify::WAKE_PREFIX), at: 1000, data: action.to_string() };
+  assert_eq!(Wake::scheduled(vec![tap("snooze")]).to_string(), r#"notification tap "reminder" (action "snooze")"#);
+  assert_eq!(Wake::scheduled(vec![tap("")]).to_string(), r#"notification tap "reminder" (body)"#);
+  assert_eq!(
+    Wake::scheduled(vec![fire("morning"), tap("")]).to_string(),
+    r#"scheduled wake "morning", notification tap "reminder" (body)"#
+  );
+  assert_eq!(wake_of("boot").to_string(), r#"wake "boot""#);
+  assert_eq!(
+    Wake { fires: vec![fire("morning")], ..wake_of("boot") }.to_string(),
+    r#"wake "boot", scheduled wake "morning""#
+  );
+}
+
+// A wake held for an engine whose entry's top level has not run yet says
+// so once in that engine's log (the one the dev server reads), and still
+// reaches its listeners once the top level has run.
+#[test]
+fn a_wake_held_for_a_starting_engine_says_so_in_its_log() {
+  let _lease = wake::lease(Holder::Gui);
+  wake::set_gui_background(None);
+  let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let engine = {
+    let lines = lines.clone();
+    flux::FluxEngine::builder()
+      .module("sol:events", crate::plugins::events::SolEventsModule)
+      .logger(move |level, message| {
+        lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((level, message.to_string()))
+      })
+      .build()
+  };
+  let exec = engine.exec_handle();
+  wake::gui_engine_starting(exec.clone());
+  let tap = Fire { id: format!("{}reminder", ore::notify::WAKE_PREFIX), at: 1000, data: "snooze".to_string() };
+  assert_eq!(wake::deliver(Wake::scheduled(vec![tap])), Delivery::NoBackground);
+  let entry = r#"
+    import { on } from "sol:events"
+    let off = on("wake", (wake) => { off(); console.log(`wake ${wake.reason} ${wake.id} ${wake.action}`) })
+  "#;
+  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+  let local = tokio::task::LocalSet::new();
+  runtime.block_on(local.run_until(engine.eval_module_or(
+    flux::ENTRY_MODULE.to_string(),
+    flux::ModuleCode::Source(entry.to_string()),
+    move |ctx, _| wake::gui_engine_ready(&ctx, exec),
+    |_| {},
+  )));
+  let lines = lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+  let held: Vec<_> = lines.iter().filter(|(_, line)| line.starts_with("A wake waits")).collect();
+  assert_eq!(held.len(), 1, "{lines:?}");
+  assert_eq!(held[0].0, flux::LogLevel::Warn);
+  assert!(held[0].1.contains(r#"notification tap "reminder" (action "snooze")"#), "{}", held[0].1);
+  assert!(lines.iter().any(|(_, line)| line == "wake notify reminder snooze"), "{lines:?}");
+  assert!(wake::take_pending_notifications().is_empty());
+  wake::end_gui_host();
+}
