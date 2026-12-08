@@ -50,6 +50,16 @@
 //! Availability (`availability`): Available on Android and the desktops
 //! (with the desktop meaning above), Unavailable where no arm exists.
 //!
+//! Internal wakes: a wake whose id starts with `crate::notify::WAKE_PREFIX`
+//! belongs to ore itself (a timed notification's delivery). The app cannot
+//! set or clear one (`Invalid`), `list` hides them, and their fires never
+//! reach the pending queue: every call that fires them (`fired`, `open`,
+//! `rearm`, the desktop timer) hands them to `crate::notify::due` once this
+//! module's lock is released (`route_internal`). They share everything else
+//! with the app's wakes: the arm, the file, the re-arm at a boot, the
+//! missed rule. A tap on a notification is pushed into the pending queue
+//! with the same prefix (`push_fire`), so it reaches the host as a fire.
+//!
 //! `Session` is the session an embedder keeps per engine (the
 //! `link::Session` shape): a session set to record only keeps a schedule of
 //! its own in memory, arms nothing, writes nothing, and answers every set
@@ -178,13 +188,13 @@ pub fn open_quiet(dir: &Path) -> Result<(), String> {
 }
 
 fn open_with(dir: &Path, signal_pending: bool) -> Result<(), String> {
-  let pending = {
+  let (pending, internal) = {
     let mut state = state();
     if let Some(store) = state.as_ref().filter(|store| store.dir == dir) {
       // Already open (the Android receiver and the activity share one
       // process): what waits now (a run that yielded requeued its fires)
       // goes to the host that opens it again.
-      store.schedule.has_pending()
+      (store.schedule.has_pending(), Vec::new())
     } else {
       let path = dir.join(FILE_NAME);
       let schedule = match std::fs::read_to_string(&path) {
@@ -204,10 +214,12 @@ fn open_with(dir: &Path, signal_pending: bool) -> Result<(), String> {
       arm_all(&mut store.schedule);
       persist(&store);
       let pending = store.schedule.has_pending();
+      let internal = store.schedule.take_internal();
       *state = Some(store);
-      pending
+      (pending, internal)
     }
   };
+  route_internal(internal);
   if pending && signal_pending {
     signal();
   }
@@ -218,8 +230,8 @@ fn open_with(dir: &Path, signal_pending: bool) -> Result<(), String> {
 /// caller no longer waits on the schedule: the wake is stored and armed,
 /// or the set failed (then before `respond`). `respond` answers with the
 /// record as stored, `armed_exact` what the arm got: validated first
-/// (`Invalid`), refused where wakes are `Unavailable` and with no
-/// schedule open (`NotOpen`).
+/// (`Invalid`, the internal prefix included), refused where wakes are
+/// `Unavailable` and with no schedule open (`NotOpen`).
 ///
 /// With `exact` asked and the exact-wake permission not granted, the
 /// wake is stored and armed inexact at once (`stored` runs), then the
@@ -231,30 +243,59 @@ fn open_with(dir: &Path, signal_pending: bool) -> Result<(), String> {
 /// foreground; a process that ends before it never answers, and the wake
 /// stays stored and armed inexact.
 pub fn set(wake: ScheduledWake, stored: WakeStored, respond: WakeResponder) {
-  let fail = |stored: WakeStored, respond: WakeResponder, error: WakeError| {
-    stored();
-    respond(Err(error));
-  };
-  if let Err(e) = validate(&wake) {
-    return fail(stored, respond, e);
+  let id = wake.id.clone();
+  let first = refuse_internal(&id).and_then(|()| store_now(wake));
+  stored();
+  match first {
+    Err(e) => respond(Err(e)),
+    Ok((record, false)) => respond(Ok(record)),
+    Ok((_, true)) => ask_exact(id, respond),
   }
+}
+
+/// Set an internal wake (`crate::notify`'s): `set` without the prefix
+/// refusal, answered with the record as stored now. When it asks for exact
+/// and the exact-wake permission is not granted, it is armed inexact, and
+/// with `may_ask` the permission is asked for as `set` does; a grant
+/// re-arms it exact, and nobody waits on that answer. Without `may_ask`
+/// nothing is asked: the caller has another screen up and sets the wake
+/// again with `may_ask` once that one is answered.
+pub(crate) fn set_internal(wake: ScheduledWake, may_ask: bool) -> Result<Record, WakeError> {
+  let id = wake.id.clone();
+  let (record, asks_exact) = store_now(wake)?;
+  if asks_exact && may_ask {
+    let answer_id = id.clone();
+    ask_exact(
+      id,
+      Box::new(move |answer| {
+        if let Err(e) = answer {
+          log::warn!("[ore] Internal wake \"{answer_id}\" was not re-armed exact: {e}");
+        }
+      }),
+    );
+  }
+  Ok(record)
+}
+
+/// Validate `wake`, then store and arm it: exact when it asks and the
+/// exact-wake permission is granted, else inexact. The record as stored,
+/// and whether the exact-wake permission is still to be asked for.
+fn store_now(wake: ScheduledWake) -> Result<(Record, bool), WakeError> {
+  validate(&wake)?;
   if availability() == Availability::Unavailable {
-    return fail(stored, respond, WakeError::Unavailable);
+    return Err(WakeError::Unavailable);
   }
   if state().is_none() {
-    return fail(stored, respond, WakeError::NotOpen);
+    return Err(WakeError::NotOpen);
   }
-  if !wake.exact || permission::state(Permission::ExactWake) == PermissionState::Granted {
-    let record = arm_and_store(wake, true);
-    stored();
-    return respond(record);
-  }
-  let id = wake.id.clone();
-  let first = arm_and_store(wake, false);
-  stored();
-  if let Err(e) = first {
-    return respond(Err(e));
-  }
+  let exact_allowed = !wake.exact || permission::state(Permission::ExactWake) == PermissionState::Granted;
+  let record = arm_and_store(wake, exact_allowed)?;
+  Ok((record, !exact_allowed))
+}
+
+/// Ask for the exact-wake permission for the record `id`, and answer
+/// `respond` with the record as the answer leaves it (`answer_exact`).
+fn ask_exact(id: String, respond: WakeResponder) {
   // The answer runs once; the slot lets the path below answer when the
   // request could not be made at all.
   let waiting = Arc::new(Mutex::new(Some(respond)));
@@ -309,8 +350,16 @@ pub(crate) fn settle_exact(
 }
 
 /// Remove the record `id` and cancel it on the platform: true when there
-/// was one. A fire of it that waits still reaches the app.
+/// was one. A fire of it that waits still reaches the app. An id with the
+/// internal prefix is refused (`Invalid`).
 pub fn clear(id: &str) -> Result<bool, WakeError> {
+  refuse_internal(id)?;
+  clear_internal(id)
+}
+
+/// `clear` without the prefix refusal: for `crate::notify`'s internal
+/// wakes.
+pub(crate) fn clear_internal(id: &str) -> Result<bool, WakeError> {
   let mut state = state();
   let Some(store) = state.as_mut() else {
     return Err(WakeError::NotOpen);
@@ -323,26 +372,38 @@ pub fn clear(id: &str) -> Result<bool, WakeError> {
   Ok(true)
 }
 
-/// Every record, in the order they were first set.
+/// Every record the app set, in the order they were first set (the
+/// internal wakes are not listed).
 pub fn list() -> Result<Vec<Record>, WakeError> {
-  state().as_ref().map(|store| store.schedule.records()).ok_or(WakeError::NotOpen)
+  state().as_ref().map(|store| store.schedule.records_visible()).ok_or(WakeError::NotOpen)
+}
+
+/// The internal wake `id` as stored now (its `at` advanced past a fire),
+/// or None when there is none.
+pub(crate) fn internal_wake(id: &str) -> Option<ScheduledWake> {
+  state().as_ref().and_then(|store| store.schedule.get(id)).map(|stored| stored.wake.clone())
 }
 
 /// The OS says `id` fired, due at `at` (the Android intent): the fire is
-/// pushed, a repeat advanced and re-armed, a once wake removed, the file
-/// written. A second report of the same fire changes nothing.
+/// pushed (an internal one routed to its owner), a repeat advanced and
+/// re-armed, a once wake removed, the file written. A second report of the
+/// same fire changes nothing.
 pub fn fired(id: &str, at: i64) {
-  let mut state = state();
-  let Some(store) = state.as_mut() else {
-    log::warn!("[ore] Scheduled wake \"{id}\" fired with no schedule open; it is not recorded");
-    return;
+  let internal = {
+    let mut state = state();
+    let Some(store) = state.as_mut() else {
+      log::warn!("[ore] Scheduled wake \"{id}\" fired with no schedule open; it is not recorded");
+      return;
+    };
+    // An OS that fires a moment early still fires this `at`.
+    let now = now_ms().max(at);
+    if let Some(next) = store.schedule.fired(id, now) {
+      arm_one(&mut store.schedule, &next);
+    }
+    persist(store);
+    store.schedule.take_internal()
   };
-  // An OS that fires a moment early still fires this `at`.
-  let now = now_ms().max(at);
-  if let Some(next) = store.schedule.fired(id, now) {
-    arm_one(&mut store.schedule, &next);
-  }
-  persist(store);
+  route_internal(internal);
 }
 
 /// Re-arm every record (a boot, the exact-wake permission changed); the
@@ -352,14 +413,18 @@ pub fn rearm() {
   // The exact-wake permission may be what changed: its state is read
   // afresh before the arms read it.
   permission::refresh(Permission::ExactWake);
-  let mut state = state();
-  let Some(store) = state.as_mut() else {
-    log::warn!("[ore] No wake schedule is open; nothing to re-arm");
-    return;
+  let internal = {
+    let mut state = state();
+    let Some(store) = state.as_mut() else {
+      log::warn!("[ore] No wake schedule is open; nothing to re-arm");
+      return;
+    };
+    store.schedule.fire_due(now_ms());
+    arm_all(&mut store.schedule);
+    persist(store);
+    store.schedule.take_internal()
   };
-  store.schedule.fire_due(now_ms());
-  arm_all(&mut store.schedule);
-  persist(store);
+  route_internal(internal);
 }
 
 /// The fires that wait, oldest first, taken (and the file written).
@@ -395,6 +460,22 @@ pub fn requeue(fires: Vec<Fire>) {
   persist(store);
 }
 
+/// Push `fire` behind what waits, write the file and signal the sink: a
+/// fire no record made (a tap on a notification, `crate::notify::tapped`).
+/// With no schedule open it cannot wait, which is logged.
+pub(crate) fn push_fire(fire: Fire) {
+  {
+    let mut state = state();
+    let Some(store) = state.as_mut() else {
+      log::warn!("[ore] The fire \"{}\" cannot wait: no wake schedule is open", fire.id);
+      return;
+    };
+    store.schedule.push(fire);
+    persist(store);
+  }
+  signal();
+}
+
 /// Close the process schedule (its file stays): for an embedder's tests,
 /// which open one in a temp dir and must leave the process as they found
 /// it. No host calls this.
@@ -411,6 +492,27 @@ pub fn on_fire(sink: impl Fn() + Send + Sync + 'static) {
   *SINK.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(sink));
 }
 
+/// Hand the fires of internal wakes to their owner, with no lock of this
+/// module held (the owner reads the schedule again).
+fn route_internal(fires: Vec<Fire>) {
+  for fire in fires {
+    crate::notify::due(fire);
+  }
+}
+
+/// Whether `id` is an internal wake's (see the module doc).
+pub(crate) fn is_internal(id: &str) -> bool {
+  id.starts_with(crate::notify::WAKE_PREFIX)
+}
+
+/// `Invalid` for an app's id with the internal prefix.
+fn refuse_internal(id: &str) -> Result<(), WakeError> {
+  if is_internal(id) {
+    return Err(WakeError::Invalid(format!("the id prefix \"{}\" is reserved", crate::notify::WAKE_PREFIX)));
+  }
+  Ok(())
+}
+
 /// Run the sink, if one is set.
 fn signal() {
   let sink = SINK.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -423,21 +525,23 @@ fn signal() {
 /// re-armed, the file written, and the sink signalled when fires wait.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) fn fire_due_now() {
-  let pending = {
+  let (pending, internal) = {
     let mut state = state();
     let Some(store) = state.as_mut() else {
       return;
     };
     let advanced = store.schedule.fire_due(now_ms());
-    let fired = !advanced.is_empty() || store.schedule.has_pending();
+    let internal = store.schedule.take_internal();
+    let fired = !advanced.is_empty() || !internal.is_empty() || store.schedule.has_pending();
     for wake in &advanced {
       arm_one(&mut store.schedule, wake);
     }
     if fired {
       persist(store);
     }
-    store.schedule.has_pending()
+    (store.schedule.has_pending(), internal)
   };
+  route_internal(internal);
   if pending {
     signal();
   }
@@ -542,7 +646,7 @@ impl Session {
       return set(wake, stored, respond);
     }
     stored();
-    if let Err(e) = validate(&wake) {
+    if let Err(e) = refuse_internal(&wake.id).and_then(|()| validate(&wake)) {
       return respond(Err(e));
     }
     let id = wake.id.clone();
@@ -560,15 +664,16 @@ impl Session {
     if !self.is_record_only() {
       return clear(id);
     }
+    refuse_internal(id)?;
     Ok(self.private().clear(id).is_some())
   }
 
-  /// Every record (see `list`).
+  /// Every record the app set (see `list`).
   pub fn list(&self) -> Result<Vec<Record>, WakeError> {
     if !self.is_record_only() {
       return list();
     }
-    Ok(self.private().records())
+    Ok(self.private().records_visible())
   }
 }
 

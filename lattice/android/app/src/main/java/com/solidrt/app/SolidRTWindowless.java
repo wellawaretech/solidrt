@@ -30,8 +30,9 @@ import org.libsdl.app.SDL;
 // own receiver budget, which counts from its receipt; queueing would trade a
 // refused wake for one cut at its deadline or an unresponsive receiver. The
 // sender retries; a feature that must not lose a wake takes its own policy.
-// The wakes do (SolidRTWakeReceiver): their fire is acknowledged natively
-// before the run is decided (deliver), so a refused wake broadcast only
+// The wakes and the notification taps do (SolidRTWakeReceiver): their fire
+// is acknowledged natively before the run is decided (deliver), so a
+// refused wake or tap broadcast only
 // asks for a run once the current one ends (SolidRTContext.wakeRedeliver,
 // REDELIVER_MS out), and that run drains every fire that waits.
 public final class SolidRTWindowless {
@@ -109,7 +110,7 @@ public final class SolidRTWindowless {
         final String reason = reasonOf(intent);
         if (running != null && running.isAlive()) {
             Log.w(TAG, "Wake " + reason + " refused: a windowless run is going");
-            if (SolidRTContext.ACTION_WAKE.equals(reason)) {
+            if (SolidRTContext.ACTION_WAKE.equals(reason) || SolidRTNotify.ACTION_NOTIFY.equals(reason)) {
                 SolidRTContext.wakeRedeliver(application, REDELIVER_MS);
             }
             return false;

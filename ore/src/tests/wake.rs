@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::wake::{next_at, request_code, settle_exact, Fire, Schedule, ScheduledWake, Session, WakeError};
 
 fn once(id: &str, at: i64) -> ScheduledWake {
-  ScheduledWake { id: id.to_string(), at, every: None, data: format!("{id}-data"), exact: false }
+  ScheduledWake { id: id.to_string(), at, every: None, data: format!("{id}-data"), exact: false, alarm_clock: false }
 }
 
 fn repeat(id: &str, at: i64, every: i64) -> ScheduledWake {
@@ -133,6 +133,61 @@ fn a_file_record_that_set_would_refuse_is_a_broken_file() {
   assert!(Schedule::decode(&record("min", i64::MIN, "null")).is_err());
   assert!(Schedule::decode(&record("zero", 1000, "0")).is_err());
   assert!(Schedule::decode(&record("negative", 1000, "-5")).is_err());
+}
+
+// A file written before the alarm-clock flag existed reads it false, and
+// the flag round-trips.
+#[test]
+fn the_file_round_trips_the_alarm_clock_flag_and_defaults_it() {
+  let mut schedule = Schedule::default();
+  schedule.set(ScheduledWake { alarm_clock: true, exact: true, ..once("notify:ring", 1000) }, true);
+  let decoded = Schedule::decode(&schedule.encode()).expect("the encoded schedule decodes");
+  assert_eq!(decoded, schedule);
+  assert!(decoded.get("notify:ring").expect("the record is there").wake.alarm_clock);
+
+  let old = r#"{"records": [{"wake": {"id": "a", "at": 1000, "every": null, "data": "", "exact": true}, "armed_exact": true}], "pending": []}"#;
+  let decoded = Schedule::decode(old).expect("a file without the flag decodes");
+  assert!(!decoded.get("a").expect("the record is there").wake.alarm_clock);
+}
+
+// A fire of an internal wake goes to its owner, never to the queue a host
+// drains; a fire of an app wake due at the same time waits for the host.
+#[test]
+fn an_internal_fire_is_routed_not_pended() {
+  let mut schedule = Schedule::default();
+  schedule.set(once("notify:reminder", 1000), false);
+  schedule.set(once("sync", 1000), false);
+  schedule.fire_due(2000);
+  let internal: Vec<String> = schedule.take_internal().into_iter().map(|fire| fire.id).collect();
+  assert_eq!(internal, vec!["notify:reminder".to_string()]);
+  assert!(schedule.take_internal().is_empty());
+  let pending: Vec<String> = schedule.take_pending().into_iter().map(|fire| fire.id).collect();
+  assert_eq!(pending, vec!["sync".to_string()]);
+}
+
+// The app cannot set or clear a wake with the internal prefix, and the
+// internal wakes are not listed.
+#[test]
+fn an_internal_prefix_is_refused_from_the_app_and_hidden_from_list() {
+  let mut schedule = Schedule::default();
+  schedule.set(once("notify:reminder", 1000), false);
+  schedule.set(once("sync", 1000), false);
+  let visible: Vec<String> = schedule.records_visible().into_iter().map(|record| record.wake.id).collect();
+  assert_eq!(visible, vec!["sync".to_string()]);
+  assert_eq!(schedule.records().len(), 2);
+
+  let session = Session::new();
+  session.set_record_only();
+  let refused = Arc::new(Mutex::new(None));
+  let answered = refused.clone();
+  session.set(
+    once("notify:x", 1000),
+    Box::new(|| {}),
+    Box::new(move |answer| *answered.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer)),
+  );
+  assert!(matches!(*refused.lock().unwrap_or_else(PoisonError::into_inner), Some(Err(WakeError::Invalid(_)))));
+  assert!(matches!(session.clear("notify:x"), Err(WakeError::Invalid(_))));
+  assert!(matches!(crate::wake::clear("notify:x"), Err(WakeError::Invalid(_))));
 }
 
 #[test]

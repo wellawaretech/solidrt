@@ -1,6 +1,6 @@
 //! The `flux:*` modules that marshal ore, the OS layer: the platform's own
-//! facilities, such as opening a link, playing haptic feedback or waking
-//! the app at a time. A web
+//! facilities, such as opening a link, playing haptic feedback, waking
+//! the app at a time or showing the person a notification. A web
 //! standard that ore backs
 //! (`navigator.languages`) is marshalled in `standards_plugins/` instead.
 //! The file dialogs need the window as their parent and the pump for their
@@ -14,5 +14,6 @@ pub mod availability;
 pub mod dialog;
 pub mod haptics;
 pub mod link;
+pub mod notify;
 pub mod permission;
 pub mod wake;

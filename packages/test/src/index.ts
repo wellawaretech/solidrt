@@ -325,9 +325,10 @@ export interface TestApp {
   /**
    * Sets what this platform has, as `availability(name)` and
    * `Flux.availability(name)` read it: `name` one of "link", "dialog",
-   * "share", "clipboard-image", "haptics", "camera", "microphone", "audio"
-   * or "video-encode", `state` "available", "unavailable" or "unknown".
-   * Under test the first five read "available" (each call is recorded),
+   * "share", "clipboard-image", "haptics", "camera", "microphone", "audio",
+   * "video-encode", "wake" or "notify", `state` "available", "unavailable"
+   * or "unknown". Under test link, dialog, share, clipboard-image, haptics,
+   * wake and notify read "available" (each call is recorded),
    * the devices "unknown" until set, and "video-encode" the platform's own
    * answer ("unknown" until `flux:video` loads or a `record()` ran). The change reaches a reactive reader with
    * the next frame: `settle()` after it. Throws a TypeError on an unknown
@@ -341,7 +342,8 @@ export interface TestApp {
   setAvailability(name: string, state: Availability): void
   /**
    * Sets what the user allows, as `permission(name)` and
-   * `Flux.permission(name)` read it: `name` "camera" or "microphone",
+   * `Flux.permission(name)` read it: `name` "camera", "microphone",
+   * "exact-wake", "notify" or "alarm",
    * `state` "granted", "denied" or "prompt". The change reaches a reactive
    * reader with the next frame: `settle()` after it. Throws a TypeError on
    * an unknown name or state.

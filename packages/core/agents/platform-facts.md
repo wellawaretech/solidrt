@@ -2,7 +2,7 @@
 
 Read this before gating a feature on the platform or on the user's
 answer: a file dialog, a link, the share sheet, the clipboard image,
-haptics, a camera, a microphone.
+haptics, a camera, a microphone, a wake, a notification.
 
 ```ts
 import { availability, permission } from "@solidrt/core"
@@ -21,12 +21,12 @@ answer; never fold them into one check, and never guess from the OS.
 | Does the project use it? | `solidrt.uses` in package.json | at pack time; a name switched off leaves `Flux.capabilities` |
 
 The platform names are `link`, `dialog`, `share`, `clipboard-image`,
-`haptics`, `camera`, `microphone`, `audio` and `video-encode`. Any other
-name throws a TypeError. camera, microphone, audio and video-encode are
-build names too (`Flux.capabilities`); the other five are platform
-facts only, and the modules behind them (`flux:link`, `flux:dialog`,
-`navigator.share`, `navigator.clipboard`, `flux:haptics`) exist on every
-build.
+`haptics`, `camera`, `microphone`, `audio`, `video-encode`, `wake` and
+`notify`. Any other name throws a TypeError. camera, microphone, audio
+and video-encode are build names too (`Flux.capabilities`); the other
+seven are platform facts only, and the modules behind them (`flux:link`,
+`flux:dialog`, `navigator.share`, `navigator.clipboard`, `flux:haptics`,
+`flux:wake`, `flux:notify`) exist on every build.
 
 ## Availability: three states
 
@@ -77,7 +77,8 @@ haptics is probed once at start, so it is never `"unknown"`.
 ## Permission: the user's standing answer
 
 `permission(name)` is whether the user allows the app a device. The
-names are `camera` and `microphone`; any other name throws a TypeError.
+names are `camera`, `microphone`, `exact-wake`, `notify` and `alarm`; any
+other name throws a TypeError.
 Haptics and internet are not permissions: no platform asks the user for
 them. A name the project switched off in `solidrt.uses` is not a
 permission either: `permission(name)` throws a TypeError on it.
@@ -124,7 +125,8 @@ What each platform reports:
 
 ## Tests and verification
 
-Under `sol test` link, dialog, share, clipboard-image and haptics read
+Under `sol test` link, dialog, share, clipboard-image, haptics, wake and
+notify read
 `"available"` (the test host records those calls and shows nothing);
 camera, microphone and audio read `"unknown"`. video-encode is not
 overridden: it is the platform's own answer, `"unknown"` until

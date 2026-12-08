@@ -74,6 +74,7 @@ serve({
 | `flux:link` | Open a link in the app of the platform that handles it: a browser, the mail app, a store. `Flux.availability("link")` tells if this platform has an opener. |
 | `flux:haptics` | Give touch feedback on the haptic actuator of the device. The app names the event, for example `toggleOn`, `error` or `impact`. The platform plays its own effect for that event and obeys the settings of the user. Where nothing plays, a call does nothing. `Flux.availability("haptics")` tells if this device has an actuator. |
 | `flux:wake` | Wake the app at a time, one time or again and again. The background entry gets the `wake` event when the time comes. `Flux.availability("wake")` tells if this platform has scheduled wakes. |
+| `flux:notify` | Show a notification to the user, now or at a time, one time or again and again. A tap on it gets to the app as the `wake` event. `Flux.availability("notify")` tells if this platform shows notifications. |
 | `flux:image` | Decode and encode images. Transcode and encode compressed textures (KTX2). |
 | `flux:svg` | Parse an SVG document into draw data. |
 | `flux:test` | Tests for a flux program: `test` and `expect`. Only the `flux` binary has this module. It runs a test file with `--test`, and each test runs in its own engine. `sol test` runs on this module. |
@@ -579,7 +580,7 @@ call to the module succeeds.
 
 To find if this platform has a facility, use `Flux.availability(name)`.
 The names are `link`, `dialog`, `share`, `clipboard-image`, `haptics`,
-`camera`, `microphone`, `audio`, `video-encode` and `wake`. A different
+`camera`, `microphone`, `audio`, `video-encode`, `wake` and `notify`. A different
 name causes a `TypeError`. The value is one of three states:
 
 - `"available"`: the platform has the facility. A call is expected to
@@ -602,13 +603,15 @@ change. In a SolidRT app, `availability(name)` from `@solidrt/core` reads
 the state and updates the UI when it changes.
 
 To find if the user gives permission for a device, use
-`Flux.permission(name)`. The names are `camera`, `microphone` and
-`exact-wake`. A different name, or a name that the project does not use,
+`Flux.permission(name)`. The names are `camera`, `microphone`,
+`exact-wake`, `notify` and `alarm`. A different name, or a name that the project does not use,
 causes a `TypeError`. The answer is `"granted"`, `"denied"` or `"prompt"`.
 With `"prompt"`, the platform asks the user when the app opens the device.
 There is no request call: the app asks when it opens the device. For
 `exact-wake`, the answer is `"granted"` or `"denied"`, and an exact
-`scheduleWake` asks. The
+`scheduleWake` asks. For `notify`, the first `notify` asks. For `alarm`,
+the answer is `"granted"` or `"denied"`, and a `notify` of the alarm kind
+asks. The
 web has `navigator.permissions` for this question. Flux keeps the
 web's names and states, but not its shape: the answer is one
 synchronous read, the same shape as `Flux.availability`, and not a
@@ -686,6 +689,7 @@ await scheduleWake("daily-sync", { at: Date.now() + HOUR, every: DAY, data: "syn
 ```ts
 import { on } from "sol:events"
 on("wake", (wake) => {
+  if (wake.action !== undefined) return // a notification, see below
   if (wake.id !== undefined) console.log(wake.id, wake.at, wake.data)
 })
 ```
@@ -700,8 +704,9 @@ on("wake", (wake) => {
 
 When the time comes, the background entry runs. It gets one `wake` event
 with the reason `schedule` for each time that came, with `id`, `at` and
-`data`. Only these events have an `id`. The reason `schedule` is
-reserved: `--wake schedule` and other wakes with this reason are refused.
+`data`. Only these events and the events of a notification have an `id`.
+The reason `schedule` is reserved: `--wake schedule` and other wakes with
+this reason are refused.
 The wakes come after the top level of the background entry has run. Thus,
 a top level that waits for a long operation also delays the wakes. If the app is open, the window also gets these events. If the app
 has no background entry, the window gets them.
@@ -720,6 +725,72 @@ permission. Set `"exact-wake": true` in `uses`, because it is off by
 default. If the user did not give the permission, `scheduleWake` opens the
 settings of the device. The record that `scheduleWake` gives back has
 `exact: false` when the platform did not set the wake as exact.
+
+#### Notifications
+
+A notification is a message that the platform shows to the user for the
+app. Show it with `notify` from `flux:notify`:
+
+```ts
+import { notify } from "flux:notify"
+await notify("standup", {
+  title: "Standup",
+  body: "In five minutes",
+  at: Date.now() + HOUR,
+  every: DAY,
+  actions: [{ id: "snooze", label: "Snooze" }],
+})
+```
+
+- Without `at`, the platform shows the notification immediately.
+- `at` is the time in milliseconds since the epoch. `every` repeats the
+  notification, as for a scheduled wake. `every` needs `at`.
+- A second `notify` with the same id replaces the notification. If the
+  platform shows it, the platform changes it.
+- `cancelNotification(id)` removes the notification. It also removes the
+  notification from the screen. `notifications()` gives the
+  notifications that wait for their time. A notification that the
+  platform shows is not in this list.
+- `sound` is `"default"`, `"alarm"` or `"none"`.
+- `actions` adds buttons, three or fewer.
+- `quiet: true` stops the notification when the app is in the
+  foreground at its time. Only Android and iOS tell the runtime about the
+  foreground. On the desktop, `quiet` has no effect. For the same result,
+  do not call `notify` when the window has the focus.
+
+When the user taps the notification, the app gets a `wake` event with the
+reason `notify`, the `id` of the notification, and `action`. `action` is
+`null` for a tap on the text. For a button, `action` is the id of the
+button. The reason `notify` is reserved.
+
+```ts
+import { on } from "sol:events"
+on("wake", (wake) => {
+  if (wake.action !== undefined) console.log(wake.id, wake.action)
+})
+```
+
+On Android, a tap on the text starts the window. A button runs the
+background entry with no window. To start the window for a button, set
+`opens: true` on the button. On Android 13 and later, the app needs the
+`notify` permission. The first `notify` asks the user. If the user
+refuses, `notify` rejects with a `NotAllowedError`. A notification with
+`at` occurs also when the app is closed and after a restart of the device.
+On the desktop, the app shows a notification only while the runtime runs.
+A notification that did not occur at its time occurs when the app starts
+again. On Linux, the app needs a notification server on the session bus.
+Windows, macOS and iOS do not show notifications yet.
+
+`kind: "alarm"` makes an alarm clock. At the time, Android shows the
+window on the lock screen and plays the alarm sound, also in silent mode.
+The app shows its alarm screen when it gets the `wake` event.
+`cancelNotification(id)` stops the sound. An alarm needs two permissions:
+`alarm` (to show the window on the lock screen) and `exact-wake`. Set
+`"alarm": true` and `"exact-wake": true` in `uses`, because they are off by
+default. If the user did not give the `alarm` permission, `notify` shows a
+usual notification and opens the settings of the device. The record that
+`notify` gives back has `kind: "notification"` when the platform does not
+show an alarm. The desktop has no alarms.
 
 ## Reference
 

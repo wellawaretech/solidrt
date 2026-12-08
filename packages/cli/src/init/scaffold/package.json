@@ -14,7 +14,9 @@
       "haptics": true,
       "internet": true,
       "wake": true,
-      "exact-wake": false
+      "exact-wake": false,
+      "notify": true,
+      "alarm": false
     },
     "backup": false,
     "background": null,

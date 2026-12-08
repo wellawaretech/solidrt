@@ -117,6 +117,16 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
+- **["flux:notify: what the OS shows the user"](plans/notify.md)** [2026-12-07]
+  "ore::notify (a pure notification store with a file, an Android arm over
+  NotificationManager and the alarm-clock API, a Linux arm over
+  org.freedesktop.Notifications on zbus, unavailable stubs for Windows, macOS
+  and iOS with the mapping noted), timed delivery as an internal wake of
+  ore::wake routed back to notify, a tap as a wake fire with a reserved id
+  prefix delivered as the `notify` wake event, flux:notify (notify,
+  cancelNotification, notifications), the notify and alarm permissions, the
+  kind degradation rule, and the pack's uses patching extended with notify and
+  alarm."
 - **[Scheduled wakes: run the app at a time](plans/scheduled-wakes.md)** [2026-12-07]
   "ore::wake (a pure schedule core with a file, an Android arm over
   AlarmManager, a desktop timer arm), one pending-fires queue every host
@@ -725,13 +735,6 @@ Shaped, not started.
   the Babel plugin, but it only lowers JSX, so adopting it means finding new
   homes for TypeScript stripping and the binary/text import inlining that live
   in our Babel pipeline.
-- **["flux:notify: what the OS shows the user"](backlog/notify.md)** [2026-12-07]
-  "Local notifications at a time, the user-facing alarm clock (AlarmKit on iOS
-  26, the alarm-clock API with a full-screen notification on Android),
-  displayed push, with the permission, channels, sounds and actions, and the
-  hand-off to flux:wake when the user acts. The other half of the split made
-  2026-12-07: flux:wake is the OS running the app's code, flux:notify is the
-  OS presenting something to the person."
 - **[A throwing onFrame callback needs a dev-mode banner, not just a log line](backlog/onframe-throw-dev-banner.md)** [2026-09-07]
   A throw inside an onFrame callback is caught, logged and repeated every
   frame while the app keeps presenting partial frames, so on screen it reads

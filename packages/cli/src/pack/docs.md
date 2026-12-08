@@ -52,7 +52,9 @@ platform-neutral terms; the `android` group holds what only Android needs:
     "haptics": true,
     "internet": true,
     "wake": true,
-    "exact-wake": false
+    "exact-wake": false,
+    "notify": true,
+    "alarm": false
   },
   "backup": false,
   "android": {
@@ -115,9 +117,12 @@ Almost all names are on by default, so a packed app can do the same things
 that it did in the player. `exact-wake` is off by default: Android denies
 its permission (`SCHEDULE_EXACT_ALARM`) by default, and Google Play asks
 for a reason for it. Set it to `true` only when the app must wake at the
-exact time (a reminder at a set minute, a calendar). The scaffold lists all the names. To drop a name,
-set it to `false` (`"camera": false`) or delete its line. To add
-`exact-wake`, set it to `true`. Each packer changes a
+exact time (a reminder at a set minute, a calendar). `alarm` is off by
+default: Android 14 gives its permission (`USE_FULL_SCREEN_INTENT`) by
+default only to alarm and call apps, and Google Play examines it. An
+alarm clock sets `exact-wake` and `alarm` to `true`. The scaffold lists
+all the names. To drop a name, set it to `false` (`"camera": false`) or
+delete its line. To add `exact-wake` or `alarm`, set it to `true`. Each packer changes a
 name that is on into the declaration of its platform. The runner declares
 no permission of its own, and the app can only ask for a permission that
 the APK declares. The manifest also holds the names that are on. The
@@ -136,6 +141,8 @@ packer will declare when it is available.
 | `internet` | `INTERNET` | sandbox `com.apple.security.network.client`; iOS nothing | `internetClient` | `--share=network` | `network` plug |
 | `wake` | `RECEIVE_BOOT_COMPLETED` | iOS `UIBackgroundModes` `fetch` and `BGTaskSchedulerPermittedIdentifiers` (later); macOS nothing | nothing | nothing | nothing |
 | `exact-wake` | `SCHEDULE_EXACT_ALARM` | nothing | nothing | nothing | nothing |
+| `notify` | `POST_NOTIFICATIONS` | iOS nothing (the app asks for the `UNUserNotificationCenter` authorization when it runs); macOS nothing | nothing | nothing | nothing |
+| `alarm` | `USE_FULL_SCREEN_INTENT` | iOS the AlarmKit entitlement (later); macOS nothing | nothing | nothing | nothing |
 
 `android.permissions` adds fully qualified `<uses-permission>` names
 beyond those (billing, push, vendor).

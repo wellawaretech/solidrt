@@ -148,7 +148,7 @@ fn wake_of<'js>(ctx: &Ctx<'js>, id: String, options: Value<'js>) -> rquickjs::Re
   // A project that does not declare exact-wake has no such permission to
   // ask for: the wake is set inexact, as the record then says.
   let exact = exact && !crate::capability_excluded(ctx, Permission::ExactWake.name());
-  Ok(ScheduledWake { id, at, every, data, exact })
+  Ok(ScheduledWake { id, at, every, data, exact, alarm_clock: false })
 }
 
 /// `scheduleWake(id, options)`: set (or replace) the wake `id`; resolves with

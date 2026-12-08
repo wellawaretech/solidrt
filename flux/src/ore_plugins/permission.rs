@@ -7,11 +7,12 @@
 //! ore change, and by a test's override.
 //!
 //! The contract (packages/flux-types/index.d.ts): the names are "camera",
-//! "microphone" and "exact-wake", the state is "granted", "denied" or
-//! "prompt". Any other name, and a name the app's project declared it does
-//! not use (`crate::capability_excluded`), throws a `TypeError`. There is
-//! no request call: an open is the request (for the exact wake, an exact
-//! `scheduleWake`).
+//! "microphone", "exact-wake", "notify" and "alarm", the state is
+//! "granted", "denied" or "prompt". Any other name, and a name the app's
+//! project declared it does not use (`crate::capability_excluded`), throws
+//! a `TypeError`. There is no request call: an open is the request (for
+//! the exact wake, an exact `scheduleWake`; for notify, a `notify`; for
+//! alarm, a `notify` of the alarm kind).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -58,8 +59,8 @@ pub fn snapshot(ctx: &Ctx<'_>) -> Vec<(&'static str, &'static str)> {
   Permission::ALL.iter().map(|permission| (permission.name(), of(ctx, *permission).name())).collect()
 }
 
-/// The permission named `name` ("camera", "microphone", "exact-wake"), or
-/// None.
+/// The permission named `name` ("camera", "microphone", "exact-wake",
+/// "notify", "alarm"), or None.
 pub fn permission_named(name: &str) -> Option<Permission> {
   Permission::ALL.iter().copied().find(|permission| permission.name() == name)
 }

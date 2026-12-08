@@ -290,3 +290,68 @@ fn the_schedule_reason_is_reserved_and_a_plain_wake_keeps_its_own_event() {
   assert!(!Wake::plain("anything".to_string(), Vec::new()).fires_only);
   assert!(Wake::scheduled(vec![fire("only")]).fires_only);
 }
+
+// A tap on a notification is the NOTIFY action with the id and the action
+// id as extras; the body has no action, and a tap without an id drains.
+#[test]
+fn classify_reads_the_notify_action_into_a_tap() {
+  assert_eq!(
+    classify(wake::ACTION_NOTIFY, &pairs(&[("id", "reminder"), ("action", "snooze")])),
+    Trigger::Notify { id: "reminder".to_string(), action: Some("snooze".to_string()) }
+  );
+  assert_eq!(
+    classify(wake::ACTION_NOTIFY, &pairs(&[("id", "reminder"), ("full-screen", "true")])),
+    Trigger::Notify { id: "reminder".to_string(), action: None }
+  );
+  assert_eq!(
+    classify(wake::ACTION_NOTIFY, &pairs(&[("id", "reminder"), ("action", "")])),
+    Trigger::Notify { id: "reminder".to_string(), action: None }
+  );
+  assert_eq!(classify(wake::ACTION_NOTIFY, &[]), Trigger::Drain);
+  assert_eq!(classify(wake::ACTION_NOTIFY, &pairs(&[("id", "")])), Trigger::Drain);
+}
+
+// "notify" is the notification taps' reason: no trigger may carry it.
+#[test]
+fn check_reason_refuses_notify_too() {
+  let refused = wake::check_reason("notify").expect_err("notify is reserved");
+  assert!(refused.contains("\"schedule\"") && refused.contains("\"notify\""), "{refused}");
+}
+
+// A fire whose id has the notify prefix is the `notify` event: the id
+// without the prefix, the data as the action, null for the body.
+#[test]
+fn a_prefixed_fire_is_emitted_as_the_notify_event() {
+  let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let engine = {
+    let lines = lines.clone();
+    flux::FluxEngine::builder()
+      .module("sol:events", crate::plugins::events::SolEventsModule)
+      .logger(move |_, message| {
+        lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(message.to_string())
+      })
+      .build()
+  };
+  let entry = r#"
+    import { on } from "sol:events"
+    let seen = 0
+    let off = on("wake", (wake) => {
+      if (++seen === 2) off()
+      console.log(`${wake.reason} ${wake.id} ${wake.action === null ? "null" : wake.action} ${"at" in wake}`)
+    })
+  "#;
+  let fires = vec![
+    Fire { id: format!("{}reminder", ore::notify::WAKE_PREFIX), at: 1000, data: "snooze".to_string() },
+    Fire { id: format!("{}reminder", ore::notify::WAKE_PREFIX), at: 1000, data: String::new() },
+  ];
+  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+  let local = tokio::task::LocalSet::new();
+  runtime.block_on(local.run_until(engine.eval_module_or(
+    flux::ENTRY_MODULE.to_string(),
+    flux::ModuleCode::Source(entry.to_string()),
+    move |ctx, _| wake::emit_fires(&ctx, &fires),
+    |_| {},
+  )));
+  let lines = lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+  assert_eq!(lines, vec!["notify reminder snooze false".to_string(), "notify reminder null false".to_string()]);
+}

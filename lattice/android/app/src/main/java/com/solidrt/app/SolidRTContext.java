@@ -41,7 +41,7 @@ import org.libsdl.app.SDL;
 // with no activity, in a windowless process (SolidRTWindowless) as under
 // the activity. The content providers behind content:// URIs, the
 // permission bits, the document picker's presence, haptic feedback, the
-// battery, the app's files dir and the wakes. What needs the activity itself (dialogs,
+// battery, the app's files dir, the wakes and the notifications. What needs the activity itself (dialogs,
 // the share sheet, the video plane) stays on SolidRTActivity.
 public final class SolidRTContext {
     private static final String TAG = "SolidRT";
@@ -180,6 +180,9 @@ public final class SolidRTContext {
     private static final int FNV_OFFSET = 0x811c9dc5;
     private static final int FNV_PRIME = 0x01000193;
     private static final int BYTE_MASK = 0xff;
+    // The id prefix of ore's internal wakes, a timed notification's
+    // delivery (ore notify.rs, WAKE_PREFIX).
+    private static final String NOTIFY_WAKE_PREFIX = "notify:";
 
     // Whether AlarmManager arms exact wakes for this app: always below
     // Android 12, else the user's switch for the app (Android calls
@@ -216,7 +219,11 @@ public final class SolidRTContext {
 
     // Arm the wake `id` at `at` (epoch ms, RTC_WAKEUP), replacing the one
     // armed for the same id: exact when asked and allowed, else inexact.
-    public static int wakeSet(Context context, String id, long at, String data, boolean exact) {
+    // As the alarm clock when `alarmClock` (ore only asks it with exact):
+    // the status bar's alarm icon shows its time, and a tap on that shows
+    // the notification's body tap; a refusal falls through to the exact
+    // and inexact branches.
+    public static int wakeSet(Context context, String id, long at, String data, boolean exact, boolean alarmClock) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         if (manager == null) {
             return WAKE_FAILED;
@@ -224,6 +231,14 @@ public final class SolidRTContext {
         try {
             PendingIntent pending = PendingIntent.getBroadcast(context, requestCode(id), wakeIntent(context, id, at, data),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            if (alarmClock && exact && wakeCanScheduleExact(context)) {
+                try {
+                    manager.setAlarmClock(new AlarmManager.AlarmClockInfo(at, alarmShowIntent(context, id)), pending);
+                    return WAKE_ARMED_EXACT;
+                } catch (SecurityException e) {
+                    Log.w(TAG, "Alarm clock " + id + " refused, arming it as a wake: " + e);
+                }
+            }
             if (exact && wakeCanScheduleExact(context)) {
                 try {
                     manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
@@ -286,14 +301,54 @@ public final class SolidRTContext {
                 .putExtra("data", data);
     }
 
+    // What the status bar's alarm clock shows for the wake `id`: the
+    // notification's body tap when the id has ore's internal prefix, else
+    // the app's launch.
+    private static PendingIntent alarmShowIntent(Context context, String id) {
+        if (id.startsWith(NOTIFY_WAKE_PREFIX)) {
+            return SolidRTNotify.showIntent(context, id.substring(NOTIFY_WAKE_PREFIX.length()));
+        }
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        return launch == null ? null : PendingIntent.getActivity(context, requestCode(id), launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     // FNV-1a 32 over the id's UTF-8 bytes, the same as ore's request_code.
-    private static int requestCode(String id) {
+    static int requestCode(String id) {
         int hash = FNV_OFFSET;
         for (byte b : id.getBytes(StandardCharsets.UTF_8)) {
             hash ^= b & BYTE_MASK;
             hash *= FNV_PRIME;
         }
         return hash;
+    }
+
+    // Notifications (ore notify.rs, notify/android.rs; the notify and
+    // alarm permissions, ore permission.rs): thin forwards, the bodies are
+    // SolidRTNotify's. Native's one helper class stays this one.
+    public static boolean notifyEnabled(Context context) {
+        return SolidRTNotify.enabled(context);
+    }
+
+    public static boolean notifyIsRuntimePermission() {
+        return SolidRTNotify.isRuntimePermission();
+    }
+
+    public static boolean notifyCanUseFullScreen(Context context) {
+        return SolidRTNotify.canUseFullScreen(context);
+    }
+
+    public static boolean notifyRequestFullScreen(Activity activity) {
+        return SolidRTNotify.requestFullScreen(activity);
+    }
+
+    public static int notifyPost(Context context, String id, String title, String body, int sound, int kind,
+            boolean fullScreen, String[] actionIds, String[] actionLabels, boolean[] actionOpens) {
+        return SolidRTNotify.post(context, id, title, body, sound, kind, fullScreen, actionIds, actionLabels, actionOpens);
+    }
+
+    public static void notifyCancel(Context context, String id) {
+        SolidRTNotify.cancel(context, id);
     }
 
     // Haptic feedback (ore haptics.rs): an intent's effect, by SDK level at

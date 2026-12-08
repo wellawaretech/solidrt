@@ -26,8 +26,11 @@
 //! plain once its entry's top level ran (the background entry's at that
 //! point, then its `wake` listeners are dropped). What an OS trigger means
 //! is decided here from its action and extras alone (`classify`): a
-//! scheduled fire, a drain of the waiting fires, a boot, the exact-wake
-//! permission change, or a plain wake.
+//! scheduled fire, a drain of the waiting fires, a tap on a notification,
+//! a boot, the exact-wake permission change, or a plain wake. A tap
+//! (`ore::notify::tapped`) waits in the same queue as a fire, its id with
+//! `ore::notify::WAKE_PREFIX`, and is the `wake` event `{ reason:
+//! "notify", id, action }` (`action` null for the body).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,11 +75,18 @@ impl Wake {
 /// (`check_reason`), so the app can tell the two apart.
 pub(crate) const SCHEDULE_REASON: &str = "schedule";
 
-/// Refuse a trigger reason the scheduled wakes reserve (the test verb, the
-/// dev server's wake command, `--wake`): the error names it.
+/// The reason of a notification tap's `wake` event (`ore::notify`):
+/// reserved like `SCHEDULE_REASON`.
+pub(crate) const NOTIFY_REASON: &str = "notify";
+
+/// Refuse a trigger reason the scheduled wakes and the notification taps
+/// reserve (the test verb, the dev server's wake command, `--wake`): the
+/// error names them.
 pub(crate) fn check_reason(reason: &str) -> Result<(), String> {
-  if reason == SCHEDULE_REASON {
-    return Err(format!("the wake reason \"{SCHEDULE_REASON}\" is reserved for scheduled wakes; pick another"));
+  if reason == SCHEDULE_REASON || reason == NOTIFY_REASON {
+    return Err(format!(
+      "the wake reasons \"{SCHEDULE_REASON}\" and \"{NOTIFY_REASON}\" are reserved for scheduled wakes and notification taps; pick another"
+    ));
   }
   Ok(())
 }
@@ -85,6 +95,9 @@ pub(crate) const WAKE_EVENT: &str = "wake";
 /// The intent action of a scheduled wake (`SolidRTContext.ACTION_WAKE`):
 /// with an id, a fire; without one, a drain of the fires that wait.
 pub(crate) const ACTION_WAKE: &str = "com.solidrt.app.WAKE";
+/// A tap on a notification (`SolidRTNotify.ACTION_NOTIFY`): its body or an
+/// action, the id and the action id as extras.
+pub(crate) const ACTION_NOTIFY: &str = "com.solidrt.app.NOTIFY";
 /// The boot: AlarmManager forgot every scheduled wake.
 pub(crate) const ACTION_BOOT: &str = "android.intent.action.BOOT_COMPLETED";
 /// The exact-wake permission changed: the scheduled wakes re-arm, exact or
@@ -99,6 +112,9 @@ pub(crate) enum Trigger {
   /// A scheduled-wake intent with no fire of its own (a redelivery): the
   /// fires that wait.
   Drain,
+  /// The person tapped the notification `id`, on its body (`action` None)
+  /// or on the action `action`.
+  Notify { id: String, action: Option<String> },
   /// The device booted.
   Boot,
   /// The exact-wake permission changed.
@@ -109,12 +125,18 @@ pub(crate) enum Trigger {
 
 /// What the trigger `reason` with the extras `data` means (see `Trigger`).
 /// A scheduled-wake intent whose id or at is missing or not a number is a
-/// drain.
+/// drain, and so is a tap with no id (nothing to tell the app).
 pub(crate) fn classify(reason: &str, data: &[(String, String)]) -> Trigger {
   let extra = |key: &str| data.iter().find(|(k, _)| k == key).map(|(_, value)| value.as_str());
   match reason {
     ACTION_WAKE => match (extra("id"), extra("at").and_then(|at| at.parse::<i64>().ok())) {
       (Some(id), Some(at)) if !id.is_empty() => Trigger::Scheduled { id: id.to_string(), at },
+      _ => Trigger::Drain,
+    },
+    ACTION_NOTIFY => match extra("id") {
+      Some(id) if !id.is_empty() => {
+        Trigger::Notify { id: id.to_string(), action: extra("action").filter(|a| !a.is_empty()).map(str::to_string) }
+      }
       _ => Trigger::Drain,
     },
     ACTION_BOOT => Trigger::Boot,
@@ -123,12 +145,14 @@ pub(crate) fn classify(reason: &str, data: &[(String, String)]) -> Trigger {
   }
 }
 
-/// Tell ore what the trigger means (a fire recorded, the scheduled wakes
-/// re-armed), then the wake to deliver with every fire that waits (every
-/// arm takes the whole queue, so a quiet open before it loses nothing);
-/// None when there is nothing to run (a drain, a boot or a permission change with no fire
-/// waiting). A plain wake carries the waiting fires too.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// Tell ore what the trigger means (a fire recorded, a tap pushed, the
+/// scheduled wakes re-armed), then the wake to deliver with every fire that
+/// waits (every arm takes the whole queue, so a quiet open before it loses
+/// nothing); None when there is nothing to run (a drain, a boot or a
+/// permission change with no fire waiting, a tap the schedule's sink
+/// delivered already). A plain wake carries the waiting fires too. A tap is
+/// recorded once per call: a second call with the same trigger pushes a
+/// second tap (`wake_for_run`).
 pub(crate) fn wake_from_trigger(reason: String, data: Vec<(String, String)>) -> Option<Wake> {
   match classify(&reason, &data) {
     Trigger::Scheduled { id, at } => {
@@ -136,6 +160,10 @@ pub(crate) fn wake_from_trigger(reason: String, data: Vec<(String, String)>) -> 
       scheduled_waiting()
     }
     Trigger::Drain => scheduled_waiting(),
+    Trigger::Notify { id, action } => {
+      ore::notify::tapped(&id, action.as_deref());
+      scheduled_waiting()
+    }
     Trigger::Boot | Trigger::ExactWakeChanged => {
       ore::wake::rearm();
       scheduled_waiting()
@@ -150,8 +178,18 @@ pub(crate) fn wake_from_trigger(reason: String, data: Vec<(String, String)>) -> 
   }
 }
 
+/// The wake of a windowless run whose trigger `nativeDeliver` already told
+/// ore (`wake_from_trigger`): the same, except a tap, which was pushed
+/// there and is only drained here (a second push would be a second tap).
+#[cfg(all(target_os = "android", not(feature = "go")))]
+pub(crate) fn wake_for_run(reason: String, data: Vec<(String, String)>) -> Option<Wake> {
+  match classify(&reason, &data) {
+    Trigger::Notify { .. } => scheduled_waiting(),
+    _ => wake_from_trigger(reason, data),
+  }
+}
+
 // The waiting fires as a scheduled wake; None with none.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn scheduled_waiting() -> Option<Wake> {
   let fires = ore::wake::take_pending();
   (!fires.is_empty()).then(|| Wake::scheduled(fires))
@@ -671,7 +709,9 @@ fn emit_own_event(ctx: &flux::rquickjs::Ctx<'_>, wake: &Wake) {
 }
 
 /// Emit one plain `wake` event per fire, `{ reason: "schedule", id, at,
-/// data }`.
+/// data }`; a tap's fire (its id with `ore::notify::WAKE_PREFIX`) as
+/// `{ reason: "notify", id, action }` (the id without the prefix, the
+/// action null for the body).
 pub(crate) fn emit_fires(ctx: &flux::rquickjs::Ctx<'_>, fires: &[Fire]) {
   for fire in fires {
     match fire_event(ctx, fire) {
@@ -683,6 +723,16 @@ pub(crate) fn emit_fires(ctx: &flux::rquickjs::Ctx<'_>, fires: &[Fire]) {
 
 fn fire_event<'js>(ctx: &flux::rquickjs::Ctx<'js>, fire: &Fire) -> flux::rquickjs::Result<flux::rquickjs::Object<'js>> {
   let event = flux::rquickjs::Object::new(ctx.clone())?;
+  if let Some(id) = fire.id.strip_prefix(ore::notify::WAKE_PREFIX) {
+    event.set("reason", NOTIFY_REASON)?;
+    event.set("id", id)?;
+    if fire.data.is_empty() {
+      event.set("action", flux::rquickjs::Value::new_null(ctx.clone()))?;
+    } else {
+      event.set("action", fire.data.as_str())?;
+    }
+    return Ok(event);
+  }
   event.set("reason", SCHEDULE_REASON)?;
   event.set("id", fire.id.as_str())?;
   // Epoch ms stay exact in a double up to 2^53.

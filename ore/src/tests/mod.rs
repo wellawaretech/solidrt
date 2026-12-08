@@ -14,6 +14,7 @@ mod input;
 mod lifecycle;
 mod link;
 mod locale;
+mod notify;
 mod permission;
 mod platform;
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android", target_os = "ios")))]

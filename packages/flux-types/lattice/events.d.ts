@@ -6,8 +6,8 @@
 // multi-pointer recognizers measure there; its `timeStamp` is theirs),
 // "render" (the per-frame signal), "availability" (sticky: the platform
 // facts, `AvailabilityMap`), "permission" (sticky: the user's standing
-// answers, `PermissionMap`) and "wake" (why the OS, the command line or a
-// scheduled time woke the app, `Wake`).
+// answers, `PermissionMap`) and "wake" (why the OS, the command line, a
+// scheduled time or a tap on a notification woke the app, `Wake`).
 declare module "sol:events" {
   /**
    * Whether this platform has a facility, as `Flux.availability` reads it.
@@ -31,6 +31,7 @@ declare module "sol:events" {
     audio: Availability
     "video-encode": Availability
     wake: Availability
+    notify: Availability
   }
   /**
    * The user's standing answer on a device permission, as
@@ -43,6 +44,8 @@ declare module "sol:events" {
     camera: PermissionState
     microphone: PermissionState
     "exact-wake": PermissionState
+    notify: PermissionState
+    alarm: PermissionState
   }
   /**
    * The "availability" event is sticky: the engine emits the whole map at
@@ -62,24 +65,38 @@ declare module "sol:events" {
    * its id, the time it was due (epoch ms; a fire delivered late, after a
    * boot or at the next start, keeps its original `at`), and its data.
    */
-  export type ScheduleWake = { reason: "schedule"; id: string; at: number; data: string }
+  export type ScheduleWake = { reason: "schedule"; id: string; at: number; data: string; action?: undefined }
+  /**
+   * A tap on a notification (`notify` from `flux:notify`): its id, and
+   * the id of the action the person picked, or null for a tap on the body
+   * (and for the alarm kind's lock-screen presentation).
+   */
+  export type NotifyWake = { reason: "notify"; id: string; action: string | null; at?: undefined; data?: undefined }
   /**
    * A wake by the OS or the command line: `reason` names the trigger (an
    * Android intent's action, the command line's `--wake`), `data` its
    * string extras (an intent's string, number and boolean extras, as
    * strings).
    */
-  export type TriggerWake = { reason: string; data: Record<string, string>; id?: undefined; at?: undefined }
+  export type TriggerWake = {
+    reason: string
+    data: Record<string, string>
+    id?: undefined
+    at?: undefined
+    action?: undefined
+  }
   /**
-   * Why the app was woken: a scheduled time (`ScheduleWake`) or a
-   * trigger (`TriggerWake`). Narrow on `id`: `if (wake.id !== undefined)`
-   * is a `ScheduleWake`, whose `reason` is exactly "schedule". A trigger's
-   * wake never carries that reason: it is reserved and refused where a
-   * wake comes in (`--wake`, the test verb, the dev server, an OS
-   * broadcast). TypeScript cannot narrow `reason === "schedule"` against
-   * the open `string` of a trigger's reason, hence `id`.
+   * Why the app was woken: a scheduled time (`ScheduleWake`), a tap on a
+   * notification (`NotifyWake`) or a trigger (`TriggerWake`). Narrow on
+   * `action` and `id`: `if (wake.action !== undefined)` is a
+   * `NotifyWake`, else `if (wake.id !== undefined)` is a `ScheduleWake`.
+   * A trigger's wake never carries the reasons "schedule" and "notify":
+   * they are reserved and refused where a wake comes in (`--wake`, the
+   * test verb, the dev server, an OS broadcast). TypeScript cannot narrow
+   * `reason === "schedule"` against the open `string` of a trigger's
+   * reason, hence the fields.
    */
-  export type Wake = ScheduleWake | TriggerWake
+  export type Wake = ScheduleWake | NotifyWake | TriggerWake
   /**
    * The "wake" event, plain, one per wake: a trigger's, and one for each
    * scheduled fire. In the background entry (`solidrt.background`, run

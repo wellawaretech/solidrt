@@ -288,3 +288,23 @@ fn the_wake_reason_defaults_to_the_command_line() {
   let flags = WindowlessFlags::new();
   assert_eq!(flags.wake(), Wake::plain(COMMAND_LINE_WAKE.to_string(), Vec::new()));
 }
+
+// A tap queued as a fire reaches the background entry as the `notify`
+// wake, the action as asked.
+#[test]
+fn a_tap_reaches_the_background_entry_as_a_notify_wake() {
+  let tap = Fire { id: format!("{}reminder", ore::notify::WAKE_PREFIX), at: 1000, data: "snooze".to_string() };
+  let (outcome, _) = run_with(
+    r#"
+    import { on } from "sol:events"
+    import { exit } from "sol:app"
+    on("wake", (wake) => {
+      if (wake.reason === "notify" && wake.id === "reminder" && wake.action === "snooze") exit()
+      else throw new Error(`unexpected wake ${JSON.stringify(wake)}`)
+    })
+    "#,
+    Wake::scheduled(vec![tap]),
+    false,
+  );
+  assert_eq!(outcome, WindowlessOutcome::Exited);
+}

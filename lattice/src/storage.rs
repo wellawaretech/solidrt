@@ -299,12 +299,17 @@ pub(crate) fn enter(spec: &StorageSpec, schedule: bool) -> Result<Option<&'stati
   Ok(store)
 }
 
-/// Open the wake schedule with `open` (`ore::wake::open`, or its quiet
-/// form) in `dir`: the client's
-/// root, which for a packed app is its pref dir (`pref_dir(app_id)`, on
-/// Android the files dir). Before any JS; a failure is warned, and the
-/// app's wake calls then answer that no schedule is open.
+/// Open the notification store (`ore::notify::open`), then the wake
+/// schedule with `open` (`ore::wake::open`, or its quiet form) in `dir`:
+/// the client's root, which for a packed app is its pref dir
+/// (`pref_dir(app_id)`, on Android the files dir). The store first: a
+/// missed notification the schedule's open fires is routed to it. Before
+/// any JS; a failure is warned, and the app's calls then answer that no
+/// store or schedule is open.
 fn open_schedule_in(dir: &std::path::Path, open: fn(&std::path::Path) -> Result<(), String>) {
+  if let Err(e) = ore::notify::open(dir) {
+    log::warn!("[sol] {e}; notifications are off for this run");
+  }
   if let Err(e) = open(dir) {
     log::warn!("[sol] {e}; wakes are off for this run");
   }

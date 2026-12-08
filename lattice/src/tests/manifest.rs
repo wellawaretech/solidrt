@@ -24,15 +24,16 @@ fn excluded_capabilities_is_empty_without_uses() {
 
 #[test]
 fn excluded_capabilities_is_empty_when_every_declaration_is_used() {
-  let manifest = manifest(r#","uses":["camera","microphone","haptics","internet","wake","exact-wake"]"#);
+  let manifest =
+    manifest(r#","uses":["camera","microphone","haptics","internet","wake","exact-wake","notify","alarm"]"#);
   assert!(manifest.excluded_capabilities().is_empty());
 }
 
 #[test]
 fn excluded_capabilities_lists_a_declaration_left_out() {
-  let manifest = manifest(r#","uses":["microphone","haptics","wake"]"#);
-  // exact-wake is off unless the project declares it.
-  assert_eq!(manifest.excluded_capabilities(), vec!["camera", "exact-wake"]);
+  let manifest = manifest(r#","uses":["microphone","haptics","wake","notify"]"#);
+  // exact-wake and alarm are off unless the project declares them.
+  assert_eq!(manifest.excluded_capabilities(), vec!["camera", "exact-wake", "alarm"]);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //
 //   "solidrt": {
 //     "uses": { "camera": true, "microphone": true, "haptics": true, "internet": true,
-//               "wake": true, "exact-wake": false }
+//               "wake": true, "exact-wake": false, "notify": true, "alarm": false }
 //   }
 //
 // Each packer maps a name to its platform's own declaration (an Android
@@ -12,8 +12,9 @@
 // the table in pack/docs.md). A name is on by default, so a packed app can do
 // what it did in the player, unless it is in DEFAULT_OFF: a declaration a
 // store reviews or a platform denies by default (Android's
-// SCHEDULE_EXACT_ALARM needs a Play policy reason) is on only when the
-// project sets it. The scaffold lists them all so switching one is a
+// SCHEDULE_EXACT_ALARM needs a Play policy reason, and Android 14 grants
+// USE_FULL_SCREEN_INTENT by default to alarm and call apps only, which
+// Play reviews) is on only when the project sets it. The scaffold lists them all so switching one is a
 // one-line edit. `false` drops a name: no packer declares it, and the
 // manifest carries the declared set (manifestUses in project.ts), so the
 // runtime leaves the name out of `Flux.capabilities` and the app sees the
@@ -21,7 +22,7 @@
 // testable on flux (tests/project-uses.test.ts).
 
 /** The declaration vocabulary; an unknown name fails. */
-export const USES = ["camera", "microphone", "haptics", "internet", "wake", "exact-wake"] as const
+export const USES = ["camera", "microphone", "haptics", "internet", "wake", "exact-wake", "notify", "alarm"] as const
 export type Use = (typeof USES)[number]
 
 /**
@@ -29,7 +30,7 @@ export type Use = (typeof USES)[number]
  * store reviews, or one a platform denies by default, never lands in an app
  * that did not ask for it.
  */
-export const DEFAULT_OFF: readonly Use[] = ["exact-wake"]
+export const DEFAULT_OFF: readonly Use[] = ["exact-wake", "alarm"]
 
 /** The `uses` map: a name to true/false; an absent name takes its default. */
 export type UsesMap = Partial<Record<Use, boolean>>

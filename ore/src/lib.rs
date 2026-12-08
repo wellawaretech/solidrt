@@ -18,7 +18,8 @@
 //! main-thread bridge, the links (opening one, the app's own scheme
 //! registration and its single-instance hand-off), the locale, the share
 //! sheet, haptic feedback (`haptics`), wakes (`wake`: the app woken at
-//! a time, its schedule file and the OS's or a timer's arm), the clipboard, Android's content
+//! a time, its schedule file and the OS's or a timer's arm), notifications
+//! (`notify`: what the OS shows the person, now or at a time), the clipboard, Android's content
 //! providers (`content`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
@@ -65,6 +66,7 @@ pub mod link;
 pub mod locale;
 pub mod logging;
 pub mod main_thread;
+pub mod notify;
 pub mod permission;
 pub mod platform;
 pub mod wake;

@@ -510,10 +510,16 @@ pub(crate) enum AppSource {
 /// `env.launch`. `link`: the link the process was started with (an Android
 /// VIEW intent's data, the runner's `--link`), raw; behind `env.launchLink`.
 /// A link arriving while the app runs is an event instead (AlloyEvent::Link).
+/// `wake`: the trigger the process was started for, its reason and data
+/// (an Android notification tap's intent: the action and its extras), which
+/// the GUI host delivers as a wake (`wake::wake_from_trigger`) once it
+/// registered its background entry; a tap while the app runs reaches the
+/// receiver's path instead (`nativeDeliver`).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Launch {
   pub restored: bool,
   pub link: Option<String>,
+  pub wake: Option<(String, Vec<(String, String)>)>,
 }
 
 // What a test run is started with; nothing in a build without test mode.
@@ -851,6 +857,16 @@ fn ui_thread(
     excluded_capabilities: app_excluded.clone(),
     modules: modules.clone(),
   }));
+  // The launch's own trigger (a notification tap that started the app):
+  // this host holds the lease and registered its entry, so the wake runs
+  // the background entry and reaches the window's engine once its entry's
+  // top level ran (`wake::gui_engine_ready`). A tap the schedule's sink
+  // already delivered leaves nothing to deliver here.
+  if let Some((reason, data)) = launch.wake.clone() {
+    if let Some(wake) = wake::wake_from_trigger(reason, data) {
+      wake::deliver(wake);
+    }
+  }
 
   // The program's fonts, with the app's own over them. The dev client keeps
   // the program's so app switches rebuild the set from scratch (see
@@ -2036,7 +2052,7 @@ pub(crate) fn start_tests(
   program: Program,
 ) -> Result<(), String> {
   let mode = alloy::Mode::Stepped(alloy::SteppedConfig { fps: stepped::DEFAULT_FPS });
-  let launch = Launch { restored: false, link: None };
+  let launch = Launch::default();
   let hosts = Hosts { test: Some(run), render: None, errors: None };
   start_with(
     rt,
@@ -2145,9 +2161,9 @@ fn start_with(
 /// What every stepped engine gets beside the stepper: the window state a
 /// host waits on, the wall taken out (performance.now() reads 0, the
 /// calendar is the fixed epoch plus frame time), links, shares, haptic
-/// feedback and wakes recorded instead of opened, shown, played or armed,
-/// and the clipboard the engine's own
-/// instead of the OS's. Registered after `flux::gui::install`, so the
+/// feedback, wakes and notifications recorded instead of opened, shown,
+/// played, armed or posted, and the clipboard the engine's own instead of
+/// the OS's. Registered after `flux::gui::install`, so the
 /// clipboard session the gui seam stores is there.
 #[cfg(any(feature = "go", feature = "test"))]
 fn stepped_engine(ctx: &flux::rquickjs::Ctx<'_>) {
@@ -2156,6 +2172,7 @@ fn stepped_engine(ctx: &flux::rquickjs::Ctx<'_>) {
   flux::share::set_record_only(ctx);
   flux::haptics::set_record_only(ctx);
   flux::wake::set_record_only(ctx);
+  flux::notify::set_record_only(ctx);
   flux::clipboard::set_record_only(ctx);
   if let Err(e) = flux::freeze_wall(ctx, stepped::EPOCH_MS) {
     log::error!("[sol] stepped engine: failed to freeze the wall clock: {e}");

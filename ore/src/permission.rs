@@ -9,9 +9,11 @@
 //!   is also the honest state where the OS asks at the open and no probe
 //!   reaches the answer ahead of it.
 //!
-//! The names are the web's (`camera`, `microphone`), and `exact-wake`:
-//! the right to wake the app at the exact time it asked for
-//! (`crate::wake`), which reads `Granted` or `Denied`, never `Prompt`.
+//! The names are the web's (`camera`, `microphone`, `notify` for the web's
+//! `notifications`), `exact-wake`: the right to wake the app at the exact
+//! time it asked for (`crate::wake`), and `alarm`: the right to present an
+//! alarm over the lock screen (`crate::notify`'s alarm kind). The exact
+//! wake and the alarm read `Granted` or `Denied`, never `Prompt`.
 //! Haptics and internet are declarations (what the app uses), never
 //! permissions: no platform asks the user for them.
 //!
@@ -44,10 +46,22 @@
 //!   (`SolidRTContext.wakeRequestExact`, on the activity; `Denied` at once
 //!   with none) and is answered at the next return to the foreground, with
 //!   the state read then (`on_lifecycle`).
+//!   The notify permission is `POST_NOTIFICATIONS`, a runtime permission
+//!   from Android 13 (the mapping above, asked-before bit included);
+//!   below, `NotificationManager.areNotificationsEnabled()` is `Granted` or
+//!   `Denied` (`SolidRTContext.notifyEnabled`), with nothing to ask. The
+//!   alarm is the full-screen intent right (`SolidRTContext
+//!   .notifyCanUseFullScreen`: `canUseFullScreenIntent()` from Android 14,
+//!   the `USE_FULL_SCREEN_INTENT` declaration from Android 10, granted
+//!   below), a special app access like the exact wake: `Granted` or
+//!   `Denied`, its request the settings screen
+//!   (`SolidRTContext.notifyRequestFullScreen`), answered at the next
+//!   return to the foreground.
 //! - macOS and iOS: `AVCaptureDevice.authorizationStatus(for:)` for video
 //!   and audio. Not determined is `Prompt`, authorized `Granted`, denied and
 //!   restricted `Denied`. The exact wake: `Granted` on macOS (a timer is
 //!   exact), `Denied` on iOS (the OS picks the time of a background task).
+//!   Notify and alarm read `Denied` until their arms exist (`crate::notify`).
 //! - Windows: the privacy switches under
 //!   `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore`,
 //!   `webcam` and `microphone`: the key's `Value` (apps may use the device)
@@ -55,12 +69,15 @@
 //!   `Denied`; both "Allow" or absent is `Granted`. Windows has no prompt for
 //!   a desktop app, so it never reads `Prompt`. The machine-wide switch an
 //!   administrator sets (HKLM) is not read. The exact wake is `Granted` (a
-//!   timer is exact).
+//!   timer is exact). Notify and alarm read `Denied` until their arms exist
+//!   (`crate::notify`).
 //! - Linux and the BSDs: no permission model outside a sandbox, so both
 //!   read `Granted`. Inside Flatpak (`/.flatpak-info` exists) the camera
 //!   portal decides at the open, so the camera reads `Prompt`; the
 //!   microphone stays `Granted` (PulseAudio's socket, no portal). The exact
-//!   wake is `Granted` (a timer is exact).
+//!   wake is `Granted` (a timer is exact). Notify is `Granted` (the
+//!   notification server asks nobody); the alarm is `Denied` (no alarm
+//!   clock for an app there).
 //!
 //! An answer corrects the state: a request's answer (`request`) and an open
 //! camera's answer (`camera::Camera::permission`: approved is `Granted`,
@@ -90,27 +107,40 @@ pub enum Permission {
   Microphone,
   /// Waking the app at the exact time it asked for (`crate::wake`).
   ExactWake,
+  /// Showing the person notifications (`crate::notify`).
+  Notify,
+  /// Presenting an alarm over the lock screen (`crate::notify`'s alarm
+  /// kind).
+  Alarm,
 }
 
 impl Permission {
   /// Every permission, in table order.
-  pub const ALL: &[Permission] = &[Permission::Camera, Permission::Microphone, Permission::ExactWake];
+  pub const ALL: &[Permission] =
+    &[Permission::Camera, Permission::Microphone, Permission::ExactWake, Permission::Notify, Permission::Alarm];
 
   /// The permission's name, the web's where the web has one: "camera",
-  /// "microphone" or "exact-wake".
+  /// "microphone", "exact-wake", "notify" or "alarm".
   pub fn name(self) -> &'static str {
     match self {
       Permission::Camera => "camera",
       Permission::Microphone => "microphone",
       Permission::ExactWake => "exact-wake",
+      Permission::Notify => "notify",
+      Permission::Alarm => "alarm",
     }
   }
 
   /// Whether Android keeps an asked-before bit for it: the runtime
-  /// permissions, not the exact wake, which the settings switch decides.
-  #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+  /// permissions (notify only from Android 13, where it is one), not the
+  /// exact wake and the alarm, which a settings switch decides.
+  #[cfg(target_os = "android")]
   fn has_asked_bit(self) -> bool {
-    self != Permission::ExactWake
+    match self {
+      Permission::Camera | Permission::Microphone => true,
+      Permission::Notify => android::notify_is_runtime_permission(),
+      Permission::ExactWake | Permission::Alarm => false,
+    }
   }
 
   // The permission's slot in the table.
@@ -292,8 +322,53 @@ pub fn request(permission: Permission, on_answer: impl FnOnce(PermissionState) +
   }
   #[cfg(not(target_os = "android"))]
   {
+    #[cfg(test)]
+    let Some(on_answer) = held::hold(permission, Box::new(on_answer)) else {
+      return Ok(());
+    };
     on_answer(state(permission));
     Ok(())
+  }
+}
+
+/// The unit tests' stand-in for a prompt: while held, a request is kept
+/// with its answer instead of answered at once, so a test sees what was
+/// asked, in order, and answers it as the person would.
+#[cfg(all(test, not(target_os = "android")))]
+pub(crate) mod held {
+  use std::sync::atomic::{AtomicBool, Ordering};
+  use std::sync::{Mutex, PoisonError};
+
+  use super::{Permission, PermissionState};
+
+  pub(crate) type Answer = Box<dyn FnOnce(PermissionState) + Send>;
+
+  static HOLDING: AtomicBool = AtomicBool::new(false);
+  static HELD: Mutex<Vec<(Permission, Answer)>> = Mutex::new(Vec::new());
+
+  /// Hold the requests from now on (`release` ends it).
+  pub(crate) fn start() {
+    HOLDING.store(true, Ordering::Release);
+  }
+
+  /// Answer requests at once again; what is still held is dropped unrun.
+  pub(crate) fn release() {
+    HOLDING.store(false, Ordering::Release);
+    take();
+  }
+
+  /// The requests held so far, oldest first.
+  pub(crate) fn take() -> Vec<(Permission, Answer)> {
+    std::mem::take(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner))
+  }
+
+  /// Keep `answer` while holding; else hand it back to be answered.
+  pub(super) fn hold(permission: Permission, answer: Answer) -> Option<Answer> {
+    if !HOLDING.load(Ordering::Acquire) {
+      return Some(answer);
+    }
+    HELD.lock().unwrap_or_else(PoisonError::into_inner).push((permission, answer));
+    None
   }
 }
 
@@ -377,7 +452,10 @@ pub(crate) fn windows_state(consent: Option<&str>, non_packaged: Option<&str>) -
 pub(crate) fn unix_state(permission: Permission, flatpak: bool) -> PermissionState {
   match permission {
     Permission::Camera if flatpak => PermissionState::Prompt,
-    Permission::Camera | Permission::Microphone | Permission::ExactWake => PermissionState::Granted,
+    Permission::Camera | Permission::Microphone | Permission::ExactWake | Permission::Notify => {
+      PermissionState::Granted
+    }
+    Permission::Alarm => PermissionState::Denied,
   }
 }
 
@@ -398,6 +476,8 @@ mod apple {
         // task itself.
         Permission::ExactWake if cfg!(target_os = "ios") => return PermissionState::Denied,
         Permission::ExactWake => return PermissionState::Granted,
+        // No notification arm here yet (crate::notify).
+        Permission::Notify | Permission::Alarm => return PermissionState::Denied,
       }
     };
     let Some(media) = media else {
@@ -436,6 +516,8 @@ mod consent_store {
       Permission::Microphone => "microphone",
       // No privacy switch: a timer is exact.
       Permission::ExactWake => return PermissionState::Granted,
+      // No notification arm here yet (crate::notify).
+      Permission::Notify | Permission::Alarm => return PermissionState::Denied,
     };
     let key = CURRENT_USER.open(format!(r"{CONSENT_STORE}\{capability}")).ok();
     let consent = key.as_ref().and_then(|key| key.get_string(VALUE).ok());
@@ -449,9 +531,10 @@ mod consent_store {
 mod android {
   use std::ffi::{c_char, c_void, CStr};
   use std::panic::AssertUnwindSafe;
-  use std::sync::{Mutex, PoisonError};
+  use std::sync::{Mutex, OnceLock, PoisonError};
 
   use jni::objects::JValue;
+  use jni::strings::JNIStr;
   use sdl3::sys::system::SDL_RequestAndroidPermission;
 
   use super::{android_state, answered_state, record, state, Permission, PermissionState};
@@ -464,7 +547,8 @@ mod android {
   const PERMISSION_GRANTED: i32 = 0;
 
   // The requests answered at the next return to the foreground: the
-  // settings screen of the exact wake, which reports nothing back.
+  // settings screens of the exact wake and the alarm, which report nothing
+  // back.
   static DEFERRED: Mutex<Vec<(Permission, Answer)>> = Mutex::new(Vec::new());
 
   /// The Android name of a permission.
@@ -473,6 +557,8 @@ mod android {
       Permission::Camera => c"android.permission.CAMERA",
       Permission::Microphone => c"android.permission.RECORD_AUDIO",
       Permission::ExactWake => c"android.permission.SCHEDULE_EXACT_ALARM",
+      Permission::Notify => c"android.permission.POST_NOTIFICATIONS",
+      Permission::Alarm => c"android.permission.USE_FULL_SCREEN_INTENT",
     }
   }
 
@@ -485,8 +571,13 @@ mod android {
   /// one: a windowless process shows no prompt). None (warned) when the
   /// context cannot be asked.
   pub(super) fn probe(permission: Permission) -> Option<PermissionState> {
-    if permission == Permission::ExactWake {
-      return exact_wake_allowed().map(exact_wake_state);
+    match permission {
+      Permission::ExactWake | Permission::Alarm => return settings_allowed(permission).map(granted_or_denied),
+      Permission::Notify if !notify_is_runtime_permission() => {
+        return kept_on_error(permission, context_fact("notifications enabled", jni::jni_str!("notifyEnabled")))
+          .map(granted_or_denied);
+      }
+      Permission::Camera | Permission::Microphone | Permission::Notify => {}
     }
     let facts = crate::android::with_context("permission state", |env, context, helpers| {
       let jname = env.new_string(name_str(permission))?;
@@ -566,29 +657,53 @@ mod android {
     }
   }
 
-  /// Whether AlarmManager schedules exact wakes for this app now; None
-  /// (warned) when the context cannot be asked.
-  fn exact_wake_allowed() -> Option<bool> {
-    let allowed = crate::android::with_context("exact wake state", |env, context, helpers| {
-      env
-        .call_static_method(
-          helpers,
-          jni::jni_str!("wakeCanScheduleExact"),
-          jni::jni_sig!("(Landroid/content/Context;)Z"),
-          &[JValue::Object(context)],
-        )?
-        .z()
+  /// Whether POST_NOTIFICATIONS is a runtime permission here (Android 13
+  /// and later), read once; false (warned, not kept) when the context
+  /// cannot be asked.
+  pub(super) fn notify_is_runtime_permission() -> bool {
+    static RUNTIME: OnceLock<bool> = OnceLock::new();
+    if let Some(runtime) = RUNTIME.get() {
+      return *runtime;
+    }
+    let runtime = crate::android::with_context("notify permission kind", |env, _, helpers| {
+      env.call_static_method(helpers, jni::jni_str!("notifyIsRuntimePermission"), jni::jni_sig!("()Z"), &[])?.z()
     });
-    match allowed {
-      Ok(allowed) => Some(allowed),
+    match runtime {
+      Ok(runtime) => *RUNTIME.get_or_init(|| runtime),
       Err(e) => {
-        log::warn!("[ore] {e}; keeping the exact-wake permission state");
-        None
+        log::warn!("[ore] {e}; reading the notify permission as no runtime permission");
+        false
       }
     }
   }
 
-  fn exact_wake_state(allowed: bool) -> PermissionState {
+  /// Whether the settings switch of `permission` (the exact wake, the
+  /// alarm) is on for this app now; None (warned) when the context cannot
+  /// be asked.
+  fn settings_allowed(permission: Permission) -> Option<bool> {
+    let helper = match permission {
+      Permission::Alarm => jni::jni_str!("notifyCanUseFullScreen"),
+      _ => jni::jni_str!("wakeCanScheduleExact"),
+    };
+    kept_on_error(permission, context_fact("settings switch", helper))
+  }
+
+  /// A `SolidRTContext` helper's answer that takes the application
+  /// context.
+  fn context_fact(what: &str, helper: &'static JNIStr) -> Result<bool, String> {
+    crate::android::with_context(what, |env, context, helpers| {
+      env
+        .call_static_method(helpers, helper, jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(context)])?
+        .z()
+    })
+  }
+
+  /// `fact`, or None with a warning that `permission` keeps its state.
+  fn kept_on_error(permission: Permission, fact: Result<bool, String>) -> Option<bool> {
+    fact.map_err(|e| log::warn!("[ore] {e}; keeping the {} permission state", permission.name())).ok()
+  }
+
+  fn granted_or_denied(allowed: bool) -> PermissionState {
     if allowed {
       PermissionState::Granted
     } else {
@@ -596,29 +711,29 @@ mod android {
     }
   }
 
-  /// The exact wake's request: granted at once when allowed; else the
-  /// settings screen on the activity, answered at the next return to the
-  /// foreground (`answer_deferred`); `Denied` at once with no activity (a
-  /// windowless process shows no settings) or no screen to start.
-  fn request_exact_wake(on_answer: Answer) -> Result<(), String> {
-    if exact_wake_allowed() == Some(true) {
-      record(Permission::ExactWake, PermissionState::Granted);
+  /// The request of a settings switch (the exact wake, the alarm): granted
+  /// at once when on; else the settings screen on the activity, answered
+  /// at the next return to the foreground (`answer_deferred`); `Denied` at
+  /// once with no activity (a windowless process shows no settings) or no
+  /// screen to start.
+  fn request_settings(permission: Permission, on_answer: Answer) -> Result<(), String> {
+    if settings_allowed(permission) == Some(true) {
+      record(permission, PermissionState::Granted);
       on_answer(PermissionState::Granted);
       return Ok(());
     }
-    let started = crate::android::with_activity_and_helpers("exact wake request", |env, activity, helpers| {
+    let helper = match permission {
+      Permission::Alarm => jni::jni_str!("notifyRequestFullScreen"),
+      _ => jni::jni_str!("wakeRequestExact"),
+    };
+    let started = crate::android::with_activity_and_helpers("settings request", |env, activity, helpers| {
       env
-        .call_static_method(
-          helpers,
-          jni::jni_str!("wakeRequestExact"),
-          jni::jni_sig!("(Landroid/app/Activity;)Z"),
-          &[JValue::Object(activity)],
-        )?
+        .call_static_method(helpers, helper, jni::jni_sig!("(Landroid/app/Activity;)Z"), &[JValue::Object(activity)])?
         .z()
     });
     match started {
       Ok(true) => {
-        DEFERRED.lock().unwrap_or_else(PoisonError::into_inner).push((Permission::ExactWake, on_answer));
+        DEFERRED.lock().unwrap_or_else(PoisonError::into_inner).push((permission, on_answer));
         Ok(())
       }
       Ok(false) | Err(ActivityError::NoActivity) => {
@@ -639,8 +754,17 @@ mod android {
   }
 
   pub(super) fn request(permission: Permission, on_answer: Answer) -> Result<(), String> {
-    if permission == Permission::ExactWake {
-      return request_exact_wake(on_answer);
+    match permission {
+      Permission::ExactWake | Permission::Alarm => return request_settings(permission, on_answer),
+      Permission::Notify if !notify_is_runtime_permission() => {
+        // Nothing to ask below Android 13: the answer is the state now.
+        if let Some(fresh) = probe(permission) {
+          record(permission, fresh);
+        }
+        on_answer(state(permission));
+        return Ok(());
+      }
+      Permission::Camera | Permission::Microphone | Permission::Notify => {}
     }
     // SDL's request goes through its activity singleton: without one there
     // is nothing to ask through.

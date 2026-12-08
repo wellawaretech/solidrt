@@ -384,13 +384,17 @@ unsafe extern "C" fn lifecycle_watch(userdata: *mut c_void, event: *mut sdl3::sy
   // while the watch is installed, and only read here (the closure is Sync).
   let f = unsafe { &*userdata.cast::<Box<dyn Fn(Lifecycle) + Send + Sync>>() };
   // ore's own hooks first: the cancel of a playing haptic effect
-  // (crate::haptics) and the permission states read again on return to the
-  // foreground (crate::permission).
+  // (crate::haptics), the permission states read again on return to the
+  // foreground (crate::permission) and the foreground fact of quiet
+  // notifications (crate::notify).
   if std::panic::catch_unwind(AssertUnwindSafe(|| crate::haptics::on_lifecycle(&lifecycle))).is_err() {
     log::error!("[ore] the haptics lifecycle hook panicked");
   }
   if std::panic::catch_unwind(AssertUnwindSafe(|| crate::permission::on_lifecycle(&lifecycle))).is_err() {
     log::error!("[ore] the permission lifecycle hook panicked");
+  }
+  if std::panic::catch_unwind(AssertUnwindSafe(|| crate::notify::on_lifecycle(&lifecycle))).is_err() {
+    log::error!("[ore] the notify lifecycle hook panicked");
   }
   if std::panic::catch_unwind(AssertUnwindSafe(|| f(lifecycle))).is_err() {
     log::error!("[ore] the lifecycle callback panicked");

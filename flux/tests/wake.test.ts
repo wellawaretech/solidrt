@@ -59,6 +59,13 @@ test("bad options throw", () => {
   expect(() => scheduleWake("x", { at: 0, exact: "yes" as unknown as boolean })).toThrow(TypeError)
 })
 
+test("the id prefix of notifications is reserved", async () => {
+  await expect(scheduleWake("notify:x", { at: Date.now() + HOUR_MS })).rejects.toThrow(TypeError)
+  await expect(scheduleWake("notify:x", { at: Date.now() + HOUR_MS })).rejects.toThrow(
+    'scheduleWake: the id prefix "notify:" is reserved',
+  )
+})
+
 test("the test host reports wakes available, and the exact-wake permission reads a state", () => {
   expect(Flux.availability("wake")).toBe("available")
   expect(["granted", "denied", "prompt"]).toContain(Flux.permission("exact-wake"))

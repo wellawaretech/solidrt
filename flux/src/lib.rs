@@ -37,6 +37,7 @@ pub use ore_plugins::availability;
 pub use ore_plugins::dialog;
 pub use ore_plugins::haptics;
 pub use ore_plugins::link;
+pub use ore_plugins::notify;
 pub use ore_plugins::permission;
 pub use ore_plugins::wake;
 pub use pending::{describe_in_flight, hold_engine, in_flight, settled, Hold};

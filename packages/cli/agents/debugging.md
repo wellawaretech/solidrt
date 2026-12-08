@@ -544,14 +544,16 @@ when exactly one client is connected.
   `flux:fs` handles on them as from a real pick.
 - `/availability` - the live engine's platform facts (`Flux.availability`,
   what core's `availability(name)` reads): `{ link, dialog, share,
-  "clipboard-image", haptics, camera, microphone, audio, "video-encode" }`, each
+  "clipboard-image", haptics, camera, microphone, audio, "video-encode",
+  wake, notify }`, each
   `"available"`, `"unavailable"` (a call rejects with `NotSupportedError`)
   or `"unknown"` (a probe not settled, or only a call can tell), the test
   host's overrides applied. A failed call corrects the fact, so read it
   again after one. `/clients` carries each client's own map at connect as
   `availability` (null on a runtime that predates it).
 - `/permission` - the live engine's permissions (`Flux.permission`,
-  what core's `permission(name)` reads): `{ camera, microphone }`, each
+  what core's `permission(name)` reads): `{ camera, microphone,
+  "exact-wake", notify, alarm }`, each
   `"granted"`, `"denied"` (the user refused; an open fails) or `"prompt"`
   (not answered; the OS asks at the next open), the test host's overrides
   applied. A denied open settles the state to `"denied"`. `/clients`

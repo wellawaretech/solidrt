@@ -173,8 +173,8 @@ function ensureAvailabilityState() {
 
 /**
  * Whether this platform has the facility `name`: "link", "dialog", "share",
- * "clipboard-image", "haptics", "camera", "microphone", "audio" or
- * "video-encode". A platform fact, beside the build fact
+ * "clipboard-image", "haptics", "camera", "microphone", "audio",
+ * "video-encode", "wake" or "notify". A platform fact, beside the build fact
  * `Flux.capabilities` (the module is compiled in) and the project's
  * declaration (`solidrt.uses`).
  *
@@ -231,8 +231,8 @@ function ensurePermissionState() {
 }
 
 /**
- * Whether the user allows the app the device `name`: "camera" or
- * "microphone". The standing permission, as `Flux.permission` reads it,
+ * Whether the user allows the app the device `name`: "camera",
+ * "microphone", "exact-wake", "notify" or "alarm". The standing permission, as `Flux.permission` reads it,
  * beside the platform fact `availability(name)` and the build fact
  * `Flux.capabilities`.
  *

@@ -308,6 +308,8 @@ impl Session {
       .plugin(|ctx| crate::haptics::set_record_only(&ctx))
       // A test's wakes are kept in its engine, never armed.
       .plugin(|ctx| crate::wake::set_record_only(&ctx))
+      // A test's notifications are recorded, never posted.
+      .plugin(|ctx| crate::notify::set_record_only(&ctx))
   }
 
   /// Evaluate the file in `engine` (built from a builder `install` went

@@ -23,6 +23,7 @@ import android.view.Display;
 import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.RelativeLayout;
 
 import androidx.core.app.ShareCompat;
@@ -60,6 +61,15 @@ public class SolidRTActivity extends SDLActivity {
     // and cleared from the intent before SDL sees it: SDLActivity would
     // forward only its path as a drop file, losing scheme and host.
     private String launchLink;
+
+    // The tap this launch carries (a notification's ACTION_NOTIFY intent:
+    // its body, an action that opens, the alarm's full-screen
+    // presentation), as the wake native delivers once the window's entry
+    // ran: the action as the reason, the tap's extras as the data. Read in
+    // onCreate (not on a restore, whose intent is the old launch's) and
+    // cleared from the intent, so SDL and a later read see a plain launch.
+    private String launchWakeReason;
+    private final ArrayList<String> launchWakeData = new ArrayList<>();
 
     // The file dialogs (alloy dialog.rs): the three document intents, shown
     // by native over JNI and answered back through nativeDialogResult with
@@ -568,6 +578,14 @@ public class SolidRTActivity extends SDLActivity {
             args.add("--link");
             args.add(launchLink);
         }
+        if (launchWakeReason != null) {
+            args.add("--wake");
+            args.add(launchWakeReason);
+            for (String pair : launchWakeData) {
+                args.add("--wake-data");
+                args.add(pair);
+            }
+        }
         return args.toArray(new String[0]);
     }
 
@@ -575,12 +593,55 @@ public class SolidRTActivity extends SDLActivity {
     // a second VIEW intent lands here instead of starting another). Handed to
     // native through SDL's own drop path, the same delivery macOS and iOS
     // use for URLs; alloy tells a link from a file drop by its scheme.
+    // A notification's tap while the app runs goes to the GUI host as a
+    // wake, through the receiver's own path (SolidRTWindowless.deliver).
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (SolidRTNotify.isTap(intent)) {
+            if (intent.getBooleanExtra(SolidRTNotify.EXTRA_FULL_SCREEN, false)) {
+                showOverLockScreen();
+            }
+            SolidRTWindowless.deliver(getApplicationContext(), intent);
+            return;
+        }
         String link = intent != null ? intent.getDataString() : null;
         if (link != null) {
             SDLActivity.onNativeDropFile(link);
+        }
+    }
+
+    // The tap's wake for getArguments: the action and the tap's extras as
+    // key=value pairs; the full-screen presentation shows over the lock
+    // screen.
+    private void readLaunchWake(Intent intent) {
+        launchWakeReason = intent.getAction();
+        String id = intent.getStringExtra(SolidRTNotify.EXTRA_ID);
+        String action = intent.getStringExtra(SolidRTNotify.EXTRA_ACTION);
+        boolean fullScreen = intent.getBooleanExtra(SolidRTNotify.EXTRA_FULL_SCREEN, false);
+        if (id != null) {
+            launchWakeData.add(SolidRTNotify.EXTRA_ID + "=" + id);
+        }
+        if (action != null) {
+            launchWakeData.add(SolidRTNotify.EXTRA_ACTION + "=" + action);
+        }
+        if (fullScreen) {
+            launchWakeData.add(SolidRTNotify.EXTRA_FULL_SCREEN + "=true");
+            showOverLockScreen();
+        }
+    }
+
+    // The alarm's ringing screen is this window: shown over the lock screen,
+    // turning the screen on. Window flags below Android 8.1, where the
+    // activity calls do not exist.
+    @SuppressWarnings("deprecation")
+    private void showOverLockScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
     }
 
@@ -597,7 +658,14 @@ public class SolidRTActivity extends SDLActivity {
         // the runtime reported (the app's restore decision depends on it).
         Log.v(TAG, "launch " + (restored ? "restored" : "fresh"));
         Intent intent = getIntent();
-        if (intent != null && intent.getData() != null) {
+        if (SolidRTNotify.isTap(intent)) {
+            if (!restored) {
+                readLaunchWake(intent);
+            }
+            intent.setAction(null);
+            intent.setData(null);
+            intent.replaceExtras((Bundle) null);
+        } else if (intent != null && intent.getData() != null) {
             launchLink = intent.getDataString();
             intent.setData(null);
         }

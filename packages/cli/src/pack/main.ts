@@ -34,6 +34,8 @@ const ANDROID_DECLARATIONS: Record<Use, string> = {
   internet: "android.permission.INTERNET",
   wake: "android.permission.RECEIVE_BOOT_COMPLETED",
   "exact-wake": "android.permission.SCHEDULE_EXACT_ALARM",
+  notify: "android.permission.POST_NOTIFICATIONS",
+  alarm: "android.permission.USE_FULL_SCREEN_INTENT",
 }
 
 // The app's Android launcher icon as PNG bytes: assets/icon.png, by

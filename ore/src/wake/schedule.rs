@@ -13,6 +13,11 @@ pub struct ScheduledWake {
   pub every: Option<i64>,
   pub data: String,
   pub exact: bool,
+  /// Armed as the platform's alarm clock, set by `crate::notify` for its
+  /// alarm kind; an embedder passes false.
+  #[serde(default)]
+  #[doc(hidden)]
+  pub alarm_clock: bool,
 }
 
 /// One fire of a wake, with the `at` it was due at (a missed fire keeps
@@ -33,11 +38,17 @@ pub struct Record {
   pub missed: bool,
 }
 
-/// The records and the pending fires, as the file holds them.
+/// The records and the pending fires, as the file holds them, and the
+/// fires of the internal wakes that wait for their owner (`take_internal`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Schedule {
   records: Vec<Stored>,
   pending: Vec<Fire>,
+  /// The fires of the records with the internal prefix, taken by the
+  /// caller of the call that fired them, under the same lock: never in the
+  /// file.
+  #[serde(skip)]
+  internal: Vec<Fire>,
 }
 
 /// One record: the wake and whether the platform armed it exact.
@@ -98,9 +109,22 @@ impl Schedule {
   }
 
   /// Every record as the app reads it, in the order they were first set:
-  /// `missed` while a fire of the id waits in `pending`.
+  /// `missed` while a fire of the id waits in `pending`. The internal wakes
+  /// too: for the tests; the app lists `records_visible`.
+  #[cfg(test)]
   pub(crate) fn records(&self) -> Vec<Record> {
     self.records.iter().map(|stored| self.record_of(stored)).collect()
+  }
+
+  /// `records` without the internal wakes (`super::is_internal`): what the
+  /// app lists.
+  pub(crate) fn records_visible(&self) -> Vec<Record> {
+    self
+      .records
+      .iter()
+      .filter(|stored| !super::is_internal(&stored.wake.id))
+      .map(|stored| self.record_of(stored))
+      .collect()
   }
 
   fn record_of(&self, stored: &Stored) -> Record {
@@ -124,14 +148,20 @@ impl Schedule {
   }
 
   /// `id` fired: when its record is due at `now`, push the fire with the
-  /// record's `at`, then advance a repeat to its next `at` or remove a
-  /// once wake. Returns the advanced repeat, to re-arm. A record not due
-  /// (fired already, re-set, cleared) changes nothing, so a second report
-  /// of one fire is no second fire.
+  /// record's `at` (an internal wake's to `internal`, every other to
+  /// `pending`), then advance a repeat to its next `at` or remove a once
+  /// wake. Returns the advanced repeat, to re-arm. A record not due (fired
+  /// already, re-set, cleared) changes nothing, so a second report of one
+  /// fire is no second fire.
   pub(crate) fn fired(&mut self, id: &str, now: i64) -> Option<ScheduledWake> {
     let index = self.records.iter().position(|slot| slot.wake.id == id && slot.wake.at <= now)?;
     let wake = self.records[index].wake.clone();
-    self.pending.push(Fire { id: wake.id.clone(), at: wake.at, data: wake.data.clone() });
+    let fire = Fire { id: wake.id.clone(), at: wake.at, data: wake.data.clone() };
+    if super::is_internal(&wake.id) {
+      self.internal.push(fire);
+    } else {
+      self.pending.push(fire);
+    }
     match wake.every {
       Some(every) => {
         let slot = &mut self.records[index].wake;
@@ -163,6 +193,12 @@ impl Schedule {
     std::mem::take(&mut self.pending)
   }
 
+  /// The fires of the internal wakes, oldest first, taken: for their
+  /// owner, never for a host.
+  pub(crate) fn take_internal(&mut self) -> Vec<Fire> {
+    std::mem::take(&mut self.internal)
+  }
+
   /// Whether a fire waits.
   pub(crate) fn has_pending(&self) -> bool {
     !self.pending.is_empty()
@@ -172,6 +208,12 @@ impl Schedule {
   pub(crate) fn requeue(&mut self, fires: Vec<Fire>) {
     let later = std::mem::replace(&mut self.pending, fires);
     self.pending.extend(later);
+  }
+
+  /// Push `fire` behind what waits (a fire no record made: a tap on a
+  /// notification, `super::push_fire`).
+  pub(crate) fn push(&mut self, fire: Fire) {
+    self.pending.push(fire);
   }
 }
 

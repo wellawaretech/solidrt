@@ -268,7 +268,7 @@ pub fn android_windowless(
     return NO_BACKGROUND_EXIT;
   };
   crate::storage::open_schedule();
-  let Some(wake) = crate::wake::wake_from_trigger(reason.clone(), data) else {
+  let Some(wake) = crate::wake::wake_for_run(reason.clone(), data) else {
     // The receiver's deliver answered this trigger already; reached only
     // when a run took the fires in between.
     log::info!("[sol] wake \"{reason}\" has nothing to run");
@@ -340,19 +340,30 @@ fn android_args(argc: i32, argv: *mut *mut i8) -> Vec<String> {
 }
 
 // The launch facts SolidRTActivity.getArguments() passes: `--restored` (the
-// activity was recreated from saved state) and `--link <link>` (the intent's
-// data); see Launch.
+// activity was recreated from saved state), `--link <link>` (the intent's
+// data) and a notification tap's wake (`--wake <action>` and its
+// `--wake-data key=value` pairs, the windowless flags' spelling, read by
+// their parser); see Launch. A wake flag that does not parse is logged and
+// the launch goes on without the wake.
 #[cfg(target_os = "android")]
 fn launch_arg(args: &[String]) -> crate::Launch {
   let restored = args.iter().any(|arg| arg == "--restored");
   let mut link = None;
-  let mut it = args.iter();
+  let mut wake = WindowlessFlags::new();
+  let mut wake_broken = false;
+  let mut it = args.iter().cloned();
   while let Some(arg) = it.next() {
     if arg == "--link" {
-      link = it.next().cloned();
+      link = it.next();
+    } else if arg == "--wake" || arg == "--wake-data" {
+      if let Err(e) = wake.take(&arg, &mut it) {
+        log::warn!("[sol] The launch wake is dropped: {e}");
+        wake_broken = true;
+      }
     }
   }
-  crate::Launch { restored, link }
+  let wake = wake.reason.filter(|_| !wake_broken).map(|reason| (reason, wake.data));
+  crate::Launch { restored, link, wake }
 }
 
 // `--dev-server <addr>`: the dev server the go client should auto-dial; None
@@ -543,7 +554,7 @@ fn command_line(program: Program) {
         return;
       }
     }
-    let launch = crate::Launch { restored: false, link };
+    let launch = crate::Launch { link, ..Default::default() };
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("Failed to build Tokio runtime");
     let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
     crate::start(
@@ -793,7 +804,7 @@ fn command_line(program: Program) {
     let size = size.unwrap_or(DEFAULT_WINDOW_SIZE);
     run_tests(TestArgs { app, filter, seed, failures, size, fonts, excluded_capabilities, storage, app_args, program });
   }
-  let launch = crate::Launch { restored: false, link };
+  let launch = crate::Launch { link, ..Default::default() };
   if render {
     run_render(RenderArgs {
       app,

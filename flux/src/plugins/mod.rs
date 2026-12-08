@@ -162,6 +162,9 @@ pub(crate) async fn init_context(
   resolver.add_module("flux:wake");
   loader.add_module("flux:wake", crate::ore_plugins::wake::WakeModule);
 
+  resolver.add_module("flux:notify");
+  loader.add_module("flux:notify", crate::ore_plugins::notify::NotifyModule);
+
   #[cfg(feature = "test")]
   {
     resolver.add_module(crate::test_plugins::MODULE_NAME);
@@ -196,6 +199,7 @@ pub(crate) async fn init_context(
       crate::ore_plugins::link::store_state(&ctx);
       crate::ore_plugins::haptics::store_state(&ctx);
       crate::ore_plugins::wake::store_state(&ctx);
+      crate::ore_plugins::notify::store_state(&ctx);
       crate::standards_plugins::share::store_state(&ctx);
       crate::ore_plugins::availability::store_state(&ctx);
       crate::ore_plugins::permission::store_state(&ctx);

@@ -8,7 +8,7 @@ use crate::permission::{
 #[test]
 fn every_permission_and_state_has_its_name() {
   let names: Vec<&str> = Permission::ALL.iter().map(|p| p.name()).collect();
-  assert_eq!(names, vec!["camera", "microphone", "exact-wake"]);
+  assert_eq!(names, vec!["camera", "microphone", "exact-wake", "notify", "alarm"]);
   let states: Vec<&str> = PermissionState::ALL.iter().map(|s| s.name()).collect();
   assert_eq!(states, vec!["granted", "denied", "prompt"]);
 }

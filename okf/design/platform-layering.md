@@ -366,7 +366,7 @@ covers; the web name to borrow, if any.
 | Power and battery | no | no | no | `SDL_GetPowerInfo` | Battery Status |
 | Device haptics | no | no | Android permission | one-shot only (`SDL_OpenHaptic`); own JNI instead | `navigator.vibrate` |
 | Wake lock | yes | no | Android permission | `SDL_DisableScreenSaver` | Screen Wake Lock |
-| Local notifications | no | delivery yes | permission, receiver (okf/backlog/notify.md) | none | Notifications API |
+| Local notifications | no | delivery yes | notify and alarm permissions, the wake receiver's NOTIFY action (okf/plans/notify.md) | none | Notifications API |
 | Scheduled wakes | no | yes | exact-wake permission (SCHEDULE_EXACT_ALARM), own receiver (okf/plans/scheduled-wakes.md) | none | none (Notification Triggers dropped) |
 | Push notifications | no | yes | Firebase Gradle setup, APNs entitlement | none | Push API |
 | Background sync | no | yes | WorkManager / BGTaskScheduler | none | Background Sync |

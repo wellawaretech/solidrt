@@ -15,6 +15,7 @@
 /// <reference path="./modules/link.d.ts" />
 /// <reference path="./modules/haptics.d.ts" />
 /// <reference path="./modules/wake.d.ts" />
+/// <reference path="./modules/notify.d.ts" />
 /// <reference path="./modules/test.d.ts" />
 
 // Web-standard globals. The runtime is QuickJS, not a browser or Node, so it
@@ -87,21 +88,25 @@ declare let Flux: {
   /**
    * Whether this device, platform and session provide the named facility
    * now: "link", "dialog", "share", "clipboard-image", "haptics",
-   * "camera", "microphone", "audio", "video-encode" or "wake". Throws a
-   * `TypeError` on another name. "unknown" means not settled yet, or only a call can tell. Offer
-   * the feature unless it is "unavailable", and handle the call's
-   * `NotSupportedError`. The sticky `availability` event on `sol:events`
+   * "camera", "microphone", "audio", "video-encode", "wake" or "notify".
+   * Throws a `TypeError` on another name. "unknown" means not settled yet,
+   * or only a call can tell. Offer the feature unless it is "unavailable",
+   * and handle the call's `NotSupportedError`. The sticky `availability` event on `sol:events`
    * carries the whole map and fires when a state changes.
    */
   availability(name: string): "available" | "unavailable" | "unknown"
   /**
    * The user's standing answer on the named permission: "camera",
-   * "microphone" or "exact-wake" (waking the app at the exact time of a
-   * scheduled wake; "granted" or "denied", never "prompt", and asked for by an exact
-   * `scheduleWake` from `flux:wake`). Throws a `TypeError` on another name,
-   * and on a name the app's project declared it does not use
-   * (`uses.camera: false`; `exact-wake` is off unless declared): that is
-   * a packaging fact, not a permission state. "granted": an open is
+   * "microphone", "exact-wake" (waking the app at the exact time of a
+   * scheduled wake; "granted" or "denied", never "prompt", and asked for
+   * by an exact `scheduleWake` from `flux:wake`), "notify" (showing a
+   * notification; asked for by the first `notify` from `flux:notify`) or
+   * "alarm" (an alarm notification over the lock screen; "granted" or
+   * "denied", asked for by a `notify` of the alarm kind). Throws a
+   * `TypeError` on another name, and on a name the app's project declared
+   * it does not use (`uses.camera: false`; `exact-wake` and `alarm` are
+   * off unless declared): that is a packaging fact, not a permission
+   * state. "granted": an open is
    * expected to stream. "denied": the user refused; an open fails until
    * they allow it in the system settings. "prompt": not answered yet; the
    * OS asks at the next open (macOS before the first open, Android before
