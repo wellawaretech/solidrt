@@ -98,7 +98,7 @@ export function Carousel(props: CarouselProps) {
       {...swipe.handlers}
     >
       {props.style?.backgroundColor != null || props.style?.borderRadius != null ? (
-        <rect detached
+        <d-rect
           transition={split().background}
           onTransitionEnd={transitionEndFor("background", props.onTransitionEnd)}
           color={props.style?.backgroundColor ?? "transparent"}

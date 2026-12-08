@@ -227,16 +227,16 @@ export function Surface(props: SurfaceProps) {
   return (
     <>
       <Show when={contact()}>
-        {(shadow) => <rect detached color={caster()} radius={props.radius} shadow={shadow()} transition={shadowTransition()} />}
+        {(shadow) => <d-rect color={caster()} radius={props.radius} shadow={shadow()} transition={shadowTransition()} />}
       </Show>
-      <Show when={glow()}>{(shadow) => <rect detached color={caster()} radius={props.radius} shadow={shadow()} />}</Show>
+      <Show when={glow()}>{(shadow) => <d-rect color={caster()} radius={props.radius} shadow={shadow()} />}</Show>
       <Show when={!keyOnFill() && key()}>
-        {(shadow) => <rect detached color="transparent" radius={props.radius} shadow={shadow()} transition={shadowTransition()} />}
+        {(shadow) => <d-rect color="transparent" radius={props.radius} shadow={shadow()} transition={shadowTransition()} />}
       </Show>
       <Show
         when={glass()}
         fallback={
-          <rect detached
+          <d-rect
             transition={fillTransition()}
             onTransitionEnd={props.onFillTransitionEnd}
             color={fill()}
@@ -256,23 +256,23 @@ export function Surface(props: SurfaceProps) {
             clipRadius={props.radius}
             backdropFilter={{ blur: g().blur, saturate: GLASS_SATURATE }}
           >
-            <rect detached transition={fillTransition()} onTransitionEnd={props.onFillTransitionEnd} color={glassFill()} radius={props.radius} />
+            <d-rect transition={fillTransition()} onTransitionEnd={props.onFillTransitionEnd} color={glassFill()} radius={props.radius} />
           </view>
         )}
       </Show>
       <Show when={tinted()}>
-        <rect detached
+        <d-rect
           transition={tintFade()}
           color={props.pressed || props.hovered ? tint() : withAlpha(tint(), 0)}
           radius={props.radius}
         />
       </Show>
       <Show when={bevel()}>
-        {(b) => <rect detached drawStyle="stroke" strokeWidth={BEVEL_WIDTH} color={b()} radius={props.radius} />}
+        {(b) => <d-rect drawStyle="stroke" strokeWidth={BEVEL_WIDTH} color={b()} radius={props.radius} />}
       </Show>
       <Show when={props.outline}>
         {(o) => (
-          <rect detached
+          <d-rect
             drawStyle="stroke"
             transition={outlineTransition()}
             onTransitionEnd={props.onOutlineTransitionEnd}

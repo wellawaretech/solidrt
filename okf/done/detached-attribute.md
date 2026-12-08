@@ -133,6 +133,14 @@ output and `Element::from_kind`.
   `d-` kind strings, which would drop the seven `d-` arms of `from_kind`.
   It changes no behavior and can follow on its own.
 
+## Reverted (2026-12-08)
+
+The maintainer reverted the attribute. The `d-*` tags are again the only way
+to write a detached element: the bundler pass (`detached.ts`), the union
+types in `jsx-runtime.d.ts` and the `applyProp` throw are gone, and the
+messages name `<d-view>` again. A `detached` on a plain tag is an unknown
+property.
+
 ## Related
 
 - [detached-nesting-static-check](../backlog/detached-nesting-static-check.md): the

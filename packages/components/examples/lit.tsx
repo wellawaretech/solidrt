@@ -91,7 +91,7 @@ function LightPad() {
       onPointerUp={() => setDragging(false)}
     >
       <Surface role="control" sunken radius={theme.radius.lg} />
-      <rect detached x={marker().x} y={marker().y} w={MARKER} h={MARKER} radius={MARKER / 2} color={theme.light.color} />
+      <d-rect x={marker().x} y={marker().y} w={MARKER} h={MARKER} radius={MARKER / 2} color={theme.light.color} />
     </view>
   )
 }

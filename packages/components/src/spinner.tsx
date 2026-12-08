@@ -68,7 +68,7 @@ export function Spinner(props: SpinnerProps) {
       <Show when={policy.motion !== "none"}>
         <Animate />
       </Show>
-      <path detached
+      <d-path
         d={path()}
         drawStyle="stroke"
         transition={colorFade()}

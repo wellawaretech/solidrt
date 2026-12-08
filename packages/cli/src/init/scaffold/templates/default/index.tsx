@@ -8,7 +8,7 @@ function App() {
 
   return (
     <window title="The Solid Runtime">
-      <rect detached color={backgroundColor} />
+      <d-rect color={backgroundColor} />
       <view
         flex={1}
         gap={20}

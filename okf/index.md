@@ -476,11 +476,10 @@ Shaped, not started.
   floating panel) runs in an ordinary framed window; `<window>` has only
   title, fullscreen and shader. Desktop-only.
 - **[Statically detect layout elements inside detached views](backlog/detached-nesting-static-check.md)** [2026-08-02]
-  A <view> nested inside a <view detached> typechecks and fails only at
-  runtime, and TypeScript cannot catch it (every JSX expression is the one
-  Element type, so children cannot be constrained per tag); the place to
-  prevent this coding error is the bundler's Babel pass that resolves the
-  detached attribute, where tags and the literal attribute are static.
+  A <view> nested inside a <d-view> typechecks and fails only at runtime, and
+  TypeScript cannot catch it (every JSX expression is the one Element type, so
+  children cannot be constrained per tag); the place to prevent this coding
+  error is the bundler's JSX pass, where tags are static.
 - **[Dev/prod signal for validation](backlog/dev-prod-validation-policy.md)** [2026-07-17]
   The missing runtime signal and shared helper behind the agreed convention of
   throwing in dev and warning in prod; today everything is dev, so validation
@@ -784,9 +783,9 @@ Shaped, not started.
 - **[Apply SVG clipPath in parseSvg](backlog/parse-svg-clip-path.md)** [2026-11-01]
   parseSvg drops clipPath (usvg resolves it, forge never reads it) and the
   render tree has no path clip at all (the renderer has no path clip, overflow
-  clips need a layout box); add a generic clipPath prop on view, detached view
-  and detached path in alloy, emit per-draw clips from forge in flat mode, and
-  carry the same field on groups once tree mode lands.
+  clips need a layout box); add a generic clipPath prop on view/d-view/d-path
+  in alloy, emit per-draw clips from forge in flat mode, and carry the same
+  field on groups once tree mode lands.
 - **[parseSvg tree output](backlog/parse-svg-tree.md)** [2026-08-28]
   parseSvg flattens usvg's group tree into one draw list, losing group ids,
   group opacity and group transforms; add an opt-in tree output (groups with

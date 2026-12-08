@@ -35,7 +35,7 @@ export function Divider(props: DividerProps) {
       alignSelf="stretch"
       {...props.layout}
     >
-      <rect detached transition={withTransitionDefaults(split().background, colorFade())} onTransitionEnd={transitionEndFor("background", props.onTransitionEnd)} color={color()} />
+      <d-rect transition={withTransitionDefaults(split().background, colorFade())} onTransitionEnd={transitionEndFor("background", props.onTransitionEnd)} color={color()} />
     </view>
   )
 }

@@ -12,7 +12,7 @@ Two stock parts draw a thin rule as a filled box, and each is wrong in its
 own way.
 
 **The divider.** `Divider` is a `<view>` with a height of `thickness` (1 by
-default) and a `<rect detached>` that fills it. The paint walk snaps that
+default) and a `<d-rect>` that fills it. The paint walk snaps that
 box to the device grid, each edge by itself
 (okf/done/pixel-snapped-paint-boxes.md). At 1.5x the box is 1.5 device
 pixels high, and its two edges round apart or together by where the box
@@ -23,7 +23,7 @@ list the dividers change thickness from row to row. Each edge is crisp, so
 nothing that looks for a partial pixel sees it.
 
 **The text caret.** `editor-field.tsx` (under `TextInput` and
-`RichTextEditor`) draws the caret as a `<rect detached>` with `x`, `y`,
+`RichTextEditor`) draws the caret as a `<d-rect>` with `x`, `y`,
 `w` (`CARET_WIDTH`, 1) and `h` of its own. A detached shape with geometry
 of its own is painted as written, and the caret's `x` is where shaping put
 the glyph edge, a fraction. So the caret is not on the grid at any scale:
@@ -59,7 +59,7 @@ The primitive that has a width is the line. Today it cannot stand in:
 
 Both rules can be written today as a line. A detached line takes each
 endpoint it does not get from the frame, so
-`<line detached y1={t / 2} y2={t / 2} strokeWidth={t}>` runs from x 0 to
+`<d-line y1={t / 2} y2={t / 2} strokeWidth={t}>` runs from x 0 to
 the frame's width through the middle of a frame `t` high, with no length
 given: the divider. A caret is a vertical segment with all four endpoints.
 What is missing is the grid.
@@ -173,13 +173,13 @@ The walk tells the build whether a track runs on the node's endpoints,
 offsets or width, the same way it tells the rect build about
 `StrokeWidth` (`BuildContext::stroke_width_moving`).
 
-`packages/components/src/divider.tsx`: the `<rect detached>` becomes a
-`<line detached>` with `strokeWidth` set to the thickness and the two
+`packages/components/src/divider.tsx`: the `<d-rect>` becomes a
+`<d-line>` with `strokeWidth` set to the thickness and the two
 cross-axis endpoints at half of it. The color and its transition move over
 as they are.
 
-`packages/components/src/editor-field.tsx`: the caret's `<rect detached>`
-becomes a `<line detached>` with `x1` and `x2` at the caret's x plus half
+`packages/components/src/editor-field.tsx`: the caret's `<d-rect>`
+becomes a `<d-line>` with `x1` and `x2` at the caret's x plus half
 of `CARET_WIDTH`, `y1` and `y2` at the rect's top and bottom, and
 `strokeWidth` at `CARET_WIDTH`.
 

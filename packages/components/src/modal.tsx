@@ -81,7 +81,7 @@ export function Modal(props: ModalProps) {
         bottom={0}
         onPointerDown={dismiss}
       >
-        <rect detached transition={colorFade()} color={props.backdropColor ?? theme.color.scrim} />
+        <d-rect transition={colorFade()} color={props.backdropColor ?? theme.color.scrim} />
       </view>
       {props.children}
     </view>

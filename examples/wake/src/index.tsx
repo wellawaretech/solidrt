@@ -73,7 +73,7 @@ function App() {
           alignSelf="flex-start"
           onPointerDown={() => void pickDocument()}
         >
-          <rect detached color="#3a6ea5" />
+          <d-rect color="#3a6ea5" />
           <text color="#ffffff">Pick a document</text>
         </view>
         <text>{documentPath()}</text>

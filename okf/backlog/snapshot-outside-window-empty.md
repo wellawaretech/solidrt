@@ -9,7 +9,7 @@ created: 2026-12-04
 ## Symptom
 
 Reported, not yet reproduced here. An app bakes many small cells: a grid
-of laid-out `<view>` cells, each holding a `<text detached>`, with
+of laid-out `<view>` cells, each holding a `<d-text>`, with
 `captureSnapshot(id)` on every cell once its ref arrives. A cell that
 falls outside the window comes back with the right size and no ink. The
 promise resolves and nothing is logged. The app mounts the cells in
