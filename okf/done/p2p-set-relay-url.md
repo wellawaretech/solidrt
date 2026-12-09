@@ -1,6 +1,6 @@
 ---
 title: Switch an endpoint's relay at runtime
-description: Shipped - `endpoint.setRelayUrl(url)` (flux:p2p) switches an endpoint's own relay in place, where the app closed the endpoint and created a new one, ending every connection; a known relay keeps its token and pin, the old one leaves iroh's map and stays home only until the new one answers, open connections keep running. Dropping the relay (`null`) is not offered: iroh 1.4.1 never clears a home relay.
+description: Shipped - `endpoint.setRelayUrl(url)` (flux:p2p) switches an endpoint's own relay in place, where the app closed the endpoint and created a new one, ending every connection; a known relay keeps its token and pin, the old one leaves iroh's map and stays home only until iroh's next net report, open connections keep running. Since iroh 1.6, `setRelayUrl(null)` drops the relay too.
 created: 2026-11-16
 completed: 2026-11-17
 ---
@@ -101,7 +101,26 @@ made, not when the new relay connects: `ticket()` waits for that, and
 - Tickets handed out before the switch name A. They stop reaching the
   endpoint when A's actor exits. The app hands out new tickets.
 
-## Not in scope: dropping the relay (`null`)
+## iroh 1.6: dropping the relay (`null`)
+
+iroh 1.6.0 gives up a home relay that leaves the map (upstream "give up
+the home relay when it leaves the relay map"): a report never keeps a home
+relay that is out of the map (src/socket.rs, `handle_net_report_report`),
+an empty map clears the home relay at once (`re_stun`), and the relay
+actor, demoted, closes its connection after 60 s without a send
+(src/socket/transports/relay/actor.rs). So `setRelayUrl(null)` is offered
+(added 2026-12-09): the relay leaves the map and goes to `dropped`,
+`ticket` writes no relay, `relayStatus()` is `null`. A relay-only endpoint
+rejects `null`, as `create` does without a relay. Test
+`set_relay_url_none_drops_the_relay` (forge/src/tests/p2p_relay.rs).
+
+It also changes the switch: a new relay that never answers no longer
+leaves the old one home. After the next report there is no home relay,
+and `ticket` fails with "the relay did not answer"
+(`set_relay_url_to_a_dead_relay_leaves_no_home_relay`). The 1.4.1
+sections above and below are the history.
+
+## Not in scope on iroh 1.4.1: dropping the relay (`null`)
 
 iroh 1.4.1 never clears a home relay. A report without a preferred relay
 keeps the current home (src/socket.rs ~1980), a map that becomes empty runs

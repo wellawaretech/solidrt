@@ -1156,6 +1156,11 @@ Shaped, not started.
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
   the app on every file, and the client thrashes reloading half-written data;
   the watch should settle a burst instead of chasing it.
+- **[Seek a WebM stream that has no Cues](backlog/webm-seek-without-cues.md)** [2026-12-09]
+  A WebM without Cues reports seekable() true, then its first seek fails with
+  "stream has no cues, cannot seek" and playback stops; the fix seeks without
+  an index (a learned index, a byte-position search, the first Cluster as the
+  floor) so seekable() is true and honest.
 - **[Nothing builds the website in CI](backlog/website-build-in-ci.md)** [2026-08-19]
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
@@ -2844,9 +2849,9 @@ Finished, kept for the reasoning.
   Shipped - `endpoint.setRelayUrl(url)` (flux:p2p) switches an endpoint's own
   relay in place, where the app closed the endpoint and created a new one,
   ending every connection; a known relay keeps its token and pin, the old one
-  leaves iroh's map and stays home only until the new one answers, open
-  connections keep running. Dropping the relay (`null`) is not offered: iroh
-  1.4.1 never clears a home relay.
+  leaves iroh's map and stays home only until iroh's next net report, open
+  connections keep running. Since iroh 1.6, `setRelayUrl(null)` drops the
+  relay too.
 - **[Trim p2p tickets to the addresses a peer needs](done/p2p-ticket-addresses.md)** [2026-11-16]
   A p2p ticket listed every interface address (VPN, container bridge, LAN,
   global IPv6). Shipped - a relay ticket carries no address (beside a loopback
@@ -4196,8 +4201,8 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
 - **[Bun reports a Windows child's exit status as its low byte](upstream/bun-windows-exit-code-truncated.md)** [2026-10-19]
   On Windows, Bun.spawn, spawnSync and node:child_process narrow a child's
   32-bit exit status to a byte, so a crash status like 0xC0000005 reads as a
-  plain exit 5; the CLI cannot tell a crashed client from one that exited. Fix
-  PR open upstream since 2026-07.
+  plain exit 5; the CLI cannot tell a crashed client from one that exited. The
+  fix PR was closed unmerged as stale on 2026-11-12.
 - **[Hyprland tells every toplevel it is maximized, so a window can never resize itself](upstream/hyprland-maximized-state-on-every-toplevel.md)** [2026-11-13]
   Hyprland sends the xdg maximized state (and all four tiled states) to every
   toplevel at first map to keep clients from drawing their own decorations,
@@ -4234,8 +4239,8 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   document the gap; the ask is a way to pin the home relay or mark a relay
   dial-only. A second ask: the net report's probe errors (a failed HTTPS
   probe's TLS error) are not observable; we read them from our own verifier. A
-  third: a home relay is never cleared, so an endpoint cannot drop its relay
-  without closing.
+  third (a home relay was never cleared, so an endpoint could not drop its
+  relay without closing) is fixed in iroh 1.6.0.
 - **[noq-udp keeps failing every send after an EIO on Android](upstream/noq-udp-android-eio-ecn-cmsg-send-stall.md)** [2026-10-17]
   On a phone whose kernel answers a GSO sendmsg with EIO, noq-udp halts
   segmentation offload but keeps attaching the ECN cmsg, which that kernel

@@ -11,8 +11,9 @@
 // known relay with a new token, connect without adopting (a known relay is
 // used still, a ticket left with no way to dial is refused before the
 // dial), the local address beside a loopback relay, setRelayUrl (the
-// switch to another relay, a known relay's token kept, the throw without a
-// URL), and a ticket without the relay (refused on a relay-only endpoint)
+// switch to another relay, a known relay's token kept, the throw for
+// anything but a URL or null, and null dropping the relay, refused on a
+// relay-only endpoint), and a ticket without the relay (refused on a relay-only endpoint)
 // and the addresses it carries; then accepts routed by protocol: a loop per
 // protocol gets its own streams, two loops on one protocol share them, close
 // ends every loop, accept throws for a protocol the endpoint was not created
@@ -510,8 +511,8 @@ test("a known relay keeps its token, and adoptRelay: false adopts nothing", asyn
 
 // The endpoint moves to a second relay in place: its ticket, status and
 // relays name it. The relay keeps the token the endpoint first used, so
-// another one rejects, and anything but a string throws: an endpoint cannot
-// drop its relay. What the switch does to iroh's home relay and to a
+// another one rejects, and anything but a string or null throws. What the
+// switch does to iroh's home relay and to a
 // connection through the old relay is a forge test
 // (forge/src/tests/p2p_relay.rs).
 test("setRelayUrl moves an endpoint to another relay", async () => {
@@ -527,13 +528,42 @@ test("setRelayUrl moves an endpoint to another relay", async () => {
   await expect(endpoint.setRelayUrl(second.url.replace(/\/\/[^@]*@/, `//${TOKEN_B}@`))).rejects.toThrow(
     `Relay ${bare}: the URL carries another token than this endpoint uses for it`,
   )
-  let message =
-    "setRelayUrl: takes a relay URL; an endpoint cannot drop its relay (use ticket({ relay: false }) to stop naming it)"
-  expect(() => endpoint.setRelayUrl(null as never)).toThrow(message)
+  let message = "setRelayUrl: takes a relay URL, or null to drop the relay"
+  expect(() => endpoint.setRelayUrl(42 as never)).toThrow(message)
   expect(() => Reflect.apply(endpoint.setRelayUrl, endpoint, [])).toThrow(message)
   await endpoint.close()
   await second.close()
   await first.close()
+})
+
+// setRelayUrl(null) drops the relay: no status, no relay known, a ticket
+// without it; null again does nothing, and the dropped relay comes back
+// with its token. A relay-only endpoint cannot drop its relay. That iroh
+// gives the relay up, a connection through it keeps running, and the
+// relay sees the endpoint leave is a forge test
+// (forge/src/tests/p2p_relay.rs).
+test("setRelayUrl(null) drops the relay", async () => {
+  let relay = await serveRelay({ host: "127.0.0.1" })
+  let bare = `http://127.0.0.1:${relay.port}/`
+  let endpoint = await Endpoint.create({ relayUrl: relay.url })
+  await endpoint.ticket()
+  await endpoint.setRelayUrl(null)
+  expect(endpoint.relayStatus()).toBe(null)
+  expect(endpoint.relays()).toEqual([])
+  expect(parseTicket(await endpoint.ticket()).relayUrl).toBe(null)
+  await endpoint.setRelayUrl(null)
+  expect(endpoint.relays()).toEqual([])
+  await expect(endpoint.setRelayUrl(relay.url.replace(/\/\/[^@]*@/, `//${TOKEN_B}@`))).rejects.toThrow(
+    `Relay ${bare}: the URL carries another token than this endpoint uses for it`,
+  )
+  await endpoint.setRelayUrl(relay.url)
+  expect(parseTicket(await endpoint.ticket()).relayUrl).toBe(relay.url)
+  let relayOnly = await Endpoint.create({ relayUrl: relay.url, paths: "relay" })
+  await expect(relayOnly.setRelayUrl(null)).rejects.toThrow('Paths "relay" needs a relayUrl')
+  expect(relayOnly.relayStatus()?.url).toBe(bare)
+  await relayOnly.close()
+  await endpoint.close()
+  await relay.close()
 })
 
 // A relay nobody serves: ticket({ relay: false }) does not wait for it and

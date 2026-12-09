@@ -40,10 +40,9 @@ const FIRST_STREAM_TIMEOUT_TOO_LARGE: &str = "firstStreamTimeoutMs is too large"
 /// endpoint was not created with.
 const NOT_A_PROTOCOL: &str = "is not in this endpoint's protocols";
 
-/// What `setRelayUrl` throws for an argument that is not a string: the
-/// endpoint cannot drop its relay (iroh never clears a home relay).
-const SET_RELAY_URL_TAKES_A_URL: &str =
-  "setRelayUrl: takes a relay URL; an endpoint cannot drop its relay (use ticket({ relay: false }) to stop naming it)";
+/// What `setRelayUrl` throws for an argument that is neither a string nor
+/// `null`.
+const SET_RELAY_URL_TAKES_A_URL: &str = "setRelayUrl: takes a relay URL, or null to drop the relay";
 
 /// `next()` of the `accept` async-iterable: a promise resolving to an iterator
 /// result object (boxed so the closure has a nameable return type).
@@ -147,19 +146,19 @@ impl P2pEndpoint {
     Neutral(forge::Value::list(self.inner.relays()))
   }
 
-  /// `setRelayUrl(url)`: make `url` the endpoint's relay, resolving once
-  /// the switch is made. Anything but a string throws (no `null`: the
-  /// endpoint cannot drop its relay). See
-  /// `forge::p2p::Endpoint::set_relay_url`.
+  /// `setRelayUrl(url)`: make `url` the endpoint's relay, or with `null`
+  /// drop it, resolving once the switch is made. Anything but a string or
+  /// `null` throws. See `forge::p2p::Endpoint::set_relay_url`.
   #[qjs(rename = "setRelayUrl")]
   pub fn set_relay_url<'js>(
     &self,
     ctx: Ctx<'js>,
     url: Opt<Value<'js>>,
   ) -> rquickjs::Result<Promised<impl Future<Output = JsResult<()>>>> {
-    let url = match url.0.as_ref().and_then(Value::as_string) {
-      Some(url) => url.to_string()?,
-      None => return Err(Exception::throw_message(&ctx, SET_RELAY_URL_TAKES_A_URL)),
+    let url = match url.0 {
+      Some(url) if url.is_null() => None,
+      Some(url) if url.is_string() => Some(url.get::<String>()?),
+      _ => return Err(Exception::throw_message(&ctx, SET_RELAY_URL_TAKES_A_URL)),
     };
     let inner = self.inner.clone();
     Ok(with_in_flight(&ctx, "p2p", async move { inner.set_relay_url(url).await }))

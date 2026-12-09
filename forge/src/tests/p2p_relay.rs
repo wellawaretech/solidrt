@@ -37,9 +37,12 @@
 //! home relay and `relays` move to the new relay, a peer on it dials the
 //! new ticket, and a connection through the old relay keeps carrying data;
 //! a known relay (adopted, or replaced before) keeps its token, so another
-//! one is refused; a new relay that never answers leaves the old one home,
+//! one is refused; a new relay that never answers leaves no home relay,
 //! which the status and the ticket report; a second check for one host is
-//! refused and changes nothing.
+//! refused and changes nothing. Dropping the relay (`None`): iroh gives it
+//! up, the status, `relays` and the ticket name no relay, a connection
+//! through it keeps carrying data; a relay-only endpoint cannot drop its
+//! relay.
 
 use std::time::Duration;
 
@@ -1082,7 +1085,7 @@ async fn set_relay_url_moves_the_endpoint_to_another_relay() {
   let mut from_bob = incoming.readable();
   assert_eq!(read_chunk(&mut from_bob).await, b"before");
 
-  alice.set_relay_url(second.url().to_string()).await.expect("alice switches to the second relay");
+  alice.set_relay_url(Some(second.url().to_string())).await.expect("alice switches to the second relay");
   let ticket = alice.ticket(TicketOptions::default()).await.expect("the second relay comes online");
   let parts = parse_ticket(&ticket).expect("a valid ticket");
   assert_eq!(parts.relay_url.as_deref(), Some(second.url()), "the ticket names the second relay: {ticket}");
@@ -1146,23 +1149,23 @@ async fn set_relay_url_keeps_a_known_relays_token() {
   // Bob adopts the relay with token A, then makes it his own.
   let bob = Endpoint::bind(BindOptions { ..Default::default() }).await.expect("bob binds");
   dial(&bob, &ticket, ConnectOptions::default()).await.expect("bob adopts the relay");
-  bob.set_relay_url(url.clone()).await.expect("the adopted relay becomes bob's own");
+  bob.set_relay_url(Some(url.clone())).await.expect("the adopted relay becomes bob's own");
   let known = bob.relays();
   assert!(known.len() == 1 && known[0].url == bare && known[0].configured, "one record, configured");
   let own = bob.ticket(TicketOptions::default()).await.expect("bob's relay is online");
   assert_eq!(parse_ticket(&own).expect("a valid ticket").relay_url.as_deref(), Some(url.as_str()));
-  let error = bob.set_relay_url(with_token(&url, TOKEN_B)).await.expect_err("another token for the relay");
+  let error = bob.set_relay_url(Some(with_token(&url, TOKEN_B))).await.expect_err("another token for the relay");
   assert!(
     error.contains(&bare) && error.contains("the URL carries another token than this endpoint uses for it"),
     "the error names the relay and the case: {error}"
   );
   assert!(!error.contains(TOKEN_A) && !error.contains(TOKEN_B), "the error carries no token: {error}");
-  bob.set_relay_url(url.clone()).await.expect("the configured relay again is a no-op");
+  bob.set_relay_url(Some(url.clone())).await.expect("the configured relay again is a no-op");
   assert_eq!(bob.relays().len(), 1, "nothing new");
 
   // Away and back: the dropped relay keeps token A.
   let (dead, dead_bare) = dead_relay_url();
-  bob.set_relay_url(dead).await.expect("bob switches to another relay");
+  bob.set_relay_url(Some(dead)).await.expect("bob switches to another relay");
   let known = bob.relays();
   assert!(known.len() == 1 && known[0].url == dead_bare && known[0].configured, "the dropped relay is not listed");
   let error = dial(&bob, &ticket_with_token(&ticket, Some(TOKEN_B)), ConnectOptions::default())
@@ -1171,9 +1174,10 @@ async fn set_relay_url_keeps_a_known_relays_token() {
   assert!(error.contains(&bare) && error.contains("the ticket carries another token"), "{error}");
   let error = dial(&bob, &ticket, ConnectOptions { adopt_relay: false }).await.expect_err("not in the map");
   assert!(error.contains("not known to this endpoint and adoptRelay is false"), "a dropped relay is unknown: {error}");
-  let error = bob.set_relay_url(with_token(&url, TOKEN_B)).await.expect_err("another token for the dropped relay");
+  let error =
+    bob.set_relay_url(Some(with_token(&url, TOKEN_B))).await.expect_err("another token for the dropped relay");
   assert!(error.contains(&bare) && error.contains("the URL carries another token"), "{error}");
-  bob.set_relay_url(url.clone()).await.expect("back to the dropped relay with its token");
+  bob.set_relay_url(Some(url.clone())).await.expect("back to the dropped relay with its token");
   let known = bob.relays();
   assert!(known.len() == 1 && known[0].url == bare && known[0].configured, "the relay is configured again");
   let own = bob.ticket(TicketOptions::default()).await.expect("bob is back on the relay");
@@ -1185,24 +1189,81 @@ async fn set_relay_url_keeps_a_known_relays_token() {
   relay.close().await;
 }
 
-// iroh keeps the current home relay while no relay in its map answers, also
-// one no longer in the map.
+// iroh gives up a home relay that left the map at the next net report,
+// also when no relay in the map answers it: then there is no home relay.
 #[tokio::test]
-async fn set_relay_url_to_a_dead_relay_leaves_the_old_one_home() {
-  let (relay, bare) = loopback_relay(None).await;
+async fn set_relay_url_to_a_dead_relay_leaves_no_home_relay() {
+  let (relay, _bare) = loopback_relay(None).await;
   let alice = Endpoint::bind(BindOptions { relay_url: Some(relay.url().to_string()), ..Default::default() })
     .await
     .expect("alice binds");
   alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online");
   let (dead, dead_bare) = dead_relay_url();
-  alice.set_relay_url(dead).await.expect("alice switches to a relay nobody serves");
-  let reason = format!("iroh made {bare} the home relay");
-  assert_eq!(wait_status_error(&alice, &reason).await, reason, "the status names the old home relay");
+  alice.set_relay_url(Some(dead)).await.expect("alice switches to a relay nobody serves");
+  assert_eq!(wait_home(&alice, &[]).await, Vec::<String>::new(), "iroh gave up the old relay");
   let status = alice.relay_status().expect("a configured relay has a status");
   assert!(status.url == dead_bare && !status.connected, "the status is the new relay, not connected");
-  assert_ticket_fails(&alice, &dead_bare, &reason).await;
+  assert_ticket_fails(&alice, &dead_bare, crate::p2p::RELAY_NOT_REACHED).await;
   let known = alice.relays();
   assert!(known.len() == 1 && known[0].url == dead_bare && known[0].configured && !known[0].home);
+  alice.close().await;
+  relay.close().await;
+}
+
+// Bob is relay-only, so his connection to Alice runs through the relay. Alice
+// drops her relay: iroh gives it up as her home relay at once (her map is
+// empty), she names no relay, and the connection still carries data both
+// ways. Bob, relay-only, cannot drop his relay.
+#[tokio::test]
+async fn set_relay_url_none_drops_the_relay() {
+  let (relay, _bare) = loopback_relay(None).await;
+  let alice = Endpoint::bind(BindOptions {
+    relay_url: Some(relay.url().to_string()),
+    alpns: vec![PROTOCOL.as_bytes().to_vec()],
+    ..Default::default()
+  })
+  .await
+  .expect("alice binds");
+  let ticket = without_addresses(&alice.ticket(TicketOptions::default()).await.expect("alice's relay comes online"));
+  let bob =
+    Endpoint::bind(BindOptions { relay_url: Some(relay.url().to_string()), relay_only: true, ..Default::default() })
+      .await
+      .expect("bob binds");
+  let accepting = alice.acceptor(PROTOCOL.as_bytes()).expect("a listed protocol");
+  let accepted = tokio::spawn(async move { accepting.next().await });
+  let stream = tokio::time::timeout(DIAL_WAIT, bob.connect(ticket, PROTOCOL.to_string(), ConnectOptions::default()))
+    .await
+    .expect("the dial completes in time")
+    .expect("the dial through the relay succeeds");
+  stream.write(b"before".to_vec()).await.expect("a write before the drop");
+  let incoming = tokio::time::timeout(DIAL_WAIT, accepted)
+    .await
+    .expect("accept in time")
+    .expect("accept task")
+    .expect("alice accepted the stream");
+  let mut from_bob = incoming.readable();
+  assert_eq!(read_chunk(&mut from_bob).await, b"before");
+  assert!(relay.clients().contains(&alice.id()), "alice is on the relay");
+
+  alice.set_relay_url(None).await.expect("alice drops her relay");
+  assert_eq!(wait_home(&alice, &[]).await, Vec::<String>::new(), "iroh gave up the relay");
+  assert!(alice.relay_status().is_none(), "no relay, no status");
+  assert!(alice.relays().is_empty(), "the relay is gone from relays");
+  let own = alice.ticket(TicketOptions::default()).await.expect("a direct ticket");
+  assert_eq!(parse_ticket(&own).expect("a valid ticket").relay_url, None, "the ticket names no relay: {own}");
+  alice.set_relay_url(None).await.expect("no relay to drop is a no-op");
+
+  // The connection through the relay keeps running, both ways.
+  stream.write(b"after".to_vec()).await.expect("a write after the drop");
+  assert_eq!(read_chunk(&mut from_bob).await, b"after");
+  incoming.write(b"reply".to_vec()).await.expect("a reply after the drop");
+  assert_eq!(read_chunk(&mut stream.readable()).await, b"reply");
+
+  let error = bob.set_relay_url(None).await.expect_err("a relay-only endpoint keeps its relay");
+  assert!(error.contains("needs a relayUrl"), "the error names the case: {error}");
+  assert!(bob.relay_status().is_some(), "bob's relay stays");
+
+  bob.close().await;
   alice.close().await;
   relay.close().await;
 }
@@ -1222,7 +1283,7 @@ async fn set_relay_url_refuses_a_second_check_for_one_host() {
     assert_eq!(known[0].pin.as_deref(), Some(leaf.pin.as_str()), "with its pin");
   };
   let error = endpoint
-    .set_relay_url(format!("https://token@127.0.0.1:2/?pin={}", other.pin))
+    .set_relay_url(Some(format!("https://token@127.0.0.1:2/?pin={}", other.pin)))
     .await
     .expect_err("a second pin for the host");
   assert!(error.contains("https://127.0.0.1:2/") && error.contains("already checked"), "the error names it: {error}");
@@ -1230,7 +1291,7 @@ async fn set_relay_url_refuses_a_second_check_for_one_host() {
   unchanged(&endpoint);
   // The configured relay with another pin: the pin conflict.
   let error = endpoint
-    .set_relay_url(format!("https://token@127.0.0.1:1/?pin={}", other.pin))
+    .set_relay_url(Some(format!("https://token@127.0.0.1:1/?pin={}", other.pin)))
     .await
     .expect_err("another pin for the configured relay");
   assert!(error.contains("the URL carries another pin"), "the error names the case: {error}");

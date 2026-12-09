@@ -76,6 +76,11 @@ const TICKET_FIELDS: usize = 3;
 const RELAY_ONLY_DIRECT_TICKET: &str =
   "A ticket without the relay cannot be dialed: this endpoint has paths \"relay\", so no direct address";
 
+/// What `bind` rejects with for an endpoint that binds no UDP socket and
+/// has no relay, and `set_relay_url` for dropping such an endpoint's relay:
+/// nothing would reach it.
+const RELAY_ONLY_NEEDS_A_RELAY: &str = "Paths \"relay\" needs a relayUrl";
+
 /// The name RFC 6761 reserves for loopback, itself and every name under it.
 const LOCALHOST: &str = "localhost";
 
@@ -274,7 +279,7 @@ pub struct BindOptions {
   /// admits one; an HTTPS relay's `?pin=<hex>` replaces the chain and name
   /// check of its certificate by the key check (see `parse_relay_url`).
   /// `None`: no relay of its own, only those `connect` adopts from tickets.
-  /// `set_relay_url` changes it later.
+  /// `set_relay_url` changes or drops it later.
   pub relay_url: Option<String>,
   /// The protocols this endpoint accepts, in order of preference, each with
   /// its own queue from bind on, which `Endpoint::acceptor` hands out.
@@ -353,8 +358,8 @@ struct Relays {
   /// a running relay connection, see okf/notes/iroh-relay-internals.md),
   /// unless `set_relay_url` makes it the configured one.
   adopted: Vec<RelayAccess>,
-  /// The configured relays `set_relay_url` replaced: out of iroh's relay
-  /// map, but the endpoint keeps their access, since iroh's connection to
+  /// The configured relays `set_relay_url` replaced or dropped: out of
+  /// iroh's relay map, but the endpoint keeps their access, since iroh's connection to
   /// one may still run with its token and `HostTrust` never forgets a
   /// host's pin. A ticket naming one re-adopts it with that access, and
   /// `set_relay_url` makes it the configured one again the same way.
@@ -569,7 +574,7 @@ impl TicketAddresses {
 /// A relay the endpoint knows, as `relays` reports it: the URL without its
 /// token or pin, the pin in hex when the relay is checked by one, whether
 /// it is the configured relay (else adopted from a ticket; a relay that
-/// `set_relay_url` replaced is not listed), and whether
+/// `set_relay_url` replaced or dropped is not listed), and whether
 /// iroh made it the home relay (it has an entry in iroh's home relay
 /// status, connected or not).
 pub struct KnownRelay {
@@ -609,7 +614,7 @@ impl Endpoint {
     let BindOptions { secret, relay_url, alpns, bind_port, relay_only, relay_ca_certs, first_stream_timeout } = options;
     let relay = relay_url.as_deref().map(parse_relay_url).transpose()?;
     if relay_only && relay.is_none() {
-      return Err("Paths \"relay\" needs a relayUrl".to_string());
+      return Err(RELAY_ONLY_NEEDS_A_RELAY.to_string());
     }
     let roots = Arc::new(crate::tls::web_roots(&relay_ca_certs, RELAY_CA_CERTS)?);
     let trust = HostTrust::new();
@@ -730,9 +735,9 @@ impl Endpoint {
   /// error is then the rejection the endpoint's verifier recorded. When iroh
   /// made another relay (one adopted from a ticket) the home relay instead,
   /// the error says so, naming that relay without its token and pin; after
-  /// `set_relay_url`, until the new relay answers, that other relay is the
-  /// one it replaced. A relay adopted from a ticket is never reported, even
-  /// as the home relay.
+  /// `set_relay_url`, until iroh's first net report after it ends, that
+  /// other relay is the one it replaced. A relay adopted from a ticket is
+  /// never reported, even as the home relay.
   pub fn relay_status(&self) -> Option<RelayStatus> {
     self.configured().map(|relay| self.status_of(&relay))
   }
@@ -740,7 +745,7 @@ impl Endpoint {
   /// The relays this endpoint knows: the configured one first, then the
   /// ones `connect` adopted, in adoption order, each with whether iroh made
   /// it the home relay. Only `set_relay_url` removes one: the configured
-  /// relay it replaces.
+  /// relay it replaces or drops.
   pub fn relays(&self) -> Vec<KnownRelay> {
     let (configured, adopted) = {
       let relays = self.relays.lock().expect("relays lock");
@@ -757,35 +762,47 @@ impl Endpoint {
     self.relays.lock().expect("relays lock").configured.clone()
   }
 
-  /// Make `url` the configured relay: from now on `ticket` and
-  /// `relay_status` name it, and `relays` lists it first. It parses as
-  /// `bind` parses `relay_url` (the token as the user part, `?pin=`).
-  /// Resolves once the switch is made, not when the relay connects:
-  /// `ticket` waits for that, and `relay_status` reports it.
+  /// Make `url` the configured relay, or with `None` drop the configured
+  /// relay: from now on `ticket` and `relay_status` name `url`, and
+  /// `relays` lists it first; without one, `ticket` writes no relay and
+  /// `relay_status` is `None`. `url` parses as `bind` parses `relay_url`
+  /// (the token as the user part, `?pin=`). Resolves once the switch is
+  /// made, not when the relay connects: `ticket` waits for that, and
+  /// `relay_status` reports it.
   ///
   /// A relay the endpoint knows (the configured one, one `connect`
-  /// adopted, one a former `set_relay_url` replaced) keeps the token and
-  /// pin it was first used with, as for `connect` (`RelayAccess::conflict`,
-  /// the token checked: iroh's running connection to it keeps its token).
+  /// adopted, one a former `set_relay_url` replaced or dropped) keeps the
+  /// token and pin it was first used with, as for `connect`
+  /// (`RelayAccess::conflict`, the token checked: iroh's running connection
+  /// to it keeps its token).
   /// A URL with another token or pin is an error, naming the relay and
   /// what differs; a URL without a token or without a pin uses the known
   /// one. So a new token or key on one URL needs a new endpoint. The
-  /// configured relay named with its own access is a no-op. A new relay's
-  /// host goes into the host trust first: one host, one check, so a relay
-  /// on a host the endpoint checks another way already is an error, and
-  /// the endpoint stays as it was.
+  /// configured relay named with its own access is a no-op, as is `None`
+  /// without a configured relay. A new relay's host goes into the host
+  /// trust first: one host, one check, so a relay on a host the endpoint
+  /// checks another way already is an error, and the endpoint stays as it
+  /// was. `None` on a relay-only endpoint is an error, as at `bind`:
+  /// nothing would reach it.
   ///
-  /// The replaced relay always leaves iroh's relay map, even while a
-  /// connection runs through it, and its record moves to `Relays::dropped`.
-  /// It stays iroh's home relay until the new relay answers a net report
-  /// (iroh keeps the current home when no relay answered, also one out of
-  /// the map): `relay_status` then reports the new relay not connected,
-  /// with "iroh made <old> the home relay". Open connections keep running:
-  /// `remove_relay` does not stop iroh's connection to the old relay, which
-  /// lasts while a connection uses it. Tickets handed out before the
-  /// switch name the old relay, and stop reaching the endpoint once that
-  /// connection ends. Relays `connect` adopted stay in the map, so iroh
-  /// may still make one of them the home relay instead of the new one (the
+  /// The replaced or dropped relay always leaves iroh's relay map, even
+  /// while a connection runs through it, and its record moves to
+  /// `Relays::dropped`. iroh gives it up as the home relay at the first net report after the
+  /// map change, which the change starts: a report never keeps a home relay
+  /// that is out of the map, and a map left empty clears the home relay at
+  /// once (iroh 1.6, `handle_net_report_report` and `re_stun` in
+  /// src/socket.rs). The new relay is home when it answers that report;
+  /// when no relay in the map answers (a new relay nobody serves, or `None`
+  /// with no adopted relay) the endpoint has no home relay, and iroh's
+  /// address of the endpoint names no relay. Until the report ends,
+  /// `relay_status` reports the new relay not connected, with "iroh made
+  /// <old> the home relay". Open connections keep running: iroh's
+  /// connection to the old relay, no longer home, lasts while a connection
+  /// sends through it, and closes once nothing has for a minute (iroh's
+  /// relay idle time). Tickets handed out before the switch name the old
+  /// relay, and stop reaching the endpoint once that connection closes.
+  /// Relays `connect` adopted stay in the map, so iroh may still make one
+  /// of them the home relay instead of the new one, or after `None` (the
   /// gap in okf/upstream/iroh-single-home-relay.md).
   ///
   /// Cancel safety: a call may be dropped at any await. Past the lock, the
@@ -799,31 +816,41 @@ impl Endpoint {
   /// closed endpoint writes the records only (`insert_relay` and
   /// `remove_relay` change nothing then), and dials nothing anyway. A
   /// failed parse, conflict or trust check writes nothing.
-  pub async fn set_relay_url(&self, url: String) -> Result<(), String> {
-    let named = parse_relay_url(&url)?;
+  pub async fn set_relay_url(&self, url: Option<String>) -> Result<(), String> {
+    let named = url.as_deref().map(parse_relay_url).transpose()?;
+    if named.is_none() && self.relay_only {
+      return Err(RELAY_ONLY_NEEDS_A_RELAY.to_string());
+    }
     let _adopting = self.adopting.lock().await;
-    let known = self.relays.lock().expect("relays lock").find(&named.url);
-    // A known relay as `named` may use it: its known access, kept.
-    let keep = |known: RelayAccess| known.conflict(&named, true, FROM_URL).map_or(Ok(known), Err);
-    let (next, in_map) = match known {
-      Known::Configured(own) => return keep(own).map(|_| ()),
-      Known::Adopted(known) => (keep(known)?, true),
-      Known::Dropped(known) => (keep(known)?, false),
-      Known::Unknown => {
-        named.trust(&self.trust)?;
-        (named, false)
+    let (next, in_map) = match named {
+      Some(named) => {
+        let known = self.relays.lock().expect("relays lock").find(&named.url);
+        // A known relay as `named` may use it: its known access, kept.
+        let keep = |known: RelayAccess| known.conflict(&named, true, FROM_URL).map_or(Ok(known), Err);
+        match known {
+          Known::Configured(own) => return keep(own).map(|_| ()),
+          Known::Adopted(known) => (Some(keep(known)?), true),
+          Known::Dropped(known) => (Some(keep(known)?), false),
+          Known::Unknown => {
+            named.trust(&self.trust)?;
+            (Some(named), false)
+          }
+        }
       }
+      None => (None, false),
     };
     let old = {
       let mut relays = self.relays.lock().expect("relays lock");
-      relays.adopted.retain(|relay| relay.url != next.url);
-      relays.dropped.retain(|relay| relay.url != next.url);
-      let old = relays.configured.replace(next.clone());
+      if let Some(next) = &next {
+        relays.adopted.retain(|relay| relay.url != next.url);
+        relays.dropped.retain(|relay| relay.url != next.url);
+      }
+      let old = std::mem::replace(&mut relays.configured, next.clone());
       relays.dropped.extend(old.clone());
       old
     };
     let insert = async {
-      if !in_map {
+      if let Some(next) = next.filter(|_| !in_map) {
         self.inner.insert_relay(next.url.clone(), Arc::new(next.config())).await;
       }
     };
@@ -881,7 +908,7 @@ impl Endpoint {
   /// `ticket`. A bare endpoint `id` parses, but with no address lookup
   /// registered it only reaches a peer this endpoint already knows a path to.
   /// A ticket relay this endpoint does not know yet, or one `set_relay_url`
-  /// replaced, is adopted first, unless `opts.adopt_relay` is false (see
+  /// replaced or dropped, is adopted first, unless `opts.adopt_relay` is false (see
   /// `adopt_relay`).
   pub async fn connect(&self, peer: String, protocol: String, opts: ConnectOptions) -> Result<Stream, String> {
     let (conn, send, recv) = self.connect_raw(peer, protocol, opts).await?;
@@ -942,10 +969,10 @@ impl Endpoint {
   /// make an adopted relay its home relay; `ticket` and `relay_status`
   /// still name only the configured one.
   ///
-  /// A relay `set_relay_url` replaced is out of iroh's map, so it counts as
-  /// unknown when `adopt` is false. Adopting it checks the ticket against
-  /// its known access (another token is an error, as for an adopted relay)
-  /// and inserts it with that access, not the ticket's.
+  /// A relay `set_relay_url` replaced or dropped is out of iroh's map, so
+  /// it counts as unknown when `adopt` is false. Adopting it checks the
+  /// ticket against its known access (another token is an error, as for an
+  /// adopted relay) and inserts it with that access, not the ticket's.
   ///
   /// Cancel safety: a `connect` may be dropped at any await. Past the lock,
   /// the host trust, the record and iroh's map entry are written in one
