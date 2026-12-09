@@ -19,7 +19,6 @@
 // park the camera and the rig, and switch casters off, over MCP.
 import {
   capabilities,
-  createEffect,
   createInputMap,
   createMemo,
   createPointerFeed,
@@ -27,15 +26,15 @@ import {
   env,
   flush,
   onFrame,
+  pct,
   quality,
   render,
   safeArea,
   setQuality,
-  untrack,
   windowSize,
 } from "@solidrt/core"
-import type { PointerEvent, PointerFeed, Quality, TextureId } from "@solidrt/core"
-import { createDrawTarget, createShaderTexture, glsl, limits, setTargetSize } from "@solidrt/core/gpu"
+import type { Quality } from "@solidrt/core"
+import { glsl } from "@solidrt/core/gpu"
 import {
   Group,
   HemisphereLight,
@@ -50,15 +49,11 @@ import {
   shaderMaterial,
   SpotLight,
   torusKnot,
-  useScene,
   View3d,
   layoutStride,
-  BASE_FLOATS,
-  bufferFormat,
-  resolveParams,
 } from "@solidrt/3d"
 import type { CameraUpdate, OrbitCameraHandle, OrbitPoseState, SceneNode, SpotShadowOptions, Vec3 } from "@solidrt/3d"
-import { FRESNEL, LIT_VERTEX, resolveFragment, SCENE } from "@solidrt/3d/glsl"
+import { FRESNEL, LIT_VERTEX, SCENE } from "@solidrt/3d/glsl"
 import { registerDebug } from "sol:dev"
 
 const KNOT_P = 2
@@ -66,13 +61,19 @@ const KNOT_Q = 3
 /** Where the knot stands, and the orbit camera's pivot. */
 const KNOT_CENTER: Vec3 = [0, 1.4, 0]
 const FLOOR_SIZE = 36 // world units across; GROUND_SURFACE interpolates it
-const FOV = 0.85 // vertical field of view, radians (the scene camera speaks degrees)
+const FOV = 48.7 // vertical field of view, degrees
 // What every panel projects with; near and far bracket the floor's visible disc.
-const CAMERA: CameraUpdate = { fov: (FOV * 180) / Math.PI, near: 0.1, far: 80 }
+const CAMERA: CameraUpdate = { fov: FOV, near: 0.1, far: 80 }
 const ORBIT_PERIOD = 68 // seconds for one full revolution
 const ORBIT_SPEED = (Math.PI * 2) / ORBIT_PERIOD // radians per second, every panel
 const MIN_DISTANCE = 2.6
 const MAX_DISTANCE = 14
+// Lowest pitch any panel's camera takes, radians: just under the horizon,
+// so a view can look up at the knot. aboveFloor tightens it with distance.
+const MIN_ELEVATION = -0.15
+// Highest the hero camera climbs, radians: short of top-down, which is the
+// lower-right panel's job. The two side panels keep the library's pole guard.
+const HERO_MAX_ELEVATION = 1.35
 // Lowest the eye may sit, world units. Eye height is target.y + distance *
 // sin(elevation), so an elevation that sits comfortably high up close digs
 // under the floor at full zoom-out: hence a floor on the EYE, turned back
@@ -121,10 +122,12 @@ const SHADOW_NEAR = 2 // the caster sits LIGHT_DISTANCE up its own ray
 // depth pass culls FRONT faces, so a closed caster needs no depth bias too.
 const SHADOW_NORMAL_BIAS = 0.02
 const SHADOW: SpotShadowOptions = { mapSize: SHADOW_MAP, normalBias: SHADOW_NORMAL_BIAS, near: SHADOW_NEAR }
-// The hero panel's share of the window's long axis; the other two split what
-// is left. The rounding leftovers go to the small panels, so the three tile
-// the window exactly whichever way it turns.
+// The hero panel's share of the window's long axis; the two small panels
+// split what is left, side by side across the short axis.
 const SPLIT = 0.66
+// The hero panel's opening pose: a little above the knot, close in.
+const HERO_ELEVATION = 0.34
+const HERO_DISTANCE = 5.4
 // Where the lower-right panel opens: all but straight down (1.55 is the
 // library's own pole guard), far enough back to cover the shadow spread.
 const TOP_DOWN_ELEVATION = 1.5
@@ -144,14 +147,14 @@ const SIDE_DISTANCE = 8.5
 // How far the two right-hand panels may be pushed and pulled.
 const PANEL_MIN_DISTANCE = 3.5
 const PANEL_MAX_DISTANCE = 30
-// The output stage every panel shares: the hero's resolve and the side
-// atlas's. ACES rolls the lit highlights off instead of clipping them, and
+// The output stage every panel shares: the views' resolves follow the
+// scene's. ACES rolls the lit highlights off instead of clipping them, and
 // the exposure under 1 keeps the hero's floor and knot from washing out.
 const TONE_MAPPING = "aces"
 const EXPOSURE = 0.8
 // Floor under the display's own scale: on a 1x display nothing softens the
-// polygon edges (targets have no MSAA), so render the scene larger than the
-// box it is drawn into and let the texture filter resolve it.
+// polygon edges (MSAA is off, see `samples`), so render the scene larger
+// than the box it is drawn into and let the texture filter resolve it.
 const MIN_RENDER_SCALE = 1.5
 
 // ------ Shaders ------
@@ -266,13 +269,12 @@ let GROUND_SURFACE = glsl`
   }
 `
 
-
 /**
  * Backdrop: a static radial gradient with a touch of hash grain so the ramp
  * does not band. Handed to <Scene> as `background`, so it is the scene
  * pass's FIRST entry - an attributeless fullscreen triangle with depth off,
  * redrawn with the pass rather than cached in a texture of its own. The
- * views draw it too, each over its own tile.
+ * views draw it too, each in its own target.
  */
 let BACKDROP_FRAGMENT = glsl`
   void main() {
@@ -286,8 +288,15 @@ let BACKDROP_FRAGMENT = glsl`
   }
 `
 
-// Pixels per logical unit the scene renders at; 0 means "follow the display".
+
+// The render scale over each panel's device pixels; 0 means the demo's own
+// supersampling floor (MIN_RENDER_SCALE in total, the display's scale
+// included).
 let [renderScale, setRenderScale] = createSignal(0)
+// What every panel renders at, over its device pixels: the debug override,
+// or the floor raised to MIN_RENDER_SCALE on a low-density display. The
+// quality row's pixel cap still bounds each target.
+let density = () => renderScale() || Math.max(1, MIN_RENDER_SCALE / env.displayScale)
 // Which lights cast, the triangle's three tints then the overhead key: the
 // `shadow` debug command writes it, each <SpotLight castShadow> and the
 // subtitle's count read it.
@@ -295,7 +304,8 @@ const KEY_LIGHT = LIGHT_TINTS.length // the key's index in `casting`
 let [casting, setCasting] = createSignal<boolean[]>([...LIGHT_TINTS.map(() => true), true])
 // Handed out by the <OrbitCamera ref>s as the app mounts; the debug
 // commands below only run once it is up. One orbit camera per panel: the
-// large one on the left, then the two on the right.
+// large one, then the side view ("top") and the top-down view ("bottom"),
+// named for where they sit in landscape.
 let orbit!: OrbitCameraHandle
 let topOrbit!: OrbitCameraHandle
 let bottomOrbit!: OrbitCameraHandle
@@ -304,27 +314,18 @@ let bottomOrbit!: OrbitCameraHandle
 // a parked rig together are one repeatable frame.
 let rig!: SceneNode
 let rigAngle = 0
-// A panel as input sees it: its camera. Left-then-right order. `cam` is a
-// getter because the handles above arrive after this array exists; nothing
-// reads it before the app is up.
-type PanelCamera = { readonly cam: OrbitCameraHandle }
-let cameras: PanelCamera[] = [{ get cam() { return orbit } }, { get cam() { return topOrbit } }, { get cam() { return bottomOrbit } }]
-
-// A tap toggles the auto-orbit, so tablets have a pause too. A tap is one
-// pointer that goes down and up within TAP_SLOP and TAP_MS without a second
-// finger joining: crossing the slop is what makes an orbit drag, so the two
-// never overlap. Mouse clicks qualify as taps as well.
-const TAP_SLOP = 8
-const TAP_MS = 300
-let tap: { id: number; x: number; y: number; at: number } | null = null
 
 let clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
+// A tap or click pauses the panel it lands on and nothing else - the other
+// two keep sweeping, so one view can be held still to study while the rest
+// of the window carries on. Space is the global form.
+let toggleOrbiting = (cam: OrbitCameraHandle) => cam.set({ orbiting: !cam.orbiting() })
+
 // The keyboard's pause, and the only global one: the LARGE view leads and
 // the two small ones are handed its new state, so one key puts the whole
-// window in step and a paused scene is a still frame end to end. A click or
-// tap is local to the panel it lands on (see panelLeaf). The large view's
-// signal is what the hint text reads, and what the light rig follows.
+// window in step and a paused scene is a still frame end to end. The large
+// view's signal is what the hint text reads, and what the light rig follows.
 let setAllOrbiting = (orbiting: boolean) => {
   orbit.set({ orbiting })
   topOrbit.set({ orbiting })
@@ -368,7 +369,8 @@ function App() {
     label: "knot",
   })
   let groundGeometry = plane({ width: FLOOR_SIZE, height: FLOOR_SIZE, label: "ground" })
-  let triangles = (knotGeometry.indices.length + groundGeometry.indices.length) / 3
+  let indexCount = knotGeometry.indices.length + groundGeometry.indices.length
+  let triangles = indexCount / 3
   let vertexCount = (knotGeometry.vertices.byteLength + groundGeometry.vertices.byteLength) / layoutStride("base")
   let bytes =
     knotGeometry.vertices.byteLength +
@@ -376,60 +378,13 @@ function App() {
     groundGeometry.vertices.byteLength +
     groundGeometry.indices.byteLength
   console.log(
-    `scene: ${triangles} triangles, ${vertexCount} vertices + ` +
-      `${knotGeometry.indices.length + groundGeometry.indices.length} u16 indices, ` +
+    `scene: ${triangles} triangles, ${vertexCount} vertices + ${indexCount} indices, ` +
       `${(bytes / 1024 / 1024).toFixed(2)} MiB`,
   )
 
-  // The three panel boxes in logical units, tiling the window exactly: the
-  // leftovers of the rounding go to the two small panels, so no seam ever
-  // opens up at the far edge. `top` and `bottom` name the two VIEWS, not
-  // where they land - in portrait they are the bottom-left and bottom-right
-  // of the row under the hero panel.
-  let panels = createMemo(() => {
-    let size = windowSize()
-    // x/y/w/h is the DETACHED box vocabulary (d-* only) - a d-texture takes
-    // no layout width/height and would silently fall back to the inherited
-    // window box, drawing all three panels on top of each other.
-    if (size.height > size.width) {
-      let hero = Math.round(size.height * SPLIT)
-      let rest = size.height - hero
-      let half = Math.round(size.width / 2)
-      return {
-        main: { x: 0, y: 0, w: size.width, h: hero },
-        top: { x: 0, y: hero, w: half, h: rest },
-        bottom: { x: half, y: hero, w: size.width - half, h: rest },
-      }
-    }
-    let left = Math.round(size.width * SPLIT)
-    let right = size.width - left
-    let top = Math.round(size.height / 2)
-    return {
-      main: { x: 0, y: 0, w: left, h: size.height },
-      top: { x: left, y: 0, w: right, h: top },
-      bottom: { x: left, y: top, w: right, h: size.height - top },
-    }
-  })
-  // Render at device pixels so the knot's silhouette stays crisp on hi-DPI,
-  // clamped to what the device can actually allocate. The hero panel is its
-  // own target; the two side panels are tiles of ONE atlas target, stacked
-  // top above bottom, so they cost one render pass between them, not two.
-  let targetSize = createMemo(() => {
-    let box = panels()
-    let scale = renderScale() || Math.max(env.displayScale, MIN_RENDER_SCALE)
-    let pixels = (b: { w: number; h: number }) => ({
-      width: clamp(Math.round(b.w * scale), 1, limits.maxTextureSize),
-      height: clamp(Math.round(b.h * scale), 1, limits.maxTextureSize),
-    })
-    let top = pixels(box.top)
-    let bottom = pixels(box.bottom)
-    let atlas = {
-      width: Math.max(top.width, bottom.width),
-      height: Math.min(top.height + bottom.height, limits.maxTextureSize),
-    }
-    return { main: pixels(box.main), top, bottom, atlas }
-  })
-  let initial = untrack(targetSize)
+  // The hero panel takes SPLIT of the window's long axis; the two small
+  // panels share the rest, stacked in landscape, side by side in portrait.
+  let landscape = createMemo(() => windowSize().width >= windowSize().height)
 
   // Transparent, so the scene draws the ground after the opaque knot with
   // depth writes off. Made once, here, not in a JSX prop: a material is
@@ -438,84 +393,24 @@ function App() {
   let groundMaterial = phong({ transparent: true, prelude: GROUND_PRELUDE, surface: GROUND_SURFACE, specular: 0 })
   let knotMaterial = shaderMaterial({ vertex: LIT_VERTEX, fragment: KNOT_FRAGMENT, label: "knot" })
 
-  // Both side views render `into` this one target as tiles: one pass for the
-  // pair, each panel's <d-texture> showing its tile through srcX/srcY. The id
-  // stays stable across a resize, so the <d-texture src> bindings and the
-  // owner-scoped auto-free keep working. A tiled view gets no resolve of
-  // its own: the atlas holds linear light at the scene buffer's format, and
-  // one pass of ours resolves both tiles with the hero's exposure and tone
-  // mapping, so the panels show `resolved`, not the atlas.
-  let atlas = createDrawTarget(initial.atlas.width, initial.atlas.height, null, {
-    depth: true,
-    format: bufferFormat(),
-    label: "side-atlas",
-  })
-  let resolved = createShaderTexture(
-    resolveFragment(),
-    initial.atlas.width,
-    initial.atlas.height,
-    resolveParams({ toneMapping: TONE_MAPPING, exposure: EXPOSURE }),
-    { textures: { uScene: atlas }, label: "side-resolve" },
-  )
-  createEffect(targetSize, size => {
-    setTargetSize(atlas, size.atlas.width, size.atlas.height)
-    setTargetSize(resolved, size.atlas.width, size.atlas.height)
-  })
   // How many lights cast, for the subtitle.
   let casters = createMemo(() => casting().filter(Boolean).length)
 
   // One pointer feed and one input map per panel, in the panels' order:
   // the panel's drag rotates and its pinch and wheel zoom through the
   // orbit's standard bindings (a wheel notch glides, the control's own
-  // damping). The panel leaves are detached d-textures with no layout
-  // box, so each feed is told its panel's box to normalize a drag by (one
-  // panel height sweeps the same angle in the small panels as in the hero).
-  let boxes = [() => panels().main, () => panels().top, () => panels().bottom]
-  let feeds = boxes.map(box => createPointerFeed({ layout: () => ({ width: box().w, height: box().h }) }))
+  // damping). Each feed normalizes a drag by its panel's laid-out box, so
+  // one panel height sweeps the same angle in the small panels as in the
+  // hero. Which panel a gesture belongs to is the ENGINE's answer: the
+  // runtime freezes each pointer's hit path at the down, so a drag that
+  // runs off its panel keeps arriving there, and two fingers on one panel
+  // both land on it, which is what makes a pinch.
+  let feeds = [createPointerFeed(), createPointerFeed(), createPointerFeed()]
   let maps = feeds.map(pointer => {
     let input = createInputMap(orbitActions)
     input.bind(orbitBindings({ pointer }))
     return input
   })
-
-  // One panel's leaf, a detached box over the window showing `tile`: the
-  // pointer feed's drag, pinch and wheel, and the tap that pauses this
-  // panel. Which panel a gesture belongs to is
-  // the ENGINE's answer - the runtime freezes each pointer's hit path at the
-  // down and delivers every later event along it, so a drag that runs off
-  // its panel keeps arriving here with no capture to arrange, and two
-  // fingers on one panel both land on it, which is what makes a pinch.
-  let panelLeaf = (
-    panel: PanelCamera,
-    pointer: PointerFeed,
-    box: () => { x: number; y: number; w: number; h: number },
-    tile: () => { src: TextureId; srcX?: number; srcY?: number; srcW?: number; srcH?: number },
-  ) => {
-    let orbit = pointer.handlers
-    return (
-      <d-texture
-        {...tile()}
-        {...box()}
-        onPointerDown={(e: PointerEvent) => {
-          tap = tap === null ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() } : null
-          orbit.onPointerDown(e)
-        }}
-        onPointerMove={orbit.onPointerMove}
-        onPointerUp={(e: PointerEvent) => {
-          orbit.onPointerUp(e)
-          if (tap === null || tap.id !== e.pointerId) return
-          let moved = Math.hypot(e.clientX - tap.x, e.clientY - tap.y)
-          let held = performance.now() - tap.at
-          tap = null
-          // A tap pauses THIS panel and nothing else - the other two keep
-          // sweeping, so one view can be held still to study while the rest
-          // of the window carries on. Space is the global form.
-          if (moved < TAP_SLOP && held < TAP_MS) panel.cam.set({ orbiting: !panel.cam.orbiting() })
-        }}
-        onWheel={orbit.onWheel}
-      />
-    )
-  }
 
   let last = 0
   onFrame(tick => {
@@ -545,166 +440,160 @@ function App() {
         if (e.code === "Space" || e.key === " ") setAllOrbiting(!orbit.orbiting())
       }}
     >
-      {/* The target is the hero panel at device pixels, shown by the
-          detached leaf `output` returns. */}
-      <Scene
-        width={targetSize().main.width}
-        height={targetSize().main.height}
-        // The panels supersample (MIN_RENDER_SCALE) and the leaf's linear
-        // sampler averages that down, so the quality row's MSAA would be a
-        // second anti-aliasing pass over the first: one mechanism at a time.
-        samples={1}
-        label="scene"
-        background={BACKDROP_FRAGMENT}
-        toneMapping={TONE_MAPPING}
-        exposure={EXPOSURE}
-        camera={CAMERA}
-        // The hero leaf takes the SCENE's pointer feed: its <OrbitCamera>
-        // sits directly under the Scene and drives from that feed's map.
-        pointer={feeds[0]}
-        output={texture => panelLeaf(cameras[0]!, useScene().pointer!, () => panels().main, () => ({ src: texture }))}
-      >
-        <OrbitCamera
-          input={maps[0]}
-          target={KNOT_CENTER}
-          azimuth={HERO_AZIMUTH}
-          elevation={0.34}
-          distance={5.4}
-          minDistance={MIN_DISTANCE}
-          maxDistance={MAX_DISTANCE}
-          minElevation={-0.15}
-          maxElevation={1.35}
-          clampPose={aboveFloor}
-          orbitSpeed={ORBIT_SPEED}
-          ref={o => (orbit = o)}
-        />
-        {/* The hemisphere light is the floor under the rig: with three
-            shadows crossing, the patch where all three lights are blocked
-            would otherwise be pure black, and this is what it falls to
-            instead. Kept LOW under the spot rig - the dimmer it is, the
-            harder the pools and the complement shadows read against it. */}
-        <HemisphereLight sky={[0.42, 0.48, 0.6]} ground={[0.14, 0.15, 0.19]} intensity={0.4} />
-        {/* The three lights hang off ONE Group, so the slow turn in the
-            frame loop stays a single setTransform however many corners the
-            triangle grows. A parent rotation carries both halves of a
-            light: the direction it SHINES (down and inward, which the scene
-            negates into the uLightDir the shaders read) and the position
-            its shadow camera is placed at. */}
-        <Group ref={n => (rig = n)}>
-          {LIGHT_TINTS.map((tint, i) => {
-            let { direction, position } = rigLight(i)
-            return (
-              <SpotLight
-                direction={direction}
-                position={position}
-                color={tint}
-                // Inverse-square compensation: what LIGHT_INTENSITY means
-                // at the knot, LIGHT_DISTANCE away (see the constant).
-                intensity={LIGHT_INTENSITY * LIGHT_DISTANCE * LIGHT_DISTANCE}
-                angle={SPOT_ANGLE}
-                penumbra={SPOT_PENUMBRA}
-                distance={SPOT_DISTANCE}
-                castShadow={casting()[i]}
-                shadow={SHADOW}
-              />
-            )
-          })}
-        </Group>
-        {/* The overhead key hangs off the scene root, not the rig: aimed
-            straight down its default [0, -1, 0] from directly above the
-            knot, the rig's turn has nothing to carry for it. */}
-        <SpotLight
-          position={[KNOT_CENTER[0], KNOT_CENTER[1] + LIGHT_DISTANCE, KNOT_CENTER[2]]}
-          color={[1, 1, 1]}
-          intensity={KEY_INTENSITY * LIGHT_DISTANCE * LIGHT_DISTANCE}
-          angle={KEY_ANGLE}
-          penumbra={SPOT_PENUMBRA}
-          distance={SPOT_DISTANCE}
-          castShadow={casting()[KEY_LIGHT]}
-          shadow={SHADOW}
-        />
-        <Mesh geometry={groundGeometry} material={groundMaterial} rotation={[-Math.PI / 2, 0, 0]} />
-        {/* Only the knot casts. The ground is one single-sided quad and the
-            depth pass culls front faces, so it would draw nothing into the
-            map anyway - and its entry in the shadow view would cost a draw
-            for nothing. */}
-        <Mesh geometry={knotGeometry} material={knotMaterial} position={KNOT_CENTER} castShadow />
-        {/* A view has the same setCamera as a scene, which is all an orbit
-            camera ever touches. All three sweep at the same rate, so they
-            hold their phase offsets and read as three cameras on one
-            turntable. */}
-        <View3d
-          width={targetSize().top.width}
-          height={targetSize().top.height}
-          label="top-right"
+      <view width={pct(100)} height={pct(100)} flexDirection={landscape() ? "row" : "column"}>
+        <Scene
+          renderScale={density()}
+          // The panels supersample (MIN_RENDER_SCALE) and the leaf's linear
+          // sampler averages that down, so the quality row's MSAA would be a
+          // second anti-aliasing pass over the first: one mechanism at a time.
+          samples={1}
+          label="scene"
+          background={BACKDROP_FRAGMENT}
+          toneMapping={TONE_MAPPING}
+          exposure={EXPOSURE}
           camera={CAMERA}
-          into={atlas}
-          // Inside a <View3d>, useScene() hands out the VIEW's feed, so the
-          // <OrbitCamera> inside hears this panel's drags and not the hero's.
-          pointer={feeds[1]}
-          output={() =>
-            panelLeaf(cameras[1]!, useScene().pointer!, () => panels().top, () => ({
-              src: resolved,
-              srcX: 0,
-              srcY: 0,
-              srcW: targetSize().top.width,
-              srcH: targetSize().top.height,
-            }))
-          }
+          // The hero leaf takes the SCENE's pointer feed: its <OrbitCamera>
+          // sits directly under the Scene and drives from that feed's map.
+          pointer={feeds[0]}
+          onTap={() => toggleOrbiting(orbit)}
+          // The hero leaf is the window row's first SPLIT, not the built-in
+          // leaf's 100% of the parent: the side panels share that parent.
+          output={(texture, leaf) => (
+            <texture src={texture} ref={leaf.ref} {...leaf.handlers} flexBasis={pct(SPLIT * 100)} flexShrink={0} />
+          )}
         >
           <OrbitCamera
-            input={maps[1]}
-            target={KNOT_CENTER}
-            azimuth={SIDE_AZIMUTH}
-            elevation={SIDE_ELEVATION}
-            distance={SIDE_DISTANCE}
-            minDistance={PANEL_MIN_DISTANCE}
-            maxDistance={PANEL_MAX_DISTANCE}
-            minElevation={-0.15}
-            maxElevation={1.55}
-            clampPose={aboveFloor}
-            orbitSpeed={ORBIT_SPEED}
-            ref={o => (topOrbit = o)}
-          />
-        </View3d>
-        <View3d
-          width={targetSize().bottom.width}
-          height={targetSize().bottom.height}
-          label="bottom-right"
-          camera={CAMERA}
-          into={atlas}
-          y={targetSize().top.height}
-          pointer={feeds[2]}
-          output={() =>
-            panelLeaf(cameras[2]!, useScene().pointer!, () => panels().bottom, () => ({
-              src: resolved,
-              srcX: 0,
-              srcY: targetSize().top.height,
-              srcW: targetSize().bottom.width,
-              srcH: targetSize().bottom.height,
-            }))
-          }
-        >
-          <OrbitCamera
-            input={maps[2]}
+            input={maps[0]}
             target={KNOT_CENTER}
             azimuth={HERO_AZIMUTH}
-            elevation={TOP_DOWN_ELEVATION}
-            distance={TOP_DOWN_DISTANCE}
-            minDistance={PANEL_MIN_DISTANCE}
-            maxDistance={PANEL_MAX_DISTANCE}
-            minElevation={-0.15}
-            maxElevation={1.55}
+            elevation={HERO_ELEVATION}
+            distance={HERO_DISTANCE}
+            minDistance={MIN_DISTANCE}
+            maxDistance={MAX_DISTANCE}
+            minElevation={MIN_ELEVATION}
+            maxElevation={HERO_MAX_ELEVATION}
             clampPose={aboveFloor}
             orbitSpeed={ORBIT_SPEED}
-            ref={o => (bottomOrbit = o)}
+            ref={o => (orbit = o)}
           />
-        </View3d>
-      </Scene>
+          {/* The hemisphere light is the floor under the rig: with three
+              shadows crossing, the patch where all three lights are blocked
+              would otherwise be pure black, and this is what it falls to
+              instead. Kept LOW under the spot rig - the dimmer it is, the
+              harder the pools and the complement shadows read against it. */}
+          <HemisphereLight sky={[0.42, 0.48, 0.6]} ground={[0.14, 0.15, 0.19]} intensity={0.4} />
+          {/* The three lights hang off ONE Group, so the slow turn in the
+              frame loop stays a single setTransform however many corners the
+              triangle grows. A parent rotation carries both halves of a
+              light: the direction it SHINES (down and inward, which the scene
+              negates into the uLightDir the shaders read) and the position
+              its shadow camera is placed at. */}
+          <Group ref={n => (rig = n)}>
+            {LIGHT_TINTS.map((tint, i) => {
+              let { direction, position } = rigLight(i)
+              return (
+                <SpotLight
+                  direction={direction}
+                  position={position}
+                  color={tint}
+                  // Inverse-square compensation: what LIGHT_INTENSITY means
+                  // at the knot, LIGHT_DISTANCE away (see the constant).
+                  intensity={LIGHT_INTENSITY * LIGHT_DISTANCE * LIGHT_DISTANCE}
+                  angle={SPOT_ANGLE}
+                  penumbra={SPOT_PENUMBRA}
+                  distance={SPOT_DISTANCE}
+                  castShadow={casting()[i]}
+                  shadow={SHADOW}
+                />
+              )
+            })}
+          </Group>
+          {/* The overhead key hangs off the scene root, not the rig: aimed
+              straight down its default [0, -1, 0] from directly above the
+              knot, the rig's turn has nothing to carry for it. */}
+          <SpotLight
+            position={[KNOT_CENTER[0], KNOT_CENTER[1] + LIGHT_DISTANCE, KNOT_CENTER[2]]}
+            color={[1, 1, 1]}
+            intensity={KEY_INTENSITY * LIGHT_DISTANCE * LIGHT_DISTANCE}
+            angle={KEY_ANGLE}
+            penumbra={SPOT_PENUMBRA}
+            distance={SPOT_DISTANCE}
+            castShadow={casting()[KEY_LIGHT]}
+            shadow={SHADOW}
+          />
+          <Mesh geometry={groundGeometry} material={groundMaterial} rotation={[-Math.PI / 2, 0, 0]} />
+          {/* Only the knot casts. The ground is one single-sided quad and the
+              depth pass culls front faces, so it would draw nothing into the
+              map anyway - and its entry in the shadow view would cost a draw
+              for nothing. */}
+          <Mesh geometry={knotGeometry} material={knotMaterial} position={KNOT_CENTER} castShadow />
+          {/* The two small panels: a laid-out element among Scene children
+              renders where it sits, beside the hero leaf, and the views in
+              it stay Scene children. Each view fills its own cell. A view
+              has the same setCamera as a scene, which is all an orbit camera
+              ever touches; all three sweep at the same rate, so they hold
+              their phase offsets and read as three cameras on one turntable.
+              Inside a <View3d>, useScene() hands out the VIEW's feed, so the
+              <OrbitCamera> inside hears this panel's drags and not the hero's. */}
+          <view flexGrow={1} flexBasis={0} flexDirection={landscape() ? "column" : "row"}>
+            <view flexGrow={1} flexBasis={0}>
+              <View3d
+                renderScale={density()}
+                samples={1}
+                label="top-right"
+                camera={CAMERA}
+                pointer={feeds[1]}
+                onTap={() => toggleOrbiting(topOrbit)}
+              >
+                <OrbitCamera
+                  input={maps[1]}
+                  target={KNOT_CENTER}
+                  azimuth={SIDE_AZIMUTH}
+                  elevation={SIDE_ELEVATION}
+                  distance={SIDE_DISTANCE}
+                  minDistance={PANEL_MIN_DISTANCE}
+                  maxDistance={PANEL_MAX_DISTANCE}
+                  minElevation={MIN_ELEVATION}
+                  clampPose={aboveFloor}
+                  orbitSpeed={ORBIT_SPEED}
+                  ref={o => (topOrbit = o)}
+                />
+              </View3d>
+            </view>
+            <view flexGrow={1} flexBasis={0}>
+              <View3d
+                renderScale={density()}
+                samples={1}
+                label="bottom-right"
+                camera={CAMERA}
+                pointer={feeds[2]}
+                onTap={() => toggleOrbiting(bottomOrbit)}
+              >
+                <OrbitCamera
+                  input={maps[2]}
+                  target={KNOT_CENTER}
+                  azimuth={HERO_AZIMUTH}
+                  elevation={TOP_DOWN_ELEVATION}
+                  distance={TOP_DOWN_DISTANCE}
+                  minDistance={PANEL_MIN_DISTANCE}
+                  maxDistance={PANEL_MAX_DISTANCE}
+                  minElevation={MIN_ELEVATION}
+                  clampPose={aboveFloor}
+                  orbitSpeed={ORBIT_SPEED}
+                  ref={o => (bottomOrbit = o)}
+                />
+              </View3d>
+            </view>
+          </view>
+        </Scene>
+      </view>
       <view
         // Decoration only: without this a drag over the title would hit the
-        // overlay and never reach the texture leaf behind it.
+        // overlay and never reach the panel behind it.
         pointerEvents="none"
+        position="absolute"
+        left={0}
+        top={0}
         gap={6}
         padding={28}
         paddingTop={safeArea().top + 28}
@@ -747,7 +636,7 @@ function App() {
 // parked pose. flush() applies the orbiting signal write before the command
 // returns its result.
 registerDebug("camera", (args?: Record<string, unknown>) => {
-  // Which panel to park: "top" or "bottom" for the right-hand pair, the
+  // Which panel to park: "top" or "bottom" for the two small panels, the
   // large one otherwise. A pose is always one panel's; `orbiting` follows the
   // app's own split - named panel, that panel alone (a click), no panel, all
   // three (space). A parked pose is a snap: set() drops a wheel glide in
@@ -766,8 +655,6 @@ registerDebug("camera", (args?: Record<string, unknown>) => {
   flush()
   return { panel, ...cam.pose(), orbiting: cam.orbiting() }
 })
-
-registerDebug("vertexLayout", () => ({ floatsPerVertex: BASE_FLOATS }))
 
 // Where the light rig has turned to, radians. Its spin is paused with the
 // orbit, so parking both is what makes a snapshot repeat.
@@ -796,20 +683,22 @@ registerDebug("shadow", (args?: Record<string, unknown>) => {
   return { casting: casting(), tints: LIGHT_TINTS }
 })
 
-// Pixels per logical unit the scene renders at (0 follows the display): the
-// throughput knob of this demo's own supersampling floor, and the A/B for
-// "is this pass fill-bound?".
+// The render scale over each panel's device pixels (0 is the demo's own
+// supersampling floor): the throughput knob, and the A/B for "is this pass
+// fill-bound?".
 registerDebug("renderScale", (args?: Record<string, unknown>) => {
   if (typeof args?.scale === "number") setRenderScale(clamp(args.scale, 0, 4))
   flush()
-  return { scale: renderScale() }
+  return { scale: renderScale(), effective: density() }
 })
 
 // The app quality tier (@solidrt/core setQuality): the one knob a device
-// class turns - the shadow kernel, map sizes, LOD, MSAA and texture
-// sampling all follow its row. `{ tier: "low" }` is the SM-T500 and TV
-// setting; the demo's explicit shadow map size stays its own.
+// class turns - the shadow kernel, map sizes, LOD, MSAA, the panels' pixel
+// cap and texture sampling all follow its row. `{ tier: "low" }` is the
+// low-end tablet and TV setting; the demo's explicit shadow map size stays
+// its own.
 registerDebug("quality", (args?: Record<string, unknown>) => {
+  // setQuality throws on an unknown tier.
   if (typeof args?.tier === "string") setQuality(args.tier as Quality)
   flush()
   return { tier: quality() }
