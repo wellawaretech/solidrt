@@ -58,7 +58,27 @@ function frontmatter(path: string): Record<string, string> {
   return fields;
 }
 
+// The notes git knows (tracked or staged), not what the directory holds: the
+// index is committed, so it lists what a commit carries. A note still
+// untracked here would otherwise pass the check on this clone and fail it on
+// every clean checkout, CI's included.
+let TRACKED = new Set(
+  Bun.spawnSync(["git", "ls-files", "-z", "--", "okf"], { cwd: REPO })
+    .stdout.toString()
+    .split("\0")
+    .filter(Boolean),
+);
+
 function notes(directory: string): string[] {
+  return listed(directory).filter((f) => TRACKED.has(`okf/${directory}/${f}`));
+}
+
+// The notes in the directory git does not know, left out of the index.
+function untracked(directory: string): string[] {
+  return listed(directory).filter((f) => !TRACKED.has(`okf/${directory}/${f}`));
+}
+
+function listed(directory: string): string[] {
   let dir = join(OKF, directory);
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".md")).sort();
@@ -130,6 +150,11 @@ function problems(): string[] {
 let check = process.argv.includes("--check");
 let found = problems();
 let content = render();
+
+let skipped = SECTIONS.flatMap(([d]) => untracked(d).map((f) => `${d}/${f}`));
+if (skipped.length > 0) {
+  console.log(`Not in git, left out of the index (git add them first): ${skipped.join(", ")}`);
+}
 
 if (check) {
   let current = existsSync(INDEX) ? readFileSync(INDEX, "utf8") : "";
