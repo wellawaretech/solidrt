@@ -6,6 +6,9 @@ created: 2026-11-16
 
 # iroh 1.4.1 relay internals
 
+Read at 1.4.1; the home relay clearing below is as of 1.6.0, our pin since
+2026-12-09.
+
 Read while making `serveRelay` and the endpoint's relay trust
 (okf/done/p2p-relay-on-a-public-network.md). Paths are under
 `~/.cargo/registry/src/*/`.
@@ -39,8 +42,8 @@ Read while making `serveRelay` and the endpoint's relay trust
   `endpoint.insert_relay(url, Arc<RelayConfig>)` / `remove_relay`. `remove_relay` only removes the map entry and re-runs
   the net report (`handle_relay_map_change` in src/socket.rs); it does not
   stop a running active-relay actor, which keeps the token it started with
-  and exits only after `RELAY_INACTIVE_CLEANUP_TIME` (60 s) idle, and never
-  while it is the home relay. So a relay cannot be replaced with a new
+  and exits only after `RELAY_INACTIVE_CLEANUP_TIME` (60 s) idle, and (before
+  1.6.0) never while it is the home relay. So a relay cannot be replaced with a new
   token or pin by removing and inserting it: forge never removes a relay,
   and a ticket naming a known relay with another token or pin rejects.
   `RelayMode::Disabled` means no relay transport at all (endpoint.rs:158);
@@ -74,11 +77,20 @@ Read while making `serveRelay` and the endpoint's relay trust
   ~796-813): the hysteresis applies when the old home has a latency in
   this report. So a home relay removed from a map that still holds another
   relay gives way at the first report that relay answers.
-- A home relay is never cleared: a report without a preferred relay gets
-  the current home filled in (src/socket.rs ~1980), even when it left the
-  map; an empty map runs no report (`re_stun`, src/socket.rs ~1773); the
-  home relay's actor never exits when idle (actor.rs:524). Third ask in
-  okf/upstream/iroh-single-home-relay.md.
+- A home relay was never cleared in 1.4.1: a report without a preferred
+  relay got the current home filled in, even when it had left the map; an
+  empty map ran no report; the home relay's actor never exited when idle.
+  iroh 1.6.0 fixes it (commit 4c12b0f): `handle_net_report_report`
+  (src/socket.rs ~1988) drops a preferred relay that left the map and
+  fills in the current home only while it is still in the map; an empty
+  map sends `Report::default()` from `re_stun` (~1771), so the relay actor
+  clears `my_relay` and demotes every actor. The demoted actor exits after
+  `RELAY_INACTIVE_CLEANUP_TIME` (60 s) without a send. Exception, read in
+  the source but not observed: a demoted actor whose dial times out (a
+  blackholed relay, not a refused one) resets its idle timer on every
+  flush tick while it redials (backoff tops out at 16 s), so it keeps
+  dialing until the relay answers. `setRelayUrl(null)` rests on this fix;
+  see okf/upstream/iroh-single-home-relay.md.
 - iroh's QUIC config keeps every path alive (`HEARTBEAT_INTERVAL`, 5 s,
   src/endpoint/quic.rs:157), so a relay actor that a connection uses stays
   busy and does not hit its 60 s idle exit.

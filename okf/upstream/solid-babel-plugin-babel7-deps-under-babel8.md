@@ -2,7 +2,7 @@
 title: Solid babel plugin peers Babel 8 but depends on Babel 7 helpers
 description: "@solidjs/babel-plugin rc.19 widened its @babel/core peer to ^7 || ^8 but still depends on @babel/plugin-syntax-jsx ^7, @babel/types ^7 and @babel/helper-module-imports 7.18.6, so a Babel 8 install carries a Babel 7 helper set plus an unused nested @babel/core 7."
 project: "@solidjs/babel-plugin" (github.com/solidjs/solid, packages/babel-plugin)
-versions: "@solidjs/babel-plugin 2.0.0-rc.19 (next HEAD as of 2026-10-28)"
+versions: "@solidjs/babel-plugin 2.0.0-rc.19 (next HEAD as of 2026-10-28); unchanged in 2.0.4 (checked 2026-12-09)"
 status: unfiled
 link:
 created: 2026-10-28

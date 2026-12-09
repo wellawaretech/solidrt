@@ -2,7 +2,7 @@
 title: quickjs-ng drops promise reactions at the memory limit
 description: At its memory limit QuickJS ignores a failed JS_EnqueueJob when it queues a promise reaction, so an await continuation or a then handler never runs and nothing is raised; reported upstream by others as open pull requests, none merged.
 project: quickjs-ng (github.com/quickjs-ng/quickjs)
-versions: quickjs-ng 0.16.2 plus 26 commits (commit 0fdea21f, as vendored by rquickjs-sys 0.14.0); unchanged on master a71d444b, 0.18.0 (checked 2026-11-16)
+versions: quickjs-ng 0.16.2 plus 26 commits (commit 0fdea21f, as vendored by rquickjs-sys 0.14.0); unchanged on master a71d444b, 0.18.0 (checked 2026-11-16) and in the 0.18.0 that rquickjs-sys 0.15.0 vendors (our pin since 2026-12-09)
 status: filed
 link: https://github.com/quickjs-ng/quickjs/pull/1870
 created: 2026-11-16

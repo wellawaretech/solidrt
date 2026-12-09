@@ -2,7 +2,7 @@
 title: quickjs-ng leaves a built-in method undefined when its first use fails
 description: QuickJS builds a built-in's methods lazily at their first read, and when that build fails at the memory limit it has already cleared the lazy entry, so the method reads as undefined for the rest of the runtime's life.
 project: quickjs-ng (github.com/quickjs-ng/quickjs)
-versions: quickjs-ng 0.16.2 plus 26 commits (commit 0fdea21f, as vendored by rquickjs-sys 0.14.0); Bellard's QuickJS has the same code (read 2026-11-16)
+versions: quickjs-ng 0.16.2 plus 26 commits (commit 0fdea21f, as vendored by rquickjs-sys 0.14.0); Bellard's QuickJS has the same code (read 2026-11-16); unchanged in quickjs-ng 0.18.0 as vendored by rquickjs-sys 0.15.0 (our pin since 2026-12-09)
 status: unfiled
 link:
 created: 2026-11-16

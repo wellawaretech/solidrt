@@ -1,8 +1,8 @@
 ---
 title: iroh keeps one home relay and a relay added for one dial can take it over
-description: iroh 1.4.1 has a single home relay, picked by the net report's preferred_relay; insert_relay re-runs the report, so a relay added only to dial one peer can become the home relay and the configured one drops when idle. No public API pins the home relay or keeps several. We accept and document the gap; the ask is a way to pin the home relay or mark a relay dial-only. A second ask: the net report's probe errors (a failed HTTPS probe's TLS error) are not observable; we read them from our own verifier. A third: a home relay is never cleared, so an endpoint cannot drop its relay without closing.
+description: iroh 1.4.1 has a single home relay, picked by the net report's preferred_relay; insert_relay re-runs the report, so a relay added only to dial one peer can become the home relay and the configured one drops when idle. No public API pins the home relay or keeps several. We accept and document the gap; the ask is a way to pin the home relay or mark a relay dial-only. A second ask: the net report's probe errors (a failed HTTPS probe's TLS error) are not observable; we read them from our own verifier. A third (a home relay was never cleared, so an endpoint could not drop its relay without closing) is fixed in iroh 1.6.0.
 project: iroh (github.com/n0-computer/iroh)
-versions: iroh 1.4.1, iroh-relay 1.4.1
+versions: iroh 1.4.1, iroh-relay 1.4.1; the first two asks unchanged in 1.6.0 (our pin since 2026-12-09), the third fixed there
 status: unfiled
 link:
 created: 2026-11-16
@@ -91,6 +91,12 @@ last probe failure per relay, e.g. on the net report or as a status
 entry for a relay that never connected.
 
 ## A third ask: a home relay is never cleared
+
+Fixed in iroh 1.6.0 (commit 4c12b0f, "give up the home relay when it
+leaves the relay map", first reported in n0-computer/iroh#4616): removing
+the last relay drops it, and its actor is demoted so the connection closes
+once idle. That is in our tree since 2026-12-09, so `setRelayUrl(null)`
+can be offered. The analysis below is of 1.4.1.
 
 An endpoint cannot stop using its home relay. Remove it from the map
 with `remove_relay` and leave no other relay in the map, and iroh keeps

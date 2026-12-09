@@ -1,8 +1,8 @@
 ---
 title: Bun reports a Windows child's exit status as its low byte
-description: On Windows, Bun.spawn, spawnSync and node:child_process narrow a child's 32-bit exit status to a byte, so a crash status like 0xC0000005 reads as a plain exit 5; the CLI cannot tell a crashed client from one that exited. Fix PR open upstream since 2026-07.
+description: On Windows, Bun.spawn, spawnSync and node:child_process narrow a child's 32-bit exit status to a byte, so a crash status like 0xC0000005 reads as a plain exit 5; the CLI cannot tell a crashed client from one that exited. The fix PR was closed unmerged as stale on 2026-11-12.
 project: bun (github.com/oven-sh/bun)
-versions: bun 1.3.14 (verified on the winbox 2026-10-19); still narrowed in 1.4.3 and on main (src/spawn/process.rs, on_exit_uv)
+versions: bun 1.3.14 (verified on the winbox 2026-10-19); still narrowed in 1.4.5 and on main as of 2026-12-09 (src/spawn/process.rs, query_exit_status: `raw as u8`)
 status: filed
 link: https://github.com/oven-sh/bun/pull/33720
 created: 2026-10-19
@@ -49,7 +49,8 @@ reports it: signals everywhere, the hex status under flux.
 
 The fix is open as oven-sh/bun#33720 ("spawn: preserve full 32-bit exit
 codes on Windows", 2026-07-08): widens the exit code to `u32`, CI green,
-unreviewed as of 2026-10-19. Bun's `Exited` already carries the untruncated
-value in an internal `raw: u32` field; it is not exposed. Once it merges
+unreviewed as of 2026-10-19. A bot closed it unmerged on 2026-11-12, after
+90 days without activity; the bug is unchanged on main. Bun's `Exited` already carries the untruncated
+value in an internal `raw: u32` field; it is not exposed. Once a fix merges
 and we are on that bun, `crashReason` names Windows crashes under the bun
 commands too; the runtime line stays, it is what names the module.

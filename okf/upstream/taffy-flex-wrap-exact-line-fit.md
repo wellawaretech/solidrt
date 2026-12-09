@@ -2,7 +2,7 @@
 title: taffy flex-wrap line fit is exact, so a content-sized wrapping row wraps its last item
 description: A wrapping flex row sized to its own max-content, through a padded parent, gets an inner width a float ulp under the sum of its items, and the line collection's exact `line_length > main_axis_available_space` then pushes the last item onto a second line.
 project: taffy (github.com/DioxusLabs/taffy)
-versions: taffy 0.14.0
+versions: taffy 0.14.0; the exact comparison is unchanged in 0.16.1 (checked 2026-12-09)
 status: unfiled
 link:
 created: 2026-10-08
