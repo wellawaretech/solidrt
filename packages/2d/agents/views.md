@@ -261,9 +261,10 @@ queries are untouched.
   a desktop window the `<texture>` showing the view then repaints only
   those rectangles too (`damagePx` in the stats); an Android window
   redraws whole whatever changed. A
-  camera move, a size, tint or params write, more than 64 sprites
-  written at once, or damage over half the view re-renders the view in
-  full, and so does every write to a layer with `cull: false`. A view
+  camera move, a size, tint or params write, or damage over half the
+  view re-renders the view in full (a burst of writes too: the area
+  decides, not the count, and changes outside the view are free), and
+  so does every write to a layer with `cull: false`. A view
   whose draw reaches 65,536 vertex-instances (sprites times their
   vertices) renders in full once more, at its first change, while the
   submission budget measures it.

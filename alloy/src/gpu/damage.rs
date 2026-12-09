@@ -26,7 +26,10 @@ pub const MAX_DAMAGE_RECTS: usize = 4;
 
 /// The share of an owner's area above which its damage renders in full: a
 /// pass without a clear loads the whole surface on a tiled GPU, so a mostly
-/// damaged owner gains nothing from the partial path.
+/// damaged owner gains nothing from the partial path. The raster thread
+/// applies it to an owner's damage, and `ListDamage::dirt` applies it early
+/// as a draw list's rectangles accumulate, so a bulk change stops
+/// projecting once it is decided.
 pub const DAMAGE_FULL_RATIO: f64 = 0.5;
 
 /// Pixels a projected box grows by on every side: the rasterization edge,
@@ -39,12 +42,6 @@ pub const DAMAGE_EDGE_PX: f64 = 1.0;
 /// few ulps off, which outward rounding alone would grow by a whole pixel.
 /// Far below the `DAMAGE_EDGE_PX` margin, so it never loses a fragment.
 pub const DAMAGE_ROUND_EPS_PX: f64 = 1e-3;
-
-/// The most slots one refresh of a draw list derives its damage from;
-/// past it the refresh is a bulk change and renders in full. It bounds the
-/// per-frame box maths (two projections per slot) of a churn, where the
-/// rectangles would collapse to one bounding rectangle anyway.
-pub const MAX_DAMAGE_SLOTS: usize = 64;
 
 /// A rectangle of a target's pixels, in its image space (see the module
 /// doc). Empty when either side is 0.
@@ -287,8 +284,9 @@ pub struct ListDamage<'a> {
   pub boxes: &'a [f32],
   /// The box a slot had at the last point, when the box column's mirror
   /// marked it since then (it was overwritten); None for a slot it did not
-  /// mark, whose box now is its box at the point. Asked for the slots under
-  /// consideration only, at most `MAX_DAMAGE_SLOTS` of them.
+  /// mark, whose box now is its box at the point. Asked for every slot
+  /// under consideration, so it must be cheap (the box column's mirror
+  /// answers from a bitset and an index).
   pub old_box: &'a dyn Fn(u32) -> Option<CellBox>,
   /// The pixels the screen reach is measured in.
   pub viewport: [f32; 2],
@@ -308,8 +306,14 @@ impl ListDamage<'_> {
   ///
   /// Full when no rectangle can be trusted: the list does not cull, has
   /// no view, is stale or was never built, the target's size is unknown,
-  /// more than `MAX_DAMAGE_SLOTS` slots are to consider (counted before
-  /// anything is allocated), or a box projects without bound.
+  /// a box projects without bound, or the rectangles cover more than
+  /// `DAMAGE_FULL_RATIO` of the target, decided as they accumulate (the
+  /// raster's own verdict, reached early: a bulk change stops projecting).
+  /// Only a slot whose box before or after the point reaches the view
+  /// (`OrderView::reaches`, the cull's own test, so the damage set and the
+  /// drawn set agree by construction) is projected. A touched slot costs
+  /// two plane tests, and two projections when the view shows it, until
+  /// the damage covers half the target.
   pub fn dirt(&self) -> TargetDirt {
     let (Some(index), Some(view), false, Some(built), Some(target)) =
       (self.index, self.view, self.stale, self.built, self.target)
@@ -319,13 +323,12 @@ impl ListDamage<'_> {
     // The slots to consider: the touched ones below the smaller
     // population, and every slot from there to the larger one (inside both
     // populations, or added or removed by a population change). `touched`
-    // is ascending and unique, so the union is counted, not collected.
+    // is ascending and unique, so the union is walked, not collected.
     let (low, reach) = (built.min(self.population), built.max(self.population));
     let below = self.touched.partition_point(|&s| (s as usize) < low);
-    if below + (reach - low) > MAX_DAMAGE_SLOTS {
-      return TargetDirt::Full;
-    }
     let slots = self.touched[..below].iter().map(|&s| s as usize).chain(low..reach);
+    let planes = view.planes();
+    let shows = |b: &CellBox| !b.is_empty() && view.reaches(&planes, &b.bounds, b.px, self.viewport);
     let mut rects = DamageRects::new();
     for s in slots {
       let before = match (s < built, (self.old_box)(s as u32)) {
@@ -334,10 +337,23 @@ impl ListDamage<'_> {
         (true, None) => index.read(self.boxes, s),
       };
       let after = if s < self.population { index.read(self.boxes, s) } else { CellBox::EMPTY };
+      // The cull's own test: a box that does not reach the view was not
+      // drawn before, or is not drawn now, and leaves no pixels to repaint.
+      if !shows(&before) && !shows(&after) {
+        continue;
+      }
       for b in [before, after] {
         match project_box(view, &b, self.viewport, target) {
           BoxDamage::Outside => {}
-          BoxDamage::Rect(r) => rects.add(r),
+          BoxDamage::Rect(r) => {
+            rects.add(r);
+            // `add` only grows the area (merges and the collapse take
+            // bounding rectangles), and `project_box` cuts to the target:
+            // past half the target now is past it at the end.
+            if rects.covers(target[0] as u32, target[1] as u32) {
+              return TargetDirt::Full;
+            }
+          }
           BoxDamage::Unbounded => return TargetDirt::Full,
         }
       }

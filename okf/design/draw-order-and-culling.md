@@ -281,16 +281,19 @@ set changes only its own box.
 
 It renders in full whenever no rectangle can be trusted: a change of
 the view, the viewport, or the list's sort key or direction, a list that
-does not cull (no boxes: `cull: false`, or an ordered list alone), more
-than 64 touched
-slots, a box with a corner at or behind the eye, rectangles over half
-the target, a multisampled target, a pass without its wipe program, any
+does not cull (no boxes: `cull: false`, or an ordered list alone), a box
+with a corner at or behind the eye, rectangles over half the target, a
+multisampled target, a pass without its wipe program, any
 dirtying that is not the list's own write (a params write, an entry
 change, a re-rendered source), and once, at its first change, a target
 holding a draw over the slicing floor (65,536 vertex-instances) that the
 submission budget has not measured yet, so the full render measures it. Rectangles merge where they meet and collapse to their bounding
-rectangle past 4. A list on a sub-target and a parent with tiles take the
-same model ([gpu-target-damage-draw-lists](../done/gpu-target-damage-draw-lists.md)).
+rectangle past 4. The half-target rule carries a bulk change: no count
+of touched slots decides it. It is decided while the rectangles are
+derived, so a bulk change stops projecting once its damage covers half
+the target. A touched slot the view shows neither before nor after (the
+cull's own test) costs a plane test and no projection. A list on a
+sub-target and a parent with tiles take the same model ([gpu-target-damage-draw-lists](../done/gpu-target-damage-draw-lists.md)).
 
 The window follows the target. The content change the frame takes
 carries the same dirt, and a texture node showing the target damages the
@@ -344,7 +347,8 @@ Two contracts carry it, and nothing checks either:
   `damagedPixels` in `/gpu`).
 
 Rejected: a coarse cell grid to merge rectangles into. A ring-shaped
-reveal is a few hundred writes, past the slot cap and full anyway, and
+reveal is a few hundred writes around the view whose collapsed
+rectangle covers over half the target, so full anyway, and
 four merged rectangles cover a sparse write.
 
 ## Known limits and open items

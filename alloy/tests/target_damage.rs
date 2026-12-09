@@ -15,8 +15,9 @@
 //!    would miss it.
 //! 3. Two rebuild points before one render: both changes appear.
 //! 4. The fallbacks, each a full render: the first render, a params write
-//!    beside a record write, a view change, a bulk write, damage over the
-//!    full ratio, a multisampled target, a resize, a re-rendered source.
+//!    beside a record write, a view change, a bulk write over half the
+//!    target (packed into a corner, the same write is damage), damage over
+//!    the full ratio, a multisampled target, a resize, a re-rendered source.
 //! 5. Depth: damage wipes depth to the far plane, so depth-tested sprites
 //!    come out as in a full render.
 //! 6. Sub-targets: a list on a tile at an origin whose x and y differ (its
@@ -103,11 +104,17 @@ const RANDOM_WRITES: usize = 3;
 const RANDOM_MAX_SIZE: f32 = 30.0;
 const RANDOM_KEYS: f32 = 6.0;
 
-// The sprites of the bulk-write fallback: one more than a list derives
-// damage from, laid out on a grid of `BULK_PITCH` world units.
-const BULK: usize = alloy::MAX_DAMAGE_SLOTS + 6;
+// The sprites of the bulk writes: a square grid of `BULK_COLUMNS` columns,
+// every sprite moved at once.
+const BULK: usize = 100;
 const BULK_COLUMNS: usize = 10;
+// The spread grid's pitch in world units: its sprites span about 115 x 115
+// of the W x H target, so the moved sprites' bounding rectangle covers more
+// than half of it and the write renders in full.
 const BULK_PITCH: f32 = 12.0;
+// The compact grid's pitch: the same sprites packed into a corner, about
+// 52 x 52, well under half the target, so the write is a damage render.
+const BULK_COMPACT_PITCH: f32 = 5.0;
 
 // The multisampled fallback's sample count.
 const MSAA_SAMPLES: u32 = 4;
@@ -630,22 +637,29 @@ fn scenario_fallbacks(run: &mut Run, rig: &Rig) {
   run.step(t, "fallbacks: move after the resize");
   run.expect(t, f, Render::Damage(None), "fallbacks: a move at the new size is damage");
 
-  // A bulk write: every sprite of a big population moves at once.
-  let bulk_target = draw_target(ctx, CLEAR, 1, alloy::DepthStorage::None, "bulk");
-  let grid = |shift: f32| -> Vec<[f32; RECORD_FLOATS]> {
+  // A bulk write: every sprite of a big population moves at once. Spread
+  // over the target, its damage covers more than half and renders in
+  // full; packed into a corner, the same write is a damage render.
+  let grid = |pitch: f32, shift: f32| -> Vec<[f32; RECORD_FLOATS]> {
     (0..BULK)
       .map(|i| {
         let (col, row) = ((i % BULK_COLUMNS) as f32, (i / BULK_COLUMNS) as f32);
-        sprite(6.0 + col * BULK_PITCH + shift, 6.0 + row * BULK_PITCH, 4.0, 4.0, WHITE, 1.0, 1.0)
+        sprite(6.0 + col * pitch + shift, 6.0 + row * pitch, 4.0, 4.0, WHITE, 1.0, 1.0)
       })
       .collect()
   };
-  let bulk = List::new(ctx, rig, bulk_target, rig.blended, &grid(0.0), W as f32, H as f32);
-  run.step(bulk_target, "bulk: first render");
-  let b = facts(ctx, bulk_target);
-  ctx.write_gpu_buffer(bulk.buffer, &bytes(&grid(1.0).concat()), 0).expect("bulk write");
-  run.step(bulk_target, "bulk: every sprite moved");
-  run.expect(bulk_target, b, Render::Full, "fallbacks: more than MAX_DAMAGE_SLOTS writes are full");
+  for (pitch, label, want, what) in [
+    (BULK_PITCH, "bulk", Render::Full, "fallbacks: a bulk write over half the target is full"),
+    (BULK_COMPACT_PITCH, "compact bulk", Render::Damage(None), "fallbacks: a compact bulk write is damage"),
+  ] {
+    let bulk_target = draw_target(ctx, CLEAR, 1, alloy::DepthStorage::None, label);
+    let bulk = List::new(ctx, rig, bulk_target, rig.blended, &grid(pitch, 0.0), W as f32, H as f32);
+    run.step(bulk_target, &format!("{label}: first render"));
+    let b = facts(ctx, bulk_target);
+    ctx.write_gpu_buffer(bulk.buffer, &bytes(&grid(pitch, 1.0).concat()), 0).expect("bulk write");
+    run.step(bulk_target, &format!("{label}: every sprite moved"));
+    run.expect(bulk_target, b, want, what);
+  }
 
   // A multisampled target.
   let msaa = draw_target(ctx, CLEAR, MSAA_SAMPLES, alloy::DepthStorage::None, "msaa");

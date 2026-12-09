@@ -25,7 +25,7 @@ pub(crate) mod vocab;
 
 #[cfg(test)]
 pub use damage::{project_box, BoxDamage, MAX_DAMAGE_RECTS};
-pub use damage::{DamageRects, ListDamage, PxRect, TargetDirt, DAMAGE_EDGE_PX, MAX_DAMAGE_SLOTS};
+pub use damage::{DamageRects, ListDamage, PxRect, TargetDirt, DAMAGE_EDGE_PX};
 pub use dirt::{Dirt, DirtySet};
 pub use draw_list::{gather_list, CellIndex, DrawList, ListChange, ListOrder};
 // The glyph vocabulary is anvil's, re-exported under its former path.

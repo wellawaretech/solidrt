@@ -2,7 +2,7 @@ use crate::context::Mirror;
 use crate::gpu::DirtySet;
 use crate::gpu::{
   project_box, BoxDamage, CellBox, CellIndex, DamageRects, ListDamage, OrderView, PxRect, RecordExtent, TargetDirt,
-  CELL_BOX_FLOATS, MAX_DAMAGE_RECTS, MAX_DAMAGE_SLOTS,
+  CELL_BOX_FLOATS, MAX_DAMAGE_RECTS,
 };
 use crate::spatial::Lattice;
 
@@ -401,19 +401,70 @@ fn every_fallback_derives_full_dirt() {
   assert_eq!(stale.dirt(), TargetDirt::Full, "a stale list");
   let first = Case { built: None, ..Case::new(&boxes) };
   assert_eq!(first.dirt(), TargetDirt::Full, "the first build");
-  // One slot past the bulk cap.
-  let many: Vec<CellBox> = (0..=MAX_DAMAGE_SLOTS).map(|i| rect_box(i as f32, 0.0, i as f32 + 1.0, 1.0, 0.0)).collect();
-  let mut bulk = Case::new(&many);
-  bulk.touched = (0..many.len() as u32).collect();
-  assert_eq!(bulk.dirt(), TargetDirt::Full, "more than MAX_DAMAGE_SLOTS slots");
-  bulk.touched.pop();
-  assert!(matches!(bulk.dirt(), TargetDirt::Rects(_)), "MAX_DAMAGE_SLOTS slots still derive rectangles");
   // A box at the eye under a perspective view.
   let near = CellBox { bounds: [-1.0, -1.0, -10.0, 1.0, 1.0, 5.0], px: 0.0 };
   let mut eye = Case::new(&[near]);
   eye.view = perspective();
   eye.touched = vec![0];
   assert_eq!(eye.dirt(), TargetDirt::Full, "a box without a bound");
+}
+
+// The touched slots of the compact bulk cases: a couple of hundred, so
+// they show that a count of slots alone never makes a change full.
+const BULK_SLOTS: usize = 200;
+
+// The columns the compact bulk set lays its unit boxes out in.
+const BULK_COLUMNS: usize = 20;
+
+// Where a set is moved to lie wholly off the `SIDE` view.
+const OFF_VIEW: f32 = 300.0;
+
+// `BULK_SLOTS` unit boxes in rows of `BULK_COLUMNS` from (x, y): a compact
+// patch, well under half the view.
+fn compact(x: f32, y: f32) -> Vec<CellBox> {
+  (0..BULK_SLOTS)
+    .map(|i| {
+      let (cx, cy) = (x + (i % BULK_COLUMNS) as f32, y + (i / BULK_COLUMNS) as f32);
+      rect_box(cx, cy, cx + 1.0, cy + 1.0, 0.0)
+    })
+    .collect()
+}
+
+// Unit boxes at the corners and the center of the `SIDE` square at
+// (x, y): more than `MAX_DAMAGE_RECTS` rectangles apart, so they collapse
+// to a bounding rectangle over the whole square.
+fn spread(x: f32, y: f32) -> Vec<CellBox> {
+  let far = SIDE - 1.0;
+  let mid = SIDE / 2.0;
+  [(0.0, 0.0), (far, 0.0), (0.0, far), (far, far), (mid, mid)]
+    .iter()
+    .map(|&(cx, cy)| rect_box(x + cx, y + cy, x + cx + 1.0, y + cy + 1.0, 0.0))
+    .collect()
+}
+
+fn all_touched(boxes: &[CellBox]) -> Case {
+  let mut case = Case::new(boxes);
+  case.touched = (0..boxes.len() as u32).collect();
+  case
+}
+
+#[test]
+fn bulk_damage_is_full_when_it_covers_half_the_view_not_by_count() {
+  let seen = compact(10.0, 10.0);
+  assert!(seen.len() > MAX_DAMAGE_RECTS, "the compact set collapses to a bounding rectangle");
+  assert!(matches!(all_touched(&seen).dirt(), TargetDirt::Rects(_)), "many slots in a compact patch derive rectangles");
+  let unseen = compact(OFF_VIEW, OFF_VIEW);
+  let mixed = all_touched(&[seen, unseen].concat());
+  assert!(matches!(mixed.dirt(), TargetDirt::Rects(_)), "as many slots again off the view still derive rectangles");
+  let wide = spread(0.0, 0.0);
+  assert!(wide.len() > MAX_DAMAGE_RECTS);
+  assert_eq!(all_touched(&wide).dirt(), TargetDirt::Full, "a few slots spread over the view cover more than half");
+  let away = spread(OFF_VIEW, OFF_VIEW);
+  assert_eq!(
+    all_touched(&away).dirt(),
+    TargetDirt::Rects(Vec::new()),
+    "the same spread wholly off the view damages nothing"
+  );
 }
 
 // The previous `Mirror::write_bytes` loop, kept as the reference the

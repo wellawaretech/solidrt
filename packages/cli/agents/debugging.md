@@ -271,9 +271,10 @@ when exactly one client is connected.
   before and after the write, projected into the target (merged where
   they touch, at most 4, past that their bounding rectangle); everything
   else renders in full: a camera move, a params write, a layer drawn
-  without `cull`, a multisampled target, damage over half the target, a
-  write touching more than 64 records, and once, the first time it
-  changes, a target holding a draw of 65,536 vertex-instances or more
+  without `cull`, a multisampled target, damage over half the target
+  (a burst of writes spread over the view collapses to a bounding
+  rectangle and lands here; records the view does not show are free),
+  and once, the first time it changes, a target holding a draw of 65,536 vertex-instances or more
   that the submission budget has not measured yet (the full render
   measures it). So a sparse write that grows `fullRenders` pays the
   whole target, and a damage render's `damagedPixels` delta should be

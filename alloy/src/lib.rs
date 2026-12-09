@@ -61,7 +61,7 @@ pub use gpu::{
   CELL_BOX_FLOATS, INDEX_NONE, MAX_BUFFERS, RUN_RAMP_SAMPLES,
 };
 pub use gpu::{CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
-pub use gpu::{PxRect, DAMAGE_EDGE_PX, MAX_DAMAGE_SLOTS};
+pub use gpu::{PxRect, DAMAGE_EDGE_PX};
 pub use input::InputState;
 pub use logging::install_logger;
 pub use mode::Mode;

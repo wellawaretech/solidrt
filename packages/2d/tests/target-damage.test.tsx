@@ -143,8 +143,8 @@ function rig(kind: Kind, label: string, specs: ViewSpec[], oversample = 1): Rig 
   return r
 }
 
-async function mountRig(app: TestApp, build: () => Rig): Promise<Rig> {
-  let r!: Rig
+async function mountRig<R extends Rig>(app: TestApp, build: () => R): Promise<R> {
+  let r!: R
   await app.mount(() => {
     r = build()
     return (
@@ -307,6 +307,131 @@ for (let kind of ["sprites", "records"] as const) {
       expect(d).toBeGreaterThan(0)
       expect(d).toBeLessThan(VIEW * VIEW * SPARSE_SHARE)
     }
+  })
+}
+
+// A burst: many sprites written in one frame. Whether a view renders in
+// full is decided by the area of its damage, never by a count of written
+// sprites: damage over the DAMAGE_FULL_RATIO half of a view
+// (alloy/src/gpu/damage.rs) renders it in full, and sprites it does not
+// show cost it nothing. Each burst rig has three dense patches of
+// BURST_SIDE x BURST_SIDE sprites, one in view A, one in view B, one that
+// neither view shows, whole cells apart, and a spread of SPREAD_SPOTS
+// sprites over view A; a write nudges every sprite of the listed groups.
+// The patch side: BURST_SIDE * BURST_SIDE sprites, well above the four
+// rectangles a view's damage holds (MAX_DAMAGE_RECTS), so a whole patch's
+// damage collapses to its bounding rectangle, which stays compact.
+const BURST_SIDE = 9
+// The patch grid: BURST_SPRITE wide sprites BURST_PITCH apart, a patch
+// about 70 view pixels on a side, well under half of a VIEW x VIEW view.
+const BURST_PITCH = 8
+const BURST_SPRITE = 4
+// How far a burst write moves a sprite right, view pixels.
+const BURST_NUDGE = 2
+// The world origin of each patch: A at the default camera's corner, B and
+// the unseen patch BURST_FAR away (many CELL cells past VIEW), each at
+// BURST_INSET from its corner.
+const BURST_INSET = 16
+const BURST_FAR = 1024
+const PATCH_A = 0
+const PATCH_B = 1
+const PATCH_UNSEEN = 2
+// The spread group, after the patches.
+const SPREAD = 3
+const BURST_ORIGINS: [number, number][] = [
+  [BURST_INSET, BURST_INSET],
+  [BURST_FAR + BURST_INSET, BURST_INSET],
+  [BURST_INSET, BURST_FAR + BURST_INSET],
+]
+// The spread's inset from view A's edges, view pixels: inside the view
+// with room for the nudge, and clear of patch A (at BURST_INSET).
+const SPREAD_INSET = 4
+// The spread: a sprite at each corner of what view A shows and one at its
+// center. More than MAX_DAMAGE_RECTS rectangles apart, so they collapse to
+// a bounding rectangle over nearly all of view A: more than half of it.
+const SPREAD_FAR = VIEW - SPREAD_INSET - BURST_SPRITE - BURST_NUDGE
+const SPREAD_SPOTS: [number, number][] = [
+  [SPREAD_INSET, SPREAD_INSET],
+  [SPREAD_FAR, SPREAD_INSET],
+  [SPREAD_INSET, SPREAD_FAR],
+  [SPREAD_FAR, SPREAD_FAR],
+  [VIEW / 2, VIEW / 2],
+]
+// View B's camera: the top-left corner of the world it shows (pivot 0), so
+// it sees patch B and nothing of A, the spread or the unseen patch.
+const BURST_B: CameraUpdate = { x: BURST_FAR, y: 0 }
+
+// A sprite of a burst group and the x it was added at.
+type Placed = { sprite: Sprite; x: number }
+
+// A burst rig: a culled layer of `kind` and its `cull: false` twin, each
+// with views A and B, labelled as `rig` labels them; `groups[k][g]` are
+// layer k's sprites of group g (a patch, row by row, or the spread).
+type BurstRig = Rig & { groups: Placed[][][] }
+
+function burstRig(kind: Kind, label: string): BurstRig {
+  let atlas = createAtlas(ATLAS, { label: label + "-atlas" })
+  let specs: ViewSpec[] = [{ width: VIEW, height: VIEW }, { width: VIEW, height: VIEW, camera: BURST_B }]
+  let r: BurstRig = { label, kind, views: [], layers: [], sprites: [], groups: [] }
+  for (let [k, cull] of [[0, { cellSize: CELL }], [1, false]] as const) {
+    let opts = { capacity: BURST_ORIGINS.length * BURST_SIDE * BURST_SIDE + SPREAD_SPOTS.length, label: `${label}-${k}`, cull }
+    let layer = kind === "sprites" ? createSpriteLayer([atlas], opts) : createRecordLayer([atlas], opts)
+    r.layers.push(layer)
+    r.views.push(specs.map((spec, v) => layer.createView({ ...spec, clearColor: [0, 0, 0, 0], label: `${label}-${k}-${v}` })))
+    let place = (x: number, y: number, i: number, j: number): Placed => ({
+      sprite: addSprite(layer, { x, y, w: BURST_SPRITE, h: BURST_SPRITE, tint: tint(i, j) }),
+      x,
+    })
+    let groups = BURST_ORIGINS.map(([x0, y0]) => {
+      let patch: Placed[] = []
+      for (let j = 0; j < BURST_SIDE; j++) {
+        for (let i = 0; i < BURST_SIDE; i++) patch.push(place(x0 + i * BURST_PITCH, y0 + j * BURST_PITCH, i, j))
+      }
+      return patch
+    })
+    groups.push(SPREAD_SPOTS.map(([x, y], i) => place(x, y, i, 0)))
+    r.groups.push(groups)
+  }
+  return r
+}
+
+// What a burst frame does to a culled view's target.
+type BurstRender = "damage" | "full" | "none"
+
+// Nudge every sprite of each listed group on both layers in one frame, and
+// expect view A and view B to render as `expected` says; every culled view
+// then matches its twin.
+async function burstStep(app: TestApp, r: BurstRig, groups: number[], expected: [BurstRender, BurstRender]): Promise<void> {
+  let before = expected.map((_, v) => facts(app, culledLabel(r, v)))
+  for (let layerGroups of r.groups) {
+    for (let g of groups) {
+      for (let { sprite, x } of layerGroups[g]!) setSprite(sprite, { x: x + BURST_NUDGE, tint: WHITE })
+    }
+  }
+  await app.frame()
+  expected.forEach((render, v) => {
+    let after = facts(app, culledLabel(r, v))
+    expect(after.damageRenders).toBe(before[v]!.damageRenders + (render === "damage" ? 1 : 0))
+    expect(after.fullRenders).toBe(before[v]!.fullRenders + (render === "full" ? 1 : 0))
+  })
+  matchesTwin(r)
+}
+
+for (let kind of ["sprites", "records"] as const) {
+  let what = kind === "sprites" ? "sprite" : "record"
+  test(`a compact burst of ${what} writes beside writes no view shows is a damage render`, async app => {
+    let r = await mountRig(app, () => burstRig(kind, `${kind}-burst-unseen`))
+    await burstStep(app, r, [PATCH_A, PATCH_UNSEEN], ["damage", "none"])
+  })
+
+  test(`compact bursts of ${what} writes in two views are a damage render of each`, async app => {
+    let r = await mountRig(app, () => burstRig(kind, `${kind}-burst-split`))
+    await burstStep(app, r, [PATCH_A, PATCH_B], ["damage", "damage"])
+  })
+
+  test(`${what} writes spread over half a view render it in full`, async app => {
+    let r = await mountRig(app, () => burstRig(kind, `${kind}-burst-spread`))
+    await burstStep(app, r, [SPREAD], ["full", "none"])
   })
 }
 
