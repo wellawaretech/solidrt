@@ -345,7 +345,7 @@ fn backdrop_below_tracks_glass_in_the_subtree() {
 
   // Removing the panel's subtree clears the answer up the chain; putting it
   // back restores it (a re-insert invalidates the same way).
-  tree.detach_node(2, 3);
+  tree.detach_node(2, 3).expect("detach");
   assert!(!backdrop_below(&tree, 1));
   tree.insert_node(2, 3, None).expect("re-insert");
   assert!(backdrop_below(&tree, 1));

@@ -11,7 +11,7 @@ use alloy::rendertree::text::glyphs::Hint;
 use alloy::rendertree::text::layout::{Run, RunMetrics, Wrap};
 use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, PreparedRun, RunStyle};
 use alloy::rendertree::{
-  AnimValue, Damage, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Rect, RenderTree, Text, Window,
+  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Rect, RenderTree, Text,
 };
 use alloy::AlloyCommand;
 use ore::cursor::{CursorFrame, CursorImage};
@@ -388,18 +388,18 @@ impl ModuleDef for RenderTreeModule {
   }
 }
 
-fn create_root(ctx: Ctx<'_>, id: u64) {
+fn create_root(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<()> {
   let s = state(&ctx);
-  let mut tree = s.tree.borrow_mut();
-  tree.create_node(id, Window::default().with_layout());
-  tree.root = Some(id);
+  s.tree.borrow_mut().create_root(id).map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
+  Ok(())
 }
 
-fn set_root(ctx: Ctx<'_>, id: u64) {
+fn set_root(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<()> {
   let s = state(&ctx);
-  s.tree.borrow_mut().set_root(id);
+  s.tree.borrow_mut().set_root(id).map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
+  Ok(())
 }
 
 fn create_node(ctx: Ctx<'_>, id: u64, kind: String) -> rquickjs::Result<()> {
@@ -407,21 +407,23 @@ fn create_node(ctx: Ctx<'_>, id: u64, kind: String) -> rquickjs::Result<()> {
     return Err(rquickjs::Exception::throw_message(&ctx, &format!("Unknown node kind: <{kind}>")));
   };
   let s = state(&ctx);
-  s.tree.borrow_mut().create_node(id, element);
+  s.tree.borrow_mut().try_create_node(id, element).map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
   Ok(())
 }
 
-fn detach_node(ctx: Ctx<'_>, parent_id: u64, node_id: u64) {
+fn detach_node(ctx: Ctx<'_>, parent_id: u64, node_id: u64) -> rquickjs::Result<()> {
   let s = state(&ctx);
-  s.tree.borrow_mut().detach_node(parent_id, node_id);
+  s.tree.borrow_mut().detach_node(parent_id, node_id).map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
+  Ok(())
 }
 
-fn destroy_node(ctx: Ctx<'_>, node_id: u64) {
+fn destroy_node(ctx: Ctx<'_>, node_id: u64) -> rquickjs::Result<()> {
   let s = state(&ctx);
-  s.tree.borrow_mut().destroy_node(node_id);
+  s.tree.borrow_mut().destroy_node(node_id).map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
+  Ok(())
 }
 
 fn insert_node(ctx: Ctx<'_>, parent_id: u64, node_id: u64, anchor_id: OptArg<u64>) -> rquickjs::Result<()> {
@@ -510,10 +512,11 @@ fn set_event_interest(ctx: Ctx<'_>, node_id: u64, bits: u32) -> rquickjs::Result
       &format!("setEventInterest: unknown bits 0x{:x}", bits & !EventInterest::KNOWN),
     ));
   }
-  state(&ctx).tree.borrow_mut().edit(node_id, |el| {
-    el.set_event_interest(EventInterest(bits));
-    Damage::None
-  });
+  state(&ctx)
+    .tree
+    .borrow_mut()
+    .set_event_interest(node_id, EventInterest(bits))
+    .map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   Ok(())
 }
 

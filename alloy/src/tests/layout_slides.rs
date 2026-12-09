@@ -126,7 +126,7 @@ fn assert_near(got: f32, want: f32) {
 fn removing_a_row_slides_the_rows_below_up() {
   let (mut tree, platform, alloy) = shown();
   assert_eq!(solved_y(&tree, 3), 50.0);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
   assert_eq!((solved_y(&tree, 3), solved_y(&tree, 4)), (0.0, 50.0));
@@ -171,7 +171,7 @@ fn inserting_a_row_slides_the_rows_below_apart_and_never_the_new_one() {
 #[test]
 fn a_reorder_slides_every_moved_row() {
   let (mut tree, platform, alloy) = shown();
-  tree.detach_node(1, 4);
+  tree.detach_node(1, 4).expect("detach");
   tree.insert_node(1, 4, Some(2)).expect("re-insert first");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
@@ -192,7 +192,7 @@ fn a_node_never_painted_snaps() {
   tree.set_transition_now(0.0);
   layout(&mut tree, &platform, &alloy);
   // Laid out, never shown: the remove reflows rows 3 and 4 without a slide.
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   layout(&mut tree, &platform, &alloy);
   assert_eq!(painted_y(&tree, 3), 0.0);
   assert!(!sliding(&tree, 3));
@@ -207,7 +207,7 @@ fn a_reparent_snaps_and_anchors_under_the_new_parent() {
   tree.create_node(6, attached());
   size(&mut tree, 6, 400.0, 100.0);
   tree.insert_node(1, 6, None).expect("insert container");
-  tree.detach_node(1, 4);
+  tree.detach_node(1, 4).expect("detach");
   tree.insert_node(6, 4, None).expect("move into the container");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
@@ -258,7 +258,7 @@ fn hiding_and_showing_never_slide_from_the_empty_box() {
 #[test]
 fn a_reflow_mid_slide_retargets_from_the_painted_point() {
   let (mut tree, platform, alloy) = shown();
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
   tree.set_transition_now(1050.0);
@@ -281,7 +281,7 @@ fn a_reflow_mid_slide_retargets_from_the_painted_point() {
 #[test]
 fn clearing_the_declaration_snaps_to_the_solved_box() {
   let (mut tree, platform, alloy) = shown();
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
   tree.set_transition_now(1050.0);
@@ -308,7 +308,7 @@ fn a_delayed_slide_holds_at_the_old_box_until_due() {
       Damage::None
     });
   }
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
   tree.set_transition_now(1040.0);
@@ -337,7 +337,7 @@ fn an_exiting_row_keeps_its_box_while_the_rows_below_slide() {
     Damage::None
   });
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   assert!(tree.node(2).lifecycle.exiting);
   layout(&mut tree, &platform, &alloy);
   assert_eq!(painted_y(&tree, 2), 0.0);
@@ -353,7 +353,7 @@ fn an_exiting_row_keeps_its_box_while_the_rows_below_slide() {
 #[test]
 fn hit_testing_follows_the_painted_position() {
   let (mut tree, platform, alloy) = shown();
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
   let hit =
@@ -370,7 +370,7 @@ fn hit_testing_follows_the_painted_position() {
 #[test]
 fn the_snapshot_reports_the_painted_position() {
   let (mut tree, platform, alloy) = shown();
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1000.0);
   layout(&mut tree, &platform, &alloy);
   let node = tree.snapshot_from(Some(3), Some(0)).expect("row 3");

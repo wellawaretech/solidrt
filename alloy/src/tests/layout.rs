@@ -410,7 +410,7 @@ fn span_insert_and_detach_invalidate_the_text_layout() {
 
   layout(&mut tree, &platform, &alloy);
   assert!(cached(&tree));
-  tree.detach_node(2, 3);
+  tree.detach_node(2, 3).expect("detach");
   assert!(!cached(&tree));
 }
 
@@ -455,8 +455,8 @@ fn exiting_row_pops_out_of_the_column() {
   assert_eq!(tree.node(3).layout_data().location().y, 100.0);
 
   tree.set_transition_now(0.0);
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.try_node(2).is_some(), "exiting");
   layout(&mut tree, &platform, &alloy);
   assert_eq!(tree.node(3).layout_data().location().y, 0.0, "the sibling moves up at once");

@@ -1490,7 +1490,7 @@ fn budget_destroyed_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec
   let got = counts(&paint(&mut tree, &platform, ctx));
   case.expect(got == (n - 1, 0, 1, n - 1), || format!("the crossing: {got:?}"));
   let destroyed = 1;
-  tree.delete_node(CONTAINER, tile_id(destroyed));
+  tree.delete_node(CONTAINER, tile_id(destroyed)).expect("delete");
   let ids: Vec<u64> = (0..tiles as u64).filter(|&i| i != destroyed).map(tile_boundary_id).collect();
   let left = n - 1;
   for (k, tile) in (2..tiles as u64).enumerate() {

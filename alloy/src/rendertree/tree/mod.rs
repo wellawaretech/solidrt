@@ -173,14 +173,45 @@ impl RenderTree {
     self.revision = self.revision.wrapping_add(1);
   }
 
-  pub fn create_node(&mut self, id: u64, element: Element) -> u64 {
+  // Errs for an id the tree does not hold: the entries a script reaches
+  // with an id (insert, detach, destroy, a property write) refuse a freed or
+  // never-created node with a script error instead of a process abort. The
+  // message is built on the miss only, off the hot path.
+  fn known(&self, id: u64) -> Result<(), String> {
     if self.nodes.contains_key(&id) {
-      panic!("duplicate node id {}", id);
+      Ok(())
+    } else {
+      Err(format!("Node {id} not found"))
+    }
+  }
+
+  /// Create a node with the given id. Errs, with the tree untouched, for an
+  /// id the tree already holds.
+  pub fn try_create_node(&mut self, id: u64, element: Element) -> Result<(), String> {
+    if self.nodes.contains_key(&id) {
+      return Err(format!("Duplicate node id {id}"));
     }
     self.nodes.insert(id, element);
     self.reconcile_texture_referencer(id);
     self.bump_revision();
+    Ok(())
+  }
+
+  /// `try_create_node` for callers whose ids are unique by construction:
+  /// panics on a duplicate.
+  pub fn create_node(&mut self, id: u64, element: Element) -> u64 {
+    if let Err(msg) = self.try_create_node(id, element) {
+      panic!("{msg}");
+    }
     id
+  }
+
+  /// Create a window node with the given id and make it the root (creating
+  /// a window takes the root over; `set_root` is the way back to another).
+  pub fn create_root(&mut self, id: u64) -> Result<(), String> {
+    self.try_create_node(id, crate::rendertree::Window::default().with_layout())?;
+    self.root = Some(id);
+    Ok(())
   }
 
   /// Make `id`, an existing window node, the root. Creating a window sets
@@ -189,14 +220,16 @@ impl RenderTree {
   /// without recreating it, same node and subtree. Layout reads the window
   /// size from the platform each frame, so a re-rooted window needs nothing
   /// else; the paint invalidation and revision bump force a fresh frame.
-  pub fn set_root(&mut self, id: u64) {
-    if self.root == Some(id) || !self.nodes.contains_key(&id) {
-      return;
+  pub fn set_root(&mut self, id: u64) -> Result<(), String> {
+    self.known(id)?;
+    if self.root == Some(id) {
+      return Ok(());
     }
     self.root = Some(id);
     self.damage_all();
     self.invalidate_paint(id);
     self.bump_revision();
+    Ok(())
   }
 
   /// Insert `node_id` under `parent_id` (before `anchor_id`, else last). Refused,
@@ -204,15 +237,18 @@ impl RenderTree {
   /// parent: a detached subtree must stay entirely detached so a detached
   /// node's inherited position and size resolve to a single laid-out ancestor.
   /// The message names the kinds as JSX tags, since that is where the mistake
-  /// is made.
+  /// is made. An unknown node or parent (a freed id) is refused the same
+  /// way, so a renderer bug surfaces as a script error, not a process abort.
   pub fn insert_node(&mut self, parent_id: u64, node_id: u64, anchor_id: Option<u64>) -> Result<(), String> {
-    let child_has_layout = self.node(node_id).has_layout();
-    let child_is_span = matches!(self.node(node_id).kind, ElementKind::Span(_));
-    if child_has_layout && !self.node(parent_id).has_layout() {
+    let child = self.try_node(node_id).ok_or_else(|| format!("Node {node_id} not found"))?;
+    let parent = self.try_node(parent_id).ok_or_else(|| format!("Node {parent_id} not found"))?;
+    let child_has_layout = child.has_layout();
+    let child_is_span = matches!(child.kind, ElementKind::Span(_));
+    if child_has_layout && !parent.has_layout() {
       return Err(format!(
         "<{}> cannot be a child of <d-{}>: a detached subtree must be entirely detached (d-* elements only)",
-        self.node(node_id).kind.name(),
-        self.node(parent_id).kind.name()
+        child.kind.name(),
+        parent.kind.name()
       ));
     }
 
@@ -305,12 +341,29 @@ impl RenderTree {
   /// painted at its last box. If the same tick re-inserts the node - a move
   /// - the exit is abandoned and the unlink happens then, so moves never
   /// play removal animations. The deferred destroy finding the node under an
-  /// exit root defers the free to the settle.
-  pub fn detach_node(&mut self, parent_id: u64, node_id: u64) {
+  /// exit root defers the free to the settle. A node detached inside a
+  /// running cascade rides it but is no longer its parent's
+  /// (`Lifecycle::removed`): the cascade's end unlinks it, and frees it only
+  /// if it was destroyed meanwhile.
+  ///
+  /// Errs, with the tree untouched, for an unknown node or parent.
+  pub fn detach_node(&mut self, parent_id: u64, node_id: u64) -> Result<(), String> {
+    self.known(parent_id)?;
+    // A detach names the child's actual parent, or it is refused with the
+    // tree untouched: unlinking from the wrong parent would clear the
+    // child's parent link while the real parent still lists it.
+    match self.try_node(node_id) {
+      None => return Err(format!("Node {node_id} not found")),
+      Some(el) if el.parent != Some(parent_id) => {
+        return Err(format!("Node {node_id} is not a child of node {parent_id}"));
+      }
+      Some(_) => {}
+    }
     if self.begin_exit(parent_id, node_id) {
-      return;
+      return Ok(());
     }
     self.detach_node_now(parent_id, node_id);
+    Ok(())
   }
 
   /// Takes `node_id` out of `parent_id`'s layout flow while it stays a
@@ -384,19 +437,25 @@ impl RenderTree {
   /// of one whose own removal reached the cascade in flight - is not freed
   /// yet: the destroy is remembered (`doomed`) and happens when the cascade
   /// settles, the root freeing its whole subtree. A doomed descendant whose
-  /// root turns out to be a move is freed at the abandon instead.
+  /// root turns out to be a move is freed at the abandon instead. A
+  /// descendant the renderer detached that still lingers for an exit is not
+  /// freed with the subtree (`delete_recursive`): the renderer keeps it for
+  /// a later insert until it destroys it itself.
   ///
   /// A node still linked under a frozen node (Element::frozen) changes
   /// nothing on screen: its parent is not noted and the revision moves only
   /// where the removal changes layout (`settle_walk`). One already unlinked
   /// (core's flow: the detach, then the end-of-tick destroy) moves the
   /// revision as ever, as a node's creation does.
-  pub fn destroy_node(&mut self, node_id: u64) {
+  ///
+  /// Errs for an unknown node (one already freed, or never created).
+  pub fn destroy_node(&mut self, node_id: u64) -> Result<(), String> {
+    self.known(node_id)?;
     if self.exit_root_of(node_id).is_some() {
       if let Some(el) = self.nodes.get_mut(&node_id) {
         el.lifecycle.doomed = true;
       }
-      return;
+      return Ok(());
     }
     let mut settled = false;
     if let Some(parent_id) = self.try_node(node_id).and_then(|n| n.parent) {
@@ -418,13 +477,14 @@ impl RenderTree {
     if !settled {
       self.bump_revision();
     }
+    Ok(())
   }
 
   /// Detach then destroy in one step. Retained for callers (and tests) that want
   /// the old remove-and-free semantics without the deferred sweep.
-  pub fn delete_node(&mut self, parent_id: u64, node_id: u64) {
-    self.detach_node(parent_id, node_id);
-    self.destroy_node(node_id);
+  pub fn delete_node(&mut self, parent_id: u64, node_id: u64) -> Result<(), String> {
+    self.detach_node(parent_id, node_id)?;
+    self.destroy_node(node_id)
   }
 
   /// A scoped property write: hands `f` the element, then completes the write
@@ -440,6 +500,17 @@ impl RenderTree {
     self.reconcile_slide(id);
     self.apply_damage(id, damage);
     self.sync_span_parent(id);
+  }
+
+  /// Which pointer deliveries `id`'s handlers want (`EventInterest`): pure
+  /// dispatch metadata, no damage. Errs for an unknown node.
+  pub fn set_event_interest(&mut self, id: u64, listens: crate::rendertree::EventInterest) -> Result<(), String> {
+    self.known(id)?;
+    self.edit(id, |el| {
+      el.set_event_interest(listens);
+      Damage::None
+    });
+    Ok(())
   }
 
   /// Partial repaint (okf/done/partial-repaint.md): note that `id`'s
@@ -537,8 +608,17 @@ impl RenderTree {
     start
   }
 
-  pub fn try_edit<E>(&mut self, id: u64, f: impl FnOnce(&mut Element) -> Result<Damage, E>) -> Result<(), E> {
-    let result = f(self.node_mut(id));
+  /// An unknown node (a freed id) errs with "Node N not found", nothing
+  /// written.
+  pub fn try_edit<E: From<String>>(
+    &mut self,
+    id: u64,
+    f: impl FnOnce(&mut Element) -> Result<Damage, E>,
+  ) -> Result<(), E> {
+    // One lookup on the property-write hot path: the message is built only
+    // on a miss.
+    let element = self.nodes.get_mut(&id).ok_or_else(|| E::from(format!("Node {id} not found")))?;
+    let result = f(element);
     // Even on Err: the closure may have mutated before failing, and the
     // referencer index must track element state, not the damage outcome.
     self.reconcile_texture_referencer(id);
@@ -684,7 +764,7 @@ impl RenderTree {
 
   pub(crate) fn node(&self, id: u64) -> &Element {
     // See node_mut: no eager format! on the hot path.
-    self.nodes.get(&id).unwrap_or_else(|| panic!("node {} not found", id))
+    self.nodes.get(&id).unwrap_or_else(|| panic!("Node {} not found", id))
   }
 
   /// Read access to a node for inspection surfaces (the dev-server tree
@@ -697,13 +777,26 @@ impl RenderTree {
   pub(crate) fn node_mut(&mut self, id: u64) -> &mut Element {
     // unwrap_or_else keeps the hot path allocation-free: expect(&format!(..))
     // would build the message string on every call, hit or miss.
-    self.nodes.get_mut(&id).unwrap_or_else(|| panic!("node {} not found", id))
+    self.nodes.get_mut(&id).unwrap_or_else(|| panic!("Node {} not found", id))
   }
 
+  // Frees `node_id` and the subtree it still owns. A child the renderer
+  // removed that lingers for an exit (an exit root of its own, or a member
+  // removed inside a running cascade) is not this subtree's any more: unless
+  // its own destroy already came (doomed), it is let go instead, unlinked
+  // with its exit dropped unseen, for that destroy or a re-insert.
   fn delete_recursive(&mut self, node_id: u64) {
     let child_ids: Vec<u64> = self.nodes.get(&node_id).map(|e| e.children.clone()).unwrap_or_default();
     for child_id in child_ids {
-      self.delete_recursive(child_id);
+      let lingering = self
+        .nodes
+        .get(&child_id)
+        .is_some_and(|el| (el.lifecycle.exiting || el.lifecycle.removed) && !el.lifecycle.doomed);
+      if lingering {
+        self.let_go(child_id);
+      } else {
+        self.delete_recursive(child_id);
+      }
     }
     if let Some(element) = self.nodes.remove(&node_id) {
       self.texture_referencers.remove(&node_id);
@@ -723,9 +816,9 @@ impl RenderTree {
   /// the node is not a snapshot repaint boundary: only a boundary retains
   /// pixels to vend.
   pub fn snapshot_texture(&self, node_id: u64, alloy: &crate::Context) -> Result<u64, String> {
-    let element = self.try_node(node_id).ok_or_else(|| format!("node {node_id} not found"))?;
+    let element = self.try_node(node_id).ok_or_else(|| format!("Node {node_id} not found"))?;
     if element.repaint_boundary != BoundaryMode::Snapshot {
-      return Err(format!("node {node_id} is not a snapshot repaint boundary"));
+      return Err(format!("Node {node_id} is not a snapshot repaint boundary"));
     }
     if let Some(id) = element.snapshot_texture_id.get() {
       return Ok(id);

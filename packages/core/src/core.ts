@@ -214,13 +214,10 @@ export function setFocusable(nodeId: number, focusable: boolean): void {
   else focusables.delete(nodeId)
 }
 
-/**
- * Node ids currently declaring `focusable`, for building focus navigation
- * (spatial/D-pad movement, tab order). A snapshot, not reactive; pair with
- * getBoundingBoxViewport for their geometry.
- */
-export function getFocusables(): number[] {
-  return [...focusables]
+// Every node declaring `focusable`, mounted or not. The app-facing list,
+// getFocusables in renderer.ts, keeps the ones in the shown window.
+export function focusCandidates(): Iterable<number> {
+  return focusables
 }
 
 function textInputEligible(): boolean {

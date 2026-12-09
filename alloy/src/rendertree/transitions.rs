@@ -245,6 +245,14 @@ pub struct Lifecycle {
   /// that turned out to be a move) instead of deferring to a destroy that
   /// already happened.
   pub doomed: bool,
+  /// The renderer detached this node while it sat under an exit root in
+  /// flight, so it stays linked and leaves with that cascade. It is no
+  /// longer its parent's: when the cascade resolves it is freed if it was
+  /// destroyed meanwhile, else unlinked and kept for its own destroy or a
+  /// re-insert (a node the renderer's owner still holds), never freed
+  /// with the subtree it was removed from (tree/transitions.rs
+  /// release_removed).
+  pub removed: bool,
   /// Layout slide state (`Slide`), on the nodes declaring a `layout`
   /// transition only; the tree keeps it in step with the declaration
   /// (tree/transitions.rs reconcile_slide).

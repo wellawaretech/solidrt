@@ -912,12 +912,6 @@ Shaped, not started.
 - **[Keep sol render off the dev client's data](backlog/render-data-and-output-safety.md)** [2026-10-08]
   sol render runs in the dev client's own data tree (client 0) even while that
   client is up, so a render reads and writes the live app's saved state.
-- **[Node lifetime follows the scope that built it, not the tick](backlog/renderer-node-lifetime.md)** [2026-08-14]
-  removeNode detaches and a microtask sweep frees, so a node re-inserted in a
-  later tick is gone; Solid's own Errored reset, Loading re-arm and a
-  children()-resolved slot under a remounting wrapper all do that and hit a
-  freed id. Decided - a node lives while it is mounted or while the reactive
-  owner that built it lives; no new API.
 - **[Rich text editor](backlog/rich-text-editor.md)** [2026-08-18]
   TextInput edits a string, so styled runs, links, inline atoms and block
   attributes could not be authored in-app; the editor exists since 2026-08-19
@@ -1050,12 +1044,6 @@ Shaped, not started.
   answered 8-25 frames, never the ~120 presented), while SurfaceFlinger's
   latency history held all of them; only the frozen-clock window_frames path
   was reliable.
-- **[Elements built before a suspending read are orphaned on every retry](backlog/suspend-retry-orphan-elements.md)** [2026-09-03]
-  A component that creates an element and then reads a pending async value
-  throws NotReadyError to the nearest <Loading>, which discards the
-  partly-built subtree without freeing it, so every retry leaks the elements
-  built before the suspend point - and the leak sentinel that catches it names
-  the wrong cause.
 - **[Make a test's window size land reliably](backlog/test-window-size-flaky.md)** [2026-11-04]
   An app test with { size } sometimes mounts at the run's window (1280x720)
   instead of the size it set; seen twice in CI on "a size alone keeps scale
@@ -3061,6 +3049,12 @@ Finished, kept for the reasoning.
   the host's display scale, and wrote frames into the data sandbox; closed by
   the offscreen video driver (hidden-window fallback), a pinned scale-1
   playback resize event, and --out/-o.
+- **[Node lifetime follows the scope that built it, not the tick](done/renderer-node-lifetime.md)** [2026-12-09]
+  removeNode detaches and a microtask sweep frees, so a node re-inserted in a
+  later tick is gone; Solid's own Errored reset, Loading re-arm and a
+  children()-resolved slot under a remounting wrapper all do that and hit a
+  freed id. Decided - a node lives while it is mounted or while the reactive
+  owner that built it lives; no new API.
 - **[A renderer seam in alloy, the first step to replacing Impeller](done/renderer-seam.md)** [2026-10-20]
   The rendertree, the flux plugins and the lattice overlay call Impeller's
   display-list builder directly, and the raster side calls Impeller and passes
@@ -3389,6 +3383,12 @@ Finished, kept for the reasoning.
   prop runs one pass over that texture and composites the result. Plan decided
   2026-08-03; all three stages done and verified 2026-08-04. Android sanity
   run for exact-size storage pending.
+- **[Elements built before a suspending read are orphaned on every retry](done/suspend-retry-orphan-elements.md)** [2026-12-09]
+  A component that creates an element and then reads a pending async value
+  throws NotReadyError to the nearest <Loading>, which discards the
+  partly-built subtree without freeing it, so every retry leaks the elements
+  built before the suspend point - and the leak sentinel that catches it names
+  the wrong cause.
 - **[Synthetic gamepads through the control API](done/synthetic-gamepad-input.md)** [2026-09-22]
   An agent cannot verify anything a pad drives (the input map's gamepad
   device, gamepad.next() joining, the camera presets' stick and trigger

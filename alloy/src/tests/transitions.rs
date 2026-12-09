@@ -272,7 +272,7 @@ fn destroyed_node_drops_its_track() {
   let mut tree = tree_with_animated_rect(LINEAR_100);
   tree.set_transition_now(0.0);
   tree.transition_write(2, AnimProp::X, Some(scalar(80.0)));
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(50.0);
   assert!(!tree.advance_transitions(), "track of a destroyed node is swept");
 }
@@ -473,7 +473,7 @@ fn held_write_of_destroyed_node_drains_silently() {
   let mut tree = tree_with_entry(TransitionEntry { spec: LINEAR_100, delay_ms: 50.0, from: None, exit: None });
   tree.set_transition_now(0.0);
   tree.transition_write(2, AnimProp::X, Some(scalar(80.0)));
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(100.0);
   assert!(!tree.advance_transitions(), "due hold for a dead node drops without a track");
   assert!(tree.take_settled_transitions().is_empty());
@@ -511,7 +511,7 @@ fn enter_from_animates_first_attach_only() {
   assert_eq!(tree.take_settled_transitions(), vec![(2, AnimProp::X)], "enter animations report their settle");
 
   // A move re-runs no enter animation.
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.insert_node(1, 2, None).expect("insert");
   assert_eq!(rect_x(&tree, 2), 40.0);
   tree.set_transition_now(150.0);
@@ -579,8 +579,8 @@ fn enter_queue_skips_destroyed_and_detached_nodes() {
   }
   tree.insert_node(1, 2, None).expect("insert");
   tree.insert_node(1, 3, None).expect("insert");
-  tree.destroy_node(2);
-  tree.detach_node(1, 3);
+  tree.destroy_node(2).expect("destroy");
+  tree.detach_node(1, 3).expect("detach");
   assert!(!tree.advance_transitions(), "nothing entered");
   assert_eq!(rect_x(&tree, 3), 40.0, "a detached node is left alone");
   tree.insert_node(1, 3, None).expect("re-insert");
@@ -645,9 +645,9 @@ const EXIT_200: TransitionEntry = TransitionEntry {
 fn exit_animates_removal_then_frees() {
   let mut tree = tree_with_exit_rect(EXIT_200);
   // The renderer's removal: detach, then the sweep destroys.
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   assert!(tree.node(1).children.contains(&2), "exiting node stays painted");
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.try_node(2).is_some(), "destroy defers while the exit runs");
 
   tree.set_transition_now(50.0);
@@ -664,7 +664,7 @@ fn exit_animates_removal_then_frees() {
 #[test]
 fn exit_reinsert_is_a_move() {
   let mut tree = tree_with_exit_rect(EXIT_200);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   // Solid re-inserts the same node: a move, not a removal.
   tree.insert_node(1, 2, None).expect("insert");
   tree.set_transition_now(100.0);
@@ -672,8 +672,8 @@ fn exit_reinsert_is_a_move() {
   assert_eq!(rect_x(&tree, 2), 0.0, "value untouched");
   assert!(tree.try_node(2).is_some());
   // The node behaves normally afterwards: a later removal exits again.
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(250.0);
   tree.advance_transitions();
   assert!(tree.try_node(2).is_none(), "second removal exits and frees");
@@ -686,9 +686,9 @@ fn exit_already_at_target_detaches_instantly() {
     ElementKind::Rectangle(r) => r.set_x(Some(200.0)),
     _ => unreachable!(),
   });
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   assert!(tree.node(1).children.is_empty(), "nothing to animate, instant detach");
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.try_node(2).is_none(), "and an instant free");
 }
 
@@ -696,7 +696,7 @@ fn exit_already_at_target_detaches_instantly() {
 fn destroy_without_detach_skips_the_exit() {
   // Forced teardown (no renderer detach first) stays instant.
   let mut tree = tree_with_exit_rect(EXIT_200);
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.try_node(2).is_none());
   tree.set_transition_now(100.0);
   assert!(!tree.advance_transitions());
@@ -710,8 +710,8 @@ fn exit_with_delay_holds_then_leaves() {
     from: None,
     exit: Some(held(scalar(200.0), 50.0)),
   });
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(30.0);
   assert!(tree.advance_transitions(), "active during the hold");
   assert_eq!(rect_x(&tree, 2), 0.0, "sits in place until the hold expires");
@@ -737,8 +737,8 @@ fn exit_plays_its_own_motion() {
     from: None,
     exit: Some(Endpoint { value: scalar(200.0), spec: LINEAR_200, delay_ms: 50.0 }),
   });
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(30.0);
   tree.advance_transitions();
   assert_eq!(rect_x(&tree, 2), 0.0, "held by the exit's own delay");
@@ -899,8 +899,8 @@ fn stagger_spreads_group_exits() {
   // Remove all three in one tick (a list teardown).
   tree.set_transition_now(1000.0);
   for id in 10..13 {
-    tree.detach_node(1, id);
-    tree.destroy_node(id);
+    tree.detach_node(1, id).expect("detach");
+    tree.destroy_node(id).expect("destroy");
   }
   // First item exits immediately; the others hold their slots.
   tree.set_transition_now(1025.0);
@@ -964,8 +964,8 @@ fn tree_with_exit_panel(stagger_ms: Option<f32>) -> RenderTree {
 fn subtree_exits_play_and_gate_the_root() {
   let mut tree = tree_with_exit_panel(None);
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.node(1).children.contains(&2), "an undeclared panel stays for its cards' exits");
   assert!(tree.node(2).lifecycle.exiting, "the removed node is the exit root");
   assert!(!tree.node(3).lifecycle.exiting, "a card carries no mark of its own");
@@ -987,8 +987,8 @@ fn subtree_exits_play_and_gate_the_root() {
 fn subtree_exits_cascade_under_a_stagger_group() {
   let mut tree = tree_with_exit_panel(Some(50.0));
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(1025.0);
   tree.advance_transitions();
   assert!(rect_x(&tree, 3) > 0.0, "first card leaves at once");
@@ -1011,7 +1011,7 @@ fn subtree_exits_cascade_under_a_stagger_group() {
 fn subtree_exit_reinsert_abandons_every_member() {
   let mut tree = tree_with_exit_panel(None);
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.insert_node(1, 2, None).expect("re-insert");
   assert!(!tree.node(2).lifecycle.exiting);
   tree.set_transition_now(1100.0);
@@ -1028,14 +1028,14 @@ fn removal_inside_a_running_cascade_joins_it() {
   // it.
   let mut tree = tree_with_exit_panel(None);
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.set_transition_now(1050.0);
   tree.advance_transitions();
-  tree.detach_node(2, 3);
-  tree.destroy_node(3);
+  tree.detach_node(2, 3).expect("detach");
+  tree.destroy_node(3).expect("destroy");
   assert!(tree.node(2).children.contains(&3), "the card stays in the cascade");
   assert!(!tree.node(3).lifecycle.exiting, "no second root");
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   tree.set_transition_now(1075.0);
   tree.advance_transitions();
   assert!((rect_x(&tree, 3) - 150.0).abs() < 0.01, "the card's track ran on unbroken, got {}", rect_x(&tree, 3));
@@ -1069,10 +1069,10 @@ fn nested_exit_root_keeps_its_cascade_and_the_outer_waits() {
     Damage::None
   });
   tree.set_transition_now(1000.0);
-  tree.detach_node(2, 4);
-  tree.destroy_node(4);
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(2, 4).expect("detach");
+  tree.destroy_node(4).expect("destroy");
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.node(4).lifecycle.exiting, "the card stays its own root");
   tree.set_transition_now(1150.0);
   tree.advance_transitions();
@@ -1108,8 +1108,8 @@ fn enter_owed_to_a_leaving_node_is_spent() {
     Damage::None
   });
   tree.insert_node(1, 2, None).expect("insert");
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.advance_transitions());
   assert_eq!(rect_x(&tree, 2), 0.0, "no snap to from");
   tree.set_transition_now(50.0);
@@ -1118,6 +1118,189 @@ fn enter_owed_to_a_leaving_node_is_spent() {
   tree.set_transition_now(100.0);
   tree.advance_transitions();
   assert!(tree.try_node(2).is_none(), "freed at the exit settle");
+}
+
+// A node the renderer removes but keeps (its app-side owner holds it for a
+// later insert) leaves with an exit only as far as the picture goes: no
+// free of the subtree it was removed from takes it along.
+
+#[test]
+fn kept_member_removed_in_a_cascade_survives_the_root_free() {
+  // The panel closes; then its free finds a card the renderer keeps: the
+  // renderer detaches the card first (still under the running cascade, so
+  // it rides along), then destroys the panel. The settle frees the panel
+  // and unlinks the card, alive.
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_transition_now(1000.0);
+  tree.detach_node(1, 2).expect("detach");
+  tree.detach_node(2, 3).expect("detach");
+  tree.destroy_node(2).expect("destroy");
+  assert!(tree.node(2).children.contains(&3), "the kept card rides the cascade");
+  tree.set_transition_now(1100.0);
+  tree.advance_transitions();
+  assert!(tree.try_node(2).is_none() && tree.try_node(4).is_none(), "the panel frees with its other card");
+  assert!(tree.try_node(3).is_some(), "the kept card survives");
+  assert_eq!(tree.node(3).parent, None, "unlinked");
+  tree.insert_node(1, 3, None).expect("a later insert");
+  assert_eq!(tree.node(1).children, vec![3]);
+}
+
+#[test]
+fn kept_exit_root_survives_a_parent_freed_without_an_exit() {
+  // A card with its own exit is detached from a panel that has none and is
+  // freed outright: the card starts an exit of its own, then the panel's
+  // free lets it go instead of freeing it.
+  let mut tree = RenderTree::new();
+  tree.set_transition_now(0.0);
+  tree.create_node(1, View::default().with_layout());
+  tree.create_node(2, Rectangle::default().no_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.edit(2, |el| {
+    el.transitions = Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, EXIT_200)], ..Default::default() }));
+    Damage::None
+  });
+  tree.detach_node(1, 2).expect("detach");
+  assert!(tree.node(2).lifecycle.exiting);
+  tree.destroy_node(1).expect("destroy");
+  assert!(tree.try_node(1).is_none());
+  assert!(tree.try_node(2).is_some(), "the kept card is not freed with its parent");
+  assert!(!tree.node(2).lifecycle.exiting, "its exit is dropped unseen");
+  assert_eq!(tree.node(2).parent, None);
+  // Its own destroy, when it comes, frees it at once.
+  tree.destroy_node(2).expect("destroy");
+  assert!(tree.try_node(2).is_none());
+}
+
+#[test]
+fn kept_member_is_unlinked_when_the_root_returns() {
+  // The panel's exit turns out to be a move: a card the renderer removed
+  // meanwhile and keeps does not come back with it.
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_transition_now(1000.0);
+  tree.detach_node(1, 2).expect("detach");
+  tree.detach_node(2, 3).expect("detach");
+  tree.insert_node(1, 2, None).expect("re-insert");
+  assert_eq!(tree.node(2).children, vec![4], "the removed card stays out");
+  assert_eq!(tree.node(3).parent, None);
+  assert!(tree.try_node(3).is_some());
+}
+
+#[test]
+fn kept_member_does_not_return_with_a_settled_root() {
+  // The panel's exit settles while the renderer keeps it (no destroy), then
+  // it is inserted again: the card removed during the cascade stays out.
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_transition_now(1000.0);
+  tree.detach_node(1, 2).expect("detach");
+  tree.detach_node(2, 3).expect("detach");
+  tree.set_transition_now(1100.0);
+  tree.advance_transitions();
+  assert!(tree.node(1).children.is_empty(), "the settled panel is unlinked");
+  assert_eq!(tree.node(2).children, vec![4]);
+  assert_eq!(tree.node(3).parent, None);
+  tree.insert_node(1, 2, None).expect("a later insert");
+  assert_eq!(tree.node(2).children, vec![4]);
+}
+
+// A rect under `parent` declaring the exit `entry` on x.
+fn exit_rect(tree: &mut RenderTree, parent: u64, id: u64, entry: TransitionEntry) {
+  tree.create_node(id, Rectangle::default().no_layout());
+  tree.insert_node(parent, id, None).expect("insert");
+  tree.edit(id, |el| {
+    el.transitions = Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, entry)], ..Default::default() }));
+    Damage::None
+  });
+}
+
+// EXIT_200 at three times the length: an outer exit still running when an
+// inner one settles.
+const EXIT_200_SLOW: TransitionEntry = TransitionEntry {
+  spec: TransitionSpec::Tween { duration_ms: 300.0, curve: Curve::Linear },
+  delay_ms: 0.0,
+  from: None,
+  exit: Some(Endpoint {
+    value: transitions::AnimValue::Scalar(200.0),
+    spec: TransitionSpec::Tween { duration_ms: 300.0, curve: Curve::Linear },
+    delay_ms: 0.0,
+  }),
+};
+
+#[test]
+fn destroyed_member_is_freed_when_its_card_returns_inside_a_running_cascade() {
+  // The panel exits; a card is removed during it, then the card's own child
+  // is removed and destroyed; then the card is inserted again (a move). The
+  // child's destroy came, so the card comes back without it, freed - not
+  // doomed again under the panel's cascade it still sat in.
+  let mut tree = tree_with_exit_panel(None);
+  tree.create_node(5, Rectangle::default().no_layout());
+  tree.insert_node(3, 5, None).expect("insert");
+  tree.set_transition_now(1000.0);
+  tree.detach_node(1, 2).expect("detach");
+  tree.detach_node(2, 3).expect("detach");
+  tree.detach_node(3, 5).expect("detach");
+  tree.destroy_node(5).expect("destroy");
+  assert!(tree.try_node(5).is_some(), "the destroy defers while the cascade runs");
+  tree.insert_node(1, 3, None).expect("re-insert");
+  assert!(tree.node(3).children.is_empty(), "the destroyed child does not come back");
+  assert!(tree.try_node(5).is_none(), "and is freed");
+}
+
+#[test]
+fn destroyed_member_is_freed_when_a_nested_cascade_settles_inside_a_running_one() {
+  // A card (3, its own short exit) leaves the panel (2); its child (4) is
+  // removed and destroyed during that exit; then the panel leaves too, on a
+  // longer exit (6). The card's settle frees the child even though the
+  // panel's cascade still runs around it.
+  let mut tree = RenderTree::new();
+  tree.set_transition_now(0.0);
+  tree.create_node(1, View::default().with_layout());
+  tree.create_node(2, View::default().with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  exit_rect(&mut tree, 2, 3, EXIT_200);
+  tree.create_node(4, Rectangle::default().no_layout());
+  tree.insert_node(3, 4, None).expect("insert");
+  exit_rect(&mut tree, 2, 6, EXIT_200_SLOW);
+  tree.advance_transitions();
+  tree.set_transition_now(1000.0);
+  tree.detach_node(2, 3).expect("detach");
+  tree.detach_node(3, 4).expect("detach");
+  tree.destroy_node(4).expect("destroy");
+  tree.detach_node(1, 2).expect("detach");
+  tree.set_transition_now(1150.0);
+  tree.advance_transitions();
+  assert!(tree.node(2).lifecycle.exiting, "the panel's exit still runs");
+  assert!(tree.try_node(4).is_none(), "the destroyed child is freed at its cascade's settle");
+  assert!(tree.node(3).children.is_empty());
+  tree.insert_node(1, 3, None).expect("a later insert");
+  assert!(tree.node(3).children.is_empty(), "nothing comes back with the card");
+}
+
+#[test]
+fn nested_exit_root_finishes_after_its_parent_is_let_go() {
+  // A child (3) leaves its rect (2) on an exit of its own and is destroyed;
+  // then the rect leaves the root (1), which is freed outright: the free
+  // lets the kept rect go, and the child's cascade still runs to its settle
+  // and frees it, instead of being stranded mid-exit.
+  let mut tree = RenderTree::new();
+  tree.set_transition_now(0.0);
+  tree.create_node(1, View::default().with_layout());
+  exit_rect(&mut tree, 1, 2, EXIT_200_SLOW);
+  exit_rect(&mut tree, 2, 3, EXIT_200);
+  tree.advance_transitions();
+  tree.set_transition_now(1000.0);
+  tree.detach_node(2, 3).expect("detach");
+  tree.destroy_node(3).expect("destroy");
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(1).expect("destroy");
+  assert!(tree.try_node(1).is_none());
+  assert!(!tree.node(2).lifecycle.exiting, "the kept rect is let go, its exit dropped");
+  assert_eq!(tree.node(2).parent, None);
+  tree.set_transition_now(1100.0);
+  tree.advance_transitions();
+  tree.set_transition_now(4000.0);
+  tree.advance_transitions();
+  assert!(tree.try_node(3).is_none(), "the nested exit settled and freed its root");
+  assert!(tree.node(2).children.is_empty());
 }
 
 // Layout pop-out: an exit root leaves its parent's layout flow at exit
@@ -1129,7 +1312,7 @@ fn exit_root_leaves_the_layout_flow_until_reinserted() {
   let mut tree = tree_with_exit_panel(None);
   assert!(in_flow(&tree, 2));
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   assert!(tree.node(1).children.contains(&2), "still painted");
   assert!(!in_flow(&tree, 2), "out of the layout flow at exit start");
   tree.insert_node(1, 2, None).expect("re-insert");
@@ -1142,7 +1325,7 @@ fn insert_before_an_exiting_anchor_takes_the_next_flow_slot() {
   tree.create_node(5, View::default().with_layout());
   tree.insert_node(1, 5, None).expect("insert");
   tree.set_transition_now(1000.0);
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   tree.create_node(6, View::default().with_layout());
   tree.insert_node(1, 6, Some(2)).expect("insert before the exiting node");
   assert_eq!(tree.node(1).children, vec![6, 2, 5]);

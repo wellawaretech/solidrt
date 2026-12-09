@@ -3,6 +3,12 @@
 // nodes, write properties, query layout, measure text. Displaying the built
 // tree is the runner's concern ("sol:render" in lattice), not part of this
 // module; requestFrame here only schedules a future frame.
+//
+// Every call that takes a node id (create, setRoot, insert, detach, destroy,
+// setProperty, setEventInterest) throws `Node N not found` for an id that is
+// not (or no longer) in the tree, with the tree untouched, and a create
+// throws `Duplicate node id N` for an id already in it: a stale id is a
+// script error, never a runtime abort.
 
 declare module "flux:rendertree" {
   import type { TextureId } from "flux:gpu"
@@ -125,7 +131,7 @@ declare module "flux:rendertree" {
    * Make `id`, an existing window node, the root again. Creating a window
    * takes the root over, so this is the way back to an earlier window without
    * recreating it (render()'s error boundary swapping the app's window back
-   * in on reset). No-op for the current root or an unknown id.
+   * in on reset). No-op for the current root.
    */
   export function setRoot(id: number): void
   /** Create a node of `kind` (the primitive element name) with the given id. Throws an `Error` for a name that is not an element. */
@@ -133,7 +139,9 @@ declare module "flux:rendertree" {
   /**
    * Insert `nodeId` under `parentId`, before `anchorId` if given (else appended).
    * Throws an `Error` when a laid-out node would land under a detached (d-*)
-   * parent: a detached subtree is entirely detached. The tree is left untouched.
+   * parent: a detached subtree is entirely detached. Throws `Node N not found`
+   * for an id that is not (or no longer) in the tree. The tree is left
+   * untouched either way.
    */
   export function insertNode(parentId: number, nodeId: number, anchorId?: number): void
   /**
@@ -142,12 +150,21 @@ declare module "flux:rendertree" {
    * {@link destroyNode} once the node is confirmed dead. Divergence: a node
    * whose `transition` declares `exit` values stays linked and animates them
    * first; the unlink happens when the exit settles, and a re-insert before
-   * then abandons it (moves never play removal animations).
+   * then abandons it (moves never play removal animations). A node detached
+   * while it rides an exit belongs to that exit no more: when the exit ends
+   * it is unlinked, and freed only if it was destroyed meanwhile. When a
+   * node is detached and when it is destroyed is @solidrt/core's node
+   * lifetime contract (renderer.ts: mounted, or held by the reactive scope
+   * that built it).
    */
   export function detachNode(parentId: number, nodeId: number): void
   /**
    * Free `nodeId` and its whole subtree. Call after {@link detachNode}. A
-   * node mid-exit is freed when its exit animation settles instead.
+   * node mid-exit is freed when its exit animation settles instead. A
+   * descendant detached from the subtree that still lingers in it for an
+   * exit is not freed with it: it is unlinked, for its own destroy or a
+   * re-insert. @solidrt/core destroys a node once it is detached and no
+   * reactive scope holds it, and detaches a held descendant first.
    */
   export function destroyNode(nodeId: number): void
   /**

@@ -156,7 +156,7 @@ fn relayout_shift_damages_the_moved_sibling() {
 #[test]
 fn removal_damages_the_parent_region() {
   let (mut tree, platform, alloy) = setup();
-  tree.delete_node(2, 4);
+  tree.delete_node(2, 4).expect("delete");
   let damage = paint(&mut tree, &platform, &alloy);
   let window = Size::new(400.0, 300.0);
   assert!(covers(damage, rect(0.0, 51.0, 320.0, 100.0), window), "{damage:?}");
@@ -830,7 +830,7 @@ fn child_removed_under_a_moved_recording_damages_its_true_old_place() {
   // The removal damages the wrapper, whose cell before the walk is where
   // the recording walk left it, and after it is the wrapper without the
   // child: neither reaches the child's right half where it showed.
-  tree.delete_node(4, 3);
+  tree.delete_node(4, 3).expect("delete");
   let damage = paint(&mut tree, &platform, &alloy);
   let shown = Rect::new(Point::new(NUDGE.x + CHILD_X + OVERHANG, NUDGE.y), CHILD);
   assert!(covers(damage, shown, WINDOW), "{damage:?}");

@@ -159,6 +159,9 @@ impl RenderTree {
       _ => return false,
     }
     if self.exit_root_of(node_id).is_some() {
+      if let Some(el) = self.nodes.get_mut(&node_id) {
+        el.lifecycle.removed = !el.lifecycle.exiting;
+      }
       return true;
     }
     let mut started = false;
@@ -236,9 +239,10 @@ impl RenderTree {
   /// nested root exiting on its own keeps its cascade. A descendant the
   /// renderer already destroyed while the cascade ran (`doomed` under a
   /// root) has no proxy left to move, so it is freed here instead of
-  /// travelling with the subtree. A member moved out of a root leaves the
-  /// root's gate to the next advance, which frees the root if that was its
-  /// last running exit.
+  /// travelling with the subtree, and one it removed but kept is unlinked
+  /// (`release_removed`). A member moved out of a root leaves the root's
+  /// gate to the next advance, which frees the root if that was its last
+  /// running exit.
   pub(super) fn abandon_exit(&mut self, node_id: u64) {
     let Some(root) = self.exit_root_of(node_id) else { return };
     let members = self.subtree(node_id, true);
@@ -249,19 +253,71 @@ impl RenderTree {
     if let Some(el) = self.nodes.get_mut(&node_id) {
       el.lifecycle.exiting = false;
       el.lifecycle.doomed = false;
+      el.lifecycle.removed = false;
     }
-    let orphans: Vec<u64> = members
-      .into_iter()
-      .filter(|&id| id != node_id && self.nodes.get(&id).map(|el| el.lifecycle.doomed).unwrap_or(false))
-      .collect();
-    for id in orphans {
-      if self.nodes.contains_key(&id) {
-        self.destroy_node(id);
-      }
-    }
+    self.release_removed(node_id, true);
     if root != node_id {
       self.transitions.exit_checks.push(root);
     }
+  }
+
+  /// The cascade under `root` resolved (its settle, or the abandon of a
+  /// root that turned out to be a move): the members the renderer removed
+  /// or destroyed during it stop riding along. A destroyed one is freed; a
+  /// removed one that is still kept is unlinked from its parent and left
+  /// for its own destroy or a re-insert, so neither a free of the root nor
+  /// its return to the tree takes it along. `skip_nested` leaves a nested
+  /// cascade (an abandon's) to resolve on its own.
+  fn release_removed(&mut self, root: u64, skip_nested: bool) {
+    for id in self.subtree(root, skip_nested) {
+      if id == root {
+        continue;
+      }
+      // A member an earlier free in this walk took is gone already.
+      let Some(el) = self.nodes.get_mut(&id) else { continue };
+      if !(el.lifecycle.removed || el.lifecycle.doomed) {
+        continue;
+      }
+      let doomed = el.lifecycle.doomed;
+      el.lifecycle.removed = false;
+      el.lifecycle.doomed = false;
+      let parent = el.parent;
+      // Unlinked from the old parent either way. A destroyed member is freed
+      // here and now: its destroy already came, and the member may still sit
+      // under an outer cascade, whose gate destroy_node would wrongly defer
+      // it to again.
+      let mut unseen = false;
+      if let Some(parent_id) = parent {
+        if self.nodes.contains_key(&parent_id) {
+          unseen = self.detach_node_now(parent_id, id);
+        }
+      }
+      if doomed {
+        self.delete_recursive(id);
+        if !unseen {
+          self.bump_revision();
+        }
+      }
+    }
+  }
+
+  /// A free reached `node_id`, a node the renderer removed that lingers for
+  /// an exit, before its own destroy: it leaves the freed subtree instead,
+  /// unlinked (the caller is freeing its parent) with its exit dropped,
+  /// since nothing it is linked to paints any more. Its own cascade's
+  /// members resolve now, as at a settle. A nested exit root under it keeps
+  /// its own cascade and finishes on its own (unseen), as at an abandon.
+  pub(super) fn let_go(&mut self, node_id: u64) {
+    for id in self.subtree(node_id, true) {
+      let props = self.exit_props(id);
+      self.transitions.cancel_props(id, &props);
+    }
+    if let Some(el) = self.nodes.get_mut(&node_id) {
+      el.lifecycle.exiting = false;
+      el.lifecycle.removed = false;
+      el.parent = None;
+    }
+    self.release_removed(node_id, true);
   }
 
   /// The last exit track under an exit root settled: complete the removal
@@ -277,6 +333,7 @@ impl RenderTree {
     el.lifecycle.exiting = false;
     let doomed = el.lifecycle.doomed;
     let parent = el.parent;
+    self.release_removed(node_id, false);
     let outer = parent.and_then(|p| self.exit_root_of(p));
     // An exit under a frozen node shows nothing (its unlink's walk stopped
     // there), and neither does freeing it.

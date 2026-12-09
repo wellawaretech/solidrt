@@ -312,9 +312,13 @@ fn structure_changes_under_a_frozen_node_show_nothing() {
   unseen(&stage, &mut tree, "an insert of a detached child", false, |tree| {
     tree.insert_node(TILE, ADDED, None).expect("insert")
   });
-  unseen(&stage, &mut tree, "a detach of a detached child", false, |tree| tree.detach_node(TILE, ADDED));
+  unseen(&stage, &mut tree, "a detach of a detached child", false, |tree| {
+    tree.detach_node(TILE, ADDED).expect("detach")
+  });
   unseen(&stage, &mut tree, "the insert again", false, |tree| tree.insert_node(TILE, ADDED, None).expect("insert"));
-  unseen(&stage, &mut tree, "a destroy of a linked detached child", false, |tree| tree.destroy_node(ADDED));
+  unseen(&stage, &mut tree, "a destroy of a linked detached child", false, |tree| {
+    tree.destroy_node(ADDED).expect("destroy")
+  });
   assert!(tree.try_node(ADDED).is_none(), "destroyed");
   // A laid-out child dirties the tile's layout: the revision moves.
   tree.create_node(ADDED, View::default().with_layout());
@@ -322,7 +326,7 @@ fn structure_changes_under_a_frozen_node_show_nothing() {
     tree.insert_node(TILE, ADDED, None).expect("insert")
   });
   assert!(tree.layout_box(ADDED).is_some(), "the inserted child is laid out");
-  unseen(&stage, &mut tree, "a destroy of a laid-out child", true, |tree| tree.destroy_node(ADDED));
+  unseen(&stage, &mut tree, "a destroy of a laid-out child", true, |tree| tree.destroy_node(ADDED).expect("destroy"));
   assert!(tree.try_node(ADDED).is_none(), "destroyed");
 }
 
@@ -662,7 +666,7 @@ fn a_span_destroyed_under_a_frozen_node_moves_the_revision() {
   tree.create_node(SPAN_A, Span { text: "Rated".into(), ..Default::default() }.no_layout());
   tree.insert_node(TEXT, SPAN_A, None).expect("insert");
   settled(&stage, &mut tree);
-  unseen(&stage, &mut tree, "a span destroyed in place", true, |tree| tree.destroy_node(SPAN_A));
+  unseen(&stage, &mut tree, "a span destroyed in place", true, |tree| tree.destroy_node(SPAN_A).expect("destroy"));
   assert!(tree.try_node(SPAN_A).is_none(), "destroyed");
 }
 

@@ -1,12 +1,13 @@
 // createErrorBoundary comes from signals, not solid-js: solid-js marks it
 // @internal (an app writes <Errored>, a renderer reaches for the primitive)
 // and leaves it out of its public types.
-import { createErrorBoundary, createRoot, onCleanup, NotReadyError, runWithOwner, untrack } from "@solidjs/signals"
+import { createErrorBoundary, createRoot, getOwner, onCleanup, NotReadyError, runWithOwner, untrack } from "@solidjs/signals"
 import { createRenderer } from "@solidjs/universal"
 import type { Element } from "solid-js"
 import * as tree from "flux:rendertree"
+import { registerStat } from "sol:dev"
 import { attachWindow, setWindowRoot } from "./window"
-import { setEventHandler, setFocusable, setTextInputHints, cleanupNode, focusedNode, setFocus } from "./core"
+import { setEventHandler, setFocusable, setTextInputHints, cleanupNode, focusCandidates, focusedNode, setFocus } from "./core"
 
 export { getEventHandler } from "./core"
 
@@ -23,14 +24,137 @@ interface ProxyNode {
   readonly elementType: ElementType
   parent?: ProxyNode
   children: ProxyNode[]
+  // True while the reactive owner that created the node lives. A held node
+  // is never freed by the sweep; its owner's cleanup releases it.
+  held: boolean
 }
+
+// ------ Node lifetime --------
+//
+// A node lives while it is mounted, or while the reactive owner that built
+// it lives (okf/done/renderer-node-lifetime.md). Removing a node detaches
+// it; the end-of-tick sweep frees it only once it is both detached and
+// released. So a node removed and re-inserted in a later tick (an <Errored>
+// reset, a <Loading> re-arm, a children()-resolved slot under a remounting
+// wrapper) is still there, and a scope that disposes (a <For> row, a
+// <Show> branch, a re-run memo, a retried suspend) takes its build with it.
+// A node built outside any owner (an event handler, a timer, an effect's
+// apply phase) is freed at the end of the tick it is detached in.
+//
+// A text node is a value, not an identity: universal's insert builds a
+// fresh one for every string it shows (a sentinel for an empty list too)
+// and never inserts a removed one again, and an app never holds one (a
+// JSX string is not a node). So a removed text node goes to the sweep
+// whoever built it, and a free takes held text children along. Holding
+// it would park one dead node per insert site for the life of its scope.
+//
+// Each held node registers its own cleanup on the owner. One closure per
+// owner run would be cheaper, but a run cannot tell where the previous run
+// ended: Solid parks a re-running computation's cleanups and runs them at
+// the commit, after the new run has built its nodes under the same owner.
+// A per-node cleanup lands in the run that built the node, whatever the
+// order.
+//
+// A parked node keeps no focus: the sweep that follows a removal clears the
+// focus when the focused node no longer reaches the shown window, and
+// getFocusables lists only nodes that do. A move within the tick keeps it.
+
+// The element type of a string child (see createTextNode).
+const TEXT_NODE = "#text"
 
 let id = 1
 function createProxyNode(elementType: ElementType): ProxyNode {
-  let node = { id, elementType, children: [] }
+  let node: ProxyNode = { id, elementType, children: [], held: false }
   nodes.set(id, node)
   id += 1
+  if (getOwner() !== null) {
+    try {
+      onCleanup(() => release(node))
+      node.held = true
+    } catch {
+      // A scope that refuses cleanups (a ref callback, onSettled, a
+      // createTrackedEffect body) cannot hold the node, so it stays
+      // unowned: freed at the end of the tick it is removed in. Signals has
+      // no public test for such a scope, so the refusal is how we learn it,
+      // and in dev Solid reports it once as CLEANUP_IN_FORBIDDEN_SCOPE
+      // (packages/core/AGENTS.md says to build nodes in the component body).
+    }
+  }
   return node
+}
+
+// Whether `node` outlives a removal: held by its owner, and not a text node.
+function outlivesRemoval(node: ProxyNode): boolean {
+  return node.held && node.elementType !== TEXT_NODE
+}
+
+// The owner that built `node` disposed (or re-ran): from now on only its
+// mount keeps it. A node already detached goes to the sweep now.
+function release(node: ProxyNode): void {
+  node.held = false
+  if (node.parent === undefined && node.elementType !== "window" && nodes.has(node.id)) queueDestroy(node)
+}
+
+// The detached subtrees on the mirror, each judged by its top node: parked
+// when a live owner holds the top (removed for a later insert, or built and
+// not yet inserted), loose when nothing does (what the leak sentinel warns
+// about). Every node of a subtree counts. Windows are roots, not detached,
+// and a subtree awaiting the end-of-tick free is neither.
+interface Detached {
+  parked: number
+  loose: number
+  looseByType: Map<string, number>
+}
+
+function detachedNodes(): Detached {
+  let result: Detached = { parked: 0, loose: 0, looseByType: new Map() }
+  let visit = (n: ProxyNode, parked: boolean) => {
+    if (parked) result.parked += 1
+    else {
+      result.loose += 1
+      result.looseByType.set(n.elementType, (result.looseByType.get(n.elementType) ?? 0) + 1)
+    }
+    for (let child of n.children) if (child.parent === n) visit(child, parked)
+  }
+  for (let node of nodes.values()) {
+    if (node.parent !== undefined || node.elementType === "window" || pendingDestroy.has(node.id)) continue
+    visit(node, node.held)
+  }
+  return result
+}
+
+registerStat("parkedNodes", () => detachedNodes().parked)
+registerStat("looseNodes", () => detachedNodes().loose)
+
+// Whether `node` is in the shown window's tree: its mount chain ends at the
+// window on screen (before the first one shows, at any window).
+function isShown(node: ProxyNode | undefined): boolean {
+  if (node === undefined) return false
+  let top = node
+  while (top.parent !== undefined) top = top.parent
+  return top.elementType === "window" && (windowRoot === undefined || top === windowRoot)
+}
+
+/**
+ * Node ids currently declaring `focusable` in the shown window, for building
+ * focus navigation (spatial/D-pad movement, tab order). A removed node, kept
+ * for a later insert, is left out until it is mounted again. A snapshot, not
+ * reactive; pair with getBoundingBoxViewport for their geometry.
+ */
+export function getFocusables(): number[] {
+  let shown: number[] = []
+  for (let id of focusCandidates()) if (isShown(nodes.get(id))) shown.push(id)
+  return shown
+}
+
+// An insert of a node the sweep already freed: its owner disposed while it
+// was detached. Named here, before the native tree sees an unknown id.
+function assertLive(node: ProxyNode, where: string): void {
+  if (nodes.has(node.id)) return
+  throw new Error(
+    `${where}: <${node.elementType}> #${node.id} was freed: the scope that built it disposed before it was mounted again. ` +
+      `Build it in a scope that lives as long as you keep it (createRoot).`,
+  )
 }
 
 // Ancestor chain for event dispatch: node ids from `id` (inclusive) to the
@@ -43,48 +167,90 @@ export function getNodePath(id: number): number[] {
   return path
 }
 
-// Nodes detached this tick and awaiting the destroy sweep, keyed by id so a
-// re-insert can cancel one. See removeNode / flushDestroy.
+// Detached, released nodes awaiting the destroy sweep, keyed by id so a
+// re-insert can cancel one. See queueDestroy / flushDestroy.
 let pendingDestroy = new Map<number, ProxyNode>()
 let destroyScheduled = false
 
 // Frees a detached node and its subtree on both sides. Descendants that were
-// moved out (their parent no longer points here) are left alone. Clear focus
-// before dropping handlers so onBlur still fires for a focused descendant.
+// moved out (their parent no longer points here) are left alone, and so is a
+// held descendant: its owner still lives, so it is detached and parked, not
+// freed (a children()-resolved slot inside a wrapper that goes). The holds
+// are unlinked first, while the native parent still exists, then the rest
+// is freed. Clear focus before dropping handlers so onBlur still fires for a
+// focused descendant.
 function destroyNode(node: ProxyNode): void {
+  let freed: ProxyNode[] = []
+  let collect = (n: ProxyNode) => {
+    freed.push(n)
+    let kept = false
+    for (let child of n.children) {
+      if (child.parent !== n) continue
+      if (outlivesRemoval(child)) {
+        tree.detachNode(n.id, child.id)
+        child.parent = undefined
+        kept = true
+      } else collect(child)
+    }
+    if (kept) n.children = n.children.filter(child => child.parent === n)
+  }
+  collect(node)
   tree.destroyNode(node.id)
   // Read once, untracked: destroyNode runs inside effect apply phases (the
   // root boundary's swap, the end-of-tick sweep), where a per-node signal
   // read is a STRICT_READ_UNTRACKED warning per node.
   let focused = untrack(focusedNode)
-  let cleanup = (n: ProxyNode) => {
-    for (let child of n.children) if (child.parent === n) cleanup(child)
+  for (let n of freed) {
     if (n.id === focused) setFocus(null)
     nodes.delete(n.id)
     cleanupNode(n.id)
   }
-  cleanup(node)
 }
 
-// End-of-tick sweep: destroy every still-detached pending node. A node that was
-// re-inserted this tick had its entry removed by insertNode (it moved, not
-// died); one still parentless here is genuinely gone.
+// Queues a detached node for the end-of-tick sweep. Called for a node nothing
+// holds: removed while unowned or released, or released while detached.
+function queueDestroy(node: ProxyNode): void {
+  pendingDestroy.set(node.id, node)
+  scheduleSweep()
+}
+
+function scheduleSweep(): void {
+  if (destroyScheduled) return
+  destroyScheduled = true
+  Promise.resolve().then(flushDestroy)
+}
+
+// End-of-tick sweep: free every pending node still detached and released. A
+// node re-inserted this tick had its entry removed by insertNode (it moved,
+// not died); one still parentless and released here is genuinely gone. One
+// a parent's free in this same batch took already is skipped. Then the
+// focus: a removal this tick that left the focused node off the shown
+// window (parked, or inside a parked subtree) clears it, as a free does.
 function flushDestroy(): void {
   destroyScheduled = false
   let batch = pendingDestroy
   pendingDestroy = new Map()
   for (let node of batch.values()) {
-    if (node.parent === undefined) destroyNode(node)
+    if (node.parent === undefined && !node.held && nodes.has(node.id)) destroyNode(node)
   }
+  let focused = untrack(focusedNode)
+  if (focused !== null && !isShown(nodes.get(focused))) setFocus(null)
 }
 
 // Detaches `node` from `parent`, keeping the subtree alive so it can be
-// re-inserted elsewhere (a move) - matching DOM removeChild. Destruction is
-// deferred to an end-of-tick sweep; if nothing re-attaches the node by then it
-// is freed. Hoisted out of the renderer config so createPortal can reuse it
+// re-inserted elsewhere (a move) - matching DOM removeChild. A node nothing
+// holds goes to the end-of-tick sweep, freed unless something re-attaches
+// it by then; a held one stays parked until its owner releases it.
+// Hoisted out of the renderer config so createPortal can reuse it
 // (createRenderer does not return its removeNode hook).
 function removeNode(parent: ProxyNode, node: ProxyNode): void {
   if (!node || !parent) return
+  // A node that is not this parent's child is not removed from it, as DOM
+  // removeChild refuses a non-child: universal's array reconciler removes
+  // by its old list, so a node one insert moved elsewhere in the same tick
+  // reaches here under its former parent. Unlinking it would mark the
+  // mirror detached while the native tree still shows it in its new place.
+  if (node.parent !== parent) return
 
   // console.debug("[sol] removeNode", parent.id, node.id)
 
@@ -97,22 +263,22 @@ function removeNode(parent: ProxyNode, node: ProxyNode): void {
 
   tree.detachNode(parent.id, node.id)
 
-  pendingDestroy.set(node.id, node)
-  if (!destroyScheduled) {
-    destroyScheduled = true
-    Promise.resolve().then(flushDestroy)
-  }
+  if (!outlivesRemoval(node)) {
+    node.held = false
+    queueDestroy(node)
+  } else scheduleSweep()
 }
 
 // ------ Leak sentinel (dev only) --------
 
-// A node created but never inserted is unreachable by the remove -> destroy
-// sweep, so it leaks permanently, natively and in the maps here. The usual
-// cause is an element-valued prop read more than once: every read builds a
-// fresh subtree and only the mounted one is ever freed. Rather than
-// bookkeeping on the hot create/insert paths, orphans are derived from the
-// proxy map itself: parentless, not the window root, and not awaiting the
-// destroy sweep. window.ts runs the scan on a rendered frame every few
+// A node nothing holds and nothing mounts leaks permanently, natively and in
+// the maps here: no owner releases it and no removal queues it. With node
+// lifetime following the owner, that is a node built outside any reactive
+// scope (an event handler, a timer, an effect's apply phase) and never
+// inserted. Rather than bookkeeping on the hot create/insert paths, orphans
+// are derived from the proxy map itself: every node of a detached subtree
+// whose top nothing holds (detachedNodes' loose count, the looseNodes stat),
+// not awaiting the destroy sweep. window.ts runs the scan on a rendered frame every few
 // seconds; dev bundles only (sol always defines import.meta.env.DEV, so a
 // production bundle folds the check into a constant early return).
 const SENTINEL_INTERVAL_MS = 5000
@@ -122,25 +288,12 @@ let warnedLeakTypes = new Set<string>()
 // warning: a leak that keeps growing at a stable set of types warns again
 // each time the total crosses the next power of ten.
 let warnedMagnitude = -1
-// The other cause of orphans: a subtree whose build a throw cut short (a
-// child expression or component body that threw an error, or a pending
-// read on its way to <Loading>, which retries and abandons again). The
-// elements created before the throw are never inserted. Counted where
-// such throws pass (insert's guard, the root boundary) so the warning can
-// point at it (okf/backlog/suspend-retry-orphan-elements.md).
-let abandonedBuilds = 0
 
 export function scanForOrphans(now: number): void {
   if (!import.meta.env.DEV) return
   if (now < sentinelDue) return
   sentinelDue = now + SENTINEL_INTERVAL_MS
-  let counts = new Map<string, number>()
-  let total = 0
-  for (let node of nodes.values()) {
-    if (node.parent !== undefined || node.elementType === "window" || pendingDestroy.has(node.id)) continue
-    total += 1
-    counts.set(node.elementType, (counts.get(node.elementType) ?? 0) + 1)
-  }
+  let { loose: total, looseByType: counts } = detachedNodes()
   if (total === 0) return
   // Warn when a new element type joins the orphans or the total crosses the
   // next order of magnitude, but list every type with its count so the
@@ -151,19 +304,13 @@ export function scanForOrphans(now: number): void {
   for (let [type] of fresh) warnedLeakTypes.add(type)
   warnedMagnitude = magnitude
   let list = [...counts].map(([type, n]) => `<${type}> x${n}`).join(", ")
-  let abandoned =
-    abandonedBuilds === 0
-      ? ""
-      : `A build cut short by a throw leaves what it had created unreachable too: ${abandonedBuilds} ` +
-        `such throws so far (an error in a child expression or component body, or a pending read ` +
-        `on its way to <Loading>, which retries and abandons again). `
   console.warn(
     `Leak sentinel: ${total} nodes are unreachable and will never be freed: ${list}. ` +
-      `The usual cause is reading an element-valued prop more than once (every read ` +
-      `builds a new subtree); read it once where it mounts, or resolve it with ` +
-      `children(). ${abandoned}If these nodes are intentionally kept for later mounting, ignore ` +
-      `this. The next warning comes when a new element type joins the list or the ` +
-      `total passes ${10 ** (magnitude + 1)}.`,
+      `Nothing holds them: each was built outside any reactive scope (an event handler, a ` +
+      `timer, an effect's apply phase, runWithOwner(null, ..)) and never inserted. Insert ` +
+      `what such code builds, or build it in a scope that owns it (createRoot, disposed ` +
+      `when you are done with it). The next warning comes when a new element type joins ` +
+      `the list or the total passes ${10 ** (magnitude + 1)}.`,
   )
 }
 
@@ -269,9 +416,9 @@ let renderer = createRenderer<ProxyNode>({
   // A string child of <text> or <span>: a run of its parent's content, with
   // no element form of its own (the DOM's "#text" node name).
   createTextNode: (value: string): ProxyNode => {
-    let proxy = createProxyNode("#text")
+    let proxy = createProxyNode(TEXT_NODE)
     // console.debug("[sol] createTextNode", proxy.id, value)
-    tree.createNode(proxy.id, "#text")
+    tree.createNode(proxy.id, TEXT_NODE)
     tree.setProperty(proxy.id, "text", "" + value)
     return proxy
   },
@@ -281,7 +428,7 @@ let renderer = createRenderer<ProxyNode>({
     tree.setProperty(node.id, "text", "" + value)
   },
 
-  isTextNode: (node: ProxyNode): boolean => node?.elementType === "#text",
+  isTextNode: (node: ProxyNode): boolean => node?.elementType === TEXT_NODE,
   setProperty: <T>(node: ProxyNode, name: string, value: T): void => {
     // console.debug("[sol] setProperty", node.id, name, value)
     applyProp(node, name, value)
@@ -301,6 +448,8 @@ let renderer = createRenderer<ProxyNode>({
           `resolve the children with children() or return one root element from the component.`,
       )
     }
+
+    assertLive(node, "insertNode")
 
     // A re-inserted node is being moved, not destroyed: cancel its pending
     // destroy so the end-of-tick sweep leaves it (and its subtree) alone.
@@ -417,9 +566,6 @@ function guard<T>(fn: (prev?: T) => T, describe: () => string, nested: boolean, 
       last = value
       return value
     } catch (e) {
-      // Only a child expression builds a subtree a throw can abandon; a
-      // prop expression creates no elements.
-      if (nested) abandonedBuilds += 1
       if (e instanceof NotReadyError) throw e
       if (!failing) {
         failing = true
@@ -504,7 +650,6 @@ export function render(code: () => any) {
       (error, reset) => {
         // The boundary hands the error as an accessor.
         let err = error()
-        abandonedBuilds += 1
         console.error("Uncaught error: the app is replaced by the error window until reset or reload.", err)
         let win = errorWindow(err, reset)
         errorWindows.set(win.id, err)
@@ -599,12 +744,15 @@ export function createPortal(node: Element, mount?: ProxyNode): null {
   if (node === null || typeof node !== "object" || Array.isArray(node)) {
     throw new Error("createPortal: node must be a single built element")
   }
+  assertLive(node as ProxyNode, "createPortal")
   insertNode(target, node as ProxyNode)
-  // A destroyed mount target has already swept the portaled node with it
-  // (destroy walks the mount tree), so detaching then would hand freed ids to
-  // the native side, which panics. Gone from the proxy map = already freed.
+  // Remove it only while it is still where the portal put it. A destroyed
+  // mount target has already swept the portaled node with it (destroy walks
+  // the mount tree), or parked it unlinked when its owner still holds it;
+  // either way the target is gone and must not reach the native side.
   onCleanup(() => {
-    if (nodes.has((node as ProxyNode).id)) removeNode(target, node as ProxyNode)
+    let portaled = node as ProxyNode
+    if (nodes.has(portaled.id) && portaled.parent === target) removeNode(target, portaled)
   })
   return null
 }

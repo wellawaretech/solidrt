@@ -277,10 +277,9 @@ loadModel(path))`), derives everything - framing, mounting - in a second
 memo that reads `loaded()` FIRST and returns the scene JSX, and returns
 only that memo read; the window/view shell lives in the parent, above the
 boundary. Reading the value in the component body instead throws
-PENDING_ASYNC_UNTRACKED_READ, and any element the component builds before
-the suspending read is orphaned on the boundary's retry and never freed
-(the dev leak sentinel reports it) - so the suspending component creates
-no elements of its own. Async here means the file read: the parse and
+PENDING_ASYNC_UNTRACKED_READ. An element built before the suspending
+read is freed with its scope when the boundary retries, so it costs a
+rebuild per retry and nothing more. Async here means the file read: the parse and
 createModel run synchronously on main. Bake anything big to .sol3m; when
 a source glTF must be parsed at runtime, do the parse in an isolate
 (parseGltf's result is plain data and copies across) and keep

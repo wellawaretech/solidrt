@@ -259,7 +259,7 @@ fn the_deferrals_come_back_in_their_order_once_and_only_for_live_snapshot_bounda
   for id in [A, B, C] {
     tree.note_snapshot_deferred(id, deferral(SOME_STRETCH, COST_MS));
   }
-  tree.delete_node(ROOT, A);
+  tree.delete_node(ROOT, A).expect("delete");
   tree.edit(B, |el| {
     el.repaint_boundary = BoundaryMode::None;
     Damage::Paint

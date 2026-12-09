@@ -2,6 +2,7 @@
 title: Elements built before a suspending read are orphaned on every retry
 description: A component that creates an element and then reads a pending async value throws NotReadyError to the nearest <Loading>, which discards the partly-built subtree without freeing it, so every retry leaks the elements built before the suspend point - and the leak sentinel that catches it names the wrong cause.
 created: 2026-09-03
+completed: 2026-12-09
 ---
 
 # Elements built before a suspending read are orphaned on every retry
@@ -85,3 +86,15 @@ The natural spelling above runs through a `<Loading>` retry cycle with
 the sentinel quiet and the orphan count flat across repeated
 suspend/resolve rounds - or, on the documented path, the sentinel names
 the actual cause and `AGENTS.md` carries the rule.
+
+## Done
+
+2026-12-09. Fixed by construction with
+[renderer-node-lifetime](renderer-node-lifetime.md): a node now lives while
+it is mounted or while the reactive scope that built it lives, so the
+retried computation disposing its owner frees the partial build. The
+natural spelling runs suspend and resolve rounds with a flat node count
+(`packages/core/tests/node-lifetime.test.tsx`, "a build above a pending
+read is freed on every retry"). The AGENTS.md hoist rule is dropped (it was
+never added), and the sentinel's `abandonedBuilds` cause went with it: the
+one orphan left is a node built outside any scope and never inserted.

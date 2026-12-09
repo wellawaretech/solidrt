@@ -663,11 +663,45 @@ moves core's peerDependencies and the scaffold's pins
   immediately reads it back gets the OLD value. Read it in an effect, or
   call `flush()` (from @solidjs/signals) to force it through.
 
+- A node lives while it is mounted, or while the reactive scope (memo,
+  effect, root, boundary) that built it lives. Native nodes are not garbage
+  collected; this is their lifetime. So a node can be removed and inserted
+  again at any later time while that scope lives: a node kept in a variable
+  and shown again after an `await`, an `<Errored>` reset, a `<Loading>`
+  re-arm. When the scope disposes (a `<For>` row removed, a `<Show>` branch
+  switched, a memo re-run, a retried suspend) its nodes are freed at the
+  end of that tick, or when they are removed if they are still mounted.
+  Solid 2.0 has no per-component scope: a node built in a component body
+  belongs to the computation that rendered the component (the parent's
+  insert, a control flow branch, the render root). A `children()`-resolved
+  slot is built by the lazy memo `children()` makes: under a wrapper that
+  remounts it keeps its nodes (and their state) only while something else
+  reads the memo meanwhile; with the wrapper as its only reader the memo
+  goes idle with it and builds the slot afresh on the way back. A node
+  built outside any scope (an event handler, a timer, an effect's apply
+  phase) is freed at the end of the tick it is removed in, and so is one
+  built in a ref callback, `onSettled` or a `createTrackedEffect` body:
+  those scopes cannot hold a node (dev reports
+  `CLEANUP_IN_FORBIDDEN_SCOPE` once for it), so build nodes in the
+  component body instead. To keep a node longer than the scope that would
+  build it, build it in a root of its own and dispose the root when done:
+  `let icon = createRoot(dispose => { disposeIcon = dispose; return <view /> })`.
+  Inserting a node after it was freed throws `insertNode: <view> #N was
+  freed: ...`. A text node is a value, not a node you keep: it is freed
+  when it is removed. A removed node keeps no focus and is not in
+  `getFocusables()` until it is mounted again. In `get_stats`,
+  `app.parkedNodes` counts the nodes of detached subtrees a live scope
+  holds (removed for later, or built and not yet inserted) and
+  `app.looseNodes` those nothing holds: the leak sentinel's count, a leak
+  if it grows. `orphanNodes` is the native tree's figure, not the leak
+  figure: while the error window shows, the app window's whole subtree
+  counts there.
+
 - An element-valued prop (children, a content/icon slot) compiles to a getter
-  that builds a fresh native subtree on EVERY read, and a subtree that is
-  never inserted is never freed - native nodes are not garbage collected, so
-  what is only wasted work in DOM Solid is a permanent memory leak here. Read
-  such props exactly once, at the place they are mounted. To inspect
+  that builds a fresh native subtree on EVERY read. Each extra read is
+  rebuilt work, and memory held until the reading scope disposes (it is
+  freed with its scope, see above, so it is not a permanent leak). Read such
+  props exactly once, at the place they are mounted. To inspect
   children (a typeof probe, counting), resolve them first with the
   `children()` helper (re-exported from @solidrt/core) and probe the resolved
   memo - never `typeof props.children` on the raw prop.

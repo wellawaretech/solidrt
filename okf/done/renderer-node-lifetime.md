@@ -2,6 +2,7 @@
 title: Node lifetime follows the scope that built it, not the tick
 description: removeNode detaches and a microtask sweep frees, so a node re-inserted in a later tick is gone; Solid's own Errored reset, Loading re-arm and a children()-resolved slot under a remounting wrapper all do that and hit a freed id. Decided - a node lives while it is mounted or while the reactive owner that built it lives; no new API.
 created: 2026-08-14
+completed: 2026-12-09
 ---
 
 # Node lifetime follows the scope that built it, not the tick
@@ -189,5 +190,73 @@ doc edits. No flux or forge change.
   turns a handler-built node into a leak; recommended as stated.
 
 Related: `done/unmount-node-leak.md` (the element-valued prop leak, which this
-bounds), `backlog/suspend-retry-orphan-elements.md` (which this closes).
+bounds), `done/suspend-retry-orphan-elements.md` (which this closes).
 Source: root TODO.md, migrated 2026-08-14.
+
+## Done
+
+2026-12-09. Landed as planned: `held` on the proxy node, the sweep and
+`destroyNode` respecting holds (held descendants detached first, while the
+native parent exists), the named error in `insertNode` and `createPortal`,
+the `parkedNodes` stat, the sentinel skipping held nodes,
+`RenderTree::insert_node` returning `Err("Node N not found")`, and the doc
+edits. `packages/core/tests/node-lifetime.test.tsx` covers (a) to (f), the
+root error window, the text-node owner probe, a held transition (a guard),
+focus, the named error, a kept slot riding an exit, and the portal guard;
+(a) to (d), focus and the portal guard fail on the old renderer.
+
+Where it differs from the plan:
+
+- One cleanup per node, not one per owner run. Solid 2.0 parks a
+  re-running computation's cleanups and runs them at the commit, after the
+  new run has built its nodes under the same owner, so a per-owner list
+  cannot tell one run's nodes from the next run's. The per-node closure
+  lands in the run that built the node. A scope that refuses cleanups (a
+  ref callback, `onSettled`, a `createTrackedEffect` body) cannot hold a
+  node: signals 2.0.1 exports no test for such a scope, so the refusal
+  (caught) is how the renderer learns it, and dev reports
+  `CLEANUP_IN_FORBIDDEN_SCOPE` once; AGENTS.md says to build nodes in the
+  component body.
+- A text node is a value: it is freed when it is removed, whoever built it,
+  and a free takes held text children along. Universal's insert builds a
+  fresh one for every string (a sentinel for an empty list too) and never
+  inserts a removed one again; holding them parked one dead node per
+  insert site. The probe: a single string child is created in the insert
+  effect's apply phase, under the calling scope on its first run (at
+  creation) and unowned on later, queued runs; an array's strings are
+  created in its compute phase, under the insert effect itself.
+- A parked node keeps no focus. The sweep now follows every removal, not
+  only the frees, and clears the focus when the focused node no longer
+  reaches the shown window; `getFocusables` lists only nodes that do (it
+  moved from core.ts to renderer.ts, over core's candidate set).
+- The stats count subtrees, on the mirror: `parkedNodes` every node of a
+  detached subtree whose top a live scope holds, `looseNodes` every node of
+  one nothing holds (the sentinel's count, now per node, not per top).
+  Native `orphanNodes` is not the leak figure: it also counts parked nodes
+  and nodes awaiting the sweep, and leaves out nodes painted for an exit.
+- The native tree's exits honour the detach. A held descendant detached
+  from a subtree with `exit` values stayed linked under it, and the
+  subtree's free took it along. `Lifecycle::removed` marks a node detached
+  inside a running cascade; the cascade's end (settle, abandon) unlinks it
+  and frees it only if it was destroyed meanwhile, freeing it directly (an
+  outer cascade's gate would defer it again); a free lets a lingering,
+  undestroyed child go, and a nested exit root under it settles on its own.
+- The rendertree entries a script reaches with an id (create, set root,
+  insert, detach, destroy, property write, event interest) refuse an
+  unknown id with `Node N not found` (a duplicate create with `Duplicate
+  node id N`), which flux throws as a JS error. On HEAD a stale id aborted
+  the process; the old renderer's `<Loading on>` re-arm did, in `node_mut`.
+  A detach also names the child's actual parent, or it is refused (`Node N
+  is not a child of node P`): from the wrong parent it cleared the child's
+  parent link while the real parent still listed it. `removeNode` on the
+  JS side returns early for a non-child, as DOM `removeChild` refuses one:
+  universal's array reconciler removes by its old list, so a node another
+  insert moved in the same tick reaches it under its former parent.
+- `abandonedBuilds` is gone from the sentinel: a build a throw cuts short
+  is owned, so its scope's re-run frees it. The sentinel now names the one
+  cause left, a node built outside any scope and never inserted.
+- Shape 3 needs the resolved memo to stay observed while the wrapper is
+  gone (the `children()` probe AGENTS.md prescribes does that). With the
+  slot as its only reader the lazy memo goes dormant with the wrapper and
+  rebuilds the icon on its return, which never hit the freed id (and loses
+  the icon's state); AGENTS.md states the condition.

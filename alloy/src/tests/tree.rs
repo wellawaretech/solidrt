@@ -22,7 +22,7 @@ fn create_node_stores_element() {
 }
 
 #[test]
-#[should_panic(expected = "duplicate node id")]
+#[should_panic(expected = "Duplicate node id")]
 fn create_node_duplicate_id_panics() {
   let mut tree = RenderTree::new();
   tree.create_node(1, attached());
@@ -90,6 +90,65 @@ fn attached_under_detached_is_refused_and_leaves_tree_untouched() {
 }
 
 #[test]
+fn insert_of_an_unknown_node_or_parent_is_refused() {
+  // A freed id reaching the tree is a script error, not a process abort.
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  let err = tree.insert_node(1, 7, None).expect_err("unknown node must be refused");
+  assert_eq!(err, "Node 7 not found");
+  let err = tree.insert_node(9, 1, None).expect_err("unknown parent must be refused");
+  assert_eq!(err, "Node 9 not found");
+  assert!(tree.node(1).children.is_empty());
+  assert_eq!(tree.node(1).parent, None);
+}
+
+#[test]
+fn script_entries_refuse_an_unknown_id() {
+  // Every entry a script reaches with an id errs on a freed or never-created
+  // one, the tree untouched, instead of aborting the process.
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.create_node(2, attached());
+  tree.insert_node(1, 2, None).expect("insert");
+  assert_eq!(tree.detach_node(1, 7), Err("Node 7 not found".to_string()));
+  assert_eq!(tree.detach_node(9, 2), Err("Node 9 not found".to_string()));
+  assert_eq!(tree.node(1).children, vec![2], "a refused detach changes nothing");
+  assert_eq!(tree.destroy_node(7), Err("Node 7 not found".to_string()));
+  assert_eq!(tree.set_root(7), Err("Node 7 not found".to_string()));
+  let write: Result<(), String> = tree.try_edit(7, |_| Ok(Damage::None));
+  assert_eq!(write, Err("Node 7 not found".to_string()));
+  assert_eq!(tree.set_event_interest(7, EventInterest(1)), Err("Node 7 not found".to_string()));
+  assert_eq!(tree.try_create_node(2, attached()), Err("Duplicate node id 2".to_string()));
+  assert_eq!(tree.create_root(2), Err("Duplicate node id 2".to_string()));
+  assert_eq!(tree.node(1).children, vec![2]);
+}
+
+#[test]
+fn detach_from_the_wrong_parent_is_refused() {
+  // A detach names the child's actual parent; from any other node it errs
+  // and leaves both the parent link and the real parent's children alone.
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.create_node(2, attached());
+  tree.create_node(3, attached());
+  tree.insert_node(1, 3, None).expect("insert");
+  assert_eq!(tree.detach_node(2, 3), Err("Node 3 is not a child of node 2".to_string()));
+  assert_eq!(tree.node(3).parent, Some(1));
+  assert_eq!(tree.node(1).children, vec![3]);
+  tree.detach_node(1, 3).expect("detach from the real parent");
+  assert_eq!(tree.node(3).parent, None);
+  assert!(tree.node(1).children.is_empty());
+}
+
+#[test]
+fn create_root_makes_a_window_the_root() {
+  let mut tree = RenderTree::new();
+  tree.create_root(1).expect("create root");
+  assert_eq!(tree.root, Some(1));
+  assert!(matches!(tree.node(1).kind, ElementKind::Window(_)));
+}
+
+#[test]
 fn detached_child_not_in_layout_children() {
   let mut tree = RenderTree::new();
   tree.create_node(1, attached());
@@ -109,7 +168,7 @@ fn detach_node_keeps_subtree_alive() {
   tree.insert_node(1, 2, None).expect("insert");
   tree.insert_node(2, 3, None).expect("insert");
 
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
 
   // Unlinked from parent, but the subtree survives for re-insertion.
   assert_eq!(tree.node(1).children, Vec::<u64>::new());
@@ -147,8 +206,8 @@ fn destroy_node_frees_detached_subtree() {
   tree.insert_node(1, 2, None).expect("insert");
   tree.insert_node(2, 3, None).expect("insert");
 
-  tree.detach_node(1, 2);
-  tree.destroy_node(2);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
 
   assert!(tree.try_node(2).is_none());
   assert!(tree.try_node(3).is_none());
@@ -169,12 +228,12 @@ fn mounted_count_excludes_orphans() {
   assert_eq!(tree.mounted_count(), 3);
 
   // A detached subtree stays live but leaves the mounted tree.
-  tree.detach_node(1, 2);
+  tree.detach_node(1, 2).expect("detach");
   assert_eq!(tree.node_count(), 4);
   assert_eq!(tree.mounted_count(), 1);
 
   // Destroy reclaims the detached subtree; the orphan gap is what remains.
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   assert_eq!(tree.node_count(), 2);
   assert_eq!(tree.mounted_count(), 1);
 }
@@ -188,7 +247,7 @@ fn delete_node_removes_subtree() {
   tree.insert_node(1, 2, None).expect("insert");
   tree.insert_node(2, 3, None).expect("insert");
 
-  tree.delete_node(1, 2);
+  tree.delete_node(1, 2).expect("delete");
 
   assert_eq!(tree.node(1).children, Vec::<u64>::new());
   assert!(tree.node(1).layout_data().layout_children.is_empty());
@@ -256,7 +315,7 @@ fn text_collects_styled_runs_from_nested_spans() {
   assert_eq!(run.overrides.font_weight, Some(crate::rendertree::text::FontWeight::Bold));
 
   // Removing the outer span drops its runs.
-  tree.delete_node(1, 3);
+  tree.delete_node(1, 3).expect("delete");
   assert_eq!(runs_of(&tree, 1).len(), 1);
 }
 
@@ -396,7 +455,7 @@ fn referenced_texture_ids_covers_attached_and_detached() {
   assert_eq!(ids.len(), 2);
 
   // Destroying the referencing node drops its id from the set.
-  tree.destroy_node(3);
+  tree.destroy_node(3).expect("destroy");
   let ids = tree.referenced_texture_ids();
   assert!(!ids.contains(&20));
   assert_eq!(ids.len(), 1);
@@ -807,9 +866,9 @@ fn own_snapshot_texture_change_does_not_invalidate_boundary() {
   });
   assert!(tree.texture_content_changed(&ids(&[7])));
 
-  tree.delete_node(1, 2);
+  tree.delete_node(1, 2).expect("delete");
   assert!(tree.take_released_snapshot_textures().is_empty());
-  tree.destroy_node(1);
+  tree.destroy_node(1).expect("destroy");
   assert_eq!(tree.take_released_snapshot_textures(), vec![7]);
 }
 
@@ -830,7 +889,7 @@ fn drain_snapshot_textures_takes_queued_and_live_ids() {
     el.snapshot_texture_id.set(Some(9));
     Damage::None
   });
-  tree.destroy_node(3);
+  tree.destroy_node(3).expect("destroy");
 
   let mut drained = tree.drain_snapshot_textures();
   drained.sort_unstable();
@@ -1047,7 +1106,7 @@ fn texture_referencer_index_tracks_lifecycle() {
   assert!(tree.texture_referencers().is_empty());
   shaded_boundary(&mut tree, 2, 9);
   assert!(tree.texture_referencers().contains(&2));
-  tree.destroy_node(2);
+  tree.destroy_node(2).expect("destroy");
   assert!(tree.texture_referencers().is_empty());
 }
 

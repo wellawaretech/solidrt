@@ -112,9 +112,10 @@ platform-wide and bite in every app:
    outside any owner, so a setter passed straight in (`ref={setLayer}`) is
    fine; a component handing out a handle delivers it with `callRef`.
 3. An element-valued prop (children, a content/icon slot) builds a fresh
-   native subtree on EVERY read, and an uninserted subtree is never freed -
-   a permanent memory leak, not wasted work. Read such props exactly once,
-   where they mount; inspect them through the `children()` helper.
+   native subtree on EVERY read. A node lives while it is mounted or while
+   the reactive scope that built it lives, so each extra read is rebuilt
+   work and memory held until that scope disposes. Read such props exactly
+   once, where they mount; inspect them through the `children()` helper.
 
 ## Run / verify
 
