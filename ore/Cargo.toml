@@ -13,7 +13,7 @@ window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:windows", "d
 # SDL, built from source as alloy builds it: per target, the same pin and
 # features, so the two crates unify on one SDL in a GUI build.
 [target.'cfg(target_os = "android")'.dependencies]
-sdl3 = { version = "=0.22.1", features = ["build-from-source"] }
+sdl3 = { version = "=0.23.0", features = ["build-from-source"] }
 # The Android helpers over JNI (src/android.rs): the application context's
 # (SolidRTContext: content providers, haptics, the permission bits, the
 # battery, the files dir, the touchscreen feature, the packed asset lookup)
@@ -33,7 +33,7 @@ ndk = { version = "=0.9.0", default-features = false }
 ndk-sys = "=0.6.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 # CVDisplayLink for the macOS swap pacer (src/gl_surface/display_link.rs): the
 # ANGLE-Metal swap does not block, so the window swap waits for the link's
 # tick, as SDL's own CGL path does. Generated CoreVideo bindings from the
@@ -52,7 +52,7 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, optional
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 # EGL on ANGLE for the iOS GL surface (src/gl_surface/metal_surface.rs):
 # SDL's UIKit driver has no EGL, so ore loads ANGLE's libEGL from the
 # bundle's Frameworks/ and creates the display, the surface on the window's
@@ -71,15 +71,15 @@ khronos-egl = { version = "=6.0.0", default-features = false, features = ["dynam
 objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "UIResponder", "UIApplication", "block2"] }
 # The main-thread marker UIKit's main-thread-only calls take; the version
 # already in the graph.
-objc2 = "=0.6.4"
+objc2 = "=0.6.5"
 # The expiration handler block; the version already in the graph.
 block2 = "=0.6.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-sdl3 = { version = "=0.22.1", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 # GetDeviceRemovedReason on the D3D11 device behind ANGLE, for the context-
 # loss log line (src/gl_surface/device_loss.rs): the DXGI_ERROR_* names and the COM
 # interface. Already in the client's graph (iroh's netwatch pulls it), so
@@ -135,4 +135,4 @@ zbus = { workspace = true }
 [build-dependencies]
 # Locates the target C compiler so the macOS build can link
 # libclang_rt.osx.a; see build.rs. forge's pin, already in the tree.
-cc = "=1.12.0"
+cc = "=1.13.0"
