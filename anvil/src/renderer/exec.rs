@@ -1512,7 +1512,10 @@ pub(super) struct Executor {
 
 /// Where a draw's batches currently render: the target, or a layer's
 /// storage, with the layer's device origin (ox, oy) and size (Wl, Hl); the
-/// target is the frame at the origin of the target's own size. Every frame
+/// target is the frame at the origin of the target's own size. A prescaled
+/// layer's frame is its `Layer::drawn`, in its own grid: its content's
+/// map, clips and device boxes are in that grid already (walk.rs
+/// `open_layer`), so it is a frame like any other here. Every frame
 /// draws with the target's clip-space mapping (`uSize` is the target's, so
 /// no vertex stage changes): device (x, y) is clip (2x / W - 1, 1 - 2y / H),
 /// W and H the target's. The viewport (-ox, Hl + oy - H, W, H) maps that
@@ -1704,10 +1707,12 @@ pub(crate) fn fill_rects(parent: &Frame, rect: Box2D<i32>) -> ([i32; 4], [i32; 4
   ([x, y, x + w, y + h], [0, 0, w, h])
 }
 
-/// A `Clamp` blur's content rect `clamp` (device pixels, within the layer's
-/// device `rect`) in the layer storage's window pixels, x0, y0, x1, y1, y
-/// up: the layer frame draws device (x, y) at window (x - ox, Hl + oy - y)
-/// (`Frame`, its origin (ox, oy) and height Hl).
+/// A `Clamp` blur's content rect `clamp` (device pixels, within the rect
+/// the layer draws into, `rect`, its `Layer::drawn`: a clamped layer is
+/// never prescaled, so that is its device rect) in the layer storage's
+/// window pixels, x0, y0, x1, y1, y up: the layer frame draws device (x, y)
+/// at window (x - ox, Hl + oy - y) (`Frame`, its origin (ox, oy) and height
+/// Hl).
 pub(crate) fn clamp_rect(rect: Box2D<i32>, clamp: Box2D<i32>) -> [i32; 4] {
   let (ox, oy, h) = (rect.min.x, rect.min.y, rect.height());
   [clamp.min.x - ox, h + oy - clamp.max.y, clamp.max.x - ox, h + oy - clamp.min.y]
@@ -1893,7 +1898,9 @@ unsafe fn run_ladder(
     return Some(Vec::new());
   }
   let (levels, x, _) = ladder(layers[group.panes[0]].blur);
-  let content = |pane: usize| (layers[pane].rect.width(), layers[pane].rect.height());
+  // A pane's content size in its storage: its `drawn` (a backdrop layer is
+  // never prescaled, so its device rect too, which its capture reads).
+  let content = |pane: usize| (layers[pane].drawn.width(), layers[pane].drawn.height());
   // Each pane's source: the texture, its storage's size and the pane's
   // pixels in it.
   let mut sources: Vec<(glow::Texture, (i32, i32), [i32; 4])> = Vec::with_capacity(group.panes.len());
@@ -2549,8 +2556,9 @@ impl Executor {
       // `layer_slots` each layer's composite index, None for a folded or
       // empty one. A composite's texel rows are rescaled here to the storage
       // it samples, a bucket's (`super::layers`): the layer's own, or for a
-      // blurred layer the last pass's, at the content halved by the blur's
-      // levels (`run_blur`).
+      // blurred layer the last pass's, at the content (`Layer::drawn`)
+      // halved by the blur's levels (`run_blur`; none for a prescaled
+      // layer, whose blur is already in its grid).
       let batches = &walked.batches;
       // The steps in their order (`schedule`): the layers drawn ahead, each
       // into its place (storage of its own, or a region of its nesting
@@ -2592,7 +2600,7 @@ impl Executor {
           if layer.folded || layer.rect.is_empty() {
             return None;
           }
-          let content = (layer.rect.width(), layer.rect.height());
+          let content = (layer.drawn.width(), layer.drawn.height());
           let shown = layer.blur.map_or(content, |b| halved(content, blur_levels(b.sigma_x, b.sigma_y)));
           let (alloc, offset) = match places[index] {
             Place::Own => (bucket(shown), (0, 0)),
@@ -2775,8 +2783,8 @@ impl Executor {
                     atlases[number] = Some(storage);
                   }
                   for (&pane, region) in group.panes.iter().zip(&stage.regions) {
-                    let rect = walked.layers[pane].rect;
-                    let shown = halved((rect.width(), rect.height()), levels);
+                    let drawn = walked.layers[pane].drawn;
+                    let shown = halved((drawn.width(), drawn.height()), levels);
                     let place = Place::Region { atlas: stage.atlas + region.atlas, offset: region.offset };
                     let storage = atlases[stage.atlas + region.atlas].expect("a stage's storage was taken");
                     images[pane] = Some((storage, shown, place));
@@ -2802,7 +2810,9 @@ impl Executor {
           }
           Step::Open(begin, place) => {
             let layer = &walked.layers[batches[begin].start];
-            let content = (layer.rect.width(), layer.rect.height());
+            // The storage and the frame take the rect the content draws
+            // into, in the layer's grid (`Layer::drawn`).
+            let content = (layer.drawn.width(), layer.drawn.height());
             // A region draws into its atlas, scissored to itself; any other
             // layer takes storage of its own. GL could make no storage (the
             // pool warned): skip to its close.
@@ -2829,7 +2839,7 @@ impl Executor {
             let parent = *frames.last().expect("the target's frame is at the bottom of the stack");
             let frame = Frame {
               fbo: Some(storage.fbo),
-              origin: (layer.rect.min.x, layer.rect.min.y),
+              origin: (layer.drawn.min.x, layer.drawn.min.y),
               size: content,
               root: false,
               offset,
@@ -2885,7 +2895,7 @@ impl Executor {
           Step::Close(end, place) => {
             let storage = open.pop().expect("a layer's close follows its open");
             let layer = &walked.layers[batches[end].start];
-            let content = (layer.rect.width(), layer.rect.height());
+            let content = (layer.drawn.width(), layer.drawn.height());
             frames.pop();
             // A region is left as drawn: its atlas finishes at the atlas's
             // end, and its composite samples the region.
@@ -2915,7 +2925,7 @@ impl Executor {
             images[batches[end].start] = match layer.blur {
               Some(blur) => {
                 let samplers = self.pass_samplers();
-                let clamp = layer.clamp.map(|c| clamp_rect(layer.rect, c));
+                let clamp = layer.clamp.map(|c| clamp_rect(layer.drawn, c));
                 run_blur(gl, &mut self.layers, &self.blur, samplers, (storage, content), clamp, blur)
                   .map(|(image, shown)| (image, shown, Place::Own))
               }
@@ -2983,8 +2993,10 @@ impl Executor {
             // the implicit layer around a draw with a color matrix).
             set_blend(gl, &mut blending, if mode.is_some() { BlendMode::SourceOver } else { layer.blend });
             // The texel rows sample the storage 1:1, where nearest is exact,
-            // unless the blur halved the content: then bilinear, the upsample.
-            let downsampled = layer.blur.is_some_and(|b| blur_levels(b.sigma_x, b.sigma_y) > 0);
+            // unless the blur halved the content or the content was drawn
+            // prescaled (`Layer::prescale`): then bilinear, the upsample.
+            let blur_halved = layer.blur.is_some_and(|b| blur_levels(b.sigma_x, b.sigma_y) > 0);
+            let downsampled = blur_halved || layer.prescale > 0;
             gl.bind_texture(glow::TEXTURE_2D, Some(image.color));
             gl.bind_sampler(TEXTURE_UNIT, Some(if downsampled { linear } else { nearest }));
             let composite = mode.is_some() || layer.matrix.is_some() || layer.blur.is_some();

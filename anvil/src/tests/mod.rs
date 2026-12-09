@@ -5,6 +5,7 @@ mod effects;
 mod gradient;
 mod layers;
 mod mesh;
+mod prescale;
 mod ramps;
 mod renderer;
 mod ring;

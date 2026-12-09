@@ -59,6 +59,9 @@ harness = false
 name = "gradient_fill"
 harness = false
 [[test]]
+name = "mask_blur"
+harness = false
+[[test]]
 name = "offscreen_raster"
 harness = false
 [[test]]

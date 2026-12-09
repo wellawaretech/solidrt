@@ -119,7 +119,10 @@ What we use, and where. "Not used yet" names what a step may add.
   composites black | Adreno 610, GLES 3.2 V@0502.0 | a `glFlush` after the
   layers drawn ahead, and at an inline layer's close
   (`anvil/src/renderer/exec.rs`, `Step::Target`); `DRAW_AHEAD` in the same
-  file is the switch to draw every layer inline.
+  file is the switch to draw every layer inline. Dropping the flush before
+  the window's pass was tried on 2026-12-09, with every layer drawn ahead:
+  the fade route of the effects bench then missed presents and its sweeping
+  bar stuttered, so the flush stays even where no layer is inline.
 - ours | shader | The first program in the process to draw through a
   `sampler2DShadow` against a cleared, never drawn depth texture returns
   1.0 from every comparison for the rest of its life | Adreno 610, GLES 3.2

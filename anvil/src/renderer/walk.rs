@@ -19,13 +19,14 @@
 //! paint's mask blur: an analytic shadow instance for a plain rect or
 //! rounded rect fill (`push_shadow`), four strips around a large cutout's
 //! hole (`shadow_ring`), an implicit blurred layer around any other op
-//! (`masked`). No GL here, so the walk is unit-tested without a context
-//! (`tests/anvil.rs`, `tests/gradient.rs`, `tests/mesh.rs`,
-//! `tests/layers.rs`, `tests/blend.rs`, `tests/effects.rs`,
-//! `tests/shadow.rs`, `tests/ring.rs`).
+//! (`masked`), drawn prescaled when its blur would halve. No GL here, so
+//! the walk is unit-tested without a context (`tests/anvil.rs`,
+//! `tests/gradient.rs`, `tests/mesh.rs`, `tests/layers.rs`,
+//! `tests/blend.rs`, `tests/effects.rs`, `tests/shadow.rs`,
+//! `tests/ring.rs`, `tests/prescale.rs`).
 
 use super::blend::{gl_factors, keeps_destination};
-use super::blur::{blur_reach, DeviceBlur, BLUR_SIGMA_MIN};
+use super::blur::{blur_levels, blur_reach, level_sigmas, DeviceBlur, BLUR_SIGMA_MIN};
 use super::mesh::{scale_bucket, Mesh, MeshStyle};
 use super::ops::{Blur, Op, Premultiplied, Radii, Source};
 use super::path::Path;
@@ -39,6 +40,7 @@ use euclid::Angle;
 use lyon_path::builder::BorderRadii;
 use lyon_path::Winding;
 use std::f32::consts::SQRT_2;
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 /// One quad for any program, as the instance buffer carries it. All
@@ -201,6 +203,23 @@ pub const ROUNDED_SPLIT_MARGIN: f32 = 1.0;
 /// it the three extra instances cost more than the hole's fragments they save.
 /// A tuning value; the TV read sets it.
 pub const SHADOW_RING_AREA: f32 = 4096.0;
+
+/// The narrowest width, in pixels of a prescaled layer's grid, a stroke
+/// band (a stroked rect, oval or path, a line) keeps when it draws
+/// prescaled (`masked`): from one grid pixel up, a straight band's analytic
+/// coverage sums to its width across the grid, its ink; below it the band's
+/// coverage ramp, a grid pixel wide, puts more ink than the band holds. A
+/// line's length with its caps counts as a width too.
+pub const PRESCALE_STROKE_MIN: f32 = 1.0;
+
+/// The narrowest extent, in pixels of a prescaled layer's grid, a fill
+/// keeps when it draws prescaled (`masked`): a small curved fill over-inks
+/// through its edge's coverage ramp (by about a third at one grid pixel
+/// across, 15 percent at 1.5, 8 at 2) and its MSAA coverage shifts with its
+/// sub-pixel position, so a fill keeps two grid pixels. What it bounds is
+/// the op's local box under the map, not every part of the shape: a path
+/// fill's thin parts inside a wide box are not measured.
+pub const PRESCALE_FILL_MIN: f32 = 2.0;
 
 /// The most instances a layer may hold and still fold its alpha into their
 /// colors (`close_layer`): the fold tests every pair of their device boxes
@@ -502,17 +521,28 @@ pub enum ClipDraw {
 /// One layer of a walk: a group drawn offscreen and composited as one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layer {
-  /// The layer's device rect, whole pixels, within the target. Empty when
-  /// the content drew nothing visible (and, for a backdrop layer, its
-  /// bounds lie outside the clip): the executor then skips to the end
-  /// marker.
+  /// The layer's device rect, whole pixels, within the opening clip box and
+  /// the target: what its composite covers. Empty when the content drew
+  /// nothing visible (and, for a backdrop layer, its bounds lie outside the
+  /// clip): the executor then skips to the end marker.
   pub rect: Box2D<i32>,
+  /// The rect the content draws into, whole pixels of the layer's own
+  /// pixel grid: device pixels over 2^`prescale`. The executor sizes the
+  /// layer's storage and places its frame by it. `rect` when `prescale` is
+  /// 0; empty when `rect` is.
+  pub drawn: Box2D<i32>,
+  /// The levels the content draws prescaled by (`masked`): the layer's
+  /// grid is device pixels over 2^`prescale`, in place of that many
+  /// halvings of its blur. 0 for every layer but the implicit layer of a
+  /// mask-blurred op whose blur halves (blur.rs `blur_levels`).
+  pub prescale: u32,
   /// The composite: one textured `KIND_RECT` instance over `rect` (identity
-  /// map) whose texel rows sample the layer's texture 1:1 over a unit square
-  /// (v flipped, see `close_layer`), which the executor rescales to the
-  /// storage it draws the layer into; color [alpha; 4]; the clip and the
-  /// rounded clip of the state that opened the layer. Drawn through the
-  /// shape program at `stencil`.
+  /// map) whose texel rows map a device point to the unit square over
+  /// `drawn` (scaled up to device pixels by 2^`prescale`; v flipped, see
+  /// `close_layer`), which the executor rescales to the storage it draws
+  /// the layer into, so a `rect` the clip cut samples a sub-square of it;
+  /// color [alpha; 4]; the clip and the rounded clip of the state that
+  /// opened the layer. Drawn through the shape program at `stencil`.
   pub composite: Instance,
   /// The stencil depth the composite tests at: the opening state's.
   pub stencil: u8,
@@ -531,8 +561,10 @@ pub struct Layer {
   /// The layer starts from the target's pixels under `rect` (a
   /// `save_backdrop_layer`) instead of transparent. Never folds.
   pub backdrop: bool,
-  /// The blur its pixels run through before the composite, in device
-  /// pixels. Never folds.
+  /// The blur its pixels run through before the composite, in pixels of
+  /// the layer's grid: the device blur, or for a prescaled layer the device
+  /// blur over 2^`prescale`, which the executor's passes run with no
+  /// halving. Never folds.
   pub blur: Option<DeviceBlur>,
   /// The color matrix the composite applies to its pixels (straight alpha,
   /// before the alpha fades them). For a matrix whose alpha row is the
@@ -542,7 +574,8 @@ pub struct Layer {
   /// Under a `Clamp` blur, the content's own device rect within `rect`
   /// (the union before the reach inflated it, whole pixels): the first
   /// blur pass clamps its reads to it, so the content's edge color fills
-  /// the margin. None for no blur, a `Decal` blur and a backdrop layer.
+  /// the margin. None for no blur, a `Decal` blur and a backdrop layer, so
+  /// for every prescaled layer (`masked` blurs `Decal`).
   pub clamp: Option<Box2D<i32>>,
 }
 
@@ -569,9 +602,19 @@ pub struct Walked {
   /// The union of the emitted instances', meshes' and layer composites'
   /// device clip boxes, rounded outward to whole pixels: nothing draws outside it, so the
   /// executor scissors its clear and its draws to it. None when nothing
-  /// was emitted.
+  /// was emitted. A prescaled layer's content (`grid`) is not among them:
+  /// its clips are in the layer's grid, and its composite's clip bounds it.
   pub scissor: Option<Box2D<i32>>,
-  /// The device box of each instance, parallel to `instances`: its quad's
+  /// The instances and the mesh draws of each prescaled layer's content
+  /// (`Layer::prescale`), whose clips and boxes are in the layer's own
+  /// pixel grid, not device pixels: `scissor` and an enclosing layer's
+  /// union (`close_layer`) leave them out. Pushed at the close, after the
+  /// flush: a later splice of pending fills lands after the layer's
+  /// markers, so the ranges hold. Ascending and disjoint: a prescaled layer
+  /// holds one op and never another layer (`masked`).
+  grid: Vec<(Range<usize>, Range<usize>)>,
+  /// The device box of each instance, parallel to `instances` (for a
+  /// prescaled layer's content, `grid`, its box in that layer's grid): its quad's
   /// bounds under its map within its device clip rounded outward to whole
   /// pixels (`device_box`). None when the walk cannot bound it (a corner
   /// behind the eye), which counts as meeting everything; an empty box (the
@@ -998,9 +1041,12 @@ struct Saved {
 }
 
 /// What a layer does to its content: the alpha, the blend mode
-/// (`Layer::blend`), the color matrix, the blur in device pixels, and for a
+/// (`Layer::blend`), the color matrix, the blur (in device pixels as
+/// `masked` and `walk_ops` make it; `open_layer` keeps it in the layer's
+/// grid, the device blur over 2^`prescale`, in `Open::effect`), for a
 /// backdrop layer the bounds it starts from, in the space of the op that
-/// opened it.
+/// opened it, and the levels its content draws prescaled by
+/// (`Layer::prescale`, `masked`'s alone).
 #[derive(Clone, Copy)]
 struct Effect {
   alpha: f32,
@@ -1008,12 +1054,13 @@ struct Effect {
   matrix: Option<ColorMatrix>,
   blur: Option<DeviceBlur>,
   backdrop: Option<Rect>,
+  prescale: u32,
 }
 
 impl Effect {
   // A group's opacity alone.
   fn opacity(alpha: f32) -> Effect {
-    Effect { alpha, blend: BlendMode::SourceOver, matrix: None, blur: None, backdrop: None }
+    Effect { alpha, blend: BlendMode::SourceOver, matrix: None, blur: None, backdrop: None, prescale: 0 }
   }
 
   // Whether the layer would composite its content back unchanged: alpha 1,
@@ -1090,21 +1137,48 @@ pub fn walk(list: &DisplayList, size: ISize, ramps: &mut RampTable) -> Walked {
   // A layer the list left open closes at its end.
   unwind(&mut stack, 0, &mut state, &mut out);
   out.flush();
-  out.scissor = scissor(&out.instances, &out.mesh_draws, &out.layers);
+  out.scissor = scissor(&out.instances, &out.mesh_draws, &out.layers, &out.grid);
   out
 }
 
 // The union of `instances`', the mesh draws' and the drawn layers'
 // composite device clips, rounded outward to whole pixels; None for none.
 // A composite is not among the instances (it lives in its layer), and a
-// layer with an empty rect draws none. Every clip is already intersected
-// with the target and finite (see `walk`), so the union lies inside the
-// target.
-fn scissor(instances: &[Instance], mesh_draws: &[MeshDraw], layers: &[Layer]) -> Option<Box2D<i32>> {
+// layer with an empty rect draws none. The content of a prescaled layer
+// (`grid`'s ranges) is left out: its clips are in the layer's grid, and its
+// composite's device clip bounds what it shows. Every clip is already
+// intersected with the target and finite (see `walk`), so the union lies
+// inside the target.
+fn scissor(
+  instances: &[Instance],
+  mesh_draws: &[MeshDraw],
+  layers: &[Layer],
+  grid: &[(Range<usize>, Range<usize>)],
+) -> Option<Box2D<i32>> {
   let composites = layers.iter().filter(|l| !l.folded && !l.rect.is_empty()).map(|l| &l.composite.clip);
-  let clips = instances.iter().map(|i| &i.clip).chain(mesh_draws.iter().map(|d| &d.clip)).chain(composites);
+  let instances = outside_grid(0..instances.len(), grid.iter().map(|g| g.0.clone())).map(|i| &instances[i].clip);
+  let meshes = outside_grid(0..mesh_draws.len(), grid.iter().map(|g| g.1.clone())).map(|i| &mesh_draws[i].clip);
+  let clips = instances.chain(meshes).chain(composites);
   let union = clips.map(|c| Box2D::new(Point2D::new(c[0], c[1]), Point2D::new(c[2], c[3])));
   union.reduce(|a, b| a.union(&b)).map(|b| b.round_out().to_i32())
+}
+
+// The indices of `span` that no range of `covered` holds, in order, by one
+// merge pass: `covered` ascending and disjoint (`Walked::grid`'s instance
+// or mesh ranges), so the cost is the span's length and the ranges' count.
+fn outside_grid(span: Range<usize>, covered: impl Iterator<Item = Range<usize>>) -> impl Iterator<Item = usize> {
+  let mut gaps = Vec::new();
+  let mut at = span.start;
+  for r in covered {
+    let (start, end) = (r.start.max(at), r.end.min(span.end));
+    if start >= end {
+      continue;
+    }
+    gaps.push(at..start);
+    at = end;
+  }
+  gaps.push(at..span.end.max(at));
+  gaps.into_iter().flatten()
 }
 
 // One list's ops. A restore pops only what this list saved (a restore with
@@ -1163,17 +1237,20 @@ fn walk_ops(ops: &[Op], state: &mut State, stack: &mut Vec<Saved>, ramps: &mut R
           continue;
         }
         let kind = if radii.iter().all(|r| *r == 0.0) { KIND_RECT } else { KIND_ROUNDED_RECT };
-        masked(*mask_blur, *blend, *matrix, state, stack, out, |state, out, blend| {
+        let levels = |state: &State| shape_levels(state, rect, *stroke, source.as_ref());
+        masked(*mask_blur, levels, *blend, *matrix, state, stack, out, |state, out, blend| {
           push_shape(state, rect, kind, *radii, *color, *stroke, source.as_ref(), blend, ramps, out)
         })
       }
       Op::DrawOval { bounds, color, stroke, source, blend, matrix, mask_blur } => {
-        masked(*mask_blur, *blend, *matrix, state, stack, out, |state, out, blend| {
+        let levels = |state: &State| shape_levels(state, bounds, *stroke, source.as_ref());
+        masked(*mask_blur, levels, *blend, *matrix, state, stack, out, |state, out, blend| {
           push_shape(state, bounds, KIND_OVAL, [0.0; 4], *color, *stroke, source.as_ref(), blend, ramps, out)
         })
       }
       Op::DrawLine { from, to, color, width, cap, gradient, blend, matrix, mask_blur } => {
-        masked(*mask_blur, *blend, *matrix, state, stack, out, |state, out, blend| {
+        let levels = |state: &State| line_levels(state, *from, *to, *width, *cap);
+        masked(*mask_blur, levels, *blend, *matrix, state, stack, out, |state, out, blend| {
           push_line(state, *from, *to, *color, *width, *cap, gradient.as_ref(), blend, ramps, out)
         })
       }
@@ -1187,7 +1264,16 @@ fn walk_ops(ops: &[Op], state: &mut State, stack: &mut Vec<Saved>, ramps: &mut R
       }
       Op::DrawShader { rect, shader, params, inputs } => push_paint(state, rect, shader, params, inputs, out),
       Op::DrawPath { path, style, color, source, blend, matrix, mask_blur } => {
-        masked(*mask_blur, *blend, *matrix, state, stack, out, |state, out, blend| {
+        let stroke = match style {
+          MeshStyle::Fill => None,
+          MeshStyle::Stroke { width, .. } => Some(*width),
+        };
+        // A path is measured by its control-point box alone.
+        let levels = |state: &State| match path.bounds() {
+          Some(bounds) => shape_levels(state, &bounds.to_rect(), stroke, source.as_ref()),
+          None => 0,
+        };
+        masked(*mask_blur, levels, *blend, *matrix, state, stack, out, |state, out, blend| {
           push_path(state, path, *style, *color, source.as_ref(), blend, ramps, out)
         })
       }
@@ -1302,12 +1388,35 @@ fn blended(
 // paint's matrix and blends by its mode: one layer for the blur and the
 // blend, the blur first. Blurring the hard op's layer is the convolution a
 // mask filter runs on its coverage. The layer's rect is the op's device box
-// grown by the blur's reach (`close_layer`), and it never folds. Nothing for
-// Destination; a sigma whose device blur no pass would draw (below
-// BLUR_SIGMA_MIN) draws the op hard, as `blended`.
+// grown by the blur's reach (`close_layer`), and it never folds. A blur
+// that would halve its content L times first (blur.rs `blur_levels`) draws
+// the op prescaled instead (`Layer::prescale`, `open_layer`): straight into
+// a grid of device pixels over 2^L, whose blur is the device blur over 2^L,
+// as Skia and Impeller draw a large blur's input. A halving is a box filter
+// of the same grid, so the picture is the same up to the resolve's rounding
+// while the op's measured extents span enough grid pixels: L is capped by
+// `levels`, which the op computes from the state only when the blur draws
+// (`shape_levels`, `line_levels`, `feature_levels`): a stroke's device
+// width, a line's width and its length with its caps (at least
+// PRESCALE_STROKE_MIN grid pixels), a rect's, oval's or rounded rect's
+// box's narrower width under the map, a path fill's control-point box's
+// (at least PRESCALE_FILL_MIN), each under the map's Jacobian at the box's
+// corners (exact under rotation, scale and skew, and under perspective
+// where the device scale is least), and
+// the op's device box within the clip box, against the op's own minimum (a
+// clip strip under a grid pixel holds no pixel center to draw on). A path
+// fill's thin parts inside a wide box are not measured. An op with an image
+// source is not prescaled: at 1/2^L it would be point-sampled with no
+// mipmaps where the full-resolution draw and the halvings box-filter it;
+// nor is a box with a corner behind the eye. anvil has no hairline (every
+// width is the op's own in local units under the map, `walk`), so no width
+// is fixed in device pixels. Nothing for Destination; a sigma whose device
+// blur no pass would draw (below BLUR_SIGMA_MIN) draws the op hard, as
+// `blended`.
 #[allow(clippy::too_many_arguments)]
 fn masked(
   sigma: f32,
+  levels: impl FnOnce(&State) -> u32,
   blend: BlendMode,
   matrix: Option<ColorMatrix>,
   state: &mut State,
@@ -1324,7 +1433,128 @@ fn masked(
   if blend == BlendMode::Destination {
     return;
   }
-  layered(Effect { blend, matrix, blur: Some(blur), ..Effect::opacity(1.0) }, state, stack, out, draw);
+  let prescale = blur_levels(blur.sigma_x, blur.sigma_y);
+  let prescale = if prescale > 0 { prescale.min(levels(state)) } else { 0 };
+  layered(Effect { blend, matrix, blur: Some(blur), prescale, ..Effect::opacity(1.0) }, state, stack, out, draw);
+}
+
+// The most levels an op may draw prescaled by under `state` (`masked`):
+// floor(log2(feature / `minimum`)), at least 0, the feature being the
+// smaller of the op's narrowest device extent and the smaller side of its
+// local box `local`'s device bounds within the clip box. The extent is
+// `measure` of the map's local-to-device Jacobian (the images of the local
+// x and y unit vectors, `jacobian`), taken at each corner of `local` and
+// the narrowest kept: under perspective the device scale changes over the
+// box, falling like 1 / w'^2 along the w' gradient, and a corner is where
+// it is least. 0 when a corner lies at or behind the eye, when the box
+// misses the clip, or for a feature that is not finite.
+fn feature_levels(state: &State, local: &Rect, measure: impl Fn([f32; 2], [f32; 2]) -> f32, minimum: f32) -> u32 {
+  let m = &state.matrix;
+  let corners =
+    [local.min(), Point::new(local.max_x(), local.min_y()), local.max(), Point::new(local.min_x(), local.max_y())];
+  let mut extent = f32::INFINITY;
+  for c in corners {
+    let Some((a, b)) = jacobian(m, c) else { return 0 };
+    extent = extent.min(measure(a, b));
+  }
+  let Some(device) = Projective::from_matrix(m).bounds(local) else { return 0 };
+  let clipped = device.intersection_unchecked(&state.clip);
+  if clipped.is_empty() {
+    return 0;
+  }
+  let feature = extent.min(clipped.width()).min(clipped.height());
+  let ratio = feature / minimum;
+  if ratio.is_finite() && ratio >= 1.0 {
+    ratio.log2().floor() as u32
+  } else {
+    0
+  }
+}
+
+// The Jacobian of `m`'s map from local to device pixels at the local point
+// `p`: the images of the local x and y unit vectors there. In euclid's
+// row-vector convention x' = x m11 + y m21 + m41, y' = x m12 + y m22 + m42,
+// w' = x m14 + y m24 + m44 and the device point is (X, Y) = (x', y') / w',
+// so d(X, Y)/dx = (m11 - X m14, m12 - Y m14) / w' and d(X, Y)/dy = (m21 - X
+// m24, m22 - Y m24) / w'. None at or behind the eye (w' <= 0).
+fn jacobian(m: &Matrix, p: Point) -> Option<([f32; 2], [f32; 2])> {
+  let w = p.x * m.m14 + p.y * m.m24 + m.m44;
+  if w.is_nan() || w <= 0.0 {
+    return None;
+  }
+  let x = (p.x * m.m11 + p.y * m.m21 + m.m41) / w;
+  let y = (p.x * m.m12 + p.y * m.m22 + m.m42) / w;
+  let a = [(m.m11 - x * m.m14) / w, (m.m12 - y * m.m14) / w];
+  let b = [(m.m21 - x * m.m24) / w, (m.m22 - y * m.m24) / w];
+  Some((a, b))
+}
+
+// The smallest singular value of the linear map with columns `a` and `b`
+// (`jacobian`): the least a unit length becomes in any direction, so a
+// stroke of width s is at least s times it wide on the device under any
+// rotation, scale or skew. |det| over the largest singular value, which is
+// sqrt((S + sqrt((|a|^2 - |b|^2)^2 + 4 (a.b)^2)) / 2), S = |a|^2 + |b|^2.
+fn smallest_scale(a: [f32; 2], b: [f32; 2]) -> f32 {
+  let (aa, bb, ab) = (a[0] * a[0] + a[1] * a[1], b[0] * b[0] + b[1] * b[1], a[0] * b[0] + a[1] * b[1]);
+  let det = (a[0] * b[1] - a[1] * b[0]).abs();
+  let largest = ((aa + bb + ((aa - bb) * (aa - bb) + 4.0 * ab * ab).sqrt()) * 0.5).sqrt();
+  if largest > 0.0 {
+    det / largest
+  } else {
+    0.0
+  }
+}
+
+// The narrower of the two widths of the parallelogram a local `w` x `h`
+// rect becomes under the linear map with columns `a` and `b`: the distance
+// between its sides along `a` is its area over their length, w h |det| /
+// (w |a|) = h |det| / |a|, and between the others w |det| / |b|. Exact
+// under any rotation, scale or skew.
+fn parallelogram_width(a: [f32; 2], b: [f32; 2], w: f32, h: f32) -> f32 {
+  let det = (a[0] * b[1] - a[1] * b[0]).abs();
+  let (la, lb) = (a[0].hypot(a[1]), b[0].hypot(b[1]));
+  if la > 0.0 && lb > 0.0 {
+    (h * det / la).min(w * det / lb)
+  } else {
+    0.0
+  }
+}
+
+// The prescale cap of a rect, rounded rect, oval or path of local box
+// `bounds` (`feature_levels`): stroked, its local width times the map's
+// smallest scale (`smallest_scale`) over its box grown by half the width,
+// at least PRESCALE_STROKE_MIN; filled, the narrower width of the
+// parallelogram its box becomes (`parallelogram_width`), at least
+// PRESCALE_FILL_MIN. 0 for an image `source`.
+fn shape_levels(state: &State, bounds: &Rect, stroke: Option<f32>, source: Option<&Source>) -> u32 {
+  if matches!(source, Some(Source::Image(_))) {
+    return 0;
+  }
+  match stroke {
+    Some(width) => {
+      let local = bounds.inflate(width * 0.5, width * 0.5);
+      feature_levels(state, &local, |a, b| width * smallest_scale(a, b), PRESCALE_STROKE_MIN)
+    }
+    None => {
+      let (w, h) = (bounds.width(), bounds.height());
+      feature_levels(state, bounds, |a, b| parallelogram_width(a, b, w, h), PRESCALE_FILL_MIN)
+    }
+  }
+}
+
+// The prescale cap of a line (`feature_levels`): the smaller of its width
+// and its length with its caps' extension (`push_line`), times the map's
+// smallest scale (`smallest_scale`), over the endpoints' box grown by half
+// the width, at least PRESCALE_STROKE_MIN.
+fn line_levels(state: &State, from: Point, to: Point, width: f32, cap: StrokeCap) -> u32 {
+  let ext = match cap {
+    StrokeCap::Butt => 0.0,
+    StrokeCap::Square | StrokeCap::Round => width,
+  };
+  let extent = width.min((to - from).length() + ext);
+  let half = width * 0.5;
+  let local = Rect::from_points([from, to]).inflate(half, half);
+  feature_levels(state, &local, |a, b| extent * smallest_scale(a, b), PRESCALE_STROKE_MIN)
 }
 
 // The op `draw` pushes (at source-over) inside an implicit layer of its own
@@ -1386,7 +1616,12 @@ fn unwind(stack: &mut Vec<Saved>, base: usize, state: &mut State, out: &mut Walk
 // inside is culled, and the matching restore pops it as a plain save. An
 // effect that changes nothing (`Effect::is_identity`, a backdrop with no
 // blur, no matrix and alpha 1 among it) opens no layer either: a plain
-// save.
+// save. A prescaled layer (`Effect::prescale` L above 0, `masked`) draws
+// its content in its own pixel grid, device pixels over k = 2^L: the inner
+// state's map is followed by a uniform scale by 1/k about the device
+// origin (under perspective, of the projected point), its clip box and its
+// target are the opening ones over k, fractional (`to_grid`), and the
+// layer's blur is the device blur over k.
 fn open_layer(effect: Effect, state: &mut State, stack: &mut Vec<Saved>, out: &mut Walked) {
   if effect.alpha <= 0.0 {
     stack.push(Saved { state: *state, layer: None });
@@ -1401,6 +1636,15 @@ fn open_layer(effect: Effect, state: &mut State, stack: &mut Vec<Saved>, out: &m
     let device = Projective::from_matrix(&state.matrix).bounds(&bounds).unwrap_or(state.clip);
     device.intersection_unchecked(&state.clip)
   });
+  debug_assert!(effect.prescale == 0 || backdrop.is_none(), "a backdrop layer is never prescaled");
+  let prescale = effect.prescale;
+  let effect = Effect {
+    blur: effect.blur.map(|b| {
+      let (sigma_x, sigma_y) = level_sigmas(b.sigma_x, b.sigma_y, prescale);
+      DeviceBlur { sigma_x, sigma_y, ..b }
+    }),
+    ..effect
+  };
   let index = out.layers.len();
   out.open(Batch {
     start: index,
@@ -1417,6 +1661,8 @@ fn open_layer(effect: Effect, state: &mut State, stack: &mut Vec<Saved>, out: &m
   let zeroed = clip_quad(&Projective::from_matrix(&Matrix::identity()), &Rect::zero(), [0.0; 4]);
   out.layers.push(Layer {
     rect: Box2D::zero(),
+    drawn: Box2D::zero(),
+    prescale,
     composite: zeroed,
     stencil: 0,
     folded: false,
@@ -1440,6 +1686,32 @@ fn open_layer(effect: Effect, state: &mut State, stack: &mut Vec<Saved>, out: &m
   state.rounded = None;
   state.depth = 0;
   state.raised = None;
+  if prescale > 0 {
+    let s = grid_scale(prescale);
+    state.matrix = state.matrix.then(&Matrix::scale(s, s, 1.0));
+    // Fractional: the clip box is tested per fragment at pixel centers, so
+    // clip / k cuts the content where the device clip would, to within the
+    // grid's pixel-center test, with no whole grid pixel past its edge.
+    state.clip = to_grid(state.clip, prescale);
+    state.target = to_grid(state.target, prescale);
+  }
+}
+
+// The scale from device pixels to the grid of a layer prescaled `prescale`
+// levels: 1 / 2^prescale, a halving per level (as blur.rs `level_sigmas`
+// scales a sigma).
+fn grid_scale(prescale: u32) -> f32 {
+  0.5f32.powi(prescale as i32)
+}
+
+// The device box `b` in the grid of a layer prescaled `prescale` levels:
+// over 2^prescale, not rounded (an empty box stays empty); `b` itself at 0.
+fn to_grid(b: Box2D<f32>, prescale: u32) -> Box2D<f32> {
+  if prescale == 0 {
+    return b;
+  }
+  let s = grid_scale(prescale);
+  b.scale(s, s)
 }
 
 // Close the layer `open`, opened over `popped`, and restore `popped` into
@@ -1458,11 +1730,31 @@ fn open_layer(effect: Effect, state: &mut State, stack: &mut Vec<Saved>, out: &m
 // rect and clamps at its edge, whichever the tile mode. Then either the alpha folds into the content (`fold_layer`)
 // and no layer draws, or the entry takes its rect and composite and a
 // `LayerEnd` batch closes it.
+//
+// A prescaled layer (`Layer::prescale` L, k = 2^L, `open_layer`) does all
+// of that in its grid: the content's boxes are there, inflated by the
+// reach of its blur there (the device blur over k), cut to the opening clip
+// box in the grid (`to_grid`, fractional), rounded out, cut to the target
+// in the grid rounded out (the storage is whole pixels): that is `drawn`.
+// An enclosing layer's union leaves a prescaled layer's content out
+// (`Walked::grid`: its boxes are in the grid); the inner layer's `rect`
+// enters it instead.
+// Its `rect` is `drawn` times k cut to the opening clip box and target,
+// rounded out, and its composite's rows map a device point x to the grid
+// first (x / k), so a `rect` the clip cut samples the texels it covers.
+// For every other layer `drawn` is `rect`.
 fn close_layer(popped: State, open: Open, state: &mut State, out: &mut Walked) {
   out.flush();
-  let clip = popped.clip;
-  let instance_boxes = out.boxes[open.instances_from..].iter().map(|b| b.unwrap_or(clip));
-  let mesh_boxes = out.mesh_draws[open.meshes_from..].iter().map(|d| {
+  let prescale = open.effect.prescale;
+  let clip = to_grid(popped.clip, prescale);
+  let target = to_grid(popped.target, prescale).round_out();
+  // The content drawn in this layer's own space: every instance and mesh
+  // draw since the open but a prescaled inner layer's (`Walked::grid`).
+  let grid = &out.grid[out.grid.partition_point(|(i, m)| i.end <= open.instances_from && m.end <= open.meshes_from)..];
+  let instances = outside_grid(open.instances_from..out.instances.len(), grid.iter().map(|g| g.0.clone()));
+  let meshes = outside_grid(open.meshes_from..out.mesh_draws.len(), grid.iter().map(|g| g.1.clone()));
+  let instance_boxes = instances.map(|i| out.boxes[i].unwrap_or(clip));
+  let mesh_boxes = meshes.map(|i| &out.mesh_draws[i]).map(|d| {
     let [x0, y0, x1, y1] = d.clip;
     let bounds = d.map.bounds(&d.mesh.bounds.to_rect()).unwrap_or(clip);
     bounds.intersection_unchecked(&Box2D::new(Point2D::new(x0, y0), Point2D::new(x1, y1)))
@@ -1474,46 +1766,72 @@ fn close_layer(popped: State, open: Open, state: &mut State, out: &mut Walked) {
     .chain(open.backdrop)
     .filter(|b| !b.is_empty())
     .reduce(|a, b| a.union(&b));
-  // The content's rect, whole pixels within the clip box and the target.
+  // The content's rect, whole pixels within the clip box and the target
+  // (the grid's, for a prescaled layer).
   let whole = |u: Box2D<f32>| {
-    let r = u.intersection_unchecked(&clip).round_out().intersection_unchecked(&popped.target);
+    let r = u.intersection_unchecked(&clip).round_out().intersection_unchecked(&target);
     (!r.is_empty()).then(|| r.to_i32())
   };
   let inflated = open.effect.blur.filter(|_| open.backdrop.is_none());
   let clamp = inflated.filter(|b| b.tile == TileMode::Clamp).and_then(|_| union.and_then(whole));
+  debug_assert!(prescale == 0 || clamp.is_none(), "a prescaled layer blurs `Decal` (`masked`)");
   let union = match inflated {
     Some(b) => union.map(|u| u.inflate(blur_reach(b.sigma_x), blur_reach(b.sigma_y))),
     None => union,
   };
-  let rect = union.and_then(whole).unwrap_or(Box2D::zero());
+  let drawn = union.and_then(whole).unwrap_or(Box2D::zero());
+  // The scale from the grid to device pixels: k = 2^L, 1 for no prescale.
+  let k = 1.0 / grid_scale(prescale);
+  let rect = if prescale == 0 {
+    drawn
+  } else {
+    let device = drawn.to_f32().scale(k, k).intersection_unchecked(&popped.clip).round_out();
+    let r = device.intersection_unchecked(&popped.target);
+    if r.is_empty() {
+      Box2D::zero()
+    } else {
+      r.to_i32()
+    }
+  };
+  let drawn = if rect.is_empty() { Box2D::zero() } else { drawn };
   if fold_layer(&popped, &open, out) {
     *state = popped;
     return;
   }
-  let (ox, oy) = (rect.min.x as f32, rect.min.y as f32);
-  let (w, h) = (rect.width() as f32, rect.height() as f32);
+  if prescale > 0 {
+    out.grid.push((open.instances_from..out.instances.len(), open.meshes_from..out.mesh_draws.len()));
+  }
+  let (ox, oy) = (drawn.min.x as f32, drawn.min.y as f32);
+  let (w, h) = (drawn.width() as f32, drawn.height() as f32);
   // The one place the layer's orientation is decided. The layer is drawn
   // with the target's clip-space mapping (device y down, logical (0, 0) at
-  // clip y = +1), so its top row, device y = oy, lands at GL window y = H,
+  // clip y = +1), so its top row, grid y = oy, lands at GL window y = H,
   // the LAST texel row, and texel row 0 is its bottom, as GL counts rows:
-  // u = (x - ox) / W, v = 1 - (y - oy) / H over the composite's device
-  // space (its local space under the identity map). An empty rect draws no
-  // composite; its rows stay zero.
-  let rows = if rect.is_empty() { [[0.0; 3]; 2] } else { [[1.0 / w, 0.0, -ox / w], [0.0, -1.0 / h, 1.0 + oy / h]] };
+  // u = (x / k - ox) / W, v = 1 - (y / k - oy) / H over the composite's
+  // device space (its local space under the identity map), (ox, oy) and
+  // W x H the origin and the size of `drawn` (`rect` for k = 1). An empty
+  // rect draws no composite; its rows stay zero.
+  let u = |x: f32| (x / k - ox) / w;
+  let v = |y: f32| 1.0 - (y / k - oy) / h;
+  let rows =
+    if rect.is_empty() { [[0.0; 3]; 2] } else { [[1.0 / (k * w), 0.0, -ox / w], [0.0, -1.0 / (k * h), 1.0 + oy / h]] };
+  // The corner texels, (u, v) at the top-left and the bottom-right: [0, 1,
+  // 1, 0] unless the clip cut a prescaled layer's rect.
+  let (x0, y0, x1, y1) = (rect.min.x as f32, rect.min.y as f32, rect.max.x as f32, rect.max.y as f32);
+  let tex = if rect.is_empty() { [0.0, 1.0, 1.0, 0.0] } else { [u(x0), v(y0), u(x1), v(y1)] };
   let quad = Quad {
     rect: rect.to_f32().to_rect(),
     kind: KIND_RECT + KIND_TEXTURED,
     stroke: 0.0,
     // The texel is premultiplied: the alpha in all four channels fades it.
     color: [open.effect.alpha; 4],
-    // The corner texels, (u, v) at the top-left and the bottom-right.
-    tex: [0.0, 1.0, 1.0, 0.0],
+    tex,
     radii: [0.0; 4],
     rows: texel_rows(rows),
   };
   let identity = Projective::from_matrix(&Matrix::identity());
-  let composite = instance_under(popped.rounded, &identity, box_array(&clip), quad);
-  out.layers[open.index] = Layer { rect, composite, stencil: popped.depth, clamp, ..out.layers[open.index] };
+  let composite = instance_under(popped.rounded, &identity, box_array(&popped.clip), quad);
+  out.layers[open.index] = Layer { rect, drawn, composite, stencil: popped.depth, clamp, ..out.layers[open.index] };
   out.open(Batch {
     start: open.index,
     count: 0,

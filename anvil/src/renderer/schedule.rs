@@ -465,11 +465,13 @@ fn group_steps(walk: &Walk, panes: Vec<Block>, groups: &mut Vec<BackdropGroup>, 
   let first = &walk.layers[panes[0].layer];
   let (levels, x, y) = ladder(first.blur);
   let fill = panes.iter().any(|p| !p.inner.is_empty()) || (levels == 0 && !x && !y);
+  // Each pane's content size in its storage (`Layer::drawn`, its device
+  // rect: a backdrop layer is never prescaled).
   let content: Vec<(i32, i32)> = panes
     .iter()
     .map(|p| {
-      let rect = walk.layers[p.layer].rect;
-      (rect.width(), rect.height())
+      let drawn = walk.layers[p.layer].drawn;
+      (drawn.width(), drawn.height())
     })
     .collect();
   let number = groups.len();
@@ -562,7 +564,7 @@ fn emit_level(
   if regions.is_empty() {
     return;
   }
-  let sizes: Vec<(i32, i32)> = regions.iter().map(|b| (layer(b).rect.width(), layer(b).rect.height())).collect();
+  let sizes: Vec<(i32, i32)> = regions.iter().map(|b| (layer(b).drawn.width(), layer(b).drawn.height())).collect();
   let stage = Stage { atlas: *atlases, size, regions: pack(&sizes, size) };
   *atlases += stage.storages();
   emit_regions(regions, &stage, steps);

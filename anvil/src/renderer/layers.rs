@@ -94,13 +94,16 @@ pub(super) fn bucket(size: (i32, i32)) -> (i32, i32) {
 }
 
 /// The composite instance `composite`, whose texel rows the walk wrote over
-/// a unit square (u and v from 0 to 1 across the layer's rect), rescaled to
-/// a layer of `content` pixels drawn into storage of `alloc` pixels at
-/// `offset` (window pixels from the storage's bottom-left corner, y up):
-/// the content occupies the `content` texels there (the viewport puts the
-/// layer's bottom edge at window row offset.1, exec.rs `Frame`), so u
-/// scales by content.0 / alloc.0 and moves by offset.0 / alloc.0, v
-/// likewise. The corner texels in `tex` scale and move with them.
+/// a unit square (u and v from 0 to 1 across the rect the layer draws
+/// into, walk.rs `Layer::drawn`), rescaled to a layer of `content` pixels
+/// drawn into storage of `alloc` pixels at `offset` (window pixels from the
+/// storage's bottom-left corner, y up): the content occupies the `content`
+/// texels there (the viewport puts the layer's bottom edge at window row
+/// offset.1, exec.rs `Frame`), so u scales by content.0 / alloc.0 and moves
+/// by offset.0 / alloc.0, v likewise. The map is affine, so rows whose
+/// composite covers a sub-square of the unit square (a prescaled layer's
+/// `rect` the clip cut) land on the same texels. The corner texels in
+/// `tex` scale and move with them.
 pub(crate) fn rescale_composite(
   composite: &Instance,
   content: (i32, i32),
