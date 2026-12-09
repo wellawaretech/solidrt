@@ -901,8 +901,9 @@ Shaped, not started.
 - **[Carry a remote client's engine log into /logs](backlog/remote-client-logs.md)** [2026-10-07]
   An Android client's own log lines (the engine logger, slow-frame warnings,
   GL and shader diagnostics) never reach the dev server, so /logs shows
-  nothing from the device and every device problem starts with adb logcat; the
-  client should forward its log the way the local one's stderr is captured.
+  nothing from the device and every device problem starts with adb logcat; no
+  client's engine log reaches /logs, the local one's included; each should
+  forward it over its dev connection.
 - **[Remote control input device for the input map](backlog/remote-control-input-device.md)** [2026-09-12]
   A TV remote reaches the app as key events or as gamepad buttons depending on
   whether alloy opened it as a joystick, and Android's auto-mapping can drop
@@ -1156,11 +1157,6 @@ Shaped, not started.
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
   the app on every file, and the client thrashes reloading half-written data;
   the watch should settle a burst instead of chasing it.
-- **[Seek a WebM stream that has no Cues](backlog/webm-seek-without-cues.md)** [2026-12-09]
-  A WebM without Cues reports seekable() true, then its first seek fails with
-  "stream has no cues, cannot seek" and playback stops; the fix seeks without
-  an index (a learned index, a byte-position search, the first Cluster as the
-  floor) so seekable() is true and honest.
 - **[Nothing builds the website in CI](backlog/website-build-in-ci.md)** [2026-08-19]
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
@@ -3672,6 +3668,11 @@ Finished, kept for the reasoning.
   streams API. Add the three classes as globals, implemented in embedded JS,
   with a documented subset (no BYOB, no queuing strategies beyond a chunk
   count), and type bodies and subprocess output as ReadableStream.
+- **[Seek a WebM stream that has no Cues](done/webm-seek-without-cues.md)** [2026-12-09]
+  A WebM without Cues reports seekable() true, then its first seek fails with
+  "stream has no cues, cannot seek" and playback stops; the fix seeks without
+  an index (a learned index, a byte-position search, the first Cluster as the
+  floor) so seekable() is true and honest.
 - **[An app cannot resize its window while running](done/window-size-prop.md)** [2026-11-11]
   `<window>` has only title, fullscreen and shader and no platform command
   sets a size, so a desktop app cannot change its window size after start; a

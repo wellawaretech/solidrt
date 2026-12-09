@@ -67,7 +67,8 @@ export type VideoStream = {
    * The failure: opening failed (unreadable or unreachable source,
    * unsupported codec, no plane on this platform), or playback stopped on
    * one later. Its `kind` says which; an app's plane-to-texture fallback
-   * keys on "no-plane" only.
+   * keys on "no-plane" only. A failure that stops playback is also logged
+   * as a warning.
    */
   error(): VideoError | undefined
   /** Start or resume playback (before open resolves, playback starts on resolve). */
@@ -161,9 +162,13 @@ export function createVideo(source: VideoSource, options: VideoOptions = {}): Vi
       setReady(true)
       if (wantGain !== undefined) video.setGain(wantGain)
       if (wantPlay) video.play()
-      // A failure that stops playback later lands in the same signal.
+      // A failure that stops playback later lands in the same signal, and
+      // in the log: nothing else says why the picture stopped.
       video.failed.then((failure) => {
-        if (failure && !disposed) setError(failure)
+        if (failure && !disposed) {
+          console.warn(`Video playback stopped (${failure.kind}): ${failure.message}`)
+          setError(failure)
+        }
       })
     })
     .catch((e) => {

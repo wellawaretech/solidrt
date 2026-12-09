@@ -19,14 +19,16 @@
 // before the first sync block is dropped and audio is held back so the
 // preroll before that keyframe still plays.
 //
-// Seeking needs Cues and a seekable source. Tail Cues (ffmpeg's default
+// Seeking needs a seekable source, not Cues. Tail Cues (ffmpeg's default
 // placement, and ours) are loaded by the first seek, never by open, so
-// opening a streamed source costs one request.
+// opening a streamed source costs one request. Without them a seek finds
+// its way by what the walk has read and a byte-position search (index.rs).
 //
 // The element ids and format facts are shared with the writer (ids.rs,
 // writer.rs under `video-encode`).
 
 mod ids;
+mod index;
 #[cfg(feature = "video-encode")]
 mod writer;
 
@@ -37,6 +39,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Seek};
 
 use ids::*;
+use index::{SeekIndex, BLOCK_HEAD_MAX_BYTES};
 
 use super::{AudioInfo, AudioPacket, Demuxer, ErrorKind, MediaInfo, Packet, StreamError, VideoAu, VideoCodec};
 use crate::seek::SeekableReader;
@@ -84,14 +87,25 @@ pub struct WebmDemuxer {
   // None when opened for audio alone (`open_audio`).
   video_track: Option<u64>,
   audio_track: Option<u64>,
+  // Every track number in Tracks, played or not: what a seek's probe takes
+  // a Cluster's first block to be on.
+  tracks: Vec<u64>,
   play_video: bool,
   play_audio: bool,
-  // Keyframe cue points as (time in us, cluster offset from segment_start),
-  // ascending: what `seek` binary-searches. Empty until loaded or when the
-  // file has none.
-  cues: Vec<(i64, u64)>,
+  // Where seeks land: the Cues once loaded, and what the walk has read
+  // (index.rs).
+  index: SeekIndex,
   // Where the SeekHead says tail Cues are, until the first seek visits them.
   cues_position: Option<u64>,
+  // Offset of the first Cluster from segment_start: where a seek lands when
+  // nothing nearer is known.
+  first_cluster: u64,
+  // Where the clusters' bytes end, from segment_start: the Segment's size,
+  // else the source's length. None on an unbounded stream.
+  end: Option<u64>,
+  // The Cluster the walk is in (offset from segment_start), and its
+  // timestamp in ticks once read.
+  cluster_at: Option<u64>,
   cluster_ts: Option<u64>,
   // Blocks read past what the caller asked for on the other track.
   video_q: VecDeque<VideoAu>,
@@ -178,12 +192,13 @@ impl WebmDemuxer {
     let mut tracks: Vec<TrackEntry> = Vec::new();
     let mut cues: Vec<(u64, u64)> = Vec::new();
     let mut cues_position: Option<u64> = None;
-    loop {
+    let first_cluster = loop {
+      let start = reader.pos;
       let Some((id, size)) = reader.header()? else {
         return Err("no clusters in file".into());
       };
       match id {
-        ID_CLUSTER => break,
+        ID_CLUSTER => break start - segment_start,
         ID_SEEK_HEAD => cues_position = cues_position.or(read_seek_head(&mut reader, size)?),
         ID_INFO => {
           let end = reader.end_of(size).ok_or("info of unknown size")?;
@@ -200,7 +215,7 @@ impl WebmDemuxer {
         ID_CUES => cues = read_cues(&mut reader, size)?,
         _ => reader.skip(size)?,
       }
-    }
+    };
 
     let video = if with_video {
       let (video, codec) = tracks
@@ -243,7 +258,15 @@ impl WebmDemuxer {
       Some(_) => duration_ticks.map(|d| ((d * timestamp_scale_ns as f64) / 1000.0).round() as i64),
       None => None,
     };
-    let to_us = |ticks: u64| (ticks as u128 * timestamp_scale_ns as u128 / 1000) as i64;
+    let mut index = SeekIndex::default();
+    index.add_cues(cues.iter().map(|&(t, pos)| (ticks_to_us(t as i64, timestamp_scale_ns), pos)));
+    // The nearer of the Segment's end and the source's (a download cut
+    // short keeps its Segment size).
+    let source_end = facts.len.map(|len| len.saturating_sub(segment_start));
+    let end = match (segment_size, source_end) {
+      (Some(segment), Some(source)) => Some(segment.min(source)),
+      (segment, source) => segment.or(source),
+    };
 
     let mut demux = WebmDemuxer {
       reader,
@@ -262,10 +285,14 @@ impl WebmDemuxer {
       segment_start,
       video_track: video.map(|v| v.number),
       audio_track: audio_track.map(|t| t.number),
+      tracks: tracks.iter().map(|t| t.number).collect(),
       play_video: with_video,
       play_audio: true,
-      cues: cues.iter().map(|&(t, pos)| (to_us(t), pos)).collect(),
+      index,
       cues_position,
+      first_cluster,
+      end,
+      cluster_at: None,
       cluster_ts: None,
       video_q: VecDeque::new(),
       audio_q: VecDeque::new(),
@@ -279,6 +306,7 @@ impl WebmDemuxer {
       ended: false,
       failed: None,
     };
+    demux.enter_cluster(first_cluster);
     if with_video {
       // The first keyframe: the stream's start, and the frame whose header
       // says the codec really is the one the track names, and for VP9 the
@@ -347,13 +375,18 @@ impl WebmDemuxer {
 
   fn read_block_inner(&mut self) -> Result<bool, StreamError> {
     loop {
+      let start = self.reader.pos;
       let Some((id, size)) = self.reader.header()? else {
+        self.index.walk_end();
         self.ended = true;
         return Ok(false);
       };
       match id {
-        ID_CLUSTER => self.cluster_ts = None,
-        ID_CLUSTER_TIMESTAMP => self.cluster_ts = Some(self.reader.uint(size)?),
+        ID_CLUSTER => self.enter_cluster(start - self.segment_start),
+        ID_CLUSTER_TIMESTAMP => {
+          let ticks = self.reader.uint(size)?;
+          self.cluster_timestamp(ticks);
+        }
         ID_SIMPLE_BLOCK => {
           let data = self.reader.bytes(size)?;
           if self.queue_block(&data, None, 0)? {
@@ -395,6 +428,7 @@ impl WebmDemuxer {
         _ => match size {
           Some(_) => self.reader.skip(size)?,
           None => {
+            self.index.walk_end();
             self.ended = true;
             return Ok(false);
           }
@@ -410,20 +444,18 @@ impl WebmDemuxer {
   /// is the group's DiscardPadding (0 for a SimpleBlock).
   fn queue_block(&mut self, data: &[u8], keyframe: Option<bool>, discard_padding_us: i64) -> Result<bool, StreamError> {
     let (track, rel_ts, flags, header_len) = block_header(data)?;
+    let sync = keyframe.unwrap_or(flags & BLOCK_FLAG_KEYFRAME != 0);
+    let (pts_us, _) = self.note_block(track, rel_ts, sync)?;
     if flags & BLOCK_FLAG_LACING != 0 {
       // Lacing packs several frames per block; neither ffmpeg's WebM muxer
       // nor ours writes it for VP9 or Opus. Fail-soft: skip the block.
       log::warn!("[forge::video] skipping a laced block (unsupported)");
       return Ok(false);
     }
-    let cluster_ts = self.cluster_ts.ok_or("block before its cluster timestamp")?;
-    let ticks = cluster_ts as i64 + rel_ts as i64;
-    let pts_us = (ticks as i128 * self.timestamp_scale_ns as i128 / 1000) as i64;
     if Some(track) == self.video_track {
       if !self.play_video {
         return Ok(false);
       }
-      let sync = keyframe.unwrap_or(flags & BLOCK_FLAG_KEYFRAME != 0);
       if self.gating {
         if !sync {
           return Ok(false);
@@ -472,9 +504,15 @@ impl WebmDemuxer {
     true
   }
 
+  fn ticks_us(&self, ticks: i64) -> i64 {
+    ticks_to_us(ticks, self.timestamp_scale_ns)
+  }
+
   /// Visit tail Cues the SeekHead points at, once, keeping the walk where
-  /// it was. An interrupted visit does not count: the position stays for
-  /// the newer seek that retries it, and the interruption is returned.
+  /// it was; they join the index. A visit that fails leaves the index to
+  /// find its way without them. An interrupted visit does not count: the
+  /// position stays for the newer seek that retries it, and the
+  /// interruption is returned.
   fn load_cues(&mut self) -> Result<(), StreamError> {
     let Some(offset) = self.cues_position.take() else { return Ok(()) };
     let here = self.reader.pos;
@@ -484,8 +522,8 @@ impl WebmDemuxer {
     });
     match loaded {
       Ok(cues) => {
-        let scale = self.timestamp_scale_ns;
-        self.cues = cues.iter().map(|&(t, pos)| ((t as u128 * scale as u128 / 1000) as i64, pos)).collect();
+        let cues: Vec<(i64, u64)> = cues.iter().map(|&(t, pos)| (self.ticks_us(t as i64), pos)).collect();
+        self.index.add_cues(cues);
       }
       Err(e) if e.kind == ErrorKind::Interrupted => {
         self.cues_position = Some(offset);
@@ -539,21 +577,16 @@ impl Demuxer for WebmDemuxer {
     if !self.info.seekable {
       return Err(StreamError::unsupported("source cannot seek"));
     }
-    if self.cues.is_empty() {
-      self.load_cues()?;
-    }
-    if self.cues.is_empty() {
-      return Err(StreamError::unsupported("stream has no cues, cannot seek"));
-    }
+    self.load_cues()?;
     self.failed = None;
-    let at = self.cues.partition_point(|&(t, _)| t <= target_us);
-    let (_, offset) = self.cues[at.saturating_sub(1)];
-    self.reader.seek_to(self.segment_start + offset)?;
+    let cluster = self.locate(target_us)?;
+    self.index.walk_break();
+    self.reader.seek_to(self.segment_start + cluster)?;
     match self.reader.header()? {
       Some((ID_CLUSTER, _)) => {}
       _ => return Err("cue points at something that is not a cluster".into()),
     }
-    self.cluster_ts = None;
+    self.enter_cluster(cluster);
     self.video_q.clear();
     self.audio_q.clear();
     self.held_audio.clear();
@@ -749,6 +782,11 @@ fn opus_info(track: &TrackEntry) -> Result<AudioInfo, String> {
   })
 }
 
+/// Block ticks to microseconds at the Segment's TimestampScale.
+fn ticks_to_us(ticks: i64, timestamp_scale_ns: u64) -> i64 {
+  (ticks as i128 * timestamp_scale_ns as i128 / 1000) as i64
+}
+
 /// A (Simple)Block's header: track number, timestamp relative to the
 /// cluster, flags, and the header's length.
 fn block_header(data: &[u8]) -> Result<(u64, i16, u8, usize), String> {
@@ -878,6 +916,35 @@ impl Ebml {
     self.inner.read_exact(&mut buf).map_err(|e| self.io_error(&format!("read {size} bytes"), e))?;
     self.pos += size;
     Ok(buf)
+  }
+
+  /// Up to `max` bytes, fewer only at the end of the stream.
+  fn read_up_to(&mut self, max: usize) -> Result<Vec<u8>, StreamError> {
+    let mut buf = vec![0u8; max];
+    let mut filled = 0;
+    while filled < max {
+      match self.inner.read(&mut buf[filled..]) {
+        Ok(0) => break,
+        Ok(n) => {
+          filled += n;
+          self.pos += n as u64;
+        }
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+        Err(e) => return Err(self.io_error("read", e)),
+      }
+    }
+    buf.truncate(filled);
+    Ok(buf)
+  }
+
+  /// A (Simple)Block's track, relative timestamp and flags, past the rest
+  /// of its data unread.
+  fn block_head(&mut self, size: Option<u64>) -> Result<(u64, i16, u8), StreamError> {
+    let size = size.ok_or("block of unknown size")?;
+    let head = self.bytes(Some(size.min(BLOCK_HEAD_MAX_BYTES)))?;
+    let (track, rel_ts, flags, _) = block_header(&head)?;
+    self.skip(Some(size - head.len() as u64))?;
+    Ok((track, rel_ts, flags))
   }
 
   fn uint(&mut self, size: Option<u64>) -> Result<u64, StreamError> {

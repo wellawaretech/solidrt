@@ -63,6 +63,10 @@ pub(super) const ID_CUE_TRACK: u32 = 0xF7;
 pub(super) const ID_CUE_CLUSTER_POSITION: u32 = 0xF1;
 pub(super) const ID_CLUSTER: u32 = 0x1F43B675;
 pub(super) const ID_CLUSTER_TIMESTAMP: u32 = 0xE7;
+// Optional Cluster children a muxer may put between the Timestamp and the
+// first block (the seek search accepts them there).
+pub(super) const ID_CLUSTER_POSITION: u32 = 0xA7;
+pub(super) const ID_PREV_SIZE: u32 = 0xAB;
 pub(super) const ID_SIMPLE_BLOCK: u32 = 0xA3;
 pub(super) const ID_BLOCK_GROUP: u32 = 0xA0;
 pub(super) const ID_BLOCK: u32 = 0xA1;

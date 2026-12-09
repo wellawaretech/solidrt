@@ -2,8 +2,9 @@
 // as an empty queue and never blocks the consumer, close returns promptly
 // during one, a seek starts a fresh epoch measured from its target (over
 // HTTP too, once the thread has parked, and queued behind a track change
-// during a stall), an unplayed track never queues, and open failures carry
-// their kind.
+// during a stall), a far seek on a stream without Cues makes a bounded
+// number of requests, an unplayed track never queues, and open failures
+// carry their kind.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 use super::source::{head, lock, serve, Req, Script, Step};
+use super::webm::{gop_fixture, seek_requests_bound, without_cues, PASS_US};
 use crate::source::Source;
 use crate::video::reader::{Next, Reader, Status};
 use crate::video::{ErrorKind, MediaInfo};
@@ -27,6 +29,9 @@ const QUIET: Duration = Duration::from_millis(300);
 const TASTE: usize = 1000;
 /// The fixture's Opus packets are 20 ms.
 const OPUS_PACKET_US: i64 = 20_000;
+/// Passes of the stream without Cues a far seek searches over HTTP (about
+/// 2 MB, past a few read-through distances).
+const FAR_PASSES: u64 = 16;
 
 fn gop_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_gop.webm").to_string()
@@ -189,6 +194,28 @@ fn a_seek_after_the_thread_parked_reaches_the_tail_cues_over_http() {
   assert_eq!(landed.resume_us, Some(3_000_000));
   let (frames, _) = drain_video(&reader);
   assert_eq!(frames.first(), Some(&(3_000_000, true)), "the epoch opens on the keyframe at the target");
+}
+
+#[test]
+fn a_far_seek_without_cues_over_http_makes_a_bounded_number_of_requests() {
+  let data = Arc::new(without_cues(&gop_fixture(), FAR_PASSES, 0));
+  let len = data.len() as u64;
+  let (addr, log) = serve(serving(data));
+  let (reader, info) = open(&format!("http://{addr}/clip.webm"));
+  info.expect("open");
+  let opened = lock(&log).len();
+  // Half a second past a keyframe, near the end, while the read-ahead is
+  // still near the start.
+  let keyframe = (FAR_PASSES as i64 - 3) * PASS_US + 1_000_000;
+  let target = keyframe + 500_000;
+  reader.seek(target);
+  let landed = wait_until(&reader, "the seek to settle", |s| s.resume_us.is_some() || s.error.is_some());
+  assert!(landed.error.is_none(), "{:?}", landed.error);
+  assert_eq!(landed.resume_us, Some(target));
+  let (frames, _) = drain_video(&reader);
+  assert_eq!(frames.first(), Some(&(keyframe, true)), "the epoch opens on the keyframe before the target");
+  let requests = lock(&log).len() - opened;
+  assert!(requests as u32 <= seek_requests_bound(len), "{requests} requests for {len} bytes");
 }
 
 #[test]

@@ -30,8 +30,11 @@ Streams without Cues are common: a recorder that writes as it goes
   new epoch has begun. The reader publishes the refusal as the epoch's
   error, and the worker fails the stream.
 - Both the reader (`[forge::video] seek: ...`) and the worker's `fail`
-  call `log::warn!`, but the reporter saw nothing in the app log. Where
-  those warnings go is part of this item.
+  call `log::warn!`, but the reporter saw nothing in the app log. Engine
+  log lines go to the SDL log (stderr, logcat) only: `/logs` holds what
+  a client forwards over its dev connection, which is the JS console.
+  The local client's stderr is echoed on the server's own stderr, not
+  into `/logs`.
 
 ## Done
 
@@ -76,9 +79,7 @@ no known end (an unknown-size Segment on a source with no length): seek to
 the first Cluster, whose offset open records, and walk forward. The
 demuxer's resume rule (`resume_us` is the later of the target and the
 epoch's first keyframe) and the worker's skip already make that a correct
-seek. It is only slow for a far target. Unknown-size clusters (a live
-writer) cannot be skipped by size, so on such a stream the floor is the
-only layer. That stream is rarely seekable anyway.
+seek. It is only slow for a far target.
 
 `load_cues` failing becomes the same case as no Cues: the layers take
 over instead of the seek erroring.
@@ -111,3 +112,45 @@ until the reader confirms. With this item, a seek on a seekable source no
 longer fails for lack of an index. The failures left (an I/O error, a cue
 that does not point at a cluster) are stream failures, and failing the
 stream on them is correct.
+
+## Outcome
+
+Built as above in forge/src/video/webm/index.rs, with these choices:
+
+- Unknown-size clusters are searched too. The search never needs a
+  cluster's size, only the end, and a recorder's file played from disk
+  has unknown-size clusters with a known length. The floor is left for a
+  stream with no known end.
+- The index keeps sync points (keyframes; for audio alone a cluster's
+  first packet) apart from cluster starts. A probed cluster can open
+  mid-GOP, so it brackets the search but is never landed on. A sync point
+  is exact ("through") when the walk read straight on to the next one, or
+  the Cues listed it.
+- A probe lands no nearer to the bracket's high end than
+  `STREAM_SKIP_BY_READ_BYTES`. Interpolating to the target alone kept
+  aiming just below a cluster stamped a millisecond past the target, and
+  every second probe was wasted.
+- A probe reads on to the bracket's high end until it finds a cluster, so
+  "none found" is exact. Capped at the read-through distance, it took a
+  probe inside a cluster longer than that (a recorder's 720p cluster is
+  about 700 KB) for "the target's cluster starts below here", and a far
+  seek fell back to reading from near the start.
+- A probe takes a cluster's first block on any track in Tracks, played or
+  not: an audio-only open of a video file meets clusters that open on a
+  video keyframe.
+- When the scan finds no keyframe, the ranges before it are scanned, each
+  twice as long as the last. Once a range would reach past halfway from
+  there down to the floor, the seek lands on the floor: on a stream of one
+  GOP (a screen recording), scanning back to the keyframe would read what
+  the walk from it reads again. Probes and scans share one budget.
+- The index does not grow on a source that cannot seek.
+- The log: `createVideo` writes a warning when playback stops on a
+  failure, which reaches `/logs` as console output. Carrying the engine
+  log itself into `/logs` stays with okf/backlog/remote-client-logs.md.
+
+Measured in the tests (requests as a streamed source makes them): a far
+seek in a 7 MB stream of 14 KB clusters takes 3 to 8 requests and reads
+about one read-through distance; in a 25 MB stream of 780 KB clusters, 5
+to 7 requests and at most 2 MB; on a stream of one GOP, 7 requests and a
+quarter of the stream before it lands on the keyframe. Over HTTP in the
+reader test, 3 requests.
