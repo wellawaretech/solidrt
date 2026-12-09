@@ -9,7 +9,7 @@ import type { ViewHandle, ViewOptions } from "../scene.ts"
 import type { CameraUpdate } from "../camera.ts"
 import type { ScenePointerProps } from "./scene.tsx"
 
-export type View3dProps = Pick<ViewOptions, "clearColor" | "label" | "overrideMaterial" | "fog" | "depth" | "samples" | "filter" | "wrap" | "into" | "resolve" | "bloom"> &
+export type View3dProps = Pick<ViewOptions, "clearColor" | "label" | "overrideMaterial" | "fog" | "depth" | "samples" | "filter" | "wrap" | "into" | "resolve" | "bloom" | "background"> &
   ScenePointerProps &
   DensityProps & {
   /** Target pixels, live: the view resizes, or its tile moves - give
@@ -107,6 +107,7 @@ export let View3d: ParentComponent<View3dProps> = props => {
       layers: props.layers,
       occlusion: props.occlusion,
       clearColor: props.clearColor,
+      background: props.background,
       label: props.label,
       overrideMaterial: props.overrideMaterial,
       fog: props.fog,

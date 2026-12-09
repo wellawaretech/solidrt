@@ -35,7 +35,7 @@ import {
   windowSize,
 } from "@solidrt/core"
 import type { PointerEvent, PointerFeed, Quality, TextureId } from "@solidrt/core"
-import { createDrawTarget, glsl, limits, setTargetSize } from "@solidrt/core/gpu"
+import { createDrawTarget, createShaderTexture, glsl, limits, setTargetSize } from "@solidrt/core/gpu"
 import {
   Group,
   HemisphereLight,
@@ -54,9 +54,11 @@ import {
   View3d,
   layoutStride,
   BASE_FLOATS,
+  bufferFormat,
+  resolveParams,
 } from "@solidrt/3d"
 import type { CameraUpdate, OrbitCameraHandle, OrbitPoseState, SceneNode, SpotShadowOptions, Vec3 } from "@solidrt/3d"
-import { FRESNEL, LIT_VERTEX, SCENE } from "@solidrt/3d/glsl"
+import { FRESNEL, LIT_VERTEX, resolveFragment, SCENE } from "@solidrt/3d/glsl"
 import { registerDebug } from "sol:dev"
 
 const KNOT_P = 2
@@ -142,9 +144,11 @@ const SIDE_DISTANCE = 8.5
 // How far the two right-hand panels may be pushed and pulled.
 const PANEL_MIN_DISTANCE = 3.5
 const PANEL_MAX_DISTANCE = 30
-// A view mirrors the scene's meshes, not its backdrop, so this stands in for
-// the backdrop shader's outer tone where the ground has faded away.
-const VIEW_CLEAR: [number, number, number, number] = [0.02, 0.028, 0.048, 1]
+// The output stage every panel shares: the hero's resolve and the side
+// atlas's. ACES rolls the lit highlights off instead of clipping them, and
+// the exposure under 1 keeps the hero's floor and knot from washing out.
+const TONE_MAPPING = "aces"
+const EXPOSURE = 0.8
 // Floor under the display's own scale: on a 1x display nothing softens the
 // polygon edges (targets have no MSAA), so render the scene larger than the
 // box it is drawn into and let the texture filter resolve it.
@@ -267,7 +271,8 @@ let GROUND_SURFACE = glsl`
  * Backdrop: a static radial gradient with a touch of hash grain so the ramp
  * does not band. Handed to <Scene> as `background`, so it is the scene
  * pass's FIRST entry - an attributeless fullscreen triangle with depth off,
- * redrawn with the pass rather than cached in a texture of its own.
+ * redrawn with the pass rather than cached in a texture of its own. The
+ * views draw it too, each over its own tile.
  */
 let BACKDROP_FRAGMENT = glsl`
   void main() {
@@ -436,13 +441,26 @@ function App() {
   // Both side views render `into` this one target as tiles: one pass for the
   // pair, each panel's <d-texture> showing its tile through srcX/srcY. The id
   // stays stable across a resize, so the <d-texture src> bindings and the
-  // owner-scoped auto-free keep working.
+  // owner-scoped auto-free keep working. A tiled view gets no resolve of
+  // its own: the atlas holds linear light at the scene buffer's format, and
+  // one pass of ours resolves both tiles with the hero's exposure and tone
+  // mapping, so the panels show `resolved`, not the atlas.
   let atlas = createDrawTarget(initial.atlas.width, initial.atlas.height, null, {
     depth: true,
-    clearColor: VIEW_CLEAR,
+    format: bufferFormat(),
     label: "side-atlas",
   })
-  createEffect(targetSize, size => setTargetSize(atlas, size.atlas.width, size.atlas.height))
+  let resolved = createShaderTexture(
+    resolveFragment(),
+    initial.atlas.width,
+    initial.atlas.height,
+    resolveParams({ toneMapping: TONE_MAPPING, exposure: EXPOSURE }),
+    { textures: { uScene: atlas }, label: "side-resolve" },
+  )
+  createEffect(targetSize, size => {
+    setTargetSize(atlas, size.atlas.width, size.atlas.height)
+    setTargetSize(resolved, size.atlas.width, size.atlas.height)
+  })
   // How many lights cast, for the subtitle.
   let casters = createMemo(() => casting().filter(Boolean).length)
 
@@ -538,6 +556,8 @@ function App() {
         samples={1}
         label="scene"
         background={BACKDROP_FRAGMENT}
+        toneMapping={TONE_MAPPING}
+        exposure={EXPOSURE}
         camera={CAMERA}
         // The hero leaf takes the SCENE's pointer feed: its <OrbitCamera>
         // sits directly under the Scene and drives from that feed's map.
@@ -616,7 +636,6 @@ function App() {
         <View3d
           width={targetSize().top.width}
           height={targetSize().top.height}
-          clearColor={VIEW_CLEAR}
           label="top-right"
           camera={CAMERA}
           into={atlas}
@@ -625,7 +644,7 @@ function App() {
           pointer={feeds[1]}
           output={() =>
             panelLeaf(cameras[1]!, useScene().pointer!, () => panels().top, () => ({
-              src: atlas,
+              src: resolved,
               srcX: 0,
               srcY: 0,
               srcW: targetSize().top.width,
@@ -651,7 +670,6 @@ function App() {
         <View3d
           width={targetSize().bottom.width}
           height={targetSize().bottom.height}
-          clearColor={VIEW_CLEAR}
           label="bottom-right"
           camera={CAMERA}
           into={atlas}
@@ -659,7 +677,7 @@ function App() {
           pointer={feeds[2]}
           output={() =>
             panelLeaf(cameras[2]!, useScene().pointer!, () => panels().bottom, () => ({
-              src: atlas,
+              src: resolved,
               srcX: 0,
               srcY: targetSize().top.height,
               srcW: targetSize().bottom.width,

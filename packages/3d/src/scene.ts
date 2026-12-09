@@ -567,6 +567,14 @@ export type ViewOptions = {
   depth?: true | "texture"
   /** The view buffer's clear, an sRGB color like the scene's. */
   clearColor?: [number, number, number, number]
+  /** Whether the scene's background (setBackground) draws behind this
+   * view's meshes, as it does behind the scene's own - every camera on
+   * a scene sees its sky, as in Three and Godot. Default true, false
+   * with `overrideMaterial` (a depth or id pass wants no backdrop).
+   * false leaves the clearColor as the backdrop: a minimap, or a view
+   * with a transparent clear over UI. A tile (`into`) draws it over the
+   * tile alone. Fixed at creation. */
+  background?: boolean
   /** Multisample count of the view's own target; default the scene's
    * quality row's (1 with `depth: "texture"`; a tile has the atlas's).
    * Live via view.setSamples. */
@@ -1106,9 +1114,10 @@ export type Scene = {
    * nothing per view. Views share the scene's geometry buffers and
    * (unless `overrideMaterial`) its materials; the light set and
    * scene.setParams names fan out to every view, view.setParams is the
-   * view's own channel. A view's backdrop is its clearColor (the scene's
-   * background draws on probes, not on views), and a view has no picking
-   * or pointer events. Views die with the scene; `view.dispose()` drops
+   * view's own channel. A view draws the scene's background behind its
+   * meshes unless `background: false` (then its backdrop is its
+   * clearColor), and a view has no picking or pointer events. Views die
+   * with the scene; `view.dispose()` drops
    * one early.
    */
   createView(opts: ViewOptions): ViewHandle
@@ -1706,8 +1715,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
      * scene's environment, the probe's own faces bind the placeholder. */
     probeCube: TextureId | null
     /** Whether the scene's background draws on this target, first in its
-     * list (a probe: the sky behind the meshes); a plain view's backdrop
-     * is its clearColor. */
+     * list (a probe, and a view unless `background: false`); otherwise
+     * the backdrop is the clearColor. */
     sky: boolean
     disposed: boolean
   }
@@ -3096,7 +3105,10 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     },
     createView(vopts) {
       if (disposed) throw new Error("createView: the scene is disposed")
-      let v = makeView(vopts, null)
+      if (vopts.background !== undefined && typeof vopts.background !== "boolean") {
+        throw new Error("createView: background must be a boolean, got " + vopts.background)
+      }
+      let v = makeView(vopts, null, null, false, vopts.background ?? vopts.overrideMaterial === undefined)
       // The view's own walk: its listeners, its camera's pick, and a
       // dispatch with its own capture and hover bookkeeping.
       let viewListeners = new Set<ScenePointerListener>()
