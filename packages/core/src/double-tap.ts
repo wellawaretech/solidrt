@@ -1,8 +1,8 @@
 // The double-tap recognizer: two taps, the second down within
-// DOUBLE_TAP_MS of the first up, within DOUBLE_TAP_SLOP of it and at
+// DOUBLE_TAP_MS of the first up, within the double-tap slop of it and at
 // least DOUBLE_TAP_MIN_MS after it (a bouncing contact is one tap, not
 // two). Fires on the second DOWN (Flutter, iOS), so it is not delayed by
-// the second lift. A tap is a down that stays within TAP_SLOP and lifts
+// the second lift. A tap is a down that stays within the tap slop and lifts
 // before the long-press hold (a longer hold is a long-press, never half a
 // double-tap).
 //
@@ -24,12 +24,9 @@ import type { PointerEvent } from "./types"
 import { arena, type ArenaOwner } from "./arena"
 import { pastSlop, pointAt, type PointerPoint } from "./gesture"
 
-// Second down at most this long after the first up.
+// Second down at most this long after the first up. How far from the
+// first down it may land is the touch tuning's doubleTapSlop (touch.ts).
 const DOUBLE_TAP_MS = 300
-// Second down at most this far (window px) from the first down: Flutter's
-// kDoubleTapSlop, generous because the second tap of a quick pair lands
-// where the hand is, not where the eye is.
-const DOUBLE_TAP_SLOP = 100
 // Second down at least this long after the first up (Flutter's
 // kDoubleTapMinTime): sooner is a contact bounce.
 const DOUBLE_TAP_MIN_MS = 40
@@ -71,7 +68,7 @@ export function createTapSequence(options: TapSequenceOptions) {
           return
         }
         let gap = now - first.upAt
-        if (gap >= DOUBLE_TAP_MIN_MS && gap <= DOUBLE_TAP_MS && !pastSlop(e, first.at, DOUBLE_TAP_SLOP)) {
+        if (gap >= DOUBLE_TAP_MIN_MS && gap <= DOUBLE_TAP_MS && !pastSlop(e, first.at, "doubleTapSlop")) {
           settle(true)
           options.onDouble(e.pointerId, pointAt(e), { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey })
           return

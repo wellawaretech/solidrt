@@ -418,6 +418,48 @@ export function displayScale(): number {
   return displayScaleAccessor!()
 }
 
+// The physical density: logical points per millimetre on the window's
+// display, or null where the OS does not know it. No platform reports it
+// yet (okf/backlog/physical-display-density.md, "Density"), so it is null
+// everywhere but a test window that names one. The value sits in a plain
+// variable and is published to a signal created lazily under no owner,
+// like the facts above: a write before the first read only changes the
+// variable, and the signal starts from it.
+let pointsPerMmValue: number | null = null
+let pointsPerMmAccessor: (() => number | null) | undefined
+let writePointsPerMm: ((v: number | null) => void) | undefined
+
+/**
+ * Logical points per millimetre on the window's display (the mean of x and
+ * y), as a reactive accessor; null where the OS does not know it, which is
+ * every platform today. A pure fact: no nominal fallback, so an app that
+ * needs millimetres handles null itself.
+ */
+export function pointsPerMm(): number | null {
+  if (!pointsPerMmAccessor) {
+    runWithOwner(null, () => {
+      let [density, setDensity] = createSignal<number | null>(pointsPerMmValue)
+      pointsPerMmAccessor = density
+      writePointsPerMm = setDensity
+    })
+  }
+  return pointsPerMmAccessor!()
+}
+
+/**
+ * The display's density in logical points per millimetre, or null. Not
+ * app API: the seam for the runtime's platform source (the backlog item
+ * above); until that lands only the test window calls it (`pointsPerMm`
+ * test option). Throws on anything but null or a finite positive number.
+ */
+export function setPointsPerMm(value: number | null): void {
+  if (value !== null && (typeof value !== "number" || !Number.isFinite(value) || value <= 0)) {
+    throw new TypeError(`setPointsPerMm: expected a finite positive number or null, got ${String(value)}`)
+  }
+  pointsPerMmValue = value
+  writePointsPerMm?.(value)
+}
+
 let focusedAccessor: (() => boolean) | undefined
 
 /** Whether the window currently has focus, as a reactive accessor. */

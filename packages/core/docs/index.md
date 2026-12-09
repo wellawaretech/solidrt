@@ -153,7 +153,9 @@ camera or the microphone is `permission(name)`. It is `"granted"`,
 when the app opens the device, the platform asks the user.
 
 Window-shaped values are reactive too: `windowSize()`, `safeArea()`,
-`displayScale()`, `keyboardHeight()`, `windowFocused()`.
+`displayScale()`, `pointsPerMm()`, `keyboardHeight()`, `windowFocused()`.
+The touch tuning of the gesture recognizers is `touch()`. Refer to
+[Input](/core/input/#logical-points).
 
 Device access follows the same reactive shape, as `create*` primitives
 imported from Core subpaths rather than an imperative API:

@@ -476,6 +476,11 @@ moves core's peerDependencies and the scaffold's pins
   Custom recognizers should join the arena
   rather than track pointers ad hoc, or they will double-handle against
   scrollers and pressables.
+  The px figures above are the touch fallbacks in logical points, and a
+  logical point is not a physical size: a custom recognizer reads the
+  touch tuning in effect from `env.touch` (`source` says platform,
+  fallback or app; `setTouch` overrides it), never a constant of its own.
+  `env.pointsPerMm` is null until a platform reports it; handle null.
 
 - The input map (input-map.ts) is how anything drives a control:
   ARCHITECTURE.md's rule is that a control (a camera, a character

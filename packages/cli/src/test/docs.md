@@ -181,6 +181,20 @@ boxes are measured in; `scale` is the display scale, so the window has
 test after it is back at the default, like the frame rate. A breakpoint is
 tested by mounting at the size either side of it.
 
+Two more options stand in for platform facts. `touch` is the touch tuning
+the platform reports, in logical points: the named fields merge over the
+fallback constants, `touch()` reads `source: "platform"`, and the app's
+own `setTouch` still overrides it. `pointsPerMm` is the display's density
+in logical points per millimetre, which `pointsPerMm()` reads; it is null
+unless the test names one. A gesture under a coarse touch slop, or a
+layout that sizes by millimetres, is tested this way:
+
+```tsx
+test("a small drag stays a tap", async app => {
+  // ...
+}, { touch: { tapSlop: 24, panSlop: 24 }, pointsPerMm: 6 })
+```
+
 `app.settle()` runs the app until it is at rest, which is what a test
 waits on in place of guessing a number of frames:
 

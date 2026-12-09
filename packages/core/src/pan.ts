@@ -3,11 +3,7 @@ import type { PointerEvent } from "./types"
 import { arena } from "./arena"
 import { createVelocityTracker, flingVelocity } from "./velocity"
 import type { Velocity } from "./velocity"
-
-// Movement in logical pixels before a pan activates. Below this a drag still
-// reads as a press (tap wiggle); crossing it is the positive evidence that the
-// gesture is a pan, at which point the pan steals the pointer in the arena.
-const PAN_SLOP = 8
+import { thresholdFor } from "./touch"
 
 export type PanAxis = "vertical" | "horizontal" | "both"
 
@@ -82,9 +78,14 @@ export function createPan(options: PanOptions) {
     let dx = Math.abs(e.clientX - origin.x)
     let dy = Math.abs(e.clientY - origin.y)
     let axis = options.axis ?? "both"
-    if (axis === "vertical") return dy >= PAN_SLOP
-    if (axis === "horizontal") return dx >= PAN_SLOP
-    return dx * dx + dy * dy >= PAN_SLOP * PAN_SLOP
+    // Movement before a pan activates (touch.ts, panSlop). Below it a drag
+    // still reads as a press (tap wiggle); crossing it is the positive
+    // evidence that the gesture is a pan, at which point the pan steals the
+    // pointer in the arena.
+    let slop = thresholdFor("panSlop", e.pointerType)
+    if (axis === "vertical") return dy >= slop
+    if (axis === "horizontal") return dx >= slop
+    return dx * dx + dy * dy >= slop * slop
   }
 
   let reset = () => {

@@ -476,7 +476,7 @@ export function createPointerFeed(options: PointerFeedOptions = {}): PointerFeed
         taps.up(e)
         if (opening && opening.id === e.pointerId) {
           if (opening.alone && downs.size === 0) {
-            let direction: SwipeDirection | null = classifySwipe(finger.velocity(e.timeStamp), { dx: e.clientX - opening.x, dy: e.clientY - opening.y })
+            let direction: SwipeDirection | null = classifySwipe(finger.velocity(e.timeStamp), { dx: e.clientX - opening.x, dy: e.clientY - opening.y }, SWIPE_DIRECTIONS, e.pointerType)
             if (direction) swipe.fire(opening.mods, direction)
           }
           opening = null

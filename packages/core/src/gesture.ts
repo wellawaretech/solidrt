@@ -4,6 +4,7 @@
 // (window.ts dispatchPath), so a recognizer keeps a copy, never the event.
 
 import type { PointerEvent } from "./types"
+import { thresholdFor } from "./touch"
 
 /** A pointer position in every frame the event carried: window pixels
  * (client), the handler node's own pixels (local), and the frame its
@@ -19,13 +20,12 @@ export type PointerPoint = {
 
 export let pointAt = (e: PointerEvent): PointerPoint => ({ clientX: e.clientX, clientY: e.clientY, localX: e.localX, localY: e.localY, parentX: e.parentX, parentY: e.parentY })
 
-// Finger travel in window pixels that turns a held or tapped pointer into
-// a move: a long-press past it never fires, a tap past it is not one
-// (iOS's 10 pt allowable movement).
-export const TAP_SLOP = 10
-
-/** Whether the pointer has left the slop circle around the down. */
-export let pastSlop = (e: PointerEvent, down: { clientX: number; clientY: number }, slop = TAP_SLOP): boolean => {
+/** Whether the pointer has left the slop circle around the down: the tap
+ * slop by default, the double tap's for a second down. The radius is the
+ * touch tuning for the event's pointer type (touch.ts, thresholdFor), in
+ * window points. */
+export let pastSlop = (e: PointerEvent, down: { clientX: number; clientY: number }, kind: "tapSlop" | "doubleTapSlop" = "tapSlop"): boolean => {
+  let slop = thresholdFor(kind, e.pointerType)
   let dx = e.clientX - down.clientX
   let dy = e.clientY - down.clientY
   return dx * dx + dy * dy > slop * slop

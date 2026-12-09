@@ -18,7 +18,8 @@ import { test as register, expect } from "flux:test"
 import * as gui from "flux:test/gui"
 import { camera as installCamera, capture, clipboard as readClipboard, debug, dialog as answerDialog, frame as stepFrame, frameRate, inputPlan, inputStep, link, requestedHaptics, requestedLinks, requestedShares, microphone as installMicrophone, painted as paintFrame, setAvailability as putAvailability, setClipboard as putClipboard, setPermission as putPermission, setFrameRate, setWindow, settle, stats as queryStats, time, until as untilHolds, windowPixels as readWindow, windowReady } from "sol:test"
 import { createElement, insert, render, shownError } from "@solidrt/core"
-import type { Availability, PermissionState } from "@solidrt/core"
+import type { Availability, PermissionState, TouchMetrics } from "@solidrt/core"
+import { setPlatformTouch, setPointsPerMm } from "@solidrt/core/internal"
 import type { HapticIntent, ImpactWeight } from "flux:haptics"
 
 export { expect }
@@ -612,6 +613,18 @@ export interface TestOptions {
    * reads. Every side times the scale must be whole pixels.
    */
   scale?: number
+  /**
+   * The touch tuning the platform reports, in logical points (default:
+   * none, so the fallback constants apply). The named fields merge over
+   * the fallback, `touch()` reads `source: "platform"`, and an app's
+   * `setTouch` still overrides it.
+   */
+  touch?: Partial<Omit<TouchMetrics, "source">>
+  /**
+   * The display's density in logical points per millimetre, what
+   * `pointsPerMm()` reads (default null: the OS does not know it).
+   */
+  pointsPerMm?: number | null
 }
 
 // -- Locators --
@@ -975,6 +988,8 @@ export function test(name: string, fn: (app: TestApp) => void | Promise<void>, o
       if (size !== undefined && (!Array.isArray(size) || size.length !== 2)) throw new TypeError("test: size is [width, height], like { size: [390, 844] }")
       setWindow(size?.[0] ?? null, size?.[1] ?? null, options.scale ?? null)
     }
+    if (options.touch !== undefined) setPlatformTouch(options.touch)
+    if (options.pointsPerMm !== undefined) setPointsPerMm(options.pointsPerMm)
     return fn(app)
   })
 }

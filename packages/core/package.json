@@ -15,6 +15,7 @@
     "./gpu": "./src/gpu.ts",
     "./image": "./src/image.ts",
     "./input": "./src/input.ts",
+    "./internal": "./src/internal.ts",
     "./audio": "./src/audio.ts",
     "./microphone": "./src/microphone.ts",
     "./text-input": "./src/text-input.ts",

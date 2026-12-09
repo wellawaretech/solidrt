@@ -1,5 +1,5 @@
 // The long-press recognizer: a pointer held LONG_PRESS_MS without leaving
-// TAP_SLOP of its down fires while still down, then streams moves until
+// the tap slop (touch.ts) of its down fires while still down, then streams moves until
 // the lift (drag-after-long-press is the reorder idiom: the finger that
 // held a row now carries it).
 //

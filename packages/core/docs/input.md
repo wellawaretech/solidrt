@@ -32,6 +32,39 @@ The drag idiom is `x = parentX - grab offset`, taking the grab offset from
 
 {{ decl packages/core/src/types.d.ts WheelEvent }}
 
+## Logical points
+
+A logical point is the unit of the platform:
+
+- On Android, one point is one dp.
+- On iOS, one point is one UIKit point.
+- On a desktop, one point is one logical pixel at the display scale.
+
+The physical size of a point is different on each platform and on each
+device. Thus a constant in logical points is not a physical size.
+
+The gesture recognizers measure a finger against the touch tuning: the
+tap slop, the pan slop, the double-tap slop and the swipe limits.
+`env.touch` (or `touch()`) gives the tuning in effect. Its `source` field
+tells where the values come from:
+
+- `"platform"`: the operating system supplies the values.
+- `"fallback"`: the operating system supplies no values. The recognizers
+  use fixed constants in logical points. Today, all platforms use these.
+- `"app"`: the app overrides the values with `setTouch`.
+
+{{ decl packages/core/src/touch.ts TouchMetrics }}
+
+To override a value, call `setTouch({ tapSlop: 16 })`. The fields that you
+do not name keep their values. To remove the override, call
+`setTouch(null)`. A mouse or a pen does not use the touch tuning. For a
+mouse or a pen, the recognizers always use the fixed constants.
+
+`env.pointsPerMm` (or `pointsPerMm()`) gives the logical points per
+millimetre on the display of the window. The value is `null` when the
+operating system does not supply the density. Today, the value is always
+`null`. Your app must handle `null`.
+
 ## Key events
 
 Key events use the W3C UI Events vocabulary: `key` is the logical,

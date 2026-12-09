@@ -796,11 +796,13 @@ Shaped, not started.
   group opacity and group transforms; add an opt-in tree output (groups with
   id/opacity/transform, paths in local space) backed by a `transform` matrix
   prop on views, keeping the flat list as the default.
-- **[Expose a physical display density](backlog/physical-display-density.md)** [2026-12-09]
-  env gives displayScale (device pixels per logical pixel) but nothing
-  physical, and the docs do not say what a logical pixel measures per
-  platform, so an app cannot size touch targets or touch slop in millimetres;
-  wanted a physical density on env, null where unknown.
+- **[Touch thresholds from the platform, and a physical density where the OS knows it](backlog/physical-display-density.md)** [2026-12-09]
+  core's gesture slops and swipe limits are logical-pixel constants that are
+  the same on a phone and a monitor, and env has nothing physical; wanted the
+  platform's own touch tuning on env (Android's ViewConfiguration, UIKit's
+  points, logical pixels for a mouse) with override and read-back, and
+  separately env.pointsPerMm as a pure fact, null where the OS does not know,
+  no nominal fallback anywhere.
 - **[Decide whether scroll and JS-driven motion drop pixel rounding](backlog/pixel-snap-scroll-and-js-motion.md)** [2026-11-10]
   After pixel-snap-at-draw a transform track moves its subtree unrounded, but
   a scroll offset still moves by whole device pixels and a value JS writes

@@ -4,10 +4,13 @@ import type { PointerEvent } from "./types"
 import { arena, type ArenaOwner } from "./arena"
 import { createVelocityTracker, flingVelocity } from "./velocity"
 import type { Velocity } from "./velocity"
+import { thresholdFor } from "./touch"
 
-// Focal travel or span change in logical pixels before the transform
-// activates; the same threshold createPan uses, so the two race fairly.
-const SLOP = 8
+// The slop: focal travel or span change before the transform activates,
+// and the span excursion that engages the zoom gate. It is the pan slop
+// (touch.ts, panSlop), the same threshold createPan uses, so the two race
+// fairly.
+
 // Per-frame EMA weight for the span that feeds `scale` (~50ms time constant
 // at a 65Hz frame rate - see the zoom-noise note below). The pre-batching
 // weight was 0.15 stepped per event at ~130Hz combined; steps now come once
@@ -15,7 +18,7 @@ const SLOP = 8
 const SPAN_SMOOTH = 0.28
 // Pinch-vs-hold discrimination on the span RATE, an EMA (QUIET_SMOOTH
 // weight) of the smoothed span's per-frame change. Engaging needs both a
-// SLOP excursion and rate >= ENGAGE (~40px/s at 65Hz); an engaged pinch
+// slop excursion and rate >= ENGAGE (~40px/s at 65Hz); an engaged pinch
 // re-locks when rate falls under QUIET (~20px/s). Creep sits near 0.14
 // px/frame, deliberate pinches at 1.5+ - the 2x gap between the two
 // thresholds is the hysteresis that keeps the gate from chattering.
@@ -100,7 +103,7 @@ export interface TransformOptions {
 // 28-76px over seconds, human fingers cannot hold separation, so no
 // threshold alone can stay closed):
 //   - a slop gate: scale is 1 until the span leaves its gesture baseline by
-//     SLOP, so a pan or hold that never really pinches never zooms;
+//     the slop, so a pan or hold that never really pinches never zooms;
 //   - a low-pass: once engaged, scale comes from an EMA of the span
 //     (SPAN_SMOOTH). Zero-mean dither averages out; deliberate pinching - a
 //     sustained signed drift - passes with ~50ms lag. With the scissor gone
@@ -111,7 +114,7 @@ export interface TransformOptions {
 //     shrink - a held pinch would zoom out forever. Deliberate pinches
 //     measured 100-160px/s, an order of magnitude above creep, so when the
 //     smoothed span rate stays under QUIET the gate re-locks and rebases;
-//     crossing SLOP from the new base re-engages instantly. No amount of
+//     crossing the slop from the new base re-engages instantly. No amount of
 //     batching removes creep: it is real reported motion.
 // dx/dy have no gate or filter: their noise term is a fraction of a pixel.
 //
@@ -139,11 +142,15 @@ export function createTransform(options: TransformOptions) {
   let at = (e: PointerEvent): Tracked => ({ cx: e.clientX, cy: e.clientY, px: e.parentX, py: e.parentY, lx: e.localX, ly: e.localY })
   // All tracked pointers, in down order (the first two define the rotation pair).
   let pointers = new Map<number, Tracked>()
+  // The pointer type of the gesture's first down, which picks the slop
+  // (thresholdFor: a mouse or pen keeps the fixed constant).
+  let pointerType = "touch"
+  let slop = () => thresholdFor("panSlop", pointerType)
   let active = false
   // Slop baseline while armed; last delivered configuration while active.
   let ref: { cx: number; cy: number; px: number; py: number; span: number; angle: number } | null = null
   // The zoom gate and filter (see the zoom-noise note above): scale stays 1
-  // until the SMOOTHED span leaves spanBase by SLOP, then streams smoothed
+  // until the SMOOTHED span leaves spanBase by the slop, then streams smoothed
   // ratios for the rest of the gesture.
   let pinch = false
   let spanBase = 0
@@ -250,7 +257,7 @@ export function createTransform(options: TransformOptions) {
     let prevSpan = smoothSpan
     smoothSpan += (m.span - smoothSpan) * SPAN_SMOOTH
     spanRate += (Math.abs(smoothSpan - prevSpan) - spanRate) * QUIET_SMOOTH
-    if (!pinch && Math.abs(smoothSpan - spanBase) >= SLOP) {
+    if (!pinch && Math.abs(smoothSpan - spanBase) >= slop()) {
       // A slop excursion at speed is a pinch; at creep speed the base
       // just follows, so drift can wander forever without engaging.
       if (spanRate >= ENGAGE) pinch = true
@@ -296,6 +303,7 @@ export function createTransform(options: TransformOptions) {
         rebase = true
         return
       }
+      if (pointers.size === 0) pointerType = e.pointerType
       pointers.set(e.pointerId, at(e))
       ref = measure()
     },
@@ -309,7 +317,8 @@ export function createTransform(options: TransformOptions) {
         // steal must happen synchronously inside the dispatch walk.
         let m = measure()
         let travel = Math.hypot(m.cx - ref.cx, m.cy - ref.cy)
-        if (travel < SLOP && Math.abs(m.span - ref.span) < SLOP) return
+        let threshold = slop()
+        if (travel < threshold && Math.abs(m.span - ref.span) < threshold) return
         let taken: number[] = []
         let refused = false
         for (let id of pointers.keys()) {
@@ -329,7 +338,7 @@ export function createTransform(options: TransformOptions) {
         active = true
         // A span-driven activation IS a deliberate pinch - engaging the
         // zoom gate now avoids demanding a second slop-crossing from it.
-        pinch = Math.abs(m.span - ref.span) >= SLOP
+        pinch = Math.abs(m.span - ref.span) >= threshold
         spanRate = pinch ? 1 : 0
         rebase = true
         tracker.reset()

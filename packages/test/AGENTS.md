@@ -64,6 +64,10 @@ agents/testing.md.
   (`pixels()`, snapshots, `displayScale()`); the next test is back at the
   default. A breakpoint is tested by mounting at the size either side of
   it. Each side times the scale must be whole pixels.
+- `{ touch: { tapSlop: 24 }, pointsPerMm: 6 }` stand in for the
+  platform's touch tuning (merged over the fallback, `source: "platform"`,
+  still under the app's `setTouch`) and the display density (null by
+  default).
 - `await app.settle()` runs the app until it is at rest: what it started
   (a fetch, a file read, a query) has landed, no timer is due and no frame
   is demanded. Use it after an action that loads or animates, in place of
