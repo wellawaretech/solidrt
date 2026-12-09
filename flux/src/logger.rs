@@ -59,11 +59,22 @@ impl CtxLogger for Ctx<'_> {
 /// otherwise returns the Rust error string.
 pub fn format_js_error(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
   if err.is_exception() {
-    let caught = ctx.catch();
-    caught.as_exception().map_or_else(|| format!("{caught:?}"), |e| e.to_string())
+    format_thrown(&ctx.catch())
   } else {
     err.to_string()
   }
+}
+
+/// Formats a thrown JS value: an `Error`'s message and stack, else its debug form.
+fn format_thrown(thrown: &rquickjs::Value<'_>) -> String {
+  thrown.as_exception().map_or_else(|| format!("{thrown:?}"), |e| e.to_string())
+}
+
+/// Reports a failed job (a microtask that threw) with the exception the
+/// runtime kept for it.
+pub(crate) fn report_job_error(ctx: &Ctx<'_>, err: &rquickjs::JobError) {
+  let msg = err.into_value(ctx).map_or_else(|e| e.to_string(), |thrown| format_thrown(&thrown));
+  report_error(ctx, &format!("job error: {msg}"));
 }
 
 /// Reports an error from invoking a JS callback (event listener, timer, etc.)

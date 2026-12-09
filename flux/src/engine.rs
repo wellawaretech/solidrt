@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use rquickjs::module::ModuleDef;
 
-use crate::logger::{default_logger, format_js_error, report_error, CtxLogger, LogLevel, Logger, UncaughtHook};
+use crate::logger::{default_logger, report_error, report_job_error, CtxLogger, LogLevel, Logger, UncaughtHook};
 use crate::plugins::{self, ModuleFn, PluginFn, UserdataFn};
 
 type ShutdownFn = Box<dyn FnOnce(&Logger) + Send>;
@@ -567,11 +567,11 @@ impl FluxEngine {
     while let Ok(f) = exec_rx.try_recv() {
       context.with(|ctx| f(ctx)).await;
     }
-    drain_job_queue(&runtime).await;
+    drain_job_queue(&context).await;
     context.with(|ctx| task(ctx)).await;
     // Checkpoint after the entry evaluation too: exec closures queued during
     // startup must not race the module's own microtasks.
-    drain_job_queue(&runtime).await;
+    drain_job_queue(&context).await;
     flush_rejections(&rejections, &logger, on_uncaught.as_ref());
 
     // Set once runtime.idle() completes (jobs drained, spawner empty) while
@@ -597,13 +597,19 @@ impl FluxEngine {
           Some(f) = exec_rx.recv() => {
               set_busy(true);
               context.with(|ctx| f(ctx)).await;
-              drain_job_queue(&runtime).await;
+              drain_job_queue(&context).await;
               flush_rejections(&rejections, &logger, on_uncaught.as_ref());
               set_busy(false);
               runtime_drained = false;
           }
           _ = &mut notified => {}
-          _ = runtime.idle(), if !runtime_drained => {
+          drained = runtime.idle(), if !runtime_drained => {
+              // idle() stops at a failed job: report it, then poll again to
+              // run the rest of the queue.
+              if let Err(e) = drained {
+                  context.with(|ctx| report_job_error(&ctx, &e)).await;
+                  continue;
+              }
               // Job queue drained: this is the microtask checkpoint at which any
               // still-unhandled rejection is genuinely unhandled. Report them.
               flush_rejections(&rejections, &logger, on_uncaught.as_ref());
@@ -623,21 +629,15 @@ impl FluxEngine {
 /// every exec closure): run the job queue dry so the next closure (the next
 /// event dispatch) observes every signal write the previous one queued. Runs only ready work - unlike `idle()`, this never
 /// waits on futures spawned inside the runtime (timers, serve loops).
-async fn drain_job_queue(runtime: &rquickjs::AsyncRuntime) {
-  loop {
-    match runtime.execute_pending_job().await {
-      Ok(true) => {}
-      Ok(false) => break,
-      Err(e) => {
-        e.0
-          .with(|ctx| {
-            let msg = format_js_error(&ctx, rquickjs::Error::Exception);
-            report_error(&ctx, &format!("job error: {msg}"));
-          })
-          .await;
+async fn drain_job_queue(context: &rquickjs::AsyncContext) {
+  context
+    .with(|ctx| {
+      // A drain stops at a failed job; the next call goes on with the rest.
+      while let Err(e) = ctx.drain_jobs() {
+        report_job_error(&ctx, &e);
       }
-    }
-  }
+    })
+    .await;
 }
 
 /// Report and clear the unhandled promise rejections recorded since the last
