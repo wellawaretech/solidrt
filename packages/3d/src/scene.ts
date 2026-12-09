@@ -55,6 +55,7 @@ import type { Camera, CameraState, CameraUpdate } from "./camera.ts"
 import { makeShadowSystem, SHADOW_QUALITY_TIERS } from "./scene-shadows.ts"
 import type { ShadowQuality } from "./scene-shadows.ts"
 import { makePointerInput } from "./scene-pointer.ts"
+import type { PointerInput } from "./scene-pointer.ts"
 import { geometryKey, geometryTopology, layoutKey, validateGeometry } from "./geometry.ts"
 import type { Geometry } from "./geometry.ts"
 import { acquireGeometryBuffers, releaseGeometryBuffers } from "./geometry-gpu.ts"
@@ -1718,6 +1719,9 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
      * list (a probe, and a view unless `background: false`); otherwise
      * the backdrop is the clearColor. */
     sky: boolean
+    /** A createView view's pointer dispatch, disposed with the view (its
+     * presses' arena claims go back); null on a probe. */
+    pointer: PointerInput | null
     disposed: boolean
   }
   let views: ViewRecord[] = []
@@ -1893,6 +1897,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   let disposeView = (v: ViewRecord) => {
     if (v.disposed) return
     v.disposed = true
+    v.pointer?.dispose()
     if (background?.entries.delete(v.texture) && root._node !== null) spatial.unbindDraw(root._node, v.texture)
     for (let mesh of v.entries.keys()) if (mesh._node !== null) spatial.unbindDraw(mesh._node, v.texture)
     v.entries.clear()
@@ -2028,6 +2033,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       cube,
       probeCube: null,
       sky,
+      pointer: null,
       disposed: false,
     }
     views.push(v)
@@ -3244,6 +3250,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
         root: handle,
         listeners: viewListeners,
       })
+      v.pointer = viewPointer
       return handle
     },
     createReflectionProbe(popts) {
@@ -3266,6 +3273,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       if (disposed) return
       disposed = true
       unhook()
+      pointer.dispose()
       listeners.clear()
       // Full tree-side teardown, not just the target: every node leaves
       // the scene (entries' geometry-buffer references and pick leaves

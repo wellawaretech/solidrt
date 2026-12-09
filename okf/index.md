@@ -443,11 +443,6 @@ Shaped, not started.
   Hand-copied prop lists are how core.md drifted (fill/background/imageWidth);
   jsx-runtime.d.ts and types.d.ts are clean enough to generate the per-element
   props reference from, killing that drift class. Prose stays hand-written.
-- **[A tap recognizer in core](backlog/core-tap-recognizer.md)** [2026-12-09]
-  Core has pan, transform, swipe, long-press and double-tap recognizers in the
-  arena but no tap, so a row inside a core-only scroller activates on the
-  release of a drag, and package controls (2d, 3d cameras) derive a tap by
-  hand; wanted an arena-aware createTap in core.
 - **[createQuery rows remount the editors of an editable list on each write](backlog/create-query-editable-lists.md)** [2026-09-21]
   A reactive query returns fresh row objects on every re-run, so a keyed For
   of editors over it remounts every editor on each write and loses focus and
@@ -1940,6 +1935,11 @@ Finished, kept for the reasoning.
   exactly that destruction. Fixed by forgetting the dead context on the
   same-window path; `/gpu?lose=1` now simulates a loss on drivers without
   ANGLE's hook, so the recovery is testable everywhere.
+- **[A tap recognizer in core](done/core-tap-recognizer.md)** [2026-12-09]
+  Core has pan, transform, swipe, long-press and double-tap recognizers in the
+  arena but no tap, so a row inside a core-only scroller activates on the
+  release of a drag, and package controls (2d, 3d cameras) derive a tap by
+  hand; wanted an arena-aware createTap in core.
 - **[CSS color parsing in Rust; drop colord](done/css-colors-in-rust.md)** [2026-08-19]
   Move CSS color-string parsing from the JS renderer (colord) into alloy
   (csscolorparser), so color strings cross the FFI raw and one side owns color

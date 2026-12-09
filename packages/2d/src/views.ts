@@ -310,7 +310,7 @@ export function createViewShell(opts: ViewOptions, deps: ViewShellDeps): ViewHan
       return deps.pick(wx, wy, cam.zoom)
     },
     handlersFor(layout) {
-      return dispatch(layout)
+      return dispatch.handlersFor(layout)
     },
     listener(options) {
       if (viewer === null || deps.placesSound === false) {
@@ -322,6 +322,7 @@ export function createViewShell(opts: ViewOptions, deps: ViewShellDeps): ViewHan
     dispose() {
       if (disposed) return
       disposed = true
+      dispatch.dispose()
       listeners.clear()
       if (listener !== null) {
         listener.destroy()
@@ -344,7 +345,7 @@ export function createViewShell(opts: ViewOptions, deps: ViewShellDeps): ViewHan
     root: view,
     listeners,
   })
-  view.handlers = dispatch(null)
+  view.handlers = dispatch.handlersFor(null)
   return view
 }
 

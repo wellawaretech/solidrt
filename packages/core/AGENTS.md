@@ -392,7 +392,9 @@ moves core's peerDependencies and the scaffold's pins
   drawn in a shader pass, see agents/glyph-atlas.md.
 
 - Events: there is NO `onClick`/`onPress`. A "button" is a `<view>`/`<rect>`
-  with `onPointerDown`. Handlers: onPointerDown/Up/Move/Enter/Leave, onWheel,
+  with `createTap`'s handlers (below), never a bare `onPointerUp`: the up
+  arrives on the down's path, so a drag that starts on a row in a
+  scroller would activate the row. Handlers: onPointerDown/Up/Move/Enter/Leave, onWheel,
   onKeyDown/Up, onTextInput, onFocus/onBlur. `pointerEvents` gates hit
   testing and cascades like CSS: "none" on a container also disables its
   subtree until a descendant sets "auto" (or "all", which makes the element
@@ -462,10 +464,16 @@ moves core's peerDependencies and the scaffold's pins
   retracts, a pan that won first keeps the finger - then streams moves:
   drag-after-hold), `createDoubleTap({ onDoubleTap(at) })` (second down
   within 300 ms and 100 px of the first tap, at least 40 ms after it;
-  fires on that down). `at` is a `PointerPoint`, the down's coordinates
+  fires on that down), `createTap({ onTap(at) })` (a primary-button down
+  and an up over the node; returns `{ pressed, ref, handlers, cancel }`:
+  attach `ref` for the bounds, read `pressed()` for feedback. A button's
+  rule, not a slop rule: a drag off the node retracts `pressed` and back
+  in restores it, and only a pan, transform or long-press stealing the
+  pointer cancels it - so a row in a `createPan` scroller scrolls). `at`
+  is a `PointerPoint`, the down's coordinates (the up's for `createTap`)
   in every frame, copied - the event object is rewritten as it bubbles.
   Spread the returned `.handlers` onto the receiving element. They
-  arbitrate through the exported `arena` (ONE per app): a press claims its
+  arbitrate through the exported `arena` (ONE per app): a tap claims its
   pointer provisionally, movement evidence steals and resolves it, the loser's
   `cancel()` retracts its feedback. One relation beyond claims: a
   double-tap `arena.pend`s a decision on its first tap's pointer and
@@ -473,13 +481,24 @@ moves core's peerDependencies and the scaffold's pins
   `arena.defer`s its firing on that (run when the decision is lost,
   dropped when won; false and fire now when nothing is pending) - so a
   single tap fires late only on a node that also has a double-tap.
+  `createTap` is that press; components' `createPress` builds on it.
+  A claim lasts at most to the pointer's next press: a recognizer whose
+  node leaves the tree mid-press never sees the up, so core drops a claim
+  still standing when a down arrives with no button held on that pointer
+  and calls its owner's `cancel()`. A second mouse button during a press
+  is a chord: its down and up route along the press's path, the claim
+  stands, and the press lasts until the last button lifts (recognizers
+  ignore non-primary ups). Still release on unmount, as the built-in
+  recognizers do.
   Custom recognizers should join the arena
   rather than track pointers ad hoc, or they will double-handle against
   scrollers and pressables.
   The px figures above are the touch fallbacks in logical points, and a
   logical point is not a physical size: a custom recognizer reads the
   touch tuning in effect from `env.touch` (`source` says platform,
-  fallback or app; `setTouch` overrides it), never a constant of its own.
+  fallback or app; `setTouch` overrides it), never a constant of its own;
+  `pastSlop(e, down)` is the tap slop test core's recognizers use (the
+  fixed fallback for a mouse or pen).
   `env.pointsPerMm` is null until a platform reports it; handle null.
 
 - The input map (input-map.ts) is how anything drives a control:

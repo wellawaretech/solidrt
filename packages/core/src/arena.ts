@@ -36,6 +36,23 @@ type Pending = { owners: Set<ArenaOwner>; fires: (() => void)[] }
 let claims = new Map<number, Claim>()
 let pending = new Map<number, Pending>()
 
+/**
+ * A fresh press begins on `pointerId`: a claim still standing is left from
+ * an earlier press whose lift never reached its owner (the node carrying
+ * the owner's handlers left the tree mid-press, so the routed up found no
+ * handler), and would refuse the pointer to every recognizer from now on.
+ * It is dropped and its owner cancelled, as a steal cancels one. Pending
+ * decisions stay: a double-tap's spans two presses on purpose. Not app
+ * API: core's pointer routing (window.ts) calls it before the down
+ * bubbles, when no button is held on the pointer.
+ */
+export function freshPress(pointerId: number): void {
+  let stale = claims.get(pointerId)
+  if (!stale) return
+  claims.delete(pointerId)
+  stale.owner.cancel()
+}
+
 export let arena = {
   /**
    * Provisionally claim an unowned pointer. Returns false (claim refused) when

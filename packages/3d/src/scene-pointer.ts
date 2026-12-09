@@ -15,23 +15,32 @@
 // on the struck node alone. Taps are synthesized here (DOM's click, which
 // is primary-button only; Unity's IPointerClickHandler fires for every
 // button and reports it, we do not): a primary-button press that releases
-// on the same target within the slop, the only pointer down for its whole
-// press, counted up for repeats (DOM's detail, Unity's clickCount).
+// on the same target within the tap slop (core's pastSlop: the touch
+// tuning for a finger), the only pointer down for its whole press,
+// counted up for repeats (DOM's detail, Unity's clickCount).
 // @solidrt/2d's dispatch.ts is the same model one dimension down.
 //
-// Pure BY DESIGN (types only, nothing with GPU imports) so
-// tests/dispatch.test.ts drives it headless with a fake pick.
+// Taps join core's arena as core's createTap does: a press whose walk
+// has an onTap listener claims its pointer provisionally on the down, a
+// recognizer that steals it (a scroller's pan, an orbit control's
+// transform, a long-press at its timer) drops the tap, and the firing
+// waits on a double-tap pending on the pointer (arena.defer). A press
+// with no tap listener claims nothing, so a scene view inside a
+// pressable leaves that pressable its press. dispose() releases the
+// claims of presses in flight.
+//
+// Pure BY DESIGN (types and core's runtime-free input entry, nothing with
+// GPU imports) so tests/dispatch.test.ts drives it headless with a fake
+// pick.
 
 import type { PointerEvent as ElementPointerEvent, PointerFeed } from "@solidrt/core"
+import { arena, pastSlop } from "@solidrt/core/input"
+import type { ArenaOwner } from "@solidrt/core/input"
 import type { NodePointerEvent, SceneNode, ScenePointerListener } from "./node.ts"
 import type { InstanceNode, Mesh } from "./mesh.ts"
 import type { Hit, Scene, SceneHandlers, ViewHandle } from "./scene.ts"
 import type { Vec3 } from "./math.ts"
 
-// Finger travel from the down point, in window pixels, past which a press
-// is a drag and never a tap. Core's pan and transform recognizers engage
-// at the same 8, so a press is never both a tap and a drag.
-const TAP_SLOP = 8
 // Successive taps closer in time than this, on the same target and within
 // TAP_REPEAT_SLOP of each other, count up (Unity's 0.3 s clickCount
 // window, Android's double-tap timeout).
@@ -77,15 +86,18 @@ type InternalEvent = {
 }
 
 // A pointer between its down and up: what it pressed (null = the root),
-// whether the down reached the root, the down point for the slop, and
-// whether it has been the only pointer down for its whole press.
+// whether the down reached the root, the down point for the slop, whether
+// it has been the only pointer down for its whole press, and its arena
+// owner while it holds the pointer for a tap (null once nothing would
+// receive one, or another recognizer took the pointer).
 type Press = {
   target: Target | null
   claimed: boolean
-  cx: number
-  cy: number
+  clientX: number
+  clientY: number
   moved: boolean
   alone: boolean
+  arena: ArenaOwner | null
 }
 
 export type PointerInputDeps = {
@@ -106,10 +118,13 @@ export type PointerInput = {
   /** scene.handlersFor: for a leaf whose layout size differs (the
    * supersampling pattern); `layout` is read per event. */
   handlersFor(layout: () => { width: number; height: number }): SceneHandlers
+  /** Release the arena claims of presses in flight; later firings drop. */
+  dispose(): void
 }
 
 export function makePointerInput(deps: PointerInputDeps): PointerInput {
   let presses = new Map<number, Press>()
+  let disposed = false
   let hover = new Map<number, Target>()
   let lastTap: { time: number; cx: number; cy: number; target: Target | null; count: number } | null = null
 
@@ -146,6 +161,20 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
       if (handler) handler(event)
     }
     return true
+  }
+
+  // Whether a tap on `target` would reach a listener: a handler on the
+  // chain, or on the root when the press lets the walk reach it.
+  let tapHeard = (target: Target | null, toRoot: boolean): boolean => {
+    for (let n: SceneNode | null = target === null ? null : nodeOf(target); n !== null; n = n.parent) {
+      if (n._scene !== null && n.onTap) return true
+    }
+    if (!toRoot) return false
+    for (let listener of deps.listeners) if (listener.onTap) return true
+    return false
+  }
+  let release = (pointerId: number, press: Press) => {
+    if (press.arena !== null) arena.release(pointerId, press.arena)
   }
 
   // localX/localY arrive in the leaf's LAYOUT frame (the hit test undoes
@@ -197,17 +226,30 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
       onPointerDown(e) {
         let [x, y] = toScene(e)
         let hit = nearest(x, y)
+        // A down on a pointer still pressed (its up never came) drops
+        // the stale press and its claim.
+        let stale = presses.get(e.pointerId)
+        if (stale) {
+          release(e.pointerId, stale)
+          presses.delete(e.pointerId)
+        }
         // A second pointer landing ends "alone" for every press in flight.
         for (let p of presses.values()) p.alone = false
-        let press: Press = { target: hit === null ? null : targetOf(hit), claimed: false, cx: e.clientX, cy: e.clientY, moved: false, alone: presses.size === 0 }
+        let press: Press = { target: hit === null ? null : targetOf(hit), claimed: false, clientX: e.clientX, clientY: e.clientY, moved: false, alone: presses.size === 0, arena: null }
         presses.set(e.pointerId, press)
         press.claimed = !walk("onPointerDown", makeEvent(e, press.target, x, y, hit), true)
+        // Claim the pointer for a tap someone would hear; a refused claim
+        // (another recognizer holds it) is no tap.
+        if ((e.button == null || e.button === 0) && tapHeard(press.target, !press.claimed)) {
+          let owner: ArenaOwner = { cancel: () => void (press.arena = null) }
+          if (arena.claim(e.pointerId, owner)) press.arena = owner
+        }
       },
       onPointerMove(e) {
         let [x, y] = toScene(e)
         let press = presses.get(e.pointerId)
         if (press) {
-          if (!press.moved && Math.hypot(e.clientX - press.cx, e.clientY - press.cy) >= TAP_SLOP) press.moved = true
+          if (!press.moved && pastSlop(e, press)) press.moved = true
           walk("onPointerMove", makeEvent(e, press.target, x, y, hitOn(press.target, x, y)), !press.claimed)
           return
         }
@@ -239,23 +281,29 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
           return
         }
         presses.delete(e.pointerId)
+        // Still holding the pointer at the lift: nothing took it.
+        let held = press.arena !== null
+        release(e.pointerId, press)
         let under = hitOn(press.target, x, y)
         walk("onPointerUp", makeEvent(e, press.target, x, y, under), !press.claimed)
-        // The tap rule: the primary button (DOM click; core's press and
-        // long-press gate the same way), no travel past the slop, alone
-        // for the whole press, released over the target it pressed (empty
-        // space for the root itself).
+        // The tap rule: the primary button (DOM click; core's tap and
+        // long-press gate the same way), the pointer kept in the arena,
+        // no travel past the slop, alone for the whole press, released
+        // over the target it pressed (empty space for the root itself).
         if (e.button != null && e.button !== 0) return
-        if (press.moved || !press.alone) return
-        let release = nearest(x, y)
-        if (press.target === null ? release !== null : release === null || !sameHit(release, press.target)) return
+        if (!held || press.moved || !press.alone || pastSlop(e, press)) return
+        let lifted = nearest(x, y)
+        if (press.target === null ? lifted !== null : lifted === null || !sameHit(lifted, press.target)) return
         let time = e.timeStamp
         let repeat = lastTap !== null && time - lastTap.time <= TAP_INTERVAL_MS && sameTarget(lastTap.target, press.target) && Math.hypot(e.clientX - lastTap.cx, e.clientY - lastTap.cy) <= TAP_REPEAT_SLOP
         let count = repeat ? lastTap!.count + 1 : 1
         lastTap = { time, cx: e.clientX, cy: e.clientY, target: press.target, count }
-        let tap = makeEvent(e, press.target, x, y, release)
+        let tap = makeEvent(e, press.target, x, y, lifted)
         tap.tapCount = count
-        walk("onTap", tap, !press.claimed)
+        let fire = () => {
+          if (!disposed) walk("onTap", tap, !press.claimed)
+        }
+        if (!arena.defer(e.pointerId, fire)) fire()
       },
       onPointerCancel(e) {
         let [x, y] = toScene(e)
@@ -267,6 +315,7 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
         }
         // The press ends where it was: the walk it captured, never a tap.
         presses.delete(e.pointerId)
+        release(e.pointerId, press)
         walk("onPointerCancel", makeEvent(e, press.target, x, y, hitOn(press.target, x, y)), !press.claimed)
       },
       onWheel(e) {
@@ -289,7 +338,16 @@ export function makePointerInput(deps: PointerInputDeps): PointerInput {
     }
   }
 
-  return { handlers: makeHandlers(null), handlersFor: makeHandlers }
+  return {
+    handlers: makeHandlers(null),
+    handlersFor: makeHandlers,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (let [pointerId, press] of presses) release(pointerId, press)
+      presses.clear()
+    },
+  }
 }
 
 /**

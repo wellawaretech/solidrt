@@ -14,7 +14,10 @@
 
 import { test } from "flux:test"
 import type { PointerEvent as ElementPointerEvent, WheelEvent as ElementWheelEvent } from "@solidrt/core"
+import { arena } from "@solidrt/core/input"
+import type { ArenaOwner } from "@solidrt/core/input"
 import { spriteDispatch } from "../src/dispatch.ts"
+import type { SpriteDispatch } from "../src/dispatch.ts"
 import type { LayerPointerListener, Sprite, SpriteGroup, SpriteLayer } from "../src/layer.ts"
 import type { ViewHandle } from "../src/views.ts"
 import { pointInSprite } from "../src/pick.ts"
@@ -94,6 +97,9 @@ function world() {
     }
     return out
   }
+  // The arena is one per app: the last world's presses in flight give
+  // their claims back before this one starts.
+  previous?.dispose()
   let dispatch = spriteDispatch({
     size: () => size,
     camera: () => state.camera,
@@ -101,6 +107,7 @@ function world() {
     root,
     listeners,
   })
+  previous = dispatch
   listeners.add(handlers("root"))
   let G = group("G")
   sprite("S", 100, 100, 40, 40, G)
@@ -110,7 +117,7 @@ function world() {
     state,
     listeners,
     dispatch,
-    leaf: dispatch(null),
+    leaf: dispatch.handlersFor(null),
     group,
     sprite,
     G,
@@ -146,6 +153,9 @@ function ev(localX: number, localY: number, pointerId = 1, extra: Partial<Elemen
     ...extra,
   }
 }
+
+// The world() made last, disposed when the next one starts.
+let previous: SpriteDispatch | null = null
 
 test("a miss walks the root alone, sprite null", () => {
   let { leaf, logged } = world()
@@ -228,8 +238,9 @@ test("tap rules: slop, release off the target, repeats, restarts", () => {
   // is nothing; repeats count within the window, on the same target, near
   // the same spot; a new target or a lapse restarts at 1.
   let { leaf, logged } = world()
+  // 12 px: past the mouse's fixed 10 pt tap slop (core's touch.ts).
   leaf.onPointerDown(ev(100, 100))
-  leaf.onPointerMove(ev(110, 100))
+  leaf.onPointerMove(ev(112, 100))
   leaf.onPointerUp(ev(100, 100))
   expect("drag is no tap", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:move(S)", "G:move(S)", "root:move(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
   leaf.onPointerDown(ev(119, 100))
@@ -275,7 +286,7 @@ test("layout scaling and the camera undo", () => {
   // K. Layout scaling and the camera undo: a 200x100 leaf over a 400x200
   // layer doubles, and zoom 2 halves.
   let { leaf, dispatch, listeners, state } = world()
-  let scaled = dispatch(() => ({ width: 200, height: 100 }))
+  let scaled = dispatch.handlersFor(() => ({ width: 200, height: 100 }))
   let seen: [number, number] | null = null
   listeners.add({ onPointerDown: e => (seen = [e.x, e.y]) })
   scaled.onPointerDown(ev(50, 50))
@@ -345,4 +356,59 @@ test("an up this layer never saw go down delivers to what is under it", () => {
   let { leaf, logged } = world()
   leaf.onPointerUp(ev(300, 100, 7))
   expect("orphan up", logged(), ["T:up(T)", "root:up(T)"])
+})
+
+// A recognizer elsewhere on the pointer's path, as a scroller's pan or the
+// camera's transform is to the arena.
+let thief: ArenaOwner = { cancel() {} }
+
+test("a steal in the arena drops the tap, the walk goes on", () => {
+  let { leaf, logged } = world()
+  leaf.onPointerDown(ev(100, 100))
+  if (arena.claim(1, thief)) fail("a press with a tap listener holds its pointer")
+  if (!arena.steal(1, thief)) fail("the tap's claim is provisional: a steal takes it")
+  leaf.onPointerUp(ev(100, 100))
+  arena.release(1, thief)
+  expect("stolen press", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+})
+
+test("a pointer another recognizer holds never taps here", () => {
+  let { leaf, logged } = world()
+  arena.claim(1, thief)
+  leaf.onPointerDown(ev(100, 100))
+  leaf.onPointerUp(ev(100, 100))
+  arena.release(1, thief)
+  expect("claimed elsewhere", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+})
+
+test("a press with no tap listener claims nothing", () => {
+  let { leaf, listeners, sprite, logged } = world()
+  listeners.clear()
+  let N = sprite("N", 200, 300, 40, 40)
+  delete (N as { onTap?: unknown }).onTap
+  leaf.onPointerDown(ev(200, 300))
+  let free = arena.claim(1, thief)
+  arena.release(1, thief)
+  leaf.onPointerUp(ev(200, 300))
+  if (!free) fail("a press nobody would hear a tap of leaves the pointer unclaimed")
+  expect("unheard", logged(), ["N:down(N)", "N:up(N)"])
+})
+
+test("a tap waits on a double-tap pending on its pointer", () => {
+  let { leaf, logged } = world()
+  arena.pend(1, thief)
+  leaf.onPointerDown(ev(100, 100))
+  leaf.onPointerUp(ev(100, 100))
+  expect("held", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+  arena.decide(1, thief, false)
+  expect("released", logged(), ["S:tap(S#1)@100,100", "G:tap(S#1)@100,100", "root:tap(S#1)@100,100"])
+})
+
+test("dispose gives a press's claim back", () => {
+  let { leaf, dispatch } = world()
+  leaf.onPointerDown(ev(100, 100))
+  dispatch.dispose()
+  let free = arena.claim(1, thief)
+  arena.release(1, thief)
+  if (!free) fail("a disposed dispatch holds no claim")
 })

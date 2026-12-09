@@ -10,6 +10,7 @@ import type { BufferId, TextureId } from "flux:gpu"
 import { getEventHandler, focusedNode, setFocus, activateTextInput, setInterestRoot } from "./core"
 import { scanForOrphans, getNodePath } from "./renderer"
 import { drainSlices, installSliceDriver, sliceStats } from "./slice"
+import { freshPress } from "./arena"
 import { registerStat } from "sol:dev"
 
 // ------ Lifecycle hooks ----------------
@@ -900,7 +901,34 @@ export function attachWindow(nodeId: number) {
     let bubble = (raw: RawPointer, handler: string) => dispatchPath(raw, handler, true)
     let dispatchOrdered = (raw: RawPointer, handler: string) => dispatchPath(raw, handler, false)
 
+    // The buttons held on each pointer. Every routed down and up reaches
+    // these listeners whatever node handlers are left, so a down with
+    // nothing held is a fresh press, and any arena claim still on the
+    // pointer outlived its own press (freshPress). A second button
+    // pressed while one is held is a chord on the press in flight and
+    // keeps its claims (the router keeps the press's path until the last
+    // button lifts); the same button arriving again while held means its
+    // up was lost, which is a fresh press too.
+    let held = new Map<number, Set<number>>()
+
     unsubDown = on("pointerDown", (raw: RawPointer) => {
+      let button = raw.button ?? 0
+      let buttons = held.get(raw.pointerId)
+      let fresh = buttons === undefined || buttons.size === 0 || buttons.has(button)
+      if (fresh) {
+        buttons = new Set()
+        held.set(raw.pointerId, buttons)
+      }
+      buttons!.add(button)
+      // The stale owner's cancel can reach app callbacks (onPanCancel);
+      // one that throws must not cost the down its delivery.
+      if (fresh) {
+        try {
+          freshPress(raw.pointerId)
+        } catch (err) {
+          console.error("Error in a cancelled recognizer:", err)
+        }
+      }
       bubble(raw, "onPointerDown")
       // Read focus AFTER per-node handlers so a tap that moves focus to a new
       // node is not immediately blurred again.
@@ -916,10 +944,14 @@ export function attachWindow(nodeId: number) {
     })
 
     unsubUp = on("pointerUp", (raw: RawPointer) => {
+      let buttons = held.get(raw.pointerId)
+      buttons?.delete(raw.button ?? 0)
+      if (buttons?.size === 0) held.delete(raw.pointerId)
       bubble(raw, "onPointerUp")
     })
 
     unsubCancel = on("pointerCancel", (raw: RawPointer) => {
+      held.delete(raw.pointerId)
       bubble(raw, "onPointerCancel")
     })
 

@@ -14,23 +14,31 @@
 // Enter/leave pair on the sprite alone. Taps are synthesized here (DOM's
 // click, which is primary-button only; Unity's IPointerClickHandler fires
 // for every button and reports it, we do not): a primary-button press
-// that releases on the same target within the slop, the only pointer
-// down for its whole press, counted up for repeats (DOM's detail,
-// Unity's clickCount).
+// that releases on the same target within the tap slop (core's pastSlop:
+// the touch tuning for a finger), the only pointer down for its whole
+// press, counted up for repeats (DOM's detail, Unity's clickCount).
 //
-// Pure BY DESIGN (types and camera.ts, nothing with GPU imports) so
-// tests/dispatch.test.ts drives it headless with a fake pick.
+// Taps join core's arena as core's createTap does: a press whose walk
+// has an onTap listener claims its pointer provisionally on the down, a
+// recognizer that steals it (a scroller's pan, the camera's transform, a
+// long-press at its timer) drops the tap, and the firing waits on a
+// double-tap pending on the pointer (arena.defer). A press with no tap
+// listener claims nothing, so a view inside a pressable leaves that
+// pressable its press. dispose() releases the claims of presses in
+// flight.
+//
+// Pure BY DESIGN (types, camera.ts and core's runtime-free input entry,
+// nothing with GPU imports) so tests/dispatch.test.ts drives it headless
+// with a fake pick.
 
 import type { PointerEvent as ElementPointerEvent } from "@solidrt/core"
+import { arena, pastSlop } from "@solidrt/core/input"
+import type { ArenaOwner } from "@solidrt/core/input"
 import { unprojectCamera } from "./camera.ts"
 import type { CameraUpdate } from "./camera.ts"
 import type { LayerPointerListener, Sprite, SpriteGroup, LayerHandlers, SpritePointerEvent } from "./layer.ts"
 import type { ViewHandle } from "./views.ts"
 
-// Finger travel from the down point, in window pixels, past which a press
-// is a drag and never a tap. Core's pan and transform recognizers engage
-// at the same 8, so a press is never both a tap and a pan.
-const TAP_SLOP = 8
 // Successive taps closer in time than this, on the same target and within
 // TAP_REPEAT_SLOP of each other, count up (Unity's 0.3 s clickCount
 // window, Android's double-tap timeout).
@@ -80,19 +88,31 @@ type InternalEvent = {
 }
 
 // A pointer between its down and up: what it pressed (null = the layer),
-// whether the down reached the root, the down point for the slop, and
-// whether it has been the only pointer down for its whole press.
+// whether the down reached the root, the down point for the slop, whether
+// it has been the only pointer down for its whole press, and its arena
+// owner while it holds the pointer for a tap (null once nothing would
+// receive one, or another recognizer took the pointer).
 type Press = {
   target: Sprite | null
   claimed: boolean
-  cx: number
-  cy: number
+  clientX: number
+  clientY: number
   moved: boolean
   alone: boolean
+  arena: ArenaOwner | null
 }
 
-export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: number; height: number }) | null) => LayerHandlers {
+export type SpriteDispatch = {
+  /** The view's handlers; `layout` scales events from a leaf laid out at
+   * a size other than the view's (handlersFor). */
+  handlersFor(layout: (() => { width: number; height: number }) | null): LayerHandlers
+  /** Release the arena claims of presses in flight; later firings drop. */
+  dispose(): void
+}
+
+export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
   let presses = new Map<number, Press>()
+  let disposed = false
   let hover = new Map<number, Sprite>()
   let lastTap: { time: number; cx: number; cy: number; target: Sprite | null; count: number } | null = null
 
@@ -118,7 +138,21 @@ export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: num
     return true
   }
 
-  return layout => {
+  // Whether a tap on `target` would reach a listener: a handler on the
+  // chain, or on the root when the press lets the walk reach it.
+  let tapHeard = (target: Sprite | null, toRoot: boolean): boolean => {
+    for (let n: Sprite | SpriteGroup | null = target; n !== null; n = n._parent) {
+      if (n.layer !== null && n.onTap) return true
+    }
+    if (!toRoot) return false
+    for (let listener of deps.listeners) if (listener.onTap) return true
+    return false
+  }
+  let release = (pointerId: number, press: Press) => {
+    if (press.arena !== null) arena.release(pointerId, press.arena)
+  }
+
+  let handlersFor = (layout: (() => { width: number; height: number }) | null): LayerHandlers => {
     let toLayer = (e: ElementPointerEvent): [number, number] => {
       let x = e.localX
       let y = e.localY
@@ -164,17 +198,30 @@ export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: num
       onPointerDown(e) {
         let [x, y] = toLayer(e)
         let hit = topmost(x, y)
+        // A down on a pointer still pressed (its up never came) drops
+        // the stale press and its claim.
+        let stale = presses.get(e.pointerId)
+        if (stale) {
+          release(e.pointerId, stale)
+          presses.delete(e.pointerId)
+        }
         // A second pointer landing ends "alone" for every press in flight.
         for (let p of presses.values()) p.alone = false
-        let press: Press = { target: hit, claimed: false, cx: e.clientX, cy: e.clientY, moved: false, alone: presses.size === 0 }
+        let press: Press = { target: hit, claimed: false, clientX: e.clientX, clientY: e.clientY, moved: false, alone: presses.size === 0, arena: null }
         presses.set(e.pointerId, press)
         press.claimed = !walk("onPointerDown", makeEvent(hit, x, y, e), true)
+        // Claim the pointer for a tap someone would hear; a refused claim
+        // (another recognizer holds it) is no tap.
+        if ((e.button == null || e.button === 0) && tapHeard(hit, !press.claimed)) {
+          let owner: ArenaOwner = { cancel: () => void (press.arena = null) }
+          if (arena.claim(e.pointerId, owner)) press.arena = owner
+        }
       },
       onPointerMove(e) {
         let [x, y] = toLayer(e)
         let press = presses.get(e.pointerId)
         if (press) {
-          if (!press.moved && Math.hypot(e.clientX - press.cx, e.clientY - press.cy) >= TAP_SLOP) press.moved = true
+          if (!press.moved && pastSlop(e, press)) press.moved = true
           walk("onPointerMove", makeEvent(press.target, x, y, e), !press.claimed)
           return
         }
@@ -198,13 +245,16 @@ export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: num
           return
         }
         presses.delete(e.pointerId)
+        // Still holding the pointer at the lift: nothing took it.
+        let held = press.arena !== null
+        release(e.pointerId, press)
         walk("onPointerUp", makeEvent(press.target, x, y, e), !press.claimed)
-        // The tap rule: the primary button (DOM click; core's press and
-        // long-press gate the same way), no travel past the slop, alone
-        // for the whole press, released over the target it pressed (empty
-        // space for the layer itself).
+        // The tap rule: the primary button (DOM click; core's tap and
+        // long-press gate the same way), the pointer kept in the arena,
+        // no travel past the slop, alone for the whole press, released
+        // over the target it pressed (empty space for the layer itself).
         if (e.button != null && e.button !== 0) return
-        if (press.moved || !press.alone || topmost(x, y) !== press.target) return
+        if (!held || press.moved || !press.alone || pastSlop(e, press) || topmost(x, y) !== press.target) return
         let time = e.timeStamp
         let repeat =
           lastTap !== null &&
@@ -215,7 +265,10 @@ export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: num
         lastTap = { time, cx: e.clientX, cy: e.clientY, target: press.target, count }
         let tap = makeEvent(press.target, x, y, e)
         tap.tapCount = count
-        walk("onTap", tap, !press.claimed)
+        let fire = () => {
+          if (!disposed) walk("onTap", tap, !press.claimed)
+        }
+        if (!arena.defer(e.pointerId, fire)) fire()
       },
       onPointerCancel(e) {
         let [x, y] = toLayer(e)
@@ -226,6 +279,7 @@ export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: num
         }
         // The press ends where it was: the walk it captured, never a tap.
         presses.delete(e.pointerId)
+        release(e.pointerId, press)
         walk("onPointerCancel", makeEvent(press.target, x, y, e), !press.claimed)
       },
       onWheel(e) {
@@ -244,5 +298,15 @@ export function spriteDispatch(deps: DispatchDeps): (layout: (() => { width: num
         }
       },
     }
+  }
+
+  return {
+    handlersFor,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (let [pointerId, press] of presses) release(pointerId, press)
+      presses.clear()
+    },
   }
 }

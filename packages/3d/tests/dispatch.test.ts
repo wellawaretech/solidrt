@@ -17,7 +17,10 @@
 
 import { test } from "flux:test"
 import type { PointerEvent as ElementPointerEvent, WheelEvent as ElementWheelEvent } from "@solidrt/core"
+import { arena } from "@solidrt/core/input"
+import type { ArenaOwner } from "@solidrt/core/input"
 import { makePointerInput } from "../src/scene-pointer.ts"
+import type { PointerInput } from "../src/scene-pointer.ts"
 import type { SceneNode, ScenePointerListener } from "../src/node.ts"
 import type { InstanceNode, Mesh } from "../src/mesh.ts"
 import type { Hit, Scene } from "../src/scene.ts"
@@ -132,12 +135,16 @@ function world() {
     }
     return out
   }
+  // The arena is one per app: the last world's presses in flight give
+  // their claims back before this one starts.
+  previous?.dispose()
   let dispatch = makePointerInput({
     pick,
     targetSize: () => size,
     root,
     listeners,
   })
+  previous = dispatch
   listeners.add(handlers("root"))
   let G = group("G")
   mesh("S", 100, 100, 40, 40, G)
@@ -186,6 +193,9 @@ function ev(localX: number, localY: number, pointerId = 1, extra: Partial<Elemen
     ...extra,
   }
 }
+
+// The world() made last, disposed when the next one starts.
+let previous: PointerInput | null = null
 
 test("a miss walks the root alone, mesh null", () => {
   let { leaf, logged } = world()
@@ -293,8 +303,9 @@ test("tap rules: slop, release off the target, repeats, restarts", () => {
   // within the window, on the same target, near the same spot; a new target
   // or a lapse restarts at 1.
   let { leaf, logged } = world()
+  // 12 px: past the mouse's fixed 10 pt tap slop (core's touch.ts).
   leaf.onPointerDown(ev(100, 100))
-  leaf.onPointerMove(ev(110, 100))
+  leaf.onPointerMove(ev(112, 100))
   leaf.onPointerUp(ev(100, 100))
   expect("drag is no tap", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:move(S)", "G:move(S)", "root:move(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
   leaf.onPointerDown(ev(119, 100))
@@ -432,4 +443,59 @@ test("the root is the currentTarget at the last stop, and every event carries th
   leaf.onPointerUp(ev(10, 10))
   if (!last || (last as { currentTarget: unknown }).currentTarget !== root) fail("root currentTarget")
   if (!last || (last as { native: ElementPointerEvent }).native !== down) fail("native element event")
+})
+
+// A recognizer elsewhere on the pointer's path, as a scroller's pan or an
+// orbit control's transform is to the arena.
+let thief: ArenaOwner = { cancel() {} }
+
+test("a steal in the arena drops the tap, the walk goes on", () => {
+  let { leaf, logged } = world()
+  leaf.onPointerDown(ev(100, 100))
+  if (arena.claim(1, thief)) fail("a press with a tap listener holds its pointer")
+  if (!arena.steal(1, thief)) fail("the tap's claim is provisional: a steal takes it")
+  leaf.onPointerUp(ev(100, 100))
+  arena.release(1, thief)
+  expect("stolen press", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+})
+
+test("a pointer another recognizer holds never taps here", () => {
+  let { leaf, logged } = world()
+  arena.claim(1, thief)
+  leaf.onPointerDown(ev(100, 100))
+  leaf.onPointerUp(ev(100, 100))
+  arena.release(1, thief)
+  expect("claimed elsewhere", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+})
+
+test("a press with no tap listener claims nothing", () => {
+  let { leaf, listeners, mesh, logged } = world()
+  listeners.clear()
+  let N = mesh("N", 200, 300, 40, 40)
+  delete (N as { onTap?: unknown }).onTap
+  leaf.onPointerDown(ev(200, 300))
+  let free = arena.claim(1, thief)
+  arena.release(1, thief)
+  leaf.onPointerUp(ev(200, 300))
+  if (!free) fail("a press nobody would hear a tap of leaves the pointer unclaimed")
+  expect("unheard", logged(), ["N:down(N)", "N:up(N)"])
+})
+
+test("a tap waits on a double-tap pending on its pointer", () => {
+  let { leaf, logged } = world()
+  arena.pend(1, thief)
+  leaf.onPointerDown(ev(100, 100))
+  leaf.onPointerUp(ev(100, 100))
+  expect("held", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+  arena.decide(1, thief, false)
+  expect("released", logged(), ["S:tap(S#1)@100,100", "G:tap(S#1)@100,100", "root:tap(S#1)@100,100"])
+})
+
+test("dispose gives a press's claim back", () => {
+  let { leaf, dispatch } = world()
+  leaf.onPointerDown(ev(100, 100))
+  dispatch.dispose()
+  let free = arena.claim(1, thief)
+  arena.release(1, thief)
+  if (!free) fail("a disposed dispatch holds no claim")
 })

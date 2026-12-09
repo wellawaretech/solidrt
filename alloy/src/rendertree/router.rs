@@ -129,10 +129,20 @@ fn pick_locals(tree: &RenderTree, chain: &[u64], subset: &[u64], point: Point) -
     .unzip()
 }
 
+/// A pointer's press: the path frozen at its first down, and the buttons
+/// held on it. A press lasts until its last button lifts (the DOM's rule):
+/// a second button pressed while one is held is a chord on the same press,
+/// so its down and up route along the frozen path too, and only the final
+/// up releases it.
+struct Press {
+  path: Vec<u64>,
+  buttons: Vec<u8>,
+}
+
 /// Per-pointer path state aimed at this render tree: the hovered path
 /// (enter/leave diffing) and the path frozen at pointerDown. While a pointer
-/// has an active down, its moves and up route along the frozen path no matter
-/// where the pointer currently is, so every node under the original down
+/// has an active press, its moves, chorded downs and ups route along the
+/// frozen path no matter where the pointer currently is, so every node under the original down
 /// observes the whole gesture (drags keep working off-element, ancestor
 /// recognizers see the moves they need). Freezing lives here rather than in
 /// the consumer so exact local coordinates can be projected along the frozen
@@ -142,7 +152,7 @@ fn pick_locals(tree: &RenderTree, chain: &[u64], subset: &[u64], point: Point) -
 #[derive(Default)]
 pub struct PointerRouter {
   hovered: HashMap<PointerKey, Vec<u64>>,
-  down: HashMap<PointerKey, Vec<u64>>,
+  down: HashMap<PointerKey, Press>,
   // The cursor the mouse's hovered path resolves to (the innermost node
   // setting one, default otherwise; see HitConfig::cursor), re-resolved on
   // every hover update whether or not the path changed, since a hovered
@@ -172,7 +182,7 @@ impl PointerRouter {
         let point = Point::new(x, y);
         let (live_ids, live_locals) = split_path(DefaultHitTester.hit_test(tree, point));
         let (ids, locals) = match self.down.get(&key) {
-          Some(frozen) => routed(tree, frozen.clone(), point),
+          Some(press) => routed(tree, press.path.clone(), point),
           None => (live_ids.clone(), live_locals),
         };
         let mut events = Vec::new();
@@ -187,17 +197,43 @@ impl PointerRouter {
       InputEvent::PointerDown { pointer_id, pointer_type, button, x, y, modifiers } => {
         let key = (pointer_type, pointer_id);
         let point = Point::new(x, y);
+        // A chord: another button on a press in flight joins it and routes
+        // along its frozen path. The same button again means its up was
+        // lost; that down starts a fresh press.
+        if let Some(press) = self.down.get_mut(&key) {
+          if !press.buttons.contains(&button) {
+            press.buttons.push(button);
+            let (ids, locals) = routed(tree, press.path.clone(), point);
+            let parents = parent_locals(point, &locals);
+            let target = ids.last().copied().unwrap_or(0);
+            return vec![delivery(RoutedKind::Down { button }, key, point, modifiers, ids, locals, parents, target)];
+          }
+          self.down.remove(&key);
+        }
         let (ids, locals) = split_path(DefaultHitTester.hit_test(tree, point));
         if ids.is_empty() {
           return vec![];
         }
-        self.down.insert(key, ids.clone());
+        self.down.insert(key, Press { path: ids.clone(), buttons: vec![button] });
         let parents = parent_locals(point, &locals);
         let target = ids.last().copied().unwrap_or(0);
         vec![delivery(RoutedKind::Down { button }, key, point, modifiers, ids, locals, parents, target)]
       }
       InputEvent::PointerUp { pointer_id, pointer_type, button, x, y, modifiers } => {
-        self.end_press(tree, RoutedKind::Up { button }, (pointer_type, pointer_id), Point::new(x, y), modifiers)
+        let key = (pointer_type, pointer_id);
+        let point = Point::new(x, y);
+        // A chorded button lifting while another is held: the up routes
+        // along the frozen path and the press goes on.
+        if let Some(press) = self.down.get_mut(&key) {
+          press.buttons.retain(|&b| b != button);
+          if !press.buttons.is_empty() {
+            let (ids, locals) = routed(tree, press.path.clone(), point);
+            let parents = parent_locals(point, &locals);
+            let target = ids.last().copied().unwrap_or(0);
+            return vec![delivery(RoutedKind::Up { button }, key, point, modifiers, ids, locals, parents, target)];
+          }
+        }
+        self.end_press(tree, RoutedKind::Up { button }, key, point, modifiers)
       }
       InputEvent::PointerCancel { pointer_id, pointer_type, x, y, modifiers } => {
         self.end_press(tree, RoutedKind::Cancel, (pointer_type, pointer_id), Point::new(x, y), modifiers)
@@ -216,8 +252,8 @@ impl PointerRouter {
     }
   }
 
-  // The press ends, by a lift or a cancel: the delivery routes along the
-  // frozen down path (live hit test when there is none) and releases it.
+  // The press ends, by its last lift or a cancel: the delivery routes along
+  // the frozen down path (live hit test when there is none) and releases it.
   fn end_press(
     &mut self,
     tree: &RenderTree,
@@ -227,7 +263,7 @@ impl PointerRouter {
     modifiers: Modifiers,
   ) -> Vec<RoutedPointer> {
     let (ids, locals) = match self.down.remove(&key) {
-      Some(frozen) => routed(tree, frozen, point),
+      Some(press) => routed(tree, press.path, point),
       None => split_path(DefaultHitTester.hit_test(tree, point)),
     };
     let parents = parent_locals(point, &locals);

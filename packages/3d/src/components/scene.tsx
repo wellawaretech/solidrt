@@ -359,7 +359,13 @@ export let Scene: ParentComponent<SceneProps> = props => {
       onPointerUp: e => props.onPointerUp?.(e),
       onPointerCancel: e => props.onPointerCancel?.(e),
       onWheel: e => props.onWheel?.(e),
-      onTap: e => props.onTap?.(e),
+      // The prop itself, read per event: present only while the app gives
+      // one, since a tap listener makes the dispatch claim the pointer in
+      // core's arena, and a view with none must leave the pointer to the
+      // pressable around it.
+      get onTap() {
+        return props.onTap
+      },
     }),
   )
   let output = untrack(() => props.output)

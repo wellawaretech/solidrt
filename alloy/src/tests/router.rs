@@ -113,6 +113,62 @@ fn down_freezes_routing_until_up() {
   assert_eq!(events[0].targets, vec![1, 3]);
 }
 
+fn mouse_button(down: bool, button: u8, x: f32, y: f32) -> InputEvent {
+  let m = Modifiers::default();
+  if down {
+    InputEvent::PointerDown { pointer_id: 0, pointer_type: PointerType::Mouse, button, x, y, modifiers: m }
+  } else {
+    InputEvent::PointerUp { pointer_id: 0, pointer_type: PointerType::Mouse, button, x, y, modifiers: m }
+  }
+}
+
+#[test]
+fn a_press_lasts_until_its_last_button_lifts() {
+  let mut tree = scene();
+  listen_all(&mut tree);
+  let mut router = PointerRouter::default();
+
+  // Left down on node 2 freezes [1, 2].
+  router.dispatch(&tree, mouse_button(true, 0, 50.0, 50.0));
+  // A right button pressed and lifted over node 3 mid-press is a chord:
+  // both route along the frozen path, and the press goes on.
+  let events = router.dispatch(&tree, mouse_button(true, 2, 150.0, 50.0));
+  assert_eq!(events.len(), 1);
+  assert!(matches!(events[0].kind, RoutedKind::Down { button: 2 }));
+  assert_eq!(events[0].targets, vec![1, 2]);
+  let events = router.dispatch(&tree, mouse_button(false, 2, 150.0, 50.0));
+  assert_eq!(events.len(), 1);
+  assert!(matches!(events[0].kind, RoutedKind::Up { button: 2 }));
+  assert_eq!(events[0].targets, vec![1, 2]);
+  // The moves and the left up after it still reach node 2.
+  let events = router.dispatch(&tree, mouse_move(160.0, 50.0));
+  assert!(matches!(events[0].kind, RoutedKind::Move { .. }));
+  assert_eq!(events[0].targets, vec![1, 2]);
+  let events = router.dispatch(&tree, mouse_button(false, 0, 160.0, 50.0));
+  assert_eq!(events.len(), 1);
+  assert!(matches!(events[0].kind, RoutedKind::Up { button: 0 }));
+  assert_eq!(events[0].targets, vec![1, 2]);
+  // The last lift released the press: moves follow the live path.
+  let events = router.dispatch(&tree, mouse_move(160.0, 50.0));
+  assert_eq!(events[0].targets, vec![1, 3]);
+}
+
+#[test]
+fn the_same_button_down_again_starts_a_fresh_press() {
+  let mut tree = scene();
+  listen_all(&mut tree);
+  let mut router = PointerRouter::default();
+
+  router.dispatch(&tree, mouse_button(true, 0, 50.0, 50.0));
+  // The left up was lost: the next left down is a new press where it lands.
+  let events = router.dispatch(&tree, mouse_button(true, 0, 150.0, 50.0));
+  assert_eq!(events.len(), 1);
+  assert_eq!(events[0].targets, vec![1, 3]);
+  let events = router.dispatch(&tree, mouse_move(50.0, 50.0));
+  assert!(matches!(events[0].kind, RoutedKind::Move { .. }));
+  assert_eq!(events[0].targets, vec![1, 3]);
+}
+
 #[test]
 fn hover_diff_leaves_deepest_first() {
   let mut tree = scene();

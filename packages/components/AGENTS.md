@@ -127,8 +127,10 @@ One bullet per module, generated from the first paragraph of its docs/ file.
   `runs`, so caret and wrap follow the drawn glyphs.
 - Gestures: the arena and the pan/scroll recognizers (`createPan`,
   `createScroll`) live in `@solidrt/core`, so every package arbitrates in
-  the one app-wide arena. The press recognizer (press.ts) stays in this
-  package: per-pointer claims, innermost press wins, pan steals on slop.
+  the one app-wide arena. The press recognizer (press.ts) is core's
+  `createTap` (per-pointer claims, innermost wins, a pan steals on its
+  slop) plus what is component-level: hover, focus, nav activation and
+  `pending`.
   `Slider` resolves the arena outright on pointer down, so an enclosing
   scroller never takes its drag over.
 - `Button` press feedback is a reactive style read (scale) plus an overlay
