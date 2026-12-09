@@ -70,9 +70,11 @@ jobs:
       # lattice; its property tests exist only here) and lattice. forge is
       # excluded because test-forge below runs it on every platform, this one
       # included; flux stays because its headless half is what test-flux runs
-      # elsewhere and the gui half has no other home.
+      # elsewhere and the gui half has no other home. --no-fail-fast, as cargo
+      # otherwise stops at the first failing test binary and every binary
+      # after it goes unrun, its failures hidden until the first is fixed.
       - name: Test
-        run: cargo test --workspace --exclude forge --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay
+        run: cargo test --workspace --exclude forge --no-fail-fast --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay
 
       # `go` is not a default feature, so the step above compiles none of the
       # client-only code - including lattice's app-store and dev-server-tunnel

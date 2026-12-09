@@ -9,10 +9,17 @@
 // exports are built once, at its first import, so the import walk takes an
 // engine per step. No sleeps and no timing: the heap's own accounting
 // decides where each call fails.
+//
+// QuickJS makes its out-of-memory error uncatchable by JS (an
+// InternalError, since quickjs-ng 0.18): a `try` in the script never sees
+// it, and it ends the job. So every attempt that may fail at the edge goes
+// through `attempt(fn)`, a global of this test, which calls `fn` and takes
+// its exception on the Rust side, where an uncatchable one still arrives.
 
 mod common;
 
 use common::{LogSink, TempDir};
+use flux::rquickjs::{Ctx, Function, Value};
 use flux::FluxEngine;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
@@ -63,8 +70,8 @@ const REGISTRATION_WALK_TIMEOUT: std::time::Duration = std::time::Duration::from
 
 // Panics from any thread since the hook was installed. rquickjs catches a
 // panic in a callback, stores it and throws a JS exception in its place;
-// the walk's own try/catch swallows that exception, so the stored panic
-// never reaches Rust and cannot fail the test. This count, taken by a panic
+// the walk's `attempt` drops that exception, so the stored panic may never
+// reach the test and cannot fail it. This count, taken by a panic
 // hook, is what fails it. The walks run one at a time (WALKS), so a walk's
 // count before and after is its own.
 static PANICS: AtomicUsize = AtomicUsize::new(0);
@@ -81,15 +88,33 @@ fn count_panics() {
   });
 }
 
+/// The `attempt(fn)` global: call `fn` and answer whether it returned. A
+/// throw, uncatchable or not, is taken off the context here and dropped,
+/// so the script goes on after it.
+fn attempt<'js>(ctx: Ctx<'js>, f: Function<'js>) -> bool {
+  match f.call::<(), Value<'js>>(()) {
+    Ok(_) => true,
+    Err(_) => {
+      ctx.catch();
+      false
+    }
+  }
+}
+
 /// JS that fills the heap up to the limit: the fine pool in `fine`, a list
 /// of chunks in `head`, then the pool grown into what is left. `release()`
 /// frees one step, the fine pool first, and is false once nothing is left
-/// to free; it is built before the fill, as nothing after the fill may
-/// allocate outside a try/catch.
+/// to free. The functions are made before the fill, as nothing after the
+/// fill may allocate outside an `attempt`. `resize` is read once before the
+/// fill too: QuickJS builds a built-in method at its first read, and a first
+/// read that fails at the edge leaves it undefined for good
+/// (okf/upstream/quickjs-ng-autoinit-failure-leaves-builtin-undefined.md),
+/// which would end the walk at its first `release()`.
 fn fill() -> String {
   format!(
     r#"
 let fine = new ArrayBuffer({FINE_POOL}, {{ maxByteLength: {FINE_POOL} + {FINE_TAIL} }});
+fine.resize(fine.byteLength);
 let head = null;
 let release = () => {{
   if (fine.byteLength >= {FINE_STEP}) fine.resize(fine.byteLength - {FINE_STEP});
@@ -97,26 +122,38 @@ let release = () => {{
   else return false;
   return true;
 }};
-for (let padding of {FILL_PADDING:?}) {{
-  try {{
-    for (;;) head = {{ next: head, pad: padding > 0 ? "x".repeat(padding) : null }};
-  }} catch {{}}
+let paddings = {FILL_PADDING:?};
+let padding = 0;
+let grow = () => {{
+  head = {{ next: head, pad: padding > 0 ? "x".repeat(padding) : null }};
+}};
+let widen = () => {{
+  fine.resize(fine.byteLength + {FINE_STEP});
+}};
+for (let i = 0; i < paddings.length; i++) {{
+  padding = paddings[i];
+  while (attempt(grow));
 }}
-try {{
-  for (;;) fine.resize(fine.byteLength + {FINE_STEP});
-}} catch {{}}
+while (attempt(widen));
 "#
   )
 }
 
-/// Run `code` under the walk's memory limit and return the log, asserting
-/// that nothing panicked meanwhile.
+/// Run `code` under the walk's memory limit, with `attempt` installed, and
+/// return the log, asserting that nothing panicked meanwhile.
 async fn run_limited(code: &str) -> String {
   count_panics();
   let _walk = WALKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
   let before = PANICS.load(Ordering::SeqCst);
   let sink = LogSink::new();
-  let engine = FluxEngine::builder().logger(sink.logger()).memory_limit(MEMORY_LIMIT).build();
+  let engine = FluxEngine::builder()
+    .logger(sink.logger())
+    .memory_limit(MEMORY_LIMIT)
+    .plugin(|ctx: Ctx<'_>| {
+      let attempt = Function::new(ctx.clone(), attempt).expect("create attempt");
+      ctx.globals().set("attempt", attempt).expect("set attempt");
+    })
+    .build();
   engine.eval_source(code).await;
   assert_eq!(PANICS.load(Ordering::SeqCst) - before, 0, "a plugin panicked under memory pressure");
   sink.captured().log()
@@ -165,13 +202,11 @@ let steps = 0;
 let failures = 0;
 let succeeded = false;
 for (; steps < {WALK_STEPS_MAX} && release(); steps++) {{
-  try {{
-    call();
+  if (attempt(call)) {{
     succeeded = true;
     break;
-  }} catch {{
-    failures++;
   }}
+  failures++;
 }}
 head = null;
 fine = null;
@@ -192,7 +227,7 @@ console.log(`walked ${{steps}} steps, ${{failures}} failures, succeeded ${{succe
 async fn module_imports_at_the_memory_limit_throw_instead_of_panicking() {
   // A native module's exports are built at its first import, under the
   // limit. A module loads once per engine, and an `await` at the edge can
-  // fail in QuickJS itself, outside any try/catch, so each step is an
+  // fail in QuickJS itself, outside any `attempt`, so each step is an
   // engine of its own: fill, free the step's bytes, and import, the import
   // running after the entry with the heap still full. The entry's first
   // await suspends it before the fill, so the engine attaches its handler
@@ -205,11 +240,18 @@ async fn module_imports_at_the_memory_limit_throw_instead_of_panicking() {
       let code = format!(
         r#"
 await null;
+let loaded = () => {{
+  head = null;
+  fine = null;
+  console.log("imported");
+}};
+let failed = () => {{}};
+let load = () => {{
+  import("{module}").then(loaded, failed);
+}};
 {fill}
 for (let i = 0; i < {step} && release(); i++);
-try {{
-  import("{module}").then(() => {{ head = null; fine = null; console.log("imported"); }}, () => {{}});
-}} catch {{}}
+attempt(load);
 "#,
         fill = fill(),
       );
@@ -249,13 +291,11 @@ let steps = 0;
 let failures = 0;
 let succeeded = false;
 for (; steps < {WALK_STEPS_MAX} && release(); steps++) {{
-  try {{
-    call();
+  if (attempt(call)) {{
     succeeded = true;
     break;
-  }} catch {{
-    failures++;
   }}
+  failures++;
 }}
 head = null;
 fine = null;

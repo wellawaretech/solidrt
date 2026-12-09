@@ -115,6 +115,7 @@ Run from repo root:
 - `cargo test -p flux --test <name>` - one of the cargo integration tests in `flux/tests/*.rs`, which hold only what Rust observes about an engine (the logger, uncaught reporting, idleness, exit, the embedding API); each is a binary linking flux, so run them one at a time. The flux module tests are `flux/tests/*.test.ts`, run by `sol test`
 - `bun run sol check` - the typecheck: at the repo root it bundles and typechecks every entry (example apps, package examples, demos and test files, the CLI's command modules); with a path, that one entry. Typecheck with this, never with a raw `tsc -p <tsconfig>`, which reports errors `sol check` does not (a config that only makes sense under the bundler's settings)
 - `bun run sol test` - the JS tests (`tests/*.test.ts`): flux tests on the `flux` binary (`make -C flux flux`), app tests (files that import `@solidrt/test`) on the dev client in its headless test mode (`make client`)
+- `make test` - every Rust test of the workspace, the integration binaries included (`--no-fail-fast`: a failing binary does not hide the ones after it). Run it before a push after a dependency bump: the per-crate commands above skip the integration binaries, where an engine or library change shows first
 
 Debug builds are for functional verification only: unoptimized Rust (and
 QuickJS especially) is drastically slower, so never quote or record

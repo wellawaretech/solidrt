@@ -33,7 +33,7 @@ help client runtime player-bundle dist android-client android-run android-run-ar
 	$(MAKE) -C lattice $@
 
 test: manifests-check
-	cargo test --workspace
+	cargo test --workspace --no-fail-fast
 
 # Every manifest in the repository, read as cargo reads them when a project
 # depends on lattice by git: cargo parses each Cargo.toml in the checkout
