@@ -36,3 +36,24 @@ the trackpad-pinch survey (desktop pinch likely arrives as ctrl+wheel,
 which unifies with the desktop convention and needs no recognizer) and
 the root-recognizer design itself (where it attaches, how it feeds the
 env -> policy scaling machinery).
+
+## Shape (decided by [[runtime-policy-registry]])
+
+A runtime affordance the app did not ask for is a runtime policy, so
+the zoom ships on the runtime-policy convention:
+
+- The gesture is a member of `runtimePolicies`:
+  `zoomGesture(): { enabled, source }` and
+  `setZoomGesture(enabled: boolean | null)`, `null` handing the choice
+  back to the runtime's default. Whether that default is on (the
+  browser's answer) or off (the native apps' answer) is this item's
+  decision; it must name the fact it follows, if any.
+- The zoom factor is state, not a policy: a reactive `zoom()` read and a
+  `setZoom(factor)` knob, so an app can offer its own zoom control and
+  see what the user's gesture did.
+- It is a runtime layer, not the components' `textScale`/`density`
+  machinery: "no app cooperation needed" means it re-lays out every app,
+  with or without @solidrt/components. Applied as a root scale over the
+  logical points (`windowSize()` shrinks by the factor), so the root
+  recognizer and the scale live in core and lattice, and the components'
+  policies keep following the OS text scale.

@@ -357,6 +357,12 @@ Shaped, not started.
   GetSynciv-spin fallback would restore blocking pacing if Windows drag
   latency ever shows a real problem. macOS (ANGLE-Metal) fence behavior
   unmeasured; its swap is known not to block.
+- **[Read the texture-fill and prescaled mask-blur changes on every device](backlog/anvil-texture-and-mask-blur-reads.md)** [2026-12-09]
+  Two anvil changes of 2026-12-09 (5b6629a9, 15eaa3b0) run on every platform
+  but were read on the Adreno 610 tablet only. Diff the reference set on the
+  desktop, read the TV and Windows, then the Pixel 7; two costs on the tablet
+  stay open (the layer flush beside per-frame shader textures, the analytic
+  shadow's fill cost).
 - **[App icons](backlog/app-icons.md)** [2026-07-27]
   Stages 1+2 done (SVG icon from package.json/convention through the manifest
   to the player, monogram fallback; dev-client window icon via go-gated resvg
@@ -364,19 +370,22 @@ Shaped, not started.
   icons on all platforms, including the Android TV banner a packed APK
   inherits from the runner.
 - **[App-level runtime configuration](backlog/app-runtime-config.md)** [2026-08-17]
-  A start-only `solidrt.runtime` block in package.json for tunables that today
-  are compile-time constants (JS stack size, word cache size, paragraph
-  engine, fetch cache cap, log level), carried by the manifest and applied
-  when an app is activated.
+  Planned - two start-only project keys beside the planned `validation`,
+  `solidrt.logLevel` (the system log's level) and `solidrt.fetchCacheBytes`
+  (the fetch disk cache cap), carried by the manifest and read back as
+  `Flux.logLevel` and `Flux.fetchCacheBytes`; the JS stack size and the word
+  cache stay private, and the engine threads' native stacks are fixed to hold
+  the JS limit.
 - **[A shipped app stores its data under its own vendor, not under solidrt](backlog/app-storage-vendor-path.md)** [2026-08-13]
-  Packed apps currently land in <pref>/SolidRT/<app-id>/, forcing the engine's
-  name into an end user's filesystem - no shipped game files itself under
-  unreal/. Proposed rule - <pref>/<org>/<app-id>/ when solidrt.org is
-  declared, <pref>/<app-id>/ when it is not, never a forced vendor level -
-  with the player taking the same rule as <pref>/solidrt-go/. The config key
-  exists but is display metadata only: org reaches neither the manifest nor
-  the pack payload, so the plumbing is the work. Independent of the dev-server
-  session work, since dev clients move to ~/.sol/clients/.
+  Packed apps land in <pref>/SolidRT/<app-id>/, which puts the engine's name
+  into an end user's filesystem. Planned rule - <pref>/<org>/<app-id>/ when
+  solidrt.org is declared, <pref>/<app-id>/ when it is not, never a forced
+  vendor level; the desktop player takes the same rule under its own app id,
+  <pref>/com.solidrt.player/. org turns from display metadata (defaulted to
+  displayName) into an optional, path-safe storage key that the pack manifest
+  carries only when declared; lattice reads it into the payload and
+  StorageSpec. No migration - old SolidRT/ trees are left in place. Android is
+  unaffected (its pref path is the files dir).
 - **[App-wide zoom](backlog/app-wide-zoom.md)** [2026-07-27]
   Browser-style whole-UI zoom (pinch, ctrl+wheel) as a root-level runtime
   affordance that re-lays out at scale instead of magnifying raster output,
@@ -444,10 +453,11 @@ Shaped, not started.
   jsx-runtime.d.ts and types.d.ts are clean enough to generate the per-element
   props reference from, killing that drift class. Prose stays hand-written.
 - **[createQuery rows remount the editors of an editable list on each write](backlog/create-query-editable-lists.md)** [2026-09-21]
-  A reactive query returns fresh row objects on every re-run, so a keyed For
-  of editors over it remounts every editor on each write and loses focus and
-  caret; done means an editable list over a query keeps its editors, by keyed
-  reconciliation or at least a documented pattern.
+  A reactive query returns fresh row objects on every re-run, so a default
+  (identity-keyed) For of editors over it remounts every editor on each write;
+  decided that createQuery keeps its shape and the fix is documented Solid 2.0
+  patterns (For keyed by the primary key, createProjection over the query)
+  plus a test and an example. Additive, docs and tests only.
 - **[Pin the cursor prop decode in flux's property tests](backlog/cursor-prop-decode-test.md)** [2026-09-22]
   The router side of the cursor prop is covered in alloy, but the flux decode
   (21 accepted names, the handle form, the two rejection messages) has no test
@@ -481,9 +491,10 @@ Shaped, not started.
   children cannot be constrained per tag); the place to prevent this coding
   error is the bundler's JSX pass, where tags are static.
 - **[Dev/prod signal for validation](backlog/dev-prod-validation-policy.md)** [2026-07-17]
-  The missing runtime signal and shared helper behind the agreed convention of
-  throwing in dev and warning in prod; today everything is dev, so validation
-  sites throw.
+  Planned - a per-app validation policy ("throw" or "warn") carried in the
+  manifest (release packs default to warn), read as Flux.validation, applied
+  by one helper in flux and one in core to the inputs that have a defined
+  ignore; contract errors keep throwing everywhere.
 - **[Dev-state KV across reloads](backlog/dev-state-across-reloads.md)** [2026-07-15]
   A host-owned per-client store (flux:dev devState) so apps can restore pose
   and UI state after a hot reload instead of resetting to start.
@@ -514,12 +525,13 @@ Shaped, not started.
   On a device with no DocumentsUI (the TV) Flux.capabilities should omit
   "dialog" and a flux:dialog call should reject with a NotSupportedError;
   built that way, not yet seen on such a device.
-- **[Decide whether flex items keep the web's automatic minimum size](backlog/flex-automatic-minimum-default.md)** [2026-10-08]
+- **[Flex items keep the web's automatic minimum size](backlog/flex-automatic-minimum-default.md)** [2026-10-08]
   A flex item's automatic minimum is its content size, so a child larger than
-  its share pins every ancestor until someone writes minHeight 0; Yoga has no
-  such minimum and React Native layouts never need the escape. Decide which
-  default solidrt wants, with the text and scroll contracts measured against
-  it.
+  its share pins every ancestor until someone writes minHeight 0. Planned
+  decision - keep the CSS rule (Yoga's zero minimum is only safe beside its
+  flexShrink 0 default, a far larger break), make the pin observable in the
+  tree, let a text's min-content follow its overflowWrap, and record the rule
+  in a first layout design document.
 - **[Play sound from headless flux](backlog/flux-audio-headless.md)** [2026-12-06]
   The mixer is forge's now (okf/done/mixer-and-barcode-to-forge.md), but
   flux:audio is still a gui module in alloy_plugins/, so a headless flux
@@ -533,7 +545,9 @@ Shaped, not started.
 - **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
   A grid app that draws regular, bold, italic and bold italic needs four
   flux:font handles, so four atlas textures and four texture bindings or
-  draws, where the text atlas holds every style on screen in one texture.
+  draws. Planned, additive - createFont takes a list of styles, each with its
+  own face entries in the one faces list, prepareText picks a style by index,
+  and the (face, id) pair stays the cell key.
 - **[Frame driver pacing contract](backlog/frame-driver-pacing-contract.md)** [2026-08-14]
   Pacing verdicts cost 90 s on-device censuses because the frame driver cannot
   run against a synthetic vsync grid; stage 1, the harness in alloy's tests,
@@ -551,11 +565,12 @@ Shaped, not started.
   an older build installed on the same AVD launches fine, so this is a
   regression in the artifact, not an emulator setup problem.
 - **[Async shader compile and readback](backlog/gpu-async-compile-readback.md)** [2026-07-31]
-  Compile/link and readTexture are the two GPU calls whose cost class differs
-  from everything else on the surface - both block the JS thread and the
-  raster thread, i.e. the frame loop - and both are calls the standards
-  eventually grew an async-only form for; invisible while compiles happen at
-  startup, real for live-coding and any per-frame readback consumer.
+  "Planned 2026-12-09: an Async twin beside every call that compiles
+  (compileShaderAsync, linkProgramAsync, createShaderTextureAsync,
+  createPipelineTextureAsync, createPaintShaderAsync) and readTextureAsync,
+  over KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the
+  raster thread; the sync forms stay, undeprecated; additive except
+  createShaderTextureMemo, whose rebuilds go async by default."
 - **[A block-compressed texture cannot be rewritten in place, so a streamed world's baked textures are created anew on every enter](backlog/gpu-compressed-mutable-textures.md)** [2026-10-20]
   createMutableTexture and uploadTexture refuse the etc2/bc7 formats
   (create-once by contract), so the 3d residency pool reuses decoded rgba8
@@ -585,12 +600,13 @@ Shaped, not started.
   before GPU work and when a device misbehaves, and device checks that catch a
   wrong picture, which today only someone looking at the device does.
 - **[Refactor the fused creates over the raw shading layer](backlog/gpu-fused-create-refactor.md)** [2026-07-27]
-  The naming collision and the iTime trap were resolved 2026-07-31
-  (createShaderTexture/createPipelineTexture/createShaderTextureMemo, hard
-  rename; iTime dropped from all preambles - the preamble now declares exactly
-  what the runtime fills). Still open - the composition questions - whether
-  the fused paths become thin compositions of the raw layer, whether a
-  mid-level program shorthand is wanted, and the two-dialect preamble story.
+  Planned 2026-12-09 for the freeze - one fragment-program shorthand
+  (compileFragmentProgram, the fragment contract with the runtime vertex
+  stage, usable as window/view shader and under createShaderTarget), the fused
+  creates kept as single engine calls defined as exactly that raw spelling
+  (the fragment-kind target path retires), and an explicit header option on
+  every compile entry instead of the #version sniff (breaking for complete
+  sources on the fused creates). Names and iTime were resolved 2026-07-31.
 - **[More pipeline blend modes](backlog/gpu-pipeline-blend-modes.md)** [2026-07-29]
   The blend vocabulary on createPipeline is "none", "add", "multiply" and
   "alpha"; the rest of GL's fixed-function space (screen, subtract, min/max)
@@ -629,8 +645,12 @@ Shaped, not started.
   - the latency from the call to the actuator moving - which comes first.
 - **[Color math is unreachable headless](backlog/headless-color-math.md)** [2026-08-19]
   parseColor/mixColors/brightness live only on flux:rendertree (gui feature),
-  so site tooling, tests, and theme builders cannot call them; the components
-  theme presets hardcode precomputed mix results as a workaround.
+  so site tooling, tests and theme builders cannot call them. Plan - a
+  headless flux:color module over forge::color (CSS grammar, mix, brightness,
+  packed and hex forms), oklab conversions on anvil's Color so alloy's
+  transitions share them; @solidrt/core/color becomes the headless entry,
+  flux:rendertree drops the three exports, and the components preset derives
+  textMuted with live mixes again.
 - **[A live player's stepped frame take can deadlock the headless host](backlog/headless-live-take-deadlock.md)** [2026-10-17]
   Under the stepped clock (sol test, sol render) a playing texture player fed
   from the JS thread makes the raster thread wait in its frame take for a
@@ -799,14 +819,14 @@ Shaped, not started.
   separately env.pointsPerMm as a pure fact, null where the OS does not know,
   no nominal fallback anywhere.
 - **[Decide whether scroll and JS-driven motion drop pixel rounding](backlog/pixel-snap-scroll-and-js-motion.md)** [2026-11-10]
-  After pixel-snap-at-draw a transform track moves its subtree unrounded, but
-  a scroll offset still moves by whole device pixels and a value JS writes
-  every frame (a pan, a pinch) still rounds, so a fling's tail steps and a
-  pinched scale keeps a half-pixel wobble; neither is measured, unrounded
-  scroll softens text and reverses a decision browsers share, so a
-  frame-by-frame read comes first, and the follow spec waits on it;
-  `pixelSnap={false}` of pixel-snap-at-draw is the answer where a subtree
-  should never round.
+  After pixel-snap-at-draw a scroll offset still moves by whole device pixels
+  and a value JS writes every frame (a pan, a pinch) still rounds; planned is
+  a frame-by-frame read that needs no runtime code (`pixelSnap={false}` stands
+  in for the unrounded mode), scroll staying rounded as every platform does
+  unless the read and a look on real displays say otherwise, a `"follow"`
+  transition kind (additive) for a pinched scale's half-pixel wobble,
+  `ScrollView` forwarding `pixelSnap`, and an `unrounded` field on the tree
+  record; nothing in it breaks an API before the freeze.
 - **[Make the fence wait over a video plane adaptive](backlog/plane-adaptive-fence-wait.md)** [2026-09-12]
   An app animating over a playing video plane runs at 16 fps because every
   window present waits for its GPU work while a plane exists; wait only for
@@ -891,10 +911,12 @@ Shaped, not started.
 - **[Keep sol render off the dev client's data](backlog/render-data-and-output-safety.md)** [2026-10-08]
   sol render runs in the dev client's own data tree (client 0) even while that
   client is up, so a render reads and writes the live app's saved state.
-- **[Node lifetime is a deferred sweep, not reference lifetime](backlog/renderer-node-lifetime.md)** [2026-08-14]
-  removeNode detaches and a microtask sweep frees, so control-flow reuse
-  inside one tick survives but a node re-inserted in a later async tick is
-  already gone, where the DOM would have kept it alive.
+- **[Node lifetime follows the scope that built it, not the tick](backlog/renderer-node-lifetime.md)** [2026-08-14]
+  removeNode detaches and a microtask sweep frees, so a node re-inserted in a
+  later tick is gone; Solid's own Errored reset, Loading re-arm and a
+  children()-resolved slot under a remounting wrapper all do that and hit a
+  freed id. Decided - a node lives while it is mounted or while the reactive
+  owner that built it lives; no new API.
 - **[Rich text editor](backlog/rich-text-editor.md)** [2026-08-18]
   TextInput edits a string, so styled runs, links, inline atoms and block
   attributes could not be authored in-app; the editor exists since 2026-08-19
@@ -914,21 +936,25 @@ Shaped, not started.
   already decides what ships - speech recognition is compiled out of every
   build for it; this collects the measured weights and the ways down, starting
   with a per-crate size audit nobody has run yet.
-- **[Runtime policies - tracked, app-readable, app-overridable](backlog/runtime-policy-registry.md)** [2026-08-13]
-  The runtime is accumulating behavior policies it selects on the app's behalf
-  from device facts (frame pacing being the first with real consequences).
-  That is implicit magic unless the policies are enumerable, their chosen
-  values readable, and the choice overridable by the app. Track them here
-  until a policy surface exists.
+- **[Runtime policies - enumerable, readable, overridable](backlog/runtime-policy-registry.md)** [2026-08-13]
+  The runtime picks behaviours on the app's behalf (frame pacing, the cadence
+  hold, the snapshot raster budget, the touch tuning, the text rendering
+  defaults), each with its own ad hoc surface or none; planned is one
+  convention before the freeze - a reactive reader per policy whose state
+  carries a `source` ("runtime", "platform", "app", "env"), a setter where
+  `null` hands the choice back, lattice owning the layers of the native ones,
+  and one enumerable `runtimePolicies` record in @solidrt/core.
 - **[Runtime-side sourcemap remapping](backlog/runtime-sourcemap-remap.md)** [2026-07-15]
   Remap stack frames in the runtime itself so the local terminal and logcat
   show tsx positions too; explicitly not to be done unless server-only
   remapping proves insufficient.
 - **[Nothing can set a default text style for a subtree](backlog/scoped-text-defaults.md)** [2026-07-26]
   Every <text> carries its own props because the rendertree is flat
-  per-element writes with no cascade, so an app dropping to a raw <text>
-  repeats the color and a component from elsewhere cannot pick up the app's
-  text style.
+  per-element writes with no cascade, so a raw <text> comes out unstyled;
+  planned as an additive core <TextDefaults> provider (a Solid context,
+  lexical scope) whose values the renderer writes as ordinary per-element
+  props on each <text>/<d-text> that does not set them itself, with no
+  rendertree change.
 - **[SegmentedControl warns STRICT_READ_UNTRACKED per option](backlog/segmented-control-strict-read.md)** [2026-09-23]
   "Mounting a SegmentedControl logs Solid's STRICT_READ_UNTRACKED warning once
   per option (the player's settings screen shows three); the option row's For
@@ -957,7 +983,9 @@ Shaped, not started.
   The runtime defers snapshot re-rasters made for density past a time budget
   of 4 ms per frame, which lattice sets and an app cannot change; a budget
   decides when a tile turns sharp, so by the API design rule an app needs a
-  way to set it or turn it off, and its shape is not decided.
+  way to set it or turn it off. Shape decided by the runtime-policy convention
+  - setSnapshotRasterBudget(ms | null) and snapshotRasterBudget() with its
+  source, app-wide, Infinity for no budget.
 - **[Reactivity diagnostics carry no source location](backlog/solid-diagnostics-source-location.md)** [2026-09-08]
   A STRICT_READ_UNTRACKED warning names the shape of the mistake but not the
   file or line, so finding it in an app with a dozen effects is a manual hunt;
@@ -970,10 +998,11 @@ Shaped, not started.
   profile with a per-target index or a faster hasher should cut it well below
   the occlusion work that now sits beside it.
 - **[Spell out addrs in the flux module surfaces](backlog/spell-out-addrs.md)** [2026-11-16]
-  Three flux module surfaces abbreviate "addresses" as `addrs` (and one
-  `addr`), where the newer p2p ticket surface says `addresses` (ticket
-  options, parseTicket). Renaming them breaks apps that read them, so it waits
-  for a deliberate break.
+  Planned break before the compatibility freeze - flux:net interfaces(),
+  flux:mdns and flux:p2p connInfo() rename `addrs`/`addr` to
+  `addresses`/`address` (types `InterfaceAddress`, `ConnAddress`), and
+  recommended in the same break, the socket getters `remoteAddr`/`localAddr`
+  become `remoteAddress`/`localAddress`; a hard rename, no alias.
 - **[A splat world larger than one cloud has seams between clouds, no tiling bake, no streaming and no merged far LOD](backlog/splat-large-worlds.md)** [2026-10-22]
   One cloud culls and thins per chunk under the view, but a world made of
   several clouds blends wrong where they meet because each sorts alone and the
@@ -1038,9 +1067,11 @@ Shaped, not started.
 - **[Line-through, overline, decoration color and styles](backlog/text-decoration-rest.md)** [2026-08-18]
   A price cannot be struck through and a link cannot get a dashed or colored
   underline; textDecoration knows only "underline" in the run's own color,
-  solid. Extend it to a CSS-style list with line-through/overline,
-  textDecorationColor and dashed/dotted/wavy/double, on the same self-drawn
-  per-line mechanism.
+  solid. Planned (additive) as textDecoration taking a CSS space-separated
+  line list ("underline line-through"), plus textDecorationColor and
+  textDecorationStyle (solid, double, dotted, dashed, wavy), all cascading
+  through spans like the other run props, drawn by the same self-drawn
+  per-line mechanism with strikeout metrics from the font.
 - **[Center single-line labels by their cap band](backlog/text-label-centering.md)** [2026-09-27]
   Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px
   base, 0 at 14px), because the line leading splits in proportion to ascent
@@ -1090,11 +1121,11 @@ Shaped, not started.
   generation inside the frame; core's region lifecycle (an async, abortable
   `load`, a build stepped under the slice budget, retain by count) is what the
   sprite grid and 3d use, and the tile layer predates it.
-- **[Decide the shape of the transform props against CSS, all at once](backlog/transform-props-css-shape.md)** [2026-08-14]
-  scale/scaleX/scaleY, x/y, rotate and originX/originY each landed on their
-  own; CSS gives per-axis tuples for scale and translate but nothing for
-  rotation, so the set should be settled together rather than one prop at a
-  time.
+- **[Settle the transform props against CSS - per-axis scalars, a composing scale, a transform frame](backlog/transform-props-css-shape.md)** [2026-08-14]
+  Decided - keep the per-axis scalar set (x/y, scale/scaleX/scaleY, rotate,
+  originX/originY) as the engine's shape, make `scale` multiply the per-axis
+  scale instead of overwriting it (the one break), and add `transform`, an SVG
+  matrix sextet composed outermost, as the frame the other props work in.
 - **[The dev-server repl has only run on Linux](backlog/tty-repl-platform-runs.md)** [2026-08-26]
   flux:tty raw mode and the sol repl are crossterm-backed and compile for
   Windows and Android, but neither has been run there - the Windows console
