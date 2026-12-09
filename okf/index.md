@@ -443,6 +443,11 @@ Shaped, not started.
   Hand-copied prop lists are how core.md drifted (fill/background/imageWidth);
   jsx-runtime.d.ts and types.d.ts are clean enough to generate the per-element
   props reference from, killing that drift class. Prose stays hand-written.
+- **[A tap recognizer in core](backlog/core-tap-recognizer.md)** [2026-12-09]
+  Core has pan, transform, swipe, long-press and double-tap recognizers in the
+  arena but no tap, so a row inside a core-only scroller activates on the
+  release of a drag, and package controls (2d, 3d cameras) derive a tap by
+  hand; wanted an arena-aware createTap in core.
 - **[createQuery rows remount the editors of an editable list on each write](backlog/create-query-editable-lists.md)** [2026-09-21]
   A reactive query returns fresh row objects on every re-run, so a keyed For
   of editors over it remounts every editor on each write and loses focus and
@@ -791,6 +796,11 @@ Shaped, not started.
   group opacity and group transforms; add an opt-in tree output (groups with
   id/opacity/transform, paths in local space) backed by a `transform` matrix
   prop on views, keeping the flat list as the default.
+- **[Expose a physical display density](backlog/physical-display-density.md)** [2026-12-09]
+  env gives displayScale (device pixels per logical pixel) but nothing
+  physical, and the docs do not say what a logical pixel measures per
+  platform, so an app cannot size touch targets or touch slop in millimetres;
+  wanted a physical density on env, null where unknown.
 - **[Decide whether scroll and JS-driven motion drop pixel rounding](backlog/pixel-snap-scroll-and-js-motion.md)** [2026-11-10]
   After pixel-snap-at-draw a transform track moves its subtree unrounded, but
   a scroll offset still moves by whole device pixels and a value JS writes
@@ -1331,6 +1341,11 @@ Finished, kept for the reasoning.
   Decide whether the TileLayer's creation-fixed cols x rows grid is the
   contract, or sketch the additive route to an unbounded world before
   something depends on the bound
+- **[Count a culled view's full-render threshold per view, not per layer](done/2d-view-damage-threshold-per-view.md)** [2026-12-09]
+  A culled view renders in full once more than 64 records change on its layer
+  in one frame, wherever they are, so a view that draws 10 changed records
+  pays a full render for 55 changes no view shows; the count should be the
+  touched records in that view's own list.
 - **[World-space text for 2d layers (labels that ride the camera)](done/2d-world-space-text.md)** [2026-10-09]
   Text living IN a layer's world - node labels, cluster names, damage numbers
   - has no path: apps re-project laid-out <text> elements per camera change,
@@ -3242,6 +3257,11 @@ Finished, kept for the reasoning.
   TRS in core (rendertree transition math reused, quaternion tracks the one
   new piece), making JS write targets once; the linchpin of
   2d-spatial-citizenship and the smaller sibling of animation-core.
+- **[Stop a params-free draw sink from taking a placement on every bind](done/spatial-params-free-sink-rewrites.md)** [2026-12-09]
+  Creating or disposing one view of a culled 2d layer re-renders every other
+  view of that layer in full, because the spatial core keeps re-placing draw
+  sinks bound with params false whenever their node is queued; with 80 views
+  one new view costs 80 full renders.
 - **[A residency gate in the spatial core, one for 2d chunks and 3d regions](done/spatial-residency-gate.md)** [2026-10-14]
   Culling and LOD gate drawing, not memory; the residency decision (which
   regions of a world should exist right now, per viewer, with hysteresis and

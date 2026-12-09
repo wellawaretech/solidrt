@@ -51,6 +51,12 @@ const SPARSE_SHARE = 0.01
 // so it covers nothing of the grid (the gap is STEP - SPRITE wide).
 const ADDED_X = 6 * STEP
 const ADDED_Y = 2 * STEP
+// The views a churn step makes and drops: a small view far from every
+// sprite (so it shows nothing of the grid), and how many come and go in
+// one frame.
+const CHURN_SIDE = 1
+const CHURN_FAR = 100 * STEP
+const CHURN_BURST = 5
 // A view that is not square, and two cameras over it that rotate, zoom
 // and pivot (the written sprite stays in view under both).
 const WIDE = 320
@@ -307,6 +313,42 @@ for (let kind of ["sprites", "records"] as const) {
       expect(d).toBeGreaterThan(0)
       expect(d).toBeLessThan(VIEW * VIEW * SPARSE_SHARE)
     }
+  })
+
+  test(`a view of a culled ${what} layer coming or going renders no other view`, async app => {
+    // A view cache streams views as the camera roams: each new view
+    // renders once, and the views already there, their camera and
+    // records untouched, render not at all. Both layers, so the twin
+    // holds too; a frame with nothing in it is the baseline.
+    let r = await mountRig(app, () => rig(kind, `${kind}-churn`, [{ width: VIEW, height: VIEW }, { width: VIEW, height: VIEW, camera: PANNED }]))
+    let count = r.views[0]!.length
+    let labels = [...Array(count).keys()].flatMap(v => [culledLabel(r, v), twinLabel(r, v)])
+    let p0 = r.views[0]!.map(v => readTexture(v.texture))
+    let stillStep = async (step: () => void) => {
+      let before = labels.map(l => facts(app, l))
+      step()
+      await app.frame()
+      labels.forEach((l, i) => {
+        let after = facts(app, l)
+        expect(after.fullRenders).toBe(before[i]!.fullRenders)
+        expect(after.damageRenders).toBe(before[i]!.damageRenders)
+      })
+    }
+    let extra = (v: number) => ({ width: CHURN_SIDE, height: CHURN_SIDE, camera: { x: CHURN_FAR, y: CHURN_FAR }, clearColor: [0, 0, 0, 0] as [number, number, number, number], label: `${r.label}-churn-${v}` })
+    await stillStep(() => {})
+    let kept = r.layers.map(layer => layer.createView(extra(0)))
+    await stillStep(() => {})
+    await stillStep(() => {
+      for (let layer of r.layers) layer.createView(extra(1)).dispose()
+    })
+    await stillStep(() => {
+      for (let layer of r.layers) for (let v = 2; v < 2 + CHURN_BURST; v++) layer.createView(extra(v)).dispose()
+    })
+    await stillStep(() => {
+      for (let view of kept) view.dispose()
+    })
+    r.views[0]!.forEach((v, i) => sameBytes(readTexture(v.texture), p0[i]!))
+    matchesTwin(r)
   })
 }
 

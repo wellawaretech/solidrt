@@ -1132,6 +1132,53 @@ fn a_draw_sink_whose_write_does_not_land_is_released() {
 }
 
 #[test]
+fn a_params_free_sink_takes_no_placement_over_a_sibling_bind_or_unbind() {
+  // A culled layer's frame node: one params-free entry per view, bound for
+  // its visibility switch and its view feed. A view coming or going is a
+  // bind or unbind of a sibling sink on the node, which queues it; the
+  // existing entry must not be written over that (each placement marks its
+  // target's content dirty, a full render of the view).
+  let mut s = Spatial::new();
+  let frame = s.create([0.0; 3], Q, ONE, true);
+  s.bind_sink(frame, DrawSink { params: false, ..sink(1) }).expect("sink");
+  assert_eq!(flush(&mut s), vec![Write::Count { target: 1, draw: 1, count: 1 }], "the switch alone, no params");
+  // A second view binds on its own target: nothing goes to the first.
+  s.bind_sink(frame, DrawSink { target: 2, params: false, ..sink(2) }).expect("sink");
+  assert_eq!(flush(&mut s), vec![Write::Count { target: 2, draw: 2, count: 1 }]);
+  // It goes again, and comes and goes inside one flush: still nothing.
+  s.unbind_sink(frame, Some(2)).expect("unbind");
+  assert!(flush(&mut s).is_empty(), "an unbind writes nothing to the sinks that stay");
+  s.bind_sink(frame, DrawSink { target: 3, params: false, ..sink(3) }).expect("sink");
+  s.unbind_sink(frame, Some(3)).expect("unbind");
+  assert!(flush(&mut s).is_empty());
+  // A sibling that does take params is written on its bind; the
+  // params-free sink still is not.
+  s.bind_sink(frame, DrawSink { target: 4, ..sink(4) }).expect("sink");
+  let writes = flush(&mut s);
+  assert!(writes.contains(&Write::Count { target: 4, draw: 4, count: 1 }));
+  assert!(writes.iter().any(|w| matches!(w, Write::Params { target: 4, draw: 4, .. })));
+  assert!(
+    !writes.iter().any(|w| matches!(w, Write::Params { target: 1, .. })),
+    "no params for the params-free sink: {writes:?}"
+  );
+  // Hidden, moved and shown again: the switch flips, and still no params.
+  s.set_visible(frame, false).expect("hide");
+  flush(&mut s);
+  s.set_transform(frame, [3.0, 0.0, 0.0], Q, ONE).expect("move");
+  s.set_visible(frame, true).expect("show");
+  let writes = flush(&mut s);
+  assert!(writes.contains(&Write::Count { target: 1, draw: 1, count: 1 }));
+  assert!(
+    !writes.iter().any(|w| matches!(w, Write::Params { target: 1, .. })),
+    "no owed params for a params-free sink: {writes:?}"
+  );
+  assert!(
+    writes.iter().any(|w| matches!(w, Write::Params { target: 4, draw: 4, .. })),
+    "the params sink owes its move"
+  );
+}
+
+#[test]
 fn a_palette_whose_write_does_not_land_is_dropped() {
   let mut s = Spatial::new();
   let a = s.create([1.0, 0.0, 0.0], Q, ONE, true);

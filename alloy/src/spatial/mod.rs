@@ -201,7 +201,10 @@ struct BoundSink {
   /// The entry is switched on (instance count = `sink.count`).
   entry_on: bool,
   /// The entry owes a params write at the next shown flush: newly bound,
-  /// or the node moved while hidden.
+  /// or the node moved while hidden. Only a sink that takes params
+  /// (`DrawSink::params`) is ever fresh: a params-free entry owes
+  /// nothing, so neither a bind nor a hidden move marks it, and no pass
+  /// writes it a placement.
   fresh: bool,
   /// The `uLodFade` value last written (the solid `[1, 1]` until a band
   /// is entered; entries are created solid).
@@ -2353,7 +2356,7 @@ impl Spatial {
           if !out.write_count(sink.target, sink.draw, if want { sink.count } else { 0 }) {
             return false;
           }
-          if want && b.fresh && sink.params {
+          if want && b.fresh {
             if sink.normal && normal.is_none() {
               normal = Some(narrow(&normal_matrix(&world)));
             }
@@ -4462,8 +4465,12 @@ impl Spatial {
   /// it had there. A new sink's entry is assumed switched OFF (instance
   /// count 0, how the 3d package adds entries); the next flush turns it on
   /// with a params write if the node is shown. The node re-queues, so its
-  /// other sinks get a params rewrite in that flush too (a queued node
-  /// recomputes unconditionally, the reparent rule). A node's draw sinks
+  /// other params sinks get a params rewrite in that flush too (a queued
+  /// node recomputes unconditionally, the reparent rule); a params-free
+  /// sink (`DrawSink::params` false) is never written over a bind or an
+  /// unbind, so a layer with many views, each an entry bound for its
+  /// visibility switch, pays nothing for a view coming or going beside it.
+  /// A node's draw sinks
   /// share one sort key: a bind keys every sink of the node with its
   /// order, and `set_sink_order` changes them all.
   pub fn bind_sink(&mut self, id: NodeId, sink: DrawSink) -> Result<(), String> {
@@ -4484,7 +4491,7 @@ impl Spatial {
       sink,
       seq,
       entry_on: false,
-      fresh: true,
+      fresh: sink.params,
       fade: [1.0, 1.0],
       fed: [0.0; 3],
       fed_eye: [0.0; 3],
@@ -4839,9 +4846,11 @@ impl Spatial {
     // entry that is off, or about to go off, remembers it owes a params
     // write for when it turns on (a group member not yet recomputed can
     // make the test here say off while the pass says on: the owed write
-    // covers that). A sink whose entry is gone (a write that did not
-    // land) is released here: the entry was the consumer's to remove, and
-    // it did.
+    // covers that). A params-free sink takes no part: its entry has no
+    // matrix to write, so a queued node (a bind or unbind of a sibling
+    // sink) costs it nothing. A sink whose entry is gone (a write that did
+    // not land) is released here: the entry was the consumer's to remove,
+    // and it did.
     let mut k = 0;
     while k < self.nodes[i as usize].sinks.len() {
       let b = self.nodes[i as usize].sinks[k];
@@ -4851,6 +4860,10 @@ impl Spatial {
         && self.lod_allows(i, b.sink.target, b.sink.fade);
       let origin = self.origin_of(b.sink.target);
       let sinks = &mut self.nodes[i as usize].sinks;
+      if !b.sink.params {
+        k += 1;
+        continue;
+      }
       if staying_on && (changed || b.fresh) {
         if b.sink.normal && normal.is_none() {
           normal = Some(narrow(&normal_matrix(&world)));
