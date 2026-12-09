@@ -12,7 +12,10 @@
 //!     manual premultiplication in app code.
 //!
 //! Renders a source texture, draws it nine ways into a target texture, reads
-//! the pixels back and asserts every cell.
+//! the pixels back and asserts every cell. Then again with every cell scaled
+//! by LARGE_SCALE, past anvil's FILL_FOLD_AREA, where an unstroked texture
+//! quad draws through the layer program instead of the shape program
+//! (anvil walk.rs `texture_fill`): both must give the same pixels.
 //!
 //! Run: cargo test -p alloy --test texture_paint
 
@@ -29,6 +32,9 @@ const HALF_LEVEL: i32 = 128;
 const HALF_TOLERANCE: i32 = 1;
 const TARGET: u32 = 256;
 const CELL: f32 = 64.0;
+// The scale of the second pass: a cell of 256 x 256 device pixels, at
+// anvil's FILL_FOLD_AREA.
+const LARGE_SCALE: u32 = 4;
 
 fn fill(color: Color) -> Paint {
   let mut paint = Paint::default();
@@ -173,10 +179,12 @@ const CASES: [Case; 9] = [
   },
 ];
 
-fn check(pixels: &[u8], index: usize, case: &Case) {
+// The cell at `index` of a target drawn at `scale`, read at its center.
+fn check(pixels: &[u8], scale: u32, index: usize, case: &Case) {
   let (col, row) = (index % 4, index / 4);
-  let (x, y) = (col as u32 * 64 + 32, row as u32 * 64 + 32);
-  let i = ((y * TARGET + x) * 4) as usize;
+  let cell = CELL as u32 * scale;
+  let (x, y) = (col as u32 * cell + cell / 2, row as u32 * cell + cell / 2);
+  let i = ((y * TARGET * scale + x) * 4) as usize;
   let (r, g, b, a) = (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
   let (er, eg, eb, ea) = case.expected;
   let close = |actual: u8, expected: u8| (actual as i32 - expected as i32).abs() <= 2;
@@ -187,7 +195,7 @@ fn check(pixels: &[u8], index: usize, case: &Case) {
     case.expected,
     case.why
   );
-  println!("ok: {:20} ({r:3},{g:3},{b:3},{a:3})  {}", case.what, case.why);
+  println!("ok: x{scale} {:20} ({r:3},{g:3},{b:3},{a:3})  {}", case.what, case.why);
 }
 
 // The refresh rate the headless (stepped) run reports; no check here reads
@@ -227,23 +235,28 @@ fn main() {
     assert_eq!(at(48, 48), (0, 0, 0, 0), "undrawn quadrant is transparent");
     println!("ok: source texture alpha is premultiplied");
 
-    let mut b = DisplayListBuilder::new(None);
-    for (index, case) in CASES.iter().enumerate() {
-      let (col, row) = ((index % 4) as f32, (index / 4) as f32);
-      let cell = rect(col * CELL, row * CELL, CELL, CELL);
-      b.draw_rect(&cell, &fill(case.backdrop));
-      let src = rect(case.quadrant.0, case.quadrant.1, 32.0, 32.0);
-      b.draw_texture_rect(&source, &src, &cell, TextureSampling::Linear, (case.paint)().as_ref());
+    let mut pixels = Vec::new();
+    for scale in [1, LARGE_SCALE] {
+      let mut b = DisplayListBuilder::new(None);
+      b.scale(scale as f32, scale as f32);
+      for (index, case) in CASES.iter().enumerate() {
+        let (col, row) = ((index % 4) as f32, (index / 4) as f32);
+        let cell = rect(col * CELL, row * CELL, CELL, CELL);
+        b.draw_rect(&cell, &fill(case.backdrop));
+        let src = rect(case.quadrant.0, case.quadrant.1, 32.0, 32.0);
+        b.draw_texture_rect(&source, &src, &cell, TextureSampling::Linear, (case.paint)().as_ref());
+      }
+      let target = b.build().expect("build target display list");
+      let side = TARGET * scale;
+      let texture = ctx.render_display_list_to_texture(&target, side, side, true).expect("target rasterization");
+      pixels = ctx.read_texture(&texture, side, side).expect("target readback");
+      for (index, case) in CASES.iter().enumerate() {
+        check(&pixels, scale, index, case);
+      }
     }
-    let target = b.build().expect("build target display list");
 
-    let texture = ctx.render_display_list_to_texture(&target, TARGET, TARGET, true).expect("target rasterization");
-    let pixels = ctx.read_texture(&texture, TARGET, TARGET).expect("target readback");
-    for (index, case) in CASES.iter().enumerate() {
-      check(&pixels, index, case);
-    }
-
-    image::save_buffer("/tmp/texture_paint.png", &pixels, TARGET, TARGET, image::ColorType::Rgba8).expect("save png");
+    let side = TARGET * LARGE_SCALE;
+    image::save_buffer("/tmp/texture_paint.png", &pixels, side, side, image::ColorType::Rgba8).expect("save png");
     println!("saved /tmp/texture_paint.png; all paint cases verified");
   });
 }

@@ -339,8 +339,9 @@ void main() {
 // The layer program's vertex stage, after SOURCE_HEADER and VERTEX_COMMON:
 // the quad placed, its uv the texel rows evaluated at the corner (the
 // composite instance is textured, walk.rs `close_layer`: its rows map the
-// layer's device rect onto its image), as the shape program's vertex stage
-// does for a textured instance.
+// layer's device rect onto its image; a texture fill's map its rect onto
+// its texture), as the shape program's vertex stage does for a textured
+// instance.
 const LAYER_VERTEX: &str = r"
 void main() {
   place(quadCorner());
@@ -688,9 +689,16 @@ void main() {
 // on whole pixels, so its coverage there is 1, and the shape program's
 // `min(c, roundedClip()) * inside` is this product.
 //
+// It draws every texture batch too (walk.rs `texture_fill`: an unstroked
+// texture quad): its coverage is 1 inside the quad, whose edges are MSAA's,
+// so the shape program's result for it is the same product. On the Adreno
+// 610 a window-sized texture quad through the shape program cost about
+// five times a plain fill's, and a backdrop, a view's target and an
+// additive overlay are each one.
+//
 // After SOURCE_HEADER and the common fragment parts.
 const LAYER_FRAGMENT: &str = r"
-uniform sampler2D uTexture; // the layer's image
+uniform sampler2D uTexture; // the layer's image, or the batch's texture
 void main() {
   vec2 d = device();
   float inside = float(all(greaterThanEqual(d, vClip.xy)) && all(lessThan(d, vClip.zw)));
@@ -1446,14 +1454,15 @@ pub(super) struct Executor {
   rounded: Program,
   /// A rounded batch with a gradient, of one kind and tile.
   rounded_gradient: Program,
-  /// Every shape batch without a gradient: shapes, images, textures, and
-  /// the small plain fills among them.
+  /// Every shape batch without a gradient: shapes, images, stroked texture
+  /// quads, and the small plain, rounded and texture fills among them.
   shape: Program,
   /// A shape batch with a gradient: shapes of one gradient kind and tile.
   shape_gradient: Program,
   /// Every glyph batch (a batch with a coverage policy).
   glyph: Program,
-  /// A layer's plain composite (no shader blend mode, matrix or blur).
+  /// A layer's plain composite (no shader blend mode, matrix or blur), and
+  /// every texture batch: texture fills (walk.rs `texture_fill`).
   layer: Program,
   /// A path mesh draw without a gradient or a texture: a solid path.
   mesh: MeshProgram,
@@ -3102,6 +3111,7 @@ impl Executor {
           (BatchProgram::Fill, true) => &self.fill_gradient,
           (BatchProgram::Rounded, false) => &self.rounded,
           (BatchProgram::Rounded, true) => &self.rounded_gradient,
+          (BatchProgram::Texture, _) => &self.layer,
           (BatchProgram::Shape, false) => &self.shape,
           (BatchProgram::Shape, true) => &self.shape_gradient,
           (BatchProgram::Glyph, _) => &self.glyph,

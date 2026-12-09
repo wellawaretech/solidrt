@@ -321,6 +321,28 @@ fn a_path_blends_on_its_mesh_batch_or_in_a_layer() {
 }
 
 #[test]
+fn a_large_texture_quad_is_a_texture_fill_under_a_mode_that_keeps_the_destination() {
+  let texture = test_texture(TEXTURE_NAME, ISize::new(TEXTURE_SIDE, TEXTURE_SIDE));
+  let side = TEXTURE_SIDE as f32;
+  // Larger than the target, so past the fold area.
+  let large = Rect::new(Point::new(0.0, 0.0), Size::new(TARGET * 3.0, TARGET * 3.0));
+  for mode in [BlendMode::SourceOver, BlendMode::Plus, BlendMode::Screen, BlendMode::Source, BlendMode::Clear] {
+    let mut b = DisplayListBuilder::new(None);
+    b.draw_texture_rect(
+      &texture,
+      &Rect::new(Point::new(0.0, 0.0), Size::new(side, side)),
+      &large,
+      TextureSampling::Linear,
+      Some(&paint(mode)),
+    );
+    // A mode that clears under a zero source needs the shape program's
+    // discard where the clip rejects a fragment.
+    let program = if keeps_destination(mode) { BatchProgram::Texture } else { BatchProgram::Shape };
+    assert_eq!(batches(&walked(b)), [(program, 1, mode)], "{mode:?}");
+  }
+}
+
+#[test]
 fn a_texture_quad_takes_its_paints_mode() {
   let texture = test_texture(TEXTURE_NAME, ISize::new(TEXTURE_SIDE, TEXTURE_SIDE));
   let side = TEXTURE_SIDE as f32;

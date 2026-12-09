@@ -126,6 +126,11 @@ fn shapes(start: usize, count: usize, texture: Option<(glow::NativeTexture, Text
   }
 }
 
+// A batch of texture fills of `texture`: the layer program.
+fn textures(start: usize, count: usize, texture: (glow::NativeTexture, TextureSampling)) -> Batch {
+  Batch { program: BatchProgram::Texture, ..shapes(start, count, Some(texture)) }
+}
+
 // A batch of plain rect fills: no texture, no glyph policy, no gradient.
 fn fills(start: usize, count: usize) -> Batch {
   Batch {
@@ -434,6 +439,46 @@ fn batches_split_at_texture_changes() {
     out.batches,
     vec![shapes(0, 1, Some((name(&a), linear))), shapes(1, 1, Some((name(&a), TextureSampling::Nearest))),]
   );
+}
+
+#[test]
+fn a_large_texture_quad_is_a_texture_fill() {
+  let a = test_texture(1, ISize::new(10, 10));
+  let c = test_texture(2, ISize::new(10, 10));
+  let small = rect(0.0, 0.0, 10.0, 10.0);
+  // A quad of FILL_FOLD_AREA device pixels or more, mostly off the target.
+  let side = FILL_FOLD_AREA.sqrt();
+  let large = rect(0.0, 0.0, side, side);
+  let linear = TextureSampling::Linear;
+  // A large quad leaves the shape batch open before it for a texture
+  // batch; a small quad of its texture joins that, a small one of another
+  // texture draws as a shape, and a large one of that texture opens a
+  // texture batch again.
+  let mut b = DisplayListBuilder::new(None);
+  b.draw_oval(&small, &opaque())
+    .draw_texture_rect(&a, &small, &large, linear, None)
+    .draw_texture_rect(&a, &small, &small, linear, None)
+    .draw_texture_rect(&c, &small, &small, linear, None)
+    .draw_texture_rect(&c, &small, &large, linear, None);
+  let out = walked_all(b);
+  assert_eq!(
+    out.batches,
+    vec![
+      shapes(0, 1, None),
+      textures(1, 2, (name(&a), linear)),
+      shapes(3, 1, Some((name(&c), linear))),
+      textures(4, 1, (name(&c), linear)),
+    ]
+  );
+
+  // A large rect filled with an image is a texture fill too; stroked, it
+  // is a shape.
+  let mut b = DisplayListBuilder::new(None);
+  b.draw_rect(&large, &image_paint(&a, linear, None));
+  let mut stroked_image = image_paint(&a, linear, None);
+  stroked_image.set_draw_style(DrawStyle::Stroke).set_stroke_width(2.0);
+  b.draw_rect(&large, &stroked_image);
+  assert_eq!(walked_all(b).batches, vec![textures(0, 1, (name(&a), linear)), shapes(1, 1, Some((name(&a), linear)))]);
 }
 
 #[test]

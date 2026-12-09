@@ -167,10 +167,11 @@ pub const CAP_SQUARE: f32 = 1.0;
 pub const CAP_ROUND: f32 = 2.0;
 
 /// The device area, in device pixels, under which a plain rect fill rides
-/// along in an open shape batch instead of opening a fill batch of its own
-/// (256 x 256): about where the fragment cost the fill program would save
-/// on the TV's Mali meets the CPU cost of one more draw call. A tuning
-/// value, to be re-read on the TV.
+/// along in an open shape batch instead of opening a fill batch of its own,
+/// and a texture fill draws as a shape unless a texture batch of its
+/// texture is open (256 x 256): about where the fragment cost the lean
+/// program would save on the TV's Mali meets the CPU cost of one more draw
+/// call. A tuning value, to be re-read on the TV.
 pub const FILL_FOLD_AREA: f32 = 65_536.0;
 
 /// The most instances of the last batch a lean fill scans when it joins the
@@ -243,8 +244,12 @@ pub enum BatchProgram {
   /// rects and plain rects under a rounded clip, through the rounded
   /// program, no texture.
   Rounded,
-  /// Every other shape and texture quad, and the small plain and rounded
-  /// fills that ride along with them: the shape program.
+  /// Texture fills only (see `texture_fill`): unstroked texture quads of
+  /// one texture and sampling, the first of at least FILL_FOLD_AREA, through
+  /// the layer program.
+  Texture,
+  /// Every other shape and texture quad, and the small plain, rounded and
+  /// texture fills that ride along with them: the shape program.
   Shape,
   /// Glyph runs: the glyph program.
   Glyph,
@@ -641,13 +646,22 @@ impl Walked {
   // Any other shape shares only an open shape batch of its gradient class
   // (the shader branches on the kind; a bound sampler it never reads costs
   // nothing), so a texture change, a sampling change, a fill or rounded run
-  // or a glyph run ends a run. `stencil` is a key too: a batch takes only an instance of its own
-  // stencil depth. So is `blend`, the op's fixed-function blend mode: a batch
-  // takes only an instance of its own mode, and an instance under any mode
-  // but source-over takes no lean class (it draws through the shape program,
-  // which discards where the clip, the coverage or the rounded clip reject a
-  // fragment; the lean programs write a zero fragment there, which only
-  // source-over and the modes like it leave the target unchanged by). A
+  // or a glyph run ends a run. A texture fill (see `texture_fill`) joins an
+  // open texture batch of its texture and sampling; one of at least
+  // FILL_FOLD_AREA device pixels opens a texture batch otherwise, and a
+  // smaller one draws as any other shape (an icon among shapes stays in
+  // their batch, as before the class). It never joins the batch before the
+  // last. `stencil` is a key too: a batch
+  // takes only an instance of its own stencil depth. So is `blend`, the op's
+  // fixed-function blend mode: a batch takes only an instance of its own
+  // mode, and an instance under any mode but source-over takes no plain or
+  // rounded class (it draws through the shape program, which discards where
+  // the clip, the coverage or the rounded clip reject a fragment; the lean
+  // programs write a zero fragment there, which only source-over and the
+  // modes like it leave the target unchanged by). A texture fill takes its
+  // class under every mode that keeps the destination at a zero source
+  // (`keeps_destination`: source-over and plus among them), as an additive
+  // full-window overlay is a common texture draw. A
   // plain or rounded fill that joins neither way tries the batch before the
   // last one (`join_before_last`) before it opens a batch: when that batch is
   // of its program, gradient class, stencil depth and blend mode, the last
@@ -670,6 +684,18 @@ impl Walked {
     let last = self.batches.last_mut().filter(|last| !sealed && last.stencil == stencil && last.blend == blend);
     let batch =
       |program| Batch { start, count: 1, program, texture, policy: None, gradient, paint: None, stencil, blend };
+    if texture_fill(&instance) && keeps_destination(blend) {
+      let joins = last.as_ref().is_some_and(|last| last.program == BatchProgram::Texture && last.texture == texture);
+      if joins || device_area(&instance) >= FILL_FOLD_AREA {
+        match last {
+          Some(last) if joins => last.count += 1,
+          _ => self.open(batch(BatchProgram::Texture)),
+        }
+        self.boxes.push(device_box(&instance));
+        self.instances.push(instance);
+        return;
+      }
+    }
     // The two lean classes; an instance is at most one of them, and under a
     // mode other than source-over neither.
     let lean = if blend != BlendMode::SourceOver {
@@ -742,7 +768,12 @@ impl Walked {
     let (prev, last) = (&mut before[n - 2], &mut after[0]);
     let quad = matches!(
       last.program,
-      BatchProgram::Fill | BatchProgram::Rounded | BatchProgram::Shape | BatchProgram::Glyph | BatchProgram::Shadow
+      BatchProgram::Fill
+        | BatchProgram::Rounded
+        | BatchProgram::Texture
+        | BatchProgram::Shape
+        | BatchProgram::Glyph
+        | BatchProgram::Shadow
     );
     if !quad || last.blend != blend {
       return false;
@@ -1525,7 +1556,12 @@ fn fold_layer(popped: &State, open: &Open, out: &mut Walked) -> bool {
   let quads = out.batches[open.batches_from..].iter().all(|b| {
     let quad = matches!(
       b.program,
-      BatchProgram::Fill | BatchProgram::Rounded | BatchProgram::Shape | BatchProgram::Glyph | BatchProgram::Shadow
+      BatchProgram::Fill
+        | BatchProgram::Rounded
+        | BatchProgram::Texture
+        | BatchProgram::Shape
+        | BatchProgram::Glyph
+        | BatchProgram::Shadow
     );
     quad && b.blend == BlendMode::SourceOver
   });
@@ -2343,6 +2379,17 @@ fn normalized_texel(image: &super::ops::Image) -> Affine {
 fn plain_fill(instance: &Instance) -> bool {
   let [_, _, kind, stroke] = instance.offset_kind_stroke;
   kind == KIND_RECT && stroke == 0.0 && instance.rclip_radii == [0.0; 4]
+}
+
+// Whether `instance` is a texture fill, which the layer program draws: a
+// texture quad (a rect, textured), not stroked, under any rounded clip.
+// Its coverage is 1 inside the quad, whose edges are MSAA's, so the shape
+// program's result for it is the texel times its alpha under the clip box
+// and the rounded clip, which is the layer program's (exec.rs
+// LAYER_FRAGMENT).
+fn texture_fill(instance: &Instance) -> bool {
+  let [_, _, kind, stroke] = instance.offset_kind_stroke;
+  kind == KIND_RECT + KIND_TEXTURED && stroke == 0.0
 }
 
 // Whether `instance` is a rounded fill, which the rounded program draws:
