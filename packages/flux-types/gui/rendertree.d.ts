@@ -335,8 +335,10 @@ declare module "flux:rendertree" {
    * Change how every text is rendered. Each option given replaces its part
    * of the current policy and the rest stays; every text redraws at the
    * next frame. The defaults are what an app that says nothing gets; this
-   * is the knob for judging a policy by eye on a running app. Throws on an
-   * unknown mode or an invalid number.
+   * is the knob for judging a policy by eye on a running app. Throws a
+   * TypeError on an unknown mode or an invalid number. Prefer the
+   * @solidrt/core `setTextRendering`, which also takes null (every app
+   * option dropped) and reports the `source`.
    */
   export function setTextRendering(options: TextRenderingOptions): void
   /** The text rendering policy as it stands, resolved for this display: what {@link textRendering} returns. */

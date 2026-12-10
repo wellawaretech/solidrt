@@ -189,7 +189,7 @@ rule. They are not a separate sweep.
    in a release pack: read the log"); the root CLAUDE.md "API input
    validation" paragraph (the defined-ignore scope, the two helpers, and
    no more "no runtime signal exists yet"); the dev/prod line in
-   `okf/backlog/runtime-policy-registry.md`; the comment in
+   `okf/done/runtime-policy-registry.md`; the comment in
    `flux/src/tests/properties.rs` that links this file. Then `git mv` to
    `done/`.
 

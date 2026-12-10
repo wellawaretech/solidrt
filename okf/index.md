@@ -806,10 +806,10 @@ Shaped, not started.
 - **[Touch thresholds from the platform, and a physical density where the OS knows it](backlog/physical-display-density.md)** [2026-12-09]
   core's gesture slops and swipe limits are logical-pixel constants that are
   the same on a phone and a monitor, and env has nothing physical; wanted the
-  platform's own touch tuning on env (Android's ViewConfiguration, UIKit's
-  points, logical pixels for a mouse) with override and read-back, and
-  separately env.pointsPerMm as a pure fact, null where the OS does not know,
-  no nominal fallback anywhere.
+  platform's own touch tuning in core's runtimePolicies (Android's
+  ViewConfiguration, UIKit's points, logical pixels for a mouse) with override
+  and read-back, and separately env.pointsPerMm as a pure fact, null where the
+  OS does not know, no nominal fallback anywhere.
 - **[Decide whether scroll and JS-driven motion drop pixel rounding](backlog/pixel-snap-scroll-and-js-motion.md)** [2026-11-10]
   After pixel-snap-at-draw a scroll offset still moves by whole device pixels
   and a value JS writes every frame (a pan, a pinch) still rounds; planned is
@@ -923,14 +923,6 @@ Shaped, not started.
   already decides what ships - speech recognition is compiled out of every
   build for it; this collects the measured weights and the ways down, starting
   with a per-crate size audit nobody has run yet.
-- **[Runtime policies - enumerable, readable, overridable](backlog/runtime-policy-registry.md)** [2026-08-13]
-  The runtime picks behaviours on the app's behalf (frame pacing, the cadence
-  hold, the snapshot raster budget, the touch tuning, the text rendering
-  defaults), each with its own ad hoc surface or none; planned is one
-  convention before the freeze - a reactive reader per policy whose state
-  carries a `source` ("runtime", "platform", "app", "env"), a setter where
-  `null` hands the choice back, lattice owning the layers of the native ones,
-  and one enumerable `runtimePolicies` record in @solidrt/core.
 - **[Runtime-side sourcemap remapping](backlog/runtime-sourcemap-remap.md)** [2026-07-15]
   Remap stack frames in the runtime itself so the local terminal and logcat
   show tsx positions too; explicitly not to be done unless server-only
@@ -966,13 +958,6 @@ Shaped, not started.
   with no error, so a bake has to mount its cells in batches that fit the
   screen; the paint walk suspends culling while a capture is pending, so the
   code intends this to work, and no test covers it.
-- **[An app's knob for the snapshot raster budget](backlog/snapshot-raster-budget-knob.md)** [2026-11-17]
-  The runtime defers snapshot re-rasters made for density past a time budget
-  of 4 ms per frame, which lattice sets and an app cannot change; a budget
-  decides when a tile turns sharp, so by the API design rule an app needs a
-  way to set it or turn it off. Shape decided by the runtime-policy convention
-  - setSnapshotRasterBudget(ms | null) and snapshotRasterBudget() with its
-  source, app-wide, Infinity for no budget.
 - **[Reactivity diagnostics carry no source location](backlog/solid-diagnostics-source-location.md)** [2026-09-08]
   A STRICT_READ_UNTRACKED warning names the shape of the mistake but not the
   file or line, so finding it in an app with a dozen effects is a manual hunt;
@@ -3122,6 +3107,14 @@ Finished, kept for the reasoning.
   fixed scheme, runtime: (runtime:physics, runtime:acme/physics), reported by
   full name, external to every app bundle, with flux: and sol: reserved for
   the platform.
+- **[Runtime policies - enumerable, readable, overridable](done/runtime-policy-registry.md)** [2026-12-10]
+  The runtime picks behaviours on the app's behalf (frame pacing, the cadence
+  hold, the snapshot raster budget, the touch tuning, the text rendering
+  defaults), each with its own ad hoc surface or none; planned is one
+  convention before the freeze - a reactive reader per policy whose state
+  carries a `source` ("runtime", "platform", "app", "env"), a setter where
+  `null` hands the choice back, lattice owning the layers of the native ones,
+  and one enumerable `runtimePolicies` record in @solidrt/core.
 - **[A zoom debug command in the scaffold](done/scaffold-zoom-debug-command.md)** [2026-08-06]
   Snapshots reach an agent downscaled, so small hand-authored geometry needs
   magnified inspection; a ~15-line viewBox-shrinking registerDebug("zoom")
@@ -3178,6 +3171,13 @@ Finished, kept for the reasoning.
   A content change drops the retained texture outright, so every re-raster
   rebuilds texture, MSAA renderbuffers, two FBOs and a wrapped surface (~133
   MB at 1440p); retain the storage and pool the rig instead.
+- **[An app's knob for the snapshot raster budget](done/snapshot-raster-budget-knob.md)** [2026-12-10]
+  The runtime defers snapshot re-rasters made for density past a time budget
+  of 4 ms per frame, which lattice sets and an app cannot change; a budget
+  decides when a tile turns sharp, so by the API design rule an app needs a
+  way to set it or turn it off. Shape decided by the runtime-policy convention
+  - setSnapshotRasterBudget(ms | null) and snapshotRasterBudget() with its
+  source, app-wide, Infinity for no budget.
 - **[Snapshot boundaries are resampled under a scale](done/snapshot-raster-composite-scale.md)** [2026-10-09]
   A snapshot boundary rasterizes at the display scale only, so under a
   design-size fit or a scale transform its texture is scaled on composite and

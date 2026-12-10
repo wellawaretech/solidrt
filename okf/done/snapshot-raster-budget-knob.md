@@ -2,6 +2,7 @@
 title: An app's knob for the snapshot raster budget
 description: The runtime defers snapshot re-rasters made for density past a time budget of 4 ms per frame, which lattice sets and an app cannot change; a budget decides when a tile turns sharp, so by the API design rule an app needs a way to set it or turn it off. Shape decided by the runtime-policy convention - setSnapshotRasterBudget(ms | null) and snapshotRasterBudget() with its source, app-wide, Infinity for no budget.
 created: 2026-11-17
+completed: 2026-12-10
 ---
 
 # An app's knob for the snapshot raster budget

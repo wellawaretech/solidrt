@@ -504,7 +504,7 @@ is `probes/boundary-scale-probe.tsx`, with `mode`, `report` and
 Open, each its own item if it is taken up:
 
 - The app's knob for the raster budget
-  ([snapshot-raster-budget-knob](../backlog/snapshot-raster-budget-knob.md)).
+  ([snapshot-raster-budget-knob](../done/snapshot-raster-budget-knob.md)).
 - The two known limits above (rest under a creeping scale, whole texels
   on a rounded grid), and a detached boundary sized by its inherited
   frame.

@@ -1,6 +1,6 @@
 ---
 title: Touch thresholds from the platform, and a physical density where the OS knows it
-description: core's gesture slops and swipe limits are logical-pixel constants that are the same on a phone and a monitor, and env has nothing physical; wanted the platform's own touch tuning on env (Android's ViewConfiguration, UIKit's points, logical pixels for a mouse) with override and read-back, and separately env.pointsPerMm as a pure fact, null where the OS does not know, no nominal fallback anywhere.
+description: core's gesture slops and swipe limits are logical-pixel constants that are the same on a phone and a monitor, and env has nothing physical; wanted the platform's own touch tuning in core's runtimePolicies (Android's ViewConfiguration, UIKit's points, logical pixels for a mouse) with override and read-back, and separately env.pointsPerMm as a pure fact, null where the OS does not know, no nominal fallback anywhere.
 tags: [core, environment, input, ore]
 created: 2026-12-09
 ---
@@ -46,12 +46,13 @@ the override, the test-window options, and whatever core exports today. The
 platform code only changes the values behind that surface. So the core half
 lands before the freeze, with every source reporting the fallback:
 
-- the gesture-metrics module, `env.touch` with `source`, the override and
-  the read-back, the six sites reading it, the test-window option;
+- the gesture-metrics module, `runtimePolicies.touch` with `source`, the
+  override and the read-back, the six sites reading it, the test-window
+  option;
 - `env.pointsPerMm`, always `null` for now, so the name and the `null`
   contract are fixed and no app learns to live without it;
-- the exported `TAP_SLOP` in gesture.ts retired behind `env.touch`, so it
-  does not freeze as public API.
+- the exported `TAP_SLOP` in gesture.ts retired behind
+  `runtimePolicies.touch`, so it does not freeze as public API.
 
 The Android ViewConfiguration glue and the density sources follow after the
 freeze with no API change.
@@ -60,9 +61,10 @@ freeze with no API change.
 
 ### Thresholds
 
-- `env.touch`: the touch tuning in effect, in logical points and points per
-  second: `tapSlop`, `panSlop`, `doubleTapSlop`, `swipeMinDistance`,
-  `swipeMinVelocity`, plus `source: "platform" | "fallback" | "app"`.
+- `runtimePolicies.touch`: the touch tuning in effect, in logical points
+  and points per second: `tapSlop`, `panSlop`, `doubleTapSlop`,
+  `swipeMinDistance`, `swipeMinVelocity`, plus `source: "platform" |
+  "runtime" | "app"` (`"runtime"`: the fallback constants).
   Reactive: it follows the display scale (Android reports device pixels).
 - Mouse and pen keep the logical-pixel constants: slop for a mouse is about
   pointer jitter, not fingers. The six sites pick by pointer type.
@@ -117,7 +119,7 @@ pixels), the per-pointer-type selection, the override and the read-back;
 the six sites use it. `packages/core/docs/input.md` gets a section on
 logical pixels per platform and where the touch tuning comes from.
 `AGENTS.md` gets the trap: a constant in logical pixels is not a physical
-size, read `env.touch`.
+size, read `runtimePolicies.touch`.
 
 ### Density
 

@@ -7,7 +7,7 @@ the types in src/types.d.ts and jsx-runtime.d.ts.
 SolidRT is a custom SolidJS renderer: it paints through a Rust runtime, not the
 DOM. There is no HTML, no CSS cascade, no `className`.
 
-Five companion files carry the depth this one leaves out; read the one that
+Six companion files carry the depth this one leaves out; read the one that
 matches the work before starting it:
 - agents/painting.md - what you paint with, and what replaces each CSS
   reflex. Read before styling a screen: a background, a gradient, a shadow,
@@ -15,7 +15,7 @@ matches the work before starting it:
 - agents/performance.md - the performance model, in order of leverage. Read
   before writing any per-frame code, any animation, or anything that writes
   properties in a loop, and before choosing a frame-rate policy (the
-  cadence hold).
+  cadence hold, frame pacing).
 - agents/haptics.md - touch feedback by intent, the support query and the
   capability. Read before making the device respond to a tap, a toggle,
   an error or a hit.
@@ -28,6 +28,10 @@ matches the work before starting it:
   behind a grid drawn in one shader pass. Read before drawing text the app
   lays out itself: a terminal grid, a code editor, thousands of cells that
   change every frame.
+- agents/runtime-policies.md - the behaviours the runtime picks for the
+  app (frame pacing, the cadence hold, the snapshot raster budget, the
+  touch tuning, the text rendering) and how to read or override one. Read
+  before overriding a runtime default, or reading which value is in force.
 
 When SolidRT itself gets in the way (a bug, a missing export, a doc that
 misled you, a trap nothing warned about), append it to SOLIDRT-FEEDBACK.md
@@ -496,8 +500,9 @@ moves core's peerDependencies and the scaffold's pins
   scrollers and pressables.
   The px figures above are the touch fallbacks in logical points, and a
   logical point is not a physical size: a custom recognizer reads the
-  touch tuning in effect from `env.touch` (`source` says platform,
-  fallback or app; `setTouch` overrides it), never a constant of its own;
+  touch tuning in effect from `runtimePolicies.touch` (or `touch()`;
+  `source` says platform, runtime or app; `setTouch` overrides it), never
+  a constant of its own;
   `pastSlop(e, down)` is the tap slop test core's recognizers use (the
   fixed fallback for a mouse or pen).
   `env.pointsPerMm` is null until a platform reports it; handle null.

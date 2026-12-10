@@ -458,6 +458,7 @@ const CONTROL_ENDPOINTS = [
   "/__control__/availability",
   "/__control__/permission",
   "/__control__/link",
+  "/__control__/policies",
   "/__control__/wake",
   "/__control__/requested-links",
   "/__control__/requested-shares",
@@ -666,6 +667,10 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       if (!link) return Response.json({ error: "Link delivery requires ?link=<link>" }, { status: 400 })
       return handleQuery(query, "link", { link })
     }
+    case "/__control__/policies":
+      // The runtime policies in force, as the app's core reported them
+      // (reportRuntimePolicies from sol:dev; null until it did).
+      return handleQuery(query, "policies")
     case "/__control__/wake": {
       // POST ?reason=<reason>&<key>=<value>...: deliver a wake as the OS
       // does while the window runs. The app's background entry runs in an

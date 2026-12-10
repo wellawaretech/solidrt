@@ -709,9 +709,10 @@ const COVERAGE_MODES: [(&str, alloy::CoverageMode); 5] = [
 
 // Change how every text is rendered (see TextRendering): each option given
 // replaces its part of the current policy, the rest stays. `darken: null`
-// and `hint: null` restore the display-scale defaults. Invalid values throw.
+// and `hint: null` restore the display-scale defaults. Invalid values throw
+// a TypeError naming the accepted values.
 fn set_text_rendering<'js>(ctx: Ctx<'js>, options: Object<'js>) -> rquickjs::Result<()> {
-  let throw = |msg: String| rquickjs::Exception::throw_message(&ctx, &msg);
+  let throw = |msg: String| rquickjs::Exception::throw_type(&ctx, &msg);
   let s = state(&ctx);
   let platform = &s.gui.platform;
   let mut rendering = platform.text_rendering();

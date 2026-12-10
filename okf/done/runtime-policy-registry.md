@@ -2,6 +2,7 @@
 title: Runtime policies - enumerable, readable, overridable
 description: The runtime picks behaviours on the app's behalf (frame pacing, the cadence hold, the snapshot raster budget, the touch tuning, the text rendering defaults), each with its own ad hoc surface or none; planned is one convention before the freeze - a reactive reader per policy whose state carries a `source` ("runtime", "platform", "app", "env"), a setter where `null` hands the choice back, lattice owning the layers of the native ones, and one enumerable `runtimePolicies` record in @solidrt/core.
 created: 2026-08-13
+completed: 2026-12-10
 ---
 
 # Runtime policies - enumerable, readable, overridable
@@ -146,7 +147,10 @@ Not members, and why (each keeps its own documented contract):
 Breaking, all before the freeze and all small: `setCadenceHold("default")`
 becomes `setCadenceHold(null)`; the touch `source` word `"fallback"`
 becomes `"runtime"`; `env.touch` becomes `runtimePolicies.touch`. No app
-in the repo calls the first; the other two landed on 2026-12-09.
+in the repo calls the first; the other two landed on 2026-12-09. All
+three are hard renames with no alias (decided 2026-12-09, below): `env`
+has no `touch` getter afterwards, and `setCadenceHold("default")` throws
+the TypeError that names the accepted values.
 Migration is a rename at each site (the 2d and 3d AGENTS files name
 `env.touch.tapSlop`). Everything else is additive.
 
@@ -173,7 +177,8 @@ Migration is a rename at each site (the 2d and 3d AGENTS files name
 2. **sol:app.** lattice/src/plugins/app.rs: `AppControlInner` gains
    `set_frame_pacing` and `set_snapshot_raster_budget`;
    `setCadenceHold` takes `null` for the hand-back and rejects
-   `"default"`. Types in packages/flux-types/lattice/app.d.ts, with the
+   `"default"`; its bad-input throw becomes a TypeError naming the
+   accepted values (a plain Error today), as every policy setter's is. Types in packages/flux-types/lattice/app.d.ts, with the
    `runtimePolicies` event shape.
 3. **Core.** New packages/core/src/policy.ts: `PolicySource`, the
    `runtimePolicies` event reader, `framePacing`/`setFramePacing`,
@@ -190,7 +195,9 @@ Migration is a rename at each site (the 2d and 3d AGENTS files name
 4. **Docs.** New packages/core/agents/runtime-policies.md (the
    convention, the members table with each default's fact, the
    phase-switch idiom) with its "Read before overriding a runtime
-   default" line in packages/core/AGENTS.md; packages/core/agents/performance.md
+   default" line in packages/core/AGENTS.md, and its custom-recognizer
+   paragraph (`env.touch`, "platform, fallback or app") on the new
+   words; packages/core/agents/performance.md
    (the cadence section on `null`, rule 5 names
    `setSnapshotRasterBudget`, a frame-pacing paragraph);
    packages/core/docs/index.md a short "Runtime policies" paragraph and
@@ -231,12 +238,20 @@ event, two exports) and a day of core, tests and docs.
   assignment hides validation and the asynchronous apply; the rest of
   core uses setters.
 
-### Open questions for the maintainer
+### Decided (2026-12-09)
 
-1. The two renames on what landed on 2026-12-09: `env.touch` to
-   `runtimePolicies.touch`, and the touch `source` word `"fallback"` to
-   `"runtime"`. Recommended for one vocabulary across policies; the cost
-   is three doc sites and one test.
+1. All three renames are accepted, as hard renames with no alias:
+   `env.touch` to `runtimePolicies.touch`, the touch `source` word
+   `"fallback"` to `"runtime"`, and `setCadenceHold("default")` to
+   `setCadenceHold(null)`. Reason: the freeze would otherwise keep two
+   hand-back tokens and two words for "the runtime's own value"; and
+   `env` holds only facts (no other member has a setter), so the one
+   value an app can override belongs with the policies. The cost is four
+   doc sites (core AGENTS.md, docs/input.md, 2d AGENTS.md, 3d
+   agents/interaction.md), the source comments and one test.
+2. Only the `source` value is renamed. "Fallback" stays as the prose word
+   for the constants (the comments in touch.ts, the test-window docs),
+   and `touch()`, `setTouch` and `setPlatformTouch` keep their names.
 
 ## History
 

@@ -2,7 +2,6 @@ import { createSignal, runWithOwner } from "@solidjs/signals"
 import { on } from "sol:events"
 import { onPointerMove } from "./core"
 import { windowSize, safeArea, displayScale, pointsPerMm, windowFocused, keyboardHeight } from "./window"
-import { touch, type TouchMetrics } from "./touch"
 
 // Environment State: reactive facts about the current execution environment.
 //
@@ -346,14 +345,8 @@ export let env = {
   get pointsPerMm(): number | null {
     return pointsPerMm()
   },
-  /**
-   * The touch tuning in effect (slops and swipe limits in logical points,
-   * with their `source`): the platform's, the fallback constants, or the
-   * app's override through `setTouch`.
-   */
-  get touch(): TouchMetrics {
-    return touch()
-  },
+  // The touch tuning is a policy, not a fact: `runtimePolicies.touch`
+  // (policy.ts), with `setTouch`.
   get windowFocused() {
     return windowFocused()
   },

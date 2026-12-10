@@ -4,6 +4,7 @@
 use std::sync::mpsc::{channel, Receiver};
 
 use crate::cadence::{auto, CadencePolicy};
+use crate::policy::PolicySource;
 use alloy::{AlloyCommand, CadenceHold};
 
 // What the layers sent alloy since the last read, in order: Some(policy)
@@ -18,27 +19,27 @@ fn sent(rx: &Receiver<AlloyCommand>) -> Vec<Option<CadenceHold>> {
     .collect()
 }
 
-// The policy in force: the app's choice over the default, and it survives
-// the default moving (an input device plugged in); "default" hands the
-// choice back. The measurement override goes over both.
+// The policy in force and who chose it: the app's choice over the default,
+// and it survives the default moving (an input device plugged in); null
+// (None) hands the choice back. The measurement override goes over both.
 #[test]
 fn the_app_policy_beats_the_default_and_the_override_beats_both() {
   let (tx, _rx) = channel();
   let mut p = CadencePolicy::new(tx);
-  assert_eq!(p.effective(), CadenceHold::Off);
+  assert_eq!((p.effective(), p.source()), (CadenceHold::Off, PolicySource::Runtime));
   p.set_default(auto());
-  assert_eq!(p.effective(), auto());
+  assert_eq!((p.effective(), p.source()), (auto(), PolicySource::Runtime));
   p.set_app(Some(CadenceHold::Off));
-  assert_eq!(p.effective(), CadenceHold::Off);
+  assert_eq!((p.effective(), p.source()), (CadenceHold::Off, PolicySource::App));
   // A mouse arrives, then leaves: the default moves, the app's choice holds.
   p.set_default(CadenceHold::Off);
   p.set_default(auto());
-  assert_eq!(p.effective(), CadenceHold::Off);
+  assert_eq!((p.effective(), p.source()), (CadenceHold::Off, PolicySource::App));
   p.set_app(None);
-  assert_eq!(p.effective(), auto());
+  assert_eq!((p.effective(), p.source()), (auto(), PolicySource::Runtime));
   p.set_app(Some(CadenceHold::Fixed(2)));
   p.set_override(CadenceHold::Off);
-  assert_eq!(p.effective(), CadenceHold::Off);
+  assert_eq!((p.effective(), p.source()), (CadenceHold::Off, PolicySource::Env));
 }
 
 // The default is re-sent on every input-device event: only a change of the

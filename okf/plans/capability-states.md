@@ -346,7 +346,7 @@ each:
   via Flux.capabilities" and permission as an `error()` state. Its build
   fact is the module, its availability is GeoClue2 or the platform
   service, and its permission is a `Flux.permission` name.
-- [runtime-policy-registry](../backlog/runtime-policy-registry.md) borrows the
+- [runtime-policy-registry](../done/runtime-policy-registry.md) borrows the
   "`Flux.capabilities`-style ask by name" shape for the read side of
   policies. The build list stays a list; the reactive availability
   surface is the shape a policy's current value wants.

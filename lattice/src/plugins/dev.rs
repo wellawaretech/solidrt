@@ -225,6 +225,44 @@ fn report_location_impl<'js>(ctx: Ctx<'js>, location: Value<'js>) -> flux::rquic
   Ok(())
 }
 
+/// The runtime policies the app's core last reported through
+/// `reportRuntimePolicies`, as JSON text: core's `runtimePolicies` record,
+/// re-reported on every change. The runtime never interprets it. Owned by
+/// the engine loop and shared like `LocationSlot`, so the dev connection
+/// answers `GET /__control__/policies` (the get_policies MCP tool) without
+/// a JS-thread round trip. Installed into every engine's context, cleared
+/// for each new one. Reporting works in every build; only go builds read
+/// it.
+#[derive(Clone, Default, JsLifetime)]
+pub struct PoliciesSlot(#[qjs(skip_trace)] Arc<Mutex<Option<String>>>);
+
+impl PoliciesSlot {
+  /// The last reported policies, if any (the go connection's read).
+  #[cfg(feature = "go")]
+  pub fn get(&self) -> Option<String> {
+    self.0.lock().expect("policies slot lock poisoned").clone()
+  }
+
+  pub fn set(&self, policies: Option<String>) {
+    *self.0.lock().expect("policies slot lock poisoned") = policies;
+  }
+}
+
+/// `reportRuntimePolicies(string | null)`: a later call replaces the value,
+/// null withdraws it.
+fn report_runtime_policies_impl<'js>(ctx: Ctx<'js>, json: Value<'js>) -> flux::rquickjs::Result<()> {
+  let slot = ctx.userdata::<PoliciesSlot>().expect("policies slot installed").clone();
+  if json.is_null() || json.is_undefined() {
+    slot.set(None);
+    return Ok(());
+  }
+  let Some(text) = json.as_string() else {
+    return Err(Exception::throw_type(&ctx, "reportRuntimePolicies(json): expected a string or null"));
+  };
+  slot.set(Some(text.to_string()?));
+  Ok(())
+}
+
 /// `registerDebug(name, fn)`: duplicate names replace. Returns the
 /// unregister, which removes the command while this registration is still
 /// the one under the name. Both fetch the registry from userdata when
@@ -333,6 +371,7 @@ impl ModuleDef for SolDevModule {
     decl.declare("registerDebug")?;
     decl.declare("registerStat")?;
     decl.declare("reportLocation")?;
+    decl.declare("reportRuntimePolicies")?;
     Ok(())
   }
 
@@ -347,8 +386,10 @@ impl ModuleDef for SolDevModule {
     }
     exports.export("registerDebug", Function::new(ctx.clone(), register_debug_impl)?)?;
     exports.export("registerStat", Function::new(ctx.clone(), register_stat_impl)?)?;
-    // The location slot is the engine loop's, installed at engine build.
+    // The location and policies slots are the engine loop's, installed at
+    // engine build.
     exports.export("reportLocation", Function::new(ctx.clone(), report_location_impl)?)?;
+    exports.export("reportRuntimePolicies", Function::new(ctx.clone(), report_runtime_policies_impl)?)?;
 
     match ctx.userdata::<DevControl>() {
       Some(control) => {

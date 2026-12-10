@@ -423,30 +423,6 @@ export function warmText(entries: tree.WarmTextEntry[]): void {
   tree.warmText(entries)
 }
 
-export type TextRenderingOptions = tree.TextRenderingOptions
-export type TextRenderingPolicy = tree.TextRenderingPolicy
-
-/**
- * Changes how every text is rendered: the coverage-to-color mode and its
- * gamma or contrast, and the stem darkening and hinting of the glyph cells. Each option
- * given replaces its part of the current policy, the rest stays; every text
- * redraws at the next frame. The defaults are what an app that says nothing
- * gets; this is the knob for judging a policy by eye on a running app.
- */
-export function setTextRendering(options: TextRenderingOptions): void {
-  tree.setTextRendering(options)
-}
-
-/**
- * The text rendering policy as it stands, resolved for this display: the
- * shape setTextRendering takes, with a darkening or hinting left at its
- * default read as the value the display scale gives it. What a settings
- * screen shows; setting it back changes nothing on this display.
- */
-export function textRendering(): TextRenderingPolicy {
-  return tree.textRendering()
-}
-
 /** One laid-out line from layoutNextLine. */
 export type TextLine = {
   /** Unit range [from, to) into the prepared text's columns. */

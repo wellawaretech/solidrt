@@ -23,7 +23,7 @@ export let pointAt = (e: PointerEvent): PointerPoint => ({ clientX: e.clientX, c
 /** Whether the pointer has left the slop circle around the down: the tap
  * slop by default, the double tap's for a second down. The radius is the
  * touch tuning for the event's pointer type (touch.ts, thresholdFor), in
- * window points: `env.touch` for a finger, the fixed fallback for a mouse
+ * window points: `runtimePolicies.touch` for a finger, the fixed fallback for a mouse
  * or pen. Public for a custom recognizer, so its "still a tap" agrees with
  * core's. */
 export let pastSlop = (e: PointerEvent, down: { clientX: number; clientY: number }, kind: "tapSlop" | "doubleTapSlop" = "tapSlop"): boolean => {

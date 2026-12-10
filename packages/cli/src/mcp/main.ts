@@ -551,6 +551,13 @@ let TOOLS: {
     inputSchema: { client: CLIENT_ARG },
   },
   {
+    name: "get_policies",
+    annotations: READ_ONLY,
+    description:
+      "The runtime policies in force in the running app (core's `runtimePolicies`): framePacing, cadenceHold, snapshotRasterBudget, touch and textRendering, each with its `source` (runtime, platform, app or env). A snapshot raster budget of no budget reads as the string \"Infinity\". What to read when a frame feels wrong on one device class, or to confirm an app's setFramePacing/setCadenceHold/setSnapshotRasterBudget landed. null until the app's core reported.",
+    inputSchema: { client: CLIENT_ARG },
+  },
+  {
     name: "reload",
     description:
       "Rebuild the app from source and push it to every connected client. Call this after editing the app's .tsx/.jsx source to apply the changes: it bundles once and reloads all clients, so a burst of edits becomes a single explicit reload. Returns the number of clients reloaded, or a build error if the source failed to compile. The server also reloads on save (every file the running bundle was built from, and the assets/ tree, so writing assets counts as editing); pause_watch before an edit burst or a data-generating script so half-finished saves are not pushed to the user's screens, then reload, then resume_watch. Follow with get_logs to see runtime output from the reloaded app.",
@@ -833,6 +840,8 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       return control(`/clipboard${clientParam(args)}`)
     case "get_location":
       return control(`/link${clientParam(args)}`)
+    case "get_policies":
+      return control(`/policies${clientParam(args)}`)
     case "get_dialog":
       return control(`/dialog${clientParam(args)}`)
     case "get_availability":

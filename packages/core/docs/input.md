@@ -45,12 +45,13 @@ device. Thus a constant in logical points is not a physical size.
 
 The gesture recognizers measure a finger against the touch tuning: the
 tap slop, the pan slop, the double-tap slop and the swipe limits.
-`env.touch` (or `touch()`) gives the tuning in effect. Its `source` field
-tells where the values come from:
+`runtimePolicies.touch` (or `touch()`) gives the tuning in effect. Its
+`source` field tells where the values come from:
 
 - `"platform"`: the operating system supplies the values.
-- `"fallback"`: the operating system supplies no values. The recognizers
-  use fixed constants in logical points. Today, all platforms use these.
+- `"runtime"`: the operating system supplies no values. The recognizers
+  use the fixed constants of the runtime in logical points. Today, all
+  platforms use these.
 - `"app"`: the app overrides the values with `setTouch`.
 
 {{ decl packages/core/src/touch.ts TouchMetrics }}

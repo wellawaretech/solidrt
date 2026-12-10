@@ -24,6 +24,7 @@ mod paced_clock;
 #[cfg(not(feature = "go"))]
 mod payload;
 mod plugins;
+mod policy;
 #[cfg(feature = "go")]
 mod render_host;
 mod runtime;
@@ -662,31 +663,18 @@ fn reset_fonts(platform: &PlatformContext, fonts: Vec<FontPayload>) {
   overlay::warm(platform);
 }
 
-/// The time a frame may spend on snapshot rasters made for density alone
-/// (a snapshot boundary whose raster passed the motion bound, came to rest
-/// at a new scale, or re-renders for rest) before alloy defers the rest to
-/// the next frames, the most stretched first, composited stretched until
-/// then (`PlatformContext::set_snapshot_raster_budget`): a quarter of a
-/// 60 Hz frame. It tunes the frame that crosses the motion bound or comes to
-/// rest: one snapshot raster takes about a millisecond (a tile of rects) to
-/// tens (a tile of text) on the JS thread, so a larger budget makes that
-/// frame longer, and a smaller one keeps more snapshots stretched for more
-/// frames.
-const SNAPSHOT_RASTER_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
-
 /// The text atlas side cap, 16 MiB of R8; holds several thousand cells at
 /// 16 px; raised only by measurement (okf/plans/text-atlas-cap.md). The
 /// device's texture limit only lowers it; at the cap the atlas evicts what
 /// nobody drew lately.
 pub const TEXT_ATLAS_MAX_SIDE: u32 = 4096;
 
-// The paint policy lattice chooses for the window's platform state, where
-// alloy carries out none until told: the snapshot raster budget
-// (SNAPSHOT_RASTER_BUDGET) and the text atlas side cap
-// (TEXT_ATLAS_MAX_SIDE). The one place they are set; an app-facing knob
-// would set them here.
+// The paint ceiling lattice chooses for the window's platform state, where
+// alloy carries out none until told: the text atlas side cap
+// (TEXT_ATLAS_MAX_SIDE), engine self-protection and not an app's concern.
+// The snapshot raster budget is a runtime policy the app may override:
+// policy::RuntimePolicies sets it.
 fn apply_paint_policy(platform: &PlatformContext) {
-  platform.set_snapshot_raster_budget(Some(SNAPSHOT_RASTER_BUDGET));
   platform.text_atlas().set_side_cap(TEXT_ATLAS_MAX_SIDE);
 }
 
@@ -889,13 +877,20 @@ fn ui_thread(
   // AlloyCommand::SetUiBusyFlag).
   let ui_busy = Arc::new(AtomicBool::new(false));
   alloy_cmd_tx.send(alloy::AlloyCommand::SetUiBusyFlag(ui_busy.clone())).ok();
-  // The cadence-hold policy layers (cadence.rs), shared by the input-device
+  // The runtime policies' layers (policy.rs), shared by the input-device
   // arm, the engine loop and every engine's sol:app. The measurement
-  // override goes in for the process's whole life, ahead of the first
-  // default (InputDevices) and every app's choice.
-  let cadence = Arc::new(Mutex::new(cadence::CadencePolicy::new(alloy_cmd_tx.clone())));
-  if let Some(hold) = cadence::env_override() {
-    cadence.lock().expect("cadence policy lock poisoned").set_override(hold);
+  // overrides go in for the process's whole life, ahead of the first
+  // defaults (InputDevices) and every app's choice. No event here: no
+  // engine exists yet, and every engine build emits the policies in force.
+  let policies = Arc::new(Mutex::new(policy::RuntimePolicies::new(alloy_cmd_tx.clone(), platform.clone())));
+  {
+    let mut policies = policies.lock().expect("runtime policies lock poisoned");
+    if let Some(hold) = cadence::env_override() {
+      policies.cadence.set_override(hold);
+    }
+    if let Some(mode) = policy::frame_pacing_env_override() {
+      policies.set_frame_pacing_env(mode);
+    }
   }
   platform.set_stats_enabled(stats);
   apply_paint_policy(&platform);
@@ -1078,6 +1073,9 @@ fn ui_thread(
     // Where the app says it is (reportLocation in sol:dev); process-level so
     // it outlives the engine that reported it, see the reload re-entry below.
     let location_slot = plugins::dev::LocationSlot::default();
+    // The runtime policies the app's core reports (reportRuntimePolicies in
+    // sol:dev), for the dev listing; per engine, cleared at each build.
+    let policies_slot = plugins::dev::PoliciesSlot::default();
     // Reload re-entry. A run is identified by the app it belongs to: a
     // push's app_id (None for a push without a manifest), the default id for
     // the player. When a run ends having reported a location, the location
@@ -1095,8 +1093,8 @@ fn ui_thread(
 
     // Pacing policy sender for the event loop below (see the InputDevices
     // arm); the original stays with this thread for later commands.
-    let alloy_cmd_events = alloy_cmd_tx.clone();
-    let cadence_events = cadence.clone();
+    let policies_events = policies.clone();
+    let current_exec_policies = current_exec.clone();
     local.spawn_local(async move {
       loop {
         // One batch per cycle: block for the first event, then drain whatever
@@ -1211,22 +1209,28 @@ fn ui_thread(
             AlloyEvent::FrameRendered { fps, .. } | AlloyEvent::Tick { fps, .. } => {
               platform_events.set_fps(*fps);
             }
-            // Frame-pacing policy from the input-modality fact, re-evaluated
-            // on hotplug: touch devices get the latency-first vsync
-            // phase-lock (finger-to-glass drag latency), everything else
-            // (TV remotes, keyboards, pointers) gets fluency-first swap
-            // pacing - a saturated buffer queue presents metronomically
-            // where the vsync release chain's jitter drops latches (see
-            // okf/backlog/frame-pacing-fluency.md; measured 0 drops vs
-            // ~1.4 percent on a 50Hz Android TV).
+            // The defaults of the frame-pacing and cadence-hold policies
+            // from the input-modality facts, re-evaluated on hotplug
+            // (policy::default_frame_pacing, cadence::default_for). Only a
+            // change of a value in force reaches alloy, and only a change of
+            // a value or its source re-sends the runtimePolicies event; an
+            // app's choice stays in force over a moved default.
             AlloyEvent::InputDevices { keyboard, mouse, touch, screen_keyboard } => {
-              let pacing = if *touch { alloy::FramePacing::VsyncLocked } else { alloy::FramePacing::SwapPaced };
+              let pacing = policy::default_frame_pacing(*touch);
               let hold = cadence::default_for(*mouse);
               log::info!(
-                "[sol] input devices: keyboard={keyboard} mouse={mouse} touch={touch} screen_keyboard={screen_keyboard} -> pacing {pacing:?}, cadence hold default {hold:?}"
+                "[sol] input devices: keyboard={keyboard} mouse={mouse} touch={touch} screen_keyboard={screen_keyboard} -> pacing default {pacing:?}, cadence hold default {hold:?}"
               );
-              alloy_cmd_events.send(alloy::AlloyCommand::SetFramePacing(pacing)).ok();
-              cadence_events.lock().expect("cadence policy lock poisoned").set_default(hold);
+              let (changed, snapshot) = {
+                let mut policies = policies_events.lock().expect("runtime policies lock poisoned");
+                let changed = policies.set_frame_pacing_default(*touch) | policies.cadence.set_default(hold);
+                (changed, policies.snapshot())
+              };
+              if changed.any() {
+                if let Some(exec) = current_exec_policies.borrow().as_ref() {
+                  plugins::app::emit_runtime_policies(exec, snapshot);
+                }
+              }
             }
             _ => {}
           }
@@ -1346,6 +1350,7 @@ fn ui_thread(
         exec: query_exec.clone(),
         outbound_tx: outbound_tx.clone(),
         location: location_slot.clone(),
+        policies: policies_slot.clone(),
         modules: modules.lock().expect("modules lock poisoned").capabilities(),
       },
       dev_server,
@@ -1543,6 +1548,7 @@ fn ui_thread(
         .module("sol:app", plugins::app::SolAppModule)
         .userdata(timeline.clone())
         .userdata(location_slot.clone())
+        .userdata(policies_slot.clone())
         .userdata(flux::ProcessArgs(current_args.clone()));
       // Timers join a frame-stepped timeline (see flux virtual time): the
       // frame verb advances them once per frame signal, so a dev-clock pause
@@ -1582,8 +1588,10 @@ fn ui_thread(
       let builder = {
         let exit_policy_exit = exit_policy.clone();
         let exit_policy_background = exit_policy.clone();
-        let cadence_app = cadence.clone();
-        let cadence_reset = cadence.clone();
+        let policies_hold = policies.clone();
+        let policies_pacing = policies.clone();
+        let policies_budget = policies.clone();
+        let policies_reset = policies.clone();
         let own = own_scheme(storage_spec.app_id.as_deref(), display_name.as_deref());
         builder.plugin(move |ctx| {
           plugins::app::install(
@@ -1592,9 +1600,20 @@ fn ui_thread(
               exit: Box::new(move || exit_policy_exit.exit()),
               background: Box::new(move || exit_policy_background.background()),
               set_cadence_hold: Box::new(move |policy| {
-                cadence_app.lock().expect("cadence policy lock poisoned").set_app(policy)
+                let mut policies = policies_hold.lock().expect("runtime policies lock poisoned");
+                policies.cadence.set_app(policy).any().then(|| policies.snapshot())
               }),
-              reset_cadence_hold: Box::new(move || cadence_reset.lock().expect("cadence policy lock poisoned").reset()),
+              reset_cadence_hold: Box::new(move || {
+                policies_reset.lock().expect("runtime policies lock poisoned").cadence.reset()
+              }),
+              set_frame_pacing: Box::new(move |mode| {
+                let mut policies = policies_pacing.lock().expect("runtime policies lock poisoned");
+                policies.set_frame_pacing_app(mode).any().then(|| policies.snapshot())
+              }),
+              set_snapshot_raster_budget: Box::new(move |budget| {
+                let mut policies = policies_budget.lock().expect("runtime policies lock poisoned");
+                policies.set_snapshot_raster_budget_app(budget).any().then(|| policies.snapshot())
+              }),
             }),
           );
           flux::link::set_own_scheme(&ctx, own);
@@ -1678,6 +1697,7 @@ fn ui_thread(
       let visible = window_visible_build.get();
       flux::gui::events::forward(&engine.exec_handle(), &AlloyEvent::Visibility { visible }, 0.0);
       location_slot.set(None);
+      policies_slot.set(None);
       engine_generation.fetch_add(1, Ordering::Relaxed);
       #[cfg(feature = "go")]
       player_active.store(
@@ -1685,13 +1705,19 @@ fn ui_thread(
         Ordering::Relaxed,
       );
       *query_exec.lock().expect("query exec lock poisoned") = Some(engine.exec_handle());
-      // A new app starts clean: under the default policy, unheld. The
-      // previous app's choice and the hold it learned were its own.
-      {
-        let mut cadence = cadence.lock().expect("cadence policy lock poisoned");
-        cadence.set_app(None);
-        cadence.reset();
-      }
+      // A new app starts clean: every runtime policy at the runtime's
+      // default (the cadence hold unheld), the text rendering included. The
+      // previous app's choices and the hold it learned were its own. The
+      // policies in force go to the new engine's sticky cache here, on
+      // every build, so a late reader in core always finds them.
+      let snapshot = {
+        let mut policies = policies.lock().expect("runtime policies lock poisoned");
+        policies.clear_app();
+        policies.cadence.reset();
+        policies.snapshot()
+      };
+      platform.set_text_rendering(alloy::rendertree::text::glyphs::TextRendering::default());
+      plugins::app::emit_runtime_policies(&engine.exec_handle(), snapshot);
       alloy_cmd_tx.send(alloy::AlloyCommand::EmitInitEvents).ok();
       // The window icon and title follow the app like the sandbox and fonts
       // do: the installed manifest's icon and displayName, or the client's

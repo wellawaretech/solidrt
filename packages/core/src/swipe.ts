@@ -35,7 +35,7 @@ const OFF_AXIS_RATIO = Math.tan((SWIPE_ANGLE_TOLERANCE * Math.PI) / 180)
  * The direction a lift swipes in, or null: `finger` is the velocity in
  * window px/s, `travel` the window-px offset from the down. The least
  * travel and speed are the touch tuning for `pointerType` (default
- * "touch": the values `env.touch` reads; a mouse or pen keeps the fixed
+ * "touch": the values `runtimePolicies.touch` reads; a mouse or pen keeps the fixed
  * constants).
  */
 export function classifySwipe(finger: Velocity, travel: { dx: number; dy: number }, directions: readonly SwipeDirection[] = SWIPE_DIRECTIONS, pointerType: string = "touch"): SwipeDirection | null {

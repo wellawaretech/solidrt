@@ -176,7 +176,7 @@ the hold costs them only the boundary rounding, and the TV's own fluency
 hunt established that a saturated queue's regularity beats its frame rate
 ([frame-pacing-fluency](../done/frame-pacing-fluency.md)). The default is
 one match arm in lattice, and it is the first thing the policy registry
-([runtime-policy-registry](../backlog/runtime-policy-registry.md)) makes
+([runtime-policy-registry](../done/runtime-policy-registry.md)) makes
 app-overridable. This decision is the user's; see Open questions.
 
 Until the registry exists, the developer override is an environment
@@ -274,7 +274,7 @@ Each run's numbers go into Findings as they are taken.
   auto-pipelining), which is what would make the hold a good default on
   desktop clients. Filed as a follow-on once the sequential hold has
   numbers.
-- The app-facing policy surface: [runtime-policy-registry](../backlog/runtime-policy-registry.md).
+- The app-facing policy surface: [runtime-policy-registry](../done/runtime-policy-registry.md).
   The env override is the placeholder.
 - Presentation feedback per platform: [presentation-feedback](../backlog/presentation-feedback.md).
   The hold's grid and the count's grid are the estimator's; feedback would

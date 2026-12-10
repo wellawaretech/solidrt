@@ -106,7 +106,8 @@ impl Drop for SessionGuard<'_> {
 /// round trip through the UI thread: the stats snapshot the draw loop
 /// publishes, the live engine's exec handle (refreshed on each engine build),
 /// a sender on the outbound channel for replies produced on the JS thread,
-/// and the location the app reports (plugins::dev::LocationSlot).
+/// the location the app reports (plugins::dev::LocationSlot) and the
+/// runtime policies its core reports (plugins::dev::PoliciesSlot).
 #[derive(Clone)]
 pub struct QueryHandles {
   pub stats: Arc<Mutex<crate::stats::StatsSnapshot>>,
@@ -114,6 +115,7 @@ pub struct QueryHandles {
   pub exec: Arc<Mutex<Option<flux::ExecHandle>>>,
   pub outbound_tx: UnboundedSender<String>,
   pub location: crate::plugins::dev::LocationSlot,
+  pub policies: crate::plugins::dev::PoliciesSlot,
   /// The capabilities the runtime's own modules add beyond flux's (see
   /// `Modules`), reported beside them.
   pub modules: Vec<&'static str>,
@@ -140,6 +142,7 @@ const QUERY_KINDS: &[&str] = &[
   "link",
   "wake",
   "location",
+  "policies",
   "dialog",
   "dialog_answer",
   "availability",
@@ -1332,6 +1335,18 @@ async fn try_serve(
                 // JS-thread round trip; null when the app reported none.
                 let reply = serde_json::json!({"type": "result", "id": id, "data": {"location": queries.location.get()}})
                   .to_string();
+                let _ = client.send(tokio_websockets::Message::text(reply)).await;
+              }
+              Some("policies") => {
+                // The runtime policies core reported through
+                // reportRuntimePolicies (sol:dev), a plain value shared with
+                // the engine loop like the location; null when none came,
+                // or when the report is not JSON (core always sends JSON).
+                let policies = queries
+                  .policies
+                  .get()
+                  .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+                let reply = serde_json::json!({"type": "result", "id": id, "data": {"policies": policies}}).to_string();
                 let _ = client.send(tokio_websockets::Message::text(reply)).await;
               }
               Some("debug_list") => {

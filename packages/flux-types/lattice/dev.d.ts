@@ -56,4 +56,14 @@ declare module "sol:dev" {
    * only dev clients ever read it.
    */
   export function reportLocation(location: string | null): void
+  /**
+   * Report the runtime policies in force, for tooling: core's
+   * `runtimePolicies` record as JSON text, called again on every change.
+   * JSON has no Infinity, so a snapshot raster budget of no budget travels
+   * as the string "Infinity". The runtime stores the text and never
+   * interprets it. What `GET /__control__/policies` and the get_policies
+   * MCP tool read; core calls it, an app never needs to. null withdraws it.
+   * Callable in every build, but only dev clients ever read it.
+   */
+  export function reportRuntimePolicies(json: string | null): void
 }

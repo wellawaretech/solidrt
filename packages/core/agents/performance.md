@@ -133,13 +133,15 @@ Rules, in order of leverage:
    what makes a zoom expensive. Snapshots under one ancestor scale cross
    and rest together, so the runtime spreads their re-rasters over frames:
    each frame re-rasters at least one, and as many as fit a small time
-   budget (4 ms), the most stretched first; the others stay stretched and
-   follow in the next frames, so a tile can be soft for a few frames after
-   a fast zoom (get_stats' snapshotsDeferred counts them). A first raster
-   and a raster for changed content are never deferred. One re-raster per
-   frame happens whatever it costs, so a zoom over many tiles that each
-   take longer than a frame to raster runs below the display rate while
-   they are re-made.
+   budget (4 ms; `setSnapshotRasterBudget(ms | null)` changes it: `0` is
+   one per frame, `Infinity` no budget, `null` the 4 ms again, see
+   agents/runtime-policies.md), the most stretched first; the others stay
+   stretched and follow in the next frames, so a tile can be soft for a few
+   frames after a fast zoom (get_stats' snapshotsDeferred counts them). A
+   first raster and a raster for changed content are never deferred. One
+   re-raster per frame happens whatever it costs, so a zoom over many tiles
+   that each take longer than a frame to raster runs below the display rate
+   while they are re-made.
    A relayout that only moves a boundary (a sibling above it grew, an item
    inserted above a list of boundary cards) keeps its cache: it is reused
    at the new place (a snapshot re-rasters once if the move rounds its box
@@ -444,10 +446,35 @@ default; a client with a mouse does not.
 - Choose the policy when the app knows itself: `setCadenceHold("off")` for
   interactive gameplay that makes the refresh rate, `"auto"` or a fixed
   number of refreshes for continuous motion (a cutscene, a video),
-  `"default"` to hand the choice back. A game sets `"off"` when gameplay
-  starts and `"default"` back on its menu. The choice survives input device
-  changes and ends with the app: a reload starts at the default.
-- `cadenceHold()` reads the policy in force and the hold, reactively: for a
-  debug HUD, or to lower a phase's work when the hold rises.
+  `null` to hand the choice back. A game sets `"off"` when gameplay
+  starts and `null` back on its menu. The choice survives input device
+  changes and ends with the app: a reload starts at the runtime's default.
+  Anything else throws a TypeError naming the accepted values.
+- `cadenceHold()` reads the policy in force, the hold and its `source`
+  (`"runtime"`, `"app"` or `"env"`), reactively: for a debug HUD, or to
+  lower a phase's work when the hold rises.
 - `SOLIDRT_CADENCE_HOLD` (`sol android --env SOLIDRT_CADENCE_HOLD=off`)
-  overrides the app's choice for a measurement.
+  overrides the app's choice for a measurement: it wins, and an app call
+  under it logs and waits.
+
+## Frame pacing
+
+Frame pacing is when a finished frame is released. `"vsyncLocked"`
+phase-locks the release to the display vsync: the least input-to-glass
+latency, and an occasional dropped latch. `"swapPaced"` releases at present
+return: metronomic, one to two frames more input latency. The runtime
+picks from the touch fact (`inputDevices.touch`): `"vsyncLocked"` with
+touch, `"swapPaced"` without. Where the platform has no vsync source (every
+platform but Android today) both release at the swap; the read still
+reports the mode in force.
+
+- Override it when the app knows its input better than the device class
+  does: a drawing app on a touchless screen with a stylus asks
+  `setFramePacing("vsyncLocked")` while the stylus is down and
+  `setFramePacing(null)` after, handing the choice back. The choice
+  applies at once, survives input device changes and ends with the app.
+- `framePacing()` reads `{ mode, source }` reactively, after the next
+  flush.
+- `SOLIDRT_FRAME_PACING` (`vsyncLocked` or `swapPaced`, e.g.
+  `sol android --env SOLIDRT_FRAME_PACING=swapPaced`) overrides the app's
+  choice for a measurement, as `SOLIDRT_CADENCE_HOLD` does.

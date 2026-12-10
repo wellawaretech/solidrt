@@ -230,7 +230,7 @@ in the core AGENTS.md index:
   running app (read back through `cadenceHold()` and `get_stats`).
 - D9 in `okf/design/frame-timing.md` says "down only on proof, unless
   forced" and the app's say; the cadence entry in
-  [runtime-policy-registry](../backlog/runtime-policy-registry.md) is
+  [runtime-policy-registry](../done/runtime-policy-registry.md) is
   updated; [cadence-hold-dvfs-lock-in](cadence-hold-dvfs-lock-in.md)
   moves to `done/`.
 

@@ -343,7 +343,9 @@ when exactly one client is connected.
   below the refresh rate (1 = no hold; a held interval is not a miss),
   which the client chooses from the app's frame work time where the
   policy is on (touch and remote-driven clients) and `SOLIDRT_CADENCE_HOLD`
-  (`off`, `auto`, or a number of refreshes) pins for a measurement;
+  (`off`, `auto`, or a number of refreshes) pins for a measurement, as
+  `SOLIDRT_FRAME_PACING` (`vsyncLocked` or `swapPaced`) pins the frame
+  pacing (`/policies` shows both in force, with `source: "env"`);
   `frameWorkMeanMs` / `frameWorkMaxMs` are that work time over the last
   second (frame signal to swap call plus GPU time), what the hold's
   step-down prediction reads; `videoLatched`, `videoSkipped` and
@@ -568,6 +570,18 @@ when exactly one client is connected.
   arrives (raw, on `onLink`) and answers `{ delivered }`, false when
   nothing listened. The way to open a screen directly, and to test link
   handling with no scheme registered anywhere.
+- `/policies` - the runtime policies in force in the running app (core's
+  `runtimePolicies`, MCP `get_policies`), each with its `source`
+  (`"runtime"`, `"platform"`, `"app"` or `"env"`): `{ policies: {
+  framePacing: { mode, source }, cadenceHold: { policy, hold, source },
+  snapshotRasterBudget: { ms, source }, touch: { tapSlop, panSlop,
+  doubleTapSlop, swipeMinDistance, swipeMinVelocity, source },
+  textRendering: { coverage, gamma, contrast, darken, hint, source } } |
+  null }`. JSON has no Infinity, so a snapshot raster budget of no budget
+  reads as the string `"Infinity"` here. `policies` is null until the
+  app's core reported (an app without core reports nothing). Read it when
+  a frame feels wrong on one device class, or to confirm an app's
+  `setFramePacing` / `setCadenceHold` / `setSnapshotRasterBudget` landed.
 - `/wake` - POST `/wake?reason=<reason>&<key>=<value>...` delivers a wake
   the way the OS pokes an app while its window runs (MCP `send_wake`): the
   app's background entry (`solidrt.background`) runs in a JavaScript

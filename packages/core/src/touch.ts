@@ -2,9 +2,9 @@
 // finger may wander and still tap, how far it travels before a pan takes
 // it, how fast a flick must be to swipe. One place for the values, the
 // per-pointer-type choice, the app's override and the read-back
-// (`env.touch`), so the six recognizer sites (gesture.ts, pan.ts,
-// transform.ts, double-tap.ts, swipe.ts and the pointer feed through
-// them) never hold a constant of their own.
+// (`runtimePolicies.touch`, `touch()`), so the six recognizer sites
+// (gesture.ts, pan.ts, transform.ts, double-tap.ts, swipe.ts and the
+// pointer feed through them) never hold a constant of their own.
 //
 // Every value is in logical points (and points per second): the unit the
 // pointer events report. A logical point is the platform's own unit (an
@@ -24,6 +24,7 @@
 // variables, so the signal starts from the values in effect.
 
 import { createSignal, runWithOwner } from "@solidjs/signals"
+import type { PolicySource } from "./policy"
 
 // Finger travel in logical points that turns a held or tapped pointer
 // into a move: a long-press past it never fires, a tap past it is not
@@ -68,10 +69,11 @@ export interface TouchMetrics {
   swipeMinVelocity: number
   /**
    * Where the values come from: "platform" (the OS publishes its own),
-   * "fallback" (it publishes nothing; the constants in logical points
-   * apply) or "app" (setTouch overrides at least one field).
+   * "runtime" (it publishes nothing; the runtime's own fallback constants
+   * in logical points apply) or "app" (setTouch overrides at least one
+   * field).
    */
-  source: "platform" | "fallback" | "app"
+  source: Exclude<PolicySource, "env">
 }
 
 /** One threshold of the touch tuning, by its field name. */
@@ -99,14 +101,16 @@ let touchAccessor: (() => TouchMetrics) | undefined
 let writeTouch: ((m: TouchMetrics) => void) | undefined
 
 function inEffect(): TouchMetrics {
-  let source: TouchMetrics["source"] = appValues ? "app" : platformValues ? "platform" : "fallback"
+  let source: TouchMetrics["source"] = appValues ? "app" : platformValues ? "platform" : "runtime"
   return Object.freeze({ ...(platformValues ?? fallback), ...appValues, source })
 }
 
 function ensureTouchState() {
   if (touchAccessor) return
   runWithOwner(null, () => {
-    let [metrics, setMetrics] = createSignal<TouchMetrics>(inEffect())
+    // ownedWrite: a setter is a call from wherever the app is (a component
+    // body included), like every other policy setter.
+    let [metrics, setMetrics] = createSignal<TouchMetrics>(inEffect(), { ownedWrite: true })
     touchAccessor = metrics
     writeTouch = setMetrics
   })

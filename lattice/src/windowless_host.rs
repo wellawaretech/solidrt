@@ -184,8 +184,9 @@ pub(crate) fn run_engine(
     .module("sol:events", plugins::events::SolEventsModule)
     .module("sol:app", plugins::app::SolAppModule)
     .userdata(flux::ProcessArgs(run.args.clone()));
-  // exit() ends the run; background() and the cadence hold mean nothing
-  // without a window.
+  // exit() ends the run; background() and the runtime policies (the frame
+  // pacing, the cadence hold, the snapshot raster budget) mean nothing
+  // without a window: their setters validate and do nothing.
   let builder = {
     let (exited, interrupt) = (exited.clone(), interrupt.clone());
     builder.plugin(move |ctx| {
@@ -198,8 +199,10 @@ pub(crate) fn run_engine(
             interrupt.store(true, Ordering::Relaxed);
           }),
           background: Box::new(|| {}),
-          set_cadence_hold: Box::new(|_| {}),
+          set_cadence_hold: Box::new(|_| None),
           reset_cadence_hold: Box::new(|| {}),
+          set_frame_pacing: Box::new(|_| None),
+          set_snapshot_raster_budget: Box::new(|_| None),
         }),
       );
     })

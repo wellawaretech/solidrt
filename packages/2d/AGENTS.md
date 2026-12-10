@@ -428,10 +428,11 @@ fires for every button; ours, like DOM's, for the primary alone): `onTap`
 fires after the up when a PRIMARY-button press (a right click walks its
 down and up with `button` 2 but never taps, like core's press; read
 `button` on the down to act on it) released on the target it pressed
-within core's tap slop (`pastSlop`: `env.touch.tapSlop` for a finger),
-was the only pointer down for its whole press (a pinch never taps), and
-kept its pointer in core's arena: a press with an `onTap` listener on
-its walk claims the pointer on the down as core's `createTap` does, so
+within core's tap slop (`pastSlop`: `runtimePolicies.touch.tapSlop` for
+a finger), was the only pointer down for its whole press (a pinch never
+taps), and kept its pointer in core's arena: a press with an `onTap`
+listener on its walk claims the pointer on the down as core's
+`createTap` does, so
 a pan that steals it (a scroller around the view, the camera's
 transform, a long-press) drops the tap, and a pending double-tap holds
 it (under a camera the transform steals at the 8 pt pan slop, so the

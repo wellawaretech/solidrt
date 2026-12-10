@@ -4,7 +4,7 @@
 // tests, for the options; nothing here waits on time.
 
 import { test, expect } from "@solidrt/test"
-import { env, flush, pointsPerMm, setTouch, touch } from "@solidrt/core"
+import { env, flush, pointsPerMm, runtimePolicies, setTouch, touch } from "@solidrt/core"
 import { pastSlop } from "../src/gesture.ts"
 import type { PointerEvent } from "../src/types"
 
@@ -15,13 +15,13 @@ let ev = (pointerType: string, x: number, y: number): PointerEvent =>
 let down = { clientX: 0, clientY: 0 }
 
 test("the fallback: no platform values, no density", () => {
-  expect(touch().source).toBe("fallback")
+  expect(touch().source).toBe("runtime")
   expect(touch().tapSlop).toBe(10)
   expect(touch().panSlop).toBe(8)
   expect(touch().doubleTapSlop).toBe(100)
   expect(touch().swipeMinDistance).toBe(24)
   expect(touch().swipeMinVelocity).toBe(300)
-  expect(env.touch.tapSlop).toBe(10)
+  expect(runtimePolicies.touch.tapSlop).toBe(10)
   expect(pointsPerMm()).toBe(null)
   expect(env.pointsPerMm).toBe(null)
 })
@@ -38,7 +38,7 @@ test("setTouch overrides, merges, reads back and resets", () => {
   setTouch(null)
   flush()
   expect(touch().tapSlop).toBe(10)
-  expect(touch().source).toBe("fallback")
+  expect(touch().source).toBe("runtime")
 })
 
 test("setTouch validates", () => {
@@ -47,7 +47,7 @@ test("setTouch validates", () => {
   expect(() => setTouch({ tapSlop: Number.NaN })).toThrow("tapSlop")
   expect(() => setTouch({ source: "app" } as never)).toThrow("unknown field")
   expect(() => setTouch({ slop: 4 } as never)).toThrow("unknown field")
-  expect(touch().source).toBe("fallback")
+  expect(touch().source).toBe("runtime")
 })
 
 test("touch reads the tuning, a mouse or pen keeps the constant", () => {

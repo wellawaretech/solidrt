@@ -42,6 +42,8 @@ Make the lowest layers explicit, and always leave the app a way to get full cont
 
 API input validation: throw in dev, ignore-with-warning in prod. No runtime dev/prod signal exists yet (see `okf/backlog/dev-prod-validation-policy.md`), and everything running today is dev, so validation sites just throw.
 
+A runtime policy (a behaviour the runtime picks for the app from a device fact or a heuristic, and that the app reasons about: frame pacing, the cadence hold) ships on the runtime-policy convention and joins `runtimePolicies` in @solidrt/core: a reactive reader whose state carries `source`, a setter where `null` hands the choice back, a TypeError naming the accepted values, lattice owning the layers of a native one (`lattice/src/policy.rs`); see packages/core/agents/runtime-policies.md.
+
 # Dependencies
 Every Rust dependency requirement is an exact `=x.y.z` pin, in the workspace
 table and in every member manifest. Cargo.lock does not hold a version still on

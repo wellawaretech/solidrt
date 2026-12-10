@@ -24,8 +24,9 @@ function inked(pixels: { width: number; height: number; data: Uint8Array }): num
 }
 
 test("a default policy reads back resolved for the display", async () => {
-  setTextRendering({ darken: null, hint: null })
+  setTextRendering(null)
   let policy = textRendering()
+  expect(policy.source).toBe("runtime")
   expect(policy.coverage).toBe("directWrite")
   expect(policy.darken).toBe(0)
   expect(policy.hint).toBe(env.displayScale < LOW_DPI_SCALE ? "light" : false)
@@ -34,12 +35,12 @@ test("a default policy reads back resolved for the display", async () => {
 test("a setting reads back as set and a round trip changes nothing", async () => {
   setTextRendering({ coverage: "linearLight", gamma: GAMMA, darken: DARKEN, hint: "full" })
   let set = textRendering()
-  expect(set).toEqual({ coverage: "linearLight", gamma: GAMMA, contrast: set.contrast, darken: DARKEN, hint: "full" })
+  expect(set).toEqual({ coverage: "linearLight", gamma: GAMMA, contrast: set.contrast, darken: DARKEN, hint: "full", source: "app" })
   setTextRendering(set)
   expect(textRendering()).toEqual(set)
   setTextRendering({ hint: false })
   expect(textRendering().hint).toBe(false)
-  setTextRendering({ coverage: "directWrite", gamma: set.gamma, darken: null, hint: null })
+  setTextRendering(null)
 })
 
 test("text draws under every hinting mode", async app => {
@@ -55,5 +56,5 @@ test("text draws under every hinting mode", async app => {
     expect(textRendering().hint).toBe(hint)
     expect(inked(text.pixels())).toBeGreaterThan(0)
   }
-  setTextRendering({ hint: null })
+  setTextRendering(null)
 })

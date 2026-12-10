@@ -337,8 +337,16 @@ alloy's `InputDevices` fact ([frame-pacing-fluency]). Facts in alloy,
 policy in lattice; alloy never keys behavior on a device. SwapPaced needs a
 swap that blocks; where the driver's does not (macOS) ore makes it block
 on the display link rather than changing the policy (the macOS paragraph
-above). The policy is implicit today; making it enumerable and
-app-overridable is [runtime-policy-registry].
+above). The touch fact picks only the runtime default: the policy is a
+runtime policy ([runtime-policy-registry]), enumerable and app-overridable.
+The app's choice goes over the default (`setFramePacing("vsyncLocked" |
+"swapPaced" | null)` in core, over `sol:app`; `null` hands it back) and
+ends with the app; `SOLIDRT_FRAME_PACING=vsyncLocked|swapPaced` goes over
+both, for measurements. `framePacing()` reads `{ mode, source }` from the
+sticky `runtimePolicies` event lattice emits. Lattice's
+`policy::RuntimePolicies` (`lattice/src/policy.rs`) keeps the three layers
+in a `policy::Layered` and sends `AlloyCommand::SetFramePacing` only when
+the mode in force changes.
 
 ### D5. Suspension: skip for animation, live through for timers
 
@@ -457,20 +465,22 @@ frame at half rate on the Pixel (6.7 ms of delay plus the margin leave
 no longer counts the delay.
 
 The policy is lattice's, in three layers (`lattice/src/cadence.rs`,
-`CadencePolicy`); alloy is told the policy in force
+`CadencePolicy`, over `policy::Layered`); alloy is told the policy in force
 (`AlloyCommand::SetCadenceHold`: Off, Auto with a maximum slot length,
 Fixed) and carries it out. The runtime default is chosen from the
 input-modality fact beside the pacing policy: Auto where fluency beats
 frame rate, touch clients and clients with neither touch nor mouse; Off
 where a mouse is present, because a pointer-driven client pipelines and
 a sequential hold costs it more than the boundary rounding. The app's
-choice goes over it (`setCadenceHold("off" | "auto" | n | "default")` in
-core, over `sol:app`): it applies at once, starting unheld, survives an
-input device change, and ends with the app (lattice clears it and resets
-the hold for every new engine). `SOLIDRT_CADENCE_HOLD=off|auto|<k>` goes
-over both, for measurements. The app reads the policy in force and the
-hold through `cadenceHold()` (the sticky `cadenceHold` event,
-`AlloyEvent::CadenceHold`). The maximum is 50 ms, lattice's (no hold slower than 20
+choice goes over it (`setCadenceHold("off" | "auto" | n | null)` in
+core, over `sol:app`; `null` hands it back): it applies at once, starting
+unheld, survives an input device change, and ends with the app (lattice
+clears it and resets the hold for every new engine).
+`SOLIDRT_CADENCE_HOLD=off|auto|<k>` goes over both, for measurements. The
+app reads the policy in force and the hold through `cadenceHold()` (the
+sticky `cadenceHold` event, `AlloyEvent::CadenceHold`), and who chose it
+(`source`: runtime, app or env) from lattice's sticky `runtimePolicies`
+event beside it. The maximum is 50 ms, lattice's (no hold slower than 20
 fps; a workload that needs more is held at the maximum and its longer
 intervals are misses, Swappy's rule; dropping to unheld beyond it flapped
 on a workload sitting on the maximum). The expected interval for the miss
@@ -578,7 +588,7 @@ Open: listed above.
 [android-frame-gpu-time-from-egl-timestamps]: ../done/android-frame-gpu-time-from-egl-timestamps.md
 [adaptive-present-fence-depth]: ../backlog/adaptive-present-fence-depth.md
 [angle-present-fence-pacing]: ../backlog/angle-present-fence-pacing.md
-[runtime-policy-registry]: ../backlog/runtime-policy-registry.md
+[runtime-policy-registry]: ../done/runtime-policy-registry.md
 [video-playback]: ../backlog/video-playback.md
 [frame-signal-refresh-count]: ../done/frame-signal-refresh-count.md
 [cadence-hold]: ../done/cadence-hold.md

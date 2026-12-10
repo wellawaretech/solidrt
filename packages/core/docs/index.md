@@ -157,6 +157,15 @@ Window-shaped values are reactive too: `windowSize()`, `safeArea()`,
 The touch tuning of the gesture recognizers is `touch()`. Refer to
 [Input](/core/input/#logical-points).
 
+The runtime selects some behaviors for the app: the frame pacing, the
+cadence hold, the snapshot raster budget, the touch tuning and the text
+rendering. These are the runtime policies. `runtimePolicies` lists them.
+Each policy has a reader and a setter. The reader gives the value in force
+and its `source`. The `source` tells who selected the value: the runtime,
+the platform, the app or an environment variable. To return the choice to
+the runtime, call the setter with `null`. The package file
+`agents/runtime-policies.md` gives more data.
+
 Device access follows the same reactive shape, as `create*` primitives
 imported from Core subpaths rather than an imperative API:
 
