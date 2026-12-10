@@ -247,9 +247,15 @@ type OriginX = number | Pct | "left" | "center" | "right"
 type OriginY = number | Pct | "top" | "center" | "bottom"
 
 export interface TransformProps {
+  // Rotation about the origin, in radians, clockwise on screen (y points
+  // down). CSS `rotate: 10deg` is `rotate={10 * Math.PI / 180}`.
   rotate?: number
+  // Uniform scale about the origin. Multiplies `scaleX` and `scaleY`: the
+  // effective factors are `scale * scaleX` and `scale * scaleY`, so a
+  // `scaleX={-1}` mirror survives a `scale` press or transition. Default 1.
   scale?: number
-  // Per-axis scale; overrides `scale` on that axis (e.g. scaleX for a flip).
+  // Per-axis scale about the origin; multiplies `scale` on that axis (CSS
+  // `scale: a b`). A flip is `scaleX={-1}`. Default 1.
   scaleX?: number
   scaleY?: number
   // 3D rotation about the horizontal axis, in radians (a top/bottom tilt). Like
@@ -259,16 +265,33 @@ export interface TransformProps {
   // real flip only with `perspective` set; on its own it is an orthographic
   // squash (like scaleX).
   rotateY?: number
-  // Perspective viewing distance in pixels (CSS `perspective`). Enables the 3D
-  // depth for rotateY; larger values give a shallower effect.
+  // Perspective viewing distance in pixels: the `perspective()` function of
+  // this element's own transform, applied around its origin. Set it on the
+  // element that rotates. It is not CSS's `perspective` property: on a parent
+  // it gives the children no depth and no shared vanishing point. Larger
+  // values give a shallower effect.
   perspective?: number
   // Subtree translation in pixels, composited post-layout (no re-record, no
   // layout). Unlike the draw primitives' detached-only x/y, these exist on
-  // layout views too - the drag/thumb idiom animates them freely.
+  // layout views too - the drag/thumb idiom animates them freely. CSS
+  // `translate: a b` is `x={a} y={b}`.
   x?: number
   y?: number
   originX?: OriginX
   originY?: OriginY
+  // The frame the other transform props work in: an affine 2D matrix as the
+  // SVG/CSS `matrix(a, b, c, d, e, f)` sextet, `x' = a*x + c*y + e`,
+  // `y' = b*x + d*y + f`. Composed OUTERMOST and not origin-relative: it means
+  // what it says in the box's own coordinates (top-left at 0,0), like SVG's
+  // `transform` on a `<g>`, and `rotate`, `scale`, `x`/`y` and the origin
+  // all apply inside it. A parseSvg group's matrix or a pinch composed in box
+  // coordinates goes here as is; a `rotate` inside an anisotropic or skewed
+  // frame deforms with the frame (wrap a `<d-view transform={m}>` around a
+  // `<d-view rotate={r}>` for a rigid spin in the parent's space). Exactly
+  // six finite numbers; null clears it to identity; anything else throws.
+  // Not animatable (not a `TransitionPropName`): it is a base, animate the
+  // scalar props inside it.
+  transform?: [number, number, number, number, number, number]
   // Group opacity in 0..1: children are composited together, then faded as a
   // whole (CSS `opacity`). Does not affect hit testing. Costs a compositing
   // layer (save_layer around the subtree) while below 1, except on a

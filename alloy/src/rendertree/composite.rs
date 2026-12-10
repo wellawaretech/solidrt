@@ -365,23 +365,25 @@ pub(super) fn snapped_own(element: &Element, size: Size, slot_grid: &grid::GridM
   }
 }
 
-// A non-boundary view's own_matrix: its `translate` rounded as a movement
+// A non-boundary view's own_matrix: its translate rounded as a movement
 // (grid::snap_move) against `slot_grid`, and nothing else. The view's
 // children then keep their fractions whatever the translate is, so each
 // one's rounding at the draw stays where it was and a translated group
-// moves rigidly, by whole device pixels. The translate is the last op of
-// the chain, applied in the slot frame (View::compose_user), so rounding
-// it there is exact, with or without a scale in the chain. Left as it is
-// where the chain through the matrix is not axis-aligned (a rotated view
-// does not step) or does not round.
+// moves rigidly, by whole device pixels. The movement is measured where it
+// lands, in the slot frame: the translate itself without a `transform`
+// (then the last op of the chain), the translate through the frame's
+// linear part with one (View::slot_translate); the frame's own offset
+// (e, f) is placement, not movement, and stays as written. Left as it is
+// where the chain through the matrix is not axis-aligned (a rotated view,
+// a rotating or mirroring frame) or does not round.
 fn moved_own(element: &Element, size: Size, slot_grid: &grid::GridMap) -> Option<Matrix> {
   let ElementKind::View(view) = &element.kind else { return None };
   let own = view.box_matrix(size);
   if !grid::rounds(&grid::through(slot_grid, &own)) {
     return Some(own);
   }
-  let translate = view.translate.unwrap_or_default();
-  let by = grid::snap_move(slot_grid, translate) - translate;
+  let moved = view.slot_translate();
+  let by = grid::snap_move(slot_grid, moved) - moved;
   if by == Vector::zero() {
     return Some(own);
   }

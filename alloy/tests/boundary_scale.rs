@@ -318,10 +318,7 @@ fn boundary(tree: &mut RenderTree, id: u64) {
 // The container's scale as an app writes it: a Compose damage, no track.
 fn write_scale(tree: &mut RenderTree, scale: f32) {
   tree.edit(CONTAINER, |el| match &mut el.kind {
-    ElementKind::View(v) => {
-      v.set_scale_x(Some(scale));
-      v.set_scale_y(Some(scale))
-    }
+    ElementKind::View(v) => v.set_scale(Some(scale)),
     _ => panic!("the container is a view"),
   });
 }
@@ -347,7 +344,7 @@ fn rounding(snap_off: bool) -> &'static str {
 
 fn container_scale(tree: &RenderTree) -> f32 {
   match &tree.try_node(CONTAINER).expect("the container is in the tree").kind {
-    ElementKind::View(v) => v.scale_x.unwrap_or(1.0),
+    ElementKind::View(v) => v.scale.unwrap_or(1.0),
     _ => panic!("the container is a view"),
   }
 }
@@ -1017,10 +1014,7 @@ fn raster_states(tree: &RenderTree, ids: &[u64]) -> Vec<Option<(f32, bool)>> {
 // A tile boundary's own scale, written as an app writes it.
 fn write_own_scale(tree: &mut RenderTree, id: u64, scale: f32) {
   tree.edit(id, |el| match &mut el.kind {
-    ElementKind::View(v) => {
-      v.set_scale_x(Some(scale));
-      v.set_scale_y(Some(scale))
-    }
+    ElementKind::View(v) => v.set_scale(Some(scale)),
     _ => panic!("a tile boundary is a view"),
   });
 }

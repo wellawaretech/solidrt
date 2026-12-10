@@ -905,7 +905,7 @@ fn null_resets_props_to_defaults() {
   assert_eq!(apply_el(&mut el, "scale", PropValue::Null), Ok(Damage::Compose));
   apply_el(&mut el, "rotate", PropValue::Null).expect("null resets rotate");
   let ElementKind::View(v) = &el.kind else { panic!("view kind") };
-  assert_eq!((v.scale_x, v.scale_y, v.rotate), (None, None, None));
+  assert_eq!((v.scale, v.scale_x, v.scale_y, v.rotate), (None, None, None, None));
 
   // Detached geometry resets to unset - w back to "fill the inherited box",
   // which no concrete number could express.
@@ -1336,4 +1336,44 @@ fn font_size_must_be_positive() {
     assert!(apply(kind, "fontSize", num(12.0)).is_ok(), "{kind}");
     assert!(apply(kind, "fontSize", PropValue::Null).is_ok(), "{kind}");
   }
+}
+
+#[test]
+fn scale_is_its_own_field() {
+  // `scale` multiplies the axes at compose time; it no longer writes them.
+  let mut el = Element::from_kind("view").expect("known kind");
+  apply_el(&mut el, "scale", num(2.0)).expect("scale applies");
+  apply_el(&mut el, "scaleX", num(-1.0)).expect("scaleX applies");
+  let ElementKind::View(v) = &el.kind else { panic!("view kind") };
+  assert_eq!((v.scale, v.scale_x, v.scale_y), (Some(2.0), Some(-1.0), None));
+}
+
+#[test]
+fn transform_takes_six_finite_numbers() {
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  let six = |v: [f64; 6]| PropValue::List(v.iter().map(|n| num(*n)).collect());
+  let mut el = Element::from_kind("view").expect("known kind");
+  assert_eq!(apply_el(&mut el, "transform", six([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])), Ok(Damage::Compose));
+  let ElementKind::View(v) = &el.kind else { panic!("view kind") };
+  assert_eq!(v.transform, Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+  // Reads back as set.
+  assert!(read_jsx(&el)
+    .iter()
+    .any(|(n, v)| *n == "transform" && matches!(v, ReadValue::Nums(m) if *m == vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0])));
+  // A d-view takes the same path.
+  assert_eq!(apply("d-view", "transform", six([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])), Ok(Damage::Compose));
+  // Rejections name the problem.
+  let five = PropValue::List((0..5).map(|i| num(f64::from(i))).collect());
+  let err = apply("view", "transform", five).expect_err("five entries");
+  assert!(err.contains("exactly") && err.contains("5 entries"), "{err}");
+  let err = apply("view", "transform", text("matrix(1,0,0,1,0,0)")).expect_err("a string");
+  assert!(err.contains("list"), "{err}");
+  let err = apply("view", "transform", six([1.0, 0.0, 0.0, 1.0, f64::NAN, 0.0])).expect_err("NaN");
+  assert!(err.contains("finite"), "{err}");
+  let err = apply("view", "transform", six([1.0, 0.0, 0.0, 1.0, f64::INFINITY, 0.0])).expect_err("inf");
+  assert!(err.contains("finite"), "{err}");
+  // Null clears to identity (unset).
+  assert_eq!(apply_el(&mut el, "transform", PropValue::Null), Ok(Damage::Compose));
+  let ElementKind::View(v) = &el.kind else { panic!("view kind") };
+  assert_eq!(v.transform, None);
 }

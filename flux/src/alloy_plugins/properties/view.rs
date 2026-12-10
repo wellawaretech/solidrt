@@ -12,13 +12,7 @@ use alloy::NodeShader;
 pub fn apply(view: &mut View, name: &str, value: &PropValue) -> Result<Option<Damage>, String> {
   Ok(Some(match name {
     "rotate" => view.set_rotate(opt_f32(value, "rotate")?),
-    "scale" => {
-      // Uniform scale is a JS convenience; the rendertree is per-axis, so fan
-      // it out to both. Last write wins if scale and scaleX/scaleY are mixed.
-      let v = opt_f32(value, "scale")?;
-      view.set_scale_x(v);
-      view.set_scale_y(v)
-    }
+    "scale" => view.set_scale(opt_f32(value, "scale")?),
     "scaleX" => view.set_scale_x(opt_f32(value, "scaleX")?),
     "scaleY" => view.set_scale_y(opt_f32(value, "scaleY")?),
     "rotateX" => view.set_rotate_x(opt_f32(value, "rotateX")?),
@@ -28,6 +22,7 @@ pub fn apply(view: &mut View, name: &str, value: &PropValue) -> Result<Option<Da
     "y" => view.set_y(opt_f32(value, "y")?),
     "originX" => view.set_origin_x(decode_origin_axis(value)?),
     "originY" => view.set_origin_y(decode_origin_axis(value)?),
+    "transform" => view.set_transform(decode_transform(value)?),
     "opacity" => view.set_opacity(opt_f32(value, "opacity")?),
     "scrollX" => view.set_scroll_x(opt_f32(value, "scrollX")?),
     "scrollY" => view.set_scroll_y(opt_f32(value, "scrollY")?),
@@ -84,6 +79,33 @@ fn decode_shader(value: &PropValue) -> Result<Option<NodeShader>, String> {
     Some(v) => v.as_bool().ok_or_else(|| format!("shader.previous must be a boolean, got {}", describe(v)))?,
   };
   Ok(Some(NodeShader { program, params, textures, outset, previous }))
+}
+
+// The number of entries of a `transform` sextet: SVG/CSS matrix(a, b, c, d, e, f).
+const TRANSFORM_ENTRIES: usize = 6;
+
+// `transform`: a [a, b, c, d, e, f] list of finite numbers (SVG/CSS matrix()
+// order), the frame the view's other transform props work in. Null clears it
+// to identity; a wrong length, a non-number or a non-finite entry is an
+// error (the validation policy: throw in dev).
+fn decode_transform(value: &PropValue) -> Result<Option<[f32; TRANSFORM_ENTRIES]>, String> {
+  if value.is_null() {
+    return Ok(None);
+  }
+  let list =
+    value.as_list().ok_or_else(|| format!("transform must be a [a, b, c, d, e, f] list, got {}", describe(value)))?;
+  if list.len() != TRANSFORM_ENTRIES {
+    return Err(format!("transform must have exactly [a, b, c, d, e, f], got {} entries", list.len()));
+  }
+  let mut m = [0.0; TRANSFORM_ENTRIES];
+  for (slot, entry) in m.iter_mut().zip(list) {
+    let v = f32_of(entry, "transform entry")?;
+    if !v.is_finite() {
+      return Err(format!("transform entries must be finite numbers, got {v}"));
+    }
+    *slot = v;
+  }
+  Ok(Some(m))
 }
 
 // One axis of the transform origin (originX / originY): a pixel number, a

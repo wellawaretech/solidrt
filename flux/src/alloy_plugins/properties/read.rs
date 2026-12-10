@@ -296,8 +296,8 @@ fn read_view(view: &View, out: &mut Vec<(&'static str, ReadValue)>) {
     }
   };
   num(out, "rotate", view.rotate);
-  // Written per axis (a uniform `scale` fans out on the way in), so read back
-  // per axis; scaleX == scaleY is the uniform case.
+  // Each as set: `scale` multiplies the axes at compose time.
+  num(out, "scale", view.scale);
   num(out, "scaleX", view.scale_x);
   num(out, "scaleY", view.scale_y);
   num(out, "rotateX", view.rotate_x);
@@ -323,6 +323,9 @@ fn read_view(view: &View, out: &mut Vec<(&'static str, ReadValue)>) {
   }
   if let Some(vb) = view.design_size {
     out.push(("designSize", ReadValue::Nums(vec![vb.width as f64, vb.height as f64])));
+  }
+  if let Some(m) = view.transform {
+    out.push(("transform", ReadValue::Nums(m.iter().map(|v| *v as f64).collect())));
   }
   if let Some(shader) = &view.shader {
     out.push(("shader", ReadValue::Int(shader.program as i64)));

@@ -304,6 +304,45 @@ fn child_boxes_are_placed_fractionally_and_rounded_at_the_draw() {
   assert!(close(at_1_5x.origin.y, 16.98 - 1.0), "{at_1_5x:?}");
 }
 
+// A translate under a `transform` is rounded where it lands: x = 10.3 under
+// a scale(2) frame moves the subtree by 21 device pixels at 1x, not by
+// 2 * round(10.3) = 20 and not by 20.6. Read off the child's window extent,
+// which the walk stamps through the parent's placed matrix.
+#[test]
+fn translate_under_a_transform_moves_by_whole_device_pixels() {
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  let mut v = View::default();
+  v.set_transform(Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+  tree.create_node(2, v.with_layout());
+  tree.create_node(3, Rectangle::default().with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  size(&mut tree, 2, 100.0, 100.0);
+  size(&mut tree, 3, 100.0, 100.0);
+  let alloy = headless();
+  let platform = PlatformContext::new(Vec::new());
+  platform.set_window_size(400.0, 300.0);
+  platform.set_display_scale(1.0);
+  let child_x = |tree: &mut RenderTree| {
+    paint_phase(&mut DisplayListBuilder::new(None), tree, &platform, &alloy);
+    match tree.node(3).last_extent.get() {
+      crate::rendertree::cull::Extent::Bounded(r) => r.origin.x,
+      other => panic!("expected a bounded extent, got {other:?}"),
+    }
+  };
+  let at_rest = child_x(&mut tree);
+  tree.edit(2, |e| {
+    let ElementKind::View(view) = &mut e.kind else { panic!("a view") };
+    view.set_x(Some(10.3))
+  });
+  let moved = child_x(&mut tree);
+  let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+  assert!(close(moved - at_rest, 21.0), "moved by {}", moved - at_rest);
+}
+
 const ZOOMER: u64 = 2;
 const SHAPE: u64 = 3;
 

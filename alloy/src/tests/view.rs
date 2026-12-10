@@ -131,12 +131,23 @@ fn none_resets_transform_props_to_unset() {
   v.set_scale_x(Some(2.0));
   v.set_scale_y(Some(2.0));
   v.set_rotate(Some(1.0));
+  v.set_scale(Some(3.0));
+  v.set_transform(Some([1.0, 0.0, 0.0, 1.0, 5.0, 5.0]));
   v.set_design_size(Some((100.0, 50.0)));
   assert!(v.needs_matrix());
   v.set_scale_x(None);
   v.set_scale_y(None);
   v.set_rotate(None);
+  v.set_scale(None);
+  v.set_transform(None);
   v.set_design_size(None);
+  // Each of the new matrix props alone takes the matrix path.
+  let mut scaled = View::default();
+  scaled.set_scale(Some(1.5));
+  assert!(scaled.needs_matrix());
+  let mut framed = View::default();
+  framed.set_transform(Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+  assert!(framed.needs_matrix());
   assert!(!v.needs_matrix());
 
   // x/y reset the translate component; the identity map comes back.
@@ -151,4 +162,73 @@ fn none_resets_transform_props_to_unset() {
   v.set_opacity(Some(0.5));
   v.set_opacity(None);
   assert_eq!(v.opacity, None);
+}
+
+#[test]
+fn scale_multiplies_the_axes_in_either_write_order() {
+  // `scale` is its own field, multiplied in at compose time: a mirror and a
+  // uniform factor compose whichever is written last.
+  let size = Size::new(100.0, 100.0);
+  let mut a = View::default();
+  a.set_scale(Some(2.0));
+  a.set_scale_x(Some(-1.0));
+  let mut b = View::default();
+  b.set_scale_x(Some(-1.0));
+  b.set_scale(Some(2.0));
+  for v in [&a, &b] {
+    let m = v.paint_matrix(size);
+    // About the center (50, 50): x mirrored and doubled, y doubled.
+    assert_eq!(map(&m, 50.0, 50.0), (50.0, 50.0));
+    assert_eq!(map(&m, 60.0, 60.0), (30.0, 70.0));
+  }
+}
+
+#[test]
+fn transform_is_the_outermost_step() {
+  // A d-view (origin at local (0,0)) with a translating frame and a quarter
+  // turn: rotate maps (10, 0) to (0, 10); the frame then moves it by
+  // (100, 50).
+  let mut el = Element::from_kind("d-view").expect("known kind");
+  let ElementKind::View(v) = &mut el.kind else { panic!("d-view must be a View") };
+  v.set_transform(Some([1.0, 0.0, 0.0, 1.0, 100.0, 50.0]));
+  v.set_rotate(Some(std::f32::consts::FRAC_PI_2));
+  let (x, y) = map(&v.paint_matrix(Size::new(800.0, 600.0)), 10.0, 0.0);
+  assert!((x - 100.0).abs() < 1e-3 && (y - 60.0).abs() < 1e-3, "got ({x}, {y})");
+}
+
+#[test]
+fn transform_is_not_origin_relative() {
+  // A laid-out view has a box center; the frame ignores it: scale(2) maps
+  // (10, 10) to (20, 20) whatever the box, and (0, 0) stays put.
+  let mut v = View::default();
+  v.set_transform(Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+  for size in [Size::new(200.0, 100.0), Size::new(40.0, 60.0)] {
+    let m = v.paint_matrix(size);
+    assert_eq!(map(&m, 0.0, 0.0), (0.0, 0.0));
+    assert_eq!(map(&m, 10.0, 10.0), (20.0, 20.0));
+  }
+  // Box and full matrix agree (no design-size fit here).
+  assert_eq!(map(&v.box_matrix(Size::new(200.0, 100.0)), 10.0, 10.0), (20.0, 20.0));
+}
+
+#[test]
+fn transform_sextet_is_svg_order() {
+  // matrix(a, b, c, d, e, f): x' = a x + c y + e, y' = b x + d y + f.
+  let mut v = View::default();
+  v.set_transform(Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+  // (1, 0) -> (1 + 5, 2 + 6); (0, 1) -> (3 + 5, 4 + 6).
+  let m = v.box_matrix(Size::new(10.0, 10.0));
+  assert_eq!(map(&m, 1.0, 0.0), (6.0, 8.0));
+  assert_eq!(map(&m, 0.0, 1.0), (8.0, 10.0));
+}
+
+#[test]
+fn scalar_props_work_inside_the_frame() {
+  // A translate under a frame moves in frame units: x = 10 under scale(2)
+  // moves the box by 20 in the slot frame.
+  let mut v = View::default();
+  v.set_transform(Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+  v.set_x(Some(10.0));
+  assert_eq!(map(&v.box_matrix(Size::new(100.0, 100.0)), 0.0, 0.0), (20.0, 0.0));
+  assert_eq!(v.slot_translate(), crate::rendertree::Vector::new(20.0, 0.0));
 }

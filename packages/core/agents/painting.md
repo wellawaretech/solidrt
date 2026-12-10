@@ -75,6 +75,15 @@ no matter how complex the effect, which is why the performance model
   repaintBoundary="snapshot" subtree it sees only that boundary's own
   content. A view `shader` cannot do this at all (it sees only its own
   subtree's pixels)
+- `transform: rotate()/scale()/translate()` functions -> the scalar props:
+  `rotate` (radians, clockwise on screen), `scale`/`scaleX`/`scaleY`
+  (`scale` multiplies the axes), `x`/`y`. `translate: a b` -> `x`/`y`;
+  `scale: a b` -> `scaleX`/`scaleY`; `transform-origin` -> `originX`/`originY`;
+  `perspective` on the parent -> `perspective` on the rotating element itself
+  (it is that element's own perspective(); a parent's gives the children no
+  depth); `matrix(a, b, c, d, e, f)` -> `transform={[a, b, c, d, e, f]}`,
+  composed outermost and not origin-relative (the frame the other props work
+  in, like SVG's `transform` on a `<g>`)
 - CSS `transition` -> the `transition` prop: declare it on the element and
   keep writing targets; the runtime animates natively (performance rule 1)
 - `@keyframes` -> a `transition` prop when the motion is target-shaped;

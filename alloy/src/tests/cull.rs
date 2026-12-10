@@ -123,6 +123,28 @@ fn envelope_passes_through_own_matrix() {
 }
 
 #[test]
+fn envelope_follows_the_transform() {
+  // Same tree as envelope_passes_through_own_matrix, with a frame instead of
+  // a scale: scale(2) about the box's (0, 0), not its center, so the 100x100
+  // box (1 px AA outset) lands at (-2, -2) 204x204 in the slot frame.
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  let mut v = View::default();
+  v.set_transform(Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+  tree.create_node(2, v.with_layout());
+  tree.create_node(3, Rectangle::default().with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.root = Some(1);
+  place(&mut tree, 1, 0.0, 0.0, 200.0, 200.0);
+  place(&mut tree, 2, 50.0, 50.0, 100.0, 100.0);
+  place(&mut tree, 3, 0.0, 0.0, 100.0, 100.0);
+  let platform = PlatformContext::new(Vec::new());
+  let env = bounded(envelope(&tree, 2, &platform, Size::new(200.0, 200.0)));
+  assert!(close(env, rect(-2.0, -2.0, 204.0, 204.0)), "{env:?}");
+}
+
+#[test]
 fn perspective_makes_envelope_unbounded() {
   let mut tree = RenderTree::new();
   tree.create_node(1, attached());

@@ -1429,3 +1429,74 @@ fn shadow_on_a_view_is_not_animatable() {
   tree.set_transition_now(1000.0);
   assert!(!tree.transition_write(1, AnimProp::Shadow, Some(shadow(SHADOW))), "a view casts no shadow");
 }
+
+// A view under a root view, painted once, with a transition declared for
+// every property: the shape a `<view transition={{ all: ... }}>` write hits
+// after the element's first frame.
+fn tree_with_animated_view(view: View) -> RenderTree {
+  let mut tree = RenderTree::new();
+  tree.create_node(1, View::default().with_layout());
+  tree.create_node(2, view.with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.edit(2, |el| {
+    el.transitions = Some(Box::new(TransitionConfig { all: Some(LINEAR_100.into()), ..Default::default() }));
+    Damage::None
+  });
+  paint(&tree, 2);
+  tree
+}
+
+#[test]
+fn scale_transition_keeps_a_mirror() {
+  // scaleX = -1 held while `scale` tweens 1 -> 0.9: the mirror is a field of
+  // its own, so no frame of the uniform track overwrites it.
+  let mut mirrored = View::default();
+  mirrored.set_scale_x(Some(-1.0));
+  let mut tree = tree_with_animated_view(mirrored);
+  tree.set_transition_now(1000.0);
+  assert!(tree.transition_write(2, AnimProp::Scale, Some(scalar(0.9))));
+  for t in [1000.0, 1050.0, 1100.0] {
+    tree.set_transition_now(t);
+    tree.advance_transitions();
+    let ElementKind::View(v) = &tree.node(2).kind else { panic!("a view") };
+    assert_eq!(v.scale_x, Some(-1.0), "mirror lost at {t}");
+    assert_eq!(v.scale_y, None);
+  }
+  let ElementKind::View(v) = &tree.node(2).kind else { panic!("a view") };
+  assert!((v.scale.unwrap_or(1.0) - 0.9).abs() < 1e-6, "{:?}", v.scale);
+}
+
+#[test]
+fn scale_transition_factor_multiplies_the_uniform_and_axis_factors() {
+  // A mirrored view zooming 1 -> 2 on `scale`: the effective longer axis
+  // goes from max(|1 * -1|, |1 * 1|) = 1 to max(|2 * -1|, |2 * 1|) = 2.
+  let mut mirrored = View::default();
+  mirrored.set_scale(Some(1.0));
+  mirrored.set_scale_x(Some(-1.0));
+  let mut tree = tree_with_animated_view(mirrored);
+  tree.set_transition_now(1000.0);
+  assert!(tree.transition_write(2, AnimProp::Scale, Some(scalar(2.0))));
+  tree.advance_transitions();
+  assert!((tree.scale_transition_factor(2) - 2.0).abs() < 1e-6, "{}", tree.scale_transition_factor(2));
+
+  // A view at scale 2 squashing scaleX 1 -> 0.5: the longer axis stays y,
+  // at 2 now and at 2 at the end, so the factor is 1.
+  let mut zoomed = View::default();
+  zoomed.set_scale(Some(2.0));
+  let mut tree = tree_with_animated_view(zoomed);
+  tree.set_transition_now(1000.0);
+  assert!(tree.transition_write(2, AnimProp::ScaleX, Some(scalar(0.5))));
+  tree.advance_transitions();
+  assert!((tree.scale_transition_factor(2) - 1.0).abs() < 1e-6, "{}", tree.scale_transition_factor(2));
+
+  // A view held at scale 0.5 zooming to 2 on `scale`: the current uniform
+  // factor is part of the product, so the factor is 2 / 0.5 = 4 (a formula
+  // that ignored `scale` would report 2).
+  let mut small = View::default();
+  small.set_scale(Some(0.5));
+  let mut tree = tree_with_animated_view(small);
+  tree.set_transition_now(1000.0);
+  assert!(tree.transition_write(2, AnimProp::Scale, Some(scalar(2.0))));
+  tree.advance_transitions();
+  assert!((tree.scale_transition_factor(2) - 4.0).abs() < 1e-6, "{}", tree.scale_transition_factor(2));
+}

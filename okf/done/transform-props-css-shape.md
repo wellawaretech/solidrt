@@ -2,6 +2,7 @@
 title: Settle the transform props against CSS - per-axis scalars, a composing scale, a transform frame
 description: Decided - keep the per-axis scalar set (x/y, scale/scaleX/scaleY, rotate, originX/originY) as the engine's shape, make `scale` multiply the per-axis scale instead of overwriting it (the one break), and add `transform`, an SVG matrix sextet composed outermost, as the frame the other props work in.
 created: 2026-08-14
+completed: 2026-12-10
 ---
 
 # Settle the transform props against CSS
@@ -71,7 +72,7 @@ The whole set, with the change marked:
 | `scaleX`, `scaleY` | per-axis factor | 1 | yes | doc only |
 | `rotate` | radians, clockwise on screen (y down) | 0 | yes | doc only (unit was undocumented) |
 | `rotateX`, `rotateY` | radians | 0 | yes | none |
-| `perspective` | px, the element's own `perspective()` | none | yes | doc only (see Open) |
+| `perspective` | px, the element's own `perspective()` | none | yes | doc only (see Decided) |
 | `originX`, `originY` | px, `pct()`, keyword | box center; a d-view's local (0,0) | px form | none, now settled |
 | `transform` | `[a, b, c, d, e, f]`, SVG/CSS `matrix()` order | identity | no | **new, additive** |
 
@@ -131,7 +132,8 @@ release notes.
    `then(&Matrix::new_2d(a, b, c, d, e, f))` (euclid's `new_2d` takes
    m11, m12, m21, m22, m41, m42, which is SVG's a..f). `needs_matrix`
    covers `scale` and `transform`. Update the field comments (the "fanned
-   out in the plugin layer" note goes).
+   out in the plugin layer" note goes; the `perspective` field's "CSS
+   `perspective`" becomes the element's own `perspective()` function).
 2. alloy `rendertree/composite.rs` `moved_own`: it rounds `translate` as
    the last op of the chain. With a `transform` set, the translate is no
    longer last: round the movement as it lands in the slot frame (the
@@ -152,8 +154,10 @@ release notes.
    number, number, number, number, number]` with its doc (outermost, not
    origin-relative, SVG order, not animatable); `scale` documents the
    product; `scaleX`/`scaleY` say "multiplies `scale`"; `rotate` gets its
-   unit and direction; `perspective` loses the CSS claim.
-   `TransitionPropName` unchanged.
+   unit and direction; `perspective` loses the CSS claim and says what it
+   is: the `perspective()` function of this element's own transform, set
+   on the element that rotates; on a parent it does nothing for the
+   children. `TransitionPropName` unchanged.
 6. `packages/components/src/types.ts` `StyleProps`: the `scaleX`/`scaleY`
    comment. `transform` is not added to components (additive when a
    component caller needs it). Run `bun scripts/build-components-docs.ts`.
@@ -222,15 +226,20 @@ tests. One change, one release note.
   alloy's composition order into forge). Possible later as an additive
   convenience.
 
-## Open
+## Decided (2026-12-09)
 
-- `perspective` keeps its name with a corrected doc (recommended: React
-  Native uses `perspective` for the element's own function, every prop in
-  this set is element-own, and no repo caller sets it outside the
-  components passthrough), or becomes `transformPerspective` (Motion's
-  name, which frees `perspective` for the CSS meaning: a CSS author who
-  sets it on the parent today gets a silent no-op). A rename is cheap only
-  before the freeze.
+- `perspective` keeps its name; only its doc changes (steps 1 and 5, and
+  the "Web reflexes" bullet). Reason: every prop in the set is named for
+  the transform function it flattens (`rotate`, `scale`, `rotateX`), so
+  `perspective` for `perspective()` follows the set's own rule, as React
+  Native's does. `transformPerspective` would also read as belonging to
+  the new `transform` prop, which it does not: `transform` is the
+  outermost frame and perspective applies inside it, and the origin props
+  are `originX`/`originY`, not `transformOriginX`.
+- Accepted cost: a CSS author who sets `perspective` on the parent gets no
+  depth on the children. The prop doc and the painting.md bullet say so.
+  A shared vanishing point for children, if it is ever wanted, is a new
+  prop with its own name.
 
 ## Related
 

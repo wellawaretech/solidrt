@@ -552,3 +552,48 @@ fn all_hits_its_box_as_one_target_and_never_descends() {
   assert_eq!(ids_at(&tree, 30.0, 30.0), vec![1, 2]);
   assert_eq!(ids_at(&tree, 120.0, 30.0), vec![1, 2]);
 }
+
+#[test]
+fn tap_maps_through_a_transform() {
+  // root(1) > framed view(2, transform = translate(100, 50) scale(2)) > child(3)
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  let mut v = View::default();
+  v.set_transform(Some([2.0, 0.0, 0.0, 2.0, 100.0, 50.0]));
+  tree.create_node(2, v.with_layout());
+  tree.create_node(3, attached());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.root = Some(1);
+  place(&mut tree, 1, 0.0, 0.0, 400.0, 400.0);
+  place(&mut tree, 2, 0.0, 0.0, 100.0, 100.0);
+  place(&mut tree, 3, 10.0, 10.0, 50.0, 50.0);
+  // Window (140, 90) is box (20, 20) in view 2 ((140 - 100) / 2, (90 - 50) / 2),
+  // and (10, 10) in the child.
+  let path = DefaultHitTester.hit_test(&tree, Point::new(140.0, 90.0));
+  let ids: Vec<u64> = path.iter().map(|&(id, _, _)| id).collect();
+  assert_eq!(ids, vec![1, 2, 3]);
+  assert_xy(path[1].2, 20.0, 20.0);
+  assert_xy(path[2].2, 10.0, 10.0);
+  // Where the view sat before the frame moved it, only the root is hit.
+  let path = DefaultHitTester.hit_test(&tree, Point::new(20.0, 20.0));
+  assert_eq!(path.len(), 1);
+}
+
+#[test]
+fn singular_transform_is_a_clean_miss() {
+  // A frame that collapses the box (all zeros) has no inverse: the view and
+  // its subtree are a clean miss, the root still hits.
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  let mut v = View::default();
+  v.set_transform(Some([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+  tree.create_node(2, v.with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.root = Some(1);
+  place(&mut tree, 1, 0.0, 0.0, 400.0, 400.0);
+  place(&mut tree, 2, 0.0, 0.0, 100.0, 100.0);
+  let path = DefaultHitTester.hit_test(&tree, Point::new(0.0, 0.0));
+  let ids: Vec<u64> = path.iter().map(|&(id, _, _)| id).collect();
+  assert_eq!(ids, vec![1]);
+}

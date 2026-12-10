@@ -73,13 +73,12 @@ A sextet, not skew props, for two reasons:
 
 `transform?: [number x6]` on `TransformProps` (view and d-view). Its shape
 is decided with the whole transform set in
-`backlog/transform-props-css-shape.md` (Plan): SVG/CSS `matrix()` order,
+`done/transform-props-css-shape.md` (Plan): SVG/CSS `matrix()` order,
 outermost (after x/y), NOT origin-relative (the frame, like SVG's `<g
 transform>`), null clears, six finite numbers or a throw, not animatable
-via `transition`, read back by the props read-back. That plan's steps 1, 4
-and 5 build it (alloy `compose_user` and `needs_matrix`, the `moved_own`
-pixel rounding of x/y under a frame, the flux decode, the types); whichever
-item is picked up first does them. Inside an anisotropic or skewed group
+via `transition`, read back by the props read-back. That item landed it
+(alloy `compose_user` and `needs_matrix`, the `moved_own` pixel rounding of
+x/y under a frame, the flux decode, the types). Inside an anisotropic or skewed group
 frame `rotate` deforms with the frame; a rigid spin wraps a second d-view.
 Skew props remain possible later as an independent authoring convenience.
 
@@ -114,8 +113,7 @@ unsupported in both modes, documented as before.
 
 ## Stage 1
 
-- The `transform` prop, unless `transform-props-css-shape.md` landed it:
-  its Plan steps 1, 4, 5 and their tests.
+- The `transform` prop: landed with `done/transform-props-css-shape.md`.
 - forge `svg.rs` + `tests/svg.rs` (tree walk, hidden-path skip, paint
   order, group id/opacity/transform, nested and anonymous groups, path id);
   flux `forge_plugins/svg.rs`; `packages/flux-types/modules/svg.d.ts`.
@@ -137,5 +135,5 @@ unsupported in both modes, documented as before.
 - `done/parse-svg.md`: the flat design this extends, and the currency rule
   (vector currency = path data) it keeps.
 - `done/design-size-layout-space.md`: the wrapper the tree renders into.
-- `backlog/transform-props-css-shape.md`: the transform prop set, and the
+- `done/transform-props-css-shape.md`: the transform prop set, and the
   `transform` contract this item consumes.

@@ -265,8 +265,9 @@ moves core's peerDependencies and the scaffold's pins
     its `top`/`right`/`bottom`/`left` offsets, flex*/gap/display, grid*,
     aspectRatio, overflow. Changing ANY of these triggers a Taffy reflow of the
     node and its subtree.
-  - `TransformProps` - x, y, scale/scaleX/scaleY, rotate/rotateX/rotateY,
-    perspective, cx/cy, scrollX/scrollY. Applied at paint/composite; NO reflow.
+  - `TransformProps` - x, y, scale/scaleX/scaleY (scale multiplies the axes),
+    rotate/rotateX/rotateY, perspective, originX/originY, transform (an
+    outermost matrix sextet), scrollX/scrollY. Applied at paint/composite; NO reflow.
   - `PaintProps` - color, drawStyle, strokeWidth, blendMode, radius. Also no
     reflow.
   So to MOVE or animate an element - dragging, transitions, per-frame motion -

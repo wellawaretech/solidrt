@@ -264,14 +264,15 @@ export interface StyleProps {
   y?: number
   rotate?: number
   scale?: number
-  // Per-axis scale; overrides `scale` on that axis (e.g. scaleX for a flip).
+  // Per-axis scale; multiplies `scale` on that axis (e.g. scaleX={-1} for a flip).
   scaleX?: number
   scaleY?: number
   // 3D rotation in radians about the horizontal (rotateX) / vertical (rotateY)
   // axis; reads as real depth only with `perspective` set.
   rotateX?: number
   rotateY?: number
-  // Perspective viewing distance in pixels, enabling 3D depth for rotateX/Y.
+  // Perspective viewing distance in pixels for rotateX/Y: this element's own
+  // perspective(), not CSS's parent property.
   perspective?: number
   // Transform origin (the pivot for scale/rotate), in pixels from the box's
   // top-left. Defaults to the box center on each axis.

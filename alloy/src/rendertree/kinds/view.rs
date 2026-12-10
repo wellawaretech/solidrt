@@ -40,10 +40,14 @@ impl OriginCoord {
 
 #[derive(Clone, Debug, Default)]
 pub struct View {
+  // Rotation about the origin, in radians, clockwise on screen (y down).
   pub rotate: Option<f32>,
-  // Per-axis scale (anisotropic scaling, e.g. a horizontal squash for a
-  // card-flip animation). A uniform JS `scale` is expanded to both axes in the
-  // plugin layer; the rendertree only knows the two axes.
+  // The uniform scale factor; multiplies the per-axis factors (CSS's
+  // `scale` is one value or two; Motion's rule), so a `scaleX={-1}` mirror
+  // survives a `scale` press and a uniform `scale` transition.
+  pub scale: Option<f32>,
+  // Per-axis scale factors (a horizontal squash for a card-flip, a mirror).
+  // Each axis is `scale * scale_x` / `scale * scale_y` at compose time.
   pub scale_x: Option<f32>,
   pub scale_y: Option<f32>,
   // 3D rotation about the horizontal (X) axis, in radians (a top/bottom tilt).
@@ -52,12 +56,22 @@ pub struct View {
   // 3D rotation about the vertical (Y) axis, in radians, for a card-flip. With
   // a `perspective` set it reads as a real flip; without one it is orthographic.
   pub rotate_y: Option<f32>,
-  // Perspective viewing distance in pixels (CSS `perspective`). Larger is a
+  // Perspective viewing distance in pixels: this element's own
+  // `perspective()` transform function, not CSS's `perspective` property on
+  // a parent (there is no shared vanishing point for children). Larger is a
   // shallower, less dramatic 3D effect. Applied around the rotation center.
   pub perspective: Option<f32>,
   // Transform-space translation (CSS `translate`), applied after the rotation
-  // center is restored so it shifts in screen space. Not the layout position.
+  // center is restored so it shifts in the frame the view sits in (screen
+  // space without a `transform`). Not the layout position.
   pub translate: Option<Vector>,
+  // The frame the whole chain sits in: an affine 2D matrix in SVG/CSS
+  // `matrix(a, b, c, d, e, f)` order, the OUTERMOST step of compose_user and
+  // not origin-relative - it means what it says in the box's own
+  // coordinates (top-left at 0,0), like SVG's `transform` on a `<g>`.
+  // Authored placement (parseSvg groups, a pinch composed in box space)
+  // goes here; the scalar props animate inside it.
+  pub transform: Option<[f32; 6]>,
   // Transform origin, one independent field per axis (CSS `transform-origin`).
   // None on an axis falls back to that axis's box center - except on a
   // detached view, which has no box: there the unset origin is the view's
@@ -111,13 +125,32 @@ pub struct View {
   // center is window-size-dependent - never a sane default pivot.
   pub(crate) detached: bool,
   // Memoized transform; invalidated by the setters when a transform prop
-  // changes, and recomputed by `transform` when the layout size differs.
+  // changes, and recomputed by `cached` when the layout size differs.
   cache: Cell<Option<TransformCache>>,
 }
 
 impl View {
   fn resolve_translate(&self) -> Vector {
     self.translate.unwrap_or_default()
+  }
+
+  // The `transform` frame as a matrix; None when unset. euclid's `new_2d`
+  // takes (m11, m12, m21, m22, m41, m42), which is SVG's (a, b, c, d, e, f)
+  // in order: x' = a x + c y + e, y' = b x + d y + f.
+  pub(crate) fn frame_matrix(&self) -> Option<Matrix> {
+    self.transform.map(|[a, b, c, d, e, f]| Matrix::new_2d(a, b, c, d, e, f))
+  }
+
+  // The translate as it lands in the frame outside the chain: `translate`
+  // through the linear part of `transform` (a translation vector sees no
+  // offset), the translate itself without one. What the compositor rounds
+  // to whole device pixels (composite::moved_own).
+  pub(crate) fn slot_translate(&self) -> Vector {
+    let p = self.resolve_translate();
+    match self.frame_matrix() {
+      Some(frame) => frame.transform_vector2d(p),
+      None => p,
+    }
   }
 
   pub(crate) fn resolve_center(&self, size: Size) -> Point {
@@ -133,7 +166,7 @@ impl View {
   // Returns the memoized transform for `size`, recomposing (and re-inverting)
   // only on a cache miss: either the first call or a layout-size change. The
   // setters clear the cache when a transform prop changes.
-  fn transform(&self, size: Size) -> TransformCache {
+  fn cached(&self, size: Size) -> TransformCache {
     if let Some(c) = self.cache.get() {
       if c.size == size {
         return c;
@@ -198,7 +231,11 @@ impl View {
   // except the design-size fit. The same (fit-composed) matrix drives both painting
   // and (inverted) hit testing, so the forward and inverse can never drift
   // apart. euclid's `then` applies the left transform first, so the chain reads
-  // in point-application order.
+  // in point-application order:
+  //
+  //   move origin to (0,0) -> rotate -> scale (scale*scaleX, scale*scaleY)
+  //   -> rotateX -> rotateY -> perspective -> move origin back + translate
+  //   (x, y) -> transform
   //
   // For the pure-2D case (no rotate_x/rotate_y/perspective) this reduces exactly
   // to the previous translate/scale/rotate op sequence.
@@ -216,8 +253,10 @@ impl View {
       m = m.then(&Matrix::new_2d(co, s, -s, co, 0.0, 0.0));
     }
 
-    if self.scale_x.is_some() || self.scale_y.is_some() {
-      m = m.then(&Matrix::scale(self.scale_x.unwrap_or(1.0), self.scale_y.unwrap_or(1.0), 1.0));
+    // The uniform factor multiplies the per-axis ones.
+    if self.scale.is_some() || self.scale_x.is_some() || self.scale_y.is_some() {
+      let s = self.scale.unwrap_or(1.0);
+      m = m.then(&Matrix::scale(s * self.scale_x.unwrap_or(1.0), s * self.scale_y.unwrap_or(1.0), 1.0));
     }
 
     // 3D rotations about the centered card (X = top/bottom tilt, Y = card-flip),
@@ -252,8 +291,16 @@ impl View {
 
     // Restore the center and apply the position offset. Both are pure
     // translations, so they fold into one; applied after perspective they shift
-    // in screen space (post-divide), which is what we want.
-    m.then(&Matrix::translation(c.x + p.x, c.y + p.y, 0.0))
+    // post-divide, before the frame, which is what we want.
+    let m = m.then(&Matrix::translation(c.x + p.x, c.y + p.y, 0.0));
+
+    // The frame last: everything above works inside it, and it is not
+    // conjugated by the center (an authored matrix means what it says in
+    // box coordinates).
+    match self.frame_matrix() {
+      Some(frame) => m.then(&frame),
+      None => m,
+    }
   }
 
   // Clears the memoized transform; called by the setters on a prop change.
@@ -265,7 +312,7 @@ impl View {
   // ancestor walk uses this to map child corners (which live in design space
   // under a design size) up into the parent frame.
   pub(crate) fn paint_matrix(&self, size: Size) -> Matrix {
-    self.transform(size).matrix
+    self.cached(size).matrix
   }
 
   // The matrix the view's own BOX transforms by: the user chain without the
@@ -282,12 +329,14 @@ impl View {
   // the cheap translation-only path.
   pub(crate) fn needs_matrix(&self) -> bool {
     self.rotate.is_some()
+      || self.scale.is_some()
       || self.scale_x.is_some()
       || self.scale_y.is_some()
       || self.rotate_x.is_some()
       || self.rotate_y.is_some()
       || self.perspective.is_some()
       || self.design_size.is_some()
+      || self.transform.is_some()
   }
 }
 
@@ -312,7 +361,7 @@ impl Hittable for View {
     // collapses (e.g. scaleX = 0 mid-flip): the element is then a clean miss.
     let miss = Point::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
 
-    let Some(inv) = self.transform(ctx.size).inverse else {
+    let Some(inv) = self.cached(ctx.size).inverse else {
       return miss;
     };
 
@@ -326,7 +375,7 @@ impl Hittable for View {
 }
 
 impl View {
-  // Matrix props (translate, origin, rotate, scale, 3D) invalidate the memoized
+  // Matrix props (translate, origin, rotate, scale, 3D, transform) invalidate the memoized
   // matrix and report Damage::Compose: the View's own cached content stays
   // valid because composite applies the current matrix around it. Scroll
   // reports Damage::Scroll: a Recording cache survives (offset applied at
@@ -338,6 +387,11 @@ impl View {
   // concrete value.
   pub fn set_rotate(&mut self, v: Option<f32>) -> Damage {
     self.rotate = v;
+    self.invalidate();
+    Damage::Compose
+  }
+  pub fn set_scale(&mut self, v: Option<f32>) -> Damage {
+    self.scale = v;
     self.invalidate();
     Damage::Compose
   }
@@ -363,6 +417,11 @@ impl View {
   }
   pub fn set_perspective(&mut self, v: Option<f32>) -> Damage {
     self.perspective = v;
+    self.invalidate();
+    Damage::Compose
+  }
+  pub fn set_transform(&mut self, v: Option<[f32; 6]>) -> Damage {
+    self.transform = v;
     self.invalidate();
     Damage::Compose
   }

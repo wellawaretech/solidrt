@@ -727,7 +727,8 @@ impl Element {
       (ElementKind::View(v), Rotate) => Some(v.rotate.unwrap_or(0.0)),
       (ElementKind::View(v), RotateX) => Some(v.rotate_x.unwrap_or(0.0)),
       (ElementKind::View(v), RotateY) => Some(v.rotate_y.unwrap_or(0.0)),
-      (ElementKind::View(v), Scale) | (ElementKind::View(v), ScaleX) => Some(v.scale_x.unwrap_or(1.0)),
+      (ElementKind::View(v), Scale) => Some(v.scale.unwrap_or(1.0)),
+      (ElementKind::View(v), ScaleX) => Some(v.scale_x.unwrap_or(1.0)),
       (ElementKind::View(v), ScaleY) => Some(v.scale_y.unwrap_or(1.0)),
 
       (ElementKind::Rectangle(r), X) if detached => Some(r.x.unwrap_or(0.0)),
@@ -875,10 +876,7 @@ impl Element {
       (ElementKind::View(view), Rotate) => view.set_rotate(Some(v)),
       (ElementKind::View(view), RotateX) => view.set_rotate_x(Some(v)),
       (ElementKind::View(view), RotateY) => view.set_rotate_y(Some(v)),
-      (ElementKind::View(view), Scale) => {
-        view.set_scale_x(Some(v));
-        view.set_scale_y(Some(v))
-      }
+      (ElementKind::View(view), Scale) => view.set_scale(Some(v)),
       (ElementKind::View(view), ScaleX) => view.set_scale_x(Some(v)),
       (ElementKind::View(view), ScaleY) => view.set_scale_y(Some(v)),
 

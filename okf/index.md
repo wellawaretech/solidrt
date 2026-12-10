@@ -1104,11 +1104,6 @@ Shaped, not started.
   generation inside the frame; core's region lifecycle (an async, abortable
   `load`, a build stepped under the slice budget, retain by count) is what the
   sprite grid and 3d use, and the tile layer predates it.
-- **[Settle the transform props against CSS - per-axis scalars, a composing scale, a transform frame](backlog/transform-props-css-shape.md)** [2026-08-14]
-  Decided - keep the per-axis scalar set (x/y, scale/scaleX/scaleY, rotate,
-  originX/originY) as the engine's shape, make `scale` multiply the per-axis
-  scale instead of overwriting it (the one break), and add `transform`, an SVG
-  matrix sextet composed outermost, as the frame the other props work in.
 - **[The dev-server repl has only run on Linux](backlog/tty-repl-platform-runs.md)** [2026-08-26]
   flux:tty raw mode and the sol repl are crossterm-backed and compile for
   Windows and Android, but neither has been run there - the Windows console
@@ -3574,6 +3569,11 @@ Finished, kept for the reasoning.
   that was in flight never ends. Translate it, give the app a way to tell a
   cancel from a lift so a cancelled press fires no tap, and give the
   recognizers one cause-agnostic cancel with a consumer callback.
+- **[Settle the transform props against CSS - per-axis scalars, a composing scale, a transform frame](done/transform-props-css-shape.md)** [2026-12-10]
+  Decided - keep the per-axis scalar set (x/y, scale/scaleX/scaleY, rotate,
+  originX/originY) as the engine's shape, make `scale` multiply the per-axis
+  scale instead of overwriting it (the one break), and add `transform`, an SVG
+  matrix sextet composed outermost, as the frame the other props work in.
 - **[Transition writes before the first frame anchor at clock 0](done/transition-clock-startup-anchor.md)** [2026-09-24]
   The animation clock is stamped once per frame, so a transition target
   written at module-eval time (before any frame ran) starts its track at clock

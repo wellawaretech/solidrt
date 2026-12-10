@@ -592,7 +592,8 @@ impl RenderTree {
   }
 
   /// Where a view's own scale is headed: the end of a running transition
-  /// on its scale props (the longer axis, as the grid measures scale)
+  /// on its scale props (the longer axis of `scale` times `scaleX`/`scaleY`,
+  /// as the grid measures scale)
   /// relative to the value it holds now; 1 with no scale transition
   /// running, or for a node that is no view. What the paint walk carries
   /// down the chain so a text or a snapshot below rasters for the end of
@@ -603,15 +604,18 @@ impl RenderTree {
       Some(AnimValue::Scalar(s)) => Some(s),
       _ => None,
     };
+    // The effective axis is the uniform factor times the per-axis one, each
+    // the end of its running track, else the value held now.
     let uniform = scalar(self.transitions.target(node_id, AnimProp::Scale));
-    let target_x = scalar(self.transitions.target(node_id, AnimProp::ScaleX)).or(uniform);
-    let target_y = scalar(self.transitions.target(node_id, AnimProp::ScaleY)).or(uniform);
-    if target_x.is_none() && target_y.is_none() {
+    let target_x = scalar(self.transitions.target(node_id, AnimProp::ScaleX));
+    let target_y = scalar(self.transitions.target(node_id, AnimProp::ScaleY));
+    if uniform.is_none() && target_x.is_none() && target_y.is_none() {
       return 1.0;
     }
-    let (cur_x, cur_y) = (view.scale_x.unwrap_or(1.0), view.scale_y.unwrap_or(1.0));
-    let now = cur_x.abs().max(cur_y.abs());
-    let then = target_x.unwrap_or(cur_x).abs().max(target_y.unwrap_or(cur_y).abs());
+    let (cur_s, cur_x, cur_y) = (view.scale.unwrap_or(1.0), view.scale_x.unwrap_or(1.0), view.scale_y.unwrap_or(1.0));
+    let now = (cur_s * cur_x).abs().max((cur_s * cur_y).abs());
+    let then_s = uniform.unwrap_or(cur_s);
+    let then = (then_s * target_x.unwrap_or(cur_x)).abs().max((then_s * target_y.unwrap_or(cur_y)).abs());
     if now > 0.0 && then.is_finite() && then > 0.0 {
       then / now
     } else {
