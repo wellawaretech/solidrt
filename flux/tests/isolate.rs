@@ -3,7 +3,8 @@
 // sent), abort stops the waiting without touching the export, a pre-aborted
 // signal sends and spawns nothing, and a signal on a stream call is inert.
 // Beside it: seeded children, start and load failures (an unknown module, a
-// memoryLimit too small to load) and teardown. The wider call/stream
+// memoryLimit too small to load), teardown, and a child that recurses
+// without end rejecting with RangeError instead of aborting. The wider call/stream
 // protocol is exercised by flux/examples/isolate.js.
 #![cfg(feature = "compile")]
 
@@ -367,4 +368,43 @@ async fn a_memory_limit_too_small_to_load_rejects_with_the_failed_load() {
   assert!(out.log().contains("rejected: isolate 'worker' exited: module error: "), "log: {}", out.log());
   assert!(out.log().contains("exited: module error: "), "log: {}", out.log());
   assert!(!out.log().contains("worker loaded"), "the module ran: {}", out.log());
+}
+
+// Deep recursion in a child: the child inherits its parent's JS stack limit,
+// so the thread it runs on must reserve a native stack above that limit, or
+// the recursion overflows the native stack and aborts the process instead of
+// throwing a catchable RangeError the call rejects with.
+const RECURSER: &str = r#"
+export function recurse() { return recurse() }
+"#;
+
+/// The parent's JS stack limit, which its child inherits: the largest
+/// rquickjs passes to QuickJS, the one the app runtime uses, far above a
+/// default thread's native stack. The parent never recurses, so it runs on
+/// the test's own thread.
+const DEEP_JS_STACK_SIZE: usize = flux::MAX_JS_STACK_SIZE;
+
+#[tokio::test]
+async fn deep_recursion_in_an_isolate_rejects_instead_of_aborting() {
+  let sink = LogSink::new();
+  let engine = FluxEngine::builder()
+    .logger(sink.logger())
+    .stack_size(DEEP_JS_STACK_SIZE)
+    .isolate_resolver(|id| match id {
+      "recurser" => Ok(ModuleCode::Source(RECURSER.to_string())),
+      _ => Err(format!("unknown isolate '{id}'")),
+    })
+    .build();
+  engine
+    .eval_source(
+      r#"
+      import { isolate } from "flux:isolate"
+      let w = isolate("recurser")
+      await w.recurse().then(() => console.log("unexpected resolve"), e => console.log("rejected:", e.message))
+      w.terminate()
+      "#,
+    )
+    .await;
+  let out = sink.captured();
+  assert!(out.log().contains("rejected: Maximum call stack size exceeded"), "log: {}", out.log());
 }

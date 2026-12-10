@@ -791,8 +791,9 @@ fn spawn_thread(
   }));
   let error_link = link.clone();
   let error_flag = kill.flag();
-  std::thread::Builder::new()
-    .name(format!("isolate:{id}"))
+  // The child inherits the parent's JS stack limit, so its thread is sized
+  // for it.
+  crate::engine_thread(format!("isolate:{id}"), config.stack_size)
     .spawn(move || {
       let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,

@@ -11,20 +11,23 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-// Native stack for the UI/JS thread. Large so deep JS recursion behaves the
-// same everywhere (the SDL main thread's stack is irrelevant: the engine runs
-// here, not there). This is virtual address space, committed only as it is
-// used; it is the hard ceiling under which QuickJS's own (smaller, tunable)
-// soft limit sits.
-//
-// 32-bit targets get a much smaller reservation: a 32-bit process does not
-// have enough address space left to reserve a contiguous 1GB stack once its
-// libraries are loaded, and pthread_create simply fails (observed on a 32-bit
-// Android device). 64MB is still far beyond plausible JS recursion depth.
+/// Native stack for the UI/JS thread (the SDL main thread's stack is
+/// irrelevant: the engine runs here, not there). It is the hard ceiling under
+/// which QuickJS's soft limit sits. That JS limit is capped at flux's
+/// `MAX_JS_STACK_SIZE` on every pointer width, and lattice derives it from
+/// this value, so the reservation must exceed `flux::native_stack_size` of
+/// that cap. This is virtual address space, committed only as it is used:
+/// the 64-bit value is simply generous.
+///
+/// 32-bit targets get a much smaller reservation: a 32-bit process does not
+/// have enough address space left to reserve a contiguous 1 GiB stack once
+/// its libraries are loaded, and pthread_create simply fails (observed on a
+/// 32-bit Android device). 64 MiB still holds the capped JS limit and its
+/// headroom.
 #[cfg(target_pointer_width = "64")]
-const UI_THREAD_STACK_SIZE: usize = 1024 * 1024 * 1024;
+pub const UI_THREAD_STACK_SIZE: usize = 1024 * 1024 * 1024;
 #[cfg(target_pointer_width = "32")]
-const UI_THREAD_STACK_SIZE: usize = 64 * 1024 * 1024;
+pub const UI_THREAD_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 // The raster thread's command sender, kept so the thread can be stopped (see
 // stop_raster). One per process, like the GL context it owns; a run that

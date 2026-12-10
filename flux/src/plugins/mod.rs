@@ -54,7 +54,7 @@ pub(crate) async fn init_context(
   userdata: Vec<UserdataFn>,
   modules: Vec<ModuleFn>,
   logger: Logger,
-  stack_size: Option<usize>,
+  stack_size: usize,
   memory_limit: Option<usize>,
   interrupt: Option<Arc<AtomicBool>>,
   on_uncaught: Option<UncaughtHook>,
@@ -62,9 +62,7 @@ pub(crate) async fn init_context(
 ) -> (AsyncRuntime, AsyncContext, PendingOps, RejectionLog) {
   let runtime = AsyncRuntime::new().expect("failed to create JS runtime");
 
-  if let Some(limit) = stack_size {
-    runtime.set_max_stack_size(limit).await;
-  }
+  runtime.set_max_stack_size(stack_size).await;
 
   // Global safety net for promises that reject with no handler attached. Without
   // this QuickJS swallows them silently (unlike a browser, which logs, or Node,

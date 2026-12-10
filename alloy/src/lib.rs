@@ -69,7 +69,7 @@ pub use present::{CountTally, Counted, RefreshCounter, RefreshCounting, SignalLe
 pub use raster::TapSize;
 pub use script::{ScriptEvent, ScriptPlayer, ScriptedAction};
 pub use stepped::SteppedConfig;
-pub use threads::stop_raster;
+pub use threads::{stop_raster, UI_THREAD_STACK_SIZE};
 pub use vsync::FramePacing;
 pub use yuv::{YuvLayout, YuvMatrix, YuvRange};
 

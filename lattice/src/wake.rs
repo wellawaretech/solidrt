@@ -596,7 +596,7 @@ fn start_runner(state: &mut GuiState, background: Arc<Background>) {
   }
   state.running = true;
   let generation = state.generation;
-  let spawned = std::thread::Builder::new().name("sol-bg".to_string()).spawn(move || work_off(background, generation));
+  let spawned = flux::engine_thread("sol-bg", crate::JS_STACK_SIZE).spawn(move || work_off(background, generation));
   if let Err(e) = spawned {
     log::error!("[sol] the background run could not start: {e}");
     state.running = false;

@@ -2,8 +2,7 @@
 //! (`SDL_OpenURL`, the clipboard, the dialogs) from any thread.
 //!
 //! It is `SDL_RunOnMainThread`. On the main thread, or while SDL has no
-//! event loop (headless flux never starts one, and runs its JS on its main
-//! thread), the call runs at once. From another thread it is queued for
+//! event loop (headless flux never starts one), the call runs at once. From another thread it is queued for
 //! the main thread's event pump, and SDL wakes a blocked wait for it: the
 //! video driver's wakeup with a shown window, a lifecycle wake on Android,
 //! the wait's 1 ms poll with no window. A queued call returns at once; the

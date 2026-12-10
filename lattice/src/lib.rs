@@ -485,10 +485,22 @@ pub(crate) const PROFILE: &str = match option_env!("SOLIDRT_PROFILE") {
 /// executable name, which differs per binary.
 const APP_ID: &str = "solidrt";
 
-/// QuickJS call-stack soft limit. Sits below the UI thread's native stack (see
-/// alloy gl::run_context) so deep recursion throws a clean "Maximum call stack
-/// size exceeded" instead of overflowing the OS stack. Tunable down per-app later.
-const JS_STACK_SIZE: usize = 64 * 1024 * 1024;
+/// QuickJS call-stack soft limit of every engine lattice runs: the engine's
+/// cap (`flux::MAX_JS_STACK_SIZE`, the largest limit rquickjs passes to
+/// QuickJS), held below the UI thread's native stack reservation by flux's
+/// `NATIVE_STACK_HEADROOM`.
+/// The window's engine runs on alloy's UI thread, so with the headroom deep
+/// recursion throws a clean "Maximum call stack size exceeded" instead of
+/// overflowing the native stack. A thread lattice spawns for an engine of its
+/// own is sized for it (`flux::engine_thread`).
+const JS_STACK_SIZE: usize = {
+  let room = alloy::UI_THREAD_STACK_SIZE - flux::NATIVE_STACK_HEADROOM;
+  if flux::MAX_JS_STACK_SIZE < room {
+    flux::MAX_JS_STACK_SIZE
+  } else {
+    room
+  }
+};
 
 /// The app to run: either JS source (dev/default) or precompiled bytecode (packed binary).
 #[derive(Clone)]

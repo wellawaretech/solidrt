@@ -57,6 +57,12 @@ lands before the freeze, with every source reporting the fallback:
 The Android ViewConfiguration glue and the density sources follow after the
 freeze with no API change.
 
+The touch tuning moves into the policy surface before the freeze
+(okf/backlog/runtime-policy-registry.md, decided 2026-12-09): `env.touch`
+becomes `runtimePolicies.touch` and the source value `"fallback"` becomes
+`"runtime"`. Read `env.touch` and `source: "fallback"` below as those
+names; `env.pointsPerMm` stays on env, a fact with no setter.
+
 ## What done looks like
 
 ### Thresholds

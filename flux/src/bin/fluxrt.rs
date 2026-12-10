@@ -13,8 +13,29 @@ fn log_fn(_level: LogLevel, msg: &str) {
   forge::tty::write_line(msg);
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
+// The engine runs on a thread of its own, its native stack sized for the
+// engine's JS call-stack limit (the default one): the main thread's stack is
+// the platform's (1 MiB on Windows), with no room for that limit. A panic on
+// it ends the process as a panic on the main thread did.
+fn main() {
+  let engine = flux::engine_thread("fluxrt", flux::DEFAULT_JS_STACK_SIZE)
+    .spawn(|| {
+      let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| {
+        eprintln!("fluxrt: failed to start the async runtime: {e}");
+        std::process::exit(1);
+      });
+      runtime.block_on(run());
+    })
+    .unwrap_or_else(|e| {
+      eprintln!("fluxrt: failed to start the engine thread: {e}");
+      std::process::exit(1);
+    });
+  if let Err(panic) = engine.join() {
+    std::panic::resume_unwind(panic);
+  }
+}
+
+async fn run() {
   forge::process::return_large_allocations();
   // The same section trailer the solidrt runner uses (forge::trailer; written
   // by packages/cli/src/packer.ts). A fluxrt payload carries only kind-2 file

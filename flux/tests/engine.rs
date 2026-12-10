@@ -83,6 +83,14 @@ async fn stack_size_limit_catches_overflow() {
   assert_eq!(sink.captured().log(), "before\noverflow caught");
 }
 
+// A limit above the cap would reach QuickJS as "no check at all", so the
+// builder refuses it where the embedder sets it.
+#[test]
+#[should_panic(expected = "the largest limit rquickjs passes to QuickJS")]
+fn stack_size_above_the_cap_panics() {
+  let _ = FluxEngine::builder().stack_size(flux::MAX_JS_STACK_SIZE + 1);
+}
+
 #[tokio::test]
 async fn interrupt_flag_set_at_start_spares_startup_and_stops_entry() {
   // A flag already set when the engine starts (an isolate killed while it

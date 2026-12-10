@@ -11,9 +11,10 @@ created: 2026-08-17
 Every runtime tunable is a `const` in some crate. An app author cannot
 change any of them:
 
-- `JS_STACK_SIZE = 64 MiB` (lattice/src/lib.rs), comment: "tunable down
-  per-app later". `EngineConfig.stack_size` is the only knob already
-  plumbed to the engine builder.
+- `JS_STACK_SIZE` (lattice/src/lib.rs) is no longer a tunable: since
+  step 1 it is flux's `MAX_JS_STACK_SIZE` (16 MiB, the largest limit
+  rquickjs passes to QuickJS), held below the UI thread's native stack by
+  `NATIVE_STACK_HEADROOM`. It stays private (see the decision below).
 - The word cache, since 2026-11 a byte budget (`PROTECTED_BYTES` 4 MiB +
   `PROBATION_BYTES` 12 MiB, alloy/src/rendertree/text/words.rs), no longer
   an entry count.
@@ -132,23 +133,21 @@ Breaking: none. No behaviour changes for an app that sets neither key.
 
 ### Steps
 
-1. **The JS stack, fixed and kept private.** By reading: isolate threads
-   (`std::thread::Builder` in flux/src/forge_plugins/isolate.rs) and the
-   background threads (`sol-bg` in lattice/src/windowless_host.rs and
-   lattice/src/wake.rs) spawn with Rust's default native stack (2 MiB),
-   but their engines get the 64 MiB QuickJS limit (`from_config` copies
-   it; windowless_host.rs sets `crate::JS_STACK_SIZE`). Deep recursion
-   there overflows the native stack and aborts the process instead of
-   throwing `RangeError`. On 32-bit the UI thread reserves 64 MiB
-   (`UI_THREAD_STACK_SIZE`, alloy/src/threads.rs), equal to the JS limit,
-   so it has no headroom either. Fix: a named `NATIVE_STACK_HEADROOM` in
-   flux; every thread that runs an engine reserves `limit + headroom`
-   (isolate.rs, windowless_host.rs, wake.rs); alloy makes
-   `UI_THREAD_STACK_SIZE` `pub`, and lattice derives `JS_STACK_SIZE` so
-   it stays below it by the headroom on every pointer width. Drop the
-   "tunable down per-app later" comment. Test first, to confirm the
-   crash: a flux test where an isolate recurses without end gets a
-   `RangeError` back (`flux/tests/` or `flux/src/tests/isolate.rs`).
+1. **Done (2026-12-09): the JS stack, fixed and kept private.** Isolate
+   threads and the `sol-bg` threads ran on Rust's default 2 MiB native
+   stack while their engines got lattice's 64 MiB limit. Worse, rquickjs
+   0.15 (`RawRuntime::set_max_stack_size`, its `MAX_SANE`) maps any limit
+   above 16 MiB to 0, which turns QuickJS's check off: 64 MiB meant no
+   check at all, and deep recursion anywhere ran into the native guard
+   page and aborted the process. What landed: flux caps the limit at
+   `MAX_JS_STACK_SIZE` (16 MiB; `.stack_size()` panics above it or at 0),
+   adds `NATIVE_STACK_HEADROOM` (8 MiB) and `engine_thread(name, limit)`,
+   which reserves `limit + headroom`; the isolate threads, both `sol-bg`
+   spawns and the `flux`/`fluxrt` binaries (moved off the main thread
+   onto an engine thread) use it. alloy exports `UI_THREAD_STACK_SIZE`,
+   and lattice's `JS_STACK_SIZE` is the cap, held below that reservation
+   by the headroom. A flux test (`flux/tests/isolate.rs`) has an isolate
+   that recurses without end reject with `RangeError`.
 2. **flux.** `EngineConfig` gains `log_level: log::LevelFilter` (default
    `Trace`: filters nothing, reported as `"debug"`) and
    `fetch_cache_bytes: u64` (default `DEFAULT_FETCH_CACHE_BYTES`), with
@@ -265,4 +264,4 @@ package.json; `sol run` and `sol pack` both apply them, `Flux.logLevel`
 and `Flux.fetchCacheBytes` read them back in the window, an isolate and
 the background entry, and `SOLIDRT_LOG=debug` overrides the level. A bad
 value fails the command with a sentence-case message naming the key. An
-isolate that recurses without end throws `RangeError`.
+isolate that recurses without end throws `RangeError` (step 1, done).

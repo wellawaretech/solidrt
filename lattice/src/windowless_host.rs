@@ -93,7 +93,9 @@ const CUT_DEADLINE: u8 = 1;
 const CUT_STOP: u8 = 2;
 
 /// The engine alone, on the calling thread, which it blocks until the run
-/// ends; the caller holds a `Platform` (see the module doc). `install`
+/// ends; the caller holds a `Platform` (see the module doc). The calling
+/// thread must come from `flux::engine_thread` with `crate::JS_STACK_SIZE`,
+/// as the sol-bg spawns do, or deep recursion aborts the process. `install`
 /// applies the program's modules to the builder; `stop` is the run's
 /// external stop, read, never cleared, here.
 pub(crate) fn run_engine(
@@ -414,7 +416,7 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
     let modules = program.modules;
     // The guard moves into the thread: a thread that cannot start drops it
     // with its fires requeued.
-    std::thread::Builder::new().name("sol-bg".to_string()).spawn(move || {
+    flux::engine_thread("sol-bg", crate::JS_STACK_SIZE).spawn(move || {
       let run = run.take();
       let outcome = run_engine(&run, store, &|builder| modules.install(builder), stop);
       done.store(true, Ordering::Release);

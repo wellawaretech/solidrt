@@ -23,6 +23,8 @@ FluxEngine::builder()
     .build()
 ```
 
+The thread that runs an engine must come from `flux::engine_thread(name, limit)` (or reserve `flux::native_stack_size(limit)`), else deep recursion aborts the process.
+
 ### Evaluation
 
 All evaluation runs as ES modules.

@@ -12,6 +12,44 @@ use crate::plugins::{self, ModuleFn, PluginFn, UserdataFn};
 type ShutdownFn = Box<dyn FnOnce(&Logger) + Send>;
 pub(crate) type ExecFn = Box<dyn for<'js> FnOnce(Ctx<'js>) + Send>;
 
+/// The JS call-stack limit of an engine that sets none: QuickJS's own
+/// `JS_DEFAULT_STACK_SIZE`, so such an engine keeps the limit it always had.
+pub const DEFAULT_JS_STACK_SIZE: usize = rquickjs::qjs::JS_DEFAULT_STACK_SIZE as usize;
+
+/// The largest JS call-stack limit an engine can have. rquickjs 0.15
+/// (`RawRuntime::set_max_stack_size`, its `MAX_SANE`) maps any larger limit
+/// to 0, which disables QuickJS's check entirely: deep recursion would then
+/// run into the native stack's guard page and abort the process instead of
+/// throwing a `RangeError`.
+pub const MAX_JS_STACK_SIZE: usize = 16 * 1024 * 1024;
+
+/// The native stack a thread that runs an engine reserves beyond its JS
+/// call-stack limit. QuickJS measures its limit from where the runtime was
+/// created, so the thread must also hold (a) the frames already on the stack
+/// when the runtime is created (tokio's `block_on`, the engine futures, large
+/// in debug builds), (b) the native frames that run past the deepest JS check
+/// (a plugin's Rust frames, QuickJS's C frames, a wasmtime call's host stack)
+/// and (c) the TLS and guard page the C library carves from the thread's
+/// mapping. Address space, committed only as it is used.
+pub const NATIVE_STACK_HEADROOM: usize = 8 * 1024 * 1024;
+
+/// The native stack a thread needs to run an engine whose JS call-stack limit
+/// is `js_limit` (see [`NATIVE_STACK_HEADROOM`]).
+pub const fn native_stack_size(js_limit: usize) -> usize {
+  js_limit + NATIVE_STACK_HEADROOM
+}
+
+/// A builder for a thread that runs an engine with the JS call-stack limit
+/// `js_limit`, its native stack sized to hold it. The one place flux and its
+/// embedders size a thread they spawn for an engine: a thread spawned any
+/// other way, with a JS limit above its native stack, overflows that stack
+/// on deep recursion and aborts the process instead of throwing a catchable
+/// `RangeError`. The window's UI thread is alloy's, not spawned here, and
+/// lattice derives its JS limit from that thread's reservation.
+pub fn engine_thread(name: impl Into<String>, js_limit: usize) -> std::thread::Builder {
+  std::thread::Builder::new().name(name.into()).stack_size(native_stack_size(js_limit))
+}
+
 /// The module name an entry is evaluated under (`eval_source`, and the
 /// hosts that evaluate an entry with `eval_module_or`): what its stack
 /// frames cite, and so what a sourcemap for it is keyed by.
@@ -123,8 +161,10 @@ pub struct EngineConfig {
   pub cache_dir: Option<PathBuf>,
   #[qjs(skip_trace)]
   pub user_agent: Option<String>,
+  /// The JS call-stack limit, in bytes. An isolate child inherits it, and
+  /// its thread is sized for it (`engine_thread`).
   #[qjs(skip_trace)]
-  pub stack_size: Option<usize>,
+  pub stack_size: usize,
   #[qjs(skip_trace)]
   pub isolate_resolver: Option<IsolateResolver>,
   /// The engine flux:wasm parses and runs modules with. One per process is
@@ -161,7 +201,7 @@ pub struct FluxEngineBuilder {
   logger: Option<Logger>,
   cache_dir: Option<PathBuf>,
   user_agent: Option<String>,
-  stack_size: Option<usize>,
+  stack_size: usize,
   memory_limit: Option<usize>,
   isolate_resolver: Option<IsolateResolver>,
   #[cfg(feature = "wasm")]
@@ -179,11 +219,12 @@ impl FluxEngineBuilder {
   /// A builder pre-set from a config (see `FluxEngine::config`); the child of
   /// an isolate starts here.
   pub fn from_config(config: EngineConfig) -> Self {
-    let mut b = FluxEngine::builder();
+    // Through the checked setter: the config's fields are public, so a
+    // changed limit must not bypass the cap.
+    let mut b = FluxEngine::builder().stack_size(config.stack_size);
     b.logger = Some(config.logger);
     b.cache_dir = config.cache_dir;
     b.user_agent = config.user_agent;
-    b.stack_size = config.stack_size;
     b.isolate_resolver = config.isolate_resolver;
     #[cfg(feature = "wasm")]
     {
@@ -239,8 +280,18 @@ impl FluxEngineBuilder {
     self
   }
 
+  /// The JS call-stack limit, in bytes (default `DEFAULT_JS_STACK_SIZE`, at
+  /// most `MAX_JS_STACK_SIZE`). Deeper recursion throws a `RangeError`,
+  /// provided the engine runs on a thread from `engine_thread` with the same
+  /// limit. Panics on 0 (QuickJS's "no check") or a limit above
+  /// `MAX_JS_STACK_SIZE`: that is an embedder's constant gone wrong, which
+  /// rquickjs would silently turn into no check at all.
   pub fn stack_size(mut self, limit: usize) -> Self {
-    self.stack_size = Some(limit);
+    assert!(
+      limit > 0 && limit <= MAX_JS_STACK_SIZE,
+      "JS stack size {limit} must be above 0 and at most {MAX_JS_STACK_SIZE}, the largest limit rquickjs passes to QuickJS"
+    );
+    self.stack_size = limit;
     self
   }
 
@@ -380,7 +431,7 @@ pub struct FluxEngine {
   exec_tx: tokio::sync::mpsc::UnboundedSender<ExecFn>,
   exec_rx: tokio::sync::mpsc::UnboundedReceiver<ExecFn>,
   logger: Logger,
-  stack_size: Option<usize>,
+  stack_size: usize,
   memory_limit: Option<usize>,
   interrupt: Option<Arc<AtomicBool>>,
   on_uncaught: Option<UncaughtHook>,
@@ -396,7 +447,7 @@ impl FluxEngine {
       logger: None,
       cache_dir: None,
       user_agent: None,
-      stack_size: None,
+      stack_size: DEFAULT_JS_STACK_SIZE,
       memory_limit: None,
       isolate_resolver: None,
       #[cfg(feature = "wasm")]
