@@ -16,7 +16,6 @@ import SELF_SIGNED_KEY from "../../forge/src/tests/data/tls/self-signed-key.pem"
 import SELF_SIGNED_PIN from "../../forge/src/tests/data/tls/self-signed.pin" with { type: "text" }
 
 let enc = new TextEncoder()
-let portOf = (addr: string) => Number(addr.split(":").pop())
 
 // Answer each connection's request with "ok", plus the client's key as a
 // header, then close it.
@@ -36,7 +35,7 @@ async function httpsServer(opts: Parameters<typeof listenTls>[1]): Promise<{ url
   ;(async () => {
     for await (let conn of listener) respond(conn).catch(() => conn.close())
   })()
-  return { url: `https://127.0.0.1:${portOf(listener.localAddr)}/`, listener }
+  return { url: `https://127.0.0.1:${listener.localPort}/`, listener }
 }
 
 test("a client with caCerts reaches a private-CA server, plain fetch does not", async () => {

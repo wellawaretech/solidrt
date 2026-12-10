@@ -331,7 +331,7 @@ const RELOAD_SCRIPT = `<script>
 // too). Without a default route, the first up, non-loopback IPv4.
 function lanAddress(): string | undefined {
   let reachable = interfaces().filter((i) => i.up && !i.loopback);
-  let v4 = (list: typeof reachable) => list.flatMap((i) => i.addrs).find((a) => a.family === "v4")?.ip;
+  let v4 = (list: typeof reachable) => list.flatMap((i) => i.addresses).find((a) => a.family === "v4")?.ip;
   return v4(reachable.filter((i) => i.default)) ?? v4(reachable);
 }
 

@@ -56,7 +56,7 @@ pub(crate) enum ServeUpgrade<'js> {
   /// Not upgraded yet: the upgrade handle taken from the incoming request.
   Ready(UpgradeHandle),
   /// Handshake accepted: the 101 reply plus the pending socket, the user value
-  /// destined for `ws.data`, and the peer destined for `ws.remoteAddr`.
+  /// destined for `ws.data`, and the peer destined for `ws.remoteAddress`.
   Accepted { handshake: Handshake, data: Option<Value<'js>>, remote: Option<Remote> },
 }
 
@@ -180,8 +180,8 @@ impl<'js> ServerWebSocket<'js> {
 
   /// The peer as a string (an IP address, or a p2p peer's endpoint id), or
   /// undefined when unknown.
-  #[qjs(get, rename = "remoteAddr")]
-  pub fn remote_addr(&self) -> Option<String> {
+  #[qjs(get, rename = "remoteAddress")]
+  pub fn remote_address(&self) -> Option<String> {
     self.remote.as_ref().map(|r| match r {
       Remote::Ip(a) => a.ip().to_string(),
       Remote::Peer(id) => id.clone(),

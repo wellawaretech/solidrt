@@ -40,7 +40,7 @@ async fn soon<T>(fut: impl std::future::Future<Output = T>) -> T {
 }
 
 fn port_of(listener: &Listener) -> u16 {
-  listener.local_addr().rsplit(':').next().and_then(|p| p.parse().ok()).expect("listener port")
+  listener.local_addr().expect("listener port").port()
 }
 
 pub(super) fn server_config_of(cert: &[u8], key: &[u8], client_auth: ClientAuth, alpn: &[&str]) -> ServerTls {

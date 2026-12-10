@@ -227,7 +227,7 @@ impl P2pEndpoint {
   }
 
   /// Snapshot of how the connection to `id` is currently carried. Resolves to
-  /// `{ path, addrs }`; see `forge::p2p::ConnInfo`. iroh starts on the relay and
+  /// `{ path, addresses }`; see `forge::p2p::ConnInfo`. iroh starts on the relay and
   /// upgrades to direct after hole-punching, so poll this to watch it settle.
   #[qjs(rename = "connInfo")]
   pub fn conn_info<'js>(

@@ -97,11 +97,11 @@ declare module "flux:p2p" {
   }
 
   /** One transport address from {@link Endpoint.connInfo}. */
-  type ConnAddr = {
+  type ConnAddress = {
     /** "relay", "direct" (an IP path), or "custom". */
     kind: "relay" | "direct" | "custom"
     /** The address string. */
-    addr: string
+    address: string
     /** Whether this path is currently active. */
     active: boolean
   }
@@ -224,7 +224,7 @@ declare module "flux:p2p" {
      */
     path: "direct" | "relay" | "mixed" | "none"
     /** Every known transport address. */
-    addrs: ConnAddr[]
+    addresses: ConnAddress[]
   }
 
   /**

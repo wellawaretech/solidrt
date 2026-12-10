@@ -147,7 +147,7 @@ export function clientList(withAddress = false): (ClientEntry & { address?: stri
     videoDriver: info.videoDriver,
     refreshRate: info.refreshRate,
     gpu: info.gpu,
-    ...(withAddress ? { address: ws.remoteAddr ?? null } : {}),
+    ...(withAddress ? { address: ws.remoteAddress ?? null } : {}),
   }))
 }
 

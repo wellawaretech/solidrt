@@ -163,7 +163,7 @@ pub struct RequestParts {
   /// Present on every HTTP/1 request hyper can upgrade; consumed by the
   /// host's `server.upgrade(req)`.
   pub upgrade: Option<UpgradeHandle>,
-  /// The connection's peer, for `server.requestIP(req)` and `ws.remoteAddr`.
+  /// The connection's peer, for `server.requestIP(req)` and `ws.remoteAddress`.
   pub remote: Option<Remote>,
   /// The client certificate's key in the `peerKey` form (`tls::peer_key`),
   /// for `server.peerKey(req)`. `None` without a client certificate or on a

@@ -992,12 +992,6 @@ Shaped, not started.
   LOD check; the per-sink hash lookups and box walks are the suspects, and a
   profile with a per-target index or a faster hasher should cut it well below
   the occlusion work that now sits beside it.
-- **[Spell out addrs in the flux module surfaces](backlog/spell-out-addrs.md)** [2026-11-16]
-  Planned break before the compatibility freeze - flux:net interfaces(),
-  flux:mdns and flux:p2p connInfo() rename `addrs`/`addr` to
-  `addresses`/`address` (types `InterfaceAddress`, `ConnAddress`), and
-  recommended in the same break, the socket getters `remoteAddr`/`localAddr`
-  become `remoteAddress`/`localAddress`; a hard rename, no alias.
 - **[A splat world larger than one cloud has seams between clouds, no tiling bake, no streaming and no merged far LOD](backlog/splat-large-worlds.md)** [2026-10-22]
   One cloud culls and thins per chunk under the view, but a world made of
   several clouds blends wrong where they meet because each sorts alone and the
@@ -3309,6 +3303,13 @@ Finished, kept for the reasoning.
   @solidrt/core/speech-recognition) ships nowhere and exists for testing; once
   speech runs as an external runtime module over the microphone ring, the lane
   and everything built only for it come out.
+- **[Spell out addrs in the flux module surfaces](done/spell-out-addrs.md)** [2026-12-10]
+  Planned break before the compatibility freeze - flux:net interfaces(),
+  flux:mdns and flux:p2p connInfo() rename `addrs`/`addr` to
+  `addresses`/`address` (types `InterfaceAddress`, `ConnAddress`), and in the
+  same break (decided 2026-12-09) the socket getters `remoteAddr`/`localAddr`
+  become `remoteAddress`/`localAddress` holding the IP, beside new
+  `remotePort`/`localPort`; a hard rename, no alias.
 - **[A heavy splat pass faults the Adreno 610 GPU, and the app goes black without alloy noticing](done/splat-adreno-gpu-fault.md)** [2026-10-19]
   On the Samsung SM-T500 (Adreno 610) a splat pass of about 2 s GPU time
   tripped a KGSL GPU fault and the app went black with alloy none the wiser.

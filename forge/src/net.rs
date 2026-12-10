@@ -331,9 +331,9 @@ impl Conn {
     }
   }
 
-  /// The remote peer's address, e.g. `192.168.2.37:445`.
-  pub fn remote_addr(&self) -> String {
-    self.peer.to_string()
+  /// The remote peer's address.
+  pub fn remote_addr(&self) -> SocketAddr {
+    self.peer
   }
 
   /// The protocol agreed by ALPN; `None` on plain TCP or when none was.
@@ -588,12 +588,9 @@ impl Listener {
   }
 
   /// The bound local address (with the OS-assigned port when `0` was requested).
-  /// Empty once closed.
-  pub fn local_addr(&self) -> String {
-    match self.inner.lock().expect("net listener lock").as_ref() {
-      Some(l) => l.local_addr().map(|a| a.to_string()).unwrap_or_default(),
-      None => String::new(),
-    }
+  /// `None` once closed.
+  pub fn local_addr(&self) -> Option<SocketAddr> {
+    self.inner.lock().expect("net listener lock").as_ref().and_then(|l| l.local_addr().ok())
   }
 }
 
@@ -689,12 +686,9 @@ impl Udp {
   }
 
   /// The bound local address (with the OS-assigned port when `0` was requested).
-  /// Empty once closed.
-  pub fn local_addr(&self) -> String {
-    match self.inner.lock().expect("net udp lock").as_ref() {
-      Some(s) => s.local_addr().map(|a| a.to_string()).unwrap_or_default(),
-      None => String::new(),
-    }
+  /// `None` once closed.
+  pub fn local_addr(&self) -> Option<SocketAddr> {
+    self.inner.lock().expect("net udp lock").as_ref().and_then(|s| s.local_addr().ok())
   }
 }
 
@@ -816,7 +810,7 @@ fn inet_checksum(data: &[u8]) -> u16 {
 // ---- Interface enumeration --------------------------------------------------
 
 /// One address bound to an interface.
-pub struct IfAddr {
+pub struct InterfaceAddress {
   pub ip: String,
   pub prefix: u8,
   /// `"v4"` or `"v6"`.
@@ -834,7 +828,7 @@ pub struct NetInterface {
   pub default: bool,
   pub loopback: bool,
   pub multicast: bool,
-  pub addrs: Vec<IfAddr>,
+  pub addresses: Vec<InterfaceAddress>,
 }
 
 /// Enumerate local interfaces and their addresses (via `netdev`, which reads the
@@ -846,10 +840,10 @@ pub fn interfaces() -> Vec<NetInterface> {
     .map(|iface| {
       let mut addrs = Vec::with_capacity(iface.ipv4.len() + iface.ipv6.len());
       for net in &iface.ipv4 {
-        addrs.push(IfAddr { ip: net.addr().to_string(), prefix: net.prefix_len(), family: "v4" });
+        addrs.push(InterfaceAddress { ip: net.addr().to_string(), prefix: net.prefix_len(), family: "v4" });
       }
       for net in &iface.ipv6 {
-        addrs.push(IfAddr { ip: net.addr().to_string(), prefix: net.prefix_len(), family: "v6" });
+        addrs.push(InterfaceAddress { ip: net.addr().to_string(), prefix: net.prefix_len(), family: "v6" });
       }
       NetInterface {
         name: iface.name.clone(),
@@ -858,7 +852,7 @@ pub fn interfaces() -> Vec<NetInterface> {
         default: iface.default,
         loopback: iface.is_loopback(),
         multicast: iface.is_multicast(),
-        addrs,
+        addresses: addrs,
       }
     })
     .collect()

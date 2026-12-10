@@ -14,7 +14,6 @@ const FILL_CHUNK = 1024 * 1024
 const FILL_CHUNKS_MAX = 64
 
 let dec = new TextDecoder()
-let portOf = (addr: string) => Number(addr.split(":").pop())
 let sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // The next connection a listener accepts.
@@ -27,7 +26,7 @@ async function accept(listener: Listener): Promise<Conn> {
 async function pair() {
   let listener = await listen(0)
   let accepted = accept(listener)
-  let conn = await connect("127.0.0.1", portOf(listener.localAddr))
+  let conn = await connect("127.0.0.1", listener.localPort)
   let peer = await accepted
   return { listener, conn, peer }
 }
@@ -35,13 +34,41 @@ async function pair() {
 test("interfaces lists loopback", () => {
   let ifs = interfaces()
   expect(ifs.some((i) => i.loopback)).toBe(true)
-  expect(ifs.some((i) => i.addrs.some((a) => a.ip === "127.0.0.1"))).toBe(true)
+  expect(ifs.some((i) => i.addresses.some((a) => a.ip === "127.0.0.1"))).toBe(true)
+})
+
+test("sockets report the IP and the port apart", async () => {
+  // The address is the IP alone (an IPv6 without brackets) and the port a
+  // number; a closed listener or socket reports neither.
+  let { listener, conn, peer } = await pair()
+  expect(conn.remoteAddress).toBe("127.0.0.1")
+  expect(conn.remotePort).toBe(listener.localPort)
+  expect(peer.remoteAddress).toBe("127.0.0.1")
+  expect(typeof peer.remotePort).toBe("number")
+  expect(listener.localAddress).toBe("0.0.0.0")
+  conn.close()
+  peer.close()
+  listener.close()
+  expect(listener.localAddress).toBe("")
+  expect(listener.localPort).toBe(0)
+
+  let v6 = await listen(0, { host: "::1" })
+  expect(v6.localAddress).toBe("::1")
+  expect(v6.localPort).toBeGreaterThan(0)
+  v6.close()
+
+  let socket = await udp()
+  expect(socket.localAddress).toBe("0.0.0.0")
+  expect(socket.localPort).toBeGreaterThan(0)
+  socket.close()
+  expect(socket.localAddress).toBe("")
+  expect(socket.localPort).toBe(0)
 })
 
 test("probe reports an open listener", async () => {
   // A bound listener's port answers the connect probe as "open".
   let l = await listen(0)
-  expect(await probe("127.0.0.1", portOf(l.localAddr))).toBe("open")
+  expect(await probe("127.0.0.1", l.localPort)).toBe("open")
   l.close()
 })
 
@@ -50,7 +77,7 @@ test("udp sends and receives", async () => {
   // decoded back to the original string.
   let rx = await udp({ reuse: true })
   let tx = await udp({ reuse: true })
-  await tx.send("ping", "127.0.0.1", portOf(rx.localAddr))
+  await tx.send("ping", "127.0.0.1", rx.localPort)
   let msg = await rx.recv()
   expect(dec.decode(msg!.data)).toBe("ping")
   rx.close()
@@ -69,7 +96,7 @@ test("connect writes and reads the echo over the stream pair", async () => {
     await writer.write(chunk!)
     conn.close()
   })()
-  let conn = await connect("127.0.0.1", portOf(listener.localAddr))
+  let conn = await connect("127.0.0.1", listener.localPort)
   expect(conn.readable instanceof ReadableStream).toBe(true)
   expect(conn.writable instanceof WritableStream).toBe(true)
   let writer = conn.writable.getWriter()
@@ -98,12 +125,12 @@ test("a proxy of two pipes relays the bytes and carries the half-close", async (
   let proxy = await listen(0)
   let proxied = (async () => {
     let client = await accept(proxy)
-    let server = await connect("127.0.0.1", portOf(upstream.localAddr))
+    let server = await connect("127.0.0.1", upstream.localPort)
     await Promise.all([client.readable.pipeTo(server.writable), server.readable.pipeTo(client.writable)])
     client.close()
     server.close()
   })()
-  let conn = await connect("127.0.0.1", portOf(proxy.localAddr))
+  let conn = await connect("127.0.0.1", proxy.localPort)
   let writer = conn.writable.getWriter()
   await writer.write("hello")
   await writer.close()

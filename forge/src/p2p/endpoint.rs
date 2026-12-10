@@ -1042,7 +1042,7 @@ impl Endpoint {
         } else {
           "custom"
         };
-        addrs.push(AddrEntry { kind, addr: addr.to_string(), active });
+        addrs.push(ConnAddress { kind, address: addr.to_string(), active });
       }
     }
     let path = match (has_direct, has_relay) {
@@ -1051,7 +1051,7 @@ impl Endpoint {
       (false, true) => "relay",
       (false, false) => "none",
     };
-    Ok(ConnInfo { path, addrs })
+    Ok(ConnInfo { path, addresses: addrs })
   }
 
   /// Close the endpoint, ending every pending and later `Acceptor::next`
@@ -1089,32 +1089,32 @@ impl From<RelayStatus> for Value {
 }
 
 /// One known transport address for a peer, as reported by `conn_info`.
-pub struct AddrEntry {
+pub struct ConnAddress {
   /// `"relay"`, `"direct"` (an IP path), or `"custom"`.
   pub kind: &'static str,
-  pub addr: String,
+  pub address: String,
   pub active: bool,
 }
 
 /// A snapshot of how a peer connection is currently carried. `path` is
 /// `"direct"` (a direct IP path is active), `"relay"` (only a relay path is
-/// active), `"mixed"` (both), or `"none"`; `addrs` lists every known transport
+/// active), `"mixed"` (both), or `"none"`; `addresses` lists every known transport
 /// address.
 pub struct ConnInfo {
   pub path: &'static str,
-  pub addrs: Vec<AddrEntry>,
+  pub addresses: Vec<ConnAddress>,
 }
 
-impl From<AddrEntry> for Value {
-  fn from(e: AddrEntry) -> Value {
-    Value::map([("kind", Value::from(e.kind)), ("addr", Value::from(e.addr)), ("active", Value::from(e.active))])
+impl From<ConnAddress> for Value {
+  fn from(e: ConnAddress) -> Value {
+    Value::map([("kind", Value::from(e.kind)), ("address", Value::from(e.address)), ("active", Value::from(e.active))])
   }
 }
 
-/// `{ path, addrs: [{ kind, addr, active }] }`.
+/// `{ path, addresses: [{ kind, address, active }] }`.
 impl From<ConnInfo> for Value {
   fn from(c: ConnInfo) -> Value {
-    Value::map([("path", Value::from(c.path)), ("addrs", Value::list(c.addrs))])
+    Value::map([("path", Value::from(c.path)), ("addresses", Value::list(c.addresses))])
   }
 }
 

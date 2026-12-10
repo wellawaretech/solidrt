@@ -56,7 +56,7 @@ let serverDir = await serverDirFor(mode.key)
 // default route, the first up, non-loopback IPv4.
 let lanAddress = args.lan ? lanAddressOf(interfaces()) : undefined
 function lanAddressOf(ifaces: ReturnType<typeof interfaces>): string | undefined {
-  let v4 = (list: typeof ifaces) => list.flatMap((i) => i.addrs).find((a) => a.family === "v4")?.ip
+  let v4 = (list: typeof ifaces) => list.flatMap((i) => i.addresses).find((a) => a.family === "v4")?.ip
   let reachable = ifaces.filter((i) => i.up && !i.loopback)
   return v4(reachable.filter((i) => i.default)) ?? v4(reachable)
 }
@@ -285,7 +285,7 @@ function onOpen(ws: ServerWebSocket) {
     refreshRate: null,
     gpu: null,
   })
-  console.log(`[cli] Client connected ${ws.remoteAddr ?? "unknown"}`)
+  console.log(`[cli] Client connected ${ws.remoteAddress ?? "unknown"}`)
   // Advertise the address we are reachable on, so clients dialed over a
   // loopback hop can show/remember it (see connection.rs).
   ws.send(
@@ -350,7 +350,7 @@ function onMessage(ws: ServerWebSocket, msg: string | Uint8Array) {
               }
             : null,
       })
-      console.log(`[cli] Client info ${ws.remoteAddr ?? "unknown"} ${data.platform} (${data.version})`)
+      console.log(`[cli] Client info ${ws.remoteAddress ?? "unknown"} ${data.platform} (${data.version})`)
       if (data.ready === true && state.currentReload !== null) pushed(ws)
     } else if (data.type === "ready") {
       // The client built the first frame of the last push: the queries

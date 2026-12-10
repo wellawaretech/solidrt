@@ -140,7 +140,7 @@ test("two endpoints meet through a relay served here", async () => {
   let b = (await accepted).value as P2pStream
   expect(await new Response(b.readable).text()).toBe(GREETING)
   let info = await server.connInfo(client.id)
-  expect(info.addrs.some(entry => entry.kind === "relay")).toBe(true)
+  expect(info.addresses.some(entry => entry.kind === "relay")).toBe(true)
   a.close()
   b.close()
   await client.close()

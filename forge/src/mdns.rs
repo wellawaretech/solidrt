@@ -49,12 +49,12 @@ pub struct ServiceInstance {
   pub host: String,
   pub port: u16,
   /// A/AAAA addresses for `host`, when the responder bundled them.
-  pub addrs: Vec<String>,
+  pub addresses: Vec<String>,
   /// TXT key/value attributes (a bare flag attribute has an empty value).
   pub txt: Vec<(String, String)>,
 }
 
-/// `{ instance, service, host, port, addrs, txt }` with `txt` as a map.
+/// `{ instance, service, host, port, addresses, txt }` with `txt` as a map.
 impl From<ServiceInstance> for Value {
   fn from(i: ServiceInstance) -> Value {
     Value::map([
@@ -62,7 +62,7 @@ impl From<ServiceInstance> for Value {
       ("service", Value::from(i.service)),
       ("host", Value::from(i.host)),
       ("port", Value::from(i.port)),
-      ("addrs", Value::list(i.addrs)),
+      ("addresses", Value::list(i.addresses)),
       ("txt", Value::map(i.txt)),
     ])
   }
@@ -157,7 +157,7 @@ fn join_link_interfaces(udp: &net::Udp) {
     if !iface.up || iface.loopback || !iface.multicast {
       continue;
     }
-    for addr in &iface.addrs {
+    for addr in &iface.addresses {
       if addr.family != "v4" {
         continue;
       }
@@ -275,7 +275,14 @@ pub(crate) fn correlate_browse(messages: &[Message], service_fqdn: &str) -> Vec<
       }
     }
     let addrs = if host.is_empty() { Vec::new() } else { collect_addrs(messages, &host) };
-    out.push(ServiceInstance { instance: first_label(inst), service: service_short.clone(), host, port, addrs, txt });
+    out.push(ServiceInstance {
+      instance: first_label(inst),
+      service: service_short.clone(),
+      host,
+      port,
+      addresses: addrs,
+      txt,
+    });
   }
   out
 }

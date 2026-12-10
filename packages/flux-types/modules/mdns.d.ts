@@ -24,7 +24,7 @@ declare module "flux:mdns" {
     /** The advertised port. */
     port: number
     /** A/AAAA addresses for `host`, when the responder bundled them. */
-    addrs: string[]
+    addresses: string[]
     /** TXT attributes (a bare flag attribute has an empty-string value). */
     txt: Record<string, string>
   }

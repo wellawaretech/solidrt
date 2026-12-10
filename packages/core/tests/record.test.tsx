@@ -462,7 +462,7 @@ test("a live recording crosses a TCP connection, and teardown ends it", async ap
   ))
   await app.settle()
   let listener = await listen(0)
-  let port = Number(listener.localAddr.slice(listener.localAddr.lastIndexOf(":") + 1))
+  let port = listener.localPort
   let accepted = (async () => {
     for await (let conn of listener) return conn
     return undefined

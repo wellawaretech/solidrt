@@ -1,7 +1,8 @@
 ---
 title: Spell out addrs in the flux module surfaces
-description: Planned break before the compatibility freeze - flux:net interfaces(), flux:mdns and flux:p2p connInfo() rename `addrs`/`addr` to `addresses`/`address` (types `InterfaceAddress`, `ConnAddress`), and recommended in the same break, the socket getters `remoteAddr`/`localAddr` become `remoteAddress`/`localAddress`; a hard rename, no alias.
+description: Planned break before the compatibility freeze - flux:net interfaces(), flux:mdns and flux:p2p connInfo() rename `addrs`/`addr` to `addresses`/`address` (types `InterfaceAddress`, `ConnAddress`), and in the same break (decided 2026-12-09) the socket getters `remoteAddr`/`localAddr` become `remoteAddress`/`localAddress` holding the IP, beside new `remotePort`/`localPort`; a hard rename, no alias.
 created: 2026-11-16
+completed: 2026-12-10
 ---
 
 # Spell out addrs in the flux module surfaces
@@ -48,12 +49,21 @@ One rule for every flux JS surface: the word is `address`, never `addr`.
 | flux:mdns | `ServiceInstance.addrs: string[]` | `.addresses: string[]` |
 | flux:p2p | `ConnInfo.addrs: ConnAddr[]` | `.addresses: ConnAddress[]` |
 | flux:p2p | `ConnAddr.addr: string` | `ConnAddress.address: string` |
-| flux:net | `Conn.remoteAddr: string` | `Conn.remoteAddress: string` |
-| flux:net | `Listener.localAddr`, `Udp.localAddr` | `.localAddress` |
+| flux:net | `Conn.remoteAddr: string` (`"ip:port"`) | `Conn.remoteAddress: string` (IP) + `Conn.remotePort: number` |
+| flux:net | `Listener.localAddr`, `Udp.localAddr` (`"ip:port"`) | `.localAddress: string` (IP) + `.localPort: number` |
 | flux:http | `ServerWebSocket.remoteAddr: string \| undefined` | `.remoteAddress` |
 
-Values, types of the values and semantics do not change. `InterfaceAddress.ip`,
-`.prefix`, `.family` and `ConnAddress.kind`, `.active` stay. `Conn`, `ConnInfo`
+Values, types of the values and semantics of the renamed fields do not
+change. `InterfaceAddress.ip`, `.prefix`, `.family` and `ConnAddress.kind`,
+`.active` stay. The three flux:net getters change form as well (decided
+2026-12-09, below): the `"ip:port"` string splits into the address, the IP
+alone (IPv6 without brackets), and a numeric port, as Node's `net.Socket`
+and the Direct Sockets API have it. Every flux:net address is then an IP
+beside a port, like `connect(host, port)`, `send(data, host, port)` and
+`Datagram.host`/`.port` already are, and every `*Address` in flux means the
+IP, as flux:http's `ws.remoteAddress` (the IP, or a p2p endpoint id) and
+`SocketAddress.address` do. An empty `localAddress` with `localPort` 0
+marks a closed listener or socket. `Conn`, `ConnInfo`
 and `connInfo()` stay: they are names, not this abbreviation.
 
 No knob or observable: this is a naming change with no runtime behaviour.
@@ -102,17 +112,22 @@ the Rust idiom (std's `SocketAddr`, `local_addr()`, `peer_addr()`):
    - Comment only: forge/src/http.rs:166 (`ws.remoteAddr`).
 2. flux plugins:
    - flux/src/forge_plugins/net.rs: module doc (35), `interfaces` doc
-     (487), `iface_to_js` (830-850: the `"addresses"` key and the field
-     read), and the three `#[qjs(get, rename = ..)]` getters at 559
-     (`remoteAddress`), 655 and 742 (`localAddress`).
+     (487), the `Conn` doc (500), `iface_to_js` (830-850: the
+     `"addresses"` key and the field read), and the three
+     `#[qjs(get, rename = ..)]` getters at 559 (`remoteAddress`), 655 and
+     742 (`localAddress`), each returning the `SocketAddr`'s `ip()` as a
+     string, plus a `remotePort`/`localPort` getter beside each from its
+     `port()` (closed: `""` and 0).
    - flux/src/forge_plugins/websocket.rs: the getter at 183
      (`remoteAddress`) and the doc at 59.
    - flux/src/forge_plugins/p2p/endpoint.rs: the `connInfo` doc (231).
    - flux/src/standards_plugins/request.rs: doc at 50.
 3. Types, packages/flux-types/modules/:
    - net.d.ts: `InterfaceAddr` (188) -> `InterfaceAddress`,
-     `NetInterface.addrs` (212), `Conn.remoteAddr` (236),
-     `Listener.localAddr` (292), `Udp.localAddr` (313).
+     `NetInterface.addrs` (212), `Conn.remoteAddr` (236) -> `remoteAddress`
+     + `remotePort`, `Listener.localAddr` (292) and `Udp.localAddr` (313) ->
+     `localAddress` + `localPort`; the doc lines say "the IP" and "the
+     port" (the OS-assigned one when 0 was requested).
    - mdns.d.ts: `ServiceInstance.addrs` (27).
    - p2p.d.ts: `ConnAddr` (100-106) -> `ConnAddress` with `address`,
      `ConnInfo.addrs` (227).
@@ -123,15 +138,20 @@ the Rust idiom (std's `SocketAddr`, `local_addr()`, `peer_addr()`):
    - packages/cli/src/server/control.ts: 150 (`ws.remoteAddress`; the
      emitted JSON field is already `address`).
    - website/src/build.ts: `lanAddress` (334).
-   - examples/screencast/src/index.tsx: 79, 138, 144. Not tracked in git
+   - examples/screencast/src/index.tsx: 79, 138, 144; `ticketFor` takes
+     `listener.localPort` instead of slicing the string. Not tracked in git
      today; update the local copy so it keeps running.
-5. Tests (renamed reads, no new cases: each renamed field is already read
-   by a test):
-   - flux/tests/net.test.ts: 38 (`addresses`) and the `localAddr` reads.
+5. Tests:
+   - flux/tests/net.test.ts: 38 (`addresses`); the `portOf(x.localAddr)`
+     reads become `x.localPort` and the `portOf` helper goes. One new case:
+     a connection's `remoteAddress` is "127.0.0.1" and its `remotePort` a
+     number, a listener on `"::1"` reports `localAddress` "::1" (no
+     brackets), and a closed listener reports `""` and 0.
    - flux/tests/p2p.test.ts: 142.
-   - flux/tests/net-tls.test.ts, flux/tests/http-client.test.ts:39,
-     flux/tests/websocket.test.ts:62,81: `localAddress`.
-   - packages/core/tests/record.test.tsx:465.
+   - flux/tests/net-tls.test.ts, flux/tests/http-client.test.ts:39: the
+     same `portOf` removal; flux/tests/websocket.test.ts:62,81 and
+     packages/core/tests/record.test.tsx:465: `Number(...split(":").pop())`
+     becomes `listener.localPort`.
    - forge/src/tests/net.rs:43, forge/src/tests/mdns.rs:77.
 6. Verify:
    - `grep -rIn --exclude-dir=node_modules --exclude-dir=target -E
@@ -169,14 +189,23 @@ and flux:http."
 - **Only the three named fields, not the socket getters.** It leaves
   `remoteAddr` beside `addresses` in flux:net and `ws.remoteAddr` beside
   `SocketAddress.address` in flux:http, and a second break for them later.
-  This is the one point for the maintainer to confirm (below).
+  Decided 2026-12-09: the getters join (below).
 - **Rename the Rust internals too** (`remote_addr()`, locals). Rust's own
   idiom is `addr`; only the fields that mirror a JS key move.
 
-### Open question for the maintainer
+### Decided (2026-12-09)
 
-- Include the four socket getters (`remoteAddr`, `localAddr` ->
-  `remoteAddress`, `localAddress`) in this break? Recommended: yes, for
-  one rule and one break; it diverges from Deno and matches Bun, Node,
-  Cloudflare and the Direct Sockets API. Without them the work is the
-  first four table rows only, about half the size.
+- The four socket getters join this break: `remoteAddr`, `localAddr` ->
+  `remoteAddress`, `localAddress`, all seven table rows in one change.
+  Reason: one rule ("the word is `address`") holds only if no surface is
+  left out, and after the freeze the getters could not follow; the name
+  matches Bun (whose serve shape flux:http follows), Node, Cloudflare and
+  the Direct Sockets API, and only Deno says `Addr`.
+- The flux:net getters split in the same break: `remoteAddress` +
+  `remotePort` on `Conn`, `localAddress` + `localPort` on `Listener` and
+  `Udp`, the address being the IP alone. Reason: every reader in the repo
+  parses the port back out of the `"ip:port"` string (three test files
+  carry a `portOf` helper for it), IPv6 needs brackets in that form, the
+  rest of flux:net already passes host and port apart, and after the
+  rename `remoteAddress` would otherwise mean "ip:port" in flux:net and
+  "IP" in flux:http. Node and the Direct Sockets API have the same split.

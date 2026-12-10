@@ -74,7 +74,7 @@ fn correlate_browse_assembles_instance() {
   assert_eq!(inst.service, "_ipp._tcp");
   assert_eq!(inst.host, "printer.local");
   assert_eq!(inst.port, 631);
-  assert_eq!(inst.addrs, vec!["192.168.1.10".to_string()]);
+  assert_eq!(inst.addresses, vec!["192.168.1.10".to_string()]);
   assert_eq!(inst.txt, vec![("rp".to_string(), "ipp/print".to_string()), ("color".to_string(), String::new())]);
 }
 

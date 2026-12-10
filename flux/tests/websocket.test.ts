@@ -59,7 +59,7 @@ test("the client echoes text and binary and closes cleanly", async () => {
 test("a refused connection reports an error and an unclean 1006 close", async () => {
   // A port nothing listens on: bind one and release it.
   let listener = await listen(0)
-  let port = Number(listener.localAddr.split(":").pop())
+  let port = listener.localPort
   listener.close()
 
   let lines: string[] = []
@@ -78,7 +78,7 @@ test("a wss:// server the built-in roots do not trust reports an error and a 100
   // A TLS server whose certificate is from the test CA: the handshake fails.
   let listener = await listenTls(0, { cert: SERVER, key: SERVER_KEY })
   listener[Symbol.asyncIterator]().next()
-  let port = Number(listener.localAddr.split(":").pop())
+  let port = listener.localPort
 
   let lines: string[] = []
   let ws = new WebSocket(`wss://localhost:${port}/`)

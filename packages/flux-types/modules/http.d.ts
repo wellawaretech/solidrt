@@ -99,7 +99,7 @@ declare module "flux:http" {
      * The peer's IP address (or, for a connection accepted over the `p2p`
      * option, the peer's endpoint id), or undefined when unknown.
      */
-    readonly remoteAddr: string | undefined
+    readonly remoteAddress: string | undefined
   }
 
   /**

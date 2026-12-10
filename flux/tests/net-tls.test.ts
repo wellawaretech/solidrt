@@ -28,7 +28,6 @@ import SELF_SIGNED_PIN from "../../forge/src/tests/data/tls/self-signed.pin" wit
 
 let enc = new TextEncoder()
 let dec = new TextDecoder()
-let portOf = (addr: string) => Number(addr.split(":").pop())
 
 // The next connection a listener accepts.
 async function accept(listener: Listener): Promise<Conn> {
@@ -55,7 +54,7 @@ async function write(conn: Conn, text: string) {
 async function tlsPair(server: Parameters<typeof listenTls>[1], client: Parameters<typeof connectTls>[2]) {
   let listener = await listenTls(0, server)
   let accepted = accept(listener)
-  let conn = await connectTls("localhost", portOf(listener.localAddr), client)
+  let conn = await connectTls("localhost", listener.localPort, client)
   let peer = await accepted
   return { listener, conn, peer }
 }
@@ -81,7 +80,7 @@ test("connectTls reaches listenTls through a private CA, with ALPN", async () =>
 test("a plain connection reports no ALPN protocol and no peer key", async () => {
   let listener = await listen(0)
   let accepted = accept(listener)
-  let conn = await connect("127.0.0.1", portOf(listener.localAddr))
+  let conn = await connect("127.0.0.1", listener.localPort)
   let peer = await accepted
   expect(conn.alpnProtocol).toBe(null)
   expect(conn.peerKey).toBe(null)
@@ -94,7 +93,7 @@ test("a plain connection reports no ALPN protocol and no peer key", async () => 
 test("the built-in roots reject a private CA", async () => {
   let listener = await listenTls(0, { cert: SERVER, key: SERVER_KEY })
   accept(listener)
-  await expect(connectTls("localhost", portOf(listener.localAddr))).rejects.toThrow("invalid peer certificate")
+  await expect(connectTls("localhost", listener.localPort)).rejects.toThrow("invalid peer certificate")
   listener.close()
 })
 
@@ -122,7 +121,7 @@ test("anyClientCert accepts any client key and reports it", async () => {
 
 test("a pin trusts a self-signed server by its key, and a wrong pin rejects", async () => {
   let listener = await listenTls(0, { cert: SELF_SIGNED, key: SELF_SIGNED_KEY })
-  let port = portOf(listener.localAddr)
+  let port = listener.localPort
   let accepted = accept(listener)
   let conn = await connectTls("127.0.0.1", port, { pin: SELF_SIGNED_PIN })
   expect(conn.peerKey).toBe(SELF_SIGNED_PIN)
@@ -152,7 +151,7 @@ async function starttlsServer() {
       ;(async () => {
         expect(await readText(conn)).toBe("STARTTLS\r\n")
         await write(conn, "OK\r\n")
-        let upstream = await connect("127.0.0.1", portOf(tls.localAddr))
+        let upstream = await connect("127.0.0.1", tls.localPort)
         conn.readable.pipeTo(upstream.writable).catch(() => {})
         upstream.readable.pipeTo(conn.writable).catch(() => {})
       })()
@@ -167,8 +166,8 @@ async function starttlsServer() {
     }
   })()
   return {
-    port: portOf(plain.localAddr),
-    tlsPort: portOf(tls.localAddr),
+    port: plain.localPort,
+    tlsPort: tls.localPort,
     close: () => (tls.close(), plain.close()),
   }
 }
@@ -204,7 +203,7 @@ test("startTls upgrades after a for await that broke", async () => {
 test("startTls needs a hostname or a pin", async () => {
   let listener = await listen(0)
   accept(listener)
-  let conn = await connect("127.0.0.1", portOf(listener.localAddr))
+  let conn = await connect("127.0.0.1", listener.localPort)
   expect(() => startTls(conn, {})).toThrow("hostname is required without a pin")
   conn.close()
   listener.close()
@@ -227,7 +226,7 @@ test("the half-close sends close_notify and the answer still arrives", async () 
 
 test("a client that connects and stalls does not hold up the next one", async () => {
   let listener = await listenTls(0, { cert: SERVER, key: SERVER_KEY })
-  let port = portOf(listener.localAddr)
+  let port = listener.localPort
   let stalled = await connect("127.0.0.1", port)
   let accepted = accept(listener)
   let conn = await connectTls("localhost", port, { caCerts: [CA] })
@@ -244,7 +243,7 @@ test("a client that connects and stalls does not hold up the next one", async ()
 // server: on TLS 1.3 that read takes in the session the server sent.
 async function greeted(listener: Listener, client: Parameters<typeof connectTls>[2]) {
   let accepted = accept(listener)
-  let conn = await connectTls("localhost", portOf(listener.localAddr), client)
+  let conn = await connectTls("localhost", listener.localPort, client)
   let peer = await accepted
   await write(peer, "hello")
   expect(await readText(conn)).toBe("hello")
@@ -317,7 +316,7 @@ test("resume: a Conn with equal options resumes", async () => {
 
 test("resume checks its Conn before it connects", async () => {
   let listener = await listenTls(0, { cert: SERVER, key: SERVER_KEY, alpn: ["x-a"] })
-  let port = portOf(listener.localAddr)
+  let port = listener.localPort
   let first = await greeted(listener, { caCerts: [CA] })
   let plain = await connect("127.0.0.1", port)
   expect(() => connectTls("localhost", port, { caCerts: [CA], alpn: ["x-a"], resume: first.conn })).toThrow(
@@ -345,7 +344,7 @@ test("resume checks its Conn before it connects", async () => {
 async function plainPair() {
   let listener = await listen(0)
   let accepted = accept(listener)
-  let conn = await connect("127.0.0.1", portOf(listener.localAddr))
+  let conn = await connect("127.0.0.1", listener.localPort)
   let peer = await accepted
   return { listener, conn, peer }
 }
@@ -428,7 +427,7 @@ test("setCertificate renews a listenTls certificate for new handshakes", async (
   let first = generateCertificate({ names: ["localhost"] })
   let second = generateCertificate({ names: ["localhost"] })
   let { listener, conn, peer } = await tlsPair({ cert: first.cert, key: first.key }, { pin: first.pin })
-  let port = portOf(listener.localAddr)
+  let port = listener.localPort
   listener.setCertificate(second)
   let accepted = accept(listener)
   let renewed = await connectTls("localhost", port, { pin: second.pin })
@@ -461,7 +460,7 @@ test("setCertificate checks the pair and keeps the current one on a bad one", as
     expect(() => listener.setCertificate({ ...second, [kept]: [] } as never)).toThrow(`${kept} stays as the server`)
   }
   let accepted = accept(listener)
-  let conn = await connectTls("localhost", portOf(listener.localAddr), { pin: first.pin, resume: false })
+  let conn = await connectTls("localhost", listener.localPort, { pin: first.pin, resume: false })
   expect(conn.peerKey).toBe(first.pin)
   ;(await accepted).close()
   conn.close()

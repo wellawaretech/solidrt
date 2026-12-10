@@ -32,7 +32,7 @@
 //!   `recv` with `null`.
 //! - `icmpEcho(host, payload?, opts?)` -> `{ status, rttMs?, payload? }`, a
 //!   one-shot unprivileged ping.
-//! - `interfaces()` -> the local interfaces (name / mac / flags / addrs), the
+//! - `interfaces()` -> the local interfaces (name / mac / flags / addresses), the
 //!   no-subprocess replacement for parsing `ip addr` to find the subnet to scan.
 //!
 //! Names follow flux idioms (factory functions, `timeoutMs`, web streams,
@@ -484,7 +484,7 @@ fn net_icmp_echo<'js>(
   }))
 }
 
-/// `interfaces()` -> array of `{ name, mac, up, default, loopback, multicast, addrs }`.
+/// `interfaces()` -> array of `{ name, mac, up, default, loopback, multicast, addresses }`.
 /// Synchronous: `netdev` reads the OS directly and returns quickly.
 fn net_interfaces<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Array<'js>> {
   let arr = Array::new(ctx.clone())?;
@@ -497,7 +497,7 @@ fn net_interfaces<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Array<'js>> {
 // ---- Conn -------------------------------------------------------------------
 
 /// A connected TCP stream: a byte duplex as a `readable`/`writable` pair of web
-/// streams over `forge::net::Conn`, plus `close()` and `remoteAddr`.
+/// streams over `forge::net::Conn`, plus `close()`, `remoteAddress` and `remotePort`.
 #[derive(Trace, JsLifetime)]
 #[rquickjs::class(rename = "Conn")]
 pub struct NetConn {
@@ -555,10 +555,16 @@ impl NetConn {
     Ok(())
   }
 
-  /// The remote peer's address, e.g. `192.168.2.37:445`.
-  #[qjs(get, rename = "remoteAddr")]
-  pub fn remote_addr(&self) -> String {
-    self.inner.remote_addr()
+  /// The remote peer's IP, e.g. `192.168.2.37` (an IPv6 without brackets).
+  #[qjs(get, rename = "remoteAddress")]
+  pub fn remote_address(&self) -> String {
+    self.inner.remote_addr().ip().to_string()
+  }
+
+  /// The remote peer's port.
+  #[qjs(get, rename = "remotePort")]
+  pub fn remote_port(&self) -> u16 {
+    self.inner.remote_addr().port()
   }
 
   /// The protocol agreed by ALPN, or `null` (plain TCP, or none agreed).
@@ -651,10 +657,16 @@ impl NetListener {
     set.map_err(|m| Exception::throw_message(&ctx, &format!("setCertificate: {m}")))
   }
 
-  /// The bound local address (with the OS-assigned port when `0` was requested).
-  #[qjs(get, rename = "localAddr")]
-  pub fn local_addr(&self) -> String {
-    self.inner.local_addr()
+  /// The bound local IP (an IPv6 without brackets); `""` once closed.
+  #[qjs(get, rename = "localAddress")]
+  pub fn local_address(&self) -> String {
+    self.inner.local_addr().map(|a| a.ip().to_string()).unwrap_or_default()
+  }
+
+  /// The bound local port (the OS-assigned one when `0` was requested); `0` once closed.
+  #[qjs(get, rename = "localPort")]
+  pub fn local_port(&self) -> u16 {
+    self.inner.local_addr().map_or(0, |a| a.port())
   }
 }
 
@@ -738,10 +750,16 @@ impl NetUdp {
     self.inner.leave_multicast(group, iface).map_err(|m| Exception::throw_message(&ctx, &m))
   }
 
-  /// The bound local address (with the OS-assigned port when `0` was requested).
-  #[qjs(get, rename = "localAddr")]
-  pub fn local_addr(&self) -> String {
-    self.inner.local_addr()
+  /// The bound local IP (an IPv6 without brackets); `""` once closed.
+  #[qjs(get, rename = "localAddress")]
+  pub fn local_address(&self) -> String {
+    self.inner.local_addr().map(|a| a.ip().to_string()).unwrap_or_default()
+  }
+
+  /// The bound local port (the OS-assigned one when `0` was requested); `0` once closed.
+  #[qjs(get, rename = "localPort")]
+  pub fn local_port(&self) -> u16 {
+    self.inner.local_addr().map_or(0, |a| a.port())
   }
 }
 
@@ -827,7 +845,7 @@ impl ModuleDef for NetModule {
 }
 
 /// Encode a `forge::net::NetInterface` to `{ name, mac, up, default, loopback, multicast,
-/// addrs: [{ ip, prefix, family }] }`.
+/// addresses: [{ ip, prefix, family }] }`.
 fn iface_to_js<'js>(ctx: &Ctx<'js>, iface: forge::net::NetInterface) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("name", iface.name)?;
@@ -839,15 +857,15 @@ fn iface_to_js<'js>(ctx: &Ctx<'js>, iface: forge::net::NetInterface) -> rquickjs
   obj.set("default", iface.default)?;
   obj.set("loopback", iface.loopback)?;
   obj.set("multicast", iface.multicast)?;
-  let addrs = Array::new(ctx.clone())?;
-  for (i, addr) in iface.addrs.into_iter().enumerate() {
+  let addresses = Array::new(ctx.clone())?;
+  for (i, addr) in iface.addresses.into_iter().enumerate() {
     let entry = Object::new(ctx.clone())?;
     entry.set("ip", addr.ip)?;
     entry.set("prefix", addr.prefix)?;
     entry.set("family", addr.family)?;
-    addrs.set(i, entry)?;
+    addresses.set(i, entry)?;
   }
-  obj.set("addrs", addrs)?;
+  obj.set("addresses", addresses)?;
   Ok(obj)
 }
 

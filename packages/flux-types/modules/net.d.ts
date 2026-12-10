@@ -185,7 +185,7 @@ declare module "flux:net" {
   type Liveness = "open" | "closed" | "filtered"
 
   /** One address on a {@link NetInterface}. */
-  type InterfaceAddr = {
+  type InterfaceAddress = {
     /** The IP address. */
     ip: string
     /** CIDR prefix length (e.g. 24). */
@@ -209,7 +209,7 @@ declare module "flux:net" {
     /** Whether it supports multicast. */
     multicast: boolean
     /** The interface's bound addresses. */
-    addrs: InterfaceAddr[]
+    addresses: InterfaceAddress[]
   }
 
   /** A received datagram, from {@link Udp.recv}. */
@@ -232,8 +232,10 @@ declare module "flux:net" {
    * {@link listenTls}) is the same class: the streams carry the plain text.
    */
   export class Conn {
-    /** The remote peer's address, e.g. "192.168.2.37:445". */
-    readonly remoteAddr: string
+    /** The remote peer's IP, e.g. "192.168.2.37"; an IPv6 without brackets. */
+    readonly remoteAddress: string
+    /** The remote peer's port. */
+    readonly remotePort: number
     /** The protocol agreed by ALPN, or `null` (plain TCP, or none agreed). */
     readonly alpnProtocol: string | null
     /**
@@ -288,8 +290,10 @@ declare module "flux:net" {
    * `for await (let conn of listener)` accepts them. `close()` to stop.
    */
   export class Listener implements AsyncIterable<Conn> {
-    /** The bound local address (with the OS-assigned port when 0 was requested). Empty once closed. */
-    readonly localAddr: string
+    /** The bound local IP (an IPv6 without brackets). Empty once closed. */
+    readonly localAddress: string
+    /** The bound local port: the OS-assigned one when 0 was requested. 0 once closed. */
+    readonly localPort: number
     /** Close the listener: release the port and end the iteration. */
     close(): void
     /**
@@ -309,8 +313,10 @@ declare module "flux:net" {
 
   /** A bound UDP socket with the broadcast/multicast controls a peer beacon needs. */
   export class Udp {
-    /** The bound local address (with the OS-assigned port when 0 was requested). Empty once closed. */
-    readonly localAddr: string
+    /** The bound local IP (an IPv6 without brackets). Empty once closed. */
+    readonly localAddress: string
+    /** The bound local port: the OS-assigned one when 0 was requested. 0 once closed. */
+    readonly localPort: number
     /** Send a datagram to `host:port` — a unicast peer, a broadcast address, or a multicast group. */
     send(data: string | Uint8Array, host: string, port: number): Promise<void>
     /** Receive the next datagram, or `null` once the socket is closed. */
