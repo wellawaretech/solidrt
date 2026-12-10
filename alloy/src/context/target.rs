@@ -5,7 +5,8 @@ use crate::gpu::{
   buffer_strides, resolve_draw_range, validate_buffers, validate_draw_range, validate_order,
   validate_param_if_declared, validate_params, validate_texture_bindings, BufferBound, BufferIds, BufferStride,
   DepthStorage, DrawBounds, DrawSpec, DrawUpdate, ParamValue, PipelineSpec, SamplerState, TargetSpec, TextureBinding,
-  TextureEntry, TextureFormat, TextureShape, UniformKind, UniformTable, WindowShader, CUBE_FACES, MAX_BUFFERS,
+  TextureEntry, TextureFormat, TextureShape, UniformKind, UniformTable, WindowShader, COVERING_TRIANGLE_RANGE,
+  CUBE_FACES, MAX_BUFFERS,
 };
 use crate::raster::RasterCmd;
 
@@ -14,19 +15,23 @@ use super::mirror::{entry_mirror, DrawListMirror, EntryMirror, SubTargetMirror, 
 use super::Context;
 
 impl Context {
-  /// Compile a GLSL ES fragment shader into a new RGBA8 target texture and
-  /// register the output in the texture registry. Returns the id the output
-  /// is sampleable under (usable anywhere a normal texture id is); the first
-  /// render happens at the raster thread's next dirty flush, before anything
-  /// observes the pixels. The compiled program is retained so
-  /// set_target_params can re-render the same texture without recompiling
-  /// or re-adopting.
+  /// Compile a GLSL ES fragment body into a new RGBA8 target texture and
+  /// register the output in the texture registry: exactly
+  /// `compile_fragment_program` (`header` as the call states) +
+  /// `create_render_pipeline` (default desc) + `create_shader_target` in one
+  /// RPC. Nothing is registered when a step fails, and the target reports
+  /// `program_id` None (it owns its program alone). Returns the id the
+  /// output is sampleable under (usable anywhere a normal texture id is);
+  /// the first render happens at the raster thread's next dirty flush,
+  /// before anything observes the pixels. The draw is the covering triangle
+  /// (`set_draw` applies, as on any fixed target).
   #[allow(clippy::too_many_arguments)]
   pub fn create_shader_texture(
     &self,
     width: u32,
     height: u32,
     fragment_src: &str,
+    header: bool,
     params: &[(String, ParamValue)],
     textures: &[TextureBinding],
     sampler: SamplerState,
@@ -44,6 +49,7 @@ impl Context {
       width,
       height,
       fragment_src: fragment_src.to_string(),
+      header,
       params: params.to_vec(),
       textures: textures.to_vec(),
       sampler,
@@ -55,7 +61,7 @@ impl Context {
       id,
       TargetMirror {
         uniforms: Rc::new(uniforms),
-        draw: None,
+        draw: Some(COVERING_TRIANGLE_RANGE),
         bounds: DrawBounds::default(),
         buffers: BufferIds::default(),
         entries: None,
@@ -130,9 +136,11 @@ impl Context {
   /// Compile a vertex+fragment pipeline, render it once into a new RGBA8
   /// target texture, and register the output exactly like
   /// `create_shader_texture` (same id space; `set_target_params`,
-  /// `destroy_texture`, and `<texture src>` all apply). The fused convenience
-  /// over `create_render_pipeline` + `create_shader_target`; the anonymous
-  /// program and pipeline die with the target.
+  /// `destroy_texture`, and `<texture src>` all apply). The fused convenience:
+  /// exactly `compile_shader_stage` x2 (`spec.header` for both) +
+  /// `link_shader_program` + `create_render_pipeline` +
+  /// `create_shader_target` in one RPC; the anonymous program and pipeline
+  /// die with the target.
   pub fn create_pipeline_texture(&self, mut spec: PipelineSpec) -> Result<u64, String> {
     let limits = self.gpu_limits();
     limits.check_target(spec.target.width, spec.target.height, &spec.target.sampler)?;
@@ -683,7 +691,7 @@ impl Context {
   }
 
   /// Update a target's target-level params, routing by target kind. A
-  /// single-program target (fragment texture, fixed pipeline target) has one
+  /// single-program target (shader texture, fixed pipeline target) has one
   /// pass, so target-level params ARE that pass's params: every name must be
   /// an active uniform with a matching component count (validated here,
   /// against the mirror, so the error lands at the call site; note a
@@ -903,7 +911,7 @@ impl Context {
       }
       (None, None) => {
         let Some(range) = mirror.draw.as_mut() else {
-          return Err("not a pipeline texture".to_string());
+          return Err(format!("target {target} has no draw range"));
         };
         (&mut mirror.buffers, &mut mirror.bounds, range)
       }

@@ -158,6 +158,7 @@ fn main() {
         W,
         H,
         VIEW_SRC,
+        true,
         &[],
         &[alloy::TextureBinding::new("uDepth", depth)],
         alloy::SamplerState::default(),
@@ -212,7 +213,7 @@ fn main() {
       sampler: alloy::SamplerOverride { filter: Some(alloy::SamplerFilter::Linear), wrap: None },
     };
     let err = ctx
-      .create_shader_texture(W, H, VIEW_SRC, &[], &[linear], alloy::SamplerState::default(), None)
+      .create_shader_texture(W, H, VIEW_SRC, true, &[], &[linear], alloy::SamplerState::default(), None)
       .expect_err("linear override on depth must error");
     assert!(err.contains("nearest"), "linear-override rejection explains nearest: {err}");
     println!("ok: linear override on depth rejected ({err})");

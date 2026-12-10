@@ -159,10 +159,11 @@ const MIN_RENDER_SCALE = 1.5
 
 // ------ Shaders ------
 //
-// GLSL ES 3.00. None declares `#version`: the runtime injects its own
-// preamble - `fragColor` and `iResolution` for the fragment stages, plus
-// `vUV` for the fragment-only backdrop. Every other uniform is part of
-// @solidrt/3d's standard set, opt-in by declare-and-use. The knot runs on
+// GLSL ES 3.00. None declares `#version`: each compiles under the default
+// `header: true`, so the runtime prepends its header - `fragColor` and
+// `iResolution` for the fragment stages, plus `vUV` for the backdrop (the
+// fragment contract). Every other uniform is part of @solidrt/3d's standard
+// set, opt-in by declare-and-use. The knot runs on
 // the stock lit vertex stage (LIT_VERTEX, the one `phong` compiles for
 // the ground) and takes its lighting from the scene's real light nodes
 // through SCENE, so no light direction is baked into the GLSL and moving

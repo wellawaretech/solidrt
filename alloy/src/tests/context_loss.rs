@@ -136,6 +136,7 @@ fn recovery_rebuilds_every_object_behind_its_id() {
       SURFACE,
       SURFACE,
       "void main() { fragColor = vec4(vUV, 0.0, 1.0); }",
+      true,
       &[],
       Vec::new(),
       SamplerState::default(),

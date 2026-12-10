@@ -349,6 +349,16 @@ export type SkyboxOptions = {
   rotation?: number
 }
 
+/**
+ * A GLSL background with its header flag (setBackground's source form, as
+ * an object): `header` (default true) prepends the background's fragment
+ * contract (vUV, vRay, iResolution, fragColor); `false` compiles `source`
+ * as written, a complete source starting with `#version 300 es` that
+ * declares `in vec2 vUV`, `in vec3 vRay` and `out vec4 fragColor` itself.
+ * A plain string is `{ source }`. The source is never sniffed.
+ */
+export type BackgroundOptions = { source: string; header?: boolean }
+
 // The entry params a skybox compiles to.
 function skyboxParams(sky: SkyboxOptions, site: string): ShaderParams {
   let k = checkCubeKnobs(sky, site)
@@ -500,8 +510,9 @@ export type SceneOptions = {
    * sampleable depth): render larger and display smaller instead. */
   depth?: true | "texture"
   /** The background drawn behind the meshes, inside the scene's own pass:
-   * fragment GLSL or a skybox - see setBackground. */
-  background?: string | SkyboxOptions
+   * fragment GLSL (a string or BackgroundOptions) or a skybox - see
+   * setBackground. */
+  background?: string | BackgroundOptions | SkyboxOptions
   /** The cube map reflective materials mirror; see setEnvironment. */
   environment?: EnvironmentOptions
   label?: string
@@ -816,10 +827,11 @@ export type Scene = {
    * every mesh and covers the whole target, so the clearColor stops being
    * visible. Two forms:
    *
-   * Fragment GLSL. The fragment gets the shader-target contract (vUV 0..1
-   * top-left origin, iResolution, fragColor; no `#version` line means the
-   * standard preamble), so a source written for createShaderTexture ports
-   * verbatim, PLUS `vRay`: the world-space view ray through the pixel
+   * Fragment GLSL, a string or `{ source, header? }` (BackgroundOptions).
+   * The fragment gets the shader-target contract (vUV 0..1 top-left
+   * origin, iResolution, fragColor; `header` (default true) prepends it,
+   * and a complete source passes `header: false`), so a source written
+   * for createShaderTexture ports verbatim, PLUS `vRay`: the world-space view ray through the pixel
    * (unnormalized; normalize it), which makes a directional sky - a
    * horizon gradient, a sun disc, stars - a few lines of fragment code.
    * The background is an ordinary scene entry, so it may also declare
@@ -834,7 +846,7 @@ export type Scene = {
    * Three's `scene.background = color` is `clearColor` here; a 2D image
    * form can arrive later as a non-breaking widening.
    */
-  setBackground(source: string | SkyboxOptions | null): void
+  setBackground(source: string | BackgroundOptions | SkyboxOptions | null): void
   /**
    * Set, replace, or remove (null) the scene's environment: the cube map
    * every `lit` material created with `reflectivity` mirrors, blurred by
@@ -874,12 +886,13 @@ export type Scene = {
    * (display pixels) - the place a post effect that needs radiance
    * lives (Godot's glow sits in its tonemap pass; Three's bloom reads the
    * HDR render before OutputPass). Fragment GLSL with the shader-target
-   * contract (vUV 0..1 top-left origin, iResolution, fragColor; no
-   * `#version` line means the standard preamble), `uniform sampler2D
-   * uScene` (the buffer) and the RESOLVE set declared: end with
+   * contract (vUV 0..1 top-left origin, iResolution, fragColor), `uniform
+   * sampler2D uScene` (the buffer) and the RESOLVE set declared: end with
    * `fragColor = resolveColor(rgb, alpha)` for the scene's exposure, tone
    * mapping and encode. The object form binds extra textures the source
-   * declares (a bloom chain's result). Any name written through
+   * declares (a bloom chain's result), and its `header: false` takes a
+   * complete source that declares the contract and `uScene` itself, with
+   * no RESOLVE set (see ResolveOptions.header). Any name written through
    * scene.setParams is readable. The default is DEFAULT_RESOLVE (one
    * sample through resolveColor). A textures-only change rebinds in
    * place; a source change recompiles. A function form receives the
@@ -2954,7 +2967,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       if (disposed) return
       // A skybox replacing a skybox keeps its entries: same program, new
       // params and cube on every target.
-      if (source !== null && typeof source !== "string" && background !== null && background.sky !== null) {
+      if (source !== null && typeof source !== "string" && !("source" in source) && background !== null && background.sky !== null) {
         let params = skyboxParams(source, "scene.setBackground")
         for (let [target, entry] of background.entries) {
           setDrawParams(target, entry, params)
@@ -2963,7 +2976,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
         background.sky = source
         return
       }
-      let sky = source === null || typeof source === "string" ? null : source
+      let sky = source === null || typeof source === "string" || "source" in source ? null : source
       if (sky !== null) skyboxParams(sky, "scene.setBackground")
       if (background !== null) {
         for (let [target, entry] of background.entries) detachBackground(target, entry)
@@ -2972,7 +2985,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
         background = null
       }
       if (source === null) return
-      let built = sky === null ? backgroundPipeline(source as string, label + "-background") : backgroundPipeline(SKYBOX_FRAGMENT, label + "-skybox")
+      let fragment = typeof source === "string" ? { source } : (source as BackgroundOptions)
+      let built = sky === null ? backgroundPipeline(fragment.source, fragment.header ?? true, label + "-background") : backgroundPipeline(SKYBOX_FRAGMENT, true, label + "-skybox")
       background = { pipeline: built.pipeline, program: built.program, sky, entries: new Map() }
       attachBackground(texture)
       for (let v of views) if (v.sky && !v.disposed) attachBackground(v.texture)

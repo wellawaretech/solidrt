@@ -96,7 +96,7 @@ fn main() {
   );
   let _ = app.run(|ctx, _cmd_tx, _event_rx| {
     let id = ctx
-      .create_shader_texture(W, H, FRAGMENT_SRC, &params(), &[], alloy::SamplerState::default(), None)
+      .create_shader_texture(W, H, FRAGMENT_SRC, true, &params(), &[], alloy::SamplerState::default(), None)
       .expect("create shader texture");
 
     let (_, _, pixels) = ctx.read_texture_by_id(id).expect("readback");

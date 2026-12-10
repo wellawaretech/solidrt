@@ -89,12 +89,10 @@ setTheme({ components: { item: { elevation: "raised" } } })                   //
 `finish` is the theme's window finish: a core window shader declaration (`program`, `params`, and the optional `textures`, `previous`, `vertexCount`) that `Window` declares on the window as it is, so one theme can carry a vignette, scanlines or a color grade. `Window` adds one uniform, `uScale`, the display scale, for effects counted in logical pixels. Strength and layer switches are the theme's own `params`; a theme without a `program` has no finish. An app with a slider updates a param by spreading the current ones, because `setTheme` merges one level deep and a partial replaces the whole `params` object it names: `setTheme({ finish: { params: { ...theme.finish.params, uStrength: v } } })`. The theme's module links the program itself, once, at init (the client brings the GPU up before the bundle runs); the package ships no finish, and the stock presets have none.
 
 ```jsx
-import { compileShader, linkProgram, destroyShader, glsl } from "@solidrt/core/gpu"
+import { compileFragmentProgram, glsl } from "@solidrt/core/gpu"
 
-let fs = compileShader("fragment", glsl`...`, { header: true })   // reads uSource, uScale and its own params
-let vs = compileShader("vertex", glsl`...`)                        // the covering triangle
-let program = linkProgram(vs, fs, { label: "crt-finish" })
-destroyShader(vs); destroyShader(fs)
+// A fragment body over the runtime's covering triangle: reads uSource, uScale and its own params
+let program = compileFragmentProgram(glsl`...`, { label: "crt-finish" })
 
 export let crtTheme = defineTheme({ color: { /* ... */ }, finish: { program, params: { uStrength: 0.4, uScan: 1 } } })
 ```

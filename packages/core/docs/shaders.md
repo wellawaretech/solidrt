@@ -6,9 +6,29 @@ rasterized subtree of the view. The `shader` element draws a paint shader
 into the frame. All three are declarative: the shader draws while it is
 declared, and its resources go away when it is removed.
 
-The window and view programs come from the raw shading layer:
-`compileShader` and `linkProgram` from `@solidrt/core/gpu`. The `shader`
-element takes a paint shader from `createPaintShader` (see Paint below).
+The window and view programs come from the raw shading layer in
+`@solidrt/core/gpu`. Use `compileFragmentProgram` for a fragment body. Use
+`compileShader` and `linkProgram` for a vertex stage of your own. The
+`shader` element takes a paint shader from `createPaintShader` (see Paint
+below).
+
+## The fragment contract
+
+One fragment contract applies to `createShaderTexture`, `createPaintShader`
+and `compileFragmentProgram`. A fragment body for one of them runs without
+changes in the other two, and as a window or view program:
+
+- `vUV` is 0..1 over the output. Its origin is the top-left corner. This is
+  also true for the window.
+- `iResolution` is the output size in physical pixels.
+- `fragColor` is the output, premultiplied.
+- The header declares these names. It is added by default. A complete
+  source with its own `#version` line sets `header: false`.
+  `createPaintShader` has no such option: it always adds the header.
+
+A raw window program has its own vertex stage. That vertex stage must flip
+the v coordinate, because the window framebuffer is y-up. A raw view
+program does not flip.
 
 ## The shared contract
 

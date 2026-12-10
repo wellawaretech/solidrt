@@ -6,14 +6,16 @@
 // (-> destroyShader), program ids (-> destroyProgram), render-pipeline
 // ids (-> destroyRenderPipeline), and paint shader ids (-> destroyPaintShader).
 // Layering: compileShader/linkProgram are the raw GL primitives (complete
-// sources, explicit header opt-in); createRenderPipeline pairs a program with
+// sources, explicit header opt-in); compileFragmentProgram is their one
+// shorthand (a fragment body over the runtime's covering-triangle vertex
+// stage, as one program); createRenderPipeline pairs a program with
 // draw state (topology, blend, cull, depth, vertex layout - how it draws);
 // createShaderTarget builds a texture-backed target over a pipeline (size,
 // buffer, uniforms, clear - where it draws); createDrawTarget holds an
 // ordered, mutable LIST of such draws in one target (addDraw/removeDraw +
 // per-entry setters, sharing one depth buffer) - the multi-pass render pass.
 // createShaderTexture/createPipelineTexture are fused conveniences (compile +
-// link + pipeline + target in one call, curated preamble) - named for what
+// link + pipeline + target in one call, header on request) - named for what
 // they return. createPaintShader is the one shader with no target: a
 // fragment program a `<shader>` element draws straight into the frame.
 //
@@ -29,7 +31,7 @@
 // `<texture>` elements and set their `blendMode` (the full Skia set, e.g.
 // "plus" for an additive pass over a base pass) instead of writing a pass that
 // samples both. WITHIN one pipeline draw, `blend: "add"` accumulates
-// overlapping geometry additively; anything else (a fragment target, or a
+// overlapping geometry additively; anything else (a shader texture, or a
 // pipeline without the option) draws with GL blending disabled and overwrites.
 //
 // The render contract. A target's contents are a pure function of its inputs
@@ -52,8 +54,8 @@
 //   the bottom (GL's row 0 is clip y = -1, and the renderer samples row 0 as
 //   the top). A vertex stage carrying camera-up geometry must negate y, or fold
 //   the flip into its projection, or it draws upside down: Vulkan's
-//   convention, not desktop GL's. The fragment path absorbs the same flip
-//   already, so `vUV` is 0..1 with top-left origin and a fragment-only shader
+//   convention, not desktop GL's. The runtime's vertex stage absorbs the same
+//   flip already, so `vUV` is 0..1 with top-left origin and a fragment body
 //   never sees it.
 // - Color is premultiplied alpha. A target's RGB is expected already
 //   multiplied by its A - `vec4(rgb * a, a)`, not `vec4(rgb, a)`, which
@@ -196,6 +198,21 @@ declare module "flux:gpu" {
    * {@link setTargetSize}).
    */
   export type LabelOption = { label?: string }
+  /**
+   * The one preamble rule, on every compile entry: the call states whether
+   * the runtime's header is prepended, and the source is never sniffed.
+   * `header: true` prepends the entry's header, and a source whose first
+   * directive (after blank and comment lines, the GLSL rule) is `#version`
+   * throws "this source has its own #version line: pass header: false".
+   * `header: false` compiles the source as written, and a source whose
+   * first directive is not `#version` throws "a complete source starts
+   * with #version 300 es, or pass header: true". The default differs by
+   * who owns the vertex stage: true on {@link compileFragmentProgram},
+   * {@link createShaderTexture} and {@link createPipelineTexture} (one flag
+   * for both stages), false on {@link compileShader}. See
+   * {@link createShaderTexture} for the header text.
+   */
+  export type HeaderOption = { header?: boolean }
   /**
    * Pixel format of an uploaded texture, declared at creation and fixed for
    * the id's lifetime (like the sampler state). "rgba8" (default) is 4 bytes
@@ -530,26 +547,34 @@ declare module "flux:gpu" {
    * re-renders (its params, geometry, or data change), every target sampling
    * it re-renders too, transitively through chains, before the next frame or
    * readback - no per-frame uniform write is needed to keep a chain current.
-   * Returns the resulting texture id. The fused convenience: one call
-   * compiles a program and creates a target over it, and the program lives
-   * and dies with the target. To share one compile across targets (or hold a
-   * program with no target yet), use the raw layer: {@link compileShader} +
-   * {@link linkProgram} + {@link createRenderPipeline} +
+   * Returns the resulting texture id. The fused convenience, defined as the
+   * raw spelling `createShaderTarget(createRenderPipeline(
+   * compileFragmentProgram(src, { header })), w, h, params, opts)` in one
+   * engine call: the program and pipeline are owned by the target and die
+   * with it (the inventory reports no `programId` for the target). A
+   * stateful or shared fullscreen pass (`render: "manual"`, `loadOp`,
+   * `clearColor`, one compile across targets) is that spelling written out:
+   * {@link compileFragmentProgram} + {@link createRenderPipeline} +
    * {@link createShaderTarget}.
    *
-   * The preamble (`#version 300 es`, precision, `vUV`, `iResolution`,
-   * `fragColor`) is injected only into sources that do not declare their own
-   * `#version` line, and declares exactly what the runtime provides - an
-   * app-driven uniform (a time value, say) is the source's own declaration,
-   * driven through params like any other. A source that starts with
-   * `#version 300 es` is compiled exactly as written, so a shader with its
-   * own uniform names (a port from elsewhere) needs no rewriting and no drop
-   * to the raw layer. The built-in vertex stage still supplies `vUV` to a
-   * complete source; declare `in vec2 vUV;` yourself to read it. Same rule on
-   * {@link createPipelineTexture}. A complete source may also declare
-   * `iResolution` as vec3 (a common convention in ported shaders); it is
-   * then filled as `(w, h, 1.0)`. One naming trap: GLSL ES reserves `packed` as a keyword,
-   * so `vec4 packed = texture(...)` fails with a syntax error that does not
+   * `header` (default true here) prepends the fragment contract header
+   * (`#version 300 es`, precision, `in vec2 vUV`, `out vec4 fragColor`,
+   * `uniform vec2 iResolution`). It declares exactly what the runtime
+   * provides - an app-driven uniform (a time value, say) is the source's
+   * own declaration, driven through params like any other. A source whose
+   * first directive is `#version` throws: pass `header: false`, and the
+   * source compiles as written, so a shader with its own uniform names (a
+   * port from elsewhere) needs no rewriting and no drop to the raw layer.
+   * The runtime's vertex stage still supplies `vUV` to a complete source;
+   * declare `in vec2 vUV;` yourself to read it. A complete source may also
+   * declare `iResolution` as vec3 (a common convention in ported shaders);
+   * it is then filled as `(w, h, 1.0)`. `header: false` on a source without
+   * `#version` throws too. The source is never sniffed: the call states it
+   * (see {@link HeaderOption}). {@link compileShader} defaults to false and
+   * its header has no `vUV` (the vertex stage is yours);
+   * {@link createPipelineTexture} defaults to true, one flag for both
+   * stages. One naming trap: GLSL ES reserves `packed` as a keyword, so
+   * `vec4 packed = texture(...)` fails with a syntax error that does not
    * name the identifier - pick another name.
    */
   export function createShaderTexture(
@@ -557,18 +582,19 @@ declare module "flux:gpu" {
     width: number,
     height: number,
     params?: ShaderParams | null,
-    opts?: { textures?: TextureBindings } & SamplerOptions & LabelOption,
+    opts?: { textures?: TextureBindings } & HeaderOption & SamplerOptions & LabelOption,
   ): TextureId
   /**
    * Compile a single shader stage from raw GLSL ES: the primitive under
    * {@link linkProgram}, GL's own model (a "shader" is one stage; linking
-   * stages yields a program). The source is complete - it declares its own
-   * `#version 300 es`, precision, varyings and uniforms; nothing is injected.
-   * With `header: true` the standard header is prepended explicitly: `#version
-   * 300 es`, `precision highp float;`, `uniform vec2 iResolution;`, plus
-   * `out vec4 fragColor;` for a fragment stage (the same text
-   * {@link createPipelineTexture} injects). Do not combine `header` with your
-   * own `#version` line. The header declares those names rather than only
+   * stages yields a program). By default (`header: false`) the source is
+   * complete - it declares its own `#version 300 es`, precision, varyings
+   * and uniforms; nothing is injected, and a source without `#version`
+   * throws. With `header: true` the standard header is prepended explicitly:
+   * `#version 300 es`, `precision highp float;`, `uniform vec2 iResolution;`,
+   * plus `out vec4 fragColor;` for a fragment stage (the same text
+   * {@link createPipelineTexture} prepends), and a source with its own
+   * `#version` line throws (see {@link HeaderOption}). The header declares those names rather than only
    * filling them, so a source compiled with `header: true` must not declare
    * them again: `uniform vec3 iResolution;` carried over from a ported shader
    * is the usual mistake and fails as a redefinition (under the header
@@ -583,11 +609,7 @@ declare module "flux:gpu" {
    * the top row of the target and +1 the bottom, so camera-up geometry must
    * negate y (or fold the flip into its projection) to display up.
    */
-  export function compileShader(
-    stage: "vertex" | "fragment",
-    source: string,
-    opts?: { header?: boolean },
-  ): ShaderStageId
+  export function compileShader(stage: "vertex" | "fragment", source: string, opts?: HeaderOption): ShaderStageId
   /**
    * Link a compiled vertex and fragment stage into a program, returning a
    * program id (its own id space, like buffers - not a texture id). Link
@@ -598,6 +620,27 @@ declare module "flux:gpu" {
    * {@link destroyProgram}.
    */
   export function linkProgram(vertexShader: ShaderStageId, fragmentShader: ShaderStageId, opts?: LabelOption): ProgramId
+  /**
+   * Compile a fragment body under the fragment contract and link it with the
+   * runtime's covering-triangle vertex stage, returning an ordinary
+   * {@link ProgramId}: {@link createRenderPipeline} (attributeless, no
+   * `buffers`), `<window shader>` and `<view shader>` all take it, the
+   * inventory lists it, {@link destroyProgram} frees it. Compile and link
+   * errors throw here. `vUV` is 0..1 with a top-left origin over the output
+   * at every use, the window included (the runtime's vertex stage reads an
+   * internal orientation uniform only the window pass sets). The same body
+   * runs unchanged in {@link createShaderTexture} and
+   * {@link createPaintShader}: one fragment contract, three uses. `header`
+   * defaults to true: the fragment contract header is prepended (see
+   * {@link createShaderTexture} for its text and {@link HeaderOption} for
+   * the rule).
+   *
+   * A shared fullscreen pass is this plus one pipeline: compile once, then
+   * `createShaderTarget(createRenderPipeline(program), w, h, params, opts)`
+   * per target, with no `vertexCount` (an attributeless draw defaults to
+   * the covering triangle).
+   */
+  export function compileFragmentProgram(fragmentSrc: string, opts?: HeaderOption & LabelOption): ProgramId
   /**
    * Destroy a compiled stage by id. Programs linked from it are unaffected.
    */
@@ -618,17 +661,7 @@ declare module "flux:gpu" {
    * bad word throws at this call site. Free with
    * {@link destroyRenderPipeline}; the program is yours and outlives it.
    */
-  export function createRenderPipeline(
-    program: ProgramId,
-    opts?: {
-      buffers?: VertexBufferLayout[]
-      topology?: Topology
-      blend?: BlendMode
-      cull?: CullMode
-      depth?: boolean
-      depthWrite?: boolean
-    } & LabelOption,
-  ): RenderPipelineId
+  export function createRenderPipeline(program: ProgramId, opts?: RenderPipelineOptions & LabelOption): RenderPipelineId
   /**
    * Destroy a render pipeline by id. Targets created from it are unaffected:
    * each holds the pipeline until it is itself destroyed, so either
@@ -649,9 +682,11 @@ declare module "flux:gpu" {
    * from them - `vertexCount` defaults to the rest of the tightest
    * vertex-step buffer from `firstVertex` on, `instanceCount` to one
    * instance per record of the tightest instance-step buffer (1 without
-   * one) - and a fetch past any buffer's end throws here. A fullscreen
-   * pass over an attributeless pipeline is `vertexCount: 3` with a
-   * covering-triangle vertex stage. Draw-state keys (`topology`, `blend`,
+   * one) - and a fetch past any buffer's end throws here. With no
+   * vertex-step buffer (an attributeless pipeline) `vertexCount` defaults
+   * to 3, the covering triangle, so a fullscreen pass over a
+   * {@link compileFragmentProgram} program needs no range; the inventory's
+   * `drawCount` shows it. Draw-state keys (`topology`, `blend`,
    * `depth`, `depthWrite`) belong to the pipeline and throw here, and so
    * does a layout object where a buffer id belongs. `params` and `textures` are validated against
    * the pipeline's program (see {@link ShaderParams}).
@@ -690,23 +725,7 @@ declare module "flux:gpu" {
     width: number,
     height: number,
     params?: ShaderParams | null,
-    opts?: {
-      textures?: TextureBindings
-      /** One buffer id per layout of the pipeline, in declaration order. */
-      buffers?: BufferId[]
-      /** Draw the instance records in key order (see {@link InstanceOrder}). */
-      instanceOrder?: InstanceOrder
-      /** How the instance records are cut into cells, where their cull
-       * boxes come from, and whether the entry culls by them (see
-       * {@link InstanceCells}). */
-      cells?: InstanceCells
-      clearColor?: [number, number, number, number]
-      render?: "auto" | "manual"
-      loadOp?: "clear" | "load"
-      samples?: 1 | 2 | 4 | 8
-    } & (DrawRange | (IndexBinding & IndexRange)) &
-      SamplerOptions &
-      LabelOption,
+    opts?: ShaderTargetOptions & LabelOption,
   ): TextureId
   /**
    * Destroy a linked program by id. Pipelines created from it are unaffected:
@@ -872,7 +891,9 @@ declare module "flux:gpu" {
    * instances (`glDrawArraysInstanced`) told apart by `gl_InstanceID` (and
    * by their instance-step records, when the pipeline declares any).
    * All keys optional: at create, `firstVertex` defaults to 0, `vertexCount`
-   * to the rest of the tightest vertex-step buffer, and `instanceCount` to
+   * to the rest of the tightest vertex-step buffer (3, the covering
+   * triangle, when the pipeline fetches none; the inventory's `drawCount`
+   * shows it), and `instanceCount` to
    * one instance per record of the tightest instance-step buffer - 1
    * without one, the plain draw;
    * in {@link setDraw}, absent keys keep their current value.
@@ -915,6 +936,53 @@ declare module "flux:gpu" {
    * there is no base vertex (ES 3.0, like ES 3.0's missing base instance).
    */
   export type IndexRange = { firstIndex?: number; indexCount?: number; instanceCount?: number }
+  /**
+   * The draw state a pipeline fixes ({@link createRenderPipeline}): how its
+   * targets draw. The keys {@link createPipelineTexture} shares with it.
+   */
+  export type RenderPipelineState = {
+    topology?: Topology
+    blend?: BlendMode
+    cull?: CullMode
+    depth?: boolean
+    depthWrite?: boolean
+  }
+  /**
+   * The options of {@link createRenderPipeline}: the draw state plus the
+   * buffer layouts its vertex stage reads (omit them for attributeless
+   * rendering via gl_VertexID).
+   */
+  export type RenderPipelineOptions = RenderPipelineState & { buffers?: VertexBufferLayout[] }
+  /**
+   * The per-target half ({@link createShaderTarget}), size and buffers
+   * apart: inputs, instance order and cells, clear, render mode, load op,
+   * samples, the draw range and sampling. The keys
+   * {@link createPipelineTexture} shares with it. (A separate type from
+   * {@link ShaderTargetOptions} because `Omit` over the draw-range union
+   * would collapse it: `buffers` is the one key that differs.)
+   */
+  export type ShaderTargetState = {
+    textures?: TextureBindings
+    /** Draw the instance records in key order (see {@link InstanceOrder}). */
+    instanceOrder?: InstanceOrder
+    /** How the instance records are cut into cells, where their cull
+     * boxes come from, and whether the entry culls by them (see
+     * {@link InstanceCells}). */
+    cells?: InstanceCells
+    clearColor?: [number, number, number, number]
+    render?: "auto" | "manual"
+    loadOp?: "clear" | "load"
+    samples?: 1 | 2 | 4 | 8
+  } & (DrawRange | (IndexBinding & IndexRange)) &
+    SamplerOptions
+  /**
+   * The options of {@link createShaderTarget}: the target state plus the
+   * concrete buffers the pipeline's layouts describe.
+   */
+  export type ShaderTargetOptions = ShaderTargetState & {
+    /** One buffer id per layout of the pipeline, in declaration order. */
+    buffers?: BufferId[]
+  }
   /**
    * A draw entry's buffer swap: `buffers` re-points every declared layout
    * at another {@link createBuffer} buffer (one id per layout, the full
@@ -1096,9 +1164,14 @@ declare module "flux:gpu" {
 
   /**
    * Compile a GLSL ES vertex+fragment pipeline into an offscreen texture of
-   * the given size and render it once. Sources without a `#version` line get
-   * a 300 es preamble declaring `iResolution` (no vUV: varyings are the
-   * pipeline's own; app-driven uniforms are the source's own declarations).
+   * the given size and render it once: exactly {@link compileShader} x2 +
+   * {@link linkProgram} + {@link createRenderPipeline} +
+   * {@link createShaderTarget} in one engine call, the program and pipeline
+   * owned by the target. `header` (default true, one flag for both stages)
+   * prepends the 300 es stage header declaring `iResolution` (no vUV:
+   * varyings are the pipeline's own; app-driven uniforms are the source's
+   * own declarations); `header: false` compiles complete sources as written
+   * (see {@link HeaderOption}).
    * Clip space is y-down: `gl_Position` y = -1 is the top
    * row of the target and +1 the bottom, so camera-up geometry must negate y
    * (or fold the flip into its projection) to display up. `buffers` lists
@@ -1108,7 +1181,8 @@ declare module "flux:gpu" {
    * and binds on the entry; omit it for attributeless rendering via
    * gl_VertexID. The {@link DrawRange} keys pick what is drawn:
    * `vertexCount` defaults to the rest of the tightest vertex-step buffer
-   * from `firstVertex` on, `instanceCount` draws the range as N instances
+   * from `firstVertex` on (3, the covering triangle, when the pipeline
+   * fetches none), `instanceCount` draws the range as N instances
    * told apart by `gl_InstanceID` and defaults to one per record of the
    * tightest instance-step buffer; a fetch past any buffer's end throws. With
    * `depth: true` the pipeline gets a private depth buffer, cleared and tested
@@ -1131,27 +1205,11 @@ declare module "flux:gpu" {
     width: number,
     height: number,
     params?: ShaderParams | null,
-    opts?: {
-      textures?: TextureBindings
-      /** The pipeline's layouts, each with the buffer it reads. */
-      buffers?: (VertexBufferLayout & { buffer: BufferId })[]
-      /** Draw the instance records in key order (see {@link InstanceOrder}). */
-      instanceOrder?: InstanceOrder
-      /** How the instance records are cut into cells, where their cull
-       * boxes come from, and whether the entry culls by them (see
-       * {@link InstanceCells}). */
-      cells?: InstanceCells
-      topology?: Topology
-      depth?: boolean
-      depthWrite?: boolean
-      blend?: BlendMode
-      cull?: CullMode
-      clearColor?: [number, number, number, number]
-      render?: "auto" | "manual"
-      loadOp?: "clear" | "load"
-      samples?: 1 | 2 | 4 | 8
-    } & (DrawRange | (IndexBinding & IndexRange)) &
-      SamplerOptions &
+    opts?: RenderPipelineState &
+      ShaderTargetState & {
+        /** The pipeline's layouts, each with the buffer it reads. */
+        buffers?: (VertexBufferLayout & { buffer: BufferId })[]
+      } & HeaderOption &
       LabelOption,
   ): TextureId
 
@@ -1414,7 +1472,7 @@ declare module "flux:gpu" {
    * {@link setTargetSize} follows the color), holding the target's depth
    * after every render - 24-bit window depth in 0..1, read as `.r` from a
    * `sampler2D`. Bind it anywhere a texture binds ({@link setTargetTextures}
-   * for a whole scene target, an entry's `textures`, a fragment target's
+   * for a whole scene target, an entry's `textures`, a shader texture's
    * inputs); the dependency graph treats a binding to it as a binding to its
    * target, so the depth pass renders first and a target sampling its own
    * depth throws. SAMPLER-ONLY: it is not an upload texture and not a
@@ -1559,14 +1617,14 @@ declare module "flux:gpu" {
    */
   export function setTargetSize(id: TextureId, width: number, height: number): void
   /**
-   * Give a mesh target (a draw target, shader target or pipeline texture)
+   * Give a mesh target (a draw target, shader target, shader texture or
+   * pipeline texture)
    * new multisample storage at `samples` (1, 2, 4 or 8) in place: the
    * {@link setTargetSize} path with the count changed, so the id, programs,
    * params, bindings and draw state all carry over and the target
    * re-renders. Clamped and falling back like the create's `samples`.
    * Throws for a cube draw target, a sub-target (its storage is the
-   * parent's), a fragment shader texture (no multisample storage), or a
-   * `depth: "texture"` target above 1.
+   * parent's), or a `depth: "texture"` target above 1.
    */
   export function setTargetSamples(id: TextureId, samples: 1 | 2 | 4 | 8): void
   /**

@@ -34,12 +34,20 @@ normally from `onFrame`.
 - **Fused.** `createShaderTexture` compiles a fragment source and renders it
   fullscreen; `createPipelineTexture` does the same over your own vertex
   buffer. One call, one texture, program and target sharing a lifetime. The
-  shader-toy shape.
+  shader-toy shape. Each fused create is its raw spelling in one engine
+  call. `createShaderTexture` is
+  `createShaderTarget(createRenderPipeline(compileFragmentProgram(src)))`.
+  The target owns the program and the pipeline, and the inventory shows
+  no `programId` for it.
 - **Raw.** `compileShader`, `linkProgram`, `createRenderPipeline`, then
   `createShaderTarget` per target. A pipeline (program plus draw state:
   attribute layout, topology, blend, cull, depth) backs any number of targets
   and compiles nothing per target. Reach for it when programs are shared or
-  lifetimes differ.
+  lifetimes differ. `compileFragmentProgram` is the shorthand for one
+  fragment body over the runtime's covering triangle. It gives an ordinary
+  program for `createRenderPipeline`, `<window shader>` and `<view shader>`.
+  An attributeless pipeline draws 3 vertices when `vertexCount` is absent,
+  so a fullscreen pass needs no draw range.
 - **Draw list.** `createDrawTarget` renders many entries in one pass, each
   entry its own pipeline, buffer, params and textures, added and removed with
   `addDraw` / `removeDraw` and sorted with `setDrawOrder`. A scene, in one
@@ -120,13 +128,31 @@ every entry reads (a camera's view-projection written once per move), applied
 before each entry's own, and a shared name only some entries declare applies
 where declared.
 
-The fused preamble declares exactly what the runtime provides: `#version
-300 es`, precision, `vUV` (fragment path), `fragColor`, and `iResolution`,
+The header declares exactly what the runtime provides: `#version 300 es`,
+precision, `vUV` (fragment contract only), `fragColor`, and `iResolution`,
 filled with the target size in physical pixels. Anything app-driven - a time
 uniform - is the source's own declaration, driven like any other uniform, so
 forgetting to drive it is a compile error rather than a value stuck at zero.
-A source starting with its own `#version` line gets no preamble and compiles
-as written.
+
+Each compile entry has a `header` option. The call sets it. The runtime
+never examines the source to decide.
+
+| Entry | Default | Header text |
+| --- | --- | --- |
+| `compileShader` | false | stage header (no `vUV`) |
+| `compileFragmentProgram` | true | fragment contract (`vUV`) |
+| `createShaderTexture`, `ShaderSpec` | true | fragment contract |
+| `createPipelineTexture` (both stages) | true | stage headers |
+| `createPaintShader` | always (no option) | the paint header |
+
+With `header: true`, the runtime adds the header before the source. If the
+first directive of the source is `#version`, the call throws "this source
+has its own #version line: pass header: false". Blank lines and comments
+before the directive do not count. With `header: false`, the runtime
+compiles the source as written. If the first directive is not `#version`,
+the call throws "a complete source starts with #version 300 es, or pass
+header: true". The defaults differ because of who owns the vertex stage.
+The rule is the same for all entries.
 
 ## Sampling
 

@@ -124,6 +124,9 @@ impl DrawSpec {
 pub struct PipelineSpec {
   pub vertex_src: String,
   pub fragment_src: String,
+  /// Prepend the stage headers, one flag for both stages (the header rule,
+  /// `gl::program::apply_header`).
+  pub header: bool,
   pub pipeline: PipelineDesc,
   pub target: TargetSpec,
   pub entry: DrawSpec,
@@ -137,7 +140,8 @@ pub struct PipelineSpec {
 /// `vertex_count` vertices (3 = the covering triangle).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowShader {
-  /// Registered program handle (see `link_shader_program`).
+  /// Registered program handle (see `link_shader_program` and
+  /// `compile_fragment_program`).
   pub program: u64,
   /// Float uniforms filled by name.
   pub params: Vec<(String, ParamValue)>,
@@ -161,7 +165,8 @@ pub struct WindowShader {
 /// offscreen out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeShader {
-  /// Registered program handle (see `link_shader_program`).
+  /// Registered program handle (see `link_shader_program` and
+  /// `compile_fragment_program`).
   pub program: u64,
   /// Float uniforms filled by name.
   pub params: Vec<(String, ParamValue)>,

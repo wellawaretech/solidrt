@@ -3,22 +3,24 @@
 // (the name says what comes back). The texture is freed automatically when
 // the reactive owner is disposed.
 //
-// There are two source dialects and the source itself picks which one applies.
-// WITHOUT a #version line the runtime injects a preamble, so the body may
-// reference vUV (0..1, top-left origin), iResolution, and any uniform it
-// declares - the left square below. A source that STARTS
-// with #version 300 es is taken as complete and compiled exactly as written:
-// nothing is injected and it names its own uniforms - the right square.
+// One rule picks the header, and the call states it: the source is never
+// sniffed. By default (`header: true`) the runtime prepends the fragment
+// contract header, so the body may reference vUV (0..1, top-left origin),
+// iResolution, and any uniform it declares - the left square below. A
+// complete source, one that starts with #version 300 es, passes
+// `header: false` and is compiled exactly as written: nothing is prepended
+// and it names its own uniforms - the right square. The wrong flag throws at
+// the create with the fix in the message.
 //
-// That second dialect is what lets a shader written for somewhere else run
+// A complete source is what lets a shader written for somewhere else run
 // here unchanged, without dropping to the raw layer; see gpu-raw-program.tsx
-// for what compileShader/linkProgram are actually for (sharing one compile
-// across several targets). The built-in vertex stage supplies vUV either way -
+// for the raw layer and compileFragmentProgram for sharing one compile
+// across several targets. The runtime's vertex stage supplies vUV either way -
 // a complete source just has to declare `in vec2 vUV;` itself - and a uniform
-// named iResolution is filled with the target size by name in both dialects.
+// named iResolution is filled with the target size by name in both cases.
 //
-// The preamble declares exactly what the runtime provides; anything the app
-// drives is the shader's own declaration in both dialects - `uniform float
+// The header declares exactly what the runtime provides; anything the app
+// drives is the shader's own declaration either way - `uniform float
 // uTime;` below - fed declaratively via the <texture> element's params prop.
 // A param applies at the next repaint, so a signal updated every frame stays
 // paced to actual frames. A param value is a number for a scalar uniform or a
@@ -29,8 +31,8 @@
 import { render, onFrame, createSignal } from "@solidrt/core"
 import { createShaderTexture, glsl } from "@solidrt/core/gpu"
 
-// Injected-preamble dialect: no #version, no main() plumbing; uniforms the
-// app drives are declared here, like any other.
+// Under the header (the default): no #version, no main() plumbing; uniforms
+// the app drives are declared here, like any other.
 let FRAGMENT = glsl`
   uniform float uTime;
   void main() {
@@ -43,9 +45,9 @@ let FRAGMENT = glsl`
   }
 `
 
-// Complete-source dialect: declares its own version, precision, varying and
-// output, and calls its time uniform uSpin. uTint is a typed (vec3) uniform,
-// filled from a 3-number array param.
+// A complete source (`header: false`): declares its own version, precision,
+// varying and output, and calls its time uniform uSpin. uTint is a typed
+// (vec3) uniform, filled from a 3-number array param.
 let RAW_FRAGMENT = glsl`#version 300 es
   precision highp float;
   in vec2 vUV;
@@ -65,7 +67,7 @@ function App() {
   // The label names the target in the dev tooling's GPU inventory and in
   // engine log messages - free-form, purely diagnostic, worth the habit.
   let id = createShaderTexture(FRAGMENT, 512, 512, { uTime: 0 }, { label: "waves" })
-  let rawId = createShaderTexture(RAW_FRAGMENT, 512, 512, { uSpin: 0, uTint: [0.9, 0.4, 0.6] }, { label: "spiral" })
+  let rawId = createShaderTexture(RAW_FRAGMENT, 512, 512, { uSpin: 0, uTint: [0.9, 0.4, 0.6] }, { label: "spiral", header: false })
   let [time, setTime] = createSignal(0)
   onFrame((tick) => setTime(tick / 1000))
 

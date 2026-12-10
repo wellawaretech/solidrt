@@ -2,6 +2,7 @@
 title: Refactor the fused creates over the raw shading layer
 description: Planned 2026-12-09 for the freeze - one fragment-program shorthand (compileFragmentProgram, the fragment contract with the runtime vertex stage, usable as window/view shader and under createShaderTarget), the fused creates kept as single engine calls defined as exactly that raw spelling (the fragment-kind target path retires), and an explicit header option on every compile entry instead of the #version sniff (breaking for complete sources on the fused creates). Names and iTime were resolved 2026-07-31.
 created: 2026-07-27
+completed: 2026-12-10
 ---
 
 # Refactor the fused creates over the raw shading layer
@@ -201,14 +202,28 @@ declares `vUV`, with yours it does not. The "first directive" check is one
 function in alloy and one in anvil (anvil depends on nothing of ours),
 pinned to the same case table by a test on each side.
 
+The rule holds above core too. `packages/3d/src/material.ts` has a third
+sniff, in JS (`needsHeader`, a `trimStart().startsWith("#version")` that
+"mirrors the engine's own preamble rule"), behind `shaderMaterialClass`
+and the scene's resolve. It goes: `ShaderMaterialClassOptions` and
+`ResolveOptions` (the resolve's object form) gain `header?: boolean` (default true,
+one flag for both stages of a material class, as on
+`createPipelineTexture`), forwarded to the compile entry, so the two
+mismatch errors come from the engine. 2d's `shaderMaterialClass` never
+sniffed (always `header: true`); only its doc wording changes.
+
 **Breaking vs additive.** Additive: `compileFragmentProgram`, `header` on
 the fused creates and `ShaderSpec`, the named option types, the
 `vertexCount` default. Breaking: a complete (`#version`) source passed to
 `createShaderTexture`, `createPipelineTexture` or the memo now needs
 `header: false`, and throws with that fix-it otherwise. In the repo that is
-one call (`RAW_FRAGMENT` in `packages/core/examples/gpu-shader.tsx`). Dev
+one call (`RAW_FRAGMENT` in `packages/core/examples/gpu-shader.tsx`). The
+same break in @solidrt/3d: a complete source passed to `shaderMaterialClass`
+or as a resolve needs `header: false` (no caller in the repo). Dev
 tooling: the inventory kind `"fragment"` goes away (`"pipeline"` with
-`programId: null`).
+`programId: null`). Also breaking: `compileShader` with `header: false`
+(its default) now throws on a source without `#version` (it compiled as
+GLSL ES 1.00 before); no caller in the repo.
 
 ### Rejected
 
@@ -253,10 +268,11 @@ tooling: the inventory kind `"fragment"` goes away (`"pipeline"` with
 2. **The shorthand (alloy).** `VERTEX_SRC` gains the internal orientation
    uniform; `new_fragment` links pipeline-kind (attributeless, a
    `runtime_vertex` flag on `ShaderProgram`). New
-   `RasterCmd::LinkFragmentProgram` (`alloy/src/raster/cmd.rs`,
+   `RasterCmd::CompileFragmentProgram` (`alloy/src/raster/cmd.rs`,
    `raster/mod.rs`) registering into the program registry;
-   `Context::link_fragment_program(source, header, label)` in
-   `alloy/src/context/program.rs`. The window pass
+   `Context::compile_fragment_program(source, header, label)` in
+   `alloy/src/context/program.rs` (the engine carries the JS name, as the
+   2026-07-31 renames settled). The window pass
    (`alloy/src/raster/compose.rs` / `gl/pass.rs`) sets the orientation
    uniform for a `runtime_vertex` program; the view and target passes leave
    it 0.
@@ -291,7 +307,17 @@ tooling: the inventory kind `"fragment"` goes away (`"pipeline"` with
    the raw showcase; 3d `resolve.ts` bloom shares one program per fragment
    across its passes; 3d `environment.ts` `FACE_VERTEX` and `material.ts`
    `RESOLVE_VERTEX` move where they are plain covering triangles
-   (`BACKGROUND_VERTEX` keeps its ray varying).
+   (`BACKGROUND_VERTEX` keeps its ray varying). 3d `material.ts`:
+   `needsHeader` is deleted; `shaderMaterialClass` passes `opts.header ??
+   true` to both `compileShader` calls; `resolvePipeline` takes `header`
+   and becomes `compileFragmentProgram(header ? resolveFragment(fragment)
+   : fragment, { header, label })` (the fragment contract header is the
+   text of `RESOLVE_FRAGMENT_PREAMBLE`, which goes). `header` on
+   `ShaderMaterialClassOptions` and on `ResolveOptions`, the object form
+   of the resolve input (`packages/3d/src/resolve.ts`); the "no `#version` line means the
+   standard preamble" doc lines in 3d `scene.ts`, `material.ts`,
+   `agents/materials.md`, `agents/environment.md` and 2d `material.ts`
+   restated as the one rule.
 8. **Docs.** `packages/core/docs/gpu.md` ("Three layers": the shorthand
    under Raw, the fused creates as its one-call spelling; the header table);
    `packages/core/docs/shaders.md` (window and view programs may come from
@@ -323,12 +349,18 @@ Size: medium. Alloy carries most of it (program, raster command, fused
 path consolidation, window orientation), then one flux export, types, and a
 mechanical pass over about a dozen examples and three docs.
 
-### Open questions for the maintainer
+### Decided (2026-12-09)
 
-- **The name.** `compileFragmentProgram` (recommended: says the input is one
-  fragment stage and the output a program) or the shorter `compileProgram`
-  floated above.
-- **The break.** Removing the sniff makes complete sources on the fused
-  creates write `header: false` (one call in the repo, a fix-it error for
-  apps). The alternative is sniff-by-default plus the explicit `header`
-  override, which is additive but keeps two rules.
+- **The name: `compileFragmentProgram`.** `compileProgram` beside
+  `compileShader(stage, ..)` and `linkProgram(vs, fs)` reads as the general
+  two-stage compile and would take that name from it; the long name says
+  the input is one fragment stage and the output a program. The engine
+  names follow it (step 2).
+- **The break: `header` is explicit, the sniff goes.** For any source only
+  one `header` value can compile, so the break is a throw at the create
+  with the fix in the message, never a silent change. It leaves one rule
+  on every entry: `compileShader` and `createPaintShader` already behave
+  this way, and sniffing at the fused creates only keeps two rules, while
+  sniffing at `compileShader` too would inject text at the lowest layer.
+  The 3d package's own JS sniff follows the same rule (decision 5,
+  step 7).

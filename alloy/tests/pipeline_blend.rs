@@ -80,6 +80,7 @@ fn main() {
     let spec = |blend: Option<alloy::BlendMode>| alloy::PipelineSpec {
       vertex_src: VERTEX_SRC.to_string(),
       fragment_src: FRAGMENT_SRC.to_string(),
+      header: true,
       pipeline: alloy::PipelineDesc {
         buffers: vec![alloy::BufferLayout::vertex(vec![("pos".to_string(), alloy::AttrFormat::Float32x2)])],
         blend,

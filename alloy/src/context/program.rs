@@ -47,6 +47,30 @@ impl Context {
     Ok(id)
   }
 
+  /// Compile `source` under the fragment contract (`vUV`, `fragColor`,
+  /// `iResolution`; the header prepended when `header`) and link it with the
+  /// runtime's covering-triangle vertex stage, returning an ordinary program
+  /// id: `create_render_pipeline` (attributeless), the window shader and the
+  /// node shader all take it; `destroy_shader_program` frees it. `vUV` is
+  /// top-left over the output at every use, the window included (the window
+  /// pass sets the runtime vertex stage's hidden orientation uniform). The
+  /// engine carries the JS name (compileFragmentProgram). Compile and link
+  /// errors surface here, synchronously.
+  pub fn compile_fragment_program(&self, source: &str, header: bool, label: Option<String>) -> Result<u64, String> {
+    let id = self.next_program_id.get();
+    let uniforms = self.rpc(|reply| RasterCmd::CompileFragmentProgram {
+      id,
+      source: source.to_string(),
+      header,
+      label,
+      reply,
+    })??;
+    self.next_program_id.set(id + 1);
+    self.program_uniforms.borrow_mut().insert(id, Rc::new(uniforms));
+    self.program_attributes.borrow_mut().insert(id, Rc::new(AttributeTable::new()));
+    Ok(id)
+  }
+
   /// The active vertex attributes (name, format) of a program from
   /// `link_shader_program`, as the compiler left them: an `in` the vertex
   /// stage never reads is not listed. A pipeline over the program must

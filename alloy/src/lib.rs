@@ -58,7 +58,7 @@ pub use gpu::{
   InstanceOrder, KeyColumn, KeyOptions, NodeShader, OrderCounters, OrderKey, OrderOptions, OrderView, PackedFormat,
   PackedKey, ParamValue, PipelineDesc, PipelineSpec, RecordExtent, RunTable, Selection, ShaderStage, StepMode,
   TargetSpec, TextureBinding, Topology, UniformKind, UniformSlot, UniformTable, VertexAttr, WindowShader,
-  CELL_BOX_FLOATS, INDEX_NONE, MAX_BUFFERS, RUN_RAMP_SAMPLES,
+  CELL_BOX_FLOATS, COVERING_TRIANGLE_VERTICES, INDEX_NONE, MAX_BUFFERS, RUN_RAMP_SAMPLES,
 };
 pub use gpu::{CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
 pub use gpu::{PxRect, DAMAGE_EDGE_PX};

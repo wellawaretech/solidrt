@@ -12,8 +12,7 @@ pub(super) struct TargetMirror {
   /// programs live per entry.
   pub(super) uniforms: Rc<UniformTable>,
   /// The target's current resolved draw range, what set_draw merges partial
-  /// updates against. None for a fullscreen fragment pass (no mesh draw) and
-  /// for draw targets (whose ranges live per entry).
+  /// updates against. None for draw targets (whose ranges live per entry).
   pub(super) draw: Option<DrawRange>,
   /// The fetch bounds and range vocabulary for set_draw, captured at create
   /// (see `DrawBounds` for why a captured bound stays correct).

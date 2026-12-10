@@ -856,8 +856,11 @@ fn reply<T>(tx: mpsc::Sender<T>, value: T) {
 /// field borrows can reach it.
 fn ensure_copy_program(gl: &glow::Context, slot: &mut Option<Rc<ShaderProgram>>) -> Result<Rc<ShaderProgram>, String> {
   if slot.is_none() {
-    let program =
-      ShaderProgram::new_fragment(gl, "uniform sampler2D uSrc;\nvoid main() { fragColor = texture(uSrc, vUV); }")?;
+    let program = ShaderProgram::new_fragment(
+      gl,
+      "uniform sampler2D uSrc;\nvoid main() { fragColor = texture(uSrc, vUV); }",
+      true,
+    )?;
     *slot = Some(Rc::new(program));
   }
   Ok(slot.as_ref().expect("copy program just ensured").clone())
@@ -1369,13 +1372,17 @@ impl RasterState {
             width,
             height,
             fragment_src,
+            header,
             params,
             textures,
             sampler,
             label,
             reply: tx,
           } => {
-            reply(tx, self.create_shader_texture(id, width, height, &fragment_src, &params, textures, sampler, label));
+            reply(
+              tx,
+              self.create_shader_texture(id, width, height, &fragment_src, header, &params, textures, sampler, label),
+            );
           }
           RasterCmd::CreatePipelineTexture { id, spec, reply: tx } => {
             reply(tx, self.create_pipeline_texture(id, spec));
@@ -1388,6 +1395,9 @@ impl RasterState {
           }
           RasterCmd::LinkProgram { id, vertex, fragment, label, reply: tx } => {
             reply(tx, self.link_program(id, vertex, fragment, label));
+          }
+          RasterCmd::CompileFragmentProgram { id, source, header, label, reply: tx } => {
+            reply(tx, self.compile_fragment_program(id, &source, header, label));
           }
           RasterCmd::DestroyStage { id } => {
             if let Some(stage) = self.stages.remove(&id) {

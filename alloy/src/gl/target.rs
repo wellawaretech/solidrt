@@ -1,5 +1,5 @@
 //! Render targets: `ShaderTexture` (an FBO-backed target texture rendered as
-//! a fullscreen fragment pass or as an ordered list of mesh draws) and the
+//! an ordered list of mesh draws) and the
 //! retained layer target. This is where per-target state lives - the draw
 //! entries with their VAOs, buffers, params and bindings, the target-owned
 //! depth storage, and the clear color.
@@ -63,24 +63,16 @@ pub struct RebuildRegistries<'a> {
   pub buffers: &'a HashMap<u64, Rc<GpuBuffer>>,
 }
 
-/// Which kind of pass renders this target.
-pub(super) enum TargetKind {
-  /// A fullscreen fragment pass: one program with target-level params and
-  /// bindings. No clear, depth, or draw list - the covering triangle writes
-  /// every pixel.
-  Fragment { program: Rc<ShaderProgram>, params: Vec<(String, ParamValue)>, bindings: Vec<TextureBinding> },
-  /// A vertex+fragment mesh target: clear + the ordered draw list.
-  Mesh(MeshState),
-}
-
-/// An FBO-backed RGBA8 target texture rendered by shader passes: either a
-/// fullscreen fragment pass or an ordered list of mesh draws. The target's GL
+/// An FBO-backed target texture rendered by one mesh pass: clear + an
+/// ordered list of draws (a fullscreen fragment pass is one draw of the
+/// covering triangle over a runtime-vertex program). The target's GL
 /// name is also adopted by the renderer (and held in the TextureRegistry); this
 /// struct keeps the FBO and draw state so the same texture can be re-rendered
 /// with new params. Like GpuTexture it never deletes the target name:
 /// the renderer owns it once adopted, and deleting here would double-free.
 pub struct ShaderTexture {
-  kind: TargetKind,
+  /// The pass: the clear, the draw list, depth and multisample storage.
+  mesh: MeshState,
   fbo: glow::Framebuffer,
   target: glow::Texture,
   width: u32,
@@ -133,69 +125,16 @@ pub struct ShaderTexture {
 }
 
 impl ShaderTexture {
-  pub fn new(
-    gl: &glow::Context,
-    width: u32,
-    height: u32,
-    fragment_src: &str,
-    sampler_bindings: Vec<TextureBinding>,
-  ) -> Result<Self, String> {
-    let program = Rc::new(ShaderProgram::new_fragment(gl, fragment_src)?);
-    Self::from_fragment_program(gl, program, width, height, sampler_bindings).map_err(|(program, e)| {
-      release_program(gl, program);
-      e
-    })
-  }
-
-  /// A fullscreen fragment target over an already-compiled program. On error
-  /// the program Rc is handed back so the caller decides its fate.
-  pub fn from_fragment_program(
-    gl: &glow::Context,
-    program: Rc<ShaderProgram>,
-    width: u32,
-    height: u32,
-    sampler_bindings: Vec<TextureBinding>,
-  ) -> Result<Self, (Rc<ShaderProgram>, String)> {
-    if program.is_pipeline() {
-      return Err((program, "program is a pipeline; the target needs a render pipeline".to_string()));
-    }
-    let MeshStorage { target, fbo, .. } =
-      match create_mesh_storage(gl, width, height, DepthStorage::None, 1, TextureFormat::Rgba8) {
-        Ok(storage) => storage,
-        Err(e) => return Err((program, e)),
-      };
-    {
-      Ok(ShaderTexture {
-        kind: TargetKind::Fragment { program, params: Vec::new(), bindings: sampler_bindings },
-        fbo,
-        target,
-        width,
-        height,
-        sampler: crate::gpu::SamplerState::default(),
-        manual: false,
-        passes: Cell::new(0),
-        vertices: Cell::new(0),
-        pass_issue_micros: Cell::new(0),
-        pass_exec_micros: Cell::new(0),
-        full_renders: Cell::new(0),
-        damage_renders: Cell::new(0),
-        damaged_pixels: Cell::new(0),
-        cube: false,
-        region: None,
-        format: TextureFormat::Rgba8,
-      })
-    }
-  }
-
-  /// The fused create path: compile a vertex+fragment pair, wrap it in an
-  /// anonymous pipeline, and build a one-entry target over it in one step.
+  /// The fused create path: an anonymous program (already linked by the
+  /// caller: `ShaderProgram::new_fragment` or `new_pipeline`), wrapped in an
+  /// anonymous pipeline over `desc`, under a fixed single-entry target. The
+  /// program and pipeline die with the target.
   #[allow(clippy::too_many_arguments)]
-  pub fn new_pipeline(
+  pub fn fused(
     gl: &glow::Context,
+    program: ShaderProgram,
     width: u32,
     height: u32,
-    vertex_src: &str,
-    fragment_src: &str,
     sampler_bindings: Vec<TextureBinding>,
     desc: PipelineDesc,
     buffers: EntryBuffers,
@@ -203,7 +142,7 @@ impl ShaderTexture {
     clear_color: [f32; 4],
     samples: u32,
   ) -> Result<Self, String> {
-    let program = Rc::new(ShaderProgram::new_pipeline(gl, vertex_src, fragment_src)?);
+    let program = Rc::new(program);
     let pipeline = match RenderPipeline::new(program, None, desc) {
       Ok(p) => Rc::new(p),
       Err((program, e)) => {
@@ -269,7 +208,7 @@ impl ShaderTexture {
         label: None,
       };
       Ok(ShaderTexture {
-        kind: TargetKind::Mesh(MeshState {
+        mesh: MeshState {
           entries: DrawList::from_entries(vec![entry]),
           shared_params: Vec::new(),
           shared_bindings: Vec::new(),
@@ -278,7 +217,7 @@ impl ShaderTexture {
           clear_color,
           load: false,
           fixed: true,
-        }),
+        },
         fbo,
         target,
         width,
@@ -315,7 +254,7 @@ impl ShaderTexture {
   ) -> Result<Self, String> {
     let MeshStorage { target, fbo, depth, msaa } = create_mesh_storage(gl, width, height, depth, samples, format)?;
     Ok(ShaderTexture {
-      kind: TargetKind::Mesh(MeshState {
+      mesh: MeshState {
         entries: DrawList::new(),
         shared_params: Vec::new(),
         shared_bindings: Vec::new(),
@@ -324,7 +263,7 @@ impl ShaderTexture {
         clear_color,
         load: false,
         fixed: false,
-      }),
+      },
       fbo,
       target,
       width,
@@ -361,7 +300,7 @@ impl ShaderTexture {
   ) -> Result<Self, String> {
     let MeshStorage { target, fbo, depth, msaa } = create_cube_storage(gl, size, depth, mipmap, format)?;
     Ok(ShaderTexture {
-      kind: TargetKind::Mesh(MeshState {
+      mesh: MeshState {
         entries: DrawList::new(),
         shared_params: Vec::new(),
         shared_bindings: Vec::new(),
@@ -370,7 +309,7 @@ impl ShaderTexture {
         clear_color,
         load: false,
         fixed: false,
-      }),
+      },
       fbo,
       target,
       width: size,
@@ -396,8 +335,8 @@ impl ShaderTexture {
   /// (entries test against it, and the tile's clear wipes its rectangle of
   /// it) and multisampling (the parent's resolve covers the whole storage),
   /// and allocates nothing of its own: the parent's GL names are copied for
-  /// bookkeeping only (see `region`). Errs when the parent is not a mesh
-  /// target or is itself a sub-target.
+  /// bookkeeping only (see `region`). Errs when the parent is itself a
+  /// sub-target.
   pub fn new_sub_target(
     parent: &ShaderTexture,
     parent_id: u64,
@@ -411,11 +350,9 @@ impl ShaderTexture {
     if parent.region.is_some() {
       return Err(format!("target {parent_id} is itself a sub-target; tiles do not nest"));
     }
-    let Some(parent_mesh) = parent.mesh() else {
-      return Err(format!("target {parent_id} is not a draw target"));
-    };
+    let parent_mesh = &parent.mesh;
     Ok(ShaderTexture {
-      kind: TargetKind::Mesh(MeshState {
+      mesh: MeshState {
         entries: DrawList::new(),
         shared_params: Vec::new(),
         shared_bindings: Vec::new(),
@@ -424,7 +361,7 @@ impl ShaderTexture {
         clear_color,
         load: false,
         fixed: false,
-      }),
+      },
       fbo: parent.fbo,
       target: parent.target,
       width,
@@ -478,37 +415,27 @@ impl ShaderTexture {
   }
 
   /// Set the color load op (builder-style, right after construction); see
-  /// `TargetSpec::load`. A no-op on fragment targets, which have no mesh
-  /// state (and cannot be manual anyway).
+  /// `TargetSpec::load`.
   pub fn with_load(mut self, load: bool) -> Self {
-    if let TargetKind::Mesh(mesh) = &mut self.kind {
-      mesh.load = load;
-    }
+    self.mesh.load = load;
     self
   }
 
-  fn mesh(&self) -> Option<&MeshState> {
-    match &self.kind {
-      TargetKind::Mesh(mesh) => Some(mesh),
-      TargetKind::Fragment { .. } => None,
-    }
-  }
-
   fn entry0(&self) -> Option<&DrawEntry> {
-    self.mesh().and_then(|m| m.entries.first())
+    self.mesh.entries.first()
   }
 
   /// The first entry's full draw record (see `GpuDrawInfo`) - the one
   /// accessor behind every "first entry" question the inventory asks of the
-  /// fixed single-entry kinds; None on a fragment-only shader. Same data
-  /// `draw_infos` reports per entry.
+  /// fixed single-entry kinds; None on a draw target with no entries. Same
+  /// data `draw_infos` reports per entry.
   pub fn entry0_info(&self) -> Option<GpuDrawInfo> {
     self.draw_infos().into_iter().next()
   }
 
   /// Whether the target draws over its previous contents (loadOp "load").
   pub fn load(&self) -> bool {
-    self.mesh().is_some_and(|m| m.load)
+    self.mesh.load
   }
 
   /// The color storage's pixel format (see the field).
@@ -535,39 +462,33 @@ impl ShaderTexture {
   }
 
   /// Registry id of the shared program behind the first entry's pipeline;
-  /// None for fragment targets and for the fused create path, whose program
-  /// is anonymous.
+  /// None for the fused create paths, whose program is anonymous.
   pub fn program_id(&self) -> Option<u64> {
     self.entry0().and_then(|e| e.pipeline.program_id)
-  }
-
-  /// Whether this is a mesh target (vs a fullscreen fragment pass).
-  pub fn is_pipeline(&self) -> bool {
-    self.mesh().is_some()
   }
 
   /// Whether this is a draw target: a mesh target whose entry list mutates
   /// via add/remove (vs the fixed single-entry creates).
   pub fn is_draw_list(&self) -> bool {
-    self.mesh().is_some_and(|m| !m.fixed)
+    !self.mesh.fixed
   }
 
   /// Whether any draw entry fetches from buffer `id` - as its vertex, index,
   /// or instance buffer: buffer writes re-render the targets this returns
   /// true for.
   pub fn reads_buffer(&self, id: u64) -> bool {
-    self.mesh().is_some_and(|m| m.entries.iter().any(|e| e.buffers.reads(id)))
+    self.mesh.entries.iter().any(|e| e.buffers.reads(id))
   }
 
-  /// The first entry's declared buffer layouts; empty for fragment-only
-  /// shaders and attributeless pipelines.
+  /// The first entry's declared buffer layouts; empty for attributeless
+  /// pipelines.
   pub fn buffer_layouts(&self) -> &[BufferLayout] {
     self.entry0().map(|e| e.pipeline.desc.buffers.as_slice()).unwrap_or(&[])
   }
 
   /// Whether the target owns depth storage.
   pub fn has_depth(&self) -> bool {
-    self.mesh().is_some_and(|m| m.depth.is_some())
+    self.mesh.depth.is_some()
   }
 
   /// The GL name of the target's depth TEXTURE (`DepthStorage::Texture`);
@@ -575,7 +496,7 @@ impl ShaderTexture {
   /// registers under the depth id, and re-registers after every resize (a
   /// resize allocates a fresh name, see `resize`).
   pub fn depth_texture(&self) -> Option<glow::Texture> {
-    match self.mesh().and_then(|m| m.depth) {
+    match self.mesh.depth {
       Some(DepthAttachment::Texture(tex)) => Some(tex),
       _ => None,
     }
@@ -584,13 +505,13 @@ impl ShaderTexture {
   /// The effective multisample count (1 = single-sample), after clamping
   /// and any fallback at creation.
   pub fn samples(&self) -> u32 {
-    self.mesh().and_then(|m| m.msaa.as_ref()).map_or(1, |m| m.samples() as u32)
+    self.mesh.msaa.as_ref().map_or(1, |m| m.samples() as u32)
   }
 
   /// The FBO a mesh pass draws into: the explicit multisample FBO when the
   /// target has one, else the texture's own.
   fn draw_fbo(&self) -> glow::Framebuffer {
-    match self.mesh().and_then(|m| m.msaa.as_ref()) {
+    match self.mesh.msaa.as_ref() {
       Some(Msaa::Explicit { fbo, .. }) => *fbo,
       _ => self.fbo,
     }
@@ -618,7 +539,7 @@ impl ShaderTexture {
   /// once resolved, and the invalidate keeps tilers from writing them back.
   /// A no-op for the other flavors. Restores the framebuffer bindings.
   fn resolve_msaa(&self, gl: &glow::Context) {
-    let Some(Msaa::Explicit { fbo: msaa_fbo, .. }) = self.mesh().and_then(|m| m.msaa.as_ref()) else {
+    let Some(Msaa::Explicit { fbo: msaa_fbo, .. }) = self.mesh.msaa.as_ref() else {
       return;
     };
     unsafe {
@@ -648,18 +569,14 @@ impl ShaderTexture {
   }
 
   /// Set the first entry's draw range (resolved and validated UI-side, see
-  /// `Context::set_draw`): the single-draw targets' setDraw. Errors on a
-  /// fragment-only shader (its fullscreen triangle is fixed).
+  /// `Context::set_draw`): the single-draw targets' setDraw.
   pub fn set_draw(&mut self, range: DrawRange) -> Result<(), String> {
-    match &mut self.kind {
-      TargetKind::Fragment { .. } => Err("not a pipeline texture".to_string()),
-      TargetKind::Mesh(mesh) => match mesh.entries.first_mut() {
-        Some(entry) => {
-          entry.draw = range;
-          Ok(())
-        }
-        None => Err("target has no draw entries".to_string()),
-      },
+    match self.mesh.entries.first_mut() {
+      Some(entry) => {
+        entry.draw = range;
+        Ok(())
+      }
+      None => Err("target has no draw entries".to_string()),
     }
   }
 
@@ -677,10 +594,7 @@ impl ShaderTexture {
   ) -> Result<(), String> {
     let entry = match draw {
       Some(id) => self.entry_mut(id)?,
-      None => match &mut self.kind {
-        TargetKind::Fragment { .. } => return Err("not a pipeline texture".to_string()),
-        TargetKind::Mesh(mesh) => mesh.entries.first_mut().ok_or_else(|| "target has no draw entries".to_string())?,
-      },
+      None => self.mesh.entries.first_mut().ok_or_else(|| "target has no draw entries".to_string())?,
     };
     check_entry_buffers(&entry.pipeline.desc, &buffers)?;
     let vao = build_vao(gl, &entry.pipeline.program, &entry.pipeline.desc, &buffers)?;
@@ -713,9 +627,7 @@ impl ShaderTexture {
     label: Option<String>,
     before: Option<u64>,
   ) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
     }
@@ -745,9 +657,7 @@ impl ShaderTexture {
   /// the current entry ids (validated UI-side, backstopped here): every
   /// entry named exactly once. List order is draw order.
   pub fn set_entry_order(&mut self, order: &[u64]) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
     }
@@ -759,9 +669,7 @@ impl ShaderTexture {
   /// Remove a draw entry by id, releasing its VAO and its uses of the
   /// pipeline and buffer (deleted only when nothing else holds them).
   pub fn remove_entry(&mut self, gl: &glow::Context, id: u64) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
     }
@@ -778,9 +686,7 @@ impl ShaderTexture {
   }
 
   fn entry_mut(&mut self, id: u64) -> Result<&mut DrawEntry, String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     mesh.entries.get_mut(id).ok_or_else(|| format!("draw {id} not found"))
   }
 
@@ -798,9 +704,7 @@ impl ShaderTexture {
   /// entry no longer in the list, or without that mat4, is skipped: the
   /// core learns of a gone entry at its next real write.
   pub fn shift_entry_params(&mut self, draws: &[u64], name: &str, delta: [f32; 3]) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     for &draw in draws {
       let Some(entry) = mesh.entries.get_mut(draw) else { continue };
       if let Some((_, ParamValue::Array(m))) = entry.params.iter_mut().find(|(n, _)| n == name) {
@@ -821,9 +725,7 @@ impl ShaderTexture {
   /// mirror, so the only way here is an entry whose add failed on this
   /// thread, which already warned.
   pub fn place_entries(&mut self, placements: &[DrawPlacement]) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     for p in placements {
       let Some(entry) = mesh.entries.get_mut(p.draw) else {
         log::warn!("[alloy] draw placement skipped: draw {} not found", p.draw);
@@ -847,9 +749,7 @@ impl ShaderTexture {
   /// entries' programs). The fixed single-draw kinds error: their target-level
   /// params are entry 0's, written via `merge_params`.
   pub fn merge_shared_params(&mut self, params: &[(String, ParamValue)]) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
     }
@@ -860,10 +760,7 @@ impl ShaderTexture {
   /// A draw target's current shared params (empty for every other kind), for
   /// resource introspection.
   pub fn shared_params(&self) -> &[(String, ParamValue)] {
-    match &self.kind {
-      TargetKind::Mesh(mesh) => &mesh.shared_params,
-      TargetKind::Fragment { .. } => &[],
-    }
+    &self.mesh.shared_params
   }
 
   /// Fold a sampler-binding update into a draw target's shared record (see
@@ -871,9 +768,7 @@ impl ShaderTexture {
   /// budget, cycles). Bindings not named keep their current source. Same
   /// gating as `merge_shared_params`.
   pub fn merge_shared_bindings(&mut self, updates: &[TextureBinding]) -> Result<(), String> {
-    let TargetKind::Mesh(mesh) = &mut self.kind else {
-      return Err("not a draw target".to_string());
-    };
+    let mesh = &mut self.mesh;
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
     }
@@ -884,10 +779,7 @@ impl ShaderTexture {
   /// A draw target's current shared sampler bindings (empty for every other
   /// kind), for resource introspection.
   pub fn shared_bindings(&self) -> &[TextureBinding] {
-    match &self.kind {
-      TargetKind::Mesh(mesh) => &mesh.shared_bindings,
-      TargetKind::Fragment { .. } => &[],
-    }
+    &self.mesh.shared_bindings
   }
 
   /// Set one entry's draw range (resolved and validated UI-side).
@@ -910,13 +802,10 @@ impl ShaderTexture {
     Ok(())
   }
 
-  /// A copy of the first pass's current uniform values (fragment, or entry
-  /// 0), for the flat resource introspection fields.
+  /// A copy of the first entry's current uniform values, for the flat
+  /// resource introspection fields.
   pub fn last_params(&self) -> Vec<(String, ParamValue)> {
-    match &self.kind {
-      TargetKind::Fragment { params, .. } => params.clone(),
-      TargetKind::Mesh(mesh) => mesh.entries.first().map(|e| e.params.clone()).unwrap_or_default(),
-    }
+    self.mesh.entries.first().map(|e| e.params.clone()).unwrap_or_default()
   }
 
   /// Record one executed pass into this target (see the `passes` field).
@@ -944,10 +833,8 @@ impl ShaderTexture {
   /// slices on every render without measuring it, so the owner renders
   /// it in full once, which measures it.
   pub fn has_unmeasured_planned_draw(&self) -> bool {
-    self.mesh().is_some_and(|m| {
-      m.entries.iter().any(|e| {
-        SlicePlan::unmeasured(e.draw, e.pipeline.desc.topology, e.pipeline.program.reads_instance_id(), e.gauge.rate())
-      })
+    self.mesh.entries.iter().any(|e| {
+      SlicePlan::unmeasured(e.draw, e.pipeline.desc.topology, e.pipeline.program.reads_instance_id(), e.gauge.rate())
     })
   }
 
@@ -981,16 +868,13 @@ impl ShaderTexture {
     if self.region.is_some() {
       return Err("sub-targets resize through set_region_rect".to_string());
     }
-    if samples.is_some() && self.mesh().is_none() {
-      return Err("a fragment shader texture has no multisample storage".to_string());
-    }
     // The current multisample storage, borrowed: the names stay the mesh's
     // until a successful reshape at a new count retires them.
     let borrow = |m: &Msaa| match m {
       Msaa::InTile { fns, samples } => Msaa::InTile { fns, samples: *samples },
       Msaa::Explicit { fbo, color, samples } => Msaa::Explicit { fbo: *fbo, color: *color, samples: *samples },
     };
-    let old_depth = self.mesh().and_then(|m| m.depth);
+    let old_depth = self.mesh.depth;
     if samples.is_some_and(|s| s >= 2) && matches!(old_depth, Some(DepthAttachment::Texture(_))) {
       // Gated UI-side; backstopped here like the create.
       return Err("a depth texture cannot be multisampled (samples must be 1 with depth \"texture\")".to_string());
@@ -1031,7 +915,7 @@ impl ShaderTexture {
             return Err(e);
           }
         },
-        None => self.mesh().and_then(|m| m.msaa.as_ref()).map(borrow),
+        None => self.mesh.msaa.as_ref().map(borrow),
       };
       let mut storage = MeshStorage { target, fbo: self.fbo, depth, msaa };
       let mut result = attach_storage(gl, &storage, width, height, self.format);
@@ -1045,7 +929,7 @@ impl ShaderTexture {
       if let Err(e) = &result {
         if samples.is_some() {
           // The rollback re-attaches the storage the mesh still owns.
-          storage.msaa = self.mesh().and_then(|m| m.msaa.as_ref()).map(borrow);
+          storage.msaa = self.mesh.msaa.as_ref().map(borrow);
         }
         storage.target = self.target;
         storage.depth = old_depth;
@@ -1062,16 +946,15 @@ impl ShaderTexture {
       self.target = target;
       self.width = width;
       self.height = height;
-      if let TargetKind::Mesh(m) = &mut self.kind {
-        m.depth = depth;
-        if samples.is_some() {
-          // The new count took: the old explicit names are no longer
-          // attached anywhere.
-          if let Some(old) = m.msaa.take() {
-            old.delete(gl);
-          }
-          m.msaa = storage.msaa;
+      let m = &mut self.mesh;
+      m.depth = depth;
+      if samples.is_some() {
+        // The new count took: the old explicit names are no longer
+        // attached anywhere.
+        if let Some(old) = m.msaa.take() {
+          old.delete(gl);
         }
+        m.msaa = storage.msaa;
       }
       Ok(())
     }
@@ -1093,32 +976,28 @@ impl ShaderTexture {
   /// depth texture deletes it itself, see the raster owner).
   pub fn destroy(self, gl: &glow::Context) {
     let tile = self.region.is_some();
-    match self.kind {
-      TargetKind::Fragment { program, .. } => release_program(gl, program),
-      TargetKind::Mesh(mesh) => {
-        for entry in mesh.entries.into_entries() {
-          unsafe {
-            gl.delete_vertex_array(entry.vao);
-            if let Some(bound) = entry.gauge.take_bound() {
-              gl.delete_sync(bound.fence);
-            }
-          };
-          release_pipeline(gl, entry.pipeline);
-          release_entry_buffers(gl, entry.buffers);
+    let mesh = self.mesh;
+    for entry in mesh.entries.into_entries() {
+      unsafe {
+        gl.delete_vertex_array(entry.vao);
+        if let Some(bound) = entry.gauge.take_bound() {
+          gl.delete_sync(bound.fence);
         }
-        // A sub-target's storage names are the parent's (see `region`).
-        if tile {
-          return;
-        }
-        if let Some(DepthAttachment::Buffer(rb)) = mesh.depth {
-          unsafe { gl.delete_renderbuffer(rb) };
-        }
-        if let Some(Msaa::Explicit { fbo, color, .. }) = mesh.msaa {
-          unsafe {
-            gl.delete_framebuffer(fbo);
-            gl.delete_renderbuffer(color);
-          }
-        }
+      };
+      release_pipeline(gl, entry.pipeline);
+      release_entry_buffers(gl, entry.buffers);
+    }
+    // A sub-target's storage names are the parent's (see `region`).
+    if tile {
+      return;
+    }
+    if let Some(DepthAttachment::Buffer(rb)) = mesh.depth {
+      unsafe { gl.delete_renderbuffer(rb) };
+    }
+    if let Some(Msaa::Explicit { fbo, color, .. }) = mesh.msaa {
+      unsafe {
+        gl.delete_framebuffer(fbo);
+        gl.delete_renderbuffer(color);
       }
     }
     unsafe { gl.delete_framebuffer(self.fbo) };
@@ -1126,7 +1005,7 @@ impl ShaderTexture {
 
   /// The same target over fresh storage on the current context, content
   /// undefined: the context-loss rebuild (okf/done/gpu-context-loss.md).
-  /// Every retained fact carries over - kind, size, format, sampling, modes,
+  /// Every retained fact carries over - size, format, sampling, modes,
   /// clear color, depth storage kind, sample count, the draw list with each
   /// entry's pipeline, buffers, range, params and bindings, the pass
   /// counters - and the GL objects are made again: storage, VAOs, and the
@@ -1139,15 +1018,7 @@ impl ShaderTexture {
       return Err("a sub-target rebuilds over its parent".to_string());
     }
     let (width, height, format) = (self.width, self.height, self.format);
-    let mesh = match &self.kind {
-      TargetKind::Fragment { program, params, bindings } => {
-        let program = Rc::new(program.relink(gl)?);
-        let MeshStorage { target, fbo, .. } = create_mesh_storage(gl, width, height, DepthStorage::None, 1, format)?;
-        let kind = TargetKind::Fragment { program, params: params.clone(), bindings: bindings.clone() };
-        return Ok(self.rebuilt(kind, target, fbo));
-      }
-      TargetKind::Mesh(mesh) => mesh,
-    };
+    let mesh = &self.mesh;
     let depth = match mesh.depth {
       None => DepthStorage::None,
       Some(DepthAttachment::Buffer(_)) => DepthStorage::Buffer,
@@ -1166,7 +1037,7 @@ impl ShaderTexture {
       }
     };
     let MeshStorage { target, fbo, depth, msaa } = storage;
-    let kind = TargetKind::Mesh(MeshState {
+    let rebuilt_mesh = MeshState {
       entries: DrawList::from_entries(entries),
       shared_params: mesh.shared_params.clone(),
       shared_bindings: mesh.shared_bindings.clone(),
@@ -1175,8 +1046,8 @@ impl ShaderTexture {
       clear_color: mesh.clear_color,
       load: mesh.load,
       fixed: mesh.fixed,
-    });
-    Ok(self.rebuilt(kind, target, fbo))
+    };
+    Ok(self.rebuilt(rebuilt_mesh, target, fbo))
   }
 
   /// `rebuild` for a sub-target: over the rebuilt `parent` (the storage it
@@ -1190,9 +1061,7 @@ impl ShaderTexture {
     let Some(region) = &self.region else {
       return Err("target is not a sub-target".to_string());
     };
-    let TargetKind::Mesh(mesh) = &self.kind else {
-      return Err("sub-target without a draw list".to_string());
-    };
+    let mesh = &self.mesh;
     let mut sub = ShaderTexture::new_sub_target(
       parent,
       region.parent,
@@ -1204,13 +1073,12 @@ impl ShaderTexture {
       region.label.clone(),
     )?;
     let entries = self.rebuild_entries(gl, mesh, registries)?;
-    if let TargetKind::Mesh(built) = &mut sub.kind {
-      built.entries = DrawList::from_entries(entries);
-      built.shared_params = mesh.shared_params.clone();
-      built.shared_bindings = mesh.shared_bindings.clone();
-      built.load = mesh.load;
-      built.fixed = mesh.fixed;
-    }
+    let built = &mut sub.mesh;
+    built.entries = DrawList::from_entries(entries);
+    built.shared_params = mesh.shared_params.clone();
+    built.shared_bindings = mesh.shared_bindings.clone();
+    built.load = mesh.load;
+    built.fixed = mesh.fixed;
     sub.sampler = self.sampler;
     sub.manual = self.manual;
     sub.passes.set(self.passes.get());
@@ -1223,10 +1091,10 @@ impl ShaderTexture {
     Ok(sub)
   }
 
-  /// This target's retained facts around a rebuilt kind and storage.
-  fn rebuilt(&self, kind: TargetKind, target: glow::Texture, fbo: glow::Framebuffer) -> ShaderTexture {
+  /// This target's retained facts around a rebuilt pass and storage.
+  fn rebuilt(&self, mesh: MeshState, target: glow::Texture, fbo: glow::Framebuffer) -> ShaderTexture {
     ShaderTexture {
-      kind,
+      mesh,
       fbo,
       target,
       width: self.width,
@@ -1305,75 +1173,63 @@ impl ShaderTexture {
     Ok(entries)
   }
 
-  /// The active uniforms of this target's program (fragment, or entry 0 -
-  /// the two fused creates are single-entry by construction), for the create
-  /// replies that seed the UI-side validation mirror.
+  /// The active uniforms of this target's program (entry 0 - the fused
+  /// creates are single-entry by construction), for the create replies that
+  /// seed the UI-side validation mirror.
   pub fn uniform_table(&self) -> crate::gpu::vocab::UniformTable {
-    match &self.kind {
-      TargetKind::Fragment { program, .. } => program.uniform_table(),
-      TargetKind::Mesh(mesh) => mesh.entries.first().map(|e| e.pipeline.program.uniform_table()).unwrap_or_default(),
-    }
+    self.mesh.entries.first().map(|e| e.pipeline.program.uniform_table()).unwrap_or_default()
   }
 
-  /// The sampler2D inputs of the first pass (fragment, or entry 0), as
-  /// (uniform name, source texture id): the flat introspection view and the
-  /// create-time validation input.
+  /// The sampler2D inputs of the first entry, as (uniform name, source
+  /// texture id): the flat introspection view and the create-time
+  /// validation input.
   pub fn sampler_bindings(&self) -> &[TextureBinding] {
-    match &self.kind {
-      TargetKind::Fragment { bindings, .. } => bindings,
-      TargetKind::Mesh(mesh) => mesh.entries.first().map(|e| e.bindings.as_slice()).unwrap_or(&[]),
-    }
+    self.mesh.entries.first().map(|e| e.bindings.as_slice()).unwrap_or(&[])
   }
 
-  /// Every source texture id any pass of this target samples: the fragment
-  /// bindings, or the union over all draw entries plus the shared bindings.
+  /// Every source texture id any pass of this target samples: the union
+  /// over all draw entries plus the shared bindings.
   /// What the flush graph and the propagation walk read as this target's
   /// incoming edges. A shared binding counts even while no entry's program
   /// declares its name - conservative (at worst an extra re-render), and it
   /// matches the UI-side sampler-graph mirror.
   pub fn binding_sources(&self) -> Vec<u64> {
-    match &self.kind {
-      TargetKind::Fragment { bindings, .. } => bindings.iter().map(|b| b.id).collect(),
-      TargetKind::Mesh(mesh) => mesh
-        .entries
-        .iter()
-        .flat_map(|e| e.bindings.iter().map(|b| b.id))
-        .chain(mesh.shared_bindings.iter().map(|b| b.id))
-        .collect(),
-    }
+    let mesh = &self.mesh;
+    mesh
+      .entries
+      .iter()
+      .flat_map(|e| e.bindings.iter().map(|b| b.id))
+      .chain(mesh.shared_bindings.iter().map(|b| b.id))
+      .collect()
   }
 
-  /// Per-entry introspection for the resource inventory's `draws` list;
-  /// empty for fragment targets.
+  /// Per-entry introspection for the resource inventory's `draws` list.
   pub fn draw_infos(&self) -> Vec<GpuDrawInfo> {
     self
-      .mesh()
-      .map(|m| {
-        m.entries
-          .iter()
-          .map(|e| GpuDrawInfo {
-            id: e.id,
-            pipeline_id: e.pipeline_id,
-            buffer_ids: e.buffers.ids(),
-            index_buffer_id: e.buffers.index.as_ref().map(|(_, iid, _)| *iid),
-            index_format: e.buffers.index.as_ref().map(|(_, _, fmt)| fmt.name()),
-            topology: e.pipeline.desc.topology.name(),
-            blend: blend_name(e.pipeline.desc.blend),
-            cull: cull_name(e.pipeline.desc.cull),
-            depth_write: e.pipeline.desc.depth.map_or(true, |d| d.write),
-            first_vertex: e.draw.first_vertex,
-            vertex_count: e.draw.vertex_count,
-            instance_count: e.draw.instance_count,
-            list: None,
-            params: e.params.clone(),
-            textures: e.bindings.clone(),
-            label: e.label.clone(),
-            slices: e.gauge.last_render().0,
-            submission_micros: e.gauge.last_render().1,
-          })
-          .collect()
+      .mesh
+      .entries
+      .iter()
+      .map(|e| GpuDrawInfo {
+        id: e.id,
+        pipeline_id: e.pipeline_id,
+        buffer_ids: e.buffers.ids(),
+        index_buffer_id: e.buffers.index.as_ref().map(|(_, iid, _)| *iid),
+        index_format: e.buffers.index.as_ref().map(|(_, _, fmt)| fmt.name()),
+        topology: e.pipeline.desc.topology.name(),
+        blend: blend_name(e.pipeline.desc.blend),
+        cull: cull_name(e.pipeline.desc.cull),
+        depth_write: e.pipeline.desc.depth.map_or(true, |d| d.write),
+        first_vertex: e.draw.first_vertex,
+        vertex_count: e.draw.vertex_count,
+        instance_count: e.draw.instance_count,
+        list: None,
+        params: e.params.clone(),
+        textures: e.bindings.clone(),
+        label: e.label.clone(),
+        slices: e.gauge.last_render().0,
+        submission_micros: e.gauge.last_render().1,
       })
-      .unwrap_or_default()
+      .collect()
   }
 
   /// Forget one entry's submission-budget measurement (see
@@ -1381,8 +1237,7 @@ impl ShaderTexture {
   /// instances just went from the sentinel seed (all culled) to a real
   /// order, so the probe that measured the seed stands for nothing.
   pub fn reset_draw_gauge(&self, gl: &glow::Context, draw: u64) {
-    let Some(mesh) = self.mesh() else { return };
-    if let Some(e) = mesh.entries.get(draw) {
+    if let Some(e) = self.mesh.entries.get(draw) {
       if let Some(bound) = e.gauge.reset() {
         unsafe { gl.delete_sync(bound.fence) };
       }
@@ -1394,9 +1249,8 @@ impl ShaderTexture {
   /// into the entry's gauge and the fence deleted. Answers whether any
   /// bound is still pending, so the owner keeps polling this target.
   pub fn poll_slice_bounds(&self, gl: &glow::Context) -> bool {
-    let Some(mesh) = self.mesh() else { return false };
     let mut pending = false;
-    for e in mesh.entries.iter() {
+    for e in self.mesh.entries.iter() {
       let Some(bound) = e.gauge.bound() else { continue };
       let signaled = unsafe { gl.get_sync_status(bound.fence) } == glow::SIGNALED;
       if signaled {
@@ -1410,20 +1264,17 @@ impl ShaderTexture {
     pending
   }
 
-  /// Rebind the first pass's sampler2D inputs by uniform name (fragment, or
-  /// entry 0: the single-draw update path); bindings not named keep their
+  /// Rebind the first entry's sampler2D inputs by uniform name (the
+  /// single-draw update path); bindings not named keep their
   /// current source, and a name without an existing binding is added (a
   /// declared sampler left unbound at creation). Every name is validated
   /// against the program's active uniforms before anything changes, so a
   /// failed call leaves all bindings intact. The caller re-renders afterwards.
   pub fn set_sampler_bindings(&mut self, updates: &[TextureBinding]) -> Result<(), String> {
     {
-      let program = match &self.kind {
-        TargetKind::Fragment { program, .. } => program,
-        TargetKind::Mesh(mesh) => match mesh.entries.first() {
-          Some(e) => &e.pipeline.program,
-          None => return Err("target has no draw entries".to_string()),
-        },
+      let program = match self.mesh.entries.first() {
+        Some(e) => &e.pipeline.program,
+        None => return Err("target has no draw entries".to_string()),
       };
       for b in updates {
         if !program.accepts_uniform(&b.name) {
@@ -1431,47 +1282,30 @@ impl ShaderTexture {
         }
       }
     }
-    let bindings = match &mut self.kind {
-      TargetKind::Fragment { bindings, .. } => bindings,
-      TargetKind::Mesh(mesh) => &mut mesh.entries.first_mut().expect("entry checked above").bindings,
-    };
+    let bindings = &mut self.mesh.entries.first_mut().expect("entry checked above").bindings;
     merge_bindings(bindings, updates);
     Ok(())
   }
 
-  /// Fold a params update into the first pass's record by name (fragment, or
-  /// entry 0: the single-draw update path). Uniforms are program state in GL,
+  /// Fold a params update into the first entry's record by name (the
+  /// single-draw update path). Uniforms are program state in GL,
   /// so rendering once with the merged record is equivalent to rendering
   /// after each partial params list; the owner defers that render to its
   /// dirty flush.
   pub fn merge_params(&mut self, params: &[(String, ParamValue)]) {
-    match &mut self.kind {
-      TargetKind::Fragment { params: record, .. } => merge_record(record, params),
-      TargetKind::Mesh(mesh) => {
-        if let Some(entry) = mesh.entries.first_mut() {
-          merge_record(&mut entry.params, params);
-        }
-      }
+    if let Some(entry) = self.mesh.entries.first_mut() {
+      merge_record(&mut entry.params, params);
     }
   }
 
-  /// Render the target's pass into its texture: the fullscreen fragment
-  /// draw, or clear + the ordered entry list. `resolve` maps a binding list
+  /// Render the target's pass into its texture: clear + the ordered entry
+  /// list. `resolve` maps a binding list
   /// to live GL textures + sampler objects (the owner holds the registries).
   /// See `run_pass` for the GL state contract; Context::submit's per-frame
   /// fence orders the work ahead of the render thread sampling the target
   /// from its shared GL context, so no glFinish is needed here.
   pub fn render(&self, gl: &glow::Context, resolve: &dyn Fn(&[TextureBinding], &ShaderProgram) -> Vec<PassInput>) {
-    match &self.kind {
-      TargetKind::Fragment { program, params, bindings } => {
-        let inputs = resolve(bindings, program);
-        let draw =
-          PassDraw::Fullscreen { program, params, textures: &inputs, vertex_count: 3, clear: None, blend: false };
-        run_pass(gl, Some(self.fbo), (0, 0), self.width, self.height, None, draw);
-        self.resolve(gl);
-      }
-      TargetKind::Mesh(_) => self.render_groups(gl, resolve, GroupDraw::Full, &[], None),
-    }
+    self.render_groups(gl, resolve, GroupDraw::Full, &[], None)
   }
 
   /// Render one face (GL order: +X, -X, +Y, -Y, +Z, -Z) of a cube draw
@@ -1548,15 +1382,14 @@ impl ShaderTexture {
     width: u32,
     height: u32,
   ) {
-    let Some(mesh) = self.mesh() else { return };
+    let mesh = &self.mesh;
     let (full, own_rects) = match own {
       GroupDraw::Full => (true, &[][..]),
       GroupDraw::Rects(rects) => (false, rects),
     };
     let own_draws: Vec<ResolvedDraw> =
       if full || !own_rects.is_empty() { mesh.resolved_draws(resolve) } else { Vec::new() };
-    let tile_draws: Vec<Vec<ResolvedDraw>> =
-      tiles.iter().map(|(t, _)| t.mesh().map(|m| m.resolved_draws(resolve)).unwrap_or_default()).collect();
+    let tile_draws: Vec<Vec<ResolvedDraw>> = tiles.iter().map(|(t, _)| t.mesh.resolved_draws(resolve)).collect();
     let mut groups: Vec<DrawGroup> = Vec::with_capacity(tiles.len() + own_rects.len() + 1);
     if full {
       groups.push(DrawGroup {
@@ -1584,7 +1417,8 @@ impl ShaderTexture {
       });
     }
     for ((tile, draw), draws) in tiles.iter().zip(tile_draws.iter()) {
-      let (Some(region), Some(tile_mesh)) = (tile.region(), tile.mesh()) else { continue };
+      let Some(region) = tile.region() else { continue };
+      let tile_mesh = &tile.mesh;
       // Image space is viewport space here (row 0 = top, see `Region`): no
       // flip.
       let rect = (region.x, region.y, tile.width, tile.height);
@@ -1654,7 +1488,7 @@ impl ShaderTexture {
   /// the FBO binding are renderer-cached state on this shared context: force,
   /// clear, and put everything back (same contract as `run_pass`).
   pub fn clear(&self, gl: &glow::Context) {
-    let [r, g, b, a] = self.mesh().map(|m| m.clear_color).unwrap_or([0.0; 4]);
+    let [r, g, b, a] = self.mesh.clear_color;
     unsafe {
       let prev_fbo = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING);
       let scissor = gl.is_enabled(glow::SCISSOR_TEST);
@@ -1675,7 +1509,7 @@ impl ShaderTexture {
         if self.cube {
           attach_cube_face(gl, self.target, face, 0);
         }
-        if self.mesh().is_some_and(|m| m.depth.is_some()) {
+        if self.mesh.depth.is_some() {
           let prev_depth_mask = gl.get_parameter_i32(glow::DEPTH_WRITEMASK) != 0;
           let prev_clear_depth = gl.get_parameter_f32(glow::DEPTH_CLEAR_VALUE);
           gl.depth_mask(true);

@@ -283,16 +283,21 @@ pub(crate) enum RasterCmd {
   /// Detach window tap `id`: its pending frame completes, its GL objects
   /// are freed and the tap closes (every waiter on it ends).
   DetachWindowTap { id: u64 },
-  /// Compile a fragment shader into a new target texture and adopt it; the
-  /// first render happens at the next dirty flush. Compile and validation
-  /// errors must reach JS, hence the reply, which also carries the program's
-  /// reflected uniform table for the UI-side validation mirror (the program
-  /// is anonymous, so only this reply can deliver it).
+  /// Compile a fragment body with `header`, link it with the runtime vertex
+  /// stage, wrap it in a default pipeline and build the fixed target over
+  /// it: `CompileFragmentProgram` + `CreateRenderPipeline` +
+  /// `CreateShaderTarget` in one command, the program and pipeline owned by
+  /// the target. The first render happens at the next dirty flush. Compile
+  /// and validation errors must reach JS, hence the reply, which also
+  /// carries the program's reflected uniform table for the UI-side
+  /// validation mirror (the program is anonymous, so only this reply can
+  /// deliver it).
   CreateShaderTexture {
     id: u64,
     width: u32,
     height: u32,
     fragment_src: String,
+    header: bool,
     params: Vec<(String, ParamValue)>,
     textures: Vec<TextureBinding>,
     sampler: SamplerState,
@@ -318,11 +323,23 @@ pub(crate) enum RasterCmd {
     label: Option<String>,
     reply: mpsc::Sender<Result<(UniformTable, AttributeTable), String>>,
   },
+  /// Compile a fragment body under the fragment contract, link it with the
+  /// runtime's covering-triangle vertex stage and register the program
+  /// (program id space, attributeless). Compile and link errors reach JS via
+  /// the reply; success carries the uniform table for the UI-side mirror
+  /// (the attribute table is empty by construction).
+  CompileFragmentProgram {
+    id: u64,
+    source: String,
+    header: bool,
+    label: Option<String>,
+    reply: mpsc::Sender<Result<UniformTable, String>>,
+  },
   /// Delete a compiled stage. Programs linked from it are unaffected (a
   /// linked program keeps its own compiled copies).
   DestroyStage { id: u64 },
   /// Pair a registered program with draw state in the pipeline registry.
-  /// Kind errors ("program is a fragment shader") reach JS via the reply.
+  /// Attribute coverage errors reach JS via the reply.
   CreateRenderPipeline {
     id: u64,
     program: u64,
@@ -733,6 +750,9 @@ impl RasterCmd {
         reply.send(Err(error())).ok();
       }
       RasterCmd::LinkProgram { reply, .. } => {
+        reply.send(Err(error())).ok();
+      }
+      RasterCmd::CompileFragmentProgram { reply, .. } => {
         reply.send(Err(error())).ok();
       }
       RasterCmd::CreateShaderTarget { reply, .. } | RasterCmd::RasterizeDl { reply, .. } => {

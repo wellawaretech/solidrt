@@ -1374,6 +1374,31 @@ fn blur_taps_define() -> String {
   format!("const int BLUR_TAPS_MAX = {BLUR_TAPS_MAX};\n")
 }
 
+/// Whether the first directive of `src` is `#version`: the GLSL rule.
+/// Leading whitespace, blank lines and comments (`//` to end of line, `/* */`)
+/// are skipped; a `#` may be followed by spaces or tabs before the word.
+/// Anything else first (a `#define`, a declaration, text, the end) is false,
+/// and so is `#version` inside a comment or after another directive. The
+/// same function as alloy's (anvil depends on nothing of ours), pinned to
+/// one case table by a test on each side.
+pub(crate) fn first_directive_is_version(src: &str) -> bool {
+  let mut rest = src;
+  loop {
+    rest = rest.trim_start();
+    if let Some(tail) = rest.strip_prefix("//") {
+      rest = tail.find('\n').map(|i| &tail[i..]).unwrap_or("");
+    } else if let Some(tail) = rest.strip_prefix("/*") {
+      match tail.find("*/") {
+        Some(i) => rest = &tail[i + "*/".len()..],
+        None => return false,
+      }
+    } else {
+      break;
+    }
+  }
+  rest.strip_prefix('#').is_some_and(|tail| tail.trim_start_matches([' ', '\t']).starts_with("version"))
+}
+
 /// The fragment source a paint shader compiles from the app's `src`:
 /// anvil's header, the common fragment inputs and the paint preamble, the
 /// source with its `main` renamed by macro under `#line 1` (so a compile
@@ -1381,10 +1406,10 @@ fn blur_taps_define() -> String {
 /// applies the clips. A source with a `#version` line is refused: a paint
 /// shader is fragment-only GLSL ES, and anvil supplies the header.
 pub(crate) fn paint_fragment_source(src: &str) -> Result<String, String> {
-  // A `#version` directive, not the word in a comment: the same test alloy's
-  // preamble injection makes, so a shader-texture source is accepted here
-  // exactly when it is accepted there.
-  if src.lines().any(|line| line.trim_start().starts_with("#version")) {
+  // The GLSL rule: the first directive. The same test alloy's
+  // `apply_header` makes, so a shader-texture source is accepted here
+  // exactly when it is accepted there with `header: true`.
+  if first_directive_is_version(src) {
     return Err(
       "A paint shader source is fragment-only GLSL ES without a #version line: anvil supplies the header".to_string(),
     );

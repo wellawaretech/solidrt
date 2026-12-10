@@ -12,7 +12,8 @@
 // A raw program carries its own vertex stage, so a fullscreen pass is a
 // covering triangle from gl_VertexID with vertexCount: 3. Compare
 // gpu-shader.tsx, where the fused createShaderTexture does all of this in
-// one call with an injected preamble.
+// one call under the header rule, and compileFragmentProgram, which supplies
+// that covering-triangle vertex stage for a fragment body.
 import { render, onFrame, createSignal } from "@solidrt/core"
 import {
   compileShader,

@@ -17,13 +17,23 @@ use crate::renderer::{ISize, Texture};
 
 use super::{cmd, ensure_copy_program, resolve_entry_buffers, ListWrite, RasterState, RasterStats};
 use crate::gl::{
-  take_slice_report, GpuTexture, GroupDraw, PassInput, PassTimer, SamplerCache, ShaderProgram, ShaderTexture, Timed,
+  take_slice_report, EntryBuffers, GpuTexture, GroupDraw, PassInput, PassTimer, SamplerCache, ShaderProgram,
+  ShaderTexture, Timed,
 };
 use crate::gpu::{
   validate_binding_shapes, validate_params, validate_texture_bindings, BoundTexture, DamageRects, DepthStorage,
-  DirtySet, DrawRange, DrawSpec, ParamValue, PipelineSpec, PxRect, SamplerState, TargetDirt, TargetSpec,
-  TextureBinding, TextureFormat, TextureShape, UniformKind, UniformTable,
+  DirtySet, DrawRange, DrawSpec, ParamValue, PipelineDesc, PipelineSpec, PxRect, SamplerState, TargetDirt, TargetSpec,
+  TextureBinding, TextureFormat, TextureShape, UniformKind, UniformTable, COVERING_TRIANGLE_RANGE,
 };
+
+/// The fused shader texture's pass-level clear: transparent black, what a
+/// fresh target holds. The covering triangle overwrites every pixel, so it
+/// only shows where the program writes nothing (a discard).
+const FUSED_CLEAR_COLOR: [f32; 4] = [0.0; 4];
+
+/// The fused shader texture's storage: single-sample (a covering triangle
+/// has no edges to antialias).
+const SINGLE_SAMPLE: u32 = 1;
 
 impl RasterState {
   /// What the shape rules see for a registered id (see
@@ -376,6 +386,12 @@ impl RasterState {
     Ok(cmd::TargetHandles { color, depth })
   }
 
+  /// The fused shader texture: `fragment_src` compiled under the fragment
+  /// contract (`header` as the call states) and linked with the runtime
+  /// vertex stage, wrapped in a default pipeline, under a fixed target that
+  /// draws the covering triangle - `compile_fragment_program` +
+  /// `create_render_pipeline` + `create_shader_target` in one step, the
+  /// program and pipeline owned by the target.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn create_shader_texture(
     &mut self,
@@ -383,12 +399,26 @@ impl RasterState {
     width: u32,
     height: u32,
     fragment_src: &str,
+    header: bool,
     params: &[(String, ParamValue)],
     textures: Vec<TextureBinding>,
     sampler: SamplerState,
     label: Option<String>,
   ) -> Result<(Texture, UniformTable), String> {
-    let mut shader = ShaderTexture::new(&self.gl, width, height, fragment_src, textures)?.with_sampler(sampler);
+    let program = ShaderProgram::new_fragment(&self.gl, fragment_src, header)?;
+    let mut shader = ShaderTexture::fused(
+      &self.gl,
+      program,
+      width,
+      height,
+      textures,
+      PipelineDesc::default(),
+      EntryBuffers::default(),
+      COVERING_TRIANGLE_RANGE,
+      FUSED_CLEAR_COLOR,
+      SINGLE_SAMPLE,
+    )?
+    .with_sampler(sampler);
     let uniforms = shader.uniform_table();
     // Uniform names only exist after the compile, so create-time params and
     // bindings validate here, inside the blocking RPC - the error still
@@ -412,12 +442,12 @@ impl RasterState {
   ) -> Result<(Texture, UniformTable), String> {
     let label = spec.target.label.clone();
     let buffers = resolve_entry_buffers(&self.buffers, spec.entry.buffer_ids())?;
-    let shader = ShaderTexture::new_pipeline(
+    let program = ShaderProgram::new_pipeline(&self.gl, &spec.vertex_src, &spec.fragment_src, spec.header)?;
+    let shader = ShaderTexture::fused(
       &self.gl,
+      program,
       spec.target.width,
       spec.target.height,
-      &spec.vertex_src,
-      &spec.fragment_src,
       spec.entry.textures.clone(),
       spec.pipeline,
       buffers,
@@ -727,7 +757,7 @@ impl RasterState {
 /// damage renders in full.
 fn ensure_tile_clear_program(gl: &glow::Context, slot: &mut Option<Rc<ShaderProgram>>) -> Option<Rc<ShaderProgram>> {
   if slot.is_none() {
-    match ShaderProgram::new_fragment(gl, crate::gl::TILE_CLEAR_FRAGMENT) {
+    match ShaderProgram::new_fragment(gl, crate::gl::TILE_CLEAR_FRAGMENT, true) {
       Ok(program) => *slot = Some(Rc::new(program)),
       Err(e) => log::error!("[alloy] tile clear program failed to compile: {e}"),
     }
@@ -768,9 +798,9 @@ impl OwnerFacts<'_> {
   /// its tiles); FULL when it is dirty in full or one of its own sources
   /// changed (a source that re-rendered changes everything it samples),
   /// or when its rectangles cannot keep the rest of its pixels - a
-  /// multisampled pass, a pass without the wipe program, a fragment target,
-  /// an own draw the budget has not measured yet (it renders in full once),
-  /// the force-full switch, or rectangles over `DAMAGE_FULL_RATIO` of it;
+  /// multisampled pass, a pass without the wipe program, an own draw the
+  /// budget has not measured yet (it renders in full once), the force-full
+  /// switch, or rectangles over `DAMAGE_FULL_RATIO` of it;
   /// RECTANGLES otherwise, cut to its size.
   fn render(&self, id: u64, shader: &ShaderTexture, samples: u32) -> OwnerRender {
     if !self.changed(&id) {
@@ -787,7 +817,7 @@ impl OwnerFacts<'_> {
     // measurement (`DrawGroup::measure`), so damage renders alone would
     // pay the blocking probe on every render. The full render measures it
     // and damage renders resume.
-    if self.force_full || samples > 1 || !self.wipe || !shader.is_pipeline() || shader.has_unmeasured_planned_draw() {
+    if self.force_full || samples > 1 || !self.wipe || shader.has_unmeasured_planned_draw() {
       return OwnerRender::Full;
     }
     let (width, height) = shader.size();
@@ -926,9 +956,8 @@ pub(crate) fn propagation_order(dirty: &impl DirtyIds, edges: &HashMap<u64, Vec<
 /// Map a binding list to live GL textures, each with the sampler object for
 /// the source's declared state under the binding's override, dropping any
 /// id no longer registered (it samples as unbound/black). The resolver a
-/// target's render calls per pass - once for a fragment target, once per
-/// entry for a mesh target. A uniform the program declares as
-/// `sampler2DShadow` gets the comparison sampler instead (hardware LEQUAL
+/// target's render calls per pass - once per entry. A uniform the program
+/// declares as `sampler2DShadow` gets the comparison sampler instead (hardware LEQUAL
 /// compare, 2x2 PCF); it demands a depth texture, and a cube map may only
 /// back a `samplerCube` (and vice versa). Both shape rules are rejected at
 /// bind on every path, so a mismatch here means the mirrors diverged - drop

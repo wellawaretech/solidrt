@@ -91,8 +91,11 @@ geometry's layout by name; the ones the linked program actually reads
 (engine reflection, instance attributes excluded) must all be in the
 mesh's geometry layout or add() throws - so a used `in vec4 aColor`
 needs `withColors()` geometry and a custom channel needs
-`withAttribute()`. One program per class, one pipeline per layout met. Sources without `#version` get the standard
-pipeline preamble. App-driven uniforms beyond the standard set: seed
+`withAttribute()`. One program per class, one pipeline per layout met. `header` (default true)
+prepends the standard pipeline header to both stages; a class of
+complete sources (each starting with `#version 300 es`) passes
+`header: false`. The source is never sniffed: the wrong flag throws
+with the fix in the message. App-driven uniforms beyond the standard set: seed
 via `params`, then write per mesh with
 `setMeshParams(mesh, { name: value })` (validated names; values persist
 across entry rebuilds; frame-rate-safe like setTransform) or declaratively

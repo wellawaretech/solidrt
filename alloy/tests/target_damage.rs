@@ -680,7 +680,16 @@ fn scenario_fallbacks(run: &mut Run, rig: &Rig) {
   // target, rewritten in the same frame as a record.
   let white = [("uColor".to_string(), ParamValue::Array(vec![1.0, 1.0, 1.0, 1.0]))];
   let source = ctx
-    .create_shader_texture(SOURCE_EDGE, SOURCE_EDGE, SOURCE_SRC, &white, &[], alloy::SamplerState::default(), None)
+    .create_shader_texture(
+      SOURCE_EDGE,
+      SOURCE_EDGE,
+      SOURCE_SRC,
+      true,
+      &white,
+      &[],
+      alloy::SamplerState::default(),
+      None,
+    )
     .expect("source target");
   let sampled = draw_target(ctx, CLEAR, 1, alloy::DepthStorage::None, "sampled");
   let sampled_list = List::new(ctx, rig, sampled, rig.blended, &sprites[..2], W as f32, H as f32);

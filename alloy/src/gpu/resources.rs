@@ -195,14 +195,16 @@ pub struct GpuPipelineInfo {
   /// The create's debug label, when one was given (held by the target's
   /// texture entry, same id).
   pub label: Option<String>,
-  /// "pipeline" (vertex+fragment over a buffer), "fragment" (fullscreen
-  /// pass), or "draws" (a draw target: ordered entry list, see `draws`).
+  /// "pipeline" (a fixed single-entry target: the split create, or a fused
+  /// one - createShaderTexture, createPipelineTexture - which reports
+  /// `program_id` None) or "draws" (a draw target: ordered entry list, see
+  /// `draws`).
   pub kind: &'static str,
   /// The shared program behind this target's pipeline; None when it was
-  /// created through the fused path and owns its program alone.
+  /// created through a fused path and owns its program alone.
   pub program_id: Option<u64>,
-  /// The registered pipeline this target was created from; None for fragment
-  /// targets and the fused path.
+  /// The registered pipeline this target was created from; None for the
+  /// fused paths.
   pub pipeline_id: Option<u64>,
   /// The first entry's bound buffers in layout order; empty when its
   /// pipeline declares no layouts.
@@ -213,8 +215,9 @@ pub struct GpuPipelineInfo {
   /// "uint16" or "uint32", present with `index_buffer_id`.
   pub index_format: Option<&'static str>,
   pub topology: Option<&'static str>,
-  /// The vertex count of the target's draw range; None on a fragment-only
-  /// target, like the two range fields below.
+  /// The vertex count of the target's draw range (3 for a fused shader
+  /// texture: the covering triangle); None on a draw target, like the two
+  /// range fields below.
   pub draw_count: Option<i32>,
   /// First vertex of the draw range (0 = the buffer's start).
   pub first_vertex: Option<i32>,
@@ -224,15 +227,15 @@ pub struct GpuPipelineInfo {
   pub depth: bool,
   /// Effective multisample count (1 = single-sample).
   pub samples: u32,
-  /// Whether the draw writes depth; None on a fragment-only target.
+  /// Whether the draw writes depth; None on a draw target.
   pub depth_write: Option<bool>,
-  /// "none", "add", "multiply" or "alpha"; None on a fragment-only target.
+  /// "none", "add", "multiply" or "alpha"; None on a draw target.
   pub blend: Option<&'static str>,
-  /// "none", "back", or "front"; None on a fragment-only target.
+  /// "none", "back", or "front"; None on a draw target.
   pub cull: Option<&'static str>,
   /// The first entry's declared buffer layouts (see
-  /// `GpuBufferLayoutInfo`); empty for fragment targets, attributeless
-  /// pipelines and draw targets (whose layouts live per entry's pipeline).
+  /// `GpuBufferLayoutInfo`); empty for attributeless pipelines and draw
+  /// targets (whose layouts live per entry's pipeline).
   pub buffers: Vec<GpuBufferLayoutInfo>,
   /// sampler2D uniform name -> source texture id; for a draw target (kind
   /// "draws"), its shared (target-level) bindings - per-entry bindings live

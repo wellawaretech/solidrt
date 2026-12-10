@@ -5,7 +5,7 @@ use crate::gpu::{
   check_cube_faces, mip_levels, mip_size, resolve_draw_range, validate_binding_shapes, validate_draw_range,
   validate_params, validate_texture_bindings, AttrFormat, BoundTexture, BufferBound, BufferIds, BufferUpdate,
   DrawBounds, DrawRange, DrawUpdate, GpuLimits, IndexFormat, ParamValue, StepMode, TextureBinding, TextureFormat,
-  TextureShape, UniformKind, UniformSlot, UniformTable, CUBE_FACES,
+  TextureShape, UniformKind, UniformSlot, UniformTable, COVERING_TRIANGLE_VERTICES, CUBE_FACES,
 };
 
 fn table(entries: &[(&str, UniformKind)]) -> UniformTable {
@@ -183,8 +183,12 @@ fn resolve_derives_whole_buffer_and_tail() {
   assert_eq!(resolve_draw_range(DrawRange::default(), vbounds(20, 2000)), Ok(range(0, 100, 1)));
   // With a first vertex, "the rest of the buffer" is the tail.
   assert_eq!(resolve_draw_range(range(60, -1, -1), vbounds(20, 2000)), Ok(range(60, 40, 1)));
-  // Attributeless: nothing to derive from, so the default resolves to 0.
-  assert_eq!(resolve_draw_range(DrawRange::default(), DrawBounds::default()), Ok(range(0, 0, 1)));
+  // Attributeless: nothing to derive from, so the default resolves to the
+  // covering triangle.
+  assert_eq!(
+    resolve_draw_range(DrawRange::default(), DrawBounds::default()),
+    Ok(range(0, COVERING_TRIANGLE_VERTICES, 1))
+  );
   // An explicit range passes through unchanged (validated, not derived).
   assert_eq!(resolve_draw_range(range(3, 5, 7), vbounds(20, 2000)), Ok(range(3, 5, 7)));
 }
@@ -211,7 +215,7 @@ fn instance_ranges_bound_and_derive() {
   assert_eq!(resolve_draw_range(DrawRange::default(), b), Ok(range(0, 100, 8)));
   // The instance bound also holds on an attributeless entry.
   let b = with_instances(DrawBounds::default(), 0, 12, 96);
-  assert_eq!(resolve_draw_range(DrawRange::default(), b), Ok(range(0, 0, 8)));
+  assert_eq!(resolve_draw_range(DrawRange::default(), b), Ok(range(0, COVERING_TRIANGLE_VERTICES, 8)));
   let err = validate_draw_range(range(0, 0, 100), b).expect_err("instance bound must hold without vertices");
   assert!(err.contains("instance buffer holds 96 bytes"), "{err}");
 }

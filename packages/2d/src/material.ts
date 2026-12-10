@@ -197,9 +197,10 @@ function checkTextures(site: string, textures: TextureBindings | undefined): voi
 }
 
 /**
- * A material class from your own GLSL: sources without a `#version` line
- * get the standard pipeline preamble (`fragColor`, `iResolution`), the
- * fragment behind the layer's generated set. Two calls with identical
+ * A material class from your own GLSL: the standard pipeline header
+ * (`fragColor`, `iResolution`) is always prepended, so a 2d material
+ * source has no `#version` line; the fragment sits behind the layer's
+ * generated set. Two calls with identical
  * sources compile two programs - there is no dedupe by source value (a
  * hidden cache keyed by content is the anti-pattern the GPU layer avoids
  * throughout); the class IS the app-owned split. Create one per program

@@ -6,7 +6,7 @@ import type { OutputLeaf } from "./fill.ts"
 import type { DensityProps } from "./fill-math.ts"
 import { createScene } from "../scene.ts"
 import { feedPointer } from "../scene-pointer.ts"
-import type { BlendSpace, BloomOptions, EnvironmentOptions, FogOptions, ResolveInput, Scene as SceneHandle, SkyboxOptions, ToneMapping } from "../scene.ts"
+import type { BackgroundOptions, BlendSpace, BloomOptions, EnvironmentOptions, FogOptions, ResolveInput, Scene as SceneHandle, SkyboxOptions, ToneMapping } from "../scene.ts"
 import type { ShadowQuality } from "../scene-shadows.ts"
 import { resolveQuality } from "../quality.ts"
 import type { QualityInput } from "../quality.ts"
@@ -59,11 +59,12 @@ export type SceneProps = ScenePointerProps &
   /** The background drawn behind the meshes, inside the scene's own pass
    * (scene.setBackground): fragment GLSL (vUV/iResolution/fragColor plus
    * the vRay view ray, so a createShaderTexture backdrop ports verbatim
-   * and a directional sky is a few lines) or a skybox `{ cube, intensity?,
-   * rotation? }`. Reactive - swapping the source replaces the background,
-   * a skybox's knobs update in place; undefined removes it. Three's
+   * and a directional sky is a few lines; `{ source, header: false }` for
+   * a complete source) or a skybox `{ cube, intensity?, rotation? }`.
+   * Reactive - swapping the source replaces the background, a skybox's
+   * knobs update in place; undefined removes it. Three's
    * `scene.background = color` is `clearColor` here. */
-  background?: string | SkyboxOptions
+  background?: string | BackgroundOptions | SkyboxOptions
   /** The cube map reflective `lit` materials mirror (scene.setEnvironment):
    * `{ cube, intensity?, rotation? }`, typically the skybox's own cube
    * turned with it. Reactive; undefined removes it. */

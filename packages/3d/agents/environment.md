@@ -13,8 +13,9 @@ one target instead of a backdrop texture stacked under the scene, with
 no separate resize plumbing. Two forms:
 
 - Fragment GLSL. The source gets the shader-target fragment contract
-  (vUV 0..1 top-left origin, iResolution, fragColor; no `#version` line
-  = the standard preamble), so a `createShaderTexture` backdrop ports
+  (vUV 0..1 top-left origin, iResolution, fragColor; prepended by
+  default, and a complete source passes `{ source, header: false }`),
+  so a `createShaderTexture` backdrop ports
   verbatim, PLUS `in vec3 vRay`: the world-space view ray through the
   pixel, unnormalized (the vertex stage carries its clip position back
   through the shared uInvViewProj at the near and far planes). A

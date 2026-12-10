@@ -38,7 +38,10 @@ pub(crate) use pass::{
   take_vertices, PassInput, TILE_CLEAR_FRAGMENT,
 };
 #[cfg(test)]
-pub(crate) use program::reads_instance_id;
+pub(crate) use program::{
+  apply_header, first_directive_is_version, reads_instance_id, FLIP_Y_UNIFORM, HAS_VERSION_MESSAGE,
+  NEEDS_VERSION_MESSAGE, VERTEX_SRC,
+};
 pub(crate) use program::{
   compile_stage, declared_uniform_names, delete_stage, release_pipeline, release_program, CompiledStage,
   RenderPipeline, ShaderProgram,

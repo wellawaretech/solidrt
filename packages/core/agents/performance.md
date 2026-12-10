@@ -45,16 +45,18 @@ Rules, in order of leverage:
    element's box, with no texture and no extra pass; createShaderTexture +
    `<texture params={{ uTime }}>` is the same program rendered to a texture
    first, for when something else samples the output (the shader declares
-   `uniform float uTime;` itself - the preamble declares only what the
+   `uniform float uTime;` itself - the header declares only what the
    runtime fills). The whole effect then
    costs one setProperty per frame - the uTime write - regardless of visual
    complexity. Shader output
    must be premultiplied alpha (white flakes are `vec4(vec3(a), a)`);
-   straight alpha (`vec4(1,1,1,a)`) composites as opaque white. A source that
-   starts with `#version 300 es` is compiled exactly as written - no preamble
-   is injected, though the built-in vertex stage still supplies `vUV` - so a
+   straight alpha (`vec4(1,1,1,a)`) composites as opaque white. A complete
+   source (one that starts with `#version 300 es`) passes `header: false` to
+   createShaderTexture and is compiled exactly as written - no header is
+   prepended, though the runtime's vertex stage still supplies `vUV` - so a
    shader ported from elsewhere keeps its own uniform names without dropping
-   to compileShader/linkProgram. Params drive any uniform type: a number
+   to compileShader/linkProgram. The source is never sniffed: the wrong
+   `header` throws with the fix in the message. Params drive any uniform type: a number
    fills a `float`/`int` scalar, a flat number array fills `vec2`/`vec3`/
    `vec4` (2/3/4 numbers) or `mat4` (16, column-major), dispatched by the
    shader's own declaration - a ported shader's `vec2 uCenter` or
@@ -219,8 +221,9 @@ Rules, in order of leverage:
    per frame (SNP with the rasters' time while any, and a DEF count while
    the budget defers).
 7. Shading pixels the app already drew is a different mechanism from rule 2's
-   generated textures, and both forms are a `shader` prop taking a linked
-   program from compileShader/linkProgram (@solidrt/core/gpu), not a
+   generated textures, and both forms are a `shader` prop taking a program
+   from compileFragmentProgram (or compileShader/linkProgram for your own
+   vertex stage; @solidrt/core/gpu), not a
    createShaderTexture source. On `<window>`, `shader={{ program, params }}`
    runs the finished frame through the program as the last step before it
    reaches the screen: the frame binds as `uniform sampler2D uSource`,

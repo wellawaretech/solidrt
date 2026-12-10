@@ -265,6 +265,23 @@ impl RasterState {
     Ok(tables)
   }
 
+  /// Compile `source` under the fragment contract (`header` as the call
+  /// states), link it with the runtime vertex stage and register it as
+  /// program `id`, replying with its uniform table (its attribute table is
+  /// empty: the vertex stage reads gl_VertexID).
+  pub(crate) fn compile_fragment_program(
+    &mut self,
+    id: u64,
+    source: &str,
+    header: bool,
+    label: Option<String>,
+  ) -> Result<UniformTable, String> {
+    let program = ShaderProgram::new_fragment(&self.gl, source, header)?.with_label(label);
+    let table = program.uniform_table();
+    self.programs.insert(id, Rc::new(program));
+    Ok(table)
+  }
+
   /// Link `source` as paint shader `id` on the renderer, keeping the
   /// record a recovery links again from, and reply with the handle and the
   /// uniform table the UI side validates params and inputs against
@@ -431,13 +448,7 @@ impl RasterState {
             .and_then(|t| t.label.clone())
             .or_else(|| shader.region().and_then(|r| r.label.clone())),
           region,
-          kind: if shader.is_draw_list() {
-            "draws"
-          } else if shader.is_pipeline() {
-            "pipeline"
-          } else {
-            "fragment"
-          },
+          kind: if shader.is_draw_list() { "draws" } else { "pipeline" },
           program_id: if flat { shader.program_id() } else { None },
           pipeline_id: entry0.as_ref().and_then(|e| e.pipeline_id),
           buffer_ids: entry0.as_ref().map(|e| e.buffer_ids.clone()).unwrap_or_default(),

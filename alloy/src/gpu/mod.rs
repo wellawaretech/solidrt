@@ -57,5 +57,5 @@ pub use vocab::{
   validate_texture_bindings, AttrFormat, AttributeTable, BlendMode, BoundTexture, BufferBound, BufferIds, BufferLayout,
   BufferStride, BufferUpdate, CullMode, DepthState, DrawBounds, DrawPlacement, DrawRange, DrawUpdate, IndexFormat,
   ParamValue, PipelineDesc, ShaderStage, StepMode, TextureBinding, Topology, UniformKind, UniformSlot, UniformTable,
-  VertexAttr, MAX_BUFFERS,
+  VertexAttr, COVERING_TRIANGLE_RANGE, COVERING_TRIANGLE_VERTICES, MAX_BUFFERS,
 };

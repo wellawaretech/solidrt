@@ -9,23 +9,16 @@
 //
 // Click the panel to cycle its colors: the old palette dissolves into the
 // new one instead of snapping.
+//
+// compileFragmentProgram supplies the vertex stage; the same program would
+// run unchanged as a window shader.
 import { render, onFrame, createSignal } from "@solidrt/core"
-import { compileShader, destroyShader, glsl, linkProgram } from "@solidrt/core/gpu"
-
-let VERTEX = glsl`
-  out vec2 vUV;
-  void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    vUV = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-  }
-`
+import { compileFragmentProgram, glsl } from "@solidrt/core/gpu"
 
 let DISSOLVE = glsl`
   uniform sampler2D uSource;
   uniform sampler2D uPrevious;
   uniform float uMix;
-  in vec2 vUV;
   void main() {
     fragColor = mix(texture(uPrevious, vUV), texture(uSource, vUV), uMix);
   }
@@ -38,11 +31,7 @@ const PALETTES = [
 ] as const
 
 function App() {
-  let vs = compileShader("vertex", VERTEX, { header: true })
-  let fs = compileShader("fragment", DISSOLVE, { header: true })
-  let dissolve = linkProgram(vs, fs, { label: "dissolve" })
-  destroyShader(vs)
-  destroyShader(fs)
+  let dissolve = compileFragmentProgram(DISSOLVE, { label: "dissolve" })
 
   let [palette, setPalette] = createSignal(0)
   let colors = () => PALETTES[palette() % PALETTES.length]!

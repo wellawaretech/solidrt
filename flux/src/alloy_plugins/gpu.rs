@@ -176,6 +176,16 @@ fn collect_sampler_defaulting(
   Ok(state)
 }
 
+// The `header` option of a compile entry (the header rule: the call
+// states it, the source is never sniffed); `default` when absent, which
+// differs by who owns the vertex stage.
+fn collect_header(opts: &Option<Object<'_>>, default: bool) -> rquickjs::Result<bool> {
+  match opts {
+    Some(o) => Ok(o.get::<_, Option<bool>>("header")?.unwrap_or(default)),
+    None => Ok(default),
+  }
+}
+
 // Decode the { label? } debug name every create path accepts: free-form, not
 // unique, surfaced in the resource inventory and engine log messages.
 fn collect_label(opts: &Option<Object<'_>>) -> rquickjs::Result<Option<String>> {
@@ -972,6 +982,7 @@ impl ModuleDef for GpuModule {
     decl.declare("createShaderTexture")?;
     decl.declare("compileShader")?;
     decl.declare("linkProgram")?;
+    decl.declare("compileFragmentProgram")?;
     decl.declare("destroyShader")?;
     decl.declare("createShaderTarget")?;
     decl.declare("createRenderPipeline")?;
@@ -1026,6 +1037,7 @@ impl ModuleDef for GpuModule {
     exports.export("createShaderTexture", Function::new(ctx.clone(), create_shader_texture)?)?;
     exports.export("compileShader", Function::new(ctx.clone(), compile_shader)?)?;
     exports.export("linkProgram", Function::new(ctx.clone(), link_program)?)?;
+    exports.export("compileFragmentProgram", Function::new(ctx.clone(), compile_fragment_program)?)?;
     exports.export("destroyShader", Function::new(ctx.clone(), destroy_shader)?)?;
     exports.export("createShaderTarget", Function::new(ctx.clone(), create_shader_target)?)?;
     exports.export("createRenderPipeline", Function::new(ctx.clone(), create_render_pipeline)?)?;
@@ -1469,12 +1481,13 @@ fn create_shader_texture(
     None => Vec::new(),
   };
   let sampler = collect_sampler(&ctx, &opts.0, alloy::TextureFormat::Rgba8, "createShaderTexture")?;
+  let header = collect_header(&opts.0, true)?;
   let label = collect_label(&opts.0)?;
   let st = state(&ctx);
   let id = st
     .gui
     .alloy
-    .create_shader_texture(width, height, &fragment_src, &params, &textures, sampler, label)
+    .create_shader_texture(width, height, &fragment_src, header, &params, &textures, sampler, label)
     .map_err(|e| throw_str(&ctx, &format!("createShaderTexture: {e}")))?;
   st.created.borrow_mut().insert(id);
   Ok(id)
@@ -1496,11 +1509,12 @@ fn create_pipeline_texture(
   let (pipeline, buffers) = collect_pipeline_desc(&ctx, &opts.0, true, "createPipelineTexture")?;
   let target = collect_target_half(&ctx, &opts.0, width, height, "createPipelineTexture")?;
   let entry = collect_entry_half(&ctx, 0, &params, &opts.0, Some(buffers), "createPipelineTexture")?;
+  let header = collect_header(&opts.0, true)?;
   let st = state(&ctx);
   let id = st
     .gui
     .alloy
-    .create_pipeline_texture(alloy::PipelineSpec { vertex_src, fragment_src, pipeline, target, entry })
+    .create_pipeline_texture(alloy::PipelineSpec { vertex_src, fragment_src, header, pipeline, target, entry })
     .map_err(|e| throw_str(&ctx, &format!("createPipelineTexture: {e}")))?;
   st.created.borrow_mut().insert(id);
   Ok(id)
@@ -1533,10 +1547,7 @@ fn destroy_render_pipeline(ctx: Ctx<'_>, id: u64) {
 // chose.
 fn compile_shader(ctx: Ctx<'_>, stage: String, source: String, opts: OptArg<Object<'_>>) -> rquickjs::Result<u64> {
   let stage = alloy::ShaderStage::parse(&stage).map_err(|e| throw_str(&ctx, &format!("compileShader: {e}")))?;
-  let header = match &opts.0 {
-    Some(o) => o.get::<_, Option<bool>>("header")?.unwrap_or(false),
-    None => false,
-  };
+  let header = collect_header(&opts.0, false)?;
   let st = state(&ctx);
   let id = st
     .gui
@@ -1557,6 +1568,23 @@ fn link_program(ctx: Ctx<'_>, vertex: u64, fragment: u64, opts: OptArg<Object<'_
     .alloy
     .link_shader_program(vertex, fragment, label)
     .map_err(|e| throw_str(&ctx, &format!("linkProgram: {e}")))?;
+  st.created_programs.borrow_mut().insert(id);
+  Ok(id)
+}
+
+// compileFragmentProgram(fragmentSrc, opts?) -> program id: the fragment
+// contract over the runtime's covering-triangle vertex stage, as one
+// linked program (compile and link errors throw here). `header` defaults
+// to true: the fragment contract header is prepended.
+fn compile_fragment_program(ctx: Ctx<'_>, source: String, opts: OptArg<Object<'_>>) -> rquickjs::Result<u64> {
+  let header = collect_header(&opts.0, true)?;
+  let label = collect_label(&opts.0)?;
+  let st = state(&ctx);
+  let id = st
+    .gui
+    .alloy
+    .compile_fragment_program(&source, header, label)
+    .map_err(|e| throw_str(&ctx, &format!("compileFragmentProgram: {e}")))?;
   st.created_programs.borrow_mut().insert(id);
   Ok(id)
 }

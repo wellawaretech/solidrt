@@ -21,6 +21,7 @@
 
 import {
   checkScreenSize,
+  compileFragmentProgram,
   compileShader,
   createRenderPipeline,
   destroyProgram,
@@ -879,6 +880,17 @@ const SHADOW_DEPTH_FRAGMENT = glsl`
   }
 `
 
+// The same depth fragment as a complete source: the fragment of a
+// shadowVertex class whose sources are complete (`header: false`), since
+// one header flag covers both stages of a class.
+const SHADOW_DEPTH_COMPLETE = glsl`#version 300 es
+  precision highp float;
+  out vec4 fragColor;
+  void main() {
+    fragColor = vec4(1.0);
+  }
+`
+
 let shadowDepth = new Map<string, Material>()
 
 /** The override material of a scene's shadow view (internal): one class
@@ -1167,12 +1179,6 @@ export function missingAttributes(material: Material, geometry: Geometry): Verte
   return missing
 }
 
-// Mirrors the engine's own preamble rule: a source carrying its own
-// #version line is compiled exactly as written.
-function needsHeader(source: string): boolean {
-  return !source.trimStart().startsWith("#version")
-}
-
 // The scene-background pass (scene.setBackground). The vertex stage is the
 // engine's own attributeless fullscreen triangle (gl_VertexID, no vertex
 // buffer), emitting the SAME vUV the shader-target contract provides: 0..1
@@ -1199,11 +1205,13 @@ const BACKGROUND_VERTEX = glsl`
   }
 `
 
-// Pipeline fragments get no vUV from the engine preamble (a pipeline's
-// varyings are its own), so the background slot injects the full
-// shader-target fragment contract itself: vUV, fragColor, iResolution
-// and its own vRay. A sky writes linear light like every scene fragment;
-// the target's resolve exposes, tone maps and encodes it.
+// Pipeline fragments get no vUV from the engine header (a pipeline's
+// varyings are its own), so the background slot prepends the full
+// shader-target fragment contract itself under `header: true`: vUV,
+// fragColor, iResolution and its own vRay. A complete source
+// (`header: false`) declares them itself. A sky writes linear light like
+// every scene fragment; the target's resolve exposes, tone maps and
+// encodes it.
 const BACKGROUND_FRAGMENT_PREAMBLE =
   "#version 300 es\nprecision highp float;\nin vec2 vUV;\nin vec3 vRay;\nout vec4 fragColor;\nuniform vec2 iResolution;\n"
 
@@ -1226,14 +1234,11 @@ export const SKYBOX_FRAGMENT = glsl`
 
 /** The scene's background pipeline (internal - reached via
  * scene.setBackground): depth-free, attributeless, drawn as entry zero of
- * the scene pass. */
-export function backgroundPipeline(fragment: string, label: string): { pipeline: RenderPipelineId; program: ProgramId } {
+ * the scene pass. `header` prepends the background's fragment contract;
+ * false compiles `fragment` as written. */
+export function backgroundPipeline(fragment: string, header: boolean, label: string): { pipeline: RenderPipelineId; program: ProgramId } {
   let vs = compileShader("vertex", BACKGROUND_VERTEX, { header: true })
-  let fs = compileShader(
-    "fragment",
-    needsHeader(fragment) ? BACKGROUND_FRAGMENT_PREAMBLE + fragment : fragment,
-    { header: false },
-  )
+  let fs = compileShader("fragment", header ? BACKGROUND_FRAGMENT_PREAMBLE + fragment : fragment, { header: false })
   let program = linkProgram(vs, fs, { label })
   destroyShader(vs)
   destroyShader(fs)
@@ -1241,31 +1246,16 @@ export function backgroundPipeline(fragment: string, label: string): { pipeline:
   return { pipeline, program }
 }
 
-// The resolve pass (a scene's or view's display stage): the attributeless
-// covering triangle emitting the shader-target vUV, over a fragment that
-// samples the scene buffer once and ends in resolveColor.
-const RESOLVE_VERTEX = glsl`
-  out vec2 vUV;
-  void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    vUV = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-  }
-`
-
-// The resolve fragment's contract, injected like the background's: the
-// shader-target names, then resolveFragment's `uScene` and RESOLVE set.
-const RESOLVE_FRAGMENT_PREAMBLE = "#version 300 es\nprecision highp float;\nin vec2 vUV;\nout vec4 fragColor;\nuniform vec2 iResolution;\n"
-
 /** A target's resolve pipeline (internal - reached via SceneOptions.resolve
  * and scene.setResolve): depth-free, attributeless, the one entry of the
- * resolve target. */
-export function resolvePipeline(fragment: string, label: string): { pipeline: RenderPipelineId; program: ProgramId } {
-  let vs = compileShader("vertex", RESOLVE_VERTEX, { header: true })
-  let fs = compileShader("fragment", needsHeader(fragment) ? RESOLVE_FRAGMENT_PREAMBLE + resolveFragment(fragment) : fragment, { header: false })
-  let program = linkProgram(vs, fs, { label })
-  destroyShader(vs)
-  destroyShader(fs)
+ * resolve target. The pass is the runtime's covering triangle
+ * (compileFragmentProgram), over a fragment that samples the scene buffer
+ * once and ends in resolveColor. With `header` the fragment contract is
+ * prepended and resolveFragment's `uScene` and RESOLVE set are declared over
+ * `fragment`; without it `fragment` is a complete source that declares
+ * `uScene` itself, and the RESOLVE set is not injected. */
+export function resolvePipeline(fragment: string, header: boolean, label: string): { pipeline: RenderPipelineId; program: ProgramId } {
+  let program = compileFragmentProgram(header ? resolveFragment(fragment) : fragment, { header, label })
   let pipeline = createRenderPipeline(program, { label })
   return { pipeline, program }
 }
@@ -1304,6 +1294,15 @@ export type ShaderMaterialClassOptions = {
    */
   vertex: string
   fragment: string
+  /**
+   * Prepend the standard pipeline header (`#version 300 es`, precision,
+   * `iResolution`, and `fragColor` on the fragment) to both stages, and to
+   * `shadowVertex` (default true). `false` compiles complete sources as
+   * written, each starting with `#version 300 es`. One flag for every
+   * stage of the class; the source is never sniffed, and the wrong flag
+   * throws at the compile with the fix in the message.
+   */
+  header?: boolean
   /**
    * Instance buffers: one layout per per-instance buffer (`{ attributes
    * }`: any vertex format, tightly packed in list order like a geometry
@@ -1401,8 +1400,10 @@ export type ShaderMaterialClass = {
 }
 
 /**
- * A material class from your own GLSL: sources without a `#version` line
- * get the standard pipeline preamble (`fragColor`, `iResolution`). Two
+ * A material class from your own GLSL: `header` (default true) prepends the
+ * standard pipeline header (`fragColor`, `iResolution`) to both stages, and
+ * a class of complete sources passes `header: false` (see
+ * ShaderMaterialClassOptions.header). Two
  * calls with identical sources compile two programs - there is no dedupe by
  * source value (a hidden cache keyed by content is the anti-pattern the GPU
  * layer avoids throughout); the class IS the app-owned split. Create one
@@ -1501,7 +1502,8 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     if (classShadow === undefined) {
       shadowClass = shaderMaterialClass({
         vertex: opts.shadowVertex,
-        fragment: SHADOW_DEPTH_FRAGMENT,
+        fragment: (opts.header ?? true) ? SHADOW_DEPTH_FRAGMENT : SHADOW_DEPTH_COMPLETE,
+        header: opts.header,
         cull: shadowCull(cull),
         instanceBuffers: shadowBuffers,
         label: (opts.label ?? "shader-material") + "-shadow",
@@ -1512,8 +1514,9 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   }
   let programFor = (): ProgramId => {
     if (program === undefined) {
-      let vs = compileShader("vertex", opts.vertex, { header: needsHeader(opts.vertex) })
-      let fs = compileShader("fragment", opts.fragment, { header: needsHeader(opts.fragment) })
+      let header = opts.header ?? true
+      let vs = compileShader("vertex", opts.vertex, { header })
+      let fs = compileShader("fragment", opts.fragment, { header })
       program = linkProgram(vs, fs, { label: opts.label })
       destroyShader(vs)
       destroyShader(fs)

@@ -153,6 +153,7 @@ fn main() {
         SIZE,
         SIZE,
         SOURCE,
+        true,
         &[("uMix".to_string(), ParamValue::Scalar(MIX))],
         &[TextureBinding::new("uTex", input_id)],
         SamplerState::default(),

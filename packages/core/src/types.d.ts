@@ -827,24 +827,27 @@ export interface WindowProps extends LayoutProps, InputProps, TransitionProps {
    * runtime-owned layer texture the program samples; removing the prop
    * restores the direct path and frees the layer. Everything else about the
    * program (compiling, linking, lifetime) is the raw shading layer's:
-   * see compileShader/linkProgram.
+   * see compileFragmentProgram, or compileShader/linkProgram for a vertex
+   * stage of your own.
    */
   shader?: WindowShaderProps | null
 }
 
 /**
  * A window shader declaration. The program reads the frame through
- * `uniform sampler2D uSource` (top-left origin, like every sampled texture -
- * so a vertex stage mapping it onto the window flips the v coordinate) and
- * is drawn attributeless as triangles, `vertexCount` vertices fetched via
- * gl_VertexID. `iResolution`, the window size in physical pixels (the pass
- * covers exactly that), is filled by name into a uniform the program declares
- * itself or gets from compileShader's `header` option. The window is cleared
- * to opaque black first, so geometry that does not cover it still presents a
- * defined frame.
+ * `uniform sampler2D uSource` (top-left origin, like every sampled texture)
+ * and is drawn attributeless as triangles, `vertexCount` vertices fetched
+ * via gl_VertexID. A compileFragmentProgram program reads `vUV` top-left
+ * over the window, as at every other use: the runtime's vertex stage
+ * orients it. A raw program's own vertex stage flips the v coordinate when
+ * it maps the frame onto the window (the window's framebuffer is y-up).
+ * `iResolution`, the window size in physical pixels (the pass covers
+ * exactly that), is filled by name into a uniform the program declares
+ * itself or gets from its header. The window is cleared to opaque black
+ * first, so geometry that does not cover it still presents a defined frame.
  */
 export interface WindowShaderProps {
-  /** Linked program handle from linkProgram. */
+  /** Linked program handle from compileFragmentProgram or linkProgram. */
   program: ProgramId
   /**
    * Uniforms filled by name, paced to the next real repaint. A number drives
@@ -1023,15 +1026,16 @@ export interface ViewOwnProps extends TransformProps, InputProps {
 }
 
 /**
- * A boundary shader declaration. The program contract matches shader targets,
- * not the window pass: the subtree's rasterization binds as
- * `uniform sampler2D uSource` (top-left origin, like every sampled texture)
- * and the pass draws the covering triangle attributeless. `iResolution`, the
- * boundary in physical pixels, is filled by name into a uniform the program
- * declares itself or gets from compileShader's `header` option.
+ * A boundary shader declaration. The program contract matches shader targets:
+ * the subtree's rasterization binds as `uniform sampler2D uSource` (top-left
+ * origin, like every sampled texture) and the pass draws the covering
+ * triangle attributeless, with no flip either way: `vUV` from
+ * compileFragmentProgram and a raw program's own `vUV = p` are both
+ * top-left. `iResolution`, the boundary in physical pixels, is filled by
+ * name into a uniform the program declares itself or gets from its header.
  */
 export interface ViewShaderProps {
-  /** Linked program handle from linkProgram. */
+  /** Linked program handle from compileFragmentProgram or linkProgram. */
   program: ProgramId
   /**
    * Uniforms filled by name, paced to the next real repaint. A number drives

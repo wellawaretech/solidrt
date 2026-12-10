@@ -5,6 +5,7 @@ mod effects;
 mod gradient;
 mod layers;
 mod mesh;
+mod paint_source;
 mod prescale;
 mod ramps;
 mod renderer;

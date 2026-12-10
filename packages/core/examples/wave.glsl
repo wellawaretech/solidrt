@@ -1,9 +1,10 @@
 // wave.glsl - animated scanline
 //
-// A plain fragment body in the injected-preamble dialect: no #version line, so
-// createShaderTexture prepends vUV / iResolution / fragColor. The time uniform
-// is this file's own declaration, driven by the app through params. Living in
-// its own file it stays editable as GLSL instead of as a template literal.
+// A fragment body under the default header: createShaderTexture prepends
+// vUV / iResolution / fragColor (pass header: false for a complete source).
+// The time uniform is this file's own declaration, driven by the app through
+// params. Living in its own file it stays editable as GLSL instead of as a
+// template literal.
 uniform float uTime;
 void main() {
   vec2 uv = vUV;

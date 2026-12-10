@@ -988,8 +988,10 @@ pub fn validate_binding_shapes(
 pub struct DrawRange {
   pub first_vertex: i32,
   /// Negative at the API boundary means "the rest of the buffer from
-  /// `first_vertex` on"; `resolve_draw_range` replaces it with the concrete
-  /// count before the range crosses to the raster thread.
+  /// `first_vertex` on", and with nothing fetched (attributeless and
+  /// unindexed) the covering triangle (COVERING_TRIANGLE_VERTICES);
+  /// `resolve_draw_range` replaces it with the concrete count before the
+  /// range crosses to the raster thread.
   pub vertex_count: i32,
   /// Negative at the API boundary means "one instance per record of the
   /// entry's instance buffer" (1 when the entry has none - the plain draw);
@@ -1273,9 +1275,21 @@ pub fn validate_draw_range(range: DrawRange, bounds: DrawBounds) -> Result<(), S
   Ok(())
 }
 
+/// The attributeless default: an unindexed draw over a pipeline with no
+/// vertex-step buffer draws the covering triangle (the window and view
+/// passes' default), so a fullscreen pass needs no `vertexCount`. The
+/// inventory's `drawCount` shows it.
+pub const COVERING_TRIANGLE_VERTICES: i32 = 3;
+
+/// The resolved range of one covering triangle: the fused shader texture's
+/// draw, from vertex 0, one instance.
+pub const COVERING_TRIANGLE_RANGE: DrawRange =
+  DrawRange { first_vertex: 0, vertex_count: COVERING_TRIANGLE_VERTICES, instance_count: 1 };
+
 /// Resolve a create-time draw range against its bounds: a negative
-/// vertex/index count becomes "the rest of the buffer from `first` on" (0
-/// when nothing is fetched), a negative instance count becomes "one instance
+/// vertex/index count becomes "the rest of the buffer from `first` on"
+/// (the covering triangle, COVERING_TRIANGLE_VERTICES, when nothing is
+/// fetched), a negative instance count becomes "one instance
 /// per instance-buffer record" (1 without an instance buffer - the plain
 /// draw), and the result is validated like any explicit range. Runs UI-side
 /// (Context owns the size/stride mirrors); the raster thread only ever sees
@@ -1294,7 +1308,7 @@ pub fn resolve_draw_range(mut range: DrawRange, bounds: DrawBounds) -> Result<Dr
         }
         capacity - range.first_vertex.max(0)
       }
-      None => 0,
+      None => COVERING_TRIANGLE_VERTICES,
     };
   }
   if range.instance_count < 0 {

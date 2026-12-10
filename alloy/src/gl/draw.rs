@@ -555,7 +555,7 @@ fn draw_and_resolve(
       // full-frame read plus one write). The fragment maps the window rect
       // out of the aligned allocation via textureSize.
       if rig.copy.is_none() {
-        match super::ShaderProgram::new_fragment(gl, EXT_RESOLVE_COPY_SRC) {
+        match super::ShaderProgram::new_fragment(gl, EXT_RESOLVE_COPY_SRC, true) {
           Ok(program) => rig.copy = Some(program),
           Err(e) => {
             log::warn!("[alloy] in-tile resolve copy program failed ({e}); using explicit resolve");

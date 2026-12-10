@@ -9,17 +9,15 @@
 import { file } from "flux:fs"
 import {
   addDraw,
-  compileShader,
+  compileFragmentProgram,
   createCubeDrawTarget,
   createCubeTexture,
   createRenderPipeline,
   destroyProgram,
   destroyRenderPipeline,
-  destroyShader,
   destroyTexture,
   glsl,
   limits,
-  linkProgram,
   removeDraw,
   renderTarget,
   setDrawParams,
@@ -62,27 +60,13 @@ const CUBE_FACE_DIRECTION = glsl`
   }
 `
 
-// The vertex stage of every face pass: the attributeless covering
-// triangle emitting vUV with t = 0 at the face's first row, so the
-// fragment's texel is (s, t) of the GL cube table - the same vUV the
-// background and shader-target passes carry.
-const FACE_VERTEX = glsl`
-  out vec2 vUV;
-  void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    vUV = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-  }
-`
-
-// A face pass: FACE_VERTEX over `fragment`, one pipeline owned by the
+// A face pass: `fragment` over the runtime's covering triangle
+// (compileFragmentProgram), whose vUV has t = 0 at the face's first row,
+// so the fragment's texel is (s, t) of the GL cube table - the same vUV the
+// background and shader-target passes carry. One pipeline owned by the
 // caller (destroyed through `dispose` once its faces are rendered).
 function facePipeline(fragment: string, label: string): { pipeline: RenderPipelineId; program: ProgramId; dispose(): void } {
-  let vs = compileShader("vertex", FACE_VERTEX, { header: true })
-  let fs = compileShader("fragment", fragment, { header: true })
-  let program = linkProgram(vs, fs, { label })
-  destroyShader(vs)
-  destroyShader(fs)
+  let program = compileFragmentProgram(fragment, { label })
   let pipeline = createRenderPipeline(program, { label })
   return {
     pipeline,
@@ -116,7 +100,6 @@ function renderFaces(cube: TextureId, entry: DrawId): void {
 // created at the same format encodes it on write and decodes on sample,
 // so the bytes round-trip.
 const EQUIRECT_FACE = glsl`
-  in vec2 vUV;
   uniform sampler2D uMap;
   uniform float uFace;
   ${CUBE_FACE_DIRECTION}
@@ -181,7 +164,6 @@ export function equirectToCube(map: TextureId, size: number, opts?: CreateOption
 // generated chain), weighted by the reflected direction's cosine. A
 // roughness of 0 is the base level: a copy.
 const PREFILTER_FACE = glsl`
-  in vec2 vUV;
   uniform samplerCube uSource;
   uniform float uFace;
   uniform float uRoughness;

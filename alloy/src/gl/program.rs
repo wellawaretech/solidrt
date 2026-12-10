@@ -1,4 +1,4 @@
-//! Stage compilation and program linking: the preamble injection contract,
+//! Stage compilation and program linking: the header rule,
 //! `ShaderProgram` (a linked GL program with its reflected uniforms), and
 //! `RenderPipeline` (a pipeline-kind program paired with shared draw state).
 
@@ -8,24 +8,40 @@ use std::rc::Rc;
 
 use crate::gpu::vocab::{PipelineDesc, ShaderStage};
 
-// Attributeless fullscreen triangle. GLES 3.0 exposes gl_VertexID, so the three
-// covering vertices are computed in the shader with no vertex buffer. vUV is the
-// 0..1 screen coordinate with origin at the displayed top-left: a fragment at
-// the bottom of the framebuffer (clip y = -1) lands in texture memory row 0,
-// which the renderer samples as the top, so vUV = p needs no extra flip.
-const VERTEX_SRC: &str = r"#version 300 es
+/// The runtime vertex stage's orientation uniform: 0 draws vUV = p (a
+/// texture FBO, where row 0 is the displayed top), 1 flips v (FBO 0 and the
+/// headless window target are y-up). Only the window shader pass sets 1
+/// (`render_program_to_window`); every other pass writes 0. Hidden from the
+/// uniform table, so no params write reaches it.
+pub(crate) const FLIP_Y_UNIFORM: &str = "iFlipY";
+
+/// Uniforms the runtime owns and writes itself: left out of the uniform
+/// table and refused as params, but still reflected (the pass needs their
+/// locations).
+const HIDDEN_UNIFORMS: &[&str] = &[FLIP_Y_UNIFORM];
+
+// The runtime vertex stage: an attributeless fullscreen triangle. GLES 3.0
+// exposes gl_VertexID, so the three covering vertices are computed in the
+// shader with no vertex buffer. vUV is the 0..1 output coordinate with origin
+// at the displayed top-left: in a texture FBO a fragment at the bottom of the
+// framebuffer (clip y = -1) lands in texture memory row 0, which the renderer
+// samples as the top, so vUV = p needs no flip there. The window (FBO 0) is
+// y-up, so the window pass sets iFlipY to 1 and the same fragment body reads
+// vUV top-left over the window too.
+pub(crate) const VERTEX_SRC: &str = r"#version 300 es
+uniform float iFlipY;
 out vec2 vUV;
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  vUV = p;
+  vUV = vec2(p.x, mix(p.y, 1.0 - p.y, iFlipY));
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 ";
 
-// Injected ahead of a user fragment body that omits its own #version line, so
-// the body can reference vUV/fragColor/iResolution directly. A source that
-// provides its own #version is treated as complete and gets no preamble.
-// The preamble declares exactly what the runtime provides: anything the app
+// The fragment contract header, prepended to a fragment body compiled with
+// `header: true` (the call states it, the source is never sniffed), so the
+// body can reference vUV/fragColor/iResolution directly.
+// The header declares exactly what the runtime provides: anything the app
 // drives (a time uniform, say) is the app's own declaration, like any other
 // uniform, so forgetting to drive it is a compile error rather than a value
 // silently stuck at 0. sampler2DShadow gets a default precision because ES
@@ -47,11 +63,11 @@ out vec4 fragColor;
 uniform vec2 iResolution;
 ";
 
-// Pipeline preambles. A pipeline's varyings are the user's own (the vertex
-// shader declares `out`s matching the fragment's `in`s), so the pipeline
-// fragment preamble declares no vUV. Attributes (`in` at vertex stage) are also
-// the user's own; their locations are resolved by name against the declared
-// attribute list. As above, a source with its own #version gets no preamble.
+// The stage headers, prepended under `header: true` like the one above. A
+// pipeline's varyings are the user's own (the vertex shader declares `out`s
+// matching the fragment's `in`s), so the pipeline fragment header declares
+// no vUV. Attributes (`in` at vertex stage) are also the user's own; their
+// locations are resolved by name against the declared attribute list.
 const PIPELINE_VERTEX_PREAMBLE: &str = r"#version 300 es
 precision highp float;
 precision highp sampler2DShadow;
@@ -68,6 +84,56 @@ precision highp sampler2DArray;
 out vec4 fragColor;
 uniform vec2 iResolution;
 ";
+
+/// The two header mismatch messages, one wording on every compile entry
+/// (flux prefixes the API name, the callers below the stage).
+pub(crate) const HAS_VERSION_MESSAGE: &str = "this source has its own #version line: pass header: false";
+pub(crate) const NEEDS_VERSION_MESSAGE: &str = "a complete source starts with #version 300 es, or pass header: true";
+
+/// Whether the first directive of `src` is `#version`: the GLSL rule.
+/// Leading whitespace, blank lines and comments (`//` to end of line, `/* */`)
+/// are skipped; a `#` may be followed by spaces or tabs before the word.
+/// Anything else first (a `#define`, a declaration, text, the end) is false,
+/// and so is `#version` inside a comment or after another directive.
+pub(crate) fn first_directive_is_version(src: &str) -> bool {
+  let mut rest = src;
+  loop {
+    rest = rest.trim_start();
+    if let Some(tail) = rest.strip_prefix("//") {
+      rest = tail.find('\n').map(|i| &tail[i..]).unwrap_or("");
+    } else if let Some(tail) = rest.strip_prefix("/*") {
+      match tail.find("*/") {
+        Some(i) => rest = &tail[i + "*/".len()..],
+        None => return false,
+      }
+    } else {
+      break;
+    }
+  }
+  rest.strip_prefix('#').is_some_and(|tail| tail.trim_start_matches([' ', '\t']).starts_with("version"))
+}
+
+/// The source as compiled under the one header rule: with `header`,
+/// `preamble` is prepended and a source whose first directive is `#version`
+/// is refused (HAS_VERSION_MESSAGE); without it the source compiles as
+/// written and one whose first directive is not `#version` is refused
+/// (NEEDS_VERSION_MESSAGE). Never sniffed: the call states it.
+pub(crate) fn apply_header(src: &str, preamble: &str, header: bool) -> Result<String, String> {
+  match (header, first_directive_is_version(src)) {
+    (true, true) => Err(HAS_VERSION_MESSAGE.to_string()),
+    (true, false) => Ok(format!("{preamble}{src}")),
+    (false, true) => Ok(src.to_string()),
+    (false, false) => Err(NEEDS_VERSION_MESSAGE.to_string()),
+  }
+}
+
+/// The stage header `compile_stage` prepends under `header: true`.
+fn preamble_for(stage: ShaderStage) -> &'static str {
+  match stage {
+    ShaderStage::Vertex => PIPELINE_VERTEX_PREAMBLE,
+    ShaderStage::Fragment => PIPELINE_FRAGMENT_PREAMBLE,
+  }
+}
 
 fn compile_shader(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Shader, String> {
   unsafe {
@@ -96,41 +162,29 @@ fn compile_failure(stage: &str, log: &str, hint: &str, src: &str) -> String {
   format!("{stage} shader compile failed: {}{hint}\n{numbered}", log.trim_end())
 }
 
-/// Compile a single stage: the raw primitive under `from_stages`. By default
-/// nothing is injected - the source is complete GLSL ES, declaring its own
-/// `#version`, precision, varyings and uniforms (a missing `#version` line is
-/// the most common mistake, so the error hints at it). With `header` the
-/// stage-appropriate standard header is prepended - explicitly, on request:
-/// `#version 300 es`, highp float precision, the `iResolution` uniform, and
-/// for a fragment stage `out vec4 fragColor`. A source carrying its own
-/// `#version` must not also ask for the header.
+/// Compile a single stage: the raw primitive under `from_stages`, under the
+/// header rule (`apply_header`). Without `header` the source is complete
+/// GLSL ES, declaring its own `#version`, precision, varyings and uniforms.
+/// With `header` the stage-appropriate standard header is prepended -
+/// explicitly, on request: `#version 300 es`, highp float precision, the
+/// `iResolution` uniform, and for a fragment stage `out vec4 fragColor`. A
+/// mismatch (a `#version` source with the header, or one without both) is
+/// refused before GL sees it.
 pub fn compile_stage(gl: &glow::Context, stage: ShaderStage, src: &str, header: bool) -> Result<CompiledStage, String> {
-  let full;
-  let src = if header {
-    let preamble = match stage {
-      ShaderStage::Vertex => PIPELINE_VERTEX_PREAMBLE,
-      ShaderStage::Fragment => PIPELINE_FRAGMENT_PREAMBLE,
-    };
-    full = format!("{preamble}{src}");
-    &full
-  } else {
-    src
-  };
-  let shader = compile_shader(gl, stage.gl_kind(), src).map_err(|log| {
+  let full = apply_header(src, preamble_for(stage), header).map_err(|e| format!("{} shader: {e}", stage.name()))?;
+  let shader = compile_shader(gl, stage.gl_kind(), &full).map_err(|log| {
     // A redefinition under the header is the source declaring a name the
     // header already declared (iResolution from a ported shader, mostly);
     // the GL log names the symbol but not where the other declaration is.
     // ANGLE says "redefinition", Mesa says "redeclared".
     let hint = if header && (log.contains("redefinition") || log.contains("redeclared")) {
       " (declared by the standard header: remove your declaration, or drop header: true)"
-    } else if header || src.trim_start().starts_with("#version") {
-      ""
     } else {
-      " (raw sources are complete GLSL ES: start with `#version 300 es`, or pass header: true)"
+      ""
     };
-    compile_failure(stage.name(), &log, hint, src)
+    compile_failure(stage.name(), &log, hint, &full)
   })?;
-  Ok(CompiledStage { shader, declared: declared_uniform_names(src), stage, source: src.to_string() })
+  Ok(CompiledStage { shader, declared: declared_uniform_names(&full), stage, source: full })
 }
 
 /// A compiled stage with the uniform names its source declares, kept so a
@@ -228,14 +282,6 @@ pub fn delete_stage(gl: &glow::Context, shader: glow::Shader) {
   unsafe { gl.delete_shader(shader) };
 }
 
-fn with_preamble(src: &str, preamble: &str) -> String {
-  if src.trim_start().starts_with("#version") {
-    src.to_string()
-  } else {
-    format!("{preamble}{src}")
-  }
-}
-
 fn link_program(gl: &glow::Context, vertex_full: &str, fragment_full: &str) -> Result<glow::Program, String> {
   unsafe {
     let vs = compile_shader(gl, glow::VERTEX_SHADER, vertex_full)
@@ -283,16 +329,18 @@ pub struct ShaderProgram {
   /// (warned at the call site) rather than rejected as unknown names.
   inactive: HashSet<String>,
   /// Active vertex attributes (name, format), reflected at link time. Empty
-  /// for fullscreen fragment passes (their vertex stage reads gl_VertexID).
+  /// for a program over the runtime vertex stage (it reads gl_VertexID).
   attributes: crate::gpu::vocab::AttributeTable,
-  /// Vertex+fragment pipeline (own vertex stage over a buffer) vs fullscreen
-  /// fragment pass. Decides which target shape the program can back.
-  pipeline: bool,
+  /// Whether the vertex stage is the runtime's covering triangle
+  /// (`new_fragment`): such a program reads the hidden orientation uniform
+  /// (FLIP_Y_UNIFORM), which every fullscreen pass writes. Otherwise an
+  /// ordinary program in every respect: attributeless, pipeline-kind.
+  runtime_vertex: bool,
   /// Free-form debug name from the create (WebGPU's label), for the resource
   /// inventory. None on the fused paths, whose anonymous program is covered
   /// by its target's label.
   label: Option<String>,
-  /// The two sources as compiled (preamble or header included), so the
+  /// The two sources as compiled (header included), so the
   /// program can be linked again on a new context after a context loss
   /// (`relink`). Text only: the cost is the source, never a second copy of
   /// anything GL holds.
@@ -312,39 +360,61 @@ pub struct ProgramSources {
 }
 
 impl ShaderProgram {
-  /// Compile a fullscreen fragment pass: the fixed covering-triangle vertex
-  /// stage plus `fragment_src` (preamble-injected unless it brings its own
-  /// #version).
-  pub fn new_fragment(gl: &glow::Context, fragment_src: &str) -> Result<Self, String> {
-    let fragment_full = with_preamble(fragment_src, FRAGMENT_PREAMBLE);
+  /// Compile a fragment body under the fragment contract and link it with
+  /// the runtime vertex stage (the covering triangle): an ordinary,
+  /// attributeless program. `header` prepends the fragment contract header
+  /// (`apply_header`).
+  pub fn new_fragment(gl: &glow::Context, fragment_src: &str, header: bool) -> Result<Self, String> {
+    let fragment_full =
+      apply_header(fragment_src, FRAGMENT_PREAMBLE, header).map_err(|e| format!("fragment shader: {e}"))?;
     let program = link_program(gl, VERTEX_SRC, &fragment_full)?;
     let uniforms = reflect_uniforms(gl, program);
-    let inactive = inactive_names(&uniforms, declared_uniform_names(&fragment_full));
+    let mut declared = declared_uniform_names(VERTEX_SRC);
+    declared.extend(declared_uniform_names(&fragment_full));
+    let inactive = inactive_names(&uniforms, declared);
+    // Attribute reflection skips the nameless entries a driver reports for
+    // emulated gl_VertexID (gpu-driver-faults.md, ours: "Attribute
+    // reflection lists two nameless FLOAT attributes"), so this is empty.
+    let attributes = match reflect_attributes(gl, program) {
+      Ok(attributes) => attributes,
+      Err(e) => {
+        unsafe { gl.delete_program(program) };
+        return Err(e);
+      }
+    };
     let sources = ProgramSources { vertex: VERTEX_SRC.to_string(), fragment: fragment_full };
     Ok(ShaderProgram {
       program,
       uniforms,
       inactive,
-      attributes: Vec::new(),
-      pipeline: false,
+      attributes,
+      runtime_vertex: true,
       label: None,
       sources,
       reads_instance_id: false,
     })
   }
 
-  /// Compile a vertex+fragment pipeline program. Attribute locations are
-  /// resolved by name later, when a target's VAO is built against a concrete
-  /// buffer layout.
-  pub fn new_pipeline(gl: &glow::Context, vertex_src: &str, fragment_src: &str) -> Result<Self, String> {
-    let vertex_full = with_preamble(vertex_src, PIPELINE_VERTEX_PREAMBLE);
-    let fragment_full = with_preamble(fragment_src, PIPELINE_FRAGMENT_PREAMBLE);
+  /// Compile a vertex+fragment pipeline program, one `header` flag for both
+  /// stages (`apply_header`). Attribute locations are resolved by name
+  /// later, when a target's VAO is built against a concrete buffer layout.
+  pub fn new_pipeline(gl: &glow::Context, vertex_src: &str, fragment_src: &str, header: bool) -> Result<Self, String> {
+    let vertex_full =
+      apply_header(vertex_src, PIPELINE_VERTEX_PREAMBLE, header).map_err(|e| format!("vertex shader: {e}"))?;
+    let fragment_full =
+      apply_header(fragment_src, PIPELINE_FRAGMENT_PREAMBLE, header).map_err(|e| format!("fragment shader: {e}"))?;
     let program = link_program(gl, &vertex_full, &fragment_full)?;
     let uniforms = reflect_uniforms(gl, program);
     let mut declared = declared_uniform_names(&vertex_full);
     declared.extend(declared_uniform_names(&fragment_full));
     let inactive = inactive_names(&uniforms, declared);
-    let attributes = reflect_attributes(gl, program)?;
+    let attributes = match reflect_attributes(gl, program) {
+      Ok(attributes) => attributes,
+      Err(e) => {
+        unsafe { gl.delete_program(program) };
+        return Err(e);
+      }
+    };
     let reads_instance_id = reads_instance_id(&vertex_full);
     let sources = ProgramSources { vertex: vertex_full, fragment: fragment_full };
     Ok(ShaderProgram {
@@ -352,7 +422,7 @@ impl ShaderProgram {
       uniforms,
       inactive,
       attributes,
-      pipeline: true,
+      runtime_vertex: false,
       label: None,
       sources,
       reads_instance_id,
@@ -361,9 +431,7 @@ impl ShaderProgram {
 
   /// Link two already-compiled stages into a program: the raw path, no
   /// preamble anywhere. The stages stay owned by the caller (attach, link,
-  /// detach), so they can back further links or be deleted independently. A
-  /// raw-linked program carries its own vertex stage and is therefore
-  /// pipeline-kind: targets built over it use the mesh draw path.
+  /// detach), so they can back further links or be deleted independently.
   pub fn from_stages(gl: &glow::Context, vertex: &CompiledStage, fragment: &CompiledStage) -> Result<Self, String> {
     let mut declared = vertex.declared.clone();
     declared.extend(fragment.declared.iter().cloned());
@@ -396,7 +464,7 @@ impl ShaderProgram {
         uniforms,
         inactive,
         attributes,
-        pipeline: true,
+        runtime_vertex: false,
         label: None,
         sources,
         reads_instance_id,
@@ -416,23 +484,19 @@ impl ShaderProgram {
     let mut declared = declared_uniform_names(&self.sources.vertex);
     declared.extend(declared_uniform_names(&self.sources.fragment));
     let inactive = inactive_names(&uniforms, declared);
-    let attributes = if self.pipeline {
-      match reflect_attributes(gl, program) {
-        Ok(attributes) => attributes,
-        Err(e) => {
-          unsafe { gl.delete_program(program) };
-          return Err(e);
-        }
+    let attributes = match reflect_attributes(gl, program) {
+      Ok(attributes) => attributes,
+      Err(e) => {
+        unsafe { gl.delete_program(program) };
+        return Err(e);
       }
-    } else {
-      Vec::new()
     };
     Ok(ShaderProgram {
       program,
       uniforms,
       inactive,
       attributes,
-      pipeline: self.pipeline,
+      runtime_vertex: self.runtime_vertex,
       label: self.label.clone(),
       sources: self.sources.clone(),
       reads_instance_id: self.reads_instance_id,
@@ -454,8 +518,9 @@ impl ShaderProgram {
     self.reads_instance_id
   }
 
-  pub fn is_pipeline(&self) -> bool {
-    self.pipeline
+  /// Whether the vertex stage is the runtime's (see the field).
+  pub fn runtime_vertex(&self) -> bool {
+    self.runtime_vertex
   }
 
   /// The active vertex attributes (name, format) in GL's reported order.
@@ -465,18 +530,26 @@ impl ShaderProgram {
 
   /// The active uniforms as a plain-data table (name -> slot), for the
   /// UI-side mirror and call-site validation (see `vocab::UniformTable`),
-  /// plus an `Inactive` slot per declared-but-optimized-out name.
+  /// plus an `Inactive` slot per declared-but-optimized-out name. The
+  /// runtime's own uniforms (HIDDEN_UNIFORMS) are left out.
   pub fn uniform_table(&self) -> crate::gpu::vocab::UniformTable {
     let inactive = self.inactive.iter().map(|name| {
       (name.clone(), crate::gpu::vocab::UniformSlot { kind: crate::gpu::vocab::UniformKind::Inactive, count: 1 })
     });
-    self.uniforms.iter().map(|(name, (_, slot))| (name.clone(), *slot)).chain(inactive).collect()
+    self
+      .uniforms
+      .iter()
+      .map(|(name, (_, slot))| (name.clone(), *slot))
+      .chain(inactive)
+      .filter(|(name, _)| !HIDDEN_UNIFORMS.contains(&name.as_str()))
+      .collect()
   }
 
   /// Whether `name` may be written: active, or declared but inactive (the
-  /// write is then skipped at apply time).
+  /// write is then skipped at apply time). The runtime's own uniforms
+  /// (HIDDEN_UNIFORMS) never are.
   pub fn accepts_uniform(&self, name: &str) -> bool {
-    self.is_active(name) || self.inactive.contains(name)
+    !HIDDEN_UNIFORMS.contains(&name) && (self.is_active(name) || self.inactive.contains(name))
   }
 
   /// Whether `name` is an active uniform: one the linked program has a
@@ -597,10 +670,8 @@ pub struct RenderPipeline {
 }
 
 impl RenderPipeline {
-  /// Pair a linked program with draw state. Fragment programs never get here
-  /// through the public surface (a fullscreen fragment pass has no draw
-  /// state); that check is the raster-side backstop. Every attribute the
-  /// program actually reads must have a home in one of the buffer layouts,
+  /// Pair a linked program with draw state. Every attribute the program
+  /// actually reads must have a home in one of the buffer layouts,
   /// with a format of the same component count: an uncovered one would
   /// bind nothing (GL feeds a constant and the draw shows garbage), and a
   /// count mismatch would feed a vec4 `in` from three components. The
@@ -613,9 +684,6 @@ impl RenderPipeline {
     program_id: Option<u64>,
     desc: PipelineDesc,
   ) -> Result<Self, (Rc<ShaderProgram>, String)> {
-    if !program.is_pipeline() {
-      return Err((program, "program is a fragment shader, not a pipeline".to_string()));
-    }
     let uncovered = program.attributes.iter().find_map(|(name, format)| {
       let found = desc.buffers.iter().flat_map(|b| b.attributes.iter()).find(|a| a.name == *name);
       match found {

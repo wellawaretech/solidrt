@@ -173,7 +173,8 @@ pub(crate) fn warm_compare_sampler(gl: &glow::Context, samplers: &SamplerCache) 
     gl.depth_mask(prev_depth_mask);
     gl.clear_depth_f32(prev_clear_depth);
     gl.bind_framebuffer(glow::FRAMEBUFFER, super::prev_framebuffer(prev_fbo));
-    match (create_target(gl, 1, 1, TextureFormat::Rgba8), ShaderProgram::new_fragment(gl, COMPARE_WARM_FRAGMENT)) {
+    match (create_target(gl, 1, 1, TextureFormat::Rgba8), ShaderProgram::new_fragment(gl, COMPARE_WARM_FRAGMENT, true))
+    {
       (Ok((color, color_fbo)), Ok(program)) => {
         // create_target allocates only: attach the color and check it.
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(color_fbo));

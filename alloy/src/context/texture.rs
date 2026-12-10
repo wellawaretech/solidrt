@@ -634,6 +634,7 @@ impl Context {
           width,
           height,
           &yuv::fragment_src(layout, matrix, range),
+          true,
           &[],
           &bindings,
           sampler,
@@ -802,9 +803,8 @@ impl Context {
   /// flush. The count is clamped and falls back like the create's (a
   /// refused configuration renders single-sample with a warning); the
   /// create's exclusions hold - no cube target, no sub-target (its storage
-  /// is the parent's), no depth texture above one sample - and a
-  /// fullscreen fragment shader texture has no multisample storage to
-  /// change. The caller must request a frame.
+  /// is the parent's), no depth texture above one sample. The caller must
+  /// request a frame.
   pub fn set_target_samples(&self, id: u64, samples: u32) -> Result<(), String> {
     let Some(entry) = self.textures.get(id) else {
       if self.sub_targets.borrow().contains_key(&id) {

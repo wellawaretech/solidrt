@@ -83,6 +83,12 @@ harness = false
 name = "shader_uniforms"
 harness = false
 [[test]]
+name = "fused_create"
+harness = false
+[[test]]
+name = "window_fragment_program"
+harness = false
+[[test]]
 name = "sub_target"
 harness = false
 [[test]]

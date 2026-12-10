@@ -70,7 +70,7 @@ pub use record::{
 // The paint shader's fragment source assembly, a pure string function, for
 // the tests.
 #[cfg(test)]
-pub(crate) use exec::{paint_fragment_source, PAINT_FRAGMENT_EPILOGUE, SOURCE_HEADER};
+pub(crate) use exec::{first_directive_is_version, paint_fragment_source, PAINT_FRAGMENT_EPILOGUE, SOURCE_HEADER};
 
 // The composite's texel rows rescaled to a layer's storage, a pure
 // function, for the tests.

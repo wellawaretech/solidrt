@@ -599,14 +599,6 @@ Shaped, not started.
   A register of known GPU driver faults on any GPU with OpenGL ES 3.0, read
   before GPU work and when a device misbehaves, and device checks that catch a
   wrong picture, which today only someone looking at the device does.
-- **[Refactor the fused creates over the raw shading layer](backlog/gpu-fused-create-refactor.md)** [2026-07-27]
-  Planned 2026-12-09 for the freeze - one fragment-program shorthand
-  (compileFragmentProgram, the fragment contract with the runtime vertex
-  stage, usable as window/view shader and under createShaderTarget), the fused
-  creates kept as single engine calls defined as exactly that raw spelling
-  (the fragment-kind target path retires), and an explicit header option on
-  every compile entry instead of the #version sniff (breaking for complete
-  sources on the fused creates). Names and iTime were resolved 2026-07-31.
 - **[More pipeline blend modes](backlog/gpu-pipeline-blend-modes.md)** [2026-07-29]
   The blend vocabulary on createPipeline is "none", "add", "multiply" and
   "alpha"; the rest of GL's fixed-function space (screen, subtract, min/max)
@@ -2353,6 +2345,14 @@ Finished, kept for the reasoning.
   (float is not color-renderable in core). byte_len(w, h) on TextureFormat is
   the sizing seam a future compressed format changes; \"etc2-rgba8\" and
   \"rgba8-srgb\" are documented reserved values of the same vocabulary."
+- **[Refactor the fused creates over the raw shading layer](done/gpu-fused-create-refactor.md)** [2026-12-10]
+  Planned 2026-12-09 for the freeze - one fragment-program shorthand
+  (compileFragmentProgram, the fragment contract with the runtime vertex
+  stage, usable as window/view shader and under createShaderTarget), the fused
+  creates kept as single engine calls defined as exactly that raw spelling
+  (the fragment-kind target path retires), and an explicit header option on
+  every compile entry instead of the #version sniff (breaking for complete
+  sources on the fused creates). Names and iTime were resolved 2026-07-31.
 - **[Half-float and sRGB texture formats (rgba16f, rgba8-srgb)](done/gpu-half-float-format.md)** [2026-09-03]
   "Done 2026-09-03: \"rgba16f\" (Float32Array payload packed to half on
   upload, filterable, mip chain gated on the device's half-float

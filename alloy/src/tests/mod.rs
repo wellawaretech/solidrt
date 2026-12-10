@@ -36,6 +36,7 @@ mod paint;
 mod path;
 mod pixel_snap;
 mod present;
+mod program;
 mod release;
 mod repaint;
 mod resample;

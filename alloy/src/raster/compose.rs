@@ -119,7 +119,10 @@ impl RasterState {
   /// reads top-left origin like every sampled texture - through the rig into
   /// the retained layer, then draw the window shader program over it straight
   /// into the window framebuffer (no intermediate target, no closing blit).
-  /// The program's vertex stage is what flips back to window orientation.
+  /// The program's vertex stage is what flips back to window orientation:
+  /// a raw program's own stage, or the runtime vertex stage of a
+  /// `compile_fragment_program` program through its orientation uniform,
+  /// which this pass alone sets (`render_program_to_window`).
   /// `spec.previous` retains last frame's resolve as a second layer bound as
   /// `uPrevious`.
   fn draw_to_window_shaded(

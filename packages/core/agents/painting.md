@@ -31,8 +31,9 @@ shader. Escalate the element the content calls for, never the whole screen.
    for output something else samples or a pass that samples its own
    output (feedback, chains, dissolves of a texture);
    `createPipelineTexture` draws geometry you generate yourself
-   (particles, point clouds, splats), and the `shader` prop post-processes
-   content that already exists: on a `<view>` it grades, warps or dissolves
+   (particles, point clouds, splats), and the `shader` prop (a program
+   from `compileFragmentProgram`) post-processes content that already
+   exists: on a `<view>` it grades, warps or dissolves
    that subtree, on `<window>` the whole frame. Stack `<texture>` elements
    with `blendMode` to combine passes. Examples: paint-shader, gpu-shader,
    gpu-particles, gpu-pipeline, gpu-instancing, gpu-texture-blend,

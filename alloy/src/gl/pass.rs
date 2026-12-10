@@ -8,7 +8,7 @@ use glow::HasContext;
 use std::time::Instant;
 
 use super::entry::EntryBuffers;
-use super::program::ShaderProgram;
+use super::program::{ShaderProgram, FLIP_Y_UNIFORM};
 use super::slicing::{
   note_bound, note_slices, Bound, Issue, RateMeter, SliceAxis, SliceGauge, SlicePlan, SLICE_WAIT_LIMIT_SECS,
   SLICE_WAIT_STEP_NS, SUBMISSION_BUDGET_MICROS,
@@ -153,11 +153,13 @@ pub(crate) fn take_vertices() -> u64 {
 
 /// What a `run_pass` invocation executes.
 pub(super) enum PassDraw<'a> {
-  /// Attributeless triangles (vertex fetch via gl_VertexID): the fragment
-  /// targets, the window shader, node shader passes, the copy program.
+  /// Attributeless triangles (vertex fetch via gl_VertexID): the window
+  /// shader, node shader passes, the copy program.
   /// `clear` first when the geometry is not guaranteed to cover the target.
   /// `blend` composites the draw over the target's existing contents with
   /// premultiplied alpha (the overlay composite) instead of overwriting.
+  /// `flip_y` is the runtime vertex stage's orientation (see
+  /// `apply_program`): true only for the window shader pass.
   Fullscreen {
     program: &'a ShaderProgram,
     params: &'a [(String, ParamValue)],
@@ -165,6 +167,7 @@ pub(super) enum PassDraw<'a> {
     vertex_count: i32,
     clear: Option<[f32; 4]>,
     blend: bool,
+    flip_y: bool,
   },
   /// A mesh target's pass: the pass-level clear once (`clear` = the color,
   /// absent under loadOp "load" or on a partial render - some tiles, or
@@ -248,15 +251,19 @@ fn apply_params(gl: &glow::Context, program: &ShaderProgram, params: &[(String, 
 }
 
 /// Bind `program` and fill `iResolution` plus the given params by uniform
-/// name. The preambles declare iResolution as vec2; a raw source may declare
+/// name. The headers declare iResolution as vec2; a raw source may declare
 /// it vec3 (a common convention in ported shaders), which gets the size with
-/// z = 1.
+/// z = 1. A program over the runtime vertex stage also gets its orientation
+/// uniform, 1 when `flip_y` (the window pass: FBO 0 is y-up) and 0
+/// otherwise, written on every pass: it is program state, and one program
+/// may serve the window pass and a target pass in the same frame.
 fn apply_program(
   gl: &glow::Context,
   program: &ShaderProgram,
   width: u32,
   height: u32,
   params: &[(String, ParamValue)],
+  flip_y: bool,
 ) {
   unsafe {
     gl.use_program(Some(program.program));
@@ -268,6 +275,11 @@ fn apply_program(
         gl.uniform_3_f32(Some(loc), width as f32, height as f32, 1.0)
       }
       _ => {}
+    }
+    if program.runtime_vertex() {
+      if let Some((loc, _)) = program.uniform(FLIP_Y_UNIFORM) {
+        gl.uniform_1_f32(Some(loc), if flip_y { 1.0 } else { 0.0 });
+      }
     }
   }
   apply_params(gl, program, params);
@@ -329,7 +341,9 @@ fn bind_inputs(
 /// covering triangle). The framebuffer is cleared to opaque black first, so
 /// a program whose geometry does not cover the window still presents a
 /// defined frame. `textures` carries the resolved sampler inputs (the layer
-/// as `uSource` first); uniforms fill by name as in every pass.
+/// as `uSource` first); uniforms fill by name as in every pass. The one pass
+/// that flips a runtime-vertex program (FBO 0 is y-up), so its vUV stays
+/// top-left over the window.
 #[allow(clippy::too_many_arguments)]
 pub fn render_program_to_window(
   gl: &glow::Context,
@@ -341,8 +355,15 @@ pub fn render_program_to_window(
   textures: &[PassInput],
   vertex_count: i32,
 ) {
-  let draw =
-    PassDraw::Fullscreen { program, params, textures, vertex_count, clear: Some([0.0, 0.0, 0.0, 1.0]), blend: false };
+  let draw = PassDraw::Fullscreen {
+    program,
+    params,
+    textures,
+    vertex_count,
+    clear: Some([0.0, 0.0, 0.0, 1.0]),
+    blend: false,
+    flip_y: true,
+  };
   run_pass(gl, window, (0, 0), width, height, None, draw);
 }
 
@@ -361,7 +382,8 @@ pub fn composite_program_over_window(
   scissor: Option<(i32, i32, i32, i32)>,
   textures: &[PassInput],
 ) {
-  let draw = PassDraw::Fullscreen { program, params: &[], textures, vertex_count: 3, clear: None, blend: true };
+  let draw =
+    PassDraw::Fullscreen { program, params: &[], textures, vertex_count: 3, clear: None, blend: true, flip_y: false };
   run_pass(gl, window, origin, size.0, size.1, scissor, draw);
 }
 
@@ -381,7 +403,8 @@ pub fn copy_program_into_window(
   scissor: (i32, i32, i32, i32),
   textures: &[PassInput],
 ) {
-  let draw = PassDraw::Fullscreen { program, params: &[], textures, vertex_count: 3, clear: None, blend: false };
+  let draw =
+    PassDraw::Fullscreen { program, params: &[], textures, vertex_count: 3, clear: None, blend: false, flip_y: false };
   run_pass(gl, window, origin, size.0, size.1, Some(scissor), draw);
 }
 
@@ -401,7 +424,8 @@ pub fn render_program_to_fbo(
   textures: &[PassInput],
   scissor: Option<(i32, i32, i32, i32)>,
 ) {
-  let draw = PassDraw::Fullscreen { program, params, textures, vertex_count: 3, clear: None, blend: false };
+  let draw =
+    PassDraw::Fullscreen { program, params, textures, vertex_count: 3, clear: None, blend: false, flip_y: false };
   run_pass(gl, fbo, (0, 0), width, height, scissor, draw);
 }
 
@@ -482,9 +506,9 @@ pub(super) fn run_pass(
     let mut vertices: u64 = 0;
 
     match draw {
-      PassDraw::Fullscreen { program, params, textures, vertex_count, clear, blend: blended } => {
+      PassDraw::Fullscreen { program, params, textures, vertex_count, clear, blend: blended, flip_y } => {
         vertices += vertex_count.max(0) as u64;
-        apply_program(gl, program, width, height, params);
+        apply_program(gl, program, width, height, params, flip_y);
         bind_inputs(gl, program, textures, &mut saved_units, max_units);
         // The covering triangle writes opaque coverage over the whole target,
         // so a clear only happens when the caller asked for one (geometry not
@@ -593,7 +617,7 @@ pub(super) fn run_pass(
               if let (Some(program), true) = (tile_clear, group.clear.is_some() || clear_depth) {
                 let color = group.clear.unwrap_or([0.0; 4]);
                 let params = [("uColor".to_string(), ParamValue::Array(color.to_vec()))];
-                apply_program(gl, program, gw, gh, &params);
+                apply_program(gl, program, gw, gh, &params, false);
                 gl.color_mask(
                   group.clear.is_some(),
                   group.clear.is_some(),
@@ -620,7 +644,7 @@ pub(super) fn run_pass(
           for d in group.draws {
             // Shared params first, the entry's own second: an entry naming the
             // same uniform overwrites the shared value (specific beats general).
-            apply_program(gl, d.program, gw, gh, group.shared);
+            apply_program(gl, d.program, gw, gh, group.shared, false);
             apply_params(gl, d.program, d.params);
             bind_inputs(gl, d.program, &d.inputs, &mut saved_units, max_units);
             // Depth test and write per entry: the pipeline's declared depth

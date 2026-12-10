@@ -267,8 +267,8 @@ fn attribution_probe(gl: &glow::Context, disjoint_ext: bool) -> Result<bool, Str
   // uSrc stays at its GL default, texture unit 0, where the run binds pass
   // A's target.
   let sample_src = "uniform sampler2D uSrc;\nvoid main() { fragColor = texture(uSrc, vUV); }";
-  let heavy = ShaderProgram::new_fragment(gl, &heavy_src).map_err(|e| format!("heavy probe shader: {e}"))?;
-  let sample = match ShaderProgram::new_fragment(gl, sample_src) {
+  let heavy = ShaderProgram::new_fragment(gl, &heavy_src, true).map_err(|e| format!("heavy probe shader: {e}"))?;
+  let sample = match ShaderProgram::new_fragment(gl, sample_src, true) {
     Ok(s) => s,
     Err(e) => {
       heavy.delete(gl);
