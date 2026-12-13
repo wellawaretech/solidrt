@@ -100,8 +100,8 @@ tokio = { workspace = true, features = ["io-util"] }
 # The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157" }
 
 # The per-user protocol registration a packed app writes on
 # registerProtocolHandler (src/link/registration.rs), and the camera and

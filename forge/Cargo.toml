@@ -109,7 +109,7 @@ tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros
 # over TLS as well, though they take no per-host fetch slot. hyper's
 # `http2` serves an HTTPS `serve` connection that agreed `h2` by ALPN.
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream", "http2"], optional = true }
-hyper = { version = "=1.13.0", features = ["server", "http1", "http2"], optional = true }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"], optional = true }
 # The TLS stack behind `tls`: rustls through tokio-rustls, without its
 # default aws-lc-rs provider (a second provider and a C build), and the
 # webpki roots.
@@ -127,7 +127,7 @@ rustls-webpki = { version = "=0.103.17", default-features = false, features = ["
 # The validity dates of a generated certificate (`std` for the clock).
 # Already in the tree (rcgen depends on it).
 time = { version = "=0.3.55", default-features = false, features = ["std"], optional = true }
-hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
+hyper-util = { version = "=0.1.22", features = ["tokio"], optional = true }
 http-body-util = { version = "=0.1.5", optional = true }
 # The digest core behind crypto.subtle.digest.
 sha2 = "=0.11.3"
@@ -149,8 +149,8 @@ blake3 = { version = "=1.8.9", optional = true }
 tokio-util = { version = "=0.7.20", features = ["io"] }
 # The fetch cache's metadata blob (response snapshot stored next to the
 # body), behind `http`.
-serde = { version = "=1.0.229", features = ["derive"], optional = true }
-serde_json = { version = "=1.0.154", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 # Path decoding for the server's routes, behind `http`.
 percent-encoding = { version = "=2.3.2", optional = true }
 # Raw terminal mode and key events for forge::tty (a safe binding crate:
@@ -281,4 +281,4 @@ cmake = "=0.1.58"
 
 [dev-dependencies]
 # The HTTP/2 server of the fetch tests: an HTTP/2 host takes no per-host slot.
-hyper = { version = "=1.13.0", features = ["server", "http1", "http2"] }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
