@@ -11,6 +11,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request supersedes a run still
+# going: its queued jobs would only hold the scarce macOS runners the newer
+# run needs.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -84,7 +91,7 @@ jobs:
         run: cargo test -p lattice --features go
 
   # The engine-free cores, one job, the same command on every platform we
-  # ship to (Linux x64 included, so forge is tested exactly once per
+  # ship to (darwin in test-darwin; Linux x64 included, so forge is tested exactly once per
   # platform and never through `check`). Anything OS-specific in forge
   # (sockets, fs, subprocess, sqlite) was otherwise never exercised before a
   # release: the first Windows run caught three - a probe budget that passes
@@ -108,14 +115,6 @@ jobs:
             runner: ubuntu-24.04
           - platform: linux-arm
             runner: ubuntu-22.04-arm
-          - platform: darwin
-            runner: macos-15
-            # The live floor tests feed and play frames on the wall clock with
-            # ~15 ms of slack for thread wakeups, which this runner misses
-            # (they pass on Mac hardware): okf/backlog/live-player-tests-virtual-clock.md.
-            skip: >-
-              --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
-              --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
           - platform: windows
             runner: windows-latest
     steps:
@@ -144,12 +143,12 @@ jobs:
       # iOS builds ship), so both engines meet the same contract on every
       # platform.
       - name: Test forge
-        run: cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode -- --test-threads=1 ${{ matrix.skip }}
+        run: cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode -- --test-threads=1
       - name: Test forge, interpreted wasm lane
-        run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1 ${{ matrix.skip }}
+        run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
 
   # The headless flux runtime (QuickJS + the forge marshalling: value, time,
-  # marshal, intrinsics) on the same four platforms, same principle as
+  # marshal, intrinsics) on the same four platforms (darwin in test-darwin), same principle as
   # test-forge. `--lib` without gui: the gui half needs alloy (the GL renderer)
   # and lives in `check` on Linux. The `test` feature adds flux:test, which
   # the `flux` binary carries, and its tests. QuickJS builds through bindgen
@@ -168,8 +167,6 @@ jobs:
             runner: ubuntu-24.04
           - platform: linux-arm
             runner: ubuntu-22.04-arm
-          - platform: darwin
-            runner: macos-15
           - platform: windows
             runner: windows-latest
     steps:
@@ -192,7 +189,7 @@ jobs:
   # The flux tests (`tests/*.test.ts` of the packages that import only
   # headless modules, and the flux module tests in `flux/tests/`), run by
   # `sol test --only flux` on a `flux` binary built here, on the same four
-  # platforms: the suite runs on the runtime the code ships on, so it is
+  # platforms (darwin in test-darwin): the suite runs on the runtime the code ships on, so it is
   # tested wherever that runtime is. A job of its own,
   # not a step of test-flux, so a red job names one suite; the app tests
   # need the dev client and run in test-app below. The binary is built at
@@ -214,8 +211,6 @@ jobs:
             runner: ubuntu-24.04
           - platform: linux-arm
             runner: ubuntu-22.04-arm
-          - platform: darwin
-            runner: macos-15
           - platform: windows
             runner: windows-latest
     defaults:
@@ -297,7 +292,8 @@ jobs:
 
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom
   # runtime into a temp app, its lattice line is pointed at this checkout
-  # and the player is built and tested, on the same four platforms. The one
+  # and the player is built and tested, on the same four platforms (darwin in
+  # test-darwin). The one
   # proof that the scaffold builds, and a full lattice build per platform,
   # hence a job of its own. The lattice line stays a git dependency (a
   # file:// URL at this commit), never a path one: only a git dependency
@@ -322,8 +318,6 @@ jobs:
             runner: ubuntu-24.04
           - platform: linux-arm
             runner: ubuntu-22.04-arm
-          - platform: darwin
-            runner: macos-15
           - platform: windows
             runner: windows-latest
     defaults:
@@ -348,43 +342,71 @@ jobs:
 
       - uses: ./.github/actions/js-install
 
-      # The two screens the runtime embeds, from the checkout's
-      # @solidrt/cli, which the app's node_modules links.
-      - name: Bundle the player
-        run: make -C lattice player-bundle
-
-      # Paths in the form cargo and make take on every platform (D:/a/...
-      # on Windows, where `pwd -W` gives it). Native symlinks on Windows: a
-      # copied node_modules would not be the checkout's.
-      - name: Scaffold the runtime
-        env:
-          MSYS: winsymlinks:nativestrict
-        run: |
-          checkout=$(pwd -W 2>/dev/null || pwd)
-          app=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))/scaffold-app
-          echo "CHECKOUT=$checkout" >> "$GITHUB_ENV"
-          echo "APP=$app" >> "$GITHUB_ENV"
-          mkdir -p "$app"
-          cp packages/cli/src/init/scaffold/package.json packages/cli/src/init/scaffold/tsconfig.json "$app/"
-          ln -s "$checkout/node_modules" "$app/node_modules"
-          cd "$app" && bun "$checkout/packages/cli/src/main.ts" init --runtime
-
-      - name: Point lattice at the checkout
-        run: |
-          rev=$(git rev-parse HEAD)
-          manifest="$APP/runtime/Cargo.toml"
-          sed -i.bak "s|^lattice = { git = \"[^\"]*\", tag = \"[^\"]*\"|lattice = { git = \"file:///${CHECKOUT#/}\", rev = \"$rev\"|" "$manifest"
-          rm "$manifest.bak"
-          grep "^lattice = " "$manifest"
-          grep -q "^lattice = { git = \"file://.*\", rev = \"$rev\"" "$manifest" || { echo "::error::The scaffold's lattice line did not take the checkout"; exit 1; }
-
-      - name: Build the runtime's player
-        run: make -C "$APP/runtime" client PROFILE=ci LOCKED=0 GO_TARGET_DIR="$CHECKOUT/target/scaffold"
+      - uses: ./.github/actions/scaffold-runtime
 
       - if: runner.os == 'Linux'
         name: Test the runtime
         working-directory: ${{ runner.temp }}/scaffold-app
         run: bun "$CHECKOUT/packages/cli/src/main.ts" test tests/runtime.test.tsx
+
+  # The darwin legs of test-forge, test-flux, test-js and test-scaffold, as
+  # one job: GitHub's hosted macOS runners are scarce (few run at a time, and
+  # capacity shortfalls leave queued jobs "not acquired"), so the
+  # suites share one runner instead of asking for four. Each suite is a step
+  # of its own and runs even when one before it failed, so a red job still
+  # names every failing suite. The commands are those of the matrix jobs.
+  test-darwin:
+    name: test-darwin
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+        with:
+          key: test-darwin
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - uses: ./.github/actions/js-install
+
+      # The live floor tests feed and play frames on the wall clock with ~15
+      # ms of slack for thread wakeups, which this runner misses (they pass on
+      # Mac hardware): okf/backlog/live-player-tests-virtual-clock.md.
+      - name: Test forge
+        run: >-
+          cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode -- --test-threads=1
+          --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
+          --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
+      - name: Test forge, interpreted wasm lane
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
+          --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
+          --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
+
+      - name: Test flux
+        if: ${{ !cancelled() }}
+        run: cargo test -p flux --lib --features test,http
+
+      - name: Build flux
+        id: flux-binary
+        if: ${{ !cancelled() }}
+        run: make -C flux flux PROFILE=ci
+
+      - name: Test JS
+        if: ${{ !cancelled() && steps.flux-binary.outcome == 'success' }}
+        env:
+          SOLIDRT_HOME: ${{ github.workspace }}
+        run: bun packages/cli/src/main.ts test --only flux
+
+      - name: Scaffold and build a runtime
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/scaffold-runtime
 
   # iOS (okf/backlog/ios-target.md): the dev client builds and links for the
   # simulator and for a device, and its app bundle is assembled, through the
@@ -395,20 +417,18 @@ jobs:
   # comes up, not how fast. The target dir is the checkout's, where the cache
   # looks.
   #
-  # The simulator leg then boots a simulator and launches the client there,
+  # Both SDKs in one job, the simulator first, for the reason test-darwin
+  # gives; they share the target dir (each has its own rust target in it).
+  #
+  # The simulator build then boots a simulator and launches the client there,
   # with no dev server: the player's home screen. The log lines of ore's EGL
   # display, alloy's GPU and the first frame size say that ANGLE's Metal
   # back end works on this runner (it does: the runner's simulator has
   # Metal). A launch that reaches no first frame fails the job; the summary
   # carries the log lines, and the log and a screenshot are uploaded.
   build-ios:
-    name: build-ios (${{ matrix.sdk }})
     runs-on: macos-15
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        sdk: [simulator, device]
+    timeout-minutes: 90
     env:
       # The Xcode of the build, the one ANGLE's frameworks are built with
       # (angle.yml), and a simulator of that Xcode's iOS.
@@ -434,17 +454,18 @@ jobs:
       # against its SDK, and cargo does not see an SDK change.
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: build-ios-xcode-26.3-${{ matrix.sdk }}
+          key: build-ios-xcode-26.3
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - uses: ./.github/actions/js-install
 
-      - name: Build the iOS client and its app bundle
-        run: make -C lattice ios-app IOS_SDK=${{ matrix.sdk }} PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
+      - name: Build the iOS client and its app bundle, simulator
+        id: build-simulator
+        run: make -C lattice ios-app IOS_SDK=simulator PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
 
       - name: Boot a simulator
-        if: matrix.sdk == 'simulator'
+        if: ${{ !cancelled() && steps.build-simulator.outcome == 'success' }}
         id: simulator
         timeout-minutes: 15
         run: |
@@ -464,7 +485,7 @@ jobs:
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
       - name: Launch the client in the simulator
-        if: matrix.sdk == 'simulator'
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         timeout-minutes: 10
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
@@ -502,7 +523,7 @@ jobs:
           case "$verdict" in Yes*) exit 0 ;; *) exit 1 ;; esac
 
       - name: Upload the client's log and the screenshot
-        if: always() && matrix.sdk == 'simulator'
+        if: ${{ always() && steps.build-simulator.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-simulator-launch
@@ -510,6 +531,10 @@ jobs:
             ${{ runner.temp }}/ios-client.log
             ${{ runner.temp }}/ios-simulator.png
           if-no-files-found: ignore
+
+      - name: Build the iOS client and its app bundle, device
+        if: ${{ !cancelled() }}
+        run: make -C lattice ios-app IOS_SDK=device PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
 
   types:
     runs-on: ubuntu-24.04

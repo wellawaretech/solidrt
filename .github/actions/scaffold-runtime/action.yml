@@ -1,0 +1,45 @@
+name: Scaffold and build a runtime
+description: >
+  `sol init --runtime` into a temp app, its lattice line pointed at this
+  checkout, and its player built (see test-scaffold in ci.yml). Sets APP and
+  CHECKOUT in the job's environment for the steps after it.
+
+runs:
+  using: composite
+  steps:
+    # The two screens the runtime embeds, from the checkout's
+    # @solidrt/cli, which the app's node_modules links.
+    - name: Bundle the player
+      shell: bash
+      run: make -C lattice player-bundle
+
+    # Paths in the form cargo and make take on every platform (D:/a/...
+    # on Windows, where `pwd -W` gives it). Native symlinks on Windows: a
+    # copied node_modules would not be the checkout's.
+    - name: Scaffold the runtime
+      shell: bash
+      env:
+        MSYS: winsymlinks:nativestrict
+      run: |
+        checkout=$(pwd -W 2>/dev/null || pwd)
+        app=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))/scaffold-app
+        echo "CHECKOUT=$checkout" >> "$GITHUB_ENV"
+        echo "APP=$app" >> "$GITHUB_ENV"
+        mkdir -p "$app"
+        cp packages/cli/src/init/scaffold/package.json packages/cli/src/init/scaffold/tsconfig.json "$app/"
+        ln -s "$checkout/node_modules" "$app/node_modules"
+        cd "$app" && bun "$checkout/packages/cli/src/main.ts" init --runtime
+
+    - name: Point lattice at the checkout
+      shell: bash
+      run: |
+        rev=$(git rev-parse HEAD)
+        manifest="$APP/runtime/Cargo.toml"
+        sed -i.bak "s|^lattice = { git = \"[^\"]*\", tag = \"[^\"]*\"|lattice = { git = \"file:///${CHECKOUT#/}\", rev = \"$rev\"|" "$manifest"
+        rm "$manifest.bak"
+        grep "^lattice = " "$manifest"
+        grep -q "^lattice = { git = \"file://.*\", rev = \"$rev\"" "$manifest" || { echo "::error::The scaffold's lattice line did not take the checkout"; exit 1; }
+
+    - name: Build the runtime's player
+      shell: bash
+      run: make -C "$APP/runtime" client PROFILE=ci LOCKED=0 GO_TARGET_DIR="$CHECKOUT/target/scaffold"

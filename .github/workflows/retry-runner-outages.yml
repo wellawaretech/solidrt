@@ -1,0 +1,57 @@
+name: Retry runner outages
+
+# Re-runs a CI or Release run's failed jobs when GitHub never started them: a
+# hosted runner (in practice macOS) that was "not acquired" cancels the job
+# without running a step. Only when every failed or cancelled job failed that
+# way: a real failure, a cancel by hand or one by ci.yml's concurrency (a
+# newer push) leaves the run as it is. A Release re-run is the recovery
+# release.yml documents, and its publish still waits for the approval.
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      # The attempts a run gets in all before this stops re-running it, so a
+      # long capacity outage does not loop for the whole day.
+      MAX_ATTEMPTS: 8
+      # The annotation GitHub leaves on a job no hosted runner picked up.
+      NOT_ACQUIRED: was not acquired by Runner
+    steps:
+      - name: Re-run jobs that never got a runner
+        run: |
+          set -euo pipefail
+          if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+            echo "Attempt $ATTEMPT of $MAX_ATTEMPTS: not re-running"
+            exit 0
+          fi
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.id) \(.name)"')
+          if [ -z "$jobs" ]; then
+            echo "No failed jobs: not re-running"
+            exit 0
+          fi
+          while read -r id name; do
+            messages=$(gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message')
+            if ! grep -qF "$NOT_ACQUIRED" <<< "$messages"; then
+              echo "Job $name failed on its own: not re-running"
+              exit 0
+            fi
+            echo "Job $name was not acquired by a runner"
+          done <<< "$jobs"
+          echo "Re-running the failed jobs of run $RUN_ID (attempt $ATTEMPT)"
+          gh run rerun "$RUN_ID" --failed

@@ -9,6 +9,10 @@ runs:
   steps:
     - shell: bash
       run: |
+        # The image's Microsoft package repository serves none of the
+        # packages below, and its outages (a 403 on InRelease) fail the
+        # update, so it is dropped.
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
         for i in 1 2 3; do
           sudo apt-get update && sudo apt-get install -y \
             libclang-dev clang \
