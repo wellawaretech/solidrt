@@ -7,6 +7,8 @@
 
 The Solid Runtime - a modern toolkit for building cross-platform applications with SolidJS.
 
+[![The Third Dimension demo: one 3D scene in three views](images/the-third-dimension.jpg)](packages/3d/demos/src/the-third-dimension.tsx)
+
 What if you want to build an application that runs everywhere? The options thin out fast. React Native is primarily iOS and Android. Electron is desktop only, and ships a browser to get there. Flutter runs everywhere, but you write Dart and buy into Google's ecosystem to do it. Most of the remaining options hand rendering to the system webview, which is a browser again: a different one on every operating system, and a different one after the next OS update.
 
 Most frameworks that promise "everywhere" are a renderer with a UI library on top. SolidRT is the full package: one runtime, identical on every platform, with everything an application needs built in. Development is built for humans and agents working together: both see and drive the same live application, on every connected device at once, and a built-in test framework runs it headless, in CI as on your desk. On top of that come a themable set of standard components, 2D and 3D extensions in the same tree as the interface, and a runtime you can extend with native modules of your own.
