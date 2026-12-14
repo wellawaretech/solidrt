@@ -17,18 +17,22 @@ SolidRT is a runtime for applications written in SolidJS. You write components i
 ```tsx
 import { render, windowSize } from "@solidrt/core"
 
-render(() => (
-  <window alignItems="center" justifyContent="center">
-    <text fontSize={windowSize().width / 3}>Hello, world!</text>
-  </window>
-))
+function App() {
+  return (
+    <window alignItems="center" justifyContent="center">
+      <text fontSize={windowSize().width / 3}>Hello, world!</text>
+    </window>
+  )
+}
+
+render(() => <App />)
 ```
+
+The elements are SolidRT's own: HTML as it might have looked had it started from pixels instead of documents. A handful of shapes, text and textures, a view to group them, flex and grid for layout. How that set came about is written up in [HTML: New Beginnings](https://wellawaretech.com/blog/html-new-beginnings/).
 
 Everything an application needs is built in: HTTP, SQLite, files, subprocesses, peer-to-peer, WebAssembly, local notifications and alarms, camera, microphone, audio and video, a themable set of standard components, and 2D and 3D in the same tree as the interface. When that is not enough, you extend the runtime with native Rust modules of your own.
 
 Development is built for humans and agents working together. One dev server drives the live application on every connected device at once, agents see and control it over MCP, and a built-in test framework runs it headless, in CI as on your desk.
-
-The thinking behind it is written up in [HTML: New Beginnings](https://wellawaretech.com/blog/html-new-beginnings/).
 
 <p>
   <a href="https://github.com/wellawaretech/live-mix"><img src="images/live-mix.jpg" width="78.2%" alt="The Live Mix demo: a video and a camera feed, mixed and encoded live"></a>
