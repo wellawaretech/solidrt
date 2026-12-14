@@ -3,7 +3,8 @@
 // rule, so the same lines).
 
 import { test, expect } from "@solidrt/test"
-import { breakLines, layoutNextLine, prepareText } from "@solidrt/core"
+import { breakLines, layoutNextLine, measureText, prepareText } from "@solidrt/core"
+import { createFont, destroyFont, prepareText as prepareOnFont } from "flux:font"
 import type { MeasureTextOptions, PreparedText } from "@solidrt/core"
 
 const FONT: MeasureTextOptions = { fontSize: 16, lineHeight: 1.3 }
@@ -129,4 +130,21 @@ test("an empty text prepares and breaks to nothing", () => {
   let prepared = prepareText("", FONT)
   expect(prepared.length).toBe(0)
   expect(breakLines(prepared, 100).length).toBe(0)
+})
+
+test("fontSize 0 measures and prepares as nothing, and a negative size throws", () => {
+  let zero = { ...FONT, fontSize: 0 }
+  expect(measureText("two words", zero)).toEqual({ width: 0, height: 0 })
+  let prepared = prepareText("two words", zero)
+  expect(prepared.length).toBe(2)
+  expect(Array.from(prepared.advance)).toEqual([0, 0])
+  expect(Array.from(prepared.width)).toEqual([0, 0])
+  // flux:font's own shaping, on a font made at a size, prepared at 0.
+  let font = createFont({ fontFamily: "sans", fontSize: FONT.fontSize }, { cells: "mask", label: "prepare-zero" })
+  let onFont = prepareOnFont(font, "two words", { fontSize: 0 })
+  expect(Array.from(onFont.advance)).toEqual([0, 0])
+  expect(Array.from(onFont.glyphs.advance).every(advance => advance === 0)).toBe(true)
+  destroyFont(font)
+  expect(() => measureText("a", { fontSize: -1 })).toThrow("fontSize must be a non-negative number")
+  expect(() => prepareText("a", { fontSize: Number.NaN })).toThrow("fontSize must be a non-negative number")
 })

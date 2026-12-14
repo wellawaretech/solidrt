@@ -560,6 +560,11 @@ struct RunOptions {
   // The window size the run was started with (`--size`, or the default):
   // what a headless window is between the sizes a test sets.
   window_size: (u32, u32),
+  // The window's geometry as alloy reads it before its loop starts
+  // (`App::window_geometry`): what the first engine on a display is seeded
+  // with, ahead of alloy's own first resize (see the engine build in
+  // ui_thread).
+  first_geometry: alloy::WindowGeometry,
   stats: bool,
   // Dev-server address to auto-connect on launch (go client only; see plugins::dev).
   dev_server: Option<String>,
@@ -799,6 +804,7 @@ fn ui_thread(
     display_name,
     stepped_fps,
     window_size,
+    first_geometry,
     stats,
     dev_server,
     fonts,
@@ -968,16 +974,24 @@ fn ui_thread(
     let current_exec_hooks = current_exec.clone();
     // Whether the quit hook is running: a second Quit is dropped.
     let quitting = std::rc::Rc::new(std::cell::Cell::new(false));
-    // The last delivered visibility, replayed into every engine built (see
-    // the engine build below). The window facts reach a fresh engine through
-    // alloy's EmitInitEvents, which the main loop answers on its next turn;
-    // on Android that loop sits in the blocked pump while the app is hidden,
-    // so an engine built then (a dev push, a player navigation) would read
-    // the default `visible` until the return. Visibility is the one window
-    // fact that differs exactly then, so it is replayed here, beside the
-    // launch fact, the same way.
+    // The last delivered visibility and window geometry, replayed into
+    // every engine built (see the engine build below). The window facts
+    // reach a fresh engine through alloy's EmitInitEvents, which the main
+    // loop answers on its next turn, and that answer runs in this thread's
+    // event task, behind the engine's build: the entry module evaluates
+    // first, while closures queued on the engine between its build and the
+    // evaluation drain ahead of it (flux's engine run). So the replays are
+    // queued there. The window's size, on a display and while visible:
+    // without it the app's first render reads a 0x0 window (seeded with
+    // alloy's read before its loop, then the last delivered resize). Visibility: on Android the
+    // main loop sits in the blocked pump while the app is hidden, so an
+    // engine built then (a dev push, a player navigation) would read the
+    // default `visible` until the return. The launch fact is replayed
+    // beside them the same way.
     let window_visible = std::rc::Rc::new(std::cell::Cell::new(true));
     let window_visible_build = window_visible.clone();
+    let window_geometry = std::rc::Rc::new(std::cell::Cell::new(first_geometry));
+    let window_geometry_build = window_geometry.clone();
     // The back watchdog's probe handle and its engine-change guard: bumped on
     // every engine build so a watchdog armed against a dead app never fires
     // into its successor.
@@ -1195,9 +1209,13 @@ fn ui_thread(
               input_state_events.set_modifiers(*modifiers);
             }
             AlloyEvent::Resize { size, safe_area, display_scale } => {
-              platform_events.set_window_size(size.width as f32, size.height as f32);
-              platform_events.set_display_scale(*display_scale);
-              platform_events.set_safe_area(*safe_area);
+              let geometry = alloy::WindowGeometry { size: *size, safe_area: *safe_area, display_scale: *display_scale };
+              note_window(&platform_events, geometry);
+              // A display's only: a stepped run is not replayed (see the
+              // engine build).
+              if stepped_fps.is_none() {
+                window_geometry.set(geometry);
+              }
             }
             // Move positions are recorded by the frame verb from the
             // resampler's samples; only the arrival-dispatched events pass
@@ -1705,9 +1723,26 @@ fn ui_thread(
       flux::gui::events::emit_launch(&engine.exec_handle(), launch.restored);
       flux::gui::events::emit_launch_link(&engine.exec_handle(), next_link.clone());
       // The current visibility, so an engine built while the app is hidden
-      // starts hidden (see window_visible).
+      // starts hidden, and on a display the window's geometry, so the app's
+      // first render reads the real window (see window_visible). Native
+      // layout takes the same geometry, so the first frame agrees with JS.
+      // Not on a stepped run: its hosts wait on alloy's own resize before
+      // the first frame (it is also when alloy publishes the run's surface
+      // size to the raster thread), and a test sets its own window after
+      // the build, which a replayed base size would have the first frame
+      // laid out at. Not while hidden either: the size is what core's
+      // first frame starts on, and a frame while hidden can block this
+      // thread until the return (a whole text atlas upload after an app
+      // switch is a blocking GPU call, and the GPU gate is closed while the
+      // app is in the background, see alloy's gpu_gate.rs); the size comes
+      // with alloy's own resize, as it did before the replay.
       let visible = window_visible_build.get();
       flux::gui::events::forward(&engine.exec_handle(), &AlloyEvent::Visibility { visible }, 0.0);
+      if stepped_fps.is_none() && visible {
+        let geometry = window_geometry_build.get();
+        note_window(&platform, geometry);
+        flux::gui::events::forward(&engine.exec_handle(), &geometry.resize_event(), 0.0);
+      }
       location_slot.set(None);
       policies_slot.set(None);
       engine_generation.fetch_add(1, Ordering::Relaxed);
@@ -2166,6 +2201,7 @@ fn start_with(
     display_name,
     stepped_fps,
     window_size: size,
+    first_geometry: app.window_geometry(),
     stats,
     dev_server,
     fonts,
@@ -2198,6 +2234,15 @@ fn start_with(
     return Err("the test file did not pass".to_string());
   }
   Ok(())
+}
+
+/// The window geometry native layout reads (the platform's window size,
+/// display scale and safe area): one place for the resize arm and the
+/// engine build's replay.
+fn note_window(platform: &PlatformContext, geometry: alloy::WindowGeometry) {
+  platform.set_window_size(geometry.size.width as f32, geometry.size.height as f32);
+  platform.set_display_scale(geometry.display_scale);
+  platform.set_safe_area(geometry.safe_area);
 }
 
 /// What every stepped engine gets beside the stepper: the window state a

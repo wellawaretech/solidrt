@@ -429,6 +429,15 @@ pub(super) fn opt_positive_f32(value: &PropValue, what: &str) -> Result<Option<f
   }
 }
 
+// A size where 0 is meaningful (a fontSize of 0 draws nothing, as CSS
+// font-size: 0): null resets, anything else must be a finite number >= 0.
+pub(super) fn opt_non_negative_f32(value: &PropValue, what: &str) -> Result<Option<f32>, String> {
+  match opt_f32(value, what)? {
+    Some(v) if !(v >= 0.0 && v.is_finite()) => Err(format!("{what} must be a non-negative number, got {v}")),
+    v => Ok(v),
+  }
+}
+
 pub(super) fn opt_radius(value: &PropValue, what: &str) -> Result<Option<[f32; 4]>, String> {
   if value.is_null() {
     return Ok(None);

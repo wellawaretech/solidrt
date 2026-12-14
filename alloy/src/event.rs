@@ -415,7 +415,27 @@ pub(crate) fn current_orientation_event(window: &Window) -> AlloyEvent {
 }
 
 pub(crate) fn current_resize_event(window: &Window) -> AlloyEvent {
-  resize_event(window.size_in_pixels(), window.display_scale(), window.safe_area())
+  current_geometry(window).resize_event()
+}
+
+pub(crate) fn current_geometry(window: &Window) -> WindowGeometry {
+  geometry(window.size_in_pixels(), window.display_scale(), window.safe_area())
+}
+
+/// The window's geometry as a resize reports it: the logical size, the safe
+/// area in logical points and the display scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowGeometry {
+  pub size: ISize,
+  pub safe_area: Rect,
+  pub display_scale: f32,
+}
+
+impl WindowGeometry {
+  /// The resize event that reports this geometry.
+  pub fn resize_event(self) -> AlloyEvent {
+    AlloyEvent::Resize { size: self.size, safe_area: self.safe_area, display_scale: self.display_scale }
+  }
 }
 
 // The logical size of a drawable of `pixel_size` physical pixels at
@@ -426,13 +446,13 @@ pub(crate) fn logical_size((w, h): (u32, u32), scale: f32) -> (u32, u32) {
   ((w as f32 / scale) as u32, (h as f32 / scale) as u32)
 }
 
-// The resize for a drawable of `pixel_size` physical pixels at `scale`: the
-// logical size is the pixel size over the scale, the safe area is already in
-// logical points. One place, so the event ore's pump reports and the one
-// read from the window here cannot disagree.
-fn resize_event(pixel_size: (u32, u32), scale: f32, r: ore::display::Rect) -> AlloyEvent {
+// The geometry of a drawable of `pixel_size` physical pixels at `scale`:
+// the logical size is the pixel size over the scale, the safe area is
+// already in logical points. One place, so the event ore's pump reports and
+// the one read from the window here cannot disagree.
+fn geometry(pixel_size: (u32, u32), scale: f32, r: ore::display::Rect) -> WindowGeometry {
   let (w, h) = logical_size(pixel_size, scale);
-  AlloyEvent::Resize {
+  WindowGeometry {
     size: ISize::new(w as i64, h as i64),
     safe_area: Rect::new(
       crate::renderer::Point::new(r.x as f32, r.y as f32),
@@ -497,7 +517,7 @@ impl From<PlatformEvent> for AlloyEvent {
         AlloyEvent::Key { down, key, code, modifiers, repeat }
       }
       PlatformEvent::Resize { pixel_size, display_scale, safe_area } => {
-        resize_event(pixel_size, display_scale, safe_area)
+        geometry(pixel_size, display_scale, safe_area).resize_event()
       }
       PlatformEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers } => {
         AlloyEvent::PointerMove { pointer_id, pointer_type, x, y, rel, modifiers }

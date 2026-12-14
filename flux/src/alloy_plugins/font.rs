@@ -364,8 +364,8 @@ fn prepare_text<'js>(
   let mut carets = false;
   if let Some(opts) = options.0 {
     if let Some(size) = opts.get::<_, Option<f32>>("fontSize")? {
-      if !(size > 0.0 && size.is_finite()) {
-        return Err(throw_str(&ctx, &format!("prepareText: fontSize must be a positive number, got {size}")));
+      if !(size >= 0.0 && size.is_finite()) {
+        return Err(throw_str(&ctx, &format!("prepareText: fontSize must be a non-negative number, got {size}")));
       }
       style.font_size = size;
     }

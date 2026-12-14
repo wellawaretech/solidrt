@@ -15,7 +15,7 @@ pub use words::{CaretStop, ShapedWord, WordCache};
 use crate::gpu::{GlyphQuad, RampGradient};
 use crate::renderer::prelude::*;
 use crate::renderer::{DisplayListBuilder, Point, Rect, Size, Texture};
-use crate::rendertree::text::glyphs::{split_phase, weight_value, Face, Hint, StyleKey};
+use crate::rendertree::text::glyphs::{split_phase, weight_value, Face, Hint, StyleKey, MAX_MASK_PPEM};
 use crate::rendertree::text::layout::{PlacedRun, Run, Wrap};
 use crate::rendertree::{
   base_style, grid, Bounded, BuildContext, Buildable, Damage, Element, ElementKind, Measurable, MeasureContext,
@@ -667,12 +667,15 @@ impl Text {
     };
     // A current record re-records its runs as they are: no cell lookup,
     // no ensure, no flush. Its cells' frame stamps, which the atlas's
-    // eviction reads, then go untouched; eviction happens only at the cap,
-    // and an eviction is a move, which refreshes every text, whose ensure
-    // re-inserts and stamps what it needs. A second eviction can take only
-    // cells no live text stamped again, so it settles within two frames
-    // and loops only when the live texts' cells exceed the cap (an
-    // overflow, failed as `Full` either way).
+    // eviction reads, then go untouched and age. At the cap a build's cell
+    // evicts the least recently stamped cells its frame has not used, only
+    // as many as it needs, and a current record's cells may be among them
+    // (as may those of a text later in this frame's paint order). An
+    // eviction is a move, which refreshes every text: the next frame each
+    // text's ensure stamps the cells it finds and re-makes the few that
+    // went. While the live texts' cells fit the cap that settles within two
+    // frames; when they exceed it (an overflow), the texts take turns in
+    // the atlas and re-make a share of their cells every frame.
     let (made, atlas_id) = if current {
       (None, ctx.platform.text_atlas_texture_id())
     } else {
@@ -925,7 +928,11 @@ impl Text {
   // its face; every bucket is ensured before any placement is read, so
   // the atlas may grow or evict under the text without moving a cell the
   // text has used, and the texture the flush leaves is the one the
-  // placements are into (see TextAtlas).
+  // placements are into (see TextAtlas). A run whose device size is 0
+  // draws nothing (as CSS font-size: 0). A run above `MAX_MASK_PPEM`
+  // draws cells made at that size, unhinted at phase 0, stretched to its
+  // own at float positions: the glyph program samples them linearly, as it
+  // does a text under a moving scale.
   #[allow(clippy::too_many_arguments)]
   fn glyph_quads(
     &self,
@@ -955,13 +962,15 @@ impl Text {
     // ASCII.
     let warm = native;
     // A glyph's quad before its placement is known: its cell key, where
-    // the quad goes (its pixel x and baseline y) and which group it joins.
+    // the quad goes (its pixel x and baseline y; for a stretched cell its
+    // exact x and the stretch, cell to device) and which group it joins.
     struct Slot {
       style: StyleKey,
       phase: u8,
       id: u16,
       px: i32,
       baseline: f32,
+      stretch: Option<(f32, f32)>,
       group: usize,
     }
     let mut slots: Vec<Slot> = Vec::new();
@@ -980,6 +989,12 @@ impl Text {
     let mut groups: Vec<Group> = Vec::new();
     for run in line_runs {
       let style = &styles[run.style];
+      let ppem = style.font_size * scale;
+      if ppem <= 0.0 {
+        continue;
+      }
+      // Above the mask cap: the cap's cells, stretched by `k`.
+      let capped = (ppem > MAX_MASK_PPEM).then(|| ppem / MAX_MASK_PPEM);
       let Some(word) = words.get_or_shape(&fonts, &run.text, style, Fallback::Registered) else { continue };
       let primary = fonts.resolve(&style.font_family);
       let weight = weight_value(style.font_weight);
@@ -1000,11 +1015,21 @@ impl Text {
       let baseline = (run.y + word.metrics.ascent - box_origin.y) * scale;
       for g in &word.glyphs.glyphs {
         let x = x0 + g.x * scale;
-        // A fully hinted cell has its stems on whole pixels: one phase, the
-        // quad at the nearest pixel.
-        let (px, phase) = if hint == Hint::Full { (x.round() as i32, 0) } else { split_phase(x) };
-        let key = StyleKey::new(g.face, style.font_size * scale, weight, style.font_stretch, italic, darken_em, hint);
-        let warm_face = warm && primary == Some(g.face);
+        let (px, phase, key, stretch) = match capped {
+          Some(k) => {
+            let key = StyleKey::new(g.face, MAX_MASK_PPEM, weight, style.font_stretch, italic, darken_em, Hint::Off);
+            (0, 0, key, Some((x, k)))
+          }
+          None => {
+            // A fully hinted cell has its stems on whole pixels: one phase,
+            // the quad at the nearest pixel.
+            let (px, phase) = if hint == Hint::Full { (x.round() as i32, 0) } else { split_phase(x) };
+            (px, phase, StyleKey::new(g.face, ppem, weight, style.font_stretch, italic, darken_em, hint), None)
+          }
+        };
+        // A stretched style is the text's own size, not one other texts
+        // share: not warmed.
+        let warm_face = warm && capped.is_none() && primary == Some(g.face);
         match buckets.iter_mut().find(|(k, p, _, _)| *k == key && *p == phase) {
           Some(bucket) => {
             bucket.2.push(g.id);
@@ -1012,7 +1037,7 @@ impl Text {
           }
           None => buckets.push((key, phase, vec![g.id], warm_face)),
         }
-        slots.push(Slot { style: key, phase, id: g.id, px, baseline: baseline + g.y * scale, group });
+        slots.push(Slot { style: key, phase, id: g.id, px, baseline: baseline + g.y * scale, stretch, group });
       }
     }
     for (key, phase, ids, warm_face) in &buckets {
@@ -1024,15 +1049,15 @@ impl Text {
       if p.width == 0 {
         continue;
       }
-      groups[slot.group].quads.push(GlyphQuad {
-        dst: [
-          (slot.px + p.left) as f32,
-          (slot.baseline.round() as i32 - p.top) as f32,
-          p.width as f32,
-          p.height as f32,
-        ],
-        src: [p.x as f32, p.y as f32, p.width as f32, p.height as f32],
-      });
+      let dst = match slot.stretch {
+        Some((x, k)) => {
+          [x + p.left as f32 * k, slot.baseline - p.top as f32 * k, p.width as f32 * k, p.height as f32 * k]
+        }
+        None => {
+          [(slot.px + p.left) as f32, (slot.baseline.round() as i32 - p.top) as f32, p.width as f32, p.height as f32]
+        }
+      };
+      groups[slot.group].quads.push(GlyphQuad { dst, src: [p.x as f32, p.y as f32, p.width as f32, p.height as f32] });
     }
     // A group with no quads (blank glyphs only) draws nothing and is not
     // kept.

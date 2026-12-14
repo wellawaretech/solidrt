@@ -46,6 +46,16 @@
 // stamped on every use so a full atlas evicts what nobody drew lately; an
 // eviction also forgets that the style was warmed, so its next first sight
 // warms it again.
+//
+// What the frame needs wins over what it does not: a build's cell that does
+// not fit at the cap, even after the cells nobody drew lately went, evicts
+// the least recently used cells the current frame has not used, only until
+// it fits (`AtlasPacker::insert_now`). Only a frame whose own glyphs exceed
+// the cap (or a single cell larger than the atlas) misses some, and a miss is
+// not remembered (`failed` holds only what the rasterizer could not make):
+// the next build asks again. A cell is never made above `MAX_MASK_PPEM`;
+// a larger text draws its cells from that size, stretched (the build's
+// glyph_quads), so one style's room is bounded however large the text is.
 use super::atlas::{create_texture, flush_texture, AtlasPacker, CellPlacement, InsertOutcome};
 use super::cells::{Cell, CellKind, CellRequest, Hint, Rasterizer};
 use super::fonts::{Face, FaceId, FontSet};
@@ -60,6 +70,15 @@ use std::sync::Arc;
 /// Subpixel phases per glyph along x: a cell per third of a pixel, the
 /// spike's choice (Skia positions at quarters).
 pub const PHASES: u8 = 3;
+/// The largest device pixels per em a mask cell is made at: a text above
+/// it draws cells made at this size, stretched to its own, so it is soft at
+/// large sizes (okf/backlog/text-zoom-distance-field.md has the sharp
+/// path). Bounds the room one style takes in the atlas, and keeps a cell far
+/// below the smallest atlas side a device allows (GLES 3.0 guarantees
+/// 2048). Skia's atlas takes glyphs up to the same size and draws larger
+/// ones as paths instead. An internal ceiling of the atlas, not a policy an
+/// app reasons about.
+pub const MAX_MASK_PPEM: f32 = 256.0;
 /// Frames a cell may go unused before a full atlas evicts it: two seconds
 /// at 60 Hz, so a screen that comes right back keeps its cells.
 const EVICT_AFTER_FRAMES: u64 = 120;
@@ -214,8 +233,9 @@ pub struct TextAtlas {
   // Cells queued in a warm job and not landed yet: a warm-up does not
   // queue them again; a build still makes them when it needs them.
   pending: HashSet<CellKey>,
-  // Cells the rasterizer could not make, or the atlas could not place at
-  // its cap: not asked for again until a font reset.
+  // Cells the rasterizer could not make: not asked for again until a font
+  // reset. A cell the atlas could not place is not among them; a refusal
+  // at the cap is not remembered.
   failed: HashSet<CellKey>,
   // Whether the cap was reported; once is enough for a read of the log.
   full_logged: bool,
@@ -288,15 +308,13 @@ impl TextAtlas {
     self.frame += 1;
     self.packer.begin_frame(self.frame);
     for request in std::mem::take(&mut self.warm_requests) {
-      let key = StyleKey::new(
-        request.face,
-        request.size * display_scale,
-        request.weight,
-        request.stretch,
-        request.italic,
-        darken_em,
-        hint,
-      );
+      // A size of 0 draws nothing, and a size above the mask cap draws
+      // stretched cells, not cells of its own: neither is warmed.
+      let ppem = request.size * display_scale;
+      if !(ppem > 0.0 && ppem <= MAX_MASK_PPEM) {
+        continue;
+      }
+      let key = StyleKey::new(request.face, ppem, request.weight, request.stretch, request.italic, darken_em, hint);
       if !self.warmed.contains(&key) {
         self.warm(fonts, key);
       }
@@ -372,8 +390,9 @@ impl TextAtlas {
   /// sight: a text passes it for an untransformed text, whose style every
   /// other text of that size shares, and not for one under a scaling
   /// transform, whose ppem is its own. Returns how many of `glyphs` have
-  /// no cell even so (the rasterizer made nothing, or the atlas is at its
-  /// cap): drawn as nothing at their advance.
+  /// no cell even so (the rasterizer made nothing, or the frame's own
+  /// cells fill the atlas at its cap): drawn as nothing at their advance.
+  /// A cell the atlas could not place is asked for again at the next call.
   pub fn ensure(&mut self, fonts: &FontSet, style: StyleKey, phase: u8, glyphs: &[u16], warm: bool) -> usize {
     let Some(face) = fonts.face(style.face) else {
       return glyphs.len();
@@ -389,15 +408,13 @@ impl TextAtlas {
     if !misses.is_empty() {
       let request = request(face, style, phase, misses.clone());
       let made = self.rasterizer.rasterize(face.bytes(), face.styles(), &request).unwrap_or_default();
+      let made_ids: HashSet<u16> = made.iter().map(|cell| cell.key).collect();
       for cell in made {
         let key = CellKey { style, phase, glyph: cell.key };
-        self.insert(cell.with_key(key));
+        self.insert(cell.with_key(key), true);
       }
-      for &glyph in &misses {
-        let key = CellKey { style, phase, glyph };
-        if self.packer.placement(key).is_none() {
-          self.failed.insert(key);
-        }
+      for &glyph in misses.iter().filter(|glyph| !made_ids.contains(glyph)) {
+        self.failed.insert(CellKey { style, phase, glyph });
       }
     }
     self.warm_once(fonts, style, warm);
@@ -460,7 +477,7 @@ impl TextAtlas {
       for cell in batch.cells {
         let key = CellKey { style, phase, glyph: cell.key };
         self.pending.remove(&key);
-        self.insert(cell.with_key(key));
+        self.insert(cell.with_key(key), false);
       }
       for glyph in batch.failed {
         let key = CellKey { style, phase, glyph };
@@ -547,24 +564,24 @@ impl TextAtlas {
   // screen at rest lets go of the texture they were drawn against. A
   // growth or an eviction always repacks, also when the cell still does
   // not fit (the packer answers `Full { moved: true }` then), so it is a
-  // move too. A cell the
-  // atlas cannot place at its cap is failed (not asked for again) and the
-  // cap reported once. A key already present is a touch.
-  fn insert(&mut self, cell: Cell<CellKey>) {
-    let key = cell.key;
-    let outcome = self.packer.insert(cell);
+  // move too. A cell the frame `needed` (a build's) may evict the least
+  // recently used cells the frame has not used, until it fits
+  // (`insert_now`); a warm cell only what nobody drew lately. A cell that
+  // does not fit stays out, asked for again at its next use, and a build's
+  // is reported once. A key already present is a touch.
+  fn insert(&mut self, cell: Cell<CellKey>, needed: bool) {
+    let outcome = if needed { self.packer.insert_now(cell) } else { self.packer.insert(cell) };
     let evicted = self.forget_evicted();
     if outcome.moved() || evicted {
       self.generation += 1;
       self.frame_request.store(true, Ordering::Relaxed);
     }
-    if matches!(outcome, InsertOutcome::Full { .. }) {
-      self.failed.insert(key);
-      if !self.full_logged {
-        let (width, height) = self.packer.size();
-        log::warn!("[text] the text atlas is full at {width}x{height} texels: glyphs nobody drew lately were evicted and the rest do not fit, so some glyphs will be missing");
-        self.full_logged = true;
-      }
+    // A warm cell that does not fit misses nothing: a build makes it when
+    // it needs it.
+    if needed && matches!(outcome, InsertOutcome::Full { .. }) && !self.full_logged {
+      let (width, height) = self.packer.size();
+      log::warn!("[text] the text atlas is full at {width}x{height} texels: the glyphs of one frame do not fit in it, or a glyph is larger than it, so some glyphs will be missing");
+      self.full_logged = true;
     }
   }
 

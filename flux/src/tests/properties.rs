@@ -1325,14 +1325,16 @@ fn window_size_rejects_a_missing_field_and_a_non_map() {
 }
 
 #[test]
-fn font_size_must_be_positive() {
-  // A zero or negative size draws nothing; throw like fontStretch, on the
-  // paragraph and on a span (measureText/prepareText decode through the same).
+fn font_size_must_be_non_negative() {
+  // 0 draws nothing (as CSS font-size: 0); a negative or non-finite size
+  // throws, on the paragraph and on a span (measureText/prepareText decode
+  // through the same).
   for kind in ["text", "span"] {
-    for bad in [0.0, -4.0] {
-      let err = apply(kind, "fontSize", num(bad)).unwrap_err();
-      assert_eq!(err, format!("fontSize must be positive, got {bad}"), "{kind}");
+    for bad in [-4.0, f64::NAN, f64::INFINITY] {
+      let err = apply(kind, "fontSize", num(bad)).expect_err("a bad size throws");
+      assert_eq!(err, format!("fontSize must be a non-negative number, got {bad}"), "{kind}");
     }
+    assert!(apply(kind, "fontSize", num(0.0)).is_ok(), "{kind}");
     assert!(apply(kind, "fontSize", num(12.0)).is_ok(), "{kind}");
     assert!(apply(kind, "fontSize", PropValue::Null).is_ok(), "{kind}");
   }

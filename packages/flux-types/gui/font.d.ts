@@ -42,6 +42,8 @@ declare module "flux:font" {
    * throws at {@link createFont} where a `<text>` would fall back to sans.
    * `fontSize` is the size a "mask" atlas is made at and the default size
    * {@link prepareText} shapes at; an "msdf" atlas is size-independent.
+   * A "mask" atlas needs a positive cell size (its `size` option, else
+   * this `fontSize`): {@link createFont} throws at 0.
    */
   type FontFace = {
     fontFamily?: "sans" | "serif" | "mono" | (string & {})
@@ -177,7 +179,7 @@ declare module "flux:font" {
 
   /** Options for {@link prepareText} over a font. */
   type FontPrepareOptions = {
-    /** Pixels per em to shape at; default the face's `fontSize`. */
+    /** Pixels per em to shape at; default the face's `fontSize`. 0 shapes to nothing; a negative or non-finite size throws. */
     fontSize?: number
     /** Line height multiplier; default the face's. */
     lineHeight?: number

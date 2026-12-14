@@ -45,7 +45,7 @@ pub use context::{
   CaptureDone, CaptureInfo, Context, EmitterWrite, Overlay, PaintShaderEntry, PaintShaderRegistry, WindowTap,
   YuvFrameSink,
 };
-pub use event::{AlloyCommand, AlloyEvent, Arrival, EventSender};
+pub use event::{AlloyCommand, AlloyEvent, Arrival, EventSender, WindowGeometry};
 pub use gl::TapRect;
 pub use gpu::{
   check_cube_faces, mip_levels, mip_size, DrawListFacts, GpuBufferLayoutInfo, GpuResources, LostContent, SamplerFilter,

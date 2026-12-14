@@ -15,6 +15,7 @@ declare module "flux:rendertree" {
   /** Font options for {@link measureText} and {@link prepareText}. */
   export interface MeasureTextOptions {
     fontFamily?: "sans" | "serif" | "mono" | (string & {})
+    /** Pixels per em. 0 measures as nothing (no advance, no line height); a negative or non-finite size throws. */
     fontSize?: number
     fontStyle?: "normal" | "italic"
     fontWeight?: 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900
@@ -43,6 +44,7 @@ declare module "flux:rendertree" {
     start: number
     end: number
     fontFamily?: "sans" | "serif" | "mono" | (string & {})
+    /** Pixels per em. 0 measures as nothing; a negative or non-finite size throws. */
     fontSize?: number
     fontStyle?: "normal" | "italic"
     fontWeight?: 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900

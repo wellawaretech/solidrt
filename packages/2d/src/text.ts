@@ -30,7 +30,7 @@ import type { GlyphPlacement, TextAlign, TextAnchor, TextAnchorY, TextLayout } f
  * what `setText` changes (re-laying the run out). */
 export type TextStyle = {
   text: string
-  /** Pixels per em, layer pixels; default the font's `fontSize`. */
+  /** Pixels per em, layer pixels; default the font's `fontSize`. 0 draws nothing; a negative or non-finite size (NaN, Infinity) throws. */
   fontSize?: number
   /** Baseline to baseline in layer pixels; default each line's own box. */
   lineHeight?: number
@@ -264,14 +264,15 @@ function place(run: RunState): void {
   let used = 0
   for (let p of placements) {
     let glyph = font.glyph(p.face, p.id)
-    if (glyph === null) {
+    // A run at fontSize 0 draws nothing, so it asks for no cell.
+    if (glyph === null && scale > 0) {
       ;(run._pending[p.face] ??= new Set()).add(p.id)
       missing.push([p.face, p.id])
     }
-    // A glyph with no cell yet, or an empty one (a space), draws nothing:
-    // its sprite stays hidden at a point, so a landing cell re-frames in
-    // place.
-    let drawn = glyph !== null && glyph.width > 0 && glyph.height > 0
+    // A glyph with no cell yet, or an empty one (a space), or any glyph at
+    // fontSize 0, draws nothing: its sprite stays hidden at a point, so a
+    // landing cell re-frames in place.
+    let drawn = scale > 0 && glyph !== null && glyph.width > 0 && glyph.height > 0
     let w = drawn ? glyph!.width * scale : 0
     let h = drawn ? glyph!.height * scale : 0
     let fields = {
@@ -325,8 +326,8 @@ function hold(run: RunState): void {
 
 function checkStyle(style: TextStyle): void {
   if (typeof style.text !== "string") throw new Error(`text: text must be a string, got ${typeof style.text}`)
-  if (style.fontSize !== undefined && !(style.fontSize > 0 && Number.isFinite(style.fontSize))) {
-    throw new Error(`text: fontSize must be a positive number, got ${style.fontSize}`)
+  if (style.fontSize !== undefined && !(style.fontSize >= 0 && Number.isFinite(style.fontSize))) {
+    throw new Error(`text: fontSize must be a non-negative number, got ${style.fontSize}`)
   }
   if (style.outline != null) {
     let { color, width } = style.outline

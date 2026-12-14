@@ -1121,6 +1121,15 @@ Shaped, not started.
   pattern, Windows and macOS through wry), Linux on Wayland has no plane and
   needs either "unavailable" or a WPE texture lane, and the use case decides
   the scope.
+- **[Give a new engine every window fact before its entry runs](backlog/window-facts-at-first-render.md)** [2026-12-14]
+  On a display the window's size reaches a new engine before its entry
+  evaluates (a replay queued at the build), but the other init facts (refresh
+  rate, theme, input devices, orientation, gamepads, pointer lock, cadence
+  hold) still arrive through alloy's EmitInitEvents answer, which loses the
+  race to the entry, so the first render reads their defaults. A stepped run
+  (a test, a render) has no replay at all. Several core readers of sticky
+  facts still write the replay into a fresh signal, so their first read
+  outside a flush reads the default even when the fact is there.
 - **[Dev-tooling storage in XDG base directories instead of one home dotdir](backlog/xdg-storage-layout.md)** [2026-08-13]
   Dev state lives in ~/.solidrt/ (servers/<port>/, clients/client<M>/), chosen
   2026-08-13 for one rule on every platform. XDG splits by purpose instead -

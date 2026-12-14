@@ -302,6 +302,30 @@ test("addText refuses a layer that does not declare the font's atlas", async app
   })
 })
 
+test("a run at fontSize 0 draws nothing and asks for no cell; a negative size throws", async app => {
+  let { view, run, layer } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "text-zero" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 8, label: "text-zero" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-zero" })
+    let run = addText(layer, { font, text: "HI", x: 8, y: 8, fontSize: 0 })
+    return { font, layer, view, run, texture: view.texture }
+  })
+  await app.settle()
+  await app.frame()
+  // Laid out as nothing: no extent, every sprite hidden, no ink.
+  expect(run.width).toBe(0)
+  expect(run.sprites.every(s => !s._visible)).toBe(true)
+  expect(run._pending.length).toBe(0)
+  expect(inkIn(view.texture, 0, 0, SIZE, SIZE)).toBe(0)
+  // Back to a size: the glyphs draw.
+  setText(run, { fontSize: FONT_PX })
+  await app.settle()
+  await app.frame()
+  expect(run.sprites.every(s => s._visible)).toBe(true)
+  expect(() => setText(run, { fontSize: -1 })).toThrow("text: fontSize must be a non-negative number, got -1")
+  expect(() => addText(layer, { font: run.font, text: "x", fontSize: Number.NaN })).toThrow("text: fontSize must be a non-negative number")
+})
+
 // The msdf run draws the face at this multiple of its size, where a mask
 // would resample.
 const MSDF_SCALE = 2

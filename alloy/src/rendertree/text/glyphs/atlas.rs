@@ -17,8 +17,13 @@
 // atlas is otherwise full. Growth doubles the smaller side up to
 // `max_side`; at the cap the atlas evicts, and only when nothing can go is
 // it full: `insert` says so and the glyph stays missing, which a consumer
-// draws as nothing at the right advance. Every placement moves on a
-// growth or a repack, so the outcome names it; an owner that hands
+// draws as nothing at the right advance. `insert` evicts what went unused
+// for the owner's `evict_after` frames; `insert_now`, for a cell the
+// current frame needs, then also the least recently used cells the
+// current frame has not used, oldest first and only until the cell fits,
+// so it is full only when the frame's own cells fill the cap. A full
+// answer is not remembered: the owner may ask again. Every placement moves
+// on a growth or a repack, so the outcome names it; an owner that hands
 // placements out over a frame adds cells with `insert_in_place`, which
 // never repacks, and keeps what did not fit for an `insert` at its next
 // frame start, when nobody holds a placement.
@@ -350,24 +355,32 @@ impl<K: CellKey> AtlasPacker<K> {
   /// `InsertOutcome`). A key already present is a no-op (`Placed`, and the
   /// cell counts as used now).
   pub fn insert(&mut self, cell: Cell<K>) -> InsertOutcome {
-    if self.touch(cell.key) {
-      return InsertOutcome::Placed;
+    match self.insert_or_return(cell) {
+      Ok(outcome) => outcome,
+      Err((_, moved)) => InsertOutcome::Full { moved },
     }
-    if self.place(&cell) {
-      self.sources.insert(cell.key, cell);
-      return InsertOutcome::Placed;
-    }
-    // Grow until it fits or the cap is reached, repacking what is there.
-    let mut moved = false;
-    while self.grow() {
-      moved = true;
-      if self.place(&cell) {
-        self.sources.insert(cell.key, cell);
-        return InsertOutcome::Moved;
+  }
+
+  /// Add a cell the current frame needs: as `insert`, and when that leaves
+  /// it out at the cap, also evict the least recently used cells that the
+  /// current frame has not used and nobody holds, oldest first and only
+  /// until the cell fits, then repack and place it. Full only when the
+  /// frame's own cells (and the held ones) fill the atlas. Safe for the
+  /// reason any eviction is: it repacks, which is a move (see
+  /// `InsertOutcome`), and the cells the frame used, whose placements it may
+  /// have handed out, stay.
+  pub fn insert_now(&mut self, cell: Cell<K>) -> InsertOutcome {
+    let (cell, mut moved) = match self.insert_or_return(cell) {
+      Ok(outcome) => return outcome,
+      Err(refused) => refused,
+    };
+    // A repack packs tighter than the allocator the room was freed in, so
+    // the cell fits after one as a rule; another round covers the
+    // exception.
+    loop {
+      if self.evict_lru_for(&cell) == 0 {
+        return InsertOutcome::Full { moved };
       }
-    }
-    // At the cap: let go of what the owner stopped using, repack, retry.
-    if self.evict() > 0 {
       self.repack();
       moved = true;
       if self.place(&cell) {
@@ -375,7 +388,91 @@ impl<K: CellKey> AtlasPacker<K> {
         return InsertOutcome::Moved;
       }
     }
-    InsertOutcome::Full { moved }
+  }
+
+  // Free the least recently used cells the current frame has not used and
+  // nobody holds, oldest first (the key breaks ties, for a deterministic
+  // choice), until `cell` fits: a trial allocation succeeds in the freed
+  // room, or the freed room is as large as the cell's (fragmentation may
+  // hide it until the repack); how many went. Blank cells hold no space and
+  // stay. The caller repacks: a freed cell's texels are not zero on the GPU
+  // (see the module header).
+  fn evict_lru_for(&mut self, cell: &Cell<K>) -> usize {
+    let mut candidates: Vec<(u64, String, K)> = self
+      .cells
+      .iter()
+      .filter(|(key, slot)| slot.alloc.is_some() && slot.last_used < self.frame && !self.holds.contains_key(key))
+      .map(|(key, slot)| (slot.last_used, format!("{key:?}"), *key))
+      .collect();
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let (w, h) = self.padded(cell);
+    let needed = w as u64 * h as u64;
+    let mut freed = 0u64;
+    let mut taken = Vec::new();
+    for (_, _, key) in candidates {
+      if let Some(source) = self.sources.remove(&key) {
+        let (sw, sh) = self.padded(&source);
+        freed += sw as u64 * sh as u64;
+      }
+      if let Some(Slot { alloc: Some(id), .. }) = self.cells.remove(&key) {
+        self.allocator.deallocate(id);
+      }
+      taken.push(key);
+      if freed >= needed {
+        break;
+      }
+      if let Some(trial) = self.allocator.allocate(size2(w as i32, h as i32)) {
+        self.allocator.deallocate(trial.id);
+        break;
+      }
+    }
+    let count = taken.len();
+    self.evicted.extend(taken);
+    count
+  }
+
+  // `insert`, handing a cell that does not fit back with whether a growth
+  // or an eviction repacked on the way.
+  fn insert_or_return(&mut self, cell: Cell<K>) -> Result<InsertOutcome, (Cell<K>, bool)> {
+    if self.touch(cell.key) {
+      return Ok(InsertOutcome::Placed);
+    }
+    if self.place(&cell) {
+      self.sources.insert(cell.key, cell);
+      return Ok(InsertOutcome::Placed);
+    }
+    // Grow until it fits or the cap is reached, repacking what is there.
+    let mut moved = false;
+    while self.grow() {
+      moved = true;
+      if self.place(&cell) {
+        self.sources.insert(cell.key, cell);
+        return Ok(InsertOutcome::Moved);
+      }
+    }
+    // At the cap: let go of what the owner stopped using, repack, retry.
+    match self.evict_and_place(cell, self.frame.checked_sub(self.evict_after)) {
+      Ok(()) => Ok(InsertOutcome::Moved),
+      Err((cell, evicted)) => Err((cell, moved || evicted)),
+    }
+  }
+
+  // Evict what was last used before `cutoff` (None evicts nothing), and
+  // when anything went, repack and place `cell`. Err hands the cell back
+  // with whether an eviction repacked on the way.
+  fn evict_and_place(&mut self, cell: Cell<K>, cutoff: Option<u64>) -> Result<(), (Cell<K>, bool)> {
+    let Some(cutoff) = cutoff else {
+      return Err((cell, false));
+    };
+    if self.evict(cutoff) == 0 {
+      return Err((cell, false));
+    }
+    self.repack();
+    if self.place(&cell) {
+      self.sources.insert(cell.key, cell);
+      return Ok(());
+    }
+    Err((cell, true))
   }
 
   /// What changed since the last call, None when nothing did.
@@ -399,11 +496,8 @@ impl<K: CellKey> AtlasPacker<K> {
       self.cells.insert(cell.key, Slot { placement, alloc: None, last_used: self.frame });
       return true;
     }
-    let padding = match self.kind {
-      CellKind::Mask { .. } => MASK_PADDING,
-      CellKind::Msdf { .. } => 0,
-    };
-    let (w, h) = (cell.width + 2 * padding, cell.height + 2 * padding);
+    let padding = self.padding();
+    let (w, h) = self.padded(cell);
     let Some(alloc) = self.allocator.allocate(size2(w as i32, h as i32)) else {
       return false;
     };
@@ -424,6 +518,20 @@ impl<K: CellKey> AtlasPacker<K> {
     true
   }
 
+  // Transparent texels around a cell of this atlas's kind.
+  fn padding(&self) -> u32 {
+    match self.kind {
+      CellKind::Mask { .. } => MASK_PADDING,
+      CellKind::Msdf { .. } => 0,
+    }
+  }
+
+  // The room a cell takes in the allocator: its size with the padding.
+  fn padded(&self, cell: &Cell<K>) -> (u32, u32) {
+    let padding = self.padding();
+    (cell.width + 2 * padding, cell.height + 2 * padding)
+  }
+
   // Double the smaller side (the square stays square) and repack every
   // cell. False at the cap.
   fn grow(&mut self) -> bool {
@@ -439,12 +547,9 @@ impl<K: CellKey> AtlasPacker<K> {
     true
   }
 
-  // Free every cell unused for longer than `evict_after` that nobody
-  // holds; how many went. Blank cells hold no space and stay.
-  fn evict(&mut self) -> usize {
-    let Some(cutoff) = self.frame.checked_sub(self.evict_after) else {
-      return 0;
-    };
+  // Free every cell last used before frame `cutoff` that nobody holds;
+  // how many went. Blank cells hold no space and stay.
+  fn evict(&mut self, cutoff: u64) -> usize {
     let stale: Vec<K> = self
       .cells
       .iter()

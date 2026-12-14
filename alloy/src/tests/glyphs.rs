@@ -494,6 +494,54 @@ fn packer_keeps_held_cells_through_eviction_and_repack() {
   assert!(packer.placement(EARLY).is_some());
 }
 
+// An eviction age no check below reaches: only `insert_now` evicts.
+const NEVER_STALE: u64 = 1000;
+
+// Cells a check inserts in its first frame, ahead of the round that fills
+// the square in a later frame: the oldest cells, one of them held.
+const OLD_CELLS: u16 = 4;
+
+#[test]
+fn packer_insert_now_evicts_the_least_recently_used_only_until_the_cell_fits() {
+  let mut packer = AtlasPacker::new(CellKind::Mask { ppem: 16.0 }, 512).with_eviction(NEVER_STALE);
+  packer.hold(0);
+  // Frame 1: a few old cells; frame 2: the rest of the square.
+  packer.begin_frame(1);
+  for glyph in 0..OLD_CELLS {
+    assert_eq!(packer.insert(solid(glyph, HOLD_CELL)), InsertOutcome::Placed);
+  }
+  let mut next = OLD_CELLS;
+  assert!(!fill_round(&mut packer, 2, &mut next), "a first fill only places");
+  let full = next;
+  // Frame 3 uses one of frame 2's cells. Nothing is past the eviction
+  // age, so a plain insert is refused and moves nothing.
+  packer.begin_frame(3);
+  assert!(packer.touch(OLD_CELLS + 1));
+  assert_eq!(packer.insert(solid(next, HOLD_CELL)), InsertOutcome::Full { moved: false });
+  // A cell the frame needs takes the room of one cell of the same size:
+  // the least recently used that is not held (glyph 1, glyph 0 is held),
+  // and nothing else.
+  assert_eq!(packer.insert_now(solid(next, HOLD_CELL)), InsertOutcome::Moved);
+  assert_eq!(packer.take_evicted(), vec![1]);
+  assert!(packer.placement(next).is_some());
+  for glyph in (0..full).filter(|&glyph| glyph != 1) {
+    assert!(packer.placement(glyph).is_some(), "glyph {glyph} stays");
+  }
+  // Within the frame, what it inserted stays: the frame's own cells, the
+  // one it touched and the held one are never taken, and a refusal is
+  // what the frame gets once only they are left.
+  let own = next;
+  loop {
+    next += 1;
+    assert!(next < EARLY, "a 512 square holds fewer than a thousand 100-texel cells");
+    if let InsertOutcome::Full { .. } = packer.insert_now(solid(next, HOLD_CELL)) {
+      break;
+    }
+  }
+  assert!((own..next).all(|key| packer.placement(key).is_some()), "the frame's own cells stay");
+  assert!(packer.placement(0).is_some() && packer.placement(OLD_CELLS + 1).is_some());
+}
+
 // The cap of the growth-without-fit check: one doubling of each side
 // past the initial 512.
 const GROW_CAP: u32 = 1024;
@@ -904,6 +952,76 @@ fn an_eviction_repack_moves_the_generation() {
   // The small cells are gone: an eviction took them.
   let gone = glyph_ids(&fonts, "a")[0];
   assert!(atlas.placement(small, 0, gone).is_none());
+}
+
+// The ppem of the atlas-filling checks: a few dozen of its cells fill a
+// 512 square.
+const FILL_PPEM: f32 = 240.0;
+
+#[test]
+fn a_frame_takes_the_room_of_cells_an_earlier_frame_used() {
+  let fonts = fonts(&[noto()]);
+  let mut atlas = TextAtlas::new(Arc::new(AtomicBool::new(false)));
+  atlas.set_side_cap(512);
+  atlas.set_texture_cap(512);
+  // Frame 1: style A fills the atlas (some of its glyphs do not fit).
+  atlas.begin_frame(&fonts, 1.0, 0.0, Hint::Off);
+  let a = style_key(FILL_PPEM);
+  let a_ids = glyph_ids(&fonts, "ABCDEFGHIJKLMNOP");
+  assert!(atlas.ensure(&fonts, a, 0, &a_ids, false) > 0, "style A overflows the square");
+  // Frame 2, long before A's cells are stale: style B, which A's cells
+  // left no room for, takes theirs, since this frame does not draw A.
+  atlas.begin_frame(&fonts, 1.0, 0.0, Hint::Off);
+  let b = style_key(FILL_PPEM + 1.0);
+  let b_ids = glyph_ids(&fonts, "QRSTUV");
+  assert_eq!(atlas.ensure(&fonts, b, 0, &b_ids, false), 0);
+  assert_eq!(atlas.size(), (512, 512));
+  for &id in &b_ids {
+    assert!(atlas.placement(b, 0, id).is_some(), "glyph {id} of style B");
+  }
+}
+
+#[test]
+fn a_glyph_the_full_atlas_refused_is_made_at_its_next_use() {
+  let fonts = fonts(&[noto()]);
+  let mut atlas = TextAtlas::new(Arc::new(AtomicBool::new(false)));
+  atlas.set_side_cap(512);
+  atlas.set_texture_cap(512);
+  // One frame whose own glyphs exceed the square: some miss.
+  atlas.begin_frame(&fonts, 1.0, 0.0, Hint::Off);
+  let style = style_key(FILL_PPEM);
+  let ids = glyph_ids(&fonts, "ABCDEFGHIJKLMNOP");
+  assert!(atlas.ensure(&fonts, style, 0, &ids, false) > 0, "one frame overflows the square");
+  let missing: Vec<u16> = ids.iter().copied().filter(|&id| atlas.placement(style, 0, id).is_none()).collect();
+  assert!(!missing.is_empty());
+  // The refusal is not remembered: the next frame that draws only those
+  // has them all.
+  atlas.begin_frame(&fonts, 1.0, 0.0, Hint::Off);
+  assert_eq!(atlas.ensure(&fonts, style, 0, &missing, false), 0);
+}
+
+// Frames an overflowing build repeats for: the atlas must have settled
+// in the first two.
+const SETTLE_FRAMES: usize = 4;
+
+#[test]
+fn an_overflow_settles_the_atlas_within_two_frames() {
+  let fonts = fonts(&[noto()]);
+  let mut atlas = TextAtlas::new(Arc::new(AtomicBool::new(false)));
+  atlas.set_side_cap(512);
+  atlas.set_texture_cap(512);
+  // The same build every frame, whose own glyphs exceed the square.
+  let style = style_key(FILL_PPEM);
+  let ids = glyph_ids(&fonts, "ABCDEFGHIJKLMNOP");
+  let mut generations = Vec::new();
+  for frame in 0..SETTLE_FRAMES {
+    atlas.begin_frame(&fonts, 1.0, 0.0, Hint::Off);
+    assert!(atlas.ensure(&fonts, style, 0, &ids, false) > 0, "frame {frame} overflows");
+    generations.push(atlas.generation());
+  }
+  // Past the first two frames the cells stand still: no move, so no text
+  // re-records and nothing is re-made but the refused glyphs.
+  assert!(generations[1..].iter().all(|&g| g == generations[1]), "{generations:?}");
 }
 
 #[test]

@@ -34,7 +34,17 @@ for small sizes, where hinting matters. The MSDF cells exist already for
 - A distance-field mode in the glyph program, kept minimal as stage 2
   taught on the Mali (one program, one branch, or two programs).
 - The size where "large" starts, and whether it is a tuning constant or
-  follows the atlas cell budget.
+  follows the atlas cell budget. Today "large" starts at `MAX_MASK_PPEM`
+  (256 device px per em, `text_atlas.rs`): above it a run draws the mask
+  cells made at that size, stretched, so one style's room in the atlas is
+  bounded and a text of any size keeps drawing. A stretched cell is soft:
+  everything above 256 device ppem is stretched, which on a 3x phone is
+  every text above about 85 logical px (a big clock is stretched 3 to 4
+  times). Skia's atlas has the same 256 bound but draws larger glyphs as
+  paths, never stretched. The options, cheapest first: a cap tied to the
+  atlas side (side / 8: 512 at a 4096 atlas, 256 at 2048), which halves
+  the stretch on a desktop GPU and costs nothing new; then the sharp path,
+  distance-field cells or outlines drawn as paths, above the cap.
 - The switch between the two kinds without a visible jump: the
   distance-field cell and the hinted mask differ in weight at small
   sizes, so a crossfade or a matched threshold is needed.

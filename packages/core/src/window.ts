@@ -387,14 +387,28 @@ let displayScaleAccessor: (() => number) | undefined
 function ensureResizeState() {
   if (sizeAccessor) return
   runWithOwner(null, () => {
-    let [size, setSize] = createSignal({ width: 0, height: 0 })
-    let [safe, setSafe] = createSignal<SafeArea>({ top: 0, left: 0, right: 0, bottom: 0 })
-    let [scale, setScale] = createSignal(1)
+    // The sticky replay inside on() (the window the engine started with) is
+    // taken as the signals' initial values, as ensureVisibilityState does,
+    // rather than written into fresh signals: such a write is not visible to
+    // a read in the same pass, so the first read would see 0 x 0. Later
+    // resizes go through the setters.
+    let initial: ResizeEvent | undefined
+    let apply: ((e: ResizeEvent) => void) | undefined
     on("resize", (e: ResizeEvent) => {
+      if (apply) apply(e)
+      else initial = e
+    })
+    // Read through a widened copy: TypeScript does not see the callback's
+    // assignment and would take `initial` for undefined here.
+    let first = initial as ResizeEvent | undefined
+    let [size, setSize] = createSignal(first ? { width: first.width, height: first.height } : { width: 0, height: 0 })
+    let [safe, setSafe] = createSignal<SafeArea>(first?.safeArea ?? { top: 0, left: 0, right: 0, bottom: 0 })
+    let [scale, setScale] = createSignal(first?.displayScale ?? 1)
+    apply = e => {
       setSize({ width: e.width, height: e.height })
       setSafe(e.safeArea)
       setScale(e.displayScale)
-    })
+    }
     sizeAccessor = size
     safeAreaAccessor = safe
     displayScaleAccessor = scale

@@ -1201,6 +1201,10 @@ export type TextOverflow = "clip" | "ellipsis" | (string & {})
  */
 export interface TextRunProps {
   fontFamily?: FontFamily
+  /**
+   * Logical px per em. 0 draws nothing (as CSS font-size: 0); a negative
+   * or non-finite size throws.
+   */
   fontSize?: number
   /**
    * Line height as a MULTIPLIER of fontSize, not pixels (the theme uses

@@ -62,7 +62,9 @@ pub use cells::{Cell, CellKind, CellRequest, Hint, Rasterizer, MSDF_BYTES_PER_TE
 pub use font_handle::{CellState, FaceRequest, Failure, FallbackChain, FontHandle, GlyphKey};
 pub use fonts::{family_names, weight_value, Face, FaceId, FontBytes, FontSet};
 pub use shape::{Fallback, PlacedGlyph, ShapeStyle, ShapedGlyphs};
-pub use text_atlas::{split_phase, CellKey, StyleKey, TextAtlas, TextRendering, WarmRequest, PHASES, WARM_CHUNK};
+pub use text_atlas::{
+  split_phase, CellKey, StyleKey, TextAtlas, TextRendering, WarmRequest, MAX_MASK_PPEM, PHASES, WARM_CHUNK,
+};
 // The text atlas's cell recipe, for the tests that pin a handle's cells to
 // a `<text>`'s.
 #[cfg(test)]

@@ -74,6 +74,12 @@ pub fn draw_underlines<'a>(
           _ => break,
         }
       }
+      // A run at fontSize 0 has no ink and a line of no thickness: nothing
+      // to draw.
+      if end <= start || underline.thickness <= 0.0 {
+        i = j;
+        continue;
+      }
       let rect = Rect::new(
         Point::new(origin.x + start, baseline + underline.offset),
         Size::new(end - start, underline.thickness),

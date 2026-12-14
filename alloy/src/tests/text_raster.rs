@@ -447,3 +447,186 @@ fn a_released_boundary_text_is_still_damaged_by_a_move() {
   assert_ne!(new, old);
   assert_eq!(glyph_names(&after), vec![new]);
 }
+
+// A font size whose device ppem at HIDPI (800) is far above the mask cap.
+const LARGE_FONT_SIZE: f32 = 400.0;
+// The atlas side the large-text check caps at: smaller than one cell at
+// the text's own ppem would be.
+const SMALL_ATLAS: u32 = 512;
+
+#[test]
+fn a_text_above_the_mask_cap_draws_stretched_cells() {
+  let mut stage = Stage::new();
+  stage.tree.delete_node(HOLDER, SECOND).expect("delete");
+  stage.platform.text_atlas().set_side_cap(SMALL_ATLAS);
+  stage.tree.edit(FIRST, |el| match &mut el.kind {
+    ElementKind::Text(text) => text.set_font_size(Some(LARGE_FONT_SIZE)),
+    _ => panic!("node {FIRST} is a text"),
+  });
+  let (dl, _) = stage.frame();
+  let draws: Vec<_> = placed(dl.ops()).into_iter().filter(|p| matches!(p.op, Op::DrawGlyphs { .. })).collect();
+  assert_eq!(draws.len(), 1, "one run");
+  let Op::DrawGlyphs { quads, .. } = draws[0].op else { unreachable!() };
+  assert_eq!(*quads, 5, "five letters, every one drawn");
+  let (width, height) = stage.platform.text_atlas().size();
+  assert!(width <= SMALL_ATLAS && height <= SMALL_ATLAS, "{width}x{height}");
+  // The run lies on the text's ink, a stretched cell's padding and AA
+  // fringe aside: the slop of a cell texel, stretched.
+  let stretch = LARGE_FONT_SIZE * HIDPI / text::glyphs::MAX_MASK_PPEM;
+  let slop = CELL_SLOP * stretch;
+  let run: Rect = draws[0].device_rect().expect("an upright run");
+  let ink = stage.text(FIRST).detached_bounds(Size::new(WINDOW_W, WINDOW_H));
+  let (left, right) = (ink.min_x() * HIDPI, ink.max_x() * HIDPI);
+  assert!(run.size.width > 0.0 && run.size.height > 0.0, "{run:?}");
+  assert!(run.min_x() >= left - slop && run.max_x() <= right + slop, "{run:?} vs {ink:?}");
+  assert!(run.min_y() >= -slop && run.max_y() <= ink.size.height * HIDPI + slop, "{run:?} vs {ink:?}");
+  // At its own size the text's cells would not fit the square at all: the
+  // run's ink is several atlas sides tall.
+  assert!(run.size.height > SMALL_ATLAS as f32, "{run:?}");
+}
+
+#[test]
+fn a_span_at_font_size_zero_draws_nothing_and_the_rest_draws() {
+  let mut stage = Stage::new();
+  let mut tree = RenderTree::new();
+  tree.create_node(ROOT, View::default().with_layout());
+  tree.create_node(FIRST, Text::default().with_layout());
+  let parts = [("Hello, ", None), ("hidden ", Some(0.0)), ("world", None)];
+  for (at, (text, font_size)) in parts.into_iter().enumerate() {
+    let mut span = Span { text: text.into(), ..Default::default() };
+    span.set_font_size(font_size);
+    let id = SECOND + at as u64;
+    tree.create_node(id, span.no_layout());
+    tree.insert_node(FIRST, id, None).expect("insert");
+  }
+  tree.insert_node(ROOT, FIRST, None).expect("insert");
+  tree.root = Some(ROOT);
+  size(&mut tree, ROOT, WINDOW_W, WINDOW_H);
+  stage.tree = tree;
+  let (dl, _) = stage.frame();
+  let ops = flat(dl.ops());
+  let quads: usize = ops.iter().map(|op| if let Op::DrawGlyphs { quads, .. } = op { *quads } else { 0 }).sum();
+  // "Hello," and "world": the zero-size span adds no quad.
+  assert_eq!(quads, 11, "{ops:?}");
+  // The run's style is warmed at its device size; a zero-size one never
+  // reaches the atlas.
+  use text::glyphs::{weight_value, Hint, StyleKey};
+  let platform = &stage.platform;
+  let style = Text::default().run_style();
+  let face = platform.glyphs().resolve(&style.font_family).expect("the default family");
+  let weight = weight_value(style.font_weight);
+  let darken = platform.text_darken_em();
+  let key = |ppem: f32| StyleKey::new(face, ppem, weight, style.font_stretch, false, darken, Hint::Off);
+  let atlas = platform.text_atlas();
+  assert!(atlas.is_warmed(key(style.font_size * HIDPI)), "the paragraph's style is warmed");
+  assert!(!atlas.is_warmed(key(0.0)), "a zero-size style reached the atlas");
+}
+
+// Set the first text's font size, and its underline.
+fn style_first(stage: &mut Stage, font_size: f32, underline: bool) {
+  stage.tree.edit(FIRST, |el| match &mut el.kind {
+    ElementKind::Text(text) => {
+      text.set_underline(Some(underline));
+      text.set_font_size(Some(font_size))
+    }
+    _ => panic!("node {FIRST} is a text"),
+  });
+}
+
+fn rect_draws(dl: &DisplayList) -> usize {
+  flat(dl.ops()).into_iter().filter(|op| matches!(op, Op::DrawRect { .. })).count()
+}
+
+#[test]
+fn an_underline_at_font_size_zero_draws_nothing() {
+  let mut stage = Stage::new();
+  stage.tree.delete_node(HOLDER, SECOND).expect("delete");
+  // At a size, the underline is one rect under the run.
+  style_first(&mut stage, text::DEFAULT_FONT_SIZE, true);
+  let (dl, _) = stage.frame();
+  assert_eq!(rect_draws(&dl), 1, "{:?}", flat(dl.ops()));
+  // At 0 the run has no ink and the line no thickness: no rect, no glyph.
+  style_first(&mut stage, 0.0, true);
+  let (dl, _) = stage.frame();
+  assert_eq!(rect_draws(&dl), 0, "{:?}", flat(dl.ops()));
+  assert!(runs(&dl).is_empty(), "a zero-size text drew glyphs");
+}
+
+// A stretched size and twice it: both draw the cap's cells, the second
+// stretched twice as far.
+const STRETCHED_SIZE: f32 = 300.0;
+const STRETCH_RATIO: f32 = 2.0;
+// A fractional shift of the text's box, logical px.
+const FRACTIONAL_SHIFT: f32 = 0.3;
+// A scale on the text's parent, and how far its device bounds may stray
+// from that ratio (the box origin snaps to a device pixel).
+const PARENT_SCALE: f32 = 1.5;
+const SCALE_SLACK: f32 = 0.02;
+// A box wide enough for the stretched word on one line, logical px.
+const WIDE_BOX: f32 = 4000.0;
+// Float noise on a stretched quad's coordinate, device px.
+const QUAD_EPS: f32 = 1e-2;
+
+// The quads of the frame's only glyph run, each relative to the first
+// quad's position: (x, y, w, h) and the cell it samples.
+fn relative_quads(dl: &DisplayList) -> Vec<([f32; 4], [f32; 4])> {
+  let runs = runs(dl);
+  assert_eq!(runs.len(), 1, "one run");
+  let first = runs[0][0].dst;
+  runs[0].iter().map(|q| ([q.dst[0] - first[0], q.dst[1] - first[1], q.dst[2], q.dst[3]], q.src)).collect()
+}
+
+fn close(a: [f32; 4], b: [f32; 4]) -> bool {
+  a.iter().zip(b).all(|(a, b)| (a - b).abs() < QUAD_EPS)
+}
+
+#[test]
+fn a_stretched_run_places_its_quads_in_proportion_anywhere() {
+  let mut stage = Stage::new();
+  stage.tree.delete_node(HOLDER, SECOND).expect("delete");
+  // Room for the word on one line at every size.
+  for id in [ROOT, HOLDER] {
+    size(&mut stage.tree, id, WIDE_BOX, WINDOW_H);
+  }
+  style_first(&mut stage, STRETCHED_SIZE, false);
+  let (dl, _) = stage.frame();
+  let base = relative_quads(&dl);
+  assert_eq!(base.len(), 5, "five letters");
+  let base_device =
+    placed(dl.ops()).into_iter().find_map(|p| p.device_rect().filter(|_| matches!(p.op, Op::DrawGlyphs { .. })));
+  let base_device = base_device.expect("an upright run");
+  // Twice the size: the same cells, every quad and every offset between
+  // them twice as large, at float positions (no snapping).
+  style_first(&mut stage, STRETCHED_SIZE * STRETCH_RATIO, false);
+  let (dl, _) = stage.frame();
+  let doubled = relative_quads(&dl);
+  for ((a, a_src), (b, b_src)) in base.iter().zip(&doubled) {
+    assert_eq!(a_src, b_src, "a stretched size samples the cap's cells");
+    assert!(close(a.map(|v| v * STRETCH_RATIO), *b), "{a:?} doubled is not {b:?}");
+  }
+  // A fractional shift of the box moves the run, not the quads within it.
+  style_first(&mut stage, STRETCHED_SIZE, false);
+  stage.tree.node_mut(HOLDER).style_mut().expect("laid-out node").padding.left = length(FRACTIONAL_SHIFT);
+  let (dl, _) = stage.frame();
+  let shifted = relative_quads(&dl);
+  for ((a, a_src), (b, b_src)) in base.iter().zip(&shifted) {
+    assert_eq!(a_src, b_src);
+    assert!(close(*a, *b), "{a:?} moved to {b:?} within the run");
+  }
+  // Under a scaling parent the run's device bounds scale with it.
+  stage.tree.node_mut(HOLDER).style_mut().expect("laid-out node").padding.left = length(0.0);
+  stage.tree.edit(HOLDER, |el| match &mut el.kind {
+    ElementKind::View(view) => view.set_scale(Some(PARENT_SCALE)),
+    _ => panic!("node {HOLDER} is a view"),
+  });
+  let (dl, _) = stage.frame();
+  let draws: Vec<_> = placed(dl.ops()).into_iter().filter(|p| matches!(p.op, Op::DrawGlyphs { .. })).collect();
+  assert_eq!(draws.len(), 1, "one run");
+  let Op::DrawGlyphs { quads, .. } = draws[0].op else { unreachable!() };
+  assert_eq!(*quads, 5, "five letters under the scale");
+  let scaled = draws[0].device_rect().expect("an upright run");
+  for (got, want) in [(scaled.size.width, base_device.size.width), (scaled.size.height, base_device.size.height)] {
+    let ratio = got / want;
+    assert!((ratio - PARENT_SCALE).abs() < SCALE_SLACK, "{scaled:?} over {base_device:?}: {ratio}");
+  }
+}

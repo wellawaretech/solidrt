@@ -230,6 +230,17 @@ impl App {
     self.resampler.clone()
   }
 
+  /// The window's geometry as it stands now, read on the main thread
+  /// before run(): on a display, what run()'s first resize reports. alloy's
+  /// own first resize reaches the embedder only through the event channel,
+  /// so an embedder seeds its first engine with this to have the real
+  /// window before the app's entry runs. Not the headless window of
+  /// stepped mode, whose size is the stepped loop's to tell (at
+  /// EmitInitEvents).
+  pub fn window_geometry(&self) -> crate::event::WindowGeometry {
+    crate::event::current_geometry(&self.window)
+  }
+
   /// Handle onto the user-input mute the run loop honors (see
   /// `user_input_muted`). Grab a clone before run() consumes the App.
   pub fn user_input_mute(&self) -> Arc<AtomicBool> {
