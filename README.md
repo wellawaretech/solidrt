@@ -8,12 +8,13 @@
 The Solid Runtime - a modern toolkit for building cross-platform applications with SolidJS.
 
 <p>
-  <a href="apps/player"><img src="images/player.jpg" width="100%" alt="The SolidRT client: installed apps, with The Third Dimension selected"></a>
+  <a href="apps/player"><img src="images/player.jpg" width="9.8%" alt="The SolidRT client on a phone: the installed apps"></a>
+  <a href="packages/3d/demos/src/the-third-dimension.tsx"><img src="images/the-third-dimension.jpg" width="38.7%" alt="The Third Dimension demo: one 3D scene in three views"></a>
 </p>
 <p>
-  <a href="packages/3d/demos/src/the-third-dimension.tsx"><img src="images/the-third-dimension.jpg" width="43.1%" alt="The Third Dimension demo: one 3D scene in three views"></a>
-  <img src="images/timer.jpg" width="10.9%" alt="The Timer demo on a phone: a kitchen timer dial set to 2 minutes">
-  <img src="images/live-mix.jpg" width="43.1%" alt="The Live Mix demo: a video and a camera feed, mixed and encoded live">
+  <img src="images/live-mix.jpg" width="38.7%" alt="The Live Mix demo: a video and a camera feed, mixed and encoded live">
+  <img src="images/solinux.jpg" width="9.8%" alt="The SoLinux demo on a phone: a Linux shell installing a package">
+<!--  <img src="images/timer.jpg" width="9.8%" alt="The Timer demo on a phone: a kitchen timer dial set to 2 minutes"> -->
 </p>
 <p><sub>Video in Live Mix: Tears of Steel (c) Blender Foundation, <a href="https://mango.blender.org">mango.blender.org</a>, under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub></p>
 
