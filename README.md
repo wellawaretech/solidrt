@@ -7,13 +7,21 @@
 
 The Solid Runtime - a modern toolkit for building cross-platform applications with SolidJS.
 
-[![The Third Dimension demo: one 3D scene in three views](images/the-third-dimension.jpg)](packages/3d/demos/src/the-third-dimension.tsx)
+<p>
+  <a href="apps/player"><img src="images/player.jpg" width="100%" alt="The SolidRT client: installed apps, with The Third Dimension selected"></a>
+</p>
+<p>
+  <a href="packages/3d/demos/src/the-third-dimension.tsx"><img src="images/the-third-dimension.jpg" width="43.1%" alt="The Third Dimension demo: one 3D scene in three views"></a>
+  <img src="images/timer.jpg" width="10.9%" alt="The Timer demo on a phone: a kitchen timer dial set to 2 minutes">
+  <img src="images/live-mix.jpg" width="43.1%" alt="The Live Mix demo: a video and a camera feed, mixed and encoded live">
+</p>
+<p><sub>Video in Live Mix: Tears of Steel (c) Blender Foundation, <a href="https://mango.blender.org">mango.blender.org</a>, under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub></p>
 
-What if you want to build an application that runs everywhere? The options thin out fast. React Native is primarily iOS and Android. Electron is desktop only, and ships a browser to get there. Flutter runs everywhere, but you write Dart and buy into Google's ecosystem to do it. Most of the remaining options hand rendering to the system webview, which is a browser again: a different one on every operating system, and a different one after the next OS update.
+SolidRT is a runtime for applications written in SolidJS. You write components in TypeScript, and SolidRT runs them as native applications on Linux, macOS, Windows and Android, with iOS on the way. Run a single application bundle on every platform, from desktops to budget Android tablets and TV boxes, on the same native runtime everywhere.
 
-Most frameworks that promise "everywhere" are a renderer with a UI library on top. SolidRT is the full package: one runtime, identical on every platform, with everything an application needs built in. Development is built for humans and agents working together: both see and drive the same live application, on every connected device at once, and a built-in test framework runs it headless, in CI as on your desk. On top of that come a themable set of standard components, 2D and 3D extensions in the same tree as the interface, and a runtime you can extend with native modules of your own.
+Everything an application needs is built in: HTTP, SQLite, files, subprocesses, peer-to-peer, WebAssembly, camera, microphone, audio and video, a themable set of standard components, and 2D and 3D in the same tree as the interface. When that is not enough, you extend the runtime with native Rust modules of your own.
 
-Not a webview, not a browser engine, and not a renderer waiting for you to fill in the rest. Write SolidJS, ship native applications. Runs today on Linux, macOS, Windows, and Android, with iOS on the way.
+Development is built for humans and agents working together. One dev server drives the live application on every connected device at once, agents see and control it over MCP, and a built-in test framework runs it headless, in CI as on your desk.
 
 The thinking behind it is written up in [HTML: New Beginnings](https://wellawaretech.com/blog/html-new-beginnings/).
 

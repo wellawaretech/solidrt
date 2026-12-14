@@ -3,7 +3,7 @@
   "type": "module",
   "private": true,
   "solidrt": {
-    "appId": "dev.solidrt.demos.3d",
+    "appId": "com.solidrt.demos.torus",
     "displayName": "The Third Dimension"
   }
 }
