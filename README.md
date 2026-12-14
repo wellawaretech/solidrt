@@ -13,7 +13,7 @@ What if you want to build an application that runs everywhere? The options thin 
 
 Most frameworks that promise "everywhere" are a renderer with a UI library on top. SolidRT is the full package: one runtime, identical on every platform, with everything an application needs built in. Development is built for humans and agents working together: both see and drive the same live application, on every connected device at once, and a built-in test framework runs it headless, in CI as on your desk. On top of that come a themable set of standard components, 2D and 3D extensions in the same tree as the interface, and a runtime you can extend with native modules of your own.
 
-Not a webview, not a browser engine, and not a renderer waiting for you to fill in the rest. Write SolidJS, ship native applications. Runs today on Linux, macOS, Windows, and Android.
+Not a webview, not a browser engine, and not a renderer waiting for you to fill in the rest. Write SolidJS, ship native applications. Runs today on Linux, macOS, Windows, and Android, with iOS on the way.
 
 The thinking behind it is written up in [HTML: New Beginnings](https://wellawaretech.com/blog/html-new-beginnings/).
 
@@ -41,7 +41,7 @@ For a connected Android device, `sol android` installs and launches the client f
 
 ## How it works
 
-**Alloy, the rendering and platform layer.** A Rust core that owns the render tree, so JavaScript describes what to draw and never touches the drawing itself. The render tree is SolidRT's own: layout (flexbox and grid), text layout, compositing with damage tracking and repaint boundaries, and hit testing, with GPU targets, camera and video frames, and 3D scenes as nodes in the same tree. anvil, SolidRT's own 2D renderer, draws the vector content, and the GPU is directly reachable, with vertex and fragment shaders as first-class citizens. One graphics contract runs everywhere: OpenGL ES 3.0, translated by ANGLE where a platform has no native GL. That keeps a single rendering path on every platform and reaches well down into older hardware, from budget Android tablets to Android TV boxes. SDL handles the platform: windowing, input, and the rest of the surface an application needs from the operating system.
+**Alloy, the rendering layer.** A Rust core that owns the render tree, so JavaScript describes what to draw and never touches the drawing itself. The render tree is SolidRT's own: layout (flexbox and grid), text layout, compositing with damage tracking and repaint boundaries, and hit testing, with GPU targets, camera and video frames, and 3D scenes as nodes in the same tree. anvil, SolidRT's own 2D renderer, draws the vector content, and the GPU is directly reachable, with vertex and fragment shaders as first-class citizens. One graphics contract runs everywhere: OpenGL ES 3.0, translated by ANGLE where a platform has no native GL. That keeps a single rendering path on every platform and reaches well down into older hardware, from budget Android tablets to Android TV boxes. Below it sits Ore, the OS layer and the one place that touches the platform: windowing, input, the GL surface, and every other facility an application needs from the operating system, through SDL where SDL reaches and native code where it stops.
 
 **Built for 2D and 3D, not just decorated with them.** A spatial core carries both, in the same tree as the interface. The 2D extension binds your atlases together and draws thousands of sprites in a single draw call. The 3D extension is a library in the spirit of Three.js, running directly on the GPU with no web platform in between: scene graphs, materials, cameras. Fragment and vertex shaders compile at runtime, from source, while your application is running. That makes it a foundation for real 3D work: visualization, simulation, modeling, anything where the scene is the application rather than an ornament on top of it.
 
@@ -49,7 +49,7 @@ For a connected Android device, `sol android` installs and launches the client f
 
 **Updates without a new binary.** An application is JavaScript and assets on a native runtime, so a new version is a download, not a new binary: no store round trip for every fix. Frameworks that compile your logic into the binary ship a new binary every time. Over-the-air delivery is on the roadmap; dev pushes already install versions the same way.
 
-**A runtime of your own.** The stock runtime is one call into Lattice, the crate that binds Alloy, Forge and Flux. When it is not enough, `sol init --runtime` puts a small cargo project beside your app that makes the same call with native Rust modules of your own, and `sol run`, `sol test`, `sol pack` and `sol android` pick it up from there.
+**A runtime of your own.** The stock runtime is one call into Lattice, the crate that binds Ore, Alloy, Forge and Flux. When it is not enough, `sol init --runtime` puts a small cargo project beside your app that makes the same call with native Rust modules of your own, and `sol run`, `sol test`, `sol pack` and `sol android` pick it up from there.
 
 **One dev server, every device at once.** Connect any client to your development server: an Android phone, a tablet, a TV, a Windows or macOS machine, a Raspberry Pi, or several windows at different sizes on your own desk. No simulators, no emulators, no platform-specific project setup. Agents reach all of them over MCP, so "why is this slow on that device" becomes a question you can hand off rather than one you chase.
 
@@ -63,7 +63,7 @@ SolidRT ships MCP tooling wired into every layer, and every project is set up fo
 
 SolidRT is in alpha and under active development. Expect APIs to change and new surface to land: it is being built in the open, and it is moving.
 
-- **iOS is not supported yet.** There is no technical reason for that. Every platform runs the same rendering path, so iOS is work that has not been done rather than a problem that needs solving.
+- **iOS is on the way.** The development client runs in the iOS simulator on the same rendering path as every other platform, ANGLE on Metal, and CI builds and launches it on every push. Device builds, packing an app for iOS, and the iOS side of facilities such as the share sheet, haptics and file dialogs are still to come, and iOS is not part of a release yet.
 - **Agents are the best way to take it for a spin today.** The MCP integration already works extremely well: an agent can scaffold, build, run and drive a real application with little intervention.
 - **The extension packages move fastest.** `@solidrt/components`, `@solidrt/2d`, `@solidrt/3d` and `@solidrt/router` are younger than the core and will change more than it does.
 - **Over-the-air updates are on the roadmap.** The version store they install into is in place; signed delivery and rollback are still to come.
@@ -78,13 +78,15 @@ markdown file per page.
 
 **Rust crates**
 
-- `alloy` - rendering layer: SDL, anvil (the 2D renderer), and glow (GL), plus the render tree and layout engine (taffy)
-- `forge` - what a headless process can do, OS-specific code included (HTTP, sqlite, fs, subprocess, p2p, audio and video decoding, ...): the capability cores Flux builds on
-- `flux` - JavaScript runtime (QuickJS-based): exposes Alloy and Forge through `flux:*` modules, embeddable and standalone
-- `lattice` - the runtime itself: binds Alloy, Forge and Flux, drives the window and the frame loop, loads and sandboxes the packed app, and adds the `sol:*` modules
+- `ore` - the OS layer: every OS facility behind one contract (windowing, input, the GL surface, audio devices, camera, clipboard, links, share, lifecycle, ...), through SDL where SDL reaches and native code where it stops
+- `anvil` - the 2D renderer: GLES draws through glow (GL), with no dependency on the rest of SolidRT
+- `alloy` - the window's scene and its rendering: the render tree, layout (taffy), hit testing, compositing and frame timing, drawn through anvil
+- `forge` - portable capabilities, the same code on every platform (HTTP, sqlite, fs, subprocess, p2p, audio and video decoding, ...): the capability cores Flux builds on
+- `flux` - JavaScript runtime (QuickJS-based): exposes Ore, Alloy and Forge through `flux:*` modules, embeddable and standalone
+- `lattice` - the runtime itself: binds Ore, Alloy, Forge and Flux, drives the window and the frame loop, loads and sandboxes the packed app, and adds the `sol:*` modules
 - `runtime` - the stock program over Lattice (crate `solidrt`), with two binaries:
   - `solidrt` - what an application ships with
-  - `solidrt-go` - the development client: the same runtime, connected to a dev server, with the player and the debug tooling on top. Also built as an Android app, with iOS to follow
+  - `solidrt-go` - the development client: the same runtime, connected to a dev server, with the player and the debug tooling on top. Also built as an Android app, and as an iOS app for the simulator
 
 **npm packages**
 
@@ -133,13 +135,16 @@ The runtime is written in [Rust](https://www.rust-lang.org), on top of [tokio](h
 - [SolidJS 2.0](https://www.solidjs.com) - the reactivity system and the universal renderer SolidRT plugs into. 
 - [QuickJS](https://github.com/quickjs-ng/quickjs) - the JavaScript engine every application runs on, embedded through the [rquickjs](https://crates.io/crates/rquickjs) bindings.
 - [SDL3](https://libsdl.org) - windowing, input, audio and camera, on every platform SolidRT targets, through the [sdl3](https://crates.io/crates/sdl3) bindings.
-- [glow](https://crates.io/crates/glow) - GL bindings, loaded from SDL's GL proc addresses; SolidRT's own renderer draws the render tree through them.
-- [taffy](https://crates.io/crates/taffy) - the flexbox layout engine behind every layout node.
+- [ANGLE](https://chromium.googlesource.com/angle/angle) - OpenGL ES on top of Metal and Direct3D, on macOS, iOS and Windows, where there is no native GL to run on.
+- [glow](https://crates.io/crates/glow) - GL bindings, loaded from the GL surface Ore makes; anvil, SolidRT's own renderer, draws the render tree through them.
+- [taffy](https://crates.io/crates/taffy) - the flexbox and grid layout engine behind every layout node.
 
 **Various dependencies**
 
 - [hyper](https://hyper.rs) and [reqwest](https://crates.io/crates/reqwest) - HTTP server and client, with [rustls](https://crates.io/crates/rustls) for TLS
 - [fastwebsockets](https://crates.io/crates/fastwebsockets) - WebSocket server and client
+- [HarfRust](https://github.com/harfbuzz/harfrust), [skrifa](https://crates.io/crates/skrifa) and [zeno](https://crates.io/crates/zeno) - text shaping, font reading and glyph rasterization
+- [lyon](https://crates.io/crates/lyon) - path building and tessellation for vector shapes
 - [SQLite](https://sqlite.org) - embedded database, through [rusqlite](https://crates.io/crates/rusqlite)
 - [iroh](https://www.iroh.computer) - peer-to-peer connectivity and the dev-server tunnel
 - [wasmtime](https://wasmtime.dev) and [wasmi](https://crates.io/crates/wasmi) - the WebAssembly engines behind `flux:wasm`: wasmtime compiles modules to machine code, wasmi interprets them where generated code cannot run
