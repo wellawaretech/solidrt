@@ -39,17 +39,13 @@ The thinking behind it is written up in [HTML: New Beginnings](https://wellaware
 
 ## Quick start
 
-SolidRT development runs on [Bun](https://bun.sh), so install that first. Nothing else is needed: the runtime binary for your platform comes with the CLI.
-
+SolidRT development runs on [Bun](https://bun.sh), so install that first. Nothing else is needed: the runtime binary for your platform comes with the CLI. Applications run on SolidRT's own JavaScript runtime, Flux, so a shipped application carries no Bun.
 
 ```sh
 bun create solidrt@latest my-app
 cd my-app
 bun run dev
 ```
-
-Bun is a development-time tool only. Applications run on the SolidRT runtime itself, which embeds its own JavaScript engine - a shipped application carries no Bun.
-`bun run dev` starts the dev server and a local client in one go. The scaffold brings its own `@solidrt/cli`, so no global install is needed.
 
 <!-- 
 To preview the same app on another machine or device, install the tooling there with `bun add -g @solidrt/cli@latest` - that pulls the runtime binary for the platform and gives you the `sol` command - then connect it to your dev server:
@@ -68,21 +64,28 @@ bun run android
 To ship the app, give it an `appId` in `package.json` (for example `"com.example.myapp"`), then pack it.
 
 ```sh
-bun run pack          # one executable for this platform, in dist/
-bun run pack --apk    # an Android APK, from any platform
+bun run pack          # one executable for this platform
+bun run pack --apk    # an Android APK
 ```
 
-The executable contains the runtime and your app, so it runs on its own with nothing else installed.
+The executable is a single file that holds the runtime, your app code and its assets. Building an APK needs no Android SDK, Android Studio or Gradle.
 
 ## Developing with an agent
 
-SolidRT is built to develop applications together with AI agents. So far it has been tested with [Claude Code](https://claude.com/claude-code) only.
+> [!IMPORTANT]
+> So far only [Claude Code](https://claude.com/claude-code) has been tested. The `.mcp.json` a new project ships is in Claude Code's format. Other agents read their MCP configuration from their own files, which [debugging.md](packages/cli/agents/debugging.md) lists.
+>
+> Whatever agent you use, check that the `solidrt` MCP server is connected before you start. Agents usually ask once before they start a project's MCP server: approve it, then check the agent's list of servers (in Claude Code, `/mcp`). Without it, the agent can write code but cannot see the application.
 
-The agent sees the application, not a screenshot. A new project comes ready for it: `AGENTS.md` tells the agent how a SolidRT app is built, and `.mcp.json` registers the `solidrt` MCP server, which is wired into every layer of the runtime. Through it the agent works on every client connected to the dev server at once, from your desktop to a phone, a tablet or a TV. It reads the live render tree, snapshots any part of it, injects debug commands, and drives the application with real keyboard, mouse and gamepad events.
+SolidRT is built to develop applications together with AI agents.
+
+A new project comes ready for it. `AGENTS.md` is the entry point. It sends the agent on to the guidance that ships inside each package: every package has its own `AGENTS.md`, topic guides the agent reads before a given piece of work, and close to a hundred working examples to copy from. All of it sits in `node_modules`, so it always matches the installed version.
+
+The agent sees the application, not a screenshot. `.mcp.json` registers the `solidrt` MCP server, which is wired into every layer of the runtime. Through it the agent works on every client connected to the dev server at once, from your desktop to a phone, a tablet or a TV. It reads the live render tree, snapshots any part of it, injects debug commands, and drives the application with real keyboard, mouse and gamepad events.
 
 It controls time as well: slow the application down, pause it, and step forward one frame at a time, so an animation or a transition can be inspected frame by frame instead of guessed at. That is the actual state of the application, at the level the renderer sees it, so an agent can build, run and test a complete application with minimal intervention. Developer tooling that shows the same view is on the way.
 
-Make sure the MCP server is enabled. Claude Code asks once per project before it starts a server from `.mcp.json`: approve `solidrt`. Without it, the agent can write code but cannot see the application. Keep `bun run dev` running, and start the agent in the project folder. Other agents read their MCP configuration from their own files; [debugging.md](packages/cli/agents/debugging.md) lists where.
+To start, keep `bun run dev` running and start the agent in the project folder.
 
 ## Highlights
 
@@ -94,7 +97,7 @@ Make sure the MCP server is enabled. Claude Code asks once per project before it
 
 SolidRT is built to carry an application past the prototype.
 
-**A runtime of your own.** An application starts on the stock runtime and stays there as long as the built-in capabilities are enough. When it needs more, such as a native library or a hot path in Rust, `sol init --runtime` puts a small cargo project next to your app. That project makes the same call as the stock runtime, with native Rust modules of your own added. `sol run`, `sol test`, `sol pack` and `sol android` pick it up from there, so the workflow stays the same. The scope of an application grows one module at a time, without leaving the platform or rewriting what is already there.
+**A runtime of your own.** An application starts on the stock runtime and stays there as long as the built-in capabilities are enough. When it needs more, such as a native library or a hot path in Rust, `sol init --runtime` puts a small cargo project next to your app. That project makes the same call as the stock runtime, with native Rust modules of your own added. `sol run`, `sol test`, `sol pack` and `sol android` pick it up from there, so the workflow stays the same. The scope of an application grows one module at a time, without leaving the platform or rewriting what is already there. The same project works the other way, for a smaller application: leave out the capabilities it does not use, such as video, WebAssembly or peer-to-peer, and the runtime it ships with gets smaller.
 
 **Testing, built in.** `sol test` runs your app headless on the real runtime: real layout, real rendering, and the real input pipeline, with taps, drags, keys, gamepads and back going through hit testing and focus as physical input does. Tests are deterministic, with no sleeps and no retries, and need no display, so they run on a plain CI runner as they do on your desk. The system boundary is faked, not your code: a test decides what the camera sees, answers file dialogs, and delivers links as the OS would. Tests name nodes by what the user sees, and a failure lists what was there instead.
 
@@ -105,6 +108,7 @@ SolidRT is in alpha and under active development. Expect APIs to change and new 
 - **iOS is on the way.** The development client runs in the iOS simulator on the same rendering path as every other platform, ANGLE on Metal, and CI builds and launches it on every push. Device builds, packing an app for iOS, and the iOS side of facilities such as the share sheet, haptics and file dialogs are still to come, and iOS is not part of a release yet.
 - **Agents are the best way to take it for a spin today.** The MCP integration already works extremely well: an agent can scaffold, build, run and drive a real application with little intervention.
 - **The extension packages move fastest.** `@solidrt/components`, `@solidrt/2d`, `@solidrt/3d` and `@solidrt/router` are younger than the core and will change more than it does.
+- **Packaging is not production-ready yet.** `sol pack` makes a single executable per desktop platform and an Android APK, good for trying an app out and handing it around. Code signing for macOS and Windows and Android App Bundles for Google Play are still to come.
 - **Over-the-air updates are on the roadmap.** The version store they install into is in place; signed delivery and rollback are still to come.
 - **The focus is shifting towards the human experience.** Documentation and developer tooling, the parts of the workflow a person touches directly.
 
