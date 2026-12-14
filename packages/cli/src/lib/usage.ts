@@ -43,7 +43,7 @@ Commands:
   test [file]            Run the tests: every tests/*.test.ts under the current folder,
                          or under the given one, or the one given file
   render [file]          Replay a script (optional) and render frames for video generation
-  pack [file]            Bundle + compile to a standalone executable (experimental)
+  pack [file]            Bundle + compile to a standalone executable
   mcp                    MCP server (stdio) exposing the running dev server to coding agents
 
 Global options:

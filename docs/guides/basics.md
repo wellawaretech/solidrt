@@ -101,7 +101,7 @@ bun run pack
 This command writes `dist/myapp` (`dist/myapp.exe` on Windows). This is
 one executable file that contains
 the runtime and your app. Run it as you run other programs. To make an
-Android APK, use `bun run pack --apk`. Packing is experimental. The
+Android APK, use `bun run pack --apk`. The
 [sol pack](/tools/pack/) reference gives more data about the icon, the
 features that the app uses, and the other outputs.
 

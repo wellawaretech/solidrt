@@ -11,6 +11,8 @@ names or points at a project that uses SolidRT (an app, a game, a client's
 product or the maintainer's own): not its name, path, ids, assets or
 screenshots, and no code or tuning values copied from it. A problem found
 there is described by its shape and reproduced here with neutral names.
+The one exception: README.md may name and link the official demo apps in
+public repositories of the `wellawaretech` GitHub organization.
 
 Scope: the whole tree, `okf/` and the tests included, and the commit
 messages since the last audit.

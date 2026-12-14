@@ -5,6 +5,8 @@ A problem found in such a project is described by its shape ("a title whose lett
 
 Third-party software, dependencies and prior art (Chrome, Godot) are not this; name them as before.
 
+One exception: the official demo apps in public repositories of the `wellawaretech` GitHub organization (described there as "A SolidRT demo app", e.g. `live-mix`, `solinux`, `kitchen-timer`) may be named and linked from README.md, as showcases. Nowhere else, and the rest of this rule still holds for them: no code or tuning values copied from them.
+
 Before finishing any change made while looking at an outside project, search the working tree for that project's name and paths (`grep -rIil <name>`, outside `node_modules` and `target`) and remove every hit. A hit that was already there is removed too.
 
 # Code style

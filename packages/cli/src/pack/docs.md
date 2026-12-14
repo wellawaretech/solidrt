@@ -5,7 +5,7 @@
 Bundles, compiles to bytecode and appends the result to the runner as one
 standalone executable; `--folder` writes the flat runner + manifest +
 bundle + assets folder to `dist/pack/` instead. `--flux` packs a script for
-the bare [Flux runtime](/runtime/). Experimental.
+the bare [Flux runtime](/runtime/).
 
 One output rule: every deliverable defaults into the gitignored `dist/`
 build root - the executable, `.solapp` and `.apk` as `dist/<name>` files
