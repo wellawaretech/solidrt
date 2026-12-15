@@ -191,6 +191,11 @@ Done for the simulator; see Findings.
   simulator leg boots a simulator, installs and launches the client, and
   reads its log for the first frame. Done; the hosted runner's simulator
   has Metal, so a launch with no first frame fails the job (see Findings).
+- Taken out of `ci.yml` on 2026-12-16 until iOS is released: the macOS
+  arm64 runners were short, and a job that got none failed CI, which gates
+  the release. It comes back with the release job below; the job as it was
+  is in the history of `.github/workflows/ci.yml` (removed in the commit
+  "CI: build-ios out until iOS is released").
 - Not in this item: a release job. iOS is not released yet. When it is,
   `release.yml` gets a `build-ios` job that stages an unsigned
   `packages/ios-arm64` (the runtime and an ANGLE xcframework, made from
