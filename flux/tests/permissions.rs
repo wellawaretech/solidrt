@@ -35,7 +35,7 @@ fn sticky_permission<'js>(ctx: Ctx<'js>) -> Option<Value<'js>> {
 /// Report the camera granted in this engine, and emit the map.
 fn grant_camera(ctx: Ctx<'_>) {
   set_override(&ctx, Permission::Camera, PermissionState::Granted);
-  emit(&ctx);
+  emit(&ctx).expect("emit the permission map");
 }
 
 #[tokio::test]

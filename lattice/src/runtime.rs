@@ -53,7 +53,7 @@ impl ClockControl {
 
   /// Consume one pending step; false when none are queued.
   fn take_step(&self) -> bool {
-    self.steps.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
+    self.steps.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
   }
 
   /// Back to normal time: scale 1, pending steps dropped. Applied on

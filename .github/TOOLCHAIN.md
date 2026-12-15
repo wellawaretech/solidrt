@@ -11,7 +11,7 @@ release; "At risk" ends support within three months.
 
 | What | Version | Pinned in | Supported while | Status |
 |---|---|---|---|---|
-| Rust | 1.96.0 | `rust-toolchain.toml` | Only the latest stable gets fixes (1.100.1, 2026-11-25) | **Out** |
+| Rust | 1.100.1 | `rust-toolchain.toml`, `packages/cli/runtime/rust-toolchain.toml` (custom runtimes) | Only the latest stable gets fixes (1.100.1, 2026-11-25) | OK |
 | Bun | 1.4.5 | `.bun-version` | Only the latest release (1.4.5) | OK |
 | Node (pack job) | 26.15.0 | `release.yml` `node-version` | Active LTS until 2027-10-20, end of life 2029-04-30 | OK |
 | JDK | Temurin 21.0.13+9 | `release.yml` `setup-java` | LTS, Temurin updates to at least 2029-12 | OK |
