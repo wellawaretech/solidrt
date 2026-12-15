@@ -39,7 +39,7 @@ stops the build until the new manifest is committed.
 
 | Label | Used by | Supported while | Status |
 |---|---|---|---|
-| ubuntu-22.04 | build-linux, build-linux-arm (glibc 2.35 baseline) | Ubuntu standard support to 2027-04; GitHub retires images before that | **At risk**: plan the move of the glibc baseline |
+| ubuntu-22.04 | build-linux, build-linux-arm (glibc 2.35 baseline: Ubuntu 22.04+, Debian 12+, Raspberry Pi OS Bookworm) | The oldest Ubuntu image GitHub still supports (CLAUDE.md, the exception for the Linux builds); no retirement announced as of 2026-12-15, weekly image updates continue | OK; move to the next oldest image when GitHub announces this one's retirement (an Announcement issue in actions/runner-images) |
 | ubuntu-24.04 | build-android, pack, publish | to 2029-04 | OK |
 | macos-15 | build-darwin | GitHub supports the latest two macOS images | OK |
 | windows-2025-vs2026 | build-windows | current | OK |

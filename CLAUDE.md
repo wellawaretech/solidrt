@@ -65,7 +65,7 @@ not a reason to adopt unproven software. Do not hand-write FFI to reach
 beneath the safe API of a crate we already trust (e.g. rquickjs's raw `qjs`).
 
 ## Release toolchain
-Two rules, no exceptions, for everything a release is built with: languages,
+Two rules, with one named exception, for everything a release is built with: languages,
 runtimes, SDKs, compilers, build tools, GitHub actions, runner images, system
 packages, vendored libraries and dependencies.
 
@@ -77,6 +77,11 @@ packages, vendored libraries and dependencies.
   receiving fixes, not end of life, not in maintenance-only extended support
   when a supported line exists. A pin whose support ends within three months
   is bumped now, not at the deadline.
+- One exception: the Linux release builds stay on the oldest Ubuntu runner
+  image GitHub still supports, for the lowest glibc baseline (the oldest
+  distros the binaries run on). A runner image's support is GitHub's, not
+  the OS vendor's: it moves to the next one when GitHub announces the
+  image's retirement.
 
 `.github/TOOLCHAIN.md` lists every pin, where it is set, its support policy
 and its status; update it with every bump. Before adding or touching a pin,
