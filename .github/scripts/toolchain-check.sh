@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
-# The toolchain a release build runs on, compared with the one recorded for
+# The toolchain a release build runs on, checked against the one recorded for
 # it in .github/toolchains/<name>.txt. What the repository pins (Rust, bun,
 # the crates, the actions, Gradle, the NDK, the JDK, Xcode, the MSYS2
 # packages) cannot move on its own; what the runner image brings moves with
 # every weekly image. The manifest holds what ends up in the binaries: the
 # compilers, glibc, the SDKs, and the build tools cmake, make, nasm and unzip.
-# A difference stops the build before it compiles, with the difference in the
-# log and the job summary. Accepting it is a commit of the new manifest:
-#   .github/toolchains/<name>.txt, the "Actual" block of the log.
-# The runner image version and the apt package versions go to the job
-# summary only, to look up later; they do not stop the build.
+#
+# Every line of the actual manifest must be a line of the record. A line the
+# record lacks stops the build before it compiles, with that line in the log
+# and the job summary; accepting it is a commit that adds it to the record.
+# A record may hold two lines for one tool: GitHub rolls a new image out over
+# days, and a job gets the old or the new one. Drop the old line once the
+# rollout is done.
+#
+# The runner image version, the distro revisions of the Linux compilers and
+# glibc, and the apt package versions go to the job summary only, to look up
+# later; they do not stop the build.
+#
+# Writes hash=<hash of the actual manifest> to $GITHUB_OUTPUT, for the cache
+# key: cargo does not rebuild C code (cmake and cc builds) for a new compiler.
 #
 # Usage: toolchain-check.sh <name> [<apt package list>]
 # Bash 3 (the macOS image's), no bash 4 features.
 set -u
+export LC_ALL=C
 
 name=$1
 apt_list=${2:-}
@@ -36,12 +46,18 @@ manifest() {
   line unzip unzip -v
   case "${RUNNER_OS:-}" in
     Linux)
-      line glibc ldd --version
-      line gcc gcc --version
-      line clang clang --version
+      # The host compilers and glibc build the Linux binaries; the Android
+      # build compiles with the NDK's clang, so they end up in no APK there.
+      # Upstream versions only: the distro's patch revisions change with
+      # every image and go to the summary.
+      if [ -z "${NDK_HOME:-}" ]; then
+        line glibc getconf GNU_LIBC_VERSION
+        line gcc gcc -dumpfullversion
+        line clang clang -dumpversion
+      fi
       ;;
     macOS)
-      line xcode sh -c 'xcodebuild -version | tr "\n" " "'
+      line xcode sh -c 'xcodebuild -version | paste -sd " " -'
       line macos-sdk xcrun --show-sdk-version
       line clang clang --version
       ;;
@@ -57,58 +73,74 @@ manifest() {
   fi
 }
 
-# For reference only: the apt package versions.
-packages() {
-  for pkg in $(cat "$apt_list"); do
-    line "$pkg" dpkg-query -W -f='${Version}' "$pkg"
-  done
+# For reference only: the distro builds of the Linux compilers and glibc,
+# and the apt package versions.
+reference() {
+  if [ "${RUNNER_OS:-}" = Linux ]; then
+    line glibc ldd --version
+    line gcc gcc --version
+    line clang clang --version
+  fi
+  if [ -n "$apt_list" ]; then
+    for pkg in $(cat "$apt_list"); do
+      line "$pkg" dpkg-query -W -f='${Version}' "$pkg"
+    done
+  fi
 }
 
 actual=$(manifest)
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "hash=$(echo "$actual" | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+fi
+
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 {
   echo "### Toolchain: $name"
   echo
   echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
   echo
-  if [ -n "$apt_list" ]; then
-    echo "<details><summary>apt packages (for reference, not checked)</summary>"
-    echo
-    echo '```'
-    packages
-    echo '```'
-    echo "</details>"
-    echo
-  fi
+  echo "<details><summary>For reference, not checked</summary>"
+  echo
+  echo '```'
+  reference
+  echo '```'
+  echo "</details>"
+  echo
 } >> "$summary"
 
-if [ -f "$expected" ] && [ "$actual" = "$(cat "$expected")" ]; then
+# The record as committed. The Windows image's git checks it out with CRLF.
+recorded=
+if [ -f "$expected" ]; then
+  recorded=$(tr -d '\r' < "$expected")
+fi
+unrecorded=$(echo "$actual" | grep -Fxv -f <(echo "$recorded"))
+
+if [ -f "$expected" ] && [ -z "$unrecorded" ]; then
   echo "$actual"
   echo "The toolchain matches .github/toolchains/$name.txt." >> "$summary"
   exit 0
 fi
 
 if [ -f "$expected" ]; then
-  difference=$(diff -u "$expected" <(echo "$actual"))
-  message="The toolchain differs from .github/toolchains/$name.txt"
+  message="The toolchain has lines .github/toolchains/$name.txt does not record"
 else
-  difference="(no recorded toolchain)"
   message="No toolchain is recorded for $name in .github/toolchains/$name.txt"
 fi
-echo "$difference"
+echo "Not recorded:"
+echo "$unrecorded"
 echo "Actual:"
 echo "$actual"
-echo "::error::$message: look at the difference in the log, then commit the actual toolchain to accept it"
+echo "::error::$message: look at the lines in the log, then add them to the record to accept them"
 {
   echo "**$message.**"
   echo
-  echo "Difference:"
+  echo "Not recorded (add these to .github/toolchains/$name.txt to accept them):"
   echo
-  echo '```diff'
-  echo "$difference"
+  echo '```'
+  echo "$unrecorded"
   echo '```'
   echo
-  echo "Actual (commit this as .github/toolchains/$name.txt to accept it):"
+  echo "Actual:"
   echo
   echo '```'
   echo "$actual"

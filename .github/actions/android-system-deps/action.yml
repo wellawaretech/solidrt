@@ -4,7 +4,7 @@ description: >
   APK with cargo-ndk, with retries. The Android targets link against the NDK's
   bionic libc, so the long SDL/X11 host list is not needed here.
   The list is packages.txt, which the toolchain manifest
-  (.github/scripts/toolchain-manifest.sh) reads too.
+  (.github/scripts/toolchain-check.sh) reads too.
 
 runs:
   using: composite

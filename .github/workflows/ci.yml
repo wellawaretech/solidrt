@@ -116,7 +116,7 @@ jobs:
           - platform: linux
             runner: ubuntu-24.04
           - platform: linux-arm
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
           - platform: windows
             runner: windows-2025-vs2026
     steps:
@@ -168,7 +168,7 @@ jobs:
           - platform: linux
             runner: ubuntu-24.04
           - platform: linux-arm
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
           - platform: windows
             runner: windows-2025-vs2026
     steps:
@@ -212,7 +212,7 @@ jobs:
           - platform: linux
             runner: ubuntu-24.04
           - platform: linux-arm
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
           - platform: windows
             runner: windows-2025-vs2026
     defaults:
@@ -323,7 +323,7 @@ jobs:
           - platform: linux
             runner: ubuntu-24.04
           - platform: linux-arm
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
           - platform: windows
             runner: windows-2025-vs2026
     defaults:

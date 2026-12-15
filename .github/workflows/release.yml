@@ -127,11 +127,10 @@ jobs:
 
   build-linux:
     needs: prepare
-    # Build on the oldest supported runner so the binary's glibc baseline stays
-    # low enough to run on older distros. ubuntu-22.04 ships glibc 2.35 (Ubuntu
-    # 22.04+, Debian 12+). Building on a newer image (e.g. 24.04 = 2.39) raises
-    # the baseline and breaks on older targets.
-    runs-on: ubuntu-22.04
+    # Build on the oldest Ubuntu runner GitHub supports, so the binary's glibc
+    # baseline stays as low as it can (CLAUDE.md, Release toolchain).
+    # ubuntu-24.04 ships glibc 2.39: Ubuntu 24.04+, Debian 13+.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -144,15 +143,23 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
-        with:
-          key: ubuntu-22.04-${{ hashFiles('.github/toolchains/linux-x64-gnu.txt') }}
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
 
       - uses: ./.github/actions/linux-system-deps
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      # The cache key holds its hash: cargo does not rebuild C code (cmake
+      # and cc builds) for a new compiler.
+      - name: Check the toolchain
+        id: toolchain
+        run: .github/scripts/toolchain-check.sh linux-x64-gnu .github/actions/linux-system-deps/packages.txt
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+        with:
+          key: ubuntu-24.04-${{ steps.toolchain.outputs.hash }}
 
       - uses: ./.github/actions/js-install
 
@@ -160,11 +167,6 @@ jobs:
       # the one network step that has failed release builds. Its own step,
       # retried, so a failure is a minute and a rerun of this job.
       - uses: ./.github/actions/cargo-fetch
-
-      # The toolchain this build runs on, checked against the one recorded
-      # for it before anything compiles (.github/scripts/toolchain-check.sh).
-      - name: Check the toolchain
-        run: .github/scripts/toolchain-check.sh linux-x64-gnu .github/actions/linux-system-deps/packages.txt
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -183,11 +185,11 @@ jobs:
 
   # Same recipe as build-linux on GitHub's arm64 runner: the Linux build is
   # host-native, so the arm64 runner produces aarch64 binaries (Raspberry Pi
-  # 4/5 on a 64-bit OS, arm64 servers). ubuntu-22.04-arm keeps the same glibc
-  # 2.35 baseline (Raspberry Pi OS Bookworm ships 2.36).
+  # 4/5 on a 64-bit OS, arm64 servers). ubuntu-24.04-arm keeps the same glibc
+  # 2.39 baseline (Raspberry Pi OS Trixie ships 2.41).
   build-linux-arm:
     needs: prepare
-    runs-on: ubuntu-22.04-arm
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -200,25 +202,28 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
-        with:
-          key: ubuntu-22.04-arm-${{ hashFiles('.github/toolchains/linux-arm64-gnu.txt') }}
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
 
       - uses: ./.github/actions/linux-system-deps
 
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      # The cache key holds its hash: cargo does not rebuild C code (cmake
+      # and cc builds) for a new compiler.
+      - name: Check the toolchain
+        id: toolchain
+        run: .github/scripts/toolchain-check.sh linux-arm64-gnu .github/actions/linux-system-deps/packages.txt
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+        with:
+          key: ubuntu-24.04-arm-${{ steps.toolchain.outputs.hash }}
+
       - uses: ./.github/actions/js-install
 
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
-
-      # The toolchain this build runs on, checked against the one recorded
-      # for it before anything compiles (.github/scripts/toolchain-check.sh).
-      - name: Check the toolchain
-        run: .github/scripts/toolchain-check.sh linux-arm64-gnu .github/actions/linux-system-deps/packages.txt
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -253,23 +258,26 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
-        with:
-          key: macos-15-xcode-26.3-${{ hashFiles('.github/toolchains/darwin-arm64.txt') }}
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      # The cache key holds its hash: cargo does not rebuild C code (cmake
+      # and cc builds) for a new compiler.
+      - name: Check the toolchain
+        id: toolchain
+        run: .github/scripts/toolchain-check.sh darwin-arm64
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+        with:
+          key: macos-15-xcode-26.3-${{ steps.toolchain.outputs.hash }}
 
       - uses: ./.github/actions/js-install
 
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
-
-      # The toolchain this build runs on, checked against the one recorded
-      # for it before anything compiles (.github/scripts/toolchain-check.sh).
-      - name: Check the toolchain
-        run: .github/scripts/toolchain-check.sh darwin-arm64
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -339,6 +347,20 @@ jobs:
       # toolchain that the pinned build never uses.
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - uses: ./.github/actions/android-system-deps
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      # The cache key holds its hash: cargo does not rebuild C code (cmake
+      # and cc builds) for a new compiler.
+      - name: Check the toolchain
+        id: toolchain
+        run: .github/scripts/toolchain-check.sh android .github/actions/android-system-deps/packages.txt
+
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
           # Suffix bumped to force a one-time fresh cache: a 4 KB-aligned
@@ -348,17 +370,11 @@ jobs:
           # purging. The NDK is in the key for the same reason: cmake and
           # cc builds (SDL, libvpx) do not rerun for a new NDK, and would
           # link the old NDK's objects.
-          key: ubuntu-24.04-align16k-2-ndk-${{ steps.ndk.outputs.version }}-${{ hashFiles('.github/toolchains/android.txt') }}
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
+          key: ubuntu-24.04-align16k-2-ndk-${{ steps.ndk.outputs.version }}-${{ steps.toolchain.outputs.hash }}
 
       - uses: ./.github/actions/cargo-install
         with:
           args: cargo-ndk@4.1.2 --locked
-
-      - uses: ./.github/actions/android-system-deps
 
       - uses: ./.github/actions/js-install
 
@@ -369,11 +385,6 @@ jobs:
       # into packages/android-<abi>/ itself.
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
-
-      # The toolchain this build runs on, checked against the one recorded
-      # for it before anything compiles (.github/scripts/toolchain-check.sh).
-      - name: Check the toolchain
-        run: .github/scripts/toolchain-check.sh android .github/actions/android-system-deps/packages.txt
 
       # Gradle and the Android Gradle plugin come down here, retried, like
       # the crates above: a registry's rate limit (a 429) once failed the
@@ -467,25 +478,28 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
-        with:
-          key: windows-2025-vs2026-${{ hashFiles('.github/toolchains/win32-x64-msvc.txt') }}
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
 
       - uses: ./.github/actions/windows-msys2-tools
 
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      # The cache key holds its hash: cargo does not rebuild C code (cmake
+      # and cc builds) for a new compiler.
+      - name: Check the toolchain
+        id: toolchain
+        run: .github/scripts/toolchain-check.sh win32-x64-msvc
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+        with:
+          key: windows-2025-vs2026-${{ steps.toolchain.outputs.hash }}
+
       - uses: ./.github/actions/js-install
 
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
-
-      # The toolchain this build runs on, checked against the one recorded
-      # for it before anything compiles (.github/scripts/toolchain-check.sh).
-      - name: Check the toolchain
-        run: .github/scripts/toolchain-check.sh win32-x64-msvc
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"

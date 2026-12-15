@@ -4,7 +4,7 @@ description: >
   binaries (nasm for the vendored libvpx's x86 SIMD code), with retries so a
   transient mirror hiccup does not fail the job.
   The list is packages.txt, which the toolchain manifest
-  (.github/scripts/toolchain-manifest.sh) reads too.
+  (.github/scripts/toolchain-check.sh) reads too.
 
 runs:
   using: composite

@@ -35,13 +35,19 @@ A hosted image cannot be pinned to a version; its label is pinned to an
 operating system, and what it carries moves weekly. What ends up in the
 binaries (the compilers, glibc, the SDKs, cmake, make, nasm, unzip) is
 recorded per build in `.github/toolchains/<build>.txt` and checked before
-every release build (`.github/scripts/toolchain-check.sh`): a change stops
-the build until the new manifest is committed. The image version and the apt
-package versions go to the job summary only, for reference.
+every release build (`.github/scripts/toolchain-check.sh`): a line the record
+lacks stops the build until it is committed. On Linux the record holds the
+upstream versions (glibc 2.39, gcc 13.3.0); the distro's patch revisions, the
+image version and the apt package versions go to the job summary only, for
+reference.
+
+GitHub rolls a new image out over several days, and a job gets the old or the
+new one. A record may hold two lines for one tool while that lasts; drop the
+old line once the rollout is done.
 
 | Label | Used by | Supported while | Status |
 |---|---|---|---|
-| ubuntu-22.04 | build-linux, build-linux-arm (glibc 2.35 baseline: Ubuntu 22.04+, Debian 12+, Raspberry Pi OS Bookworm) | The oldest Ubuntu image GitHub still supports (CLAUDE.md, the exception for the Linux builds); no retirement announced as of 2026-12-15, weekly image updates continue | OK; move to the next oldest image when GitHub announces this one's retirement (an Announcement issue in actions/runner-images) |
+| ubuntu-24.04, ubuntu-24.04-arm | build-linux, build-linux-arm (glibc 2.39 baseline: Ubuntu 24.04+, Debian 13+, Raspberry Pi OS Trixie) | The oldest Ubuntu image GitHub supports that has no retirement announced (CLAUDE.md, the exception for the Linux builds). ubuntu-22.04 was announced in actions/runner-images#14254 (deprecated 2026-09-17, retired 2027-04-17) | OK; move to the next oldest image when GitHub announces this one's retirement (an Announcement issue in actions/runner-images) |
 | ubuntu-24.04 | build-android, pack, publish | to 2029-04 | OK |
 | macos-15 | build-darwin | GitHub supports the latest two macOS images | OK |
 | windows-2025-vs2026 | build-windows | current | OK |
@@ -56,13 +62,13 @@ packages) follow the image's own support. A manifest change names them.
 2. Change the pin, and this file, in one commit.
 3. CI must pass on it; a change to the Android or Apple toolchain needs a
    device check before the release.
-4. A release run whose toolchain check fails shows the new manifest in its
-   log: commit it as `.github/toolchains/<build>.txt` after reading
-   the difference.
+4. A release run whose toolchain check fails names the lines the record
+   lacks in its log: add them to `.github/toolchains/<build>.txt` and commit,
+   after reading them.
 
 Cargo does not rebuild C code (cmake and cc builds: SDL, libvpx, opus) when
 only the compiler under it changed. So a release cache key holds the hash of
-its build's manifest, and the Android key the NDK version: a toolchain change
+the toolchain its check found, and the Android key the NDK version: a toolchain change
 starts a fresh cache. Locally, after an NDK or compiler bump, clean the
 target first, or the build links the old compiler's objects: the Android
 client builds in `runtime/target/go`

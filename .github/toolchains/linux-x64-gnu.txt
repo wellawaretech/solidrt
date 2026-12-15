@@ -1,8 +1,8 @@
 rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
 cmake: cmake version 3.31.6
 make: GNU Make 4.3
-nasm: NASM version 2.15.05
+nasm: NASM version 2.16.01
 unzip: UnZip 6.00 of 20 April 2009, by Debian. Original by Info-ZIP.
-glibc: ldd (Ubuntu GLIBC 2.35-0ubuntu3.18) 2.35
-gcc: gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
-clang: Ubuntu clang version 14.0.0-1ubuntu1.1
+glibc: glibc 2.39
+gcc: 13.3.0
+clang: 18.1.3
