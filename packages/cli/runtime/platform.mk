@@ -72,6 +72,17 @@ CLANG_TRIPLE_x86_64      = x86_64-linux-android
 CLANG_TRIPLE_x86         = i686-linux-android
 ANDROID_CLANG_TRIPLE     = $(CLANG_TRIPLE_$(ANDROID_ABI))
 
+# The clang target of each ABI with the oldest Android a build runs on,
+# ANDROID_MIN_API (minSdk in lattice/android/app/build.gradle). Since NDK
+# r30 the NDK headers refuse a target without the API level.
+ANDROID_MIN_API = 26
+
+CLANG_TARGET_arm64-v8a   = aarch64-linux-android$(ANDROID_MIN_API)
+CLANG_TARGET_armeabi-v7a = armv7a-linux-androideabi$(ANDROID_MIN_API)
+CLANG_TARGET_x86_64      = x86_64-linux-android$(ANDROID_MIN_API)
+CLANG_TARGET_x86         = i686-linux-android$(ANDROID_MIN_API)
+ANDROID_CLANG_TARGET     = $(CLANG_TARGET_$(ANDROID_ABI))
+
 # -- iOS -------------------------------------------------------------------
 #
 # Every iOS build is for one SDK, selected by IOS_SDK: the simulator (the

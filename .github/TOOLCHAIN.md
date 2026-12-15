@@ -17,8 +17,9 @@ release; "At risk" ends support within three months.
 | JDK | Temurin 21.0.13+9 | `release.yml` `setup-java` | LTS, Temurin updates to at least 2029-12 | OK |
 | Gradle | 9.9.4 | `lattice/android/gradle/wrapper/gradle-wrapper.properties` (with sha256), jar committed | Latest release of the current major (9.9.4) | OK |
 | Android Gradle plugin | 9.5.3 | `lattice/android/build.gradle` | Latest stable only (9.5.3) | OK |
-| Android NDK | 29.0.14206865 (r29) | `lattice/android/app/build.gradle` `ndkVersion`, used by release.yml for the Rust side too | The latest stable (r30) and the current LTS | **Out** |
-| cargo-ndk | 4.1.2 | `release.yml` | Latest release (4.1.2) | OK |
+| Android SDK levels | compileSdk and targetSdk 36, build-tools 36.1.0, minSdk 26 | `lattice/android/app/build.gradle`; minSdk also `ANDROID_MIN_API` in `packages/cli/runtime/platform.mk` | Google Play takes a targetSdk up to a year behind the newest (37) | OK until 2027-08 |
+| Android NDK | 30.0.16248370 (r30) | `lattice/android/app/build.gradle` `ndkVersion`, used by release.yml for the Rust side too | The latest stable (r30) and the current LTS | OK |
+| cargo-ndk | 4.1.2 | `release.yml` | Latest release (4.1.2) | OK; its bindgen target misses the API level, which NDK r30 refuses (fixed upstream in ee7329a3, unreleased): `runtime.mk` sets the variable bindgen reads first. Drop that once a release has the fix |
 | Xcode | 26.3 | `release.yml` and `ci.yml` `DEVELOPER_DIR`, `angle.yml` | Newest Xcode on the macos-15 image; Apple publishes no support window | Check Apple's latest at each release |
 | ANGLE (from Electron) | v43.8.0 | `ELECTRON_VERSION` in the lattice Makefiles, `angle.yml` | Electron supports its latest three majors (45, 44, 43) | **At risk**: ends when Electron 46 ships |
 | MSYS2 packages (make, diffutils, nasm, zlib, unzip, libbz2) | exact files + sha256 | `.github/actions/windows-msys2-tools/action.yml` | Rolling: only the current package | OK at pin time; bump with the image |
@@ -55,3 +56,11 @@ packages) follow the image's own support. A manifest change names them.
 4. A release run whose toolchain check fails shows the new manifest in its
    job summary: commit it as `.github/toolchains/<build>.txt` after reading
    the difference.
+
+Cargo does not rebuild C code (cmake and cc builds: SDL, libvpx, opus) when
+only the compiler under it changed. So a release cache key holds the hash of
+its build's manifest, and the Android key the NDK version: a toolchain change
+starts a fresh cache. Locally, after an NDK or compiler bump, clean the
+target first, or the build links the old compiler's objects: the Android
+client builds in `runtime/target/go`
+(`cargo clean --target-dir runtime/target/go --target aarch64-linux-android`).

@@ -146,7 +146,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: ubuntu-22.04
+          key: ubuntu-22.04-${{ hashFiles('.github/toolchains/linux-x64-gnu.txt') }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -202,7 +202,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: ubuntu-22.04-arm
+          key: ubuntu-22.04-arm-${{ hashFiles('.github/toolchains/linux-arm64-gnu.txt') }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -255,7 +255,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: macos-15-xcode-26.3
+          key: macos-15-xcode-26.3-${{ hashFiles('.github/toolchains/darwin-arm64.txt') }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -313,6 +313,26 @@ jobs:
           distribution: temurin
           java-version: '21.0.13+9'
 
+      # The NDK the app names (ndkVersion in lattice/android/app/build.gradle),
+      # for the Rust side as for Gradle's, not the image's default NDK. The
+      # SDK manager installs it when the image lacks it.
+      - name: Install the NDK
+        id: ndk
+        run: |
+          set -eu
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"/\1/p' lattice/android/app/build.gradle)
+          if [ -z "$ndk" ]; then
+            echo "::error::lattice/android/app/build.gradle names no ndkVersion"
+            exit 1
+          fi
+          for i in 1 2 3; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null && break
+            echo "sdkmanager failed (attempt $i), retrying in 15s"; sleep 15
+            [ "$i" = 3 ] && exit 1
+          done
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          echo "version=$ndk" >> "$GITHUB_OUTPUT"
+
       # Toolchain channel and the Android targets to install come from
       # rust-toolchain.toml (the single source of truth rustup actually obeys
       # inside the repo). Listing targets here would only add them to a different
@@ -325,8 +345,10 @@ jobs:
           # libSDL3.so cached under the old key would otherwise get repackaged,
           # since a change to the cmake toolchain file does not rerun the
           # sdl3-sys build script. Bump again whenever a stale cmake .so needs
-          # purging.
-          key: ubuntu-24.04-align16k-2
+          # purging. The NDK is in the key for the same reason: cmake and
+          # cc builds (SDL, libvpx) do not rerun for a new NDK, and would
+          # link the old NDK's objects.
+          key: ubuntu-24.04-align16k-2-ndk-${{ steps.ndk.outputs.version }}-${{ hashFiles('.github/toolchains/android.txt') }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -347,24 +369,6 @@ jobs:
       # into packages/android-<abi>/ itself.
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
-
-      # The NDK the app names (ndkVersion in lattice/android/app/build.gradle),
-      # for the Rust side as for Gradle's, not the image's default NDK. The
-      # SDK manager installs it when the image lacks it.
-      - name: Install the NDK
-        run: |
-          set -eu
-          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"/\1/p' lattice/android/app/build.gradle)
-          if [ -z "$ndk" ]; then
-            echo "::error::lattice/android/app/build.gradle names no ndkVersion"
-            exit 1
-          fi
-          for i in 1 2 3; do
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null && break
-            echo "sdkmanager failed (attempt $i), retrying in 15s"; sleep 15
-            [ "$i" = 3 ] && exit 1
-          done
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
 
       # The toolchain this build runs on, checked against the one recorded
       # for it before anything compiles (.github/scripts/toolchain-check.sh).
@@ -465,7 +469,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: windows-2025-vs2026
+          key: windows-2025-vs2026-${{ hashFiles('.github/toolchains/win32-x64-msvc.txt') }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:

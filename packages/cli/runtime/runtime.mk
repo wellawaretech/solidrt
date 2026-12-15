@@ -234,18 +234,22 @@ endef
 ANDROID_SDK_DIR = $(or $(ANDROID_HOME),$(ANDROID_SDK_ROOT))
 NDK_HOME ?= $(or $(if $(ANDROID_SDK_DIR),$(shell ls -d $(ANDROID_SDK_DIR)/ndk/*/ 2>/dev/null | sort -V | tail -n 1 | sed 's:/$$::')),/opt/android-ndk)
 
-# armv7's target-side bindgen run (rquickjs-sys, built with the workspace's
-# `bindgen` feature) needs pointing at the real 32-bit target. Use the
-# bindgen-recognized BINDGEN_EXTRA_CLANG_ARGS_<target> suffix
-# (matching Cargo's TARGET env var, hyphens to underscores) rather than
-# the plain var: bindgen also runs for host-targeted build units in the same
-# build (e.g. rquickjs-macro, a proc-macro crate that always builds for the
-# host), and an unscoped value corrupts those instead of just armv7.
-# --sysroot is required too: without it, clang's implicit host glibc fallback
-# search path still gets appended after the NDK paths, and bionic's headers
-# pull in incompatible glibc macros (__GLIBC_USE) through it.
-BINDGEN_VAR_armeabi-v7a   = BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi
-BINDGEN_ARGS_armeabi-v7a  = --target=armv7a-linux-androideabi26 --sysroot=$(NDK_HOME)/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+# The target-side bindgen run (rquickjs-sys, built with the workspace's
+# `bindgen` feature) needs the target with its API level
+# (ANDROID_CLANG_TARGET, platform.mk): NDK r30's headers refuse an
+# unversioned one. cargo-ndk 4.1.2 sets BINDGEN_EXTRA_CLANG_ARGS_<target,
+# hyphens to underscores> to the sysroot and its include dir only, over
+# anything we set there, and bindgen then falls back to the unversioned
+# rust triple (fixed upstream in cargo-ndk ee7329a3, not released yet). So
+# this sets the spelling bindgen reads first, with the hyphens kept
+# (BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android): cargo-ndk's value plus
+# the versioned target. No shell assigns a name with hyphens, so it goes in
+# through env. Scoped to the target, not the plain var: bindgen also runs for
+# host-targeted build units in the same build (e.g. rquickjs-macro, a
+# proc-macro crate), and an unscoped value corrupts those.
+ANDROID_SYSROOT = $(NDK_HOME)/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+BINDGEN_VAR  = BINDGEN_EXTRA_CLANG_ARGS_$(ANDROID_TARGET)
+BINDGEN_ARGS = --target=$(ANDROID_CLANG_TARGET) --sysroot=$(ANDROID_SYSROOT) -I$(ANDROID_SYSROOT)/usr/include/$(ANDROID_CLANG_TRIPLE)
 
 # The NDK's LLVM tools, for the ELF reads and the strip below.
 NDK_BIN = $(firstword $(dir $(wildcard $(NDK_HOME)/toolchains/llvm/prebuilt/*/bin/llvm-readelf)))
@@ -255,11 +259,12 @@ STRIP   = $(NDK_BIN)llvm-strip --strip-unneeded
 # What cmake needs to build the native pieces (SDL, the video codecs) for
 # Android: the NDK under both names, the NDK toolchain wrapped to default the
 # ABI from the environment (android-abi.toolchain.cmake, for a build that
-# passes no ABI of its own) for the rust target, and the ABI.
-ANDROID_ENV = ANDROID_NDK_HOME=$(NDK_HOME) ANDROID_NDK_ROOT=$(NDK_HOME) \
+# passes no ABI of its own) for the rust target, the ABI, and the bindgen
+# target above. Through env, for the bindgen name.
+ANDROID_ENV = env ANDROID_NDK_HOME=$(NDK_HOME) ANDROID_NDK_ROOT=$(NDK_HOME) \
   CMAKE_TOOLCHAIN_FILE_$(subst -,_,$(ANDROID_TARGET))=$(BASE)/android-abi.toolchain.cmake \
   CMAKE_ANDROID_ARCH_ABI=$(ANDROID_ABI) \
-  $(if $(BINDGEN_VAR_$(ANDROID_ABI)),$(BINDGEN_VAR_$(ANDROID_ABI))="$(BINDGEN_ARGS_$(ANDROID_ABI))")
+  "$(BINDGEN_VAR)=$(BINDGEN_ARGS)"
 
 # Fail the build when a staged .so is not 16 KB page aligned: Android 15+
 # flags such libs as incompatible, and the linker flags that prevent it

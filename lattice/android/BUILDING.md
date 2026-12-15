@@ -23,7 +23,7 @@ This installs to `/opt/android-sdk`. Individual components must be installed via
 ```bash
 sudo sdkmanager "platforms;android-36"
 sudo sdkmanager "build-tools;36.1.0"
-sudo sdkmanager "ndk;29.0.14206865"
+sudo sdkmanager "ndk;30.0.16248370"
 ```
 
 ### Environment variables
