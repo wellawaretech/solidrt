@@ -179,7 +179,8 @@ How to check:
   every hit is a SHA, an exact version or a named image. A floating label,
   range or major-only version is a finding.
 - Every tool a build step downloads or installs (curl, `cargo install`,
-  `apt-get`, `pacman`, `sdkmanager`) names an exact version or is recorded in
-  `.github/toolchains/`.
+  `pacman`, `sdkmanager`) names an exact version or is recorded in
+  `.github/toolchains/`. The apt packages are the exception: their versions
+  are listed in the release job summary, not checked.
 - The last release run's toolchain manifests matched without a change nobody
   looked at: each change to `.github/toolchains/` came in its own commit.

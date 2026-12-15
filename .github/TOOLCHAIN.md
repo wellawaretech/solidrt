@@ -32,10 +32,12 @@ release; "At risk" ends support within three months.
 ## Runner images
 
 A hosted image cannot be pinned to a version; its label is pinned to an
-operating system, and what it carries moves weekly. The tools taken from it
-are recorded per build in `.github/toolchains/<build>.txt` and checked
-before every release build (`.github/scripts/toolchain-check.sh`): a change
-stops the build until the new manifest is committed.
+operating system, and what it carries moves weekly. What ends up in the
+binaries (the compilers, glibc, the SDKs, cmake, make, nasm, unzip) is
+recorded per build in `.github/toolchains/<build>.txt` and checked before
+every release build (`.github/scripts/toolchain-check.sh`): a change stops
+the build until the new manifest is committed. The image version and the apt
+package versions go to the job summary only, for reference.
 
 | Label | Used by | Supported while | Status |
 |---|---|---|---|
@@ -55,7 +57,7 @@ packages) follow the image's own support. A manifest change names them.
 3. CI must pass on it; a change to the Android or Apple toolchain needs a
    device check before the release.
 4. A release run whose toolchain check fails shows the new manifest in its
-   job summary: commit it as `.github/toolchains/<build>.txt` after reading
+   log: commit it as `.github/toolchains/<build>.txt` after reading
    the difference.
 
 Cargo does not rebuild C code (cmake and cc builds: SDL, libvpx, opus) when
