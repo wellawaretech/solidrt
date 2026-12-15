@@ -67,9 +67,10 @@ type Native = {
 
 const desktop = (target: string) => !target.includes("android")
 const angle = (target: string) => target.includes("windows") || target.includes("apple")
-// ANGLE built from its own source (the iOS frameworks), not taken from an
-// Electron release: it links what a Chromium build of ANGLE leaves out.
-const angleStandalone = (target: string) => target.includes("apple-ios")
+// ANGLE built from its own source (scripts/build-angle.sh, every platform
+// since Electron stopped shipping ANGLE's libraries), not a Chromium build
+// of it: it links what a Chromium build of ANGLE leaves out.
+const angleStandalone = angle
 
 const NATIVE: Native[] = [
   { name: "SDL", what: "windowing, input and audio devices; built from source", crate: "sdl3-src", linkedBy: "sdl3-sys", files: ["SDL/LICENSE.txt"] },

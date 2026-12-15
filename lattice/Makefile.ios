@@ -30,7 +30,7 @@ IOS_FRAMEWORKS = libEGL.framework libGLESv2.framework
 # the checksum the workflow run printed for it. A bump changes
 # ANGLE_REVISION and this together (Makefile says in which order).
 ANGLE_IOS_NAME    = angle-ios-$(ANGLE_REVISION_SHORT)
-ANGLE_IOS_SHA256  = 2e8c1cab41176c88d65625bfbd88e9d17eb3d0aef44a77e3370d08d578f3e794
+ANGLE_IOS_SHA256  = 3799ef920bea9f4418369bd516c0589b247962bd6a43e13cf5c7b55a2df2be72
 ANGLE_IOS_URL    ?= $(ANGLE_RELEASE_URL)/$(ANGLE_IOS_NAME).zip
 
 # The downloaded zip, named by its revision so a bump never unpacks an

@@ -51,25 +51,24 @@ endef
 
 # -- ANGLE -----------------------------------------------------------------
 #
-# libEGL and libGLESv2, the GL of Windows, macOS and iOS. Windows and macOS
-# take theirs from the Electron release named here (Makefile.windows,
-# Makefile.darwin). Electron has no iOS build, so iOS takes the same ANGLE
-# built from its source: ANGLE_REVISION is the ANGLE commit inside that
-# Electron (its DEPS names a chromium_version, and Chromium's DEPS at that
-# tag an angle_revision). The "ANGLE" workflow (.github/workflows/angle.yml)
-# builds it and keeps one zip per platform in the release angle-<revision,
-# shortened>; Makefile.ios fetches the iOS one.
+# libEGL and libGLESv2, the GL of Windows, macOS and iOS, built from ANGLE's
+# source at ANGLE_REVISION: the ANGLE commit inside the Electron version
+# named here (its DEPS names a chromium_version, and Chromium's DEPS at that
+# tag an angle_revision), so the platforms run the ANGLE a supported
+# Electron runs. Electron itself ships no ANGLE libraries since its version
+# 44. The "ANGLE" workflow (.github/workflows/angle.yml) builds them and
+# keeps one zip per platform in the release angle-<revision, shortened>;
+# Makefile.windows, Makefile.darwin and Makefile.ios each fetch their own,
+# held to its checksum.
 #
 # The two change together, in this order: run the workflow for the new
-# Electron version, then bump ELECTRON_VERSION, ANGLE_REVISION, the
-# checksum of each built platform's zip (ANGLE_IOS_SHA256 in Makefile.ios)
-# and of each Electron zip (ANGLE_WIN_SHA256, ANGLE_DARWIN_SHA256: the
-# release's SHASUMS256.txt) in one commit. The workflow fails a push where
-# the two here disagree.
-ELECTRON_VERSION = v43.8.0
-ANGLE_REVISION   = c5bf49e78850a5335a8fa2a7bfb53b559fbfc927
+# Electron version, then bump ELECTRON_VERSION, ANGLE_REVISION and the
+# checksum of each platform's zip (ANGLE_WIN_SHA256, ANGLE_DARWIN_SHA256,
+# ANGLE_IOS_SHA256; the run's summary prints them) in one commit. The
+# workflow fails a push where the two here disagree.
+ELECTRON_VERSION = v45.7.0
+ANGLE_REVISION   = 71dd013cb359b0e2847e4ae21f3a31248ced7085
 
-ELECTRON_URL     = https://github.com/electron/electron/releases/download/$(ELECTRON_VERSION)
 # The file beside a platform's staged libraries that says which ANGLE they
 # are.
 ANGLE_STAMP_FILE = .angle-version

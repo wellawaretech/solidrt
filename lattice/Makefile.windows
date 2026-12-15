@@ -1,23 +1,24 @@
 # lattice/Makefile.windows
 
-# ANGLE comes from the Electron release that Makefile names
-# (ELECTRON_VERSION, ELECTRON_URL, ANGLE_STAMP_FILE).
+# ANGLE comes from the release of our own builds that Makefile names
+# (ANGLE_RELEASE_URL, ANGLE_REVISION_SHORT, ANGLE_STAMP_FILE).
 
-# The downloaded release, named by its version so a bump never re-extracts
-# an older cached one, and held to the checksum Electron publishes for it
-# (SHASUMS256.txt beside the release's files). A bump of ELECTRON_VERSION
-# changes the two together.
-ANGLE_WIN_ZIP    = $(HOST_DIST)/electron-$(ELECTRON_VERSION)-win32-x64.zip
-ANGLE_WIN_SHA256 = 7d9854c412a12224e69eae191a0d7b673dc0903dbca040e3d35ed949ad70e5da
-ANGLE_WIN_URL    = $(ELECTRON_URL)/electron-$(ELECTRON_VERSION)-win32-x64.zip
-ANGLE_EGL     = $(HOST_DIST)/libEGL.dll
-ANGLE_GLES    = $(HOST_DIST)/libGLESv2.dll
+# The Windows asset of that release, held to the checksum the workflow run
+# printed for it, and the downloaded zip, named by its revision so a bump
+# never unpacks an older cached one. A bump changes ANGLE_REVISION and this
+# together (Makefile says in which order).
+ANGLE_WIN_NAME   = angle-windows-$(ANGLE_REVISION_SHORT)
+ANGLE_WIN_SHA256 = c3c99346f188a9a9de84762cbc1e95233a906b54e5f5e3334c8e7aa33a10ea0c
+ANGLE_WIN_URL    = $(ANGLE_RELEASE_URL)/$(ANGLE_WIN_NAME).zip
+ANGLE_WIN_ZIP    = $(HOST_DIST)/$(ANGLE_WIN_NAME).zip
+ANGLE_EGL        = $(HOST_DIST)/libEGL.dll
+ANGLE_GLES       = $(HOST_DIST)/libGLESv2.dll
 
 PKG_WIN := $(CURDIR)/../packages/win32-x64-msvc
 
 .PHONY: client runtime dist angle-windows
 
-# The ANGLE libraries beside the binaries, from an Electron release. A
+# The ANGLE libraries beside the binaries, from the release asset. A
 # custom runtime takes them from the platform package instead (runtime.mk,
 # GL_SRC); this is where the package's own come from. The stamp holds the
 # checksum, as for iOS (Makefile.ios): a cached zip with another checksum is
@@ -29,10 +30,10 @@ angle-windows:
 	  exit 0; \
 	fi; \
 	matches() { echo "$(ANGLE_WIN_SHA256)  $(ANGLE_WIN_ZIP)" | sha256sum -c - > /dev/null 2>&1; }; \
-	rm -f $(ANGLE_EGL) $(ANGLE_GLES) $(filter-out $(ANGLE_WIN_ZIP),$(wildcard $(HOST_DIST)/electron-*win32-x64.zip)); \
+	rm -f $(ANGLE_EGL) $(ANGLE_GLES) $(filter-out $(ANGLE_WIN_ZIP),$(wildcard $(HOST_DIST)/electron-*win32-x64.zip $(HOST_DIST)/angle-windows-*.zip)); \
 	if [ -f $(ANGLE_WIN_ZIP) ] && ! matches; then rm -f $(ANGLE_WIN_ZIP); fi; \
 	if [ ! -f $(ANGLE_WIN_ZIP) ]; then \
-	  echo "Downloading ANGLE ($(ELECTRON_VERSION)) from Electron..."; \
+	  echo "Downloading ANGLE for Windows ($(ANGLE_REVISION_SHORT))..."; \
 	  curl --progress-bar --fail -L $(ANGLE_WIN_URL) -o $(ANGLE_WIN_ZIP) || exit 1; \
 	  if ! matches; then \
 	    echo "$(ANGLE_WIN_URL) does not have the checksum ANGLE_WIN_SHA256 names ($(ANGLE_WIN_SHA256))"; \

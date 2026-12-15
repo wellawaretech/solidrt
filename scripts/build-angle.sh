@@ -38,9 +38,11 @@
 # okf/notes/gpu-driver-faults.md, the entry on OpenGL beside Metal):
 #   libEGL.dylib, libGLESv2.dylib
 #
-# windows (on Windows with Visual Studio, from Git Bash): x64, the Direct3D
-# back ends (11, which ANGLE picks, and 9); the Vulkan and SwiftShader ones
-# Electron's ANGLE also has are left out, as nothing here selects them:
+# windows (on Windows with Visual Studio and the Windows SDK the checkout's
+# Chromium build names, from Git Bash): x64, the Direct3D 11 back end only.
+# ANGLE 71dd013cb359 builds no Direct3D 9 back end any more, and the Vulkan
+# and SwiftShader ones Electron's ANGLE also had are left out, as nothing
+# here selects them:
 #   libEGL.dll, libGLESv2.dll
 #
 # Electron stopped shipping ANGLE's libraries with its version 44 (ANGLE is
@@ -379,7 +381,6 @@ build_windows() {
   build_desktop "target_os = ['win']" "target_os = \"win\"
 target_cpu = \"x64\"
 angle_enable_d3d11 = true
-angle_enable_d3d9 = true
 angle_enable_gl = false
 $(desktop_gn_args)" dll "Visual Studio $vs_display" check_windows_sdk
 }
