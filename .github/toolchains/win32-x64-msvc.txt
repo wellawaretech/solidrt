@@ -1,0 +1,7 @@
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+cmake: cmake version 4.5.0
+make: GNU Make 4.4.1
+nasm: NASM version 3.02 compiled on Jul  4 2026
+unzip: UnZip 6.00 of 20 April 2009, by Info-ZIP.  Maintained by C. Spieler.  Send
+msvc: 14.52.37025
+windows-sdk: 10.0.26100.0
