@@ -29,10 +29,13 @@
 #   simulator/libEGL.framework, simulator/libGLESv2.framework
 #   device/libEGL.framework,    device/libGLESv2.framework
 #
-# macos (on a Mac with Xcode): arm64, the back ends Electron's ANGLE has
-# there (Metal, which ANGLE picks, and OpenGL), as Chromium lays the
-# libraries out (install name ./<library>, rpaths @executable_path and
-# @loader_path):
+# macos (on a Mac with Xcode): arm64, the Metal back end only, as on iOS,
+# and as Chromium lays the libraries out (install name ./<library>, rpath
+# @executable_path). Not OpenGL as well, as Electron's ANGLE had: with both,
+# ANGLE 71dd013cb359 (Electron 45) gave a headless default display the
+# OpenGL back end, which crashed at its first texture (rx::ContextGL::
+# createTexture in eglMakeCurrent, on an M1 under macOS 27;
+# okf/notes/gpu-driver-faults.md, the entry on OpenGL beside Metal):
 #   libEGL.dylib, libGLESv2.dylib
 #
 # windows (on Windows with Visual Studio, from Git Bash): x64, the Direct3D
@@ -338,7 +341,7 @@ build_macos() {
 target_cpu = \"arm64\"
 mac_deployment_target = \"$min_version\"
 angle_enable_metal = true
-angle_enable_gl = true
+angle_enable_gl = false
 $(desktop_gn_args)" dylib "$(xcodebuild -version | tr '\n' ' ')"
 }
 

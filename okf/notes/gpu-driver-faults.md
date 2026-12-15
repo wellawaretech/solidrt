@@ -205,6 +205,13 @@ What we use, and where. "Not used yet" names what a step may add.
 - ours | context | No `EGL_EXT_device_enumeration`, so SDL's offscreen
   video driver cannot start | ANGLE | a headless EGL pbuffer context
   (`ore/src/window/open.rs`; okf/backlog/playback-headless-angle.md).
+- ours | context | With OpenGL built in beside Metal, the default display
+  of a headless process takes ANGLE's OpenGL back end, which faults at its
+  first texture (`rx::ContextGL::createTexture` inside `eglMakeCurrent`) |
+  ANGLE 71dd013cb359 on macOS (M1, macOS 27, no window server session) |
+  build ANGLE for macOS with Metal alone (`scripts/build-angle.sh`,
+  `build_macos`); with Electron 43's ANGLE (Metal and OpenGL) the default
+  was Metal.
 - ours | sync | Timer queries book a pass's deferred tile work to a later
   query, so per-pass GPU times invert against ground truth | Adreno, and
   tilers in general | a startup probe that measures the attribution
