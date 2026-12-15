@@ -149,6 +149,8 @@ jobs:
           key: ubuntu-22.04
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/linux-system-deps
 
@@ -158,6 +160,11 @@ jobs:
       # the one network step that has failed release builds. Its own step,
       # retried, so a failure is a minute and a rerun of this job.
       - uses: ./.github/actions/cargo-fetch
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      - name: Check the toolchain
+        run: .github/scripts/toolchain-check.sh linux-x64-gnu .github/actions/linux-system-deps/packages.txt
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -198,6 +205,8 @@ jobs:
           key: ubuntu-22.04-arm
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/linux-system-deps
 
@@ -205,6 +214,11 @@ jobs:
 
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      - name: Check the toolchain
+        run: .github/scripts/toolchain-check.sh linux-arm64-gnu .github/actions/linux-system-deps/packages.txt
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -227,6 +241,9 @@ jobs:
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      # The Xcode of the build, not the image's default of the week: the
+      # one CI's iOS job and ANGLE's frameworks (angle.yml) are built with.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # The vendored codecs (forge/vendor/libvpx, opus) that every build
@@ -238,14 +255,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: macos-15
+          key: macos-15-xcode-26.3
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      - name: Check the toolchain
+        run: .github/scripts/toolchain-check.sh darwin-arm64
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -283,6 +307,12 @@ jobs:
         with:
           submodules: true
 
+      # The JDK Gradle runs on, not the image's default.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9'
+
       # Toolchain channel and the Android targets to install come from
       # rust-toolchain.toml (the single source of truth rustup actually obeys
       # inside the repo). Listing targets here would only add them to a different
@@ -299,10 +329,12 @@ jobs:
           key: ubuntu-24.04-align16k-2
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/cargo-install
         with:
-          args: cargo-ndk --locked
+          args: cargo-ndk@4.1.2 --locked
 
       - uses: ./.github/actions/android-system-deps
 
@@ -315,6 +347,41 @@ jobs:
       # into packages/android-<abi>/ itself.
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
+
+      # The NDK the app names (ndkVersion in lattice/android/app/build.gradle),
+      # for the Rust side as for Gradle's, not the image's default NDK. The
+      # SDK manager installs it when the image lacks it.
+      - name: Install the NDK
+        run: |
+          set -eu
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"/\1/p' lattice/android/app/build.gradle)
+          if [ -z "$ndk" ]; then
+            echo "::error::lattice/android/app/build.gradle names no ndkVersion"
+            exit 1
+          fi
+          for i in 1 2 3; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null && break
+            echo "sdkmanager failed (attempt $i), retrying in 15s"; sleep 15
+            [ "$i" = 3 ] && exit 1
+          done
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      - name: Check the toolchain
+        run: .github/scripts/toolchain-check.sh android .github/actions/android-system-deps/packages.txt
+
+      # Gradle and the Android Gradle plugin come down here, retried, like
+      # the crates above: a registry's rate limit (a 429) once failed the
+      # release at this point.
+      - name: Fetch Gradle and its plugins
+        working-directory: lattice/android
+        run: |
+          for i in 1 2 3; do
+            ./gradlew --no-daemon help && exit 0
+            echo "Gradle failed (attempt $i), retrying in 30s"; sleep 30
+          done
+          exit 1
 
       # The Player's signing key (lattice/android/app/build.gradle): a base64
       # PKCS12 keystore secret, decoded to a temp file whose path the build
@@ -335,19 +402,19 @@ jobs:
       - name: Build APKs (arm64-v8a)
         env:
           SOLIDRT_PLAYER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAYER_KEYSTORE_PASSWORD }}
-        run: NDK_HOME="$ANDROID_NDK_ROOT" make android-dist PROFILE=release-opt VERSION="$VERSION" PUBLISH=1
+        run: make android-dist PROFILE=release-opt VERSION="$VERSION" PUBLISH=1
 
       - name: Build APKs (armeabi-v7a)
         env:
           SOLIDRT_PLAYER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAYER_KEYSTORE_PASSWORD }}
-        run: NDK_HOME="$ANDROID_NDK_ROOT" make android-dist-armeabi-v7a PROFILE=release-opt VERSION="$VERSION" PUBLISH=1
+        run: make android-dist-armeabi-v7a PROFILE=release-opt VERSION="$VERSION" PUBLISH=1
 
       # x86_64 is the emulator and Intel/AMD Chromebook ABI. No physical phone
       # ships it, but without it neither can run a SolidRT app from npm.
       - name: Build APKs (x86_64)
         env:
           SOLIDRT_PLAYER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAYER_KEYSTORE_PASSWORD }}
-        run: NDK_HOME="$ANDROID_NDK_ROOT" make android-dist ANDROID_ABI=x86_64 PROFILE=release-opt VERSION="$VERSION" PUBLISH=1
+        run: make android-dist ANDROID_ABI=x86_64 PROFILE=release-opt VERSION="$VERSION" PUBLISH=1
 
       - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -378,7 +445,9 @@ jobs:
 
   build-windows:
     needs: prepare
-    runs-on: windows-latest
+    # The image by name, not windows-latest: a new Windows or Visual Studio
+    # is a change made here, not one the label makes on its own.
+    runs-on: windows-2025-vs2026
     timeout-minutes: 120
     defaults:
       run:
@@ -396,9 +465,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: windows-latest
+          key: windows-2025-vs2026
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/windows-msys2-tools
 
@@ -406,6 +477,11 @@ jobs:
 
       # The retried dependency fetch, see build-linux.
       - uses: ./.github/actions/cargo-fetch
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      - name: Check the toolchain
+        run: .github/scripts/toolchain-check.sh win32-x64-msvc
 
       - name: Build
         run: make dist PROFILE=release-opt VERSION="$VERSION"
@@ -440,9 +516,11 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '26.15.0'
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - name: Bump package versions
         run: |
@@ -627,6 +705,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - name: Download tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

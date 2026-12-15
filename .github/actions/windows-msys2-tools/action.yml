@@ -1,26 +1,52 @@
 name: Windows MSYS2 tools
 description: >
   Put the image's MSYS2 (C:\msys64, preinstalled but not on PATH) ahead of
-  everything else and install what the vendored libvpx build needs in it:
-  make and diffutils for its configure and makefiles, nasm for its x86 SIMD
-  code. The makefiles run #!/bin/bash generator scripts, and forge's build.rs
-  takes the make from beside the sh it finds, so the make must be MSYS2's; a
-  native make would launch bash through CreateProcess, which finds the WSL
-  launcher in System32 first. The image's MSYS2 has only its base packages.
+  everything else and install the tools the build needs in it: make and
+  diffutils for the vendored libvpx's configure and makefiles, nasm for its
+  x86 SIMD code, unzip for the ANGLE DLLs (lattice/Makefile.windows). The
+  makefiles run #!/bin/bash generator scripts, and forge's build.rs takes the
+  make from beside the sh it finds, so the make must be MSYS2's; a native make
+  would launch bash through CreateProcess, which finds the WSL launcher in
+  System32 first.
+
+  Every package is an exact file with its checksum, not a `pacman -S` of
+  whatever MSYS2 ships that day: the image's own MSYS2 is a base install
+  refreshed weekly and lists no package versions, and an unzip it carried
+  once vanished from one image to the next. The dependencies beyond the base
+  install are pinned the same way. A bump is a new line here, its name and
+  sha256 taken from the repository database (repo.msys2.org/msys/x86_64/
+  msys.db, repo.msys2.org/mingw/mingw64/mingw64.db), and shows in the
+  toolchain manifest (.github/toolchains/).
 
 runs:
   using: composite
   steps:
     - shell: bash
       run: |
-        for i in 1 2 3; do
-          C:/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed --noprogressbar make diffutils mingw-w64-x86_64-nasm && break
-          echo "pacman failed (attempt $i), retrying in 15s"; sleep 15
-          [ "$i" = 3 ] && exit 1
-        done
+        set -eu
+        # Forward slashes: one spelling that curl, sha256sum and pacman read.
+        dir="$(cygpath -m "$RUNNER_TEMP")/msys2-packages"
+        mkdir -p "$dir"
+        # <repository path> <file> <sha256>
+        while read -r repo file sum; do
+          for i in 1 2 3; do
+            curl -fsSL "https://repo.msys2.org/$repo/$file" -o "$dir/$file" && break
+            echo "Download of $file failed (attempt $i), retrying in 15s"; sleep 15
+            [ "$i" = 3 ] && exit 1
+          done
+          echo "$sum  $dir/$file" | sha256sum -c -
+        done <<'EOF'
+        msys/x86_64 make-4.4.1-3-x86_64.pkg.tar.zst af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d
+        msys/x86_64 diffutils-3.12-1-x86_64.pkg.tar.zst 7902c8ce3d4dd69a0f5e98dc9d5c83c17b23314ba486169db57ef6e2835ce3b6
+        msys/x86_64 libbz2-1.0.8-5-x86_64.pkg.tar.zst b4a7394f5a93dc1596b6d46aa18c6365e2126a44e0355e48092c55e986833c0c
+        msys/x86_64 unzip-6.0-7-x86_64.pkg.tar.zst 24b1db2c9511a002f500666b8077262e9c0f3f7fccc2bf5ccefa02095ece16fd
+        mingw/mingw64 mingw-w64-x86_64-zlib-1.4-3-any.pkg.tar.zst 5b9d8501886814d21a621635c28855737218c21dac97701a71b66e4ae8cd5e7e
+        mingw/mingw64 mingw-w64-x86_64-nasm-3.02-1-any.pkg.tar.zst 63493c3f1ee2ea71727acfc338c53a6f5a18d1c2c21cdb5d39dea227756e2fe4
+        EOF
+        C:/msys64/usr/bin/pacman.exe -U --noconfirm --needed --noprogressbar "$dir"/*.pkg.tar.zst
         echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
         echo "C:/msys64/usr/bin" >> $GITHUB_PATH
     # What the build will find, for the log: the make and sh must be MSYS2's.
     - shell: pwsh
       run: |
-        foreach ($t in "sh", "make", "bash", "diff", "nasm", "yasm", "msbuild") { Write-Host "$t -> $((Get-Command $t -ErrorAction SilentlyContinue).Source)" }
+        foreach ($t in "sh", "make", "bash", "diff", "nasm", "yasm", "unzip", "msbuild") { Write-Host "$t -> $((Get-Command $t -ErrorAction SilentlyContinue).Source)" }

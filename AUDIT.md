@@ -158,3 +158,28 @@ Not a finding (settled; the reason is the model, not history):
 - 2d camera drivers take one target or a list (`createCamera2d`,
   `createShots`), 3d's one. A 2d scene is several layers, each with its
   own view, sharing one camera; a 3d scene is one draw.
+
+## The release toolchain is pinned and supported
+
+Rule: CLAUDE.md "Release toolchain". Everything a release is built with is
+pinned to an exact version, and every version is actively supported by its
+upstream, with more than three months of support left.
+
+Scope: `.github/` (workflows, actions, scripts, toolchains),
+`rust-toolchain.toml`, `.bun-version`, `lattice/android/` (Gradle wrapper,
+the Android Gradle plugin, `ndkVersion`), the Makefiles' downloaded tools
+(`ELECTRON_VERSION`), `.gitmodules`, `Cargo.toml`, `bun.lock`.
+
+How to check:
+
+- Every row of `.github/TOOLCHAIN.md` against its source today: the latest
+  supported version and the end of support. A row out of date is a finding,
+  and so is a pin the file does not list.
+- `git grep -nE "runs-on:|-version|@v?[0-9]|latest|stable"` over `.github/`:
+  every hit is a SHA, an exact version or a named image. A floating label,
+  range or major-only version is a finding.
+- Every tool a build step downloads or installs (curl, `cargo install`,
+  `apt-get`, `pacman`, `sdkmanager`) names an exact version or is recorded in
+  `.github/toolchains/`.
+- The last release run's toolchain manifests matched without a change nobody
+  looked at: each change to `.github/toolchains/` came in its own commit.

@@ -64,6 +64,24 @@ fetch-at-build-time crate, however safe its Rust looks; "pure Rust, no C" is
 not a reason to adopt unproven software. Do not hand-write FFI to reach
 beneath the safe API of a crate we already trust (e.g. rquickjs's raw `qjs`).
 
+## Release toolchain
+Two rules, no exceptions, for everything a release is built with: languages,
+runtimes, SDKs, compilers, build tools, GitHub actions, runner images, system
+packages, vendored libraries and dependencies.
+
+- Everything is pinned to an exact version (a checksum where the source offers
+  one). No floating label, range, `latest`, major-only version or image
+  default. What a hosted runner image brings and cannot be pinned is recorded
+  in `.github/toolchains/` and checked before every release build.
+- Every version is actively supported by its upstream at release time:
+  receiving fixes, not end of life, not in maintenance-only extended support
+  when a supported line exists. A pin whose support ends within three months
+  is bumped now, not at the deadline.
+
+`.github/TOOLCHAIN.md` lists every pin, where it is set, its support policy
+and its status; update it with every bump. Before adding or touching a pin,
+look up the current supported version at its source, never from memory.
+
 ## SDL
 SDL is the OS abstraction library, and `ore` is the one crate that names it. ore reaches SDL through the sdl3 Rust crate, which does not expose all SDL functionality. If something is not available in the sdl3 crate, check if it's available in SDL directly (`sdl3::sys`), and if so, wrap it in the ore module of its facility.
 

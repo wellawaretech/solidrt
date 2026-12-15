@@ -1,0 +1,2 @@
+libclang-dev clang
+build-essential git make pkg-config cmake ninja-build

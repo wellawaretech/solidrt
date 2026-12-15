@@ -28,8 +28,6 @@ ANDROID_DIST       = $(SOLIDRT_HOME)/dist/android/$(ANDROID_ABI)
 APK_PLAYER_DEBUG   = android/app/build/outputs/apk/player/debug/app-player-debug.apk
 APK_PLAYER_RELEASE = android/app/build/outputs/apk/player/release/app-player-release.apk
 
-GRADLE_WRAPPER_JAR = android/gradle/wrapper/gradle-wrapper.jar
-
 # Dev-server address handed to the launched client as the sol_dev_server intent
 # extra; MainActivity forwards it to native argv (--dev-server) and the client
 # auto-connects instead of waiting in the player's connect UI. A device shares
@@ -48,16 +46,12 @@ DEV_SERVER ?= $(if $(HOST_LAN_IP),$(HOST_LAN_IP):$(DEV_PORT))
 
 .PHONY: android-client android-run android-run-armeabi-v7a android-dist android-dist-armeabi-v7a
 
-# Bootstrap Gradle wrapper if missing.
-$(GRADLE_WRAPPER_JAR):
-	cd android && gradle wrapper
-
 # The dev client: the .so, then the debuggable APK built from it, staged into
 # dist/android/<abi>/ next to its .so files. The two there always come from
 # the same build, so `sol android --install` (which takes the APK from there
 # in a checkout) or an `adb install -r` of it installs this build, not an
 # older one. Installing is android-run's job.
-android-client: $(PLAYER_JS) $(BSOD_JS) $(GRADLE_WRAPPER_JAR)
+android-client: $(PLAYER_JS) $(BSOD_JS)
 	$(RUNTIME_MAKE) android-client
 	# gradle's jniLibs.srcDir bundles every ABI staged under dist/android, so
 	# -PsolAbi pins the APK to the one just built.
@@ -96,7 +90,7 @@ endef
 # com.solidrt.player signed with the Player key from the environment;
 # without it, it is the dev Player (com.solidrt.player.dev, debug key), like
 # android-client's debuggable build above (app/build.gradle).
-android-dist: $(PLAYER_JS) $(BSOD_JS) $(GRADLE_WRAPPER_JAR)
+android-dist: $(PLAYER_JS) $(BSOD_JS)
 	# The .so alone: android-client's debug APK would be overwritten below.
 	$(RUNTIME_MAKE) android-client
 	# dist/android may hold .so files from other ABIs, and gradle's
@@ -135,7 +129,7 @@ APK_RUNNER_RELEASE = android/app/build/outputs/apk/runner/release/app-runner-rel
 # run-as` read a packed app's private files
 # (okf/done/packed-apk-data-on-device.md); the release type signs with the
 # same checked-in debug keystore.
-android-runtime: $(BSOD_JS) $(GRADLE_WRAPPER_JAR)
+android-runtime: $(BSOD_JS)
 	$(RUNTIME_MAKE) android-runtime
 	cd android && ./gradlew assembleRunnerRelease -PsolAbi=$(ANDROID_ABI)
 	cp $(APK_RUNNER_RELEASE) $(ANDROID_RUNTIME_DIST)/$(ANDROID_ABI)/solidrt.apk

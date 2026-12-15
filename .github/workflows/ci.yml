@@ -36,6 +36,8 @@ jobs:
       - uses: ./.github/actions/linux-system-deps
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
@@ -116,7 +118,7 @@ jobs:
           - platform: linux-arm
             runner: ubuntu-22.04-arm
           - platform: windows
-            runner: windows-latest
+            runner: windows-2025-vs2026
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,7 +170,7 @@ jobs:
           - platform: linux-arm
             runner: ubuntu-22.04-arm
           - platform: windows
-            runner: windows-latest
+            runner: windows-2025-vs2026
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -212,7 +214,7 @@ jobs:
           - platform: linux-arm
             runner: ubuntu-22.04-arm
           - platform: windows
-            runner: windows-latest
+            runner: windows-2025-vs2026
     defaults:
       run:
         shell: bash
@@ -239,6 +241,8 @@ jobs:
         uses: ./.github/actions/windows-msys2-tools
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
@@ -275,6 +279,8 @@ jobs:
           key: test-app-linux-ci
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/linux-system-deps
 
@@ -319,7 +325,7 @@ jobs:
           - platform: linux-arm
             runner: ubuntu-22.04-arm
           - platform: windows
-            runner: windows-latest
+            runner: windows-2025-vs2026
     defaults:
       run:
         shell: bash
@@ -339,6 +345,8 @@ jobs:
         uses: ./.github/actions/windows-msys2-tools
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
@@ -359,6 +367,9 @@ jobs:
     name: test-darwin
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      # The Xcode of the release build (release.yml), not the image's default.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -368,9 +379,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: test-darwin
+          key: test-darwin-xcode-26.3
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
@@ -457,6 +470,8 @@ jobs:
           key: build-ios-xcode-26.3
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
@@ -543,6 +558,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - uses: ./.github/actions/js-install
 
@@ -603,6 +620,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
 
       - name: Check okf index
         run: bun scripts/build-okf-index.ts --check

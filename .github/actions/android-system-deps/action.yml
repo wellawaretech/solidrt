@@ -3,6 +3,8 @@ description: >
   apt-get install the host build tools needed to cross-compile the Android
   APK with cargo-ndk, with retries. The Android targets link against the NDK's
   bionic libc, so the long SDL/X11 host list is not needed here.
+  The list is packages.txt, which the toolchain manifest
+  (.github/scripts/toolchain-manifest.sh) reads too.
 
 runs:
   using: composite
@@ -10,9 +12,7 @@ runs:
     - shell: bash
       run: |
         for i in 1 2 3; do
-          sudo apt-get update && sudo apt-get install -y \
-            libclang-dev clang \
-            build-essential git make pkg-config cmake ninja-build \
+          sudo apt-get update && xargs -a "$GITHUB_ACTION_PATH/packages.txt" sudo apt-get install -y \
             && exit 0
           echo "apt-get failed (attempt $i), retrying in 15s"; sleep 15
         done
