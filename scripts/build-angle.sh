@@ -6,9 +6,8 @@
 #
 #   scripts/build-angle.sh <platform> <angle revision> <work dir> <out dir>
 #
-#   <platform>        ios, the one platform built from source today (Windows
-#                     and macOS take ANGLE from an Electron release); another
-#                     platform is another branch of the case at the end
+#   <platform>        ios, macos or windows; another platform is another
+#                     branch of the case at the end
 #   <angle revision>  the full commit of https://chromium.googlesource.com/angle/angle
 #                     (ANGLE_REVISION in lattice/Makefile)
 #   <work dir>        where depot_tools and the ANGLE checkout go; a checkout
@@ -29,6 +28,20 @@
 # for the simulator and for a device:
 #   simulator/libEGL.framework, simulator/libGLESv2.framework
 #   device/libEGL.framework,    device/libGLESv2.framework
+#
+# macos (on a Mac with Xcode): arm64, the back ends Electron's ANGLE has
+# there (Metal, which ANGLE picks, and OpenGL), as Chromium lays the
+# libraries out (install name ./<library>, rpaths @executable_path and
+# @loader_path):
+#   libEGL.dylib, libGLESv2.dylib
+#
+# windows (on Windows with Visual Studio, from Git Bash): x64, the Direct3D
+# back ends (11, which ANGLE picks, and 9); the Vulkan and SwiftShader ones
+# Electron's ANGLE also has are left out, as nothing here selects them:
+#   libEGL.dll, libGLESv2.dll
+#
+# Electron stopped shipping ANGLE's libraries with its version 44 (ANGLE is
+# linked into its binary since), so every platform is built here.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -66,6 +79,21 @@ STAGE="$WORK/stage-$PLATFORM"
 
 # --- every platform
 
+# Git Bash on Windows: depot_tools' entry points there are .bat files.
+is_windows() { case "$(uname -s)" in MINGW*|MSYS*) return 0 ;; *) return 1 ;; esac; }
+
+# A depot_tools tool (gclient, gn, autoninja, python3), through its .bat
+# entry point on Windows.
+dt() { # tool, arguments...
+  if is_windows; then
+    local tool="$1"
+    shift
+    cmd //c "$tool.bat" "$@"
+  else
+    "$@"
+  fi
+}
+
 # Fetch one commit of a repository into a folder, without its history.
 fetch_commit() { # url, commit, folder
   mkdir -p "$3"
@@ -83,8 +111,19 @@ checkout() {
   fi
   export PATH="$DEPOT_TOOLS:$PATH"
   export DEPOT_TOOLS_UPDATE=0
-  # With the self-update off, nothing else fetches depot_tools' own python.
-  "$DEPOT_TOOLS/ensure_bootstrap"
+  # With the self-update off, nothing else fetches depot_tools' own python
+  # and tools. On Windows the bootstrap is two .bat files (what
+  # update_depot_tools.bat runs after its update), and the build uses the
+  # Visual Studio installed on the machine, not Google's packaged one.
+  if is_windows; then
+    export DEPOT_TOOLS_WIN_TOOLCHAIN=0
+    local win_dir
+    win_dir="$(cygpath -w "$DEPOT_TOOLS")"
+    cmd //c "$win_dir\\cipd_bin_setup.bat"
+    cmd //c "$win_dir\\bootstrap\\win_tools.bat"
+  else
+    "$DEPOT_TOOLS/ensure_bootstrap"
+  fi
 
   echo "== ANGLE $REVISION"
   if [ "$(git -C "$ANGLE" rev-parse HEAD 2>/dev/null)" != "$REVISION" ]; then
@@ -112,7 +151,7 @@ $2
 ]
 $3
 EOF
-  (cd "$ANGLE" && gclient sync --no-history --shallow)
+  (cd "$ANGLE" && dt gclient sync --no-history --shallow)
 }
 
 # Generate and build ANGLE's targets in a build folder of the checkout.
@@ -121,7 +160,7 @@ build() { # build folder, gn args, targets...
   shift 2
   mkdir -p "$ANGLE/$folder"
   echo "$args" > "$ANGLE/$folder/args.gn"
-  (cd "$ANGLE" && gn gen "$folder" && autoninja -C "$folder" "$@")
+  (cd "$ANGLE" && dt gn gen "$folder" && dt autoninja -C "$folder" "$@")
 }
 
 # A license text of a library the platform's libGLESv2 links in statically
@@ -147,8 +186,17 @@ pack() { # toolchain, gn args as recorded
   } > "$STAGE/BUILD-INFO.txt"
   local zip="$OUT/angle-$PLATFORM-$SHORT.zip"
   rm -f "$zip" "$zip.sha256"
-  (cd "$STAGE" && zip -q -r -X "$zip" .)
-  (cd "$OUT" && shasum -a 256 "$(basename "$zip")" > "$zip.sha256")
+  # Git Bash has no zip: there, depot_tools' own python packs it.
+  if command -v zip > /dev/null; then
+    (cd "$STAGE" && zip -q -r -X "$zip" .)
+  else
+    (cd "$STAGE" && dt python3 -m zipfile -c "$(cygpath -w "$zip")" ./*)
+  fi
+  if command -v shasum > /dev/null; then
+    (cd "$OUT" && shasum -a 256 "$(basename "$zip")" > "$zip.sha256")
+  else
+    (cd "$OUT" && sha256sum "$(basename "$zip")" > "$zip.sha256")
+  fi
   echo "Made $zip"
   cat "$zip.sha256"
 }
@@ -197,16 +245,9 @@ build_ios() {
   fi
 
   checkout
-  # Left out, because this build never reads them: the conformance tests,
-  # dawn (the WebGPU back end, off in the gn args), SwiftShader, and the
-  # OpenCL dependencies (llvm's sources among them). They are most of the
-  # checkout's size.
-  sync "      'third_party/VK-GL-CTS/src': None,
-      'third_party/dawn': None,
-      'third_party/SwiftShader': None," \
-    "      'checkout_angle_dawn_deps': False,
-      'checkout_angle_cl_deps': False," \
-    "target_os = ['ios']"
+  # Left out, because this build never reads them (SKIPPED_DEPS): most of
+  # the checkout's size.
+  sync "$SKIPPED_DEPS" "$SKIPPED_VARS" "target_os = ['ios']"
 
   rm -rf "$STAGE"
   mkdir -p "$STAGE"
@@ -225,6 +266,13 @@ $(ios_gn_args "$sdk" "$min_version")
 "
   done
 
+  standalone_licenses
+  pack "$(xcodebuild -version | tr '\n' ' ')" "$recorded"
+}
+
+# What a standalone libGLESv2 links in statically, on every platform: the
+# Chromium build of ANGLE (Electron's) leaves volk out, this one does not.
+standalone_licenses() {
   license abseil-cpp third_party/abseil-cpp/LICENSE
   license zlib third_party/zlib/LICENSE
   license astc-encoder third_party/astc-encoder/src/LICENSE.txt
@@ -232,16 +280,88 @@ $(ios_gn_args "$sdk" "$min_version")
   license libcxx third_party/libc++/src/LICENSE.TXT
   license libcxxabi third_party/libc++abi/src/LICENSE.TXT
   license volk src/third_party/volk/LICENSE.md
+}
 
-  pack "$(xcodebuild -version | tr '\n' ' ')" "$recorded"
+# The dependencies no desktop or iOS build reads: the conformance tests,
+# dawn (the WebGPU back end, off in the gn args), SwiftShader, and the
+# OpenCL dependencies (llvm's sources among them).
+SKIPPED_DEPS="      'third_party/VK-GL-CTS/src': None,
+      'third_party/dawn': None,
+      'third_party/SwiftShader': None,"
+SKIPPED_VARS="      'checkout_angle_dawn_deps': False,
+      'checkout_angle_cl_deps': False,"
+
+# The gn arguments every desktop build shares: a release build of the two
+# libraries, no tests, no debug symbols, and none of the back ends nothing
+# here selects.
+desktop_gn_args() {
+  cat <<EOF
+is_debug = false
+is_component_build = false
+symbol_level = 0
+angle_enable_vulkan = false
+angle_enable_swiftshader = false
+angle_enable_null = false
+angle_enable_wgpu = false
+angle_build_tests = false
+angle_has_rapidjson = false
+treat_warnings_as_errors = false
+use_remoteexec = false
+EOF
+}
+
+# One desktop build: sync, build libEGL and libGLESv2, stage, pack.
+build_desktop() { # target_os line, gn args, library suffix, toolchain
+  checkout
+  sync "$SKIPPED_DEPS" "$SKIPPED_VARS" "$1"
+  rm -rf "$STAGE"
+  mkdir -p "$STAGE"
+  local folder="out/angle-$PLATFORM"
+  build "$folder" "$2" libEGL libGLESv2
+  cp "$ANGLE/$folder/libEGL.$3" "$ANGLE/$folder/libGLESv2.$3" "$STAGE/"
+  standalone_licenses
+  pack "$4" "gn args:
+$2"
+}
+
+# --- macos
+
+build_macos() {
+  # The oldest macOS: the one the binaries beside these libraries have.
+  local min_version
+  min_version="$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET *= *"\(.*\)"/\1/p' "$ROOT/.cargo/config.toml")"
+  if [ -z "$min_version" ]; then
+    echo "MACOSX_DEPLOYMENT_TARGET not found in .cargo/config.toml" >&2
+    exit 1
+  fi
+  build_desktop "target_os = ['mac']" "target_os = \"mac\"
+target_cpu = \"arm64\"
+mac_deployment_target = \"$min_version\"
+angle_enable_metal = true
+angle_enable_gl = true
+$(desktop_gn_args)" dylib "$(xcodebuild -version | tr '\n' ' ')"
+}
+
+# --- windows
+
+build_windows() {
+  local vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  build_desktop "target_os = ['win']" "target_os = \"win\"
+target_cpu = \"x64\"
+angle_enable_d3d11 = true
+angle_enable_d3d9 = true
+angle_enable_gl = false
+$(desktop_gn_args)" dll "Visual Studio $("$vswhere" -latest -products '*' -property catalog_productDisplayVersion | tr -d '\r')"
 }
 
 # --- the platform
 
 case "$PLATFORM" in
   ios) build_ios ;;
+  macos) build_macos ;;
+  windows) build_windows ;;
   *)
-    echo "No ANGLE build for the platform \"$PLATFORM\": ios is the one built from source" >&2
+    echo "No ANGLE build for the platform \"$PLATFORM\": ios, macos or windows" >&2
     exit 1
     ;;
 esac

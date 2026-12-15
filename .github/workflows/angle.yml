@@ -1,13 +1,12 @@
 name: ANGLE
 
-# ANGLE's libEGL and libGLESv2, built from ANGLE's source for the platforms
-# that have no other source of it, and kept as release assets of this
-# repository, where a platform's Makefile fetches its own. iOS is the one
-# platform today (lattice/Makefile.ios, angle-ios): Electron's releases,
-# where the macOS and Windows libraries come from, have no iOS build. Every
-# platform runs one ANGLE: the commit inside the Electron version that
-# lattice/Makefile names (okf/backlog/ios-target.md, step 2). Another
-# platform is another entry in LEGS below and another branch in
+# ANGLE's libEGL and libGLESv2, built from ANGLE's source and kept as
+# release assets of this repository, where a platform's Makefile fetches its
+# own: iOS (lattice/Makefile.ios), and macOS and Windows, which took
+# Electron's libraries until Electron stopped shipping them with its
+# version 44. Every platform runs one ANGLE: the commit inside the Electron
+# version that lattice/Makefile names (okf/backlog/ios-target.md, step 2).
+# Another platform is another entry in LEGS below and another branch in
 # scripts/build-angle.sh.
 #
 # Started by hand, once per ANGLE revision and platform:
@@ -44,7 +43,7 @@ on:
       platform:
         description: 'The platform to build ANGLE for'
         type: choice
-        options: [all, ios]
+        options: [all, ios, macos, windows]
         default: all
       electron_version:
         description: 'Electron version to build the ANGLE of (v43.8.0); empty for ELECTRON_VERSION in lattice/Makefile'
@@ -73,11 +72,14 @@ env:
   # lattice/Makefile (ANGLE_SHORT_LENGTH).
   REVISION_SHORT_LENGTH: 12
   # The platforms ANGLE is built for, each with the runner that builds it.
-  # ios: `xcode` is the Xcode the frameworks are built with, the one
-  # ci.yml's build-ios job builds and runs the client with.
+  # ios, macos: `xcode` is the Xcode the libraries are built with, the one
+  # ci.yml and release.yml build the client with. windows: the image the
+  # release builds on, with its Visual Studio.
   LEGS: >-
     [
-      { "platform": "ios", "runner": "macos-15", "xcode": "/Applications/Xcode_26.3.app/Contents/Developer" }
+      { "platform": "ios", "runner": "macos-15", "xcode": "/Applications/Xcode_26.3.app/Contents/Developer" },
+      { "platform": "macos", "runner": "macos-15", "xcode": "/Applications/Xcode_26.3.app/Contents/Developer" },
+      { "platform": "windows", "runner": "windows-2025-vs2026" }
     ]
 
 jobs:
@@ -222,7 +224,8 @@ jobs:
             echo '```'
             echo
             echo '```'
-            unzip -l ./*.zip
+            # The zip's contents, as staged: not every image has unzip.
+            (cd "$RUNNER_TEMP/angle-work/stage-${{ matrix.platform }}" && find . -type f | sort)
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
