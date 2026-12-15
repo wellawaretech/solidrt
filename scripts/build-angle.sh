@@ -345,13 +345,42 @@ $(desktop_gn_args)" dylib "$(xcodebuild -version | tr '\n' ' ')"
 # --- windows
 
 build_windows() {
+  # The Visual Studio and the Windows SDK the machine has, named to gn:
+  # left to itself, Chromium's build asks for the one SDK version its
+  # packaged toolchain carries (SDK_VERSION in build/vs_toolchain.py), which
+  # a machine with its own Visual Studio rarely has. The newest installed
+  # SDK is the one MSVC itself would take.
   local vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  local kits="C:\\Program Files (x86)\\Windows Kits\\10"
+  local vs_path vs_display sdk
+  vs_path="$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')"
+  vs_display="$("$vswhere" -latest -products '*' -property catalog_productDisplayVersion | tr -d '\r')"
+  sdk="$(ls "$(cygpath -u "$kits")/Include" | grep -E '^10\.' | sort -V | tail -n 1)"
+  if [ -z "$vs_path" ] || [ -z "$sdk" ]; then
+    echo "No Visual Studio or no Windows SDK found" >&2
+    exit 1
+  fi
+  # gn names Visual Studio by its year (MSVS_VERSIONS in vs_toolchain.py).
+  local vs_year
+  case "${vs_display%%.*}" in
+    18) vs_year=2026 ;;
+    17) vs_year=2022 ;;
+    *)
+      echo "Visual Studio $vs_display has no year known here" >&2
+      exit 1
+      ;;
+  esac
   build_desktop "target_os = ['win']" "target_os = \"win\"
 target_cpu = \"x64\"
+visual_studio_path = \"$vs_path\"
+visual_studio_version = \"$vs_year\"
+windows_sdk_path = \"$kits\"
+windows_sdk_version = \"$sdk\"
+wdk_path = \"$kits\"
 angle_enable_d3d11 = true
 angle_enable_d3d9 = true
 angle_enable_gl = false
-$(desktop_gn_args)" dll "Visual Studio $("$vswhere" -latest -products '*' -property catalog_productDisplayVersion | tr -d '\r')"
+$(desktop_gn_args)" dll "Visual Studio $vs_display, Windows SDK $sdk"
 }
 
 # --- the platform
