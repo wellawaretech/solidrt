@@ -15,8 +15,8 @@ release; "At risk" ends support within three months.
 | Bun | 1.4.5 | `.bun-version` | Only the latest release (1.4.5) | OK |
 | Node (pack job) | 26.15.0 | `release.yml` `node-version` | Active LTS until 2027-10-20, end of life 2029-04-30 | OK |
 | JDK | Temurin 21.0.13+9 | `release.yml` `setup-java` | LTS, Temurin updates to at least 2029-12 | OK |
-| Gradle | 9.9.3 | `lattice/android/gradle/wrapper/gradle-wrapper.properties` (with sha256), jar committed | Latest release of the current major (9.9.4) | **Out** (patch behind) |
-| Android Gradle plugin | 9.4.0 | `lattice/android/build.gradle` | Latest stable only (9.5.3) | **Out** |
+| Gradle | 9.9.4 | `lattice/android/gradle/wrapper/gradle-wrapper.properties` (with sha256), jar committed | Latest release of the current major (9.9.4) | OK |
+| Android Gradle plugin | 9.5.3 | `lattice/android/build.gradle` | Latest stable only (9.5.3) | OK |
 | Android NDK | 29.0.14206865 (r29) | `lattice/android/app/build.gradle` `ndkVersion`, used by release.yml for the Rust side too | The latest stable (r30) and the current LTS | **Out** |
 | cargo-ndk | 4.1.2 | `release.yml` | Latest release (4.1.2) | OK |
 | Xcode | 26.3 | `release.yml` and `ci.yml` `DEVELOPER_DIR`, `angle.yml` | Newest Xcode on the macos-15 image; Apple publishes no support window | Check Apple's latest at each release |
