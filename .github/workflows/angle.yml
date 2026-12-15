@@ -62,8 +62,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time per platform: GitHub keeps one waiting run per group
+# and cancels an older waiting one, so a group shared by the platforms let
+# a macOS dispatch cancel a waiting Windows one, and a run waiting for its
+# publish approval held every other platform back.
 concurrency:
-  group: angle-${{ github.ref }}
+  group: angle-${{ github.ref }}-${{ inputs.platform || 'push' }}
   cancel-in-progress: false
 
 env:
