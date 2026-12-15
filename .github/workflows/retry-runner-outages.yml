@@ -1,6 +1,6 @@
 name: Retry runner outages
 
-# Re-runs a CI or Release run's failed jobs when GitHub never started them: a
+# Re-runs a CI, Release or ANGLE run's failed jobs when GitHub never started them: a
 # hosted runner (in practice macOS) that was "not acquired" cancels the job
 # without running a step. Only when every failed or cancelled job failed that
 # way: a real failure, a cancel by hand or one by ci.yml's concurrency (a
@@ -9,7 +9,7 @@ name: Retry runner outages
 
 on:
   workflow_run:
-    workflows: [CI, Release]
+    workflows: [CI, Release, ANGLE]
     types: [completed]
 
 permissions:

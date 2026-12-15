@@ -314,16 +314,19 @@ EOF
 }
 
 # One desktop build: sync, build libEGL and libGLESv2, stage, pack.
-build_desktop() { # target_os line, gn args, library suffix, toolchain
+build_desktop() { # target_os line, gn args, library suffix, toolchain, [check after the sync]
   checkout
   sync "$SKIPPED_DEPS" "$SKIPPED_VARS" "$1"
+  # The check may add to the toolchain recorded in BUILD-INFO.
+  TOOLCHAIN_EXTRA=""
+  if [ -n "${5:-}" ]; then "$5"; fi
   rm -rf "$STAGE"
   mkdir -p "$STAGE"
   local folder="out/angle-$PLATFORM"
   build "$folder" "$2" libEGL libGLESv2
   cp "$ANGLE/$folder/libEGL.$3" "$ANGLE/$folder/libGLESv2.$3" "$STAGE/"
   standalone_licenses
-  pack "$4" "gn args:
+  pack "$4$TOOLCHAIN_EXTRA" "gn args:
 $2"
 }
 
@@ -347,43 +350,38 @@ $(desktop_gn_args)" dylib "$(xcodebuild -version | tr '\n' ' ')"
 
 # --- windows
 
-build_windows() {
-  # The Visual Studio and the Windows SDK the machine has, named to gn:
-  # left to itself, Chromium's build asks for the one SDK version its
-  # packaged toolchain carries (SDK_VERSION in build/vs_toolchain.py), which
-  # a machine with its own Visual Studio rarely has. The newest installed
-  # SDK is the one MSVC itself would take.
-  local vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-  local kits="C:\\Program Files (x86)\\Windows Kits\\10"
-  local vs_path vs_display sdk
-  vs_path="$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')"
-  vs_display="$("$vswhere" -latest -products '*' -property catalog_productDisplayVersion | tr -d '\r')"
-  sdk="$(ls "$(cygpath -u "$kits")/Include" | grep -E '^10\.' | sort -V | tail -n 1)"
-  if [ -z "$vs_path" ] || [ -z "$sdk" ]; then
-    echo "No Visual Studio or no Windows SDK found" >&2
+# The Windows SDK the checkout's Chromium build asks for (SDK_VERSION in
+# build/vs_toolchain.py), and whether the machine has it: Chromium's
+# automatic toolchain mode builds against that one version and no other.
+# The ANGLE workflow installs it (angle.yml, WINDOWS_SDK_ISO); by hand,
+# install that SDK version first.
+check_windows_sdk() {
+  WINDOWS_SDK="$(sed -n "s/^SDK_VERSION *= *'\(.*\)'.*/\1/p" "$ANGLE/build/vs_toolchain.py")"
+  if [ -z "$WINDOWS_SDK" ]; then
+    echo "No SDK_VERSION in build/vs_toolchain.py" >&2
     exit 1
   fi
-  # gn names Visual Studio by its year (MSVS_VERSIONS in vs_toolchain.py).
-  local vs_year
-  case "${vs_display%%.*}" in
-    18) vs_year=2026 ;;
-    17) vs_year=2022 ;;
-    *)
-      echo "Visual Studio $vs_display has no year known here" >&2
-      exit 1
-      ;;
-  esac
+  if [ ! -d "/c/Program Files (x86)/Windows Kits/10/Include/$WINDOWS_SDK/um" ]; then
+    echo "Chromium's build here needs Windows SDK $WINDOWS_SDK, which is not installed" >&2
+    exit 1
+  fi
+  echo "== Windows SDK $WINDOWS_SDK"
+  TOOLCHAIN_EXTRA=", Windows SDK $WINDOWS_SDK"
+}
+
+build_windows() {
+  # Chromium's automatic toolchain mode, with the machine's own Visual
+  # Studio (DEPOT_TOOLS_WIN_TOOLCHAIN=0, set by checkout) and the SDK
+  # check_windows_sdk asks for: the combination Chromium builds with.
+  local vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  local vs_display
+  vs_display="$("$vswhere" -latest -products '*' -property catalog_productDisplayVersion | tr -d '\r')"
   build_desktop "target_os = ['win']" "target_os = \"win\"
 target_cpu = \"x64\"
-visual_studio_path = \"$vs_path\"
-visual_studio_version = \"$vs_year\"
-windows_sdk_path = \"$kits\"
-windows_sdk_version = \"$sdk\"
-wdk_path = \"$kits\"
 angle_enable_d3d11 = true
 angle_enable_d3d9 = true
 angle_enable_gl = false
-$(desktop_gn_args)" dll "Visual Studio $vs_display, Windows SDK $sdk"
+$(desktop_gn_args)" dll "Visual Studio $vs_display" check_windows_sdk
 }
 
 # --- the platform

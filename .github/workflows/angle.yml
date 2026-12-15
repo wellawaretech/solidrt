@@ -75,6 +75,18 @@ env:
   # ios, macos: `xcode` is the Xcode the libraries are built with, the one
   # ci.yml and release.yml build the client with. windows: the image the
   # release builds on, with its Visual Studio.
+  # windows: the Windows SDK Chromium's build asks for at this ANGLE
+  # (SDK_VERSION in its build/vs_toolchain.py: 10.0.28000.0; Chromium's
+  # Windows instructions name the build 10.0.28000.2270), which the runner
+  # image does not carry. Microsoft's offline ISO of that build, held to the
+  # checksum taken when it was pinned (Microsoft publishes none), and the
+  # installer features the build reads: the desktop C++ headers and
+  # libraries, and the debugging tools Chromium's instructions require. An
+  # ANGLE bump whose build asks for another SDK changes these together.
+  WINDOWS_SDK_ISO_URL: https://download.microsoft.com/download/78b533c3-6724-4e28-a984-b9fa93265781/28000.2270.260609-1642.br_release_svc_im_WindowsSDK.iso
+  WINDOWS_SDK_ISO_SHA256: 1e0cbe0e5fce95c4a29f12c2e9cadf088a22acf38d0cc23f54f06985214712d3
+  WINDOWS_SDK_VERSION: 10.0.28000.0
+  WINDOWS_SDK_FEATURES: OptionId.DesktopCPPx64 OptionId.DesktopCPPx86 OptionId.WindowsDesktopDebuggers
   LEGS: >-
     [
       { "platform": "ios", "runner": "macos-15", "xcode": "/Applications/Xcode_26.3.app/Contents/Developer" },
@@ -197,6 +209,37 @@ jobs:
       - name: Disk before
         shell: bash
         run: df -h "$RUNNER_TEMP"
+
+      # The SDK WINDOWS_SDK_* above names, from the ISO, installed quietly;
+      # the build's own check (scripts/build-angle.sh, check_windows_sdk)
+      # then finds it.
+      - name: Install the Windows SDK
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $iso = Join-Path $env:RUNNER_TEMP 'windows-sdk.iso'
+          for ($i = 1; $i -le 3; $i++) {
+            try { Invoke-WebRequest -Uri $env:WINDOWS_SDK_ISO_URL -OutFile $iso; break }
+            catch { if ($i -eq 3) { throw }; Write-Host "Download failed (attempt $i), retrying in 15s"; Start-Sleep 15 }
+          }
+          $sum = (Get-FileHash $iso -Algorithm SHA256).Hash.ToLower()
+          if ($sum -ne $env:WINDOWS_SDK_ISO_SHA256) {
+            throw "The SDK ISO has the checksum $sum, not WINDOWS_SDK_ISO_SHA256 ($env:WINDOWS_SDK_ISO_SHA256)"
+          }
+          $volume = Mount-DiskImage -ImagePath $iso -PassThru | Get-Volume
+          $log = Join-Path $env:RUNNER_TEMP 'windows-sdk-install.log'
+          $arguments = @('/quiet', '/norestart', '/ceip', 'off', '/log', $log, '/features') + $env:WINDOWS_SDK_FEATURES.Split(' ')
+          $setup = Start-Process -FilePath "$($volume.DriveLetter):\WinSDKSetup.exe" -ArgumentList $arguments -Wait -PassThru
+          Dismount-DiskImage -ImagePath $iso | Out-Null
+          if ($setup.ExitCode -ne 0) {
+            Get-Content $log -Tail 40
+            throw "WinSDKSetup.exe exited with $($setup.ExitCode)"
+          }
+          $um = "C:\Program Files (x86)\Windows Kits\10\Include\$env:WINDOWS_SDK_VERSION\um"
+          if (-not (Test-Path $um)) { throw "The SDK installed, but $um is not there" }
+          Write-Host "Windows SDK $env:WINDOWS_SDK_VERSION installed"
 
       - name: Build and pack
         shell: bash
