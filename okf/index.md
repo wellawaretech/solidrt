@@ -559,6 +559,10 @@ Shaped, not started.
   not felt. SDL3 has SDL_RumbleGamepad (low/high frequency motors, duration)
   and trigger rumble on pads that support it; one call to plumb, keyed by the
   pad's slot.
+- **[Minify GLSL in packed bundles](backlog/glsl-minify-at-pack.md)** [2026-12-15]
+  A pack-only build pass that strips comments and whitespace from glsl-tagged
+  shaders, for size and as light obfuscation; why no stock tool and no real
+  shader protection exists.
 - **[Go client crashes at launch on the x86_64 emulator](backlog/go-client-emulator-launch-crash.md)** [2026-09-01]
   The currently staged solidrt-go.apk aborts within a second of launch on the
   srt_pixel6 emulator (FORTIFY, destroyed mutex inside libhwui's CommonPool);
