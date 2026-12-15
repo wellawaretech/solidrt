@@ -21,7 +21,7 @@ release; "At risk" ends support within three months.
 | Android NDK | 30.0.16248370 (r30) | `lattice/android/app/build.gradle` `ndkVersion`, used by release.yml for the Rust side too | The latest stable (r30) and the current LTS | OK |
 | cargo-ndk | 4.1.2 | `release.yml` | Latest release (4.1.2) | OK; its bindgen target misses the API level, which NDK r30 refuses (fixed upstream in ee7329a3, unreleased): `runtime.mk` sets the variable bindgen reads first. Drop that once a release has the fix |
 | Xcode | 26.3 | `release.yml` and `ci.yml` `DEVELOPER_DIR`, `angle.yml` | Newest Xcode on the macos-15 image; Apple publishes no support window | Check Apple's latest at each release |
-| ANGLE (from Electron) | v43.8.0 | `ELECTRON_VERSION` in the lattice Makefiles, `angle.yml` | Electron supports its latest three majors (45, 44, 43) | **At risk**: ends when Electron 46 ships |
+| ANGLE (from Electron) | v43.8.0, zips held to Electron's SHASUMS256.txt | `ELECTRON_VERSION`, `ANGLE_WIN_SHA256`, `ANGLE_DARWIN_SHA256` in the lattice Makefiles, `angle.yml` | Electron supports its latest three majors (45, 44, 43) | **At risk**: ends when Electron 46 ships, and v43 is the last Electron that ships libEGL and libGLESv2 (44 links ANGLE statically): the next bump needs our own Windows and macOS ANGLE builds |
 | MSYS2 packages (make, diffutils, nasm, zlib, unzip, libbz2) | exact files + sha256 | `.github/actions/windows-msys2-tools/action.yml` | Rolling: only the current package | OK at pin time; bump with the image |
 | GitHub actions | commit SHA | every workflow | The latest release of each action | OK (dependabot, weekly) |
 | Rust crates | exact `=x.y.z` | `Cargo.toml`, `Cargo.lock` | Maintained upstream (CLAUDE.md "Dependencies") | Audit per crate |

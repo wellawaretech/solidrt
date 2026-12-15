@@ -61,9 +61,11 @@ endef
 # shortened>; Makefile.ios fetches the iOS one.
 #
 # The two change together, in this order: run the workflow for the new
-# Electron version, then bump ELECTRON_VERSION, ANGLE_REVISION and the
+# Electron version, then bump ELECTRON_VERSION, ANGLE_REVISION, the
 # checksum of each built platform's zip (ANGLE_IOS_SHA256 in Makefile.ios)
-# in one commit. The workflow fails a push where the two here disagree.
+# and of each Electron zip (ANGLE_WIN_SHA256, ANGLE_DARWIN_SHA256: the
+# release's SHASUMS256.txt) in one commit. The workflow fails a push where
+# the two here disagree.
 ELECTRON_VERSION = v43.8.0
 ANGLE_REVISION   = c5bf49e78850a5335a8fa2a7bfb53b559fbfc927
 

@@ -7,8 +7,12 @@ DARWIN_ARCH = arm64
 
 DARWIN_DIST      = $(SOLIDRT_HOME)/dist/$(HOST_PLATFORM)
 # The downloaded release, named by its version so a bump never re-extracts
-# an older cached one.
-ANGLE_DARWIN_ZIP = $(DARWIN_DIST)/electron-$(ELECTRON_VERSION)-darwin-$(DARWIN_ARCH).zip
+# an older cached one, and held to the checksum Electron publishes for it
+# (SHASUMS256.txt beside the release's files). A bump of ELECTRON_VERSION
+# changes the two together.
+ANGLE_DARWIN_ZIP    = $(DARWIN_DIST)/electron-$(ELECTRON_VERSION)-darwin-$(DARWIN_ARCH).zip
+ANGLE_DARWIN_SHA256 = 092782de0f28b64f0f3d72117f61b2757808ca87d83eefb3d81fd46afc2fb0d5
+ANGLE_DARWIN_URL    = $(ELECTRON_URL)/electron-$(ELECTRON_VERSION)-darwin-$(DARWIN_ARCH).zip
 ANGLE_EGL        = $(DARWIN_DIST)/libEGL.dylib
 ANGLE_GLES       = $(DARWIN_DIST)/libGLESv2.dylib
 
@@ -18,21 +22,29 @@ PKG_DARWIN := $(CURDIR)/../packages/darwin-$(DARWIN_ARCH)
 
 # The ANGLE libraries beside the binaries, from an Electron release. A
 # custom runtime takes them from the platform package instead (runtime.mk,
-# GL_SRC); this is where the package's own come from.
+# GL_SRC); this is where the package's own come from. The stamp holds the
+# checksum, as for iOS (Makefile.ios): a cached zip with another checksum is
+# fetched anew once; a download with another checksum is refused.
 angle-darwin:
 	@mkdir -p $(DARWIN_DIST)
 	@cur=$$(cat $(DARWIN_DIST)/$(ANGLE_STAMP_FILE) 2>/dev/null); \
-	if [ "$$cur" = "$(ELECTRON_VERSION)" ] && [ -f $(ANGLE_EGL) ] && [ -f $(ANGLE_GLES) ]; then \
+	if [ "$$cur" = "$(ANGLE_DARWIN_SHA256)" ] && [ -f $(ANGLE_EGL) ] && [ -f $(ANGLE_GLES) ]; then \
 	  exit 0; \
 	fi; \
+	matches() { echo "$(ANGLE_DARWIN_SHA256)  $(ANGLE_DARWIN_ZIP)" | shasum -a 256 -c - > /dev/null 2>&1; }; \
 	rm -f $(ANGLE_EGL) $(ANGLE_GLES) $(filter-out $(ANGLE_DARWIN_ZIP),$(wildcard $(DARWIN_DIST)/electron-*darwin-$(DARWIN_ARCH).zip)); \
+	if [ -f $(ANGLE_DARWIN_ZIP) ] && ! matches; then rm -f $(ANGLE_DARWIN_ZIP); fi; \
 	if [ ! -f $(ANGLE_DARWIN_ZIP) ]; then \
 	  echo "Downloading ANGLE ($(ELECTRON_VERSION)) from Electron..."; \
-	  curl --progress-bar --fail -L $(ELECTRON_URL)/electron-$(ELECTRON_VERSION)-darwin-$(DARWIN_ARCH).zip -o $(ANGLE_DARWIN_ZIP); \
+	  curl --progress-bar --fail -L $(ANGLE_DARWIN_URL) -o $(ANGLE_DARWIN_ZIP) || exit 1; \
+	  if ! matches; then \
+	    echo "$(ANGLE_DARWIN_URL) does not have the checksum ANGLE_DARWIN_SHA256 names ($(ANGLE_DARWIN_SHA256))"; \
+	    rm -f $(ANGLE_DARWIN_ZIP); exit 1; \
+	  fi; \
 	fi; \
 	echo "Extracting ANGLE into $(DARWIN_DIST)..."; \
-	unzip -jo $(ANGLE_DARWIN_ZIP) "*/libEGL.dylib" "*/libGLESv2.dylib" -d $(DARWIN_DIST); \
-	echo "$(ELECTRON_VERSION)" > $(DARWIN_DIST)/$(ANGLE_STAMP_FILE)
+	unzip -jo $(ANGLE_DARWIN_ZIP) "*/libEGL.dylib" "*/libGLESv2.dylib" -d $(DARWIN_DIST) && \
+	echo "$(ANGLE_DARWIN_SHA256)" > $(DARWIN_DIST)/$(ANGLE_STAMP_FILE)
 
 client: $(PLAYER_JS) $(BSOD_JS) angle-darwin
 	$(RUNTIME_MAKE) client
