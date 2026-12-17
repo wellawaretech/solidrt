@@ -18,7 +18,7 @@
 // a third data texture, evaluated per corner from the view direction.
 
 import { file } from "flux:fs"
-import { createMutableTexture, limits, uploadTexture } from "@solidrt/core/gpu"
+import { createMutableTexture, glsl, limits, uploadTexture } from "@solidrt/core/gpu"
 import type { TextureBindings, TextureId, VertexAttribute } from "@solidrt/core/gpu"
 import { mergeGeometries, plane } from "./geometry.ts"
 import type { Geometry } from "./geometry.ts"
@@ -49,9 +49,6 @@ import {
 } from "./splat-data.ts"
 import type { SplatData, SplatShEncoding } from "./splat-data.ts"
 import { SRGB } from "./glsl.ts"
-
-// core/gpu's glsl tag, aliased locally like ./glsl.ts does.
-let glsl = String.raw
 
 /** Splats per drawn instance: the stock geometry is this many quads
  * merged, and an id-stream record is this many u32 ids. Measured on the

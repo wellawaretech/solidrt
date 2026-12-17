@@ -18,6 +18,7 @@
     "./internal": "./src/internal.ts",
     "./audio": "./src/audio.ts",
     "./microphone": "./src/microphone.ts",
+    "./shaders": "./src/shaders.ts",
     "./text-input": "./src/text-input.ts",
     "./textures": "./src/textures.ts",
     "./vertex": "./src/vertex.ts",

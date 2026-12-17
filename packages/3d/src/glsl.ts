@@ -17,11 +17,10 @@
 // caller.
 
 import type { CullMode, VertexAttribute } from "@solidrt/core/gpu"
-
-// core/gpu's glsl tag, aliased locally (it is String.raw) so this module
-// stays runtime-pure: no flux:gpu import, so the tests and any
-// bake-time tool can run it headless on bare flux.
-let glsl = String.raw
+// The glsl tag from core's GPU-free shaders module, so this module stays
+// runtime-pure (no flux:gpu import: the tests and any bake-time tool run it
+// headless on bare flux) and a production build strips its comments.
+import { glsl } from "@solidrt/core/shaders"
 
 /** The cap of the scene's light list (directional, spot and point nodes
  * alike; the hemisphere ambient is not in it) and of the stock lit fragments;

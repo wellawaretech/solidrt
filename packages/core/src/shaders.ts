@@ -1,8 +1,8 @@
 // The GPU-free shader helpers: the `glsl` tag every shader source in the
 // repo is written with, and the GLSL shared between renderers with its JS
 // twins. Pure - no GPU or GUI imports - so the tests run headless on flux
-// and the extensions' pure modules can import from here; gpu.ts re-exports
-// all of it for apps.
+// and the extensions' pure modules can import from here
+// (`@solidrt/core/shaders`); gpu.ts re-exports all of it for apps.
 //
 // The screen-size clamp, shared by every renderer that draws a world-sized
 // quad and lets it hold a size on screen: @solidrt/2d's sprites (the
@@ -32,6 +32,13 @@
  * Raw semantics, so backslashes reach the compiler as written: the GLSL
  * preprocessor continues a line with a trailing `\`, which a cooked template
  * would reject as an invalid escape and silently pass through as `undefined`.
+ *
+ * A production build (pack, bundle, render) removes the comments from every
+ * template tagged with this `glsl`, and from every `.glsl`/`.vert`/`.frag`
+ * file imported as text, so the shipped app does not carry them; every line
+ * stays where it was, so a compile error cites the same line as in dev. The
+ * tag must be imported from `@solidrt/core/gpu` (or `@solidrt/core/shaders`):
+ * a tag of your own, or an untagged string, keeps its comments.
  */
 export let glsl = String.raw
 
@@ -42,6 +49,9 @@ export let glsl = String.raw
  * world unit is `pxPerUnit` pixels; a zero bound is off, a collapsed quad
  * (zero axis) stays collapsed. Paste it before `main`, multiply the quad's
  * size by it.
+ *
+ * Keep the GLSL in this file free of comments: the tag is defined here, not
+ * imported, so a production build leaves these templates as written.
  */
 export const SCREEN_SIZE_GLSL = glsl`
   float screenSizeScale(vec2 size, float pxPerUnit, vec2 screenPx) {

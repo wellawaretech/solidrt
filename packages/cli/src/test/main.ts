@@ -148,7 +148,7 @@ async function bundleFlux(file: string): Promise<Bundled | string> {
       throw: false,
       plugins: [
         runtimeModulesPlugin(imported),
-        inlinePlugin(new Set(), babelMaps),
+        inlinePlugin(new Set(), false, babelMaps),
         {
           name: "jsx settles the layer",
           setup(build) {

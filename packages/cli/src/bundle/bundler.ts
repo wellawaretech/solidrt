@@ -12,6 +12,7 @@ import { requireBinary, runQuiet } from "../lib/util"
 import { fail } from "../lib/fail"
 import type { BundleOutput } from "../types/bundle"
 import { buildManifest, manifestAssetFor, type ManifestAsset } from "../lib/project"
+import { stripGlslComments } from "./glsl-comments"
 
 // Babel plugin: rewrite `import data from "../x" with { type: "binary" }` into an
 // inline Uint8Array of the file's bytes, and `with { type: "text" }` into an
@@ -25,14 +26,19 @@ import { buildManifest, manifestAssetFor, type ManifestAsset } from "../lib/proj
 // and other text sources inline by attribute the same way bytes do; `.svg` is
 // additionally text-loaded without an attribute (see Bun's `loader` below).
 // Inlined files leave no trace in the module graph, so the plugin records
-// each one in `inputs` (see `BundleOutput.inputs`).
-function inlineImport(inputs: Set<string>) {
+// each one in `inputs` (see `BundleOutput.inputs`). With `stripGlsl` (a
+// production build), a shader file's text import loses its comments
+// (glslComments below). With `shadersOnly` (a dependency's pass, see
+// loadDependency), only shader files imported as text are rewritten; the
+// dependency's other attribute imports keep Bun's own handling.
+function inlineImport(inputs: Set<string>, stripGlsl = false, shadersOnly = false) {
   return ({ types: t }: { types: any }) => ({
     visitor: {
       ImportDeclaration(path: any, pluginState: any) {
         let attrs = path.node.attributes ?? path.node.assertions
         let kind = attrs?.find((a: any) => a.key.name === "type")?.value.value
         if (kind !== "binary" && kind !== "text") return
+        if (shadersOnly && (kind !== "text" || !SHADER_FILE.test(path.node.source.value))) return
 
         let def = path.node.specifiers.find((s: any) => s.type === "ImportDefaultSpecifier")
         if (!def) {
@@ -47,9 +53,13 @@ function inlineImport(inputs: Set<string>) {
 
         // text: var <local> = "<contents>"
         // binary: var <local> = Uint8Array.from(atob("<b64>"), c => c.charCodeAt(0))
+        let text = () => {
+          let contents = readFileSync(abs, "utf8")
+          return stripGlsl && SHADER_FILE.test(abs) ? stripGlslComments([contents])[0]! : contents
+        }
         let expr =
           kind === "text"
-            ? t.stringLiteral(readFileSync(abs, "utf8"))
+            ? t.stringLiteral(text())
             : t.callExpression(t.memberExpression(t.identifier("Uint8Array"), t.identifier("from")), [
                 t.callExpression(t.identifier("atob"), [t.stringLiteral(readFileSync(abs).toString("base64"))]),
                 t.arrowFunctionExpression(
@@ -63,6 +73,43 @@ function inlineImport(inputs: Set<string>) {
       },
     },
   })
+}
+
+// The shader file extensions assets.d.ts types as text, and a module that
+// may import one (a quoted specifier ending in one).
+let SHADER_FILE = /\.(glsl|vert|frag)$/
+let SHADER_IMPORT = /\.(glsl|vert|frag)["']/
+
+// Babel plugin for production builds: remove the comments from every shader
+// template tagged with SolidRT's `glsl` (glsl-comments.ts), so the shipped
+// bytecode carries no GLSL comments while dev keeps the source as written.
+// The tag must be imported from a @solidrt/ module, by name or through a
+// namespace (`gpu.glsl`): a tag of the same name from anywhere else is not
+// ours to rewrite. Only `raw` is rewritten: Babel prints it, `glsl` is
+// String.raw, and nothing reads `cooked` after this pass.
+function glslComments({ types: t }: { types: any }) {
+  let fromSolidrt = (binding: any) => binding?.kind === "module" && binding.path.parent.source.value.startsWith("@solidrt/")
+  let isGlsl = (tag: any, scope: any) => {
+    if (t.isIdentifier(tag)) {
+      let binding = scope.getBinding(tag.name)
+      return fromSolidrt(binding) && t.isImportSpecifier(binding.path.node) && t.isIdentifier(binding.path.node.imported, { name: "glsl" })
+    }
+    if (t.isMemberExpression(tag) && !tag.computed && t.isIdentifier(tag.property, { name: "glsl" }) && t.isIdentifier(tag.object)) {
+      let binding = scope.getBinding(tag.object.name)
+      return fromSolidrt(binding) && t.isImportNamespaceSpecifier(binding.path.node)
+    }
+    return false
+  }
+  return {
+    visitor: {
+      TaggedTemplateExpression(path: any) {
+        if (!isGlsl(path.node.tag, path.scope)) return
+        let quasis = path.node.quasi.quasis
+        let raw = stripGlslComments(quasis.map((q: any) => q.value.raw))
+        quasis.forEach((q: any, i: number) => (q.value.raw = raw[i]))
+      },
+    },
+  }
 }
 
 // Concatenate only the JS outputs (entry point plus any code-split chunks) of a
@@ -93,6 +140,18 @@ async function babelLoad(path: string, code: string, plugins: PluginItem[], inpu
   return { contents: transforms?.code ?? "", loader: "js" as const }
 }
 
+// A dependency module (node_modules) in a production build. It keeps Bun's
+// native loaders unless it may carry a shader: a template tagged with
+// SolidRT's `glsl` (the 2d and 3d shaders, in an app on the published
+// packages) or a shader file imported as text. Such a module takes a Babel
+// pass that strips those comments and does nothing else.
+async function loadDependency(path: string, inputs: Set<string>, babelMaps?: Map<string, object>) {
+  let code = await Bun.file(path).text()
+  let tagged = code.includes("@solidrt/") && code.includes("glsl")
+  if (!tagged && !SHADER_IMPORT.test(code)) return undefined
+  return babelLoad(path, code, [glslComments, inlineImport(inputs, true, true)], inputs, babelMaps)
+}
+
 // Bun build plugin that runs JSX/TSX through @solidjs/babel-plugin (universal
 // generate, targeting @solidrt/core) plus the TS preset. `moduleName` only ends
 // up as an import specifier in the emitted code, resolved from the app's tree at
@@ -102,23 +161,28 @@ async function babelLoad(path: string, code: string, plugins: PluginItem[], inpu
 // modules take the same path (solid is a no-op without JSX) so inlineImport
 // can rewrite their `with { type: "binary" }` imports too; dependency code
 // (node_modules) skips the babel detour and keeps Bun's native loaders.
+// `stripGlsl` (a production build) adds the GLSL comment removal, and the
+// dependency pass of loadDependency.
 // `isolateEntry` is the one "use isolate" module this build may load (its own
 // entry); loading any other one means a by-value import of an isolate module,
 // which is a build error (see isolate modules below). Every file the plugin
 // loads or inlines is recorded in `inputs`; `babelMaps` as in babelLoad.
-function solidPlugin(inputs: Set<string>, babelMaps?: Map<string, object>, isolateEntry?: string): BunPlugin {
+function solidPlugin(inputs: Set<string>, stripGlsl: boolean, babelMaps?: Map<string, object>, isolateEntry?: string): BunPlugin {
+  let glslPlugins = stripGlsl ? [glslComments] : []
   return {
     name: "bun-plugin-solid",
     setup: (build) => {
       build.onLoad({ filter: /\.(js|ts)x?$/ }, async (args) => {
-        if (!/\.(js|ts)x$/.test(args.path) && args.path.includes("node_modules")) return
+        if (!/\.(js|ts)x$/.test(args.path) && args.path.includes("node_modules")) {
+          return stripGlsl ? loadDependency(args.path, inputs, babelMaps) : undefined
+        }
         let code = await Bun.file(args.path).text()
         if (args.path !== isolateEntry && hasIsolateDirective(code)) {
           throw new Error(
             `${args.path} is a "use isolate" module: import its types only (import type * as W from "../...") and call it through isolate() from flux:isolate`,
           )
         }
-        let plugins = [jsx, [solid, { moduleName: "@solidrt/core", generate: "universal" }], inlineImport(inputs)]
+        let plugins = [jsx, [solid, { moduleName: "@solidrt/core", generate: "universal" }], inlineImport(inputs, stripGlsl), ...glslPlugins]
         return babelLoad(args.path, code, plugins, inputs, babelMaps)
       })
     },
@@ -130,15 +194,17 @@ function solidPlugin(inputs: Set<string>, babelMaps?: Map<string, object>, isola
  * flux program, a flux test): the project's .js/.ts modules go through
  * Babel's TS preset plus inlineImport, so `with { type: "binary" }` and
  * `"text"` imports inline as in an app bundle; dependency code (node_modules)
- * keeps Bun's native loaders. `inputs` and `babelMaps` as in solidPlugin.
+ * keeps Bun's native loaders. `inputs`, `stripGlsl` and `babelMaps` as in
+ * solidPlugin.
  */
-export function inlinePlugin(inputs: Set<string>, babelMaps?: Map<string, object>): BunPlugin {
+export function inlinePlugin(inputs: Set<string>, stripGlsl: boolean, babelMaps?: Map<string, object>): BunPlugin {
+  let plugins = [inlineImport(inputs, stripGlsl), ...(stripGlsl ? [glslComments] : [])]
   return {
     name: "bun-plugin-inline",
     setup: (build) => {
       build.onLoad({ filter: /\.(js|ts)$/ }, async (args) => {
-        if (args.path.includes("node_modules")) return
-        return babelLoad(args.path, await Bun.file(args.path).text(), [inlineImport(inputs)], inputs, babelMaps)
+        if (args.path.includes("node_modules")) return stripGlsl ? loadDependency(args.path, inputs, babelMaps) : undefined
+        return babelLoad(args.path, await Bun.file(args.path).text(), plugins, inputs, babelMaps)
       })
     },
   }
@@ -337,7 +403,7 @@ export async function bundleWith(opts: BundleOptions): Promise<BundleResult | nu
         define,
         loader: { ".svg": "text" },
         sourcemap: babelMaps ? "external" : "none",
-        plugins: [solidPlugin(inputs, babelMaps, isolateEntry), runtimeModulesPlugin(runtimeModules)],
+        plugins: [solidPlugin(inputs, !opts.dev, babelMaps, isolateEntry), runtimeModulesPlugin(runtimeModules)],
       })
     } catch (e) {
       console.error("[cli] compile error:\n", e)
@@ -490,6 +556,7 @@ export function readPrebuiltIsolates(bundlePath: string): { id: string; code: st
 // sol: and runtime: modules stay external beside flux: for an app's
 // background entry (solidrt.background), which runs on the app runtime and
 // imports sol:events; on the bare flux binary such an import fails at load.
+// Production unless --dev, like bundle(): shader comments are stripped then.
 export async function bundleFlux(entry: string): Promise<string> {
   let result = await Bun.build({
     entrypoints: [entry],
@@ -497,7 +564,7 @@ export async function bundleFlux(entry: string): Promise<string> {
     format: "esm",
     minify: values.minify,
     external: RUNTIME_MODULES,
-    plugins: [inlinePlugin(new Set())],
+    plugins: [inlinePlugin(new Set(), !values.dev)],
   })
   if (!result.success) {
     for (let msg of result.logs) console.error(msg)

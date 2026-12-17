@@ -559,10 +559,6 @@ Shaped, not started.
   not felt. SDL3 has SDL_RumbleGamepad (low/high frequency motors, duration)
   and trigger rumble on pads that support it; one call to plumb, keyed by the
   pad's slot.
-- **[Minify GLSL in packed bundles](backlog/glsl-minify-at-pack.md)** [2026-12-15]
-  A pack-only build pass that strips comments and whitespace from glsl-tagged
-  shaders, for size and as light obfuscation; why no stock tool and no real
-  shader protection exists.
 - **[Go client crashes at launch on the x86_64 emulator](backlog/go-client-emulator-launch-crash.md)** [2026-09-01]
   The currently staged solidrt-go.apk aborts within a second of launch on the
   srt_pixel6 emulator (FORTIFY, destroyed mutex inside libhwui's CommonPool);
@@ -3387,6 +3383,11 @@ Finished, kept for the reasoning.
   A flux:tty module (terminal check, cooked lines or raw-mode keys, stdout
   write) bringing the sol dev-server repl back with history and Tab
   completion; both stages done, Windows and Android runs pending.
+- **[Strip GLSL comments in production builds](done/strip-glsl-comments.md)** [2026-12-17]
+  A production build removes the comments from every shader tagged with
+  SolidRT's glsl (imported from @solidrt) and from every .glsl/.vert/.frag
+  text import, keeping every line where it was; a light obfuscation, since no
+  real shader protection exists on GLES, and not a size measure.
 - **[Shader effects on a subtree](done/subtree-effects.md)** [2026-08-04]
   A snapshot boundary already rasterizes a subtree into a texture; a shader
   prop runs one pass over that texture and composites the result. Plan decided

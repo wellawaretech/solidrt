@@ -63,6 +63,12 @@ tools stay, as the primitive under the stage and the way to not use it.
   sheet with an exported frame table (TexturePacker JSON) has them, a
   sheet cut by a `grid` call in app code does not. So a tool's declared
   inputs may be more than files.
+- **Text transforms, a fourth consumer.** Not every bake is an encode.
+  A `.glsl` file the code imports (`with { type: "text" }`) loses its
+  comments in a production build
+  ([strip-glsl-comments](../done/strip-glsl-comments.md)); the same
+  file under `assets/`, read at runtime, ships byte for byte, comments
+  included. The stage runs the same stripper on the copy.
 - **Where it runs.** Every bake that encodes textures runs under flux
   (the encoder is the runtime's), and so does everything that matches
   the patterns of `solidrt.textures.files`: bun's matcher and ours

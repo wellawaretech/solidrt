@@ -21,6 +21,13 @@ preparing a build for distribution.
   other extension gets a `declare module "*.ext"` of the same shape in a `.d.ts`
   of the project. Inlining trades update granularity for zero I/O - keep big or
   streamable files (audio, images) in `assets/`.
+- A production build (`sol pack`, `sol bundle`, `sol render`; not `--dev`)
+  removes the comments from the app's shaders: every template tagged with
+  `glsl` imported from `@solidrt/core/gpu`, and every `.glsl`/`.vert`/`.frag`
+  file imported as text. The shipped app carries the code, not the intent its
+  comments spell out; every line stays where it was, so a compile error cites
+  the same line as in dev. A tag of your own, an untagged string and a shader
+  read from `assets/` keep their comments.
 - `bun run sol bundle` writes `dist/bundle/` (or `--output <dir>`):
   `<name>.sol.js` plus the app's isolate modules as `isolates/<id>.js`; with
   `--compile`, bytecode (`.fluxbc`) instead. Move the dir, not the
