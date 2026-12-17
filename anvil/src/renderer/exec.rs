@@ -368,6 +368,9 @@ uniform vec2 iResolution;
 // PAINT_FRAGMENT_EPILOGUE must match it.
 const PAINT_MAIN: &str = "solidrt_paint_main";
 
+// The paint shader program's name in its messages.
+const PAINT_LABEL: &str = "paint";
+
 // After the app's source: its main, then the clip factor the glyph program
 // applies, a multiply, never a discard. `fragColor` is premultiplied, so
 // the one factor fades all four channels.
@@ -1399,13 +1402,11 @@ pub(crate) fn first_directive_is_version(src: &str) -> bool {
   rest.strip_prefix('#').is_some_and(|tail| tail.trim_start_matches([' ', '\t']).starts_with("version"))
 }
 
-/// The fragment source a paint shader compiles from the app's `src`:
-/// anvil's header, the common fragment inputs and the paint preamble, the
-/// source with its `main` renamed by macro under `#line 1` (so a compile
-/// error's line numbers are the app's), and the epilogue that calls it and
-/// applies the clips. A source with a `#version` line is refused: a paint
-/// shader is fragment-only GLSL ES, and anvil supplies the header.
-pub(crate) fn paint_fragment_source(src: &str) -> Result<String, String> {
+/// The paint shader source rule alone, a pure text check (the caller can
+/// run it before any GL, to refuse a source at its call): a source with a
+/// `#version` line is refused, since a paint shader is fragment-only GLSL
+/// ES and anvil supplies the header.
+pub fn check_paint_source(src: &str) -> Result<(), String> {
   // The GLSL rule: the first directive. The same test alloy's
   // `apply_header` makes, so a shader-texture source is accepted here
   // exactly when it is accepted there with `header: true`.
@@ -1414,6 +1415,17 @@ pub(crate) fn paint_fragment_source(src: &str) -> Result<String, String> {
       "A paint shader source is fragment-only GLSL ES without a #version line: anvil supplies the header".to_string(),
     );
   }
+  Ok(())
+}
+
+/// The fragment source a paint shader compiles from the app's `src`:
+/// anvil's header, the common fragment inputs and the paint preamble, the
+/// source with its `main` renamed by macro under `#line 1` (so a compile
+/// error's line numbers are the app's), and the epilogue that calls it and
+/// applies the clips. A source with a `#version` line is refused: a paint
+/// shader is fragment-only GLSL ES, and anvil supplies the header.
+pub(crate) fn paint_fragment_source(src: &str) -> Result<String, String> {
+  check_paint_source(src)?;
   let renamed = format!("#define main {PAINT_MAIN}\n#line 1\n{src}\n#undef main\n");
   Ok(
     [
@@ -2447,21 +2459,42 @@ impl Executor {
   /// linked and reflected. The error names the stage that failed, with the
   /// GL log.
   pub(super) fn link_paint(&self, fragment_src: &str) -> Result<PaintProgram, String> {
+    self.finish_paint(self.begin_paint(fragment_src)?)
+  }
+
+  /// The issuing half of `link_paint`: the source check, then both compiles
+  /// and the link, with nothing read back.
+  pub(super) fn begin_paint(&self, fragment_src: &str) -> Result<PendingLink<'static>, String> {
     let fragment = paint_fragment_source(fragment_src)?;
     let vertex = [SOURCE_HEADER, VERTEX_COMMON, PAINT_VERTEX].concat();
+    unsafe { begin_link(&self.gl, PAINT_LABEL, &vertex, &fragment) }
+  }
+
+  /// Whether a pending paint link is done, without waiting. Only where the
+  /// context lists GL_KHR_parallel_shader_compile; elsewhere the finish
+  /// blocks.
+  pub(super) fn paint_ready(&self, pending: &PendingLink<'static>) -> bool {
+    unsafe { self.gl.get_program_completion_status(pending.program) }
+  }
+
+  /// The reading half of `link_paint`: the stages' and the link's statuses,
+  /// the renderer's uniforms, the reflection. Blocks until the link is
+  /// done.
+  pub(super) fn finish_paint(&self, pending: PendingLink<'static>) -> Result<PaintProgram, String> {
     let gl = &self.gl;
     unsafe {
       // A source without a `main` fails at the epilogue's call to the
       // renamed one: the GL log then names anvil's hidden symbol, which no
       // app can act on, so say what the source is missing instead.
-      let program = link_program(gl, "paint", &vertex, &fragment).map_err(|e| {
+      let program = finish_link(gl, pending).map_err(|e| {
         if e.contains(PAINT_MAIN) {
           format!("paint fragment shader: the source must define void main() ({e})")
         } else {
           e
         }
       })?;
-      let (size, frag) = match (uniform(gl, program, "paint", "uSize"), uniform(gl, program, "paint", "uFrag")) {
+      let (size, frag) = match (uniform(gl, program, PAINT_LABEL, "uSize"), uniform(gl, program, PAINT_LABEL, "uFrag"))
+      {
         (Ok(size), Ok(frag)) => (size, frag),
         (Err(e), _) | (_, Err(e)) => {
           gl.delete_program(program);
@@ -3774,8 +3807,31 @@ unsafe fn link_program(
   vertex_src: &str,
   fragment_src: &str,
 ) -> Result<glow::Program, String> {
-  let vertex = compile_shader(gl, glow::VERTEX_SHADER, vertex_src, label, "vertex")?;
-  let fragment = match compile_shader(gl, glow::FRAGMENT_SHADER, fragment_src, label, "fragment") {
+  finish_link(gl, begin_link(gl, label, vertex_src, fragment_src)?)
+}
+
+/// A program `label` whose two compiles and link are issued and not yet
+/// read (`begin_link`): with GL_KHR_parallel_shader_compile the driver
+/// compiles and links off the calling thread, and the program alone is
+/// polled. Plain names: one dropped with its context leaves nothing to
+/// delete.
+pub(super) struct PendingLink<'a> {
+  label: &'a str,
+  program: glow::Program,
+  vertex: glow::Shader,
+  fragment: glow::Shader,
+}
+
+// The issuing half of `link_program`: both compiles and the link, with
+// nothing read back (any status read would wait for the driver).
+unsafe fn begin_link<'a>(
+  gl: &glow::Context,
+  label: &'a str,
+  vertex_src: &str,
+  fragment_src: &str,
+) -> Result<PendingLink<'a>, String> {
+  let vertex = issue_shader(gl, glow::VERTEX_SHADER, vertex_src, label, "vertex")?;
+  let fragment = match issue_shader(gl, glow::FRAGMENT_SHADER, fragment_src, label, "fragment") {
     Ok(fragment) => fragment,
     Err(e) => {
       gl.delete_shader(vertex);
@@ -3793,11 +3849,30 @@ unsafe fn link_program(
   gl.attach_shader(program, vertex);
   gl.attach_shader(program, fragment);
   gl.link_program(program);
-  let linked = gl.get_program_link_status(program);
+  Ok(PendingLink { label, program, vertex, fragment })
+}
+
+// The reading half of `link_program`: the vertex stage's status, then the
+// fragment stage's, so a bad stage gets its own message, then the link's;
+// the shaders deleted either way. Blocks until the link is done.
+unsafe fn finish_link(gl: &glow::Context, pending: PendingLink<'_>) -> Result<glow::Program, String> {
+  let PendingLink { label, program, vertex, fragment } = pending;
+  let failed = if !gl.get_shader_compile_status(vertex) {
+    Some(format!("{label} vertex shader compile failed: {}", gl.get_shader_info_log(vertex)))
+  } else if !gl.get_shader_compile_status(fragment) {
+    Some(format!("{label} fragment shader compile failed: {}", gl.get_shader_info_log(fragment)))
+  } else {
+    None
+  };
+  let linked = failed.is_none() && gl.get_program_link_status(program);
   gl.detach_shader(program, vertex);
   gl.detach_shader(program, fragment);
   gl.delete_shader(vertex);
   gl.delete_shader(fragment);
+  if let Some(message) = failed {
+    gl.delete_program(program);
+    return Err(message);
+  }
   if !linked {
     let log = gl.get_program_info_log(program);
     gl.delete_program(program);
@@ -3806,7 +3881,8 @@ unsafe fn link_program(
   Ok(program)
 }
 
-unsafe fn compile_shader(
+// Issue a compile, reading nothing back.
+unsafe fn issue_shader(
   gl: &glow::Context,
   kind: u32,
   source: &str,
@@ -3816,10 +3892,5 @@ unsafe fn compile_shader(
   let shader = gl.create_shader(kind).map_err(|e| format!("{program} {label} shader: {e}"))?;
   gl.shader_source(shader, source);
   gl.compile_shader(shader);
-  if !gl.get_shader_compile_status(shader) {
-    let log = gl.get_shader_info_log(shader);
-    gl.delete_shader(shader);
-    return Err(format!("{program} {label} shader compile failed: {log}"));
-  }
   Ok(shader)
 }

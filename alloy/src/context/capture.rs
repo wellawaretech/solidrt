@@ -1,8 +1,9 @@
 use crate::renderer::{DisplayList, Texture};
 
-use crate::gpu::{validate_params, validate_texture_bindings, NodeShader};
+use crate::gpu::{validate_params, validate_texture_bindings, GpuJobDone, GpuJobLanded, NodeShader};
 use crate::raster::RasterCmd;
 
+use super::gpu_jobs::PendingJob;
 use super::Context;
 
 /// The successful outcome of a node capture: the RGBA8 pixels the node's
@@ -205,6 +206,34 @@ impl Context {
   /// Read back a registered texture's RGBA8 pixels by id, using the entry's
   /// own dimensions. Errors if the id is not in the registry.
   pub fn read_texture_by_id(&self, id: u64) -> Result<(u32, u32, Vec<u8>), String> {
+    let (handle, width, height) = self.readable(id)?;
+    let pixels = self.read_texture(&handle, width, height)?;
+    Ok((width, height, pixels))
+  }
+
+  /// The async twin of `read_texture_by_id`: the same checks here, then the
+  /// read as of this call runs as a job (context/gpu_jobs.rs) and `done`
+  /// gets `(width, height, pixels)` at a later `deliver_gpu_jobs`. Like
+  /// the sync read, it first uploads an unshown video output's parked frame
+  /// and flushes pending renders; a render, copy or upload issued after
+  /// this call is not in the pixels. `landed` runs on the raster thread
+  /// once the outcome is in the mailbox.
+  pub fn read_texture_async(
+    &self,
+    id: u64,
+    landed: GpuJobLanded,
+    done: GpuJobDone<(u32, u32, Vec<u8>)>,
+  ) -> Result<(), String> {
+    let (texture, width, height) = self.readable(id)?;
+    let job = self.issue_gpu_job(PendingJob::Read { width, height, done }, landed);
+    self.send(RasterCmd::ReadTextureAsync { texture, width, height, done: job });
+    Ok(())
+  }
+
+  // A texture id a readback can read: its renderer handle and size, or why
+  // not (a depth texture, a format with no readback path, a sampler-only
+  // shape).
+  fn readable(&self, id: u64) -> Result<(Texture, u32, u32), String> {
     if let Some(owner) = self.depth_owner(id) {
       return Err(format!(
         "texture {id} is target {owner}'s depth texture: sampler-only, render it through a pass to read it"
@@ -224,9 +253,7 @@ impl Context {
         entry.shape.sampler_name()
       ));
     };
-    let (width, height) = (entry.width(), entry.height());
-    let pixels = self.read_texture(handle, width, height)?;
-    Ok((width, height, pixels))
+    Ok((handle.clone(), entry.width(), entry.height()))
   }
 
   /// Read back a texture's RGBA8 pixels (tightly packed top-to-bottom rows).

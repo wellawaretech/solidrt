@@ -8,7 +8,7 @@ use crate::renderer::prelude::*;
 use crate::renderer::{ISize, PaintShader, Texture, UniformInfo};
 
 use super::{PaintShaderRecord, RasterState};
-use crate::gl::{GpuTexture, RenderPipeline, ShaderProgram, Timed};
+use crate::gl::{GpuTexture, PendingProgram, RenderPipeline, ShaderProgram, Timed};
 use crate::gpu::{
   AttributeTable, BufferLayout, GpuBufferInfo, GpuBufferLayoutInfo, GpuPaintShaderInfo, GpuPipelineInfo,
   GpuProgramInfo, GpuRegionInfo, GpuRenderPipelineInfo, GpuResources, GpuTextureInfo, GpuWindowShaderInfo,
@@ -257,9 +257,28 @@ impl RasterState {
     fragment: u64,
     label: Option<String>,
   ) -> Result<(UniformTable, AttributeTable), String> {
+    let pending = self.begin_link_program(vertex, fragment)?;
+    self.finish_program(id, label, pending)
+  }
+
+  /// The issuing half of `link_program`: the two stages from the registry,
+  /// linked with nothing read back.
+  pub(super) fn begin_link_program(&self, vertex: u64, fragment: u64) -> Result<PendingProgram, String> {
     let vs = self.stages.get(&vertex).ok_or_else(|| format!("shader {vertex} not found"))?;
     let fs = self.stages.get(&fragment).ok_or_else(|| format!("shader {fragment} not found"))?;
-    let program = ShaderProgram::from_stages(&self.gl, vs, fs)?.with_label(label);
+    ShaderProgram::begin_from_stages(&self.gl, vs, fs)
+  }
+
+  /// The reading half of a registered program's create (`link_program`, an
+  /// async link or fragment program): the link's outcome, registered as
+  /// program `id`, replying with its uniform and attribute tables.
+  pub(super) fn finish_program(
+    &mut self,
+    id: u64,
+    label: Option<String>,
+    pending: PendingProgram,
+  ) -> Result<(UniformTable, AttributeTable), String> {
+    let program = ShaderProgram::finish(&self.gl, pending)?.with_label(label);
     let tables = (program.uniform_table(), program.attribute_table());
     self.programs.insert(id, Rc::new(program));
     Ok(tables)
@@ -293,9 +312,22 @@ impl RasterState {
     label: Option<String>,
   ) -> Result<(PaintShader, UniformTable), String> {
     let handle = self.renderer.create_paint_shader(&source)?;
+    Ok(self.register_paint_shader(id, source, label, handle))
+  }
+
+  /// Register a linked paint shader as `id` (`create_paint_shader`, an
+  /// async create's finish): the record a recovery links again from, and
+  /// the handle with the uniform table the UI side validates against.
+  pub(super) fn register_paint_shader(
+    &mut self,
+    id: u64,
+    source: String,
+    label: Option<String>,
+    handle: PaintShader,
+  ) -> (PaintShader, UniformTable) {
     let uniforms = paint_uniform_table(handle.uniforms(), &source);
     self.paint_shaders.insert(id, PaintShaderRecord { source, label, handle: handle.clone() });
-    Ok((handle, uniforms))
+    (handle, uniforms)
   }
 
   /// Pair a registered program with draw state under pipeline id `id`.

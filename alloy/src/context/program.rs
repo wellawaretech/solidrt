@@ -1,8 +1,12 @@
 use std::rc::Rc;
 
-use crate::gpu::{buffer_strides, validate_buffers, AttributeTable, PipelineDesc, ShaderStage};
+use crate::gpu::jobs::JobSpace;
+use crate::gpu::{
+  buffer_strides, validate_buffers, AttributeTable, GpuJobDone, GpuJobLanded, PipelineDesc, ShaderStage,
+};
 use crate::raster::RasterCmd;
 
+use super::gpu_jobs::PendingJob;
 use super::mirror::PipelineMirror;
 use super::Context;
 
@@ -20,6 +24,28 @@ impl Context {
     Ok(id)
   }
 
+  /// The async twin of `compile_shader_stage`: the header rule is checked
+  /// here, the stage id is reserved at once and returned, and the compile
+  /// runs as a job (context/gpu_jobs.rs). `done` gets the id, or the sync
+  /// form's compile error, at a later `deliver_gpu_jobs`; the id is a stage
+  /// from then on. `landed` runs on the raster thread once the outcome is
+  /// in the mailbox. A failed job leaves its id unused.
+  pub fn compile_shader_stage_async(
+    &self,
+    stage: ShaderStage,
+    source: &str,
+    header: bool,
+    landed: GpuJobLanded,
+    done: GpuJobDone<u64>,
+  ) -> Result<u64, String> {
+    crate::gl::check_header(source, header).map_err(|e| format!("{} shader: {e}", stage.name()))?;
+    let id = self.next_stage_id.get();
+    self.next_stage_id.set(id + 1);
+    let job = self.issue_gpu_job(PendingJob::Stage { id, stage, done }, landed);
+    self.send(RasterCmd::CompileStageAsync { id, stage, source: source.to_string(), header, done: job });
+    Ok(id)
+  }
+
   /// Link a compiled vertex and fragment stage into a shared program,
   /// returning its program id (a separate id space from textures, like
   /// buffers). The program backs any number of targets via
@@ -27,6 +53,37 @@ impl Context {
   /// errors surface here, synchronously. The stages remain usable for further
   /// links.
   pub fn link_shader_program(&self, vertex: u64, fragment: u64, label: Option<String>) -> Result<u64, String> {
+    self.check_link_stages(vertex, fragment)?;
+    let id = self.next_program_id.get();
+    let (uniforms, attributes) = self.rpc(|reply| RasterCmd::LinkProgram { id, vertex, fragment, label, reply })??;
+    self.next_program_id.set(id + 1);
+    self.program_uniforms.borrow_mut().insert(id, Rc::new(uniforms));
+    self.program_attributes.borrow_mut().insert(id, Rc::new(attributes));
+    Ok(id)
+  }
+
+  /// The async twin of `link_shader_program`: the stages are checked here,
+  /// the program id is reserved at once and returned, and the link runs as
+  /// a job (see `compile_shader_stage_async`).
+  pub fn link_shader_program_async(
+    &self,
+    vertex: u64,
+    fragment: u64,
+    label: Option<String>,
+    landed: GpuJobLanded,
+    done: GpuJobDone<u64>,
+  ) -> Result<u64, String> {
+    self.check_link_stages(vertex, fragment)?;
+    let id = self.next_program_id.get();
+    self.next_program_id.set(id + 1);
+    let job = self.issue_gpu_job(PendingJob::Program { id, done }, landed);
+    self.send(RasterCmd::LinkProgramAsync { id, vertex, fragment, label, done: job });
+    Ok(id)
+  }
+
+  // A link's two stages, against the stage mirror: both registered, the
+  // first a vertex stage, the second a fragment stage.
+  fn check_link_stages(&self, vertex: u64, fragment: u64) -> Result<(), String> {
     let kinds = self.stage_kinds.borrow();
     match kinds.get(&vertex) {
       None => return Err(format!("shader {vertex} not found")),
@@ -38,13 +95,7 @@ impl Context {
       Some(ShaderStage::Fragment) => {}
       Some(s) => return Err(format!("shader {fragment} is a {} stage, expected fragment", s.name())),
     }
-    drop(kinds);
-    let id = self.next_program_id.get();
-    let (uniforms, attributes) = self.rpc(|reply| RasterCmd::LinkProgram { id, vertex, fragment, label, reply })??;
-    self.next_program_id.set(id + 1);
-    self.program_uniforms.borrow_mut().insert(id, Rc::new(uniforms));
-    self.program_attributes.borrow_mut().insert(id, Rc::new(attributes));
-    Ok(id)
+    Ok(())
   }
 
   /// Compile `source` under the fragment contract (`vUV`, `fragColor`,
@@ -71,6 +122,25 @@ impl Context {
     Ok(id)
   }
 
+  /// The async twin of `compile_fragment_program`: the header rule is
+  /// checked here, the program id is reserved at once and returned, and the
+  /// compile and link run as a job (see `compile_shader_stage_async`).
+  pub fn compile_fragment_program_async(
+    &self,
+    source: &str,
+    header: bool,
+    label: Option<String>,
+    landed: GpuJobLanded,
+    done: GpuJobDone<u64>,
+  ) -> Result<u64, String> {
+    crate::gl::check_header(source, header).map_err(|e| format!("fragment shader: {e}"))?;
+    let id = self.next_program_id.get();
+    self.next_program_id.set(id + 1);
+    let job = self.issue_gpu_job(PendingJob::Program { id, done }, landed);
+    self.send(RasterCmd::CompileFragmentProgramAsync { id, source: source.to_string(), header, label, done: job });
+    Ok(id)
+  }
+
   /// The active vertex attributes (name, format) of a program from
   /// `link_shader_program`, as the compiler left them: an `in` the vertex
   /// stage never reads is not listed. A pipeline over the program must
@@ -80,8 +150,10 @@ impl Context {
   }
 
   /// Delete a compiled stage and retire its id. Programs linked from it are
-  /// unaffected: a linked program keeps its own compiled copies.
+  /// unaffected: a linked program keeps its own compiled copies. A stage
+  /// still compiling is freed when its job finishes.
   pub fn destroy_shader_stage(&self, id: u64) {
+    self.mark_destroyed_job(JobSpace::Stage, id);
     self.stage_kinds.borrow_mut().remove(&id);
     self.send(RasterCmd::DestroyStage { id });
   }
@@ -120,6 +192,7 @@ impl Context {
   /// destroyed - and the GL program is deleted once the last user is gone, so
   /// either destruction order is safe.
   pub fn destroy_shader_program(&self, id: u64) {
+    self.mark_destroyed_job(JobSpace::Program, id);
     self.program_uniforms.borrow_mut().remove(&id);
     self.program_attributes.borrow_mut().remove(&id);
     self.send(RasterCmd::DestroyProgram { id });

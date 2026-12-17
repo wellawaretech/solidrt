@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -8,6 +8,7 @@ use rquickjs::{Array, ArrayBuffer, Ctx, Exception, Function, JsLifetime, Object,
 
 use super::properties::{decode_params, decode_texture_bindings};
 use super::tree::to_prop_value;
+use crate::pending::PendingOps;
 use crate::plugins::marshal::{array_buffer_over, bytes_of, elements_of, OptArg};
 use alloy::{CaptureInfo, TextureBox, TextureRect, TextureShape};
 
@@ -41,12 +42,22 @@ struct TextureInner {
   // Same bookkeeping for paint shaders (createPaintShader, their own id
   // space in alloy).
   created_paint_shaders: RefCell<HashSet<u64>>,
-  // captureSnapshot is async: alloy services the request on a later paint pass
-  // and invokes our completion callback (during `deliver_captures`), which moves
-  // the outcome plus the promise sides here. `tick` then drains this and settles
-  // each promise with the live `Ctx` it holds (the callback has none). Two hops
-  // because a JS promise can only be touched from the JS thread with a `Ctx`.
-  capture_settle: RefCell<Vec<CaptureSettle>>,
+  // The settle queue. captureSnapshot is async: alloy services the request on
+  // a later paint pass and invokes our completion callback (during
+  // `deliver_captures`), which moves the outcome plus the promise sides here;
+  // an async GPU job's callback does the same during `deliver_gpu_jobs`.
+  // `tick` then drains this and settles each promise with the live `Ctx` it
+  // holds (the callback has none). Two hops because a JS promise can only be
+  // touched from the JS thread with a `Ctx`.
+  settles: RefCell<Vec<Settle>>,
+  // The async GPU jobs in flight, by job key: their promise sides and what
+  // they reserved. Kept here, in context userdata, and never in the job's
+  // alloy callback: that callback outlives this engine when a reload comes
+  // during a compile, and a Persistent it held would be dropped on a freed
+  // runtime (flux/CLAUDE.md, "Persistent handles"). The callback holds this
+  // state weakly and a key.
+  job_promises: RefCell<HashMap<u64, JobPromise>>,
+  next_job: Cell<u64>,
 }
 
 struct OpenLease {
@@ -54,10 +65,50 @@ struct OpenLease {
   size: usize,
 }
 
-struct CaptureSettle {
-  result: Result<CaptureInfo, String>,
+/// An outcome waiting for `tick`, with the sides of the promise it
+/// settles.
+struct Settle {
+  result: Result<SettleValue, String>,
   resolve: Persistent<Function<'static>>,
   reject: Persistent<Function<'static>>,
+}
+
+/// What a settled promise resolves to: a readback's `{ width, height, data }`
+/// (captureSnapshot, readTextureAsync) or a created id (the compiling
+/// twins).
+enum SettleValue {
+  Pixels { width: u32, height: u32, data: Vec<u8> },
+  Id(u64),
+}
+
+/// An async GPU job's promise sides, the twin's name its rejection is
+/// prefixed with, and the id it reserved with the set that tracks it for
+/// reload cleanup (None for a readback, which reserves nothing).
+struct JobPromise {
+  api: &'static str,
+  resolve: Persistent<Function<'static>>,
+  reject: Persistent<Function<'static>>,
+  tracked: Option<(Tracked, u64)>,
+}
+
+/// The created-id sets an async job's reserved id joins at the call.
+#[derive(Clone, Copy)]
+enum Tracked {
+  Textures,
+  Programs,
+  Stages,
+  PaintShaders,
+}
+
+impl TextureInner {
+  fn tracked(&self, set: Tracked) -> &RefCell<HashSet<u64>> {
+    match set {
+      Tracked::Textures => &self.created,
+      Tracked::Programs => &self.created_programs,
+      Tracked::Stages => &self.created_stages,
+      Tracked::PaintShaders => &self.created_paint_shaders,
+    }
+  }
 }
 
 impl Drop for TextureInner {
@@ -956,7 +1007,9 @@ pub(crate) fn store_state(ctx: &Ctx<'_>) {
       created_pipelines: RefCell::new(HashSet::new()),
       created_stages: RefCell::new(HashSet::new()),
       created_paint_shaders: RefCell::new(HashSet::new()),
-      capture_settle: RefCell::new(Vec::new()),
+      settles: RefCell::new(Vec::new()),
+      job_promises: RefCell::new(HashMap::new()),
+      next_job: Cell::new(1),
     })))
     .expect("store texture state");
 }
@@ -983,6 +1036,11 @@ impl ModuleDef for GpuModule {
     decl.declare("compileShader")?;
     decl.declare("linkProgram")?;
     decl.declare("compileFragmentProgram")?;
+    decl.declare("compileShaderAsync")?;
+    decl.declare("createShaderTextureAsync")?;
+    decl.declare("createPipelineTextureAsync")?;
+    decl.declare("linkProgramAsync")?;
+    decl.declare("compileFragmentProgramAsync")?;
     decl.declare("destroyShader")?;
     decl.declare("createShaderTarget")?;
     decl.declare("createRenderPipeline")?;
@@ -990,6 +1048,7 @@ impl ModuleDef for GpuModule {
     decl.declare("destroyProgram")?;
     decl.declare("programAttributes")?;
     decl.declare("createPaintShader")?;
+    decl.declare("createPaintShaderAsync")?;
     decl.declare("destroyPaintShader")?;
     decl.declare("createPipelineTexture")?;
     decl.declare("createBuffer")?;
@@ -1019,6 +1078,7 @@ impl ModuleDef for GpuModule {
     decl.declare("copyTexture")?;
     decl.declare("captureSnapshot")?;
     decl.declare("readTexture")?;
+    decl.declare("readTextureAsync")?;
     decl.declare("retiredFrames")?;
     decl.declare("submittedFrames")?;
     decl.declare("limits")?;
@@ -1038,6 +1098,11 @@ impl ModuleDef for GpuModule {
     exports.export("compileShader", Function::new(ctx.clone(), compile_shader)?)?;
     exports.export("linkProgram", Function::new(ctx.clone(), link_program)?)?;
     exports.export("compileFragmentProgram", Function::new(ctx.clone(), compile_fragment_program)?)?;
+    exports.export("compileShaderAsync", Function::new(ctx.clone(), compile_shader_async)?)?;
+    exports.export("createShaderTextureAsync", Function::new(ctx.clone(), create_shader_texture_async)?)?;
+    exports.export("createPipelineTextureAsync", Function::new(ctx.clone(), create_pipeline_texture_async)?)?;
+    exports.export("linkProgramAsync", Function::new(ctx.clone(), link_program_async)?)?;
+    exports.export("compileFragmentProgramAsync", Function::new(ctx.clone(), compile_fragment_program_async)?)?;
     exports.export("destroyShader", Function::new(ctx.clone(), destroy_shader)?)?;
     exports.export("createShaderTarget", Function::new(ctx.clone(), create_shader_target)?)?;
     exports.export("createRenderPipeline", Function::new(ctx.clone(), create_render_pipeline)?)?;
@@ -1045,6 +1110,7 @@ impl ModuleDef for GpuModule {
     exports.export("destroyProgram", Function::new(ctx.clone(), destroy_program)?)?;
     exports.export("programAttributes", Function::new(ctx.clone(), program_attributes)?)?;
     exports.export("createPaintShader", Function::new(ctx.clone(), create_paint_shader)?)?;
+    exports.export("createPaintShaderAsync", Function::new(ctx.clone(), create_paint_shader_async)?)?;
     exports.export("destroyPaintShader", Function::new(ctx.clone(), destroy_paint_shader)?)?;
     exports.export("createPipelineTexture", Function::new(ctx.clone(), create_pipeline_texture)?)?;
     exports.export("createBuffer", Function::new(ctx.clone(), create_buffer)?)?;
@@ -1074,6 +1140,7 @@ impl ModuleDef for GpuModule {
     exports.export("copyTexture", Function::new(ctx.clone(), copy_texture)?)?;
     exports.export("captureSnapshot", Function::new(ctx.clone(), capture_snapshot)?)?;
     exports.export("readTexture", Function::new(ctx.clone(), read_texture)?)?;
+    exports.export("readTextureAsync", Function::new(ctx.clone(), read_texture_async)?)?;
     exports.export("retiredFrames", Function::new(ctx.clone(), retired_frames)?)?;
     exports.export("submittedFrames", Function::new(ctx.clone(), submitted_frames)?)?;
 
@@ -1093,6 +1160,7 @@ impl ModuleDef for GpuModule {
     limits_obj.set("maxVertexUniformVectors", limits.max_vertex_uniform_vectors)?;
     limits_obj.set("halfFloatRenderable", limits.half_float_renderable)?;
     limits_obj.set("bc7Textures", limits.bc7_textures)?;
+    limits_obj.set("parallelShaderCompile", limits.parallel_shader_compile)?;
     exports.export("limits", limits_obj)?;
     Ok(())
   }
@@ -1589,6 +1657,201 @@ fn compile_fragment_program(ctx: Ctx<'_>, source: String, opts: OptArg<Object<'_
   Ok(id)
 }
 
+// The async twins of the compiling calls (okf/backlog/
+// gpu-async-compile-readback.md): the sync form's checks throw here, at the
+// call, under the twin's name; the reserved id is tracked for reload
+// cleanup at once; the compile or link runs as an alloy job and settles the
+// promise from `tick`, with the sync form's message on a failure.
+
+/// The in-flight hold of an async job, handed to alloy as the job's
+/// `landed`: taken at the call, dropped on the raster thread once the
+/// result is in the mailbox and its frame requested (the glyph cells'
+/// pattern, font.rs). Settle waits for the work, then runs the frame that
+/// delivers it; a hold kept until the delivery would leave it waiting for a
+/// frame it never steps.
+fn job_landed(ctx: &Ctx<'_>, kind: &'static str) -> alloy::GpuJobLanded {
+  let hold = PendingOps::of(ctx).in_flight(kind);
+  Box::new(move || drop(hold))
+}
+
+/// A promise for an async job of `api`, its sides stored under a fresh key.
+fn job_promise<'js>(ctx: &Ctx<'js>, st: &TextureInner, api: &'static str) -> rquickjs::Result<(Promise<'js>, u64)> {
+  let (promise, resolve, reject) = Promise::new(ctx)?;
+  let key = st.next_job.get();
+  st.next_job.set(key + 1);
+  let sides =
+    JobPromise { api, resolve: Persistent::save(ctx, resolve), reject: Persistent::save(ctx, reject), tracked: None };
+  st.job_promises.borrow_mut().insert(key, sides);
+  Ok((promise, key))
+}
+
+/// The alloy callback of job `key`: at delivery, move its outcome and its
+/// promise sides into the settle queue, and on a failure untrack the id it
+/// reserved. Holds the state weakly: after a reload the engine is gone and
+/// the outcome with it (the reload destroyed the reserved id, which frees
+/// the result).
+fn job_done<T: 'static>(st: &Rc<TextureInner>, key: u64, value: fn(T) -> SettleValue) -> alloy::GpuJobDone<T> {
+  let weak = Rc::downgrade(st);
+  Box::new(move |result| {
+    let Some(st) = weak.upgrade() else { return };
+    let Some(JobPromise { api, resolve, reject, tracked }) = st.job_promises.borrow_mut().remove(&key) else { return };
+    if let (Err(_), Some((set, id))) = (&result, tracked) {
+      st.tracked(set).borrow_mut().remove(&id);
+    }
+    let result = result.map(value).map_err(|e| format!("{api}: {e}"));
+    st.settles.borrow_mut().push(Settle { result, resolve, reject });
+  })
+}
+
+/// Close an async job's call: on Ok, track the reserved id (`set`) for
+/// reload cleanup and hand out the promise; on Err (a check at the call),
+/// drop the promise sides and throw under the twin's name.
+fn job_issued<'js>(
+  ctx: &Ctx<'js>,
+  st: &TextureInner,
+  key: u64,
+  set: Tracked,
+  issued: Result<u64, String>,
+  promise: Promise<'js>,
+) -> rquickjs::Result<Promise<'js>> {
+  match issued {
+    Ok(id) => {
+      st.tracked(set).borrow_mut().insert(id);
+      if let Some(sides) = st.job_promises.borrow_mut().get_mut(&key) {
+        sides.tracked = Some((set, id));
+      }
+      Ok(promise)
+    }
+    Err(e) => {
+      let api = st.job_promises.borrow_mut().remove(&key).map_or("gpu", |sides| sides.api);
+      Err(throw_str(ctx, &format!("{api}: {e}")))
+    }
+  }
+}
+
+// compileShaderAsync(stage, source, opts?) -> Promise<stage id>.
+fn compile_shader_async<'js>(
+  ctx: Ctx<'js>,
+  stage: String,
+  source: String,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "compileShaderAsync";
+  let stage = alloy::ShaderStage::parse(&stage).map_err(|e| throw_str(&ctx, &format!("{API}: {e}")))?;
+  let header = collect_header(&opts.0, false)?;
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, SettleValue::Id);
+  let landed = job_landed(&ctx, "gpu compile");
+  let issued = st.gui.alloy.compile_shader_stage_async(stage, &source, header, landed, done);
+  job_issued(&ctx, &st, key, Tracked::Stages, issued, promise)
+}
+
+// linkProgramAsync(vertex, fragment, opts?) -> Promise<program id>.
+fn link_program_async<'js>(
+  ctx: Ctx<'js>,
+  vertex: u64,
+  fragment: u64,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "linkProgramAsync";
+  let label = collect_label(&opts.0)?;
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, SettleValue::Id);
+  let landed = job_landed(&ctx, "gpu compile");
+  let issued = st.gui.alloy.link_shader_program_async(vertex, fragment, label, landed, done);
+  job_issued(&ctx, &st, key, Tracked::Programs, issued, promise)
+}
+
+// compileFragmentProgramAsync(fragmentSrc, opts?) -> Promise<program id>;
+// `header` defaults to true, as on the sync form.
+fn compile_fragment_program_async<'js>(
+  ctx: Ctx<'js>,
+  source: String,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "compileFragmentProgramAsync";
+  let header = collect_header(&opts.0, true)?;
+  let label = collect_label(&opts.0)?;
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, SettleValue::Id);
+  let landed = job_landed(&ctx, "gpu compile");
+  let issued = st.gui.alloy.compile_fragment_program_async(&source, header, label, landed, done);
+  job_issued(&ctx, &st, key, Tracked::Programs, issued, promise)
+}
+
+// createShaderTextureAsync(fragmentSrc, width, height, params?, opts?) ->
+// Promise<texture id>: createShaderTexture's arguments, decoded the same way.
+fn create_shader_texture_async<'js>(
+  ctx: Ctx<'js>,
+  fragment_src: String,
+  width: u32,
+  height: u32,
+  params: Option<Object<'js>>,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "createShaderTextureAsync";
+  let params = match &params {
+    Some(o) => collect_params(&ctx, o, API)?,
+    None => Vec::new(),
+  };
+  let textures = match &opts.0 {
+    Some(o) => match o.get::<_, Option<Object>>("textures")? {
+      Some(t) => collect_textures(&ctx, &t, API)?,
+      None => Vec::new(),
+    },
+    None => Vec::new(),
+  };
+  let sampler = collect_sampler(&ctx, &opts.0, alloy::TextureFormat::Rgba8, API)?;
+  let header = collect_header(&opts.0, true)?;
+  let label = collect_label(&opts.0)?;
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, SettleValue::Id);
+  let landed = job_landed(&ctx, "gpu compile");
+  let issued = st.gui.alloy.create_shader_texture_async(
+    width,
+    height,
+    &fragment_src,
+    header,
+    &params,
+    &textures,
+    sampler,
+    label,
+    landed,
+    done,
+  );
+  job_issued(&ctx, &st, key, Tracked::Textures, issued, promise)
+}
+
+// createPipelineTextureAsync(vertexSrc, fragmentSrc, width, height, params?,
+// opts?) -> Promise<texture id>: createPipelineTexture's arguments, decoded
+// the same way.
+fn create_pipeline_texture_async<'js>(
+  ctx: Ctx<'js>,
+  vertex_src: String,
+  fragment_src: String,
+  width: u32,
+  height: u32,
+  params: Option<Object<'js>>,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "createPipelineTextureAsync";
+  let (pipeline, buffers) = collect_pipeline_desc(&ctx, &opts.0, true, API)?;
+  let target = collect_target_half(&ctx, &opts.0, width, height, API)?;
+  let entry = collect_entry_half(&ctx, 0, &params, &opts.0, Some(buffers), API)?;
+  let header = collect_header(&opts.0, true)?;
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, SettleValue::Id);
+  let landed = job_landed(&ctx, "gpu compile");
+  let spec = alloy::PipelineSpec { vertex_src, fragment_src, header, pipeline, target, entry };
+  let issued = st.gui.alloy.create_pipeline_texture_async(spec, landed, done);
+  job_issued(&ctx, &st, key, Tracked::Textures, issued, promise)
+}
+
 fn destroy_shader(ctx: Ctx<'_>, id: u64) {
   let st = state(&ctx);
   st.created_stages.borrow_mut().remove(&id);
@@ -1654,6 +1917,23 @@ fn create_paint_shader(ctx: Ctx<'_>, source: String, opts: OptArg<Object<'_>>) -
     .map_err(|e| throw_str(&ctx, &format!("createPaintShader: {e}")))?;
   st.created_paint_shaders.borrow_mut().insert(id);
   Ok(id)
+}
+
+// createPaintShaderAsync(fragmentSrc, opts?) -> Promise<paint shader id>:
+// the source rule throws here; the link settles the promise from `tick`.
+fn create_paint_shader_async<'js>(
+  ctx: Ctx<'js>,
+  source: String,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "createPaintShaderAsync";
+  let label = collect_label(&opts.0)?;
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, SettleValue::Id);
+  let landed = job_landed(&ctx, "gpu compile");
+  let issued = st.gui.alloy.create_paint_shader_async(&source, label, landed, done);
+  job_issued(&ctx, &st, key, Tracked::PaintShaders, issued, promise)
 }
 
 fn destroy_paint_shader(ctx: Ctx<'_>, id: u64) {
@@ -2188,7 +2468,7 @@ fn destroy_texture(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<()> {
 /// Queue a node capture and return a promise settled from `tick` once alloy
 /// renders it on a later paint pass. The completion callback (run on the UI
 /// thread with no `Ctx`) only stashes the outcome and the promise sides into
-/// `capture_settle`; `tick` does the JS-facing settle (see CaptureSettle).
+/// `settles`; `tick` does the JS-facing settle (see Settle).
 fn capture_snapshot<'js>(ctx: Ctx<'js>, node_id: u64) -> rquickjs::Result<Promise<'js>> {
   let st = state(&ctx);
   let (promise, resolve, reject) = Promise::new(&ctx)?;
@@ -2201,7 +2481,9 @@ fn capture_snapshot<'js>(ctx: Ctx<'js>, node_id: u64) -> rquickjs::Result<Promis
   st.gui.alloy.request_capture(
     node_id,
     Box::new(move |result| {
-      inner.capture_settle.borrow_mut().push(CaptureSettle { result, resolve, reject });
+      let result =
+        result.map(|CaptureInfo { pixels, width, height }| SettleValue::Pixels { width, height, data: pixels });
+      inner.settles.borrow_mut().push(Settle { result, resolve, reject });
     }),
   );
   // The capture is serviced during a paint; make sure one happens.
@@ -2235,13 +2517,33 @@ fn read_texture<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Object<'js>> {
   Ok(obj)
 }
 
-/// Reject a captureSnapshot promise with an Error carrying `msg`.
+/// The async twin of `readTexture`: the same checks throw here; the pixels
+/// as of this call are read into a pack buffer and the promise resolves
+/// `{ width, height, data }` at the start of a later frame. The read
+/// reserves nothing, so there is nothing to track for reload cleanup.
+fn read_texture_async<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Promise<'js>> {
+  const API: &str = "readTextureAsync";
+  let st = state(&ctx);
+  let (promise, key) = job_promise(&ctx, &st, API)?;
+  let done = job_done(&st, key, |(width, height, data)| SettleValue::Pixels { width, height, data });
+  let landed = job_landed(&ctx, "gpu readback");
+  match st.gui.alloy.read_texture_async(id, landed, done) {
+    Ok(()) => Ok(promise),
+    Err(e) => {
+      st.job_promises.borrow_mut().remove(&key);
+      Err(throw_str(&ctx, &format!("{API}: {e}")))
+    }
+  }
+}
+
+/// Reject a settled promise (a capture, an async job) with an Error carrying
+/// `msg`.
 fn reject_with(ctx: &Ctx<'_>, reject: Persistent<Function<'static>>, msg: &str) {
   let (Ok(func), Ok(error)) = (reject.restore(ctx), Exception::from_message(ctx.clone(), msg)) else {
     return;
   };
   if let Err(e) = func.call::<_, ()>((error,)) {
-    log::warn!("[gpu] capture reject call failed: {e}");
+    log::warn!("[gpu] reject call failed: {e}");
   }
 }
 
@@ -2252,30 +2554,48 @@ pub(crate) fn capture_pending(ctx: &Ctx<'_>) -> bool {
   let Some(state) = ctx.userdata::<TextureState>() else {
     return false;
   };
-  state.0.gui.alloy.has_pending_captures() || !state.0.capture_settle.borrow().is_empty()
+  state.0.gui.alloy.has_pending_captures() || !state.0.settles.borrow().is_empty()
 }
 
-/// Per-frame hook (see `frame::advance`). Drains the capture outcomes the
-/// completion callbacks enqueued during the last paint and settles each
-/// promise, tracking the new texture id for reload cleanup.
+/// Whether an async GPU job's result waits for the frame that delivers it
+/// (`tick`): what keeps a frame demanded, so a result landing after this
+/// frame's delivery is not left waiting on an idle app.
+pub(crate) fn jobs_ready(ctx: &Ctx<'_>) -> bool {
+  let Some(state) = ctx.userdata::<TextureState>() else {
+    return false;
+  };
+  state.0.gui.alloy.gpu_jobs_ready()
+}
+
+/// Per-frame hook (see `frame::advance`). Delivers the async GPU jobs the
+/// raster thread completed (their callbacks enqueue the outcomes), then
+/// drains the outcomes those and the capture callbacks enqueued and settles
+/// each promise.
 pub(crate) fn tick(ctx: &Ctx<'_>) {
   let Some(state) = ctx.userdata::<TextureState>() else {
     return;
   };
-  let settles = std::mem::take(&mut *state.0.capture_settle.borrow_mut());
-  for CaptureSettle { result, resolve, reject } in settles {
+  state.0.gui.alloy.deliver_gpu_jobs();
+  let settles = std::mem::take(&mut *state.0.settles.borrow_mut());
+  for Settle { result, resolve, reject } in settles {
     match result {
-      Ok(CaptureInfo { pixels, width, height }) => {
-        // Plain bytes, no registry entry: nothing to track for reload cleanup.
+      Ok(value) => {
+        // Plain bytes or an id tracked at the call: nothing to track here.
         let settle = || -> rquickjs::Result<()> {
-          let obj = Object::new(ctx.clone())?;
-          obj.set("width", width)?;
-          obj.set("height", height)?;
-          obj.set("data", TypedArray::new(ctx.clone(), pixels)?)?;
-          resolve.restore(ctx)?.call::<_, ()>((obj,))
+          let resolve = resolve.restore(ctx)?;
+          match value {
+            SettleValue::Pixels { width, height, data } => {
+              let obj = Object::new(ctx.clone())?;
+              obj.set("width", width)?;
+              obj.set("height", height)?;
+              obj.set("data", TypedArray::new(ctx.clone(), data)?)?;
+              resolve.call::<_, ()>((obj,))
+            }
+            SettleValue::Id(id) => resolve.call::<_, ()>((id,)),
+          }
         };
         if let Err(e) = settle() {
-          log::warn!("[gpu] capture resolve failed: {e}");
+          log::warn!("[gpu] resolve failed: {e}");
         }
       }
       Err(error) => reject_with(ctx, reject, &error),

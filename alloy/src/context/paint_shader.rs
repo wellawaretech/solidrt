@@ -2,10 +2,15 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::gpu::{validate_params, validate_texture_bindings, ParamValue, TextureBinding, UniformKind, UniformTable};
+use crate::gpu::jobs::JobSpace;
+use crate::gpu::{
+  validate_params, validate_texture_bindings, GpuJobDone, GpuJobLanded, ParamValue, TextureBinding, UniformKind,
+  UniformTable,
+};
 use crate::raster::RasterCmd;
 use crate::renderer::PaintShader;
 
+use super::gpu_jobs::PendingJob;
 use super::Context;
 
 /// One paint shader as the UI side holds it: the renderer's handle, which a
@@ -85,11 +90,33 @@ impl Context {
     Ok(id)
   }
 
+  /// The async twin of `create_paint_shader`: the source rule (no
+  /// `#version` line) is checked here, the paint shader id reserved at
+  /// once and returned, and the link run as a job (context/gpu_jobs.rs).
+  /// `done` gets the id, or the sync form's link error, at a later
+  /// `deliver_gpu_jobs`; a `<shader>` can name the id from then on.
+  /// `landed` runs on the raster thread once the outcome is in the mailbox.
+  pub fn create_paint_shader_async(
+    &self,
+    fragment_src: &str,
+    label: Option<String>,
+    landed: GpuJobLanded,
+    done: GpuJobDone<u64>,
+  ) -> Result<u64, String> {
+    crate::renderer::check_paint_source(fragment_src)?;
+    let id = self.next_paint_shader_id.get();
+    self.next_paint_shader_id.set(id + 1);
+    let job = self.issue_gpu_job(PendingJob::PaintShader { id, done }, landed);
+    self.send(RasterCmd::CreatePaintShaderAsync { id, source: fragment_src.to_string(), label, done: job });
+    Ok(id)
+  }
+
   /// Drop a paint shader's registry entry and retire its id. A `<shader>`
   /// naming it draws nothing from the next build; a retained recording
   /// that drew it keeps drawing it, and the GL program is deleted once the
   /// last of those is gone.
   pub fn destroy_paint_shader(&self, id: u64) {
+    self.mark_destroyed_job(JobSpace::PaintShader, id);
     self.paint_shaders.remove(id);
     self.send(RasterCmd::DestroyPaintShader { id });
   }

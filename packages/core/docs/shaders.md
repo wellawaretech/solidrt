@@ -30,6 +30,20 @@ A raw window program has its own vertex stage. That vertex stage must flip
 the v coordinate, because the window framebuffer is y-up. A raw view
 program does not flip.
 
+## Live coding
+
+For a source that changes while the app runs, use
+`createShaderTextureMemo`. When the source changes, the memo compiles the
+new source in the background. The current texture stays on screen until
+the compile is done. Then the accessor changes to the new texture. If the
+compile fails, `onError` gets the error and the last good texture stays.
+To swap in the same effect run, set `compile: "sync"`. This stops the app
+for the time of the compile.
+
+For a window, view or paint shader, compile the new source with
+`compileFragmentProgramAsync` or `createPaintShaderAsync`. Swap the prop
+when the promise resolves.
+
 ## The shared contract
 
 The window and view passes bind their input as `uniform sampler2D uSource`

@@ -63,6 +63,7 @@ mod record;
 pub(crate) mod schedule;
 pub mod walk;
 
+pub use exec::check_paint_source;
 pub use record::{
   ColorFilter, ColorSource, DisplayList, DisplayListBuilder, ImageFilter, MaskFilter, Paint, Path, PathBuilder,
 };
@@ -146,6 +147,19 @@ impl contract::Renderer for Renderer {
 
   fn create_paint_shader(&self, fragment_src: &str) -> Result<PaintShader, String> {
     let linked = self.exec.link_paint(fragment_src)?;
+    Ok(PaintShader(Arc::new(PaintShaderInner { linked, queue: self.queue.clone() })))
+  }
+
+  fn begin_paint_shader(&self, fragment_src: &str) -> Result<PendingPaintShader, String> {
+    self.exec.begin_paint(fragment_src).map(PendingPaintShader)
+  }
+
+  fn paint_shader_ready(&self, pending: &PendingPaintShader) -> bool {
+    self.exec.paint_ready(&pending.0)
+  }
+
+  fn finish_paint_shader(&self, pending: PendingPaintShader) -> Result<PaintShader, String> {
+    let linked = self.exec.finish_paint(pending.0)?;
     Ok(PaintShader(Arc::new(PaintShaderInner { linked, queue: self.queue.clone() })))
   }
 
@@ -268,6 +282,12 @@ pub struct ShaderInput {
   pub sampling: TextureSampling,
   pub wrap: TextureWrap,
 }
+
+/// A paint shader whose compiles and link are issued and not yet read
+/// (`Renderer::begin_paint_shader`). Plain GL names, never deleted on
+/// drop: every one is finished (`finish_paint_shader`), or dropped with the
+/// context it was issued on.
+pub struct PendingPaintShader(exec::PendingLink<'static>);
 
 /// An app's fragment program, linked behind anvil's own vertex stage, that
 /// a list draws as a quad (`DisplayListBuilder::draw_shader`). Shared by

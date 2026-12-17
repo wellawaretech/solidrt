@@ -17,6 +17,10 @@ use alloy::rendertree::{self, FrameBuilder, PendingFrame, PlatformContext, Rende
 
 use super::{camera, font, gpu, raf, spatial, tree};
 
+/// The demand reason of an async GPU job's result waiting for the frame
+/// that delivers it (`gpu::jobs_ready`).
+const GPU_JOB_REASON: &str = "a GPU job result";
+
 /// The pre-delivery half of a frame, run once per frame signal before the
 /// frame's JS: stamp both animation clocks with the frame's app time
 /// (`now_ms`, the timeline rAF and the render event report), advance the
@@ -25,7 +29,8 @@ use super::{camera, font, gpu, raf, spatial, tree};
 /// overwrite them (the frame's write wins the frame, the producer rule),
 /// the late pass of `onBeforeRender` sees the final pose and the publish
 /// pass hands what derives from it to the engine; then tick the capture
-/// devices (camera, gpu capture settles). What the motion has to tell JS
+/// devices (camera, the gpu settles: captures and the async jobs, which
+/// are delivered here). What the motion has to tell JS
 /// waits for `deliver`. Content a device or mover changed latches a
 /// frame request; motion still running is standing demand `draw`
 /// re-requests past its gate, and this frame's reasons are seeded here
@@ -64,8 +69,9 @@ pub fn advance(ctx: &Ctx<'_>, now_ms: f64) {
     demand = true;
     reasons.push("a glyph atlas".to_string());
   }
-  // Settle any captureSnapshot promises whose captures alloy rendered on the
-  // previous paint pass.
+  // Deliver the async GPU jobs the raster thread completed, and settle
+  // their promises and any captureSnapshot promises whose captures alloy
+  // rendered on the previous paint pass.
   gpu::tick(ctx);
   // The modules' ticks, after the devices. Taken out while they run so a
   // tick may register another; those go in behind. A tick that asks for
@@ -223,6 +229,10 @@ pub fn draw<R>(
   let streaming = s.gui.alloy.streaming_textures();
   let camera = s.gui.alloy.camera_streaming();
   let raf = super::raf::has_pending(ctx);
+  // An async GPU job's result that landed after this frame's advance
+  // delivered: its frame request was just consumed by the gate, so it is
+  // asked for again, or it would wait on an idle app.
+  let gpu_job = gpu::jobs_ready(ctx);
   let ticking = std::mem::take(&mut *s.gui.ticking.borrow_mut());
   let motion = s.gui.motion.replace(super::NativeMotion::default());
   if anim_active
@@ -233,6 +243,7 @@ pub fn draw<R>(
     || streaming
     || camera
     || raf
+    || gpu_job
     || !ticking.is_empty()
   {
     s.gui.platform.request_frame();
@@ -269,13 +280,16 @@ pub fn draw<R>(
     if camera {
       reasons.push("a streaming camera".to_string());
     }
+    if gpu_job {
+      reasons.push(GPU_JOB_REASON.to_string());
+    }
   }
   f(Some(Frame { pending, tree: &s.tree, platform: &s.gui.platform, atx: &s.gui.alloy, present_at, frame }))
 }
 
 /// Why the app wants another frame, as of now: empty when it wants none.
-/// A frame is wanted while the request latch is set or a capture waits for
-/// its paint. The entries name the standing reasons the last frame found (a
+/// A frame is wanted while the request latch is set, a capture waits for
+/// its paint or an async GPU job's result for its delivery. The entries name the standing reasons the last frame found (a
 /// running transition and its node, `onFrame`, a playing video, ...); a
 /// request with none of them is a one-shot write since that frame, reported
 /// as such. What a waiter reads to decide whether the app is at rest, and
@@ -286,13 +300,17 @@ pub fn demand(ctx: &Ctx<'_>) -> Vec<String> {
     return Vec::new();
   };
   let capture = gpu::capture_pending(ctx);
+  let gpu_job = gpu::jobs_ready(ctx);
   let requested = s.gui.platform.frame_request_handle().load(std::sync::atomic::Ordering::Relaxed);
-  if !requested && !capture {
+  if !requested && !capture && !gpu_job {
     return Vec::new();
   }
   let mut reasons = if requested { s.demand.borrow().clone() } else { Vec::new() };
   if capture {
     reasons.push("captureSnapshot".to_string());
+  }
+  if gpu_job && !reasons.iter().any(|r| r == GPU_JOB_REASON) {
+    reasons.push(GPU_JOB_REASON.to_string());
   }
   if reasons.is_empty() {
     reasons.push("a write to the tree or to a texture".to_string());

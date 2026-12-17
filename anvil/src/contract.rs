@@ -105,6 +105,22 @@ pub trait Renderer: Sized {
   /// before it compiles.
   fn create_paint_shader(&self, fragment_src: &str) -> Result<super::PaintShader, String>;
 
+  /// The issuing half of `create_paint_shader`: the source check
+  /// (`check_paint_source`), then the compiles and the link, with nothing
+  /// read back, so a caller that polls (`paint_shader_ready`) never waits
+  /// on the driver.
+  fn begin_paint_shader(&self, fragment_src: &str) -> Result<super::PendingPaintShader, String>;
+
+  /// Whether a pending paint shader's link is done, without waiting. Only
+  /// where the context lists GL_KHR_parallel_shader_compile; elsewhere
+  /// `finish_paint_shader` blocks until it is.
+  fn paint_shader_ready(&self, pending: &super::PendingPaintShader) -> bool;
+
+  /// The reading half of `create_paint_shader`: the stages' and the link's
+  /// statuses and the reflection, with `create_paint_shader`'s errors.
+  /// Blocks until the link is done.
+  fn finish_paint_shader(&self, pending: super::PendingPaintShader) -> Result<super::PaintShader, String>;
+
   /// Draw a display list into `target`, replacing its contents: the target
   /// is cleared first. The renderer may leave any GL state changed; the
   /// caller rebinds what it relies on afterwards. Returns what the draw

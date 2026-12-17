@@ -48,6 +48,32 @@
 // snapshots a manual target GPU-side. Both compose with renderTarget in
 // call order.
 //
+// Async twins. Each call that compiles (compileShader, linkProgram,
+// compileFragmentProgram, createShaderTexture, createPipelineTexture,
+// createPaintShader) and readTexture has an `Async` twin that takes the
+// same arguments and resolves the same id or result. The sync forms stay:
+// they suit startup compiles, one-shot bakes and tests that read after a
+// render, and a bad shader throws on the line that wrote it. Reach for a
+// twin for work that happens while the app animates (a shader editor,
+// live coding, a per-frame readback). Errors: everything the call itself
+// can check (an unknown id, a wrong stage kind, a header that does not
+// match the `header` option, a size over a limit, a bad vocabulary word,
+// a texture that cannot be read back) throws at the call, under the twin's
+// name; only what needs the compiled program rejects, with the message
+// the sync form throws (the compile or link log, a GPU loss during the
+// job, and for the fused twins an unknown param or a sampler binding the
+// shader does not take). Ordering: a twin takes its place in the one
+// command order like every GPU call; readTextureAsync reads the pixels as
+// of its call (a renderTarget, copyTexture or upload issued before it is
+// included, one issued after it is not). Delivery: the promise settles at
+// the start of a later frame, and the job holds the app awake until it
+// lands, so `settle` waits for it. Nothing cancels a job: a caller that no
+// longer wants a result destroys it when it arrives. Where
+// `limits.parallelShaderCompile` is true the compile runs off the render
+// thread and no frame waits on it; elsewhere it still frees the app's
+// thread, but the render thread compiles at the command and a frame can
+// drop.
+//
 // The pixel contract. Three facts hold for every texture and target:
 //
 // - Clip space is y-down. `gl_Position` y = -1 is the top of the target, +1
@@ -402,6 +428,16 @@ declare module "flux:gpu" {
      * that rule when given no target.
      */
     bc7Textures: boolean
+    /**
+     * Whether the driver compiles and links in parallel
+     * (GL_KHR_parallel_shader_compile, which ANGLE and Mesa expose): an
+     * async twin's compile then runs off the render thread and no frame
+     * waits on it. Where false, an async compile still frees the app's
+     * thread, but the render thread compiles at the command and a frame
+     * can drop. A fact to check before promising a live shader edit drops
+     * no frame.
+     */
+    parallelShaderCompile: boolean
   }
   /**
    * Create an immutable texture from a pixel buffer holding exactly one
@@ -585,6 +621,23 @@ declare module "flux:gpu" {
     opts?: { textures?: TextureBindings } & HeaderOption & SamplerOptions & LabelOption,
   ): TextureId
   /**
+   * The async twin of {@link createShaderTexture}: the same arguments, and
+   * what the call can check (the header rule, the size and sampling
+   * against the limits, a depth binding's filter) throws at the call. The
+   * compile runs as a job; the promise resolves the texture id at the
+   * start of a later frame, or rejects with the sync form's error: the
+   * compile log, a param the shader does not declare, a sampler binding it
+   * does not take. The bound textures are held from the call on, so one
+   * destroyed during the compile still feeds the new target.
+   */
+  export function createShaderTextureAsync(
+    fragmentSrc: string,
+    width: number,
+    height: number,
+    params?: ShaderParams | null,
+    opts?: { textures?: TextureBindings } & HeaderOption & SamplerOptions & LabelOption,
+  ): Promise<TextureId>
+  /**
    * Compile a single shader stage from raw GLSL ES: the primitive under
    * {@link linkProgram}, GL's own model (a "shader" is one stage; linking
    * stages yields a program). By default (`header: false`) the source is
@@ -611,6 +664,13 @@ declare module "flux:gpu" {
    */
   export function compileShader(stage: "vertex" | "fragment", source: string, opts?: HeaderOption): ShaderStageId
   /**
+   * The async twin of {@link compileShader}: the stage and header checks
+   * throw at the call; the compile runs as a job and the promise resolves
+   * the stage id at the start of a later frame, or rejects with the sync
+   * form's compile error (see "Async twins" at the top of this module).
+   */
+  export function compileShaderAsync(stage: "vertex" | "fragment", source: string, opts?: HeaderOption): Promise<ShaderStageId>
+  /**
    * Link a compiled vertex and fragment stage into a program, returning a
    * program id (its own id space, like buffers - not a texture id). Link
    * errors throw here. The stages remain usable for further links (mix one
@@ -620,6 +680,12 @@ declare module "flux:gpu" {
    * {@link destroyProgram}.
    */
   export function linkProgram(vertexShader: ShaderStageId, fragmentShader: ShaderStageId, opts?: LabelOption): ProgramId
+  /**
+   * The async twin of {@link linkProgram}: an unknown stage or a stage of
+   * the wrong kind throws at the call; the link resolves the program id at
+   * the start of a later frame, or rejects with the sync form's link error.
+   */
+  export function linkProgramAsync(vertexShader: ShaderStageId, fragmentShader: ShaderStageId, opts?: LabelOption): Promise<ProgramId>
   /**
    * Compile a fragment body under the fragment contract and link it with the
    * runtime's covering-triangle vertex stage, returning an ordinary
@@ -641,6 +707,13 @@ declare module "flux:gpu" {
    * the covering triangle).
    */
   export function compileFragmentProgram(fragmentSrc: string, opts?: HeaderOption & LabelOption): ProgramId
+  /**
+   * The async twin of {@link compileFragmentProgram}: the header check
+   * throws at the call; the compile and link resolve the program id at the
+   * start of a later frame, or reject with the sync form's error. The
+   * program a live-coded `<window shader>` or `<view shader>` swaps to.
+   */
+  export function compileFragmentProgramAsync(fragmentSrc: string, opts?: HeaderOption & LabelOption): Promise<ProgramId>
   /**
    * Destroy a compiled stage by id. Programs linked from it are unaffected.
    */
@@ -781,6 +854,14 @@ declare module "flux:gpu" {
    * `paintShaders` as `{ id, label? }`.
    */
   export function createPaintShader(fragmentSrc: string, opts?: LabelOption): PaintShaderId
+  /**
+   * The async twin of {@link createPaintShader}: a source with a `#version`
+   * line throws at the call; the link runs as a job and the promise
+   * resolves the paint shader id at the start of a later frame, or rejects
+   * with the sync form's error. The shader a live-coded `<shader>` swaps
+   * to.
+   */
+  export function createPaintShaderAsync(fragmentSrc: string, opts?: LabelOption): Promise<PaintShaderId>
   /**
    * Destroy a paint shader by id. A `<shader>` naming it draws nothing
    * from its next recording on; a recording made before (a repaint
@@ -1212,6 +1293,28 @@ declare module "flux:gpu" {
       } & HeaderOption &
       LabelOption,
   ): TextureId
+  /**
+   * The async twin of {@link createPipelineTexture}: the same arguments,
+   * and what the call can check (the header rule, the vocabulary, the
+   * buffers and draw range, the limits) throws at the call. The compile
+   * runs as a job; the promise resolves the texture id at the start of a
+   * later frame, or rejects with the sync form's error. The buffers and
+   * bound textures are held from the call on, so one destroyed during the
+   * compile still feeds the new target.
+   */
+  export function createPipelineTextureAsync(
+    vertexSrc: string,
+    fragmentSrc: string,
+    width: number,
+    height: number,
+    params?: ShaderParams | null,
+    opts?: RenderPipelineState &
+      ShaderTargetState & {
+        /** The pipeline's layouts, each with the buffer it reads. */
+        buffers?: (VertexBufferLayout & { buffer: BufferId })[]
+      } & HeaderOption &
+      LabelOption,
+  ): Promise<TextureId>
 
   /**
    * Create a vertex buffer from raw bytes (interleave attribute data to match
@@ -1753,9 +1856,21 @@ declare module "flux:gpu" {
   /**
    * Read back a registered texture's current pixels as RGBA8 (tightly packed,
    * top-to-bottom rows), for any texture id whatever created it (createTexture,
-   * createShaderTexture, a render target). Synchronous. Throws if the id is
+   * createShaderTexture, a render target). Synchronous: the call waits for
+   * the GPU to finish everything before it, the bake path. For a live read
+   * while the app animates (picking, a histogram, per-frame analysis) use
+   * {@link readTextureAsync}. Throws if the id is
    * unknown, or names a float-format texture (upload-and-sample only: float
    * is not color-renderable in core GLES 3.0, so no readback path exists).
    */
   export function readTexture(id: TextureId): { width: number; height: number; data: Uint8Array }
+  /**
+   * The async twin of {@link readTexture}: the same checks throw at the
+   * call; the pixels are those as of the call (a renderTarget, copyTexture
+   * or upload issued before it is included, one issued after it is not),
+   * read without waiting for the GPU, and the promise resolves the same
+   * `{ width, height, data }` at the start of a later frame. It rejects
+   * only when the GPU context is lost before the read finished.
+   */
+  export function readTextureAsync(id: TextureId): Promise<{ width: number; height: number; data: Uint8Array }>
 }

@@ -87,6 +87,16 @@ Rules, in order of leverage:
    means a new id) and applies both on screen and to shaders sampling the
    texture, except that the `<texture>` display draw samples the full-size
    level only, so mips never help a texture merely shown smaller.
+   A compile while the app animates (a shader editor, live coding, a
+   shader picked at runtime) uses the async twins (compileShaderAsync,
+   compileFragmentProgramAsync, createShaderTextureAsync,
+   createPaintShaderAsync, ...; createShaderTextureMemo rebuilds through
+   them by default): the sync forms stall the render thread and the app's
+   thread for the whole compile, tens to hundreds of milliseconds. Check
+   `limits.parallelShaderCompile` before promising no dropped frame: where
+   it is false the app's thread stays free but the render thread still
+   compiles inline. A per-frame readback is readTextureAsync, never
+   readTexture, which waits for the GPU to drain.
 3. Reduce setProperty calls wherever possible: one path string rebuilt per
    frame beats N elements with N animated positions; a shader beats the path
    string. get_stats' setPropsPerFrame is the counter to watch. Compiled JSX

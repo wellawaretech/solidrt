@@ -284,15 +284,25 @@ export { limits } from "flux:gpu"
 // not on this layer: a fragment program with no target, which a `<shader>`
 // element draws straight into the frame (owner-scoped like the create*
 // helpers); destroyPaintShader frees one by hand.
+// compileShaderAsync / linkProgramAsync / compileFragmentProgramAsync are
+// the async twins, re-exported raw like their sync forms: what the call can
+// check throws at the call, the compile runs as a job, and the promise
+// settles at the start of a later frame (the sync form's message on a
+// failure). Reach for them for compiles while the app animates (a shader
+// editor, live coding); `limits.parallelShaderCompile` says whether the
+// render thread compiles off its frames too.
 export {
   compileFragmentProgram,
+  compileFragmentProgramAsync,
   compileShader,
+  compileShaderAsync,
   createRenderPipeline,
   destroyProgram,
   destroyRenderPipeline,
   destroyShader,
   destroyPaintShader,
   linkProgram,
+  linkProgramAsync,
   programAttributes,
 } from "flux:gpu"
 
@@ -321,6 +331,20 @@ export function createPaintShader(fragmentSrc: string, opts?: CreateOptions): gp
   return id
 }
 
+/**
+ * The async twin of {@link createPaintShader}: a source with a `#version`
+ * line throws here; the link runs as a job off this thread and the promise
+ * resolves the paint shader id at the start of a later frame, or rejects
+ * with the sync form's error. For a live-coded `<shader>`: swap its `src`
+ * when the promise resolves, and the old shader keeps drawing until then.
+ * Owner-scoped like {@link createShaderTextureAsync} (the rejection names
+ * createPaintShaderAsync).
+ */
+export function createPaintShaderAsync(fragmentSrc: string, opts?: CreateOptions): Promise<gpu.PaintShaderId> {
+  let made = gpu.createPaintShaderAsync(fragmentSrc, opts)
+  return ownedAsync("createPaintShaderAsync", opts, made, gpu.destroyPaintShader)
+}
+
 // The tag, and the screen-size clamp both sprite renderers share: the
 // GLSL function a vertex stage pastes in, its JS twin for the picker, and
 // the validation of a [minScreenPx, maxScreenPx] pair. Both live in the
@@ -343,7 +367,10 @@ export { checkScreenSize, glsl, SCREEN_SIZE_GLSL, screenSizeScale } from "./shad
 // captures (one paint pass services many), never run them per frame, and do
 // not use them to feed live screen content into a shader - for that the
 // source has to update in place (another pipeline's target, a camera texture).
-export { captureSnapshot, readTexture } from "flux:gpu"
+// readTexture stalls until the GPU is done; readTextureAsync is the live
+// read (picking, a histogram, per-frame analysis): the pixels as of the
+// call, read without the stall and resolved at the start of a later frame.
+export { captureSnapshot, readTexture, readTextureAsync } from "flux:gpu"
 
 /**
  * Uploads raw pixels to an immutable GPU texture and returns its id (use it
@@ -557,6 +584,59 @@ export function createShaderTexture(
 }
 
 /**
+ * The async twin of {@link createShaderTexture}: the same arguments, and
+ * what the call can check (the header rule, the size and sampling against
+ * the limits) throws here. The compile runs as a job off this thread; the
+ * promise resolves the texture id at the start of a later frame, or rejects
+ * with the sync form's error (the compile log, a param the shader does not
+ * declare, a sampler binding it does not take). For compiles while the app
+ * animates: a live-coded source rebuilds through
+ * {@link createShaderTextureMemo}, which uses this. Freed like the sync
+ * form: the owner is read at the call, the texture freed when it is
+ * disposed (opt out with `{ autoFree: false }`); an owner disposed before
+ * the result arrives destroys the result on arrival and rejects the
+ * promise ("createShaderTextureAsync: owner disposed before the compile
+ * finished").
+ */
+export function createShaderTextureAsync(
+  fragmentSrc: string,
+  width: number,
+  height: number,
+  params?: gpu.ShaderParams | null,
+  opts?: CreateOptions & SamplerOptions & gpu.HeaderOption & { textures?: gpu.TextureBindings },
+): Promise<gpu.TextureId> {
+  let made = gpu.createShaderTextureAsync(fragmentSrc, width, height, params, opts)
+  return ownedAsync("createShaderTextureAsync", opts, made, gpu.destroyTexture)
+}
+
+// The owner-scoped auto-free of an async create (`autoFree` as on the sync
+// forms): the owner is read at the call, and one cleanup registered there
+// destroys the id once it has arrived. A result arriving after the owner's
+// disposal is destroyed on arrival and the promise rejects, naming `api`.
+function ownedAsync<T extends number>(
+  api: string,
+  opts: CreateOptions | undefined,
+  made: Promise<T>,
+  destroy: (id: T) => void,
+): Promise<T> {
+  if (opts?.autoFree === false || !getOwner()) return made
+  let disposed = false
+  let arrived: T | undefined
+  onCleanup(() => {
+    disposed = true
+    if (arrived !== undefined) destroy(arrived)
+  })
+  return made.then(id => {
+    if (disposed) {
+      destroy(id)
+      throw new Error(`${api}: owner disposed before the compile finished`)
+    }
+    arrived = id
+    return id
+  })
+}
+
+/**
  * Creates a render target over a pipeline from `createRenderPipeline` and
  * renders it once, returning the texture id (usable anywhere a normal
  * texture id is, e.g. `<texture src>`; resize with `setTargetSize`, drive
@@ -763,79 +843,203 @@ function sameRecord(a: Record<string, RecordValue> | undefined, b: Record<string
   return ka.length === kb.length && ka.every(k => sameValue(a![k], b![k]))
 }
 
+// Whether two specs compile the same program over the same inputs: what
+// keeps a change in place at a stable id (a size or params change) rather
+// than rebuilding at a fresh one.
+function sameProgram(a: ShaderSpec, b: ShaderSpec): boolean {
+  return (
+    a.fragmentSrc === b.fragmentSrc &&
+    a.header === b.header &&
+    sameRecord(a.textures, b.textures) &&
+    a.filter === b.filter &&
+    a.wrap === b.wrap &&
+    a.mipmap === b.mipmap
+  )
+}
+
+// Params on a memo's current id while a rebuild compiles: the old program
+// skips a name it does not declare (one only the new source has) without a
+// report. The swap replays every param onto the new id, where a refusal is
+// reported.
+function setParamsLeniently(id: gpu.TextureId, params: gpu.ShaderParams): void {
+  try {
+    gpu.setTargetParams(id, params)
+    return
+  } catch {
+    // Some name is not the old program's: write them one by one.
+  }
+  for (let [name, value] of Object.entries(params)) {
+    try {
+      gpu.setTargetParams(id, { [name]: value })
+    } catch {
+      // The old program does not take it; the new one gets it at the swap.
+    }
+  }
+}
+
 /**
  * A fragment shader whose spec is reactive: returns an accessor for the
  * current texture id (use it as `<texture src={id()} />`) and keeps the GPU
  * resource in step with `spec` from then on. Changes that keep the compiled
  * program valid mutate in place at a stable id - a size change routes to
  * `setTargetSize`, a params change to `setTargetParams` - while a change to
- * the fragment source, `header` or the sampler bindings rebuilds at a fresh id, updates
- * the accessor, and destroys the old id. That destroy is frame-safe (the
+ * the fragment source, `header`, the sampler bindings or the sampling
+ * (`filter`, `wrap`, `mipmap`) rebuilds at a fresh id, updates the
+ * accessor, and destroys the old id. That destroy is frame-safe (the
  * runtime reclaims an id only once the render tree no longer references it),
  * so the swap never paints a blank frame. The current id is freed when the
  * owning scope is disposed. Data textures need no analog: `uploadTexture` and
  * `resizeTexture` already cover their reactive changes id-stably.
  *
+ * A rebuild compiles off the app's thread (`compile: "async"`, the
+ * default, through {@link createShaderTextureAsync}): the current id, size
+ * and params stay live while it compiles, and the accessor swaps when the
+ * compile lands, at the start of a later frame - so a keystroke in a
+ * shader editor drops no frame where `limits.parallelShaderCompile` holds.
+ * A newer rebuild supersedes one still compiling: the older result is
+ * destroyed when it arrives, and only the latest spec ever becomes current.
+ * Size and params changes during a rebuild apply to the current id at once
+ * (a param the old program does not declare is skipped there), and the
+ * latest ones are applied to the new id at the swap. `compile: "sync"`
+ * rebuilds inside the effect instead, so the accessor swaps in the same
+ * effect run, at the cost of a compile stall on the app's thread.
+ *
  * `onError` makes a failed rebuild survivable. Without it a shader that does
- * not compile throws from inside the effect, where no caller can catch it;
- * with it the error is handed to you and the last shader that DID compile
- * stays current - id, size, params and accessor all unchanged - so the app
- * keeps drawing the previous frame's shader instead of tearing down. That is
- * the normal case whenever the source is not known-good: a shader editor, live
- * coding, or a dialect ported from elsewhere. The initial compile is not
- * covered: it throws at the call site, where an ordinary try/catch works and
- * there is no previous shader to fall back to.
+ * not compile throws where no caller can catch it (from the effect with
+ * `"sync"`, as an unhandled rejection with `"async"`); with it the error is
+ * handed to you and the last shader that DID compile stays current - id,
+ * size, params and accessor all unchanged - so the app keeps drawing the
+ * previous frame's shader instead of tearing down. That is the normal case
+ * whenever the source is not known-good: a shader editor, live coding, or a
+ * dialect ported from elsewhere. A superseded rebuild's failure is not
+ * reported (only the latest spec counts), and neither is one that lands
+ * after the owner was disposed. The initial compile is not covered: it is
+ * always synchronous and throws at the call site, where an ordinary
+ * try/catch works and there is no previous shader to fall back to.
  */
 export function createShaderTextureMemo(
   spec: () => ShaderSpec,
-  opts?: { onError?: (error: unknown) => void },
+  opts?: { onError?: (error: unknown) => void; compile?: "async" | "sync" },
 ): () => gpu.TextureId {
-  let make = (s: ShaderSpec) =>
-    gpu.createShaderTexture(s.fragmentSrc, s.width, s.height, s.params, {
-      textures: s.textures,
-      header: s.header,
-      filter: s.filter,
-      wrap: s.wrap,
-      mipmap: s.mipmap,
-    })
+  let compile = opts?.compile ?? "async"
+  if (compile !== "async" && compile !== "sync") {
+    throw new TypeError(`createShaderTextureMemo: compile must be "async" or "sync", got ${String(compile)}`)
+  }
+  let options = (s: ShaderSpec) => ({
+    textures: s.textures,
+    header: s.header,
+    filter: s.filter,
+    wrap: s.wrap,
+    mipmap: s.mipmap,
+  })
+  let make = (s: ShaderSpec) => gpu.createShaderTexture(s.fragmentSrc, s.width, s.height, s.params, options(s))
   let current = untrack(spec)
   let currentId = make(current)
   let [id, setId] = createSignal(currentId)
+  // The rebuild compiling now (async): a newer one replaces it, and a
+  // result that arrives for one no longer here is destroyed.
+  let rebuild: { spec: ShaderSpec } | undefined
+  // The latest spec of the program compiling: its size and params are
+  // replayed onto the new id at the swap.
+  let wanted = current
+  let disposed = false
+  let report = (error: unknown) => {
+    if (!opts?.onError) throw error
+    opts.onError(error)
+  }
+  // Size and params onto the current id. `lenient` while a rebuild
+  // compiles: the old program then skips a param it does not declare.
+  let applyInPlace = (next: ShaderSpec, lenient: boolean) => {
+    if (next.width !== current.width || next.height !== current.height) {
+      gpu.setTargetSize(currentId, next.width, next.height)
+    }
+    if (!sameRecord(next.params, current.params) && next.params) {
+      if (lenient) setParamsLeniently(currentId, next.params)
+      else gpu.setTargetParams(currentId, next.params)
+    }
+    current = { ...current, width: next.width, height: next.height, params: next.params }
+  }
+  let land = (issued: { spec: ShaderSpec }, made: gpu.TextureId) => {
+    if (disposed || rebuild !== issued) {
+      gpu.destroyTexture(made)
+      return
+    }
+    rebuild = undefined
+    try {
+      if (wanted.width !== issued.spec.width || wanted.height !== issued.spec.height) {
+        gpu.setTargetSize(made, wanted.width, wanted.height)
+      }
+      if (!sameRecord(wanted.params, issued.spec.params) && wanted.params) {
+        gpu.setTargetParams(made, wanted.params)
+      }
+    } catch (error) {
+      gpu.destroyTexture(made)
+      report(error)
+      return
+    }
+    let old = currentId
+    current = wanted
+    currentId = made
+    setId(made)
+    gpu.destroyTexture(old)
+  }
+  let fail = (issued: { spec: ShaderSpec }, error: unknown) => {
+    if (disposed || rebuild !== issued) return
+    rebuild = undefined
+    report(error)
+  }
   createEffect(spec, next => {
     try {
-      if (
-        next.fragmentSrc === current.fragmentSrc &&
-        next.header === current.header &&
-        sameRecord(next.textures, current.textures) &&
-        next.filter === current.filter &&
-        next.wrap === current.wrap &&
-        next.mipmap === current.mipmap
-      ) {
-        // Program and inputs unchanged: mutate in place, the id stays stable.
-        if (next.width !== current.width || next.height !== current.height) {
-          gpu.setTargetSize(currentId, next.width, next.height)
-        }
-        if (!sameRecord(next.params, current.params) && next.params) {
-          gpu.setTargetParams(currentId, next.params)
-        }
+      if (sameProgram(next, current)) {
+        // Program and inputs unchanged: mutate in place, the id stays
+        // stable; a rebuild still compiling is no longer wanted.
+        rebuild = undefined
+        applyInPlace(next, false)
         current = next
         return
       }
-      // Compile before touching any state: a throw here must leave `current`,
-      // `currentId` and the accessor all still pointing at the last shader
-      // that worked, which is what makes onError's keep-last-good real.
-      let rebuilt = make(next)
-      let old = currentId
-      current = next
-      currentId = rebuilt
-      setId(rebuilt)
-      gpu.destroyTexture(old)
+      if (compile === "sync") {
+        // Compile before touching any state: a throw here must leave
+        // `current`, `currentId` and the accessor all still pointing at the
+        // last shader that worked, which is what makes onError's
+        // keep-last-good real.
+        let rebuilt = make(next)
+        let old = currentId
+        current = next
+        currentId = rebuilt
+        setId(rebuilt)
+        gpu.destroyTexture(old)
+        return
+      }
+      wanted = next
+      if (rebuild !== undefined && sameProgram(next, rebuild.spec)) {
+        // This program is compiling already: the change applies to the
+        // current id now and to the new one at the swap.
+        applyInPlace(next, true)
+        return
+      }
+      // A new program. A throw at the call (a header mismatch, a size over
+      // the limit) leaves no rebuild compiling, as a failed sync compile
+      // leaves the last good shader.
+      rebuild = undefined
+      let compiling = gpu.createShaderTextureAsync(next.fragmentSrc, next.width, next.height, next.params, options(next))
+      let issued = { spec: next }
+      rebuild = issued
+      applyInPlace(next, true)
+      compiling.then(
+        made => land(issued, made),
+        error => fail(issued, error),
+      )
     } catch (error) {
-      if (!opts?.onError) throw error
-      opts.onError(error)
+      report(error)
     }
   })
-  if (getOwner()) onCleanup(() => gpu.destroyTexture(currentId))
+  if (getOwner()) {
+    onCleanup(() => {
+      disposed = true
+      gpu.destroyTexture(currentId)
+    })
+  }
   return id
 }
 
@@ -909,6 +1113,31 @@ export function createPipelineTexture(
   let id = gpu.createPipelineTexture(vertexSrc, fragmentSrc, width, height, params, opts)
   if (opts?.autoFree !== false && getOwner()) onCleanup(() => gpu.destroyTexture(id))
   return id
+}
+
+/**
+ * The async twin of {@link createPipelineTexture}: the same arguments, and
+ * what the call can check (the header rule, the draw-state vocabulary, the
+ * buffers and draw range, the limits) throws here. The compile runs as a
+ * job off this thread; the promise resolves the texture id at the start of
+ * a later frame, or rejects with the sync form's error. Owner-scoped like
+ * {@link createShaderTextureAsync}.
+ */
+export function createPipelineTextureAsync(
+  vertexSrc: string,
+  fragmentSrc: string,
+  width: number,
+  height: number,
+  params?: gpu.ShaderParams | null,
+  opts?: gpu.RenderPipelineState &
+    gpu.ShaderTargetState & {
+      /** The pipeline's layouts, each with the buffer it reads. */
+      buffers?: (gpu.VertexBufferLayout & { buffer: gpu.BufferId })[]
+    } & gpu.HeaderOption &
+    CreateOptions,
+): Promise<gpu.TextureId> {
+  let made = gpu.createPipelineTextureAsync(vertexSrc, fragmentSrc, width, height, params, opts)
+  return ownedAsync("createPipelineTextureAsync", opts, made, gpu.destroyTexture)
 }
 
 /**

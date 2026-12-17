@@ -1,9 +1,10 @@
 // The paint shader's first-directive scan: anvil's copy of alloy's (anvil
 // depends on nothing of ours), pinned to the same case table as
 // alloy/src/tests/program.rs, and `paint_fragment_source` refusing exactly
-// the sources whose first directive is #version.
+// the sources whose first directive is #version, as `check_paint_source`
+// (the rule alone, which alloy runs at an async create's call) does.
 
-use crate::renderer::{first_directive_is_version, paint_fragment_source};
+use crate::renderer::{check_paint_source, first_directive_is_version, paint_fragment_source};
 
 const VERSION_FIRST: &str = "#version 300 es\nvoid main() {}";
 const BLANK_LINES_AND_INDENT: &str = "\n\n  #version 300 es\nvoid main() {}";
@@ -48,5 +49,12 @@ fn a_paint_source_is_refused_exactly_when_it_brings_its_own_version() {
     if *has_version {
       assert!(assembled.is_err_and(|e| e.contains("#version")), "{src:?}");
     }
+  }
+}
+
+#[test]
+fn the_source_check_is_the_assembly_rule() {
+  for (src, _) in CASES {
+    assert_eq!(check_paint_source(src), paint_fragment_source(src).map(|_| ()), "{src:?}");
   }
 }

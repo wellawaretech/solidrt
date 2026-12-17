@@ -49,6 +49,18 @@ enum Presented {
   Lost { detail: String, status: ResetStatus },
 }
 
+/// The reset status a frame's guard acts on: one latched since the last
+/// frame (read by an async readback's finish, `raster::jobs`), taken, else
+/// the driver's answer now (`query`). Latched because the driver may not
+/// report a reset twice: KHR_robustness answers NO_ERROR once the reset was
+/// read, and ANGLE queries afresh at every call.
+pub(crate) fn frame_reset_status(
+  latched: &mut Option<ResetStatus>,
+  query: impl FnOnce() -> ResetStatus,
+) -> ResetStatus {
+  latched.take().unwrap_or_else(query)
+}
+
 /// Whether an SDL error names a lost context: SDL's text carries the EGL
 /// error (`EGL_CONTEXT_LOST`, the swap's and make-current's answer once a
 /// device is gone under ANGLE or a context was reset under Mesa).
@@ -115,8 +127,9 @@ impl RasterState {
   ) -> Result<(), FrameExit> {
     // A context lost since the last present fails every allocation the
     // frame makes, so the draw never reaches the swap where the loss would
-    // otherwise be found: ask first (a flag read).
-    let status = self.robustness.reset_status();
+    // otherwise be found: ask first (a flag read), after a reset an async
+    // readback already saw.
+    let status = frame_reset_status(&mut self.pending_reset, || self.robustness.reset_status());
     if status.is_reset() {
       return Err(FrameExit::ContextLost { detail: self.loss_detail("before the frame", status), status });
     }
@@ -147,6 +160,9 @@ impl RasterState {
     self.latch_cameras();
     // Last frame's window tap readbacks have had a whole frame to land.
     self.complete_window_taps();
+    // The parked async jobs too: while frames stream, the loop's bounded
+    // wait between commands never times out, so this is where they finish.
+    self.poll_gpu_jobs();
     // The frame samples shader targets (directly via <texture src>, or through
     // the window-shader layer); resolve every pending target write first.
     self.flush_dirty();

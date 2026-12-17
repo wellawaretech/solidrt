@@ -566,10 +566,11 @@ Shaped, not started.
   regression in the artifact, not an emulator setup problem.
 - **[Async shader compile and readback](backlog/gpu-async-compile-readback.md)** [2026-07-31]
   "Planned 2026-12-09: an Async twin beside every call that compiles
-  (compileShaderAsync, linkProgramAsync, createShaderTextureAsync,
-  createPipelineTextureAsync, createPaintShaderAsync) and readTextureAsync,
-  over KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the
-  raster thread; the sync forms stay, undeprecated; additive except
+  (compileShaderAsync, linkProgramAsync, compileFragmentProgramAsync,
+  createShaderTextureAsync, createPipelineTextureAsync,
+  createPaintShaderAsync) and readTextureAsync, over
+  KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the raster
+  thread; the sync forms stay, undeprecated; additive except
   createShaderTextureMemo, whose rebuilds go async by default."
 - **[A block-compressed texture cannot be rewritten in place, so a streamed world's baked textures are created anew on every enter](backlog/gpu-compressed-mutable-textures.md)** [2026-10-20]
   createMutableTexture and uploadTexture refuse the etc2/bc7 formats

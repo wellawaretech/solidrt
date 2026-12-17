@@ -56,6 +56,18 @@ normally from `onFrame`.
 `@solidrt/3d` builds its scene graph on the third layer; nothing there is
 hidden from this one.
 
+Each call that compiles has an async twin: `compileShaderAsync`,
+`linkProgramAsync`, `compileFragmentProgramAsync`,
+`createShaderTextureAsync`, `createPipelineTextureAsync` and
+`createPaintShaderAsync`. A twin takes the same arguments and returns a
+promise of the same id. Use a twin for a compile while the app animates,
+for example in a shader editor. Use the sync form at startup. A mistake
+that the call can find (a bad header, an unknown id, a size over a limit)
+throws at the call. A compile or link error rejects the promise with the
+message of the sync form. The promise settles at the start of a later
+frame. Where `limits.parallelShaderCompile` is true, the compile does not
+stop a frame.
+
 ## Creating
 
 Every `create*` helper frees its resource when the reactive owner that
@@ -263,6 +275,12 @@ one-shot bake path (a glyph atlas, a processed image), paid for with a
 readback stall and a paint pass of latency per call. Never per frame; to
 feed live content into a shader, bind a texture that updates in place
 instead - for a UI subtree, `snapshotTexture`.
+
+For a live read (picking, a histogram, a per-frame analysis), use
+`readTextureAsync`. It reads the pixels as they are at the call, without
+the stall, and its promise resolves the same shape at the start of a later
+frame. A `renderTarget`, `copyTexture` or upload before the call is in the
+pixels. One after the call is not.
 
 ## Limits
 

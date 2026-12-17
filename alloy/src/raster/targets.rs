@@ -35,6 +35,35 @@ const FUSED_CLEAR_COLOR: [f32; 4] = [0.0; 4];
 /// has no edges to antialias).
 const SINGLE_SAMPLE: u32 = 1;
 
+/// The target half of a fused create (`RasterState::finish_fused`): what
+/// is built over the compiled program, as the create's command gave it. A
+/// pipeline texture's buffers were resolved at its command, so a destroy
+/// issued after it cannot pull them from under an async create's compile.
+pub(super) enum FusedTarget {
+  Fragment {
+    width: u32,
+    height: u32,
+    params: Vec<(String, ParamValue)>,
+    textures: Vec<TextureBinding>,
+    sampler: SamplerState,
+    label: Option<String>,
+  },
+  Pipeline {
+    spec: Box<PipelineSpec>,
+    buffers: EntryBuffers,
+  },
+}
+
+impl FusedTarget {
+  /// The sampler bindings the target is created with.
+  pub(super) fn bindings(&self) -> &[TextureBinding] {
+    match self {
+      FusedTarget::Fragment { textures, .. } => textures,
+      FusedTarget::Pipeline { spec, .. } => &spec.entry.textures,
+    }
+  }
+}
+
 impl RasterState {
   /// What the shape rules see for a registered id (see
   /// `validate_binding_shapes`): this thread's answer for the fused creates,
@@ -405,34 +434,10 @@ impl RasterState {
     sampler: SamplerState,
     label: Option<String>,
   ) -> Result<(Texture, UniformTable), String> {
+    let shapes = self.binding_shapes(&textures);
     let program = ShaderProgram::new_fragment(&self.gl, fragment_src, header)?;
-    let mut shader = ShaderTexture::fused(
-      &self.gl,
-      program,
-      width,
-      height,
-      textures,
-      PipelineDesc::default(),
-      EntryBuffers::default(),
-      COVERING_TRIANGLE_RANGE,
-      FUSED_CLEAR_COLOR,
-      SINGLE_SAMPLE,
-    )?
-    .with_sampler(sampler);
-    let uniforms = shader.uniform_table();
-    // Uniform names only exist after the compile, so create-time params and
-    // bindings validate here, inside the blocking RPC - the error still
-    // surfaces at the JS call site, and the half-built target rolls back.
-    if let Err(e) = validate_params(&uniforms, params)
-      .and_then(|()| validate_texture_bindings(&uniforms, shader.sampler_bindings()))
-      .and_then(|()| validate_binding_shapes(&uniforms, shader.sampler_bindings(), |id| self.bound_texture(id)))
-    {
-      shader.destroy(&self.gl);
-      return Err(e);
-    }
-    shader.merge_params(params);
-    let texture = self.register_shader_target(id, shader, width, height, label);
-    Ok((texture, uniforms))
+    let target = FusedTarget::Fragment { width, height, params: params.to_vec(), textures, sampler, label };
+    self.finish_fused(id, program, target, &shapes)
   }
 
   pub(super) fn create_pipeline_texture(
@@ -440,34 +445,81 @@ impl RasterState {
     id: u64,
     spec: PipelineSpec,
   ) -> Result<(Texture, UniformTable), String> {
-    let label = spec.target.label.clone();
     let buffers = resolve_entry_buffers(&self.buffers, spec.entry.buffer_ids())?;
+    let shapes = self.binding_shapes(&spec.entry.textures);
     let program = ShaderProgram::new_pipeline(&self.gl, &spec.vertex_src, &spec.fragment_src, spec.header)?;
-    let shader = ShaderTexture::fused(
-      &self.gl,
-      program,
-      spec.target.width,
-      spec.target.height,
-      spec.entry.textures.clone(),
-      spec.pipeline,
-      buffers,
-      spec.entry.draw,
-      spec.target.clear_color,
-      spec.target.samples,
-    )?;
-    let mut shader =
-      shader.with_sampler(spec.target.sampler).with_manual(spec.target.manual).with_load(spec.target.load);
+    self.finish_fused(id, program, FusedTarget::Pipeline { spec: Box::new(spec), buffers }, &shapes)
+  }
+
+  /// What the shape rules see for each id `bindings` names, as registered
+  /// now: a fused create reads the shapes of the textures it binds when its
+  /// command runs, so an async one checks them after its compile against
+  /// what was bound at its call (`validate_binding_shapes`).
+  pub(super) fn binding_shapes(&self, bindings: &[TextureBinding]) -> HashMap<u64, BoundTexture> {
+    bindings.iter().filter_map(|b| self.bound_texture(b.id).map(|bound| (b.id, bound))).collect()
+  }
+
+  /// The target half of a fused create, over its compiled `program`: the
+  /// fixed target, the create-time params and bindings validated against
+  /// the program's uniform table (`shapes` as the create's command found
+  /// the bound textures), the registration. Uniform names only exist after
+  /// the compile, so the params and bindings validate here - for the sync
+  /// create inside its blocking RPC, so the error still surfaces at the JS
+  /// call site - and the half-built target rolls back.
+  pub(super) fn finish_fused(
+    &mut self,
+    id: u64,
+    program: ShaderProgram,
+    target: FusedTarget,
+    shapes: &HashMap<u64, BoundTexture>,
+  ) -> Result<(Texture, UniformTable), String> {
+    let (mut shader, params, width, height, label) = match target {
+      FusedTarget::Fragment { width, height, params, textures, sampler, label } => {
+        let shader = ShaderTexture::fused(
+          &self.gl,
+          program,
+          width,
+          height,
+          textures,
+          PipelineDesc::default(),
+          EntryBuffers::default(),
+          COVERING_TRIANGLE_RANGE,
+          FUSED_CLEAR_COLOR,
+          SINGLE_SAMPLE,
+        )?
+        .with_sampler(sampler);
+        (shader, params, width, height, label)
+      }
+      FusedTarget::Pipeline { spec, buffers } => {
+        let spec = *spec;
+        let shader = ShaderTexture::fused(
+          &self.gl,
+          program,
+          spec.target.width,
+          spec.target.height,
+          spec.entry.textures.clone(),
+          spec.pipeline,
+          buffers,
+          spec.entry.draw,
+          spec.target.clear_color,
+          spec.target.samples,
+        )?
+        .with_sampler(spec.target.sampler)
+        .with_manual(spec.target.manual)
+        .with_load(spec.target.load);
+        (shader, spec.entry.params, spec.target.width, spec.target.height, spec.target.label)
+      }
+    };
     let uniforms = shader.uniform_table();
-    // Same post-compile validation and rollback as create_shader_texture.
-    if let Err(e) = validate_params(&uniforms, &spec.entry.params)
+    if let Err(e) = validate_params(&uniforms, &params)
       .and_then(|()| validate_texture_bindings(&uniforms, shader.sampler_bindings()))
-      .and_then(|()| validate_binding_shapes(&uniforms, shader.sampler_bindings(), |id| self.bound_texture(id)))
+      .and_then(|()| validate_binding_shapes(&uniforms, shader.sampler_bindings(), |id| shapes.get(&id).copied()))
     {
       shader.destroy(&self.gl);
       return Err(e);
     }
-    shader.merge_params(&spec.entry.params);
-    let texture = self.register_shader_target(id, shader, spec.target.width, spec.target.height, label);
+    shader.merge_params(&params);
+    let texture = self.register_shader_target(id, shader, width, height, label);
     Ok((texture, uniforms))
   }
 

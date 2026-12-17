@@ -100,6 +100,17 @@ pub(crate) enum Refresh {
 }
 
 impl ListEntry {
+  /// Forget the source buffers `dead` names (an async create's buffers
+  /// destroyed between its call and its delivery): the list reads no
+  /// records there, as a list over a destroyed buffer does.
+  pub(super) fn forget_sources(&mut self, dead: impl Fn(u64) -> bool) {
+    for id in self.sources.iter_mut() {
+      if dead(*id) {
+        *id = 0;
+      }
+    }
+  }
+
   pub(super) fn strides(&self) -> [usize; MAX_BUFFERS] {
     self.strides
   }

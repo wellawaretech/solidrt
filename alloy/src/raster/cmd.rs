@@ -3,6 +3,7 @@
 //! the enum every new GPU feature extends first; the calling conventions
 //! (fire-and-forget vs blocking RPC) are documented on the module.
 
+use crate::gpu::jobs::{GpuJobMode, JobSender};
 use crate::renderer::{DisplayList, PaintShader, Texture};
 use std::sync::mpsc;
 
@@ -181,12 +182,16 @@ pub(crate) enum RasterCmd {
   /// `Context::sync_shown_video`): an unshown one parks its frames instead
   /// of uploading them, and one that becomes shown uploads its parked frame
   /// at once, so every pixel observer after this command sees it current.
-  ShowVideo { shown: std::collections::HashSet<u64> },
+  ShowVideo {
+    shown: std::collections::HashSet<u64>,
+  },
   /// Register the UI-side frame-request latch for missed-present (jank)
   /// accounting: the raster thread samples it (never consumes) at present
   /// time to tell a demanded gap from an idle one. Forwarded by the platform
   /// loop from AlloyCommand::SetFrameRequestLatch, once at startup.
-  SetDemandLatch { latch: std::sync::Arc<std::sync::atomic::AtomicBool> },
+  SetDemandLatch {
+    latch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+  },
   /// Re-run make-current so the context binds the window's current EGL
   /// surface. Android destroys the surface on background and SDL creates a
   /// fresh one on resume, but this thread's binding still points at the dead
@@ -244,13 +249,22 @@ pub(crate) enum RasterCmd {
   /// Re-upload pixels into an existing texture; `pixels` is exactly one
   /// frame, or one whole volume (the UI side slices multi-frame buffers
   /// before sending).
-  UpdateTexture { id: u64, pixels: Vec<u8> },
+  UpdateTexture {
+    id: u64,
+    pixels: Vec<u8>,
+  },
   /// Upload rects into an existing texture (validated UI-side), the mip
   /// chain regenerated once after the lot.
-  UpdateTextureRects { id: u64, rects: Vec<TextureRect> },
+  UpdateTextureRects {
+    id: u64,
+    rects: Vec<TextureRect>,
+  },
   /// Upload a box into an existing volume (validated UI-side), the mip
   /// chain regenerated after it.
-  UpdateTextureBox { id: u64, box_: TextureBox },
+  UpdateTextureBox {
+    id: u64,
+    box_: TextureBox,
+  },
   /// Give a YUV output `id` its latch (see yuv.rs) and its two plane sets,
   /// each plane as (uniform name, texture id, byte offset in a packed frame
   /// of `frame_size` bytes). From here the raster thread takes the due frame
@@ -266,7 +280,11 @@ pub(crate) enum RasterCmd {
   /// the frame when its seq advanced past `uploaded_seq` (one below the
   /// frame the create was sized from, so that frame is the first upload)
   /// and its size matches the texture.
-  AttachCameraTap { id: u64, tap: crate::camera::FrameTap, uploaded_seq: u64 },
+  AttachCameraTap {
+    id: u64,
+    tap: crate::camera::FrameTap,
+    uploaded_seq: u64,
+  },
   /// Attach a window tap `id` (see raster/window_tap.rs): from here every
   /// drawn frame's `rect` (None = the whole window) is read back, scaled
   /// to `size` resolved against the source, into `tap`. The reply carries
@@ -279,10 +297,15 @@ pub(crate) enum RasterCmd {
     reply: mpsc::Sender<Result<(u32, u32), String>>,
   },
   /// Move window tap `id`'s cut-out; the next frame reads the new rect.
-  SetWindowTapRect { id: u64, rect: Option<crate::gl::TapRect> },
+  SetWindowTapRect {
+    id: u64,
+    rect: Option<crate::gl::TapRect>,
+  },
   /// Detach window tap `id`: its pending frame completes, its GL objects
   /// are freed and the tap closes (every waiter on it ends).
-  DetachWindowTap { id: u64 },
+  DetachWindowTap {
+    id: u64,
+  },
   /// Compile a fragment body with `header`, link it with the runtime vertex
   /// stage, wrap it in a default pipeline and build the fixed target over
   /// it: `CompileFragmentProgram` + `CreateRenderPipeline` +
@@ -304,14 +327,47 @@ pub(crate) enum RasterCmd {
     label: Option<String>,
     reply: mpsc::Sender<Result<(Texture, UniformTable), String>>,
   },
+  /// The async twin of `CreateShaderTexture` (raster/jobs.rs): the compile
+  /// and link issued at the command, the bound textures' shapes read there,
+  /// the target half built and registered at the job's finish, completed
+  /// through `done`.
+  CreateShaderTextureAsync {
+    id: u64,
+    width: u32,
+    height: u32,
+    fragment_src: String,
+    header: bool,
+    params: Vec<(String, ParamValue)>,
+    textures: Vec<TextureBinding>,
+    sampler: SamplerState,
+    label: Option<String>,
+    done: JobSender,
+  },
   /// Compile a vertex+fragment pipeline into a new target texture and adopt
   /// it; first render at the next dirty flush. Like CreateShaderTexture, the
   /// reply carries the anonymous program's uniform table for the UI mirror.
-  CreatePipelineTexture { id: u64, spec: PipelineSpec, reply: mpsc::Sender<Result<(Texture, UniformTable), String>> },
+  CreatePipelineTexture {
+    id: u64,
+    spec: PipelineSpec,
+    reply: mpsc::Sender<Result<(Texture, UniformTable), String>>,
+  },
+  /// The async twin of `CreatePipelineTexture`: as
+  /// `CreateShaderTextureAsync`, with the buffers resolved at the command.
+  CreatePipelineTextureAsync {
+    id: u64,
+    spec: PipelineSpec,
+    done: JobSender,
+  },
   /// Compile a single raw stage into the stage registry: a complete GLSL ES
   /// source, or one that explicitly asked for the standard header. Compile
   /// errors must reach JS, hence the reply.
-  CompileStage { id: u64, stage: ShaderStage, source: String, header: bool, reply: mpsc::Sender<Result<(), String>> },
+  CompileStage {
+    id: u64,
+    stage: ShaderStage,
+    source: String,
+    header: bool,
+    reply: mpsc::Sender<Result<(), String>>,
+  },
   /// Link two compiled stages into a program in the program registry. The
   /// stages remain usable for further links. Link errors reach JS via the
   /// reply; success carries the reflected uniform table for the UI-side
@@ -335,9 +391,42 @@ pub(crate) enum RasterCmd {
     label: Option<String>,
     reply: mpsc::Sender<Result<UniformTable, String>>,
   },
+  /// The async twins of `CompileStage`, `LinkProgram` and
+  /// `CompileFragmentProgram` (raster/jobs.rs): the same work under a
+  /// reserved id, completed through `done` instead of a blocking reply. A
+  /// job is parked where the driver compiles in parallel and finished at
+  /// the command elsewhere; its result is registered when it finishes.
+  CompileStageAsync {
+    id: u64,
+    stage: ShaderStage,
+    source: String,
+    header: bool,
+    done: JobSender,
+  },
+  LinkProgramAsync {
+    id: u64,
+    vertex: u64,
+    fragment: u64,
+    label: Option<String>,
+    done: JobSender,
+  },
+  CompileFragmentProgramAsync {
+    id: u64,
+    source: String,
+    header: bool,
+    label: Option<String>,
+    done: JobSender,
+  },
+  /// The test seam behind `Context::test_gpu_job_mode` (see `GpuJobMode`).
+  SetGpuJobMode {
+    mode: GpuJobMode,
+  },
   /// Delete a compiled stage. Programs linked from it are unaffected (a
-  /// linked program keeps its own compiled copies).
-  DestroyStage { id: u64 },
+  /// linked program keeps its own compiled copies). An id whose async
+  /// compile is still parked marks the job, which frees its stage.
+  DestroyStage {
+    id: u64,
+  },
   /// Pair a registered program with draw state in the pipeline registry.
   /// Attribute coverage errors reach JS via the reply.
   CreateRenderPipeline {
@@ -349,11 +438,18 @@ pub(crate) enum RasterCmd {
   },
   /// Drop a pipeline from the registry. Targets created from it keep it alive
   /// (and keep rendering); GL resources are freed when the last user goes.
-  DestroyRenderPipeline { id: u64 },
+  DestroyRenderPipeline {
+    id: u64,
+  },
   /// Create a fixed single-entry target over a registered pipeline
   /// (`entry.pipeline`) and adopt it (first render at the next dirty flush).
   /// Many targets may share one pipeline.
-  CreateShaderTarget { id: u64, spec: TargetSpec, entry: DrawSpec, reply: mpsc::Sender<Result<Texture, String>> },
+  CreateShaderTarget {
+    id: u64,
+    spec: TargetSpec,
+    entry: DrawSpec,
+    reply: mpsc::Sender<Result<Texture, String>>,
+  },
   /// Create a draw target - a mesh target with an empty, mutable ordered
   /// draw list and optional target-owned depth storage - and adopt it.
   /// Entries arrive via AddDraw; a render is clear + entries in list order.
@@ -386,23 +482,48 @@ pub(crate) enum RasterCmd {
   /// storage, registered under `id` in the shader map only (it has no
   /// texture of its own). Validated UI-side (parent kind and mode, tile
   /// options); the reply carries a raster-side failure.
-  CreateSubTarget { id: u64, parent: u64, x: i32, y: i32, spec: TargetSpec, reply: mpsc::Sender<Result<(), String>> },
+  CreateSubTarget {
+    id: u64,
+    parent: u64,
+    x: i32,
+    y: i32,
+    spec: TargetSpec,
+    reply: mpsc::Sender<Result<(), String>>,
+  },
   /// Move and resize sub-target `id`'s rectangle (top-left origin,
   /// validated UI-side). Marks the parent dirty: its next render is a full
   /// one, which is what clears the rectangle the tile left.
-  SetTargetRect { id: u64, x: i32, y: i32, width: u32, height: u32 },
+  SetTargetRect {
+    id: u64,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+  },
   /// Add entry `draw` (a UI-allocated, target-scoped id) to a draw target's
   /// list: appended, or inserted immediately before entry `before` when
   /// given. Validated UI-side against the mirrors, so this is
   /// fire-and-forget like every other write; a raster-side failure warns and
   /// the entry is skipped. Marks the target dirty (manual targets fold only).
-  AddDraw { target: u64, draw: u64, entry: DrawSpec, before: Option<u64> },
+  AddDraw {
+    target: u64,
+    draw: u64,
+    entry: DrawSpec,
+    before: Option<u64>,
+  },
   /// Remove entry `draw` from a draw target's list, releasing its VAO and
   /// its uses of the pipeline and buffer. Fire-and-forget; marks dirty.
-  RemoveDraw { target: u64, draw: u64 },
+  RemoveDraw {
+    target: u64,
+    draw: u64,
+  },
   /// Fold new params into one draw entry's record and mark the target dirty;
   /// values apply at the next render (flush, or explicit for manual).
-  UpdateDrawParams { target: u64, draw: u64, params: Vec<(String, ParamValue)> },
+  UpdateDrawParams {
+    target: u64,
+    draw: u64,
+    params: Vec<(String, ParamValue)>,
+  },
   /// A spatial flush's placements on one draw target: each listed entry's
   /// fresh `uModel`/`uNormal`/`uLodFade` (see `DrawPlacement`), folded into
   /// the entries' records in list order, the target marked dirty. One
@@ -411,41 +532,72 @@ pub(crate) enum RasterCmd {
   /// which is what keeps a whole-scene move from costing a message, a
   /// string and two vectors per entry. Validated UI-side like every entry
   /// write (see `spatial::SinkWriter::write_params`). Fire-and-forget.
-  PlaceDraws { target: u64, placements: Vec<DrawPlacement> },
+  PlaceDraws {
+    target: u64,
+    placements: Vec<DrawPlacement>,
+  },
   /// Add `delta` to the translation column (components 12..15) of the
   /// mat4 param `name` on each listed entry of a draw target: the spatial
   /// core's render-origin shift, one command for every entry it wrote
   /// under the old origin (see `spatial::SinkWriter::shift_params`).
   /// Fire-and-forget; marks dirty.
-  ShiftDrawParams { target: u64, draws: Vec<u64>, name: String, delta: [f32; 3] },
+  ShiftDrawParams {
+    target: u64,
+    draws: Vec<u64>,
+    name: String,
+    delta: [f32; 3],
+  },
   /// Fold new params into a draw target's shared (target-level) record and
   /// mark the target dirty. Shared params apply per entry before the entry's
   /// own params, so an entry naming the same uniform overrides them.
-  UpdateTargetParams { target: u64, params: Vec<(String, ParamValue)> },
+  UpdateTargetParams {
+    target: u64,
+    params: Vec<(String, ParamValue)>,
+  },
   /// Fold sampler rebinds into a draw target's shared (target-level) record
   /// and mark the target dirty. Each entry gets the shared names its program
   /// declares and its own bindings do not override; unnamed shared bindings
   /// keep their current source.
-  UpdateTargetTextures { target: u64, textures: Vec<TextureBinding> },
+  UpdateTargetTextures {
+    target: u64,
+    textures: Vec<TextureBinding>,
+  },
   /// Rebind one draw entry's sampler2D inputs by uniform name and mark the
   /// target dirty. Unnamed bindings keep their current source.
-  UpdateDrawTextures { target: u64, draw: u64, textures: Vec<TextureBinding> },
+  UpdateDrawTextures {
+    target: u64,
+    draw: u64,
+    textures: Vec<TextureBinding>,
+  },
   /// Set one draw entry's range (resolved and validated UI-side) and mark
   /// the target dirty.
-  SetDrawRange { target: u64, draw: u64, range: DrawRange },
+  SetDrawRange {
+    target: u64,
+    draw: u64,
+    range: DrawRange,
+  },
   /// Swap an entry's buffers for `ids` (validated and bounds-checked
   /// UI-side; `draw` None = the single-draw kinds' entry 0): the VAO is
   /// rebuilt against the new buffers and the replaced ones released. Marks
   /// the target dirty.
-  SetDrawBuffers { target: u64, draw: Option<u64>, ids: BufferIds },
+  SetDrawBuffers {
+    target: u64,
+    draw: Option<u64>,
+    ids: BufferIds,
+  },
   /// Reorder a draw target's list to `order`: a full permutation of the
   /// current entry ids (validated UI-side), list order being draw order.
   /// The sorting verb - opaque front-to-back, transparent back-to-front.
-  SetDrawOrder { target: u64, order: Vec<u64> },
+  SetDrawOrder {
+    target: u64,
+    order: Vec<u64>,
+  },
   /// Drop a program from the registry. Pipelines created from it keep it
   /// alive (and keep rendering); the GL program is deleted when the last user
-  /// goes.
-  DestroyProgram { id: u64 },
+  /// goes. An id whose async link is still parked marks the job.
+  DestroyProgram {
+    id: u64,
+  },
   /// Link a paint shader (`Context::create_paint_shader`): the fragment
   /// source behind the renderer's own vertex stage, kept with its label so
   /// a context recovery links it again. Link errors reach JS via the reply;
@@ -458,14 +610,28 @@ pub(crate) enum RasterCmd {
     label: Option<String>,
     reply: mpsc::Sender<Result<(PaintShader, UniformTable), String>>,
   },
+  /// The async twin of `CreatePaintShader` (raster/jobs.rs): the
+  /// renderer's compiles and link issued at the command, the record
+  /// registered at the job's finish, completed through `done`.
+  CreatePaintShaderAsync {
+    id: u64,
+    source: String,
+    label: Option<String>,
+    done: JobSender,
+  },
   /// Drop a paint shader's record. The GL program goes when the last handle
-  /// drops: a retained recording that drew it keeps it until then.
-  DestroyPaintShader { id: u64 },
+  /// drops: a retained recording that drew it keeps it until then. An id
+  /// whose async link is still parked marks the job.
+  DestroyPaintShader {
+    id: u64,
+  },
   /// Declare (Some) or clear (None) the window shader. Fire-and-forget on
   /// this ordered channel, so it applies exactly between two frames. The
   /// declared program is held by Rc while active; the layer texture is
   /// allocated lazily by the first shaded frame and freed on clear.
-  SetWindowShader { shader: Option<WindowShader> },
+  SetWindowShader {
+    shader: Option<WindowShader>,
+  },
   /// Install (Some) or clear (None) the overlay: a small diagnostics
   /// quad composited over every subsequent frame, after the window shader
   /// pass. The declaration's display list is rasterized into a small
@@ -474,13 +640,21 @@ pub(crate) enum RasterCmd {
   /// FBO 0 each frame. Retained here because it changes on its own cadence
   /// (once per second), decoupled from frames; fire-and-forget on this
   /// ordered channel, so an update shows from exactly the next frame.
-  SetOverlay { overlay: Option<crate::context::Overlay> },
+  SetOverlay {
+    overlay: Option<crate::context::Overlay>,
+  },
   /// Fold new params into an existing shader/pipeline target's record and
   /// mark it dirty; it re-renders at the next flush.
-  UpdateShaderParams { id: u64, params: Vec<(String, ParamValue)> },
+  UpdateShaderParams {
+    id: u64,
+    params: Vec<(String, ParamValue)>,
+  },
   /// Rebind an existing shader/pipeline target's sampler2D inputs by uniform
   /// name and mark it dirty. Unnamed bindings keep their current source.
-  UpdateShaderTextures { id: u64, textures: Vec<TextureBinding> },
+  UpdateShaderTextures {
+    id: u64,
+    textures: Vec<TextureBinding>,
+  },
   /// Recreate a shader/pipeline target at a new size (same compiled program,
   /// params, and bindings) and adopt the new target; it re-renders at the
   /// next flush. Replies with the adopted handle(s) so the UI side
@@ -499,10 +673,16 @@ pub(crate) enum RasterCmd {
   /// `Context::set_texture_sampling`): the state passes resolve at bind, the
   /// base level on the object, and a target's declared output sampling when
   /// the id is one. Fire-and-forget; marks the id's dependents dirty.
-  SetTextureSampling { id: u64, sampler: SamplerState },
+  SetTextureSampling {
+    id: u64,
+    sampler: SamplerState,
+  },
   /// Set a pipeline target's draw range (resolved and validated UI-side, see
   /// `Context::set_draw`) and mark it dirty.
-  SetDraw { id: u64, range: DrawRange },
+  SetDraw {
+    id: u64,
+    range: DrawRange,
+  },
   /// Render a manual target once, now (see `TargetSpec::manual`): flush
   /// pending pure-target writes first so the pass samples fresh inputs, run
   /// the pass, and mark the target's output changed so targets sampling it
@@ -512,18 +692,27 @@ pub(crate) enum RasterCmd {
   /// exactly for cube targets), `level` the mip level of that face to
   /// render into (UI-side: within a mipmapped cube target's chain; None
   /// is level 0 plus the chain regeneration).
-  RenderTarget { id: u64, face: Option<u32>, level: Option<u32> },
+  RenderTarget {
+    id: u64,
+    face: Option<u32>,
+    level: Option<u32>,
+  },
   /// Overwrite manual target `dst` with the current pixels of texture `src`
   /// (same size, validated UI-side): the GPU-side seed/history write, the
   /// copyTexture analog of uploadTexture. Flushes first (it observes src),
   /// draws src over dst via the shared copy program (a sampling draw, never
   /// a blit), and marks dst's output changed. Fire-and-forget, so copies
   /// land in call order like renders.
-  CopyTexture { src: u64, dst: u64 },
+  CopyTexture {
+    src: u64,
+    dst: u64,
+  },
   /// Drop raster-side bookkeeping for a texture id (and destroy its shader
   /// program/FBO when the id is a shader target). The GL name itself is owned
   /// by the adopted renderer Texture and dies with the UI side's last handle.
-  DestroyTexture { id: u64 },
+  DestroyTexture {
+    id: u64,
+  },
   /// Register an already-adopted renderer texture (a snapshot boundary's
   /// retained rasterization) under a registry id so shader passes can
   /// sample it by id, and mark the id's content changed so targets sampling
@@ -531,17 +720,36 @@ pub(crate) enum RasterCmd {
   /// boundary whose texture has been vended (`snapshotTexture`): the name
   /// stays renderer-owned, so the raster side only mirrors it. Ordered
   /// behind the rasterization that produced it and ahead of the frame.
-  AdoptTexture { id: u64, texture: Texture, width: u32, height: u32 },
+  AdoptTexture {
+    id: u64,
+    texture: Texture,
+    width: u32,
+    height: u32,
+  },
   /// Create an interleaved vertex buffer from raw bytes.
-  CreateBuffer { id: u64, data: Vec<u8>, label: Option<String>, reply: mpsc::Sender<Result<(), String>> },
+  CreateBuffer {
+    id: u64,
+    data: Vec<u8>,
+    label: Option<String>,
+    reply: mpsc::Sender<Result<(), String>>,
+  },
   /// Overwrite part of a vertex buffer and mark pipelines drawing from it
   /// dirty (in full).
-  WriteBuffer { id: u64, data: Vec<u8>, byte_offset: usize },
+  WriteBuffer {
+    id: u64,
+    data: Vec<u8>,
+    byte_offset: usize,
+  },
   /// Overwrite the front of a vertex buffer from a leased staging block: the
   /// block MOVES across the channel (no copy, like UpdateYuv) and returns to
   /// the UI-side pool via `recycle` once the GL write is issued. `len` is
   /// the published prefix; the block itself is always full buffer size.
-  WriteBufferLease { id: u64, block: Vec<u8>, len: usize, recycle: mpsc::Sender<(u64, Vec<u8>)> },
+  WriteBufferLease {
+    id: u64,
+    block: Vec<u8>,
+    len: usize,
+    recycle: mpsc::Sender<(u64, Vec<u8>)>,
+  },
   /// A draw list's rebuild point for entry (`target`, `draw`; draw 0 is a
   /// fixed-kind target's single entry): the `writes` into the list's own
   /// buffers, the new draw range when the list was rebuilt, and the dirt
@@ -553,31 +761,57 @@ pub(crate) enum RasterCmd {
   /// depend on them. A lease block returns to its pool even when its write
   /// fails. One command per list per point; a per-entry range for a damage
   /// group would be one more field here, the writes unchanged.
-  WriteDrawList { target: u64, draw: u64, writes: Vec<ListWrite>, range: Option<DrawRange>, dirt: TargetDirt },
+  WriteDrawList {
+    target: u64,
+    draw: u64,
+    writes: Vec<ListWrite>,
+    range: Option<DrawRange>,
+    dirt: TargetDirt,
+  },
   /// The debug switch behind `Context::set_force_full_renders`: while on,
   /// every owner (target or sub-target) that has dirt renders in full,
   /// whatever rectangles that dirt holds; a clean tile in a partial pass
   /// stays clean.
-  SetForceFullRenders { on: bool },
+  SetForceFullRenders {
+    on: bool,
+  },
   /// The test switch behind `Context::set_patch_headless_window`: while not
   /// `Off`, a headless frame redraws only its damage over the window
   /// target's last frame, as a windowed frame does over a back buffer of
   /// age 1, along the route the switch names.
-  SetPatchHeadlessWindow { patch: HeadlessPatch },
+  SetPatchHeadlessWindow {
+    patch: HeadlessPatch,
+  },
   /// Forget a draw entry's submission-budget measurement (gl::slicing):
   /// sent by the order registry when an index-stream entry's first real
   /// order lands over the sentinel seed, so a probe that measured a draw of
   /// culled instances does not plan the first real one.
-  ResetDrawGauge { target: u64, draw: u64 },
+  ResetDrawGauge {
+    target: u64,
+    draw: u64,
+  },
   /// Read back part of a vertex buffer.
-  ReadBuffer { id: u64, byte_offset: usize, len: usize, reply: mpsc::Sender<Result<Vec<u8>, String>> },
+  ReadBuffer {
+    id: u64,
+    byte_offset: usize,
+    len: usize,
+    reply: mpsc::Sender<Result<Vec<u8>, String>>,
+  },
   /// Free a vertex buffer.
-  DestroyBuffer { id: u64 },
+  DestroyBuffer {
+    id: u64,
+  },
   /// Rasterize a display list into a new adopted texture (snapshot repaint
   /// boundaries). Storage is exactly `width` x `height`. The handle goes
   /// back to the UI thread, which draws it. `aa: false` skips the
   /// multisampled rig (a snapshot boundary with `antialias={false}`).
-  RasterizeDl { dl: DisplayList, width: u32, height: u32, aa: bool, reply: mpsc::Sender<Result<Texture, String>> },
+  RasterizeDl {
+    dl: DisplayList,
+    width: u32,
+    height: u32,
+    aa: bool,
+    reply: mpsc::Sender<Result<Texture, String>>,
+  },
   /// Re-rasterize into an existing adopted texture, reusing its storage
   /// (snapshot boundary at unchanged dimensions). The texture's backing must
   /// be exactly `width` x `height`; the UI thread only reuses at an exact
@@ -625,17 +859,42 @@ pub(crate) enum RasterCmd {
   },
   /// Rasterize + read back `width` x `height` pixels in one trip (node
   /// captures). The intermediate texture never crosses threads.
-  RasterizeReadback { dl: DisplayList, width: u32, height: u32, reply: mpsc::Sender<Result<Vec<u8>, String>> },
+  RasterizeReadback {
+    dl: DisplayList,
+    width: u32,
+    height: u32,
+    reply: mpsc::Sender<Result<Vec<u8>, String>>,
+  },
   /// Read back a texture's RGBA8 pixels by handle.
-  ReadTexture { texture: Texture, width: u32, height: u32, reply: mpsc::Sender<Result<Vec<u8>, String>> },
+  ReadTexture {
+    texture: Texture,
+    width: u32,
+    height: u32,
+    reply: mpsc::Sender<Result<Vec<u8>, String>>,
+  },
+  /// The async twin of `ReadTexture` (raster/jobs.rs): the pixels as of
+  /// this command, read into a pack buffer behind a fence and completed
+  /// through `done` once the fence signals.
+  ReadTextureAsync {
+    texture: Texture,
+    width: u32,
+    height: u32,
+    done: JobSender,
+  },
   /// Read back the window's backbuffer (the surface as the last frame left
   /// it) with its size: a headless host's way to the frame it stepped.
-  ReadWindow { reply: mpsc::Sender<Result<(u32, u32, Vec<u8>), String>> },
+  ReadWindow {
+    reply: mpsc::Sender<Result<(u32, u32, Vec<u8>), String>>,
+  },
   /// Inventory textures, buffers, and shader/pipeline targets.
-  Resources { reply: mpsc::Sender<GpuResources> },
+  Resources {
+    reply: mpsc::Sender<GpuResources>,
+  },
   /// The device ceilings, queried once at thread startup (see `GpuLimits`).
   /// The Context caches the reply, so this crosses once per process.
-  Limits { reply: mpsc::Sender<GpuLimits> },
+  Limits {
+    reply: mpsc::Sender<GpuLimits>,
+  },
   /// The UI thread has taken the restored context's handles (see
   /// `FrameOutput::ContextRestored`): frames and handle-carrying commands
   /// run again from here on. Until it arrives after a recovery they are
@@ -647,11 +906,15 @@ pub(crate) enum RasterCmd {
   /// a guilty reset; simulated elsewhere, so the next drawn frame reports
   /// the loss without a reset. Either way the raster thread recovers. The
   /// reply says whether the loss was forced (true) or simulated (false).
-  LoseContext { reply: mpsc::Sender<bool> },
+  LoseContext {
+    reply: mpsc::Sender<bool>,
+  },
   /// Stop the thread: reached (commands execute in order) when everything
   /// queued before it has executed and nothing is drawing, it answers and
   /// parks for the rest of the process. See threads::stop_raster.
-  Stop { reply: mpsc::Sender<()> },
+  Stop {
+    reply: mpsc::Sender<()>,
+  },
 }
 
 impl RasterCmd {
@@ -675,6 +938,7 @@ impl RasterCmd {
         | RasterCmd::AttachWindowTap { .. }
         | RasterCmd::SetWindowTapRect { .. }
         | RasterCmd::DetachWindowTap { .. }
+        | RasterCmd::SetGpuJobMode { .. }
     )
   }
 
@@ -695,6 +959,7 @@ impl RasterCmd {
         | RasterCmd::RerunNodeShader { .. }
         | RasterCmd::RasterizeReadback { .. }
         | RasterCmd::ReadTexture { .. }
+        | RasterCmd::ReadTextureAsync { .. }
     )
   }
 
@@ -714,11 +979,13 @@ impl RasterCmd {
         | RasterCmd::RerunNodeShader { .. }
         | RasterCmd::RasterizeReadback { .. }
         | RasterCmd::ReadTexture { .. }
+        | RasterCmd::ReadTextureAsync { .. }
     )
   }
 
   /// Answer a refused command's reply, where it has one, with `error`: the
-  /// requester is blocked on it. Every reply-carrying command is answered
+  /// requester is blocked on it (an async job's completes with it). Every
+  /// reply-carrying command is answered
   /// (a refusal by the awaiting-resync path or the stop's drain,
   /// gpu_gate.rs), so no requester hangs on a command that will not run.
   /// `Resources` answers an empty inventory and `LoseContext` "not forced"
@@ -763,6 +1030,15 @@ impl RasterCmd {
       }
       RasterCmd::CreatePaintShader { reply, .. } => {
         reply.send(Err(error())).ok();
+      }
+      RasterCmd::CompileStageAsync { done, .. }
+      | RasterCmd::LinkProgramAsync { done, .. }
+      | RasterCmd::CompileFragmentProgramAsync { done, .. }
+      | RasterCmd::ReadTextureAsync { done, .. }
+      | RasterCmd::CreateShaderTextureAsync { done, .. }
+      | RasterCmd::CreatePipelineTextureAsync { done, .. }
+      | RasterCmd::CreatePaintShaderAsync { done, .. } => {
+        done.complete(Err(error()));
       }
       RasterCmd::RasterizeDlShaded { reply, .. } => {
         reply.send(Err(error())).ok();

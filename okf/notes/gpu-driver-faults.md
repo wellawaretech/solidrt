@@ -101,10 +101,14 @@ What we use, and where. "Not used yet" names what a step may add.
   `discard`, `texelFetch`, `textureSize`, derivatives, `sampler2DShadow`,
   `sampler3D`, `sampler2DArray`, `samplerCube`, `usampler2D`, `highp`,
   `layout(location)`, uniform arrays, reflection of attributes and
-  uniforms (`alloy/src/gl/program.rs`). Not used yet: program binaries,
-  uniform blocks, `#extension` directives.
-- **sync**: fences and `glClientWaitSync` (present pacing, readbacks),
-  `glFlush`, `glFinish`, `EXT_disjoint_timer_query`
+  uniforms (`alloy/src/gl/program.rs`); `GL_KHR_parallel_shader_compile`,
+  compiles and links polled by completion status for the async twins
+  (`alloy/src/raster/jobs.rs`, `anvil/src/renderer/exec.rs`). Not used
+  yet: program binaries, uniform blocks, `#extension` directives.
+- **sync**: fences and `glClientWaitSync` (present pacing, readbacks; the
+  async texture read's fence, polled without waiting,
+  `alloy/src/gl/readback.rs`), `glFlush`, `glFinish`,
+  `EXT_disjoint_timer_query`
   (`alloy/src/gl/timing.rs`), work split across submissions
   (`alloy/src/gl/slicing.rs`). Not used yet: occlusion queries.
 - **threads**: one context, current on the raster thread
@@ -274,7 +278,9 @@ its workaround; a check that finds none says why here.
 - **Readbacks across a reset, on Mali.** A readback cut by a GPU reset
   completes without error and delivers unwritten memory (chromium 503).
   The readback paths should check the reset status before they trust
-  the bytes.
+  the bytes. The async texture read does (`alloy/src/raster/jobs.rs`,
+  the readback's finish); the sync reads, the window tap and the node
+  capture do not yet.
 - **Mipmaps of a render target, on Mali-G710 and G715.** A repeated
   `glGenerateMipmap` on a texture attached to a framebuffer loses the
   context (angle useIntermediateTextureForGenerateMipmap; Pixel 7, Pixel

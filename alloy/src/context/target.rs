@@ -8,9 +8,11 @@ use crate::gpu::{
   TextureEntry, TextureFormat, TextureShape, UniformKind, UniformTable, WindowShader, COVERING_TRIANGLE_RANGE,
   CUBE_FACES, MAX_BUFFERS,
 };
+use crate::gpu::{GpuJobDone, GpuJobLanded};
 use crate::raster::RasterCmd;
 
 use super::content::samples_transitively;
+use super::gpu_jobs::{FusedJob, PendingJob};
 use super::mirror::{entry_mirror, DrawListMirror, EntryMirror, SubTargetMirror, TargetMirror};
 use super::Context;
 
@@ -71,6 +73,69 @@ impl Context {
       .shader_sources
       .borrow_mut()
       .insert(id, textures.iter().map(|b| ((0, b.name.clone()), self.source_of(b.id))).collect());
+    Ok(id)
+  }
+
+  /// The async twin of `create_shader_texture`: the same checks plus the
+  /// header rule here, the texture id reserved at once and returned, and
+  /// the compile run as a job (context/gpu_jobs.rs). `done` gets the id, or
+  /// the sync form's error (the compile log, an unknown param, a binding
+  /// the shader does not take), at a later `deliver_gpu_jobs`; the id is a
+  /// target from then on. The bound sources are recorded now, not at the
+  /// delivery, so a source destroyed during the compile is not reclaimed
+  /// while the new target samples it. `landed` runs on the raster thread
+  /// once the outcome is in the mailbox.
+  #[allow(clippy::too_many_arguments)]
+  pub fn create_shader_texture_async(
+    &self,
+    width: u32,
+    height: u32,
+    fragment_src: &str,
+    header: bool,
+    params: &[(String, ParamValue)],
+    textures: &[TextureBinding],
+    sampler: SamplerState,
+    label: Option<String>,
+    landed: GpuJobLanded,
+    done: GpuJobDone<u64>,
+  ) -> Result<u64, String> {
+    let limits = self.gpu_limits();
+    limits.check_target(width, height, &sampler)?;
+    limits.check_texture_units(textures.len())?;
+    for b in textures {
+      self.check_depth_binding(b)?;
+    }
+    crate::gl::check_header(fragment_src, header).map_err(|e| format!("fragment shader: {e}"))?;
+    let id = self.textures.allocate_id();
+    let sources: HashMap<(u64, String), u64> =
+      textures.iter().map(|b| ((0, b.name.clone()), self.source_of(b.id))).collect();
+    self.shader_sources.borrow_mut().insert(id, sources);
+    let fused = FusedJob {
+      id,
+      width,
+      height,
+      sampler,
+      draw: COVERING_TRIANGLE_RANGE,
+      bounds: DrawBounds::default(),
+      buffers: BufferIds::default(),
+      manual: false,
+      order: None,
+      pipeline: false,
+      done,
+    };
+    let job = self.issue_gpu_job(PendingJob::Target(Box::new(fused)), landed);
+    self.send(RasterCmd::CreateShaderTextureAsync {
+      id,
+      width,
+      height,
+      fragment_src: fragment_src.to_string(),
+      header,
+      params: params.to_vec(),
+      textures: textures.to_vec(),
+      sampler,
+      label,
+      done: job,
+    });
     Ok(id)
   }
 
@@ -188,6 +253,54 @@ impl Context {
       self.commit_entry_order(id, 0, order);
     }
     self.note_entry_buffers();
+    Ok(id)
+  }
+
+  /// The async twin of `create_pipeline_texture` (see
+  /// `create_shader_texture_async`): the same checks plus the header rule
+  /// for both stages here; the instance order is begun now and committed
+  /// (or abandoned) at the delivery.
+  pub fn create_pipeline_texture_async(
+    &self,
+    mut spec: PipelineSpec,
+    landed: GpuJobLanded,
+    done: GpuJobDone<u64>,
+  ) -> Result<u64, String> {
+    let limits = self.gpu_limits();
+    limits.check_target(spec.target.width, spec.target.height, &spec.target.sampler)?;
+    limits.check_texture_units(spec.entry.textures.len())?;
+    for b in &spec.entry.textures {
+      self.check_depth_binding(b)?;
+    }
+    limits.check_vertex_attribs(spec.pipeline.attribute_count())?;
+    validate_buffers(&spec.pipeline.buffers)?;
+    validate_load(&spec.target)?;
+    crate::gl::check_header(&spec.vertex_src, spec.header).map_err(|e| format!("vertex shader: {e}"))?;
+    crate::gl::check_header(&spec.fragment_src, spec.header).map_err(|e| format!("fragment shader: {e}"))?;
+    let strides = buffer_strides(&spec.pipeline.buffers);
+    let bounds = self.resolve_entry_range(&mut spec.entry, strides)?;
+    let draw = spec.entry.draw;
+    let buffers = spec.entry.buffer_ids();
+    let order = self.begin_entry_order(strides, &mut spec.entry, buffers)?;
+    let id = self.textures.allocate_id();
+    let sources: HashMap<(u64, String), u64> =
+      spec.entry.textures.iter().map(|b| ((0, b.name.clone()), self.source_of(b.id))).collect();
+    self.shader_sources.borrow_mut().insert(id, sources);
+    let fused = FusedJob {
+      id,
+      width: spec.target.width,
+      height: spec.target.height,
+      sampler: spec.target.sampler,
+      draw,
+      bounds,
+      buffers,
+      manual: spec.target.manual,
+      order,
+      pipeline: true,
+      done,
+    };
+    let job = self.issue_gpu_job(PendingJob::Target(Box::new(fused)), landed);
+    self.send(RasterCmd::CreatePipelineTextureAsync { id, spec, done: job });
     Ok(id)
   }
 

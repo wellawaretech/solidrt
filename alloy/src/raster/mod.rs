@@ -12,6 +12,8 @@
 //!   validates what its own bookkeeping can catch before sending.
 //! - Blocking RPC (creates, compiles, readbacks): the command carries a reply
 //!   sender and the UI thread blocks on the reply. Rare or load-time ops only.
+//!   Their async twins carry a job's completion side instead and return at
+//!   once; the result arrives through the job mailbox (raster/jobs.rs).
 //!
 //! Cross-thread handle lifetime: DisplayList/Texture are refcounted and
 //! Send + Sync; a Texture handle dropped on the UI thread defers its GL
@@ -22,6 +24,7 @@ mod buffer_age;
 mod cmd;
 mod compose;
 mod frame;
+mod jobs;
 mod offscreen;
 mod recover;
 #[cfg(test)]
@@ -37,9 +40,9 @@ pub use cmd::{DamageRect, HeadlessPatch, PresentDamage};
 pub(crate) use cmd::{ListWrite, RasterCmd};
 #[cfg(test)]
 pub(crate) use compose::overlay_repair;
-#[cfg(test)]
-pub(crate) use frame::is_context_lost_error;
 use frame::FrameExit;
+#[cfg(test)]
+pub(crate) use frame::{frame_reset_status, is_context_lost_error};
 pub(crate) use repaint::DamageTracker;
 pub(crate) use repaint::WindowRoute;
 #[cfg(test)]
@@ -233,6 +236,13 @@ pub struct RasterStats {
   /// Commands executed from a hold at resume (queued while the gate was
   /// closed, run once it opened, before the rebind), cumulative.
   pub(crate) gpu_held_commands: AtomicU64,
+  /// Async GPU jobs parked to be polled (a compile where the driver
+  /// compiles in parallel, a readback), and parked jobs that freed their
+  /// result because its reserved id was destroyed meanwhile (raster/jobs.rs),
+  /// cumulative. What the GL tests read to know which path a job took
+  /// (`Context::test_gpu_job_counts`).
+  pub(crate) gpu_jobs_parked: AtomicU64,
+  pub(crate) gpu_jobs_freed: AtomicU64,
   /// Wall time spent executing non-Frame raster commands, in microseconds:
   /// texture uploads, readbacks, offscreen rasterizations, compiles, param
   /// writes, and the pass flushes those commands trigger. This is the work
@@ -435,6 +445,8 @@ impl RasterStats {
       camera_skipped: AtomicU64::new(0),
       gpu_pauses: AtomicU64::new(0),
       gpu_held_commands: AtomicU64::new(0),
+      gpu_jobs_parked: AtomicU64::new(0),
+      gpu_jobs_freed: AtomicU64::new(0),
       targets: std::sync::Mutex::new(std::sync::Arc::new(Vec::new())),
     }
   }
@@ -568,6 +580,11 @@ pub(crate) struct RasterState {
   // drawn frame reports the context lost (status Unknown) and recovers,
   // without a reset. The recovery path is then testable on every driver.
   simulated_loss: bool,
+  // A reset status read outside the frame guard (an async readback's
+  // finish), kept for the next frame's guard to act on: KHR_robustness
+  // reports a reset once, and ANGLE answers afresh at every query, so the
+  // frame's own query may find no reset (`frame::frame_reset_status`).
+  pending_reset: Option<gl::ResetStatus>,
   // The GPU device behind the context, asked why it went away when a loss
   // is reported (see ore's gl_surface/device_loss.rs).
   device: ore::gl_surface::DeviceProbe,
@@ -683,6 +700,9 @@ pub(crate) struct RasterState {
   // Window taps (see window_tap.rs): each drawn frame is read back into
   // them, asynchronously, and completed at the next frame.
   window_taps: HashMap<u64, window_tap::WindowTapEntry>,
+  // The async jobs issued and not yet finished (see jobs.rs): polled at
+  // frame start and on the bounded wait between commands.
+  jobs: jobs::GpuJobs,
   // Compiled shader targets keyed by the texture id their output is
   // registered under.
   shaders: HashMap<u64, ShaderTexture>,
@@ -967,6 +987,13 @@ impl RasterState {
     stats.timer_queries.store(pass_timer.supported(), Ordering::Relaxed);
     let robustness = gl::Robustness::load(&gl, &*binding);
     let device = binding.device_probe();
+    let pack_readback = unsafe {
+      use glow::HasContext;
+      gl::pack_readback_works(&gl.get_parameter_string(glow::VENDOR), &gl.get_parameter_string(glow::RENDERER))
+    };
+    if !pack_readback {
+      log::info!("[alloy] async readbacks read inline: pack buffers read back wrong on this driver");
+    }
     RasterState {
       gl,
       renderer,
@@ -974,6 +1001,7 @@ impl RasterState {
       robustness,
       device,
       simulated_loss: false,
+      pending_reset: None,
       awaiting_resync: false,
       adopted_snapshots: HashSet::new(),
       surface_size,
@@ -1004,6 +1032,7 @@ impl RasterState {
       yuv_latches: HashMap::new(),
       camera_taps: HashMap::new(),
       window_taps: HashMap::new(),
+      jobs: jobs::GpuJobs::new(pack_readback),
       shaders: HashMap::new(),
       node_shader_passes: 0,
       node_shader_issue_micros: 0,
@@ -1145,7 +1174,8 @@ impl RasterState {
     'outer: loop {
       // A window tap readback in flight is completed at the next frame; when
       // no frame follows (the window went idle) the wait is bounded so the
-      // frame still reaches the tap within a refresh period.
+      // frame still reaches the tap within a refresh period. A parked async
+      // job is polled on the same bounded wait.
       // The DID drain (gate_checkpoint): while the UI thread finishes its
       // batch under a closing gate, the wait is a short poll, so the pause
       // follows the batch's end without a command to carry it.
@@ -1158,14 +1188,16 @@ impl RasterState {
           }
           Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
-      } else if !self.draining && self.window_tap_pending() {
+      } else if !self.draining && (self.window_tap_pending() || self.jobs.pollable()) {
         match rx.recv_timeout(Self::pending_wait()) {
           Ok(cmd) => cmd,
           Err(mpsc::RecvTimeoutError::Timeout) => {
             // No GL while the gate is not open for it; a closing gate's
-            // nudge is on its way and the pause completes the taps.
+            // nudge is on its way and the pause completes the taps. A
+            // parked job is polled again once the gate opens.
             if gpu_gate::gl_allowed() {
               self.complete_window_taps();
+              self.poll_gpu_jobs();
             }
             continue;
           }
@@ -1387,6 +1419,24 @@ impl RasterState {
           RasterCmd::CreatePipelineTexture { id, spec, reply: tx } => {
             reply(tx, self.create_pipeline_texture(id, spec));
           }
+          RasterCmd::CreateShaderTextureAsync {
+            id,
+            width,
+            height,
+            fragment_src,
+            header,
+            params,
+            textures,
+            sampler,
+            label,
+            done,
+          } => {
+            let target = targets::FusedTarget::Fragment { width, height, params, textures, sampler, label };
+            self.create_shader_texture_async(id, &fragment_src, header, target, done);
+          }
+          RasterCmd::CreatePipelineTextureAsync { id, spec, done } => {
+            self.create_pipeline_texture_async(id, spec, done);
+          }
           RasterCmd::CompileStage { id, stage, source, header, reply: tx } => {
             let result = crate::gl::compile_stage(&self.gl, stage, &source, header).map(|shader| {
               self.stages.insert(id, shader);
@@ -1399,11 +1449,24 @@ impl RasterState {
           RasterCmd::CompileFragmentProgram { id, source, header, label, reply: tx } => {
             reply(tx, self.compile_fragment_program(id, &source, header, label));
           }
-          RasterCmd::DestroyStage { id } => {
-            if let Some(stage) = self.stages.remove(&id) {
-              crate::gl::delete_stage(&self.gl, stage.shader);
-            }
+          RasterCmd::CompileStageAsync { id, stage, source, header, done } => {
+            self.compile_stage_async(id, stage, &source, header, done);
           }
+          RasterCmd::LinkProgramAsync { id, vertex, fragment, label, done } => {
+            self.link_program_async(id, vertex, fragment, label, done);
+          }
+          RasterCmd::CompileFragmentProgramAsync { id, source, header, label, done } => {
+            self.compile_fragment_program_async(id, &source, header, label, done);
+          }
+          RasterCmd::SetGpuJobMode { mode } => {
+            self.jobs.mode = mode;
+          }
+          RasterCmd::DestroyStage { id } => match self.stages.remove(&id) {
+            Some(stage) => crate::gl::delete_stage(&self.gl, stage.shader),
+            None => {
+              self.jobs.mark(crate::gpu::jobs::JobSpace::Stage, id);
+            }
+          },
           RasterCmd::CreateRenderPipeline { id, program, desc, label, reply: tx } => {
             reply(tx, self.create_render_pipeline(id, program, desc, label));
           }
@@ -1472,16 +1535,22 @@ impl RasterState {
             let buffers = resolve_entry_buffers(&self.buffers, ids);
             self.entry_write(target, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?));
           }
-          RasterCmd::DestroyProgram { id } => {
-            if let Some(program) = self.programs.remove(&id) {
-              release_program(&self.gl, program);
+          RasterCmd::DestroyProgram { id } => match self.programs.remove(&id) {
+            Some(program) => release_program(&self.gl, program),
+            None => {
+              self.jobs.mark(crate::gpu::jobs::JobSpace::Program, id);
             }
-          }
+          },
           RasterCmd::CreatePaintShader { id, source, label, reply: tx } => {
             reply(tx, self.create_paint_shader(id, source, label));
           }
+          RasterCmd::CreatePaintShaderAsync { id, source, label, done } => {
+            self.create_paint_shader_async(id, source, label, done);
+          }
           RasterCmd::DestroyPaintShader { id } => {
-            self.paint_shaders.remove(&id);
+            if self.paint_shaders.remove(&id).is_none() {
+              self.jobs.mark(crate::gpu::jobs::JobSpace::PaintShader, id);
+            }
           }
           RasterCmd::SetWindowShader { shader } => {
             self.set_window_shader(shader);
@@ -1666,6 +1735,9 @@ impl RasterState {
             self.flush_dirty();
             let size = ISize::new(width as i64, height as i64);
             reply(tx, gl::read_texture_pixels(&self.gl, &texture, size));
+          }
+          RasterCmd::ReadTextureAsync { texture, width, height, done } => {
+            self.read_texture_async(texture, width, height, done);
           }
           RasterCmd::ReadWindow { reply: tx } => {
             let (width, height) = crate::backend::unpack_size(self.surface_size.load(Ordering::Acquire));

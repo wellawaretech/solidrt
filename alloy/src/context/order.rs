@@ -658,6 +658,27 @@ impl Context {
     }
   }
 
+  /// Drop from an order the buffers destroyed since it was begun: an async
+  /// create begins its order at the call and commits it at the delivery
+  /// (context/gpu_jobs.rs), and a buffer retired in between
+  /// (`drop_order_buffer`, which found no entry yet) must not be recorded
+  /// under its dead id. Its slot is left empty, as the retire leaves an
+  /// entry's.
+  pub(super) fn retire_dead_order_buffers(&self, order: &mut EntryOrder) {
+    let sizes = self.buffer_sizes.borrow();
+    let dead = |id: u64| id != 0 && !sizes.contains_key(&id);
+    match order {
+      EntryOrder::Indexed { ids, .. } => {
+        for id in ids.buffers.iter_mut() {
+          if dead(*id) {
+            *id = 0;
+          }
+        }
+      }
+      EntryOrder::List(list) => list.forget_sources(dead),
+    }
+  }
+
   /// Undo `begin_entry_order` after a failed create: a list's buffers go.
   pub(super) fn abandon_entry_order(&self, order: EntryOrder) {
     if let EntryOrder::List(list) = order {
@@ -686,7 +707,9 @@ impl Context {
     let mut buffers = [0u64; MAX_BUFFERS];
     let mut orders = self.orders.borrow_mut();
     for (index, &stride) in strides.iter().enumerate() {
-      if stride > 0 {
+      // An empty slot is a buffer retired before the commit
+      // (`retire_dead_order_buffers`): nothing to key.
+      if stride > 0 && ids.buffers[index] != 0 {
         buffers[index] = ids.buffers[index];
         orders.by_buffer.insert(buffers[index], (target, draw));
       }
@@ -811,8 +834,11 @@ impl Context {
 
   /// Install the frame-request latch a finished sort job sets before it
   /// wakes the loop (`PlatformContext::frame_request_handle`), so the ids
-  /// a job made land in a frame even when the app is otherwise idle.
+  /// a job made land in a frame even when the app is otherwise idle. A
+  /// finished async GPU job sets the same latch, for the frame that
+  /// delivers it.
   pub fn set_frame_request_latch(&self, latch: Arc<AtomicBool>) {
+    self.gpu_jobs.borrow().mailbox.set_latch(latch.clone());
     self.orders.borrow_mut().latch = Some(latch);
   }
 

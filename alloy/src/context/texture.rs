@@ -939,7 +939,8 @@ impl Context {
   }
 
   /// Free a texture created via `create_texture_from_pixels`, `create_texture_at`,
-  /// or `create_shader_texture`. Deferred, not immediate: the id is queued and
+  /// or `create_shader_texture` (or an id an async create reserved, whose
+  /// result is then destroyed on arrival). Deferred, not immediate: the id is queued and
   /// actually reclaimed by `reclaim_destroyed` (run by the paint loop) once the
   /// live render tree no longer references it. Deferral makes the natural app
   /// pattern safe - destroy the old id in the same update that repoints
@@ -954,6 +955,11 @@ impl Context {
     // app-side too; backstop).
     if let Some(owner) = self.depth_owner(id) {
       log::warn!("[alloy] destroy of depth texture {id} ignored: it dies with target {owner}");
+      return;
+    }
+    // An id an async create reserved and has not delivered: its job is
+    // marked, and its result destroyed when it arrives (context/gpu_jobs.rs).
+    if self.mark_destroyed_job(crate::gpu::jobs::JobSpace::Texture, id) {
       return;
     }
     let mut pending = self.pending_destroys.borrow_mut();

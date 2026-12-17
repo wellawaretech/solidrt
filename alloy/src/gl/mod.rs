@@ -43,10 +43,14 @@ pub(crate) use program::{
   NEEDS_VERSION_MESSAGE, VERTEX_SRC,
 };
 pub(crate) use program::{
-  compile_stage, declared_uniform_names, delete_stage, release_pipeline, release_program, CompiledStage,
-  RenderPipeline, ShaderProgram,
+  begin_compile_stage, check_header, compile_stage, declared_uniform_names, delete_stage, finish_compile_stage,
+  release_pipeline, release_program, stage_ready, CompiledStage, PendingProgram, PendingStage, RenderPipeline,
+  ShaderProgram,
 };
-pub(crate) use readback::{flip_rows, read_texture_pixels, read_window_pixels};
+pub(crate) use readback::{
+  begin_read_texture, finish_read, flip_rows, pack_readback_works, read_ready, read_texture_pixels, read_window_pixels,
+  PackPool, PendingRead,
+};
 pub(crate) use rig::{
   forget_window_samples, msrtt, probe_msrtt, supports_invalidate, window_fast_path, window_samples, MsrttFns,
   OffscreenRig, MSAA_SAMPLES,

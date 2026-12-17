@@ -119,11 +119,18 @@ pub(crate) fn first_directive_is_version(src: &str) -> bool {
 /// written and one whose first directive is not `#version` is refused
 /// (NEEDS_VERSION_MESSAGE). Never sniffed: the call states it.
 pub(crate) fn apply_header(src: &str, preamble: &str, header: bool) -> Result<String, String> {
+  check_header(src, header).map_err(str::to_string)?;
+  Ok(if header { format!("{preamble}{src}") } else { src.to_string() })
+}
+
+/// The header rule alone (`apply_header` without the assembly): a pure text
+/// check, which the async twins run on the UI thread so a mismatch throws
+/// at the call like every other check the UI side can make.
+pub(crate) fn check_header(src: &str, header: bool) -> Result<(), &'static str> {
   match (header, first_directive_is_version(src)) {
-    (true, true) => Err(HAS_VERSION_MESSAGE.to_string()),
-    (true, false) => Ok(format!("{preamble}{src}")),
-    (false, true) => Ok(src.to_string()),
-    (false, false) => Err(NEEDS_VERSION_MESSAGE.to_string()),
+    (true, true) => Err(HAS_VERSION_MESSAGE),
+    (false, false) => Err(NEEDS_VERSION_MESSAGE),
+    _ => Ok(()),
   }
 }
 
@@ -135,11 +142,22 @@ fn preamble_for(stage: ShaderStage) -> &'static str {
   }
 }
 
-fn compile_shader(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Shader, String> {
+// Issue a compile and read nothing: with GL_KHR_parallel_shader_compile
+// the driver compiles off this thread, and any status read would wait for
+// it, so the reads are the finish's (`read_shader`).
+fn issue_shader(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Shader, String> {
   unsafe {
     let shader = gl.create_shader(kind).map_err(|e| format!("glCreateShader failed: {e}"))?;
     gl.shader_source(shader, src);
     gl.compile_shader(shader);
+    Ok(shader)
+  }
+}
+
+// An issued compile's outcome: the shader, or its log (the shader deleted).
+// Blocks until the compile is done.
+fn read_shader(gl: &glow::Context, shader: glow::Shader) -> Result<glow::Shader, String> {
+  unsafe {
     if !gl.get_shader_compile_status(shader) {
       let log = gl.get_shader_info_log(shader);
       gl.delete_shader(shader);
@@ -147,6 +165,10 @@ fn compile_shader(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Shad
     }
     Ok(shader)
   }
+}
+
+fn compile_shader(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Shader, String> {
+  read_shader(gl, issue_shader(gl, kind, src)?)
 }
 
 // The compile error message: stage, the driver's log, an optional hint, then
@@ -162,8 +184,9 @@ fn compile_failure(stage: &str, log: &str, hint: &str, src: &str) -> String {
   format!("{stage} shader compile failed: {}{hint}\n{numbered}", log.trim_end())
 }
 
-/// Compile a single stage: the raw primitive under `from_stages`, under the
-/// header rule (`apply_header`). Without `header` the source is complete
+/// Compile a single stage: the raw primitive under
+/// `ShaderProgram::begin_from_stages`, under the header rule
+/// (`apply_header`). Without `header` the source is complete
 /// GLSL ES, declaring its own `#version`, precision, varyings and uniforms.
 /// With `header` the stage-appropriate standard header is prepended -
 /// explicitly, on request: `#version 300 es`, highp float precision, the
@@ -171,8 +194,47 @@ fn compile_failure(stage: &str, log: &str, hint: &str, src: &str) -> String {
 /// mismatch (a `#version` source with the header, or one without both) is
 /// refused before GL sees it.
 pub fn compile_stage(gl: &glow::Context, stage: ShaderStage, src: &str, header: bool) -> Result<CompiledStage, String> {
+  finish_compile_stage(gl, begin_compile_stage(gl, stage, src, header)?)
+}
+
+/// A stage compile issued and not yet read (`begin_compile_stage`): the
+/// shader, and what `finish_compile_stage` builds its message and its
+/// `CompiledStage` from. Plain names: a pending stage dropped with its
+/// context (a loss) leaves nothing to delete.
+pub struct PendingStage {
+  shader: glow::Shader,
+  stage: ShaderStage,
+  header: bool,
+  /// The source as compiled, header included.
+  source: String,
+}
+
+/// The issuing half of `compile_stage`: the header rule, then the compile,
+/// with nothing read back. A header mismatch is the only error besides
+/// GL refusing a shader object.
+pub fn begin_compile_stage(
+  gl: &glow::Context,
+  stage: ShaderStage,
+  src: &str,
+  header: bool,
+) -> Result<PendingStage, String> {
   let full = apply_header(src, preamble_for(stage), header).map_err(|e| format!("{} shader: {e}", stage.name()))?;
-  let shader = compile_shader(gl, stage.gl_kind(), &full).map_err(|log| {
+  let shader = issue_shader(gl, stage.gl_kind(), &full)?;
+  Ok(PendingStage { shader, stage, header, source: full })
+}
+
+/// Whether a pending stage's compile is done, without waiting. Only where
+/// the context lists GL_KHR_parallel_shader_compile
+/// (`GpuLimits::parallel_shader_compile`); elsewhere the finish blocks.
+pub fn stage_ready(gl: &glow::Context, pending: &PendingStage) -> bool {
+  unsafe { gl.get_shader_completion_status(pending.shader) }
+}
+
+/// The reading half of `compile_stage`: the status, the log and the
+/// declared names. Blocks until the compile is done.
+pub fn finish_compile_stage(gl: &glow::Context, pending: PendingStage) -> Result<CompiledStage, String> {
+  let PendingStage { shader, stage, header, source } = pending;
+  let shader = read_shader(gl, shader).map_err(|log| {
     // A redefinition under the header is the source declaring a name the
     // header already declared (iResolution from a ported shader, mostly);
     // the GL log names the symbol but not where the other declaration is.
@@ -182,9 +244,18 @@ pub fn compile_stage(gl: &glow::Context, stage: ShaderStage, src: &str, header: 
     } else {
       ""
     };
-    compile_failure(stage.name(), &log, hint, &full)
+    compile_failure(stage.name(), &log, hint, &source)
   })?;
-  Ok(CompiledStage { shader, declared: declared_uniform_names(&full), stage, source: full })
+  Ok(CompiledStage { shader, declared: declared_uniform_names(&source), stage, source })
+}
+
+impl PendingStage {
+  /// The same compile issued again on the current context: a context loss
+  /// while the job was parked (okf/done/gpu-context-loss.md).
+  pub fn restart(&self, gl: &glow::Context) -> Result<PendingStage, String> {
+    let shader = issue_shader(gl, self.stage.gl_kind(), &self.source)?;
+    Ok(PendingStage { shader, stage: self.stage, header: self.header, source: self.source.clone() })
+  }
 }
 
 /// A compiled stage with the uniform names its source declares, kept so a
@@ -282,30 +353,70 @@ pub fn delete_stage(gl: &glow::Context, shader: glow::Shader) {
   unsafe { gl.delete_shader(shader) };
 }
 
-fn link_program(gl: &glow::Context, vertex_full: &str, fragment_full: &str) -> Result<glow::Program, String> {
-  unsafe {
-    let vs = compile_shader(gl, glow::VERTEX_SHADER, vertex_full)
-      .map_err(|log| compile_failure("vertex", &log, "", vertex_full))?;
-    let fs = match compile_shader(gl, glow::FRAGMENT_SHADER, fragment_full) {
+/// A program link issued and not yet read (`ShaderProgram::begin_*`): the
+/// program, its two stages (see `LinkStages`), and what the finish builds
+/// the `ShaderProgram` from. Plain names: a pending program dropped with its
+/// context (a loss) leaves nothing to delete.
+pub struct PendingProgram {
+  program: glow::Program,
+  stages: LinkStages,
+  sources: ProgramSources,
+  declared: Vec<String>,
+  runtime_vertex: bool,
+}
+
+/// The two stages (vertex, fragment) attached to a pending program, as the
+/// finish treats them.
+enum LinkStages {
+  /// Compiled for this program from its sources: their statuses are read
+  /// at the finish, then they are deleted.
+  Own(glow::Shader, glow::Shader),
+  /// Registered stages (`begin_from_stages`), their caller's: detached at
+  /// the finish, after the link status is read. Detaching any earlier
+  /// waits for the link on some drivers (ANGLE resolves the link first),
+  /// which would block the issuing thread for the whole link.
+  Registered(glow::Shader, glow::Shader),
+}
+
+impl PendingProgram {
+  // Issue both compiles and the link back to back from complete sources,
+  // reading nothing: GL_KHR_parallel_shader_compile lets the program be
+  // polled alone while its stages still compile.
+  fn issue(gl: &glow::Context, sources: ProgramSources, runtime_vertex: bool) -> Result<PendingProgram, String> {
+    let vs = issue_shader(gl, glow::VERTEX_SHADER, &sources.vertex)?;
+    let fs = match issue_shader(gl, glow::FRAGMENT_SHADER, &sources.fragment) {
       Ok(fs) => fs,
-      Err(log) => {
-        gl.delete_shader(vs);
-        return Err(compile_failure("fragment", &log, "", fragment_full));
+      Err(e) => {
+        unsafe { gl.delete_shader(vs) };
+        return Err(e);
       }
     };
-    let program = gl.create_program().map_err(|e| format!("glCreateProgram failed: {e}"))?;
-    gl.attach_shader(program, vs);
-    gl.attach_shader(program, fs);
-    gl.link_program(program);
-    // Once linked the program holds its own compiled copies; the shaders can go.
-    gl.delete_shader(vs);
-    gl.delete_shader(fs);
-    if !gl.get_program_link_status(program) {
-      let log = gl.get_program_info_log(program);
-      gl.delete_program(program);
-      return Err(format!("program link failed: {log}"));
+    let program = unsafe {
+      match gl.create_program() {
+        Ok(program) => program,
+        Err(e) => {
+          gl.delete_shader(vs);
+          gl.delete_shader(fs);
+          return Err(format!("glCreateProgram failed: {e}"));
+        }
+      }
+    };
+    unsafe {
+      gl.attach_shader(program, vs);
+      gl.attach_shader(program, fs);
+      gl.link_program(program);
     }
-    Ok(program)
+    let mut declared = declared_uniform_names(&sources.vertex);
+    declared.extend(declared_uniform_names(&sources.fragment));
+    Ok(PendingProgram { program, stages: LinkStages::Own(vs, fs), sources, declared, runtime_vertex })
+  }
+
+  /// The same link issued again on the current context from its sources: a
+  /// context loss while the job was parked. A link from compiled stages is
+  /// issued again from their sources, as a recovered program is
+  /// (`ShaderProgram::relink`).
+  pub fn restart(&self, gl: &glow::Context) -> Result<PendingProgram, String> {
+    PendingProgram::issue(gl, self.sources.clone(), self.runtime_vertex)
   }
 }
 
@@ -365,74 +476,48 @@ impl ShaderProgram {
   /// attributeless program. `header` prepends the fragment contract header
   /// (`apply_header`).
   pub fn new_fragment(gl: &glow::Context, fragment_src: &str, header: bool) -> Result<Self, String> {
+    Self::finish(gl, Self::begin_fragment(gl, fragment_src, header)?)
+  }
+
+  /// The issuing half of `new_fragment`: the header rule, then both
+  /// compiles and the link, with nothing read back.
+  pub fn begin_fragment(gl: &glow::Context, fragment_src: &str, header: bool) -> Result<PendingProgram, String> {
     let fragment_full =
       apply_header(fragment_src, FRAGMENT_PREAMBLE, header).map_err(|e| format!("fragment shader: {e}"))?;
-    let program = link_program(gl, VERTEX_SRC, &fragment_full)?;
-    let uniforms = reflect_uniforms(gl, program);
-    let mut declared = declared_uniform_names(VERTEX_SRC);
-    declared.extend(declared_uniform_names(&fragment_full));
-    let inactive = inactive_names(&uniforms, declared);
-    // Attribute reflection skips the nameless entries a driver reports for
-    // emulated gl_VertexID (gpu-driver-faults.md, ours: "Attribute
-    // reflection lists two nameless FLOAT attributes"), so this is empty.
-    let attributes = match reflect_attributes(gl, program) {
-      Ok(attributes) => attributes,
-      Err(e) => {
-        unsafe { gl.delete_program(program) };
-        return Err(e);
-      }
-    };
-    let sources = ProgramSources { vertex: VERTEX_SRC.to_string(), fragment: fragment_full };
-    Ok(ShaderProgram {
-      program,
-      uniforms,
-      inactive,
-      attributes,
-      runtime_vertex: true,
-      label: None,
-      sources,
-      reads_instance_id: false,
-    })
+    PendingProgram::issue(gl, ProgramSources { vertex: VERTEX_SRC.to_string(), fragment: fragment_full }, true)
   }
 
   /// Compile a vertex+fragment pipeline program, one `header` flag for both
   /// stages (`apply_header`). Attribute locations are resolved by name
   /// later, when a target's VAO is built against a concrete buffer layout.
   pub fn new_pipeline(gl: &glow::Context, vertex_src: &str, fragment_src: &str, header: bool) -> Result<Self, String> {
+    Self::finish(gl, Self::begin_pipeline(gl, vertex_src, fragment_src, header)?)
+  }
+
+  /// The issuing half of `new_pipeline`.
+  pub fn begin_pipeline(
+    gl: &glow::Context,
+    vertex_src: &str,
+    fragment_src: &str,
+    header: bool,
+  ) -> Result<PendingProgram, String> {
     let vertex_full =
       apply_header(vertex_src, PIPELINE_VERTEX_PREAMBLE, header).map_err(|e| format!("vertex shader: {e}"))?;
     let fragment_full =
       apply_header(fragment_src, PIPELINE_FRAGMENT_PREAMBLE, header).map_err(|e| format!("fragment shader: {e}"))?;
-    let program = link_program(gl, &vertex_full, &fragment_full)?;
-    let uniforms = reflect_uniforms(gl, program);
-    let mut declared = declared_uniform_names(&vertex_full);
-    declared.extend(declared_uniform_names(&fragment_full));
-    let inactive = inactive_names(&uniforms, declared);
-    let attributes = match reflect_attributes(gl, program) {
-      Ok(attributes) => attributes,
-      Err(e) => {
-        unsafe { gl.delete_program(program) };
-        return Err(e);
-      }
-    };
-    let reads_instance_id = reads_instance_id(&vertex_full);
-    let sources = ProgramSources { vertex: vertex_full, fragment: fragment_full };
-    Ok(ShaderProgram {
-      program,
-      uniforms,
-      inactive,
-      attributes,
-      runtime_vertex: false,
-      label: None,
-      sources,
-      reads_instance_id,
-    })
+    PendingProgram::issue(gl, ProgramSources { vertex: vertex_full, fragment: fragment_full }, false)
   }
 
-  /// Link two already-compiled stages into a program: the raw path, no
-  /// preamble anywhere. The stages stay owned by the caller (attach, link,
-  /// detach), so they can back further links or be deleted independently.
-  pub fn from_stages(gl: &glow::Context, vertex: &CompiledStage, fragment: &CompiledStage) -> Result<Self, String> {
+  /// Link two already-compiled stages into a program (`finish` reads it):
+  /// the raw path, no preamble anywhere. The stages stay owned by the
+  /// caller (attach, link, and the detach at the finish), so they can back
+  /// further links or be deleted independently. Nothing is read back here,
+  /// and nothing detached: on some drivers a detach waits for the link.
+  pub fn begin_from_stages(
+    gl: &glow::Context,
+    vertex: &CompiledStage,
+    fragment: &CompiledStage,
+  ) -> Result<PendingProgram, String> {
     let mut declared = vertex.declared.clone();
     declared.extend(fragment.declared.iter().cloned());
     let sources = ProgramSources { vertex: vertex.source.clone(), fragment: fragment.source.clone() };
@@ -442,34 +527,87 @@ impl ShaderProgram {
       gl.attach_shader(program, vertex);
       gl.attach_shader(program, fragment);
       gl.link_program(program);
-      gl.detach_shader(program, vertex);
-      gl.detach_shader(program, fragment);
-      if !gl.get_program_link_status(program) {
+      Ok(PendingProgram {
+        program,
+        stages: LinkStages::Registered(vertex, fragment),
+        sources,
+        declared,
+        runtime_vertex: false,
+      })
+    }
+  }
+
+  /// Whether a pending program's link (and the compiles it issued) is
+  /// done, without waiting. Only where the context lists
+  /// GL_KHR_parallel_shader_compile (`GpuLimits::parallel_shader_compile`);
+  /// elsewhere the finish blocks.
+  pub fn ready(gl: &glow::Context, pending: &PendingProgram) -> bool {
+    unsafe { gl.get_program_completion_status(pending.program) }
+  }
+
+  /// The reading half of every create: the stages' statuses first, when
+  /// the program compiled them, so a bad stage gets its own message (the
+  /// vertex stage's before the fragment's), then the link status, then the
+  /// reflection. Blocks until the link is done.
+  pub fn finish(gl: &glow::Context, pending: PendingProgram) -> Result<Self, String> {
+    let PendingProgram { program, stages, sources, declared, runtime_vertex } = pending;
+    unsafe {
+      let linked = match stages {
+        LinkStages::Own(vs, fs) => {
+          let failed = if !gl.get_shader_compile_status(vs) {
+            Some(compile_failure("vertex", &gl.get_shader_info_log(vs), "", &sources.vertex))
+          } else if !gl.get_shader_compile_status(fs) {
+            Some(compile_failure("fragment", &gl.get_shader_info_log(fs), "", &sources.fragment))
+          } else {
+            None
+          };
+          // Once linked the program holds its own compiled copies; the
+          // shaders can go.
+          gl.delete_shader(vs);
+          gl.delete_shader(fs);
+          if let Some(message) = failed {
+            gl.delete_program(program);
+            return Err(message);
+          }
+          gl.get_program_link_status(program)
+        }
+        LinkStages::Registered(vs, fs) => {
+          let linked = gl.get_program_link_status(program);
+          gl.detach_shader(program, vs);
+          gl.detach_shader(program, fs);
+          linked
+        }
+      };
+      if !linked {
         let log = gl.get_program_info_log(program);
         gl.delete_program(program);
         return Err(format!("program link failed: {log}"));
       }
-      let uniforms = reflect_uniforms(gl, program);
-      let inactive = inactive_names(&uniforms, declared);
-      let attributes = match reflect_attributes(gl, program) {
-        Ok(attributes) => attributes,
-        Err(e) => {
-          gl.delete_program(program);
-          return Err(e);
-        }
-      };
-      let reads_instance_id = reads_instance_id(&sources.vertex);
-      Ok(ShaderProgram {
-        program,
-        uniforms,
-        inactive,
-        attributes,
-        runtime_vertex: false,
-        label: None,
-        sources,
-        reads_instance_id,
-      })
     }
+    let uniforms = reflect_uniforms(gl, program);
+    let inactive = inactive_names(&uniforms, declared);
+    // Attribute reflection skips the nameless entries a driver reports for
+    // emulated gl_VertexID (gpu-driver-faults.md, ours: "Attribute
+    // reflection lists two nameless FLOAT attributes"), so a program over
+    // the runtime vertex stage has none.
+    let attributes = match reflect_attributes(gl, program) {
+      Ok(attributes) => attributes,
+      Err(e) => {
+        unsafe { gl.delete_program(program) };
+        return Err(e);
+      }
+    };
+    let reads_instance_id = reads_instance_id(&sources.vertex);
+    Ok(ShaderProgram {
+      program,
+      uniforms,
+      inactive,
+      attributes,
+      runtime_vertex,
+      label: None,
+      sources,
+      reads_instance_id,
+    })
   }
 
   /// The same program linked on the current context, from the sources as
@@ -479,28 +617,8 @@ impl ShaderProgram {
   /// kind and the label carry over. Every target that held the old program
   /// by Rc is rebuilt over the new one by the same pass.
   pub fn relink(&self, gl: &glow::Context) -> Result<ShaderProgram, String> {
-    let program = link_program(gl, &self.sources.vertex, &self.sources.fragment)?;
-    let uniforms = reflect_uniforms(gl, program);
-    let mut declared = declared_uniform_names(&self.sources.vertex);
-    declared.extend(declared_uniform_names(&self.sources.fragment));
-    let inactive = inactive_names(&uniforms, declared);
-    let attributes = match reflect_attributes(gl, program) {
-      Ok(attributes) => attributes,
-      Err(e) => {
-        unsafe { gl.delete_program(program) };
-        return Err(e);
-      }
-    };
-    Ok(ShaderProgram {
-      program,
-      uniforms,
-      inactive,
-      attributes,
-      runtime_vertex: self.runtime_vertex,
-      label: self.label.clone(),
-      sources: self.sources.clone(),
-      reads_instance_id: self.reads_instance_id,
-    })
+    let pending = PendingProgram::issue(gl, self.sources.clone(), self.runtime_vertex)?;
+    Ok(Self::finish(gl, pending)?.with_label(self.label.clone()))
   }
 
   /// Set the debug label (builder-style, right after construction).

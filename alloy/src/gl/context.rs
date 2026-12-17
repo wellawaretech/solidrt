@@ -115,6 +115,13 @@ pub(crate) fn query_limits(gl: &glow::Context) -> GpuLimits {
     // query: GLES 3.0 core.
     let bc7_textures =
       ext.contains("GL_EXT_texture_compression_bptc") || ext.contains("GL_ARB_texture_compression_bptc");
+    // Parallel compiles: an extension at every GLES level (ANGLE on every
+    // backend, Mesa), the ARB spelling on a desktop profile with the same
+    // enum; a fact for the async jobs, never an error. The thread count
+    // stays the driver's default (glMaxShaderCompilerThreadsKHR is not
+    // called).
+    let parallel_shader_compile =
+      ext.contains("GL_KHR_parallel_shader_compile") || ext.contains("GL_ARB_parallel_shader_compile");
     GpuLimits {
       max_texture_size: tex.min(rb).max(floor.max_texture_size as i32) as u32,
       max_cube_map_size: cube.max(floor.max_cube_map_size as i32) as u32,
@@ -126,6 +133,7 @@ pub(crate) fn query_limits(gl: &glow::Context) -> GpuLimits {
       max_vertex_uniform_vectors: vertex_vectors.max(floor.max_vertex_uniform_vectors as i32) as u32,
       half_float_renderable,
       bc7_textures,
+      parallel_shader_compile,
     }
   }
 }

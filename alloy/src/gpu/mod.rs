@@ -2,7 +2,8 @@
 //! thread's Context mirrors and the raster thread's executors. Draw-state
 //! vocabulary and validators (`vocab`), the command/introspection shapes
 //! (`spec`, `resources`), device ceilings (`limits`), buffer write leases
-//! (`lease`), instance ordering (`order`), a target's damage rectangles
+//! (`lease`), the async jobs' mailbox (`jobs`), instance ordering
+//! (`order`), a target's damage rectangles
 //! (`damage`) and the pending dirt they sit in (`dirt`), and the
 //! texture/sampling vocabulary plus the UI-side registry (`texture`).
 //!
@@ -14,6 +15,7 @@
 mod damage;
 mod dirt;
 mod draw_list;
+pub(crate) mod jobs;
 mod lease;
 mod limits;
 mod order;
@@ -30,6 +32,7 @@ pub use dirt::{Dirt, DirtySet};
 pub use draw_list::{gather_list, CellIndex, DrawList, ListChange, ListOrder};
 // The glyph vocabulary is anvil's, re-exported under its former path.
 pub use anvil::{CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
+pub use jobs::{GpuJobDone, GpuJobLanded, GpuJobMode};
 pub use lease::WriteLeases;
 pub use limits::GpuLimits;
 pub(crate) use order::check_direction;

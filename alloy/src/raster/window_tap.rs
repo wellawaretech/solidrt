@@ -169,7 +169,8 @@ impl RasterState {
     self.window_taps.values().any(|e| e.readback.as_ref().is_some_and(|r| r.pending()))
   }
 
-  /// The wait the loop uses between commands while a readback is pending.
+  /// The wait the loop uses between commands while a readback is pending
+  /// (a window tap's, or a parked async job).
   pub(super) fn pending_wait() -> Duration {
     PENDING_WAIT
   }

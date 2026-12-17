@@ -17,6 +17,7 @@ mod buffer;
 mod capture;
 pub(crate) mod content;
 mod draw_list;
+mod gpu_jobs;
 mod mirror;
 mod order;
 mod paint_shader;
@@ -53,6 +54,7 @@ pub use window_tap::WindowTap;
 // validation mirrors), texture.rs (pixel textures, YUV, destroy/reclaim),
 // buffer.rs (vertex buffers and write leases), program.rs (stages,
 // programs, pipelines), paint_shader.rs (paint shaders and their registry),
+// gpu_jobs.rs (the async twins' job table and their delivery),
 // target.rs (render targets, draw lists,
 // params/bindings/range updates), capture.rs (node captures and readbacks),
 // spatial.rs (the spatial core's sink writer), content.rs (content-change
@@ -157,6 +159,9 @@ pub struct Context {
   pub(crate) microphones: MicrophoneRegistry,
   // Open window taps' id allocation (see context/window_tap.rs).
   window_taps: window_tap::WindowTapRegistry,
+  // The async GPU jobs issued and not yet delivered, and the mailbox the
+  // raster thread completes them into (see context/gpu_jobs.rs).
+  gpu_jobs: RefCell<gpu_jobs::GpuJobTable>,
   // On-demand node captures (captureSnapshot, dev-server snapshot). Requests are
   // keyed by node id (many requests may target one node) and drained by the
   // paint walk when it visits that node; each carries its own completion
@@ -227,6 +232,7 @@ impl Context {
     frame_wake: Option<Arc<dyn Fn() + Send + Sync>>,
   ) -> Self {
     let (recycle_tx, recycle_rx) = mpsc::channel();
+    let gpu_jobs = gpu_jobs::GpuJobTable::new(frame_wake.clone());
     Context {
       raster_tx,
       stats,
@@ -257,6 +263,7 @@ impl Context {
       cameras: CameraRegistry::default(),
       microphones: MicrophoneRegistry::default(),
       window_taps: window_tap::WindowTapRegistry::default(),
+      gpu_jobs: RefCell::new(gpu_jobs),
       capture_requests: RefCell::new(HashMap::new()),
       capture_ready: RefCell::new(Vec::new()),
       pending_destroys: RefCell::new(Vec::new()),
@@ -295,13 +302,17 @@ impl Context {
   /// are new, so a baked snapshot over one re-bakes), and tell the raster
   /// thread the handles it refuses frames over are gone (`RasterCmd::Resync`).
   /// The paint shaders linked again take their new handles the same way.
-  /// The caller drops the render tree's paint caches and the text atlas's
-  /// GPU side around this, then requests a frame.
+  /// The async jobs that finished before the loss and wait for delivery
+  /// carry the dead context's handles, so they are delivered first and
+  /// their handles replaced with the rest. The caller drops the render
+  /// tree's paint caches and the text atlas's GPU side around this, then
+  /// requests a frame.
   pub fn restore_handles(
     &self,
     handles: Vec<(u64, crate::renderer::Texture)>,
     paint_shaders: Vec<(u64, crate::renderer::PaintShader)>,
   ) {
+    self.deliver_gpu_jobs();
     for (id, handle) in handles {
       self.textures.replace_handle(id, handle);
     }

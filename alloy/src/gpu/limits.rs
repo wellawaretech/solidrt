@@ -60,6 +60,13 @@ pub struct GpuLimits {
   /// one. A `bc7-*` create where this is false throws naming the limit
   /// (`check_upload_format`).
   pub bc7_textures: bool,
+  /// Whether the driver compiles and links in parallel
+  /// (GL_KHR_parallel_shader_compile): an async compile then runs off the
+  /// raster thread and is polled for completion, so no frame waits on it.
+  /// Without it an async compile still frees the UI thread, but the raster
+  /// thread compiles inline at the command, and a frame can drop. A fact
+  /// to report, never an error.
+  pub parallel_shader_compile: bool,
 }
 
 impl GpuLimits {
@@ -77,6 +84,7 @@ impl GpuLimits {
     max_vertex_uniform_vectors: 256,
     half_float_renderable: false,
     bc7_textures: false,
+    parallel_shader_compile: false,
   };
 
   /// Check an upload format against the device: the BC7 formats exist only

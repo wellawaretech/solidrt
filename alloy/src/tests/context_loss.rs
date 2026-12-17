@@ -4,8 +4,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::gl::{reset_status_entry, ResetStatus};
-use crate::raster::is_context_lost_error;
 use crate::raster::note_guilty_reset;
+use crate::raster::{frame_reset_status, is_context_lost_error};
 
 #[test]
 fn surface_error_text_names_a_lost_context() {
@@ -21,6 +21,20 @@ fn surface_error_text_names_a_lost_context() {
   // The Android background case is "no surface", not a loss.
   assert!(!is_context_lost_error("eglSwapBuffers failed, reporting an error of EGL_BAD_SURFACE"));
   assert!(!is_context_lost_error("The specified window has not been made current"));
+}
+
+#[test]
+fn a_latched_reset_reaches_the_frame_guard_once() {
+  // An async readback's finish saw the reset; the driver answers "no
+  // reset" from then on (KHR_robustness reports a reset once). The next
+  // frame's guard still acts on it, without asking the driver.
+  let mut latched = Some(ResetStatus::Innocent);
+  let status = frame_reset_status(&mut latched, || panic!("the latch answers first"));
+  assert_eq!(status, ResetStatus::Innocent);
+  assert_eq!(latched, None, "the latch is taken");
+  // With nothing latched the driver answers.
+  assert_eq!(frame_reset_status(&mut latched, || ResetStatus::None), ResetStatus::None);
+  assert_eq!(frame_reset_status(&mut latched, || ResetStatus::Guilty), ResetStatus::Guilty);
 }
 
 #[test]

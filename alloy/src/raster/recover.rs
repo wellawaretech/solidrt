@@ -10,7 +10,8 @@
 //! still current, before the binding is released. The old registries stay
 //! alive through the rebuild as the blueprint - a texture's size, shape,
 //! format and sampling, a buffer's size, a program's sources, a paint
-//! shader's source, a target's draw list - and drop afterwards.
+//! shader's source, a target's draw list, a parked async job's sources -
+//! and drop afterwards.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -73,6 +74,7 @@ impl RasterState {
       yuv_latches,
       camera_taps,
       window_taps,
+      jobs,
       shaders,
       node_shader_passes,
       node_shader_issue_micros,
@@ -330,6 +332,9 @@ impl RasterState {
     for (id, entry) in yuv_latches {
       state.yuv_latches.insert(id, entry);
     }
+    // The async jobs parked at the loss, issued again from their sources;
+    // their results register on this context when they finish.
+    state.reissue_gpu_jobs(jobs);
     state.content_dirty = true;
     state.damage.invalidated();
     state.awaiting_resync = true;
