@@ -206,5 +206,5 @@ convention per op:
 
 Both bugs were fixed on 2026-07-19 by the single GL context on the raster
 thread (the two Done sections above). Stage 2, non-blocking creates and
-readbacks, is its own item: okf/backlog/gpu-async-compile-readback.md. The
+readbacks, is its own item: okf/done/gpu-async-compile-readback.md. The
 two-client dev-query timeout was never seen again and closes unreproduced.

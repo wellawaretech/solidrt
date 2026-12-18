@@ -1,6 +1,6 @@
 //! The async twins of the compiling calls (the fused creates among them)
 //! and of the texture read on the
-//! real GL path (okf/backlog/gpu-async-compile-readback.md), under both job
+//! real GL path (okf/done/gpu-async-compile-readback.md), under both job
 //! paths: the
 //! device's own (`GpuJobMode::Auto`, parked and polled where the driver
 //! compiles in parallel) and the inline one (`GpuJobMode::Inline`, what a

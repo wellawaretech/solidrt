@@ -155,7 +155,7 @@ Two ranked lessons had no backlog home when the shortlist closed, and were
 filed on 07-31: lesson 8 as
 [gpu-per-binding-sampler](../done/gpu-per-binding-sampler.md) and lesson
 11 as
-[gpu-async-compile-readback](../backlog/gpu-async-compile-readback.md).
+[gpu-async-compile-readback](../done/gpu-async-compile-readback.md).
 
 ### Runtime verification, 2026-07-31
 

@@ -1,4 +1,4 @@
-// createShaderTextureMemo's rebuilds (okf/backlog/gpu-async-compile-readback.md):
+// createShaderTextureMemo's rebuilds (okf/done/gpu-async-compile-readback.md):
 // by default a rebuild compiles as a job and the accessor swaps when it
 // lands, keeping the last good id until then; a newer rebuild supersedes
 // one still compiling; size and params changes during a rebuild apply to

@@ -182,7 +182,7 @@ Additive: a world that declares no region loads and draws exactly as now.
 - A headless server simulating cells near players: same API, but the
   spatial core sits in alloy behind the gui feature (a placement
   question of the layering notes).
-- Async creates ([gpu-async-compile-readback](../backlog/gpu-async-compile-readback.md)):
+- Async creates ([gpu-async-compile-readback](../done/gpu-async-compile-readback.md)):
   the slice queue measures what a step costs, so it self-adjusts.
 
 ## Involves

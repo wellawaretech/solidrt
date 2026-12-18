@@ -1,7 +1,8 @@
 ---
 title: Async shader compile and readback
-description: "Planned 2026-12-09: an Async twin beside every call that compiles (compileShaderAsync, linkProgramAsync, compileFragmentProgramAsync, createShaderTextureAsync, createPipelineTextureAsync, createPaintShaderAsync) and readTextureAsync, over KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the raster thread; the sync forms stay, undeprecated; additive except createShaderTextureMemo, whose rebuilds go async by default."
+description: "An Async twin beside every call that compiles (compileShaderAsync, linkProgramAsync, compileFragmentProgramAsync, createShaderTextureAsync, createPipelineTextureAsync, createPaintShaderAsync) and readTextureAsync, over KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the raster thread; the sync forms stay, undeprecated; additive except createShaderTextureMemo, whose rebuilds go async by default (compile: \"sync\" keeps the old timing)."
 created: 2026-07-31
+completed: 2026-12-17
 ---
 
 # Async shader compile and readback

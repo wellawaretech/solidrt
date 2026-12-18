@@ -1657,7 +1657,7 @@ fn compile_fragment_program(ctx: Ctx<'_>, source: String, opts: OptArg<Object<'_
   Ok(id)
 }
 
-// The async twins of the compiling calls (okf/backlog/
+// The async twins of the compiling calls (okf/done/
 // gpu-async-compile-readback.md): the sync form's checks throw here, at the
 // call, under the twin's name; the reserved id is tracked for reload
 // cleanup at once; the compile or link runs as an alloy job and settles the

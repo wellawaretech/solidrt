@@ -1,5 +1,5 @@
 // The async twins of the compiling calls and of readTexture on a live GPU
-// (okf/backlog/gpu-async-compile-readback.md): what the call can check
+// (okf/done/gpu-async-compile-readback.md): what the call can check
 // throws at the call under the twin's name; the work runs as a job whose
 // promise settles at the start of a later frame, with the sync form's
 // message on a failure; `settle` waits for a job in flight.

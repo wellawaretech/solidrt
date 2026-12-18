@@ -1,4 +1,4 @@
-//! The UI side of the async GPU jobs (okf/backlog/gpu-async-compile-readback.md):
+//! The UI side of the async GPU jobs (okf/done/gpu-async-compile-readback.md):
 //! the jobs issued and not yet delivered, each with what its delivery
 //! registers and the caller's callback, and the delivery itself. A twin
 //! (`compile_shader_stage_async`, ...) validates as its sync form does,

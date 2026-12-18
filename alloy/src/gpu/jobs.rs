@@ -1,4 +1,4 @@
-//! The async GPU jobs' shared half (okf/backlog/gpu-async-compile-readback.md):
+//! The async GPU jobs' shared half (okf/done/gpu-async-compile-readback.md):
 //! what crosses between the UI thread's job table (`context/gpu_jobs.rs`)
 //! and the raster thread's (`raster/jobs.rs`). A job's command carries a
 //! `JobSender`; the raster thread completes it into the `GpuJobMailbox`,

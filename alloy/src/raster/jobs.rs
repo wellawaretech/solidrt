@@ -1,5 +1,5 @@
 //! The raster half of the async GPU jobs
-//! (okf/backlog/gpu-async-compile-readback.md): a job's command issues its
+//! (okf/done/gpu-async-compile-readback.md): a job's command issues its
 //! GL work and parks the job here, or finishes it at once; the loop polls
 //! the parked jobs at frame start and on its bounded wait between commands
 //! (`RasterState::poll_gpu_jobs`), and a finished job registers its result

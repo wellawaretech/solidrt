@@ -77,7 +77,7 @@ talk to the driver, on a GLES 3.0 floor that can probe upward per device.
   texture-unit floor, and the device's real VRAM budget rather than a tab
   quota.
 - **Async compile and link off the critical path** plus PBO readback without
-  a sync stall (../backlog/gpu-async-compile-readback.md).
+  a sync stall (../done/gpu-async-compile-readback.md).
 
 ## 3. One tree for UI and 3D
 
