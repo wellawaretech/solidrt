@@ -1319,6 +1319,43 @@ fn a_hold_under_a_frozen_node_waits_and_catches_up_on_resume() {
 }
 
 #[test]
+fn a_leaving_node_ignores_its_own_declaration() {
+  // Removing the frozen node itself never strands it: it leaves at the rate
+  // of the parent it leaves from.
+  let mut s = Spatial::new();
+  s.set_transition_now(0.0);
+  let world = s.create([0.0; 3], Q, ONE, true);
+  let going = s.create([10.0, 0.0, 0.0], Q, ONE, true);
+  s.set_parent(going, Some(world)).expect("parent");
+  s.set_time_scale(going, Some(0.0)).expect("scale");
+  s.set_node_transition(going, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  assert!(s.exit(going).expect("exit"));
+  assert_eq!(s.time_rate(going).expect("rate"), 1.0, "its own freeze does not count");
+  assert!(s.set_time_scale(going, Some(0.0)).is_ok(), "a later declaration is stored");
+  assert_eq!(s.time_rate(going).expect("rate"), 1.0, "and does not count either");
+  assert!(!run_to(&mut s, 0.0, 150.0));
+  assert_eq!(s.take_freed(), vec![going]);
+}
+
+#[test]
+fn a_leaving_node_under_a_stagger_group_ignores_its_own_declaration() {
+  // The staggered path marks the node leaving before its exit starts: the
+  // rate must follow at once, or the deferred start would run frozen.
+  let mut s = Spatial::new();
+  s.set_transition_now(0.0);
+  let group = s.create([0.0; 3], Q, ONE, true);
+  s.set_node_transition(group, stagger_group(50.0)).expect("config");
+  let going = s.create([10.0, 0.0, 0.0], Q, ONE, true);
+  s.set_parent(going, Some(group)).expect("parent");
+  s.set_time_scale(going, Some(0.0)).expect("scale");
+  s.set_node_transition(going, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  assert!(s.exit(going).expect("exit"));
+  assert_eq!(s.time_rate(going).expect("rate"), 1.0, "its own freeze does not count");
+  assert!(!run_to(&mut s, 0.0, 150.0));
+  assert_eq!(s.take_freed(), vec![going]);
+}
+
+#[test]
 fn lifecycle_under_a_frozen_node_waits_for_its_time() {
   let mut s = Spatial::new();
   s.set_transition_now(0.0);

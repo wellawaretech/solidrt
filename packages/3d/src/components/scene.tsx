@@ -231,7 +231,7 @@ export let Scene: ParentComponent<SceneProps> = props => {
       bloom: props.bloom,
       layers: props.layers,
       stagger: props.stagger,
-      timeScale: props.timeScale ?? undefined,
+      timeScale: props.timeScale,
       onError: e => {
         pendingError = e
         setErrorTick(errorTick() + 1)

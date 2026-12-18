@@ -250,6 +250,11 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
   if element.pixel_snap_off {
     out.push(("pixelSnap", ReadValue::Bool(false)));
   }
+  // A declared time scale, whatever its value (1 declared is not 1
+  // inherited: it keeps a subtree running inside a frozen one).
+  if let Some(scale) = element.time_scale() {
+    out.push(("timeScale", ReadValue::Num(scale)));
+  }
   // Size containment is a layout flag beside the style (LayoutData), so it
   // reads back here rather than from the style adapter.
   if element.layout.as_ref().is_some_and(|layout| layout.contain_size) {

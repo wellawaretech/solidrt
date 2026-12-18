@@ -122,6 +122,40 @@ children move with it at once. Put `layout` on each level that must slide.
 
 `layout: true` uses the motion of the `all` key.
 
+## Pause and slow down
+
+`timeScale` sets the speed of the motion in a subtree. Use it to pause a
+sequence and to continue it from the same point:
+
+```tsx nocheck
+let [paused, setPaused] = createSignal(false)
+
+<view flex={1} timeScale={paused() ? 0 : 1}>
+  <d-view x={400} transition={{ x: { duration: 4000, curve: "linear", from: { value: 0, delay: 1000 } } }}>
+    <d-rect w={40} h={40} color="#fff" />
+  </d-view>
+</view>
+```
+
+- `0` stops the motion. `1` is the normal speed. `0.5` is half speed.
+  `null`, or no prop, sets no speed.
+- The speed applies to transitions, delays, `from`, `exit`, `stagger` and
+  `layout` slides.
+- The nearest element with a `timeScale` sets the speed. A child with
+  `timeScale={1}` continues to move in a stopped parent.
+- A stopped subtree does not request frames. `settle` resolves.
+- When you remove an element, its exit uses the speed of its parent. Thus,
+  the exit of a removed stopped element plays.
+- A negative, `NaN` or infinite value causes a `TypeError`.
+
+`timeScale` does not apply to your `onFrame` functions, timers, video and
+audio. Multiply your own step by `timeRate(ref)`. This function gives the
+speed of the element. When the runtime deletes the element, it gives
+`null`. A removed element that plays its exit still gives its speed.
+
+Put `timeScale` on the part that plays the sequence. Do not put it on a
+screen with controls: a stopped switch or button does not show its motion.
+
 ## Motion in each frame
 
 `onFrame` calls your function before each frame. It gives the frame time

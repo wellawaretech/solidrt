@@ -35,11 +35,11 @@ export type AnimationOptions = {
 }
 
 /** The rate a clip's clock runs at now: the handle's own, or 1 without a
- * clock or for one that is gone (a destroyed sprite, a record sprite). */
+ * clock or for one that is gone (a disposed layer, a destroyed sprite, a
+ * record sprite). */
 function rateOf(clock: SpriteLayer | SpriteGroup | Sprite | undefined): number {
   if (clock === undefined) return 1
-  if ("_root" in clock) return clock.timeRate()
-  return timeRate(clock) ?? 1
+  return ("_root" in clock ? clock.timeRate() : timeRate(clock)) ?? 1
 }
 
 export type SpriteAnimation = {

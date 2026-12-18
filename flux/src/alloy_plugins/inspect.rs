@@ -14,7 +14,8 @@ fn round2(v: f32) -> f64 {
 /// means is documented once, in packages/cli/agents/debugging.md ("The
 /// control API without MCP", the `/tree` entry); a field added here is
 /// added there. `props`, when set, is the live tree, and the fields that
-/// need it (`props`, `quad`, `exiting`/`exit`, `slide`) come from it.
+/// need it (`props`, `quad`, `exiting`/`exit`, `slide`, `timeRate`) come
+/// from it.
 pub fn node_record(
   node: &alloy::rendertree::NodeSnapshot,
   props: Option<&alloy::rendertree::RenderTree>,
@@ -53,6 +54,11 @@ pub fn node_record(
       // stepped values.
       if element.lifecycle.exiting {
         map.insert("exiting".into(), true.into());
+      }
+      // The rate the node's native motion runs at, when not app time: an
+      // inherited freeze shows on every node under the declaring one.
+      if let Some(rate) = tree.time_rate(node.id).filter(|&rate| rate != 1.0) {
+        map.insert("timeRate".into(), rate.into());
       }
       let exits: serde_json::Map<String, serde_json::Value> = tree
         .exit_motions(node.id)

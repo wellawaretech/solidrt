@@ -503,3 +503,32 @@ fn hit_testing_follows_the_painted_size() {
   tree.advance_transitions();
   assert_eq!(hit(&tree, 120.0), Some(3));
 }
+
+// Time scale (okf/done/view-time-scale.md): a slide under a frozen element
+// keeps its painted box, and an advance that something else drives writes
+// nothing for it (a write of the slide lane always damages).
+#[test]
+fn a_frozen_slide_keeps_its_box_and_slides_on_resume() {
+  let (mut tree, platform, alloy) = shown();
+  tree.detach_node(1, 2).expect("detach");
+  tree.set_transition_now(1000.0);
+  layout(&mut tree, &platform, &alloy);
+  tree.advance_transitions();
+  tree.set_transition_now(1050.0);
+  tree.advance_transitions();
+  assert_near(painted_y(&tree, 3), 25.0);
+  tree.set_time_scale(1, Some(0.0)).expect("scale");
+  let revision = tree.revision();
+  for now in [1100.0, 1500.0] {
+    tree.set_transition_now(now);
+    assert!(!tree.advance_transitions(), "a frozen slide asks for no frames");
+  }
+  assert_eq!(tree.revision(), revision, "a frozen slide writes nothing");
+  assert_near(painted_y(&tree, 3), 25.0);
+  assert!(sliding(&tree, 3), "still on its way");
+  tree.set_transition_now(2000.0);
+  tree.set_time_scale(1, None).expect("scale");
+  tree.set_transition_now(2025.0);
+  assert!(tree.advance_transitions());
+  assert_near(painted_y(&tree, 3), 12.5);
+}

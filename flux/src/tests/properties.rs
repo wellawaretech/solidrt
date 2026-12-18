@@ -465,6 +465,26 @@ fn pixel_snap_is_a_one_way_off_on_every_kind() {
 }
 
 #[test]
+fn a_declared_time_scale_reads_back() {
+  // `timeScale` is tree state (the rate cascades to the subtree), written
+  // through RenderTree::set_time_scale, not apply_jsx; a declared one
+  // reads back whatever its value, an undeclared one emits nothing.
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  let mut tree = alloy::rendertree::RenderTree::new();
+  tree.create_node(1, Element::from_kind("view").expect("known kind"));
+  let scale = |tree: &alloy::rendertree::RenderTree| {
+    read_jsx(tree.try_node(1).expect("node")).into_iter().find(|(n, _)| *n == "timeScale").map(|(_, v)| v)
+  };
+  assert!(scale(&tree).is_none(), "undeclared emits nothing");
+  tree.set_time_scale(1, Some(1.0)).expect("scale");
+  assert!(matches!(scale(&tree), Some(ReadValue::Num(v)) if v == 1.0), "a declared 1 reads back");
+  tree.set_time_scale(1, Some(0.0)).expect("scale");
+  assert!(matches!(scale(&tree), Some(ReadValue::Num(v)) if v == 0.0));
+  tree.set_time_scale(1, None).expect("scale");
+  assert!(scale(&tree).is_none(), "null clears it");
+}
+
+#[test]
 fn texture_params_route_to_the_gpu_channel() {
   // Params are target state: the write goes straight to the GPU channel
   // (production: Context::set_target_params) and produces NO tree damage,

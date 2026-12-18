@@ -383,6 +383,17 @@ declare module "flux:rendertree" {
    */
   export function getLayoutBox(id: number): { x: number, y: number, width: number, height: number } | null
   /**
+   * The rate the node's native motion runs at: its `timeScale` property,
+   * else the nearest declaring ancestor's, else 1 (in a removed subtree on
+   * its way out, the rate of the live parent it leaves from). What JS
+   * motion in the subtree multiplies its own frame step by. Null for an id
+   * that is not (or no longer) in the tree. `timeScale` itself is written
+   * with setProperty: a number >= 0 or null; anything else throws a
+   * TypeError (`<view>: timeScale must be a finite number >= 0, or null;
+   * got <v>`).
+   */
+  export function timeRate(id: number): number | null
+  /**
    * The texture id of a snapshot repaint boundary's retained rasterization
    * (its subtree's pixels at display scale, premultiplied, top-left origin,
    * cropped to the layout box). Allocated on the first call and stable for

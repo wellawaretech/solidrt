@@ -323,6 +323,17 @@ export function getBoundingBox(node: { id: number }): BoundingBox | null {
 }
 
 /**
+ * The rate this element's native motion runs at: its `timeScale`, else the
+ * nearest declaring ancestor's, else 1 (0 is frozen). Multiply the step of
+ * your own motion in the subtree (`onFrame` logic, a JS tween) by it, so
+ * it pauses and slows with the transitions around it. `null` once the
+ * element is gone. A snapshot read, not reactive: read it where you step.
+ */
+export function timeRate(node: { id: number }): number | null {
+  return tree.timeRate(node.id)
+}
+
+/**
  * Like getBoundingBox, but always window-relative (getBoundingClientRect
  * semantics), the frame pointer event clientX/clientY are reported in.
  */

@@ -59,25 +59,28 @@ event (sol:events, carrying the CORE node id `_node`) stays for
 flux:spatial consumers.
 
 PAUSE and time scale are a node declaration too: `setTimeScale(node,
-scale)` / the `timeScale` prop sets the rate the native motion under the
-node runs at - transitions with their delays, enters, exits and stagger
-slots, morph weight tracks, and the clip players of the models under it
-(a mixer's players are clocked on their model's node, so this is Three's
-`mixer.timeScale` as well). 0 freezes, 1 is app time, 0.5 is slow
-motion; `scene.setTimeScale` / `<Scene timeScale>` declares it on
-`scene.root`, the whole-world pause. The NEAREST declaring ancestor
-wins, never a product (Godot's process_mode shape): a world at 0 with a
-`<Group timeScale={1}>` inside keeps that group running - the spinning
-preview on a pause screen, which a product could not express. A frozen
-scene asks for no frames (the loop idles; the write that resumes it
-brings the frame), writes while frozen behave as always (undeclared
-components snap, declared ones retarget and wait), a `destroy` with an
-`exit` stays a ghost until its time moves again (a scene `dispose`
-still cuts it short), and a node created frozen sits at its `from`. The
-scale covers the CORE's motion only: your own `onFrame` logic, timers,
-video and audio stay on app time - gate them yourself, multiplying your
-step by `timeRate(node)` / `scene.timeRate()`, the effective rate read.
-The dev clock (`/clock?scale=`) scales app time underneath all of this.
+scale)` / the `timeScale` prop (`scene.setTimeScale` / `<Scene
+timeScale>` on `scene.root`, the whole-world pause) pauses or slows the
+native motion of a subtree: transitions with their delays, enters
+(`from`), exits, `stagger` slots, morph weight tracks and the clip
+players of the models under it (a mixer's players are clocked on their
+model's node, so this is Three's `mixer.timeScale` as well). 0 freezes,
+1 is app time, other values are slow or fast motion; `null` (or no
+prop) declares nothing. The nearest declaring ancestor wins, never a
+product (Godot's process_mode shape): in a frozen world a `<Group
+timeScale={1}>` keeps running - the spinning preview on a pause screen -
+and a node's own transitions follow its own declaration. A frozen
+subtree asks for no frames (`settle` resolves); the write that resumes
+it brings the frame. Writes while frozen behave as always: undeclared
+components snap, declared ones retarget and wait, and a node created
+frozen sits at its `from`. A destroyed subtree leaves at the rate of the
+tree it leaves from: it waits under a frozen ancestor (a scene `dispose`
+still cuts it short), and destroying the frozen node itself never
+strands it. A negative, NaN or infinite scale throws a TypeError. Not
+covered: your own `onFrame` logic, timers, video and audio - multiply
+your step by `timeRate(node)` / `scene.timeRate()`, the effective rate
+(null outside a scene and after `dispose`). The dev clock
+(`/clock?scale=`) scales app time underneath.
 
 ## Animation
 

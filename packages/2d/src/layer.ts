@@ -45,6 +45,7 @@ import { getOwner, onBeforeRender, onCleanup, runWithOwner } from "@solidrt/core
 import type { PointerEvent as ElementPointerEvent, WheelEvent as ElementWheelEvent } from "@solidrt/core"
 import { checkScreenSize, createBuffer, createRecordStream, destroyBuffer, screenSizeScale } from "@solidrt/core/gpu"
 import type { BufferId, RecordStream, ShaderParams, TextureId } from "@solidrt/core/gpu"
+import { checkTimeScale } from "@solidrt/core/internal"
 import * as spatial from "flux:spatial"
 import type {
   Impact as CoreImpact,
@@ -547,8 +548,9 @@ export type SpriteLayerOptions = {
   stagger?: number
   /** The rate the layer's native motion runs at (setTimeScale at
    * creation): 0 freezes every sprite and group transition, 1 is app
-   * time; a group declaring its own wins for what is under it. */
-  timeScale?: number
+   * time; a group declaring its own wins for what is under it. Null or
+   * omitted declares nothing. */
+  timeScale?: number | null
   /** Skip the owner-scoped auto-dispose (see createSpriteLayer). */
   autoFree?: boolean
   /**
@@ -910,8 +912,9 @@ export type SpriteLayer = LayerBase & {
    * on app time unless given this layer as their `clock`, and the app's
    * own onFrame logic, which multiplies its step by `timeRate()`. */
   setTimeScale(scale: number | null): void
-  /** The rate the layer's root runs at (setTimeScale); 1 after dispose. */
-  timeRate(): number
+  /** The rate the layer's root runs at (setTimeScale); null after
+   * dispose, so a stale handle never lets JS motion run on unnoticed. */
+  timeRate(): number | null
   /** The core node every sprite and group of the layer sits under: what
    * scopes the layer's queries in the arena shared with 3d scenes. */
   _root: NodeId
@@ -1023,6 +1026,8 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     throw new Error(`createSpriteLayer: capacity must be a positive integer, got ${capacity}`)
   }
   let cellSize = cullCellSize("createSpriteLayer", opts?.cull, true)
+  // Refused before the root node exists, so a bad option leaks nothing.
+  checkTimeScale(opts?.timeScale, "createSpriteLayer")
   let label = opts?.label ?? "sprites"
   let tint = opts?.tint ?? [1, 1, 1, 1]
   checkTint("createSpriteLayer", tint)
@@ -1107,7 +1112,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
   let root = spatial.createNode(TRANSFORM, true)
   let filter: QueryFilter = { root }
   if (opts?.stagger !== undefined) spatial.setTransition(root, { stagger: opts.stagger })
-  if (opts?.timeScale !== undefined) spatial.setTimeScale(root, opts.timeScale)
+  if (opts?.timeScale != null) spatial.setTimeScale(root, opts.timeScale)
   // Refill the layer's one filter for a query: the root always, the
   // include-list as the sprites' nodes when given.
   let queryFilter = (opts: QueryOptions | undefined, site: string): void => {
@@ -1608,11 +1613,12 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       spatial.setTransition(root, ms === null ? null : { stagger: ms })
     },
     setTimeScale(scale) {
+      checkTimeScale(scale, "setTimeScale")
       if (disposed) return
       spatial.setTimeScale(root, scale)
     },
     timeRate() {
-      return disposed ? 1 : spatial.timeRate(root)
+      return disposed ? null : spatial.timeRate(root)
     },
     _schedule() {
       if (disposed || scheduled) return
@@ -1950,6 +1956,7 @@ export function setTransition(target: Sprite | SpriteGroup, transition: SpriteTr
  * with one live group inside it. Node layer only.
  */
 export function setTimeScale(target: Sprite | SpriteGroup, scale: number | null): void {
+  checkTimeScale(scale, "setTimeScale")
   if (target.layer === null) return
   if (target.node === null) throw new Error("setTimeScale: record sprites have no native motion")
   spatial.setTimeScale(target.node, scale)

@@ -173,7 +173,7 @@ one.
 | input reading | `PacedClock::input_at_ms`, `input_frame_ms` | the `timeStamp` of input events (pointer, wheel, key, pad state) |
 | stepped clock | frame / fps (lattice, `sol render` and `sol test`) | everything above, deterministically, when a headless host steps the frames |
 | audio sink | forge audio position | video streams with audio (master clock; the picture follows) |
-| node time | a spatial node's `timeScale` (alloy spatial, `set_time_scale`) | the native motion under that node: node transitions with their holds, enters, exits and stagger slots, weights tracks, the clip players clocked on it - at `rate` times the animation timeline's step |
+| element and node time | an element's `timeScale` (alloy rendertree, `RenderTree::set_time_scale`) or a spatial node's (alloy spatial, `set_time_scale`) | the native motion under that element or node: element transitions with their delays, enters, exits, stagger slots and layout slides; node transitions with their holds, enters, exits and stagger slots, weights tracks, the clip players clocked on it - at `rate` times the animation timeline's step |
 
 Rules that follow, each learned the hard way:
 
@@ -226,14 +226,23 @@ Rules that follow, each learned the hard way:
   app time since it was last advanced. So a target written before the
   first frame begins its full duration at the first frame that runs (the
   first stamp is time zero for everything that exists;
-  [transition-clock-startup-anchor]), and a node's `timeScale` is a factor
-  on that step rather than a second clock ([native-motion-time-scale]): a
-  subtree at 0 holds while the rest moves, the nearest declaring ancestor
-  wins (Godot's process_mode shape, never a product), a node changing rate
-  or parent just takes a different step next frame, and nothing is ever
-  rebased. The dev clock scales app time underneath; a node's rate
-  multiplies on top. A frozen track is not frame demand. The element
-  transitions share the track model and run at rate 1.
+  [transition-clock-startup-anchor]), and an element's or a node's
+  `timeScale` is a factor on that step rather than a second clock
+  ([native-motion-time-scale], [view-time-scale]): a subtree at 0 holds
+  while the rest moves, the nearest declaring ancestor wins (Godot's
+  process_mode shape, never a product), and an element or node changing
+  rate or parent just takes a different step next frame: no start time is
+  ever shifted. The dev clock scales app time underneath; the rate
+  multiplies on top. A frozen track is not frame demand. Both trees apply
+  the same factor, read from the animated element or node, and agree on
+  when a write takes effect: a scale takes effect from the latest stamp,
+  the step up to it at the old rate - from frame N's stamp when written in
+  frame N's JS, from the previous frame's when written between frames (a
+  tap's flush). The spatial arena gets this by advancing before the JS;
+  the render tree advances in `frame::draw`, after it, so a rate change
+  banks the old-rate time up to the stamp on the element's tracks and
+  holds (`Transitions::rebase`), and a resume never applies the frozen
+  span at once.
 
 ## Decisions
 
@@ -584,6 +593,7 @@ Open: listed above.
 [pacing-budget-samples-swap-throttle]: ../backlog/pacing-budget-samples-swap-throttle.md
 [transition-clock-startup-anchor]: ../done/transition-clock-startup-anchor.md
 [native-motion-time-scale]: ../done/native-motion-time-scale.md
+[view-time-scale]: ../done/view-time-scale.md
 [android-main-loop-rarely-sleeps]: ../backlog/android-main-loop-rarely-sleeps.md
 [android-frame-gpu-time-from-egl-timestamps]: ../done/android-frame-gpu-time-from-egl-timestamps.md
 [adaptive-present-fence-depth]: ../backlog/adaptive-present-fence-depth.md

@@ -140,6 +140,36 @@ pub(crate) const OPEN_POLL_MS: u64 = 16;
 #[derive(Clone, JsLifetime)]
 struct GuiState(#[qjs(skip_trace)] Rc<Gui>);
 
+/// A `timeScale` argument as the element tree's prop and the spatial
+/// arena's `setTimeScale` both take it: null or undefined declares nothing,
+/// a number passes alloy's one range check (`check_time_scale`). Anything
+/// else, and a number out of range, throws a TypeError prefixed with the
+/// `site`, so every package refuses with the same words.
+pub(crate) fn time_scale_arg(ctx: &Ctx<'_>, value: &rquickjs::Value<'_>, site: &str) -> rquickjs::Result<Option<f64>> {
+  if value.is_null() || value.is_undefined() {
+    return Ok(None);
+  }
+  let checked = match value.as_number() {
+    Some(scale) => alloy::motion::check_time_scale(scale),
+    None => {
+      // Named the way a script names it (`typeof`, a string quoted, a
+      // boolean as its value), so the 2d and 3d checks in JS read the same.
+      use rquickjs::Type;
+      let shown = match value.type_of() {
+        Type::String => format!("\"{}\"", value.as_string().and_then(|s| s.to_string().ok()).unwrap_or_default()),
+        Type::Bool => value.as_bool().unwrap_or_default().to_string(),
+        Type::Symbol => "symbol".to_string(),
+        Type::BigInt => "bigint".to_string(),
+        Type::Function | Type::Constructor => "function".to_string(),
+        Type::Array => "array".to_string(),
+        _ => "object".to_string(),
+      };
+      Err(format!("{}; got {shown}", alloy::motion::TIME_SCALE_RULE))
+    }
+  };
+  checked.map(Some).map_err(|msg| rquickjs::Exception::throw_type(ctx, &format!("{site}: {msg}")))
+}
+
 pub(crate) fn gui(ctx: &Ctx<'_>) -> Rc<Gui> {
   ctx.userdata::<GuiState>().expect("gui state userdata").0.clone()
 }

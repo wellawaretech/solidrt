@@ -560,9 +560,24 @@ pub struct Element {
   // down the paint walk; a write is Paint damage, and the boundary caches
   // below notice the change themselves (boundary.rs).
   pub pixel_snap_off: bool,
+  // `timeScale`: the rate the native motion of this subtree runs at, when
+  // the element declares one (RenderTree::set_time_scale); down to the next
+  // declaring element.
+  pub(crate) time_scale: Option<f64>,
+  // The rate this element's tracks and held writes run at: its own
+  // declaration, else the nearest declaring ancestor's, else 1; in a
+  // removed subtree the rate of the live parent it leaves from. Kept
+  // current by the tree on every declaration and parent change
+  // (tree/transitions.rs update_rates). Never defaulted: 0 freezes.
+  pub(crate) rate: f64,
 }
 
 impl Element {
+  /// The time scale this element declares (`timeScale`), None without one.
+  pub fn time_scale(&self) -> Option<f64> {
+    self.time_scale
+  }
+
   pub fn with_layout(kind: ElementKind, style: Style) -> Self {
     Self {
       kind,
@@ -586,6 +601,8 @@ impl Element {
       lifecycle: Lifecycle::default(),
       label: None,
       pixel_snap_off: false,
+      time_scale: None,
+      rate: 1.0,
     }
   }
 
@@ -618,6 +635,8 @@ impl Element {
       lifecycle: Lifecycle::default(),
       label: None,
       pixel_snap_off: false,
+      time_scale: None,
+      rate: 1.0,
     }
   }
 

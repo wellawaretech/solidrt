@@ -2,13 +2,15 @@
 // setTimeScale) pinned against a running scene: a frozen scene holds a
 // transition where it is, asks for no frames (so `settle` resolves under
 // it) and resumes from the same place; a group declaring its own rate keeps
-// running inside the frozen scene; half rate covers half the distance. The
-// scene is GPU state, so this is an app test, and frames are stepped so the
-// read is at a known app time.
+// running inside the frozen scene; half rate covers half the distance; a
+// value that is no rate throws a TypeError; a removed frozen group never
+// strands its exit. The scene is GPU state, so this is an app test, and
+// frames are stepped so the read is at a known app time.
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
-import { add, createGroup, createScene, getTransform, remove, setTimeScale, setTransform, setTransition, timeRate } from "../src/index.ts"
+import { add, createGroup, createScene, destroy, getTransform, remove, setTimeScale, setTransform, setTransition, timeRate } from "../src/index.ts"
+import { afterFree } from "../src/node.ts"
 import type { SceneNode } from "../src/index.ts"
 import type { Scene } from "../src/scene.ts"
 
@@ -98,4 +100,56 @@ test("a rate scales every step, and the declaration survives a scene re-enter", 
   expect(timeRate(node)).toBe(null)
   add(scene.root, node)
   expect(timeRate(node)).toBe(0.5)
+})
+
+test("a value that is no rate throws a TypeError, inside a scene and out, and stores nothing", async app => {
+  let scene = await mounted(app)
+  let outside = createGroup()
+  for (let bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, "fast" as unknown as number]) {
+    expect(() => setTimeScale(outside, bad)).toThrow(TypeError)
+  }
+  expect(() => setTimeScale(outside, -1)).toThrow("setTimeScale: timeScale must be a finite number >= 0, or null; got -1")
+  // Nothing was stored: in the scene it runs at the scene's rate.
+  add(scene.root, outside)
+  expect(timeRate(outside)).toBe(1)
+  setTimeScale(outside, 0.5)
+  expect(() => setTimeScale(outside, Number.NaN)).toThrow(TypeError)
+  expect(timeRate(outside)).toBe(0.5)
+  expect(() => scene.setTimeScale(-1)).toThrow(TypeError)
+  expect(scene.timeRate()).toBe(1)
+})
+
+test("a null option declares nothing, and a disposed scene answers null", async app => {
+  let scene!: Scene
+  await app.mount(() => {
+    scene = createScene(SIZE, SIZE, { label: "time-scale-null", timeScale: null })
+    return <texture src={scene.texture} width={SIZE} height={SIZE} />
+  })
+  expect(scene.timeRate()).toBe(1)
+  scene.dispose()
+  expect(scene.timeRate()).toBe(null)
+  // Refused all the same once there is nothing to set it on, and as an
+  // option before anything is built.
+  expect(() => scene.setTimeScale(-1)).toThrow(TypeError)
+  expect(() => createScene(SIZE, SIZE, { label: "time-scale-bad", timeScale: -1 })).toThrow(
+    "createScene: timeScale must be a finite number >= 0, or null; got -1",
+  )
+  let gone = createGroup()
+  destroy(gone)
+  expect(() => setTimeScale(gone, true as unknown as number)).toThrow("got true")
+})
+
+test("a removed frozen group with an exit leaves at its parent's rate", async app => {
+  let scene = await mounted(app)
+  let node = createGroup()
+  add(scene.root, node)
+  setTransform(node, { position: [TARGET_X, 0, 0] })
+  setTransition(node, { position: { duration: DURATION / 4, curve: "linear", exit: [0, 0, 0] } })
+  setTimeScale(node, 0)
+  await app.frame()
+  destroy(node)
+  let freed = false
+  expect(afterFree(node, () => (freed = true))).toBe(true)
+  await app.advance(DURATION / 2)
+  expect(freed).toBe(true)
 })

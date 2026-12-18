@@ -11,6 +11,7 @@ import type { NodeId, NodeMotionSpec, NodeTransition, OccluderShape } from "flux
 import type { Listener } from "@solidrt/core/audio"
 import { on } from "sol:events"
 import { createMutableTexture, destroyTexture } from "@solidrt/core/gpu"
+import { checkTimeScale } from "@solidrt/core/internal"
 import type { ShaderParams, TextureId } from "@solidrt/core/gpu"
 import type { PointerEvent as ElementPointerEvent, WheelEvent as ElementWheelEvent } from "@solidrt/core"
 // The scene's lookAt() aims a node; math's builds a camera's view matrix -
@@ -873,15 +874,16 @@ export function setTransition(node: SceneNode, transition: NodeTransition | stri
  * `scene.setTimeScale` / `<Scene timeScale>` declare it on `scene.root`.
  */
 export function setTimeScale(node: SceneNode, scale: number | null): void {
+  checkTimeScale(scale, "setTimeScale")
   if (node._destroyed) return
-  node._timeScale = scale
-  if (node._node !== null) spatial.setTimeScale(node._node, scale)
+  node._timeScale = scale ?? null
+  if (node._node !== null) spatial.setTimeScale(node._node, node._timeScale)
 }
 
 /**
  * The rate the node's motion runs at (setTimeScale): its own scale, else
  * the nearest declaring ancestor's, else 1. Null outside a scene, where
- * nothing runs and no ancestry resolves.
+ * nothing runs and no ancestry resolves, and for a destroyed node.
  */
 export function timeRate(node: SceneNode): number | null {
   if (node._node === null) return null

@@ -3654,6 +3654,12 @@ Finished, kept for the reasoning.
   deadline, standing demand held by alloy, close that never joins on either
   player, and the JS tick deleted. Presentation stays at the UI's cadence; a
   shared surface is a shared clock.
+- **[One time scale for native motion, views and d-* elements included](done/view-time-scale.md)** [2026-12-17]
+  Spatial nodes (3d, 2d sprites) can pause or slow their native motion with a
+  time scale, but views and d-* elements cannot - their transitions, delays,
+  enters, exits, stagger and layout slides always run at rate 1; add the same
+  timeScale to the render tree and make the surface one model across core, 2d
+  and 3d, changing the spatial side where that is what consistency needs.
 - **[A JS-bound app under VsyncLocked gets two frame signals per present](done/vsync-locked-js-bound-double-signal.md)** [2026-09-21]
   When the JS thread builds a frame for longer than the fallback deadline
   (~1.6 periods), FrameRelease gives the in-flight window up, idle Ticks

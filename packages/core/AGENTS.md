@@ -755,6 +755,24 @@ moves core's peerDependencies and the scaffold's pins
   declare it on every level that should glide; `layout: true` borrows the
   `all` motion, and `all` alone never slides. See
   examples/layout-slide.tsx.
+  `timeScale` pauses or slows the native motion of a subtree: transitions
+  with their delays, enters (`from`), exits, `stagger` slots and `layout`
+  slides. 0 freezes, 1 is app time, other values are slow or fast motion;
+  `null` (or no prop) declares nothing. The nearest declaring ancestor
+  wins, never a product: in a frozen panel a child with `timeScale={1}`
+  keeps running, and an element's own transitions follow its own
+  declaration. A frozen subtree asks for no frames (`settle` resolves); the
+  write that resumes it brings the frame. Writes while frozen behave as
+  always: undeclared properties snap, declared ones retarget and wait, an
+  element mounted frozen sits at its `from`, and a frozen element is at
+  rest for pixel snapping. A removed subtree leaves at the rate of the tree
+  it leaves from: it waits under a frozen ancestor, and removing the frozen
+  element itself never strands it. A negative, NaN or infinite scale
+  throws a TypeError. Not covered: your own `onFrame` logic, timers, video
+  and audio - multiply your step by `timeRate(ref)`, the effective rate
+  (null once the element is gone). The dev clock (`/clock?scale=`) scales
+  app time underneath. Put the scale on the part that plays the sequence,
+  not on a screen of controls: a switch or button under it freezes too.
   Pixel snapping and motion: boxes, text and movements are rounded to
   whole device pixels where they are drawn, so static UI is crisp. A
   RUNNING transition that moves an element (x, y, scale, rotate, origin,

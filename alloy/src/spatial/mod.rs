@@ -992,8 +992,9 @@ struct Node {
   /// the rate of its subtree down to the next declaring node.
   time_scale: Option<f64>,
   /// The rate the node's motion runs at: its own declaration, else the
-  /// nearest declaring ancestor's, else 1. Kept current by
-  /// `inherit_rate` on every declaration and parent change.
+  /// nearest declaring ancestor's, else 1; a leaving node's own
+  /// declaration does not count. Kept current by `inherit_rate` on every
+  /// declaration, parent change and exit.
   rate: f64,
   /// One per target.
   sinks: Vec<BoundSink>,
@@ -1434,6 +1435,7 @@ impl Spatial {
     if has_exit && self.stagger_group_of(i).is_some() {
       self.transitions.staggered_exits.push((id, now));
       self.nodes[i as usize].leaving = true;
+      self.inherit_rate(i);
       return Ok(true);
     }
     let started = self.start_exit_tracks(i, now, 0.0);
@@ -1443,6 +1445,7 @@ impl Spatial {
       return Ok(false);
     }
     self.nodes[i as usize].leaving = true;
+    self.inherit_rate(i);
     Ok(true)
   }
 
@@ -3944,15 +3947,15 @@ impl Spatial {
   /// and a node inside it declaring 1 keeps running (a preview spinning on
   /// a pause screen). Takes effect at the next advance; a frozen subtree
   /// is not frame demand, so the caller requests the frame that resumes
+  /// it. A leaving node ignores its own declaration: it leaves at the rate
+  /// of the parent it leaves from, so removing a frozen node never strands
   /// it. Returns whether the node's effective rate changed. Negative and
-  /// non-finite scales are refused (reverse playback is a player's
-  /// `speed`).
+  /// non-finite scales are refused with nothing stored
+  /// (`check_time_scale`; reverse playback is a player's `speed`).
   pub fn set_time_scale(&mut self, id: NodeId, scale: Option<f64>) -> Result<bool, String> {
     let i = self.resolve(id)?;
     if let Some(s) = scale {
-      if !s.is_finite() || s < 0.0 {
-        return Err(format!("time scale must be a finite number >= 0, got {s}"));
-      }
+      crate::motion::check_time_scale(s)?;
     }
     self.nodes[i as usize].time_scale = scale;
     Ok(self.inherit_rate(i))
@@ -3966,15 +3969,18 @@ impl Spatial {
 
   /// Recompute `rate` for node `i` from its own declaration and its
   /// parent, and carry it down to every descendant up to the next
-  /// declaring node. Called where the inputs change: a declaration, a
-  /// parent change, a free that orphans children. Returns whether `i`'s
-  /// rate changed.
+  /// declaring node that is not leaving (a leaving node's declaration does
+  /// not count). Called where the inputs change: a declaration, a parent
+  /// change, a free that orphans children, a node starting to leave.
+  /// Returns whether `i`'s rate changed.
   fn inherit_rate(&mut self, i: u32) -> bool {
     let inherited = match self.nodes[i as usize].parent {
       Some(p) => self.nodes[p as usize].rate,
       None => 1.0,
     };
-    let rate = self.nodes[i as usize].time_scale.unwrap_or(inherited);
+    let n = &self.nodes[i as usize];
+    let own = if n.leaving { None } else { n.time_scale };
+    let rate = own.unwrap_or(inherited);
     if self.nodes[i as usize].rate == rate {
       return false;
     }
@@ -3982,7 +3988,7 @@ impl Spatial {
     let mut stack: Vec<u32> = self.nodes[i as usize].children.clone();
     while let Some(c) = stack.pop() {
       let n = &mut self.nodes[c as usize];
-      if n.time_scale.is_some() {
+      if n.time_scale.is_some() && !n.leaving {
         continue;
       }
       n.rate = rate;

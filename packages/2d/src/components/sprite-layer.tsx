@@ -209,7 +209,7 @@ export let SpriteLayer: ParentComponent<SpriteLayerProps> = props => {
       orderBy: props.orderBy,
       cull: props.cull,
       stagger: props.stagger,
-      timeScale: props.timeScale ?? undefined,
+      timeScale: props.timeScale,
       label: props.label,
     })
   })

@@ -349,6 +349,7 @@ impl ModuleDef for RenderTreeModule {
     decl.declare("getBoundingBox")?;
     decl.declare("getBoundingBoxViewport")?;
     decl.declare("getLayoutBox")?;
+    decl.declare("timeRate")?;
     decl.declare("snapshotTexture")?;
     decl.declare("parseColor")?;
     decl.declare("mixColors")?;
@@ -380,6 +381,7 @@ impl ModuleDef for RenderTreeModule {
     exports.export("getBoundingBox", Function::new(ctx.clone(), get_bounding_box)?)?;
     exports.export("getBoundingBoxViewport", Function::new(ctx.clone(), get_bounding_box_viewport)?)?;
     exports.export("getLayoutBox", Function::new(ctx.clone(), get_layout_box)?)?;
+    exports.export("timeRate", Function::new(ctx.clone(), time_rate)?)?;
     exports.export("snapshotTexture", Function::new(ctx.clone(), snapshot_texture)?)?;
     exports.export("parseColor", Function::new(ctx.clone(), parse_color)?)?;
     exports.export("mixColors", Function::new(ctx.clone(), mix_colors)?)?;
@@ -439,6 +441,9 @@ fn insert_node(ctx: Ctx<'_>, parent_id: u64, node_id: u64, anchor_id: OptArg<u64
 fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) -> rquickjs::Result<()> {
   SETPROP_COUNT.with(|c| c.set(c.get() + 1));
   let s = state(&ctx);
+  if property == "timeScale" {
+    return set_time_scale(&ctx, node_id, &value);
+  }
   // Native transitions: a numeric write to an animatable property on
   // an element declaring a transition for it becomes a track target
   // (Rust interpolates from the next frame on) instead of a snap. A
@@ -501,6 +506,38 @@ fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) 
     .map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
   Ok(())
+}
+
+// `timeScale`: the rate of the native motion in the element's subtree
+// (RenderTree::set_time_scale). A value that is no rate throws a TypeError
+// named for the element; an unknown node stays a plain Error. A changed rate
+// requests the frame that resumes (or freezes) the subtree's motion.
+fn set_time_scale(ctx: &Ctx<'_>, node_id: u64, value: &Value<'_>) -> rquickjs::Result<()> {
+  let s = state(ctx);
+  let site = match s.tree.borrow().try_node(node_id) {
+    Some(el) if el.has_layout() || matches!(el.kind, alloy::rendertree::ElementKind::Span(_)) => {
+      format!("<{}>", el.kind.name())
+    }
+    Some(el) => format!("<d-{}>", el.kind.name()),
+    None => return Err(rquickjs::Exception::throw_message(ctx, &format!("Node {node_id} not found"))),
+  };
+  let scale = super::time_scale_arg(ctx, value, &site)?;
+  let changed =
+    s.tree.borrow_mut().set_time_scale(node_id, scale).map_err(|msg| rquickjs::Exception::throw_message(ctx, &msg))?;
+  if changed {
+    s.gui.platform.request_frame();
+  }
+  Ok(())
+}
+
+/// The rate the element's native motion runs at (`timeScale`, inherited),
+/// null (not undefined, which an Option would give) for a node the tree
+/// does not hold.
+fn time_rate(ctx: Ctx<'_>, id: u64) -> Value<'_> {
+  match state(&ctx).tree.borrow().time_rate(id) {
+    Some(rate) => Value::new_number(ctx.clone(), rate),
+    None => Value::new_null(ctx.clone()),
+  }
 }
 
 // Pure dispatch metadata (which pointer deliveries the node's handlers

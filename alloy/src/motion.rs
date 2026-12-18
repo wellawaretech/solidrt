@@ -215,10 +215,32 @@ impl TrackStart {
 }
 
 /// The step a track or hold takes at an advance: the app time since it
-/// was last advanced (`since_ms`, moved to `now_ms`), on its own time -
-/// `rate` 1 for the element tree, a node's rate in the spatial arena.
-pub fn scaled_step(since_ms: &mut f64, now_ms: f64, rate: f32) -> f64 {
-  let dt = (now_ms - *since_ms).max(0.0) * rate as f64;
+/// was last advanced (`since_ms`, moved to `now_ms`), on its own time - the
+/// rate of the element or node it animates (`check_time_scale`: 0 freezes,
+/// 1 is app time).
+pub fn scaled_step(since_ms: &mut f64, now_ms: f64, rate: f64) -> f64 {
+  let dt = (now_ms - *since_ms).max(0.0) * rate;
   *since_ms = now_ms;
   dt
+}
+
+/// What a declared time scale must be, in the words every refusal uses
+/// (`check_time_scale`, and a binding refusing a value that is no number).
+pub const TIME_SCALE_RULE: &str = "timeScale must be a finite number >= 0, or null";
+
+/// The one range check for a declared time scale, shared by the element
+/// tree and the spatial arena so every package refuses the same values
+/// with the same words: a finite number at least 0 (0 freezes, 1 is app
+/// time). Reverse playback is a player's `speed`, never a time scale. The
+/// refused value is printed the way a script spells it (`Infinity`).
+pub fn check_time_scale(scale: f64) -> Result<f64, String> {
+  if scale.is_finite() && scale >= 0.0 {
+    return Ok(scale);
+  }
+  let shown = match scale {
+    f64::INFINITY => "Infinity".to_string(),
+    f64::NEG_INFINITY => "-Infinity".to_string(),
+    other => other.to_string(),
+  };
+  Err(format!("{TIME_SCALE_RULE}; got {shown}"))
 }

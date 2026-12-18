@@ -3,6 +3,7 @@ use crate::motion::{scaled_step, spring_step, TrackStart};
 use crate::renderer::{Color, Point, Rect, Size};
 use crate::rendertree::{Damage, Element, ElementKind, OriginCoord, ShadowState};
 use std::cell::Cell;
+use std::collections::HashMap;
 
 pub use crate::motion::{Curve, TransitionSpec};
 
@@ -267,8 +268,9 @@ pub struct Lifecycle {
 /// an older target keeps going and may settle (and fire its end event)
 /// naturally. A newer write for the pair replaces the hold; a snap write
 /// drops it. `remaining_ms` is what is left of the hold, `since_ms` the
-/// stamp it was last counted down to (the spatial arena's shape, which
-/// scales the count by a node's rate; the element tree runs at 1).
+/// stamp it was last counted down to; the count runs at the rate of the
+/// element it writes (`Element::rate`, the spatial arena's shape), so a
+/// frozen element's hold waits.
 #[derive(Clone, Copy, Debug)]
 pub struct PendingWrite {
   pub node: u64,
@@ -321,9 +323,9 @@ fn from_lanes(lanes: Lanes, kind: AnimKind) -> AnimValue {
 
 /// Interpolation state of one running track. Time lives on the track: a
 /// tween carries how far it has run, a spring integrates each step, so
-/// the stamp only says what app time it is and nothing is ever rebased
-/// (the spatial arena's model, where a node's rate scales the step; the
-/// element tree runs every track at 1).
+/// the stamp only says what app time it is and no start time is ever
+/// shifted: each step is the app time since, at the animated element's
+/// rate (`Element::rate`, the spatial arena's model).
 #[derive(Clone, Copy, Debug)]
 pub enum TrackState {
   Tween {
@@ -343,8 +345,13 @@ pub struct Track {
   pub spec: TransitionSpec,
   pub state: TrackState,
   // The stamp the track is advanced to: the step it takes at an advance
-  // is the app time since.
+  // is the app time since, at its element's rate.
   since_ms: f64,
+  // Motion time already owed to the track: the time up to the stamp at
+  // the old rate when its element's rate changed (`Transitions::rebase`),
+  // or the lead of a held write that came due late. The next advance steps
+  // it first, at any rate.
+  owed_ms: f64,
   to: Lanes,
   // What the lanes encode, for the write-back.
   kind: AnimKind,
@@ -366,12 +373,19 @@ impl Track {
     from_lanes(self.to, self.kind)
   }
 
-  /// Advance to `now_ms`: the track's step is the app time since it was
-  /// last advanced. Returns the value to write and whether the track
-  /// settled; a settled track reports the target exactly.
-  pub fn advance(&mut self, now_ms: f64) -> (AnimValue, bool) {
-    let dt_ms = scaled_step(&mut self.since_ms, now_ms, 1.0);
-    self.step(dt_ms)
+  /// Advance to `now_ms` at `rate`: the track's step is the app time since
+  /// it was last advanced, scaled, after any time a rate change banked.
+  /// Returns the value to write and whether the track settled; a settled
+  /// track reports the target exactly. None for a frozen track with
+  /// nothing banked: it moved its stamp and nothing else, so nothing is
+  /// written (a write would damage the element every frame something else
+  /// draws).
+  pub fn advance(&mut self, now_ms: f64, rate: f64) -> Option<(AnimValue, bool)> {
+    let dt_ms = std::mem::take(&mut self.owed_ms) + scaled_step(&mut self.since_ms, now_ms, rate);
+    if rate == 0.0 && dt_ms == 0.0 {
+      return None;
+    }
+    Some(self.step(dt_ms))
   }
 
   /// Step the motion by `dt_ms` (see `advance`).
@@ -460,9 +474,39 @@ impl Transitions {
   }
 
   /// A node a transition is running on (or waiting out its delay), for
-  /// whoever reports why the tree still wants frames.
-  pub fn running_node(&self) -> Option<u64> {
-    self.tracks.first().map(|track| track.node).or_else(|| self.pending.first().map(|write| write.node))
+  /// whoever reports why the tree still wants frames. A frozen one is not
+  /// running (`rate_of`: the element's rate, None for a gone node).
+  pub fn running_node(&self, rate_of: &dyn Fn(u64) -> Option<f64>) -> Option<u64> {
+    let moving = |node: u64| rate_of(node).is_some_and(|rate| rate > 0.0);
+    let track = self.tracks.iter().map(|track| track.node).find(|&node| moving(node));
+    track.or_else(|| self.pending.iter().map(|write| write.node).find(|&node| moving(node)))
+  }
+
+  /// Whether a track or held write runs on a node that is not frozen: the
+  /// frame demand. A frozen subtree waits without asking for frames; the
+  /// write that resumes it requests the frame.
+  pub fn demand(&self, rate_of: &dyn Fn(u64) -> Option<f64>) -> bool {
+    self.running_node(rate_of).is_some()
+  }
+
+  /// The rate of the nodes in `changed` (node to its old rate) moved at the
+  /// current stamp: their tracks bank the time up to it at the old rate,
+  /// and their holds count down to it, so a rate written in a frame's
+  /// script work governs from that frame's stamp on (the spatial arena,
+  /// which advances before the script work, does the same), and a resume
+  /// never applies the frozen span at once.
+  pub fn rebase(&mut self, changed: &HashMap<u64, f64>) {
+    let now = self.now_ms;
+    for t in &mut self.tracks {
+      if let Some(&old) = changed.get(&t.node) {
+        t.owed_ms += scaled_step(&mut t.since_ms, now, old);
+      }
+    }
+    for w in &mut self.pending {
+      if let Some(&old) = changed.get(&w.node) {
+        w.remaining_ms -= scaled_step(&mut w.since_ms, now, old);
+      }
+    }
   }
 
   /// The next stagger index for a lifecycle event under `group` this frame
@@ -515,12 +559,15 @@ impl Transitions {
     self.pending.retain(|w| !(w.node == node && w.prop == prop));
   }
 
-  /// Count the held writes down to `now_ms` and drain the ones that came
-  /// due, each with its lead: how far past its slot this advance landed.
-  pub fn take_due(&mut self, now_ms: f64) -> Vec<(PendingWrite, f64)> {
+  /// Count the held writes down to `now_ms`, each at its element's rate
+  /// (`rate_of`; a hold on a gone node is dropped), and drain the ones that
+  /// came due, each with its lead: how far past its slot this advance
+  /// landed, on the element's time.
+  pub fn take_due(&mut self, now_ms: f64, rate_of: &dyn Fn(u64) -> Option<f64>) -> Vec<(PendingWrite, f64)> {
     let mut due = Vec::new();
     self.pending.retain_mut(|w| {
-      w.remaining_ms -= scaled_step(&mut w.since_ms, now_ms, 1.0);
+      let Some(rate) = rate_of(w.node) else { return false };
+      w.remaining_ms -= scaled_step(&mut w.since_ms, now_ms, rate);
       if w.remaining_ms <= 0.0 {
         due.push((*w, -w.remaining_ms));
         false
@@ -557,9 +604,9 @@ impl Transitions {
         TransitionSpec::Spring { .. } => TrackState::Spring { pos: cur, vel: Lanes::default() },
       };
       t.since_ms = start.since_ms;
-      if start.lead_ms > 0.0 {
-        t.step(start.lead_ms);
-      }
+      // The lead is motion time already owed: the next advance steps it
+      // and writes the value, at any rate.
+      t.owed_ms = start.lead_ms.max(0.0);
     };
     if let Some(t) = self.tracks.iter_mut().find(|t| t.node == node && t.prop == prop) {
       t.to = to;
@@ -580,6 +627,7 @@ impl Transitions {
       spec,
       state: TrackState::Spring { pos: cur, vel: Lanes::default() },
       since_ms: start.since_ms,
+      owed_ms: 0.0,
       to,
       kind,
       eps: eps_for(cur, to),
@@ -636,11 +684,12 @@ impl Transitions {
 
   /// Take the track list for an advance pass (tree.rs), leaving the clock in
   /// place. Returns the tracks and the longest stretch any of them has yet
-  /// to cover up to the clock - zero when every track is already at it
-  /// (all started this very frame), so the pass can skip the walk.
+  /// to cover up to the clock, banked time included - zero when every
+  /// track is already at it (all started this very frame), so the pass can
+  /// skip the walk.
   pub fn begin_advance(&mut self) -> (Vec<Track>, f64) {
     let now = self.now_ms;
-    let dt = self.tracks.iter().map(|t| now - t.since_ms).fold(0.0, f64::max);
+    let dt = self.tracks.iter().map(|t| now - t.since_ms + t.owed_ms).fold(0.0, f64::max);
     (std::mem::take(&mut self.tracks), dt)
   }
 

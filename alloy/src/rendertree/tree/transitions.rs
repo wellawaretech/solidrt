@@ -5,7 +5,7 @@
 //! map and damage application this drives live in the parent module.
 
 use super::RenderTree;
-use crate::motion::TrackStart;
+use crate::motion::{check_time_scale, TrackStart};
 use crate::rendertree::transitions::{AnimValue, PendingWrite};
 use crate::rendertree::{AnimProp, Damage, ElementKind, Endpoint, Rect, Size, Slide, Vector};
 use std::collections::HashMap;
@@ -36,6 +36,27 @@ const MOTION_PROPS: [AnimProp; 12] = [
   AnimProp::OriginY,
   AnimProp::Perspective,
   AnimProp::Layout,
+];
+
+// The properties whose running track the paint walk reads as motion: the
+// box moving (`MOTION_PROPS`, the scale props among them: the raster
+// density follows the end of a zoom) and the stroke width (not floored to
+// device pixels). A frozen track is at rest for all three, so an element
+// carrying one is repainted when its rate goes to 0 or leaves it.
+const PAINT_MOTION_PROPS: [AnimProp; 13] = [
+  AnimProp::X,
+  AnimProp::Y,
+  AnimProp::Scale,
+  AnimProp::ScaleX,
+  AnimProp::ScaleY,
+  AnimProp::Rotate,
+  AnimProp::RotateX,
+  AnimProp::RotateY,
+  AnimProp::OriginX,
+  AnimProp::OriginY,
+  AnimProp::Perspective,
+  AnimProp::Layout,
+  AnimProp::StrokeWidth,
 ];
 
 impl RenderTree {
@@ -172,6 +193,9 @@ impl RenderTree {
       if let Some(el) = self.nodes.get_mut(&node_id) {
         el.lifecycle.exiting = true;
       }
+      // Leaving: the subtree's own declarations stop counting, it runs at
+      // the rate of the parent it leaves from.
+      self.update_rates(node_id, true);
       self.pop_from_layout(parent_id, node_id);
     }
     started
@@ -242,9 +266,9 @@ impl RenderTree {
   /// travelling with the subtree, and one it removed but kept is unlinked
   /// (`release_removed`). A member moved out of a root leaves the root's
   /// gate to the next advance, which frees the root if that was its last
-  /// running exit.
-  pub(super) fn abandon_exit(&mut self, node_id: u64) {
-    let Some(root) = self.exit_root_of(node_id) else { return };
+  /// running exit. Returns whether the node was on its way out.
+  pub(super) fn abandon_exit(&mut self, node_id: u64) -> bool {
+    let Some(root) = self.exit_root_of(node_id) else { return false };
     let members = self.subtree(node_id, true);
     for &id in &members {
       let props = self.exit_props(id);
@@ -259,6 +283,7 @@ impl RenderTree {
     if root != node_id {
       self.transitions.exit_checks.push(root);
     }
+    true
   }
 
   /// The cascade under `root` resolved (its settle, or the abandon of a
@@ -289,7 +314,7 @@ impl RenderTree {
       let mut unseen = false;
       if let Some(parent_id) = parent {
         if self.nodes.contains_key(&parent_id) {
-          unseen = self.detach_node_now(parent_id, id);
+          unseen = self.detach_node_now(parent_id, id, true);
         }
       }
       if doomed {
@@ -317,6 +342,7 @@ impl RenderTree {
       el.lifecycle.removed = false;
       el.parent = None;
     }
+    self.update_rates(node_id, true);
     self.release_removed(node_id, true);
   }
 
@@ -340,7 +366,7 @@ impl RenderTree {
     let mut unseen = false;
     if let Some(parent_id) = parent {
       if self.nodes.contains_key(&parent_id) {
-        unseen = self.detach_node_now(parent_id, node_id);
+        unseen = self.detach_node_now(parent_id, node_id, true);
       }
     }
     if doomed {
@@ -352,9 +378,92 @@ impl RenderTree {
     outer
   }
 
-  /// `edit` for writes decoded from untrusted input (the FFI property path):
-  /// on Err nothing is invalidated and the error returns to the caller to
-  /// surface as a script error instead of a process abort.
+  /// Declare (or with None clear) the element's time scale: the rate the
+  /// native motion of its subtree runs at - transitions with their delays,
+  /// enters, exits, stagger slots and layout slides. 0 freezes, 1 is app
+  /// time, other values are slow or fast motion. The nearest declaring
+  /// ancestor wins, never a product: a child declaring 1 keeps running in
+  /// a frozen parent, and an element's own tracks follow its own
+  /// declaration. A removed subtree ignores its own declarations and
+  /// leaves at its live parent's rate. The new rate governs from the
+  /// current stamp: the motion up to it ran at the old one
+  /// (`Transitions::rebase`). A frozen track is no frame demand; the caller
+  /// requests the frame that resumes one. Returns whether the element's
+  /// rate changed. Errs for an unknown node, and for a negative or
+  /// non-finite scale (`check_time_scale`) with nothing stored.
+  pub fn set_time_scale(&mut self, id: u64, scale: Option<f64>) -> Result<bool, String> {
+    self.known(id)?;
+    if let Some(scale) = scale {
+      check_time_scale(scale)?;
+    }
+    self.node_mut(id).time_scale = scale;
+    Ok(self.update_rates(id, false))
+  }
+
+  /// The rate the element's motion runs at (see `set_time_scale`): its own
+  /// declaration, else the nearest declaring ancestor's, else 1. None for a
+  /// node the tree does not hold.
+  pub fn time_rate(&self, id: u64) -> Option<f64> {
+    self.nodes.get(&id).map(|el| el.rate)
+  }
+
+  /// The rule for one element's rate, given its parent's: its own
+  /// declaration, unless it is in a removed subtree (under an exit root,
+  /// itself included), where only the live parent counts. The climb to
+  /// find the exit root runs for a declaring element only.
+  fn rate_for(&self, id: u64, parent_rate: f64) -> f64 {
+    match self.nodes.get(&id).and_then(|el| el.time_scale) {
+      Some(scale) if self.exit_root_of(id).is_none() => scale,
+      _ => parent_rate,
+    }
+  }
+
+  /// Recompute `id`'s rate from its declaration and its parent, and carry
+  /// it down: an eager propagation, so a track reads its rate in O(1) and
+  /// no frame of motion leaks after a pause. Called where an input
+  /// changes: a declaration, a parent change, a subtree starting or
+  /// ending its way out. `force` walks the whole subtree, for the changes
+  /// that flip whether its declarations count (leaving): a descendant's
+  /// rate may change where `id`'s does not. Otherwise the walk stops where
+  /// a rate holds, so a reorder or a move under a parent at the same rate
+  /// costs one compare. Every element whose rate moved has its motion
+  /// rebased at the current stamp, and one that froze or resumed with
+  /// motion running is repainted: the paint walk reads a frozen track as
+  /// at rest (rounding, stroke floor, raster density). Returns whether
+  /// `id`'s rate changed.
+  pub(super) fn update_rates(&mut self, id: u64, force: bool) -> bool {
+    let Some(el) = self.nodes.get(&id) else { return false };
+    let parent_rate = el.parent.and_then(|p| self.nodes.get(&p)).map_or(1.0, |p| p.rate);
+    if !force && self.rate_for(id, parent_rate) == el.rate {
+      return false;
+    }
+    let mut changed: HashMap<u64, f64> = HashMap::new();
+    let mut stack = vec![(id, parent_rate)];
+    while let Some((node, parent_rate)) = stack.pop() {
+      let rate = self.rate_for(node, parent_rate);
+      let Some(el) = self.nodes.get_mut(&node) else { continue };
+      if el.rate != rate {
+        changed.insert(node, el.rate);
+        el.rate = rate;
+      } else if !force {
+        continue;
+      }
+      stack.extend(el.children.iter().map(|&child| (child, rate)));
+    }
+    if changed.is_empty() {
+      return false;
+    }
+    let own = changed.contains_key(&id);
+    self.transitions.rebase(&changed);
+    for (&node, &old) in &changed {
+      let rate = self.nodes.get(&node).map_or(old, |el| el.rate);
+      if (old == 0.0) != (rate == 0.0) && self.transitions.any_track(node, &PAINT_MOTION_PROPS) {
+        self.apply_damage(node, Damage::Paint);
+      }
+    }
+    own
+  }
+
   /// Stamp the animation clock: the app-timeline time (ms) of the frame
   /// about to run, set by the embedder before the frame's script work so
   /// writes (track starts) and the advance agree on time. The paced clock's
@@ -579,27 +688,34 @@ impl RenderTree {
   /// a delay.
   pub fn unrounded(&self, node_id: u64) -> bool {
     let Some(el) = self.nodes.get(&node_id) else { return false };
-    el.pixel_snap_off || self.transitions.any_track(node_id, &MOTION_PROPS)
+    el.pixel_snap_off || (el.rate > 0.0 && self.transitions.any_track(node_id, &MOTION_PROPS))
   }
 
   /// Whether a running track moves the node's stroke width: tracks only, a
   /// held write is not motion and the value sits still until its track
   /// starts. A rect's stroke is not floored to device pixels while its width
   /// moves (okf/done/border-width-device-pixels.md); the settling tick
-  /// writes the end value, so that frame is floored again.
+  /// writes the end value, so that frame is floored again. A frozen track
+  /// (`timeScale` 0) is at rest, as a held write is.
   pub fn stroke_width_moving(&self, node_id: u64) -> bool {
-    self.transitions.any_track(node_id, &[AnimProp::StrokeWidth])
+    self.nodes.get(&node_id).is_some_and(|el| el.rate > 0.0)
+      && self.transitions.any_track(node_id, &[AnimProp::StrokeWidth])
   }
 
   /// Where a view's own scale is headed: the end of a running transition
   /// on its scale props (the longer axis of `scale` times `scaleX`/`scaleY`,
   /// as the grid measures scale)
   /// relative to the value it holds now; 1 with no scale transition
-  /// running, or for a node that is no view. What the paint walk carries
-  /// down the chain so a text or a snapshot below rasters for the end of
-  /// a zoom at once (text::raster_density).
+  /// running, for a frozen view (it rests where it is: `timeScale` 0), or
+  /// for a node that is no view. What the paint walk carries down the
+  /// chain so a text or a snapshot below rasters for the end of a zoom at
+  /// once (text::raster_density).
   pub fn scale_transition_factor(&self, node_id: u64) -> f32 {
-    let Some(ElementKind::View(view)) = self.nodes.get(&node_id).map(|el| &el.kind) else { return 1.0 };
+    let Some(el) = self.nodes.get(&node_id) else { return 1.0 };
+    let ElementKind::View(view) = &el.kind else { return 1.0 };
+    if el.rate == 0.0 {
+      return 1.0;
+    }
     let scalar = |value: Option<AnimValue>| match value {
       Some(AnimValue::Scalar(s)) => Some(s),
       _ => None,
@@ -661,9 +777,11 @@ impl RenderTree {
   /// Advance every running track to the stamped animation clock, writing the
   /// interpolated values through the typed setters (damage applies as for
   /// any property write) and dropping settled tracks and tracks whose node
-  /// is gone. Returns whether any track is still running - the embedder's
-  /// signal to keep requesting frames. A repeated call at an unchanged clock
-  /// (the paused path) writes nothing.
+  /// is gone. Each track steps at its element's rate; a frozen one moves its
+  /// stamp and writes nothing. Returns whether any track or held write is
+  /// still running on an element that is not frozen - the embedder's signal
+  /// to keep requesting frames. A repeated call at an unchanged clock (the
+  /// paused path) writes nothing.
   pub fn advance_transitions(&mut self) -> bool {
     // Nodes attached since the last advance start their enter animations
     // first, so a `from` snap never shows and its track advances below.
@@ -683,17 +801,17 @@ impl RenderTree {
     // may have shifted during the hold (a gradient took over, the node
     // died); a write that no longer applies is dropped silently.
     // A due write whose slot the frame overshot starts its track that far
-    // in: the pass below must write that value even though the track is
-    // advanced to this very stamp.
-    let mut caught_up = false;
-    for (w, lead_ms) in self.transitions.take_due(now) {
+    // in, banked on the track (`owed_ms`): the pass below writes that
+    // value even though the track is at this very stamp, frozen or not.
+    let nodes = &self.nodes;
+    let due = self.transitions.take_due(now, &|id| nodes.get(&id).map(|el| el.rate));
+    for (w, lead_ms) in due {
       let current = self.nodes.get(&w.node).and_then(|el| el.anim_value(w.prop));
       let mut running = false;
       if let Some(current) = current {
         if current.kind() == w.to.kind() {
           let start = TrackStart { since_ms: now, lead_ms };
           running = self.transitions.retarget(w.node, w.prop, current, w.to, w.spec, start);
-          caught_up |= running && lead_ms > 0.0;
         }
       }
       // A due exit write that starts no track (value already there, state
@@ -705,11 +823,11 @@ impl RenderTree {
       }
     }
     let (mut tracks, dt) = self.transitions.begin_advance();
-    // Every track started at this very clock: nothing can move yet, and
-    // the pass stays active for the next frame.
-    if dt <= 0.0 && !caught_up && !tracks.is_empty() && exit_checks.is_empty() {
+    // Every track started at this very clock with nothing banked: nothing
+    // can move yet, and the pass stays active for the next frame.
+    if dt <= 0.0 && !tracks.is_empty() && exit_checks.is_empty() {
       self.transitions.end_advance(tracks);
-      return true;
+      return self.demand();
     }
     let mut damages: Vec<(u64, Damage)> = Vec::with_capacity(tracks.len());
     // A layout slide that changed a painted size this frame, the settle
@@ -719,10 +837,9 @@ impl RenderTree {
     // (RenderTree::settle_walk).
     let mut resized = false;
     tracks.retain_mut(|t| {
-      if !self.nodes.contains_key(&t.node) {
-        return false;
-      }
-      let (value, settled) = t.advance(now);
+      let Some(rate) = self.nodes.get(&t.node).map(|el| el.rate) else { return false };
+      // Frozen: the track waits where it is, unwritten.
+      let Some((value, settled)) = t.advance(now, rate) else { return true };
       let damage = match self.nodes.get_mut(&t.node) {
         Some(el) => {
           let was = el.painted_size();
@@ -775,6 +892,12 @@ impl RenderTree {
         }
       }
     }
-    !self.transitions.is_empty()
+    self.demand()
+  }
+
+  /// Whether a track or held write runs on an element that is not frozen:
+  /// the frame demand (`Transitions::demand`).
+  fn demand(&self) -> bool {
+    self.transitions.demand(&|id| self.nodes.get(&id).map(|el| el.rate))
   }
 }

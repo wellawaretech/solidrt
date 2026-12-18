@@ -196,13 +196,18 @@ declare module "flux:spatial" {
    * is not frame demand (a paused scene lets the loop idle; this write
    * requests the frame that resumes it). Writes while frozen behave as
    * always: undeclared components snap, declared ones retarget and wait;
-   * a node let go of (exitNode) stays a ghost until its exit can play,
-   * and a node created frozen sits at its `from`. What it does NOT
-   * cover: the app's own frame handlers, timers, video and audio stay on
-   * app time - app code gates itself, with `timeRate` as its reading.
-   * Negative and non-finite values throw (reverse playback is a player's
-   * `speed`). The dev clock (`/clock?scale=`) scales app time underneath
-   * all of this.
+   * a node let go of (exitNode) under a frozen ancestor stays a ghost
+   * until its exit can play, and a node created frozen sits at its
+   * `from`. A leaving node ignores its own declaration: it leaves at the
+   * rate of the parent it leaves from, so letting go of the frozen node
+   * itself never strands it. What it does NOT cover: the app's own frame
+   * handlers, timers, video and audio stay on app time - app code gates
+   * itself, with `timeRate` as its reading. A negative, NaN or infinite
+   * scale, or a value that is no number, throws a TypeError
+   * (`setTimeScale: timeScale must be a finite number >= 0, or null; got
+   * <v>`; reverse playback is a player's `speed`); a dead node throws a
+   * plain Error. The dev clock (`/clock?scale=`) scales app time
+   * underneath all of this.
    */
   export function setTimeScale(node: NodeId, scale: number | null): void
   /** The rate the node's motion runs at (setTimeScale): its own scale,

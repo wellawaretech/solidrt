@@ -1500,3 +1500,367 @@ fn scale_transition_factor_multiplies_the_uniform_and_axis_factors() {
   tree.advance_transitions();
   assert!((tree.scale_transition_factor(2) - 4.0).abs() < 1e-6, "{}", tree.scale_transition_factor(2));
 }
+
+// Time scale (okf/done/view-time-scale.md): an element's `time_scale` is the
+// rate its subtree's native motion runs at, the nearest declaring ancestor
+// winning, as in the spatial arena (tests/spatial_transitions.rs). A rate
+// change banks the motion up to the current stamp at the old rate, so a
+// resume never applies the frozen span at once, whether frames ran through
+// the freeze or not.
+
+// A panel view (2) under a root view (1), holding a detached rect (3) with
+// `all: LINEAR_100`, painted.
+fn tree_with_panel_rect() -> RenderTree {
+  let mut tree = RenderTree::new();
+  tree.set_transition_now(0.0);
+  tree.create_node(1, View::default().with_layout());
+  tree.create_node(2, View::default().with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.create_node(3, Rectangle::default().no_layout());
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.edit(3, |el| {
+    el.transitions = Some(Box::new(TransitionConfig { all: Some(LINEAR_100.into()), ..Default::default() }));
+    Damage::None
+  });
+  paint(&tree, 3);
+  tree
+}
+
+fn step(tree: &mut RenderTree, now: f64) -> bool {
+  tree.set_transition_now(now);
+  tree.advance_transitions()
+}
+
+#[test]
+fn a_frozen_subtree_holds_and_resumes_from_where_it_was() {
+  let mut tree = tree_with_panel_rect();
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 50.0));
+  // Frozen in the next frame's script work: the step up to its stamp ran at
+  // the old rate, as the spatial arena's advance before the script does.
+  tree.set_transition_now(66.0);
+  assert!(tree.set_time_scale(2, Some(0.0)).expect("scale"), "the rate changed");
+  assert_eq!(tree.time_rate(3), Some(0.0), "inherited from the declaring ancestor");
+  assert!(!tree.advance_transitions(), "a frozen subtree asks for no frames");
+  assert!((rect_x(&tree, 3) - 66.0).abs() < 0.01, "got {}", rect_x(&tree, 3));
+  assert_eq!(tree.running_transition(), None, "a frozen track does not run");
+  assert!(!step(&mut tree, 500.0));
+  assert!((rect_x(&tree, 3) - 66.0).abs() < 0.01, "held, got {}", rect_x(&tree, 3));
+  // No frame between 500 and the resume at 2000: the resume still starts
+  // from 66, not from where app time is.
+  tree.set_transition_now(2000.0);
+  assert!(tree.set_time_scale(2, None).expect("scale"));
+  assert!(tree.advance_transitions(), "live again");
+  assert!((rect_x(&tree, 3) - 66.0).abs() < 0.01, "got {}", rect_x(&tree, 3));
+  assert!(tree.running_transition().is_some());
+  assert!(step(&mut tree, 2016.0));
+  assert!((rect_x(&tree, 3) - 82.0).abs() < 0.01, "16 ms further, got {}", rect_x(&tree, 3));
+  assert!(!step(&mut tree, 2034.0));
+  assert_eq!(rect_x(&tree, 3), 100.0);
+  assert_eq!(tree.take_settled_transitions(), vec![(3, AnimProp::X)]);
+}
+
+#[test]
+fn a_declaring_child_keeps_running_inside_a_frozen_parent() {
+  let mut tree = tree_with_panel_rect();
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  tree.set_time_scale(3, Some(1.0)).expect("scale");
+  assert_eq!(tree.time_rate(3), Some(1.0), "its own declaration wins, never a product");
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 50.0), "the declaring child is demand");
+  assert!((rect_x(&tree, 3) - 50.0).abs() < 0.01);
+  // Clearing the child's declaration folds it back under the panel's.
+  tree.set_time_scale(3, None).expect("scale");
+  assert_eq!(tree.time_rate(3), Some(0.0));
+  assert!(!step(&mut tree, 200.0));
+  assert!((rect_x(&tree, 3) - 50.0).abs() < 0.01);
+}
+
+#[test]
+fn a_rate_scales_every_step_and_is_refused_when_not_a_rate() {
+  let mut tree = tree_with_panel_rect();
+  tree.set_time_scale(2, Some(0.5)).expect("scale");
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 100.0));
+  assert!((rect_x(&tree, 3) - 50.0).abs() < 0.01, "half speed: halfway after the full duration");
+  assert!(!step(&mut tree, 200.0));
+  assert_eq!(rect_x(&tree, 3), 100.0);
+  for bad in [-1.0, f64::NAN, f64::INFINITY] {
+    let err = tree.set_time_scale(2, Some(bad)).expect_err("refused");
+    assert!(err.contains("timeScale must be a finite number >= 0, or null"), "{err}");
+  }
+  assert_eq!(tree.node(2).time_scale(), Some(0.5), "a refused write stores nothing");
+  assert_eq!(tree.time_rate(3), Some(0.5));
+  assert!(!tree.set_time_scale(2, Some(0.5)).expect("scale"), "an unchanged rate reports no change");
+  assert!(tree.set_time_scale(99, Some(1.0)).is_err(), "an unknown node");
+  assert_eq!(tree.time_rate(99), None);
+}
+
+#[test]
+fn a_rate_follows_the_node_through_moves_and_detaches() {
+  let mut tree = tree_with_panel_rect();
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 50.0));
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  // A reorder inside the frozen panel keeps the rate.
+  tree.create_node(4, Rectangle::default().no_layout());
+  tree.insert_node(2, 4, None).expect("insert");
+  tree.insert_node(2, 4, Some(3)).expect("reorder");
+  assert_eq!(tree.time_rate(4), Some(0.0));
+  assert!(!step(&mut tree, 1000.0));
+  // Moved out at 1000 (Solid's detach, then the insert): the next step is
+  // one frame's, never the span the track sat frozen through.
+  tree.detach_node(2, 3).expect("detach");
+  assert_eq!(tree.time_rate(3), Some(1.0), "a detached node runs at its own rate or 1");
+  tree.insert_node(1, 3, None).expect("insert");
+  assert!(step(&mut tree, 1016.0));
+  assert!((rect_x(&tree, 3) - 66.0).abs() < 0.01, "one 16 ms step, got {}", rect_x(&tree, 3));
+  // Moved back under the frozen panel without a detach: holds again.
+  tree.insert_node(2, 3, None).expect("move");
+  assert_eq!(tree.time_rate(3), Some(0.0));
+  assert!(!step(&mut tree, 1200.0));
+  assert!((rect_x(&tree, 3) - 66.0).abs() < 0.01);
+}
+
+#[test]
+fn a_delay_and_a_stagger_slot_wait_and_catch_up_on_resume() {
+  // A delayed write: 30 ms into its 50 ms hold when the panel freezes.
+  let mut tree = tree_with_panel_rect();
+  tree.edit(3, |el| {
+    el.transitions = Some(Box::new(TransitionConfig {
+      all: Some(TransitionEntry { delay_ms: 50.0, ..LINEAR_100.into() }),
+      ..Default::default()
+    }));
+    Damage::None
+  });
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 30.0), "a hold on a moving element is demand");
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  assert!(!step(&mut tree, 1000.0), "a frozen hold is not");
+  assert_eq!(rect_x(&tree, 3), 0.0);
+  // Resumed at 2000 with 20 ms left: a frame at 2030 finds the tween 10 ms
+  // in, the lead carried over.
+  tree.set_transition_now(2000.0);
+  tree.set_time_scale(2, None).expect("scale");
+  assert!(step(&mut tree, 2030.0));
+  assert!((rect_x(&tree, 3) - 10.0).abs() < 0.01, "got {}", rect_x(&tree, 3));
+
+  // A stagger cascade frozen 25 ms in: the first item 25% of the way from
+  // 100 to 40, the second 25 ms short of its slot.
+  let mut tree = tree_with_stagger_group(2);
+  assert!(step(&mut tree, 25.0));
+  tree.set_time_scale(1, Some(0.0)).expect("scale");
+  assert!(!step(&mut tree, 1000.0));
+  assert!((rect_x(&tree, 10) - 85.0).abs() < 0.01, "got {}", rect_x(&tree, 10));
+  assert_eq!(rect_x(&tree, 11), 100.0, "the slot waits");
+  tree.set_transition_now(2000.0);
+  tree.set_time_scale(1, None).expect("scale");
+  assert!(step(&mut tree, 2035.0));
+  assert!((rect_x(&tree, 10) - 64.0).abs() < 0.01, "60 ms in, got {}", rect_x(&tree, 10));
+  assert!((rect_x(&tree, 11) - 94.0).abs() < 0.01, "10 ms past its slot, got {}", rect_x(&tree, 11));
+}
+
+#[test]
+fn an_element_mounted_frozen_sits_at_its_from() {
+  let mut tree = RenderTree::new();
+  tree.set_transition_now(0.0);
+  tree.create_node(1, View::default().with_layout());
+  tree.set_time_scale(1, Some(0.0)).expect("scale");
+  tree.create_node(2, Rectangle::default().no_layout());
+  tree.edit(2, |el| {
+    el.transitions =
+      Some(Box::new(TransitionConfig { props: vec![(AnimProp::X, entry_from_100())], ..Default::default() }));
+    match &mut el.kind {
+      ElementKind::Rectangle(r) => r.set_x(Some(40.0)),
+      _ => unreachable!(),
+    }
+  });
+  tree.insert_node(1, 2, None).expect("insert");
+  assert_eq!(tree.time_rate(2), Some(0.0));
+  assert!(!step(&mut tree, 16.0), "the enter waits without asking for frames");
+  assert_eq!(rect_x(&tree, 2), 100.0, "parked at its from");
+  assert!(!step(&mut tree, 500.0));
+  assert_eq!(rect_x(&tree, 2), 100.0);
+  tree.set_time_scale(1, None).expect("scale");
+  assert!(step(&mut tree, 550.0));
+  assert!((rect_x(&tree, 2) - 70.0).abs() < 0.01, "got {}", rect_x(&tree, 2));
+}
+
+#[test]
+fn an_exit_ghost_under_a_frozen_parent_waits_then_goes() {
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  tree.set_transition_now(1000.0);
+  tree.detach_node(2, 3).expect("detach");
+  tree.destroy_node(3).expect("destroy");
+  assert_eq!(tree.time_rate(3), Some(0.0), "a ghost leaves at its live parent's rate");
+  assert!(!step(&mut tree, 1050.0), "a frozen ghost asks for no frames");
+  assert!(!step(&mut tree, 3000.0));
+  assert!(tree.try_node(3).is_some(), "still painted");
+  assert_eq!(rect_x(&tree, 3), 0.0);
+  tree.set_time_scale(2, None).expect("scale");
+  assert!(step(&mut tree, 3050.0));
+  assert!((rect_x(&tree, 3) - 100.0).abs() < 0.01, "got {}", rect_x(&tree, 3));
+  assert!(!step(&mut tree, 3100.0));
+  assert!(tree.try_node(3).is_none(), "freed after the resume");
+  assert!(tree.take_settled_transitions().is_empty(), "an exit never fires onTransitionEnd");
+}
+
+#[test]
+fn a_removed_frozen_declaration_leaves_at_its_parents_rate() {
+  // The frozen element itself removed (a `<Show>` around it): its own
+  // declaration and every one inside stop counting, so it never strands.
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  tree.set_time_scale(4, Some(0.0)).expect("scale");
+  assert_eq!(tree.time_rate(3), Some(0.0));
+  tree.set_transition_now(1000.0);
+  tree.detach_node(1, 2).expect("detach");
+  for id in [2, 3, 4] {
+    assert_eq!(tree.time_rate(id), Some(1.0), "node {id} leaves at the root's rate");
+  }
+  assert!(step(&mut tree, 1050.0), "the cascade is demand");
+  assert!((rect_x(&tree, 4) - 100.0).abs() < 0.01, "got {}", rect_x(&tree, 4));
+  // A re-insert abandons the exit: the panel's own freeze is back.
+  tree.insert_node(1, 2, None).expect("insert");
+  assert_eq!(tree.time_rate(2), Some(0.0));
+  assert_eq!(tree.time_rate(3), Some(0.0));
+  assert_eq!(tree.time_rate(4), Some(0.0));
+  // Removed again and freed at the settle; the kept-for-insert path ends
+  // with a detached panel whose declaration counts again.
+  tree.detach_node(1, 2).expect("detach");
+  assert!(!step(&mut tree, 1300.0));
+  assert_eq!(tree.node(2).parent, None, "unlinked at the settle");
+  assert_eq!(tree.time_rate(2), Some(0.0), "its own declaration counts again");
+  assert_eq!(tree.time_rate(4), Some(0.0));
+}
+
+#[test]
+fn a_frozen_element_is_at_rest_for_pixel_snapping() {
+  let mut tree = tree_with_panel_rect();
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 16.0));
+  assert!(tree.unrounded(3), "a running track drops the rounding");
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  assert!(!tree.unrounded(3), "a frozen track is at rest");
+  tree.set_time_scale(2, None).expect("scale");
+  assert!(tree.unrounded(3), "moving again");
+
+  let mut tree = tree_with_animated_view(View::default());
+  tree.set_transition_now(1000.0);
+  assert!(tree.transition_write(2, AnimProp::Scale, Some(scalar(2.0))));
+  tree.advance_transitions();
+  assert!((tree.scale_transition_factor(2) - 2.0).abs() < 1e-6);
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  assert_eq!(tree.scale_transition_factor(2), 1.0, "a frozen zoom rasters for the scale it holds");
+}
+
+#[test]
+fn a_move_after_a_frameless_freeze_takes_one_step() {
+  // No frame runs while the panel is frozen (it asks for none): the track
+  // was last advanced at 50, and the move at 2000 must not hand it the
+  // whole span.
+  let mut tree = tree_with_panel_rect();
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 50.0));
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  tree.set_transition_now(2000.0);
+  tree.detach_node(2, 3).expect("detach");
+  tree.insert_node(1, 3, None).expect("insert");
+  assert!(tree.advance_transitions());
+  assert!((rect_x(&tree, 3) - 50.0).abs() < 0.01, "nothing banked while frozen, got {}", rect_x(&tree, 3));
+  assert!(step(&mut tree, 2016.0));
+  assert!((rect_x(&tree, 3) - 66.0).abs() < 0.01, "one 16 ms step, got {}", rect_x(&tree, 3));
+}
+
+#[test]
+fn freezing_or_resuming_motion_repaints_the_element() {
+  // The paint walk reads a frozen track as at rest (rounding, stroke floor,
+  // raster density): the freeze must reach the screen without waiting for
+  // an unrelated change.
+  let mut tree = tree_with_panel_rect();
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 16.0));
+  let revision = tree.revision();
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  assert_ne!(tree.revision(), revision, "a freeze over motion repaints");
+  let revision = tree.revision();
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  assert_eq!(tree.revision(), revision, "an unchanged rate changes nothing");
+  tree.set_time_scale(2, None).expect("scale");
+  assert_ne!(tree.revision(), revision, "a resume repaints");
+  // Slow motion is still motion: 1 -> 0.5 needs no repaint.
+  let revision = tree.revision();
+  tree.set_time_scale(2, Some(0.5)).expect("scale");
+  assert_eq!(tree.revision(), revision);
+  // An element with no motion running has nothing to repaint.
+  let mut idle = tree_with_panel_rect();
+  let revision = idle.revision();
+  idle.set_time_scale(2, Some(0.0)).expect("scale");
+  assert_eq!(idle.revision(), revision);
+}
+
+#[test]
+fn a_hold_due_in_the_freeze_frame_writes_its_lead() {
+  // A 50 ms delay with 10 ms left when the frame at 56 freezes the panel
+  // in its script work: the step up to 56 runs at the old rate, so the
+  // hold came due 6 ms before the stamp and that frame shows the tween
+  // 6 ms in, frozen there.
+  let mut tree = tree_with_panel_rect();
+  tree.edit(3, |el| {
+    el.transitions = Some(Box::new(TransitionConfig {
+      all: Some(TransitionEntry { delay_ms: 50.0, ..LINEAR_100.into() }),
+      ..Default::default()
+    }));
+    Damage::None
+  });
+  tree.transition_write(3, AnimProp::X, Some(scalar(100.0)));
+  assert!(step(&mut tree, 40.0));
+  tree.set_transition_now(56.0);
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  assert!(!tree.advance_transitions(), "frozen, it asks for nothing");
+  assert!((rect_x(&tree, 3) - 6.0).abs() < 0.01, "the lead is written, got {}", rect_x(&tree, 3));
+  assert!(!step(&mut tree, 500.0));
+  assert!((rect_x(&tree, 3) - 6.0).abs() < 0.01);
+  tree.set_transition_now(1000.0);
+  tree.set_time_scale(2, None).expect("scale");
+  assert!(step(&mut tree, 1016.0));
+  assert!((rect_x(&tree, 3) - 22.0).abs() < 0.01, "got {}", rect_x(&tree, 3));
+}
+
+#[test]
+fn a_ghost_under_a_frozen_panel_leaves_when_the_panel_is_removed() {
+  // Card 3 removed under the frozen panel waits; removing the panel itself
+  // takes the panel's freeze away from everything leaving with it, the
+  // nested ghost included.
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  tree.set_transition_now(1000.0);
+  tree.detach_node(2, 3).expect("detach");
+  tree.destroy_node(3).expect("destroy");
+  assert!(!step(&mut tree, 1050.0));
+  assert_eq!(rect_x(&tree, 3), 0.0);
+  tree.detach_node(1, 2).expect("detach");
+  tree.destroy_node(2).expect("destroy");
+  assert_eq!(tree.time_rate(3), Some(1.0), "the nested ghost runs at the root's rate");
+  assert!(step(&mut tree, 1100.0));
+  assert!((rect_x(&tree, 3) - 100.0).abs() < 0.01, "got {}", rect_x(&tree, 3));
+  assert!(!step(&mut tree, 1200.0));
+  assert!(tree.try_node(2).is_none() && tree.try_node(3).is_none(), "the whole cascade freed");
+}
+
+#[test]
+fn a_frozen_ghost_let_go_with_its_parent_is_not_left_frozen() {
+  // A ghost kept for a re-insert (detached, not destroyed) under a frozen
+  // panel the renderer then destroys outright: it is let go, unlinked with
+  // its exit dropped, and its rate is its own again.
+  let mut tree = tree_with_exit_panel(None);
+  tree.set_time_scale(2, Some(0.0)).expect("scale");
+  tree.detach_node(2, 3).expect("detach");
+  assert_eq!(tree.time_rate(3), Some(0.0));
+  tree.destroy_node(2).expect("destroy");
+  assert_eq!(tree.node(3).parent, None, "let go");
+  assert_eq!(tree.time_rate(3), Some(1.0));
+  assert!(!step(&mut tree, 100.0), "nothing left running");
+  assert_eq!(rect_x(&tree, 3), 0.0, "its exit was dropped");
+}

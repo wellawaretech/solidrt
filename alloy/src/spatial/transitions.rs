@@ -235,7 +235,7 @@ pub(super) struct LinearTrack {
 impl LinearTrack {
   /// The track's step for an advance at `now_ms` (see `scaled_step`).
   pub(super) fn elapse(&mut self, now_ms: f64, rate: f64) -> f64 {
-    scaled_step(&mut self.since_ms, now_ms, rate as f32)
+    scaled_step(&mut self.since_ms, now_ms, rate)
   }
 
   /// Step the motion by `dt_ms` of the node's own time. Returns the value
@@ -305,7 +305,7 @@ pub(super) struct RotationTrack {
 
 impl RotationTrack {
   pub(super) fn elapse(&mut self, now_ms: f64, rate: f64) -> f64 {
-    scaled_step(&mut self.since_ms, now_ms, rate as f32)
+    scaled_step(&mut self.since_ms, now_ms, rate)
   }
 
   pub(super) fn step(&mut self, dt_ms: f64) -> ([f64; 4], bool) {
@@ -360,7 +360,7 @@ pub(super) struct WeightsTrack {
 
 impl WeightsTrack {
   pub(super) fn elapse(&mut self, now_ms: f64, rate: f64) -> f64 {
-    scaled_step(&mut self.since_ms, now_ms, rate as f32)
+    scaled_step(&mut self.since_ms, now_ms, rate)
   }
 
   /// Step the motion by `dt_ms` of the node's own time, writing the value
@@ -776,7 +776,7 @@ impl NodeTransitions {
       let Some(rate) = rate_of(w.node) else {
         return false;
       };
-      w.remaining_ms -= scaled_step(&mut w.since_ms, now_ms, rate as f32);
+      w.remaining_ms -= scaled_step(&mut w.since_ms, now_ms, rate);
       if w.remaining_ms <= 0.0 {
         due.push((w.clone(), -w.remaining_ms));
         false
@@ -886,7 +886,7 @@ impl NodeTransitions {
       let Some(rate) = rate_of(w.node) else {
         return false;
       };
-      w.remaining_ms -= scaled_step(&mut w.since_ms, now_ms, rate as f32);
+      w.remaining_ms -= scaled_step(&mut w.since_ms, now_ms, rate);
       if w.remaining_ms <= 0.0 {
         due.push((*w, -w.remaining_ms));
         false

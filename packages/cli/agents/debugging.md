@@ -211,6 +211,10 @@ when exactly one client is connected.
     the box above is the one it is painted at, `slide` the offset (`x`,
     `y`) and growth (`w`, `h`) it has still to cover to its solved box, so
     a slide and a jump read apart frame by frame.
+  - `timeRate: <n>` on a node whose native motion does not run at app
+    time (a `timeScale` on it or an ancestor): 0 is frozen, so a
+    transition that does not move under a paused panel reads as such
+    here, and `props.timeScale` shows on the declaring node.
 - `/snapshot?node=<id>` - `{ width, height, pngBase64 }`, display-scaled;
   add `&format=raw` for `rgbaBase64` (RGBA8 bytes, no decoder needed for
   pixel assertions), `&x=&y=&width=&height=` (all four) to crop,

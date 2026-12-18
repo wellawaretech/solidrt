@@ -3,12 +3,14 @@
 // sprite's transition where it is, asks for no frames (`settle` resolves)
 // and resumes from there; a group declaring its own rate keeps running
 // inside it; a frame animation given the layer as its clock holds with it,
-// one without keeps stepping. GPU state throughout, so this is an app test.
+// one without keeps stepping. A value that is no rate throws a TypeError,
+// and a disposed layer reads null. GPU state throughout, so this is an app
+// test.
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import type { TextureId } from "@solidrt/core/gpu"
-import { addGroup, addSprite, createAnimation, createAtlas, createSpriteLayer, fullFrame, setTimeScale, setSprite, setTransition, timeRate, worldPosition } from "../src/index.ts"
+import { addGroup, addSprite, createAnimation, createAtlas, createSpriteLayer, destroy, fullFrame, setTimeScale, setSprite, setTransition, timeRate, worldPosition } from "../src/index.ts"
 import type { Sprite, SpriteGroup, SpriteLayer } from "../src/layer.ts"
 
 const SIZE = 64
@@ -106,4 +108,39 @@ test("a frame animation clocked on the layer holds with it; one on app time keep
   layer.setTimeScale(null)
   await app.advance(100)
   expect(clocked.frame()).toBe(3)
+})
+
+test("a value that is no rate throws a TypeError and stores nothing", async app => {
+  let { layer } = await mounted(app, world)
+  let sprite = mover(layer)
+  setTimeScale(sprite, 0.5)
+  for (let bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, "fast" as unknown as number]) {
+    expect(() => setTimeScale(sprite, bad)).toThrow(TypeError)
+    expect(() => layer.setTimeScale(bad)).toThrow(TypeError)
+  }
+  expect(() => layer.setTimeScale(-1)).toThrow("setTimeScale: timeScale must be a finite number >= 0, or null; got -1")
+  expect(timeRate(sprite)).toBe(0.5)
+  expect(layer.timeRate()).toBe(1)
+})
+
+test("a null option declares nothing, and a disposed layer answers null", async app => {
+  let { layer } = await mounted(app, () => {
+    let atlas = createAtlas(ATLAS, { label: "time-scale-null-atlas" })
+    let layer = createSpriteLayer([atlas], { capacity: 8, label: "time-scale-null", timeScale: null })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "time-scale-null" })
+    return { layer, texture: view.texture }
+  })
+  expect(layer.timeRate()).toBe(1)
+  let sprite = mover(layer)
+  destroy(sprite)
+  expect(() => setTimeScale(sprite, -1)).toThrow(TypeError)
+  layer.dispose()
+  expect(layer.timeRate()).toBe(null)
+  // Refused all the same once there is nothing to set it on, and as an
+  // option before the layer's root exists.
+  expect(() => layer.setTimeScale(-1)).toThrow(TypeError)
+  let atlas = createAtlas(ATLAS, { label: "time-scale-bad-atlas" })
+  expect(() => createSpriteLayer([atlas], { label: "time-scale-bad", timeScale: -1 })).toThrow(
+    "createSpriteLayer: timeScale must be a finite number >= 0, or null; got -1",
+  )
 })

@@ -49,23 +49,28 @@ event (sol:events, node = sprite.node) stays for flux:spatial consumers.
 See examples/springs.tsx (tap a sprite: it leaves through its `exit`).
 
 PAUSE and time scale are declarations on the same nodes:
-`layer.setTimeScale(scale)` / `<SpriteLayer timeScale>` sets the rate
-every sprite and group transition in the layer runs at - with their
-delays, enters, exits and stagger slots - 0 a pause that leaves the
-app's UI moving, 1 app time, 0.5 slow motion; `setTimeScale(group |
-sprite, scale)` / `<Group timeScale>` / `<Sprite timeScale>` declare it
-for a subtree or one sprite. The NEAREST declaring node wins,
-never a product (Godot's process_mode shape): a frozen layer with a
-`<Group timeScale={1}>` inside keeps that group running. A frozen layer
-asks for no frames (the write that resumes it brings the frame), writes
-while frozen retarget and wait, a destroyed sprite with an `exit` stays
-a ghost until its time moves again (the layer's `dispose` still cuts it
-short), and a sprite added frozen sits at its `from`. The scale covers
-the CORE's motion: frame animations follow it only when given a `clock`
-(see Frame animation), and your own `onFrame` logic, timers and audio
-stay on app time - multiply your step by `layer.timeRate()` /
-`timeRate(sprite)`, the effective rate read. The dev clock
-(`/clock?scale=`) scales app time underneath all of this.
+`layer.setTimeScale(scale)` / `<SpriteLayer timeScale>` for the layer,
+`setTimeScale(group | sprite, scale)` / `<Group timeScale>` / `<Sprite
+timeScale>` for a subtree or one sprite, pause or slow the native motion
+of a subtree: transitions with their delays, enters (`from`), exits and
+`stagger` slots. 0 freezes (a pause that leaves the app's UI moving), 1
+is app time, other values are slow or fast motion; `null` (or no prop)
+declares nothing. The nearest declaring node wins, never a product
+(Godot's process_mode shape): in a frozen layer a `<Group
+timeScale={1}>` keeps running, and a sprite's own transitions follow its
+own declaration. A frozen subtree asks for no frames (`settle`
+resolves); the write that resumes it brings the frame. Writes while
+frozen behave as always: undeclared components snap, declared ones
+retarget and wait, and a sprite added frozen sits at its `from`. A
+destroyed subtree leaves at the rate of the tree it leaves from: it
+waits under a frozen ancestor (the layer's `dispose` still cuts it
+short), and destroying the frozen group or sprite itself never strands
+it. A negative, NaN or infinite scale throws a TypeError. Not covered:
+frame animations, unless given a `clock` (see Frame animation), and your
+own `onFrame` logic, timers and audio - multiply your step by
+`layer.timeRate()` / `timeRate(sprite)`, the effective rate (null for a
+destroyed handle and after `dispose`). The dev clock (`/clock?scale=`)
+scales app time underneath.
 
 ## Frame-rate motion
 

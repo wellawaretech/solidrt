@@ -504,16 +504,11 @@ fn write_transform(ctx: Ctx<'_>, id: u64, data: TypedArray<'_, f64>) -> rquickjs
 
 /// Declare (null clears) the rate the native motion in the node's subtree
 /// runs at. A changed rate requests a frame: a frozen subtree is not
-/// demand, so the write that resumes it is what brings the next frame.
+/// demand, so the write that resumes it is what brings the next frame. A
+/// value that is no rate throws a TypeError (`time_scale_arg`); a dead node
+/// a plain Error.
 fn set_time_scale<'js>(ctx: Ctx<'js>, id: u64, scale: Value<'js>) -> rquickjs::Result<()> {
-  let scale = if scale.is_null() || scale.is_undefined() {
-    None
-  } else {
-    match scale.as_number() {
-      Some(s) => Some(s),
-      None => return Err(throw_str(&ctx, "setTimeScale: scale must be a number or null")),
-    }
-  };
+  let scale = super::time_scale_arg(&ctx, &scale, "setTimeScale")?;
   let st = super::gui(&ctx);
   let changed =
     st.alloy.spatial().set_time_scale(id, scale).map_err(|e| throw_str(&ctx, &format!("setTimeScale: {e}")))?;

@@ -798,6 +798,26 @@ export interface TransitionProps {
       })
     | TransitionShorthand
     | null
+  /**
+   * Pause or slow down the native motion of this subtree: transitions with
+   * their delays, enters (`from`), exits, `stagger` slots and `layout`
+   * slides. 0 freezes, 1 is app time, other values are slow or fast
+   * motion; `null` (or no prop) declares nothing. The nearest declaring
+   * ancestor wins, never a product: in a frozen panel a child with
+   * `timeScale={1}` keeps running, and an element's own transitions follow
+   * its own declaration. A frozen subtree asks for no frames (`settle`
+   * resolves); the write that resumes it brings the frame. Writes while
+   * frozen behave as always: undeclared properties snap, declared ones
+   * retarget and wait, an element mounted frozen sits at its `from`, and a
+   * frozen element is at rest for pixel snapping. A removed subtree leaves
+   * at the rate of the tree it leaves from: it waits under a frozen
+   * ancestor, and removing the frozen element itself never strands it. A
+   * negative, NaN or infinite scale throws a TypeError. Not covered: your
+   * own `onFrame` logic, timers, video and audio - multiply your step by
+   * `timeRate(ref)`. Put it on the part that plays the sequence, not on a
+   * screen of controls: a switch or button under it freezes too.
+   */
+  timeScale?: number | null
 }
 
 // Primitives

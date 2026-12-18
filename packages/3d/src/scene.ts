@@ -74,6 +74,7 @@ import type { InstancedMesh, InstanceNode, Mesh, MeshInstances, ResolvedInstance
 import type { CullState } from "./occluder.ts"
 import { createListener } from "flux:audio"
 import type { Listener, ListenerSource } from "@solidrt/core/audio"
+import { checkTimeScale } from "@solidrt/core/internal"
 import type { CastingLight, Light } from "./light.ts"
 
 const IDENTITY = mat4()
@@ -524,8 +525,9 @@ export type SceneOptions = {
   stagger?: number
   /** The rate the scene's native motion runs at - `setTimeScale(scene.root,
    * scale)` at creation: 0 freezes the world, 1 is app time (nodes
-   * declaring their own win for what is under them). See setTimeScale. */
-  timeScale?: number
+   * declaring their own win for what is under them); null or omitted
+   * declares nothing. See setTimeScale. */
+  timeScale?: number | null
   /** `autoFree: false` opts out of owner-scoped auto-dispose (then call dispose yourself). */
   autoFree?: boolean
   filter?: FilterMode
@@ -950,8 +952,9 @@ export type Scene = {
    * setTimeScale. */
   setTimeScale(scale: number | null): void
   /** The rate the scene's root runs at (setTimeScale): what the app's own
-   * per-frame logic in this scene multiplies its step by. */
-  timeRate(): number
+   * per-frame logic in this scene multiplies its step by. Null after
+   * dispose, so a stale handle never lets JS motion run on unnoticed. */
+  timeRate(): number | null
   /** The level a LOD group draws in the scene's own render (the thing to
    * read while tuning thresholds): the index into its levels, nearest
    * first, `levels.length` when culled past the last one, null before
@@ -1307,6 +1310,9 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   // (applyQuality, below). The knobs an option fixes keep their explicit
   // value beside it (the *Explicit variables).
   checkQualityInput(opts?.quality, "createScene")
+  // Refused before anything is built: a throw at the root's declaration,
+  // below, would leave the scene's resources behind.
+  checkTimeScale(opts?.timeScale, "createScene")
   let qualityInput: QualityInput | null = opts?.quality ?? null
   let row: QualityRow = resolveQuality(qualityInput, untrack(appQuality))
   let samplesExplicit: 1 | 2 | 4 | 8 | null = opts?.samples ?? null
@@ -2646,7 +2652,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   root._scene = hooks
   root._node = spatial.createNode(fillTransform(root), true)
   if (opts?.stagger !== undefined) setTransition(root, { stagger: opts.stagger })
-  if (opts?.timeScale !== undefined) setTimeScale(root, opts.timeScale)
+  if (opts?.timeScale != null) setTimeScale(root, opts.timeScale)
   // The first light rewrite seeds the (empty) light set and the shadow
   // slots - placeholders, no casts - so receivers draw plain from the
   // first frame.
@@ -2843,11 +2849,12 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       setTransition(root, ms === null ? null : { stagger: ms })
     },
     setTimeScale(scale) {
+      checkTimeScale(scale, "setTimeScale")
       if (disposed) return
       setTimeScale(root, scale)
     },
     timeRate() {
-      return timeRate(root) ?? 1
+      return disposed ? null : timeRate(root)
     },
     setParams(params) {
       if (disposed) return

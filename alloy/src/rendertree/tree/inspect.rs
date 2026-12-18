@@ -90,9 +90,10 @@ impl RenderTree {
   }
 
   /// A node a transition is running on, named the way `describe` names it.
-  /// None when no transition runs.
+  /// None when no transition runs; a frozen one (`timeScale` 0) waits and
+  /// does not run.
   pub fn running_transition(&self) -> Option<String> {
-    self.transitions.running_node().map(|id| self.describe_under(id))
+    self.transitions.running_node(&|id| self.nodes.get(&id).map(|el| el.rate)).map(|id| self.describe_under(id))
   }
 
   /// `describe`, placed: the node and then the kinds (labelled where they

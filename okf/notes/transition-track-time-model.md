@@ -15,8 +15,9 @@ Shared by `alloy/src/rendertree/transitions.rs` (elements) and
   step, a held write counts its hold down (`remaining_ms`). Every track
   and hold remembers the stamp it was last advanced to (`since_ms`) and
   takes `(now - since) * rate` as its step at an advance. Nothing holds an
-  absolute start or activation time, so nothing is ever rebased: a node
-  changing rate or parent just takes a different step next frame.
+  absolute start or activation time, so no start is ever shifted: a node
+  changing rate or parent just takes a different step next frame (the
+  element tree's rate change banks the old-rate time first, last bullet).
 - With absolute track times, "the write and the advance agree on time"
   held only because both read the same stamp; the per-track `since_ms`
   makes the agreement explicit and survives a rate that differs per
@@ -42,7 +43,13 @@ Shared by `alloy/src/rendertree/transitions.rs` (elements) and
 - `motion_of` / `describeNode` report `heldFor` (ms of the hold left on
   the node's time) in place of the absolute `heldUntil`: the absolute
   value had no meaning under a rate.
-- The spatial arena's rate is per node (`time_scale` declared, `rate`
-  effective, nearest declaring ancestor wins, propagated eagerly on
-  declare, reparent and orphaning free); the element tree runs every
-  track at 1 and has no rate of its own.
+- Both trees keep a rate per element or node (`time_scale` declared,
+  `rate` effective, nearest declaring ancestor wins, a removed subtree's
+  own declarations not counting, propagated eagerly on declare, reparent,
+  exit and orphaning free; [view-time-scale](../done/view-time-scale.md)
+  for the element side), and a track steps at the rate of what it
+  animates. The element tree advances after the frame's JS, so a rate
+  change there banks the old-rate time up to the stamp on the track
+  (`owed_ms`) or the hold, which is the one place the per-track `since_ms`
+  moves outside an advance; it keeps a resume from applying the frozen
+  span at once.

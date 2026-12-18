@@ -254,19 +254,28 @@ impl RenderTree {
 
     // A re-insert of an exiting node is a move (Solid detaches before
     // re-inserting), not a removal: abandon the exit and carry on.
-    self.abandon_exit(node_id);
+    let was_leaving = self.abandon_exit(node_id);
 
     // Unlink from a previous parent first, so the node never lives in two
     // children lists. Solid's control flow detaches before re-inserting, but a
     // bare move into a different parent (no explicit remove) must stay
     // DOM-faithful. A same-parent reorder falls through to the retain below.
-    if let Some(old_parent) = self.try_node(node_id).and_then(|n| n.parent) {
+    let old_parent = self.try_node(node_id).and_then(|n| n.parent);
+    if let Some(old_parent) = old_parent {
       if old_parent != parent_id && self.try_node(old_parent).is_some() {
-        self.detach_node_now(old_parent, node_id);
+        self.detach_node_now(old_parent, node_id, false);
       }
     }
 
     self.node_mut(node_id).parent = Some(parent_id);
+    // The rate follows the new parent. A subtree coming back from its way
+    // out, or going under one on its way out, flips whether its own
+    // declarations count, so every rate in it is looked at. A reorder under
+    // the same parent flips nothing: the node was not leaving (that climb
+    // went through this parent), so neither is the parent.
+    let reorder = !was_leaving && old_parent == Some(parent_id);
+    let leaving_flips = !reorder && (was_leaving || self.exit_root_of(parent_id).is_some());
+    self.update_rates(node_id, leaving_flips);
 
     let parent = self.node_mut(parent_id);
     parent.children.retain(|&id| id != node_id);
@@ -362,7 +371,7 @@ impl RenderTree {
     if self.begin_exit(parent_id, node_id) {
       return Ok(());
     }
-    self.detach_node_now(parent_id, node_id);
+    self.detach_node_now(parent_id, node_id, false);
     Ok(())
   }
 
@@ -413,7 +422,9 @@ impl RenderTree {
   }
 
   // Returns whether the removal's paint walk stopped at a frozen node.
-  fn detach_node_now(&mut self, parent_id: u64, node_id: u64) -> bool {
+  // `was_leaving`: the node was in a removed subtree (an exit's end), so its
+  // declarations count again and every rate in it is looked at.
+  fn detach_node_now(&mut self, parent_id: u64, node_id: u64, was_leaving: bool) -> bool {
     let child_has_layout = self.try_node(node_id).map(|n| n.has_layout()).unwrap_or(false);
     let child_is_span = self.try_node(node_id).map(|n| matches!(n.kind, ElementKind::Span(_))).unwrap_or(false);
     let parent = self.node_mut(parent_id);
@@ -424,6 +435,7 @@ impl RenderTree {
     if let Some(node) = self.nodes.get_mut(&node_id) {
       node.parent = None;
     }
+    self.update_rates(node_id, was_leaving);
     self.sync_text(parent_id);
     // The parent's last extent covers the detached subtree's pixels.
     self.structural_damage(parent_id, child_has_layout || child_is_span)
