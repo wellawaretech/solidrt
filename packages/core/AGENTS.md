@@ -505,7 +505,9 @@ moves core's peerDependencies and the scaffold's pins
   a constant of its own;
   `pastSlop(e, down)` is the tap slop test core's recognizers use (the
   fixed fallback for a mouse or pen).
-  `env.pointsPerMm` is null until a platform reports it; handle null.
+  `env.pointsPerMm` is null wherever the OS does not know the display's
+  size (iOS, X11, more than one display on Wayland, a display without
+  a size), so handle null; there is no nominal fallback.
 
 - The input map (input-map.ts) is how anything drives a control:
   ARCHITECTURE.md's rule is that a control (a camera, a character

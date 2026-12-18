@@ -48,10 +48,16 @@ tap slop, the pan slop, the double-tap slop and the swipe limits.
 `runtimePolicies.touch` (or `touch()`) gives the tuning in effect. Its
 `source` field tells where the values come from:
 
-- `"platform"`: the operating system supplies the values.
+- `"platform"`: the operating system supplies the values. Android
+  supplies them (`ViewConfiguration`): the touch slop for the tap slop
+  and the pan slop, the double-tap slop, and the minimum fling velocity
+  for the swipe velocity. Android has no swipe distance, thus the swipe
+  distance stays the runtime constant. The values follow the display
+  scale.
 - `"runtime"`: the operating system supplies no values. The recognizers
-  use the fixed constants of the runtime in logical points. Today, all
-  platforms use these.
+  use the fixed constants of the runtime in logical points. iOS, the
+  desktops and a test window without the `touch` option use these. UIKit
+  supplies no values, and the constants are in iOS points.
 - `"app"`: the app overrides the values with `setTouch`.
 
 {{ decl packages/core/src/touch.ts TouchMetrics }}
@@ -62,9 +68,28 @@ do not name keep their values. To remove the override, call
 mouse or a pen, the recognizers always use the fixed constants.
 
 `env.pointsPerMm` (or `pointsPerMm()`) gives the logical points per
-millimetre on the display of the window. The value is `null` when the
-operating system does not supply the density. Today, the value is always
-`null`. Your app must handle `null`.
+millimetre on the display of the window. The value is the mean of the
+horizontal and the vertical density. The value changes when the window
+moves to a different display, or when the scale or the mode of the
+display changes.
+
+The value is `null` when the operating system does not know the physical
+size of the display. The value is also `null` when the reported size is
+not possible. `null` is a usual value. Your app must handle `null`. The
+runtime never guesses a density.
+
+| Platform | Source | `null` when |
+|---|---|---|
+| Android | `DisplayMetrics.xdpi` and `ydpi` | the device reports its density bucket, not the panel |
+| Windows | `GetDpiForMonitor`, raw DPI | the reported value is not possible |
+| macOS | `CGDisplayScreenSize` | the display has no EDID |
+| Linux, Wayland | the EDID of the one enabled DRM connector | there is more than one display, or the display does not use the resolution of its panel |
+| Linux, X11 | none | always |
+| iOS | none | always |
+
+A millimetre is not useful on a TV, because the viewer is far from the
+screen. A millimetre is also not useful for a mouse. Use the density only
+for a finger on a touch screen.
 
 ## Key events
 

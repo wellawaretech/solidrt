@@ -24,8 +24,12 @@
 //! forced size is pending, the user cannot drag the window to another size.
 
 mod cursors;
+mod density;
 mod open;
+#[cfg(target_os = "android")]
+mod reported_scale;
 mod surface;
+mod touch_tuning;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 use std::sync::OnceLock;
@@ -41,7 +45,13 @@ use crate::text_input::TextInputOptions;
 
 #[cfg(test)]
 pub(crate) use cursors::create_image_cursor;
+#[cfg(test)]
+pub(crate) use density::{edid_panel, points_per_mm, px_per_mm, px_per_mm_from_dpi, EdidPanel};
 pub(crate) use open::open;
+#[cfg(target_os = "android")]
+pub use reported_scale::set_density_dpi;
+#[cfg(target_os = "android")]
+pub(crate) use reported_scale::set_waker as set_reported_scale_waker;
 
 /// What the window is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,8 +237,15 @@ impl Window {
     self.held().size_in_pixels()
   }
 
-  /// Physical pixels per logical point on the window's display.
+  /// Physical pixels per logical point on the window's display. On
+  /// Android, the density the activity reported after a change of the
+  /// display size, once there is one: SDL keeps the density it read at
+  /// init (see reported_scale.rs).
   pub fn display_scale(&self) -> f32 {
+    #[cfg(target_os = "android")]
+    if let Some(scale) = reported_scale::reported() {
+      return scale;
+    }
     self.held().display_scale()
   }
 

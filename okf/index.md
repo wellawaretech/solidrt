@@ -564,14 +564,6 @@ Shaped, not started.
   srt_pixel6 emulator (FORTIFY, destroyed mutex inside libhwui's CommonPool);
   an older build installed on the same AVD launches fine, so this is a
   regression in the artifact, not an emulator setup problem.
-- **[Async shader compile and readback](backlog/gpu-async-compile-readback.md)** [2026-07-31]
-  "Planned 2026-12-09: an Async twin beside every call that compiles
-  (compileShaderAsync, linkProgramAsync, compileFragmentProgramAsync,
-  createShaderTextureAsync, createPipelineTextureAsync,
-  createPaintShaderAsync) and readTextureAsync, over
-  KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the raster
-  thread; the sync forms stay, undeprecated; additive except
-  createShaderTextureMemo, whose rebuilds go async by default."
 - **[A block-compressed texture cannot be rewritten in place, so a streamed world's baked textures are created anew on every enter](backlog/gpu-compressed-mutable-textures.md)** [2026-10-20]
   createMutableTexture and uploadTexture refuse the etc2/bc7 formats
   (create-once by contract), so the 3d residency pool reuses decoded rgba8
@@ -805,12 +797,13 @@ Shaped, not started.
   id/opacity/transform, paths in local space) backed by a `transform` matrix
   prop on views, keeping the flat list as the default.
 - **[Touch thresholds from the platform, and a physical density where the OS knows it](backlog/physical-display-density.md)** [2026-12-09]
-  core's gesture slops and swipe limits are logical-pixel constants that are
-  the same on a phone and a monitor, and env has nothing physical; wanted the
-  platform's own touch tuning in core's runtimePolicies (Android's
-  ViewConfiguration, UIKit's points, logical pixels for a mouse) with override
-  and read-back, and separately env.pointsPerMm as a pure fact, null where the
-  OS does not know, no nominal fallback anywhere.
+  Landed 2026-12-18 and read on Android and Windows - Android's
+  ViewConfiguration feeds runtimePolicies.touch (source "platform"),
+  env.pointsPerMm reads Android's xdpi/ydpi, Windows' raw DPI, macOS'
+  CGDisplayScreenSize and the EDID of the one display on Wayland, null
+  elsewhere; both are replayed into a new engine so the first frame has them.
+  Android's display-size setting is followed live (density in configChanges,
+  ore owning the scale SDL reads once). Left - a TV read.
 - **[Decide whether scroll and JS-driven motion drop pixel rounding](backlog/pixel-snap-scroll-and-js-motion.md)** [2026-11-10]
   After pixel-snap-at-draw a scroll offset still moves by whole device pixels
   and a value JS writes every frame (a pan, a pinch) still rounds; planned is
@@ -2283,6 +2276,14 @@ Finished, kept for the reasoning.
   angle - a road ahead of the camera - smears into a mip blur that trilinear
   filtering cannot fix; EXT_texture_filter_anisotropic is on practically every
   ES 3.0 device and is one sampler parameter.
+- **[Async shader compile and readback](done/gpu-async-compile-readback.md)** [2026-12-17]
+  "An Async twin beside every call that compiles (compileShaderAsync,
+  linkProgramAsync, compileFragmentProgramAsync, createShaderTextureAsync,
+  createPipelineTextureAsync, createPaintShaderAsync) and readTextureAsync,
+  over KHR_parallel_shader_compile and a pixel-pack buffer plus fence on the
+  raster thread; the sync forms stay, undeprecated; additive except
+  createShaderTextureMemo, whose rebuilds go async by default (compile:
+  \"sync\" keeps the old timing)."
 - **[Branded GPU id types](done/gpu-branded-ids.md)** [2026-07-30]
   Every GPU handle is a plain number across five id spaces, so cross-space
   slips like destroyBuffer(textureId) typecheck and usually hit a valid id in

@@ -17,13 +17,17 @@
 // Mouse and pen never read the touch tuning: their slop is pointer jitter,
 // not a finger, and stays the fallback constants in logical points.
 //
-// The values sit in plain variables and are published to a signal that is
-// created lazily under no owner, like the window facts (window.ts,
-// ensureResizeState; the reasoning in full is on the ensure* functions in
-// environment.ts). A write before the first read only changes the
-// variables, so the signal starts from the values in effect.
+// The platform's values arrive as the runtime's sticky "touchMetrics"
+// event (Android's ViewConfiguration; nothing elsewhere, and nothing from a
+// headless host), subscribed with the first read. The values sit in plain
+// variables and are published to a signal that is created lazily under no
+// owner, like the window facts (window.ts, ensureResizeState; the
+// reasoning in full is on the ensure* functions in environment.ts). A
+// write before the first read only changes the variables, so the signal
+// starts from the values in effect.
 
 import { createSignal, runWithOwner } from "@solidjs/signals"
+import { on } from "sol:events"
 import type { PolicySource } from "./policy"
 
 // Finger travel in logical points that turns a held or tapped pointer
@@ -99,6 +103,8 @@ let appValues: Partial<TouchValues> | null = null
 
 let touchAccessor: (() => TouchMetrics) | undefined
 let writeTouch: ((m: TouchMetrics) => void) | undefined
+// The values the signal holds, to skip a write that changes nothing.
+let published: TouchMetrics | undefined
 
 function inEffect(): TouchMetrics {
   let source: TouchMetrics["source"] = appValues ? "app" : platformValues ? "platform" : "runtime"
@@ -108,18 +114,30 @@ function inEffect(): TouchMetrics {
 function ensureTouchState() {
   if (touchAccessor) return
   runWithOwner(null, () => {
+    // Sticky: the replay on subscribe lands in the variables before the
+    // signal below starts from them. `metrics` holds only the fields the
+    // platform publishes, or is null where it publishes none.
+    on("touchMetrics", (e: { metrics?: Partial<TouchValues> | null }) => setPlatformTouch(e.metrics ?? null))
     // ownedWrite: a setter is a call from wherever the app is (a component
     // body included), like every other policy setter.
-    let [metrics, setMetrics] = createSignal<TouchMetrics>(inEffect(), { ownedWrite: true })
+    published = inEffect()
+    let [metrics, setMetrics] = createSignal<TouchMetrics>(published, { ownedWrite: true })
     touchAccessor = metrics
     writeTouch = setMetrics
   })
 }
 
 // Publishes the values in effect, if anyone has read them yet; before the
-// first read the signal does not exist and starts from the variables.
+// first read the signal does not exist and starts from the variables. An
+// unchanged result is not written: the platform's values arrive again with
+// every engine build (the runtime's replay, then its init events), and a
+// fresh object each time would re-run every reader for nothing.
 function publish() {
-  writeTouch?.(inEffect())
+  if (!writeTouch) return
+  let next = inEffect()
+  if (published && next.source === published.source && thresholds.every(name => next[name] === published![name])) return
+  published = next
+  writeTouch(next)
 }
 
 function validated(caller: string, values: unknown): Partial<TouchValues> {
@@ -167,10 +185,10 @@ export function setTouch(values?: Partial<Omit<TouchMetrics, "source">> | null):
 /**
  * The platform's touch tuning, in logical points, merged over the
  * fallback, or null where the platform publishes nothing: `source` reads
- * "platform" until the app overrides. Not app API. The seam for the
- * runtime's platform source (okf/backlog/physical-display-density.md),
- * which converts the platform's device pixels to logical points first;
- * until that lands only the test window calls it (`touch` test option).
+ * "platform" until the app overrides. Not app API: the runtime's
+ * "touchMetrics" event lands here (ore converts the platform's device
+ * pixels to logical points first), and so does the test window's `touch`
+ * option.
  */
 export function setPlatformTouch(values: Partial<TouchValues> | null): void {
   platformValues = values === null ? null : { ...fallback, ...validated("setPlatformTouch", values) }

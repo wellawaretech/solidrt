@@ -1,7 +1,8 @@
 //! The platform facts the pump must poll (SDL emits no events for them):
 //! screen-keyboard visibility/height, hardware-keyboard presence, a
-//! touchscreen first seen by its finger, power status, and the display
-//! refresh rate safety net. One owner: each fact is
+//! touchscreen first seen by its finger, power status, the display
+//! refresh rate safety net, and the display facts a display event can
+//! change (the touch tuning, the density). One owner: each fact is
 //! re-queried on its own cadence and emits an event only on a transition, so
 //! consumers see edges instead of level spam. The availability changes
 //! (`crate::availability`) and the permission changes (`crate::permission`)
@@ -9,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::display::DEFAULT_REFRESH_HZ;
+use crate::display::{TouchMetrics, DEFAULT_REFRESH_HZ};
 use crate::event::PlatformEvent;
 use crate::window::Window;
 
@@ -36,6 +37,15 @@ pub(super) struct Watch {
   last_power_check: Instant,
   last_refresh_check: Instant,
   refresh_rate: f32,
+  // The display facts as last reported: re-queried on a display event
+  // (`check_display`), emitted on change.
+  touch_metrics: TouchMetrics,
+  points_per_mm: Option<f32>,
+  // Android's display scale as last reported: a change of the display size
+  // moves it with no SDL event (see window/reported_scale.rs), so the pump
+  // watches it and reports the resize and the display facts.
+  #[cfg(target_os = "android")]
+  display_scale: f32,
 }
 
 // Refresh rate in Hz of the window's current display, with a fallback.
@@ -53,7 +63,29 @@ impl Watch {
       last_power_check: Instant::now(),
       last_refresh_check: Instant::now(),
       refresh_rate: display_refresh_rate(window),
+      touch_metrics: window.touch_metrics(),
+      points_per_mm: window.points_per_mm(),
+      #[cfg(target_os = "android")]
+      display_scale: window.display_scale(),
     }
+  }
+
+  // Re-query the display facts a display event can change (the touch
+  // tuning follows the display scale, the density the display, its mode
+  // and its scale), emitting each on change.
+  pub(super) fn check_display(&mut self, window: &Window) -> Vec<PlatformEvent> {
+    let mut events = Vec::new();
+    let metrics = window.touch_metrics();
+    if metrics != self.touch_metrics {
+      self.touch_metrics = metrics;
+      events.push(PlatformEvent::TouchMetrics { metrics });
+    }
+    let points_per_mm = window.points_per_mm();
+    if points_per_mm != self.points_per_mm {
+      self.points_per_mm = points_per_mm;
+      events.push(PlatformEvent::DisplayDensity { points_per_mm });
+    }
+    events
   }
 
   // Re-query the display mode, emitting on change. The display-event arm
@@ -72,6 +104,16 @@ impl Watch {
     let mut events = Vec::new();
     let shown = window.screen_keyboard_shown();
     let scale = window.display_scale();
+    #[cfg(target_os = "android")]
+    if scale != self.display_scale {
+      self.display_scale = scale;
+      events.push(PlatformEvent::Resize {
+        pixel_size: window.size_in_pixels(),
+        display_scale: scale,
+        safe_area: window.safe_area(),
+      });
+      events.extend(self.check_display(window));
+    }
     let height = crate::window::keyboard_inset_px() as f32 / scale;
     if shown != self.keyboard_shown || height != self.keyboard_height {
       self.keyboard_shown = shown;

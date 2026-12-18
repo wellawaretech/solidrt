@@ -165,6 +165,10 @@ impl Platform {
     // sample queued while the pump sleeps wakes it.
     #[cfg(target_os = "android")]
     crate::touch::set_waker(waker.clone());
+    // Android's display density after a change of the display size arrives
+    // the same way (see window/reported_scale.rs).
+    #[cfg(all(target_os = "android", feature = "window"))]
+    crate::window::set_reported_scale_waker(waker.clone());
     // Android's held redraws arrive the same way (see redraw.rs); set on
     // every platform, where nothing asks, so the loop needs no cfg.
     crate::redraw::set_waker(waker.clone());
@@ -308,6 +312,9 @@ impl Platform {
           }
         }
       }
+      if display_facts_may_change(&sdl_event) {
+        events.extend(watch.check_display(window).into_iter().map(|e| (e, Instant::now())));
+      }
       if let Some(Some(g)) = self.gamepads.as_mut() {
         g.handle_event(&sdl_event);
       }
@@ -417,5 +424,30 @@ pub(crate) fn link_from_drop(payload: &str) -> Option<String> {
     Some(payload.to_string())
   } else {
     None
+  }
+}
+
+// The SDL events after which the display facts (the touch tuning, the
+// density) may differ: the window on another display or at another scale,
+// a display's scale or mode changed, a display added or removed (the Linux
+// density reads the one display there is). The sdl3 crate has no variant
+// for the window's display-scale event: it arrives as Unknown, recovered by
+// raw type id, as in translate.rs. On Wayland that scale is the surface's
+// preferred scale, which can change apart from the output's events.
+#[cfg(feature = "window")]
+fn display_facts_may_change(e: &sdl3::event::Event) -> bool {
+  use sdl3::event::{DisplayEvent, Event, WindowEvent};
+  match e {
+    Event::Display { display_event, .. } => matches!(
+      display_event,
+      DisplayEvent::Added
+        | DisplayEvent::Removed
+        | DisplayEvent::CurrentModeChanged
+        | DisplayEvent::DesktopModeChanged
+        | DisplayEvent::ContentScaleChanged
+    ),
+    Event::Window { win_event: WindowEvent::DisplayChanged(_), .. } => true,
+    Event::Unknown { type_, .. } => *type_ == sdl3::sys::events::SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.0,
+    _ => false,
   }
 }

@@ -5,7 +5,7 @@
 //! event types never leave ore. Plain data.
 
 use crate::availability::{Availability, Facility};
-use crate::display::{Orientation, Rect};
+use crate::display::{Orientation, Rect, TouchMetrics};
 use crate::input::{InputDevices, Modifiers, PointerType};
 use crate::permission::{Permission, PermissionState};
 use crate::power::PowerInfo;
@@ -146,6 +146,22 @@ pub enum PlatformEvent {
   /// catches a change no event reported.
   DisplayRefreshRate {
     hz: f32,
+  },
+  /// The platform's touch tuning in logical points
+  /// (`crate::window::Window::touch_metrics`), whenever it changes: on a
+  /// display event that can change it (the window on another display, a
+  /// display's scale or mode changed). Android publishes it in device
+  /// pixels, so it follows the display scale.
+  TouchMetrics {
+    metrics: TouchMetrics,
+  },
+  /// Logical points per millimetre on the window's display, or None where
+  /// the OS does not know it (`crate::window::Window::points_per_mm`),
+  /// whenever it changes: on the display events that can change it (the
+  /// window on another display, a display's scale or mode changed, a
+  /// display added or removed).
+  DisplayDensity {
+    points_per_mm: Option<f32>,
   },
   /// Emitted when the on-screen keyboard visibility or size changes. SDL does
   /// not provide an event for this, so it is detected by polling

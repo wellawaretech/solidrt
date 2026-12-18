@@ -1,11 +1,13 @@
 // The touch tuning: the fallback, the app's override and its read-back,
-// the per-pointer-type choice the recognizers make, and the test window's
-// `touch` and `pointsPerMm` options standing in for the platform. App
-// tests, for the options; nothing here waits on time.
+// the per-pointer-type choice the recognizers make, the test window's
+// `touch` and `pointsPerMm` options standing in for the platform, and an
+// unchanged platform value not republished. App tests, for the options;
+// nothing here waits on time.
 
 import { test, expect } from "@solidrt/test"
 import { env, flush, pointsPerMm, runtimePolicies, setTouch, touch } from "@solidrt/core"
 import { pastSlop } from "../src/gesture.ts"
+import { setPlatformTouch } from "../src/touch.ts"
 import type { PointerEvent } from "../src/types"
 
 // A synthetic event of `pointerType` at (x, y).
@@ -78,4 +80,21 @@ test(
     expect(touch().panSlop).toBe(8)
   },
   { touch: { tapSlop: 24 }, pointsPerMm: 6 },
+)
+
+test(
+  "the platform's values arriving again change nothing",
+  () => {
+    // Every engine build delivers them twice (the replay, the init events):
+    // the same values keep the same object, so no reader re-runs.
+    let before = touch()
+    setPlatformTouch({ tapSlop: 24 })
+    flush()
+    expect(touch()).toBe(before)
+    setPlatformTouch({ tapSlop: 30 })
+    flush()
+    expect(touch()).not.toBe(before)
+    expect(touch().tapSlop).toBe(30)
+  },
+  { touch: { tapSlop: 24 } },
 )

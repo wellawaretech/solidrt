@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PixelFormat;
@@ -474,6 +475,21 @@ public class SolidRTActivity extends SDLActivity {
     // does not track keyboards, so native cannot see this itself; the runtime
     // uses it to keep the on-screen keyboard down while one is attached.
     private static native void nativeHardwareKeyboard(boolean present);
+
+    // Forwards the display density to native on a configuration change: the
+    // user's display-size setting (density is in the manifest's
+    // configChanges, so the activity lives on through it). SDL reads the
+    // density once, at start, so native takes a new one from here.
+    private static native void nativeDisplayDensity(int densityDpi);
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (mBrokenLibraries) {
+            return;
+        }
+        nativeDisplayDensity(newConfig.densityDpi);
+    }
 
     // A hardware keyboard the user can actually type on. Neither
     // Configuration.keyboard nor a bare InputDevice keyboard-type check is

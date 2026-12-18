@@ -300,6 +300,19 @@ pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeHardwareKeyboard(
   ore::window::set_hardware_keyboard(present != 0);
 }
 
+// Receives the display density from SolidRTActivity on a configuration
+// change (the user's display-size setting): SDL reads the density once, at
+// start, so ore takes a new one from here (ore's window/reported_scale.rs).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeDisplayDensity(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  density_dpi: core::ffi::c_int,
+) {
+  ore::window::set_density_dpi(density_dpi as i32);
+}
+
 // Receives "the system destroyed the video plane's surface" from
 // SolidRTActivity (the activity went to the background while a plane
 // existed); the plane's owner reads it and ends playback.
@@ -565,6 +578,9 @@ struct RunOptions {
   // with, ahead of alloy's own first resize (see the engine build in
   // ui_thread).
   first_geometry: alloy::WindowGeometry,
+  // The display's touch tuning and density as alloy reads them before its
+  // loop starts, replayed into engines beside the geometry.
+  first_display_facts: alloy::DisplayFacts,
   stats: bool,
   // Dev-server address to auto-connect on launch (go client only; see plugins::dev).
   dev_server: Option<String>,
@@ -805,6 +821,7 @@ fn ui_thread(
     stepped_fps,
     window_size,
     first_geometry,
+    first_display_facts,
     stats,
     dev_server,
     fonts,
@@ -992,6 +1009,10 @@ fn ui_thread(
     let window_visible_build = window_visible.clone();
     let window_geometry = std::rc::Rc::new(std::cell::Cell::new(first_geometry));
     let window_geometry_build = window_geometry.clone();
+    // The display facts (the touch tuning, the density), replayed the same
+    // way so the app's first render reads them, not the fallbacks.
+    let display_facts = std::rc::Rc::new(std::cell::Cell::new(first_display_facts));
+    let display_facts_build = display_facts.clone();
     // The back watchdog's probe handle and its engine-change guard: bumped on
     // every engine build so a watchdog armed against a dead app never fires
     // into its successor.
@@ -1216,6 +1237,12 @@ fn ui_thread(
               if stepped_fps.is_none() {
                 window_geometry.set(geometry);
               }
+            }
+            AlloyEvent::TouchMetrics { metrics } => {
+              display_facts.set(alloy::DisplayFacts { touch_metrics: *metrics, ..display_facts.get() });
+            }
+            AlloyEvent::DisplayDensity { points_per_mm } => {
+              display_facts.set(alloy::DisplayFacts { points_per_mm: *points_per_mm, ..display_facts.get() });
             }
             // Move positions are recorded by the frame verb from the
             // resampler's samples; only the arrival-dispatched events pass
@@ -1743,6 +1770,13 @@ fn ui_thread(
         note_window(&platform, geometry);
         flux::gui::events::forward(&engine.exec_handle(), &geometry.resize_event(), 0.0);
       }
+      // The display facts on a display, hidden or not (they start no
+      // frame); a stepped run has none, and a test names its own.
+      if stepped_fps.is_none() {
+        for e in display_facts_build.get().events() {
+          flux::gui::events::forward(&engine.exec_handle(), &e, 0.0);
+        }
+      }
       location_slot.set(None);
       policies_slot.set(None);
       engine_generation.fetch_add(1, Ordering::Relaxed);
@@ -2202,6 +2236,7 @@ fn start_with(
     stepped_fps,
     window_size: size,
     first_geometry: app.window_geometry(),
+    first_display_facts: app.display_facts(),
     stats,
     dev_server,
     fonts,

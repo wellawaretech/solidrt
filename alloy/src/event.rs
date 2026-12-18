@@ -2,7 +2,7 @@ use crate::renderer::{ISize, Rect};
 
 use ore::availability::{Availability, Facility};
 use ore::cursor::{Cursor, CursorFrame};
-use ore::display::Orientation;
+use ore::display::{Orientation, TouchMetrics};
 use ore::event::PlatformEvent;
 use ore::gamepad::GamepadState;
 use ore::input::{Modifiers, PointerType};
@@ -269,6 +269,16 @@ pub enum AlloyEvent {
   DisplayRefreshRate {
     hz: f32,
   },
+  // The platform's touch tuning in logical points (every field None where
+  // it publishes none) and the display's density in logical points per mm
+  // (None where the OS does not know it). Display facts: emitted at
+  // startup and whenever they change (ore's display events).
+  TouchMetrics {
+    metrics: TouchMetrics,
+  },
+  DisplayDensity {
+    points_per_mm: Option<f32>,
+  },
   // A producer's moves do not travel: the pump consumes them into the
   // resampler at translation (see resample.rs), and every other producer of
   // pointer events must do the same at its send site. `rel` is the hardware
@@ -414,6 +424,10 @@ pub(crate) fn current_orientation_event(window: &Window) -> AlloyEvent {
   AlloyEvent::DisplayOrientation { orientation: window.orientation() }
 }
 
+pub(crate) fn current_display_facts(window: &Window) -> DisplayFacts {
+  DisplayFacts { touch_metrics: window.touch_metrics(), points_per_mm: window.points_per_mm() }
+}
+
 pub(crate) fn current_resize_event(window: &Window) -> AlloyEvent {
   current_geometry(window).resize_event()
 }
@@ -435,6 +449,27 @@ impl WindowGeometry {
   /// The resize event that reports this geometry.
   pub fn resize_event(self) -> AlloyEvent {
     AlloyEvent::Resize { size: self.size, safe_area: self.safe_area, display_scale: self.display_scale }
+  }
+}
+
+/// The facts of the window's display that are not its geometry: the
+/// platform's touch tuning and the density. An embedder replays them into
+/// an engine it builds, as it does the geometry, so the app's first render
+/// reads them (alloy's own init events reach the engine after its entry
+/// module has run).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayFacts {
+  pub touch_metrics: TouchMetrics,
+  pub points_per_mm: Option<f32>,
+}
+
+impl DisplayFacts {
+  /// The events that report these facts.
+  pub fn events(self) -> [AlloyEvent; 2] {
+    [
+      AlloyEvent::TouchMetrics { metrics: self.touch_metrics },
+      AlloyEvent::DisplayDensity { points_per_mm: self.points_per_mm },
+    ]
   }
 }
 
@@ -539,6 +574,8 @@ impl From<PlatformEvent> for AlloyEvent {
       PlatformEvent::SystemThemeChanged => current_system_theme_event(),
       PlatformEvent::InputDevices(d) => input_devices_event(d),
       PlatformEvent::DisplayRefreshRate { hz } => AlloyEvent::DisplayRefreshRate { hz },
+      PlatformEvent::TouchMetrics { metrics } => AlloyEvent::TouchMetrics { metrics },
+      PlatformEvent::DisplayDensity { points_per_mm } => AlloyEvent::DisplayDensity { points_per_mm },
       PlatformEvent::KeyboardVisibility { shown, height } => AlloyEvent::KeyboardVisibility { shown, height },
       PlatformEvent::PowerStatus { info } => AlloyEvent::PowerStatus { info },
       PlatformEvent::CameraDeviceChange { added } => AlloyEvent::CameraDeviceChange { added },

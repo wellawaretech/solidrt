@@ -339,8 +339,8 @@ export let env = {
   },
   /**
    * Logical points per millimetre on the window's display, or null where
-   * the OS does not know it (every platform today). No nominal fallback:
-   * handle null.
+   * the OS does not know it (iOS, X11, more than one display on Wayland, a
+   * display without a size). No nominal fallback: handle null.
    */
   get pointsPerMm(): number | null {
     return pointsPerMm()

@@ -62,6 +62,44 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
         emit_sticky(&ctx, "displayRefreshRate", obj);
       });
     }
+    // The platform's touch tuning: `metrics` holds only the fields it
+    // publishes, and is null where it publishes none (core's fallback).
+    AlloyEvent::TouchMetrics { metrics } => {
+      let metrics = *metrics;
+      exec.exec(move |ctx| {
+        let fields = [
+          ("tapSlop", metrics.tap_slop),
+          ("panSlop", metrics.pan_slop),
+          ("doubleTapSlop", metrics.double_tap_slop),
+          ("swipeMinDistance", metrics.swipe_min_distance),
+          ("swipeMinVelocity", metrics.swipe_min_velocity),
+        ];
+        let obj = Object::new(ctx.clone()).expect("create object");
+        if fields.iter().any(|(_, v)| v.is_some()) {
+          let published = Object::new(ctx.clone()).expect("create metrics");
+          for (name, value) in fields {
+            if let Some(v) = value {
+              published.set(name, v).expect("set touch metric");
+            }
+          }
+          obj.set("metrics", published).expect("set metrics");
+        } else {
+          obj.set("metrics", Null).expect("set metrics null");
+        }
+        emit_sticky(&ctx, "touchMetrics", obj);
+      });
+    }
+    AlloyEvent::DisplayDensity { points_per_mm } => {
+      let points_per_mm = *points_per_mm;
+      exec.exec(move |ctx| {
+        let obj = Object::new(ctx.clone()).expect("create object");
+        match points_per_mm {
+          Some(v) => obj.set("pointsPerMm", v).expect("set pointsPerMm"),
+          None => obj.set("pointsPerMm", Null).expect("set pointsPerMm null"),
+        }
+        emit_sticky(&ctx, "displayDensity", obj);
+      });
+    }
     AlloyEvent::SystemTheme { theme } => {
       let name = match theme {
         SystemTheme::Dark => "dark",

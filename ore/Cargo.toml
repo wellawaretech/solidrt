@@ -8,7 +8,7 @@ edition = "2021"
 # its GL surface, the system theme, the file dialogs, the cursor and text
 # input types, the GL library path). Enabled by alloy, flux's gui and lattice;
 # headless flux leaves it out.
-window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:windows", "dep:libloading", "dep:khronos-egl"]
+window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:objc2-core-graphics", "dep:windows", "dep:libloading", "dep:khronos-egl"]
 
 # SDL, built from source as alloy builds it: per target, the same pin and
 # features, so the two crates unify on one SDL in a GUI build.
@@ -42,6 +42,11 @@ sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 # the CFRetained handle. Four functions used.
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBase", "CVReturn", "CVDisplayLink", "CVHostTime"], optional = true }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, optional = true }
+# The display's physical size for its density (src/window/density.rs):
+# CGGetDisplaysWithPoint and CGDisplayScreenSize. The CoreGraphics bindings
+# of the objc2 family, the same publisher and version as objc2-core-video
+# above. Two functions used.
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGDirectDisplay", "CGDisplayConfiguration", "CGError"], optional = true }
 
 # AVCaptureDevice.authorizationStatus(for:) for the camera and microphone
 # permission states (src/permission.rs). The AVFoundation bindings of the
@@ -82,9 +87,11 @@ sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
 # GetDeviceRemovedReason on the D3D11 device behind ANGLE, for the context-
 # loss log line (src/gl_surface/device_loss.rs): the DXGI_ERROR_* names and the COM
-# interface. Already in the client's graph (iroh's netwatch pulls it), so
-# the unified build compiles no extra crate.
-windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi"], optional = true }
+# interface; and GetDpiForMonitor on the window's HMONITOR for the display
+# density (src/window/density.rs: Win32_UI_HiDpi, Win32_Graphics_Gdi).
+# Already in the client's graph (iroh's netwatch pulls it), so the unified
+# build compiles no extra crate.
+windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"], optional = true }
 
 # A reference of our own on ANGLE's GL libraries for the process life
 # (pin_gl_libraries in src/window/open.rs), so a window recreated after a

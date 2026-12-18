@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use crate::backend::{DisplayContext, FrameOutput, GlBinding};
 use crate::context::Context;
 use crate::event::{
-  current_input_devices_event, current_orientation_event, current_resize_event, current_system_theme_event,
-  AlloyCommand, AlloyEvent,
+  current_display_facts, current_input_devices_event, current_orientation_event, current_resize_event,
+  current_system_theme_event, AlloyCommand, AlloyEvent,
 };
 use crate::gl;
 use crate::liveness::SurfaceLiveness;
@@ -239,6 +239,13 @@ impl App {
   /// EmitInitEvents).
   pub fn window_geometry(&self) -> crate::event::WindowGeometry {
     crate::event::current_geometry(&self.window)
+  }
+
+  /// The display facts (the touch tuning, the density) as the window
+  /// reads them before the loop starts: what an embedder replays into its
+  /// first engine, beside the geometry.
+  pub fn display_facts(&self) -> crate::event::DisplayFacts {
+    crate::event::current_display_facts(&self.window)
   }
 
   /// Handle onto the user-input mute the run loop honors (see
@@ -896,6 +903,9 @@ impl App {
             event_tx.send(current_system_theme_event()).ok();
             event_tx.send(current_input_devices_event()).ok();
             event_tx.send(current_orientation_event(&window)).ok();
+            for e in current_display_facts(&window).events() {
+              event_tx.send(e).ok();
+            }
             if let Some(g) = platform.gamepads() {
               event_tx.send(AlloyEvent::Gamepads { pads: g.snapshot() }).ok();
             }

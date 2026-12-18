@@ -132,8 +132,9 @@ deferred, whatever the budget (agents/performance.md, rule 5).
 What the gesture recognizers measure a finger against: `tapSlop`,
 `panSlop`, `doubleTapSlop`, `swipeMinDistance` (logical points) and
 `swipeMinVelocity` (points per second). `source` is `"platform"` (the OS
-publishes its own values), `"runtime"` (it publishes none; the runtime's
-fallback constants in logical points apply; every platform today) or
+publishes its own values: Android's `ViewConfiguration`), `"runtime"` (it
+publishes none; the runtime's fallback constants in logical points apply:
+iOS, the desktops, a headless run) or
 `"app"`. `setTouch({ tapSlop: 16 })` merges the given fields over the
 earlier override; `setTouch(null)` drops the override. A mouse or a pen
 never uses the touch tuning: they keep the fixed constants. A custom
