@@ -140,6 +140,7 @@ help:
 	@echo "  ios-client           Build the client executable into dist/ios/<sdk>/"
 	@echo "  ios-app              The same, and the app bundle from it (needs IOS_ANGLE_DIR)"
 	@echo "  ios-run              Build the bundle, install and launch it on a simulator"
+	@echo "  ios-dist             Build the player for both SDKs into packages/ios-arm64{,-simulator}/"
 	@echo ""
 	@echo "The build flags (PROFILE=debug|release|release-opt, TEST=0, NDK_HOME)"
 	@echo "are the runtime's: make -C runtime help."

@@ -20,7 +20,7 @@ release; "At risk" ends support within three months.
 | Android SDK levels | compileSdk and targetSdk 36, build-tools 36.1.0, minSdk 26 | `lattice/android/app/build.gradle`; minSdk also `ANDROID_MIN_API` in `packages/cli/runtime/platform.mk` | Google Play takes a targetSdk up to a year behind the newest (37) | OK until 2027-08 |
 | Android NDK | 30.0.16248370 (r30) | `lattice/android/app/build.gradle` `ndkVersion`, used by release.yml for the Rust side too | The latest stable (r30) and the current LTS | OK |
 | cargo-ndk | 4.1.2 | `release.yml` | Latest release (4.1.2) | OK; its bindgen target misses the API level, which NDK r30 refuses (fixed upstream in ee7329a3, unreleased): `runtime.mk` sets the variable bindgen reads first. Drop that once a release has the fix |
-| Xcode | 26.3 | `release.yml` and `ci.yml` `DEVELOPER_DIR`, `angle.yml` | Newest Xcode on the macos-15 image; Apple publishes no support window | Check Apple's latest at each release |
+| Xcode | 26.3, with the macOS and iOS SDKs it brings | `release.yml` and `ci.yml` `DEVELOPER_DIR`, `angle.yml` | Newest Xcode on the macos-15 image; Apple publishes no support window | Check Apple's latest at each release |
 | ANGLE | 71dd013cb359, the ANGLE of Electron v45.7.0, built from source per platform (`scripts/build-angle.sh`), zips held to their sha256 | `ELECTRON_VERSION`, `ANGLE_REVISION` in `lattice/Makefile`; `ANGLE_WIN_SHA256`, `ANGLE_DARWIN_SHA256`, `ANGLE_IOS_SHA256` in its platform Makefiles; release `angle-71dd013cb359` | Electron supports its latest three majors (45, 44, 43): the ANGLE follows a supported one | OK; Electron ships no ANGLE libraries since 44, so every platform is built by `angle.yml` |
 | Windows SDK (ANGLE's Windows build) | 10.0.28000.2270, Microsoft's offline ISO held to its sha256 | `WINDOWS_SDK_*` in `angle.yml` | The SDK Chromium's build at the pinned ANGLE asks for (`SDK_VERSION` in its `build/vs_toolchain.py`); Microsoft services the 28000 SDK (newest build 10.0.28000.3231) | OK; moves with the ANGLE revision, not on its own |
 | MSYS2 packages (make, diffutils, nasm, zlib, unzip, libbz2) | exact files + sha256 | `.github/actions/windows-msys2-tools/action.yml` | Rolling: only the current package | OK at pin time; bump with the image |
@@ -49,7 +49,7 @@ old line once the rollout is done.
 |---|---|---|---|
 | ubuntu-24.04, ubuntu-24.04-arm | build-linux, build-linux-arm (glibc 2.39 baseline: Ubuntu 24.04+, Debian 13+, Raspberry Pi OS Trixie) | The oldest Ubuntu image GitHub supports that has no retirement announced (CLAUDE.md, the exception for the Linux builds). ubuntu-22.04 was announced in actions/runner-images#14254 (deprecated 2026-09-17, retired 2027-04-17) | OK; move to the next oldest image when GitHub announces this one's retirement (an Announcement issue in actions/runner-images) |
 | ubuntu-24.04 | build-android, pack, publish | to 2029-04 | OK |
-| macos-15 | build-darwin | GitHub supports the latest two macOS images | OK |
+| macos-15 | build-macos, build-ios | GitHub supports the latest two macOS images | OK |
 | windows-2025-vs2026 | build-windows | current | OK |
 
 Image-provided tools (compilers, cmake, glibc, MSVC, the Windows SDK, the apt

@@ -71,7 +71,7 @@ go into `packages/cli/runtime/runtime.mk` as `IOS_ENV`, beside
 `ANDROID_ENV`, so a custom runtime's iOS goals get them as its Android ones
 get the NDK setup; `.cargo/config.toml` keeps `MACOSX_DEPLOYMENT_TARGET`.
 Done in step 4: the goals are `ios-client`, `ios-runtime` and `ios`, with
-`IOS_SDK=simulator|device`, and the `build-ios` CI job calls the goal.
+`IOS_SDK=simulator|device`, and CI's `macos` job calls the goal.
 
 ## Steps
 
@@ -191,18 +191,34 @@ Done for the simulator; see Findings.
   simulator leg boots a simulator, installs and launches the client, and
   reads its log for the first frame. Done; the hosted runner's simulator
   has Metal, so a launch with no first frame fails the job (see Findings).
-- Taken out of `ci.yml` on 2026-12-16 until iOS is released: the macOS
-  arm64 runners were short, and a job that got none failed CI, which gates
-  the release. It comes back with the release job below; the job as it was
-  is in the history of `.github/workflows/ci.yml` (removed in the commit
-  "CI: build-ios out until iOS is released").
-- Not in this item: a release job. iOS is not released yet. When it is,
-  `release.yml` gets a `build-ios` job that stages an unsigned
-  `packages/ios-arm64` (the runtime and an ANGLE xcframework, made from
-  the per-SDK pairs), with the third-party notices, beside
-  `build-darwin`. The release signs nothing; an app developer signs with
-  their own team when they pack. Secrets are needed only to sign a dev
-  player we publish ourselves (TestFlight), on push or release only.
+- Taken out of `ci.yml` on 2026-12-16: the macOS arm64 runners were
+  short, and a job that got none failed CI, which gates the release.
+  Back on 2026-12-18 as build steps of the one `macos` job (the darwin
+  test suites before them), so CI asks for no second macOS runner. Build
+  only, both SDKs at debug and the bundle; the simulator launch is in the
+  history of `.github/workflows/ci.yml` (removed in the commit "CI:
+  build-ios out until iOS is released").
+- The release, done 2026-12-18 as a preview: `release.yml`'s
+  `build-ios` job, beside `build-macos`, runs `make -C lattice ios-dist`,
+  which stages one package per SDK, as one per Android ABI:
+  `packages/ios-arm64` (device) and `packages/ios-arm64-simulator`, each
+  with `solidrt-go`, ANGLE's framework pair and the notices of its own
+  triple, unsigned. A job of its own, not steps of `build-macos`: in one
+  job the two release-opt builds would take about 110 minutes; apart,
+  each takes about an hour, at the same time. A release is rare, so its
+  second Mac runner is not CI's problem of short runners. No xcframework: the bundle is
+  made by make, which takes one SDK's pair. The release signs nothing; an
+  app developer signs with their own team when they pack. Secrets are
+  needed only to sign a dev player we publish ourselves (TestFlight), on
+  push or release only.
+- The runtime executable (`solidrt`) is not packaged: it has never been
+  built for iOS, and how it starts inside a bundle is part of `sol pack`
+  for iOS, not designed yet.
+- Next: `sol run --ios`, the first consumer of the simulator package. It
+  makes the `.app` from the package (the `Info.plist` template moves into
+  the CLI package with it) and installs and launches it on a booted
+  simulator, as `ios-run` does. Then the device: signing and
+  `xcrun devicectl`.
 
 ### 6. The lifecycle seams
 

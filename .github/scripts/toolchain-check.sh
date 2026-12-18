@@ -59,6 +59,9 @@ manifest() {
     macOS)
       line xcode sh -c 'xcodebuild -version | paste -sd " " -'
       line macos-sdk xcrun --show-sdk-version
+      # The same job builds the iOS packages against the iOS SDKs.
+      line ios-sdk xcrun --sdk iphoneos --show-sdk-version
+      line ios-simulator-sdk xcrun --sdk iphonesimulator --show-sdk-version
       line clang clang --version
       ;;
     Windows)

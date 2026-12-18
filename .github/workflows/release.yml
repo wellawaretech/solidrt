@@ -4,7 +4,7 @@ name: Release
 #   Actions -> Release -> Run workflow -> version: 0.0.78 (or 0.0.78-rc.1)
 #
 # `prepare` refuses a malformed or already-released version and a commit CI
-# has not passed (CI is required, not rerun). The five platform builds run
+# has not passed (CI is required, not rerun). The six platform builds run
 # once, at the publish profile, with that version stamped in. `pack` makes
 # every npm tarball and checks it, with no registry token in reach. `publish`
 # waits for the approval the `release` environment requires (a required
@@ -46,6 +46,7 @@ env:
     packages/darwin-arm64 packages/linux-x64-gnu packages/linux-arm64-gnu
     packages/win32-x64-msvc
     packages/android-arm64-v8a packages/android-armeabi-v7a packages/android-x86_64
+    packages/ios-arm64 packages/ios-arm64-simulator
     packages/cli packages/create-solidrt packages/solidrt
 
 jobs:
@@ -240,14 +241,14 @@ jobs:
             packages/linux-arm64-gnu/fluxrt
             packages/linux-arm64-gnu/THIRD-PARTY-NOTICES.txt
 
-  build-darwin:
+  build-macos:
     needs: prepare
     runs-on: macos-15
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       # The Xcode of the build, not the image's default of the week: the
-      # one CI's iOS job and ANGLE's frameworks (angle.yml) are built with.
+      # one CI's macos job and ANGLE's frameworks (angle.yml) are built with.
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -295,6 +296,81 @@ jobs:
             packages/darwin-arm64/libEGL.dylib
             packages/darwin-arm64/libGLESv2.dylib
             packages/darwin-arm64/THIRD-PARTY-NOTICES.txt
+
+  # The iOS preview packages (okf/backlog/ios-target.md), one per SDK: the
+  # player and ANGLE's frameworks, unsigned (an app developer signs with
+  # their own team). A job of its own beside build-macos, so the two run at
+  # the same time; a release asks for a second Mac runner, which CI does not.
+  build-ios:
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # The Xcode of build-macos.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # The vendored codecs (forge/vendor/libvpx, opus) that every build
+        # carries since video became the default.
+        with:
+          submodules: true
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      # The toolchain this build runs on, checked against the one recorded
+      # for it before anything compiles (.github/scripts/toolchain-check.sh).
+      # The cache key holds its hash: cargo does not rebuild C code (cmake
+      # and cc builds) for a new compiler.
+      - name: Check the toolchain
+        id: toolchain
+        run: .github/scripts/toolchain-check.sh darwin-arm64
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+        with:
+          key: ios-macos-15-xcode-26.3-${{ steps.toolchain.outputs.hash }}
+
+      - uses: ./.github/actions/js-install
+
+      # The retried dependency fetch, see build-linux.
+      - uses: ./.github/actions/cargo-fetch
+
+      # The iOS std for both SDKs, retried like the fetch above: the device's
+      # would otherwise download inside the build, halfway through it.
+      - name: Add the iOS targets
+        run: |
+          for i in 1 2 3; do
+            rustup target add aarch64-apple-ios-sim aarch64-apple-ios && exit 0
+            echo "rustup target add failed (attempt $i), retrying in 15s"; sleep 15
+          done
+          exit 1
+
+      - name: Build
+        run: make -C lattice ios-dist PROFILE=release-opt VERSION="$VERSION"
+
+      - name: Upload the iOS device package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-arm64
+          path: |
+            packages/ios-arm64/solidrt-go
+            packages/ios-arm64/libEGL.framework
+            packages/ios-arm64/libGLESv2.framework
+            packages/ios-arm64/THIRD-PARTY-NOTICES.txt
+
+      - name: Upload the iOS simulator package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-arm64-simulator
+          path: |
+            packages/ios-arm64-simulator/solidrt-go
+            packages/ios-arm64-simulator/libEGL.framework
+            packages/ios-arm64-simulator/libGLESv2.framework
+            packages/ios-arm64-simulator/THIRD-PARTY-NOTICES.txt
 
   build-android:
     needs: prepare
@@ -526,7 +602,7 @@ jobs:
   pack:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: [prepare, build-linux, build-linux-arm, build-darwin, build-windows, build-android]
+    needs: [prepare, build-linux, build-linux-arm, build-macos, build-ios, build-windows, build-android]
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -576,6 +652,9 @@ jobs:
           for d in linux-x64-gnu linux-arm64-gnu darwin-arm64; do
             chmod +x packages/$d/solidrt-go packages/$d/solidrt \
               packages/$d/flux packages/$d/fluxc packages/$d/fluxrt
+          done
+          for d in ios-arm64 ios-arm64-simulator; do
+            chmod +x packages/$d/solidrt-go
           done
 
       # The CLI package ships the dev server as one prebuilt bundle

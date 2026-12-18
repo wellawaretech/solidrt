@@ -1,0 +1,14 @@
+{
+  "name": "@solidrt/ios-arm64-simulator",
+  "version": "0.0.0",
+  "license": "MIT",
+  "funding": "https://github.com/sponsors/wellawaretech",
+  "description": "SolidRT platform package for the iOS simulator on Apple Silicon (preview)",
+  "files": [
+    "solidrt-go",
+    "libEGL.framework",
+    "libGLESv2.framework",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt"
+  ]
+}

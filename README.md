@@ -162,6 +162,8 @@ Common questions, such as how an interpreted engine keeps up and why the executa
 - `@solidrt/android-arm64-v8a` - Android arm64
 - `@solidrt/android-armeabi-v7a` - Android arm 32-bit
 - `@solidrt/android-x86_64` - Android x86_64 (emulators, Chromebooks)
+- `@solidrt/ios-arm64` - iOS arm64 devices (preview: `sol` does not use it yet)
+- `@solidrt/ios-arm64-simulator` - the iOS simulator on Apple Silicon (preview)
 
 ## Development
 

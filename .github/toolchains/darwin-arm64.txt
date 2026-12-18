@@ -6,3 +6,5 @@ unzip: UnZip 6.00 of 20 April 2009, by Info-ZIP, with modifications by Apple Inc
 xcode: Xcode 26.3 Build version 17C529
 macos-sdk: 26.2
 clang: Apple clang version 17.0.0 (clang-1700.6.4.2)
+ios-sdk: 26.2
+ios-simulator-sdk: 26.2

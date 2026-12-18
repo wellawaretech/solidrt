@@ -93,7 +93,7 @@ jobs:
         run: cargo test -p lattice --features go
 
   # The engine-free cores, one job, the same command on every platform we
-  # ship to (darwin in test-darwin; Linux x64 included, so forge is tested exactly once per
+  # ship to (darwin in the macos job; Linux x64 included, so forge is tested exactly once per
   # platform and never through `check`). Anything OS-specific in forge
   # (sockets, fs, subprocess, sqlite) was otherwise never exercised before a
   # release: the first Windows run caught three - a probe budget that passes
@@ -150,7 +150,7 @@ jobs:
         run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
 
   # The headless flux runtime (QuickJS + the forge marshalling: value, time,
-  # marshal, intrinsics) on the same four platforms (darwin in test-darwin), same principle as
+  # marshal, intrinsics) on the same four platforms (darwin in the macos job), same principle as
   # test-forge. `--lib` without gui: the gui half needs alloy (the GL renderer)
   # and lives in `check` on Linux. The `test` feature adds flux:test, which
   # the `flux` binary carries, and its tests. QuickJS builds through bindgen
@@ -191,7 +191,7 @@ jobs:
   # The flux tests (`tests/*.test.ts` of the packages that import only
   # headless modules, and the flux module tests in `flux/tests/`), run by
   # `sol test --only flux` on a `flux` binary built here, on the same four
-  # platforms (darwin in test-darwin): the suite runs on the runtime the code ships on, so it is
+  # platforms (darwin in the macos job): the suite runs on the runtime the code ships on, so it is
   # tested wherever that runtime is. A job of its own,
   # not a step of test-flux, so a red job names one suite; the app tests
   # need the dev client and run in test-app below. The binary is built at
@@ -299,7 +299,7 @@ jobs:
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom
   # runtime into a temp app, its lattice line is pointed at this checkout
   # and the player is built and tested, on the same four platforms (darwin in
-  # test-darwin). The one
+  # the macos job). The one
   # proof that the scaffold builds, and a full lattice build per platform,
   # hence a job of its own. The lattice line stays a git dependency (a
   # file:// URL at this commit), never a path one: only a git dependency
@@ -357,16 +357,17 @@ jobs:
         working-directory: ${{ runner.temp }}/scaffold-app
         run: bun "$CHECKOUT/packages/cli/src/main.ts" test tests/runtime.test.tsx
 
-  # The darwin legs of test-forge, test-flux, test-js and test-scaffold, as
-  # one job: GitHub's hosted macOS runners are scarce (few run at a time, and
-  # capacity shortfalls leave queued jobs "not acquired"), so the
-  # suites share one runner instead of asking for four. Each suite is a step
-  # of its own and runs even when one before it failed, so a red job still
-  # names every failing suite. The commands are those of the matrix jobs.
-  test-darwin:
-    name: test-darwin
+  # Everything CI does on a Mac, as one job: the darwin legs of test-forge,
+  # test-flux, test-js and test-scaffold, then the iOS build. GitHub's hosted
+  # macOS runners are scarce (few run at a time, and capacity shortfalls
+  # leave queued jobs "not acquired"), so all of it shares one runner. Each
+  # suite and each iOS build is a step of its own and runs even when one
+  # before it failed, so a red job still names every failing step. The test
+  # commands are those of the matrix jobs.
+  macos:
+    name: macos
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 100
     env:
       # The Xcode of the release build (release.yml), not the image's default.
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -379,7 +380,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
         with:
-          key: test-darwin-xcode-26.3
+          key: macos-xcode-26.3
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -420,6 +421,20 @@ jobs:
       - name: Scaffold and build a runtime
         if: ${{ !cancelled() }}
         uses: ./.github/actions/scaffold-runtime
+
+      # iOS (okf/backlog/ios-target.md), per SDK: the platform package as
+      # the release stages it (ios-dist-sdk, the goal ios-dist runs per SDK:
+      # the player, ANGLE's frameworks and the notices), then the app bundle
+      # a developer makes from the same build. A debug build in the
+      # checkout's target dir, where the cache looks; the release builds the
+      # packages at release-opt (release.yml, build-ios).
+      - name: Build the iOS package and app bundle, simulator
+        if: ${{ !cancelled() }}
+        run: make -C lattice ios-dist-sdk ios-app IOS_SDK=simulator PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
+
+      - name: Build the iOS package and app bundle, device
+        if: ${{ !cancelled() }}
+        run: make -C lattice ios-dist-sdk ios-app IOS_SDK=device PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
 
   types:
     runs-on: ubuntu-24.04

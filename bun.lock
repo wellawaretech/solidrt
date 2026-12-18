@@ -156,6 +156,14 @@
       "name": "@solidrt/flux-types",
       "version": "0.0.0",
     },
+    "packages/ios-arm64": {
+      "name": "@solidrt/ios-arm64",
+      "version": "0.0.0",
+    },
+    "packages/ios-arm64-simulator": {
+      "name": "@solidrt/ios-arm64-simulator",
+      "version": "0.0.0",
+    },
     "packages/linux-arm64-gnu": {
       "name": "@solidrt/linux-arm64-gnu",
       "version": "0.0.0",
@@ -307,6 +315,10 @@
     "@solidrt/darwin-arm64": ["@solidrt/darwin-arm64@workspace:packages/darwin-arm64"],
 
     "@solidrt/flux-types": ["@solidrt/flux-types@workspace:packages/flux-types"],
+
+    "@solidrt/ios-arm64": ["@solidrt/ios-arm64@workspace:packages/ios-arm64"],
+
+    "@solidrt/ios-arm64-simulator": ["@solidrt/ios-arm64-simulator@workspace:packages/ios-arm64-simulator"],
 
     "@solidrt/linux-arm64-gnu": ["@solidrt/linux-arm64-gnu@workspace:packages/linux-arm64-gnu"],
 
