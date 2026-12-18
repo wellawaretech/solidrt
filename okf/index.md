@@ -542,6 +542,11 @@ Shaped, not started.
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
   evaluation of the same contract.
+- **[Match static faces of one family by weight and style](backlog/font-family-weight-matching.md)** [2026-12-18]
+  FontSet::resolve maps one name to one face, so a static family ships one
+  alias per weight and the app switches fontFamily; CSS lets several faces
+  share a family and picks by fontWeight and fontStyle, which would need an
+  array in the solidrt.fonts map and a weight-aware resolve.
 - **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
   A grid app that draws regular, bold, italic and bold italic needs four
   flux:font handles, so four atlas textures and four texture bindings or
@@ -3358,6 +3363,11 @@ Finished, kept for the reasoning.
   and adaptive icon, and the runtime boots a packed payload on Android without
   the player or the dev server; implementation notes in
   notes/standalone-apk-implementation.md.
+- **[Do not embolden a static face that is already bold](done/static-bold-face-double-bold.md)** [2026-12-18]
+  A static 700 face registered under its own alias and drawn with fontWeight
+  700 gets synthetic bold on top of its own, because Face::synthetic_bold
+  looks only at the weight axis and never at the face's own weight; also, the
+  assets docs do not say how to ship several static weights of one family.
 - **[The overlay's GPU% divides per-present cost by the per-tick period](done/stats-overlay-gpu-share-divisor.md)** [2026-09-03]
   gpu_ms is GPU execution per PRESENTED frame while frame_ms is the gap
   between render-handler TICKS, so the HUD's GPU share inflates in exact

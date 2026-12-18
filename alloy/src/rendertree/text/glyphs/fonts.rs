@@ -14,6 +14,7 @@ use crate::rendertree::text::UnderlineMetrics;
 use crate::rendertree::FontPayload;
 use harfrust::font::Variation as HarfVariation;
 use harfrust::{Font, Tag};
+use skrifa::attribute::Style;
 use skrifa::instance::{Location, LocationRef, Size};
 use skrifa::outline::GlyphStyles;
 use skrifa::string::StringId;
@@ -32,9 +33,10 @@ const WIDTH_AXIS: &[u8; 4] = b"wdth";
 const ITALIC_AXIS: &[u8; 4] = b"ital";
 /// The step between `FontWeight`'s CSS numbers: Thin is 100, Black 900.
 const WEIGHT_STEP: u16 = 100;
-/// A weight at or above this is drawn emboldened when the font has no
-/// weight axis (the synthetic bold every renderer applies to a static
-/// regular face).
+/// The first bold-class weight (CSS semibold): a request at or above it is
+/// drawn emboldened on a static face whose own weight is below it (the
+/// synthetic bold browsers apply to a regular face, and never to a face
+/// that is bold itself).
 const SYNTHETIC_BOLD_FROM: u16 = 600;
 
 /// Index of a face in the set: stable for the set's life.
@@ -60,6 +62,13 @@ pub struct Face {
   width_axis: Option<(f32, f32)>,
   /// Whether the font carries a real italic axis.
   italic_axis: bool,
+  /// The face's own weight at its default location (OS/2 `usWeightClass`,
+  /// else `head.macStyle`'s bold bit, else 400): what tells a static bold
+  /// file from a static regular one.
+  own_weight: u16,
+  /// Whether the face is italic or oblique itself (OS/2 `fsSelection`,
+  /// else `head.macStyle`): its glyphs are already slanted.
+  own_italic: bool,
   /// The font's underline position and thickness, in em.
   underline: UnderlineMetrics,
   /// The autohinter's per-glyph styles (an Arc inside: a clone is the
@@ -110,14 +119,16 @@ impl Face {
   }
 
   /// Whether a requested weight needs synthetic emboldening: the font has
-  /// no weight axis and the weight is bold-class.
+  /// no weight axis, the weight is bold-class and the face itself is not
+  /// (a static bold file at 700 draws as the file does).
   pub fn synthetic_bold(&self, weight: u16) -> bool {
-    self.weight_axis.is_none() && weight >= SYNTHETIC_BOLD_FROM
+    self.weight_axis.is_none() && weight >= SYNTHETIC_BOLD_FROM && self.own_weight < SYNTHETIC_BOLD_FROM
   }
 
-  /// Whether an italic run needs a synthetic slant (no italic axis).
+  /// Whether an italic run needs a synthetic slant: the font has no italic
+  /// axis and is not italic or oblique itself.
   pub fn synthetic_italic(&self) -> bool {
-    !self.italic_axis
+    !self.italic_axis && !self.own_italic
   }
 
   /// The glyph the face's character map gives `ch`, None when the face has
@@ -190,6 +201,9 @@ impl FontSet {
         italic_axis = true;
       }
     }
+    let attributes = skrifa_font.attributes();
+    let own_weight = attributes.weight.value().round() as u16;
+    let own_italic = attributes.style != Style::Normal;
     let families = family_names(&skrifa_font);
     let underline = underline_metrics(&skrifa_font);
     let styles = GlyphStyles::new(&skrifa_font.outline_glyphs());
@@ -203,6 +217,8 @@ impl FontSet {
       weight_axis,
       width_axis,
       italic_axis,
+      own_weight,
+      own_italic,
       underline,
       styles,
       role: alias.is_some(),

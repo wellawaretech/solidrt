@@ -92,6 +92,62 @@ fn shipped_noto_is_variable_in_weight() {
   assert!(bold.metrics.advance > regular.metrics.advance);
 }
 
+// Where the sfnt table directory's records start, and the size of one.
+const TABLE_RECORDS: usize = 12;
+const TABLE_RECORD_SIZE: usize = 16;
+// The record's offset field, after the tag and the checksum.
+const RECORD_OFFSET: usize = 8;
+// OS/2's usWeightClass and fsSelection fields, and fsSelection's italic bit.
+const OS2_WEIGHT_CLASS: usize = 4;
+const OS2_FS_SELECTION: usize = 62;
+const FS_SELECTION_ITALIC: u16 = 1;
+// What the `fvar` tag becomes: no axis tag, and still sorted where `fvar`
+// was, so the directory stays ordered.
+const HIDDEN_FVAR: &[u8; 4] = b"fvaq";
+
+// Noto Sans made static, as a file shipped at one weight is: its `fvar`
+// renamed so neither parser sees an axis, its OS/2 weight class set to
+// `weight` and its italic bit to `italic`.
+fn static_noto(weight: u16, italic: bool) -> FontPayload {
+  let mut bytes = NOTO_SANS.to_vec();
+  let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+  let mut os2 = None;
+  for i in 0..tables {
+    let record = TABLE_RECORDS + i * TABLE_RECORD_SIZE;
+    let field = record + RECORD_OFFSET;
+    match &bytes[record..record + 4] {
+      b"fvar" => bytes[record..record + 4].copy_from_slice(HIDDEN_FVAR),
+      b"OS/2" => os2 = Some(u32::from_be_bytes(bytes[field..field + 4].try_into().expect("four bytes")) as usize),
+      _ => {}
+    }
+  }
+  let os2 = os2.expect("Noto Sans has an OS/2 table");
+  bytes[os2 + OS2_WEIGHT_CLASS..os2 + OS2_WEIGHT_CLASS + 2].copy_from_slice(&weight.to_be_bytes());
+  let selection = os2 + OS2_FS_SELECTION;
+  let flags = u16::from_be_bytes([bytes[selection], bytes[selection + 1]]);
+  let flags = if italic { flags | FS_SELECTION_ITALIC } else { flags & !FS_SELECTION_ITALIC };
+  bytes[selection..selection + 2].copy_from_slice(&flags.to_be_bytes());
+  FontPayload { alias: Some("display".to_string()), bytes: Cow::Owned(bytes) }
+}
+
+#[test]
+fn static_faces_synthesize_only_what_they_lack() {
+  let regular = fonts(&[static_noto(400, false)]);
+  let regular = regular.face(0).expect("face registered");
+  assert_eq!(regular.weight_setting(700), None, "the static face has no weight axis");
+  assert!(regular.synthetic_bold(700), "a static regular face is emboldened at 700");
+  assert!(!regular.synthetic_bold(400));
+  assert!(regular.synthetic_italic(), "an upright face is slanted for italic");
+
+  let bold = fonts(&[static_noto(700, false)]);
+  let bold = bold.face(0).expect("face registered");
+  assert!(!bold.synthetic_bold(700), "a static bold face at 700 draws as the file does");
+
+  let italic = fonts(&[static_noto(400, true)]);
+  let italic = italic.face(0).expect("face registered");
+  assert!(!italic.synthetic_italic(), "an italic face is not slanted a second time");
+}
+
 #[test]
 fn engine_carets_follow_the_cluster_map() {
   let platform = PlatformContext::new(vec![noto()]);

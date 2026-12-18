@@ -53,6 +53,12 @@ preparing a build for distribution.
   alias or adds one selectable via fontFamily; `false` drops the runtime's
   so that role resolves to `sans` like an unknown family; `true` is the
   runtime's). Only registered faces draw: there is no system font fallback.
+  One alias resolves to one file, so a static family ships one alias per
+  weight (`display`, `display-bold`) and the app switches `fontFamily`;
+  a variable font covers every weight under one alias. A static bold alias
+  draws as its file at any `fontWeight` (the components' 600/700 roles
+  included): synthetic bold applies only to a face that is not bold itself,
+  and synthetic italic only to an upright one.
   The dev client, `sol render` and a pack all apply the same map over the
   same runtime set, and a pack ships only the files the app binds: a
   default app packs no font. A `true`/`false` on an alias the runtime does
