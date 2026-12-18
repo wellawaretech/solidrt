@@ -169,9 +169,12 @@ pub struct CellRequest {
   pub weight: Option<f32>,
   /// The width axis value, None for a face without the axis.
   pub width: Option<f32>,
+  /// The italic axis value, None for a face without the axis.
+  pub italic: Option<f32>,
   /// Synthetic bold outset (no weight axis, bold-class weight).
   pub synthetic_bold: bool,
-  /// Synthetic slant (an italic run on a face without an italic axis).
+  /// Synthetic slant (an italic run on an upright face without an italic
+  /// axis).
   pub synthetic_italic: bool,
   /// The subpixel x offset the outline is rasterized at, in pixels within
   /// 0..1: a mask drawn at a pen position between pixels keeps its shape
@@ -239,7 +242,7 @@ impl Rasterizer {
   pub fn rasterize(&mut self, bytes: &FontBytes, styles: &GlyphStyles, request: &CellRequest) -> Option<Vec<Cell>> {
     let font = FontRef::from_index(bytes.as_ref().as_ref(), 0).ok()?;
     let outlines = font.outline_glyphs();
-    let location = axis_location(&font, request.weight, request.width);
+    let location = axis_location(&font, request.weight, request.width, request.italic);
     let ppem = request.kind.ppem();
     let hinter = if request.hint != Hint::Off && matches!(request.kind, CellKind::Mask { .. }) {
       let key = Arc::as_ptr(bytes) as *const () as usize;

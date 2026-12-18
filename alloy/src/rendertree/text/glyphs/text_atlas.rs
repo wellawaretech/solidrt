@@ -511,6 +511,7 @@ impl TextAtlas {
     let shaping = ShapeStyle {
       weight: request.weight,
       stretch: request.stretch,
+      italic: request.italic,
       size: request.size,
       line_height: 0.0,
       letter_spacing: 0.0,
@@ -635,6 +636,7 @@ pub(crate) fn request(face: &Face, style: StyleKey, phase: u8, glyphs: Vec<u16>)
     kind: CellKind::Mask { ppem },
     weight: face.weight_setting(style.weight),
     width: face.width_setting(style.stretch()),
+    italic: face.italic_setting(style.italic),
     synthetic_bold: face.synthetic_bold(style.weight),
     synthetic_italic: style.italic && face.synthetic_italic(),
     phase: phase as f32 / PHASES as f32,

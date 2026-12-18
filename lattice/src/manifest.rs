@@ -93,7 +93,9 @@ pub struct AssetEntry {
 
 /// A font annotation: an alias bound to an assets/ path registered at
 /// startup, or to nothing (no path) when the app drops the runner's default
-/// for that role (`"mono": false` in the project's font map).
+/// for that role (`"mono": false` in the project's font map). Several
+/// annotations under one alias are one family's files (an array in the
+/// project's font map), matched by weight, style and stretch.
 #[derive(Deserialize)]
 pub struct FontRef {
   pub alias: String,
@@ -213,7 +215,9 @@ impl Manifest {
   pub fn fonts_with(&self, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> AppFonts {
     let mut app = AppFonts::default();
     for font in &self.fonts {
-      app.aliases.push(font.alias.clone());
+      if !app.aliases.contains(&font.alias) {
+        app.aliases.push(font.alias.clone());
+      }
       let Some(path) = font.path.as_deref().filter(|p| safe_asset_path(p)) else {
         continue;
       };

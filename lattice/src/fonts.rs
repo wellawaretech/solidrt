@@ -23,8 +23,9 @@ pub static NOTO_SANS_MONO: &[u8] = include_bytes!("../../alloy/assets/fonts/Noto
 /// are `sans` (text's default family, and what an unknown family resolves
 /// to), `serif` and `mono`; any other alias is a face an app selects by
 /// name. One face per alias: `with` on an alias already in the set replaces
-/// it, since two fonts under one alias would form one family in which the
-/// first registered wins.
+/// it (several files under one alias form one family, matched by weight
+/// and style; an app's package.json can ship a static family that way,
+/// a runtime carries a variable font).
 ///
 /// The set is written out face by face, and what it names is what the
 /// binary carries. A role left out resolves like an unknown family:
@@ -67,19 +68,18 @@ impl Fonts {
 }
 
 /// The font set an app runs on: the program's fonts plus the app's own,
-/// where every alias the app's manifest binds is the app's alone: a base
-/// entry under it is dropped, whether the app binds a file (its override) or
-/// nothing (a dropped default: the role then resolves like an unknown
-/// family, to the sans role, or to the first registered face when sans
-/// itself is gone; the glyph engine draws registered faces only, nothing
-/// comes from the system). An alias dropped with nothing under it is
+/// where every alias the app's manifest binds is the app's alone (one file
+/// or a family of several): a base entry under it is dropped, whether the
+/// app binds a file (its override) or nothing (a dropped default: the role
+/// then resolves like an unknown family, to the sans role, or to the first
+/// registered family when sans itself is gone; the glyph engine draws
+/// registered faces only, nothing comes from the system). An alias dropped with nothing under it is
 /// warned about: the app meant to drop a font the runtime does not have.
 /// The set registered is logged, by where each font came from, so a wrong
 /// face is a log read.
-/// Two fonts under one alias would form one family style set in which style
-/// matching keeps the first registered on a tie, so a project's "sans"
-/// override would lose to the base Noto Sans (the glyph engine's font set
-/// keeps the first registration per name).
+/// A base font left under an alias the app binds would join the app's
+/// family, and style matching keeps the first registered on a tie, so a
+/// project's "sans" override would lose to the base Noto Sans.
 pub(crate) fn merge_fonts(base: &[FontPayload], app: AppFonts) -> Vec<FontPayload> {
   let claimed = |font: &FontPayload| font.alias.as_ref().is_some_and(|alias| app.aliases.contains(alias));
   for alias in &app.aliases {
@@ -89,7 +89,20 @@ pub(crate) fn merge_fonts(base: &[FontPayload], app: AppFonts) -> Vec<FontPayloa
     }
   }
   let mut fonts: Vec<FontPayload> = base.iter().filter(|font| !claimed(font)).cloned().collect();
-  let names = |fonts: &[FontPayload]| fonts.iter().filter_map(|font| font.alias.clone()).collect::<Vec<_>>().join(", ");
+  let names = |fonts: &[FontPayload]| {
+    let mut families: Vec<(&str, usize)> = Vec::new();
+    for alias in fonts.iter().filter_map(|font| font.alias.as_deref()) {
+      match families.iter_mut().find(|(name, _)| *name == alias) {
+        Some((_, files)) => *files += 1,
+        None => families.push((alias, 1)),
+      }
+    }
+    let name = |&(alias, files): &(&str, usize)| match files {
+      1 => alias.to_string(),
+      _ => format!("{alias} ({files} files)"),
+    };
+    families.iter().map(name).collect::<Vec<_>>().join(", ")
+  };
   let dropped: Vec<&str> = app
     .aliases
     .iter()

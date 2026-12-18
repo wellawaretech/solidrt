@@ -9,7 +9,8 @@
 //
 // - fonts.rs: the registered `FontPayload`s as faces (one harfrust font and
 //   the bytes skrifa reads, per payload, with the underline metrics), the
-//   one reader of the font bytes, resolved by alias and family name, with
+//   one reader of the font bytes, resolved by alias or family name and by
+//   weight, style and stretch (several files may share one alias), with
 //   a variable font's weight axis instanced per requested weight.
 // - shape.rs: a word in a run style to `ShapedGlyphs` - glyph ids, pen
 //   positions, cluster map, run metrics - with the fallback policy (a
@@ -60,7 +61,9 @@ mod worker;
 pub use atlas::{AtlasPacker, CellKey as AtlasKey, CellPlacement, Dirty, GlyphAtlas, InsertOutcome};
 pub use cells::{Cell, CellKind, CellRequest, Hint, Rasterizer, MSDF_BYTES_PER_TEXEL};
 pub use font_handle::{CellState, FaceRequest, Failure, FallbackChain, FontHandle, GlyphKey};
-pub use fonts::{family_names, weight_value, Face, FaceId, FontBytes, FontSet};
+pub use fonts::{family_names, weight_value, Face, FaceId, FaceQuery, FontBytes, FontSet};
+#[cfg(test)]
+pub(crate) use fonts::{stretch_rank, weight_rank, Side};
 pub use shape::{Fallback, PlacedGlyph, ShapeStyle, ShapedGlyphs};
 pub use text_atlas::{
   split_phase, CellKey, StyleKey, TextAtlas, TextRendering, WarmRequest, MAX_MASK_PPEM, PHASES, WARM_CHUNK,

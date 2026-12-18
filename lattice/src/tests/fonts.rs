@@ -44,6 +44,18 @@ fn merge_drops_a_base_entry_the_app_binds_to_nothing() {
 }
 
 #[test]
+fn merge_keeps_every_file_of_an_app_family() {
+  let base = [font("sans", b"noto-sans")];
+  let app = AppFonts {
+    fonts: vec![font("display", b"display-regular"), font("display", b"display-bold")],
+    aliases: vec!["display".to_string()],
+  };
+  let merged = merge_fonts(&base, app);
+  assert_eq!(aliases(&merged), ["sans", "display", "display"]);
+  assert_eq!(merged[2].bytes.as_ref(), b"display-bold");
+}
+
+#[test]
 fn merge_without_app_fonts_is_the_base_set() {
   let base = [font("sans", b"noto-sans")];
   assert_eq!(aliases(&merge_fonts(&base, AppFonts::default())), ["sans"]);
@@ -102,4 +114,18 @@ fn payload_fonts_claim_every_alias_and_read_bound_files() {
   assert_eq!(app.aliases, ["sans", "mono", "serif"]);
   let base = [font("sans", b"noto-sans"), font("serif", b"noto-serif"), font("mono", b"noto-mono")];
   assert_eq!(aliases(&merge_fonts(&base, app)), ["sans"]);
+}
+
+#[test]
+fn a_family_alias_reads_every_file_and_claims_once() {
+  let manifest = Manifest::parse(
+    r#"{"appId":"com.example.app","runtimeVersion":1,"bundle":{"sha256":"","size":0},
+        "fonts":[{"alias":"display","path":"assets/fonts/Display-Regular.ttf"},
+                 {"alias":"display","path":"assets/fonts/Display-Bold.ttf"}]}"#,
+  )
+  .expect("manifest parses");
+  let app = manifest.fonts_with(|path| Some(path.as_bytes().to_vec()));
+  assert_eq!(aliases(&app.fonts), ["display", "display"]);
+  assert_eq!(app.fonts[1].bytes.as_ref(), b"assets/fonts/Display-Bold.ttf");
+  assert_eq!(app.aliases, ["display"]);
 }

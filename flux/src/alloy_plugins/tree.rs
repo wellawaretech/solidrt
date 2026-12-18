@@ -720,7 +720,9 @@ fn warm_text<'js>(ctx: Ctx<'js>, styles: rquickjs::Array<'js>) -> rquickjs::Resu
     let mut node = Text::default();
     apply_font_options(&ctx, &mut node, &opts)?;
     let style = node.run_style();
-    let Some(face) = fonts.resolve(&style.font_family) else { continue };
+    let Some(face) = fonts.resolve(&style.font_family, &alloy::rendertree::text::glyphs::FaceQuery::of(&style)) else {
+      continue;
+    };
     let text: Option<String> = opts.get("text")?;
     atlas.request_warm(alloy::rendertree::text::glyphs::WarmRequest {
       face,

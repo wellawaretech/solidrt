@@ -17,6 +17,7 @@ use crate::renderer::oplog::{placed, Op};
 use crate::renderer::prelude::*;
 use crate::renderer::{test_texture, DisplayList, DisplayListBuilder, ISize, Rect, Size};
 use crate::rendertree::composite::{apply_content_changes, paint_phase, PaintStats};
+use crate::rendertree::text::glyphs::FaceQuery;
 use crate::rendertree::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -513,7 +514,7 @@ fn a_span_at_font_size_zero_draws_nothing_and_the_rest_draws() {
   use text::glyphs::{weight_value, Hint, StyleKey};
   let platform = &stage.platform;
   let style = Text::default().run_style();
-  let face = platform.glyphs().resolve(&style.font_family).expect("the default family");
+  let face = platform.glyphs().resolve(&style.font_family, &FaceQuery::of(&style)).expect("the default family");
   let weight = weight_value(style.font_weight);
   let darken = platform.text_darken_em();
   let key = |ppem: f32| StyleKey::new(face, ppem, weight, style.font_stretch, false, darken, Hint::Off);

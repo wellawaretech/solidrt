@@ -1,6 +1,6 @@
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, Paint, Point, Rect, Size, TextureSampling};
-use alloy::rendertree::text::glyphs::{weight_value, WarmRequest};
+use alloy::rendertree::text::glyphs::{weight_value, FaceQuery, WarmRequest};
 use alloy::rendertree::text::TextImage;
 use alloy::rendertree::{FontStyle, FontWeight, PlatformContext, Text, TextAlignment};
 
@@ -43,7 +43,7 @@ fn hud_text() -> Text {
 pub fn warm(platform: &PlatformContext) {
   let style = hud_text().run_style();
   let fonts = platform.glyphs();
-  let Some(face) = fonts.resolve(&style.font_family) else { return };
+  let Some(face) = fonts.resolve(&style.font_family, &FaceQuery::of(&style)) else { return };
   platform.text_atlas().request_warm(WarmRequest {
     face,
     size: style.font_size,

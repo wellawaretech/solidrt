@@ -22,7 +22,7 @@
 // from here (a miss shapes on the spot and counts as a wordShape). So the
 // working set is what was recently drawn or prepared, bounded by the two
 // budgets, however long the mounted content is.
-use super::glyphs::{weight_value, FaceId, Fallback, FontSet, PlacedGlyph, ShapeStyle, ShapedGlyphs};
+use super::glyphs::{weight_value, FaceId, FaceQuery, Fallback, FontSet, PlacedGlyph, ShapeStyle, ShapedGlyphs};
 use super::{FontStyle, FontWeight, RunStyle};
 use crate::rendertree::text::layout::RunMetrics;
 use lru::LruCache;
@@ -335,15 +335,16 @@ impl WordCache {
   }
 }
 
-// One piece of text on the glyph engine: the face the style's family
-// resolves to, at the style's weight. An empty piece (a blank line) shapes
-// to no glyphs and the face's line box.
+// One piece of text on the glyph engine: the face of the style's family
+// that matches its weight, style and stretch, at the style's weight. An
+// empty piece (a blank line) shapes to no glyphs and the face's line box.
 fn shape(fonts: &FontSet, text: &str, style: &RunStyle, fallback: Fallback<'_>) -> Option<ShapedWord> {
   crate::rendertree::counters::note_word_shape();
-  let primary = fonts.resolve(&style.font_family)?;
+  let primary = fonts.resolve(&style.font_family, &FaceQuery::of(style))?;
   let shaping = ShapeStyle {
     weight: weight_value(style.font_weight),
     stretch: style.font_stretch,
+    italic: style.font_style == FontStyle::Italic,
     size: style.font_size,
     line_height: style.line_height,
     letter_spacing: style.letter_spacing,

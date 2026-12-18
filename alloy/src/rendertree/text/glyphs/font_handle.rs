@@ -1,13 +1,15 @@
 // A font handle: what `flux:font` hands an app that draws glyphs itself
 // (the sprite layer's text, a terminal grid). One registered face at one
-// weight and style, its fallback chain, and one atlas of one cell kind
-// holding cells of those faces only.
+// weight and style (the face of the family CSS font matching picks for
+// them), its fallback chain, and one atlas of one cell kind holding cells
+// of those faces only.
 //
 // The chain is explicit and fixed at creation: none (a character the face
 // lacks is its notdef), the faces the app names in order, or the chain a
 // `<text>` uses (`FontSet::fallback_chain`) expanded once. Every name must
-// be registered, none may be the primary or repeat a face; an unknown
-// primary is refused too, never silently substituted. A glyph is an
+// be registered (each matched for the handle's style), none may be the
+// primary or repeat a face; an unknown primary is refused too, never
+// silently substituted. A glyph is an
 // explicit (face, glyph) pair: the face an index into `families()` (0 the
 // primary), the glyph that face's own id; cells are keyed on the pair.
 //
@@ -44,7 +46,7 @@
 // counts it settled (as absent) instead of waiting for a cell nobody makes.
 use super::atlas::{create_texture, flush_texture, AtlasPacker, CellPlacement, InsertOutcome};
 use super::cells::{CellKind, CellRequest, Hint};
-use super::fonts::{weight_value, Face, FaceId, FontBytes, FontSet};
+use super::fonts::{weight_value, Face, FaceId, FaceQuery, FontBytes, FontSet};
 use super::shape::Fallback;
 use super::text_atlas::{request, StyleKey};
 use super::worker::CellsDone;
@@ -154,12 +156,13 @@ pub struct FontHandle {
 }
 
 impl FontHandle {
-  /// A handle over the face `style`'s family names exactly, with the
-  /// fallback `chain`, and an empty atlas of `kind` cells that grows up to
-  /// `max_side`. The app samples the atlas as a plain texture, so a mask
-  /// atlas holds premultiplied white (rgba8). Errs on a family nothing
-  /// registered, and on a chain entry that is not registered, is the
-  /// primary face or repeats a face of the chain.
+  /// A handle over the face of the family `style` names exactly that
+  /// matches its weight, style and stretch, with the fallback `chain`, and
+  /// an empty atlas of `kind` cells that grows up to `max_side`. The app
+  /// samples the atlas as a plain texture, so a mask atlas holds
+  /// premultiplied white (rgba8). Errs on a family nothing registered, and
+  /// on a chain entry that is not registered, is the primary face or
+  /// repeats a face of the chain.
   pub fn new(
     fonts: &FontSet,
     style: RunStyle,
@@ -168,17 +171,18 @@ impl FontHandle {
     chain: FallbackChain<'_>,
     max_side: u32,
   ) -> Result<Self, String> {
+    let query = FaceQuery::of(&style);
     let primary = fonts
-      .resolve_exact(&style.font_family)
+      .resolve_exact(&style.font_family, &query)
       .ok_or_else(|| format!("font family '{}' is not a registered family or alias", style.font_family))?;
     let mut faces = vec![primary];
     match chain {
       FallbackChain::None => {}
-      FallbackChain::Registered => faces.extend(fonts.fallback_chain(primary)),
+      FallbackChain::Registered => faces.extend(fonts.fallback_chain(primary, &query)),
       FallbackChain::Names(names) => {
         for name in names {
           let id = fonts
-            .resolve_exact(name)
+            .resolve_exact(name, &query)
             .ok_or_else(|| format!("fallback '{name}' is not a registered family or alias"))?;
           if id == primary {
             return Err(format!("fallback '{name}' is the font's own face"));

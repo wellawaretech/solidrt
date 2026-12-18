@@ -1,3 +1,4 @@
+use crate::rendertree::text::glyphs::FaceQuery;
 use crate::rendertree::{FontPayload, PlatformContext};
 use std::borrow::Cow;
 
@@ -29,6 +30,10 @@ fn reset_fonts_replaces_previous_set() {
   // across resets).
   platform.reset_fonts(vec![noto.clone()]);
   platform.reset_fonts(vec![noto, garbage()]);
-  assert_eq!(platform.glyphs().resolve("sans"), Some(0), "the good font of the last set is face 0");
-  assert_eq!(platform.glyphs().resolve("bogus"), Some(0), "the bad one resolves to the fallback");
+  assert_eq!(
+    platform.glyphs().resolve("sans", &FaceQuery::REGULAR),
+    Some(0),
+    "the good font of the last set is face 0"
+  );
+  assert_eq!(platform.glyphs().resolve("bogus", &FaceQuery::REGULAR), Some(0), "the bad one resolves to the fallback");
 }

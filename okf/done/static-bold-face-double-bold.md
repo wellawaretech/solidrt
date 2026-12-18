@@ -67,7 +67,7 @@ Two ways were open: document it, or match faces of one family by weight
 as CSS does. The documentation went in with the fix (the fonts bullet of
 `packages/cli/agents/assets.md`). Matching by weight touches the font
 map's schema, `resolve`, the shaping cache key and the fallback order, so
-it is its own item: okf/backlog/font-family-weight-matching.md.
+it is its own item: okf/done/font-family-weight-matching.md.
 
 ## Outcome
 

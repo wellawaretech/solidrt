@@ -13,13 +13,14 @@
 //   maps) takes the face's space glyph at the space's advance: blank ink,
 //   never a missing-glyph box.
 // - Under `Fallback::Registered`, every other such cluster is re-shaped on
-//   the next registered face that covers its first character, roles
-//   (aliased faces) first, consecutive clusters that pick the same face as
+//   the next registered face that covers its first character
+//   (`FontSet::fallback_chain`: aliased faces first, each family's best
+//   match for the run's style first), consecutive clusters that pick the same face as
 //   one piece so they kern and ligate among themselves; under
 //   `Fallback::Faces`, the same on the first listed face that covers it.
 //   A glyph carries the face it came from. What no face covers stays the
 //   primary face's notdef box. The line box is the primary face's.
-use super::fonts::{axis_location, Face, FaceId, FontSet};
+use super::fonts::{axis_location, Face, FaceId, FaceQuery, FontSet};
 use crate::rendertree::text::layout::RunMetrics;
 use crate::rendertree::text::CaretStop;
 use harfrust::{Buffer, GlyphId, ShapeOptions, ShaperFont};
@@ -37,6 +38,10 @@ pub struct ShapeStyle {
   /// CSS font-stretch percentage, 100 normal: the width axis setting; a
   /// face without the axis ignores it.
   pub stretch: f32,
+  /// Whether the run is italic: the italic axis setting, and what a
+  /// fallback family's face is matched for beside the weight and the
+  /// stretch.
+  pub italic: bool,
   /// Pixels per em.
   pub size: f32,
   /// The line box as a multiple of `size`, 0 for the font's natural line.
@@ -48,7 +53,8 @@ pub struct ShapeStyle {
 /// Whether a cluster the run's face lacks may come from another face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fallback<'a> {
-  /// The next registered face that covers it, roles first: what a `<text>`
+  /// The next registered face that covers it, aliased faces first (the
+  /// order of `FontSet::fallback_chain`): what a `<text>`
   /// draws.
   Registered,
   /// The first of these faces that covers it, in this order: a font
@@ -159,7 +165,7 @@ impl ShapedGlyphs {
 // `text` shaped on `face` as glyphs in text order, their clusters offset
 // by `base` (the byte offset of `text` within the word it is a piece of).
 fn shape_on(face: &Face, face_id: FaceId, style: &ShapeStyle, text: &str, base: u32) -> Option<Vec<RawGlyph>> {
-  let font = face.instance(style.weight, style.stretch);
+  let font = face.instance(style.weight, style.stretch, style.italic);
   let shaper = ShaperFont::new(&font);
   let mut buffer = Buffer::new();
   buffer.push_str(text);
@@ -232,13 +238,20 @@ fn fill_from_fallbacks(
     return;
   }
   let len = text.len();
+  // The faces to try, in order: the registered chain built once per word.
+  let registered;
+  let chain: &[FaceId] = match fallback {
+    Fallback::Registered => {
+      let query = FaceQuery { weight: style.weight, italic: style.italic, stretch: style.stretch };
+      registered = fonts.fallback_chain(primary, &query);
+      &registered
+    }
+    Fallback::Faces(faces) => faces,
+  };
   let covers = |id: FaceId, ch: char| id != primary && fonts.face(id).is_some_and(|f| f.glyph_id(ch).is_some());
   let covering = |at: usize| {
     let ch = text[at..].chars().next()?;
-    match fallback {
-      Fallback::Registered => fonts.fallback_face(primary, ch),
-      Fallback::Faces(faces) => faces.iter().copied().find(|&id| covers(id, ch)),
-    }
+    chain.iter().copied().find(|&id| covers(id, ch))
   };
   let mut out = Vec::with_capacity(raw.len());
   let mut i = 0;
@@ -295,7 +308,12 @@ fn vertical_metrics(face: &Face, style: &ShapeStyle) -> (f32, f32) {
   let Ok(font) = FontRef::from_index(bytes, 0) else {
     return (style.size, 0.0);
   };
-  let location = axis_location(&font, face.weight_setting(style.weight), face.width_setting(style.stretch));
+  let location = axis_location(
+    &font,
+    face.weight_setting(style.weight),
+    face.width_setting(style.stretch),
+    face.italic_setting(style.italic),
+  );
   let metrics = font.metrics(Size::new(style.size), &location);
   // skrifa's descent is the table's descender, negative below the baseline.
   let ascent = metrics.ascent;

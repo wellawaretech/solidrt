@@ -239,6 +239,9 @@ and a packed app both register these fonts. The `solidrt.fonts` map of an
 app goes on top of them:
 
 - A file replaces the font under its alias, or adds a font.
+- An array of files is one family under one alias. `fontWeight`,
+  `fontStyle` and `fontStretch` select the file, as CSS font matching
+  does.
 - `false` removes a font.
 
 `sol pack` includes only the files that the app binds. The stock set is
@@ -259,10 +262,11 @@ pub fn fonts() -> lattice::Fonts {
 ```
 
 In this set, `mono` is not in the list. Thus the binary does not contain
-Noto Sans Mono, and the mono role resolves like `sans`. Each alias has one
-face. `with` on an alias that is already in the set replaces the face. If
-you remove a role from the runtime, you also remove it for its apps. No
-step adds a stock font back.
+Noto Sans Mono, and the mono role resolves like `sans`. In `fonts()`, each
+alias has one face. `with` on an alias that is already in the set replaces
+the face. For a family with many weights, use a variable font. If you
+remove a role from the runtime, you also remove it for its apps. No step
+adds a stock font back.
 
 `false` in `solidrt.fonts` does not make the runtime smaller. It removes
 the font from the set that the app registers, but the font stays in the

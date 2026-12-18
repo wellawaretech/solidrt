@@ -225,12 +225,14 @@ fn main() {
       |alias, e| panic!("{alias}: {e}"),
     );
     let face = fonts.face(0).expect("the shipped face");
-    let style = ShapeStyle { weight: WEIGHT, stretch: 100.0, size: SIZE, line_height: 0.0, letter_spacing: 0.0 };
+    let style =
+      ShapeStyle { weight: WEIGHT, stretch: 100.0, italic: false, size: SIZE, line_height: 0.0, letter_spacing: 0.0 };
     let shaped = ShapedGlyphs::shape(&fonts, 0, WORD, &style, Fallback::Faces(&[])).expect("shaped");
     let request = CellRequest {
       kind: CellKind::Mask { ppem: SIZE },
       weight: face.weight_setting(WEIGHT),
       width: None,
+      italic: None,
       synthetic_bold: face.synthetic_bold(WEIGHT),
       synthetic_italic: false,
       phase: 0.0,

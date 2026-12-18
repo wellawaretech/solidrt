@@ -3,7 +3,7 @@
 // roles for a project without a runtime of its own; an unknown set (a
 // custom runtime not built here) lets any alias through.
 import { test, expect } from "flux:test"
-import { checkFontsMap, compiledInUnusedHint, STOCK_FONT_ROLES } from "../src/lib/fonts.ts"
+import { checkFontsMap, compiledInUnusedHint, describeFonts, fontAnnotations, STOCK_FONT_ROLES } from "../src/lib/fonts.ts"
 
 test("the scaffold's map and an app's own faces pass", () => {
   expect(checkFontsMap({ sans: true, serif: true, mono: true }, STOCK_FONT_ROLES)).toBe(null)
@@ -25,10 +25,50 @@ test("a boolean on an alias the runtime does not bind is refused", () => {
   expect(checkFontsMap({ display: false }, null)).toBe(null)
 })
 
-test("the shape: a map of alias to path, true or false", () => {
+test("an array is one family's files", () => {
+  let family = ["./assets/fonts/T-Regular.ttf", "./assets/fonts/T-Bold.ttf"]
+  expect(checkFontsMap({ title: family, sans: family }, STOCK_FONT_ROLES)).toBe(null)
+  expect(checkFontsMap({ title: [] }, STOCK_FONT_ROLES)).toContain('"title" must be a font file path, a non-empty array')
+  expect(checkFontsMap({ title: [family[0], true] }, STOCK_FONT_ROLES)).toContain('"title" must be a font file path')
+  expect(checkFontsMap({ title: [family[0], family[0]] }, STOCK_FONT_ROLES)).toContain("lists a font file more than once")
+})
+
+test("the shape: a map of alias to a path, paths, true or false", () => {
   expect(checkFontsMap(["sans"], STOCK_FONT_ROLES)).toContain("must be a map")
-  expect(checkFontsMap({ sans: 1 }, STOCK_FONT_ROLES)).toContain('"sans" must be a font file path, true or false')
+  expect(checkFontsMap({ sans: 1 }, STOCK_FONT_ROLES)).toContain('"sans" must be a font file path, a non-empty array of font file paths, true or false')
   expect(checkFontsMap({ ["x".repeat(256)]: "./assets/fonts/F.ttf" }, STOCK_FONT_ROLES)).toContain("too long")
+})
+
+// A file as package.json writes it, as the manifest names it.
+let assetPath = (_alias: string, file: string) => file.replace(/^\.\//, "")
+
+test("a family's files are an annotation each, under its alias", () => {
+  let fonts = fontAnnotations(
+    { sans: true, mono: false, title: ["./assets/fonts/T-Regular.ttf", "./assets/fonts/T-Bold.ttf"], display: "./assets/fonts/D.ttf" },
+    assetPath,
+  )
+  expect(fonts).toEqual([
+    { alias: "mono" },
+    { alias: "title", path: "assets/fonts/T-Regular.ttf" },
+    { alias: "title", path: "assets/fonts/T-Bold.ttf" },
+    { alias: "display", path: "assets/fonts/D.ttf" },
+  ])
+  // One file under two spellings is caught on the manifest path.
+  expect(fontAnnotations({ title: ["./assets/fonts/T.ttf", "assets/fonts/T.ttf"] }, assetPath)).toContain(
+    '"title" lists assets/fonts/T.ttf more than once',
+  )
+})
+
+test("the pack report shows a family as one entry", () => {
+  let fonts = [
+    { alias: "title", path: "assets/fonts/T-Regular.ttf" },
+    { alias: "title", path: "assets/fonts/T-Bold.ttf" },
+    { alias: "mono" },
+  ]
+  expect(describeFonts(fonts, STOCK_FONT_ROLES)).toBe(
+    "title from assets/fonts/T-Regular.ttf + assets/fonts/T-Bold.ttf, mono dropped; the rest the runtime's (sans, serif)",
+  )
+  expect(describeFonts([], null)).toBe("the runtime's")
 })
 
 test("a project runtime's face the app drops or replaces is hinted", () => {

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fail } from "./fail"
-import { checkFontsMap, STOCK_FONT_ROLES } from "./fonts"
+import { checkFontsMap, fontAnnotations, STOCK_FONT_ROLES, type ManifestFont } from "./fonts"
 import { iconBackgroundRgb } from "./icon-background"
 import { checkUses, usesEntry, type Use, type UsesMap } from "./uses"
 import { checkWindowSize, type WindowSize } from "./window-size"
@@ -93,12 +93,13 @@ export type ProjectConfig = {
   windowSize?: WindowSize
   /**
    * alias -> font file path (the app's own face under that alias, replacing
-   * the runtime's), false to drop the runtime's font under it, or true for
+   * the runtime's) or an array of paths (one family's static files, picked
+   * by weight and style), false to drop the runtime's font under it, or true for
    * the runtime's (the scaffold's explicit "on", the same as leaving the
    * key out). The runtime owns the defaults: the stock one binds the three
    * roles, a custom runtime whatever its lib.rs says (fonts.ts).
    */
-  fonts?: Record<string, string | boolean>
+  fonts?: Record<string, string | string[] | boolean>
   /** How textures are compressed at bake time; read and checked by
    * textureSettings in @solidrt/core/textures, not here. */
   textures?: Record<string, unknown>
@@ -372,9 +373,7 @@ export function manifestWindowSize(projectDir: string | null): { windowSize?: Wi
 export function manifestUses(projectDir: string | null): { uses?: Use[] } {
   return usesEntry(loadProject(projectDir)?.config ?? null)
 }
-/** A font annotation: an alias bound to an assets/ file, or to nothing (no
- * path) when the app drops the runner's default for that role. */
-export type ManifestFont = { alias: string; path?: string }
+export type { ManifestFont } from "./fonts"
 
 /** The manifest entry for in-memory asset bytes at `path`. */
 export function manifestAssetFor(path: string, bytes: Uint8Array): ManifestAsset {
@@ -434,23 +433,17 @@ export function collectAssets(dir: string | null): {
     assets.sort((a, b) => (a.path < b.path ? -1 : 1))
   }
 
-  let fonts: ManifestFont[] = []
-  for (let [alias, value] of Object.entries(project.config.fonts ?? {})) {
-    // Booleans toggle the runtime's fonts, which are not project assets.
-    if (value === true) continue
-    if (value === false) {
-      fonts.push({ alias })
-      continue
-    }
-    let path = assetPathFor(projectDir, resolve(projectDir, value))
+  let fonts = fontAnnotations(project.config.fonts ?? {}, (alias, file) => {
+    let path = assetPathFor(projectDir, resolve(projectDir, file))
     if (!path) {
-      fail(`"solidrt.fonts": "${alias}": ${value} must live under assets/ (fonts ship as version assets)`)
+      fail(`"solidrt.fonts": "${alias}": ${file} must live under assets/ (fonts ship as version assets)`)
     }
     if (!assets.some((a) => a.path === path)) {
-      fail(`"solidrt.fonts": "${alias}": no such file: ${resolve(projectDir, value)}`)
+      fail(`"solidrt.fonts": "${alias}": no such file: ${resolve(projectDir, file)}`)
     }
-    fonts.push({ path, alias })
-  }
+    return path
+  })
+  if (typeof fonts === "string") fail(fonts)
 
   let icon: string | null = null
   let declared = project.config.icon

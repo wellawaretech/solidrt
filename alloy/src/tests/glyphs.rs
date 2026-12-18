@@ -4,9 +4,10 @@
 // text_baseline.rs.
 use crate::gpu::{CoverageMode, CoveragePolicy, TextureFormat};
 use crate::rendertree::text::glyphs::{
-  split_phase, text_cell_request, AtlasPacker, Cell, CellJob, CellKind, CellRequest, CellState, CellWorker, CellsDone,
-  Dirty, FaceId, FallbackChain, FontBytes, FontHandle, FontSet, GlyphKey, Hint, InsertOutcome, JobPriority, Rasterizer,
-  ShapeStyle, ShapedGlyphs, StyleKey, TextAtlas, TextRendering, WarmRequest, MSDF_BYTES_PER_TEXEL, PHASES,
+  split_phase, stretch_rank, text_cell_request, weight_rank, AtlasPacker, Cell, CellJob, CellKind, CellRequest,
+  CellState, CellWorker, CellsDone, Dirty, FaceId, FaceQuery, FallbackChain, FontBytes, FontHandle, FontSet, GlyphKey,
+  Hint, InsertOutcome, JobPriority, Rasterizer, ShapeStyle, ShapedGlyphs, Side, StyleKey, TextAtlas, TextRendering,
+  WarmRequest, MSDF_BYTES_PER_TEXEL, PHASES,
 };
 use crate::rendertree::text::{prepare_units, Fallback, RunStyle};
 use crate::rendertree::text::{FontStyle, FontWeight};
@@ -48,7 +49,7 @@ fn fonts(payloads: &[FontPayload]) -> FontSet {
 
 // A regular, normal-width style at `size` with `letter_spacing`.
 fn shaping(size: f32, letter_spacing: f32) -> ShapeStyle {
-  ShapeStyle { weight: 400, stretch: 100.0, size, line_height: 0.0, letter_spacing }
+  ShapeStyle { weight: 400, stretch: 100.0, italic: false, size, line_height: 0.0, letter_spacing }
 }
 
 fn shape_one(fonts: &FontSet, text: &str, size: f32) -> ShapedGlyphs {
@@ -71,11 +72,11 @@ fn style(weight: FontWeight) -> RunStyle {
 #[test]
 fn font_set_resolves_alias_family_and_fallback() {
   let fonts = fonts(&[noto()]);
-  assert_eq!(fonts.resolve("sans"), Some(0));
-  assert_eq!(fonts.resolve("Noto Sans"), Some(0));
+  assert_eq!(fonts.resolve("sans", &FaceQuery::REGULAR), Some(0));
+  assert_eq!(fonts.resolve("Noto Sans", &FaceQuery::REGULAR), Some(0));
   // An unknown family falls back to the sans role.
-  assert_eq!(fonts.resolve("No Such Font"), Some(0));
-  assert!(FontSet::default().resolve("sans").is_none());
+  assert_eq!(fonts.resolve("No Such Font", &FaceQuery::REGULAR), Some(0));
+  assert!(FontSet::default().resolve("sans", &FaceQuery::REGULAR).is_none());
 }
 
 #[test]
@@ -97,18 +98,34 @@ const TABLE_RECORDS: usize = 12;
 const TABLE_RECORD_SIZE: usize = 16;
 // The record's offset field, after the tag and the checksum.
 const RECORD_OFFSET: usize = 8;
-// OS/2's usWeightClass and fsSelection fields, and fsSelection's italic bit.
+// OS/2's usWeightClass, usWidthClass and fsSelection fields, and
+// fsSelection's italic bit.
 const OS2_WEIGHT_CLASS: usize = 4;
+const OS2_WIDTH_CLASS: usize = 6;
 const OS2_FS_SELECTION: usize = 62;
+// fsSelection's slant bits: italic, oblique, and neither.
 const FS_SELECTION_ITALIC: u16 = 1;
+const FS_SELECTION_OBLIQUE: u16 = 1 << 9;
+const UPRIGHT: u16 = 0;
 // What the `fvar` tag becomes: no axis tag, and still sorted where `fvar`
 // was, so the directory stays ordered.
 const HIDDEN_FVAR: &[u8; 4] = b"fvaq";
 
+// usWidthClass values: condensed (75%) and normal (100%).
+const WIDTH_CONDENSED: u16 = 3;
+const WIDTH_NORMAL: u16 = 5;
+
 // Noto Sans made static, as a file shipped at one weight is: its `fvar`
 // renamed so neither parser sees an axis, its OS/2 weight class set to
-// `weight` and its italic bit to `italic`.
+// `weight` and its italic bit to `italic`, at normal width, under the
+// alias "display".
 fn static_noto(weight: u16, italic: bool) -> FontPayload {
+  static_noto_at(weight, if italic { FS_SELECTION_ITALIC } else { UPRIGHT }, WIDTH_NORMAL)
+}
+
+// `static_noto` with the fsSelection slant bits `slant` and the OS/2 width
+// class `width`.
+fn static_noto_at(weight: u16, slant: u16, width: u16) -> FontPayload {
   let mut bytes = NOTO_SANS.to_vec();
   let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
   let mut os2 = None;
@@ -123,9 +140,10 @@ fn static_noto(weight: u16, italic: bool) -> FontPayload {
   }
   let os2 = os2.expect("Noto Sans has an OS/2 table");
   bytes[os2 + OS2_WEIGHT_CLASS..os2 + OS2_WEIGHT_CLASS + 2].copy_from_slice(&weight.to_be_bytes());
+  bytes[os2 + OS2_WIDTH_CLASS..os2 + OS2_WIDTH_CLASS + 2].copy_from_slice(&width.to_be_bytes());
   let selection = os2 + OS2_FS_SELECTION;
   let flags = u16::from_be_bytes([bytes[selection], bytes[selection + 1]]);
-  let flags = if italic { flags | FS_SELECTION_ITALIC } else { flags & !FS_SELECTION_ITALIC };
+  let flags = (flags & !(FS_SELECTION_ITALIC | FS_SELECTION_OBLIQUE)) | slant;
   bytes[selection..selection + 2].copy_from_slice(&flags.to_be_bytes());
   FontPayload { alias: Some("display".to_string()), bytes: Cow::Owned(bytes) }
 }
@@ -146,6 +164,236 @@ fn static_faces_synthesize_only_what_they_lack() {
   let italic = fonts(&[static_noto(400, true)]);
   let italic = italic.face(0).expect("face registered");
   assert!(!italic.synthetic_italic(), "an italic face is not slanted a second time");
+}
+
+// A request at `weight`, upright and at normal width.
+fn at(weight: u16) -> FaceQuery {
+  FaceQuery { weight, ..FaceQuery::REGULAR }
+}
+
+#[test]
+fn a_static_family_picks_its_face_by_weight() {
+  let fonts = fonts(&[static_noto(400, false), static_noto(700, false)]);
+  let (regular, bold) = (Some(0), Some(1));
+  assert_eq!(fonts.resolve_exact("display", &at(400)), regular);
+  assert_eq!(fonts.resolve_exact("display", &at(700)), bold, "fontWeight 700 draws the bold file");
+  assert_eq!(fonts.resolve_exact("display", &at(600)), bold, "above medium looks heavier first");
+  assert_eq!(fonts.resolve_exact("display", &at(900)), bold);
+  assert_eq!(fonts.resolve_exact("display", &at(500)), regular, "medium looks lighter before past medium");
+  assert_eq!(fonts.resolve_exact("display", &at(300)), regular, "nothing lighter: the next heavier");
+  assert_eq!(fonts.resolve_exact("Noto Sans", &at(700)), bold, "the family name holds both files too");
+  let face = fonts.face(1).expect("bold face");
+  assert!(!face.synthetic_bold(700), "the matched bold file is not emboldened");
+
+  // From normal to medium, a heavier face up to medium comes first, a
+  // face past medium after a lighter one.
+  let fonts = self::fonts(&[static_noto(300, false), static_noto(500, false)]);
+  assert_eq!(fonts.resolve_exact("display", &at(400)), Some(1));
+  let fonts = self::fonts(&[static_noto(300, false), static_noto(600, false)]);
+  assert_eq!(fonts.resolve_exact("display", &at(400)), Some(0));
+  assert_eq!(fonts.resolve_exact("display", &at(700)), Some(1));
+
+  // A variable face whose range holds the weight beats a static one beside
+  // it; on a tie, the first registered wins.
+  let fonts = self::fonts(&[static_noto(400, false), noto()]);
+  assert_eq!(fonts.resolve_exact("Noto Sans", &at(700)), Some(1));
+  assert_eq!(fonts.resolve_exact("Noto Sans", &at(400)), Some(0));
+}
+
+#[test]
+fn css_ranks_ranges_in_search_order() {
+  // Inside a variable range, at no distance.
+  assert_eq!(weight_rank((100.0, 900.0), 700), (Side::Inside, 0));
+  // From normal to medium: heavier up to medium, then lighter, then past
+  // medium, by where the range starts.
+  assert_eq!(weight_rank((480.0, 480.0), 450).0, Side::Near);
+  assert_eq!(weight_rank((450.0, 800.0), 400).0, Side::Near, "a range starting up to medium");
+  assert_eq!(weight_rank((300.0, 300.0), 450).0, Side::Far);
+  assert_eq!(weight_rank((550.0, 900.0), 400).0, Side::PastMedium);
+  // Below normal looks lighter first, above medium heavier first.
+  assert_eq!(weight_rank((200.0, 200.0), 300).0, Side::Near);
+  assert_eq!(weight_rank((400.0, 400.0), 300).0, Side::Far);
+  assert_eq!(weight_rank((800.0, 800.0), 700).0, Side::Near);
+  assert_eq!(weight_rank((600.0, 600.0), 700).0, Side::Far);
+  // On one side, the nearer edge first.
+  assert!(weight_rank((600.0, 600.0), 700) < weight_rank((500.0, 500.0), 700));
+  assert!(weight_rank((300.0, 600.0), 700) < weight_rank((400.0, 500.0), 700));
+  // Width: at or below normal looks narrower first, above it wider first.
+  assert_eq!(stretch_rank((75.0, 75.0), 100.0).0, Side::Near);
+  assert_eq!(stretch_rank((125.0, 125.0), 100.0).0, Side::Far);
+  assert_eq!(stretch_rank((125.0, 125.0), 110.0).0, Side::Near);
+  assert_eq!(stretch_rank((62.5, 100.0), 110.0).0, Side::Far);
+}
+
+#[test]
+fn a_static_family_matches_style_before_weight() {
+  let fonts = fonts(&[static_noto(400, false), static_noto(400, true), static_noto(700, false)]);
+  let italic = |weight| FaceQuery { italic: true, ..at(weight) };
+  assert_eq!(fonts.resolve_exact("display", &italic(400)), Some(1));
+  assert_eq!(fonts.resolve_exact("display", &italic(700)), Some(1), "the italic file, emboldened");
+  assert!(fonts.face(1).expect("italic face").synthetic_bold(700));
+  assert_eq!(fonts.resolve_exact("display", &at(700)), Some(2));
+
+  // No italic file: the weight's upright face, slanted.
+  let fonts = self::fonts(&[static_noto(400, false), static_noto(700, false)]);
+  assert_eq!(fonts.resolve_exact("display", &italic(700)), Some(1));
+  assert!(fonts.face(1).expect("bold face").synthetic_italic());
+
+  // Oblique sits between: after italic for an italic request, before
+  // italic for an upright one, and before upright for an italic one.
+  let oblique = static_noto_at(400, FS_SELECTION_OBLIQUE, WIDTH_NORMAL);
+  let fonts = self::fonts(&[static_noto(400, false), oblique.clone(), static_noto(400, true)]);
+  assert_eq!(fonts.resolve_exact("display", &italic(400)), Some(2));
+  let fonts = self::fonts(&[static_noto(400, false), oblique.clone()]);
+  assert_eq!(fonts.resolve_exact("display", &italic(400)), Some(1));
+  let fonts = self::fonts(&[static_noto(400, true), oblique]);
+  assert_eq!(fonts.resolve_exact("display", &at(400)), Some(1));
+  assert!(!fonts.face(1).expect("oblique face").synthetic_italic(), "an oblique face is slanted already");
+}
+
+#[test]
+fn a_static_family_matches_stretch_first() {
+  let fonts = fonts(&[static_noto_at(400, UPRIGHT, WIDTH_CONDENSED), static_noto_at(700, UPRIGHT, WIDTH_NORMAL)]);
+  let (condensed, normal) = (Some(0), Some(1));
+  assert_eq!(fonts.resolve_exact("display", &FaceQuery::REGULAR), normal, "the width decides before the weight");
+  let width = |stretch| FaceQuery { stretch, ..FaceQuery::REGULAR };
+  assert_eq!(fonts.resolve_exact("display", &width(75.0)), condensed);
+  assert_eq!(fonts.resolve_exact("display", &width(87.5)), condensed, "at or below normal looks narrower first");
+  assert_eq!(fonts.resolve_exact("display", &width(110.0)), normal, "nothing wider: the next narrower");
+}
+
+#[test]
+fn fallback_tries_a_familys_best_match_first() {
+  let fonts = fonts(&[noto(), static_noto(400, false), static_noto(700, false)]);
+  assert_eq!(fonts.fallback_chain(0, &FaceQuery::REGULAR), vec![1, 2]);
+  assert_eq!(fonts.fallback_chain(0, &at(700)), vec![2, 1]);
+  assert_eq!(fonts.fallback_chain(2, &at(700)), vec![0, 1], "the primary is skipped, its family stays");
+
+  // A face without an alias is a group of its family name, after the
+  // aliased groups, and does not join an aliased group of that family.
+  let unaliased = FontPayload { alias: None, ..static_noto(700, false) };
+  let fonts = self::fonts(&[noto(), unaliased, static_noto(400, false)]);
+  assert_eq!(fonts.fallback_chain(0, &at(700)), vec![2, 1]);
+}
+
+#[test]
+fn an_unknown_family_without_sans_matches_in_the_first_group() {
+  let fonts = fonts(&[static_noto(400, false), static_noto(700, false)]);
+  assert_eq!(fonts.resolve("No Such Font", &at(400)), Some(0));
+  assert_eq!(fonts.resolve("No Such Font", &at(700)), Some(1));
+}
+
+#[test]
+fn a_bold_run_shapes_on_the_familys_bold_file() {
+  let platform = PlatformContext::new(vec![noto(), static_noto(400, false), static_noto(700, false)]);
+  let run = |weight| RunStyle { font_family: "display".to_string(), ..style(weight) };
+  let face_of = |weight| {
+    let units = prepare_units(&platform, "Hamburg", &run(weight), &[], false, Fallback::Registered);
+    units[0].glyphs.glyphs[0].face
+  };
+  assert_eq!(face_of(FontWeight::Regular), 1);
+  assert_eq!(face_of(FontWeight::Bold), 2);
+}
+
+#[test]
+fn an_italic_run_shapes_on_the_familys_italic_file() {
+  let platform = PlatformContext::new(vec![noto(), static_noto(400, false), static_noto(400, true)]);
+  let run =
+    RunStyle { font_family: "display".to_string(), font_style: FontStyle::Italic, ..style(FontWeight::Regular) };
+  let units = prepare_units(&platform, "Hamburg", &run, &[], false, Fallback::Registered);
+  assert_eq!(units[0].glyphs.glyphs[0].face, 2);
+}
+
+// fvar's header fields (the axis array's offset, the axis count, a
+// record's size) and an axis record's tag and min, default and max
+// values, 16.16 fixed.
+const FVAR_AXES_OFFSET: usize = 4;
+const FVAR_AXIS_COUNT: usize = 8;
+const FVAR_AXIS_SIZE: usize = 10;
+const AXIS_MIN: usize = 4;
+const AXIS_DEFAULT: usize = 8;
+const AXIS_MAX: usize = 12;
+const FIXED_ONE: u32 = 1 << 16;
+
+// Noto Sans with its width axis renamed `ital` and ranged 0 to 1, default
+// 1: ital 1 is the default (normal width) and ital 0 the axis's condensed
+// end, so whether a run reached the axis shows in its advances.
+fn italic_axis_noto() -> FontPayload {
+  let mut bytes = NOTO_SANS.to_vec();
+  let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+  let read16 = |bytes: &[u8], at: usize| u16::from_be_bytes([bytes[at], bytes[at + 1]]) as usize;
+  let fvar = (0..tables)
+    .map(|i| TABLE_RECORDS + i * TABLE_RECORD_SIZE)
+    .find(|&record| &bytes[record..record + 4] == b"fvar")
+    .map(|record| {
+      let field = record + RECORD_OFFSET;
+      u32::from_be_bytes(bytes[field..field + 4].try_into().expect("four bytes")) as usize
+    })
+    .expect("Noto Sans has an fvar table");
+  let axes = fvar + read16(&bytes, fvar + FVAR_AXES_OFFSET);
+  let size = read16(&bytes, fvar + FVAR_AXIS_SIZE);
+  let width = (0..read16(&bytes, fvar + FVAR_AXIS_COUNT))
+    .map(|i| axes + i * size)
+    .find(|&axis| &bytes[axis..axis + 4] == b"wdth")
+    .expect("Noto Sans has a width axis");
+  bytes[width..width + 4].copy_from_slice(b"ital");
+  for (field, value) in [(AXIS_MIN, 0), (AXIS_DEFAULT, FIXED_ONE), (AXIS_MAX, FIXED_ONE)] {
+    bytes[width + field..width + field + 4].copy_from_slice(&value.to_be_bytes());
+  }
+  FontPayload { alias: Some("display".to_string()), bytes: Cow::Owned(bytes) }
+}
+
+#[test]
+fn an_italic_axis_draws_the_italic_instance() {
+  let fonts = fonts(&[italic_axis_noto()]);
+  let face = fonts.face(0).expect("face registered");
+  assert_eq!(face.italic_setting(true), Some(1.0));
+  assert_eq!(face.italic_setting(false), Some(0.0));
+  assert!(!face.synthetic_italic(), "the axis slants, not the rasterizer");
+  // The shaper instances the axis: the upright end is the narrow one.
+  let shape = |italic| {
+    let style = ShapeStyle { italic, ..shaping(SIZE, 0.0) };
+    ShapedGlyphs::shape(&fonts, 0, "Hamburg", &style, Fallback::Faces(&[])).expect("shaped")
+  };
+  assert!(shape(true).metrics.advance > shape(false).metrics.advance);
+  // So do the outlines a cell is made from.
+  let o = face.glyph_id('o').expect("o");
+  let cell = |italic| {
+    let request = CellRequest {
+      kind: CellKind::Mask { ppem: SIZE },
+      weight: face.weight_setting(400),
+      width: None,
+      italic: face.italic_setting(italic),
+      synthetic_bold: false,
+      synthetic_italic: false,
+      phase: 0.0,
+      darken: 0.0,
+      hint: Hint::Off,
+      glyphs: vec![o],
+    };
+    Rasterizer::default().rasterize(face.bytes(), face.styles(), &request).expect("a font").remove(0)
+  };
+  assert!(cell(true).width > cell(false).width);
+
+  // An italic axis covers both styles: it ties with an italic file, and
+  // the first registered wins.
+  let fonts = self::fonts(&[italic_axis_noto(), static_noto(400, true)]);
+  let italic = FaceQuery { italic: true, ..FaceQuery::REGULAR };
+  assert_eq!(fonts.resolve_exact("display", &italic), Some(0));
+  assert_eq!(fonts.resolve_exact("display", &FaceQuery::REGULAR), Some(0));
+}
+
+#[test]
+fn a_font_handle_takes_the_familys_file_for_its_weight() {
+  let platform = PlatformContext::new(vec![noto(), static_noto(400, false), static_noto(700, false)]);
+  let fonts = platform.glyphs();
+  let run = RunStyle { font_family: "display".to_string(), ..style(FontWeight::Bold) };
+  let kind = CellKind::Mask { ppem: SIZE };
+  let mut handle = FontHandle::new(&fonts, run, kind, Hint::Off, FallbackChain::None, HANDLE_MAX_SIDE).expect("handle");
+  let bold = fonts.face(2).expect("bold face");
+  let keys = handle.keys(&[0], &[bold.glyph_id('g').expect("g")]).expect("keys");
+  let requests = handle.requests(&fonts, &keys);
+  assert!(Arc::ptr_eq(&requests[0].bytes, bold.bytes()), "the handle's face is the bold file");
 }
 
 #[test]
@@ -181,6 +429,7 @@ fn mask_cell_holds_the_glyph_coverage() {
     kind: CellKind::Mask { ppem: 32.0 },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: false,
     synthetic_italic: false,
     phase: 0.0,
@@ -376,6 +625,7 @@ fn msdf_cell_holds_the_glyph_as_a_field() {
     kind: CellKind::Msdf { ppem: MSDF_PPEM, range: MSDF_RANGE },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: false,
     synthetic_italic: false,
     phase: 0.0,
@@ -428,6 +678,7 @@ fn blank_glyphs_are_empty_cells_that_take_no_atlas_space() {
       kind,
       weight: face.weight_setting(400),
       width: None,
+      italic: None,
       synthetic_bold: false,
       synthetic_italic: false,
       phase: 0.0,
@@ -634,6 +885,7 @@ fn cell_job(fonts: &FontSet, owner: u64, glyph: u16, done: Box<dyn FnOnce() + Se
     kind: CellKind::Mask { ppem: SIZE },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: false,
     synthetic_italic: false,
     phase: 0.0,
@@ -697,6 +949,7 @@ fn a_mask_at_a_subpixel_phase_shifts_its_coverage() {
     kind: CellKind::Mask { ppem: SIZE },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: false,
     synthetic_italic: false,
     phase,
@@ -727,6 +980,7 @@ fn synthetic_bold_and_italic_restyle_the_outline() {
     kind: CellKind::Mask { ppem: SIZE },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: bold,
     synthetic_italic: italic,
     phase: 0.0,
@@ -1244,6 +1498,7 @@ fn hinting_snaps_the_cap_height_to_a_pixel_row() {
     kind: CellKind::Mask { ppem: HINT_SIZE },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: false,
     synthetic_italic: false,
     phase: 0.0,
@@ -1293,6 +1548,7 @@ fn a_synthetic_outset_grows_a_hinted_axis_by_whole_pixels() {
     kind: CellKind::Mask { ppem: SIZE },
     weight: face.weight_setting(400),
     width: None,
+    italic: None,
     synthetic_bold: bold,
     synthetic_italic: false,
     phase: 0.0,
@@ -1724,8 +1980,8 @@ fn a_handles_mask_cell_is_the_text_atlas_cell_at_phase_zero() {
 fn a_face_names_its_family_and_resolves_exactly() {
   let fonts = fonts(&[mono(), noto()]);
   assert_eq!(fonts.face(MONO).expect("mono").family(), "Noto Sans Mono");
-  assert_eq!(fonts.resolve_exact("mono"), Some(MONO));
-  assert_eq!(fonts.resolve_exact("Noto Sans"), Some(1));
-  assert_eq!(fonts.resolve_exact("No Such Font"), None, "no default, unlike resolve");
-  assert_eq!(fonts.fallback_chain(MONO), vec![1]);
+  assert_eq!(fonts.resolve_exact("mono", &FaceQuery::REGULAR), Some(MONO));
+  assert_eq!(fonts.resolve_exact("Noto Sans", &FaceQuery::REGULAR), Some(1));
+  assert_eq!(fonts.resolve_exact("No Such Font", &FaceQuery::REGULAR), None, "no default, unlike resolve");
+  assert_eq!(fonts.fallback_chain(MONO, &FaceQuery::REGULAR), vec![1]);
 }

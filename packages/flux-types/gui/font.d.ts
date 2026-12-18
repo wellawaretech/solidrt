@@ -40,6 +40,9 @@ declare module "flux:font" {
    * `<text>`'s font props (a role alias such as "sans", "serif" or "mono",
    * or a registered family name), but resolved exactly: an unknown family
    * throws at {@link createFont} where a `<text>` would fall back to sans.
+   * A family of several files (an array in `solidrt.fonts`) gives the file
+   * that `fontWeight`, `fontStyle` and `fontStretch` match, as a `<text>`
+   * does.
    * `fontSize` is the size a "mask" atlas is made at and the default size
    * {@link prepareText} shapes at; an "msdf" atlas is size-independent.
    * A "mask" atlas needs a positive cell size (its `size` option, else
@@ -103,8 +106,10 @@ declare module "flux:font" {
     /**
      * The faces a character the font's own face lacks may be borrowed
      * from, tried in order: role aliases or registered family names, or
-     * "registered" for the chain a `<text>` uses (role-aliased faces first,
-     * then the rest, in registration order), fixed at creation. Default:
+     * "registered" for the chain a `<text>` uses (the faces under an alias
+     * first, then the rest, family by family in registration order, each
+     * family's best match for the font's style first), fixed at creation.
+     * A name gives its family's best match for the font's style. Default:
      * none, so a missing character is the face's missing glyph. Throws on a
      * name that is not registered, names the font's own face, or repeats a
      * face in the chain. {@link fontAtlas} reports the chain as `faces`.
@@ -139,7 +144,8 @@ declare module "flux:font" {
     /**
      * Family names of the font's faces: `faces[0]` is the font's own face
      * as resolved, the rest its fallback chain in order. A prepared glyph's
-     * `face` indexes this list.
+     * `face` indexes this list. Two files of one family share a name, so
+     * a name can be in the list more than once.
      */
     faces: string[]
   }

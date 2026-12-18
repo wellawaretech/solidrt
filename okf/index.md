@@ -542,11 +542,6 @@ Shaped, not started.
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
   evaluation of the same contract.
-- **[Match static faces of one family by weight and style](backlog/font-family-weight-matching.md)** [2026-12-18]
-  FontSet::resolve maps one name to one face, so a static family ships one
-  alias per weight and the app switches fontFamily; CSS lets several faces
-  share a family and picks by fontWeight and fontStyle, which would need an
-  array in the solidrt.fonts map and a weight-aware resolve.
 - **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
   A grid app that draws regular, bold, italic and bold italic needs four
   flux:font handles, so four atlas textures and four texture bindings or
@@ -2181,6 +2176,11 @@ Finished, kept for the reasoning.
   over getFocusables(), scopes for modals, the player folded onto it,
   device-verified) and 2026-09-07 (the nav consumes navigate/cycle/select from
   the input map). The three small deferrals are tiny.md lines.
+- **[Match static faces of one family by weight and style](done/font-family-weight-matching.md)** [2026-12-18]
+  FontSet::resolve maps one name to one face, so a static family ships one
+  alias per weight and the app switches fontFamily; CSS lets several faces
+  share a family and picks by fontWeight and fontStyle, which would need an
+  array in the solidrt.fonts map and a weight-aware resolve.
 - **[A glyph atlas app cannot reach fallback faces or find the glyph engine](done/font-handle-fallback-and-discovery.md)** [2026-12-06]
   flux:font mask cells are the runtime's glyph rasterizer for an app-drawn
   grid, but a font handle is one face with fallback off and an unknown family

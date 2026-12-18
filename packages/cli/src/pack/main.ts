@@ -1,9 +1,9 @@
 import { values, source } from "../lib/args"
 import { bundleFlux, bundleSolid, compileToBytecode, engineFingerprint, findFluxIsolates } from "../bundle/bundler"
-import { compiledInUnusedHint, STOCK_FONT_ROLES } from "../lib/fonts"
+import { compiledInUnusedHint, describeFonts, STOCK_FONT_ROLES } from "../lib/fonts"
 import { projectRuntime, type ProjectRuntime } from "../lib/runtime"
 import { fail } from "../lib/fail"
-import { ANDROID_APP_ID, ANDROID_APP_ID_HINT, loadAppIdentity, loadProject, type ManifestFont, type Project } from "../lib/project"
+import { ANDROID_APP_ID, ANDROID_APP_ID_HINT, loadAppIdentity, loadProject, type Project } from "../lib/project"
 import { resolveMode, type Mode } from "../lib/mode"
 import { resolveUses, type Use } from "../lib/uses"
 import { packApp, packFlux, packSolid } from "./trailer"
@@ -106,18 +106,6 @@ function packTarget() {
 // bare runner; --app writes it alone as one .solapp for a runner to load;
 // --apk patches it into APKs; the default single-file exe carries it as
 // trailer sections.
-// What the pack does about fonts, for the report: what the app binds or
-// drops, then what the runtime it is packed for carries (`runtime` is its
-// listed set; null when the project's runtime has not been built here).
-function describeFonts(fonts: ManifestFont[], runtime: string[] | null): string {
-  let claimed = fonts.map((f) => f.alias)
-  let rest = runtime?.filter((alias) => !claimed.includes(alias))
-  let runtimes = rest === undefined ? "the runtime's" : `the runtime's (${rest.length ? rest.join(", ") : "none"})`
-  if (fonts.length === 0) return runtimes
-  let own = fonts.map((f) => (f.path ? `${f.alias} from ${f.path}` : `${f.alias} dropped`))
-  return `${own.join(", ")}; the rest ${runtimes}`
-}
-
 async function buildApp(mode: Mode) {
   let bundled = await bundleSolid(mode)
   let bytecode = await compileToBytecode(bundled.code)
@@ -140,7 +128,7 @@ async function buildApp(mode: Mode) {
   let runtime = projectRuntime()
   if (runtime) await checkEngine(runtime)
   console.log(`>> fonts: ${describeFonts(folder.fonts, runtime ? runtime.fonts() : STOCK_FONT_ROLES)}`)
-  let unused = runtime && compiledInUnusedHint(folder.fonts.map((f) => f.alias), runtime.fonts())
+  let unused = runtime && compiledInUnusedHint([...new Set(folder.fonts.map((f) => f.alias))], runtime.fonts())
   if (unused) console.log(`>> hint: ${unused}`)
   return { bytecode, folder, needed }
 }

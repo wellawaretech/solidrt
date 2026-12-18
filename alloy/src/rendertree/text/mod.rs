@@ -15,7 +15,7 @@ pub use words::{CaretStop, ShapedWord, WordCache};
 use crate::gpu::{GlyphQuad, RampGradient};
 use crate::renderer::prelude::*;
 use crate::renderer::{DisplayListBuilder, Point, Rect, Size, Texture};
-use crate::rendertree::text::glyphs::{split_phase, weight_value, Face, Hint, StyleKey, MAX_MASK_PPEM};
+use crate::rendertree::text::glyphs::{split_phase, weight_value, Face, FaceQuery, Hint, StyleKey, MAX_MASK_PPEM};
 use crate::rendertree::text::layout::{PlacedRun, Run, Wrap};
 use crate::rendertree::{
   base_style, grid, Bounded, BuildContext, Buildable, Damage, Element, ElementKind, Measurable, MeasureContext,
@@ -455,18 +455,17 @@ impl Buildable for Text {
     // style under everything (atoms excepted); a span's underline is its
     // own line in the span's style. Both may cover a run.
     let fonts = ctx.platform.glyphs();
-    let underline_metrics = |family: &str| {
-      fonts.resolve(family).and_then(|id| fonts.face(id)).map_or(UnderlineMetrics::DEFAULT, Face::underline)
+    let underline_metrics = |style: &RunStyle| {
+      fonts
+        .resolve(&style.font_family, &FaceQuery::of(style))
+        .and_then(|id| fonts.face(id))
+        .map_or(UnderlineMetrics::DEFAULT, Face::underline)
     };
     let ink_of = |placed: &PlacedRun| runs[placed.run].run.metrics.ink_width;
     if self.underline {
       let style = self.run_style();
-      let underline = Underline::resolve(
-        underline_metrics(&style.font_family),
-        style.font_size,
-        self.underline_offset,
-        self.underline_thickness,
-      );
+      let underline =
+        Underline::resolve(underline_metrics(&style), style.font_size, self.underline_offset, self.underline_thickness);
       decoration::draw_underlines(
         builder,
         origin,
@@ -494,7 +493,7 @@ impl Buildable for Text {
           }
           let style = &styles[shaped.style];
           let underline = Underline::resolve(
-            underline_metrics(&style.font_family),
+            underline_metrics(style),
             style.font_size,
             overrides.underline_offset.or(self.underline_offset),
             overrides.underline_thickness.or(self.underline_thickness),
@@ -996,7 +995,7 @@ impl Text {
       // Above the mask cap: the cap's cells, stretched by `k`.
       let capped = (ppem > MAX_MASK_PPEM).then(|| ppem / MAX_MASK_PPEM);
       let Some(word) = words.get_or_shape(&fonts, &run.text, style, Fallback::Registered) else { continue };
-      let primary = fonts.resolve(&style.font_family);
+      let primary = fonts.resolve(&style.font_family, &FaceQuery::of(style));
       let weight = weight_value(style.font_weight);
       let italic = style.font_style == FontStyle::Italic;
       let group = match groups.iter().position(|g| *g.paint == style.paint) {
