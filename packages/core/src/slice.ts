@@ -44,7 +44,8 @@ export type SliceOptions = {
   /** Called synchronously, inside the frame's drain, as the job's last
    * step completes (`done`), when a step throws (`failed`) or on cancel
    * (`cancelled`): a write made here is in the same frame's flush and
-   * paint, where the `done` promise settles after it. */
+   * paint, where the `done` promise settles after it. A throw here is
+   * reported to the console; the job settles and the frame runs on. */
   onSettle?: (state: "done" | "failed" | "cancelled", error?: unknown) => void
 }
 
@@ -125,7 +126,7 @@ export function slice(steps: Iterator<void> | Iterable<void>, opts?: SliceOption
       } catch (error) {
         console.error("A sliced job threw while being cancelled" + (job.label ? ` (${job.label})` : "") + ":", error)
       }
-      job.onSettle?.("cancelled")
+      settle(job, "cancelled")
       job.resolve()
     },
     get done() {
@@ -134,6 +135,17 @@ export function slice(steps: Iterator<void> | Iterable<void>, opts?: SliceOption
     get state() {
       return job.state
     },
+  }
+}
+
+// A job's onSettle, which runs inside the frame's drain (a region's
+// listeners and hooks, an app's callback): a throw is reported and the
+// job still settles, so the frame's flush and paint run.
+function settle(job: Job, state: "done" | "failed" | "cancelled", error?: unknown): void {
+  try {
+    job.onSettle?.(state, error)
+  } catch (thrown) {
+    console.error("A sliced job's onSettle threw" + (job.label ? ` (${job.label})` : "") + ":", thrown)
   }
 }
 
@@ -154,7 +166,7 @@ export function drainSlices(): void {
     } catch (error) {
       queue.shift()
       job.state = "failed"
-      job.onSettle?.("failed", error)
+      settle(job, "failed", error)
       job.reject(error)
       spent = driver.now() - start
       continue
@@ -163,7 +175,7 @@ export function drainSlices(): void {
     if (result.done) {
       queue.shift()
       job.state = "done"
-      job.onSettle?.("done")
+      settle(job, "done")
       job.resolve()
     }
     spent = driver.now() - start

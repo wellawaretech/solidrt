@@ -71,7 +71,9 @@ export type RegionState = "unwanted" | "pending" | "stalled" | "loading" | "buil
  * What a region's content is and how it comes and goes: `load` prepares
  * the data (async, abortable through the signal: a file read, a decode,
  * an isolate call - whatever the thread must not wait on; absent, `build`
- * gets `undefined`), `build` makes the content from it (a generator
+ * gets `undefined`; a plain value, not a promise, queues the build at
+ * once, ahead of the enter's frame's slice drain), `build` makes the
+ * content from it (a generator
  * yielding between creates runs one step per slice of the frame budget;
  * a plain function runs as one step), `unload` runs on leave BEFORE the
  * content is torn down, with the data, for the app's own state.
@@ -341,7 +343,7 @@ function enter<T, H>(life: Lifecycle<T, H>): void {
   if (life.held !== "unwanted") return
   life.generation++
   life.error = undefined
-  life.hooks?.spawn?.(life.handle)
+  listen(life.region.label, "spawn hook", () => life.hooks?.spawn?.(life.handle))
   let retained = life.retainer.take(life.key)
   if (retained !== undefined) {
     build(life, retained.data)
@@ -355,19 +357,38 @@ function enter<T, H>(life: Lifecycle<T, H>): void {
   let abort = new AbortController()
   life.abort = abort
   setHeld(life, "loading")
-  Promise.resolve()
-    .then(() => life.handler.load!(life.handle, abort.signal))
-    .then(
-      data => {
-        if (generation !== life.generation) return
-        life.abort = null
-        build(life, data)
-      },
-      error => {
-        if (generation !== life.generation) return
-        fail(life, error)
-      },
-    )
+  // Called in the enter, awaited only when it returns a promise: a plain
+  // value builds at once, so its build is queued ahead of the frame's
+  // slice drain (the gate's events reach JS in the frame's own exec, and
+  // a microtask would land after the frame).
+  let loaded: T | Promise<T>
+  try {
+    loaded = life.handler.load(life.handle, abort.signal)
+  } catch (error) {
+    if (generation === life.generation) fail(life, error)
+    return
+  }
+  if (generation !== life.generation) return
+  if (!isThenable(loaded)) {
+    life.abort = null
+    build(life, loaded)
+    return
+  }
+  Promise.resolve(loaded).then(
+    data => {
+      if (generation !== life.generation) return
+      life.abort = null
+      build(life, data)
+    },
+    error => {
+      if (generation !== life.generation) return
+      fail(life, error)
+    },
+  )
+}
+
+function isThenable<T>(value: T | Promise<T>): value is Promise<T> {
+  return value !== null && (typeof value === "object" || typeof value === "function") && typeof (value as Promise<T>).then === "function"
 }
 
 function build<T, H>(life: Lifecycle<T, H>, data: T): void {
@@ -393,7 +414,7 @@ function build<T, H>(life: Lifecycle<T, H>, data: T): void {
       if (state === "done") {
         life.job = null
         setHeld(life, "shown")
-        life.hooks?.shown?.(handle)
+        listen(region.label, "shown hook", () => life.hooks?.shown?.(handle))
       } else if (state === "failed") fail(life, error)
     },
   })
@@ -415,7 +436,7 @@ function leave<T, H>(life: Lifecycle<T, H>): void {
       console.error("A region's unload threw" + (life.region.label !== undefined ? ` (${life.region.label})` : "") + ":", error)
     }
   }
-  life.hooks?.teardown?.(life.handle)
+  listen(life.region.label, "teardown hook", () => life.hooks?.teardown?.(life.handle))
   if (life.hasData) life.retainer.keep(life.key, life.data as T)
   life.data = undefined
   life.hasData = false
@@ -432,6 +453,19 @@ function gateState(read: () => spatial.RegionState | null): RegionState {
     return "unwanted"
   }
   return state === "pending" || state === "stalled" ? state : "unwanted"
+}
+
+// A listener's or a package hook's throw is reported, never let through:
+// they run inside the gate's events and the frame's slice drain, where a
+// throw would skip the rest of the transition (a leave that never
+// completes holds its cell, and every later enter is ignored), the other
+// listener and the frame.
+function listen(label: string | undefined, name: string, call: () => void): void {
+  try {
+    call()
+  } catch (error) {
+    console.error(`A region's ${name} threw` + (label !== undefined ? ` (${label})` : "") + ":", error)
+  }
 }
 
 function makeLifecycle<T>(
@@ -507,14 +541,14 @@ function makeLifecycle<T>(
   life.region = region
   life.handle = opts.handle !== undefined ? opts.handle(region) : region
   life.notify = s => {
-    region.onStateChange?.(life.handle, s)
-    shape.grid?.onStateChange?.(life.handle, s)
+    listen(shape.label, "onStateChange", () => region.onStateChange?.(life.handle, s))
+    listen(shape.label, "onStateChange", () => shape.grid?.onStateChange?.(life.handle, s))
   }
   // The error goes to the region's listener, else its grid's, else the
   // console - resolved at the failure, so a listener set later counts.
   life.report = e => {
     let listener = region.onError ?? shape.grid?.onError
-    if (listener !== undefined) listener(life.handle, e)
+    if (listener !== undefined) listen(shape.label, "onError", () => listener(life.handle, e))
     else console.error("A region's load or build failed" + (region.label !== undefined ? ` (${region.label})` : "") + ":", e)
   }
   return life

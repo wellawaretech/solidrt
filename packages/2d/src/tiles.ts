@@ -40,17 +40,23 @@
 //
 // Residency: the layer is a HANDLER over the core's residency gate
 // (flux:spatial createGrid; @solidrt/3d's agents/large-worlds.md,
-// Residency): its chunk grid is a grid of regions, every view is a viewer
-// wanting the chunks near its viewport (its camera is pushed to the gate
-// as an orthographic view), and the gate's enter and leave events drive
-// the GPU side. On ENTER a chunk takes a records buffer and a target from
-// the shared pool (createResourcePool in @solidrt/core/gpu), uploads its
-// records and bakes in the same frame's publish pass; on LEAVE they go
-// back to the pool and the records stay on the CPU (~5 KB a chunk) - or
-// go too under `retain: "none"`, where `fill` regenerates the chunk on
-// the next enter. The gate decides when (hysteresis, the union over
-// views, the paced budget); the layer never does. A layer with no view
-// bakes nothing.
+// Residency) through core's region lifecycle (createRegionGrid in
+// @solidrt/core, the TileChunk its handle): its chunk grid is a grid of
+// regions, every view is a viewer wanting the chunks near its viewport
+// (its camera is pushed to the gate as an orthographic view). Under a
+// `fill`, a chunk not yet filled LOADS (the app's `load`: async,
+// abortable, an isolate's generator) and BUILDS (the fill, stepped under
+// the frame slice budget), the app's earlier writes replayed over it as
+// edits; a filled chunk, or any under no `fill`, builds in one step. When the
+// build is done the chunk SHOWS: it takes a records buffer and a target
+// from the shared pool (createResourcePool in @solidrt/core/gpu), uploads
+// its records and bakes in the same frame's publish pass, so it shows
+// complete or not at all. On LEAVE they go back to the pool and the
+// records stay on the CPU (~5 KB a chunk) - they are the world, not a
+// cache - or go too under `retain: "none"`, where `fill` regenerates the
+// chunk on the next enter. The gate decides when (hysteresis, the union
+// over views, the paced budget); the layer never does. A layer with no
+// view bakes nothing.
 //
 // setTile and setTiles batch; the flush (ahead of the frame's paint, or at
 // a microtask outside a frame) publishes and re-bakes ONLY dirty resident
@@ -61,7 +67,8 @@
 // their last bake), because a tiled GPU pays each bake beside the frame
 // and a batch of them past a handful overruns it. A layer nobody edits
 // and nobody moves over costs nothing per frame.
-import { displayScale, getOwner, onBeforeRender, onCleanup, requestFrame, runWithOwner, untrack, windowSize } from "@solidrt/core"
+import { createRegionGrid, displayScale, getOwner, onBeforeRender, onCleanup, requestFrame, runWithOwner, untrack, windowSize } from "@solidrt/core"
+import type { Region, RegionState } from "@solidrt/core"
 import {
   addDraw,
   beginBufferWrite,
@@ -88,7 +95,6 @@ import {
 } from "@solidrt/core/gpu"
 import type { AttributeAccess, BufferId, DrawId, ResourcePool, ShaderParams, TextureId, VertexAttribute } from "@solidrt/core/gpu"
 import * as spatial from "flux:spatial"
-import type { GridId } from "flux:spatial"
 import { registerStat } from "sol:dev"
 import { on } from "sol:events"
 import { checkAtlases, frameIndex } from "./atlas.ts"
@@ -155,7 +161,7 @@ const ATLAS_FIELD_OFFSET = 15
 export type { TileRect } from "./tiles-math.ts"
 export { TILE_FLIP_X, TILE_FLIP_Y, TILE_TRANSPOSE } from "./tiles-math.ts"
 
-export type TileLayerOptions = {
+export type TileLayerOptions<T = undefined> = {
   /** Per-chunk clear color (the name says the scope: chunks that hold no
    * cell render nothing, so this is not a layer background). */
   chunkClearColor?: [number, number, number, number]
@@ -288,18 +294,50 @@ export type TileLayerOptions = {
    * cells on the CPU (~5 KB a chunk, ~180x cheaper than its texture) so
    * the next enter re-uploads and bakes; `"none"` drops them too, and
    * `fill` regenerates the chunk on enter - the procedural-world shape.
+   * The records are the world, never a cache: `"records"` keeps every
+   * written chunk's, edits included, and a chunk once filled is never
+   * generated again.
    */
   retain?: "records" | "none"
   /**
-   * Called on enter for a chunk that holds no cells yet - every enter
-   * under `retain: "none"`, the first approach under `"records"` - to
-   * generate its cells: a `setTiles` over `chunk.col, chunk.row,
-   * chunk.cols, chunk.rows` costs microseconds. Runs before `onEnter`.
+   * Prepare a chunk's data off the frame, before `fill` (core's region
+   * `load`): async and abortable - `signal` aborts when the chunk leaves
+   * first, and the result is then dropped - so a generator in an isolate
+   * (`"use isolate"`) returns the chunk's cells as a typed array and
+   * `fill` writes them; a saved world returns the saved cells here and
+   * generates the rest. Runs only for an unfilled chunk, as `fill` does,
+   * and needs a `fill` (throws otherwise); a plain value, not a promise,
+   * queues the fill at once, so it bakes in the enter's frame.
+   * Throwing (or rejecting) fails the chunk (`onError`); the next enter
+   * retries.
    */
-  fill?: (chunk: TileChunk) => void
+  load?: (chunk: TileChunk, signal: AbortSignal) => T | Promise<T>
   /**
-   * The resource pool chunk buffers and targets are taken from on enter
-   * and given back to on leave (createResourcePool): the layer's own by
+   * Generate a chunk's cells at its first enter (under `retain: "none"`,
+   * every enter): generation is tracked per chunk, so a chunk is filled
+   * once whatever it holds, with `load`'s result (`undefined` without
+   * one): a `setTiles` over
+   * `chunk.col, chunk.row, chunk.cols, chunk.rows` costs microseconds.
+   * It is the chunk's BUILD, run under the frame slice budget
+   * (`setSliceBudget` in @solidrt/core): a generator yielding between
+   * rows spreads a costly generation over frames, a plain function runs
+   * as one step. The chunk shows complete: what the fill writes bakes
+   * when it returns. On a layer with a `fill`, every other write into a
+   * chunk not yet filled - before any view reached it, while it loads or
+   * builds, after a failure, another chunk's fill reaching over the
+   * border - is an EDIT over the generation: it applies at once
+   * (`getTile` sees it; while the fill runs, a cell it has already
+   * written reads the fill's value until it finishes) and replays over
+   * what the fill writes, so neither is lost. Edits are kept per cell, so
+   * however many writes land on a chunk not yet filled, it holds at most
+   * one record of them per cell. A chunk that leaves or throws mid-fill drops what
+   * the fill wrote (its edits stay), and the next enter fills it again.
+   * Runs before `onEnter`.
+   */
+  fill?: (chunk: TileChunk, data: T) => void | Iterator<void>
+  /**
+   * The resource pool chunk buffers and targets are taken from when a
+   * chunk shows and given back to on leave (createResourcePool): the layer's own by
    * default, sized for 16 chunks; share one across layers and other
    * residency handlers by passing it - the layer registers the
    * destroyers of its own kinds on it (destroyWith), so a shared pool
@@ -334,6 +372,14 @@ export type TileChunk = {
    * (setBakeBudget). The texture is `width + 2 * overhang` wide (times
    * the density) with its top-left at `x - overhang, y - overhang`. */
   readonly texture: TextureId | null
+  /** Where the chunk stands in the region lifecycle (core's
+   * RegionState): "loading" while `load` runs, "building" while `fill`
+   * does (and for the one step that takes a filled chunk),
+   * "shown" from then until the leave, "failed" when `load` or `fill`
+   * threw; the gate's "pending" and "stalled" between enters. */
+  readonly state: RegionState
+  /** What `load` or `fill` threw, while "failed". */
+  readonly error: unknown
 }
 
 /** A cell write's options: the cell's symmetry, its tint and, under a
@@ -410,13 +456,19 @@ export type TileLayer = {
    */
   createView(opts: ViewOptions): ViewHandle
   /** The resident chunks (entered, not left), in no particular order: a
-   * fresh array. A resident chunk holding no cell has no texture. */
+   * fresh array. A resident chunk holding no cell, or still loading or
+   * building, has no texture. */
   resident(): TileChunk[]
-  /** Called after a chunk enters (after `fill`, its resources taken and
-   * its bake queued for this frame) and after it leaves (its resources
-   * back in the pool). Assignable. */
+  /** Called when an entered chunk shows (after `fill`, its resources
+   * taken and its bake queued for this frame) and after a chunk that
+   * showed leaves (its resources back in the pool). Assignable. */
   onEnter?: (chunk: TileChunk) => void
   onLeave?: (chunk: TileChunk) => void
+  /** Called after every chunk's state change (`chunk.state`). Assignable. */
+  onStateChange?: (chunk: TileChunk, state: RegionState) => void
+  /** Called with what a chunk's `load` or `fill` threw (the chunk is then
+   * "failed"); without it, the error goes to the console. Assignable. */
+  onError?: (chunk: TileChunk, error: unknown) => void
   /**
    * Set one cell: a frame draws it, null clears it (a clear ignores `opts` -
    * an absent cell has no tint, it draws nothing). The frame draws at its
@@ -428,7 +480,9 @@ export type TileLayer = {
    * however many tiles did - at most the bake budget of them per frame
    * (setBakeBudget), nearest a view first, the rest showing their last
    * bake until their turn. A write to a non-resident chunk is records
-   * only: it bakes when the chunk enters.
+   * only: it bakes when the chunk enters. On a layer with a `fill`, a
+   * write into a chunk not yet filled is an edit replayed over its
+   * generation (TileLayerOptions.fill).
    */
   setTile(col: number, row: number, frame: Frame | null, opts?: TileCellOptions): void
   /**
@@ -497,6 +551,18 @@ type Chunk = TileChunk & {
   count: number
   /** The gate wants it (entered, not left). */
   wanted: boolean
+  /** Its build finished since the enter: a write acquires and bakes. A
+   * chunk wanted but not shown (loading, building, failed) takes writes
+   * as records only, so it shows complete or not at all. */
+  shown: boolean
+  /** The core region of its latest enter (its state and error), null
+   * before the first. */
+  region: Region<unknown, Chunk> | null
+  /** The app's writes into the chunk while unfilled (no fill finished
+   * for it; the layer's `filled` set), other than its own fill's - each
+   * applied at once as well - reduced to one CellEdit per cell by slot,
+   * replayed over what the fill writes; null when none. */
+  edits: Map<number, CellEdit> | null
   dirty: boolean
   /** Records changed since the last flush (a tint-only or resize re-bake
    * renders without re-uploading them). */
@@ -507,6 +573,22 @@ type Chunk = TileChunk & {
    * the old one. */
   fresh: boolean
 }
+
+// One cell's edits on an unfilled chunk, reduced so the log is bounded
+// by the chunk: any run of writes to a cell replays exactly as an
+// optional clear, then the last set (its frame and flags, the last
+// explicit tint since the last clear - a set after a clear is from
+// empty, which resets an absent tint - and the last explicit style of
+// the run, which a clear keeps). A run ending in a clear with a style
+// replays as its last set with that style, then the clear.
+type CellEdit = {
+  cleared: boolean
+  set: CellSet | null
+  last: CellSet | null
+  tint: Tint | undefined
+  style: number[] | undefined
+}
+type CellSet = { frame: Frame; flipX: boolean; flipY: boolean; transpose: boolean }
 
 type ChunkStyle = { bytes: Uint8Array; buffer: BufferId | null; fields: AttributeAccess[]; floats: Float32Array | null }
 
@@ -554,10 +636,8 @@ function freeBuffer(id: number): void {
   destroyBuffer(id as BufferId)
 }
 
-// The gate's events are routed to the layer owning the grid: one lazy
-// subscription per event, keyed by grid id. The frame's start is
-// subscribed beside them, for the bake budget's accounting.
-let handlers = new Map<GridId, { enter(i: number, j: number): void; leave(i: number, j: number): void }>()
+// The frame's start, subscribed once, for the bake budget's accounting
+// (the gate's events reach the layers through core's region grids).
 let subscribed = false
 
 function subscribe(): void {
@@ -566,14 +646,6 @@ function subscribe(): void {
   on("frameStart", () => {
     bakesSpentInFrame = bakesSpentForNext
     bakesSpentForNext = 0
-  })
-  on("spatialRegionEnter", (event: { grid?: GridId; cell?: [number, number, number] }) => {
-    if (event.grid === undefined || event.cell === undefined) return
-    handlers.get(event.grid)?.enter(event.cell[0], event.cell[1])
-  })
-  on("spatialRegionLeave", (event: { grid?: GridId; cell?: [number, number, number] }) => {
-    if (event.grid === undefined || event.cell === undefined) return
-    handlers.get(event.grid)?.leave(event.cell[0], event.cell[1])
   })
 }
 
@@ -745,7 +817,7 @@ function frameSize(frame: Frame, atlas: Atlas): [number, number] {
  * reactive scope (opt out with `{ autoFree: false }`); the atlases are
  * NOT owned - dispose them yourself.
  */
-export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], opts?: TileLayerOptions): TileLayer {
+export function createTileLayer<T = undefined>(tileW: number, tileH: number, atlases: Atlas[], opts?: TileLayerOptions<T>): TileLayer {
   let atlasIndex = checkAtlases("createTileLayer", atlases)
   if (!(tileW > 0 && tileH > 0)) {
     throw new Error(`createTileLayer: tile size must be positive, got ${tileW} x ${tileH}`)
@@ -848,7 +920,9 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
   }
   let retain = opts?.retain ?? "records"
   if (retain !== "records" && retain !== "none") throw new Error(`createTileLayer: retain must be "records" or "none", got ${JSON.stringify(retain)}`)
+  let load = opts?.load
   let fill = opts?.fill
+  if (load !== undefined && fill === undefined) throw new Error("createTileLayer: load needs a fill to write what it loads")
   let perChunk = chunkTiles * chunkTiles
   // The one pipeline (and unit quad) every chunk target draws with:
   // the material's, resolved once per layer, however many chunks
@@ -1073,9 +1147,9 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
   // records, no GPU - a name and a rect.
   let chunkAt = (chunkCol: number, chunkRow: number): Chunk => {
     let key = chunkKey(chunkCol, chunkRow)
-    let chunk = chunks.get(key)
-    if (chunk) return chunk
-    chunk = {
+    let known = chunks.get(key)
+    if (known) return known
+    let chunk: Chunk = {
       key,
       chunkCol,
       chunkRow,
@@ -1093,6 +1167,15 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
       styles: [],
       count: 0,
       wanted: false,
+      shown: false,
+      region: null,
+      edits: null,
+      get state(): RegionState {
+        return chunk.region === null ? "unwanted" : chunk.region.state
+      },
+      get error(): unknown {
+        return chunk.region !== null && chunk.region.state === "failed" ? chunk.region.error : undefined
+      },
       dirty: false,
       wrote: false,
       fresh: false,
@@ -1205,7 +1288,7 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
   // clears `wanted` before it releases.
   let weigh = (chunk: Chunk) => {
     if (!chunk.wanted) return
-    spatial.setCellWeight(grid, [chunk.chunkCol, chunk.chunkRow, 0], chunkBytes(chunk))
+    chunk.region!.measure(chunkBytes(chunk))
   }
   // The record and style buffers of one chunk, the part of a measured
   // chunk the texel budget does not count: the grid's limit is the
@@ -1215,47 +1298,134 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
   let recordBytes = perChunk * (INSTANCE_FLOATS * Float32Array.BYTES_PER_ELEMENT + shapes.reduce((sum, shape) => sum + shape.stride, 0))
   let gridLimit = (n: number): number | undefined => (maxTexels === undefined ? undefined : maxTexels * CHUNK_TEXEL_BYTES + Math.floor(maxTexels / chunkTexels(n)) * recordBytes)
   // The chunk's object is let go of when nothing remains to remember: no
-  // records, not wanted.
+  // records, no edit waiting on a fill, not wanted (whether it was filled
+  // is kept by key).
   let forget = (chunk: Chunk) => {
-    if (chunk.wanted || chunk.records !== null) return
+    if (chunk.wanted || chunk.records !== null || chunk.edits !== null) return
     chunks.delete(chunk.key)
   }
-
-  // The gate's two verbs.
-  let enterChunk = (i: number, j: number) => {
-    if (disposed) return
-    let chunk = chunkAt(i, j)
-    if (chunk.wanted) return
-    chunk.wanted = true
-    resident.add(chunk)
-    if (chunk.records === null && fill !== undefined) fill(chunk)
-    if (chunk.count > 0) acquire(chunk)
-    // Weighed either way: an empty chunk weighs nothing, not the estimate.
-    else weigh(chunk)
-    layer.onEnter?.(chunk)
-  }
-  let leaveChunk = (i: number, j: number) => {
-    if (disposed) return
-    let chunk = chunks.get(chunkKey(i, j))
-    if (!chunk || !chunk.wanted) return
-    chunk.wanted = false
-    resident.delete(chunk)
-    release(chunk)
-    if (retain === "none" && chunk.records !== null) {
-      chunk.records = null
-      chunk.styles = []
-      chunk.count = 0
-      used = undefined
+  // The chunks a fill finished for, by key (under "none", since their
+  // last leave): a set of numbers, so an empty filled chunk costs no
+  // object.
+  let filledKeys = new Set<number>()
+  let isFilled = (chunk: Chunk): boolean => filledKeys.has(chunk.key)
+  // Generation is tracked, not inferred from records: on a layer with a
+  // `fill`, a chunk is generated once, at an enter while it is unfilled,
+  // and every write the app makes into it before that is an EDIT over the
+  // generation - applied at once (getTile sees it) and logged per cell,
+  // the log replayed over what the fill writes. The chunk whose fill step is
+  // running is told apart: its writes into itself are the fill's; its
+  // writes into an unfilled neighbour (a border) are edits of that one.
+  let filling: Chunk | null = null
+  let asFill = <R>(chunk: Chunk, call: () => R): R => {
+    let was = filling
+    filling = chunk
+    try {
+      return call()
+    } finally {
+      filling = was
     }
-    forget(chunk)
-    layer.onLeave?.(chunk)
+  }
+  let logs = (chunk: Chunk): boolean => fill !== undefined && !isFilled(chunk) && filling !== chunk
+  // Note one cell's write in its chunk's log: `set` null is a clear. The
+  // tint and style arrays are the caller's copies.
+  let logEdit = (chunk: Chunk, slotIndex: number, set: CellSet | null, tint: Tint | undefined, style: number[] | undefined) => {
+    if (chunk.edits === null) chunk.edits = new Map()
+    let edit = chunk.edits.get(slotIndex)
+    if (edit === undefined) {
+      edit = { cleared: false, set: null, last: null, tint: undefined, style: undefined }
+      chunk.edits.set(slotIndex, edit)
+    }
+    if (set === null) {
+      edit.cleared = true
+      edit.set = null
+      edit.tint = undefined
+      return
+    }
+    edit.set = set
+    edit.last = set
+    if (tint !== undefined) edit.tint = tint
+    if (style !== undefined) edit.style = style
+  }
+  // Apply a chunk's edit log again: over a finished fill (the chunk is
+  // filled, so nothing is logged), or over the edits alone after a fill
+  // that did not finish (each write logs itself again, to the same
+  // entries).
+  let replayEdits = (chunk: Chunk) => {
+    let edits = chunk.edits
+    chunk.edits = null
+    if (edits === null) return
+    for (let [slotIndex, edit] of edits) {
+      let col = chunk.col + (slotIndex % chunkTiles)
+      let row = chunk.row + Math.floor(slotIndex / chunkTiles)
+      if (edit.set !== null) {
+        if (edit.cleared) layer.setTile(col, row, null)
+        let { frame, flipX, flipY, transpose } = edit.set
+        layer.setTile(col, row, frame, { flipX, flipY, transpose, tint: edit.tint, style: edit.style })
+        continue
+      }
+      if (edit.style !== undefined && edit.last !== null) {
+        let { frame, flipX, flipY, transpose } = edit.last
+        layer.setTile(col, row, frame, { flipX, flipY, transpose, style: edit.style })
+      }
+      layer.setTile(col, row, null)
+    }
+  }
+  let copyTint = (tint: Tint | undefined): Tint | undefined => (tint === undefined ? undefined : [tint[0], tint[1], tint[2], tint[3]])
+  let copyStyle = (style: ArrayLike<number> | undefined): number[] | undefined => (style === undefined ? undefined : Array.from(style))
+
+  // Drop a chunk's cells: a leave under retain "none", the edits a fill
+  // starts over (the log keeps them), or a fill that did not finish.
+  let dropRecords = (chunk: Chunk) => {
+    if (chunk.records === null) return
+    chunk.records = null
+    chunk.styles = []
+    chunk.count = 0
+    used = undefined
+  }
+  // The build of an unfilled chunk: the app's fill, stepped under the
+  // slice budget, over the records the edits made (so getTile, and the
+  // fill itself, see them until the fill writes a cell). Its writes are
+  // records only until the chunk shows. Finished, the chunk is filled and
+  // the edits replay over them; cancelled (the leave) or thrown, what it
+  // wrote is dropped and the edits applied again, so a half-filled chunk
+  // never stands in for a filled one and no edit is lost.
+  function* fillSteps(chunk: Chunk, data: T): Generator<void, void, undefined> {
+    let steps: Iterator<void> | null = null
+    let finished = false
+    try {
+      let made = asFill(chunk, () => fill!(chunk, data))
+      if (made !== undefined && made !== null && typeof made.next === "function") {
+        steps = made
+        while (!asFill(chunk, () => steps!.next()).done) yield
+      }
+      finished = true
+    } finally {
+      if (finished) {
+        filledKeys.add(chunk.key)
+        replayEdits(chunk)
+      } else {
+        // A cancel closes the app's generator too (its `finally` runs as
+        // the fill's); after a throw it is already done.
+        try {
+          if (steps !== null) asFill(chunk, () => steps!.return?.())
+        } catch (error) {
+          console.error(`A tile chunk's fill threw while being cancelled (layer "${label}"):`, error)
+        }
+        dropRecords(chunk)
+        replayEdits(chunk)
+      }
+    }
   }
   // The layer's WORLD to the gate: chunks are records, not nodes, so a
   // root node of its own (at identity) names it; its views are scoped
   // to it and its grid declared under it, as a sprite layer's are under
-  // the layer root.
+  // the layer root. The grid is core's region lifecycle over it, the
+  // TileChunk its handle: spawn on enter, load (the app's, for an
+  // unfilled chunk), build (the fill, or one step for a chunk with nothing
+  // to generate), shown (acquire and bake), teardown on leave.
   let world = spatial.createNode(WORLD_TRANSFORM, true)
-  let grid = spatial.createGrid({
+  let grid = createRegionGrid<T, Chunk>({
     root: world,
     origin: [0, 0, 0],
     cell: [chunkW, chunkH, 0],
@@ -1270,8 +1440,53 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
     limit: gridLimit(density),
     priority,
     label,
+    handle: region => {
+      let chunk = chunkAt(region.cell![0], region.cell![1])
+      chunk.region = region as Region<unknown, Chunk>
+      return chunk
+    },
+    // A filled chunk skips the app's load with a plain value, so it builds
+    // in the enter's frame.
+    load: load === undefined ? undefined : (chunk, signal) => (isFilled(chunk) ? (undefined as T) : load(chunk, signal)),
+    build: (chunk, data) => (fill !== undefined && !isFilled(chunk) ? fillSteps(chunk, data) : undefined),
+    hooks: {
+      spawn: chunk => {
+        chunk.wanted = true
+        resident.add(chunk)
+      },
+      shown: chunk => {
+        if (disposed) return
+        chunk.shown = true
+        if (chunk.count > 0) acquire(chunk)
+        // Weighed either way: an empty chunk weighs nothing, not the
+        // estimate.
+        else weigh(chunk)
+        layer.onEnter?.(chunk)
+      },
+      teardown: chunk => {
+        if (disposed) return
+        let showed = chunk.shown
+        chunk.wanted = false
+        chunk.shown = false
+        resident.delete(chunk)
+        release(chunk)
+        // "none" keeps nothing: the next enter generates the chunk anew.
+        if (retain === "none") {
+          dropRecords(chunk)
+          chunk.edits = null
+          filledKeys.delete(chunk.key)
+        }
+        forget(chunk)
+        if (showed) layer.onLeave?.(chunk)
+      },
+    },
   })
-  handlers.set(grid, { enter: enterChunk, leave: leaveChunk })
+  grid.onStateChange = (chunk, state) => layer.onStateChange?.(chunk, state)
+  grid.onError = (chunk, error) => {
+    if (layer.onError !== undefined) layer.onError(chunk, error)
+    else console.error(`A tile chunk's load or fill failed (layer "${label}", chunk ${chunk.chunkCol}, ${chunk.chunkRow}):`, error)
+  }
+  grid.start()
   subscribe()
 
   // A cell's canonical coordinates under wrap (identity otherwise).
@@ -1356,7 +1571,7 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
   // and re-bakes, one emptied gives its GPU back; the used rect is stale.
   let changed = (chunk: Chunk) => {
     used = undefined
-    if (chunk.wanted) {
+    if (chunk.shown) {
       if (chunk.count > 0) {
         if (chunk.texture === null) acquire(chunk)
         else touch(chunk)
@@ -1383,8 +1598,8 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
       touch(chunk, false)
       weigh(chunk)
     }
-    spatial.setGridWeight(grid, chunkTexels(n) * CHUNK_TEXEL_BYTES)
-    if (maxTexels !== undefined) spatial.setGridLimit(grid, gridLimit(n)!)
+    grid.setWeight(chunkTexels(n) * CHUNK_TEXEL_BYTES)
+    if (maxTexels !== undefined) grid.setLimit(gridLimit(n)!)
   }
   // Each view's wish for the density: its target texels per world pixel
   // (oversample times zoom).
@@ -1496,6 +1711,8 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
       let chunk = chunkAt(floorDiv(col, chunkTiles), floorDiv(row, chunkTiles))
       let at = slot(col, row)
       if (frame === null) {
+        // Logged even with no records to clear: it clears a generated cell.
+        if (logs(chunk)) logEdit(chunk, at / INSTANCE_FLOATS, null, undefined, undefined)
         // Clearing a cell no records hold is a no-op, not an allocation.
         if (chunk.records === null) {
           forget(chunk)
@@ -1510,6 +1727,7 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
         let [fw, fh] = frameSize(frame, atlases[atlas]!)
         let transpose = opts?.transpose ?? false
         checkOverhang("setTile", fw, fh, transpose)
+        if (logs(chunk)) logEdit(chunk, at / INSTANCE_FLOATS, { frame, flipX: opts?.flipX ?? false, flipY: opts?.flipY ?? false, transpose }, copyTint(opts?.tint), copyStyle(opts?.style))
         let r = ensureRecords(chunk)
         writeCell(chunk, r, at, mod(col, chunkTiles), mod(row, chunkTiles), frame.u0, frame.v0, frame.u1, frame.v1, atlas, fw, fh, opts?.flipX ?? false, opts?.flipY ?? false, transpose, opts?.tint)
         if (opts?.style !== undefined) writeStyle(chunk, at / INSTANCE_FLOATS, opts.style, "setTile")
@@ -1568,8 +1786,37 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
       // a slice past the seam lands in the canonical chunk.
       col = canonCol(col)
       row = canonRow(row)
+      // The copies an edit log keeps, made once per call.
+      let editTint: Tint | undefined | null = null
+      let editStyle: number[] | undefined = undefined
       eachChunkSlice(col, row, w, h, chunkTiles, (cc, cr, colA, colB, rowA, rowB) => {
         let chunk = chunkAt(wrap === null ? cc : mod(cc, wrap.cols / chunkTiles), wrap === null ? cr : mod(cr, wrap.rows / chunkTiles))
+        if (logs(chunk)) {
+          // Each cell of the chunk's slice, into its log.
+          if (editTint === null) {
+            editTint = copyTint(cellTint)
+            editStyle = copyStyle(cellStyle)
+          }
+          for (let y = rowA; y < rowB; y++) {
+            for (let x = colA; x < colB; x++) {
+              let i = (y - row) * w + (x - col)
+              let at = slot(x, y) / INSTANCE_FLOATS
+              let set: CellSet | null
+              if (idx !== null) {
+                let k = idx[i]!
+                if (isClearIndex(k)) set = null
+                else {
+                  let flags = flagsOf(k)
+                  set = { frame: frames![indexOf(k)]!, flipX: flags.flipX, flipY: flags.flipY, transpose: flags.transpose }
+                }
+              } else {
+                let f = objs![i]
+                set = f === null || f === undefined ? null : { frame: f, flipX: optFlipX, flipY: optFlipY, transpose: optTranspose }
+              }
+              logEdit(chunk, at, set, editTint, editStyle)
+            }
+          }
+        }
         let r = chunk.records
         for (let y = rowA; y < rowB; y++) {
           let at = slot(colA, y)
@@ -1698,8 +1945,10 @@ export function createTileLayer(tileW: number, tileH: number, atlases: Atlas[], 
       disposed = true
       flushers.delete(flusher)
       dirty.clear()
-      handlers.delete(grid)
-      spatial.destroyGrid(grid)
+      // Every held chunk leaves the lifecycle (a load aborts, a fill is
+      // cancelled); the teardown hook is a no-op now, so the GPU side is
+      // destroyed below rather than pooled.
+      grid.dispose()
       spatial.destroyNode(world)
       // The views first: their entries bind the chunk targets.
       for (let tv of [...views]) tv.view.dispose()

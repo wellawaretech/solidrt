@@ -169,6 +169,57 @@ test("a leave mid-load aborts the load and drops its result; a leave after a bui
   spatial.setView(key, null)
 })
 
+test("a load returning a plain value builds and shows in the frame its enter lands in", async app => {
+  await app.mount(() => <view width={8} height={8} />)
+  let states: RegionState[] = []
+  let region = createRegion<number>({ enter: 1, leave: 2, load: () => 7, build: () => {} })
+  region.onStateChange = (_, s) => states.push(s)
+  region.attach(boxAt(0))
+  let key = spatial.allocViewKey()
+  look(key, -VIEW / 2, -VIEW / 2, VIEW, VIEW)
+  // Frame by frame: the first frame with any state change has them all
+  // (a load deferred to a microtask would leave "building" for the next).
+  for (let i = 0; i < 4 && states.length === 0; i++) await app.frame()
+  expect(states).toEqual(["loading", "building", "shown"])
+  expect(region.data).toBe(7)
+  region.detach()
+  spatial.setView(key, null)
+})
+
+test("a hook that throws is reported and the transition completes: a cell whose teardown threw enters again", async app => {
+  await app.mount(() => <view width={8} height={8} />)
+  let threw = false
+  let grid = createRegionGrid({
+    origin: [0, 0, 0],
+    cell: [10, 10, 0],
+    enter: 0,
+    leave: 10,
+    bounds: [0, 0, 0, 0, 0, 0],
+    build: () => {},
+    hooks: {
+      teardown: () => {
+        if (threw) return
+        threw = true
+        throw new Error("teardown")
+      },
+    },
+  })
+  grid.start()
+  let key = spatial.allocViewKey()
+  look(key, 0, 0, 10, 10)
+  await app.settle()
+  expect(grid.cellAt(0, 0, 0)!.state).toBe("shown")
+  look(key, 100, 0, 10, 10)
+  await app.settle()
+  expect(threw).toBe(true)
+  expect(grid.cells()).toEqual([])
+  look(key, 0, 0, 10, 10)
+  await app.settle()
+  expect(grid.cellAt(0, 0, 0)!.state).toBe("shown")
+  grid.dispose()
+  spatial.setView(key, null)
+})
+
 test("a load that throws fails the region, reports to onError, skips unload, and the next enter retries", async app => {
   await app.mount(() => <view width={8} height={8} />)
   let attempts = 0

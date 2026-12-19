@@ -340,7 +340,9 @@ test("the component mounts its build JSX per cell under the cell's content and i
         bounds={ONE_LAYER}
         enter={ENTER}
         leave={LEAVE}
-        load={r => ({ tag: r.cell!.join(",") })}
+        // Async, so the cell is not shown for a frame and the proxy mounts
+        // (a plain value builds in the enter's frame, with no proxy).
+        load={async r => ({ tag: r.cell!.join(",") })}
         build={(_, data) => <Mesh geometry={box({ width: 2, height: 2, depth: 2 })} material={gray()} ref={m => built.push(m)} position={[CELL / 2 + Number(data.tag[0]), CELL / 2, DEPTH / 2]} />}
         proxy={() => <Mesh geometry={box({ width: CELL, height: CELL, depth: 1 })} material={gray()} ref={m => proxies.push(m)} />}
         onStateChange={(r, s) => states.push(r.cell!.join(",") + ":" + s)}

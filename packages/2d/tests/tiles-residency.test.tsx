@@ -9,12 +9,23 @@
 // unbounded addressing (negative cells, a cell 10^6 cells out, bounds,
 // usedRect) holds. The layer is GPU state, so these are app tests on the
 // dev client; the pixel reads go through readTexture on the chunk target
-// and on the view target, and through the leaf's painted pixels.
+// and on the view target, and through the leaf's painted pixels. The
+// chunk lifecycle is core's: an async `load` shows its chunk once it
+// resolves and a leave mid-load aborts it, a write during the load is
+// an edit over its fill (as is a write before any view reached it, which
+// does not stop the generation), a fill that throws fails the chunk and
+// drops what it wrote until the next enter, a fill spread over frames
+// shows only complete and a leave mid-fill keeps the edits made into
+// it, and a synchronous load and fill bake in the frame the enter lands
+// in.
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import type { DecodedImage } from "@solidrt/core"
-import { createSignal, setResidencyBudget } from "@solidrt/core"
+import { createSignal, requestFrame, setResidencyBudget } from "@solidrt/core"
+// The slice queue's driver, the module @solidrt/core runs: a test clock
+// that ticks makes a sliced fill span frames.
+import { installSliceDriver } from "../../core/src/slice.ts"
 import { readTexture } from "@solidrt/core/gpu"
 import type { TextureId } from "@solidrt/core/gpu"
 import { createAtlas, createTileLayer, fullFrame, setBakeBudget, TileLayer, TILE_FLIP_X, TILE_FLIP_Y, TILE_TRANSPOSE, INSTANCE_FLOATS } from "../src/index.ts"
@@ -46,7 +57,7 @@ function solid(rgb: [number, number, number], w: number, h: number): DecodedImag
 }
 
 /** A layer of white cells over SEED, built inside the mounted app. */
-async function mounted(app: TestApp, opts: TileLayerOptions = {}, seed = opts.retain !== "none"): Promise<{ layer: TileLayerHandle; white: TextureId }> {
+async function mounted<T = undefined>(app: TestApp, opts: TileLayerOptions<T> = {}, seed = opts.retain !== "none"): Promise<{ layer: TileLayerHandle; white: TextureId }> {
   let built!: { layer: TileLayerHandle; white: TextureId }
   await app.mount(() => {
     let atlas = createAtlas(solid([255, 255, 255], TILE, TILE), { label: "res-atlas" })
@@ -162,6 +173,313 @@ test("retain none: fill generates a chunk's cells on every enter and a leave dro
   await app.settle()
   expect(fills.length).toBe(12)
   expect(layer.getTile(0, 0) === null).toBe(false)
+})
+
+/** The app's region counters (core's lifecycle, every tile chunk among them). */
+let regionCounts = (app: TestApp) => app.stats().app as { regionsLoading: number; regionsShown: number; regionsFailed: number }
+let filled = (chunk: TileChunk) => new Uint16Array(chunk.cols * chunk.rows).fill(0)
+
+test("an async load shows its chunk once it resolves, complete; a leave mid-load aborts it and nothing is written", async app => {
+  let pending = new Map<string, { resolve: (cells: Uint16Array) => void; signal: AbortSignal }>()
+  let fills: string[] = []
+  let { layer } = await mounted(app, {
+    retain: "none",
+    load: (chunk, signal) => new Promise<Uint16Array>(resolve => pending.set(`${chunk.col},${chunk.row}`, { resolve, signal })),
+    fill: (chunk, cells) => {
+      fills.push(`${chunk.col},${chunk.row}`)
+      layer.setTiles(chunk.col, chunk.row, chunk.cols, chunk.rows, cells)
+    },
+  })
+  let entered: string[] = []
+  layer.onEnter = c => entered.push(`${c.col},${c.row}`)
+  let loadingBefore = regionCounts(app).regionsLoading
+  let view = layer.createView({ width: VIEW, height: VIEW })
+  await app.frame(2)
+  // Wanted and loading: resident, no texture, nothing entered yet.
+  expect(cellsOf(layer.resident())).toEqual(["0,0", "0,2", "2,0", "2,2"])
+  for (let c of layer.resident()) {
+    expect(c.state).toBe("loading")
+    expect(c.texture).toBe(null)
+  }
+  expect(regionCounts(app).regionsLoading).toBe(loadingBefore + 4)
+  expect(entered).toEqual([])
+  // One load resolves: that chunk fills, shows and bakes.
+  pending.get("0,0")!.resolve(filled(layer.resident()[0]!))
+  await app.frame(2)
+  let first = layer.resident().find(c => c.col === 0 && c.row === 0)!
+  expect(first.state).toBe("shown")
+  expect(pixel(first.texture!, TILE / 2, TILE / 2)).toEqual(WHITE)
+  expect(entered).toEqual(["0,0"])
+  expect(fills).toEqual(["0,0"])
+  // The view moves on: the three still loading leave, their signals
+  // abort, and their late results write nothing.
+  view.setCamera({ x: 2 * VIEW })
+  await app.frame(2)
+  for (let at of ["0,2", "2,0", "2,2"]) expect(pending.get(at)!.signal.aborted).toBe(true)
+  for (let at of ["0,2", "2,0", "2,2"]) pending.get(at)!.resolve(filled(first))
+  await app.frame(2)
+  expect(fills).toEqual(["0,0"])
+  expect(layer.getTile(0, 2)).toBe(null)
+  expect(layer.getTile(2, 0)).toBe(null)
+  view.dispose()
+  await app.settle()
+  expect(regionCounts(app).regionsLoading).toBe(loadingBefore)
+})
+
+test("a write into a chunk still loading is an edit over its fill, the fill's own border writes into a loading neighbour included", async app => {
+  let pending = new Map<string, () => void>()
+  let fills: string[] = []
+  let { layer } = await mounted(
+    app,
+    {
+      load: chunk => new Promise<void>(resolve => pending.set(`${chunk.col},${chunk.row}`, resolve)),
+      fill: chunk => {
+        fills.push(`${chunk.col},${chunk.row}`)
+        layer.setTiles(chunk.col, chunk.row, chunk.cols, chunk.rows, filled(chunk))
+        // Chunk 0,0 clears a cell in its right neighbour, over the border.
+        if (chunk.col === 0 && chunk.row === 0) layer.setTile(CHUNK_TILES, 0, null)
+      },
+    },
+    false,
+  )
+  layer.createView({ width: VIEW, height: VIEW })
+  await app.frame(2)
+  // The app clears a cell of 0,0 while it loads: an edit of its fill.
+  layer.setTile(1, 0, null)
+  await app.frame(2)
+  let chunk = layer.resident().find(c => c.col === 0 && c.row === 0)!
+  expect(chunk.state).toBe("loading")
+  expect(chunk.texture).toBe(null)
+  // 0,0 fills first, while its neighbour still loads.
+  pending.get("0,0")!()
+  await app.frame(2)
+  expect(chunk.state).toBe("shown")
+  expect(pixel(chunk.texture!, TILE / 2, TILE / 2)).toEqual(WHITE)
+  expect(layer.getTile(0, 0) === null).toBe(false)
+  expect(layer.getTile(1, 0)).toBe(null)
+  for (let resolve of pending.values()) resolve()
+  await app.settle()
+  expect(fills.sort()).toEqual(["0,0", "0,2", "2,0", "2,2"])
+  // The neighbour filled whole, and the border write landed over it.
+  expect(layer.getTile(CHUNK_TILES + 1, 0) === null).toBe(false)
+  expect(layer.getTile(CHUNK_TILES, 0)).toBe(null)
+})
+
+test("a fill that throws fails its chunk and drops what it wrote; onError hears it, and the next enter fills it again", async app => {
+  let failing = true
+  let errors: string[] = []
+  let { layer } = await mounted(app, {
+    retain: "none",
+    // Row by row: the first row is written before the throw.
+    fill: function* (chunk) {
+      layer.setTiles(chunk.col, chunk.row, chunk.cols, 1, new Uint16Array(chunk.cols).fill(0))
+      yield
+      if (failing && chunk.col === 0 && chunk.row === 0) throw new Error("boom")
+      layer.setTiles(chunk.col, chunk.row + 1, chunk.cols, chunk.rows - 1, new Uint16Array(chunk.cols * (chunk.rows - 1)).fill(0))
+    },
+  })
+  let entered: string[] = []
+  let left: string[] = []
+  layer.onEnter = c => entered.push(`${c.col},${c.row}`)
+  layer.onLeave = c => left.push(`${c.col},${c.row}`)
+  layer.onError = (c, e) => errors.push(`${c.col},${c.row} ${(e as Error).message}`)
+  let failedBefore = regionCounts(app).regionsFailed
+  let view = layer.createView({ width: VIEW, height: VIEW })
+  await app.settle()
+  let broken = layer.resident().find(c => c.col === 0 && c.row === 0)!
+  expect(broken.state).toBe("failed")
+  expect((broken.error as Error).message).toBe("boom")
+  expect(broken.texture).toBe(null)
+  expect(errors).toEqual(["0,0 boom"])
+  expect(regionCounts(app).regionsFailed).toBe(failedBefore + 1)
+  // Its first row is gone with the failure; the other chunks filled whole.
+  expect(layer.getTile(0, 0)).toBe(null)
+  expect(layer.getTile(2, 1) === null).toBe(false)
+  expect(entered.sort()).toEqual(["0,2", "2,0", "2,2"])
+  // Away (a failed chunk that never showed has no onLeave) and back.
+  failing = false
+  view.setCamera({ x: 2 * VIEW })
+  await app.settle()
+  expect(left.sort()).toEqual(["0,2", "2,0", "2,2"])
+  expect(regionCounts(app).regionsFailed).toBe(failedBefore)
+  view.setCamera({ x: 0 })
+  await app.settle()
+  let healed = layer.resident().find(c => c.col === 0 && c.row === 0)!
+  expect(healed.state).toBe("shown")
+  expect(layer.getTile(0, 0) === null).toBe(false)
+  expect(layer.getTile(1, 1) === null).toBe(false)
+  expect(errors.length).toBe(1)
+})
+
+test("a write into a chunk no view has reached is an edit over its generation: visible at once, it does not stop the fill, and lands over it", async app => {
+  let fills: string[] = []
+  let { layer } = await mounted(
+    app,
+    {
+      fill: chunk => {
+        fills.push(`${chunk.col},${chunk.row}`)
+        layer.setTiles(chunk.col, chunk.row, chunk.cols, chunk.rows, filled(chunk))
+      },
+    },
+    false,
+  )
+  let view = layer.createView({ width: VIEW, height: VIEW })
+  await app.settle()
+  // Chunk 8,0 is two views to the right, never reached: a set and a
+  // clear into it are edits, the set visible at once.
+  let white = fullFrame(layer.atlases[0]!)
+  layer.setTile(8, 0, null)
+  layer.setTile(9, 1, white)
+  expect(layer.getTile(9, 1) === null).toBe(false)
+  expect(layer.getTile(9, 0)).toBe(null)
+  // Runs of writes into chunk 10,0 reduce per cell and replay as written
+  // in order: a set after a clear is from empty, so its absent tint is
+  // the default; a set over a set keeps the tint; a long run stays one
+  // cell's worth.
+  layer.setTile(10, 0, white, { tint: TINT_RED })
+  layer.setTile(10, 0, null)
+  layer.setTile(10, 0, white)
+  layer.setTile(11, 0, white, { tint: TINT_RED })
+  layer.setTile(11, 0, white)
+  for (let i = 0; i < EDIT_RUN; i++) layer.setTile(11, 1, i % 2 === 0 ? white : null)
+  view.setCamera({ x: 2 * VIEW })
+  await app.settle()
+  // Generated anyway, the edits over it.
+  expect(fills).toContain("8,0")
+  expect(layer.getTile(8, 0)).toBe(null)
+  expect(layer.getTile(9, 0) === null).toBe(false)
+  expect(layer.getTile(9, 1) === null).toBe(false)
+  let tinted = layer.resident().find(c => c.col === 10 && c.row === 0)!
+  expect(pixel(tinted.texture!, TILE / 2, TILE / 2)).toEqual(WHITE)
+  expect(pixel(tinted.texture!, TILE + TILE / 2, TILE / 2)).toEqual(RED)
+  expect(layer.getTile(11, 1)).toBe(null)
+  // Filled once: back and away again regenerates nothing under "records".
+  let count = fills.length
+  view.setCamera({ x: 0 })
+  await app.settle()
+  view.setCamera({ x: 2 * VIEW })
+  await app.settle()
+  expect(fills.length).toBe(count)
+  expect(layer.getTile(8, 0)).toBe(null)
+  // A load has nothing to write without a fill.
+  expect(() => createTileLayer(TILE, TILE, layer.atlases.slice(), { load: () => 1, autoFree: false })).toThrow()
+})
+
+// A red tint, and the length of a run of writes into one cell.
+const TINT_RED: [number, number, number, number] = [1, 0, 0, 1]
+const EDIT_RUN = 100
+
+test("a throwing onEnter or onLeave is reported, and the chunk's lifecycle still completes: it shows, leaves, and enters again", async app => {
+  let { layer } = await mounted(app)
+  let enterThrew = false
+  let leaveThrew = false
+  layer.onEnter = c => {
+    if (c.col !== 0 || c.row !== 0 || enterThrew) return
+    enterThrew = true
+    throw new Error("enter")
+  }
+  layer.onLeave = c => {
+    if (c.col !== 0 || c.row !== 0 || leaveThrew) return
+    leaveThrew = true
+    throw new Error("leave")
+  }
+  let view = layer.createView({ width: VIEW, height: VIEW })
+  await app.settle()
+  let first = layer.resident().find(c => c.col === 0 && c.row === 0)!
+  expect(first.state).toBe("shown")
+  expect(first.texture === null).toBe(false)
+  view.setCamera({ x: 2 * VIEW })
+  await app.settle()
+  expect(first.state).toBe("unwanted")
+  view.setCamera({ x: 0 })
+  await app.settle()
+  expect([enterThrew, leaveThrew]).toEqual([true, true])
+  expect(cellsOf(layer.resident())).toEqual(["0,0", "0,2", "2,0", "2,2"])
+  let again = layer.resident().find(c => c.col === 0 && c.row === 0)!
+  expect(again.state).toBe("shown")
+  expect(pixel(again.texture!, TILE / 2, TILE / 2)).toEqual(WHITE)
+})
+
+// Yields after each row of the multi-frame fill: enough that two steps a
+// frame (the ticking clock under the default slice budget) leave the
+// second row unwritten for a few frames.
+const FILL_PAUSES = 8
+
+test("a fill spread over frames shows only complete; an edit into it is kept over the fill, and a leave mid-fill drops the fill's cells but keeps the edit", async app => {
+  let { layer } = await mounted(
+    app,
+    {
+      fill: function* (chunk) {
+        for (let r = 0; r < chunk.rows; r++) {
+          layer.setTiles(chunk.col, chunk.row + r, chunk.cols, 1, new Uint16Array(chunk.cols).fill(0))
+          for (let i = 0; i < FILL_PAUSES; i++) yield
+        }
+      },
+    },
+    false,
+  )
+  // A clock that ticks a millisecond per read: the drain then runs two
+  // steps a frame under the default budget, so a fill spans frames.
+  // After the mount, which installs the window's driver.
+  let tick = 0
+  installSliceDriver({ now: () => ++tick, requestFrame })
+  try {
+    // An edit in each chunk's second row before any view reached it.
+    let white = fullFrame(layer.atlases[0]!)
+    for (let c of [0, CHUNK_TILES]) for (let r of [0, CHUNK_TILES]) layer.setTile(c + 1, r + 1, white)
+    let view = layer.createView({ width: VIEW, height: VIEW })
+    // The first chunk with its first row written: still building, no
+    // texture, its second row not yet written by the fill - but the edit
+    // there reads through the fill.
+    let partial: TileChunk | undefined
+    for (let i = 0; i < 6 && partial === undefined; i++) {
+      await app.frame()
+      partial = layer.resident().find(c => layer.getTile(c.col, c.row) !== null)
+    }
+    let { col, row } = partial!
+    expect(partial!.state).toBe("building")
+    expect(partial!.texture).toBe(null)
+    expect(layer.getTile(col, row + 1)).toBe(null)
+    expect(layer.getTile(col + 1, row + 1) === null).toBe(false)
+    // The app clears a cell the fill wrote: an edit, applied at once.
+    layer.setTile(col, row, null)
+    expect(layer.getTile(col, row)).toBe(null)
+    // Away mid-fill: the fill's row is dropped, the edit kept.
+    view.setCamera({ x: 2 * VIEW })
+    await app.frame(2)
+    expect(partial!.state).toBe("unwanted")
+    expect(layer.getTile(col + 1, row)).toBe(null)
+    // Back: filled whole, the write replayed over it.
+    view.setCamera({ x: 0 })
+    await app.settle()
+    let healed = layer.resident().find(c => c.col === col && c.row === row)!
+    expect(healed.state).toBe("shown")
+    expect(healed.texture === null).toBe(false)
+    expect(layer.getTile(col, row)).toBe(null)
+    expect(layer.getTile(col + 1, row) === null).toBe(false)
+    expect(layer.getTile(col, row + 1) === null).toBe(false)
+  } finally {
+    installSliceDriver({ now: () => performance.now(), requestFrame })
+  }
+})
+
+test("a synchronous load and fill bake in the frame the enter lands in", async app => {
+  let { layer } = await mounted(app, {
+    retain: "none",
+    load: chunk => filled(chunk),
+    fill: (chunk, cells) => {
+      layer.setTiles(chunk.col, chunk.row, chunk.cols, chunk.rows, cells)
+    },
+  })
+  layer.createView({ width: VIEW, height: VIEW })
+  // Frame by frame: the first frame with resident chunks has them shown
+  // and baked.
+  for (let i = 0; i < 4 && layer.resident().length === 0; i++) await app.frame()
+  expect(layer.resident().length).toBe(4)
+  for (let c of layer.resident()) {
+    expect(c.state).toBe("shown")
+    expect(pixel(c.texture!, TILE / 2, TILE / 2)).toEqual(WHITE)
+  }
 })
 
 // A 2 x 2 texel atlas: red, green over blue, white.

@@ -1,12 +1,12 @@
 import { callRef, createEffect, onCleanup, untrack } from "@solidrt/core"
-import type { Element, ParentComponent, PointerFeed, TextureId } from "@solidrt/core"
+import type { Element, PointerFeed, RegionState, TextureId } from "@solidrt/core"
 import type { ResourcePool, ShaderParams } from "@solidrt/core/gpu"
 import type { Atlas } from "../atlas.ts"
 import type { Material } from "../material.ts"
 import type { CameraUpdate } from "../camera.ts"
 import type { Frame } from "../frames.ts"
 import { createTileLayer } from "../tiles.ts"
-import type { TileChunk, TileLayer as TileLayerHandle, TileRect } from "../tiles.ts"
+import type { TileChunk, TileLayer as TileLayerHandle, TileLayerOptions, TileRect } from "../tiles.ts"
 import { feedPointer } from "../views.ts"
 import type { ViewHandle } from "../views.ts"
 import { PointerContext, ViewportContext, ViewportSizeContext } from "./context.ts"
@@ -25,7 +25,7 @@ import type { LayerPointerProps } from "./sprite-layer.tsx"
  */
 export type TileCamera = CameraUpdate
 
-export type TileLayerProps = LayerPointerProps &
+export type TileLayerProps<T = undefined> = LayerPointerProps &
   DensityProps & {
   /** Cell pixel size - creation-fixed. Required unless `layer` is given. */
   tileW?: number
@@ -82,7 +82,7 @@ export type TileLayerProps = LayerPointerProps &
    */
   tint?: [number, number, number, number]
   /** The world's cell bounds, wrap periods, overhang margin, residency
-   * band, texture budget, retention and fill (TileLayerOptions). Fixed
+   * band, texture budget, retention, load and fill (TileLayerOptions). Fixed
    * at creation. */
   bounds?: TileRect
   wrap?: { cols: number; rows: number }
@@ -92,7 +92,12 @@ export type TileLayerProps = LayerPointerProps &
   priority?: number
   maxTexels?: number
   retain?: "records" | "none"
-  fill?: (chunk: TileChunk) => void
+  /** The chunk lifecycle's two steps (TileLayerOptions.load / fill): an
+   * async, abortable `load` (an isolate's generator) and the `fill` that
+   * writes its result, plain or a generator stepped under the slice
+   * budget. */
+  load?: TileLayerOptions<T>["load"]
+  fill?: TileLayerOptions<T>["fill"]
   /** The resource pool the layer's chunks take their buffers and targets
    * from (TileLayerOptions.pool); the layer's own by default. */
   pool?: ResourcePool
@@ -100,6 +105,10 @@ export type TileLayerProps = LayerPointerProps &
    * layer of the component's own. */
   onEnter?: (chunk: TileChunk) => void
   onLeave?: (chunk: TileChunk) => void
+  /** The layer's chunk lifecycle listeners (TileLayer.onStateChange /
+   * onError), for a layer of the component's own. */
+  onStateChange?: (chunk: TileChunk, state: RegionState) => void
+  onError?: (chunk: TileChunk, error: unknown) => void
   /** The layer's label for a layer of the component's own (its chunk
    * resources in the inventory), and the view's `label` either way. */
   label?: string
@@ -157,7 +166,7 @@ export type TileLayerProps = LayerPointerProps &
 
 // The props that describe a layer the component creates - meaningless,
 // hence rejected, on an adopted one (`layer`), which was created already.
-const CREATION_PROPS = ["tileW", "tileH", "atlases", "frames", "material", "chunkTiles", "bounds", "wrap", "overhang", "enter", "leave", "priority", "maxTexels", "retain", "fill", "pool", "density", "maxDensity", "mipmap", "chunkClearColor"] as const
+const CREATION_PROPS = ["tileW", "tileH", "atlases", "frames", "material", "chunkTiles", "bounds", "wrap", "overhang", "enter", "leave", "priority", "maxTexels", "retain", "load", "fill", "pool", "density", "maxDensity", "mipmap", "chunkClearColor"] as const
 
 /**
  * Owns a tile layer (over `atlases`; or adopts an existing one through
@@ -177,14 +186,16 @@ const CREATION_PROPS = ["tileW", "tileH", "atlases", "frames", "material", "chun
  * `<Tile>` component on purpose (a component per tile would re-introduce
  * the per-element cost the bake removes).
  */
-export let TileLayer: ParentComponent<TileLayerProps> = props => {
+export function TileLayer<T = undefined>(props: TileLayerProps<T> & { children?: Element }): Element {
   let own = untrack(() => props.layer === undefined)
   let layer = untrack(() => {
     if (props.layer !== undefined) {
       for (let name of CREATION_PROPS) {
         if (props[name] !== undefined) throw new Error(`TileLayer: layer adopts an existing layer - ${name} was fixed when it was created`)
       }
-      if (props.onEnter !== undefined || props.onLeave !== undefined) throw new Error("TileLayer: with `layer` the residency hooks belong to the layer's maker (layer.onEnter / onLeave)")
+      if (props.onEnter !== undefined || props.onLeave !== undefined || props.onStateChange !== undefined || props.onError !== undefined) {
+        throw new Error("TileLayer: with `layer` the residency hooks belong to the layer's maker (layer.onEnter / onLeave / onStateChange / onError)")
+      }
       return props.layer
     }
     if (props.tileW === undefined || props.tileH === undefined || props.atlases === undefined) throw new Error("TileLayer: tileW, tileH and atlases are required without `layer`")
@@ -206,6 +217,7 @@ export let TileLayer: ParentComponent<TileLayerProps> = props => {
       priority: props.priority,
       maxTexels: props.maxTexels,
       retain: props.retain,
+      load: props.load,
       fill: props.fill,
       pool: props.pool,
       label: props.label,
@@ -214,6 +226,14 @@ export let TileLayer: ParentComponent<TileLayerProps> = props => {
   if (own) {
     layer.onEnter = chunk => untrack(() => props.onEnter)?.(chunk)
     layer.onLeave = chunk => untrack(() => props.onLeave)?.(chunk)
+    layer.onStateChange = (chunk, state) => untrack(() => props.onStateChange)?.(chunk, state)
+    // Read at the failure: without the prop the layer reports to the
+    // console.
+    layer.onError = (chunk, error) => {
+      let listener = untrack(() => props.onError)
+      if (listener !== undefined) listener(chunk, error)
+      else console.error(`A tile chunk's load or fill failed (layer "${untrack(() => props.label) ?? "tiles"}"):`, error)
+    }
     // A pin given later pins; taking it away hands the density back to
     // the views' pick (the creation option is the initial pin).
     createEffect(

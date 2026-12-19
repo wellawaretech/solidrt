@@ -3,7 +3,8 @@
 // queue order; a job settles when its iterator finishes, synchronously
 // through onSettle and later through `done`; a cancelled job's generator
 // is closed so its `finally` runs; a step that throws fails the job and
-// the next job runs; a drain with work left demands a frame; the budget
+// the next job runs; an onSettle that throws is reported and the drain
+// runs on; a drain with work left demands a frame; the budget
 // setter validates. Pure-module input only: `sol test packages/core`.
 
 import { test, expect } from "flux:test"
@@ -137,4 +138,31 @@ test("an iterable is accepted, Infinity runs every step at once, and the budget 
   drainSlices()
   expect(ran).toBe(5)
   expect(job.state).toBe("done")
+})
+
+test("an onSettle that throws is reported and the drain runs on: the job settles and the next job runs", async () => {
+  setSliceBudget(BUDGET_MS)
+  let ran: string[] = []
+  let a = slice(
+    (function* () {
+      ran.push("a")
+    })(),
+    {
+      label: "a",
+      onSettle: () => {
+        throw new Error("listener")
+      },
+    },
+  )
+  let b = slice(
+    (function* () {
+      ran.push("b")
+    })(),
+  )
+  drainSlices()
+  expect(ran).toEqual(["a", "b"])
+  expect(a.state).toBe("done")
+  expect(b.state).toBe("done")
+  await a.done
+  expect(slicesQueued()).toBe(0)
 })

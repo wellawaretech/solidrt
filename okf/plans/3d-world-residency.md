@@ -65,8 +65,9 @@ same machinery. So `@solidrt/core` owns `createRegion` and
 `createRegionGrid` as plain region handles over `flux:spatial`, driven by
 the gate's two events, and each package adds what it owns: 3d the group
 node per region and the cell placement, the builders and the measured
-bytes; 2d the same over sprite layers later (the tile layer stays its own
-synchronous handler and migrates when the population handler is written).
+bytes; 2d the same over sprite layers later (the tile layer, first its own
+synchronous handler, moved onto the lifecycle in
+[tile-layer-core-lifecycle](../done/tile-layer-core-lifecycle.md)).
 
 ```ts
 type RegionHandler<T> = {

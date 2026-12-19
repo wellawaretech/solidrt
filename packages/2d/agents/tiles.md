@@ -33,7 +33,9 @@ textures: zero per-frame cost however many tiles exist.
 ## Residency
 
 The layer is a HANDLER over the core's residency gate (the Residency
-section of @solidrt/3d's agents/large-worlds.md; flux:spatial `createGrid`): its
+section of @solidrt/3d's agents/large-worlds.md; flux:spatial `createGrid`)
+through core's region lifecycle (`createRegionGrid` in @solidrt/core, the
+`TileChunk` its handle): its
 chunk grid is a grid of regions (`cell: [chunkW, chunkH, 0]`), every
 VIEW (`layer.createView`; `<TileLayer>` makes one) is a viewer - the
 view shell every layer kind shares pushes an orthographic view of its
@@ -46,7 +48,8 @@ chunk) and kept until
 beyond `leave` (default one and a half chunks; both in world pixels, the
 hysteresis that keeps a camera on a chunk border from thrashing; the test
 is strict, so a camera aligned to the grid never loads the ring beyond
-its edge). On ENTER a chunk with cells takes a records buffer and a
+its edge). A chunk not yet filled first LOADS and FILLS (below); when its
+build is done the chunk SHOWS: a chunk with cells takes a records buffer and a
 target from the resource pool (`createResourcePool` in
 @solidrt/core/gpu: the layer's own, 16 chunks deep, or `opts.pool`
 shared with other layers and handlers; the layer registers the
@@ -85,16 +88,59 @@ sixteen chunks, since every re-bake parks a set until it retires. On
 LEAVE the target and buffers go back to
 the pool and the records stay on the CPU (~5 KB a chunk, ~180x cheaper
 than its texture; `retain: "records"`, the default), or go too under
-`retain: "none"`, where `opts.fill(chunk)` regenerates the chunk's cells
-on the next enter with one `setTiles` over `chunk.col, chunk.row,
+`retain: "none"`, where `opts.fill(chunk, data)` regenerates the chunk's
+cells on the next enter with one `setTiles` over `chunk.col, chunk.row,
 chunk.cols, chunk.rows` - the procedural world, Minecraft's generate
-(`fill` also runs on the first approach of a never-written chunk under
-`"records"`). A chunk written while not resident is records only; a
+(`fill` also runs on the first approach of each chunk under
+`"records"`, once). The records are the world, not a cache: `"records"`
+keeps every written chunk's, edits included, however many, and a chunk
+once filled is never generated again.
+
+Generation is core's lifecycle, and it is TRACKED per chunk, never
+inferred from what the chunk holds: on a layer with a `fill`, a chunk
+is generated once, at its first enter (under `retain: "none"`, every
+enter). `opts.load(chunk, signal)` prepares the data off the frame
+(async, abortable: the signal aborts when the chunk leaves first and
+the result is dropped; an isolate generator returns the cells as a
+typed array, the rect form `setTiles` takes; a saved world returns the
+saved cells and generates the rest), then `fill(chunk, data)` writes
+them as the chunk's BUILD, under the frame slice budget
+(`setSliceBudget` in @solidrt/core): a generator yielding between rows
+spreads a costly main-thread generation over frames, a plain function
+is one step. A plain value from `load` (not a promise) queues the build
+at once, so a synchronous load and fill bake in the enter's frame; a
+filled chunk builds in one step without either. Builds share core's
+one slice queue in order, so a chunk's build waits behind work queued
+ahead of it (a 3d world's creates), and one long generator fill holds
+back every chunk behind it, filled chunks included. A chunk shows
+complete or not at all: a write into a chunk still loading or building
+bakes only when it shows. Every write into a chunk not yet filled,
+other than its own fill's - before any view reached it, while it loads
+or builds, after a failure, another chunk's fill drawing a border into
+it - is an EDIT over the generation: it applies at once (`getTile`
+sees it, and so does the fill; while the fill runs, a cell it has
+already written reads the fill's value until it finishes) and is
+logged per cell (at most one record a cell, however many writes), and
+the log replays over what the fill writes, so neither the generation
+nor an edit is lost. A chunk that leaves
+mid-fill, or whose `fill` throws, drops what the fill wrote and keeps
+its edits; the next enter fills it again. Writing cells into a chunk
+does not stop its generation: seed a saved world through `load`. A
+layer without `fill` has no generation, and its writes are its
+content. A throw is fail-soft: the
+chunk is "failed" (`chunk.state`, `chunk.error`), `layer.onError`
+hears it (else the console), and the next enter retries; `/stats`
+counts tile chunks in core's `regionsLoading`, `regionsBuilding`,
+`regionsShown`, `regionsFailed`.
+
+A chunk written while not resident is records only; a
 resident chunk emptied gives its target back; a leave that arrives before
 a bake cancels it. `resident()` is the wanted set (a resident chunk with
-no cell holds no texture), `onEnter(chunk)` / `onLeave(chunk)` bracket
-it, and `TileChunk` is one object for the chunk's whole life (its cell
-rect, its world rect, `texture` while resident). The gate decides WHEN
+no cell, or still loading or building, holds no texture), `onEnter(chunk)`
+fires when it shows and `onLeave(chunk)` after a chunk that showed
+leaves, `onStateChange(chunk, state)` after every state change, and
+`TileChunk` is one object for the chunk's whole life (its cell
+rect, its world rect, `texture` while shown, `state`). The gate decides WHEN
 (hysteresis, the union over views, enters paced nearest first under the
 scene-wide `setResidencyBudget`); the layer never does, and a layer with
 no view bakes nothing. Unity and Godot cull chunks but never evict

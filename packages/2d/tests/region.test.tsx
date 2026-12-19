@@ -407,7 +407,9 @@ test("the components mount their build JSX per cell under the cell's content and
           bounds={BOUNDS}
           enter={BAND.enter}
           leave={BAND.leave}
-          load={r => ({ tag: r.cell!.join(",") })}
+          // Async, so the cell is not shown for a frame and the proxy mounts
+          // (a plain value builds in the enter's frame, with no proxy).
+          load={async r => ({ tag: r.cell!.join(",") })}
           build={(r, data) => {
             contents.push(r.content)
             return <Sprite x={AT + Number(data.tag[0])} y={AT} w={SIZE} h={SIZE} frame={fullFrame(atlas)} ref={s => built.push(s)} />

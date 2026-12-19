@@ -118,7 +118,7 @@ list on the way in, against what other engines got wrong with streamed
 - Not done on purpose: a 2d streaming example (3d's `streaming.tsx` is
   the pattern); the tile layer onto core's lifecycle, which would make
   `fill` an async `load` (a chunk generated in an isolate) - its own
-  item, [tile-layer-core-lifecycle](../backlog/tile-layer-core-lifecycle.md).
+  item, [tile-layer-core-lifecycle](tile-layer-core-lifecycle.md).
 - Three more, found on the way and fixed on the user's call:
   - A 3d record mesh (records as bytes) sits in the picking index by its
     population box, which the solid rule would have made a wall a body
