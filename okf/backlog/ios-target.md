@@ -57,8 +57,9 @@ it is the maintainer's own.
 2. The pump's wait and the pacer (Open), together: the CADisplayLink they
    may share is also the display vsync source of step 7.
 3. The facilities (step 7).
-4. The pack (step 8). Its first stage, the simulator, is done; the device
-   stage shares its signing with `sol run --ios` on a device.
+4. The pack (step 8). Stages 1 (the simulator) and 3 (a project's own
+   runtime) are done; the device stage, 2, waits for an iPhone and an Apple
+   team, and shares its signing with `sol run --ios` on a device.
 
 ## Decision: iOS 17.0 as the minimum
 
@@ -404,10 +405,19 @@ Findings). Needs no Apple account, so it runs on the Mac mini end to end.
   expiry, which the simulator never enforces (step 6 findings), is read
   there too.
 
-**Stage 3: a project's own runtime on iOS.** `runtime.mk` already has the
-iOS goals; `lib/runtime.ts` resolves `<runtime>/ios/<sdk>/solidrt` and
-`solidrt-go`, and `sol run --ios` and the pack take them, which lifts the
-refusal of an app that imports a module of its runtime.
+**Stage 3: a project's own runtime on iOS.** Done 2026-12-19 (see
+Findings). `runtime.mk` already has the iOS goals; `lib/runtime.ts`
+resolves `<runtime>/ios/<sdk>/solidrt` and `solidrt-go` (`iosBinary`, with
+the notice, the error and the version check of the other targets), the
+frameworks come from the stock target, and `sol run --ios` and the pack
+take them. `sol run --ios` bundles in memory to know a `runtime:*` import
+(`neededModule`, moved from `sol android` into `lib/runtime.ts`); the
+project's Player installs as `<appId>.player` named "<displayName> Player",
+as on Android, and the server refuses a runtime import only on the stock
+Player (`--ios-own`). The build hint in the notices now names the goal
+(`make -C runtime ios-client`, and for Android `android-client` or
+`android-runtime`, with `ANDROID_ABI` off the default ABI), where it said
+`make -C runtime` for every target.
 
 Not in this step: the own link scheme in `Info.plist` (`CFBundleURLTypes`)
 comes with the link's iOS half (step 7); the launch screen's colour with
@@ -788,3 +798,21 @@ camera in `uses`, `assets/icon.png`.
   staging of both executables are not run here (the Mac mini's disk);
   `make -n` shows the goal's commands, and CI's `macos` job runs the
   simulator's on the next push.
+
+### Step 8, stage 3, 2026-12-19 (a project runtime, iPhone 17 simulator, iOS 27)
+
+A probe project declaring `"runtime": "runtime/dist"`, with a freshly
+built simulator runner and the step 6 Player staged in
+`runtime/dist/ios/simulator/`, and a stock package holding the frameworks
+only.
+
+- `sol pack --ios --simulator` took the project's runner (`>> runner: ...
+  (the project's runtime)`); the packed app booted its payload from it.
+- `sol run --ios` installed `com.example.iosprobe.player`, "iOS Probe
+  Player", which connected.
+- No project Player and a `runtime:hello` import: refused before anything
+  is installed, naming `make -C runtime ios-client`. No project Player and
+  no import: the notice, then the stock Player. The project Player and the
+  import: installed, and the server does not refuse.
+- Not run: a real custom runtime built for iOS (the probe stages the stock
+  executables in its place, so the module itself was not loaded).

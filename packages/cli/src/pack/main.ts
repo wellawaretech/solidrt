@@ -231,8 +231,9 @@ export async function packApks(): Promise<Map<string, string>> {
 // would say so.
 const IOS_LATER_USES = ["wake", "alarm"]
 
-// --ios --simulator lays the app into the simulator runner's bundle: the
-// pack folder beside the runner, where the stock entry finds it, the
+// --ios --simulator lays the app into the simulator runner's bundle (the
+// project runtime's own when it built one, lib/artifacts.ts): the pack
+// folder beside the runner, where the stock entry finds it, the
 // identity in Info.plist, the icon compiled into an asset catalog, signed
 // ad hoc (ios/bundle.ts). A device pack, signed with the developer's team,
 // is the next stage (okf/backlog/ios-target.md, step 8). Writes
@@ -251,12 +252,11 @@ async function packIos() {
   if (!outfile.endsWith(".app")) fail(`--output ${outfile}: an iOS app bundle's name ends in .app`)
   if (existsSync(outfile) && !existsSync(join(outfile, "Info.plist"))) fail(`${resolve(outfile)} exists and is not an app bundle; choose another --output`)
   let { bytecode, folder, needed } = await buildApp(mode)
-  if (needed) fail(`The app imports ${needed}, which only the project's runtime has, and no project runtime is built for iOS yet`)
-  let runner = await requireSimulatorTarget("solidrt")
+  let runner = await requireSimulatorTarget("solidrt", needed)
   let config = project?.config ?? {}
   let uses = resolveUses(config)
   let icon = resolveLauncherIcon(project)
-  console.log(`>> runner: ${runner.binary}`)
+  console.log(`>> runner: ${runner.binary}${runner.own ? " (the project's runtime)" : ""}`)
   console.log(`>> icon: ${icon ? "from project" : "none (the system's blank icon)"}`)
   let later = uses.filter((name) => IOS_LATER_USES.includes(name) && config.uses?.[name] === true)
   if (later.length) console.log(`>> note: ${later.join(", ")} not declared on iOS yet; the app runs without`)

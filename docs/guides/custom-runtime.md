@@ -160,6 +160,20 @@ player is your app id with `.player` added, for example
 `com.example.myapp.player`. Thus, it installs next to the stock Player and
 the players of your other projects. It does not replace them.
 
+For the iOS simulator, build the iOS runtime on a Mac:
+
+```sh
+make -C runtime ios
+```
+
+Before you use iOS, make sure that `appId` is also an iOS bundle id. An iOS
+bundle id has only letters, digits, hyphens and periods. It cannot have an
+underscore.
+
+Then `bun run dev --ios` installs your own player in the booted simulator.
+`bun run pack --ios --simulator` packs the app with your runtime in it.
+The id of the player is your app id with `.player` added, as on Android.
+
 Commit `runtime/Cargo.lock`. This file sets the crate versions that a build
 on a different machine uses. Thus, two builds of the same project give the
 same runtime. For full data about the profiles, the build times, and the

@@ -200,7 +200,10 @@ function stockApk(abi: string): string | null {
 // The iOS simulator's executables: the Player (`sol run --ios`) and the
 // runtime (the runner `sol pack --ios` lays the app beside), each with the
 // folder that holds ANGLE's two frameworks for the simulator, from which
-// ios/bundle.ts makes the app bundle. A checkout stages them with `make -C
+// ios/bundle.ts makes the app bundle. The project's own runtime comes first
+// (lib/runtime.ts: `<runtime>/ios/simulator/`, staged by its `make
+// ios-client` and `ios-runtime`); it builds no ANGLE, so its frameworks are
+// the stock target's. A checkout stages the stock ones with `make -C
 // lattice ios-client ios-runtime angle-ios` (IOS_SDK=simulator, the
 // default) under SOLIDRT_HOME/dist/ios/; a project gets them from its
 // @solidrt/ios-arm64-sim dev dependency, whose version is the Player's
@@ -212,24 +215,63 @@ export let IOS_FRAMEWORKS = ["libEGL.framework", "libGLESv2.framework"]
 /** The two iOS executables: the Player and the runtime. */
 export type IosBinary = "solidrt-go" | "solidrt"
 
-/** An executable, its frameworks' folder, and its version: the package's, or null for a checkout's build. */
-export type IosExecutable = { binary: string; frameworks: string; version: string | null }
+/**
+ * An executable, its frameworks' folder, the stock target's version (the
+ * package's, or null for a checkout's build), and whether the executable is
+ * the project runtime's own.
+ */
+export type IosExecutable = { binary: string; frameworks: string; version: string | null; own: boolean }
 
-export function resolveIosSim(name: IosBinary): IosExecutable | null {
-  let solRoot = process.env.SOLIDRT_HOME
-  if (solRoot) {
-    let found = iosExecutableIn(name, resolve(solRoot, "dist/ios/simulator"), resolve(solRoot, "dist/ios/angle/simulator"), null)
-    if (found) return found
-  }
-  let pkgDir = packageDir(IOS_SIM_PKG)
-  if (!pkgDir) return null
-  let version = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).version
-  return iosExecutableIn(name, pkgDir, pkgDir, typeof version === "string" ? version : null)
+/**
+ * The simulator's executable `name`, or null without a stock target to take
+ * the frameworks from. `needed` as in resolveBinary: with it, a project
+ * executable that is missing, or a project with no runtime, fails here.
+ * `useRuntime` false takes the stock one even in a project with a runtime
+ * (a file served on its own, as the dev server runs it: server/mode.ts).
+ */
+export function resolveIosSim(name: IosBinary, needed: string | null = null, useRuntime = true): IosExecutable | null {
+  let stock = stockIosSim(name)
+  let runtime = useRuntime ? projectRuntime() : null
+  if (!runtime && needed) failNoRuntimeFor(needed)
+  let target = stock ?? iosFrameworks()
+  let own = runtime?.iosBinary(name, "simulator", stock !== null, needed) ?? null
+  if (own) return target ? { binary: own, frameworks: target.frameworks, version: target.version, own: true } : null
+  return stock
 }
 
-function iosExecutableIn(name: IosBinary, binaryDir: string, frameworks: string, version: string | null): IosExecutable | null {
-  let binary = join(binaryDir, name)
-  if (!existsSync(binary)) return null
-  if (!IOS_FRAMEWORKS.every((framework) => existsSync(join(frameworks, framework)))) return null
-  return { binary, frameworks, version }
+// The stock executable `name` with its frameworks: a checkout's staged
+// build, else the package's.
+function stockIosSim(name: IosBinary): IosExecutable | null {
+  let solRoot = process.env.SOLIDRT_HOME
+  if (solRoot) {
+    let binary = resolve(solRoot, "dist/ios/simulator", name)
+    let frameworks = resolve(solRoot, "dist/ios/angle/simulator")
+    if (existsSync(binary) && hasFrameworks(frameworks)) return { binary, frameworks, version: null, own: false }
+  }
+  let pkg = iosPackage()
+  if (!pkg) return null
+  let binary = join(pkg.frameworks, name)
+  return existsSync(binary) ? { binary, frameworks: pkg.frameworks, version: pkg.version, own: false } : null
+}
+
+// The stock frameworks alone, for a project executable: a checkout's
+// staged ones, else the package's.
+function iosFrameworks(): { frameworks: string; version: string | null } | null {
+  let solRoot = process.env.SOLIDRT_HOME
+  let staged = solRoot ? resolve(solRoot, "dist/ios/angle/simulator") : null
+  if (staged && hasFrameworks(staged)) return { frameworks: staged, version: null }
+  return iosPackage()
+}
+
+// The installed simulator package, when it carries the frameworks: its
+// folder and version.
+function iosPackage(): { frameworks: string; version: string | null } | null {
+  let pkgDir = packageDir(IOS_SIM_PKG)
+  if (!pkgDir || !hasFrameworks(pkgDir)) return null
+  let version = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).version
+  return { frameworks: pkgDir, version: typeof version === "string" ? version : null }
+}
+
+function hasFrameworks(dir: string): boolean {
+  return IOS_FRAMEWORKS.every((framework) => existsSync(join(dir, framework)))
 }

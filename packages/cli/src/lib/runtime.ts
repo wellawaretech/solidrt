@@ -50,6 +50,10 @@ export type ProjectRuntime = {
   apk(abi: string, base: string | null, needed?: string | null): string | null
   /** The project's runner APK for `abi`, likewise. */
   runnerApk(abi: string, base: string | null, needed?: string | null): string | null
+  /** `<dir>/ios/<sdk>/<name>` when the project built it (`make ios-client` or `ios-runtime` with IOS_SDK=sdk), else null; `stock` says whether a stock one stands in. */
+  iosBinary(name: string, sdk: string, stock: boolean, needed?: string | null): string | null
+  /** Whether the project built the iOS executable `name` for `sdk`: a probe that prints nothing. */
+  hasIosBinary(name: string, sdk: string): boolean
   /** Whether the project built Player or runner libs for `abi`: a probe that derives nothing and prints nothing. */
   hasLibs(abi: string): boolean
   /** The font aliases the runtime binds, from the listing its host build wrote; null when it has not been built here. */
@@ -64,6 +68,24 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+$/
 const RUNNER_APK = "solidrt.apk"
 
 let resolved: ProjectRuntime | null | undefined
+
+/**
+ * A module of the project's own runtime the app at `entry` imports, or
+ * null: the device's or the simulator's Player must then be the project's,
+ * so a target the project did not build is an error (the resolvers above)
+ * rather than the stock Player and a failed first import. Known from the
+ * app's bundle, built in memory here, and only asked when the project
+ * declares a runtime: the stock Player has nothing to check, and the
+ * bundler is loaded on demand so that a run stays light.
+ */
+export async function neededModule(entry: string = projectEntry(process.cwd())): Promise<string | null> {
+  if (!projectRuntime()) return null
+  if (!existsSync(entry)) return null
+  let { bundleWith } = await import("../bundle/bundler")
+  let result = await bundleWith({ entry, dev: true, minify: false, project: process.cwd() })
+  if (!result) fail("See the compile error above")
+  return result.projectModules[0] ?? null
+}
 
 /** The cwd project's runtime, once per process; null without one. */
 export function projectRuntime(): ProjectRuntime | null {
@@ -93,11 +115,12 @@ function load(): ProjectRuntime | null {
   // stock one stands in. Without a stock one for the target either (an
   // Android ABI with no platform package installed) there is nothing to
   // say: the target is simply not there.
-  let missing = (what: string, path: string, needed: string | null | undefined, stock: boolean): null => {
-    if (needed) fail(missingRuntimeBinary(what, path, needed, declared))
+  // `goal` is the runtime.mk goal that builds the target, none for the host's.
+  let missing = (what: string, path: string, needed: string | null | undefined, stock: boolean, goal?: string): null => {
+    if (needed) fail(missingRuntimeBinary(what, path, needed, declared, goal))
     if (stock && !noticed.has(path)) {
       noticed.add(path)
-      console.log(stockRuntimeNotice(what, path, declared))
+      console.log(stockRuntimeNotice(what, path, declared, goal))
     }
     return null
   }
@@ -108,16 +131,17 @@ function load(): ProjectRuntime | null {
   // stamps each folder it stages; a checkout stamps a git describe, which
   // is not a release and is not compared, as runtime.mk does not compare it.
   let checked = new Set<string>()
-  let checkVersion = (folder: string) => {
+  // `goal` restamps the folder, as `missing` takes it.
+  let checkVersion = (folder: string, goal?: string) => {
     if (checked.has(folder) || !RELEASE_VERSION.test(CLI_VERSION)) return
     checked.add(folder)
     let path = join(folder, "version.txt")
     if (!existsSync(path)) {
-      console.log(unversionedRuntime(folder, declared))
+      console.log(unversionedRuntime(folder, declared, goal))
       return
     }
     let staged = readFileSync(path, "utf8").trim()
-    if (RELEASE_VERSION.test(staged) && staged !== CLI_VERSION) fail(staleRuntime(folder, staged, CLI_VERSION, declared))
+    if (RELEASE_VERSION.test(staged) && staged !== CLI_VERSION) fail(staleRuntime(folder, staged, CLI_VERSION, declared, goal))
   }
   return {
     dir,
@@ -129,14 +153,26 @@ function load(): ProjectRuntime | null {
     },
     apk(abi, base, needed) {
       let libDir = join(dir, "android", abi)
-      if (libNames(libDir).length === 0) return missing(`Player libs for ${abi}`, libDir, needed, base !== null)
-      checkVersion(libDir)
+      if (libNames(libDir).length === 0) return missing(`Player libs for ${abi}`, libDir, needed, base !== null, androidGoal("android-client", abi))
+      checkVersion(libDir, androidGoal("android-client", abi))
       return derive("Player", libDir, PLAYER_APK, abi, base, player())
     },
     runnerApk(abi, base, needed) {
       let libDir = join(dir, "android-runtime", abi)
-      if (libNames(libDir).length > 0) checkVersion(libDir)
-      return derive("runner", libDir, RUNNER_APK, abi, base, null) ?? missing(`runner libs for ${abi}`, libDir, needed, base !== null)
+      if (libNames(libDir).length > 0) checkVersion(libDir, androidGoal("android-runtime", abi))
+      return derive("runner", libDir, RUNNER_APK, abi, base, null) ?? missing(`runner libs for ${abi}`, libDir, needed, base !== null, androidGoal("android-runtime", abi))
+    },
+    iosBinary(name, sdk, stock, needed) {
+      let folder = join(dir, "ios", sdk)
+      let path = join(folder, name)
+      if (!existsSync(path)) return missing(`${name} for the iOS ${sdk}`, path, needed, stock, iosGoal(name === "solidrt-go" ? "ios-client" : "ios-runtime", sdk))
+      // One version.txt for the folder's two executables (runtime.mk), so
+      // the goal that restamps it builds both.
+      checkVersion(folder, iosGoal("ios", sdk))
+      return path
+    },
+    hasIosBinary(name, sdk) {
+      return existsSync(join(dir, "ios", sdk, name))
     },
     hasLibs(abi) {
       return libNames(join(dir, "android", abi)).length > 0 || libNames(join(dir, "android-runtime", abi)).length > 0
@@ -148,6 +184,21 @@ function load(): ProjectRuntime | null {
       return runtimeEngine(dir)
     },
   }
+}
+
+// The ABI runtime.mk builds when ANDROID_ABI is unset
+// (packages/cli/runtime/platform.mk).
+const MAKE_DEFAULT_ABI = "arm64-v8a"
+
+// The runtime.mk goal that builds `abi`'s libs.
+function androidGoal(goal: string, abi: string): string {
+  return abi === MAKE_DEFAULT_ABI ? goal : `${goal} ANDROID_ABI=${abi}`
+}
+
+// The runtime.mk goal that builds for the iOS `sdk`: IOS_SDK picks it, the
+// simulator when unset (packages/cli/runtime/platform.mk).
+function iosGoal(goal: string, sdk: string): string {
+  return sdk === "simulator" ? goal : `${goal} IOS_SDK=${sdk}`
 }
 
 // The .so files in `libDir`, sorted; none when the directory is not there.

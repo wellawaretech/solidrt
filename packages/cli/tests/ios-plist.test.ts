@@ -18,6 +18,12 @@ test("a checkout's build or a placeholder package is the dev Player", () => {
   expect(playerBundle("0.0.96-12-gabc")).toEqual(dev)
 })
 
+test("a project runtime's Player is the project's, at the stock target's version", () => {
+  let own = { appId: "com.example.app.player", label: "Example Player" }
+  expect(playerBundle("1.2.3", own)).toEqual({ bundleId: "com.example.app.player", name: "Example Player", version: "1.2.3" })
+  expect(playerBundle(null, own)).toEqual({ bundleId: "com.example.app.player", name: "Example Player", version: "0.0.0" })
+})
+
 test("the build version is read from vtool's report", () => {
   let report = [
     "/path/to/solidrt-go:",

@@ -36,7 +36,9 @@ installs in one step.
 `--ios --simulator` writes an iOS app bundle for the simulator, as
 `dist/<name>.app`, on a Mac with Xcode (a preview). The base is the runner
 of the project's `@solidrt/ios-arm64-sim` dev dependency; a project
-without it is asked to add it. The pack folder goes into the bundle next
+without it is asked to add it. A project with its own runtime packs its
+own runner when the runtime is built for the simulator (`make -C runtime
+ios-runtime`); the frameworks come from the dependency. The pack folder goes into the bundle next
 to the runner, which boots it, with no player and no dev server. The
 bundle identifier is `appId`, which iOS allows only letters, digits,
 hyphens and periods in: an `appId` with an underscore is refused. The

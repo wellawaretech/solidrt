@@ -98,6 +98,7 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
     let { prepareSimulator } = await import("./ios/simulator")
     let ios = await prepareSimulator()
     args.push("--ios-device", ios.device, "--ios-bundle", ios.bundleId)
+    if (ios.own) args.push("--ios-own")
   } else if (withClient) {
     args.push("--client", values.client ?? "0")
     if (values["data-root"]) args.push("--data-root", values["data-root"])

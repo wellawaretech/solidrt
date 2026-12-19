@@ -8,7 +8,7 @@ import { devDir } from "../lib/dev-dir"
 import { fail } from "../lib/fail"
 import { projectEntry } from "../lib/mode"
 import { loadAppIdentity } from "../lib/project"
-import { projectRuntime } from "../lib/runtime"
+import { neededModule } from "../lib/runtime"
 import { confirm, multiselect } from "../lib/prompt"
 import { runQuiet } from "../lib/util"
 import { apkApplicationId, apkVersionName } from "../pack/android/apk"
@@ -363,23 +363,6 @@ function censusPackages(abi: string): string[] {
   if (existsSync("package.json")) packages.push(loadAppIdentity(projectEntry(process.cwd()), process.cwd()).appId)
   packages.push(playerId(abi))
   return [...new Set(packages)]
-}
-
-// A module of the project's own runtime the app imports, or null: the
-// device's Player must then be the project's, so an ABI the project did not
-// build is an error (lib/runtime.ts) rather than the stock Player and a
-// failed first import. Known from the app's bundle, built in memory here,
-// and only asked when the project declares a runtime: the stock Player has
-// nothing to check, and the bundler is loaded on demand so that run stays
-// light.
-async function neededModule(): Promise<string | null> {
-  if (!projectRuntime()) return null
-  let entry = projectEntry(process.cwd())
-  if (!existsSync(entry)) return null
-  let { bundleWith } = await import("../bundle/bundler")
-  let result = await bundleWith({ entry, dev: true, minify: false, project: process.cwd() })
-  if (!result) fail("See the compile error above")
-  return result.projectModules[0] ?? null
 }
 
 // Put the Player on `target` when it needs one: none installed yet, or

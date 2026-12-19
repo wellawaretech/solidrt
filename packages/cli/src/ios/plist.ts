@@ -16,11 +16,16 @@ export type PlayerBundle = { bundleId: string; name: string; version: string }
 // package's), else the dev one at the placeholder (a checkout's build, a
 // bundle version being a dotted number), installed beside the published one
 // with the name Makefile.ios gives it. As on Android (android/main.ts), the
-// identity is the Player's own, not the CLI's.
-export function playerBundle(version: string | null): PlayerBundle {
-  return version !== null && RELEASE_VERSION.test(version) && version !== UNRELEASED_VERSION
-    ? { bundleId: "com.solidrt.player", name: "Player", version }
-    : { bundleId: "com.solidrt.player.dev", name: "Player.dev", version: UNRELEASED_VERSION }
+// identity is the Player's own, not the CLI's. A project runtime's Player is
+// the project's (`own`: lib/runtime.ts playerIdentity, `<appId>.player`),
+// installed beside the stock one and other projects' rather than over them,
+// at the stock target's version by the same rule.
+export function playerBundle(version: string | null, own?: { appId: string; label: string }): PlayerBundle {
+  let bundleVersion = version !== null && RELEASE_VERSION.test(version) ? version : UNRELEASED_VERSION
+  if (own) return { bundleId: own.appId, name: own.label, version: bundleVersion }
+  return bundleVersion !== UNRELEASED_VERSION
+    ? { bundleId: "com.solidrt.player", name: "Player", version: bundleVersion }
+    : { bundleId: "com.solidrt.player.dev", name: "Player.dev", version: bundleVersion }
 }
 
 /** What `vtool -show-build` reports an executable was built for: its platform (IOSSIMULATOR, IOS, ...) and the oldest OS it runs on; null when it reports no build version. */

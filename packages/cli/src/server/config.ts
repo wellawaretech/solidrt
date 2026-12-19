@@ -57,5 +57,5 @@ export type ServerConfig = {
    * for none: the desktop client, by its arguments (its binary is resolved
    * then: the project's own when the bundle needs it, binaries.ts), or the
    * Player sol installed in a booted iOS simulator. */
-  client: { kind: "desktop"; args: string[] } | { kind: "ios"; device: string; bundleId: string } | null
+  client: { kind: "desktop"; args: string[] } | { kind: "ios"; device: string; bundleId: string; own: boolean } | null
 }

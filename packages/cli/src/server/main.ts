@@ -23,6 +23,7 @@ import type { ServerConfig } from "./config"
 import { absolute, resolveMode, sourceDirOf } from "./mode"
 import { windowSizeFlag } from "../lib/window-size"
 import { requireBinary, solCommand } from "./binaries"
+import { noRuntimeDeclared, runtimeBuild } from "./runtime-messages"
 import * as cache from "./cache"
 import { handleProxy } from "./proxy"
 import { appendLog, handleControl, onShutdownRequest, ready, resolveQuery } from "./control"
@@ -552,14 +553,22 @@ if (config.client?.kind === "desktop" && !shuttingDown) {
   let child = command(runner.path, [...config.client.args, "--dev-server", `127.0.0.1:${server.port}`]).spawn()
   watchLocalClient(child, "sol client reattaches")
 } else if (config.client?.kind === "ios" && !shuttingDown) {
-  // The simulator runs the stock Player: no project runtime is built for
-  // iOS yet, so an app that imports a module of one cannot run there.
-  state.stockClient = "the iOS simulator runs the stock Player (no project runtime is built for iOS yet)"
-  let needed = state.projectModules[0]
-  if (needed) {
-    console.error(`The app imports ${needed}, which only the project's runtime has, and ${state.stockClient}`)
-    await shutdown()
-    exit(1)
+  // The stock Player has none of a project runtime's modules: sol installed
+  // it because the project built no simulator Player (ios/simulator.ts, which
+  // refuses that already when the app imports one), so a module imported
+  // since cannot run there. Without a runtime declared, a later import is
+  // the bundle's error to report, as for the desktop client.
+  if (!config.client.own) {
+    let runtime = mode.runtime
+    if (runtime) {
+      state.stockClient = `the iOS simulator runs the stock Player. Build the project's runtime for it (${runtimeBuild(runtime.declared, "ios-client")}) and run sol run --ios again.`
+    }
+    let needed = state.projectModules[0]
+    if (needed) {
+      console.error(state.stockClient ? `The app imports ${needed}, which only the project's runtime has, and ${state.stockClient}` : noRuntimeDeclared(needed))
+      await shutdown()
+      exit(1)
+    }
   }
   // simctl stays up with the app's console and ends when the app does, so
   // it stands in for the local client. A simulator shares this Mac's

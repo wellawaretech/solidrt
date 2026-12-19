@@ -24,8 +24,10 @@ that dependency is asked to add it, as `sol android` asks for the Android
 targets. With several simulators booted, `--device` picks one by its UDID
 (or a prefix of it) or its name. The simulator shares the Mac's network, so
 the server needs no `--lan`. The Player's output shows in the terminal, and
-stopping the server stops the Player. The simulator runs the stock Player:
-an app that imports a module of its own runtime does not run there yet.
+stopping the server stops the Player. A project with its own runtime gets
+its own Player when the runtime is built for the simulator (`make -C
+runtime ios-client`): it installs as `<appId>.player`, beside the stock
+Player. An app that imports a module of its runtime needs that build.
 
 The server pushes the bundle to every connected client, so one server can
 drive a desktop window and a phone at the same time. A save reaches them on
