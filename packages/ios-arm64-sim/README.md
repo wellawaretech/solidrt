@@ -1,4 +1,4 @@
-# @solidrt/ios-arm64-simulator
+# @solidrt/ios-arm64-sim
 
 SolidRT platform package for the iOS simulator on Apple Silicon. iOS is a preview: `sol` does not use this package yet.
 

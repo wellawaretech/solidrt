@@ -160,8 +160,8 @@
       "name": "@solidrt/ios-arm64",
       "version": "0.0.0",
     },
-    "packages/ios-arm64-simulator": {
-      "name": "@solidrt/ios-arm64-simulator",
+    "packages/ios-arm64-sim": {
+      "name": "@solidrt/ios-arm64-sim",
       "version": "0.0.0",
     },
     "packages/linux-arm64-gnu": {
@@ -318,7 +318,7 @@
 
     "@solidrt/ios-arm64": ["@solidrt/ios-arm64@workspace:packages/ios-arm64"],
 
-    "@solidrt/ios-arm64-simulator": ["@solidrt/ios-arm64-simulator@workspace:packages/ios-arm64-simulator"],
+    "@solidrt/ios-arm64-sim": ["@solidrt/ios-arm64-sim@workspace:packages/ios-arm64-sim"],
 
     "@solidrt/linux-arm64-gnu": ["@solidrt/linux-arm64-gnu@workspace:packages/linux-arm64-gnu"],
 

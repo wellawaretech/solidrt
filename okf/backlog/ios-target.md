@@ -201,13 +201,13 @@ Done for the simulator; see Findings.
 - The release, done 2026-12-18 as a preview: `release.yml`'s
   `build-ios` job, beside `build-macos`, runs `make -C lattice ios-dist`,
   which stages one package per SDK, as one per Android ABI:
-  `packages/ios-arm64` (device) and `packages/ios-arm64-simulator`, each
+  `packages/ios-arm64` (device) and `packages/ios-arm64-sim`, each
   with `solidrt-go`, ANGLE's framework pair and the notices of its own
-  triple, unsigned. A job of its own, not steps of `build-macos`: in one
-  job the two release-opt builds would take about 110 minutes; apart,
-  each takes about an hour, at the same time. A release is rare, so its
-  second Mac runner is not CI's problem of short runners. No xcframework: the bundle is
-  made by make, which takes one SDK's pair. The release signs nothing; an
+  triple, unsigned. A job of its own, not steps of `build-macos`, so the
+  two run at the same time (the first release run: 25 minutes for
+  `build-ios`, 35 for `build-macos`). A release is rare, so its second
+  Mac runner is not CI's problem of short runners. No xcframework: the
+  bundle is made by make, which takes one SDK's pair. The release signs nothing; an
   app developer signs with their own team when they pack. Secrets are
   needed only to sign a dev player we publish ourselves (TestFlight), on
   push or release only.

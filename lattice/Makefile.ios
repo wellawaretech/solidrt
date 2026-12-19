@@ -70,7 +70,7 @@ IOS_LOG ?= $(IOS_DIST)/client.log
 # player executable and ANGLE's frameworks, unsigned. The runtime
 # executable is not packaged until sol packs for iOS.
 PKG_IOS_device    = $(CURDIR)/../packages/ios-arm64
-PKG_IOS_simulator = $(CURDIR)/../packages/ios-arm64-simulator
+PKG_IOS_simulator = $(CURDIR)/../packages/ios-arm64-sim
 PKG_IOS           = $(PKG_IOS_$(IOS_SDK))
 IOS_SDKS          = simulator device
 
