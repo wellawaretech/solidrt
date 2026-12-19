@@ -19,7 +19,10 @@
 //
 // The platform's values arrive as the runtime's sticky "touchMetrics"
 // event (Android's ViewConfiguration; nothing elsewhere, and nothing from a
-// headless host), subscribed with the first read. The values sit in plain
+// headless host), subscribed by environment.ts when the app starts, not
+// here: the recognizers reach this module from the runtime-free
+// `@solidrt/core/input` entry (input.ts), which imports no runtime module
+// and so runs on flux too. The values sit in plain
 // variables and are published to a signal that is created lazily under no
 // owner, like the window facts (window.ts, ensureResizeState; the
 // reasoning in full is on the ensure* functions in environment.ts). A
@@ -27,7 +30,6 @@
 // starts from the values in effect.
 
 import { createSignal, runWithOwner } from "@solidjs/signals"
-import { on } from "sol:events"
 import type { PolicySource } from "./policy"
 
 // Finger travel in logical points that turns a held or tapped pointer
@@ -114,10 +116,6 @@ function inEffect(): TouchMetrics {
 function ensureTouchState() {
   if (touchAccessor) return
   runWithOwner(null, () => {
-    // Sticky: the replay on subscribe lands in the variables before the
-    // signal below starts from them. `metrics` holds only the fields the
-    // platform publishes, or is null where it publishes none.
-    on("touchMetrics", (e: { metrics?: Partial<TouchValues> | null }) => setPlatformTouch(e.metrics ?? null))
     // ownedWrite: a setter is a call from wherever the app is (a component
     // body included), like every other policy setter.
     published = inEffect()

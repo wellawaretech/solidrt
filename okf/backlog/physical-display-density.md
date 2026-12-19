@@ -59,7 +59,10 @@ The native glue (2026-12-18):
   watch reports a resize and the display facts when the scale moves.
 - flux emits the sticky `touchMetrics` (`metrics`: only the published
   fields, or null) and `displayDensity` (`pointsPerMm`, or null); core
-  subscribes with the first read of `touch()` or `pointsPerMm()`.
+  subscribes to `displayDensity` with the first read of `pointsPerMm()`,
+  and to `touchMetrics` when the app starts (`environment.ts`: `touch.ts`
+  is on the runtime-free `@solidrt/core/input` entry, which imports no
+  runtime module).
 
 Per platform:
 

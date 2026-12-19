@@ -2,6 +2,8 @@ import { createSignal, runWithOwner } from "@solidjs/signals"
 import { on } from "sol:events"
 import { onPointerMove } from "./core"
 import { windowSize, safeArea, displayScale, pointsPerMm, windowFocused, keyboardHeight } from "./window"
+import { setPlatformTouch } from "./touch"
+import type { TouchMetrics } from "./touch"
 
 // Environment State: reactive facts about the current execution environment.
 //
@@ -443,3 +445,11 @@ export let env = {
     return keyboardSeenAccessor!()
   },
 }
+
+// The platform's touch tuning (touch.ts), subscribed here because touch.ts
+// sits on the runtime-free input entry and so imports no runtime module.
+// At module load, not with the first read: touch.ts keeps the values in
+// plain variables until the first read, so an early write only changes
+// those. `metrics` holds only the fields the platform publishes, or is null
+// where it publishes none.
+on("touchMetrics", (e: { metrics?: Partial<Omit<TouchMetrics, "source">> | null }) => setPlatformTouch(e.metrics ?? null))

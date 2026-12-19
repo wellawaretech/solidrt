@@ -19,6 +19,7 @@ symptom shows. A heading that outgrows this file splits into its own.
 
 - Layout slide per-axis motion (Reanimated's curved and sequenced presets): `x`/`y` sub-motions on the `layout` entry, additive on okf/done/transition-layout-animations.md.
 - Shared-element layout transitions: a `layoutId` key on the `layout` entry; a node mounting with the id of a node exiting this tick inherits its last box, which the exit ghost already knows (Framer `layoutId`, SwiftUI `matchedGeometryEffect`). On the box lane (okf/done/transition-layout-size.md).
+- A flux test that bundles the `@solidrt/core/input` entry and fails on any runtime-module import (`APP_MODULE` in packages/cli/src/test/main.ts): one stray `sol:` import under it once moved ten runtime-free test files to the app layer unnoticed.
 - `packages/core/agents/performance.md`, "Some paints cost a frame each on a tiled mobile GPU": the Adreno 610 figures were measured on the renderer before anvil; re-read them on the SM-T500 with a release client and replace the numbers (or the advice, where anvil changed the cost).
 
 ## Flux
