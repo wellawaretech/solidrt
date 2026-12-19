@@ -64,6 +64,7 @@ const OPTIONS = {
     server: { type: "string" },
     port: { type: "string" },
     device: { type: "string" },
+    ios: { type: "boolean", default: false },
     env: { type: "string", multiple: true },
     install: { type: "boolean" },
     restart: { type: "boolean", default: false },
@@ -239,9 +240,19 @@ export function validateArgs() {
   if (values.install && command !== "android") {
     usage("sol android --install  (--install is only valid with the android command)")
   }
-  // --device picks the adb device `android` installs on.
-  if (values.device && command !== "android") {
-    usage("sol android --device <serial>  (--device is only valid with the android command)")
+  // --ios runs the Player in a booted iOS simulator in place of the local
+  // client (ios/simulator.ts), so the desktop client's flags have nothing
+  // to act on.
+  if (values.ios && command !== "run") {
+    usage("sol run --ios  (--ios is only valid with the run command)")
+  }
+  if (values.ios && (values.size || values["data-root"] || values.client)) {
+    usage("sol run --ios  (--size, --data-root and --client are for the desktop client)")
+  }
+  // --device picks the adb device `android` installs on, or the booted
+  // simulator `run --ios` installs on.
+  if (values.device && command !== "android" && !(command === "run" && values.ios)) {
+    usage("sol android|run --ios --device <id>  (--device is only valid with the android command and run --ios)")
   }
   // --restart cold-starts the client `android` launches.
   if (values.restart && command !== "android") {

@@ -92,7 +92,13 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
   }
   if (values.capture) args.push("--capture", values.capture)
   if (values["tunnel-addresses"] !== undefined) args.push("--tunnel-addresses", values["tunnel-addresses"])
-  if (withClient) {
+  if (withClient && values.ios) {
+    // The Player in a booted simulator in place of the desktop client: it
+    // is installed now, and the server launches it at its port.
+    let { prepareSimulator } = await import("./ios/simulator")
+    let ios = await prepareSimulator()
+    args.push("--ios-device", ios.device, "--ios-bundle", ios.bundleId)
+  } else if (withClient) {
     args.push("--client", values.client ?? "0")
     if (values["data-root"]) args.push("--data-root", values["data-root"])
     if (values.size) args.push("--size", values.size)

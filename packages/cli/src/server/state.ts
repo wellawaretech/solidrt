@@ -43,13 +43,15 @@ export let state = {
    */
   projectModules: [] as string[],
   /**
-   * The project's path the local client was expected at, when the stock
-   * client runs in its place (the project did not build one for this host,
-   * binaries.ts); null when the client is the project's or there is none. A
-   * reload whose bundle imports a module of the project's runtime then says
-   * so (rebuild.ts), since the stock client cannot run it.
+   * Why the local client is the stock one, as the end of a sentence, when
+   * it runs in place of the project's: the project did not build one for
+   * this host (binaries.ts), or the client is the iOS simulator's Player,
+   * for which no project runtime is built; null when the client is the
+   * project's or there is none. A reload whose bundle imports a module of
+   * the project's runtime then says so (rebuild.ts), since the stock client
+   * cannot run it.
    */
-  stockClientFor: null as string | null,
+  stockClient: null as string | null,
   /** The address clients reach this server on (host:port), set once bound. */
   serverUrl: "",
   /** The p2p tunnel's ticket, when the tunnel is on (--tunnel); else null. */

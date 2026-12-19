@@ -174,9 +174,10 @@ Done for the simulator; see Findings.
 - `packages/cli/runtime/runtime.mk` builds and stages the executable
   (`dist/ios/<sdk>/`). `lattice/Makefile.ios` makes the `.app` without an
   Xcode project (`ios-app`): the executable, `Info.plist` from the template
-  `lattice/ios/Info.plist`, the ANGLE frameworks under `Frameworks/` from
-  `IOS_ANGLE_DIR`, and an ad-hoc signature. `ios-run` installs it on a
-  simulator and launches it at a dev server.
+  `packages/cli/src/ios/Info.plist` (shared with `sol run --ios`), the
+  ANGLE frameworks under `Frameworks/` from `IOS_ANGLE_DIR`, and an ad-hoc
+  signature. `ios-run` installs it on a simulator and launches it at a dev
+  server.
 - `Info.plist` keys: the launch screen (without it UIKit gives a small
   compatibility screen), the four orientations,
   `NSLocalNetworkUsageDescription` and ATS `NSAllowsLocalNetworking`, the
@@ -214,11 +215,20 @@ Done for the simulator; see Findings.
 - The runtime executable (`solidrt`) is not packaged: it has never been
   built for iOS, and how it starts inside a bundle is part of `sol pack`
   for iOS, not designed yet.
-- Next: `sol run --ios`, the first consumer of the simulator package. It
-  makes the `.app` from the package (the `Info.plist` template moves into
-  the CLI package with it) and installs and launches it on a booted
-  simulator, as `ios-run` does. Then the device: signing and
-  `xcrun devicectl`.
+- `sol run --ios`, the first consumer of the simulator package, done
+  2026-12-19: the project's `@solidrt/ios-arm64-sim` dev dependency
+  (added after asking, as the Android targets are), or a checkout's
+  `dist/ios/`, makes the `.app` (`packages/cli/src/ios/bundle.ts`, the
+  `Info.plist` template moved there), installed in the booted simulator
+  (`--device` picks one of several); the server launches it with `simctl
+  launch --console-pty` in place of the desktop client and terminates it
+  on shutdown. The Player's identity is its own (a package at a release
+  version is the published Player, else the dev one), and its
+  `MinimumOSVersion` is the executable's `minos` (`vtool -show-build`). A
+  second run on a served project is refused before the install, which
+  would replace the running Player. The stock Player only: an app that
+  imports a module of its own runtime is refused.
+- Next: the device: signing and `xcrun devicectl`.
 
 ### 6. The lifecycle seams
 

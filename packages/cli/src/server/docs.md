@@ -15,6 +15,18 @@ is ambiguous, so it takes `--project` (the project, with this entry) or
 The local client opens at the project's `solidrt.windowSize`. Give
 `--size` to use a different size.
 
+On a Mac with Xcode, `--ios` runs the app in the iOS simulator in place of
+the desktop window (a preview). Boot a simulator first, in the Simulator app
+or with `xcrun simctl boot "<name>"`. The command makes the Player's app
+bundle from the project's `@solidrt/ios-arm64-sim` dev dependency, installs
+it in the booted simulator and starts it at the server. A project without
+that dependency is asked to add it, as `sol android` asks for the Android
+targets. With several simulators booted, `--device` picks one by its UDID
+(or a prefix of it) or its name. The simulator shares the Mac's network, so
+the server needs no `--lan`. The Player's output shows in the terminal, and
+stopping the server stops the Player. The simulator runs the stock Player:
+an app that imports a module of its own runtime does not run there yet.
+
 The server pushes the bundle to every connected client, so one server can
 drive a desktop window and a phone at the same time. A save reaches them on
 its own: the server watches every file the running bundle was built from

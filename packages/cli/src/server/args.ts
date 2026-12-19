@@ -6,10 +6,13 @@
 //   flux server.js [file] [--project|--file] [--port N] [--lan] [--proxy-http]
 //                  [--capture f] [--tunnel [--tunnel-addresses auto|all]]
 //                  [--stats] [--minify]
-//                  [--client N [--data-root d] [--size WxH]] [-- args]
+//                  [--client N [--data-root d] [--size WxH]]
+//                  [--ios-device udid --ios-bundle id] [-- args]
 //
 // --client N spawns the local solidrt-go client with data slot N (`sol run`);
-// without it the server runs alone (`sol server`). Everything after a bare
+// --ios-device and --ios-bundle launch the Player sol installed in that
+// booted iOS simulator instead (`sol run --ios`, ios/simulator.ts); without
+// either the server runs alone (`sol server`). Everything after a bare
 // "--" is the app's argument vector (flux:process argv on every client).
 // flux:process argv is the tail after the script, so a small parser covers
 // it: boolean flags, valued flags, one positional, the "--" tail.
@@ -35,6 +38,8 @@ export type ServerArgs = {
   client: number | null
   dataRoot: string | undefined
   size: string | undefined
+  /** The booted simulator's UDID and the Player's bundle id there, or null for no simulator client. */
+  ios: { device: string; bundleId: string } | null
   appArgs: string[]
 }
 
@@ -75,8 +80,11 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
     client: null,
     dataRoot: undefined,
     size: undefined,
+    ios: null,
     appArgs: sep === -1 ? [] : raw.slice(sep + 1),
   }
+  let iosDevice: string | undefined
+  let iosBundle: string | undefined
   let tunnelAddressesGiven = false
   let value = (name: string, i: number): string => {
     let v = own[i]
@@ -136,10 +144,21 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
       case "size":
         args.size = value(name, ++i)
         break
+      case "ios-device":
+        iosDevice = value(name, ++i)
+        break
+      case "ios-bundle":
+        iosBundle = value(name, ++i)
+        break
       default:
         fail(`Unknown flag: ${arg}`)
     }
   }
   if (tunnelAddressesGiven && !args.tunnel) fail("--tunnel-addresses needs --tunnel")
+  if ((iosDevice === undefined) !== (iosBundle === undefined)) fail("--ios-device and --ios-bundle go together")
+  if (iosDevice !== undefined && iosBundle !== undefined) {
+    if (args.client !== null) fail("--ios-device and --client exclude each other: one local client")
+    args.ios = { device: iosDevice, bundleId: iosBundle }
+  }
   return args
 }

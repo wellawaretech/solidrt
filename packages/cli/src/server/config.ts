@@ -53,8 +53,9 @@ export type ServerConfig = {
   tunnel: boolean
   /** Which direct addresses the tunnel ticket carries (--tunnel-addresses). */
   tunnelAddresses: TunnelAddresses
-  /** The arguments of the local client to spawn once the first bundle is
-   * known (its binary is resolved then: the project's own when the bundle
-   * needs it, binaries.ts), or null for no local client. */
-  client: { args: string[] } | null
+  /** The local client to start once the first bundle is known, or null
+   * for none: the desktop client, by its arguments (its binary is resolved
+   * then: the project's own when the bundle needs it, binaries.ts), or the
+   * Player sol installed in a booted iOS simulator. */
+  client: { kind: "desktop"; args: string[] } | { kind: "ios"; device: string; bundleId: string } | null
 }

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  The dev client's Info.plist, a template: lattice/Makefile.ios fills the
-  @NAME@ fields in and writes the result into the app bundle.
+  The Player's Info.plist, a template: `sol run --ios` (ios/bundle.ts) and
+  lattice/Makefile.ios fill in the fields between at signs and write the
+  result into the app bundle.
 -->
 <plist version="1.0">
 <dict>
@@ -11,9 +12,9 @@
   <key>CFBundleExecutable</key>
   <string>@EXECUTABLE@</string>
   <key>CFBundleName</key>
-  <string>Player.dev</string>
+  <string>@NAME@</string>
   <key>CFBundleDisplayName</key>
-  <string>Player.dev</string>
+  <string>@NAME@</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key>

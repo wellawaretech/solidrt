@@ -17,12 +17,11 @@ const TARGET_HINTS: Record<string, string> = {
 }
 
 // A published CLI version (x.y.z): the release action publishes the CLI and
-// the android packages at one version, so that is the one to pin. A checkout
+// the platform packages at one version, so that is the one to pin. A checkout
 // reports a git describe (or the 0.0.0 placeholder), which npm does not have.
 let RELEASE_VERSION = /^\d+\.\d+\.\d+$/
 
-function packageSpec(abi: string): string {
-  let pkg = ANDROID_PKG_MAP[abi]!
+function packageSpec(pkg: string): string {
   return RELEASE_VERSION.test(CLI_VERSION) && CLI_VERSION !== "0.0.0" ? `${pkg}@${CLI_VERSION}` : pkg
 }
 
@@ -35,9 +34,11 @@ export function installedTargets(): string[] {
   return Object.keys(ANDROID_PKG_MAP).filter(hasAndroidTarget)
 }
 
-// Add the targets' packages as dev dependencies of the project in `dir`.
-async function addTargets(abis: string[], dir: string) {
-  let specs = abis.map(packageSpec)
+// Add the platform packages `pkgs` as dev dependencies of the project in
+// `dir`, pinned to this CLI's version when it is a release. The iOS
+// simulator target (ios/simulator.ts) is added the same way.
+export async function addPackages(pkgs: string[], dir: string) {
+  let specs = pkgs.map(packageSpec)
   let progress = spinner()
   progress.start(`Adding ${specs.join(", ")}`)
   let add = await runQuiet(["bun", "add", "-d", ...specs], dir)
@@ -74,6 +75,6 @@ export async function ensureTargets(needed: string[], dir: string | null): Promi
     let pkgs = missing.map((abi) => ANDROID_PKG_MAP[abi]).join(", ")
     if (!(await confirm(`Add ${pkgs} for the connected ${missing.join(", ")} device${s}?`))) return installed
   }
-  await addTargets(add, dir)
+  await addPackages(add.map((abi) => ANDROID_PKG_MAP[abi]!), dir)
   return installedTargets()
 }

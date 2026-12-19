@@ -3,11 +3,13 @@ import { resolveBinary } from "./artifacts"
 import { crashReason } from "../server/crash"
 
 // Run `cmd` in `cwd` with its output held back: the exit code and the
-// combined output, for a caller that shows the output only on failure.
-export async function runQuiet(cmd: string[], cwd: string): Promise<{ code: number; output: string }> {
+// combined output, for a caller that shows the output only on failure, and
+// stdout alone, for one that parses it (a warning on stderr is no part of
+// the JSON a tool prints).
+export async function runQuiet(cmd: string[], cwd: string): Promise<{ code: number; output: string; stdout: string }> {
   let proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" })
   let [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
-  return { code, output: out + err }
+  return { code, output: out + err, stdout: out }
 }
 
 // Build target per binary, for the "not found" hint. Run from the repo root.

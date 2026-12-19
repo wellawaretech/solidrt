@@ -1,5 +1,5 @@
 import { createRequire } from "node:module"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { resolve, dirname, join } from "node:path"
 import process from "node:process"
 import { failNoRuntimeFor, projectRuntime } from "./runtime"
@@ -111,14 +111,18 @@ export let ANDROID_PKG_MAP: Record<string, string> = {
   x86_64: "@solidrt/android-x86_64",
 }
 
-// The installed folder of an ABI's package: the first node_modules/<pkg>
-// walking up from the project (the cwd), then from the CLI itself. A plain
-// filesystem walk, not require.resolve: Bun caches a failed resolution for
-// the life of the process, so a package added mid-run (android-targets.ts)
-// would stay unresolvable.
+// The installed folder of an ABI's package (packageDir).
 function androidPackageDir(abi: string): string | null {
   let pkg = ANDROID_PKG_MAP[abi]
-  if (!pkg) return null
+  return pkg ? packageDir(pkg) : null
+}
+
+// The installed folder of a platform package: the first node_modules/<pkg>
+// walking up from the project (the cwd), then from the CLI itself. A plain
+// filesystem walk, not require.resolve: Bun caches a failed resolution for
+// the life of the process, so a package added mid-run (android-targets.ts,
+// ios/simulator.ts) would stay unresolvable.
+function packageDir(pkg: string): string | null {
   for (let start of [process.cwd(), import.meta.dir]) {
     for (let dir = start; ; dir = dirname(dir)) {
       let candidate = join(dir, "node_modules", pkg)
@@ -191,4 +195,37 @@ function stockApk(abi: string): string | null {
   }
 
   return null
+}
+
+// The iOS simulator Player: its executable and the folder that holds ANGLE's
+// two frameworks for the simulator, from which ios/bundle.ts makes the app
+// bundle. A checkout stages them with `make -C lattice ios-client
+// angle-ios` (IOS_SDK=simulator, the default) under SOLIDRT_HOME/dist/ios/;
+// a project gets them from its @solidrt/ios-arm64-sim dev dependency, whose
+// version is the Player's (ios/plist.ts playerBundle). Only the simulator:
+// a device build needs a signature of the developer's own team.
+export let IOS_SIM_PKG = "@solidrt/ios-arm64-sim"
+export let IOS_FRAMEWORKS = ["libEGL.framework", "libGLESv2.framework"]
+const IOS_PLAYER = "solidrt-go"
+
+/** The Player's executable, its frameworks' folder, and its version: the package's, or null for a checkout's build. */
+export type IosPlayer = { binary: string; frameworks: string; version: string | null }
+
+export function resolveIosSimPlayer(): IosPlayer | null {
+  let solRoot = process.env.SOLIDRT_HOME
+  if (solRoot) {
+    let found = iosPlayerIn(resolve(solRoot, "dist/ios/simulator"), resolve(solRoot, "dist/ios/angle/simulator"), null)
+    if (found) return found
+  }
+  let pkgDir = packageDir(IOS_SIM_PKG)
+  if (!pkgDir) return null
+  let version = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).version
+  return iosPlayerIn(pkgDir, pkgDir, typeof version === "string" ? version : null)
+}
+
+function iosPlayerIn(binaryDir: string, frameworks: string, version: string | null): IosPlayer | null {
+  let binary = join(binaryDir, IOS_PLAYER)
+  if (!existsSync(binary)) return null
+  if (!IOS_FRAMEWORKS.every((name) => existsSync(join(frameworks, name)))) return null
+  return { binary, frameworks, version }
 }

@@ -3,7 +3,8 @@
 # The iOS dev client, on a Mac: the executable is the runtime's build
 # (RUNTIME_MAKE ios-client, staged into dist/ios/<sdk>/), and the app bundle
 # around it is made here, without an Xcode project: the executable, the
-# Info.plist (ios/Info.plist, a template), ANGLE's two frameworks under
+# Info.plist (IOS_PLIST, a template the CLI shares: `sol run --ios` makes
+# the same bundle from the platform package), ANGLE's two frameworks under
 # Frameworks/ and an ad-hoc signature.
 #
 # Every build is for one SDK, IOS_SDK: simulator (the default) or device
@@ -22,7 +23,9 @@
 IOS_DIST      = $(SOLIDRT_HOME)/dist/ios/$(IOS_SDK)
 IOS_APP       = $(IOS_DIST)/Player.app
 IOS_BUNDLE_ID = com.solidrt.player.dev
+IOS_NAME      = Player.dev
 IOS_BINARY    = solidrt-go
+IOS_PLIST     = $(CURDIR)/../packages/cli/src/ios/Info.plist
 
 IOS_FRAMEWORKS = libEGL.framework libGLESv2.framework
 
@@ -116,8 +119,9 @@ ios-app: ios-client $(IOS_ANGLE_GOAL)
 	@mkdir -p $(IOS_APP)/Frameworks
 	@cp $(IOS_DIST)/$(IOS_BINARY) $(IOS_APP)/$(IOS_BINARY)
 	@sed -e 's/@BUNDLE_ID@/$(IOS_BUNDLE_ID)/' -e 's/@EXECUTABLE@/$(IOS_BINARY)/' \
+	  -e 's/@NAME@/$(IOS_NAME)/' \
 	  -e 's/@VERSION@/$(IOS_BUNDLE_VERSION)/' -e 's/@PLATFORM@/$(IOS_PLATFORM_$(IOS_SDK))/' \
-	  -e 's/@MIN_VERSION@/$(IOS_MIN_VERSION)/' ios/Info.plist > $(IOS_APP)/Info.plist
+	  -e 's/@MIN_VERSION@/$(IOS_MIN_VERSION)/' $(IOS_PLIST) > $(IOS_APP)/Info.plist
 	@plutil -lint $(IOS_APP)/Info.plist > /dev/null
 	@for framework in $(IOS_FRAMEWORKS); do \
 	  cp -R "$(IOS_ANGLE_DIR)/$$framework" $(IOS_APP)/Frameworks/ && \

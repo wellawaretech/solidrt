@@ -98,7 +98,7 @@ let config: ServerConfig = {
   stats: args.stats,
   tunnel: args.tunnel,
   tunnelAddresses: args.tunnelAddresses,
-  client: args.client !== null ? { args: clientArgs } : null,
+  client: args.ios ? { kind: "ios", ...args.ios } : args.client !== null ? { kind: "desktop", args: clientArgs } : null,
 }
 state.config = config
 state.stats = config.stats
@@ -451,6 +451,12 @@ let keepalive = setInterval(() => {
 let shuttingDown = false
 let stopRepl = () => {}
 let localClient: Child | null = null
+// How long a shutdown waits for the simulator to stop the Player: a
+// terminate takes well under a second; a wedged CoreSimulator never answers.
+const SIMCTL_TERMINATE_TIMEOUT_MS = 10_000
+// The Player this server launched in an iOS simulator, stopped on shutdown;
+// null when it launched none.
+let simulatorClient: { device: string; bundleId: string } | null = null
 let signalOffs = ["SIGINT", "SIGTERM"].map((signal) =>
   onSignal(signal, () => {
     shutdown()
@@ -474,6 +480,9 @@ async function release() {
   stopWatcher()
   await removeRecord(config.serverDir)
   if (localClient) localClient.kill()
+  // simctl's console ends with its process; the app in the simulator does
+  // not, so it is stopped by name.
+  if (simulatorClient) await stopSimulatorClient(simulatorClient)
 }
 async function closeListeners() {
   server.close()
@@ -493,9 +502,10 @@ async function pump(stream: AsyncIterable<Uint8Array>, print: (line: string) => 
     rest += decoder.decode(chunk, { stream: true })
     let lines = rest.split("\n")
     rest = lines.pop() ?? ""
-    for (let line of lines) print(line)
+    // A console on a pty (simctl's) ends its lines with \r\n.
+    for (let line of lines) print(line.replace(/\r$/, ""))
   }
-  if (rest) print(rest)
+  if (rest) print(rest.replace(/\r$/, ""))
 }
 
 // The initial bundle, latched for the clients about to connect. A failed
@@ -520,7 +530,9 @@ if (!config.entry.endsWith(".sol.js")) {
   pump(check.stderr, (line) => console.error(line))
 }
 
-if (config.client) {
+// A shutdown during the first bundle has released everything already, so
+// no client is started there with nothing left to stop it.
+if (config.client?.kind === "desktop" && !shuttingDown) {
   // The client's binary, now that the bundle says whether the project's own
   // is required (binaries.ts): a project binary that is missing while the
   // app imports a module of its runtime ends the server here, in order,
@@ -533,20 +545,56 @@ if (config.client) {
     await shutdown()
     exit(1)
   }
-  state.stockClientFor = runner.missing
+  if (runner.missing) {
+    state.stockClient = `the local client is the stock one (no solidrt-go at ${runner.missing}). Build the runtime and restart the client with sol client.`
+  }
   // The local client dials the port bound above; sol could not know it.
   let child = command(runner.path, [...config.client.args, "--dev-server", `127.0.0.1:${server.port}`]).spawn()
+  watchLocalClient(child, "sol client reattaches")
+} else if (config.client?.kind === "ios" && !shuttingDown) {
+  // The simulator runs the stock Player: no project runtime is built for
+  // iOS yet, so an app that imports a module of one cannot run there.
+  state.stockClient = "the iOS simulator runs the stock Player (no project runtime is built for iOS yet)"
+  let needed = state.projectModules[0]
+  if (needed) {
+    console.error(`The app imports ${needed}, which only the project's runtime has, and ${state.stockClient}`)
+    await shutdown()
+    exit(1)
+  }
+  // simctl stays up with the app's console and ends when the app does, so
+  // it stands in for the local client. A simulator shares this Mac's
+  // network, so it dials the loopback. A running Player is stopped first:
+  // a launch does not reach one.
+  let { device, bundleId } = config.client
+  let launch = ["simctl", "launch", "--console-pty", "--terminate-running-process", device, bundleId]
+  let devServer = ["--dev-server", `127.0.0.1:${server.port}`]
+  console.log(`[cli] Launching ${bundleId} in the iOS simulator ${device}`)
+  simulatorClient = { device, bundleId }
+  let child = command("xcrun", [...launch, ...devServer]).spawn()
+  watchLocalClient(child, `relaunch it with xcrun simctl launch ${device} ${bundleId} ${devServer.join(" ")}`)
+}
+
+// Show the local client's output, and keep the server up when it ends. The
+// server outlives its client: a wedged or crashed client is restarted
+// (`relaunch` says how) without losing the server, its bundle, the watcher
+// or the MCP session. The server stops on quit/signal.
+function watchLocalClient(child: Child, relaunch: string) {
   localClient = child
   pump(child.stdout, (line) => console.log(line))
   pump(child.stderr, (line) => console.error(line))
-  // The server outlives its client: a wedged or crashed client is restarted
-  // with `sol client` (it reattaches by cwd) without losing the server, its
-  // bundle, the watcher or the MCP session. The server stops on quit/signal.
   child.status().then((status) => {
     localClient = null
     if (shuttingDown) return
     let reason = crashReason(status.code, status.signal)
     let how = reason === null ? "exited" : `crashed (${reason})`
-    console.log(`[cli] Local client ${how}; the server keeps running (sol client reattaches)`)
+    console.log(`[cli] Local client ${how}; the server keeps running (${relaunch})`)
   })
+}
+
+// Stop the Player in the simulator. A Player already gone, a simulator that
+// does not answer within SIMCTL_TERMINATE_TIMEOUT_MS and a failed simctl
+// are not errors: the shutdown goes on either way.
+async function stopSimulatorClient({ device, bundleId }: { device: string; bundleId: string }) {
+  let terminate = command("xcrun", ["simctl", "terminate", device, bundleId], { timeoutMs: SIMCTL_TERMINATE_TIMEOUT_MS })
+  await terminate.output().catch(() => null)
 }

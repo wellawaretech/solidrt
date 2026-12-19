@@ -25,7 +25,7 @@ const USAGE = `Usage: sol <command> [options] [file]
 Commands:
   init [<dir>]           Scaffold a new SolidRT project into a new (empty) folder
                          (--runtime: with the app's own runtime, or added to the project here)
-  run [file]             Start dev server + local solidrt-go client
+  run [file]             Start dev server + local solidrt-go client (--ios: in the iOS simulator)
   server [file]          Start dev server only
   client                 Start solidrt-go client only
   demo [<number>]        List the demos the CLI ships, or run one
@@ -76,6 +76,12 @@ run/server/demo options:
                          interface (when the default route is a VPN, or the client is on another of
                          this machine's networks)
       -- <args...>       Everything after -- reaches the app on every client (flux:process argv)
+
+run options:
+      --ios              Run the Player in the booted iOS simulator instead of a desktop window (on a
+                         Mac); installed from the project's @solidrt/ios-arm64-sim target, which is
+                         added first where missing
+      --device <id>      With --ios: the booted simulator to use, by UDID prefix or name, when several are
 
 run/client options:
       --size <WxH>       Window size in logical points (default: the project's windowSize, else 1280x720)
