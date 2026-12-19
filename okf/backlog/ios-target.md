@@ -1,6 +1,6 @@
 ---
 title: Add iOS as a build target
-description: iOS is a new build target, not a port. With Impeller gone, every native dependency builds for iOS upstream; what is left is our own wiring (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on Metal built from source with an EGL surface ore makes on SDL's Metal view, an app bundle assembled by make, CI on the macOS runners, the lifecycle seams the app contracts already reserve, and the iOS half of every ore facility.
+description: iOS is a new build target, not a port. With Impeller gone, every native dependency builds for iOS upstream; what is left is our own wiring (toolchain targets, SDL in ore, libvpx's target, compiler-rt), ANGLE on Metal built from source with an EGL surface ore makes on SDL's Metal view, an app bundle assembled by make, CI on the macOS runners, the lifecycle seams the app contracts already reserve, the iOS half of every ore facility, and `sol pack --ios` on the runner and the pack folder inside the bundle.
 created: 2026-09-10
 ---
 
@@ -46,6 +46,8 @@ it is the maintainer's own.
   `env.visibility`) are unchanged, and their iOS halves are filled.
 - Every ore facility does on iOS what it does on Android: no facility
   takes the desktop branch on iOS by default.
+- `sol pack --ios` makes a signed app of the project, for the simulator
+  and for a device (step 8).
 
 ## Order of the remaining work
 
@@ -55,6 +57,9 @@ it is the maintainer's own.
 2. The pump's wait and the pacer (Open), together: the CADisplayLink they
    may share is also the display vsync source of step 7.
 3. The facilities (step 7).
+4. The pack (step 8). Its first stage, the simulator, needs nothing above
+   and can run beside them; the device stage shares its signing with
+   `sol run --ios` on a device.
 
 ## Decision: iOS 17.0 as the minimum
 
@@ -213,8 +218,8 @@ Done for the simulator; see Findings.
   needed only to sign a dev player we publish ourselves (TestFlight), on
   push or release only.
 - The runtime executable (`solidrt`) is not packaged: it has never been
-  built for iOS, and how it starts inside a bundle is part of `sol pack`
-  for iOS, not designed yet.
+  built for iOS. Packaging it and how it starts inside a bundle are
+  step 8.
 - `sol run --ios`, the first consumer of the simulator package, done
   2026-12-19: the project's `@solidrt/ios-arm64-sim` dev dependency
   (added after asking, as the Android targets are), or a checkout's
@@ -228,7 +233,8 @@ Done for the simulator; see Findings.
   second run on a served project is refused before the install, which
   would replace the running Player. The stock Player only: an app that
   imports a module of its own runtime is refused.
-- Next: the device: signing and `xcrun devicectl`.
+- Next: the device: signing and `xcrun devicectl`, with the pack's
+  (step 8, stage 2).
 
 ### 6. The lifecycle seams
 
@@ -323,6 +329,90 @@ To verify on iOS (through SDL or shared with macOS, so most likely right):
   folder (inside the app's container);
 - the video plane: off Android, video decodes into a texture; iOS keeps
   that path, a plane is not needed for the contract.
+
+### 8. Pack
+
+`sol pack --ios` follows `sol pack --apk`: a stock runner from the platform
+package, the app laid in beside it, the identity written, signed. What
+differs is where the payload sits and who signs.
+
+**The payload is the pack folder, inside the bundle.** The desktop trailer
+does not fit: bytes appended to a Mach-O break its code signature. But the
+stock entry already boots a pack folder next to its executable
+(`lattice::payload::load_adjacent_folder`: `manifest.json`, the bundle it
+names, `assets/`), and on iOS the executable sits at the root of the
+`.app`. So the bundle is the `--folder` layout (`pack/layout.ts`) plus
+`Info.plist`, `Frameworks/` and the signature, and no Rust change is
+expected. The manifest lists its own files, so the bundle's other files
+do not disturb it. To check in stage 1: that `current_exe()` names the
+executable inside the bundle, and that a read-only bundle is fine (assets
+are read, never written; storage is the container's, by the app id).
+
+**Stage 1: the simulator, signed ad hoc.** Needs no Apple account, so it
+runs on the Mac mini end to end.
+
+- The runner ships. `ios-dist-sdk` also builds `ios-runtime` and copies
+  `solidrt` into `packages/ios-arm64{,-sim}/` beside `solidrt-go`; the
+  packages' `files` list it. Its own target dir means a second full
+  compile per SDK in the release's `build-ios` job (25 minutes today);
+  CI's `macos` job builds the simulator runner only.
+- `lib/artifacts.ts` resolves the runner as it resolves the Player
+  (`SOLIDRT_HOME/dist/ios/<sdk>/`, then the package), and `ios/bundle.ts`
+  makes either app: executable, frameworks, `Info.plist`, extra files.
+- `sol pack --ios --simulator` writes `dist/<name>.app`; on a host other
+  than a Mac it is refused (`codesign`, `plutil` and `actool` are
+  Xcode's). The pack target is the project's `@solidrt/ios-arm64-sim`,
+  added after asking, as for `sol run --ios`.
+- `Info.plist` from the identity: `CFBundleIdentifier` is the `appId`,
+  checked against Apple's rule (letters, digits, `-` and `.`; Android's
+  `_` is not allowed, so such an id is refused with the reason),
+  `CFBundleDisplayName` the `displayName`, the version the package
+  `version`. `uses` writes the iOS column of the table in `pack/docs.md`:
+  the camera and microphone purpose strings, from the display name
+  ("<displayName> uses the camera."); `wake` and `alarm` say "later" and
+  are noted, as there.
+- The icon: `assets/icon.png`, the Android convention, compiled by
+  `actool` into `Assets.car` from a one-size `AppIcon` set, and its
+  partial plist merged. Without one, the system's blank icon and a note.
+- Verify: `simctl install` and `launch` of a packed probe app; it boots its
+  payload, loads an asset and a font, keeps a value in storage across a
+  relaunch, and sits beside the dev Player. A test for the plist and the
+  id rule, as `pack-android.test.ts`.
+
+**Stage 2: a device, signed with the developer's team.** Shared with
+`sol run --ios` on a device, which signs the Player the same way.
+
+- The identity: the signing identities `security find-identity -v -p
+  codesigning` lists and the provisioning profiles Xcode keeps
+  (`~/Library/Developer/Xcode/UserData/Provisioning Profiles`), decoded
+  with `security cms -D`; the profile whose app id matches the bundle id,
+  with a certificate of a listed identity. Explicit knobs beside the
+  pick, as the API rule asks: `ios.team` and `ios.profile` in the
+  project's `solidrt` config, and a report of what was chosen.
+- The bundle: `embedded.mobileprovision`, the entitlements taken from the
+  profile, `codesign --sign <identity> --entitlements`, frameworks first.
+- `sol pack --ios` (no `--simulator`) writes an `.ipa` (`Payload/<name>.app`,
+  zipped) for TestFlight and the App Store; `ios.buildNumber` is
+  `CFBundleVersion`, which must only ever grow, as `android.versionCode`.
+  The upload itself stays the developer's (Transporter, `altool`).
+- `sol run --ios --device <id>`: the Player under a bundle id in the
+  developer's team (`<appId>.player`, as the project Player on Android,
+  since `com.solidrt.player.dev` belongs to nobody's team), installed with
+  `xcrun devicectl device install app` and launched with `devicectl
+  device process launch`; the device dials the LAN address, so the server
+  needs `--lan`, as on Android.
+- Verify on an iPhone: the pack installs and boots; the suspend hold's
+  expiry, which the simulator never enforces (step 6 findings), is read
+  there too.
+
+**Stage 3: a project's own runtime on iOS.** `runtime.mk` already has the
+iOS goals; `lib/runtime.ts` resolves `<runtime>/ios/<sdk>/solidrt` and
+`solidrt-go`, and `sol run --ios` and the pack take them, which lifts the
+refusal of an app that imports a module of its runtime.
+
+Not in this step: the own link scheme in `Info.plist` (`CFBundleURLTypes`)
+comes with the link's iOS half (step 7); the launch screen's colour with
+the splash; `wake` and `alarm` with their iOS facilities.
 
 ## What must not change
 
