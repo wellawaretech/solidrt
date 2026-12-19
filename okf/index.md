@@ -363,6 +363,13 @@ Shaped, not started.
   desktop, read the TV and Windows, then the Pixel 7; two costs on the tablet
   stay open (the layer flush beside per-frame shader textures, the analytic
   shadow's fill cost).
+- **[anvil on tiled GPUs - the window's sample count, buffer deletion, double clears, instance and uniform traffic](backlog/anvil-tiler-robustness.md)** [2026-12-19]
+  anvil reads GL_SAMPLES on the window framebuffer where Adreno reports none,
+  deletes mesh buffers while the previous frame may still read them on Mali,
+  walks into the dropped-clear-across-invalidate pattern, uploads a 192-byte
+  instance per glyph, sets a frame uniform on thirteen programs at every frame
+  switch, and evicts path meshes first-in-first-out; fix each, with tablet and
+  TV reads.
 - **[App icons](backlog/app-icons.md)** [2026-07-27]
   Stages 1+2 done (SVG icon from package.json/convention through the manifest
   to the player, monogram fallback; dev-client window icon via go-gated resvg
@@ -414,6 +421,13 @@ Shaped, not started.
   server watching, bundling and pushing the background entry into the running
   client's second engine, and the Player starting windowless for a named
   installed app."
+- **[Bound everything that comes from outside - timeouts, size caps and queue bounds](backlog/bound-external-input.md)** [2026-12-19]
+  forge has no timeouts on fetch, WebSocket or the HTTP server (whose header
+  timeout is silently off), allocates what a WAV header declares, decodes
+  images with no dimension cap, lets wasm guests loop and grow without limit,
+  keeps unbounded queues, and ore's wait wraps a long timeout to zero; give
+  each a named default limit with a knob, and an error instead of an abort or
+  a hang.
 - **[Native modules cannot read camera frames](backlog/camera-frame-tap.md)** [2026-10-08]
   alloy's camera pump holds every frame as upright RGBA on the CPU and hands
   it only to the texture upload and the QR decoder, so a custom runtime module
@@ -452,6 +466,12 @@ Shaped, not started.
   Hand-copied prop lists are how core.md drifted (fill/background/imageWidth);
   jsx-runtime.d.ts and types.d.ts are clean enough to generate the per-element
   props reference from, killing that drift class. Prose stays hand-written.
+- **[Small fixes from the crate reviews - socket path, sleep and resume, atlas repack, per-pass glGet, surface rounding, oval stroke](backlog/crate-review-small-fixes.md)** [2026-12-19]
+  Six bounded fixes the 2026-12-10 crate reviews found that fit no larger item
+  - ore's single-instance socket fails silently on a deep directory, ore's
+  desktop wake timer misses a sleep, alloy sorts the atlas repack through
+  format!, queries a GL limit on every pass and truncates the surface size,
+  and anvil's oval stroke is first-order.
 - **[createQuery rows remount the editors of an editable list on each write](backlog/create-query-editable-lists.md)** [2026-09-21]
   A reactive query returns fresh row objects on every re-run, so a default
   (identity-keyed) For of editors over it remounts every editor on each write;
@@ -511,6 +531,19 @@ Shaped, not started.
   is a width and not a box, so both become a line, and a horizontal or
   vertical two-point line takes the stroke floor of border-width-device-pixels
   and lands its edges on the grid.
+- **[Docs state what is true now - contracts, crate docs and READMEs that disagree with the code](backlog/docs-state-current-truth.md)** [2026-12-19]
+  anvil's draw clears less than its contract says and its crate doc reads as a
+  changelog, ore's locale doc promises an event that does not exist, forge's
+  ICMP doc promises an Unsupported answer Windows does not give, flux's README
+  shows APIs by old names, the runtime docs say crypto is absent, and
+  CLAUDE.md lists anvil's dependencies wrongly; make each document match the
+  code.
+- **[Add Event, EventTarget and CustomEvent, and addEventListener where flux has handler properties](backlog/event-target.md)** [2026-12-19]
+  flux has no Event, EventTarget or CustomEvent, and its event sources
+  (WebSocket, AbortSignal) have handler properties only, so a library written
+  against the standard that subscribes with addEventListener fails; add the
+  three classes and make every standard event source an EventTarget, with the
+  handler properties kept as the standard defines them.
 - **[Move the fetch disk cache out of forge?](backlog/fetch-cache-out-of-forge.md)** [2026-07-24]
   Lattice is now the only cache configurer, so should the mechanism follow the
   policy out of forge, and which of the three candidate shapes pays for
@@ -542,12 +575,26 @@ Shaped, not started.
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
   evaluation of the same contract.
+- **[flux web standards fidelity - Headers, Request and Response, console, timers, rejection reporting](backlog/flux-standards-fidelity.md)** [2026-12-19]
+  flux's Headers cannot be iterated and refuses the sequence init, Response
+  accepts any status and fetch takes no Request, console prints a Map as {}
+  and a cycle as [object], setTimeout drops its extra arguments,
+  queueMicrotask allocates per call, and unhandled rejections are reported
+  only when nothing else is running, late or never; make each behave as the
+  standard says.
 - **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
   A grid app that draws regular, bold, italic and bold italic needs four
   flux:font handles, so four atlas textures and four texture bindings or
   draws. Planned, additive - createFont takes a list of styles, each with its
   own face entries in the one faces list, prepareText picks a style by index,
   and the (face, id) pair stays the cell key.
+- **[forge data safety - write_atomic survives a power loss, the fetch cache never serves one user's response to another](backlog/forge-data-safety.md)** [2026-12-19]
+  write_atomic renames its temporary file without syncing it, so on ext4 and
+  f2fs a power loss can leave an empty file where the doc promises the old
+  one; the fetch disk cache keys on the URL alone and ignores credentials and
+  Vary, so with ForceCache a response fetched with one user's Authorization is
+  served to another request; sync before the rename and key the cache on what
+  made the response.
 - **[Frame driver pacing contract](backlog/frame-driver-pacing-contract.md)** [2026-08-14]
   Pacing verdicts cost 90 s on-device censuses because the frame driver cannot
   run against a synthetic vsync grid; stage 1, the harness in alloy's tests,
@@ -648,11 +695,30 @@ Shaped, not started.
   1x, 2x and 3x in JS (parseSvg, draw to a texture, readTexture) would give
   sharp cursors on every display from one asset, without a rasterizer in the
   production runtime.
+- **[The host decides - no process exit or hidden policy inside the libraries](backlog/host-decides-exit-and-policy.md)** [2026-12-19]
+  alloy exits the process at three sites against its own contract, flux's
+  compile_source exits on a compile error, ore reads an environment variable
+  to change set_size, forge's exit skips every teardown, and serve binds every
+  interface by default; turn each into an error or event the host handles, and
+  each hidden choice into an API knob with an observable.
 - **[Rasterize icon SVGs with the runtime's own renderer](backlog/icon-svg-rasterization.md)** [2026-09-01]
   The Android launcher icon needs a PNG the TypeScript CLI cannot produce from
   icon.svg, so a derived icon.png is checked in and every app must maintain
   one by hand; the runtime can rasterize it itself via captureSnapshot +
   encodeImage.
+- **[Add the Intl global](backlog/intl.md)** [2026-12-19]
+  flux has no Intl, and the locale methods that stand in for it ignore their
+  arguments silently, so an app cannot format a date, a number or a list for
+  its user, compare strings by a locale's rules, or build an i18n layer; add
+  DateTimeFormat, NumberFormat, ListFormat, Collator and PluralRules over
+  ICU4X, with the locale data set as an explicit build choice.
+- **[Invariants live in types - thread affinity, surface lifetimes, handles across a context loss](backlog/invariants-in-types.md)** [2026-12-19]
+  alloy marks Rc and RefCell holders Send and Sync on a thread convention
+  nothing checks and keeps two per-process GL statics, ore's GlSurface is Send
+  over raw pointers with no tie to its window and a failed recreate leaves
+  every later call to panic, ore leaks a render closure per audio open, and
+  anvil binds texture and paint-shader names with no check that the drawing
+  renderer made them; make the types carry each invariant.
 - **[Add iOS as a build target](backlog/ios-target.md)** [2026-09-10]
   iOS is a new build target, not a port. With Impeller gone, every native
   dependency builds for iOS upstream; what is left is our own wiring
@@ -739,6 +805,13 @@ Shaped, not started.
   the Babel plugin, but it only lowers JSX, so adopting it means finding new
   homes for TypeScript stripping and the binary/text import inlining that live
   in our Babel pipeline.
+- **[Never block on a thread you do not own - deadlocks, callbacks and shared workers](backlog/no-blocking-on-foreign-threads.md)** [2026-12-19]
+  forge's subprocess output() deadlocks on a child that writes while it reads,
+  one decode thread serves every streaming clip, the stats read takes the
+  audio callback's lock, and a doc claims bind runs off the caller's thread;
+  ore probes permissions and posts notifications inside SDL's watch and under
+  a global lock, and dedupes lifecycle events across registrations; alloy
+  deadlocks a stepped run on a simulated context loss.
 - **[A throwing onFrame callback needs a dev-mode banner, not just a log line](backlog/onframe-throw-dev-banner.md)** [2026-09-07]
   A throw inside an onFrame callback is caught, logged and repeated every
   frame while the app keeps presenting partial frames, so on screen it reads
@@ -796,6 +869,11 @@ Shaped, not started.
   group opacity and group transforms; add an opt-in tree output (groups with
   id/opacity/transform, paths in local space) backed by a `transform` matrix
   prop on views, keeping the flat list as the default.
+- **[Pen input - one pointer sequence, of type pen, with pressure and tilt](backlog/pen-input.md)** [2026-12-19]
+  SDL's pen-to-mouse and pen-to-touch synthesis is left on and ore has no pen
+  arm, so a stylus contact arrives twice, as a mouse and as a touch, and
+  PointerType::Pen is never produced; turn the synthesis off, translate SDL's
+  pen events, and carry pressure, tilt and hover in the event vocabulary.
 - **[Touch thresholds from the platform, and a physical density where the OS knows it](backlog/physical-display-density.md)** [2026-12-09]
   Landed 2026-12-18 and read on Android and Windows - Android's
   ViewConfiguration feeds runtimePolicies.touch (source "platform"),
@@ -866,6 +944,12 @@ Shaped, not started.
 - **[Production diagnostics surface](backlog/production-diagnostics-surface.md)** [2026-07-17]
   Layout counters are latched into Stats but only dev-client queries read
   them; wanted a production consumer so field bug reports carry the numbers.
+- **[Reachable input never panics - zero intervals, long arrays, unknown ids, one poison policy](backlog/reachable-input-never-panics.md)** [2026-12-19]
+  setInterval(fn, 0) aborts every headless flux engine, Array::len aborts at
+  six plugin sites despite the crate's own helper, alloy's public edit panics
+  on an unknown id and a text with no runs panics by design, sqlite's hooks
+  panic after the open answered, and lock poisoning is handled two ways;
+  validate and throw or return, and recover from poisoning everywhere.
 - **[OS reduce-motion preference is ignored](backlog/reduce-motion-preference.md)** [2026-09-02]
   The components' built-in motion is gated on policy.motion, but nothing reads
   the OS "reduce motion" accessibility setting, so users who asked their
@@ -1009,6 +1093,17 @@ Shaped, not started.
   answered 8-25 frames, never the ~120 presented), while SurfaceFlinger's
   latency history held all of them; only the frozen-clock window_frames path
   was reliable.
+- **[Add structuredClone](backlog/structured-clone.md)** [2026-12-19]
+  flux has no structuredClone, so an app has no deep copy that keeps Date,
+  Map, Set, RegExp, typed arrays and cycles; add the standard function for the
+  types the structured clone algorithm defines that exist in flux, throwing
+  DataCloneError for the rest.
+- **[Style and CI baseline - ASCII, named literals, no bare unwraps, clippy clean, ktx2 tests in CI](backlog/style-and-ci-baseline.md)** [2026-12-19]
+  forge and flux carry em-dashes, alloy, forge and flux carry unnamed tuning
+  literals, flux has 40 bare unwraps, alloy runs with 232 clippy warnings and
+  forge with 17 so a real warning is invisible, and CI never runs forge's
+  compressed-texture tests; bring the crates to the written rules and make CI
+  hold them there.
 - **[Make a test's window size land reliably](backlog/test-window-size-flaky.md)** [2026-11-04]
   An app test with { size } sometimes mounts at the run's window (1280x720)
   instead of the size it set; seen twice in CI on "a size alone keeps scale
@@ -1099,6 +1194,13 @@ Shaped, not started.
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
   the app on every file, and the client thrashes reloading half-written data;
   the watch should settle a burst instead of chasing it.
+- **[Web Crypto beyond digest - randomness, UUIDs and ECDSA P-256](backlog/web-crypto.md)** [2026-12-19]
+  flux's crypto has subtle.digest only, so an app has no unpredictable
+  randomness, no standard unique id, and no way to hold a signing key; add
+  getRandomValues, randomUUID and ECDSA P-256 generateKey, exportKey,
+  importKey, sign and verify over ring, which the tree already links, so an
+  app can sign proof-of-possession (DPoP) headers for authenticated remote
+  connections.
 - **[Nothing builds the website in CI](backlog/website-build-in-ci.md)** [2026-08-19]
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
@@ -3866,6 +3968,11 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   frame - one panel holds the refresh everywhere (TV 3 to 13 ms GPU per
   frame), four panels drop the tablet and the TV to 22 fps with hundreds of
   missed presents.
+- **[Backlog triage of 2026-12-19 - gates, lanes, device queues and open decisions](notes/backlog-triage.md)** [2026-12-19]
+  Every backlog item of 2026-12-19 classified as ready, decide, investigate,
+  verify or parked, with its lane, the devices it needs and its size; the
+  questions that block the decide items; the first wave of device-free items
+  for parallel agents.
 - **[The cadence hold under a lowered capacity, measured](notes/cadence-hold-capacity.md)** [2026-11-05]
   What the second cadence-hold controller was measured against on the SM-T500,
   the Pixel 7, the 50 Hz TV box and the desktop - the held readings are honest
@@ -4044,6 +4151,12 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   Offscreen MSAA exists for one case - gradient emoji drawn through the svg
   path into a snapshot boundary - so that case is the regression test for any
   sample-count change, not a corner case.
+- **[Parallel lanes in worktrees without recompiling the workspace](notes/parallel-worktrees.md)** [2026-12-19]
+  How to build and test in several git worktrees at once with the main
+  checkout's warm cargo cache - copy target/ by reflink, then run every build
+  command in a user namespace that binds the worktree over the main checkout's
+  path, with the vendor submodules bound in; recorded from a run of four
+  parallel items on 2026-12-09.
 - **[Per-view draw list measurements and traps](notes/per-view-draw-lists.md)** [2026-11-07]
   What building per-view draw lists established on the 30,703-record board
   (Adreno 610 tablet) - the baseline, the cost of the rebuild point and its
