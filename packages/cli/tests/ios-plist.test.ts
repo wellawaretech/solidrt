@@ -1,9 +1,11 @@
-// The iOS Player's identity, its build version and its Info.plist template
-// (src/ios/plist.ts): a Player at a release version is the published one,
-// any other the dev Player at the placeholder version; the build version is
-// read from vtool's report; every template field is filled or refused.
+// The iOS bundles' pure half (src/ios/plist.ts): the Player's identity (a
+// Player at a release version is the published one, any other the dev Player
+// at the placeholder version), the build version read from vtool's report,
+// the Player's template filled or refused, and a packed app's Info.plist:
+// the id and version rules, the purpose strings its `uses` need, and the
+// property list it is written as.
 import { test, expect } from "flux:test"
-import { fillTemplate, parseBuildVersion, playerBundle } from "../src/ios/plist.ts"
+import { appInfo, bundleIdError, bundleVersionError, fillTemplate, parseBuildVersion, playerBundle, plistXml } from "../src/ios/plist.ts"
 
 test("a Player at a release version is the published one", () => {
   expect(playerBundle("1.2.3")).toEqual({ bundleId: "com.solidrt.player", name: "Player", version: "1.2.3" })
@@ -42,4 +44,55 @@ test("every field is filled in", () => {
 
 test("a field without a value is refused", () => {
   expect(() => fillTemplate("<string>@NAME@</string>", {})).toThrow("@NAME@ has no value")
+})
+
+test("an app id iOS allows passes, one with an underscore is refused with the reason", () => {
+  expect(bundleIdError("com.example.my-app")).toBe(null)
+  expect(bundleIdError("com.example.my_app")).toContain("it has an underscore")
+  expect(bundleIdError("app")).toContain("not a valid iOS bundle identifier")
+  expect(bundleIdError("com..example")).toContain("not a valid iOS bundle identifier")
+})
+
+test("a bundle version is one to three dotted whole numbers", () => {
+  expect(bundleVersionError("1")).toBe(null)
+  expect(bundleVersionError("1.2.3")).toBe(null)
+  expect(bundleVersionError("1.2.3.4")).toContain("one to three dotted whole numbers")
+  expect(bundleVersionError("1.0.0-beta")).toContain('"1.0.0-beta"')
+})
+
+let app = {
+  appId: "com.example.app",
+  displayName: "Example & Co",
+  version: "1.2.0",
+  executable: "solidrt",
+  minos: "17.0",
+  platform: "iPhoneSimulator",
+  uses: ["camera", "internet", "wake"],
+  extra: {},
+}
+
+test("an app's Info.plist carries its identity and the purpose strings its uses need", () => {
+  let info = appInfo(app)
+  expect(info.CFBundleIdentifier).toBe("com.example.app")
+  expect(info.CFBundleDisplayName).toBe("Example & Co")
+  expect(info.CFBundleShortVersionString).toBe("1.2.0")
+  expect(info.MinimumOSVersion).toBe("17.0")
+  expect(info.NSCameraUsageDescription).toBe("Example & Co uses the camera.")
+  expect(info.NSMicrophoneUsageDescription).toBe(undefined)
+})
+
+test("the asset catalog's keys join the Info.plist", () => {
+  let icons = { CFBundleIcons: { CFBundlePrimaryIcon: { CFBundleIconName: "AppIcon" } } }
+  expect(appInfo({ ...app, extra: icons }).CFBundleIcons).toEqual(icons.CFBundleIcons)
+})
+
+test("a property list is written as Apple's XML, escaped", () => {
+  let xml = plistXml({ Name: "A & B", Count: 2, On: true, List: ["x"], Empty: {} })
+  expect(xml).toContain("<key>Name</key>\n  <string>A &amp; B</string>")
+  expect(xml).toContain("<key>Count</key>\n  <integer>2</integer>")
+  expect(xml).toContain("<key>On</key>\n  <true/>")
+  expect(xml).toContain("<key>List</key>\n  <array>\n    <string>x</string>\n  </array>")
+  expect(xml).toContain("<key>Empty</key>\n  <dict>\n  </dict>")
+  expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true)
+  expect(() => plistXml({ Ratio: 0.5 })).toThrow("whole numbers only")
 })

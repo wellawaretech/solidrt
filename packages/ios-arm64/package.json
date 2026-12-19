@@ -6,6 +6,7 @@
   "description": "SolidRT platform package for iOS arm64 devices (preview)",
   "files": [
     "solidrt-go",
+    "solidrt",
     "libEGL.framework",
     "libGLESv2.framework",
     "LICENSE",

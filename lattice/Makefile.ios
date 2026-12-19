@@ -70,8 +70,9 @@ IOS_DEV_SERVER ?= 127.0.0.1:$(DEV_PORT)
 IOS_LOG ?= $(IOS_DIST)/client.log
 
 # The platform packages (ios-dist), one per SDK as one per Android ABI: the
-# player executable and ANGLE's frameworks, unsigned. The runtime
-# executable is not packaged until sol packs for iOS.
+# player executable (what `sol run --ios` installs), the runtime executable
+# (the runner `sol pack --ios` lays the app beside) and ANGLE's frameworks,
+# unsigned.
 PKG_IOS_device    = $(CURDIR)/../packages/ios-arm64
 PKG_IOS_simulator = $(CURDIR)/../packages/ios-arm64-sim
 PKG_IOS           = $(PKG_IOS_$(IOS_SDK))
@@ -146,11 +147,11 @@ ios-dist:
 # The package of IOS_SDK. The frameworks are always the fetched ones:
 # IOS_ANGLE_DIR is for a bundle made by hand, not for a package.
 ios-dist-sdk: $(PLAYER_JS) $(BSOD_JS) angle-ios
-	$(RUNTIME_MAKE) ios-client
-	rm -rf $(PKG_IOS)/solidrt-go $(addprefix $(PKG_IOS)/,$(IOS_FRAMEWORKS))
-	cp $(IOS_DIST)/solidrt-go $(PKG_IOS)/
+	$(RUNTIME_MAKE) ios-client ios-runtime
+	rm -rf $(PKG_IOS)/solidrt-go $(PKG_IOS)/solidrt $(addprefix $(PKG_IOS)/,$(IOS_FRAMEWORKS))
+	cp $(IOS_DIST)/solidrt-go $(IOS_DIST)/solidrt $(PKG_IOS)/
 	@for framework in $(IOS_FRAMEWORKS); do \
 	  cp -R $(IOS_ANGLE_DIST)/$(IOS_SDK)/$$framework $(PKG_IOS)/ || exit 1; \
 	done
 	$(call stage-notices,$(IOS_TARGET),$(PKG_IOS))
-	@echo "Staged the $(IOS_SDK) player and frameworks into $(PKG_IOS)/"
+	@echo "Staged the $(IOS_SDK) player, runtime and frameworks into $(PKG_IOS)/"

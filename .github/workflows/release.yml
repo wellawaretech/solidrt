@@ -298,7 +298,7 @@ jobs:
             packages/darwin-arm64/THIRD-PARTY-NOTICES.txt
 
   # The iOS preview packages (okf/backlog/ios-target.md), one per SDK: the
-  # player and ANGLE's frameworks, unsigned (an app developer signs with
+  # player, the runtime and ANGLE's frameworks, unsigned (an app developer signs with
   # their own team). A job of its own beside build-macos, so the two run at
   # the same time; a release asks for a second Mac runner, which CI does not.
   build-ios:
@@ -358,6 +358,7 @@ jobs:
           name: ios-arm64
           path: |
             packages/ios-arm64/solidrt-go
+            packages/ios-arm64/solidrt
             packages/ios-arm64/libEGL.framework
             packages/ios-arm64/libGLESv2.framework
             packages/ios-arm64/THIRD-PARTY-NOTICES.txt
@@ -368,6 +369,7 @@ jobs:
           name: ios-arm64-sim
           path: |
             packages/ios-arm64-sim/solidrt-go
+            packages/ios-arm64-sim/solidrt
             packages/ios-arm64-sim/libEGL.framework
             packages/ios-arm64-sim/libGLESv2.framework
             packages/ios-arm64-sim/THIRD-PARTY-NOTICES.txt

@@ -14,7 +14,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { IOS_SIM_PKG, resolveIosSimPlayer, type IosPlayer } from "../lib/artifacts"
+import { IOS_SIM_PKG, resolveIosSim, type IosBinary, type IosExecutable } from "../lib/artifacts"
 import { addPackages } from "../lib/android-targets"
 import { values } from "../lib/args"
 import { fail } from "../lib/fail"
@@ -22,7 +22,7 @@ import { resolveMode } from "../lib/mode"
 import { confirm } from "../lib/prompt"
 import { confirmed, liveRecords, sameKey } from "../lib/registry"
 import { runQuiet } from "../lib/util"
-import { makeSimulatorApp } from "./bundle"
+import { makeSimulatorApp, playerContents } from "./bundle"
 import { playerBundle } from "./plist"
 
 /** What the server needs to launch and stop the Player: the simulator's UDID and the Player's bundle id. */
@@ -35,11 +35,12 @@ export async function prepareSimulator(): Promise<IosLaunch> {
   if (process.platform !== "darwin") fail("--ios needs a Mac with Xcode: the iOS simulator runs only there")
   await refuseRunningServer()
   let simulator = pickSimulator(await bootedSimulators())
-  let player = await requirePlayer()
+  let player = await requireSimulatorTarget("solidrt-go")
   let bundle = playerBundle(player.version)
   let dir = mkdtempSync(join(tmpdir(), "sol-ios-"))
   try {
-    let app = await makeSimulatorApp(player, bundle, dir)
+    let app = join(dir, "Player.app")
+    await makeSimulatorApp(app, player, playerContents(bundle))
     console.log(`[cli] Installing ${bundle.bundleId} on ${simulator.name} (${simulator.runtime})`)
     let install = await runQuiet(["xcrun", "simctl", "install", simulator.udid, app], dir)
     if (install.code !== 0) fail(`Could not install the Player on ${simulator.name}:\n${install.output.trim()}`)
@@ -101,20 +102,26 @@ function pickSimulator(booted: Simulator[]): Simulator {
   return booted[0]!
 }
 
-// The Player the project targets. A project without the target is asked to
-// add it (a script takes the default, yes); without a project there is
-// nothing to add it to.
-async function requirePlayer(): Promise<IosPlayer> {
-  let player = resolveIosSimPlayer()
-  if (player) return player
+// What each executable is, in messages.
+const EXECUTABLE_ROLES: Record<IosBinary, string> = { "solidrt-go": "Player", solidrt: "runtime" }
+
+/**
+ * The executable `name` of the project's simulator target (the Player for
+ * `sol run --ios`, the runtime for `sol pack --ios`). A project without the
+ * target is asked to add it (a script takes the default, yes); without a
+ * project there is nothing to add it to.
+ */
+export async function requireSimulatorTarget(name: IosBinary): Promise<IosExecutable> {
+  let found = resolveIosSim(name)
+  if (found) return found
   if (!existsSync("package.json")) {
     fail(`No iOS simulator target installed; add one to a project with bun add -d ${IOS_SIM_PKG}`)
   }
-  if (!(await confirm(`Add ${IOS_SIM_PKG}, the Player for the iOS simulator?`))) {
+  if (!(await confirm(`Add ${IOS_SIM_PKG}, the iOS simulator target?`))) {
     fail(`No iOS simulator target installed; add it with bun add -d ${IOS_SIM_PKG}`)
   }
   await addPackages([IOS_SIM_PKG], process.cwd())
-  player = resolveIosSimPlayer()
-  if (!player) fail(`${IOS_SIM_PKG} is installed but holds no Player for the simulator`)
-  return player
+  found = resolveIosSim(name)
+  if (!found) fail(`${IOS_SIM_PKG} is installed but holds no ${EXECUTABLE_ROLES[name]} for the simulator (${name})`)
+  return found
 }

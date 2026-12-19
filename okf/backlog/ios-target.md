@@ -57,9 +57,8 @@ it is the maintainer's own.
 2. The pump's wait and the pacer (Open), together: the CADisplayLink they
    may share is also the display vsync source of step 7.
 3. The facilities (step 7).
-4. The pack (step 8). Its first stage, the simulator, needs nothing above
-   and can run beside them; the device stage shares its signing with
-   `sol run --ios` on a device.
+4. The pack (step 8). Its first stage, the simulator, is done; the device
+   stage shares its signing with `sol run --ios` on a device.
 
 ## Decision: iOS 17.0 as the minimum
 
@@ -217,9 +216,8 @@ Done for the simulator; see Findings.
   app developer signs with their own team when they pack. Secrets are
   needed only to sign a dev player we publish ourselves (TestFlight), on
   push or release only.
-- The runtime executable (`solidrt`) is not packaged: it has never been
-  built for iOS. Packaging it and how it starts inside a bundle are
-  step 8.
+- The runtime executable (`solidrt`) is packaged beside the player since
+  step 8, stage 1: the runner `sol pack --ios` lays the app beside.
 - `sol run --ios`, the first consumer of the simulator package, done
   2026-12-19: the project's `@solidrt/ios-arm64-sim` dev dependency
   (added after asking, as the Android targets are), or a checkout's
@@ -348,8 +346,8 @@ do not disturb it. To check in stage 1: that `current_exe()` names the
 executable inside the bundle, and that a read-only bundle is fine (assets
 are read, never written; storage is the container's, by the app id).
 
-**Stage 1: the simulator, signed ad hoc.** Needs no Apple account, so it
-runs on the Mac mini end to end.
+**Stage 1: the simulator, signed ad hoc.** Done 2026-12-19 (see
+Findings). Needs no Apple account, so it runs on the Mac mini end to end.
 
 - The runner ships. `ios-dist-sdk` also builds `ios-runtime` and copies
   `solidrt` into `packages/ios-arm64{,-sim}/` beside `solidrt-go`; the
@@ -370,7 +368,8 @@ runs on the Mac mini end to end.
   `version`. `uses` writes the iOS column of the table in `pack/docs.md`:
   the camera and microphone purpose strings, from the display name
   ("<displayName> uses the camera."); `wake` and `alarm` say "later" and
-  are noted, as there.
+  are noted, as there (only when the app turns one on: `wake` is on by
+  default).
 - The icon: `assets/icon.png`, the Android convention, compiled by
   `actool` into `Assets.car` from a one-size `AppIcon` set, and its
   partial plist merged. Without one, the system's blank icon and a note.
@@ -762,3 +761,30 @@ launching it again. The figures are functional reads of a debug build.
     an event push) can wait on the same mutex while the main thread is in
     the DID watch, bounded the same way, and harmless.
 
+### Step 8, stage 1, 2026-12-19 (`sol pack --ios --simulator`, iPhone 17 simulator, iOS 27)
+
+A debug runner (`make -C runtime ios-runtime IOS_SDK=simulator
+PROFILE=debug`) and a probe project: an asset, a counter in storage, the
+camera in `uses`, `assets/icon.png`.
+
+- No Rust change: the runner compiles for the simulator as it is, and the
+  stock entry boots the pack folder beside it in the bundle
+  (`load_adjacent_folder`). The storage folder is the app's own
+  (`.../SolidRT/com.example.iosprobe/data`), the asset reads from the
+  bundle, and the counter went 1, 2, 3 over three launches.
+- The bundle holds the runner, the pack folder, `Frameworks/`,
+  `Assets.car` with actool's icon files, `Info.plist` and
+  `_CodeSignature`; the camera purpose string and actool's
+  `CFBundleIcons` keys are in the plist, `MinimumOSVersion` 17.0 from the
+  runner's `minos`. The home screen shows the compiled icon, beside
+  Player.dev.
+- A fresh clone's runtime build needs `make player-bundle` first: the
+  runtime crate embeds the player bundles (`runtime/build.rs`), even for
+  the runtime binary. `ios-dist-sdk` has them as prerequisites, so only a
+  direct `make -C runtime ios-runtime` meets it.
+- The runner warns `Cannot listen for links` at start: the link facility's
+  desktop branch on iOS (step 7).
+- The device-SDK runtime, the release-opt build and the `ios-dist-sdk`
+  staging of both executables are not run here (the Mac mini's disk);
+  `make -n` shows the goal's commands, and CI's `macos` job runs the
+  simulator's on the next push.

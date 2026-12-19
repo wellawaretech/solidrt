@@ -6,6 +6,7 @@
   "description": "SolidRT platform package for the iOS simulator on Apple Silicon (preview)",
   "files": [
     "solidrt-go",
+    "solidrt",
     "libEGL.framework",
     "libGLESv2.framework",
     "LICENSE",

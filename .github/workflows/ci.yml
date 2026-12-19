@@ -422,19 +422,22 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/scaffold-runtime
 
-      # iOS (okf/backlog/ios-target.md), per SDK: the platform package as
-      # the release stages it (ios-dist-sdk, the goal ios-dist runs per SDK:
-      # the player, ANGLE's frameworks and the notices), then the app bundle
-      # a developer makes from the same build. A debug build in the
-      # checkout's target dir, where the cache looks; the release builds the
-      # packages at release-opt (release.yml, build-ios).
+      # iOS (okf/backlog/ios-target.md), per SDK: the simulator's platform
+      # package as the release stages it (ios-dist-sdk, the goal ios-dist
+      # runs per SDK: the player, the runtime, ANGLE's frameworks and the
+      # notices), then the app bundle a developer makes from the same build.
+      # The device builds the player and its bundle only: its runtime is the
+      # same code for another SDK, and a second full compile on the scarce
+      # runner buys little. Debug builds in the checkout's target dir, where
+      # the cache looks; the release builds the packages at release-opt
+      # (release.yml, build-ios).
       - name: Build the iOS package and app bundle, simulator
         if: ${{ !cancelled() }}
-        run: make -C lattice ios-dist-sdk ios-app IOS_SDK=simulator PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
+        run: make -C lattice ios-dist-sdk ios-app IOS_SDK=simulator PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios" RUNTIME_TARGET_DIR="$GITHUB_WORKSPACE/target/ios-runtime"
 
-      - name: Build the iOS package and app bundle, device
+      - name: Build the iOS app bundle, device
         if: ${{ !cancelled() }}
-        run: make -C lattice ios-dist-sdk ios-app IOS_SDK=device PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
+        run: make -C lattice ios-app IOS_SDK=device PROFILE=debug GO_TARGET_DIR="$GITHUB_WORKSPACE/target/ios"
 
   types:
     runs-on: ubuntu-24.04

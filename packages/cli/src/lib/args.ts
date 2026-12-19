@@ -65,6 +65,7 @@ const OPTIONS = {
     port: { type: "string" },
     device: { type: "string" },
     ios: { type: "boolean", default: false },
+    simulator: { type: "boolean", default: false },
     env: { type: "string", multiple: true },
     install: { type: "boolean" },
     restart: { type: "boolean", default: false },
@@ -233,8 +234,8 @@ export function validateArgs() {
   if (values.force && command !== "android") {
     usage("sol android --force  (--force is only valid with the android command)")
   }
-  if ([values.folder, values.app, values.apk].filter(Boolean).length > 1) {
-    usage("sol pack --folder|--app|--apk  (--folder, --app and --apk exclude each other)")
+  if ([values.folder, values.app, values.apk, command === "pack" && values.ios].filter(Boolean).length > 1) {
+    usage("sol pack --folder|--app|--apk|--ios  (--folder, --app, --apk and --ios exclude each other)")
   }
   // --install is the android command's APK install step.
   if (values.install && command !== "android") {
@@ -242,12 +243,16 @@ export function validateArgs() {
   }
   // --ios runs the Player in a booted iOS simulator in place of the local
   // client (ios/simulator.ts), so the desktop client's flags have nothing
-  // to act on.
-  if (values.ios && command !== "run") {
-    usage("sol run --ios  (--ios is only valid with the run command)")
+  // to act on; with pack it packs an iOS app (--simulator: for the
+  // simulator).
+  if (values.ios && command !== "run" && command !== "pack") {
+    usage("sol <run|pack> --ios  (--ios is only valid with the run and pack commands)")
   }
-  if (values.ios && (values.size || values["data-root"] || values.client)) {
+  if (command === "run" && values.ios && (values.size || values["data-root"] || values.client)) {
     usage("sol run --ios  (--size, --data-root and --client are for the desktop client)")
+  }
+  if (values.simulator && !(command === "pack" && values.ios)) {
+    usage("sol pack --ios --simulator  (--simulator is only valid with pack --ios)")
   }
   // --device picks the adb device `android` installs on, or the booted
   // simulator `run --ios` installs on.

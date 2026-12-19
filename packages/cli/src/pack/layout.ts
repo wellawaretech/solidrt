@@ -105,6 +105,16 @@ export function writePackFolder(outDir: string, runnerPath: string, bytecode: Bu
   for (let lib of glLibs) {
     cpSync(lib.path, join(outDir, lib.name), { dereference: true })
   }
+  writePackFiles(outDir, bytecode, folder)
+}
+
+/**
+ * The pack's own files (manifest, bundle, assets/, the build outputs) into
+ * `outDir`, which holds none of them yet: the folder beside a desktop
+ * runner, or the inside of an iOS app bundle beside its runner
+ * (ios/bundle.ts).
+ */
+export function writePackFiles(outDir: string, bytecode: Buffer, folder: PackFolder) {
   writeFileSync(join(outDir, "bundle.fluxbc"), bytecode)
   writeFileSync(join(outDir, "manifest.json"), folder.manifest)
   for (let { from, to } of folder.copies) {

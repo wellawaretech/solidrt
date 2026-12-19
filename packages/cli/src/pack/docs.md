@@ -33,6 +33,20 @@ it; in a checkout, `make android-runtime` stages it, and a target with no
 runner staged is skipped with a note. `sol android --apk` packs and
 installs in one step.
 
+`--ios --simulator` writes an iOS app bundle for the simulator, as
+`dist/<name>.app`, on a Mac with Xcode (a preview). The base is the runner
+of the project's `@solidrt/ios-arm64-sim` dev dependency; a project
+without it is asked to add it. The pack folder goes into the bundle next
+to the runner, which boots it, with no player and no dev server. The
+bundle identifier is `appId`, which iOS allows only letters, digits,
+hyphens and periods in: an `appId` with an underscore is refused. The
+version is the package `version`, one to three dotted numbers.
+`assets/icon.png` becomes the app icon, scaled to 1024 x 1024 and
+compiled into an asset catalog. The bundle is signed ad hoc, which the
+simulator accepts. Install it with `xcrun simctl install booted
+dist/<name>.app`. A pack for a device needs the signature of your Apple
+team, and is not available yet.
+
 Set a stable `appId` in the `solidrt` key of package.json before
 distributing (it keys the app's storage folder); `pack` warns while it is
 defaulted from the package name.
@@ -130,8 +144,10 @@ runtime removes a dropped name from `Flux.capabilities`, so the app sees
 the same list on all platforms. A dropped name also does not get to
 `Flux.permission`: a read of it throws a `TypeError`.
 
-Only the Android packer is available now. The other columns show what each
-packer will declare when it is available.
+The Android packer and the iOS packer (for the simulator) are available
+now. The other columns show what each packer will declare when it is
+available. On iOS, the camera and microphone purpose strings name the app:
+"<displayName> uses the camera."
 
 | Name | Android | iOS and macOS | Windows (MSIX) | Flatpak | Snap |
 |---|---|---|---|---|---|

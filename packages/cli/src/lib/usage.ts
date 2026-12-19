@@ -43,7 +43,7 @@ Commands:
   test [file]            Run the tests: every tests/*.test.ts under the current folder,
                          or under the given one, or the one given file
   render [file]          Replay a script (optional) and render frames for video generation
-  pack [file]            Bundle + compile to a standalone executable
+  pack [file]            Bundle + compile to a standalone executable (--apk, --ios: an Android or iOS app)
   mcp                    MCP server (stdio) exposing the running dev server to coding agents
 
 Global options:
@@ -152,6 +152,9 @@ pack options:
                          (dist/<name>-<abi>.apk; id, label, icon, version, payload; no Android SDK
                          needed; base: the target's runner APK; the first time, a picker asks
                          which targets the project adds)
+      --ios --simulator  Write the app as an iOS app bundle for the simulator (dist/<name>.app; on a
+                         Mac; id, name, version, icon, payload; signed ad hoc; base: the runner of
+                         the project's @solidrt/ios-arm64-sim target, added first where missing)
   -f, --flux             Pack for the bare Flux runtime instead of SolidRT (entry must be .ts|.js)
   -m, --minify           Minify the output
   -o, --output <name>    Output filename (default: dist/<appId last segment>)

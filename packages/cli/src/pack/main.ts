@@ -7,13 +7,16 @@ import { ANDROID_APP_ID, ANDROID_APP_ID_HINT, loadAppIdentity, loadProject, type
 import { resolveMode, type Mode } from "../lib/mode"
 import { resolveUses, type Use } from "../lib/uses"
 import { packApp, packFlux, packSolid } from "./trailer"
-import { buildPackFolder, writePackFolder } from "./layout"
+import { buildPackFolder, writePackFiles, writePackFolder } from "./layout"
 import { patchApk } from "./android/apk"
 import { isPng } from "./android/icon"
 import { requireBinary } from "../lib/util"
 import { resolveRunnerApk, ANDROID_PKG_MAP, DEFAULT_ANDROID_ABI } from "../lib/artifacts"
 import { ensureTargets } from "../lib/android-targets"
-import { existsSync, readFileSync } from "node:fs"
+import { IOS_SIM_PLATFORM, makeSimulatorApp } from "../ios/bundle"
+import { appInfo, bundleIdError, bundleVersionError, plistXml } from "../ios/plist"
+import { requireSimulatorTarget } from "../ios/simulator"
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 // Where an unconfigured APK starts on Android's update ordering.
@@ -222,10 +225,76 @@ export async function packApks(): Promise<Map<string, string>> {
   return written
 }
 
+// The `uses` names whose iOS half comes later (the iOS column of the table
+// in pack/docs.md): nothing in the bundle carries them yet. Noted only when
+// the app turns one on itself: `wake` is on by default, and every pack
+// would say so.
+const IOS_LATER_USES = ["wake", "alarm"]
+
+// --ios --simulator lays the app into the simulator runner's bundle: the
+// pack folder beside the runner, where the stock entry finds it, the
+// identity in Info.plist, the icon compiled into an asset catalog, signed
+// ad hoc (ios/bundle.ts). A device pack, signed with the developer's team,
+// is the next stage (okf/backlog/ios-target.md, step 8). Writes
+// dist/<name>.app, replacing an app bundle there.
+async function packIos() {
+  if (process.platform !== "darwin") fail("sol pack --ios needs a Mac with Xcode: the bundle is signed and its icon compiled with Xcode's tools")
+  if (!values.simulator) fail("sol pack --ios packs for the simulator for now: pass --simulator (a device pack needs your Apple team's signature, which is not there yet)")
+  let { mode, identity, distRoot, baseName } = packTarget()
+  let idError = bundleIdError(identity.appId)
+  if (idError) fail(idError)
+  let project = loadProject(mode.projectDir)
+  let version = project?.version ?? DEFAULT_VERSION_NAME
+  let versionError = bundleVersionError(version)
+  if (versionError) fail(versionError)
+  let outfile = values.output ?? join(distRoot, `${baseName}.app`)
+  if (!outfile.endsWith(".app")) fail(`--output ${outfile}: an iOS app bundle's name ends in .app`)
+  if (existsSync(outfile) && !existsSync(join(outfile, "Info.plist"))) fail(`${resolve(outfile)} exists and is not an app bundle; choose another --output`)
+  let { bytecode, folder, needed } = await buildApp(mode)
+  if (needed) fail(`The app imports ${needed}, which only the project's runtime has, and no project runtime is built for iOS yet`)
+  let runner = await requireSimulatorTarget("solidrt")
+  let config = project?.config ?? {}
+  let uses = resolveUses(config)
+  let icon = resolveLauncherIcon(project)
+  console.log(`>> runner: ${runner.binary}`)
+  console.log(`>> icon: ${icon ? "from project" : "none (the system's blank icon)"}`)
+  let later = uses.filter((name) => IOS_LATER_USES.includes(name) && config.uses?.[name] === true)
+  if (later.length) console.log(`>> note: ${later.join(", ")} not declared on iOS yet; the app runs without`)
+
+  // Made beside the output and moved into place, so a failed pack leaves
+  // the bundle that was there.
+  let building = `${outfile}.building`
+  rmSync(building, { recursive: true, force: true })
+  try {
+    await makeSimulatorApp(building, runner, {
+      info: (minos, iconKeys) =>
+        plistXml(
+          appInfo({
+            appId: identity.appId,
+            displayName: identity.displayName,
+            version,
+            executable: basename(runner.binary),
+            minos,
+            platform: IOS_SIM_PLATFORM,
+            uses,
+            extra: iconKeys,
+          }),
+        ),
+      files: (app) => writePackFiles(app, bytecode, folder),
+      icon,
+    })
+    rmSync(outfile, { recursive: true, force: true })
+    renameSync(building, outfile)
+  } finally {
+    rmSync(building, { recursive: true, force: true })
+  }
+  console.log(`>> wrote ${resolve(outfile)} (install it with xcrun simctl install booted ${outfile})`)
+}
+
 export async function main() {
   if (values.flux) {
-    if (values.folder || values.app || values.apk) {
-      console.error("--folder, --app and --apk are for app packs; flux scripts have no folder, .solapp or APK output")
+    if (values.folder || values.app || values.apk || values.ios) {
+      console.error("--folder, --app, --apk and --ios are for app packs; flux scripts have no folder, .solapp, APK or iOS output")
       process.exit(1)
     }
     let outfile = exeName(values.output ?? join(dirname(resolve(source!)), "dist", basename(source!).replace(/\.[jt]s$/, "")))
@@ -242,6 +311,11 @@ export async function main() {
 
   if (values.apk) {
     await packApks()
+    process.exit()
+  }
+
+  if (values.ios) {
+    await packIos()
     process.exit()
   }
 
