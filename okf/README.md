@@ -8,6 +8,7 @@ directory rots. Things change state by `git mv`.
 ideas.md      one line per idea. no ceremony.
 tiny.md       one line per chore, by area. no ceremony.
 backlog/      shaped, not started
+horizon/      directions: a project's size, and whether we want it is open
 plans/        decided and being worked on now
 done/         finished, kept
 design/       the architecture of an area and the decisions behind it - one
@@ -36,7 +37,17 @@ own.
 
 **backlog/** - shaped means you can state the problem, what done looks like,
 and roughly what it involves. Agreement that something should happen is backlog,
-not a plan.
+not a plan. Backlog is the pool that waves of work draw from, so everything in
+it is wanted and bounded.
+
+**horizon/** - a direction, not an item: a new platform or target, a new
+backend, a new product surface, a subsystem the size of a project. What makes
+it a direction is that the question is still "do we want this", not "how do we
+build it". A direction holds the case for and against, the rough cost, the
+prior art, and what would make it worth doing. Only the maintainer moves one
+out: to `plans/` or split into `backlog/` items when it is wanted, or to
+`done/` with the reason when it is not, so that nobody proposes it again.
+Work never draws from here.
 
 **plans/** - decided and being worked on now. Not capped, but the rule that
 keeps this folder honest is: a plan nobody is working on goes back to

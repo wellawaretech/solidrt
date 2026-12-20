@@ -272,15 +272,11 @@ Shaped, not started.
   already runs, so every contact hardens to the one tap, and scale the normal
   bias with the texel as Unity does.
 - **[Adaptive present-fence depth](backlog/adaptive-present-fence-depth.md)** [2026-07-27]
-  Fallback design if unconditional two-deep present fencing ever shows up as
-  desktop drag latency - allow the second in-flight frame only when observed
-  fence waits show the GPU is over budget.
-- **[Android Auto parked games](backlog/android-auto-parked-games.md)** [2026-09-27]
-  Since Android 15, Android Auto runs a parked game as an ordinary activity on
-  the car display, drawing its own UI, so a solidrt game can reach car screens
-  on the renderer it already has; what is missing is a per-app manifest opt-in
-  through sol pack, a Play upload path, and a verification pass on the Desktop
-  Head Unit for the second display, the density change and the driving block.
+  Measure first: whether present-fence depth 2 ever starts a draw later than
+  depth 1 on a desktop outside a GPU-bound load, read from the raster wait at
+  both depths on Linux and, after angle-present-fence-pacing, on Windows; if a
+  case matters, the answer is a frame-queue knob with an observable, never an
+  adaptive gate.
 - **[A reload while casting can leave the Android engine stuck in teardown](backlog/android-caster-reload-teardown.md)** [2026-11-14]
   Once on the Pixel 7, a dev reload of an app that was casting its window live
   left the old engine stuck in its teardown, the swap never building a frame
@@ -352,11 +348,11 @@ Shaped, not started.
   logo, without the app's name, on every packed app) plus the bundle,
   32/64-bit and 16 KB rules the AAB work has to meet.
 - **[Present-fence pacing on ANGLE (never-blocking waits)](backlog/angle-present-fence-pacing.md)** [2026-08-04]
-  ANGLE/D3D11's glClientWaitSync returns immediately instead of blocking, so
-  depth-capped present pacing degrades to check-and-proceed there; a
-  GetSynciv-spin fallback would restore blocking pacing if Windows drag
-  latency ever shows a real problem. macOS (ANGLE-Metal) fence behavior
-  unmeasured; its swap is known not to block.
+  ANGLE over D3D11's glClientWaitSync returns at once, so the present depth
+  cap does not hold on Windows, the window tap's waited readback drops frames
+  and the slicing wait busy-spins; one bounded fence-wait helper (the blocking
+  wait, then a status poll up to the deadline) used at all four fence sites
+  fixes them, with the macOS answer recorded.
 - **[Read the texture-fill and prescaled mask-blur changes on every device](backlog/anvil-texture-and-mask-blur-reads.md)** [2026-12-09]
   Two anvil changes of 2026-12-09 (5b6629a9, 15eaa3b0) run on every platform
   but were read on the Adreno 610 tablet only. Diff the reference set on the
@@ -495,11 +491,10 @@ Shaped, not started.
   demos". Renamed for now (one demo per package); a second demo in a package
   needs per-demo identity derived from the slug.
 - **[Desktop MSAA at 8x](backlog/desktop-msaa-8x.md)** [2026-08-27]
-  Edges are quantised to 4 coverage levels (4x MSAA on every rig
-  rasterization; anvil's path meshes have no analytic AA), which reads as
-  slight jaggies on thick diagonal strokes at 1x; desktop could run the
-  offscreen rig at 8x (one constant, already clamped to GL_MAX_SAMPLES) while
-  Android must stay at 4x. Parked 2026-08-27.
+  Measure first: whether 8x MSAA on a 1x desktop display is visibly better
+  than 4x for thick diagonal strokes and curves, and what it costs on an iGPU;
+  build an app knob with a scale-based default (8 below scale 2, 4 on tilers)
+  only if the look and the cost say so.
 - **[Widget-style desktop windows](backlog/desktop-widget-window.md)** [2026-10-19]
   An app cannot make its window transparent, undecorated or always on top, or
   mark a drag-to-move region, so a desktop widget (a character, a clock, a
@@ -549,11 +544,10 @@ Shaped, not started.
   policy out of forge, and which of the three candidate shapes pays for
   itself?
 - **["FFI write batching: batched creation, one-call drain, interned keys, command buffer"](backlog/ffi-write-batching.md)** [2026-08-05]
-  Every property write is one string-keyed FFI call (mount fans a props object
-  into per-prop calls; update bursts pay per-call overhead N times); four
-  stages reduce it - createNode with a props object, a one-call-per-flush
-  drain, interned prop ids with table dispatch, and a command buffer whose
-  props land in a shared buffer Rust reads directly.
+  Measure first: the share of property-write FFI crossings in JS time for
+  JS-driven motion on the TV and the tablet (about 9 percent on desktop);
+  build the one-call drain only if crossings exceed 20 percent of jsMs where
+  the frame turns JS-bound, otherwise close with the numbers.
 - **[File dialogs on an Android without a document picker](backlog/file-dialogs-no-picker-device.md)** [2026-10-15]
   On a device with no DocumentsUI (the TV) Flux.capabilities should omit
   "dialog" and a flux:dialog call should reject with a NotSupportedError;
@@ -640,24 +634,15 @@ Shaped, not started.
   before GPU work and when a device misbehaves, and device checks that catch a
   wrong picture, which today only someone looking at the device does.
 - **[More pipeline blend modes](backlog/gpu-pipeline-blend-modes.md)** [2026-07-29]
-  The blend vocabulary on createPipeline is "none", "add", "multiply" and
-  "alpha"; the rest of GL's fixed-function space (screen, subtract, min/max)
-  is unexposed, demand-driven.
-- **[Streaming GPU buffers sampled at frame time](backlog/gpu-stream-buffers.md)** [2026-08-19]
-  A no-publish-call shared-memory buffer - a persistent JS view the raster
-  thread samples during Frame handling - as the follow-on to the begin/end
-  write lease
+  The GPU pipeline's blend option becomes WebGPU's blend state (color and
+  alpha, each an operation with source and destination factors), which covers
+  screen, subtract, min, max and every fixed-function combination; the 3d
+  material keeps named modes under a type of its own, and the two "multiply"s
+  in core stop meaning different things.
 - **[Whole-system GPU attribution, per platform](backlog/gpu-system-attribution.md)** [2026-08-13]
   Answering "who else is burning the GPU" needs a different mechanism on every
   OS, so it wants a documented per-platform recipe or an sol doctor helper
   rather than an engine feature.
-- **[Damage rectangles declared by an app (feed 2) - no consumer yet](backlog/gpu-target-damage.md)** [2026-11-05]
-  A draw target re-renders only its damage rectangles (fed by culled draw
-  lists) and the window follows them; what is left is a core verb for a write
-  the core cannot derive, whose constraint is settled (the write itself says
-  it is covered) but which no consumer needs today - the proposal is to build
-  none until one of two named consumers exists, and the reasons each candidate
-  falls away are recorded here.
 - **[Animate gradient colors](backlog/gradient-color-transition.md)** [2026-09-27]
   A gradient-valued `color` never animates (the color lane reads a gradient as
   not animatable), so a lit fill snaps on a theme switch where a solid fill
@@ -801,10 +786,10 @@ Shaped, not started.
   chosen in the runtime crate's Cargo.toml with the stock set as default and
   the player carrying all of them, starting with wasm.
 - **[Move JSX compilation to the native Oxc compiler](backlog/native-jsx-compiler.md)** [2026-08-28]
-  Solid 2.0 ships @solidjs/compiler (native, ~30x faster than Babel) alongside
-  the Babel plugin, but it only lowers JSX, so adopting it means finding new
-  homes for TypeScript stripping and the binary/text import inlining that live
-  in our Babel pipeline.
+  Measure first: Babel's share of the dev server's save-to-reload rebuild on
+  three apps; under 200 ms and 25 percent closes the item, above it the lever
+  is a per-file transform cache, and the native compiler swap returns only if
+  one file alone stays over budget or the Babel plugin loses upstream support.
 - **[Never block on a thread you do not own - deadlocks, callbacks and shared workers](backlog/no-blocking-on-foreign-threads.md)** [2026-12-19]
   forge's subprocess output() deadlocks on a child that writes while it reads,
   one decode thread serves every streaming clip, the stats read takes the
@@ -934,13 +919,11 @@ Shaped, not started.
   of the style adapter into a special case at the top of apply_jsx, splitting
   it from its sibling insets.
 - **[Presentation feedback - calibrate and validate the refresh count](backlog/presentation-feedback.md)** [2026-09-21]
-  Where the frame signal is released at swap return the refresh count is
-  estimated from noisy instants against an anchor frozen after warm-up; every
-  platform reports per frame the refresh it was shown on, too late to decide
-  the count but in time to put the anchor on the true grid and to check the
-  count against the compositor's record. Tier 1 of okf/design/frame-timing.md;
-  the Android Choreographer half landed, the rest is built per platform when
-  its refresh-count reading asks for it.
+  The refresh count is estimated from swap-return instants against an anchor
+  frozen after warm-up; every platform reports the refresh a frame was shown
+  on, in time to put the anchor on the true grid and check the count against
+  the compositor; built per platform: Android's display present time, Wayland
+  wp_presentation over Smithay's wayland-client, Windows, macOS, X11 and iOS.
 - **[Production diagnostics surface](backlog/production-diagnostics-surface.md)** [2026-07-17]
   Layout counters are latched into Stats but only dev-client queries read
   them; wanted a production consumer so field bug reports carry the numbers.
@@ -964,10 +947,12 @@ Shaped, not started.
   version placeholders) plus post-build artifact checks before the
   irreversible npm publish.
 - **[Reload does not drain the raster queue](backlog/reload-drain-raster-queue.md)** [2026-07-27]
-  A client whose raster thread is backed up stays backed up through
-  load/reload, because the backlog lives in the raster command channel rather
-  than in the app; the dev has no way out short of restarting the process, and
-  no reason to suspect the runtime.
+  The raster command channel is unbounded and filled directly by app calls (a
+  texture upload copies its pixels into a command), so a fast producer grows
+  memory without limit and a reload inherits the backlog; bound it by bytes
+  and count with blocking backpressure and the wait observable, then drop a
+  finished engine's commands at reload only if a reading still shows inherited
+  lag.
 - **[Carry a remote client's engine log into /logs](backlog/remote-client-logs.md)** [2026-10-07]
   An Android client's own log lines (the engine logger, slow-frame warnings,
   GL and shader diagnostics) never reach the dev server, so /logs shows
@@ -1001,10 +986,6 @@ Shaped, not started.
   already decides what ships - speech recognition is compiled out of every
   build for it; this collects the measured weights and the ways down, starting
   with a per-crate size audit nobody has run yet.
-- **[Runtime-side sourcemap remapping](backlog/runtime-sourcemap-remap.md)** [2026-07-15]
-  Remap stack frames in the runtime itself so the local terminal and logcat
-  show tsx positions too; explicitly not to be done unless server-only
-  remapping proves insufficient.
 - **[Nothing can set a default text style for a subtree](backlog/scoped-text-defaults.md)** [2026-07-26]
   Every <text> carries its own props because the rendertree is flat
   per-element writes with no cascade, so a raw <text> comes out unstyled;
@@ -1018,15 +999,11 @@ Shaped, not started.
   callback reads the controlled value untracked at its top, so the warning may
   be naming a real stale read."
 - **[A shader element whose input texture changes every frame rebuilds its recordings](backlog/shader-input-content-change-rebuilds.md)** [2026-11-19]
-  A <shader> that samples a live texture (a video frame, a camera, a target
-  rendered per frame) takes Damage::Paint on every content change, which
-  re-records the node and every recording above it, where a <texture> showing
-  the same live id takes the present-only path; acceptable while shader panels
-  sample static inputs, to revisit when a video-backed panel shows in paintMs.
-- **[Home for cross-crate constants](backlog/shared-config-constants.md)** [2026-07-27]
-  One defined home for cross-crate constants that today live as per-site
-  literals (.solidrt-data, http-cache.db, the SolidRT/go identity, size caps);
-  collects sites until designed.
+  A <shader> over a live texture (camera, video, a per-frame target)
+  re-records itself and every recording above it on each content change, so
+  the advertised video and camera filter path costs a re-record per frame; a
+  content change that keeps the input's handle takes the <texture> path
+  instead: area damage, no re-record.
 - **[Snapshot diff helper](backlog/snapshot-diff-helper.md)** [2026-08-07]
   A numeric pixel-delta mode on get_snapshot against the previous capture of
   the same node, so "does it still render the same" is one call with a number
@@ -1047,14 +1024,6 @@ Shaped, not started.
   LOD check; the per-sink hash lookups and box walks are the suspects, and a
   profile with a per-target index or a faster hasher should cut it well below
   the occlusion work that now sits beside it.
-- **[A splat world larger than one cloud has seams between clouds, no tiling bake, no streaming and no merged far LOD](backlog/splat-large-worlds.md)** [2026-10-22]
-  One cloud culls and thins per chunk under the view, but a world made of
-  several clouds blends wrong where they meet because each sorts alone and the
-  scene orders them as wholes; nothing cuts a large capture into cells,
-  nothing loads a cloud's runs on demand, and a far chunk thins to its
-  brightest splats instead of a merged stand-in. The region handlers can
-  already host a cloud per cell; the cross-cloud sort is the decision that
-  needs discussion first.
 - **[A second camera view of a splat cloud draws in the scene camera's order](backlog/splat-order-per-view.md)** [2026-11-07]
   An indexed instance order (splats) has one id stream, sorted under the
   scene's camera, and every other camera view (scene.createView) reads that
@@ -1157,13 +1126,11 @@ Shaped, not started.
   every mode other than clamp today; implementing repeat there would make it a
   prop.
 - **[Zero-copy texture upload leases](backlog/texture-upload-leases.md)** [2026-09-12]
-  The remaining half of the staging work - the raster thread now uploads
-  through mapped pixel-unpack buffers, but the pixels are still memcpy'd into
-  them on that thread (~5.6 ms per 1080p frame on the TV). Leasing the mapped
-  memory out to the producer, so a decoder or a guest writes straight into it,
-  is the only honestly zero-copy shape. Its urgent consumer left on 2026-09-12
-  when fullscreen video moved to punch-through; camera and the wasm/JS upload
-  API remain.
+  Measure first: the per-frame copies (the UI-thread copy into the command
+  plus the raster copy into staging) for a 720p video in a UI, the camera and
+  a per-frame 720p updateTexture on the TV and the tablet; build the producer
+  lease for any producer over 10 percent of the frame, otherwise close with
+  the numbers.
 - **[The dev-server repl has only run on Linux](backlog/tty-repl-platform-runs.md)** [2026-08-26]
   flux:tty raw mode and the sol repl are crossterm-backed and compile for
   Windows and Android, but neither has been run there - the Windows console
@@ -1174,21 +1141,11 @@ Shaped, not started.
   standards_plugins marshal over the url crate forge already pins gives the
   standard shape.
 - **[Video playback](backlog/video-playback.md)** [2026-08-12]
-  The TEXTURE video path - VP9 since 2026-09-12 (royalty-free, replaces
-  H.264), WebM + Opus since 2026-09-12 (own reader, vendored libopus; MP4 and
-  AAC removed), one decode-to-YUV pipeline on every platform (MediaCodec
-  buffer mode on Android, vendored libvpx bound by hand elsewhere), planar YUV
-  textures + shader conversion in alloy, player core in forge, no video
-  primitive. Status 2026-09-12: plays and is in sync, but fullscreen 1080p is
-  over the TV's budget by construction, audio-clocked selection drops ~10% of
-  frames, and there is no seek/rate/step. Fullscreen on Android goes through
-  android-video-punch-through.md instead; this path is not being fixed while
-  that round runs.
-- **[Render to a VR headset through OpenXR](backlog/vr-openxr.md)** [2026-10-13]
-  solidrt has no XR path; an OpenXR display backend in alloy, a pose-driven
-  stereo camera in @solidrt/3d, the 2d tree as a compositor quad layer and
-  controllers as an input source would run apps on standalone Android headsets
-  (Meta Quest), with a desktop OpenXR runtime for development.
+  The texture video path plays VP9 and Opus in WebM on every platform, in
+  sync, with seek; open are loop, rate and frame step on both players in
+  flux:audio's shape (loop and setLoop, rate and setRate) and the YUV planes
+  exposed to app shaders; the settled design moves to okf/design/video.md, and
+  native decoders and real planes off Android are a horizon direction.
 - **[An asset-generating script reloads the app on every write](backlog/watch-settle-asset-write-bursts.md)** [2026-09-08]
   The dev server watches the assets/ tree with a 100 ms debounce, so a
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
@@ -1205,12 +1162,6 @@ Shaped, not started.
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
   removal until the next manual rebuild.
-- **[Embed a webview](backlog/webview.md)** [2026-10-14]
-  Apps cannot show web content inside their UI; the first lane is the OS
-  webview as a native plane at an element's rect (Android by the video-plane
-  pattern, Windows and macOS through wry), Linux on Wayland has no plane and
-  needs either "unavailable" or a WPE texture lane, and the use case decides
-  the scope.
 - **[Give a new engine every window fact before its entry runs](backlog/window-facts-at-first-render.md)** [2026-12-14]
   On a display the window's size reaches a new engine before its entry
   evaluates (a replay queued at the build), but the other init facts (refresh
@@ -1231,6 +1182,43 @@ Shaped, not started.
   stops being able to express it. Records the purpose mapping, three options
   from purist to XDG-lite, the Windows/macOS fallback question, and what the
   split would cost the uninstall path.
+
+## Horizon
+
+Directions the size of a project, where whether we want them is still open. Only the maintainer moves one out.
+
+- **[Android Auto parked games](horizon/android-auto-parked-games.md)** [2026-09-27]
+  Since Android 15, Android Auto runs a parked game as an ordinary activity on
+  the car display, drawing its own UI, so a solidrt game can reach car screens
+  on the renderer it already has; what is missing is a per-app manifest opt-in
+  through sol pack, a Play upload path, and a verification pass on the Desktop
+  Head Unit for the second display, the density change and the driving block.
+- **[A splat world larger than one cloud has seams between clouds, no tiling bake, no streaming and no merged far LOD](horizon/splat-large-worlds.md)** [2026-10-22]
+  One cloud culls and thins per chunk under the view, but a world made of
+  several clouds blends wrong where they meet because each sorts alone and the
+  scene orders them as wholes; nothing cuts a large capture into cells,
+  nothing loads a cloud's runs on demand, and a far chunk thins to its
+  brightest splats instead of a merged stand-in. The region handlers can
+  already host a cloud per cell; the cross-cloud sort is the decision that
+  needs discussion first.
+- **[Native video decoders and real video planes off Android](horizon/video-native-decoders-and-planes.md)** [2026-12-19]
+  Video decodes with libvpx in software everywhere except Android, and only
+  Android composites a video as a native plane; each platform's hardware
+  decoder (VA-API, V4L2, VideoToolbox, Media Foundation) and its native plane
+  (a sample-buffer layer, a composition surface, a Wayland subsurface) is a
+  project of its own, an optimization over a path that works, so whether and
+  where to do them is open.
+- **[Render to a VR headset through OpenXR](horizon/vr-openxr.md)** [2026-10-13]
+  solidrt has no XR path; an OpenXR display backend in alloy, a pose-driven
+  stereo camera in @solidrt/3d, the 2d tree as a compositor quad layer and
+  controllers as an input source would run apps on standalone Android headsets
+  (Meta Quest), with a desktop OpenXR runtime for development.
+- **[Embed a webview](horizon/webview.md)** [2026-10-14]
+  Apps cannot show web content inside their UI; the first lane is the OS
+  webview as a native plane at an element's rect (Android by the video-plane
+  pattern, Windows and macOS through wry), Linux on Wayland has no plane and
+  needs either "unavailable" or a WPE texture lane, and the use case decides
+  the scope.
 
 ## Done
 
@@ -2559,6 +2547,10 @@ Finished, kept for the reasoning.
   camera motion into O(scene) FFI crossings. Target-level params generalize
   what createShaderTarget already has for the single-draw case, and the GL
   layer's apply-if-declared semantics already do the hard part.
+- **[Streaming GPU buffers sampled at frame time](done/gpu-stream-buffers.md)** [2026-12-19]
+  A no-publish-call shared-memory buffer - a persistent JS view the raster
+  thread samples during Frame handling - as the follow-on to the begin/end
+  write lease
 - **[A draw cannot name a sub-rectangle, so every render region costs a whole pass](done/gpu-subrect-draws.md)** [2026-08-28]
   Landed 2026-08-28, all three stages: sub-targets (createDrawTarget into/x/y,
   setTargetRect, View3d into tiling), the @solidrt/3d shadow atlas (every
@@ -2591,6 +2583,13 @@ Finished, kept for the reasoning.
   frames; the damage area reported for reused frames and in the stats window;
   a headless patch switch and window-pixel tests that compare a patched window
   with a whole redraw.
+- **[Damage rectangles declared by an app (feed 2) - no consumer yet](done/gpu-target-damage.md)** [2026-12-19]
+  A draw target re-renders only its damage rectangles (fed by culled draw
+  lists) and the window follows them; what is left is a core verb for a write
+  the core cannot derive, whose constraint is settled (the write itself says
+  it is covered) but which no consumer needs today - the proposal is to build
+  none until one of two named consumers exists, and the reasons each candidate
+  falls away are recorded here.
 - **[Dependency propagation between GPU targets](done/gpu-target-dependency-propagation.md)** [2026-07-31]
   A target sampling another target keeps a stale frame forever unless its own
   params are written; the API accepts the binding and then quietly stops
@@ -3227,6 +3226,10 @@ Finished, kept for the reasoning.
   carries a `source` ("runtime", "platform", "app", "env"), a setter where
   `null` hands the choice back, lattice owning the layers of the native ones,
   and one enumerable `runtimePolicies` record in @solidrt/core.
+- **[Runtime-side sourcemap remapping](done/runtime-sourcemap-remap.md)** [2026-12-19]
+  Remap stack frames in the runtime itself so the local terminal and logcat
+  show tsx positions too; explicitly not to be done unless server-only
+  remapping proves insufficient.
 - **[A zoom debug command in the scaffold](done/scaffold-zoom-debug-command.md)** [2026-08-06]
   Snapshots reach an agent downscaled, so small hand-authored geometry needs
   magnified inspection; a ~15-line viewBox-shrinking registerDebug("zoom")
@@ -3252,6 +3255,10 @@ Finished, kept for the reasoning.
   files as flux:fs handles, a cancel rejecting with AbortError, defined and
   listed as \"share\" only where a sheet exists, recorded instead of shown
   under sol test and readable by an agent."
+- **[Home for cross-crate constants](done/shared-config-constants.md)** [2026-12-19]
+  One defined home for cross-crate constants that today live as per-site
+  literals (.solidrt-data, http-cache.db, the SolidRT/go identity, size caps);
+  collects sites until designed.
 - **[Shell layout fixes found rendering NavShell beside SplitView](done/shell-layout-fixes.md)** [2026-08-26]
   Navigation follows the pane count instead of its own breakpoint, and
   TextInput/Select share Button's vertical padding so controls in a row are

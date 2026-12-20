@@ -1,10 +1,39 @@
 ---
 title: More pipeline blend modes
-description: The blend vocabulary on createPipeline is "none", "add", "multiply" and "alpha"; the rest of GL's fixed-function space (screen, subtract, min/max) is unexposed, demand-driven.
+description: The GPU pipeline's blend option becomes WebGPU's blend state (color and alpha, each an operation with source and destination factors), which covers screen, subtract, min, max and every fixed-function combination; the 3d material keeps named modes under a type of its own, and the two "multiply"s in core stop meaning different things.
 created: 2026-07-29
 ---
 
 # More pipeline blend modes
+
+## Decided (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+Why: the GPU layer follows WebGPU everywhere else (labels, writeTexture
+origins, vertex formats and layouts, winding, the draw as data), and its blend
+option is the exception. Core also exports two types named `BlendMode` that
+disagree: the tree's (Skia's set, packages/core/src/types.d.ts) has "multiply"
+as the separable multiply and "modulate" as source times destination, while the
+pipeline's "multiply" (alloy/src/gpu/vocab.rs, `DST_COLOR, ZERO`) is the
+tree's "modulate". That breaks "one concept, one interface".
+
+Scope:
+- The pipeline's blend option is WebGPU's `GPUBlendState`: `color` and
+  `alpha`, each `{ operation, srcFactor, dstFactor }` with WebGPU's names, and
+  the blend constant per draw entry. All of it except dual-source blending is
+  core OpenGL ES 3.0. No named presets on the pipeline.
+- The 3d material keeps named modes as its own vocabulary under its own type
+  name, mapped onto blend states. Its "multiply" becomes "modulate", the
+  tree's word for the same operation, so no word means two things in core.
+- Check WebGPU's operation and factor names against the specification when
+  planning (the review recalled them).
+
+Done looks like: a GL test per operation and a sample of factor pairs (read
+back values, as the multiply and alpha landings did); `/gpu` reports the
+state; gpu.d.ts documents the WebGPU contract and the premultiplied target;
+no two exported types share a name with different meanings.
+
 
 The `blend` option on createPipeline/createShaderTarget
 ([gpu-pipeline-extensions](../done/gpu-pipeline-extensions.md)) shipped 2026-07-29

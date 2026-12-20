@@ -39,9 +39,19 @@ bounded and stands alone, done in one pass.
    thick stroke on a wide ellipse reads thinner at its ends. Fix: an
    iterated distance in the oval program, or tessellate thick strokes on
    eccentric ovals; check the cost on the TV.
+7. **A partial render on the explicit-MSAA sub-target path** (moved from
+   the closed [gpu-target-damage](../done/gpu-target-damage.md)).
+   `resolve_msaa` invalidates the samples after every pass
+   (`alloy/src/gl/target.rs`), so a partial render of a parent with
+   `samples` on the sub-target tile path would draw over undefined samples.
+   Read from the code, not reproduced. Fix: run `alloy/tests/sub_target.rs`
+   at `samples: 4` with a partial render; if it fails, keep the samples
+   valid (no invalidate) for a target that renders partially.
+8. **The wipe and the clear bytes on ANGLE** (moved from the same item):
+   not verified there. Read them on the Windows box.
 
 ## Done looks like
 
 Each fix in, with a test where the behaviour is testable (the socket
-fallback, the resume re-evaluation, the repack order, the surface size),
-and the oval stroke compared before and after on the reference set.
+fallback, the resume re-evaluation, the repack order, the surface size, the
+partial MSAA render), the ANGLE wipe read on Windows, and the oval stroke compared before and after on the reference set.

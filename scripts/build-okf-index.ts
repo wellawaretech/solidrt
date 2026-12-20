@@ -29,12 +29,13 @@ let WIDTH = 78;
 
 // Order matters: this is the order of the generated index. Design comes
 // first because it is what to read before working in an area; the rest reads
-// as the life of a document - active, queued, finished, learned - with
-// upstream, which has no lifecycle of ours, at the end.
+// as the life of a document - active, queued, on the horizon, finished,
+// learned - with upstream, which has no lifecycle of ours, at the end.
 let SECTIONS = [
   ["design", "Design", "The architecture of an area and the decisions behind it, kept current. Read before working there."],
   ["plans", "Plans", "Decided and being worked on now. A plan nobody is working on goes back to backlog/ - see okf/README.md."],
   ["backlog", "Backlog", "Shaped, not started."],
+  ["horizon", "Horizon", "Directions the size of a project, where whether we want them is still open. Only the maintainer moves one out."],
   ["done", "Done", "Finished, kept for the reasoning."],
   ["notes", "Notes", "Knowledge. No lifecycle - true or wrong, not open or closed."],
   ["upstream", "Upstream", "Bugs in our dependencies. Status here is the dependency's, not ours."],

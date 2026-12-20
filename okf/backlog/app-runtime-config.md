@@ -251,7 +251,7 @@ the validation item), 20 for the stack fix, 40 of TS, the tests and docs.
 
 ## Neighbours
 
-[shared-config-constants](shared-config-constants.md) collects the
+[shared-config-constants](../done/shared-config-constants.md) collects the
 cross-crate NAMES and identities (cache file names, the client identity)
 that need one code-level home, not an app surface; the fetch cache cap
 leaves that list once this lands. [fetch-cache-out-of-forge](fetch-cache-out-of-forge.md)

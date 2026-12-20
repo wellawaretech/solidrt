@@ -54,7 +54,7 @@ Agents can do these in parallel, one lane per area, each lane in sequence. Withi
 ### Open questions (24)
 
 - [3d-low-end-gpu-performance](../backlog/3d-low-end-gpu-performance.md): The render-scale default for a low-end GPU class (a runtime policy: what device fact picks it).
-- [android-auto-parked-games](../backlog/android-auto-parked-games.md): The package.json config names (`category`, `car`); the rest is a DHU spike.
+- [android-auto-parked-games](../horizon/android-auto-parked-games.md): The package.json config names (`category`, `car`); the rest is a DHU spike.
 - [android-per-app-libraries](../backlog/android-per-app-libraries.md): How per-app Java libraries and per-app config (a Firebase project) reach the stock APK, and what that may cost each app.
 - [android-tv-play-distribution](../backlog/android-tv-play-distribution.md): Should pack derive a TV banner (icon plus display name; needs a text rasterizer at pack time)?
 - [asset-build-stage](../backlog/asset-build-stage.md): The build stage's design: how an app names a baked file. Blocks compressed textures outside a model.
@@ -71,11 +71,11 @@ Agents can do these in parallel, one lane per area, each lane in sequence. Withi
 - [p2p-relay-across-nats](../backlog/p2p-relay-across-nats.md): Does anyone need it yet; should `sol run` serve a relay; fail fast with `paths: "relay"`?
 - [production-diagnostics-surface](../backlog/production-diagnostics-surface.md): Which production consumer carries the counters into field reports?
 - [remote-control-input-device](../backlog/remote-control-input-device.md): Tell the remote apart from other pads, or sum all pads as the contract?
-- [splat-large-worlds](../backlog/splat-large-worlds.md): The cross-cloud sort (marked as needing discussion).
+- [splat-large-worlds](../horizon/splat-large-worlds.md): The cross-cloud sort (marked as needing discussion).
 - [splat-overdraw-fill](../backlog/splat-overdraw-fill.md): Which quality trades to take; wants your side-by-side look.
 - [text-zoom-distance-field](../backlog/text-zoom-distance-field.md): The design: who picks the cell kind, where "large" starts, the switch without a jump.
-- [vr-openxr](../backlog/vr-openxr.md): Desktop runtime (Monado plus our own EGL session type, close to the no-reaching-beneath rule); Monado from the AUR; which Android loader.
-- [webview](../backlog/webview.md): What apps need it for (lane 0/1/2); must it work on Wayland; TV focus handoff.
+- [vr-openxr](../horizon/vr-openxr.md): Desktop runtime (Monado plus our own EGL session type, close to the no-reaching-beneath rule); Monado from the AUR; which Android loader.
+- [webview](../horizon/webview.md): What apps need it for (lane 0/1/2); must it work on Wayland; TV focus handoff.
 - [xdg-storage-layout](../backlog/xdg-storage-layout.md): Which option; does the runtime take part; migration of `~/.solidrt/`.
 
 ## Device queue
@@ -84,11 +84,11 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 
 - **tablet** (22): [3d-environment-additive](../backlog/3d-environment-additive.md) [ready], [3d-low-end-gpu-performance](../backlog/3d-low-end-gpu-performance.md) [decide], [android-dev-server-persistence](../backlog/android-dev-server-persistence.md) [ready], [android-first-query-after-launch-times-out](../backlog/android-first-query-after-launch-times-out.md) [investigate], [android-keyboard-capability](../backlog/android-keyboard-capability.md) [ready], [android-keyboard-inset-zero](../backlog/android-keyboard-inset-zero.md) [investigate], [android-query-stall-after-picker](../backlog/android-query-stall-after-picker.md) [investigate], [android-r8-library-shrink](../backlog/android-r8-library-shrink.md) [ready], [android-resize-frame-delay](../backlog/android-resize-frame-delay.md) [investigate], [background-entry-dev-loop](../backlog/background-entry-dev-loop.md) [ready], [context-recovery-3d-scene-black](../backlog/context-recovery-3d-scene-black.md) [investigate], [gpu-compressed-textures](../backlog/gpu-compressed-textures.md) [decide], [p2p-ticket-default-route-on-android](../backlog/p2p-ticket-default-route-on-android.md) [verify], [pacing-budget-samples-swap-throttle](../backlog/pacing-budget-samples-swap-throttle.md) [ready], [parse-svg-clip-path](../backlog/parse-svg-clip-path.md) [ready], [plane-adaptive-fence-wait](../backlog/plane-adaptive-fence-wait.md) [ready], [pointer-position-filtering](../backlog/pointer-position-filtering.md) [investigate], [remote-client-logs](../backlog/remote-client-logs.md) [ready], [spatial-cull-pass-per-sink-cost](../backlog/spatial-cull-pass-per-sink-cost.md) [ready], [stats-present-interval-jank](../backlog/stats-present-interval-jank.md) [verify], [stats-window-frames-zero](../backlog/stats-window-frames-zero.md) [investigate], [text-selection-touch-word](../backlog/text-selection-touch-word.md) [ready]
 - **TV** (15): [2d-tile-world-frame-hitches](../backlog/2d-tile-world-frame-hitches.md) [verify], [3d-environment-additive](../backlog/3d-environment-additive.md) [ready], [3d-low-end-gpu-performance](../backlog/3d-low-end-gpu-performance.md) [decide], [android-tv-dialog-stub](../backlog/android-tv-dialog-stub.md) [ready], [android-tv-play-distribution](../backlog/android-tv-play-distribution.md) [decide], [anvil-texture-and-mask-blur-reads](../backlog/anvil-texture-and-mask-blur-reads.md) [verify], [app-icons](../backlog/app-icons.md) [ready], [audio-unification-followups](../backlog/audio-unification-followups.md) [ready], [file-dialogs-no-picker-device](../backlog/file-dialogs-no-picker-device.md) [verify], [live-texture-content-damage](../backlog/live-texture-content-damage.md) [ready], [physical-display-density](../backlog/physical-display-density.md) [verify], [plane-adaptive-fence-wait](../backlog/plane-adaptive-fence-wait.md) [ready], [polyline-points-write-cost](../backlog/polyline-points-write-cost.md) [investigate], [remote-control-input-device](../backlog/remote-control-input-device.md) [decide], [text-zoom-distance-field](../backlog/text-zoom-distance-field.md) [decide]
-- **Pixel** (15): [android-auto-parked-games](../backlog/android-auto-parked-games.md) [decide], [android-caster-reload-teardown](../backlog/android-caster-reload-teardown.md) [investigate], [anvil-texture-and-mask-blur-reads](../backlog/anvil-texture-and-mask-blur-reads.md) [verify], [camera-frame-tap](../backlog/camera-frame-tap.md) [ready], [gpu-compressed-mutable-textures](../backlog/gpu-compressed-mutable-textures.md) [ready], [haptic-waveforms](../backlog/haptic-waveforms.md) [decide], [haptics-at-present](../backlog/haptics-at-present.md) [investigate], [live-video-link-adaptation](../backlog/live-video-link-adaptation.md) [decide], [location-module](../backlog/location-module.md) [ready], [mcp-multi-client-ergonomics](../backlog/mcp-multi-client-ergonomics.md) [decide], [mediacodec-vp9-bitrate-undershoot](../backlog/mediacodec-vp9-bitrate-undershoot.md) [investigate], [p2p-ticket-default-route-on-android](../backlog/p2p-ticket-default-route-on-android.md) [verify], [splat-large-worlds](../backlog/splat-large-worlds.md) [decide], [splat-overdraw-fill](../backlog/splat-overdraw-fill.md) [decide], [text-zoom-distance-field](../backlog/text-zoom-distance-field.md) [decide]
+- **Pixel** (15): [android-auto-parked-games](../horizon/android-auto-parked-games.md) [decide], [android-caster-reload-teardown](../backlog/android-caster-reload-teardown.md) [investigate], [anvil-texture-and-mask-blur-reads](../backlog/anvil-texture-and-mask-blur-reads.md) [verify], [camera-frame-tap](../backlog/camera-frame-tap.md) [ready], [gpu-compressed-mutable-textures](../backlog/gpu-compressed-mutable-textures.md) [ready], [haptic-waveforms](../backlog/haptic-waveforms.md) [decide], [haptics-at-present](../backlog/haptics-at-present.md) [investigate], [live-video-link-adaptation](../backlog/live-video-link-adaptation.md) [decide], [location-module](../backlog/location-module.md) [ready], [mcp-multi-client-ergonomics](../backlog/mcp-multi-client-ergonomics.md) [decide], [mediacodec-vp9-bitrate-undershoot](../backlog/mediacodec-vp9-bitrate-undershoot.md) [investigate], [p2p-ticket-default-route-on-android](../backlog/p2p-ticket-default-route-on-android.md) [verify], [splat-large-worlds](../horizon/splat-large-worlds.md) [decide], [splat-overdraw-fill](../backlog/splat-overdraw-fill.md) [decide], [text-zoom-distance-field](../backlog/text-zoom-distance-field.md) [decide]
 - **Mac** (16): [app-icons](../backlog/app-icons.md) [ready], [app-storage-vendor-path](../backlog/app-storage-vendor-path.md) [decide], [clipboard-image-windows-bitmap](../backlog/clipboard-image-windows-bitmap.md) [verify], [deep-links](../backlog/deep-links.md) [ready], [desktop-widget-window](../backlog/desktop-widget-window.md) [ready], [gpu-system-attribution](../backlog/gpu-system-attribution.md) [ready], [ios-target](../backlog/ios-target.md) [decide], [live-player-tests-virtual-clock](../backlog/live-player-tests-virtual-clock.md) [ready], [location-module](../backlog/location-module.md) [ready], [macos-renderer-read](../backlog/macos-renderer-read.md) [verify], [make-goals-and-dist-profile](../backlog/make-goals-and-dist-profile.md) [verify], [ore-pump-macos-windows-verification](../backlog/ore-pump-macos-windows-verification.md) [verify], [packed-exe-signable-container](../backlog/packed-exe-signable-container.md) [ready], [playback-headless-angle](../backlog/playback-headless-angle.md) [verify], [reduce-motion-preference](../backlog/reduce-motion-preference.md) [ready], [stats-present-interval-jank](../backlog/stats-present-interval-jank.md) [verify]
 - **Windows** (15): [anvil-texture-and-mask-blur-reads](../backlog/anvil-texture-and-mask-blur-reads.md) [verify], [app-icons](../backlog/app-icons.md) [ready], [app-storage-vendor-path](../backlog/app-storage-vendor-path.md) [decide], [clipboard-image-windows-bitmap](../backlog/clipboard-image-windows-bitmap.md) [verify], [desktop-widget-window](../backlog/desktop-widget-window.md) [ready], [gpu-compressed-textures](../backlog/gpu-compressed-textures.md) [decide], [gpu-system-attribution](../backlog/gpu-system-attribution.md) [ready], [location-module](../backlog/location-module.md) [ready], [mcp-interaction-perf-visibility](../backlog/mcp-interaction-perf-visibility.md) [investigate], [ore-pump-macos-windows-verification](../backlog/ore-pump-macos-windows-verification.md) [verify], [packed-exe-signable-container](../backlog/packed-exe-signable-container.md) [ready], [playback-headless-angle](../backlog/playback-headless-angle.md) [verify], [reduce-motion-preference](../backlog/reduce-motion-preference.md) [ready], [stats-present-interval-jank](../backlog/stats-present-interval-jank.md) [verify], [tty-repl-platform-runs](../backlog/tty-repl-platform-runs.md) [verify]
 - **look** (13): [3d-light-size-specular](../backlog/3d-light-size-specular.md) [ready], [3d-shadow-contact-leak](../backlog/3d-shadow-contact-leak.md) [ready], [anvil-texture-and-mask-blur-reads](../backlog/anvil-texture-and-mask-blur-reads.md) [verify], [app-icons](../backlog/app-icons.md) [ready], [color-glyph-cells](../backlog/color-glyph-cells.md) [ready], [desktop-widget-window](../backlog/desktop-widget-window.md) [ready], [divider-caret-device-pixels](../backlog/divider-caret-device-pixels.md) [ready], [hidpi-cursors-from-svg](../backlog/hidpi-cursors-from-svg.md) [ready], [macos-renderer-read](../backlog/macos-renderer-read.md) [verify], [pixel-snap-scroll-and-js-motion](../backlog/pixel-snap-scroll-and-js-motion.md) [decide], [splat-overdraw-fill](../backlog/splat-overdraw-fill.md) [decide], [text-label-centering](../backlog/text-label-centering.md) [ready], [text-zoom-distance-field](../backlog/text-zoom-distance-field.md) [decide]
-- **DHU** (1): [android-auto-parked-games](../backlog/android-auto-parked-games.md) [decide]
+- **DHU** (1): [android-auto-parked-games](../horizon/android-auto-parked-games.md) [decide]
 - **emulator** (2): [android-panic-exit-aborts](../backlog/android-panic-exit-aborts.md) [investigate], [go-client-emulator-launch-crash](../backlog/go-client-emulator-launch-crash.md) [investigate]
 - **gamepad** (1): [gamepad-haptics](../backlog/gamepad-haptics.md) [ready]
 - **all devices** (1): [gpu-driver-faults](../backlog/gpu-driver-faults.md) [ready]
@@ -96,7 +96,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 - **two networks** (1): [p2p-relay-across-nats](../backlog/p2p-relay-across-nats.md) [decide]
 - **Play Console** (1): [play-store-aab](../backlog/play-store-aab.md) [ready]
 - **CI** (1): [test-window-size-flaky](../backlog/test-window-size-flaky.md) [investigate]
-- **headset** (1): [vr-openxr](../backlog/vr-openxr.md) [decide]
+- **headset** (1): [vr-openxr](../horizon/vr-openxr.md) [decide]
 
 ## Investigations (18)
 
@@ -127,14 +127,14 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 - [desktop-msaa-8x](../backlog/desktop-msaa-8x.md): parked 2026-08-27; one constant if wanted
 - [ffi-write-batching](../backlog/ffi-write-batching.md): stage 1 measured and dropped; gate moved away
 - [gpu-pipeline-blend-modes](../backlog/gpu-pipeline-blend-modes.md): demand-driven
-- [gpu-stream-buffers](../backlog/gpu-stream-buffers.md): lost to the lease; needs a justification
-- [gpu-target-damage](../backlog/gpu-target-damage.md): build none until a consumer exists
+- [gpu-stream-buffers](../done/gpu-stream-buffers.md): lost to the lease; needs a justification
+- [gpu-target-damage](../done/gpu-target-damage.md): build none until a consumer exists
 - [native-jsx-compiler](../backlog/native-jsx-compiler.md): has its own "when to pick this up"
 - [presentation-feedback](../backlog/presentation-feedback.md): built per platform when a read asks
 - [reload-drain-raster-queue](../backlog/reload-drain-raster-queue.md): deferred on purpose
-- [runtime-sourcemap-remap](../backlog/runtime-sourcemap-remap.md): explicitly not unless server remap fails
+- [runtime-sourcemap-remap](../done/runtime-sourcemap-remap.md): explicitly not unless server remap fails
 - [shader-input-content-change-rebuilds](../backlog/shader-input-content-change-rebuilds.md): revisit when it shows in paintMs
-- [shared-config-constants](../backlog/shared-config-constants.md): collects sites until designed
+- [shared-config-constants](../done/shared-config-constants.md): collects sites until designed
 - [texture-upload-leases](../backlog/texture-upload-leases.md): its urgent consumer left
 - [video-playback](../backlog/video-playback.md): not fixed while punch-through runs
 
@@ -158,7 +158,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [3d-scene-without-own-target](../backlog/3d-scene-without-own-target.md) | 3d | ready | - | M |  |
 | [3d-shadow-contact-leak](../backlog/3d-shadow-contact-leak.md) | 3d | ready | look | S |  |
 | [gpu-compressed-textures](../backlog/gpu-compressed-textures.md) | 3d | decide | tablet, Windows | L | two questions; waits on asset-build-stage |
-| [splat-large-worlds](../backlog/splat-large-worlds.md) | 3d | decide | Pixel | L | the cross-cloud sort |
+| [splat-large-worlds](../horizon/splat-large-worlds.md) | 3d | decide | Pixel | L | the cross-cloud sort |
 | [splat-order-per-view](../backlog/splat-order-per-view.md) | 3d | ready | - | M |  |
 | [splat-overdraw-fill](../backlog/splat-overdraw-fill.md) | 3d | decide | Pixel, look | M | quality trades, side by side |
 | [splat-record-loose-ends](../backlog/splat-record-loose-ends.md) | 3d | ready | - | S |  |
@@ -183,7 +183,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [app-runtime-config](../backlog/app-runtime-config.md) | config | decide | - | M | planned; two questions with recommendations |
 | [app-storage-vendor-path](../backlog/app-storage-vendor-path.md) | config | decide | Mac, Windows | M | planned; one question |
 | [dev-prod-validation-policy](../backlog/dev-prod-validation-policy.md) | config | decide | - | L | planned; changes a CLAUDE.md rule |
-| [shared-config-constants](../backlog/shared-config-constants.md) | config | parked | - | S | collects sites until designed |
+| [shared-config-constants](../done/shared-config-constants.md) | config | parked | - | S | collects sites until designed |
 | [app-wide-zoom](../backlog/app-wide-zoom.md) | core | ready | - | L | shape decided by the policy registry |
 | [create-query-editable-lists](../backlog/create-query-editable-lists.md) | core | decide | - | S | confirm docs-only |
 | [onframe-throw-dev-banner](../backlog/onframe-throw-dev-banner.md) | core | ready | - | S |  |
@@ -213,7 +213,7 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [reload-drain-raster-queue](../backlog/reload-drain-raster-queue.md) | devloop | parked | - | S | deferred on purpose |
 | [remote-client-logs](../backlog/remote-client-logs.md) | devloop | ready | tablet | M |  |
 | [render-data-and-output-safety](../backlog/render-data-and-output-safety.md) | devloop | ready | - | S |  |
-| [runtime-sourcemap-remap](../backlog/runtime-sourcemap-remap.md) | devloop | parked | - | M | explicitly not unless server remap fails |
+| [runtime-sourcemap-remap](../done/runtime-sourcemap-remap.md) | devloop | parked | - | M | explicitly not unless server remap fails |
 | [snapshot-diff-helper](../backlog/snapshot-diff-helper.md) | devloop | ready | - | S |  |
 | [test-window-size-flaky](../backlog/test-window-size-flaky.md) | devloop | investigate | CI | S |  |
 | [watch-settle-asset-write-bursts](../backlog/watch-settle-asset-write-bursts.md) | devloop | ready | - | S |  |
@@ -260,8 +260,8 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [location-module](../backlog/location-module.md) | platform | ready | Pixel, Mac, Windows | M |  |
 | [physical-display-density](../backlog/physical-display-density.md) | platform | verify | TV | S |  |
 | [reduce-motion-preference](../backlog/reduce-motion-preference.md) | platform | ready | Mac, Windows | S |  |
-| [webview](../backlog/webview.md) | platform | decide | - | L | scope depends on the use case |
-| [android-auto-parked-games](../backlog/android-auto-parked-games.md) | release | decide | DHU, Pixel | L |  |
+| [webview](../horizon/webview.md) | platform | decide | - | L | scope depends on the use case |
+| [android-auto-parked-games](../horizon/android-auto-parked-games.md) | release | decide | DHU, Pixel | L |  |
 | [android-per-app-libraries](../backlog/android-per-app-libraries.md) | release | decide | - | L |  |
 | [android-r8-library-shrink](../backlog/android-r8-library-shrink.md) | release | ready | tablet | M | smoke-run a packed APK |
 | [android-tv-play-distribution](../backlog/android-tv-play-distribution.md) | release | decide | TV | M |  |
@@ -280,8 +280,8 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [gpu-depth-func](../backlog/gpu-depth-func.md) | renderer | ready | - | S |  |
 | [gpu-driver-faults](../backlog/gpu-driver-faults.md) | renderer | ready | all devices | L | the device checks for a wrong picture |
 | [gpu-pipeline-blend-modes](../backlog/gpu-pipeline-blend-modes.md) | renderer | parked | - | S | demand-driven |
-| [gpu-stream-buffers](../backlog/gpu-stream-buffers.md) | renderer | parked | - | M | lost to the lease; needs a justification |
-| [gpu-target-damage](../backlog/gpu-target-damage.md) | renderer | parked | - | M | build none until a consumer exists |
+| [gpu-stream-buffers](../done/gpu-stream-buffers.md) | renderer | parked | - | M | lost to the lease; needs a justification |
+| [gpu-target-damage](../done/gpu-target-damage.md) | renderer | parked | - | M | build none until a consumer exists |
 | [gradient-color-transition](../backlog/gradient-color-transition.md) | renderer | ready | - | S |  |
 | [live-texture-content-damage](../backlog/live-texture-content-damage.md) | renderer | ready | TV | M |  |
 | [macos-renderer-read](../backlog/macos-renderer-read.md) | renderer | verify | Mac, look | S |  |
@@ -306,4 +306,4 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [text-multi-child-replacement](../backlog/text-multi-child-replacement.md) | text | investigate | - | S | repro first |
 | [text-selection-touch-word](../backlog/text-selection-touch-word.md) | text | ready | tablet | M | feel on touch |
 | [text-zoom-distance-field](../backlog/text-zoom-distance-field.md) | text | decide | TV, Pixel, look | L | a design question |
-| [vr-openxr](../backlog/vr-openxr.md) | xr | decide | headset | L | three decisions before stage 1 |
+| [vr-openxr](../horizon/vr-openxr.md) | xr | decide | headset | L | three decisions before stage 1 |

@@ -10,7 +10,7 @@ completed: 2026-11-12
 The window side of
 [gpu-target-damage-draw-lists](gpu-target-damage-draw-lists.md). What is
 left of the item, damage declared by an app, is
-[gpu-target-damage](../backlog/gpu-target-damage.md).
+[gpu-target-damage](../done/gpu-target-damage.md).
 
 ## The symptom it answered
 

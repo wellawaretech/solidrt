@@ -344,7 +344,7 @@ the prefix itself would confuse the parser, so the prefix is unlikely by
 construction. Rejected: a results file (the order between output and
 tests is lost, and a crash leaves it partial); the child as the reporter
 (no counts across files, and failures cite bundle lines, since
-[runtime-sourcemap-remap](../backlog/runtime-sourcemap-remap.md) is
+[runtime-sourcemap-remap](../done/runtime-sourcemap-remap.md) is
 deliberately unbuilt); TAP (clumsy for expected and received values and a
 stack, and still a parser).
 

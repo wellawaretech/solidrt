@@ -38,6 +38,11 @@ The sites were spot-checked on 2026-12-19 and still stand.
    for its own use is reachable by every peer on the network. For one
    known app the safe default is loopback, with `host: "0.0.0.0"` as the
    explicit knob and `server.host` as the observable.
+6. **alloy reads an environment variable for behaviour** (found by the
+   review of the parked items, 2026-12-19). `SOLIDRT_WINDOW_PATCH`
+   (`alloy/src/raster/buffer_age.rs`) switches the window's partial repaint
+   off, and okf/backlog/live-texture-content-damage.md documents it as the
+   app's switch.
 
 ## Done looks like
 
@@ -48,9 +53,10 @@ The sites were spot-checked on 2026-12-19 and still stand.
 - The present-failure threshold and its time window are embedder settings
   with the current values as defaults.
 - `compile_source` returns `Result`, and `fluxc` exits.
-- `SOLIDRT_RESIZE_VIA_LIMITS` is a `WindowConfig` field. The
-  `Platform::init` hints are `PlatformConfig` fields with today's values
-  as defaults.
+- `SOLIDRT_RESIZE_VIA_LIMITS` is a `WindowConfig` field, and
+  `SOLIDRT_WINDOW_PATCH` an alloy setting the embedder passes, with the docs
+  that name it updated. The `Platform::init` hints are `PlatformConfig`
+  fields with today's values as defaults.
 - A process exit through forge runs a shutdown hook first, so registered
   teardowns (mixer, recorder, sqlite) run.
 - `serve()` binds loopback unless `host` says otherwise. The docs and the

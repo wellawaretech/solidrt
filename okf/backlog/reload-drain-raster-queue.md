@@ -1,10 +1,43 @@
 ---
 title: Reload does not drain the raster queue
-description: A client whose raster thread is backed up stays backed up through load/reload, because the backlog lives in the raster command channel rather than in the app; the dev has no way out short of restarting the process, and no reason to suspect the runtime.
+description: The raster command channel is unbounded and filled directly by app calls (a texture upload copies its pixels into a command), so a fast producer grows memory without limit and a reload inherits the backlog; bound it by bytes and count with blocking backpressure and the wait observable, then drop a finished engine's commands at reload only if a reading still shows inherited lag.
 created: 2026-07-27
 ---
 
 # Reload does not drain the raster queue
+
+## Decided (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+Wider than the title: the raster channel is `mpsc::channel::<RasterCmd>()`,
+unbounded (alloy/src/threads.rs), and app calls enqueue directly with no
+throttle; `Context::update_texture` copies the whole upload into the command
+(alloy/src/context/texture.rs). A timer-driven producer is not paced by the
+frame signal, so the queue and its memory can grow without bound (read from the
+code; the flood was not run). Only frames are superseded in the raster loop.
+GUARDRAILS.md section 2: "put a bound on every queue". The same rule for
+forge's queues is [bound-external-input](bound-external-input.md).
+
+Scope:
+1. Bound the raster queue by bytes in flight (uploads dominate) and by command
+   count, with bounded blocking backpressure on the UI thread when it is full
+   (the flow control of Chrome's command buffer), never dropping: a dropped
+   upload or pass would break the app's picture. The defaults are private named
+   constants (an internal ceiling), and the time spent waiting is an
+   observable in `/stats`.
+2. At reload, a warning when the inherited depth is non-trivial.
+3. Only if a reload reading after 1 still shows inherited lag: drop the
+   finished engine's discardable commands (frames, passes, uploads, readbacks
+   for resources its teardown destroys) at the swap; its destroys still run.
+   A dropped command's reply sender must surface as an error at its caller,
+   not a panic.
+
+Done looks like: a probe that floods `updateTexture` from a 0 ms timer keeps
+the raster queue and the process memory flat at the bound, on desktop and the
+TV; a reload after the flood shows the new app's first frame within one frame
+of a fresh start; a test of the bound in alloy.
+
 
 Split out of idle-tick-gpu-backlog-runaway.md.
 

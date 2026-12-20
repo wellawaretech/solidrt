@@ -11,7 +11,7 @@ alloy, the built path, measured on 2026-11-12, and the window side,
 measured the same day on a desktop client (the last section).
 The mechanism built after step 1 is
 [gpu-target-damage-draw-lists](../done/gpu-target-damage-draw-lists.md);
-what is left is [gpu-target-damage](../backlog/gpu-target-damage.md). The
+what is left is [gpu-target-damage](../done/gpu-target-damage.md). The
 probe and its bench: `probes/target-damage-probe.tsx`,
 `probes/target-damage-bench.py`.
 

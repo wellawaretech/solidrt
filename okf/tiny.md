@@ -49,12 +49,15 @@ The `sol` CLI, the dev server, MCP, debug commands, examples and probes.
 - No control-API way to make a still scene draw N frames for a timing: a bench has to nudge a param through a debug command, and a nudge per debug call keeps a Mali governor at a low clock (the soft-shadows example's `frames({ count })` is the app-side form: an `onFrame` subscriber nudging a param, cancelled after the count). Add `/frames?count=n` (and the MCP tool) that demands n frames and answers when they presented, so `/stats?window=` covers exactly them and no example needs the command.
 - Splat order gate: ORDER_DIRECTION_EPS_COS (~2 degrees, set by feel) was priced when a re-sort republished 28 MB at 1M; the indexed form republishes 4 MB, so measure a tighter gate (0.5-1 degree) on the Pixel 7 for the popping it removes against the re-sorts it adds (okf/done/splat-sort-spike.md: above SYNC_SORT_MAX_KEYS a re-sort now runs on the sort thread, so a tighter gate costs that thread's work and the order's lag, not frames).
 - `sol android --census` matches no SurfaceFlinger layer for `com.solidrt.player.dev` although it lists the layer (seen on the Android 8 TV).
+- Pass the local client's pumped output through `remapPositions` in the dev server (`watchLocalClient`/`pump`, packages/cli/src/server/main.ts), so the terminal shows tsx positions like forwarded logs do (from the closed okf/done/runtime-sourcemap-remap.md).
+- `.solidrt-data` is a literal in three CLI files (packages/cli/src/check/typecheck.ts, render/main.ts, server/main.ts): one exported constant.
 - Stale probes import `srt:dev` (`probes/layout-slide-*.tsx`, `probes/batch1-probe.tsx`): rename to `sol:dev` or delete the probes.
 
 ## Runtime
 
 alloy, forge, flux, lattice.
 
+- The pref org "SolidRT" is a literal in lattice/src/storage.rs and lattice/src/gl_libs.rs: one constant (lib.rs uses the same word as a window title, a different meaning).
 - GPU context-loss recovery on macOS: the forced loss (`/gpu?lose=1`, ANGLE-Metal) with `probes/context-loss-probe.tsx` on the Mac builder, the window-recreation path there (okf/done/gpu-context-loss.md; Windows passed 2026-10-15).
 - GPU context-loss recovery on the Android emulator: NOT possible as written (checked 2026-10-19): the emulator's GL is its own GLES translator, not ANGLE, with no `GL_CHROMIUM_lose_context` and no reset notification; the Android recreate path was verified on the SM-T500 instead (okf/backlog/splat-adreno-gpu-fault.md). A real Mali device with a forced loss is the open Android check.
 - Windows (winbox): rerun probes/context-loss-probe.tsx's `hang` three times within a minute to see the guilty-reset cap end the process with its message, and once to see `guilty: true` on `onContextRestored`; also whether ANGLE raises `GL_CONTEXT_LOST` for the new per-frame error poll. Only where a display driver reset is acceptable on that box.

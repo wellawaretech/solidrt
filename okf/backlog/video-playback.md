@@ -1,10 +1,41 @@
 ---
 title: Video playback
-description: The TEXTURE video path - VP9 since 2026-09-12 (royalty-free, replaces H.264), WebM + Opus since 2026-09-12 (own reader, vendored libopus; MP4 and AAC removed), one decode-to-YUV pipeline on every platform (MediaCodec buffer mode on Android, vendored libvpx bound by hand elsewhere), planar YUV textures + shader conversion in alloy, player core in forge, no video primitive. Status 2026-09-12: plays and is in sync, but fullscreen 1080p is over the TV's budget by construction, audio-clocked selection drops ~10% of frames, and there is no seek/rate/step. Fullscreen on Android goes through android-video-punch-through.md instead; this path is not being fixed while that round runs.
+description: The texture video path plays VP9 and Opus in WebM on every platform, in sync, with seek; open are loop, rate and frame step on both players in flux:audio's shape (loop and setLoop, rate and setRate) and the YUV planes exposed to app shaders; the settled design moves to okf/design/video.md, and native decoders and real planes off Android are a horizon direction.
 created: 2026-08-12
 ---
 
 # Video playback
+
+## Decided (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+The old description was stale: the audio-clock frame drop and the missing
+seek were fixed by okf/done/video-texture-off-frame-loop.md, and `seek(seconds)`
+exists (packages/flux-types/gui/video.d.ts).
+
+Scope:
+- Transport, designed once for both players, with flux:audio's names and shape
+  (GUARDRAILS.md "Look sideways before you add"): `loop` and `rate` options at
+  open, `setLoop` and `setRate`; `step()` releases one frame while paused
+  (Unity's VideoPlayer `StepForward`); the rate is a slope on the worker's
+  anchor, as this item designs it. Above 1x the audio drops out, documented;
+  time-stretching is a separate question.
+- `present: "plane"` off Android keeps its honest "no-plane" error. An
+  emulation would be a hidden policy at a low level.
+- Tier 2 joins the item: the plane ids and color constants exposed to app
+  shaders. Plan it beside
+  [shader-input-content-change-rebuilds](shader-input-content-change-rebuilds.md).
+- The settled design and the measurements move to okf/design/video.md (the
+  numbers to okf/notes/), the history to the done records. Native decoders and
+  real planes per platform are the direction
+  [video-native-decoders-and-planes](../horizon/video-native-decoders-and-planes.md).
+
+Done looks like: loop, rate and step on both players with one shape with
+audio, forge worker tests (the anchor slope, a step while paused, a loop across
+the end) and the d.ts; the plane ids reachable from an app shader, with a
+test; the design document in place; this item moved to done/.
+
 
 Designed 2026-08-12 in discussion; decisions below are settled, the module
 internals wait on one on-device probe.

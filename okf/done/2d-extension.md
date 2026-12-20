@@ -57,7 +57,7 @@ the plan session; summary):
   be copied once before the borrow ends); its pool is A's pool.
 
 Decision: **A now, B recorded as the follow-on**
-(okf/backlog/gpu-stream-buffers.md). Landed as: `WriteLeases` pool in
+(okf/done/gpu-stream-buffers.md). Landed as: `WriteLeases` pool in
 alloy/src/gpu/lease.rs, `RasterCmd::WriteBufferLease` with an embedded
 recycle sender, `Context::begin_buffer_write`/`end_buffer_write`,
 `beginBufferWrite`/`endBufferWrite` in flux:gpu (the JS view minted with the

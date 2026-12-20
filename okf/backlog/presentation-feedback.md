@@ -1,10 +1,45 @@
 ---
 title: Presentation feedback - calibrate and validate the refresh count
-description: Where the frame signal is released at swap return the refresh count is estimated from noisy instants against an anchor frozen after warm-up; every platform reports per frame the refresh it was shown on, too late to decide the count but in time to put the anchor on the true grid and to check the count against the compositor's record. Tier 1 of okf/design/frame-timing.md; the Android Choreographer half landed, the rest is built per platform when its refresh-count reading asks for it.
+description: The refresh count is estimated from swap-return instants against an anchor frozen after warm-up; every platform reports the refresh a frame was shown on, in time to put the anchor on the true grid and check the count against the compositor; built per platform: Android's display present time, Wayland wp_presentation over Smithay's wayland-client, Windows, macOS, X11 and iOS.
 created: 2026-09-21
 ---
 
 # Presentation feedback - calibrate and validate the refresh count
+
+## Decided (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+Why: Chrome's presentation feedback, Android's frame pacing library and
+Unity's frame timing manager all read it, and it is the only in-process source
+of a measured presentation time (the fence-depth question needs it for
+input-to-photon). okf/design/frame-timing.md lists "presentation timestamps are
+modeled, not measured" as a known limit.
+
+Scope, in this order:
+1. The refresh-count reading on Windows, macOS, the TV and the SM-T500. It
+   orders the platforms; it does not gate the item.
+2. Android: the display present time in the existing poll
+   (alloy/src/frame_timestamps.rs), validation in the ledger, calibration for
+   the TV.
+3. The calibrate entry on the counter, with Wayland `wp_presentation`.
+   Dependency: Smithay's wayland-client, pinned exactly, `client_system`
+   feature, one `unsafe` `Backend::from_foreign_display` with its SAFETY line.
+   The feedback queue is dispatched on the raster thread, which issues the
+   request before the swap's commit: a non-blocking dispatch after each swap.
+4. Windows (`EGL_CHROMIUM_sync_control` or DXGI frame statistics), macOS (the
+   display link's output time).
+5. Linux X11: check the EGL extension list for the sync-control pair.
+6. iOS: calibration from the CADisplayLink that okf/backlog/ios-target.md
+   plans for its pacer, unless ANGLE exposes a presented time.
+
+Not in this item: presentation times for apps; `/stats` carries the counts.
+
+Done looks like: per platform, the anchor on the measured grid, disagreements
+with the compositor's record a reported number (0 on a healthy run), D2 and
+D8 of the design updated, and a unit test of the calibrate entry on synthetic
+feedback.
+
 
 The app timeline advances by a refresh count
 ([frame-signal-refresh-count](../done/frame-signal-refresh-count.md)).

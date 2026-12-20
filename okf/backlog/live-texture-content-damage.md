@@ -117,5 +117,5 @@ What is left of this item:
 
 Related: [[video-playback]], [[partial-repaint]], [[content-damage-perf]],
 [[frame-driver-pacing-contract]], and
-[gpu-target-damage](gpu-target-damage.md): a target with declared damage
+[gpu-target-damage](../done/gpu-target-damage.md): a target with declared damage
 knows the rectangle this item is missing, so the two share one design.

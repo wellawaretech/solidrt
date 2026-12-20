@@ -3,9 +3,23 @@ title: Runtime-side sourcemap remapping
 description: Remap stack frames in the runtime itself so the local terminal and logcat show tsx positions too; explicitly not to be done unless server-only remapping proves insufficient.
 tags: [flux, lattice, sourcemaps, dev-tooling, logging]
 created: 2026-07-15
+completed: 2026-12-19
 ---
 
 # Runtime-side sourcemap remapping
+
+## Closed (2026-12-19)
+
+Superseded. This item rejected the server-side pipe because the client wrote to
+an inherited stdio. That changed in 534db285 (2026-08-25): the dev server pumps
+the local client's stdout and stderr line by line (`watchLocalClient` and
+`pump` in packages/cli/src/server/main.ts), and it holds the maps and the
+remapper (`remapPositions`, packages/cli/src/server/remap.ts) that forwarded
+logs and test output already use. Passing the pumped lines through the
+remapper closes the terminal half; it is a line in okf/tiny.md. Logcat stays
+raw, as in React Native, which symbolicates on its dev server, not in the
+runtime.
+
 
 This item exists so the design is not lost, NOT as a green light. The
 explicit decision (2026-07-15) was: keep sourcemap remapping server-only and

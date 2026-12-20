@@ -93,7 +93,7 @@ policy); `FluxEngineBuilder::cache_dir` + `dev_cache_dir()` (cwd
 forge unit tests + e2e smoke (modes, throw, POST ignored, cross-restart
 disk hit) verified. Interim locations resolved this way until the
 update-mechanism data roots land; the literals are collected in
-okf/backlog/shared-config-constants.md. Update 2026-07-24: the cwd
+okf/done/shared-config-constants.md. Update 2026-07-24: the cwd
 `.solidrt-data/cache` default scattered folders across the filesystem and put
 storage policy inside the engine; `dev_cache_dir()` is deleted and the
 bare flux/fluxrt bins configure no cache dir at all - a scripting runtime
@@ -198,7 +198,7 @@ client-level shared cache could not be inspected or cleared per app.
 - Whether `--proxy-http`'s dev-server cache keeps its own store or delegates
   once this exists (revisit after stage 1; keep it as-is meanwhile).
 - Exact default for the size cap (256 MB is a placeholder number, a const in
-  the flux fetch plugin; see also okf/backlog/shared-config-constants.md).
+  the flux fetch plugin; see also okf/done/shared-config-constants.md).
 - Per-app dirs wart (2026-07-23): returning to the launcher (EngineCmd::Stop
   carries no app id) leaves the launcher engine on the previous app's cache
   dir. Harmless while the launcher does no cached fetches; give the

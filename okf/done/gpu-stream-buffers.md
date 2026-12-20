@@ -2,9 +2,26 @@
 title: Streaming GPU buffers sampled at frame time
 description: A no-publish-call shared-memory buffer - a persistent JS view the raster thread samples during Frame handling - as the follow-on to the begin/end write lease
 created: 2026-08-19
+completed: 2026-12-19
 ---
 
 # Streaming GPU buffers sampled at frame time
+
+## Closed (2026-12-19)
+
+Superseded. The one gain this design claimed (update a few records, never
+rewrite or re-publish the rest) is `writeBuffer(id, data, byteOffset)`, which
+uploads only those bytes with `glBufferSubData` at the offset
+(packages/flux-types/gui/gpu.d.ts, alloy/src/raster/resources.rs), beside the
+begin and end write lease. That is the prior-art shape (Three.js's update
+ranges, Unity's ranged `SetData` and `BeginWrite`/`EndWrite`; recalled). The
+wasm-framebuffer trigger is a texture, and belongs to
+[texture-upload-leases](../backlog/texture-upload-leases.md). The design also
+breaks "nothing implicit at the low levels" by its own account: a data race
+outside the memory model, one-frame tearing for raw writers, and one-shot
+writes outside a frame that are silently never sampled. The design and the
+reasons it lost are kept below.
+
 
 The buffer write lease (beginBufferWrite/endBufferWrite, landed with
 okf/done/2d-extension.md) is a per-commit pair: fill a leased block, publish

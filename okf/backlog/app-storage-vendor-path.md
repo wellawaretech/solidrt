@@ -161,7 +161,7 @@ manifests of apps without a declared `org` change bytes (the defaulted
    - `buildManifest` (dev) unchanged: dev and player trees key apps under
      `apps/<id>/`, where `org` has no meaning.
 7. **Constants note**: when this lands, update the `SolidRT` / `go` line in
-   `okf/backlog/shared-config-constants.md` to `PLAYER_APP_ID`, which now
+   `okf/done/shared-config-constants.md` to `PLAYER_APP_ID`, which now
    exists in Rust and in the CLI's reserved check.
 
 ### Tests

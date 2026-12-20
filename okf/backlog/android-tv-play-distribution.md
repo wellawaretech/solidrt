@@ -8,7 +8,7 @@ created: 2026-09-27
 
 Packed apps run on Android TV today by sideloading. Reaching TVs through Play
 is a separate gate from reaching phones, and unlike Android Auto
-(`okf/backlog/android-auto-parked-games.md`) no app category is involved: any
+(`okf/horizon/android-auto-parked-games.md`) no app category is involved: any
 app may be a TV app. Three things decide it:
 
 - The manifest declares TV support. The runner does, for every packed app:
@@ -40,7 +40,7 @@ and an app not meant for TVs stops showing on TV launchers.
 }
 ```
 
-Top level, next to `car` (`okf/backlog/android-auto-parked-games.md`): what
+Top level, next to `car` (`okf/horizon/android-auto-parked-games.md`): what
 the app intends, not an Android detail. The scaffold lists it with its real
 default, as for `backup`.
 

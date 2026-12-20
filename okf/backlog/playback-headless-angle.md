@@ -17,7 +17,7 @@ process into the logged-in desktop session, so Session 0 is still
 unanswered. Since the headless frame is drawn into a framebuffer of the
 raster thread's own (okf/done/test-window-size-and-scale.md), the pbuffer
 only keeps the context current, and the surfaceless context named below
-is now a drop-in; the OpenXR item (okf/backlog/vr-openxr.md) owns that
+is now a drop-in; the OpenXR item (okf/horizon/vr-openxr.md) owns that
 swap.
 
 Symptom: every `sol render` on Windows prints

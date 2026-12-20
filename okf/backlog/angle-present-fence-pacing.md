@@ -1,10 +1,44 @@
 ---
 title: Present-fence pacing on ANGLE (never-blocking waits)
-description: ANGLE/D3D11's glClientWaitSync returns immediately instead of blocking, so depth-capped present pacing degrades to check-and-proceed there; a GetSynciv-spin fallback would restore blocking pacing if Windows drag latency ever shows a real problem. macOS (ANGLE-Metal) fence behavior unmeasured; its swap is known not to block.
+description: ANGLE over D3D11's glClientWaitSync returns at once, so the present depth cap does not hold on Windows, the window tap's waited readback drops frames and the slicing wait busy-spins; one bounded fence-wait helper (the blocking wait, then a status poll up to the deadline) used at all four fence sites fixes them, with the macOS answer recorded.
 created: 2026-08-04
 ---
 
 # Present-fence pacing on ANGLE (never-blocking waits)
+
+## Decided (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+Scope, widened from the present path to every fence wait:
+- One fence-wait helper in alloy/src/gl: wait up to a deadline, the blocking
+  wait first, then a `GetSynciv(SYNC_STATUS)` poll at a named interval when the
+  driver returns before the deadline. The headless path already does this
+  (`finish_gpu_work`, `FENCE_POLL_INTERVAL`, alloy/src/raster/frame.rs).
+- Used at all four sites: the present wait (`await_present_fence`), headless
+  retirement, the window tap's waited completion (alloy/src/gl/tap.rs: on ANGLE
+  an unsignaled fence returns at once and the frame is dropped; read from the
+  code, not reproduced) and the slicing wait (`submit_and_wait`,
+  alloy/src/gl/pass.rs: a busy spin on ANGLE).
+- The present path keeps its semantics: draw after the timeout, count it, the
+  loss watchdog unchanged.
+- Run alloy/examples/present_fence_probe.rs on macOS (ANGLE over Metal) and
+  record the answer for macOS and iOS. With the helper the fix is correct
+  either way, so this verifies, it does not gate.
+- Update okf/notes/gpu-driver-faults.md, D7 in okf/design/frame-timing.md, and
+  the ring-size reasoning in alloy/src/gl/staging.rs.
+
+Done looks like:
+- On the Windows box, a GPU-bound probe shows non-zero fence waits, and
+  `fenceTimeouts` only for real stalls over 100 ms; `retiredFrames` tracks
+  presents under load; the tap's waited readback publishes; the raster thread
+  does not spin during a sliced draw.
+- A test of the helper with a fence that signals late (a fake status source if
+  the GL test host cannot produce one).
+
+[adaptive-present-fence-depth](adaptive-present-fence-depth.md) stays a
+separate measurement, after this item.
+
 
 Measured 2026-08-04 with `alloy/examples/present_fence_probe.rs` on the
 Windows box (RTX 3070, ANGLE 2.1.26628 over D3D11, ES 3.0), after
@@ -75,6 +109,3 @@ ever measured.
   (okf/design/frame-timing.md, "Frame signal, macOS"); the fence question
   is separate and still open.
 
-Full probe data and the winbox build recipe for it: memory
-`project_present_fence_angle_d3d11` / `windows-dev-flow` (session
-2026-08-04).

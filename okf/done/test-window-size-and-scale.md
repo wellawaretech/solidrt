@@ -38,7 +38,7 @@ The item as shaped offered two shapes, neither verified:
   is a fixed cap: a limit on tests and memory on every run. Rejected.
 
 What decided it was the question the OpenXR item asks from the other side
-(okf/backlog/vr-openxr.md: an XR frame goes to a swapchain image, never to
+(okf/horizon/vr-openxr.md: an XR frame goes to a swapchain image, never to
 FBO 0): headless, nothing needs the EGL surface to carry the picture. A
 headless frame's destination is a readback, never a display, and the
 surface's one job is to keep a context current. So the window framebuffer

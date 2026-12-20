@@ -47,6 +47,10 @@ on 2026-12-19.
    (`ore/src/platform.rs`, `wait_ms`) wraps above `u32::MAX` ms, so
    `Duration::MAX` waits almost nothing and the loop spins.
 
+The same rule for alloy's raster command queue, which app calls fill
+directly, is [reload-drain-raster-queue](reload-drain-raster-queue.md). Plan
+the two in one wave; they touch different crates.
+
 ## Done looks like
 
 - Every wait on a peer has a timeout, and every allocation and queue that

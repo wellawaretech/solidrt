@@ -365,7 +365,7 @@ four merged rectangles cover a sparse write.
   cells and drawn at an instance offset, is the better form; alloy has
   no instance-offset draw. A layer drawn directly stays full; damage
   declared by an app is shaped and has no consumer:
-  [gpu-target-damage](../backlog/gpu-target-damage.md).
+  [gpu-target-damage](../done/gpu-target-damage.md).
 - [2d-sprite-layer-view-relative-records](../backlog/2d-sprite-layer-view-relative-records.md):
   views of one sprite layer far apart share one f32 origin. Decided: a
   list's gather writes each drawn record's position relative to its own

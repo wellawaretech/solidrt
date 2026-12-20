@@ -89,7 +89,7 @@ popup, on a 3D mesh, in snapshots and headless tests.
 ## Shape
 
 - **Optional module.** Behind a lattice feature in the sense of
-  [module-feature-flags](module-feature-flags.md), outside the stock
+  [module-feature-flags](../backlog/module-feature-flags.md), outside the stock
   default set, so a runtime that does not want it carries none of its
   dependencies. Availability by name through `Flux.capabilities`, so an
   app on Linux/Wayland sees "unavailable" rather than an empty rect.

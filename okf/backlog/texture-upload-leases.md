@@ -1,10 +1,35 @@
 ---
 title: Zero-copy texture upload leases
-description: The remaining half of the staging work - the raster thread now uploads through mapped pixel-unpack buffers, but the pixels are still memcpy'd into them on that thread (~5.6 ms per 1080p frame on the TV). Leasing the mapped memory out to the producer, so a decoder or a guest writes straight into it, is the only honestly zero-copy shape. Its urgent consumer left on 2026-09-12 when fullscreen video moved to punch-through; camera and the wasm/JS upload API remain.
+description: Measure first: the per-frame copies (the UI-thread copy into the command plus the raster copy into staging) for a 720p video in a UI, the camera and a per-frame 720p updateTexture on the TV and the tablet; build the producer lease for any producer over 10 percent of the frame, otherwise close with the numbers.
 created: 2026-09-12
 ---
 
 # Zero-copy texture upload leases
+
+## Next: measure first (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+Its urgent consumer left when fullscreen video moved to punch-through. The item
+also misses a copy: `update_texture` copies the upload into the command on the
+UI thread (alloy/src/context/texture.rs) before the raster thread copies it
+into the mapped buffer, so a wasm or JS framebuffer upload costs two copies on
+our side. It also absorbs the wasm-framebuffer trigger of the closed
+gpu-stream-buffers item.
+
+Measure:
+- The release client on the TV and the SM-T500.
+- Three producers: a 720p VP9 clip in a UI node (the texture player); the
+  camera at its default size on the tablet; a JS `updateTexture` of 1280x720
+  RGBA8 every frame (a wasm-shaped producer).
+- Per frame: the UI-thread copy, the raster memcpy into staging, map and unmap,
+  the upload (the raster phase trace at debug).
+
+Decision rule: build the lease for a producer whose copies (UI side plus raster
+side) exceed 10 percent of the frame period on either device (2 ms at 50 Hz);
+close the item with the numbers otherwise. If built, `updateTexture` gets the
+guest-facing begin and end pair.
+
 
 Split out of [[texture-upload-staging]], whose stages 1+2 landed in August
 and whose stage 3 was deferred until measured necessary. It was measured
@@ -41,7 +66,7 @@ intent.
 The case that made this measured-necessary was fullscreen 1080p video on
 the TV, and that case left: fullscreen playback goes to
 [[android-video-punch-through]], which uploads nothing. What remains is
-camera frames (`alloy/src/camera.rs` uploads through the same path), the
+camera frames (`alloy/src/camera/mod.rs` uploads through the same path), the
 JS `updateTexture` API, and the original wasm/JS motivation below - all
 real, none of them yet measured against a budget the way video was. Worth
 re-checking who the consumer is before building this, rather than

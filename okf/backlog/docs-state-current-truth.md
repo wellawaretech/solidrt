@@ -35,6 +35,9 @@ now". Findings from the crate reviews of 2026-12-10 in
 6. **CLAUDE.md on anvil's dependencies** (anvil, "Layering and style"):
    "glow and euclid only", while anvil pins `log` and lyon, and lyon is
    part of its public surface.
+7. **Broken links in okf.** 116 relative links in okf point at files that
+   moved (counted 2026-12-19): items went from backlog/ to done/ or plans/
+   and the links to them were not updated.
 
 ## Done looks like
 
@@ -49,5 +52,8 @@ now". Findings from the crate reviews of 2026-12-10 in
   what Windows does.
 - The flux README and `docs/runtime/index.md` match the API.
 - CLAUDE.md names anvil's dependencies.
+- Every relative link in okf resolves, and `scripts/build-okf-index.ts
+  --check` fails on a broken one, so a move that forgets its links fails the
+  pre-commit hook and CI.
 - A search of the five crates' module docs for other promises the code
   does not keep finds none left.

@@ -49,7 +49,7 @@ Staged; each stage is useful on its own.
    focused, stopping) map onto the existing lifecycle events. The frame
    clock's reference becomes the runtime's predicted display time, so the
    refresh estimator in `alloy/src/present.rs` is only the fallback there
-   (the same seam as [presentation-feedback](presentation-feedback.md)).
+   (the same seam as [presentation-feedback](../backlog/presentation-feedback.md)).
    In `@solidrt/3d`, a camera form that takes a pose (position plus
    quaternion) and four asymmetric field-of-view angles: `perspective()`
    in `packages/3d/src/math.ts` is symmetric today. Each eye is a view
@@ -63,12 +63,12 @@ Staged; each stage is useful on its own.
    thumbsticks, haptics) delivered through the event bus like gamepads.
    Scene picking takes a pixel today and needs a ray form.
 4. **No third render.** Two eye views should not pay for an unused scene
-   target: [3d-scene-without-own-target](3d-scene-without-own-target.md).
+   target: [3d-scene-without-own-target](../backlog/3d-scene-without-own-target.md).
 5. **Performance.** Two eyes at 72 to 120 Hz at above panel resolution.
    Multiview rendering and fixed foveation are the standard wins, measured
    on the device. Headset GPUs differ widely (the Quest 2 is an Adreno 650
    class part, the Quest 3 an Adreno 740), so the
-   [low-end baseline](3d-low-end-gpu-performance.md) applies.
+   [low-end baseline](../backlog/3d-low-end-gpu-performance.md) applies.
 
 The JS surface takes WebXR's names and shapes through the SolidRT lens: a
 session, frames carrying views (a transform and a projection matrix),

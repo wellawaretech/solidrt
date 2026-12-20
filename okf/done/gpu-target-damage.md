@@ -2,9 +2,23 @@
 title: Damage rectangles declared by an app (feed 2) - no consumer yet
 description: A draw target re-renders only its damage rectangles (fed by culled draw lists) and the window follows them; what is left is a core verb for a write the core cannot derive, whose constraint is settled (the write itself says it is covered) but which no consumer needs today - the proposal is to build none until one of two named consumers exists, and the reasons each candidate falls away are recorded here.
 created: 2026-11-05
+completed: 2026-12-19
 ---
 
 # Damage rectangles declared by an app (feed 2)
+
+## Closed (2026-12-19)
+
+Not needed. Every candidate consumer fell away for a structural reason
+(below), and renderers derive damage rather than take it from the app
+(Chromium's invalidation comes from paint). The limits of what is built are in
+okf/design/draw-order-and-culling.md (D8 and Known limits). The settled
+constraint stays the shape for a future persistent-texture API: a covered
+write is marked at the write, rectangles are per target, and an unmarked write
+stays full. The two open checks from its Known limits moved to
+[crate-review-small-fixes](../backlog/crate-review-small-fixes.md), so this
+record carries no open work.
+
 
 Built so far:
 [gpu-target-damage-draw-lists](../done/gpu-target-damage-draw-lists.md)
@@ -64,7 +78,7 @@ Each candidate was looked at on 2026-11-12. None needs the verb today.
   the bake works. Chunk targets are `render: "manual"`, and a re-bake
   goes into a retired target from the pool, never into the one the
   frames in flight sample
-  ([2d-tile-world-frame-hitches](2d-tile-world-frame-hitches.md)): the
+  ([2d-tile-world-frame-hitches](../backlog/2d-tile-world-frame-hitches.md)): the
   target a bake draws into does not hold the chunk's last pixels, so
   there is nothing to keep outside a rectangle. The chunks also carry a
   mip chain, regenerated whole. A partial bake would need the copy
@@ -75,7 +89,7 @@ Each candidate was looked at on 2026-11-12. None needs the verb today.
   before and after. It is unmeasured: nothing says what share of a
   frame the shadow pass of a mostly static scene takes on the low-end
   baseline. It is its own item, measurement first
-  ([3d-low-end-gpu-performance](3d-low-end-gpu-performance.md) is where
+  ([3d-low-end-gpu-performance](../backlog/3d-low-end-gpu-performance.md) is where
   that figure would come from), and it may be better served by a culled
   list in light space (feed 1) than by a declared rectangle.
 - **Persistent textures driven by draw entries** (fog of war, decals,

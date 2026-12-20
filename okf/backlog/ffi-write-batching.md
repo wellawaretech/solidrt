@@ -1,10 +1,35 @@
 ---
 title: "FFI write batching: batched creation, one-call drain, interned keys, command buffer"
-description: Every property write is one string-keyed FFI call (mount fans a props object into per-prop calls; update bursts pay per-call overhead N times); four stages reduce it - createNode with a props object, a one-call-per-flush drain, interned prop ids with table dispatch, and a command buffer whose props land in a shared buffer Rust reads directly.
+description: Measure first: the share of property-write FFI crossings in JS time for JS-driven motion on the TV and the tablet (about 9 percent on desktop); build the one-call drain only if crossings exceed 20 percent of jsMs where the frame turns JS-bound, otherwise close with the numbers.
 created: 2026-08-05
 ---
 
 # FFI write batching: batched creation, one-call drain, interned keys, command buffer
+
+## Next: measure first (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+Every write is still one string-keyed crossing
+(flux/src/alloy_plugins/tree.rs, `set_property`), but on the desktop update
+path FFI is about 9 percent of the per-element cost and Solid about 75 percent
+(okf/notes/signal-to-setproperty-path.md, measured on Solid 2.0.0-rc.0), and
+native transitions took animation writes off the per-frame path.
+
+Measure:
+- The release client on the TV and the SM-T500, current Solid.
+- A JS-driven motion bench that native transitions cannot take: N nodes, 4
+  props each written per frame from `requestAnimationFrame`, N = 100, 300,
+  1000.
+- `setPropsPerFrame` and `jsMs` from `/stats`, plus the per-crossing cost on
+  each device (the okf/notes/ffi-crossing-costs.md harness).
+
+Decision rule: build stage 2 (the one-call drain) and measure again only if
+crossings times the per-crossing cost exceed 20 percent of `jsMs` at the N
+where the frame turns JS-bound on either device; otherwise close the item with
+the device numbers in the note. Prior art: React Native moved from a batched
+bridge to direct calls (JSI) once a crossing was cheap.
+
 
 ## Status (2026-08-19): gate moved further away by native transitions
 

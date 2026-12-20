@@ -2,9 +2,22 @@
 title: Home for cross-crate constants
 description: One defined home for cross-crate constants that today live as per-site literals (.solidrt-data, http-cache.db, the SolidRT/go identity, size caps); collects sites until designed.
 created: 2026-07-27
+completed: 2026-12-19
 ---
 
 # Home for cross-crate constants
+
+## Closed (2026-12-19)
+
+Not needed. The configurable half moved to
+[app-runtime-config](../backlog/app-runtime-config.md). Each knob this item
+listed lives in one constant (`CACHE_FILE`, `FETCHES_PER_HOST`,
+`FETCH_CACHE_MAX_BYTES`, `ICON_MAX_BYTES`, the client directory shape), and no
+constant is duplicated across the Rust and TypeScript boundary. The few
+duplicates within one language (`.solidrt-data` in the CLI, the pref org
+"SolidRT" in lattice) are lines in okf/tiny.md. The rule stays: one constant,
+one site.
+
 
 SolidRT-wide names and knobs are currently per-site literals with no shared
 definition, and some exist twice across the Rust/TypeScript boundary. A few
@@ -32,5 +45,5 @@ it piecemeal by scattering `pub const` at crate roots. Until then new sites
 keep the literal local and this note collects them.
 
 App-author tunables (stack size, cache sizes, log level) have since moved
-to their own item, [app-runtime-config](app-runtime-config.md): that is the
+to their own item, [app-runtime-config](../backlog/app-runtime-config.md): that is the
 package.json surface, this is the code-level home for shared names.

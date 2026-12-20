@@ -1,10 +1,36 @@
 ---
 title: Move JSX compilation to the native Oxc compiler
-description: Solid 2.0 ships @solidjs/compiler (native, ~30x faster than Babel) alongside the Babel plugin, but it only lowers JSX, so adopting it means finding new homes for TypeScript stripping and the binary/text import inlining that live in our Babel pipeline.
+description: Measure first: Babel's share of the dev server's save-to-reload rebuild on three apps; under 200 ms and 25 percent closes the item, above it the lever is a per-file transform cache, and the native compiler swap returns only if one file alone stays over budget or the Babel plugin loses upstream support.
 created: 2026-08-28
 ---
 
 # Move JSX compilation to the native Oxc compiler
+
+## Next: measure first (2026-12-19)
+
+The section below holds the outcome of the 2026-12-19 review of the parked items, as the maintainer accepted it. Where it and the older text disagree, it wins. This is an engine: the item is decided on its merits, not on demand (GUARDRAILS.md section 1).
+
+The swap buys about 7 percent of a bundle. Babel does more than when this item
+was written (since cd361448 it also strips GLSL comments in production builds),
+blocker 2 still holds (bun-types has no import attributes in `OnLoadArgs`), and
+solid-js and @solidjs/babel-plugin ship at the same version, so the "plugin
+lags" trigger is not met. An in-repo 3d app transforms about 2 MB per rebuild,
+with no cache between rebuilds (packages/cli/src/bundle/bundler.ts).
+
+Measure, on the laptop: the save-to-reload rebuild for the 3d demo, the
+components gallery, and a scaffolded app against the packed packages; split
+each into Babel (the sum of `babelLoad` time), Bun's bundle and the rest, and
+note the slowest single file.
+
+Decision rule:
+- Babel under 200 ms and under 25 percent of a rebuild on all three: close the
+  item with the numbers.
+- Above: build a per-file transform cache in the dev rebuild (path, content
+  hash and plugin options as the key; the shape of babel-loader's and Metro's
+  caches), with no new native dependency. Reconsider the compiler swap only if
+  one file's transform alone still exceeds the budget after the cache, or if
+  upstream stops maintaining the Babel plugin.
+
 
 ## Situation
 
