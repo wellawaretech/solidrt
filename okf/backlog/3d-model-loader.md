@@ -1,6 +1,6 @@
 ---
 title: Model loader follow-ups
-description: The glTF subset loader (roadmap item 7, shipped 2026-08-26 as parseGltf/createModel at runtime plus the sol tool 3d/model bake; v3 container with retained hierarchy, skins and animation clips plus the JS mixer since 2026-08-31) covers rigged models end to end; still open, each something Three's and Unity's glTF loaders take today, are the compressed real-world meshes (Draco/meshopt), tangents and the second UV set, per-material samplers, merge-by-material and runtime decoding of fetched content (morph targets have their own item).
+description: The glTF subset loader (roadmap item 7, shipped 2026-08-26 as parseGltf/createModel at runtime plus the sol tool 3d/model bake; v3 container with retained hierarchy, skins and animation clips plus the JS mixer since 2026-08-31) covers rigged models end to end; still open, each something Three's and Unity's glTF loaders take today, are the compressed real-world meshes (Draco/meshopt), tangents and the second UV set, per-material samplers and merge-by-material (morph targets have their own item); the glTF parse leaving the runtime has its own item.
 created: 2026-08-26
 ---
 
@@ -68,14 +68,6 @@ with its decoder plugins) and Unity (glTFast) take every one of them.
 - **Morph targets** moved to their own item,
   [3d-morph-targets](../done/3d-morph-targets.md): the loader parses primitive
   targets, sparse accessors and the `weights` channel since 2026-09-11.
-- **Runtime-fetched content.** The bake tool runs under bun on the
-  developer's machine, so a model the APP downloads (user-made tracks and
-  karts, a mod browser, a level editor's exports) meets the runtime
-  parser as-is: Draco/meshopt files bounce with the clear error, and
-  large ones pay the 4 us-per-vertex interleave in the interpreter.
-  Three, Unity (glTFast) and Godot (GLTFDocument) all decode at runtime,
-  so the parity answer is a runtime decode path for the common
-  compressions (native, in the loader's Rust side - the interpreter
-  rules out a JS Draco). The publisher-side rule ("bake with `sol tool
-  3d/model` before upload", the `.sol3m` as the exchange format) stays as
-  the fast path a publisher can take, not as the substitute.
+- **No glTF parse in the runtime**, and fetched content baked by its
+  producer, moved to their own item on 2026-12-21:
+  [3d-gltf-parse-out-of-runtime](../plans/3d-gltf-parse-out-of-runtime.md).

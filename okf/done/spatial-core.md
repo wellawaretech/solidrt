@@ -77,7 +77,7 @@ reason the binding is a small enum and not a hardwired mesh field:
 |---|---|---|
 | `DrawParams { target, draw, normal }` | the draw entry's `uModel` (+ `uNormal`) params | `@solidrt/3d`; any draw-list user (2D sprite scenes with an orthographic matrix are the same thing) |
 | `InstanceRecord { buffer, index }` | one slot of an instance buffer | instanced fleets whose instances are nodes: the thousands-of-dynamic-objects tier |
-| `TextureSlot { texture, row, post }` (BUILT 2026-09-02: `bind_texture_slot`, group-level optional anchor, one whole-palette upload per texture per flush) | one row of a float texture (`world * post`, anchor-relative when the group has one) | skeleton bones for skinning: `createModel` binds joints with `post` = inverse bind, anchor = model root; anticipated second consumer [2d-skeletal-sprites](../backlog/2d-skeletal-sprites.md) |
+| `TextureSlot { texture, row, post }` (BUILT 2026-09-02: `bind_texture_slot`, group-level optional anchor, one whole-palette upload per texture per flush) | one row of a float texture (`world * post`, anchor-relative when the group has one) | skeleton bones for skinning: `createModel` binds joints with `post` = inverse bind, anchor = model root; anticipated second consumer [2d-skeletal-sprites](../plans/2d-skeletal-sprites.md) |
 | `EntryVisible { target, draw }` | the entry's instance count (0 / N) | frustum culling (item 19's other half) |
 | `SharedSlot { target, name, len, index, projection }` | one vec3 slot of a target shared array param (Direction projection today; Position is the anticipated sibling) | `@solidrt/3d` light directions (`uLightDir`); any tracked axis a shader reads |
 

@@ -1,0 +1,432 @@
+---
+title: Wave - assets converted outside the runtime
+description: Four items, started 2026-12-21 as the first half of a wave split in two - the asset build stage (the app names source files, the dev server and the build convert them), the glTF parse leaving the runtime, image anchors with frame pivots and trim, and the atlas map converter; holds the lanes, the order, the devices and every open question with its recommendation.
+created: 2026-12-21
+---
+
+# Wave: assets converted outside the runtime
+
+The wave runs by GUARDRAILS.md section 4. This file holds its state and
+every open question; the plans are the item files beside it. It is the
+first half of a wave split on 2026-12-21; the second half is
+[wave-sprites-and-frame-time](wave-sprites-and-frame-time.md).
+
+## Items and lanes
+
+| Lane | Items, in order | Area | Devices |
+|---|---|---|---|
+| assets | [asset-build-stage](asset-build-stage.md), [3d-gltf-parse-out-of-runtime](3d-gltf-parse-out-of-runtime.md) | cli, core, 3d | desktop; a second desktop OS for the stage's file and process code; one packed run on an Android device (the glTF item's) |
+| sprites | [texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md), [2d-atlas-map-import](2d-atlas-map-import.md) | core, alloy, flux, 2d, 3d | desktop |
+
+Why now: the build stage is what makes "Keep the runtime small: convert
+outside it" (GUARDRAILS.md section 2) free for an app; the glTF removal
+applies that rule; the atlas converter is the rule's first new tool, and
+the anchor item gives the frame table it writes a place in the runtime.
+
+Outside this wave: `lane/dev-shutdown` changes the dev server's shutdown
+path (no commit yet); the assets lane adds one call there and rebases on
+it.
+
+## Base commit
+
+Step 1 of [asset-build-stage](asset-build-stage.md), alone, before any
+lane branches. Confirmed by the plan review as complete for the tools of
+this wave (`2d/atlas`, and the `--convert` form of the three 3d tools)
+and as placed right: the tool packages depend on core and not on the
+CLI, and the CLI already imports a core entry, so core is the one
+package both sides reach ("Shared logic lives in core"; the precedent is
+`@solidrt/core/textures`). It holds:
+
+- `@solidrt/core/convert` (`packages/core/src/convert.ts`, the
+  `./convert` line in `packages/core/package.json`): the types
+  `ToolDeclaration`, `ConvertRequest`, `ConvertResult` (`inputs`,
+  `consumed`, `cache`); the constants `CONVERT_VERSION`, `CONVERT_FLAG`;
+  the functions `convertRequestPath`, `toolDeclaration`,
+  `convertRequest`, `convertResult`, `checkConvertOptions`; its tests.
+  No file access and no runtime import.
+- `packages/cli/agents/tools.md` ("Read before writing a tool") with
+  its line in `packages/cli/AGENTS.md`.
+- `packages/cli/tool-env.d.ts`, taken by a bun tool as
+  `/// <reference types="@solidrt/cli/tool-env" />`: the node surface a
+  tool may use. It replaces `packages/3d/tools/node-env.d.ts`; the two
+  bun tools of 3d reference it.
+
+Added by the review to the planner's step 1: `consumed`, `convertResult`,
+`checkConvertOptions` and `tool-env`.
+
+## Order
+
+1. The base commit.
+2. The lanes run side by side. assets: the stage, then the glTF item.
+   sprites: the anchor item, then the atlas item.
+3. The integrator merges an item when it is done. The anchor item and
+   the stage item share no code and merge in the order they finish. The
+   atlas item needs the anchor item (same lane) and the base commit; its
+   one line in the `docs/` page on tools waits for the stage item on the
+   integration branch, and the lane rebases there for it. The glTF item
+   needs the stage item (same lane).
+
+Files that both lanes edit, all text merges:
+
+| File | Who | Order |
+|---|---|---|
+| `packages/3d/AGENTS.md` | stage (the tools), glTF (the models line, the pure pieces), anchor (the sprite material) | as merged; no shared lines |
+| the `docs/` page on assets and tools | stage creates it; atlas adds one line | stage first |
+| `packages/cli/agents/assets.md` | stage rewrites it; glTF removes one word | stage first (same lane) |
+| `packages/cli/assets.d.ts` | glTF only (the `*.glb` line), not the stage | after glTF's examples change |
+| `packages/3d/tools/*.ts` | base commit (the reference line), stage (the `--convert` form), glTF (two comments) | in that order (same lane) |
+| `okf/index.md` | generated | the integrator regenerates it after each merge |
+
+## State
+
+- 2026-12-21: items moved to plans; all plans written (step 1). The wave
+  was split in two.
+- 2026-12-21: the side-by-side review is done and the four plans are
+  corrected to agree. Next: the maintainer approves the decisions at the
+  end of this file, once.
+
+## Open questions for the maintainer
+
+Each with its recommendation; the plans go ahead with it.
+
+**asset-build-stage: the new public names.** The plan adds the command
+`sol assets`, the package.json key `solidrt.assets` (a list of rules
+`{ match, tool, options, timeoutMs }`), the declaration file
+`<name>.tool.json` beside a tool, the tool flag `--convert <request
+file>`, the core entry `@solidrt/core/convert` (its exports are listed
+under "Base commit"), the type reference `@solidrt/cli/tool-env`, the
+server flag `--raw-assets`, the control endpoint `/__control__/assets`
+and the MCP tool `get_assets`. The guardrail says "convert"; the code
+says "bake" today for the same thing. Recommendation: these names, and
+"convert" in every new name and doc.
+
+**asset-build-stage: files under `assets/` change what they ship as,
+with no rule written.** The 3d tools declare default patterns (`.glb`,
+`.gltf`, `.ply`, `.splat`, `.spz`, `.hdr`), and the shader extensions
+lose their comments in a production flow. A project that ships
+`assets/car.glb` today then ships a `.sol3m` under that name; the `.bin`
+and images a `.gltf` reads stop shipping; `assets/sky.hdr` ships as a
+`.sol3e`. `.xml`, `.json` and `.png` get no default: an atlas map or a
+rig export is bound by a project rule. Recommendation: defaults on, as
+Godot and Unity do; `{ "match": "assets/**", "tool": false }` is the
+opt-out, and `sol assets` lists what each file ships as.
+
+**asset-build-stage: what dev serves during a conversion.** A source
+that has an earlier result never holds a reload: the push carries the
+earlier file, the conversion runs in the background, a second push
+follows. A source with no result yet (a cold checkout with a 70-image
+model, about a minute) holds the push until it is converted, with a
+progress line in the log, once per source version per checkout.
+Recommendation: as written. A `CONVERTING` word on the client's dev
+badge is not in the plan (it is Rust in lattice); say so if wanted.
+
+**asset-build-stage: `sol bundle` does not stage assets.** The item's
+first text had `sol bundle` copy converted assets into `dist/bundle/`.
+`sol bundle` writes no assets today and its output is not an app-shaped
+directory. Recommendation: it stays code only; `sol assets --output
+<dir>` writes a converted tree, and the demos build uses it. The glTF
+plan is aligned: its packed checks use `sol pack --folder`.
+
+**asset-build-stage: a file a tool only read keeps shipping.** The
+planner's contract had one list, `inputs`, and every file in it left
+the shipped set. That is right for a `.gltf` (its `.bin` and images are
+inside the `.sol3m`) and wrong for a tool that reads a file the app also
+loads: the rig tool of the next wave reads the atlas pages its source
+names, and they would stop shipping until the app wrote a `tool: false`
+rule for each. Recommendation: the result has two lists, `inputs` (read;
+a change converts again) and `consumed` (inside the output; not
+shipped). The plan goes ahead so.
+
+**asset-build-stage: `sol tool` finds tools above the project's
+directory.** `discover` in `packages/cli/src/tool/main.ts` reads
+`node_modules/@solidrt/*/tools/` in the current directory only. The
+stage on that rule binds no tool in a project whose packages sit
+higher: `packages/3d` and `packages/3d/demos` here (checked: neither
+holds `node_modules/@solidrt/3d`), and any app that is a member of a bun
+workspace. There `assets/model.glb` would ship as a glTF with no
+message, and `cd packages/3d && bun run sol tool` prints "No tools
+installed" today. Recommendation: one rule for `sol tool` and the stage,
+Node's module resolution (the project's directory, then each directory
+above it, the nearest copy of a package wins). The visible change: `sol
+tool` in a workspace member lists the workspace's tools. The plan goes
+ahead so.
+
+**asset-build-stage: the hull mesh bake is not built in this wave.**
+`packages/2d/src/frames.ts` builds the hull meshes when frames are cut,
+about two seconds for a 2048 sheet on an Adreno 610. The planner
+suggested that the atlas converter writes them. The review says no, for
+three reasons: a hull needs the sheet's decoded pixels, and the decoder
+the tree has at build time is flux's, while the atlas converter is a bun
+tool (its XML parser is bun's); making it a flux tool puts an npm XML
+parser into every app that uses `@solidrt/2d`; and `createAtlas` builds
+its coverage from RGBA pixels, which a sheet shipped as a KTX2 does not
+have on the device, so the bake is needed exactly where the backlog
+item `gpu-compressed-textures` builds the texture tool and the loader
+that takes a KTX2. Recommendation: the bake is written into step 1 of
+that existing item ("Compressed textures outside a model") by the stage
+item's docs step; no new backlog item. This wave lands what it needs:
+the frame table and an input that is read and not consumed. If the
+maintainer wants it in this wave, it is a fifth item in the sprites
+lane with a plan of its own (a baked mesh field on `FrameEntry`, a
+`createAtlas` form that keeps no coverage, a flux tool).
+
+**3d-gltf-parse-out-of-runtime: `loadGltf` is deleted, not moved.** The
+item says `loadGltf` stays in the build-time entry `@solidrt/3d/model`.
+It cannot: `packages/3d/src/model.ts:586` imports `flux:fs` and ends in
+`createModel`, and that entry must load under bun and on the bare flux
+binary. A viewer app that opens a `.gltf` the user picks writes the read
+loop itself (`gltfExternalUris`, then `parseGltf` with a resolver, both
+from `@solidrt/3d/model`). Recommendation: delete it; the plan goes
+ahead so.
+
+**3d-gltf-parse-out-of-runtime: `parseSplat` leaves the runtime entry
+too.** The item names only the glTF functions, but
+`packages/3d/src/index.ts:99` exports the `.ply`/`.splat`/`.spz` capture
+parser from the runtime, the same fault. No example or guide uses it
+there; one test does, and imports it from `src/splat-data.ts` instead.
+It stays in `@solidrt/3d/splat`; `encodeSplat` and `decodeSplat` (the
+runtime's own container) stay where they are. Recommendation: remove it
+in this item; the plan goes ahead so.
+
+**3d-gltf-parse-out-of-runtime: two examples stop being one file.**
+`packages/3d/examples/model.tsx` and `wireframe.tsx` import
+`./model.glb` as bytes today, so `sol run <file> --file` shows them.
+After the item they call `loadModel("assets/model.glb")`, as
+`model-load.tsx` does now, and run only in a project that has that file
+under `assets/` (in the repository: `cd packages/3d`, then `--project`;
+the source moves to `packages/3d/assets/model.glb`). An app developer
+who runs a published example copies the model into the app's `assets/`.
+Recommendation: accept it; a binary import of a model is a second way
+to name one, and it puts the model into the bundle. The plan goes ahead
+so.
+
+**texture-anchor-and-frame-pivot: the name, and the text rename.** Core
+`d-text` has `anchor` (keywords, x only) and 2d text runs have `anchor`
+and `anchorY` (keywords). A numeric `anchor` on boxes would give one
+word two shapes in core; `anchorX`/`anchorY` on boxes would sit beside
+text's `anchor`. Recommendation: `anchorX`/`anchorY` everywhere (a
+fraction of the box on boxes, sprites and frames; the keywords stay on
+text), text's `anchor` renamed to `anchorX` in core and 2d, and the
+frame's value named `anchorX`/`anchorY`, not `pivot`. The rename breaks
+every `d-text anchor=` and 2d `anchor:` call site; `sol check` finds
+them. The plan goes ahead so.
+
+**texture-anchor-and-frame-pivot: core takes the anchor on detached
+forms only, and on all four box elements.** The item says `<texture>`
+and `<d-texture>`. A layout `<texture>` has no `x`/`y`, and an anchor
+there would paint outside its layout box (hit test and bounds would
+disagree with the picture). `d-rect`, `d-oval` and `d-shader` share the
+box rule and the need (an oval centered on a point). Recommendation:
+`anchorX`/`anchorY` on `d-rect`, `d-oval`, `d-texture`, `d-shader`,
+typed off the layout forms as `x`/`y` are. The plan goes ahead so.
+
+**texture-anchor-and-frame-pivot: the frame table loses the tuple.**
+`namedFrames` and `extrudeRects` take `{ name: [x, y, w, h] }` today.
+The table that carries anchors and trims is
+`{ name: { x, y, w, h, anchorX?, anchorY?, trim?: { x, y, w, h } } }`
+(`FrameEntry`, `FrameTable`). Recommendation: objects only, no tuple
+beside them (one spelling; a table read from JSON does not type as a
+tuple). No app or example in the repository calls either function. The
+plan goes ahead so.
+
+**texture-anchor-and-frame-pivot: record layers and tile layers get no
+anchor and no trim.** On a record layer `anchorX`/`anchorY` throw (as
+`renderOrder` and `visible` do), and a trimmed frame throws at the
+write on a record layer and a tile layer, with a message that says to
+use a node layer or export without trim. Giving them the feature costs
+4 floats in every record of the raw path and a new field in alloy's
+`RecordExtent`. Recommendation: node layers only. The plan goes ahead
+so.
+
+**texture-anchor-and-frame-pivot: the 3d sprite's anchor is a material
+option.** `sprite({ anchorX, anchorY })`, the per-entry uniform
+`uAnchor`, a per-mesh `params` override: the shape the screen-size
+clamp has there. `anchorY` counts from the top of the picture, as in
+core and 2d, not from the bottom as Three's `Sprite.center`.
+Recommendation: as stated. The plan goes ahead so.
+
+**2d-atlas-map-import: the XML parser.** The item asks for a proven npm
+XML parser as a new dependency of `@solidrt/2d`, for a tool
+(`packages/2d/tools/atlas.ts`) that runs under bun only. The pinned bun
+(1.4.5) has `Bun.XML.parse` built in: documented, strict (checked here:
+malformed input throws, no lenient mode), new in bun 1.4.0 (2026-08-20).
+Using it means no new dependency and no package installed into every
+app that uses 2d; its cost is a parser four months old and bun 1.4 as
+the minimum for XML maps. The npm alternative is `@xmldom/xmldom`
+pinned at exactly 0.9.12 (MIT, no dependencies, 102 M downloads a week,
+one maintainer, 0.x); the plan's table has the other candidates.
+Recommendation: `Bun.XML.parse`; the mapping code takes parsed
+attributes, so a later change of parser touches one function. The plan
+goes ahead with it.
+The review ran the call on bun 1.4.5 and
+saw the element tree; it did not read bun's documentation again. The
+tool stays a bun tool (see the hull question), so this recommendation
+stands.
+
+**2d-atlas-map-import: the mapping module is a build-time entry.** The
+planner kept `packages/2d/src/atlas-map.ts` private ("the tool is the
+surface"), so that a packer format is not an API of the engine. 3d does
+the opposite for the same concept: its converters are the entries
+`@solidrt/3d/model` and `@solidrt/3d/splat`, and the guardrail says the
+converters stay build-time libraries (a content server runs the same
+converter). The next wave's rig tool follows whichever is chosen here.
+Recommendation: the entry `@solidrt/2d/atlas-map` (two functions, three
+types, parsed input, no parser), reached from no runtime entry. The plan
+goes ahead so.
+
+## Decisions for approval
+
+One approval covers these. Each line: what the plan chose; "not" is what
+it rejected. A line marked (review) was set or changed by the plan
+review. The numbers are the plans' own.
+
+### asset-build-stage
+
+1. Only files under `assets/` are converted; not imports.
+2. A tool is bound by path pattern: the project's rules in
+   `solidrt.assets` first (a later rule wins), then the tool's declared
+   defaults; not a sidecar per file, not by content.
+3. A default pattern only where an extension has one meaning (`.glb`,
+   `.gltf`, `.ply`, `.splat`, `.spz`, `.hdr`, the shader extensions);
+   none for `.xml`, `.json`, `.png`. Two defaults on one file is an
+   error.
+4. One output per source, served under the source's path; not several.
+5. (review) What a conversion consumed is not shipped, what it only
+   read is: the result lists `inputs` and `consumed`; not one list.
+6. The contract is `<name>.tool.json` plus a process protocol
+   (`--convert <request file>`, a result file); not a module contract,
+   not a package.json key.
+7. Dependencies are reported by the tool; settings groups are declared.
+8. A tool keeps its own partial results in a directory the stage gives
+   it; not a fingerprint call per source.
+9. One cache per project (`.solidrt-data/assets/`), shared by dev,
+   test, render and pack; not a manifest per staged directory.
+10. The stage runs under flux; not as a bun library.
+11. Dev serves the last result while a changed source converts, and
+    holds the first push for a source with no result; not blocking
+    every reload.
+12. A tool's identity is the hash of its bundle; not its version.
+13. `sol bundle` stays code only; `sol assets --output <dir>` writes a
+    converted tree.
+14. The shader comment stripper is a tool, `cli/strip-glsl`, production
+    only.
+15. Every conversion has a timeout (`CONVERT_TIMEOUT_MS`, `timeoutMs`
+    on a rule); flux tools run one at a time, bun tools four.
+16. Not built here: the standalone texture tool and tool discovery
+    outside `@solidrt/*` (both stay in `gpu-compressed-textures`).
+17. (review) Not built here: the hull mesh bake; it goes into the same
+    backlog item; not into the atlas converter.
+18. (review) A tool is found as a module is resolved (upward from the
+    project, nearest wins), by one function `sol tool` and the stage
+    share; not the project's directory only.
+19. (review) One declaration of the bun surface for tools,
+    `@solidrt/cli/tool-env`; not a copy per package.
+
+Also set by the review: `--raw-assets` is in the usage text; the CLI
+ships its new `tools/` folder; the `*.glb` typing is the glTF item's
+edit.
+
+### 3d-gltf-parse-out-of-runtime
+
+1. `loadGltf` is deleted; not moved to `@solidrt/3d/model`.
+2. `parseGltf`, `isGlb`, `gltfExternalUris`, `modelImageUses` and
+   `UriResolver` leave the runtime entry and stay in
+   `@solidrt/3d/model`.
+3. `decodeModel`, `encodeModel`, `createModel` and
+   `transcodeModelImages` stay on the runtime entry.
+4. The `Model*` types and `modelImageUses` move to a new pure
+   `src/model-types.ts`, so no runtime module imports `gltf.ts`; not
+   tree shaking.
+5. `loadModel` keeps telling the format by content; its error names the
+   path and says a source is converted first; no sniff of the glTF
+   magic.
+6. `parseSplat` and `ParseSplatOptions` leave the runtime entry too and
+   stay in `@solidrt/3d/splat`.
+7. The three examples call `loadModel("assets/model.glb")`, the source
+   moves to `packages/3d/assets/`; not the binary import. (review) This
+   rests on the stage's decision 18.
+8. All three examples stay.
+9. (review) The `*.glb` module declaration leaves
+   `packages/cli/assets.d.ts`, as this item's own edit; the bundler
+   still inlines any binary import.
+10. One paragraph on models that arrive at runtime (the producer
+    converts); not the isolate recipe.
+
+Also set by the review: the packed checks use `sol pack --folder`, not
+`sol bundle`; the lane's Android run is this item's.
+
+### texture-anchor-and-frame-pivot
+
+1. The name is `anchorX`/`anchorY`, two numbers, in core, 2d and 3d;
+   not `anchor: [x, y]`, `pivot` or `origin`.
+2. The unit is a fraction of the box from its left and top edge, any
+   finite number; not pixels, not `pct()`.
+3. Text's `anchor` is renamed `anchorX` in core and 2d; its values stay
+   keywords.
+4. All four detached box elements take it (`d-rect`, `d-oval`,
+   `d-texture`, `d-shader`), through one box rule in alloy.
+5. Detached forms only; not the layout `<texture>`.
+6. The anchor places the box and nothing else; `fit` and
+   `originX`/`originY` are untouched.
+7. Each package keeps its default: core 0, 2d and 3d 0.5.
+8. The anchor is not a transition property.
+9. The frame's value is `anchorX`/`anchorY` too; not `pivot`.
+10. A sprite's anchor is `number | null`; `null` follows the frame's,
+    else the center.
+11. One flip rule: `flipX`/`flipY` mirror about the anchor.
+12. A sprite's `w`/`h`, pick, queries and culling use the untrimmed
+    box; not the crop.
+13. One composed record field `iBox` (4 floats) on node layers; not a
+    second node per sprite, not separate anchor and trim attributes.
+14. Node layers only: a record layer throws on an anchor, record and
+    tile layers throw on a trimmed frame.
+15. One frame table of objects, `FrameEntry` and `FrameTable`; the
+    `[x, y, w, h]` tuple goes.
+16. The trim never reaches core; the docs give the formula.
+17. `frameSize(frame, atlas)` gives the untrimmed size; not pixel
+    fields on `Frame`.
+18. A new GLSL function `spritePlace` that every vertex stage calls;
+    `shaderMaterialClass` throws on a stage without it.
+19. In 3d the anchor is an option of the `sprite()` material (`uAnchor`,
+    a per-mesh override); `anchorY` counts from the top.
+20. 3d's `InstancedMeshOptions.anchor` stays as it is.
+
+Also set by the review: `pointInPlacedBox` is the one point test of a
+placed sprite and the next wave keeps it; a zero determinant is a miss;
+`orderBy: "y"` sorts by the anchor point, with a test; `FrameEntry` gets
+no hull mesh field in this wave.
+
+### 2d-atlas-map-import
+
+1. (review) One bun tool over a pure mapping module that is the
+   build-time entry `@solidrt/2d/atlas-map`; not a private module.
+2. (review) The tool tells JSON from XML by content, as its input
+   check; how a file reaches the tool is the stage's rule (a pattern).
+3. Trim by Pixi's rule for JSON and Starling's for XML; an identity
+   trim is left out; a crop outside its source box is an error.
+4. (review) The pivot is `anchor`, else `pivot`, for JSON and
+   `pivotX`/`pivotY` over the untrimmed size for XML, written as
+   `anchorX`/`anchorY`; a stated (0, 0) stays.
+5. Starling's pivot copy for Animate runs is the option
+   `--spread-pivots`, off by default, with a hint.
+6. A rotated frame is an error that names the frame.
+7. A multi-sheet map is an error.
+8. Frame names stay as written; a name twice is an error.
+9. What the table has no place for is dropped and reported (scale,
+   durations, animations, 9-slice, polygons).
+10. Rects are checked against the sheet size when the map states one.
+11. The hand-run form writes `<map name>.frames.json` in the current
+    directory, `-o` for another path.
+12. (review) The app names the map (`assets/hero.xml`) with a rule in
+    `solidrt.assets` and reads the table as JSON; the hand-run form is
+    the primitive under it; not a JSON import.
+13. `Bun.XML.parse` for the XML; not an npm parser, a regex or a flux
+    module.
+14. The input is bounded (`MAX_MAP_BYTES`, `--max-bytes`); a DOCTYPE is
+    rejected.
+15. (review) `atlas.tool.json` declares no default pattern; the
+    `--convert` form takes the options `spreadPivots` and `maxBytes`;
+    not a claim by content.
+16. (review) No hull meshes in the table.
+17. (review) The node surface comes from `@solidrt/cli/tool-env`; not a
+    `node-env.d.ts` in 2d.

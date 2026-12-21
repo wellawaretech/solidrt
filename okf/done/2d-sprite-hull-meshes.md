@@ -175,7 +175,7 @@ reading a real `aPos`, both come back below as additions.
   mask and the frame rects in, the meshes out), which also serves
   atlases built from pixels in code; or a bake that stores the meshes
   with the asset, which removes even that. The bake is a consumer of
-  [asset-build-stage](../backlog/asset-build-stage.md): that item's naming decision
+  [asset-build-stage](../plans/asset-build-stage.md): that item's naming decision
   (the path the app wrote must still work) decides where baked meshes
   live. A bake also needs the frame rects, which today live in app code
   (a `grid` call); a sheet with an exported frame table (TexturePacker
@@ -188,7 +188,7 @@ reading a real `aPos`, both come back below as additions.
   rect); whether a mesh atlas should also pick by the mesh is a separate
   decision.
 
-Related: [2d-skeletal-sprites](../backlog/2d-skeletal-sprites.md) is the other path
+Related: [2d-skeletal-sprites](../plans/2d-skeletal-sprites.md) is the other path
 where a sprite draws geometry other than its quad. It needs per-vertex
 weights and its own pipeline; it shares the idea, not this path, and
 nothing here forecloses it.
@@ -267,7 +267,7 @@ Built as shaped, with these deviations and decisions:
   5 ms. Accepted: a second or two at startup for a large sheet is fine.
   Native code is not an option for a 2d-only scan (only a generic
   spatial-core primitive would be); the way out is the bake, a consumer
-  of [asset-build-stage](../backlog/asset-build-stage.md).
+  of [asset-build-stage](../plans/asset-build-stage.md).
 - Tile layers bake quads, hit testing stays the frame rect, and
   sprite-font atlases get no mesh; each open direction is a line in
   ideas.md (concave meshes, sprite-font meshes, picking by mesh).

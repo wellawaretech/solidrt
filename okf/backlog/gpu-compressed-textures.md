@@ -428,7 +428,7 @@ built, tested and written up above. Nothing is committed; the user
 commits.
 
 **The next step** is the design of the build stage
-([asset-build-stage](../backlog/asset-build-stage.md)): a design to
+([asset-build-stage](../plans/asset-build-stage.md)): a design to
 review, no code. The user was asked on 2026-09-30 whether to draft it
 and has not answered, so ask first. It comes before "compressed
 textures outside a model" because it decides how an app names a baked
@@ -478,7 +478,7 @@ file. When the work starts the item moves to `plans/`.
 
 ### The build stage (decided 2026-09-30: its own item)
 
-[asset-build-stage](../backlog/asset-build-stage.md). It is designed
+[asset-build-stage](../plans/asset-build-stage.md). It is designed
 before "compressed textures outside a model" is built, because it
 decides how an app names a baked file, and built after tool discovery.
 
@@ -505,7 +505,7 @@ answered yet; ask before building.
 The order is a suggestion put to the user, not yet confirmed.
 
 1. **Compressed textures outside a model**, after the build stage is
-   designed ([asset-build-stage](../backlog/asset-build-stage.md)),
+   designed ([asset-build-stage](../plans/asset-build-stage.md)),
    which decides how an app names a baked file. Only the model bake
    exists. A 2d tile set or a standalone image under `assets/` has the
    primitives (`encodeTexture`, `transcodeTexture`, `createTexture`)

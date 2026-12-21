@@ -80,6 +80,34 @@ The architecture of an area and the decisions behind it, kept current. Read befo
 
 Decided and being worked on now. A plan nobody is working on goes back to backlog/ - see okf/README.md.
 
+- **[Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas](plans/2d-atlas-map-import.md)** [2026-12-21]
+  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
+  nothing turns one into the record namedFrames takes, so every app writes its
+  own parser; add a build-time sol tool that converts a map, pivots and trim
+  included, into that record as an asset file. The runtime reads no packer
+  format.
+- **[2d groups scale per axis, negative included, to mirror a subtree](plans/2d-group-axis-scale.md)** [2026-12-21]
+  A 2d group takes one uniform scale, so a character whose left half is its
+  right half mirrored cannot be one mirrored group; take scale as number or
+  [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
+  gives a turned child through the pose record, the pick and the screen-size
+  floor.
+- **[2d skeletal sprites - skinned deformation over the spatial palette sink](plans/2d-skeletal-sprites.md)** [2026-09-02]
+  The 2d package has flipbook animation only; a bone hierarchy that deforms a
+  textured mesh (the Spine and DragonBones class) has no path. Plan - a
+  skeleton is baked outside the runtime into one file, drawn by one skinned
+  pipeline per skeleton that stands in for one record of the sprite layer (so
+  it sorts, culls and picks like a sprite), posed by the spatial palette sink
+  and the clip players with no JS per frame; the mixer and the skin GLSL move
+  to core so 2d and 3d share them.
+- **[The glTF parse leaves the runtime](plans/3d-gltf-parse-out-of-runtime.md)** [2026-12-21]
+  The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and
+  parseSplat) and the models guide teaches a runtime parse for small models;
+  once the asset build stage serves a named .glb as its baked .sol3m, the
+  outside-format parsers stay in the build-time entries (@solidrt/3d/model,
+  @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only,
+  the examples name assets/model.glb, and fetched content is baked by its
+  producer.
 - **[Spring bones - secondary motion solved in the spatial core](plans/3d-spring-bones.md)** [2026-10-19]
   A native chain solver for hair, skirts, tails and cables (Unity's
   SpringBone, Godot's SpringBoneSimulator3D, three-vrm's VRMSpringBoneJoint),
@@ -95,6 +123,14 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   unloaded (HLOD), streaming sources beyond cameras, and the handler lifecycle
   (load, abort, sliced build, unload, retain, state) in core so a 2d
   population handler is the same machinery one dimension down.
+- **[Assets are baked by hand, one tool run per file](plans/asset-build-stage.md)** [2026-09-30]
+  A compressed texture or a baked model exists only after the developer runs
+  `sol tool` on its source by hand, so sources and outputs drift; the plan is
+  a stage under flux that binds each file under assets/ to a tool (project
+  rules in solidrt.assets, then the tool's declared patterns), converts it
+  through one process contract (a .tool.json declaration, --convert with a
+  request file), keeps one cache per project that dev, test, render and pack
+  share, and in dev serves the last result while a changed source converts.
 - **[Report what an app can use as states, not as one yes/no list](plans/capability-states.md)** [2026-11-13]
   Flux.capabilities is a flat list of names fixed for the process, so it
   cannot say "not known yet", "only a call can tell", "the user has not
@@ -110,6 +146,14 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
+- **[Desktop GPU frame time reads the refresh period on a light scene](plans/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-21]
+  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
+  reads 15-16 ms for a light scene that misses no present, and the same figure
+  feeds the cadence hold; the plan probes three causes on every desktop GL
+  stack (the thread blocks in the span, the span's tail is submitted at the
+  swap, the GPU waits for the back buffer), then times the frame as a content
+  span plus a window span that opens after the first window command, with the
+  tail flushed.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -157,6 +201,25 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
+- **[Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames](plans/texture-anchor-and-frame-pivot.md)** [2026-12-21]
+  A texture element is placed by its top-left corner and a 2d sprite by its
+  center, so a cut-out part that must sit with one point on a joint needs
+  offset arithmetic in every part; add anchorX/anchorY (a fraction of the box)
+  on core's detached box elements, 2d sprites, 2d frames (the sprite's
+  default) and 3d sprite materials, rename the text anchor to anchorX, and
+  give 2d frames the trim of packed sheets through one frame table that
+  namedFrames and extrudeRects take.
+- **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
+  Four items, started 2026-12-21 as the first half of a wave split in two -
+  the asset build stage (the app names source files, the dev server and the
+  build convert them), the glTF parse leaving the runtime, image anchors with
+  frame pivots and trim, and the atlas map converter; holds the lanes, the
+  order, the devices and every open question with its recommendation.
+- **[Wave - sprites posed natively, and the desktop GPU frame time](plans/wave-sprites-and-frame-time.md)** [2026-12-21]
+  Three items planned 2026-12-21 as the second half of a wave split in two, to
+  run after wave-asset-conversion - the desktop GPU frame time, 2d group axis
+  scale and 2d skeletal sprites; holds the lanes, the devices and every open
+  question with its recommendation.
 - **[Documentation website](plans/website.md)** [2026-07-16]
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from
@@ -166,32 +229,17 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
 
 Shaped, not started.
 
-- **[Read TexturePacker and Starling atlas maps into 2d frames](backlog/2d-atlas-map-import.md)** [2026-12-21]
-  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
-  2d reads neither, so every app writes its own parser to feed namedFrames;
-  add an import that returns named frames with their pivots and trim data.
 - **[Images that arrive while the app runs have no way into a sprite layer](backlog/2d-atlas-runtime-packing.md)** [2026-10-06]
   A layer draws from the atlases it declares and createAtlas uploads one
   finished sheet, so an image downloaded, user-supplied or generated at
   runtime cannot become a frame without its own atlas, and sixteen atlases is
   the layer's whole budget; a packer that allocates runtime images into a few
   pages needs a sub-rect texture upload in core first.
-- **[2d groups scale per axis, negative included, to mirror a subtree](backlog/2d-group-axis-scale.md)** [2026-12-21]
-  A 2d group takes one uniform scale, so a character whose left half is its
-  right half mirrored cannot be one mirrored group; take scale as number or
-  [x, y] as 3d does, negative allowed, since the spatial core already keeps a
-  mirroring pose.
 - **[2D layer views, the additive half - tile-layer views, the layers bitmask, into tiling, per-view tint](backlog/2d-layer-views-additive.md)** [2026-09-07]
   A view of every layer kind exists (2d-layer-views, 2d-tile-views), but a
   minimap cannot admit marker sprites only, several views cannot share one
   atlas target, and a view cannot tint itself apart from the layer. Each is an
   additive step on the landed view contract.
-- **[2d skeletal sprites - skinned deformation over the spatial palette sink](backlog/2d-skeletal-sprites.md)** [2026-09-02]
-  The 2d package has flipbook animation only; Spine/DragonBones-class skeletal
-  characters (bone hierarchies deforming a textured mesh) have no path, even
-  though the core machinery - arena bones, the TextureSlot palette sink, the
-  coming native clip evaluator - already exists or is planned with zero
-  2d-specific core work.
 - **[Views of one sprite layer far apart from each other see f32 steps in the pose records](backlog/2d-sprite-layer-view-relative-records.md)** [2026-10-20]
   A sprite layer's pose buffer is one f32 record per sprite relative to ONE
   render origin, snapped near the primary view's camera; a second view more
@@ -256,8 +304,8 @@ Shaped, not started.
   mixer since 2026-08-31) covers rigged models end to end; still open, each
   something Three's and Unity's glTF loaders take today, are the compressed
   real-world meshes (Draco/meshopt), tangents and the second UV set,
-  per-material samplers, merge-by-material and runtime decoding of fetched
-  content (morph targets have their own item).
+  per-material samplers and merge-by-material (morph targets have their own
+  item); the glTF parse leaving the runtime has its own item.
 - **[No way to ask why a mesh did not draw](backlog/3d-scene-draw-introspection.md)** [2026-09-08]
   Four independent mechanisms silently drop a mesh from a target - frustum
   culling, the layer mask, overrideMaterial skipping instanced meshes, and the
@@ -402,14 +450,6 @@ Shaped, not started.
   Browser-style whole-UI zoom (pinch, ctrl+wheel) as a root-level runtime
   affordance that re-lays out at scale instead of magnifying raster output,
   needing no app cooperation.
-- **[Assets are baked by hand, one tool run per file](backlog/asset-build-stage.md)** [2026-09-30]
-  A compressed texture or a baked model exists only after the developer runs
-  `sol tool` on its source and puts the output under assets/, so sources and
-  outputs drift and nothing rebakes when a setting changes; a build stage that
-  bakes on the copy into dist/<flow>/assets/ (with a manifest that makes it
-  incremental) removes the step, and must be designed before compressed
-  textures outside a model are built because it decides how an app names a
-  baked file.
 - **[Audio unification follow-ups - what the mixer work surfaced](backlog/audio-unification-followups.md)** [2026-10-15]
   Loose ends and improvements met while replacing SDL_mixer with the own mixer
   (okf/done/audio-unification.md, 2026-10-15), kept in one file at the user's
@@ -504,12 +544,6 @@ Shaped, not started.
   (checked 2026-12-21); bump the patch releases together and each larger jump
   on its own, after the sessions now running have finished, and run make test
   once at the end.
-- **[Desktop GPU frame time reads the refresh period on a light scene](backlog/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-21]
-  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
-  reads 15-16 ms for a light scene that misses no present; the desktop timer
-  query around the window draw likely counts the wait for the back buffer (the
-  Adreno fault the EGL timestamps fixed on Android), and the same figure feeds
-  the cadence hold.
 - **[Desktop MSAA at 8x](backlog/desktop-msaa-8x.md)** [2026-08-27]
   Measure first: whether 8x MSAA on a 1x desktop display is visibly better
   than 4x for thick diagonal strokes and curves, and what it costs on an iGPU;
@@ -1130,12 +1164,6 @@ Shaped, not started.
   per-glyph cells, a text in scale motion or at a large size could draw
   distance-field cells instead, which scale without a re-raster. A design
   question for after own-renderer stage 4.
-- **[Place an image by a point inside it - an anchor on textures and sprites, a pivot on frames](backlog/texture-anchor-and-frame-pivot.md)** [2026-12-21]
-  A texture element is placed by its top-left corner and a 2d sprite by its
-  center, so a cut-out part that must sit with one point on a joint needs
-  offset arithmetic in every part and an extra view per joint; add an anchor
-  on core textures and 2d sprites, and a pivot on 2d Frame that the sprite's
-  anchor defaults to.
 - **[No way to tile or repeat a texture](backlog/texture-tile-mode.md)** [2026-08-14]
   Textures always blit once into their destination rect, so a repeating
   background has to be faked with one element per tile or a shader bake;
