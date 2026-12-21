@@ -25,8 +25,8 @@ test("an atomic write replaces the file whole and leaves no temporary behind", a
   expect(await file("doc.txt").text()).toBe("new")
   await file("fresh.txt").write(new Uint8Array([7, 8]), { atomic: true })
   expect(await file("fresh.txt").bytes()).toEqual(new Uint8Array([7, 8]))
-  let names = (await dir(".").entries()).map(e => e.name)
-  expect(names.filter(n => n.endsWith(".tmp"))).toEqual([])
+  let names = (await dir(".").entries()).map((e) => e.name)
+  expect(names.filter((n) => n.endsWith(".tmp"))).toEqual([])
 })
 
 test("an atomic write into a missing directory rejects and leaves nothing", async () => {
@@ -36,6 +36,8 @@ test("an atomic write into a missing directory rejects and leaves nothing", asyn
 
 test("rejects an invalid data type", async () => {
   // @ts-expect-error a number is no data; write has to say so at runtime too
-  expect(() => file("never.txt").write(123)).toThrow("data must be string or Uint8Array")
+  expect(() => file("never.txt").write(123)).toThrow(
+    "data must be a string, a Uint8Array or a Blob",
+  )
   expect(await file("never.txt").exists()).toBe(false)
 })

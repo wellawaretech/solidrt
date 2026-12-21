@@ -42,6 +42,38 @@ fn timeout_fires_at_deadline_once() {
   });
 }
 
+// `setTimeout(handler, timeout, ...arguments)`: the arguments reach the
+// callback on the virtual timeline as on the wall clock.
+#[test]
+fn extra_arguments_reach_the_callback() {
+  with_virtual_ctx(|ctx| {
+    ctx
+      .eval::<(), _>(
+        "setTimeout((a, b) => log.push(a + b), 10, 'x', 'y'); \
+         let n = 0; let id = setInterval((s) => { log.push(s + ++n); if (n === 2) clearInterval(id) }, 4, 'i')",
+      )
+      .expect("register");
+    advance_virtual_time(ctx, 4.0);
+    advance_virtual_time(ctx, 8.0);
+    assert_eq!(log(ctx), "i1,i2");
+    advance_virtual_time(ctx, 10.0);
+    assert_eq!(log(ctx), "i1,i2,xy");
+  });
+}
+
+// An interval that clears itself in its callback does not fire again, past
+// its next deadlines.
+#[test]
+fn a_self_clearing_interval_does_not_fire_again() {
+  with_virtual_ctx(|ctx| {
+    ctx.eval::<(), _>("let id = setInterval(() => { log.push('i'); clearInterval(id) }, 10)").expect("register");
+    advance_virtual_time(ctx, 10.0);
+    advance_virtual_time(ctx, 20.0);
+    advance_virtual_time(ctx, 35.0);
+    assert_eq!(log(ctx), "i");
+  });
+}
+
 // The web default: no delay (or undefined, null, a negative one) is 0, so
 // the callback runs on the next advance, and never throws at registration.
 #[test]
@@ -303,5 +335,30 @@ fn cancel_idle_callback_drops_the_timeout_too() {
     advance_virtual_time(ctx, 50.0);
     run_idle_period(ctx, None);
     assert_eq!(log(ctx), "");
+  });
+}
+
+// An unheld timer on the virtual timeline (the GUI host's path, as
+// AbortSignal.timeout uses it): it fires on the advance that reaches it,
+// takes no hold on the engine, and no clear of an app's timer reaches it.
+#[test]
+fn an_unheld_timer_fires_on_the_timeline_without_a_hold() {
+  with_virtual_ctx(|ctx| {
+    let timers = ctx.userdata::<crate::standards_plugins::time::Timers>().expect("timers").clone();
+    let callback: rquickjs::Function = ctx.eval("() => log.push('unheld')").expect("callback");
+    let app_id: u32 = ctx.eval("setTimeout(() => log.push('app'), 1000)").expect("an app timer");
+    timers.set_timeout_unheld(ctx, callback, 100).expect("schedule");
+    // Every id the app could hold, its own timer's included: the unheld
+    // timer's id is the same number in a space of its own.
+    for id in 1..=app_id + 1 {
+      ctx.eval::<(), _>(format!("clearTimeout({id})")).expect("clear");
+    }
+    assert!(PendingOps::of(ctx).is_idle(), "the unheld timer holds nothing");
+    advance_virtual_time(ctx, 99.0);
+    assert_eq!(log(ctx), "");
+    advance_virtual_time(ctx, 100.0);
+    assert_eq!(log(ctx), "unheld");
+    advance_virtual_time(ctx, 2000.0);
+    assert_eq!(log(ctx), "unheld");
   });
 }

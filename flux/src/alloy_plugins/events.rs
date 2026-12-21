@@ -5,6 +5,7 @@ use ore::power::PowerState;
 use ore::theme::SystemTheme;
 use rquickjs::{Array, Function, Null, Object};
 
+use crate::plugins::marshal::{define_element, define_field};
 use crate::{emit_event, emit_sticky, has_listeners, ExecHandle};
 
 /// Marshal the engine-agnostic window / keyboard / device events into the JS
@@ -31,7 +32,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let link = link.clone();
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("link", link).expect("set link");
+        define_field(&obj, "link", link).expect("set link");
         emit_event(&ctx, "link", obj);
       });
     }
@@ -42,15 +43,16 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
         // CSS env(safe-area-inset-*). safe_area is a rect in absolute coords, so
         // the far edges become (window extent - far edge).
         let sa = Object::new(ctx.clone()).expect("create safeArea");
-        sa.set("top", safe_area.origin.y).expect("set top");
-        sa.set("left", safe_area.origin.x).expect("set left");
-        sa.set("right", size.width as f32 - (safe_area.origin.x + safe_area.size.width)).expect("set right");
-        sa.set("bottom", size.height as f32 - (safe_area.origin.y + safe_area.size.height)).expect("set bottom");
+        define_field(&sa, "top", safe_area.origin.y).expect("set top");
+        define_field(&sa, "left", safe_area.origin.x).expect("set left");
+        define_field(&sa, "right", size.width as f32 - (safe_area.origin.x + safe_area.size.width)).expect("set right");
+        define_field(&sa, "bottom", size.height as f32 - (safe_area.origin.y + safe_area.size.height))
+          .expect("set bottom");
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("width", size.width).expect("set width");
-        obj.set("height", size.height).expect("set height");
-        obj.set("safeArea", sa).expect("set safeArea");
-        obj.set("displayScale", display_scale).expect("set displayScale");
+        define_field(&obj, "width", size.width).expect("set width");
+        define_field(&obj, "height", size.height).expect("set height");
+        define_field(&obj, "safeArea", sa).expect("set safeArea");
+        define_field(&obj, "displayScale", display_scale).expect("set displayScale");
         emit_sticky(&ctx, "resize", obj);
       });
     }
@@ -58,7 +60,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let hz = *hz;
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("hz", hz).expect("set hz");
+        define_field(&obj, "hz", hz).expect("set hz");
         emit_sticky(&ctx, "displayRefreshRate", obj);
       });
     }
@@ -79,12 +81,12 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
           let published = Object::new(ctx.clone()).expect("create metrics");
           for (name, value) in fields {
             if let Some(v) = value {
-              published.set(name, v).expect("set touch metric");
+              define_field(&published, name, v).expect("set touch metric");
             }
           }
-          obj.set("metrics", published).expect("set metrics");
+          define_field(&obj, "metrics", published).expect("set metrics");
         } else {
-          obj.set("metrics", Null).expect("set metrics null");
+          define_field(&obj, "metrics", Null).expect("set metrics null");
         }
         emit_sticky(&ctx, "touchMetrics", obj);
       });
@@ -94,8 +96,8 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
         match points_per_mm {
-          Some(v) => obj.set("pointsPerMm", v).expect("set pointsPerMm"),
-          None => obj.set("pointsPerMm", Null).expect("set pointsPerMm null"),
+          Some(v) => define_field(&obj, "pointsPerMm", v).expect("set pointsPerMm"),
+          None => define_field(&obj, "pointsPerMm", Null).expect("set pointsPerMm null"),
         }
         emit_sticky(&ctx, "displayDensity", obj);
       });
@@ -108,7 +110,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       };
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("theme", name).expect("set theme");
+        define_field(&obj, "theme", name).expect("set theme");
         emit_sticky(&ctx, "systemTheme", obj);
       });
     }
@@ -116,10 +118,10 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let (keyboard, mouse, touch, screen_keyboard) = (*keyboard, *mouse, *touch, *screen_keyboard);
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("keyboard", keyboard).expect("set keyboard");
-        obj.set("mouse", mouse).expect("set mouse");
-        obj.set("touch", touch).expect("set touch");
-        obj.set("screenKeyboard", screen_keyboard).expect("set screenKeyboard");
+        define_field(&obj, "keyboard", keyboard).expect("set keyboard");
+        define_field(&obj, "mouse", mouse).expect("set mouse");
+        define_field(&obj, "touch", touch).expect("set touch");
+        define_field(&obj, "screenKeyboard", screen_keyboard).expect("set screenKeyboard");
         emit_sticky(&ctx, "inputDevices", obj);
       });
     }
@@ -133,7 +135,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       };
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("orientation", name).expect("set orientation");
+        define_field(&obj, "orientation", name).expect("set orientation");
         emit_sticky(&ctx, "displayOrientation", obj);
       });
     }
@@ -149,7 +151,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let state = if *visible { "visible" } else { "hidden" };
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("state", state).expect("set state");
+        define_field(&obj, "state", state).expect("set state");
         emit_sticky(&ctx, "visibility", obj);
       });
     }
@@ -159,7 +161,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let locked = *locked;
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("locked", locked).expect("set locked");
+        define_field(&obj, "locked", locked).expect("set locked");
         emit_sticky(&ctx, "pointerLock", obj);
       });
     }
@@ -171,12 +173,12 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
         match policy {
-          alloy::CadenceHold::Off => obj.set("policy", "off"),
-          alloy::CadenceHold::Auto { .. } => obj.set("policy", "auto"),
-          alloy::CadenceHold::Fixed(k) => obj.set("policy", k),
+          alloy::CadenceHold::Off => define_field(&obj, "policy", "off"),
+          alloy::CadenceHold::Auto { .. } => define_field(&obj, "policy", "auto"),
+          alloy::CadenceHold::Fixed(k) => define_field(&obj, "policy", k),
         }
         .expect("set policy");
-        obj.set("hold", hold).expect("set hold");
+        define_field(&obj, "hold", hold).expect("set hold");
         emit_sticky(&ctx, "cadenceHold", obj);
       });
     }
@@ -187,7 +189,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let text = text.clone();
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("text", text).expect("set text");
+        define_field(&obj, "text", text).expect("set text");
         emit_event(&ctx, "textInput", obj);
       });
     }
@@ -195,8 +197,8 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let (shown, height) = (*shown, *height);
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("shown", shown).expect("set shown");
-        obj.set("height", height).expect("set height");
+        define_field(&obj, "shown", shown).expect("set shown");
+        define_field(&obj, "height", height).expect("set height");
         emit_event(&ctx, "keyboardVisibility", obj);
       });
     }
@@ -204,7 +206,7 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let added = *added;
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("added", added).expect("set added");
+        define_field(&obj, "added", added).expect("set added");
         emit_event(&ctx, "cameraDeviceChange", obj);
       });
     }
@@ -220,26 +222,26 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
             Some(p) => {
               let buttons = Array::new(ctx.clone()).expect("create buttons");
               for (j, b) in p.buttons.iter().enumerate() {
-                buttons.set(j, *b).expect("set button");
+                define_element(&buttons, j, *b).expect("set button");
               }
               let axes = Object::new(ctx.clone()).expect("create axes");
               for (name, value) in &p.axes {
-                axes.set(*name, *value).expect("set axis");
+                define_field(&axes, *name, *value).expect("set axis");
               }
               let obj = Object::new(ctx.clone()).expect("create pad");
-              obj.set("id", p.id).expect("set id");
-              obj.set("name", p.name.clone()).expect("set name");
-              obj.set("buttons", buttons).expect("set buttons");
-              obj.set("axes", axes).expect("set axes");
-              obj.set("mapped", p.mapped).expect("set mapped");
-              arr.set(i, obj).expect("set pad");
+              define_field(&obj, "id", p.id).expect("set id");
+              define_field(&obj, "name", p.name.clone()).expect("set name");
+              define_field(&obj, "buttons", buttons).expect("set buttons");
+              define_field(&obj, "axes", axes).expect("set axes");
+              define_field(&obj, "mapped", p.mapped).expect("set mapped");
+              define_element(&arr, i, obj).expect("set pad");
             }
-            None => arr.set(i, Null).expect("set pad null"),
+            None => define_element(&arr, i, Null).expect("set pad null"),
           }
         }
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("pads", arr).expect("set pads");
-        obj.set("timeStamp", time_stamp_ms).expect("set timeStamp");
+        define_field(&obj, "pads", arr).expect("set pads");
+        define_field(&obj, "timeStamp", time_stamp_ms).expect("set timeStamp");
         emit_sticky(&ctx, "gamepads", obj);
       });
     }
@@ -254,10 +256,10 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       let percent = info.percent;
       exec.exec(move |ctx| {
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("state", state).expect("set state");
+        define_field(&obj, "state", state).expect("set state");
         match percent {
-          Some(p) => obj.set("percent", p).expect("set percent"),
-          None => obj.set("percent", Null).expect("set percent null"),
+          Some(p) => define_field(&obj, "percent", p).expect("set percent"),
+          None => define_field(&obj, "percent", Null).expect("set percent null"),
         }
         emit_event(&ctx, "powerStatus", obj);
       });
@@ -274,11 +276,11 @@ pub fn forward(exec: &ExecHandle, event: &AlloyEvent, time_stamp_ms: f64) -> boo
       exec.exec(move |ctx| {
         super::restore_context(&ctx, handles, paint_shaders, &mut lost);
         let obj = Object::new(ctx.clone()).expect("create object");
-        obj.set("textures", id_array(&ctx, &lost.textures)).expect("set textures");
-        obj.set("buffers", id_array(&ctx, &lost.buffers)).expect("set buffers");
-        obj.set("targets", id_array(&ctx, &lost.targets)).expect("set targets");
-        obj.set("guilty", guilty).expect("set guilty");
-        obj.set("losses", losses).expect("set losses");
+        define_field(&obj, "textures", id_array(&ctx, &lost.textures)).expect("set textures");
+        define_field(&obj, "buffers", id_array(&ctx, &lost.buffers)).expect("set buffers");
+        define_field(&obj, "targets", id_array(&ctx, &lost.targets)).expect("set targets");
+        define_field(&obj, "guilty", guilty).expect("set guilty");
+        define_field(&obj, "losses", losses).expect("set losses");
         emit_event(&ctx, "contextRestored", obj);
       });
     }
@@ -319,7 +321,7 @@ pub fn emit_launch(exec: &ExecHandle, restored: bool) {
   let state = if restored { "restored" } else { "fresh" };
   exec.exec(move |ctx| {
     let obj = Object::new(ctx.clone()).expect("create object");
-    obj.set("state", state).expect("set state");
+    define_field(&obj, "state", state).expect("set state");
     emit_sticky(&ctx, "launch", obj);
   });
 }
@@ -332,8 +334,8 @@ pub fn emit_launch_link(exec: &ExecHandle, link: Option<String>) {
   exec.exec(move |ctx| {
     let obj = Object::new(ctx.clone()).expect("create object");
     match link {
-      Some(link) => obj.set("link", link).expect("set link"),
-      None => obj.set("link", Null).expect("set link"),
+      Some(link) => define_field(&obj, "link", link).expect("set link"),
+      None => define_field(&obj, "link", Null).expect("set link"),
     }
     emit_sticky(&ctx, "launchLink", obj);
   });
@@ -362,7 +364,7 @@ pub fn emit_hook(exec: &ExecHandle, name: &'static str, done: Box<dyn FnOnce() +
     })
     .expect("create done function");
     let obj = Object::new(ctx.clone()).expect("create object");
-    obj.set("done", done_fn).expect("set done");
+    define_field(&obj, "done", done_fn).expect("set done");
     emit_event(&ctx, name, obj);
   });
 }
@@ -385,14 +387,14 @@ fn emit_key(
 ) {
   exec.exec(move |ctx| {
     let obj = Object::new(ctx.clone()).expect("create object");
-    obj.set("key", key).expect("set key");
-    obj.set("code", code).expect("set code");
-    obj.set("repeat", repeat).expect("set repeat");
-    obj.set("shiftKey", modifiers.shift).expect("set shiftKey");
-    obj.set("ctrlKey", modifiers.ctrl).expect("set ctrlKey");
-    obj.set("altKey", modifiers.alt).expect("set altKey");
-    obj.set("metaKey", modifiers.meta).expect("set metaKey");
-    obj.set("timeStamp", time_stamp_ms).expect("set timeStamp");
+    define_field(&obj, "key", key).expect("set key");
+    define_field(&obj, "code", code).expect("set code");
+    define_field(&obj, "repeat", repeat).expect("set repeat");
+    define_field(&obj, "shiftKey", modifiers.shift).expect("set shiftKey");
+    define_field(&obj, "ctrlKey", modifiers.ctrl).expect("set ctrlKey");
+    define_field(&obj, "altKey", modifiers.alt).expect("set altKey");
+    define_field(&obj, "metaKey", modifiers.meta).expect("set metaKey");
+    define_field(&obj, "timeStamp", time_stamp_ms).expect("set timeStamp");
     emit_event(&ctx, name, obj);
   });
 }
@@ -401,7 +403,7 @@ fn emit_key(
 fn id_array<'js>(ctx: &rquickjs::Ctx<'js>, ids: &[u64]) -> Array<'js> {
   let arr = Array::new(ctx.clone()).expect("create id array");
   for (i, id) in ids.iter().enumerate() {
-    arr.set(i, *id as f64).expect("set id");
+    define_element(&arr, i, *id as f64).expect("set id");
   }
   arr
 }

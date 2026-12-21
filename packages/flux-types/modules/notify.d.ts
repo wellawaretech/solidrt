@@ -19,10 +19,11 @@
 // Linux until the session bus answers ("available" with a notification
 // server, "unavailable" without one), "unavailable" on Windows, macOS and
 // iOS for now. A call where it is unavailable rejects with a
-// "NotSupportedError", and so does a call in an app whose project declares
+// "NotSupportedError" `DOMException`, and so does a call in an app whose project declares
 // `"notify": false` in `solidrt.uses`. On Android 13 and up a notification
 // needs the "notify" permission: the first `notify` asks for it, and a
-// call rejects with a "NotAllowedError" when the person denied it.
+// call rejects with a "NotAllowedError" `DOMException` when the person
+// denied it.
 // `Flux.permission("notify")` reads it. Under `sol test` nothing is posted:
 // the test host keeps the notifications in its engine.
 
@@ -120,7 +121,7 @@ declare module "flux:notify" {
    * on an `every` without `at` and on two actions with one id; a
    * `RangeError` on an `at` that is not a whole number of ms since the
    * epoch, an `every` that is not a whole number above zero, and more than
-   * three actions. Rejects with a "NotAllowedError" when the person denied
+   * three actions. Rejects with a "NotAllowedError" `DOMException` when the person denied
    * the "notify" permission (nothing is stored then), and with a
    * `TypeError` on an id that starts with "notify:" (reserved).
    *

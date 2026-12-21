@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use taffy::prelude::*;
 
 use crate::alloy_plugins::value::PropValue;
-use crate::plugins::marshal::{bytes_of, elements, elements_of, OptArg};
+use crate::plugins::marshal::{bytes_of, define_field, elements, elements_of, OptArg};
 use alloy::rendertree::text::glyphs::Hint;
 use alloy::rendertree::text::layout::{Run, RunMetrics, Wrap};
 use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, PreparedRun, RunStyle};
@@ -162,8 +162,8 @@ struct TextSize {
 impl<'js> IntoJs<'js> for TextSize {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     let obj = Object::new(ctx.clone())?;
-    obj.set("width", self.width)?;
-    obj.set("height", self.height)?;
+    define_field(&obj, "width", self.width)?;
+    define_field(&obj, "height", self.height)?;
     Ok(obj.into_value())
   }
 }
@@ -176,10 +176,10 @@ struct JsBoundingBox(Rect);
 impl<'js> IntoJs<'js> for JsBoundingBox {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     let obj = Object::new(ctx.clone())?;
-    obj.set("x", self.0.origin.x)?;
-    obj.set("y", self.0.origin.y)?;
-    obj.set("width", self.0.size.width)?;
-    obj.set("height", self.0.size.height)?;
+    define_field(&obj, "x", self.0.origin.x)?;
+    define_field(&obj, "y", self.0.origin.y)?;
+    define_field(&obj, "width", self.0.size.width)?;
+    define_field(&obj, "height", self.0.size.height)?;
     Ok(obj.into_value())
   }
 }
@@ -198,8 +198,8 @@ fn color_to_packed(c: alloy::renderer::Color) -> u32 {
 pub(crate) fn emit_transition_ends(ctx: &Ctx<'_>, settled: &[(u64, alloy::rendertree::AnimProp)]) {
   for &(node, prop) in settled {
     let obj = Object::new(ctx.clone()).expect("create transitionEnd object");
-    obj.set("target", node).expect("set target");
-    obj.set("property", super::properties::transition::anim_prop_name(prop)).expect("set property");
+    define_field(&obj, "target", node).expect("set target");
+    define_field(&obj, "property", super::properties::transition::anim_prop_name(prop)).expect("set property");
     crate::emit_event(ctx, "transitionEnd", obj);
   }
 }
@@ -813,14 +813,14 @@ fn text_rendering(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
     .map(|(name, _)| *name)
     .expect("every coverage mode has a name");
   let obj = Object::new(ctx.clone())?;
-  obj.set("coverage", coverage)?;
-  obj.set("gamma", rendering.coverage.gamma)?;
-  obj.set("contrast", rendering.coverage.contrast)?;
-  obj.set("darken", platform.text_darken_em())?;
+  define_field(&obj, "coverage", coverage)?;
+  define_field(&obj, "gamma", rendering.coverage.gamma)?;
+  define_field(&obj, "contrast", rendering.coverage.contrast)?;
+  define_field(&obj, "darken", platform.text_darken_em())?;
   match platform.text_hint() {
-    Hint::Off => obj.set("hint", false)?,
-    Hint::Light => obj.set("hint", "light")?,
-    Hint::Full => obj.set("hint", "full")?,
+    Hint::Off => define_field(&obj, "hint", false)?,
+    Hint::Light => define_field(&obj, "hint", "light")?,
+    Hint::Full => define_field(&obj, "hint", "full")?,
   }
   Ok(obj)
 }
@@ -886,34 +886,34 @@ pub(crate) fn prepared_to_js<'js>(
   columns: PreparedColumns,
 ) -> rquickjs::Result<Object<'js>> {
   let prepared = Object::new(ctx.clone())?;
-  prepared.set("text", text)?;
-  prepared.set("length", columns.len() as u32)?;
-  prepared.set("start", TypedArray::<u32>::new(ctx.clone(), columns.start)?)?;
-  prepared.set("end", TypedArray::<u32>::new(ctx.clone(), columns.end)?)?;
-  prepared.set("advance", TypedArray::<f32>::new(ctx.clone(), columns.advance)?)?;
-  prepared.set("width", TypedArray::<f32>::new(ctx.clone(), columns.width)?)?;
-  prepared.set("ascent", TypedArray::<f32>::new(ctx.clone(), columns.ascent)?)?;
-  prepared.set("descent", TypedArray::<f32>::new(ctx.clone(), columns.descent)?)?;
-  prepared.set("hardBreak", TypedArray::<u8>::new(ctx.clone(), columns.hard_break)?)?;
-  prepared.set("glue", TypedArray::<u8>::new(ctx.clone(), columns.glue)?)?;
+  define_field(&prepared, "text", text)?;
+  define_field(&prepared, "length", columns.len() as u32)?;
+  define_field(&prepared, "start", TypedArray::<u32>::new(ctx.clone(), columns.start)?)?;
+  define_field(&prepared, "end", TypedArray::<u32>::new(ctx.clone(), columns.end)?)?;
+  define_field(&prepared, "advance", TypedArray::<f32>::new(ctx.clone(), columns.advance)?)?;
+  define_field(&prepared, "width", TypedArray::<f32>::new(ctx.clone(), columns.width)?)?;
+  define_field(&prepared, "ascent", TypedArray::<f32>::new(ctx.clone(), columns.ascent)?)?;
+  define_field(&prepared, "descent", TypedArray::<f32>::new(ctx.clone(), columns.descent)?)?;
+  define_field(&prepared, "hardBreak", TypedArray::<u8>::new(ctx.clone(), columns.hard_break)?)?;
+  define_field(&prepared, "glue", TypedArray::<u8>::new(ctx.clone(), columns.glue)?)?;
   if let Some(run) = columns.run {
-    prepared.set("run", TypedArray::<i32>::new(ctx.clone(), run)?)?;
+    define_field(&prepared, "run", TypedArray::<i32>::new(ctx.clone(), run)?)?;
   }
   if let Some(table) = columns.carets {
     let carets = Object::new(ctx.clone())?;
-    carets.set("first", TypedArray::<u32>::new(ctx.clone(), table.first)?)?;
-    carets.set("offset", TypedArray::<u32>::new(ctx.clone(), table.offset)?)?;
-    carets.set("x", TypedArray::<f32>::new(ctx.clone(), table.x)?)?;
-    prepared.set("carets", carets)?;
+    define_field(&carets, "first", TypedArray::<u32>::new(ctx.clone(), table.first)?)?;
+    define_field(&carets, "offset", TypedArray::<u32>::new(ctx.clone(), table.offset)?)?;
+    define_field(&carets, "x", TypedArray::<f32>::new(ctx.clone(), table.x)?)?;
+    define_field(&prepared, "carets", carets)?;
   }
   if let Some(table) = columns.glyphs {
     let glyphs = Object::new(ctx.clone())?;
-    glyphs.set("first", TypedArray::<u32>::new(ctx.clone(), table.first)?)?;
-    glyphs.set("id", TypedArray::<u16>::new(ctx.clone(), table.id)?)?;
-    glyphs.set("x", TypedArray::<f32>::new(ctx.clone(), table.x)?)?;
-    glyphs.set("y", TypedArray::<f32>::new(ctx.clone(), table.y)?)?;
-    glyphs.set("advance", TypedArray::<f32>::new(ctx.clone(), table.advance)?)?;
-    prepared.set("glyphs", glyphs)?;
+    define_field(&glyphs, "first", TypedArray::<u32>::new(ctx.clone(), table.first)?)?;
+    define_field(&glyphs, "id", TypedArray::<u16>::new(ctx.clone(), table.id)?)?;
+    define_field(&glyphs, "x", TypedArray::<f32>::new(ctx.clone(), table.x)?)?;
+    define_field(&glyphs, "y", TypedArray::<f32>::new(ctx.clone(), table.y)?)?;
+    define_field(&glyphs, "advance", TypedArray::<f32>::new(ctx.clone(), table.advance)?)?;
+    define_field(&prepared, "glyphs", glyphs)?;
   }
   Ok(prepared)
 }
@@ -1020,15 +1020,15 @@ fn break_lines<'js>(
     hard.push(line.hard_break as u8);
   }
   let out = Object::new(ctx.clone())?;
-  out.set("length", n as u32)?;
-  out.set("from", TypedArray::<u32>::new(ctx.clone(), from)?)?;
-  out.set("to", TypedArray::<u32>::new(ctx.clone(), to)?)?;
-  out.set("y", TypedArray::<f64>::new(ctx.clone(), y)?)?;
-  out.set("width", TypedArray::<f32>::new(ctx.clone(), line_width)?)?;
-  out.set("ascent", TypedArray::<f32>::new(ctx.clone(), line_ascent)?)?;
-  out.set("height", TypedArray::<f32>::new(ctx.clone(), height)?)?;
-  out.set("hardBreak", TypedArray::<u8>::new(ctx.clone(), hard)?)?;
-  out.set("totalHeight", top)?;
+  define_field(&out, "length", n as u32)?;
+  define_field(&out, "from", TypedArray::<u32>::new(ctx.clone(), from)?)?;
+  define_field(&out, "to", TypedArray::<u32>::new(ctx.clone(), to)?)?;
+  define_field(&out, "y", TypedArray::<f64>::new(ctx.clone(), y)?)?;
+  define_field(&out, "width", TypedArray::<f32>::new(ctx.clone(), line_width)?)?;
+  define_field(&out, "ascent", TypedArray::<f32>::new(ctx.clone(), line_ascent)?)?;
+  define_field(&out, "height", TypedArray::<f32>::new(ctx.clone(), height)?)?;
+  define_field(&out, "hardBreak", TypedArray::<u8>::new(ctx.clone(), hard)?)?;
+  define_field(&out, "totalHeight", top)?;
   Ok(out)
 }
 

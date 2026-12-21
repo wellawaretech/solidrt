@@ -20,7 +20,8 @@
 //! sheet, haptic feedback (`haptics`), wakes (`wake`: the app woken at
 //! a time, its schedule file and the OS's or a timer's arm), notifications
 //! (`notify`: what the OS shows the person, now or at a time), the clipboard, Android's content
-//! providers (`content`), the audio devices
+//! providers (`content`), a file's identity (`file_id`), replacing a file by
+//! a rename (`file_replace`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
 //! placement, the clock (`time`), the log sink, each facility's
@@ -55,6 +56,8 @@ pub mod dialog;
 pub mod display;
 pub mod display_vsync;
 pub mod event;
+pub mod file_id;
+pub mod file_replace;
 pub mod folders;
 pub mod gamepad;
 #[cfg(feature = "window")]

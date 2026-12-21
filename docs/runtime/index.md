@@ -19,6 +19,7 @@ The web-standard APIs are global. They have the names and the shapes that
 you know from the web:
 
 - `fetch`, `Request`, `Response` and `Headers`.
+- `Blob`, `File` and `FormData`.
 - `ReadableStream`, `WritableStream` and `TransformStream`.
 - `CompressionStream` and `DecompressionStream`.
 - `console`.
@@ -29,15 +30,54 @@ you know from the web:
 - `TextEncoder` and `TextDecoder`, with `TextEncoderStream` and
   `TextDecoderStream`.
 - `atob` and `btoa`.
+- `crypto`, with `crypto.subtle.digest`.
+- `URL` and `URLSearchParams`.
 - `AbortController` and `AbortSignal`.
+- `Event`, `EventTarget` and `CustomEvent`, with `MessageEvent`,
+  `CloseEvent`, `ErrorEvent` and `PromiseRejectionEvent`. The global
+  object is an `EventTarget` too.
+- `DOMException` and `reportError`.
 - `navigator`, with `navigator.languages` and `navigator.language`: the
   locales of the user, as BCP 47 tags. It also has `navigator.share`:
   the share sheet of the platform. Only Android has a share sheet for
   now. `Flux.availability("share")` tells if this platform has it.
 
-Some APIs are not there, on purpose: `URL`, `crypto`, `Blob` and
-`FormData`. One known app does not usually need them. When an app needs
-one, a module can supply it.
+An API is not there, on purpose: `Intl`. Flux has no locale data, so it
+has no `Intl`. An app that needs `Intl` bundles a polyfill and loads it
+before the code that uses it. The `toLocaleString` methods and
+`localeCompare` do not use their `locales` and `options` arguments.
+Their output does not change with the locale of the device: it is the
+same on all devices.
+
+`fetch` follows a redirect, up to 20 redirects. The `redirect` option
+changes this: `"error"` rejects the fetch, and `"manual"` gives the
+redirect response. A read of a full body (`text()`, `json()`, `bytes()`
+or `arrayBuffer()`) stops at 64 MiB and rejects. To set a different
+limit, give `{ maxBytes }` to the read. To read a larger body, read
+`body` as a stream.
+
+A `Blob` or a `FormData` is a body for `fetch`. Flux sends it with a
+`Content-Length`. A `FormData` goes as `multipart/form-data`. To upload a
+file from the disk, get a `File` with `file(path).blob()`. Flux reads the
+bytes of the file while it sends them. The bytes do not go through
+JavaScript. If the file changes after `blob()`, the upload fails with a
+`NotReadableError`.
+
+`blob()` and `formData()` read a body back. `formData()` reads
+`multipart/form-data` and `application/x-www-form-urlencoded`. It stops
+at 64 MiB and at 1000 entries, and rejects. To set different limits, give
+`{ maxBytes, maxParts }` to the read.
+
+A `WebSocket` gives a text message as a string. It gives a binary
+message as a `Blob`. To get an `ArrayBuffer` instead, set `binaryType` to
+`"arraybuffer"`. `send` takes a string, an `ArrayBuffer`, a view of an
+`ArrayBuffer`, or a `Blob`. Flux sends the messages in the order of the
+calls. Flux reads a `Blob` from the disk when its turn comes. `close()`
+sends the queued messages first, then the close frame. A `Blob` of
+more than 64 MiB fails the connection. A received message of more than 64
+MiB fails the connection too. A send fails the connection also
+when `bufferedAmount` becomes more than 256 MiB. Then the socket gets an
+`error` event and a `close` event.
 
 All other APIs are explicit imports of `flux:*` modules. Each capability
 has a name. A program gets a capability only when it imports it:
@@ -106,6 +146,25 @@ When a standard exists, Flux uses the names of the standard. But Flux
 makes the semantics simpler: it gives what one known application needs,
 not what the full web needs. The documentation tells you about each
 simplification. Flux does not hide them.
+
+## Uncaught errors
+
+An error that no code catches goes to the global object first. A throw
+in a listener, a timer or a different callback fires an `error` event on
+`globalThis`. A throw at the top level of the program does the same, and
+so does `reportError(value)`. A listener can call `preventDefault()` on
+the event. Then the error is handled: the runtime does not log it, and
+the host does not see it. When no listener cancels the event, the
+runtime logs the error and tells the host. The host can show an error
+screen, or a test can fail.
+
+A promise that rejects with no handler goes to the global object too.
+When no job waits, the runtime fires an `unhandledrejection` event for
+each of these promises, in the order that they rejected. This occurs
+also while a timer, a server or a socket stays open. A listener can call
+`preventDefault()` on the event. Then the runtime does not log the
+rejection, and the host does not see it. When the promise gets a handler
+later, the runtime fires a `rejectionhandled` event.
 
 ## Native code
 

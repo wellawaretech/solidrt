@@ -15,8 +15,11 @@ use std::rc::Rc;
 
 use rquickjs::atom::PredefinedAtom;
 use rquickjs::function::{FromParam, OnceFn, ParamRequirement, ParamsAccessor, This};
+use rquickjs::object::Property;
 use rquickjs::promise::Promised;
-use rquickjs::{qjs, Array, ArrayBuffer, Ctx, Exception, FromJs, Function, IntoJs, Object, Promise, TypedArray, Value};
+use rquickjs::{
+  qjs, Array, ArrayBuffer, Coerced, Ctx, Exception, FromJs, Function, IntoJs, Object, Promise, TypedArray, Value,
+};
 
 use crate::pending::PendingOps;
 use crate::plugins::js_error::JsResult;
@@ -48,6 +51,150 @@ impl<'js, T: FromJs<'js>> FromParam<'js> for OptArg<T> {
     }
     Ok(OptArg(Some(T::from_js(&ctx, value)?)))
   }
+}
+
+/// The first parameter of the constructor of the class `C` that Web IDL
+/// makes callable with `new` only: called as a plain function (`Headers()`,
+/// `Headers.call(Object)`) it is the standard's `TypeError`. A constructor
+/// call passes `new.target` as the receiver: `C` itself or a subclass,
+/// whose `prototype` has `C`'s prototype on its chain. Anything else (no
+/// receiver, another constructor) is a plain call.
+///
+/// A known deviation: `Reflect.construct(Headers, [], Object)`, a
+/// construction whose `new.target` is outside `C`'s line, throws as a plain
+/// call does, where the standard constructs. rquickjs hands a native
+/// constructor `new.target` as its `this`, so that construction reaches it
+/// exactly as `Headers.call(Object)` does, and the two cannot be told
+/// apart. The `.d.ts` files of the classes (fetch.d.ts, text.d.ts,
+/// clipboard.d.ts) say so.
+pub struct Constructing<C>(std::marker::PhantomData<C>);
+
+impl<'js, C: rquickjs::class::JsClass<'js>> FromParam<'js> for Constructing<C> {
+  fn param_requirement() -> ParamRequirement {
+    ParamRequirement::any()
+  }
+
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
+    let ctx = params.ctx().clone();
+    let target_prototype = params
+      .this()
+      .as_function()
+      .filter(|f| f.is_constructor())
+      .and_then(|f| f.get::<_, Object<'js>>(PredefinedAtom::Prototype).ok());
+    let class_prototype = rquickjs::Class::<C>::prototype(&ctx)?;
+    let constructing = match (target_prototype, class_prototype) {
+      (Some(target), Some(class)) => inherits_from(&target, &class),
+      _ => false,
+    };
+    match constructing {
+      true => Ok(Constructing(std::marker::PhantomData)),
+      false => Err(Exception::throw_type(&ctx, &format!("{} must be called with new", C::NAME))),
+    }
+  }
+}
+
+/// `this` of a method or accessor of the native class `C`, after Web IDL's
+/// brand check: an instance of `C` (a subclass's included), which a
+/// prototype cannot fake. Any other `this` is the `TypeError`
+/// "<C>.<member>: Illegal invocation", where rquickjs's own `&self`
+/// conversion throws its conversion error. In place of `&self`: the method
+/// borrows the instance (`borrow`) as `&self` would. The check is the class
+/// check `&self` makes.
+pub struct Branded<'js, C: rquickjs::class::JsClass<'js>>(pub rquickjs::Class<'js, C>);
+
+impl<'js, C: rquickjs::class::JsClass<'js>> Branded<'js, C> {
+  /// The instance, borrowed as `&self` would be. Invariant: a class used
+  /// with `Branded` keeps its state in cells and is never borrowed mutably.
+  pub fn borrow(&self) -> rquickjs::class::Borrow<'_, 'js, C> {
+    self.0.try_borrow().expect("a branded class is never borrowed mutably: its state lives in cells")
+  }
+}
+
+impl<'js, C: rquickjs::class::JsClass<'js>> FromParam<'js> for Branded<'js, C> {
+  fn param_requirement() -> ParamRequirement {
+    ParamRequirement::any()
+  }
+
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
+    match branded::<C>(params) {
+      Ok(class) => Ok(Branded(class)),
+      Err(message) => Err(Exception::throw_type(params.ctx(), &message)),
+    }
+  }
+}
+
+/// `Branded` for an operation that returns a promise (a body reader,
+/// `getType`): Web IDL rejects where it would throw, so a failed brand
+/// check is the message (`Err`) the operation rejects with, not a throw.
+pub struct BrandedOrReject<'js, C: rquickjs::class::JsClass<'js>>(pub Result<rquickjs::Class<'js, C>, String>);
+
+impl<'js, C: rquickjs::class::JsClass<'js>> FromParam<'js> for BrandedOrReject<'js, C> {
+  fn param_requirement() -> ParamRequirement {
+    ParamRequirement::any()
+  }
+
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
+    Ok(BrandedOrReject(branded::<C>(params)))
+  }
+}
+
+/// The `this` of a call as a `C`, or the message of the failed brand
+/// check: "<C>.<member>: Illegal invocation", the member read from the
+/// function's name (`get status` gives `status`; webidl.js `nameMembers`
+/// names a native class's members).
+fn branded<'a, 'js, C: rquickjs::class::JsClass<'js>>(
+  params: &ParamsAccessor<'a, 'js>,
+) -> Result<rquickjs::Class<'js, C>, String> {
+  if let Some(class) = params.this().as_object().and_then(rquickjs::Class::<C>::from_object) {
+    return Ok(class);
+  }
+  let name = params.function().as_object().and_then(|function| function.get::<_, String>("name").ok());
+  if name.is_none() && params.ctx().has_exception() {
+    let _ = params.ctx().catch();
+  }
+  let name = name.unwrap_or_default();
+  let member = name.strip_prefix("get ").or_else(|| name.strip_prefix("set ")).unwrap_or(&name);
+  Err(format!("{}.{member}: Illegal invocation", C::NAME))
+}
+
+/// A function that throws the `TypeError` "<C>: Illegal invocation" unless
+/// its argument is an instance of the native class `C`: the brand check a
+/// JS helper runs for a native class (the custom inspect method).
+pub(crate) fn brand_check<'js, C: rquickjs::class::JsClass<'js>>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+  Function::new(ctx.clone(), |ctx: Ctx<'js>, value: Value<'js>| -> rquickjs::Result<()> {
+    match value.as_object().and_then(rquickjs::Class::<C>::from_object) {
+      Some(_) => Ok(()),
+      None => Err(Exception::throw_type(&ctx, &format!("{}: Illegal invocation", C::NAME))),
+    }
+  })
+}
+
+/// The most prototype links a walk follows (`inherits_from`, and the value
+/// printer, inspect.js, which takes it in its deps): a real chain is a few
+/// links, a Proxy can make an endless one.
+pub(crate) const MAX_PROTOTYPE_CHAIN: usize = 1000;
+
+/// Whether `object` is `prototype` or has it on its prototype chain.
+fn inherits_from<'js>(object: &Object<'js>, prototype: &Object<'js>) -> bool {
+  let mut current = Some(object.clone());
+  for _ in 0..MAX_PROTOTYPE_CHAIN {
+    let Some(object) = current else { return false };
+    if &object == prototype {
+      return true;
+    }
+    current = object.get_prototype();
+  }
+  false
+}
+
+/// Give the native class `C` Web IDL's `Symbol.toStringTag` on its
+/// prototype (configurable, not writable, not enumerable), so
+/// `Object.prototype.toString` names it (`[object Headers]`). Init-time.
+pub(crate) fn to_string_tag<'js, C: rquickjs::class::JsClass<'js>>(ctx: &Ctx<'js>, tag: &str) {
+  let prototype = rquickjs::Class::<C>::prototype(ctx).ok().flatten().expect("a defined class has a prototype");
+  prototype
+    .prop(PredefinedAtom::SymbolToStringTag, rquickjs::object::Property::from(tag).configurable())
+    .expect("set the class's toStringTag");
 }
 
 /// The length of a script's array, read as a number. `Array::len` (and so
@@ -149,8 +296,15 @@ impl<'js, T: IntoJs<'js>> IntoJs<'js> for Step<T> {
 /// (`done: false`); `None` is end-of-stream (`value: undefined, done: true`).
 /// `Step` is the owned form for `next()` return types; call this directly only
 /// when the value is already a JS handle.
+///
+/// The fields are own data properties, as `define_field` makes them: the
+/// object is filled while it has no prototype (so no setter an app put on
+/// `Object.prototype` is in reach), then gets `Object.prototype`. Faster
+/// than two `define_field` calls on a path every native iterator step takes.
 pub fn iter_result<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
+  let prototype = obj.get_prototype();
+  obj.set_prototype(None)?;
   match value {
     Some(v) => {
       obj.set("value", v)?;
@@ -161,6 +315,7 @@ pub fn iter_result<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> rquickjs::
       obj.set("done", true)?;
     }
   }
+  obj.set_prototype(prototype.as_ref())?;
   Ok(obj)
 }
 
@@ -168,7 +323,7 @@ pub fn iter_result<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> rquickjs::
 /// `obj`, so `for await (const x of obj)` drives its `next()`. A `Class`
 /// instance (`NetListener`) derefs to its `Object`.
 pub fn attach_async_iterator<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) -> rquickjs::Result<()> {
-  obj.set(PredefinedAtom::SymbolAsyncIterator, Function::new(ctx.clone(), |this: This<Value<'js>>| this.0)?)
+  define_field(obj, PredefinedAtom::SymbolAsyncIterator, Function::new(ctx.clone(), |this: This<Value<'js>>| this.0)?)
 }
 
 /// Mark a returned promise as handled at the JS-engine level before its result is
@@ -177,8 +332,8 @@ pub fn attach_async_iterator<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) -> rquickjs
 /// synchronously returns `Promise.reject(e)`), it reads the result via
 /// `JS_PromiseResult` directly and never calls `.then()`/`.catch()`. QuickJS's
 /// unhandled-rejection tracker only clears when a reaction is attached, so
-/// without this a rejection we genuinely route to `error()` is still reported by
-/// `engine::flush_rejections` as if nobody looked at it.
+/// without this a rejection we genuinely route to `error()` is still reported at
+/// the checkpoint (`plugins/rejections.rs`) as if nobody looked at it.
 ///
 /// The reaction must be a real no-op rejection handler, not `Undefined`:
 /// `.then(_, undefined)` marks this promise handled but yields a derived promise
@@ -316,6 +471,130 @@ impl<B: JsBytes> CopyBytes for B {
   }
 }
 
+/// The bytes of a Web IDL `BufferSource` (an `ArrayBuffer`, a typed array of
+/// any element type, a `DataView`: its own viewed range), copied out; `None`
+/// for any other value. A detached buffer has no bytes, as the standards'
+/// "get a copy of the bytes held by the buffer source" says.
+pub fn buffer_source_bytes<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<Option<Vec<u8>>> {
+  if let Some(buffer) = ArrayBuffer::from_value(value.clone()) {
+    return Ok(Some(buffer.copy_bytes()));
+  }
+  if let Ok(view) = TypedArray::<u8>::from_value(value.clone()) {
+    return Ok(Some(view.copy_bytes()));
+  }
+  let Some(object) = value.as_object() else {
+    return Ok(None);
+  };
+  let class: Object<'js> = ctx.globals().get(PredefinedAtom::ArrayBuffer)?;
+  let is_view: Function<'js> = class.get("isView")?;
+  if !is_view.call::<_, bool>((value.clone(),))? {
+    return Ok(None);
+  }
+  let Some(buffer) = ArrayBuffer::from_value(object.get("buffer")?) else {
+    return Ok(None);
+  };
+  let offset: usize = object.get("byteOffset")?;
+  let length: usize = object.get("byteLength")?;
+  let viewed = bytes(&buffer).and_then(|all| all.get(offset..offset.checked_add(length)?));
+  Ok(Some(viewed.map(<[u8]>::to_vec).unwrap_or_default()))
+}
+
+/// The largest integer a JS number holds exactly (`Number.MAX_SAFE_INTEGER`):
+/// the top of every integer an app passes as a JS number.
+pub(crate) const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// `value` as an i64 when it is an integer a double holds exactly (within
+/// `MAX_SAFE_INTEGER`): a whole number of milliseconds an app passes.
+pub(crate) fn whole_number(value: f64) -> Option<i64> {
+  (value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER).then_some(value as i64)
+}
+
+/// The property `key` of an options object, `None` when it is undefined or
+/// null.
+pub(crate) fn present_field<'js>(object: &Object<'js>, key: &str) -> rquickjs::Result<Option<Value<'js>>> {
+  let value: Value = object.get(key)?;
+  Ok((!value.is_undefined() && !value.is_null()).then_some(value))
+}
+
+/// A limit an app passes (`maxBytes` of a body read, `setHostLimit`'s
+/// `limit`, a socket's `backpressureLimit`): a positive integer up to `max`,
+/// `Some`, or `Infinity` for none, `None`. Anything else is `Err` with the
+/// message of the `TypeError` it is, naming `api` and the limit (`name`).
+pub(crate) fn limit(value: &Value<'_>, max: u64, api: &str, name: &str) -> Result<Option<u64>, String> {
+  let top = (max as f64).min(MAX_SAFE_INTEGER);
+  match value.as_number() {
+    Some(n) if n == f64::INFINITY => Ok(None),
+    Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= top => Ok(Some(n as u64)),
+    _ if top < MAX_SAFE_INTEGER => Err(format!("{api}: {name} must be a positive integer up to {max}, or Infinity")),
+    _ => Err(format!("{api}: {name} must be a positive integer or Infinity")),
+  }
+}
+
+/// An optional limit (`limit`): `None` when `value` is `undefined` (the
+/// option is absent), else the limit.
+pub(crate) fn limit_option(value: &Value<'_>, max: u64, api: &str, name: &str) -> Result<Option<Option<u64>>, String> {
+  if value.is_undefined() {
+    return Ok(None);
+  }
+  limit(value, max, api, name).map(Some)
+}
+
+/// `value` as Web IDL converts a `USVString`: `ToString`, then each lone
+/// surrogate as U+FFFD (the engine hands such a string out as WTF-8, which
+/// a Rust string cannot hold).
+pub fn usv_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<String> {
+  let text = Coerced::<rquickjs::String>::from_js(ctx, value)?.0;
+  Ok(usv_from_wtf8(text.to_cstring()?.as_bytes()))
+}
+
+/// WTF-8 as UTF-8: a surrogate's three bytes as one U+FFFD.
+fn usv_from_wtf8(bytes: &[u8]) -> String {
+  /// The lead byte of a surrogate's encoding, and the range of its second.
+  const SURROGATE_LEAD: u8 = 0xED;
+  const SURROGATE_SECOND: std::ops::RangeInclusive<u8> = 0xA0..=0xBF;
+  /// The bytes of an encoded surrogate.
+  const SURROGATE_LEN: usize = 3;
+  let mut out = String::with_capacity(bytes.len());
+  let mut rest = bytes;
+  loop {
+    match std::str::from_utf8(rest) {
+      Ok(text) => {
+        out.push_str(text);
+        return out;
+      }
+      Err(e) => {
+        let (valid, after) = rest.split_at(e.valid_up_to());
+        out.push_str(std::str::from_utf8(valid).unwrap_or_default());
+        out.push('\u{FFFD}');
+        let surrogate =
+          after.len() >= SURROGATE_LEN && after[0] == SURROGATE_LEAD && SURROGATE_SECOND.contains(&after[1]);
+        let skip = if surrogate { SURROGATE_LEN } else { e.error_len().unwrap_or(after.len()) };
+        rest = &after[skip..];
+      }
+    }
+  }
+}
+
+/// The promise of a promise-returning operation, as Web IDL makes it: what
+/// `run` returns, or, when it fails (a bad argument), a promise rejected
+/// with the thrown value (or an `Error` of a Rust-side failure's text)
+/// instead of the throw.
+pub fn promise_or_reject<'js>(
+  ctx: &Ctx<'js>,
+  run: impl FnOnce() -> rquickjs::Result<Value<'js>>,
+) -> rquickjs::Result<Value<'js>> {
+  let thrown = match run() {
+    Ok(value) => return Ok(value),
+    Err(error) if error.is_exception() => ctx.catch(),
+    // A Rust-side error (a conversion that failed) as an `Error` with its
+    // text: still a rejection, never a throw.
+    Err(error) => Exception::from_message(ctx.clone(), &error.to_string())?.into_value(),
+  };
+  let (promise, _, reject) = Promise::new(ctx)?;
+  reject.call::<_, ()>((thrown,))?;
+  Ok(promise.into_value())
+}
+
 /// `JS_NewArrayBuffer` max_len sentinel for a fixed-length buffer: QuickJS
 /// refuses to resize it or transfer it to a different length.
 const FIXED_LENGTH: qjs::size_t = 0;
@@ -339,4 +618,107 @@ pub fn array_buffer_over<'js>(ctx: &Ctx<'js>, ptr: *mut u8, len: usize) -> rquic
     return Err(rquickjs::Error::Exception);
   }
   ArrayBuffer::from_value(value).ok_or(rquickjs::Error::Unknown)
+}
+
+/// Define element `index` of `array` as the standard's CreateDataProperty
+/// does (writable, enumerable, configurable), the way a browser builds the
+/// array a Web API returns: a setter an app put on `Array.prototype` never
+/// runs and never changes the result, where a plain set
+/// (`Array::set`, rquickjs's own `Vec` conversion) would call it.
+pub fn define_element<'js, V: IntoJs<'js>>(array: &Array<'js>, index: usize, value: V) -> rquickjs::Result<()> {
+  let value = value.into_js(array.ctx())?;
+  let index = u32::try_from(index).map_err(|_| rquickjs::Error::new_into_js("usize", "array index"))?;
+  array.as_object().prop(index, Property::from(value).writable().enumerable().configurable())
+}
+
+/// A JS array of `items`, each element defined (`define_element`).
+pub fn array_of<'js, V: IntoJs<'js>>(
+  ctx: &Ctx<'js>,
+  items: impl IntoIterator<Item = V>,
+) -> rquickjs::Result<Array<'js>> {
+  let array = Array::new(ctx.clone())?;
+  for (index, item) in items.into_iter().enumerate() {
+    define_element(&array, index, item)?;
+  }
+  Ok(array)
+}
+
+/// A list handed to JS as an array built by `array_of`: what every native
+/// returns in place of a `Vec`, whose own conversion sets each element.
+pub struct JsArray<T>(pub Vec<T>);
+
+impl<'js, T: IntoJs<'js>> IntoJs<'js> for JsArray<T> {
+  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    array_of(ctx, self.0).map(Array::into_value)
+  }
+}
+
+/// Define the field `key` of `object` as the standard's CreateDataProperty
+/// does (writable, enumerable, configurable), the way a browser builds a
+/// result object: a setter an app put on `Object.prototype` never runs, and
+/// a key `"__proto__"` from outside (a column name, a map key) is an own
+/// field, where a plain set (`Object::set`) would call the setter or change
+/// the prototype.
+pub fn define_field<'js, K: rquickjs::IntoAtom<'js>, V: IntoJs<'js>>(
+  object: &Object<'js>,
+  key: K,
+  value: V,
+) -> rquickjs::Result<()> {
+  let value = value.into_js(object.ctx())?;
+  object.prop(key, Property::from(value).writable().enumerable().configurable())
+}
+
+/// Fields of fresh result objects (made by `Object::new`, so their
+/// prototype is `Object.prototype`), defined as `define_field` defines them,
+/// for a conversion that fills many objects with the same keys (the rows of
+/// a query). A key `Object.prototype` has no property for is set: on a
+/// fresh object that is the same own data property CreateDataProperty
+/// makes, and cheaper through rquickjs than a define. Any other key
+/// (`__proto__`, a name an app gave `Object.prototype`) is defined. What
+/// `Object.prototype` holds is read once per key, so one of these lives for
+/// one conversion, in which no app code runs.
+pub struct FreshFields<'js> {
+  object_prototype: Object<'js>,
+  /// Each key read so far (as its atom, the engine's interned name) and
+  /// whether it is plain; a short list (a row's columns), searched in
+  /// order.
+  plain: Vec<(rquickjs::Atom<'js>, bool)>,
+  /// Where the next key is likely: rows list their keys in one order.
+  next: usize,
+}
+
+/// The most keys a `FreshFields` remembers; a key past them is defined.
+const FRESH_FIELDS_KEYS: usize = 64;
+
+impl<'js> FreshFields<'js> {
+  pub fn new(ctx: &Ctx<'js>) -> rquickjs::Result<Self> {
+    let object_prototype = Object::new(ctx.clone())?
+      .get_prototype()
+      .ok_or_else(|| Exception::throw_internal(ctx, "a new object has Object.prototype"))?;
+    Ok(FreshFields { object_prototype, plain: Vec::new(), next: 0 })
+  }
+
+  /// Define the field `key` of the fresh `object`.
+  pub fn define(&mut self, object: &Object<'js>, key: &str, value: Value<'js>) -> rquickjs::Result<()> {
+    let atom = rquickjs::Atom::from_str(object.ctx().clone(), key)?;
+    let hinted = self.plain.get(self.next).filter(|(known, _)| *known == atom).map(|_| self.next);
+    let found = hinted.or_else(|| self.plain.iter().position(|(known, _)| *known == atom));
+    let plain = match found {
+      Some(at) => {
+        self.next = (at + 1) % self.plain.len();
+        self.plain[at].1
+      }
+      None if self.plain.len() < FRESH_FIELDS_KEYS => {
+        let plain = !self.object_prototype.contains_key(atom.clone())?;
+        self.plain.push((atom.clone(), plain));
+        self.next = 0;
+        plain
+      }
+      None => false,
+    };
+    match plain {
+      true => object.set(atom, value),
+      false => define_field(object, atom, value),
+    }
+  }
 }

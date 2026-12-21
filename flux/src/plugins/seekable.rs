@@ -51,7 +51,7 @@ impl SeekableSource {
   /// Attach a seekable source to a `file()` object under the internal key.
   pub fn attach<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, open: SeekableOpener) -> rquickjs::Result<()> {
     let instance = Class::instance(ctx.clone(), SeekableSource { open })?;
-    obj.set(KEY, instance)
+    crate::plugins::marshal::define_field(obj, KEY, instance)
   }
 
   /// Pull the seekable source back off a `file()`-like object and open a reader.

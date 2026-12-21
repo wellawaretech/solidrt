@@ -19,7 +19,7 @@ use forge::audio::Pcm;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, FromJs, Function, JsLifetime, Object, TypedArray, Value};
 
-use crate::plugins::marshal::{bytes_of, elements_of, OptArg};
+use crate::plugins::marshal::{bytes_of, define_field, elements_of, OptArg};
 use crate::plugins::seekable::SeekableSource;
 
 fn throw_str(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
@@ -404,36 +404,46 @@ fn check_channels(ctx: &Ctx<'_>, who: &str, channels: i32) -> rquickjs::Result<u
 /// has forgotten the track.
 fn playback_handle<'js>(ctx: &Ctx<'js>, track_id: u64, reader: AudioTrackReader) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("stop", Function::new(ctx.clone(), stop_builder(move |ctx, options| stop_impl(ctx, track_id, options)))?)?;
-  obj.set("pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, track_id, true))?)?;
-  obj.set("resume", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, track_id, false))?)?;
-  obj.set(
+  define_field(
+    &obj,
+    "stop",
+    Function::new(ctx.clone(), stop_builder(move |ctx, options| stop_impl(ctx, track_id, options)))?,
+  )?;
+  define_field(&obj, "pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, track_id, true))?)?;
+  define_field(&obj, "resume", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, track_id, false))?)?;
+  define_field(
+    &obj,
     "setGain",
     Function::new(ctx.clone(), setter_builder(move |ctx, gain, options| set_gain_impl(ctx, track_id, gain, options)))?,
   )?;
-  obj.set(
+  define_field(
+    &obj,
     "setPan",
     Function::new(ctx.clone(), setter_builder(move |ctx, pan, options| set_pan_impl(ctx, track_id, pan, options)))?,
   )?;
-  obj.set(
+  define_field(
+    &obj,
     "setRate",
     Function::new(ctx.clone(), setter_builder(move |ctx, rate, options| set_rate_impl(ctx, track_id, rate, options)))?,
   )?;
-  obj.set(
+  define_field(
+    &obj,
     "setLoop",
     Function::new(ctx.clone(), move |ctx: Ctx<'_>, looping: bool| set_loop_impl(ctx, track_id, looping))?,
   )?;
-  obj.set(
+  define_field(
+    &obj,
     "attach",
     Function::new(ctx.clone(), object_arg_builder(move |ctx, emitter, _| attach_impl(ctx, track_id, emitter)))?,
   )?;
-  obj.set(
+  define_field(
+    &obj,
     "detach",
     Function::new(ctx.clone(), stop_builder(move |ctx, options| detach_impl(ctx, track_id, options)))?,
   )?;
   let position_reader = reader.clone();
-  obj.set("position", Function::new(ctx.clone(), move || position_reader.position())?)?;
-  obj.set("ended", Function::new(ctx.clone(), move || reader.ended())?)?;
+  define_field(&obj, "position", Function::new(ctx.clone(), move || position_reader.position())?)?;
+  define_field(&obj, "ended", Function::new(ctx.clone(), move || reader.ended())?)?;
   Ok(obj)
 }
 
@@ -521,15 +531,16 @@ fn create_listener_impl<'js>(
 /// The bound listener object: `{ id, set, destroy }`.
 fn listener_handle<'js>(ctx: &Ctx<'js>, id: u64) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("id", id as f64)?;
-  obj.set(
+  define_field(&obj, "id", id as f64)?;
+  define_field(
+    &obj,
     "set",
     Function::new(
       ctx.clone(),
       object_arg_builder(move |ctx, source, options| listener_set_impl(ctx, id, source, options)),
     )?,
   )?;
-  obj.set("destroy", Function::new(ctx.clone(), move |ctx: Ctx<'_>| listener_destroy_impl(ctx, id))?)?;
+  define_field(&obj, "destroy", Function::new(ctx.clone(), move |ctx: Ctx<'_>| listener_destroy_impl(ctx, id))?)?;
   Ok(obj)
 }
 
@@ -579,12 +590,12 @@ fn play_impl<'js>(
 fn clip_handle<'js>(ctx: &Ctx<'js>, sound_id: u64) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   // None (undefined in JS) for a stream whose container states no length.
-  obj.set("duration", mixer().sound_duration(sound_id))?;
+  define_field(&obj, "duration", mixer().sound_duration(sound_id))?;
   let play_fn =
     Function::new(ctx.clone(), object_builder(move |ctx, options| play_sound_impl(ctx, sound_id, options)))?;
-  obj.set("play", play_fn)?;
+  define_field(&obj, "play", play_fn)?;
   let unload_fn = Function::new(ctx.clone(), move |ctx: Ctx<'_>| unload_impl(ctx, sound_id))?;
-  obj.set("unload", unload_fn)?;
+  define_field(&obj, "unload", unload_fn)?;
   Ok(obj)
 }
 
@@ -796,18 +807,23 @@ fn create_sink_impl<'js>(ctx: Ctx<'js>, options: Object<'js>) -> rquickjs::Resul
 /// clear, setGain, close }`.
 fn sink_handle<'js>(ctx: &Ctx<'js>, id: u64) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("id", id)?;
-  obj.set("push", Function::new(ctx.clone(), push_builder(move |ctx, samples| sink_push_impl(ctx, id, samples)))?)?;
-  obj.set("queuedMs", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_queued_ms_impl(ctx, id))?)?;
-  obj.set("positionMs", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_position_ms_impl(ctx, id))?)?;
-  obj.set("pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_set_paused_impl(ctx, id, true))?)?;
-  obj.set("resume", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_set_paused_impl(ctx, id, false))?)?;
-  obj.set("clear", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_clear_impl(ctx, id))?)?;
-  obj.set(
+  define_field(&obj, "id", id)?;
+  define_field(
+    &obj,
+    "push",
+    Function::new(ctx.clone(), push_builder(move |ctx, samples| sink_push_impl(ctx, id, samples)))?,
+  )?;
+  define_field(&obj, "queuedMs", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_queued_ms_impl(ctx, id))?)?;
+  define_field(&obj, "positionMs", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_position_ms_impl(ctx, id))?)?;
+  define_field(&obj, "pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_set_paused_impl(ctx, id, true))?)?;
+  define_field(&obj, "resume", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_set_paused_impl(ctx, id, false))?)?;
+  define_field(&obj, "clear", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_clear_impl(ctx, id))?)?;
+  define_field(
+    &obj,
     "setGain",
     Function::new(ctx.clone(), setter_builder(move |ctx, gain, options| sink_set_gain_impl(ctx, id, gain, options)))?,
   )?;
-  obj.set("close", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_close_impl(ctx, id))?)?;
+  define_field(&obj, "close", Function::new(ctx.clone(), move |ctx: Ctx<'_>| sink_close_impl(ctx, id))?)?;
   Ok(obj)
 }
 

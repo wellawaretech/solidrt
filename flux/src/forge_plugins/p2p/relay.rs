@@ -14,7 +14,7 @@ use rquickjs::{Ctx, Exception, JsLifetime, Object, Value};
 use crate::forge_plugins::net::certificate_arg;
 use crate::pending::{Hold, PendingOps};
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{with_in_flight, OptArg};
+use crate::plugins::marshal::{with_in_flight, JsArray, OptArg};
 use forge::p2p::{Relay, RelayOptions, RelayTls};
 
 /// The `flux:p2p` `Relay`: a thin wrapper over the forge relay, holding
@@ -62,8 +62,8 @@ impl P2pRelay {
   }
 
   /// The endpoint ids connected to the relay now.
-  pub fn clients(&self) -> Vec<String> {
-    self.inner.clients()
+  pub fn clients(&self) -> JsArray<String> {
+    JsArray(self.inner.clients())
   }
 
   /// `setCertificate({ cert, key })`: the certificate an HTTPS relay

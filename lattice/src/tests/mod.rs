@@ -13,6 +13,8 @@ mod paced_clock;
 mod paint_policy;
 mod policy;
 #[cfg(feature = "go")]
+mod proxy;
+#[cfg(feature = "go")]
 mod render_writer;
 mod storage;
 #[cfg(feature = "go")]

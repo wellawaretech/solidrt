@@ -14,7 +14,8 @@ import { createSignal, gamepads, onLink, openLink, touchFeedback } from "@solidr
 // that must reject never throws).
 async function rejection(run: () => unknown): Promise<Error> {
   let pending = run()
-  if (!(pending instanceof Promise)) throw new Error(`Expected the call to return a promise, got ${String(pending)}`)
+  if (!(pending instanceof Promise))
+    throw new Error(`Expected the call to return a promise, got ${String(pending)}`)
   try {
     await pending
   } catch (err) {
@@ -75,6 +76,11 @@ function png(): Uint8Array {
   return encodeImage({ width: SIDE, height: SIDE, data: rgba() }, { alpha: "straight" })
 }
 
+// The PNG as the Blob a ClipboardItem holds.
+function pngBlob(): Blob {
+  return new Blob([png()], { type: "image/png" })
+}
+
 /** PIXELS as a BMP file, what a Windows bitmap reads as. */
 function bmp(): Uint8Array {
   let stride = Math.ceil((SIDE * BMP_BYTES_PER_PIXEL) / BMP_ROW_ALIGN) * BMP_ROW_ALIGN
@@ -100,32 +106,42 @@ function bmp(): Uint8Array {
   return bytes
 }
 
-test("a link reaches onLink, and an app without a handler fails the verb", async app => {
+test("a link reaches onLink, and an app without a handler fails the verb", async (app) => {
   let message = await failure(() => app.link("app://early"))
   expect(message).toContain("does not listen for links")
   let [screen, setScreen] = createSignal("home")
-  onLink(link => setScreen(link))
+  onLink((link) => setScreen(link))
   await app.mount(() => <text>{screen()}</text>)
   await app.link("app://settings/display")
   expect(app.find({ text: "app://settings/display" }).exists).toBe(true)
 })
 
-test("a link the app opens is recorded, not opened", async app => {
+test("a link the app opens is recorded, not opened", async (app) => {
   await app.mount(() => <text>credits</text>)
   expect(app.requestedLinks()).toEqual([])
   await openLink("https://example.com/credits")
   await openLink("mailto:feedback@example.com")
-  expect(app.requestedLinks()).toEqual(["https://example.com/credits", "mailto:feedback@example.com"])
+  expect(app.requestedLinks()).toEqual([
+    "https://example.com/credits",
+    "mailto:feedback@example.com",
+  ])
 })
 
-test("a share the app asks for is recorded, no sheet shown", async app => {
+test("a share the app asks for is recorded, no sheet shown", async (app) => {
   await app.mount(() => <text>board</text>)
   expect(app.requestedShares()).toEqual([])
   await navigator.share({ text: "My board", files: [file("share/board.png")] })
-  expect(app.requestedShares()).toEqual([{ title: null, text: "My board", url: null, files: [{ path: "share/board.png", name: "board.png" }] }])
+  expect(app.requestedShares()).toEqual([
+    {
+      title: null,
+      text: "My board",
+      url: null,
+      files: [{ path: "share/board.png", name: "board.png" }],
+    },
+  ])
 })
 
-test("haptic feedback the app asks for is recorded, nothing played", async app => {
+test("haptic feedback the app asks for is recorded, nothing played", async (app) => {
   await app.mount(() => <text>switch</text>)
   expect(app.requestedHaptics()).toEqual([])
   touchFeedback("toggleOn")
@@ -141,12 +157,12 @@ test("haptic feedback the app asks for is recorded, nothing played", async app =
   }
 })
 
-test("the image clipboard is available under test, whatever the platform", async app => {
+test("the image clipboard is available under test, whatever the platform", async (app) => {
   await app.mount(() => <text>copy</text>)
   expect(Flux.availability("clipboard-image")).toBe("available")
 })
 
-test("text the app writes is the clipboard's, and reads back", async app => {
+test("text the app writes is the clipboard's, and reads back", async (app) => {
   await app.mount(() => <text>copy</text>)
   expect(app.clipboard()).toBeNull()
   expect(await navigator.clipboard.readText()).toBe("")
@@ -159,7 +175,7 @@ test("text the app writes is the clipboard's, and reads back", async app => {
   expect(error).toBeInstanceOf(TypeError)
 })
 
-test("writeText rejects, never throws, for no text and for a lone surrogate", async app => {
+test("writeText rejects, never throws, for no text and for a lone surrogate", async (app) => {
   await app.mount(() => <text>copy</text>)
   let write = navigator.clipboard.writeText as (text?: string) => Promise<void>
   expect(await rejection(() => write())).toBeInstanceOf(TypeError)
@@ -167,42 +183,44 @@ test("writeText rejects, never throws, for no text and for a lone surrogate", as
   expect(app.clipboard()).toBeNull()
 })
 
-test("an image the app writes is the clipboard's, and replaces the text", async app => {
+test("an image the app writes is the clipboard's, and replaces the text", async (app) => {
   await app.mount(() => <text>copy</text>)
   await navigator.clipboard.writeText("before")
   let bytes = png()
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": bytes })])
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([bytes]) })])
   let held = app.clipboard() as { type: string; data: Uint8Array }
   expect(held.type).toBe("image/png")
   expect(Array.from(held.data)).toEqual(Array.from(bytes))
   expect(await navigator.clipboard.readText()).toBe("")
 })
 
-test("an image a test puts is what the app reads", async app => {
+test("an image a test puts is what the app reads", async (app) => {
   await app.mount(() => <text>paste</text>)
   app.setClipboard({ type: "image/png", data: png() })
   let items = await navigator.clipboard.read()
   expect(items).toHaveLength(1)
   expect(items[0]!.types).toEqual(["image/png"])
-  let image = decodeImage(await items[0]!.getType("image/png"))
+  let blob = await items[0]!.getType("image/png")
+  expect(blob.type).toBe("image/png")
+  let image = decodeImage(await blob.bytes())
   expect([image.width, image.height]).toEqual([SIDE, SIDE])
   expect(Array.from(image.data)).toEqual(Array.from(rgba()))
 })
 
-test("a bitmap a test puts is read as a PNG with its pixels", async app => {
+test("a bitmap a test puts is read as a PNG with its pixels", async (app) => {
   await app.mount(() => <text>paste</text>)
   app.setClipboard({ type: "image/bmp", data: bmp() })
   let items = await navigator.clipboard.read()
   expect(items).toHaveLength(1)
   expect(items[0]!.types).toEqual(["image/png"])
-  let bytes = await items[0]!.getType("image/png")
+  let bytes = await (await items[0]!.getType("image/png")).bytes()
   expect(Array.from(bytes.subarray(0, PNG_SIGNATURE.length))).toEqual(PNG_SIGNATURE)
   let image = decodeImage(bytes)
   expect([image.width, image.height]).toEqual([SIDE, SIDE])
   expect(Array.from(image.data)).toEqual(Array.from(rgba()))
 })
 
-test("read resolves no item for an empty clipboard or a text", async app => {
+test("read resolves no item for an empty clipboard or a text", async (app) => {
   await app.mount(() => <text>paste</text>)
   expect(await navigator.clipboard.read()).toEqual([])
   app.setClipboard({ text: "pasted" })
@@ -212,14 +230,28 @@ test("read resolves no item for an empty clipboard or a text", async app => {
   expect(await navigator.clipboard.readText()).toBe("")
 })
 
-test("write rejects with a TypeError for anything but one PNG item", async app => {
+test("write rejects with a TypeError for anything but one PNG item", async (app) => {
   await app.mount(() => <text>copy</text>)
-  let item = new ClipboardItem({ "image/png": png() })
+  let item = new ClipboardItem({ "image/png": pngBlob() })
   let calls: [() => Promise<void>, string][] = [
     [() => navigator.clipboard.write([]), "got 0"],
     [() => navigator.clipboard.write([item, item]), "got 2"],
-    [() => navigator.clipboard.write([new ClipboardItem({ "image/jpeg": png() })]), "image/jpeg"],
-    [() => navigator.clipboard.write([new ClipboardItem({ "image/png": new Uint8Array([1, 2, 3]) })]), "not a PNG"],
+    [
+      () => navigator.clipboard.write([new ClipboardItem({ "image/jpeg": pngBlob() })]),
+      "image/jpeg",
+    ],
+    [
+      () =>
+        navigator.clipboard.write([
+          new ClipboardItem({ "image/png": new Blob([new Uint8Array([1, 2, 3])]) }),
+        ]),
+      "not a PNG",
+    ],
+    [
+      () =>
+        navigator.clipboard.write([new ClipboardItem({ "image/png": Promise.resolve(5 as any) })]),
+      "neither a Blob",
+    ],
   ]
   for (let [call, message] of calls) {
     let error = await rejection(call)
@@ -229,10 +261,10 @@ test("write rejects with a TypeError for anything but one PNG item", async app =
   expect(app.clipboard()).toBeNull()
 })
 
-test("write rejects, never throws, for an argument it cannot read", async app => {
+test("write rejects, never throws, for an argument it cannot read", async (app) => {
   await app.mount(() => <text>copy</text>)
   let write = navigator.clipboard.write as (items?: unknown) => Promise<void>
-  let throwing = [new ClipboardItem({ "image/png": png() })]
+  let throwing = [new ClipboardItem({ "image/png": pngBlob() })]
   Object.defineProperty(throwing, 0, {
     get() {
       throw new Error("no item here")
@@ -251,51 +283,80 @@ test("write rejects, never throws, for an argument it cannot read", async app =>
     expect(error.message).toContain(message)
   }
   // A later valid write still succeeds after the getter threw.
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })])
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob() })])
   expect((app.clipboard() as { type: string }).type).toBe("image/png")
 })
 
-test("a ClipboardItem holds Uint8Arrays only, and a type it holds", async app => {
+test("a ClipboardItem holds Blobs, strings or promises, and a type it holds", async (app) => {
   await app.mount(() => <text>copy</text>)
-  expect(() => new ClipboardItem({ "image/png": "x" as unknown as Uint8Array })).toThrow(TypeError)
+  type Record = ConstructorParameters<typeof ClipboardItem>[0]
+  expect(() => new ClipboardItem({ "image/png": png() as unknown as Blob })).toThrow(TypeError)
+  expect(() => new ClipboardItem({ "image/png": 5 as unknown as Blob })).toThrow(
+    "a Blob, a string or a promise",
+  )
   expect(() => new ClipboardItem({})).toThrow(TypeError)
-  expect(() => new ClipboardItem(5 as unknown as Record<string, Uint8Array>)).toThrow(TypeError)
+  expect(() => new ClipboardItem(5 as unknown as Record)).toThrow(TypeError)
   let construct = ClipboardItem as unknown as new (record?: unknown) => ClipboardItem
   expect(() => new construct()).toThrow(TypeError)
   expect(() => new construct()).toThrow("new ClipboardItem:")
-  let item = new ClipboardItem({ "image/png": png() })
+  let item = new ClipboardItem({ "image/png": pngBlob() })
   let error = await rejection(() => item.getType("text/plain"))
   expect(error.name).toBe("NotFoundError")
-  let getType = item.getType.bind(item) as (type?: unknown) => Promise<Uint8Array>
+  let getType = item.getType.bind(item) as (type?: unknown) => Promise<Blob>
   expect(await rejection(() => getType(42))).toBeInstanceOf(TypeError)
   expect(await rejection(() => getType())).toBeInstanceOf(TypeError)
 })
 
-test("a ClipboardItem's types are its keys as given, and must be valid text", async app => {
+test("a ClipboardItem's types are its keys as given, and must be valid text", async (app) => {
   await app.mount(() => <text>copy</text>)
-  let first = new Uint8Array([1])
-  let second = new Uint8Array([2])
+  let first = new Blob([new Uint8Array([1])])
+  let second = new Blob([new Uint8Array([2])])
   let item = new ClipboardItem({ a: first, "a\0b": second })
   expect(item.types).toEqual(["a", "a\0b"])
-  expect(Array.from(await item.getType("a"))).toEqual([1])
-  expect(Array.from(await item.getType("a\0b"))).toEqual([2])
+  expect(Array.from(await (await item.getType("a")).bytes())).toEqual([1])
+  expect(Array.from(await (await item.getType("a\0b")).bytes())).toEqual([2])
   expect(() => new ClipboardItem({ "\ud800": first })).toThrow(TypeError)
-})
-
-test("a ClipboardItem is a snapshot, and getType hands out copies", async app => {
-  await app.mount(() => <text>copy</text>)
-  let source = png()
-  let original = Array.from(source)
-  let item = new ClipboardItem({ "image/png": source })
   expect(Object.isFrozen(item.types)).toBe(true)
-  source.fill(0)
-  let first = await item.getType("image/png")
-  expect(Array.from(first)).toEqual(original)
-  first.fill(0)
-  expect(Array.from(await item.getType("image/png"))).toEqual(original)
 })
 
-test("a debug command is called with its args and returns its value", async app => {
+test("getType gives a Blob: a Blob value's own, a string's of the type, a promise's once it settles", async (app) => {
+  await app.mount(() => <text>copy</text>)
+  let typed = new Blob(["held"], { type: "text/x-own" })
+  let resolve: (value: Blob | string) => void = () => {}
+  let later = new Promise<Blob | string>((r) => (resolve = r))
+  let item = new ClipboardItem({
+    "text/plain": "some text",
+    "text/html": typed,
+    "text/x-later": later,
+    "text/x-refused": Promise.reject(new Error("no")),
+    "text/x-number": Promise.resolve(5 as unknown as string),
+  })
+  let text = await item.getType("text/plain")
+  expect(text.type).toBe("text/plain")
+  expect(await text.text()).toBe("some text")
+  let own = await item.getType("text/html")
+  expect(own.type).toBe("text/x-own")
+  expect(await own.text()).toBe("held")
+  let pending = item.getType("text/x-later")
+  resolve("resolved later")
+  expect(await (await pending).text()).toBe("resolved later")
+  expect((await rejection(() => item.getType("text/x-refused"))).name).toBe("NotFoundError")
+  expect(await rejection(() => item.getType("text/x-number"))).toBeInstanceOf(TypeError)
+})
+
+test("write awaits a promised PNG", async (app) => {
+  await app.mount(() => <text>copy</text>)
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": Promise.resolve(pngBlob()) })])
+  expect((app.clipboard() as { type: string }).type).toBe("image/png")
+  let refused = await rejection(() =>
+    navigator.clipboard.write([
+      new ClipboardItem({ "image/png": Promise.reject(new Error("no")) }),
+    ]),
+  )
+  expect(refused.name).toBe("NotAllowedError")
+})
+
+test("a debug command is called with its args and returns its value", async (app) => {
   let [level, setLevel] = createSignal(1)
   registerDebug("level", (next: number) => {
     setLevel(next)
@@ -304,16 +365,20 @@ test("a debug command is called with its args and returns its value", async app 
   await app.mount(() => <text>{`level ${level()}`}</text>)
   expect(await app.debug("level", 7)).toEqual({ was: 1, now: 7 })
   expect(app.find({ text: "level 7" }).exists).toBe(true)
-  expect(await failure(() => app.debug("warp"))).toContain("no debug command 'warp' (registered: level)")
+  expect(await failure(() => app.debug("warp"))).toContain(
+    "no debug command 'warp' (registered: level)",
+  )
 })
 
-test("a debug command's unregister removes it, and only its own registration", async app => {
+test("a debug command's unregister removes it, and only its own registration", async (app) => {
   let off = registerDebug("probe", () => 1)
   registerDebug("keep", () => 2)
   await app.mount(() => <text>probe</text>)
   expect(await app.debug("probe")).toBe(1)
   off()
-  expect(await failure(() => app.debug("probe"))).toContain("no debug command 'probe' (registered: keep)")
+  expect(await failure(() => app.debug("probe"))).toContain(
+    "no debug command 'probe' (registered: keep)",
+  )
   // A stale unregister: the name has been registered again since.
   let stale = registerDebug("again", () => 1)
   registerDebug("again", () => 2)
@@ -321,8 +386,14 @@ test("a debug command's unregister removes it, and only its own registration", a
   expect(await app.debug("again")).toBe(2)
 })
 
-test("a synthetic gamepad connects, holds a state and leaves", async app => {
-  await app.mount(() => <text>{gamepads().map(pad => (pad ? pad.buttons.join("+") || "idle" : "none")).join(",") || "no pads"}</text>)
+test("a synthetic gamepad connects, holds a state and leaves", async (app) => {
+  await app.mount(() => (
+    <text>
+      {gamepads()
+        .map((pad) => (pad ? pad.buttons.join("+") || "idle" : "none"))
+        .join(",") || "no pads"}
+    </text>
+  ))
   expect(app.find({ text: "no pads" }).exists).toBe(true)
   await app.input([{ type: "gamepad", action: "connect" }])
   expect(app.find({ text: "idle" }).exists).toBe(true)
@@ -332,16 +403,18 @@ test("a synthetic gamepad connects, holds a state and leaves", async app => {
   expect(app.find({ text: "idle" }).exists).toBe(true)
   await app.input([{ type: "gamepad", action: "disconnect", slot: 0 }])
   expect(app.find({ text: "none" }).exists).toBe(true)
-  expect(await failure(() => app.input([{ type: "gamepad", action: "set", slot: 3 }]))).toContain("slot 3 holds no synthetic pad")
+  expect(await failure(() => app.input([{ type: "gamepad", action: "set", slot: 3 }]))).toContain(
+    "slot 3 holds no synthetic pad",
+  )
 })
 
-test("every test starts with no pad seated", async app => {
+test("every test starts with no pad seated", async (app) => {
   await app.mount(() => <text>{String(gamepads().length)}</text>)
   await app.frame()
   expect(app.find({ text: "0" }).exists).toBe(true)
 })
 
-test("outline() is the subtree as text, without ids", async app => {
+test("outline() is the subtree as text, without ids", async (app) => {
   let root = await app.mount(() => (
     <view label="card" width={200} height={80} flexDirection="column" opacity={0.5}>
       <text>Title</text>
@@ -357,13 +430,22 @@ test("outline() is the subtree as text, without ids", async app => {
   expect(card.outline({ props: true }).split("\n")[0]).toContain('"opacity":0.5')
 })
 
-test("pixel reads what a node paints, where a transition stands", async app => {
+test("pixel reads what a node paints, where a transition stands", async (app) => {
   let [on, setOn] = createSignal(false)
   let swatch = app.ref()
   await app.mount(() => (
     <view width={200} height={100}>
       <rect width={200} height={100} color="#000000" />
-      <rect ref={swatch} position="absolute" left={0} top={0} width={40} height={40} color={on() ? "#000000" : "#ff0000"} transition="100ms linear" />
+      <rect
+        ref={swatch}
+        position="absolute"
+        left={0}
+        top={0}
+        width={40}
+        height={40}
+        color={on() ? "#000000" : "#ff0000"}
+        transition="100ms linear"
+      />
     </view>
   ))
   expect(swatch.pixel(20, 20)).toEqual([255, 0, 0, 255])
@@ -380,10 +462,19 @@ test("pixel reads what a node paints, where a transition stands", async app => {
   expect(() => swatch.pixel(40, 0)).toThrow("outside")
 })
 
-test("gpu is the inventory the control API reports", async app => {
+test("gpu is the inventory the control API reports", async (app) => {
   await app.mount(() => <text>plain</text>)
   let inventory = app.gpu()
-  expect(Object.keys(inventory).sort()).toEqual(["buffers", "forceFullRenders", "groups", "paintShaders", "pipelines", "programs", "renderPipelines", "textures"])
+  expect(Object.keys(inventory).sort()).toEqual([
+    "buffers",
+    "forceFullRenders",
+    "groups",
+    "paintShaders",
+    "pipelines",
+    "programs",
+    "renderPipelines",
+    "textures",
+  ])
   // The damage debug switch beside the inventory, off at a test's start.
   expect(inventory.forceFullRenders).toBe(false)
   expect(app.gpu({ label: "no such label" }).textures).toEqual([])

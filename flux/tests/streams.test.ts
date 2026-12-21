@@ -1,18 +1,8 @@
 // The web streams (ReadableStream, WritableStream, TransformStream and the
 // text streams) and the bodies that are made of them.
 import { expect, test } from "flux:test"
-import { serve, type ServeOptions } from "flux:http"
-
-// Serve `options` on a free loopback port for the duration of `run`, which
-// gets the base URL to fetch from.
-async function serving(options: ServeOptions, run: (base: string) => Promise<void>) {
-  let server = serve({ port: 0, ...options })
-  try {
-    await run(`http://127.0.0.1:${server.port}`)
-  } finally {
-    server.close()
-  }
-}
+import { type ServeOptions } from "flux:http"
+import { serving } from "./common/helpers"
 
 // A stream of the given chunks, closed after the last one.
 function streamOf<T>(...chunks: T[]): ReadableStream<T> {
@@ -326,11 +316,14 @@ test("an error in the destination cancels the source", async () => {
   expect((cancelled as Error).message).toBe("sink broke")
 })
 
-test("pipeTo options and BYOB readers are refused", () => {
+test("pipeTo options and BYOB readers are refused", async () => {
   let stream = streamOf(1)
   let sink = new WritableStream()
-  expect(() => stream.pipeTo(sink, { preventClose: true } as never)).toThrow("preventClose")
-  expect(() => (stream as { getReader(options: unknown): unknown }).getReader({ mode: "byob" })).toThrow("byob")
+  // pipeTo returns a promise, so it rejects.
+  await expect(stream.pipeTo(sink, { preventClose: true } as never)).rejects.toThrow("preventClose")
+  expect(() =>
+    (stream as { getReader(options: unknown): unknown }).getReader({ mode: "byob" }),
+  ).toThrow("byob")
   expect(() => new ReadableStream({ type: "bytes" } as never)).toThrow("bytes")
   expect(stream.locked).toBe(false)
 })
@@ -361,14 +354,14 @@ test("ReadableStream.from pulls one item per read and returns the iterator on ca
 
 test("a body is a ReadableStream, iterable with for await", async () => {
   let dec = new TextDecoder()
-  let body = new Response("buffered body").body
+  let body = new Response("buffered body").body!
   expect(body instanceof ReadableStream).toBe(true)
   let chunks: string[] = []
   for await (let c of body) chunks.push(dec.decode(c))
   expect(chunks).toEqual(["buffered body"])
   let req = new Request("http://x", { method: "POST", body: "upload" })
   expect(req.body instanceof ReadableStream).toBe(true)
-  expect((await collect(req.body)).length).toBe(1)
+  expect((await collect(req.body!)).length).toBe(1)
 })
 
 test("a Response over a stream is drained by text() and served as it is produced", async () => {
@@ -376,9 +369,11 @@ test("a Response over a stream is drained by text() and served as it is produced
   let r = new Response(streamOf<Uint8Array | string>(enc.encode("stream"), "ed"))
   expect(r.body instanceof ReadableStream).toBe(true)
   expect(await r.text()).toBe("streamed")
-  // Drained once: the body is consumed, as a buffered one is.
-  expect(() => r.text()).toThrow(/^Body already consumed$/)
-  expect(() => r.body).toThrow(/^Body already consumed$/)
+  // Drained once: the body is used, as a buffered one is, and its stream
+  // stays the one it was.
+  expect(r.bodyUsed).toBe(true)
+  await expect(r.text()).rejects.toThrow("the body is already used")
+  expect(r.body instanceof ReadableStream).toBe(true)
   // An async generator body is wrapped: the same shape, drained the same way.
   async function* parts() {
     yield "gen"
@@ -407,7 +402,7 @@ test("a fetched body piped through a TransformStream serves as a streamed Respon
         // piped body; and one that relays a fetched Response as it is.
         let upstream = await fetch(`http://127.0.0.1:${req.headers.get("x-port")}/source`)
         if (req.url === "/relay") return upstream
-        return new Response(upstream.body.pipeThrough(upper()))
+        return new Response(upstream.body!.pipeThrough(upper()))
       },
     },
     async (base) => {
@@ -426,12 +421,15 @@ test("a ReadableStream is a fetch request body, read incrementally by the server
       async fetch(req) {
         let dec = new TextDecoder()
         let text = ""
-        for await (let chunk of req.body) text += dec.decode(chunk, { stream: true })
+        for await (let chunk of req.body!) text += dec.decode(chunk, { stream: true })
         return new Response("got:" + text + dec.decode())
       },
     },
     async (base) => {
-      let r = await fetch(base + "/upload", { method: "POST", body: streamOf("stream", "ed ", "upload") })
+      let r = await fetch(base + "/upload", {
+        method: "POST",
+        body: streamOf("stream", "ed ", "upload"),
+      })
       expect(await r.text()).toBe("got:streamed upload")
     },
   )
@@ -453,24 +451,27 @@ test("ending a for await early cancels a fetched body", async () => {
     async (base) => {
       let r = await fetch(base + "/")
       let seen = 0
-      for await (let _ of r.body) {
+      for await (let _ of r.body!) {
         if (++seen === 3) break
       }
       expect(seen).toBe(3)
       // The reader is released and the stream cancelled: the body is done.
-      expect(r.body.locked).toBe(false)
-      expect(await collect(r.body)).toEqual([])
+      expect(r.body!.locked).toBe(false)
+      expect(await collect(r.body!)).toEqual([])
     },
   )
 })
 
 test("TextDecoderStream decodes a UTF-8 sequence split across chunks", async () => {
   let bytes = new TextEncoder().encode("a\u20acb") // 61, E2 82 AC, 62
-  let decoded = streamOf(bytes.slice(0, 2), bytes.slice(2, 3), bytes.slice(3)).pipeThrough(new TextDecoderStream())
+  let decoded = streamOf(bytes.slice(0, 2), bytes.slice(2, 3), bytes.slice(3)).pipeThrough(
+    new TextDecoderStream(),
+  )
   expect((await collect(decoded)).join("")).toBe("a\u20acb")
   let ds = new TextDecoderStream()
   expect([ds.encoding, ds.fatal, ds.ignoreBOM]).toEqual(["utf-8", false, false])
-  expect(() => new TextDecoderStream("utf-16")).toThrow("utf-8")
+  expect(new TextDecoderStream("utf-16").encoding).toBe("utf-16le")
+  expect(() => new TextDecoderStream("no-such-encoding")).toThrow(RangeError)
 })
 
 test("TextEncoderStream encodes strings, holding a split surrogate pair", async () => {
@@ -485,4 +486,87 @@ test("TextEncoderStream encodes strings, holding a split surrogate pair", async 
   expect(new TextDecoder().decode(all)).toBe("a\u{1f600}b")
   // The pair split across two chunks encodes as one 4-byte sequence.
   expect(all.length).toBe(6)
+})
+
+test("a member on another object throws Illegal invocation, not the engine's text", () => {
+  let readable = new ReadableStream()
+  let writable = new WritableStream()
+  let reader = new ReadableStream().getReader()
+  let writer = new WritableStream().getWriter()
+  let getter = (Class: Function, name: string) =>
+    Object.getOwnPropertyDescriptor(Class.prototype, name)?.get as (this: unknown) => unknown
+  // Each slot has its kind: another stream class's instance is not one.
+  for (let other of [{}, writable]) {
+    expect(() => readable.getReader.call(other)).toThrow(
+      "ReadableStream.getReader: Illegal invocation",
+    )
+    expect(() => readable.values.call(other)).toThrow("ReadableStream.values: Illegal invocation")
+    expect(() => readable[Symbol.asyncIterator].call(other)).toThrow(
+      "ReadableStream.[Symbol.asyncIterator]: Illegal invocation",
+    )
+    expect(() => readable.pipeThrough.call(other, new TransformStream())).toThrow(
+      "ReadableStream.pipeThrough: Illegal invocation",
+    )
+    expect(() => readable.tee.call(other)).toThrow("ReadableStream.tee: Illegal invocation")
+  }
+  expect(() => writable.getWriter.call(readable)).toThrow(
+    "WritableStream.getWriter: Illegal invocation",
+  )
+  expect(() => getter(WritableStream, "locked").call(readable)).toThrow(
+    "WritableStream.locked: Illegal invocation",
+  )
+  expect(() => getter(TransformStream, "readable").call(new TextEncoderStream())).toThrow(
+    "TransformStream.readable: Illegal invocation",
+  )
+  let releaseLock = Object.getPrototypeOf(reader).releaseLock
+  expect(() => releaseLock.call(writer)).toThrow(
+    "ReadableStreamDefaultReader.releaseLock: Illegal invocation",
+  )
+  // The console's inspect method checks too.
+  let inspect = (readable as any)[Symbol.for("nodejs.util.inspect.custom")]
+  expect(() => inspect.call(writable)).toThrow("ReadableStream.[inspect]: Illegal invocation")
+  // A prototype does not make a stream.
+  let Reader = Object.getPrototypeOf(reader).constructor
+  expect(() => new Reader(Object.create(ReadableStream.prototype))).toThrow("not a ReadableStream")
+})
+
+test("a promise member on another object rejects with Illegal invocation", async () => {
+  let readable = new ReadableStream()
+  let writable = new WritableStream()
+  let reader = new ReadableStream().getReader()
+  let writer = new WritableStream().getWriter()
+  let getter = (Class: object, name: string) =>
+    Object.getOwnPropertyDescriptor(Class, name)?.get as (this: unknown) => Promise<unknown>
+  let rejections: [() => Promise<unknown>, string][] = [
+    [() => readable.cancel.call(writable), "ReadableStream.cancel"],
+    [() => readable.pipeTo.call(writable, writable), "ReadableStream.pipeTo"],
+    [() => writable.abort.call(readable), "WritableStream.abort"],
+    [() => writable.close.call(readable), "WritableStream.close"],
+    [() => reader.read.call(writer), "ReadableStreamDefaultReader.read"],
+    [() => reader.cancel.call(writer), "ReadableStreamDefaultReader.cancel"],
+    [
+      () => getter(Object.getPrototypeOf(reader), "closed").call(writer),
+      "ReadableStreamDefaultReader.closed",
+    ],
+    [() => writer.write.call(reader, 1), "WritableStreamDefaultWriter.write"],
+    [() => writer.close.call(reader), "WritableStreamDefaultWriter.close"],
+    [() => writer.abort.call(reader), "WritableStreamDefaultWriter.abort"],
+    [
+      () => getter(Object.getPrototypeOf(writer), "ready").call(reader),
+      "WritableStreamDefaultWriter.ready",
+    ],
+    [
+      () => getter(Object.getPrototypeOf(writer), "closed").call(reader),
+      "WritableStreamDefaultWriter.closed",
+    ],
+  ]
+  for (let [call, api] of rejections) {
+    let promise = call()
+    expect(promise instanceof Promise).toBe(true)
+    await expect(promise).rejects.toThrow(`${api}: Illegal invocation`)
+  }
+  // A bad argument of a promise member rejects too.
+  await expect(readable.pipeTo({} as WritableStream)).rejects.toThrow(
+    "the destination must be a WritableStream",
+  )
 })

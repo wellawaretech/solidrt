@@ -41,7 +41,8 @@ crate (forge, ore, alloy), and encodes the result back. Domain logic belongs
 in the owning crate, exposed as a method the plugin forwards to.
 
 Scope: `flux/src/standards_plugins/`, `forge_plugins/`, `ore_plugins/`,
-`alloy_plugins/`.
+`alloy_plugins/`, the Rust files and the per-engine JS sources (`*.js`)
+alike.
 
 How to check:
 

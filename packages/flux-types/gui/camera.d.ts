@@ -70,7 +70,9 @@ declare module "flux:camera" {
    * otherwise hold it and never settle). The first open also starts the
    * camera subsystem and waits for it (on every platform, up to 10 seconds,
    * then rejects with a timeout), so there is no need to poll listCameras
-   * before opening.
+   * before opening. Rejects with a "NotSupportedError" `DOMException`, before
+   * any device is reached, in an app whose project declares `"camera":
+   * false` in `solidrt.uses`.
    */
   export function open(options?: CameraOpenOptions): Promise<CameraSession>
   /**

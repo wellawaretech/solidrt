@@ -25,6 +25,13 @@ export async function slow(ms, tag) {
   return tag
 }
 export function finishedTags() { return finished }
+export function throwsDom() { throw new DOMException("child dm", "TimeoutError") }
+export function throwsValue() { throw { custom: 1 } }
+export function throwsUnsendable() { throw Symbol("unsendable") }
+export function throwsNamed(name, message) { let e = new Error(message); e.name = name; throw e }
+export function throwsRange() { throw new RangeError("child range") }
+export function throwsAggregate() { throw new AggregateError([], "child aggregate") }
+export function throwsLongStack() { let e = new Error("long"); e.stack = "s".repeat(1000000); throw e }
 export async function* counting() {
   try {
     for (let i = 1; ; i++) yield i
@@ -407,4 +414,86 @@ async fn deep_recursion_in_an_isolate_rejects_instead_of_aborting() {
     .await;
   let out = sink.captured();
   assert!(out.log().contains("rejected: Maximum call stack size exceeded"), "log: {}", out.log());
+}
+
+// A DOMException thrown in the child is a DOMException on the parent, with
+// its name and message; an unsendable throw arrives as its text.
+#[tokio::test]
+async fn a_dom_exception_crosses_as_a_dom_exception() {
+  let (out, _) = run_with_worker(
+    r#"
+    import { isolate } from "flux:isolate"
+    let w = isolate("worker")
+    try { await w.throwsDom() } catch (e) {
+      console.log("dom:", e instanceof DOMException, e instanceof Error, e.name, e.message, e.code)
+    }
+    try { await w.throwsValue() } catch (e) { console.log("value:", JSON.stringify(e)) }
+    try { await w.throwsUnsendable() } catch (e) { console.log("unsendable:", e instanceof Error, e.message) }
+    w.terminate()
+    "#,
+  )
+  .await;
+  let log = out.log();
+  assert!(log.contains("dom: true true TimeoutError child dm 23"), "log: {log}");
+  assert!(log.contains(r#"value: {"custom":1}"#), "log: {log}");
+  assert!(log.contains("unsendable: true Symbol(unsendable)"), "log: {log}");
+  assert!(!log.contains("Object("), "no debug form: {log}");
+}
+
+// A child's error is rebuilt from the ECMAScript error constructors as the
+// parent's context set them up, never from a global the child names: an
+// error named "WebSocket" constructs nothing, and a replaced RangeError
+// global is not used. The name, the message and the stack cross cut to a
+// bound.
+#[tokio::test]
+async fn a_child_error_name_reaches_no_global() {
+  let (out, _) = run_with_worker(
+    r#"
+    import { isolate } from "flux:isolate"
+    let w = isolate("worker")
+    let Range = RangeError
+    globalThis.WebSocket = class { constructor() { console.log("constructed WebSocket") } }
+    globalThis.RangeError = class { constructor() { console.log("constructed RangeError") } }
+    try { await w.throwsNamed("WebSocket", "ws://127.0.0.1:1/") } catch (e) {
+      console.log("named:", e instanceof Error, e.constructor === Error, e.name, e.message)
+    }
+    try { await w.throwsRange() } catch (e) { console.log("range:", e instanceof Range, e.message) }
+    try { await w.throwsAggregate() } catch (e) {
+      console.log("aggregate:", e instanceof AggregateError, e.message, e.errors.length)
+    }
+    try { await w.throwsNamed("N".repeat(100000), "m".repeat(1000000)) } catch (e) {
+      console.log("cut:", e.name.length, e.message.length)
+    }
+    try { await w.throwsLongStack() } catch (e) { console.log("stack cut:", e.stack.length) }
+    w.terminate()
+    "#,
+  )
+  .await;
+  let log = out.log();
+  assert!(!log.contains("constructed"), "a global was constructed: {log}");
+  assert!(log.contains("named: true true WebSocket ws://127.0.0.1:1/"), "log: {log}");
+  assert!(log.contains("range: true child range"), "log: {log}");
+  assert!(log.contains("aggregate: true child aggregate 0"), "log: {log}");
+  assert!(log.contains("cut: 256 65536"), "log: {log}");
+  assert!(log.contains("stack cut: 65536"), "log: {log}");
+}
+
+// A dependent signal nothing but the call holds still aborts the call: the
+// call's wait holds it.
+#[tokio::test]
+async fn a_call_holds_its_dependent_signal() {
+  let (out, _) = run_with_worker(
+    r#"
+    import { isolate } from "flux:isolate"
+    let w = isolate("worker")
+    let c = new AbortController()
+    let p = w.slow(2000, "held", AbortSignal.any([c.signal]))
+    ;(() => { let a = []; for (let i = 0; i < 300000; i++) a.push({ a }) })()
+    setTimeout(() => c.abort(new Error("stop")), 20)
+    try { await p } catch (e) { console.log("aborted with", e.message) }
+    w.terminate()
+    "#,
+  )
+  .await;
+  assert!(out.log().contains("aborted with stop"), "log: {}", out.log());
 }

@@ -5,7 +5,7 @@ use rquickjs::{Ctx, Exception, Function, Object, TypedArray, Value};
 use std::future::Future;
 
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{bytes_of, OptArg};
+use crate::plugins::marshal::{bytes_of, define_field, OptArg};
 #[cfg(feature = "ktx2")]
 use crate::plugins::marshal::{string_opt, with_in_flight, CopyBytes};
 use crate::plugins::value::Neutral;
@@ -69,9 +69,9 @@ fn decode_image<'js>(
   let decoded = forge::image::decode(bytes_of(&ctx, &bytes, "decodeImage")?, premultiply)
     .map_err(|e| Exception::throw_message(&ctx, &format!("decodeImage: {e}")))?;
   let result = Object::new(ctx.clone())?;
-  result.set("data", TypedArray::<u8>::new(ctx.clone(), decoded.data)?)?;
-  result.set("width", decoded.width)?;
-  result.set("height", decoded.height)?;
+  define_field(&result, "data", TypedArray::<u8>::new(ctx.clone(), decoded.data)?)?;
+  define_field(&result, "width", decoded.width)?;
+  define_field(&result, "height", decoded.height)?;
   Ok(result)
 }
 

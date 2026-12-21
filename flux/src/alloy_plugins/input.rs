@@ -8,6 +8,7 @@ use ore::input::Modifiers;
 use rquickjs::{Array, Ctx, JsLifetime, Object};
 
 use crate::emit_event;
+use crate::plugins::marshal::{define_element, define_field};
 
 pub use alloy::rendertree::{InputEvent, PointerKey};
 
@@ -31,47 +32,49 @@ pub fn store_state(ctx: &Ctx<'_>) {
 // real crossings of where the pointer is shown.
 fn build_pointer_obj<'js>(ctx: &Ctx<'js>, ev: &RoutedPointer, time_stamp_ms: f64, predicted: bool) -> Object<'js> {
   let obj = Object::new(ctx.clone()).expect("pointer obj");
-  obj.set("timeStamp", time_stamp_ms).expect("set timeStamp");
-  obj.set("predicted", predicted && matches!(ev.kind, RoutedKind::Move { .. })).expect("set predicted");
+  define_field(&obj, "timeStamp", time_stamp_ms).expect("set timeStamp");
+  define_field(&obj, "predicted", predicted && matches!(ev.kind, RoutedKind::Move { .. })).expect("set predicted");
   let targets = Array::new(ctx.clone()).expect("targets array");
   let local_xs = Array::new(ctx.clone()).expect("localX array");
   let local_ys = Array::new(ctx.clone()).expect("localY array");
   let parent_xs = Array::new(ctx.clone()).expect("parentX array");
   let parent_ys = Array::new(ctx.clone()).expect("parentY array");
   for (i, (&id, (local, parent))) in ev.targets.iter().zip(ev.locals.iter().zip(&ev.parents)).enumerate() {
-    targets.set(i, id).expect("set target");
-    local_xs.set(i, local.x).expect("set localX");
-    local_ys.set(i, local.y).expect("set localY");
-    parent_xs.set(i, parent.x).expect("set parentX");
-    parent_ys.set(i, parent.y).expect("set parentY");
+    define_element(&targets, i, id).expect("set target");
+    define_element(&local_xs, i, local.x).expect("set localX");
+    define_element(&local_ys, i, local.y).expect("set localY");
+    define_element(&parent_xs, i, parent.x).expect("set parentX");
+    define_element(&parent_ys, i, parent.y).expect("set parentY");
   }
-  obj.set("targets", targets).expect("set targets");
-  obj.set("localX", local_xs).expect("set localX");
-  obj.set("localY", local_ys).expect("set localY");
-  obj.set("parentX", parent_xs).expect("set parentX");
-  obj.set("parentY", parent_ys).expect("set parentY");
-  obj.set("target", ev.target).expect("set target");
-  obj.set("pointerId", ev.pointer_id).expect("set pointerId");
-  obj.set("pointerType", ev.pointer_type.as_str()).expect("set pointerType");
-  obj.set("clientX", ev.position.x).expect("set clientX");
-  obj.set("clientY", ev.position.y).expect("set clientY");
-  obj.set("shiftKey", ev.modifiers.shift).expect("set shiftKey");
-  obj.set("ctrlKey", ev.modifiers.ctrl).expect("set ctrlKey");
-  obj.set("altKey", ev.modifiers.alt).expect("set altKey");
-  obj.set("metaKey", ev.modifiers.meta).expect("set metaKey");
+  define_field(&obj, "targets", targets).expect("set targets");
+  define_field(&obj, "localX", local_xs).expect("set localX");
+  define_field(&obj, "localY", local_ys).expect("set localY");
+  define_field(&obj, "parentX", parent_xs).expect("set parentX");
+  define_field(&obj, "parentY", parent_ys).expect("set parentY");
+  define_field(&obj, "target", ev.target).expect("set target");
+  define_field(&obj, "pointerId", ev.pointer_id).expect("set pointerId");
+  define_field(&obj, "pointerType", ev.pointer_type.as_str()).expect("set pointerType");
+  define_field(&obj, "clientX", ev.position.x).expect("set clientX");
+  define_field(&obj, "clientY", ev.position.y).expect("set clientY");
+  define_field(&obj, "shiftKey", ev.modifiers.shift).expect("set shiftKey");
+  define_field(&obj, "ctrlKey", ev.modifiers.ctrl).expect("set ctrlKey");
+  define_field(&obj, "altKey", ev.modifiers.alt).expect("set altKey");
+  define_field(&obj, "metaKey", ev.modifiers.meta).expect("set metaKey");
   // movementX/movementY are always present (stable shape); non-move kinds
   // report 0, matching browser practice.
   let (dx, dy) = match ev.kind {
     RoutedKind::Move { dx, dy } => (dx, dy),
     _ => (0.0, 0.0),
   };
-  obj.set("movementX", dx).expect("set movementX");
-  obj.set("movementY", dy).expect("set movementY");
+  define_field(&obj, "movementX", dx).expect("set movementX");
+  define_field(&obj, "movementY", dy).expect("set movementY");
   match ev.kind {
-    RoutedKind::Down { button } | RoutedKind::Up { button } => obj.set("button", button).expect("set button"),
+    RoutedKind::Down { button } | RoutedKind::Up { button } => {
+      define_field(&obj, "button", button).expect("set button")
+    }
     RoutedKind::Wheel { delta_x, delta_y } => {
-      obj.set("deltaX", delta_x).expect("set deltaX");
-      obj.set("deltaY", delta_y).expect("set deltaY");
+      define_field(&obj, "deltaX", delta_x).expect("set deltaX");
+      define_field(&obj, "deltaY", delta_y).expect("set deltaY");
     }
     _ => {}
   }
@@ -137,7 +140,7 @@ fn apply_cursor(ctx: &Ctx<'_>, cursor: Option<Cursor>) {
 /// of the positions measured at it.
 pub fn frame_end(ctx: &Ctx<'_>, time_stamp_ms: f64) {
   let obj = Object::new(ctx.clone()).expect("pointerFrame obj");
-  obj.set("timeStamp", time_stamp_ms).expect("set timeStamp");
+  define_field(&obj, "timeStamp", time_stamp_ms).expect("set timeStamp");
   emit_event(ctx, "pointerFrame", obj);
 }
 

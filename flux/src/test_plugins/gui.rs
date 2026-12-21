@@ -15,6 +15,7 @@ use rquickjs::{Ctx, Exception, Function, Object, Value};
 
 use crate::alloy_plugins::inspect::{gpu_force_full_renders, gpu_record, node_record, outline as outline_text};
 use crate::alloy_plugins::tree::with_tree;
+use crate::plugins::marshal::JsArray;
 
 pub const MODULE_NAME: &str = "flux:test/gui";
 
@@ -103,14 +104,14 @@ fn visible(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<bool> {
 
 /// `path(id)`: the ids from the root of the node's tree down to it; null
 /// when `id` is no node.
-fn path(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Option<Vec<u64>>> {
-  with_tree(&ctx, |tree| tree.path_to(id)).ok_or_else(|| no_tree(&ctx, "path"))
+fn path(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Option<JsArray<u64>>> {
+  with_tree(&ctx, |tree| tree.path_to(id).map(JsArray)).ok_or_else(|| no_tree(&ctx, "path"))
 }
 
 /// `hit(x, y)`: the ids of the nodes a pointer at that window point
 /// reaches, root first; empty when nothing is hit.
-fn hit(ctx: Ctx<'_>, x: f32, y: f32) -> rquickjs::Result<Vec<u64>> {
-  with_tree(&ctx, |tree| tree.hit_path(Point::new(x, y))).ok_or_else(|| no_tree(&ctx, "hit"))
+fn hit(ctx: Ctx<'_>, x: f32, y: f32) -> rquickjs::Result<JsArray<u64>> {
+  with_tree(&ctx, |tree| JsArray(tree.hit_path(Point::new(x, y)))).ok_or_else(|| no_tree(&ctx, "hit"))
 }
 
 /// `gpu(label, draw)`: the GPU resource inventory as the control API's

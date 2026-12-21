@@ -28,10 +28,13 @@
 //!   (an open stream keeps both runtimes alive until it is closed). A sync
 //!   generator result rejects the call: only async generators stream.
 //! - A throw (or rejection) in the called export rejects that call with the
-//!   error rebuilt as data: `new globals[name](message)` when that global is
-//!   an error constructor (so `instanceof RangeError` holds across the
-//!   boundary), else an `Error` carrying the name; the child's stack is the
-//!   rebuilt error's `stack`, and its `cause` chain crosses too - each cause
+//!   error rebuilt as data: by its ECMAScript error constructor (as captured
+//!   at context setup, never a global looked up by the child's name) or as a
+//!   `DOMException`, so `instanceof RangeError` holds across the boundary,
+//!   else an `Error` carrying the name; the name, the message and the stack
+//!   are cut to a bound (`forge::isolate::CallError::bounded`); the
+//!   child's stack is the rebuilt error's `stack`, and its `cause` chain
+//!   crosses too - each cause
 //!   another rebuilt error or a sendable value (an unsendable cause is
 //!   dropped, and the chain is capped, which also ends a cyclic one). A
 //!   thrown non-Error rejects with the value itself when it is sendable. An
@@ -89,8 +92,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::engine::{EngineConfig, FluxEngineBuilder, ModuleCode};
 use crate::logger::{CtxLogger, Logger};
-use crate::plugins::marshal::{mark_observed, with_in_flight, OptArg};
+use crate::plugins::js_error::{dom_exception, error_constructor, is_dom_exception};
+use crate::plugins::marshal::{define_field, mark_observed, with_in_flight, OptArg};
 use crate::plugins::value::{self, Neutral};
+use crate::standards_plugins::abort::AbortConsumer;
 use crate::standards_plugins::abort::AbortSignal;
 use forge::isolate::{CallError, Kill, Link, Msg, Thrown};
 use forge::Value;
@@ -255,6 +260,9 @@ struct CallState {
   /// `next()`/`return()` callers waiting for an item (`Some`), the end
   /// (`None`), or an error; answered in order, as the child answers.
   waiters: RefCell<VecDeque<oneshot::Sender<Result<Option<Value>, Thrown>>>>,
+  /// A stream's consumer on the call's signal (abort acts as `return()`);
+  /// dropped when the stream ends or the state goes. Holds no JS value.
+  abort_consumer: RefCell<Option<AbortConsumer>>,
 }
 
 /// What one pumped event means for the call's promise (only the initial pump
@@ -306,6 +314,8 @@ impl CallState {
         *slot = None;
         if self.mode.get() == Mode::Stream {
           self.mode.set(Mode::Ended);
+          // The stream is over: nothing for an abort to end.
+          self.abort_consumer.borrow_mut().take();
           self.answer_all(result.map(|_| None));
           Outcome::Over
         } else {
@@ -392,6 +402,7 @@ impl IsolateInner {
       mode: Cell::new(Mode::Unknown),
       rx: tokio::sync::Mutex::new(Some(rx)),
       waiters: RefCell::default(),
+      abort_consumer: RefCell::new(None),
     });
     let (promise, resolve, reject) = Promise::new(&ctx)?;
     // The initial pump: drives the call until the child says what it is (a
@@ -399,10 +410,9 @@ impl IsolateInner {
     // queued before that answer are waiting. Owns the resolvers, so they die
     // with the task, not with the (JS-owned) state. A signal races the wait:
     // its abort rejects the promise with the reason and forgets the call.
-    let mut abort = signal.map(|sig| {
-      let rx = sig.borrow().subscribe();
-      (sig, rx)
-    });
+    // Held while the task races the call against the signal: the signal
+    // stays alive that long, and the consumer is gone when the race is.
+    let mut abort = signal.map(|sig| crate::standards_plugins::abort::subscribe(&sig));
     let (pump_ctx, pump_state, pump_promise) = (ctx.clone(), state.clone(), promise.clone());
     // The call is work in flight until the child has answered it; from then
     // on a stream is read step by step, each step work in flight of its own
@@ -423,11 +433,23 @@ impl IsolateInner {
           // no task stays parked on the signal (an unread stream must not
           // hold the runtime open). A stray `Return` after the stream (or a
           // plain call) is over is ignored by the child.
-          if let Some((sig, _)) = abort.take() {
+          // The stream's iterator (the call's promise) keeps the signal
+          // alive, and the stream's state holds the consumer, which goes
+          // when the stream does.
+          if let Some(subscription) = abort.take() {
             let (link, id) = (pump_state.instance.link.clone(), pump_state.id);
-            sig.borrow().on_abort(move || {
-              let _ = link.send(Msg::Return { id });
-            });
+            let registered =
+              crate::standards_plugins::abort::on_abort(&pump_ctx, subscription.signal(), &pump_promise, move || {
+                let _ = link.send(Msg::Return { id });
+              });
+            match registered {
+              Ok(consumer) => *pump_state.abort_consumer.borrow_mut() = consumer,
+              Err(error) => {
+                if error.is_exception() {
+                  let _ = pump_ctx.catch();
+                }
+              }
+            }
           }
           if pump_state.waiters.borrow().is_empty() {
             return;
@@ -435,12 +457,12 @@ impl IsolateInner {
         }
         let raced = match &mut abort {
           None => Raced::Event(pump_state.pump_one().await),
-          Some((_, rx)) => {
+          Some(subscription) => {
             let step = pump_state.pump_one();
             tokio::pin!(step);
             tokio::select! {
               biased;
-              res = rx => if res.is_ok() { Raced::Aborted } else { Raced::SignalGone },
+              res = &mut subscription.rx => if res.is_ok() { Raced::Aborted } else { Raced::SignalGone },
               o = &mut step => Raced::Event(o),
             }
           }
@@ -452,13 +474,13 @@ impl IsolateInner {
             // end any queued readers, and reject with the signal's reason.
             // The export itself runs on. Marked observed because an iterating
             // caller never looks at the promise itself.
-            let (sig, _) = abort.take().expect("aborted without a signal");
+            let subscription = abort.take().expect("aborted without a signal");
             pump_state.instance.pending.lock().expect("pending lock poisoned").remove(&pump_state.id);
             let _ = pump_state.instance.link.send(Msg::Return { id: pump_state.id });
             pump_state.mode.set(Mode::Ended);
             pump_state.answer_all(Ok(None));
             mark_observed(pump_promise.as_value());
-            let reason = sig.borrow().reason(pump_ctx.clone());
+            let reason = subscription.signal().borrow().reason(pump_ctx.clone());
             let _ = reject.call::<_, ()>((reason,));
             return;
           }
@@ -624,8 +646,12 @@ fn failed_call<'js>(ctx: &Ctx<'js>, message: String) -> rquickjs::Result<JsValue
       Ok(step.into_value())
     })?,
   )?;
-  promise.set("return", Function::new(ctx.clone(), |ctx: Ctx<'js>| IterResult(None).into_js(&ctx))?)?;
-  promise.set(PredefinedAtom::SymbolAsyncIterator, Function::new(ctx.clone(), |this: This<JsValue<'js>>| this.0)?)?;
+  define_field(&promise, "return", Function::new(ctx.clone(), |ctx: Ctx<'js>| IterResult(None).into_js(&ctx))?)?;
+  define_field(
+    &promise,
+    PredefinedAtom::SymbolAsyncIterator,
+    Function::new(ctx.clone(), |this: This<JsValue<'js>>| this.0)?,
+  )?;
   Ok(promise.into_value())
 }
 
@@ -635,10 +661,10 @@ struct IterResult(Option<Value>);
 impl<'js> IntoJs<'js> for IterResult {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
     let obj = Object::new(ctx.clone())?;
-    obj.set("done", self.0.is_none())?;
+    define_field(&obj, "done", self.0.is_none())?;
     match self.0 {
-      Some(v) => obj.set("value", Neutral(v))?,
-      None => obj.set("value", JsValue::new_undefined(ctx.clone()))?,
+      Some(v) => define_field(&obj, "value", Neutral(v))?,
+      None => define_field(&obj, "value", JsValue::new_undefined(ctx.clone()))?,
     }
     Ok(obj.into_value())
   }
@@ -665,7 +691,11 @@ fn attach_iterator<'js>(ctx: &Ctx<'js>, promise: &Promise<'js>, state: Rc<CallSt
       stream_step(ctx, &s, Msg::Return { id: s.id })
     })?,
   )?;
-  promise.set(PredefinedAtom::SymbolAsyncIterator, Function::new(ctx.clone(), |this: This<JsValue<'js>>| this.0)?)
+  define_field(
+    promise,
+    PredefinedAtom::SymbolAsyncIterator,
+    Function::new(ctx.clone(), |this: This<JsValue<'js>>| this.0)?,
+  )
 }
 
 /// One `next()`/`return()`: ask the child (unless the call is known not to be
@@ -740,7 +770,7 @@ fn isolate<'js>(ctx: Ctx<'js>, id: String, opts: OptArg<Object<'js>>) -> rquickj
   let inner = IsolateInner { id, args, memory_limit, instance: RefCell::new(None), terminated: RefCell::new(false) };
   let handle = Class::instance(ctx.clone(), Isolate { inner: Rc::new(inner) })?;
   let traps = Object::new(ctx.clone())?;
-  traps.set("get", Function::new(ctx.clone(), proxy_get)?)?;
+  define_field(&traps, "get", Function::new(ctx.clone(), proxy_get)?)?;
   let proxy: Constructor = ctx.globals().get("Proxy")?;
   proxy.construct((handle, traps))
 }
@@ -986,31 +1016,37 @@ fn call_error(ctx: &Ctx<'_>, err: rquickjs::Error) -> Thrown {
 }
 
 fn thrown_from<'js>(ctx: &Ctx<'js>, value: JsValue<'js>, depth: usize) -> Thrown {
-  let Some(exc) = value.as_exception() else {
+  let dom_exception = is_dom_exception(ctx, &value);
+  let Some(error) = value.as_object().filter(|_| dom_exception || value.as_exception().is_some()) else {
     return match quiet(ctx, value::from_js(ctx, value.clone())) {
       Some(v) => Thrown::Value(v),
-      None => format!("{value:?}").into(),
+      None => crate::logger::thrown_text(ctx, &value).into(),
     };
   };
-  let name = quiet(ctx, exc.get::<_, Option<String>>("name")).flatten().unwrap_or_else(|| "Error".to_string());
-  let message = exc.message().unwrap_or_default();
-  let stack = exc.stack().filter(|s| !s.trim().is_empty()).map(|s| s.trim_end().to_string());
+  // Read as properties: a DOMException keeps its name and message in
+  // getters, an Error in own data.
+  let name = quiet(ctx, error.get::<_, Option<String>>("name")).flatten().unwrap_or_else(|| "Error".to_string());
+  let message = quiet(ctx, error.get::<_, Option<String>>("message")).flatten().unwrap_or_default();
+  let stack = quiet(ctx, error.get::<_, Option<String>>("stack"))
+    .flatten()
+    .filter(|s| !s.trim().is_empty())
+    .map(|s| s.trim_end().to_string());
   let cause = if depth < MAX_CAUSE_DEPTH {
-    quiet(ctx, exc.get::<_, JsValue>("cause"))
+    quiet(ctx, error.get::<_, JsValue>("cause"))
       .filter(|v| !v.is_undefined())
       .and_then(|v| cause_from(ctx, v, depth + 1))
       .map(Box::new)
   } else {
     None
   };
-  Thrown::Error(CallError { name, message, stack, cause })
+  Thrown::Error(CallError::bounded(name, message, stack, cause, dom_exception))
 }
 
 /// A `cause` crossing the link: another error as data, or a sendable value;
 /// an unsendable non-Error cause is dropped (unlike a top-level throw, there
 /// is no need for a placeholder).
 fn cause_from<'js>(ctx: &Ctx<'js>, value: JsValue<'js>, depth: usize) -> Option<Thrown> {
-  if value.as_exception().is_some() {
+  if value.as_exception().is_some() || is_dom_exception(ctx, &value) {
     return Some(thrown_from(ctx, value, depth));
   }
   quiet(ctx, value::from_js(ctx, value)).map(Thrown::Value)
@@ -1025,36 +1061,49 @@ fn build_thrown<'js>(ctx: &Ctx<'js>, t: Thrown) -> rquickjs::Result<JsValue<'js>
   }
 }
 
-/// Rebuild a child's error on the parent: `new globals[name](message)` when
-/// that yields an error (so `instanceof RangeError` holds for the standard
-/// types), else a plain `Error` carrying the name; the child's stack and
-/// (rebuilt) cause ride along as fields.
+/// Rebuild a child's error on the parent: a `DOMException` as one; an
+/// ECMAScript error by its constructor as captured at setup
+/// (`error_constructor`, so `instanceof RangeError` holds for the standard
+/// types); any other name a plain `Error` carrying it. The name is never
+/// looked up on the globals: the child chooses it, and a child error named
+/// `WebSocket` must not make the parent open a connection. The child's
+/// stack and (rebuilt) cause ride along as fields.
 fn build_error<'js>(ctx: &Ctx<'js>, e: CallError) -> rquickjs::Result<JsValue<'js>> {
-  let rebuilt = ctx
-    .globals()
-    .get::<_, Option<Constructor>>(e.name.as_str())
-    .ok()
-    .flatten()
-    .and_then(|ctor| ctor.construct::<_, JsValue<'js>>((e.message.as_str(),)).ok())
-    .filter(|v| v.as_exception().is_some());
-  let err = match rebuilt {
-    Some(v) => v,
+  let e = e.into_parts();
+  if e.dom_exception {
+    let err = dom_exception(ctx, &e.name, &e.message)?;
+    return finish_error(ctx, err, e.stack, e.cause);
+  }
+  let err = match error_constructor(ctx, &e.name) {
+    // `AggregateError` takes its errors first; they do not cross.
+    Some(ctor) if e.name == "AggregateError" => {
+      ctor.construct::<_, JsValue<'js>>((rquickjs::Array::new(ctx.clone())?, e.message.as_str()))?
+    }
+    Some(ctor) => ctor.construct::<_, JsValue<'js>>((e.message.as_str(),))?,
     None => {
       let v = Exception::from_message(ctx.clone(), &e.message)?.into_value();
-      if e.name != "Error" {
-        if let Some(obj) = v.as_object() {
-          obj.set("name", e.name.as_str())?;
-        }
+      if let Some(obj) = v.as_object() {
+        define_field(obj, "name", e.name.as_str())?;
       }
       v
     }
   };
+  finish_error(ctx, err, e.stack, e.cause)
+}
+
+/// The child's stack and (rebuilt) cause, as fields of the rebuilt error.
+fn finish_error<'js>(
+  ctx: &Ctx<'js>,
+  err: JsValue<'js>,
+  stack: Option<String>,
+  cause: Option<Box<Thrown>>,
+) -> rquickjs::Result<JsValue<'js>> {
   if let Some(obj) = err.as_object() {
-    if let Some(stack) = e.stack {
-      obj.set("stack", stack)?;
+    if let Some(stack) = stack {
+      define_field(obj, "stack", stack)?;
     }
-    if let Some(cause) = e.cause {
-      obj.set("cause", build_thrown(ctx, *cause)?)?;
+    if let Some(cause) = cause {
+      define_field(obj, "cause", build_thrown(ctx, *cause)?)?;
     }
   }
   Ok(err)

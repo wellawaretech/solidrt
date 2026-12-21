@@ -1,159 +1,221 @@
-use rquickjs::{function::MutFn, Class, Ctx, Exception, Function, IntoJs, Object, Promise, TypedArray, Value};
+// The Fetch standard's `fetch(input, init)`: make a `Request` with the
+// constructor's steps (so a `URL`, a `Request`, or anything else through
+// `ToString` is the input), then send it through forge. It never throws: a
+// bad argument rejects the promise, and a network error (a transport
+// failure, a refused redirect) is a `TypeError`; a Blob body over a file
+// that changed is a "NotReadableError" `DOMException`. An aborted signal rejects
+// with its reason, and an abort after the headers errors the body with it.
+// Beside the standard's init members, `slot` (take no per-host slot) and
+// `client` (a `createHttpClient` client) are flux's.
+//
+// `fetch_through` is that whole path with the sending left to the caller:
+// the `fetch` global sends through forge's client, lattice's dev-server
+// proxy through the dev server, and both behave alike otherwise.
+
+use rquickjs::function::Opt;
+use rquickjs::{Class, Ctx, Exception, Function, IntoJs, JsLifetime, Promise, Value};
+use std::future::Future;
 use std::rc::Rc;
 
 use crate::forge_plugins::http_client::FetchClient;
 use crate::logger::CtxLogger;
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{bool_opt, with_in_flight, CopyBytes, OptArg};
+use crate::plugins::marshal::{bool_opt, promise_or_reject};
 use crate::standards_plugins::abort::AbortSignal;
-use crate::standards_plugins::body::{is_async_iterable, pump_async_iterable};
-use crate::standards_plugins::headers::header_pairs_from_init;
 use crate::standards_plugins::http::{FetchLimits, HttpClient};
+use crate::standards_plugins::request::{init_dictionary, Request};
 use crate::standards_plugins::response::response_from_parts;
 use forge::cache::Cache;
-use forge::fetch::{channel_request_body, do_fetch, do_fetch_cached, CacheMode, RequestBody, ResponseData};
+use forge::fetch::{
+  do_fetch, do_fetch_cached, CacheMode, Client, FetchError, FetchRequest, RedirectMode, RequestBody, ResponseData,
+};
 
 /// Placeholder cap until a real default is decided (plan open question).
 const FETCH_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
-pub(crate) fn init_fetch(ctx: &Ctx<'_>) {
-  let globals = ctx.globals();
+/// The fetch disk cache (`FluxEngineBuilder::cache_dir`), in context
+/// userdata; `None` without a cache directory.
+#[derive(Clone, JsLifetime)]
+struct FetchCache(#[qjs(skip_trace)] Option<Rc<Cache>>);
 
-  // `FluxEngineBuilder::cache_dir`, read off the stored engine config.
-  let cache: Option<Rc<Cache>> = ctx
+/// What a `Request` sends: its parts, taken apart for a native sender.
+pub struct FetchParts {
+  pub url: String,
+  pub method: String,
+  pub headers: Vec<(String, String)>,
+  pub body: Option<RequestBody>,
+  /// The disk-cache policy of the request's cache mode; `None` is the
+  /// network.
+  pub cache: Option<CacheMode>,
+  pub redirect: RedirectMode,
+}
+
+/// The `Request` of `fetch(input, init)` taken apart, and its signal. A
+/// `Request` input's body moves to the sent request, so it reads as used.
+fn request_parts<'js>(
+  ctx: &Ctx<'js>,
+  input: Value<'js>,
+  init: Option<Value<'js>>,
+) -> rquickjs::Result<(FetchParts, Class<'js, AbortSignal<'js>>)> {
+  let request = Request::from_input(ctx, input, init)?;
+  let parts = FetchParts {
+    url: request.url.clone(),
+    method: request.method.clone(),
+    headers: request.headers.borrow().pairs(),
+    body: request.body.take_request_body(ctx)?,
+    cache: request.cache.disk_mode(),
+    redirect: request.redirect.mode(),
+  };
+  Ok((parts, request.signal(ctx)?))
+}
+
+/// `fetch(input, init)` with the sending left to `send`: the `Request` made
+/// as the constructor makes it, its parts handed to `send`, and the promise
+/// settled as `fetch` settles it (a `Response` whose body follows the
+/// request's signal; a network error, `send`'s `Err`, a `TypeError`, and a
+/// body that could not be read a "NotReadableError" `DOMException`; an
+/// abort, before or during the send, the signal's reason). Never throws: a
+/// bad argument is a rejection. What the `fetch` global and lattice's
+/// dev-server proxy both run.
+pub fn fetch_through<'js, F, Fut>(
+  ctx: &Ctx<'js>,
+  input: Option<Value<'js>>,
+  init: Option<Value<'js>>,
+  send: F,
+) -> rquickjs::Result<Value<'js>>
+where
+  F: FnOnce(FetchParts) -> Fut,
+  Fut: Future<Output = Result<ResponseData, FetchError>> + 'js,
+{
+  promise_or_reject(ctx, || {
+    let Some(input) = input else {
+      return Err(Exception::throw_type(ctx, "fetch: the input is required"));
+    };
+    let (parts, signal) = request_parts(ctx, input, init)?;
+    if signal.borrow().aborted() {
+      return rejected(ctx, signal.borrow().reason(ctx.clone()));
+    }
+    let head = parts.method == "HEAD";
+    let net = send(parts);
+    // Aborting rejects with the signal's own reason (a JS value), so the
+    // promise is settled from a local task that holds the signal, not from
+    // a `Promised` future (which cannot hold `'js` values). Abort wins the
+    // race and drops the request mid-flight; after the headers the signal
+    // goes on with the response's body.
+    let (promise, resolve, reject) = Promise::new(ctx)?;
+    let mut subscription = crate::standards_plugins::abort::subscribe(&signal);
+    let hold = PendingOps::of(ctx).in_flight("fetch");
+    let task_ctx = ctx.clone();
+    ctx.spawn(async move {
+      tokio::pin!(net);
+      let sent = tokio::select! {
+        biased;
+        fired = &mut subscription.rx => match fired {
+          Ok(()) => None,
+          // The sender cannot drop while this task holds the signal; finish
+          // the request if it somehow does.
+          Err(_) => Some(net.await),
+        },
+        sent = &mut net => Some(sent),
+      };
+      match sent {
+        Some(sent) => settle_fetch(&task_ctx, &resolve, &reject, sent, head, subscription.signal().clone()),
+        None => {
+          let reason = subscription.signal().borrow().reason(task_ctx.clone());
+          let _ = reject.call::<_, ()>((reason,));
+        }
+      }
+      drop(subscription);
+      drop(hold);
+    });
+    Ok(promise.into_value())
+  })
+}
+
+pub(crate) fn init_fetch(ctx: &Ctx<'_>) {
+  let cache = ctx
     .userdata::<crate::engine::EngineConfig>()
     .and_then(|config| config.cache_dir.clone())
     .map(|dir| Rc::new(Cache::new(dir, FETCH_CACHE_MAX_BYTES)));
-
-  let fetch_fn = Function::new(
-    ctx.clone(),
-    MutFn::from(fetch_builder(move |ctx, url: String, opts| {
-      // `slot: false` skips the per-host slot (not a cooldown).
-      let slot = match opts.0.as_ref() {
-        Some(o) => bool_opt(&ctx, o, "slot", "fetch")?.unwrap_or(true),
-        None => true,
-      };
-      // A `createHttpClient` client, else the engine's; both send through
-      // the app's per-host limits.
-      let custom: Option<Class<FetchClient>> = match opts.0.as_ref() {
-        Some(o) => o
-          .get::<_, Option<Class<FetchClient>>>("client")
-          .map_err(|_| Exception::throw_type(&ctx, "client must be an HttpClient from createHttpClient"))?,
-        None => None,
-      };
-      let client = match custom {
-        Some(custom) => match custom.borrow().client() {
-          Some(client) => client,
-          None => {
-            let closed = async { Err::<JsResponseData, String>("fetch: the HttpClient is closed".to_string()) };
-            return with_in_flight(&ctx, "fetch", closed).into_js(&ctx);
-          }
-        },
-        None => ctx.userdata::<HttpClient>().expect("http client").0.clone(),
-      };
-      let limits = ctx.userdata::<FetchLimits>().expect("fetch limits").0.clone();
-
-      let cache_mode: Option<CacheMode> =
-        match opts.0.as_ref().and_then(|o| o.get::<_, Option<String>>("cache").ok().flatten()) {
-          None => None,
-          Some(v) => match v.as_str() {
-            "force-cache" => Some(CacheMode::ForceCache),
-            "reload" => Some(CacheMode::Reload),
-            // The rest of the standard vocabulary all means "just hit the
-            // network" in this model (no freshness, no revalidation).
-            "default" | "no-store" | "no-cache" => None,
-            _ => return Err(Exception::throw_message(&ctx, &format!("Unknown cache mode: {v}"))),
-          },
-        };
-      let cache = cache.clone();
-
-      let method = opts
-        .0
-        .as_ref()
-        .and_then(|o| o.get::<_, Option<String>>("method").ok().flatten())
-        .unwrap_or_else(|| "GET".to_string())
-        .to_uppercase();
-
-      let body: Option<RequestBody> = match opts.0.as_ref().and_then(|o| o.get::<_, Value>("body").ok()) {
-        Some(val) => request_body_from_value(val)?,
-        None => None,
-      };
-
-      let headers: Vec<(String, String)> = match opts.0.as_ref().and_then(|o| o.get::<_, Value>("headers").ok()) {
-        Some(val) => header_pairs_from_init(&val)?,
-        None => Vec::new(),
-      };
-
-      let signal: Option<Class<AbortSignal>> = match opts.0.as_ref() {
-        Some(o) => o
-          .get::<_, Option<Class<AbortSignal>>>("signal")
-          .map_err(|_| Exception::throw_type(&ctx, "signal must be an AbortSignal"))?,
-        None => None,
-      };
-
-      let net = async move {
-        match (cache, cache_mode) {
-          (Some(cache), Some(mode)) => {
-            do_fetch_cached(&client, &limits, slot, &method, &url, headers, body, cache, mode).await
-          }
-          _ => do_fetch(&client, &limits, slot, &method, &url, headers, body).await,
-        }
-      };
-
-      let Some(sig) = signal else {
-        return with_in_flight(&ctx, "fetch", async move { net.await.map(JsResponseData) }).into_js(&ctx);
-      };
-
-      // Aborting must reject with the signal's own reason (a JS value), so
-      // this path settles the promise from a local task that holds the
-      // signal, instead of a `Promised` future (which cannot hold `'js`
-      // values). Abort wins the race and drops the request mid-flight; an
-      // already-aborted signal rejects without sending anything.
-      let (promise, resolve, reject) = Promise::new(&ctx)?;
-      let mut abort_rx = sig.borrow().subscribe();
-      let hold = PendingOps::of(&ctx).in_flight("fetch");
-      let task_ctx = ctx.clone();
-      ctx.spawn(async move {
-        tokio::pin!(net);
-        tokio::select! {
-          biased;
-          res = &mut abort_rx => {
-            if res.is_ok() {
-              let reason = sig.borrow().reason(task_ctx.clone());
-              let _ = reject.call::<_, ()>((reason,));
-            } else {
-              // The sender cannot drop while this task holds the signal;
-              // finish the request if it somehow does.
-              settle_fetch(&task_ctx, &resolve, &reject, net.await);
-            }
-          }
-          r = &mut net => settle_fetch(&task_ctx, &resolve, &reject, r),
-        }
-        drop(hold);
-      });
-      Ok(promise.into_value())
-    })),
-  )
-  .expect("create fetch function");
-
-  globals.set("fetch", fetch_fn).expect("set fetch global");
+  ctx.store_userdata(FetchCache(cache)).expect("store the fetch cache");
+  let fetch = Function::new(ctx.clone(), fetch_global).expect("create fetch function");
+  ctx.globals().set("fetch", fetch).expect("set fetch global");
 }
 
-/// Forces the HRTB a capturing closure returning a `'js`-bound value needs
-/// (see "Ctx and the `'js` lifetime" in flux/CLAUDE.md).
-fn fetch_builder<F>(f: F) -> F
-where
-  F: for<'js> FnMut(Ctx<'js>, String, OptArg<Object<'js>>) -> rquickjs::Result<Value<'js>>,
-{
-  f
+/// flux's own options of `fetch`, read before the `Request`: `slot: false`
+/// skips the per-host slot (not a cooldown); `client` is a
+/// `createHttpClient` client, else the engine's. Both send through the
+/// app's per-host limits.
+fn flux_options<'js>(ctx: &Ctx<'js>, init: Option<Value<'js>>) -> rquickjs::Result<(bool, Client)> {
+  let options = init_dictionary(ctx, init, "fetch")?;
+  let slot = match options.as_ref() {
+    Some(o) => bool_opt(ctx, o, "slot", "fetch")?.unwrap_or(true),
+    None => true,
+  };
+  let custom: Option<Class<FetchClient>> = match options.as_ref() {
+    Some(o) => o
+      .get::<_, Option<Class<FetchClient>>>("client")
+      .map_err(|_| Exception::throw_type(ctx, "fetch: client must be an HttpClient from createHttpClient"))?,
+    None => None,
+  };
+  let client = match custom {
+    Some(custom) => match custom.borrow().client() {
+      Some(client) => client,
+      None => return Err(Exception::throw_type(ctx, "fetch: the HttpClient is closed")),
+    },
+    None => ctx.userdata::<HttpClient>().expect("http client").0.clone(),
+  };
+  Ok((slot, client))
 }
 
-/// Settle a manually-built fetch promise: a response resolves it, an error
-/// message rejects it with an `Error`.
-fn settle_fetch<'js>(ctx: &Ctx<'js>, resolve: &Function<'js>, reject: &Function<'js>, r: Result<ResponseData, String>) {
-  let outcome = match r {
-    Ok(data) => JsResponseData(data).into_js(ctx).map(Ok),
-    Err(msg) => Exception::from_message(ctx.clone(), &msg).map(|e| Err(e.into_value())),
+/// `fetch(input, init)`: a promise, never a throw.
+fn fetch_global<'js>(ctx: Ctx<'js>, input: Opt<Value<'js>>, init: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  let (slot, client) = match flux_options(&ctx, init.0.clone()) {
+    Ok(options) => options,
+    Err(error) => return promise_or_reject(&ctx, || Err(error)),
+  };
+  let limits = ctx.userdata::<FetchLimits>().expect("fetch limits").0.clone();
+  let cache = ctx.userdata::<FetchCache>().and_then(|cache| cache.0.clone());
+  fetch_through(&ctx, input.0, init.0, move |parts| async move {
+    let FetchParts { url, method, headers, body, cache: cache_mode, redirect } = parts;
+    let request = FetchRequest { method, url, headers, body, redirect };
+    match (cache, cache_mode) {
+      (Some(cache), Some(mode)) => do_fetch_cached(&client, &limits, slot, request, cache, mode).await,
+      _ => do_fetch(&client, &limits, slot, request).await,
+    }
+  })
+}
+
+/// A promise rejected with `reason`.
+fn rejected<'js>(ctx: &Ctx<'js>, reason: Value<'js>) -> rquickjs::Result<Value<'js>> {
+  let (promise, _, reject) = Promise::new(ctx)?;
+  reject.call::<_, ()>((reason,))?;
+  Ok(promise.into_value())
+}
+
+/// A `TypeError` with `message`, as a value.
+fn type_error<'js>(ctx: &Ctx<'js>, message: &str) -> rquickjs::Result<Value<'js>> {
+  let class: rquickjs::function::Constructor<'js> = ctx.globals().get("TypeError")?;
+  class.construct((message,))
+}
+
+/// Settle a fetch's promise: a response (its body following `signal`)
+/// resolves it, a network error rejects it with a `TypeError`, a body that
+/// could not be read with a "NotReadableError" `DOMException`.
+fn settle_fetch<'js>(
+  ctx: &Ctx<'js>,
+  resolve: &Function<'js>,
+  reject: &Function<'js>,
+  sent: Result<ResponseData, FetchError>,
+  head: bool,
+  signal: Class<'js, AbortSignal<'js>>,
+) {
+  let outcome = match sent {
+    Ok(data) => response_from_parts(ctx, data, head, Some(signal)).and_then(|r| r.into_js(ctx)).map(Ok),
+    Err(FetchError::Network(message)) => type_error(ctx, &message).map(Err),
+    Err(FetchError::NotReadable(message)) => {
+      crate::plugins::js_error::dom_exception(ctx, crate::standards_plugins::blob::NOT_READABLE, &message).map(Err)
+    }
   };
   match outcome {
     Ok(Ok(v)) => {
@@ -163,54 +225,5 @@ fn settle_fetch<'js>(ctx: &Ctx<'js>, resolve: &Function<'js>, reject: &Function<
       let _ = reject.call::<_, ()>((e,));
     }
     Err(e) => ctx.logger().warn(&format!("[flux] fetch: could not build result: {e}")),
-  }
-}
-
-/// Marshal a fetch request body value into a `RequestBody`. Buffered bodies
-/// (string, Uint8Array) are checked first so they pay no property read. An
-/// async-iterable body is streamed: a task drives it into a channel that is
-/// sent as a chunked body (see `pump_async_iterable`). Null/undefined mean no body; any
-/// other value throws. Public because the lattice dev-server proxy's fetch
-/// marshals its body the same way.
-pub fn request_body_from_value<'js>(val: Value<'js>) -> rquickjs::Result<Option<RequestBody>> {
-  if val.is_null() || val.is_undefined() {
-    return Ok(None);
-  }
-  if let Some(s) = val.as_string() {
-    return Ok(Some(RequestBody::bytes(s.to_string()?.into_bytes())));
-  }
-  if let Ok(ta) = TypedArray::<u8>::from_value(val.clone()) {
-    return Ok(Some(RequestBody::bytes(ta.copy_bytes())));
-  }
-  if is_async_iterable(&val)? {
-    // Use the value's own context so the result's lifetime unifies with it.
-    let stream_ctx = val.ctx().clone();
-    let logger = stream_ctx.logger();
-    let iterable = val.into_object().expect("async iterable is an object");
-    let (tx, body) = channel_request_body();
-    let pump_ctx = stream_ctx.clone();
-    stream_ctx.spawn(async move {
-      pump_async_iterable(pump_ctx, iterable, tx, logger).await;
-    });
-    return Ok(Some(body));
-  }
-  Err(Exception::throw_message(
-    val.ctx(),
-    "Fetch body must be a string, Uint8Array, an async iterable, null, or undefined",
-  ))
-}
-
-/// Marshalling newtype over the engine-free `forge::fetch::ResponseData`, so its
-/// `IntoJs` (building a JS `Response`) stays in this crate once forge is split
-/// out - a foreign `IntoJs` on a foreign type would otherwise trip the orphan
-/// rule. Public because the lattice dev-server proxy also returns it from its
-/// own `fetch`; both the `fetch` global and that proxy `.map(JsResponseData)`
-/// the bare forge result.
-pub struct JsResponseData(pub ResponseData);
-
-impl<'js> IntoJs<'js> for JsResponseData {
-  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-    let r = self.0;
-    response_from_parts(ctx, r.body, r.status, r.status_text, r.url, r.headers)?.into_js(ctx)
   }
 }

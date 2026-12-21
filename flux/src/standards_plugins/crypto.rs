@@ -8,7 +8,7 @@
 
 use rquickjs::{function::MutFn, promise::Promised, ArrayBuffer, Ctx, Function, IntoJs, Object, TypedArray, Value};
 
-use crate::plugins::marshal::{with_in_flight, CopyBytes};
+use crate::plugins::marshal::{define_field, with_in_flight, CopyBytes};
 
 /// A digest as an `ArrayBuffer` (what the standard resolves to).
 struct DigestBytes(Vec<u8>);
@@ -53,8 +53,8 @@ pub fn init_crypto(ctx: &Ctx<'_>) {
   .expect("failed to create crypto.subtle.digest");
 
   let subtle = Object::new(ctx.clone()).expect("failed to create crypto.subtle");
-  subtle.set("digest", digest_fn).expect("failed to set crypto.subtle.digest");
+  define_field(&subtle, "digest", digest_fn).expect("failed to set crypto.subtle.digest");
   let crypto = Object::new(ctx.clone()).expect("failed to create crypto");
-  crypto.set("subtle", subtle).expect("failed to set crypto.subtle");
+  define_field(&crypto, "subtle", subtle).expect("failed to set crypto.subtle");
   ctx.globals().set("crypto", crypto).expect("failed to set crypto global");
 }

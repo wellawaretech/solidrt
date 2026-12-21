@@ -67,10 +67,16 @@ impl ModuleDef for P2pModule {
     {
       let ctor = Class::<P2pEndpoint>::create_constructor(ctx)?.expect("Endpoint class has a constructor");
       exports.export("Endpoint", ctor)?;
+      // The console prints these by their getters (not the secret key).
+      crate::standards_plugins::inspect::define_class::<P2pEndpoint>(ctx, &["id"]);
+      crate::standards_plugins::inspect::define_class::<endpoint::P2pStream>(ctx, &["remoteId"]);
       exports.export("parseTicket", Function::new(ctx.clone(), endpoint::parse_ticket)?)?;
     }
     #[cfg(feature = "p2p-relay")]
-    exports.export("serveRelay", Function::new(ctx.clone(), relay::serve_relay)?)?;
+    {
+      exports.export("serveRelay", Function::new(ctx.clone(), relay::serve_relay)?)?;
+      crate::standards_plugins::inspect::define_class::<relay::P2pRelay>(ctx, &["port", "url"]);
+    }
     Ok(())
   }
 }

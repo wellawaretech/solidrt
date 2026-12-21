@@ -1,26 +1,73 @@
 use rquickjs::object::Accessor;
-use rquickjs::{function::MutFn, promise::Promised, Ctx, Exception, Function, Object, TypedArray, Value};
+use rquickjs::{function::MutFn, promise::Promised, Ctx, Exception, Function, IntoJs, Object, TypedArray, Value};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{with_in_flight, CopyBytes, OptArg};
+use crate::plugins::marshal::{define_field, string_opt, with_in_flight, CopyBytes, OptArg};
 use crate::plugins::seekable::SeekableSource;
 use crate::plugins::value::Neutral;
+use crate::standards_plugins::blob::{blob_of, new_file, now_ms, BlobResult};
 use crate::standards_plugins::body::{attach_body, JsBytes};
+use forge::blob::BlobError;
 use forge::fs;
 
 // Marshalling for the `file()` reference: forward to the engine-free
 // `forge::fs` disk operations and encode their results back to JS.
 
-/// Decode a write/append payload: a string (UTF-8 bytes) or a Uint8Array.
-fn data_bytes<'js, 'v>(ctx: &Ctx<'js>, data: &Value<'v>, what: &str) -> rquickjs::Result<Vec<u8>> {
+/// A write/append payload: bytes, or a blob streamed to the file in Rust.
+enum Payload {
+  Bytes(Vec<u8>),
+  Blob(forge::blob::Blob),
+}
+
+/// Decode a write/append payload: a string (UTF-8 bytes), a Uint8Array, or
+/// a Blob.
+fn payload<'js>(data: &Value<'js>, what: &str) -> rquickjs::Result<Payload> {
+  let ctx = data.ctx();
   if let Some(s) = data.as_string() {
-    Ok(s.to_string()?.into_bytes())
+    Ok(Payload::Bytes(s.to_string()?.into_bytes()))
   } else if let Ok(ta) = TypedArray::<u8>::from_value(data.clone()) {
-    Ok(ta.copy_bytes())
+    Ok(Payload::Bytes(ta.copy_bytes()))
+  } else if let Some((blob, _)) = blob_of(ctx, data)? {
+    Ok(Payload::Blob(blob))
   } else {
-    Err(Exception::throw_message(ctx, &format!("{what}: data must be string or Uint8Array")))
+    Err(Exception::throw_message(ctx, &format!("{what}: data must be a string, a Uint8Array or a Blob")))
+  }
+}
+
+/// A file's failure as a blob read's: a changed source file is not readable.
+fn stream_error(error: std::io::Error) -> BlobError {
+  BlobError::of(&error)
+}
+
+/// What `blob()` resolves to: a `File` over the file's bytes, as of the
+/// snapshot.
+struct JsFile {
+  blob: forge::blob::Blob,
+  name: String,
+  kind: String,
+  last_modified_ms: f64,
+}
+
+impl<'js> IntoJs<'js> for JsFile {
+  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    new_file(ctx, self.blob, &self.name, &self.kind, self.last_modified_ms).map(Object::into_value)
+  }
+}
+
+/// The name of a `file()` or `dir()` reference: the given name, or the
+/// location's display name, resolved on the first read and kept (a content
+/// URI asks its provider for it).
+pub(crate) struct LazyName {
+  path: Rc<String>,
+  cache: RefCell<Option<String>>,
+}
+
+impl LazyName {
+  fn get(&self) -> String {
+    self.cache.borrow_mut().get_or_insert_with(|| fs::display_name(&self.path)).clone()
   }
 }
 
@@ -39,8 +86,8 @@ pub(crate) fn build_file_named<'js>(
 ) -> rquickjs::Result<Object<'js>> {
   let path = Rc::new(path);
   let obj = Object::new(ctx.clone())?;
-  obj.set("path", path.as_ref().clone())?;
-  attach_name(&obj, path.clone(), name)?;
+  define_field(&obj, "path", path.as_ref().clone())?;
+  let lazy_name = attach_name(&obj, path.clone(), name)?;
 
   let pending = PendingOps::of(&ctx);
 
@@ -72,7 +119,7 @@ pub(crate) fn build_file_named<'js>(
       }
     }),
   )?;
-  obj.set("exists", exists_fn)?;
+  define_field(&obj, "exists", exists_fn)?;
 
   let stat_fn = Function::new(
     ctx.clone(),
@@ -84,7 +131,7 @@ pub(crate) fn build_file_named<'js>(
       }
     }),
   )?;
-  obj.set("stat", stat_fn)?;
+  define_field(&obj, "stat", stat_fn)?;
 
   // Ranged read: `read(offset, length)` resolves to a Uint8Array of exactly
   // `length` bytes (a range past end-of-file rejects; clamp against stat size).
@@ -102,32 +149,60 @@ pub(crate) fn build_file_named<'js>(
       }
     }),
   )?;
-  obj.set("read", read_fn)?;
+  define_field(&obj, "read", read_fn)?;
+
+  // blob({ type }): a File over the file as it is now (one stat), read
+  // only when it is used; a read after the file changed is not readable.
+  let blob_fn = Function::new(
+    ctx.clone(),
+    MutFn::from({
+      let path = path.clone();
+      move |ctx: Ctx<'_>, options: OptArg<Object<'_>>| -> rquickjs::Result<Promised<_>> {
+        let kind = match &options.0 {
+          Some(opts) => string_opt(opts.ctx(), opts, "type", "blob")?.unwrap_or_default(),
+          None => String::new(),
+        };
+        let kind = forge::mime::normalize_blob_type(&kind);
+        let name = lazy_name.get();
+        let path = path.clone();
+        Ok(with_in_flight(&ctx, "file", async move {
+          let (blob, stat) = forge::blob::Blob::from_file(&path).await?;
+          let last_modified_ms = stat.mtime_ms.map_or_else(now_ms, |ms| ms as f64);
+          Ok(JsFile { blob, name, kind, last_modified_ms })
+        }))
+      }
+    }),
+  )?;
+  define_field(&obj, "blob", blob_fn)?;
 
   // write(data, { atomic }): in place, or through a temporary file renamed
-  // over the target so a reader never sees a half-written one.
+  // over the target so a reader never sees a half-written one. A Blob is
+  // copied to the file part by part, never through JS (`fs::write_blob`).
   let write_fn = Function::new(
     ctx.clone(),
     MutFn::from({
       let path = path.clone();
       move |ctx: Ctx<'_>, data: Value<'_>, options: OptArg<Object<'_>>| -> rquickjs::Result<Promised<_>> {
-        let bytes = data_bytes(&ctx, &data, "write")?;
+        let data = payload(&data, "write")?;
         let atomic = match options.0 {
           Some(opts) => opts.get::<_, Option<bool>>("atomic")?.unwrap_or(false),
           None => false,
         };
         let path = path.clone();
-        Ok(with_in_flight(&ctx, "file", async move {
-          if atomic {
-            fs::write_atomic(&path, &bytes).await
-          } else {
-            fs::write(&path, &bytes).await
-          }
+        let hold = PendingOps::of(&ctx).in_flight("file");
+        Ok(Promised(async move {
+          let written = match data {
+            Payload::Bytes(bytes) if atomic => fs::write_atomic(&path, &bytes).await.map_err(BlobError::Io),
+            Payload::Bytes(bytes) => fs::write(&path, &bytes).await.map_err(BlobError::Io),
+            Payload::Blob(blob) => fs::write_blob(&path, &blob, atomic).await.map_err(stream_error),
+          };
+          drop(hold);
+          BlobResult(written)
         }))
       }
     }),
   )?;
-  obj.set("write", write_fn)?;
+  define_field(&obj, "write", write_fn)?;
 
   let remove_fn = Function::new(
     ctx.clone(),
@@ -139,7 +214,7 @@ pub(crate) fn build_file_named<'js>(
       }
     }),
   )?;
-  obj.set("remove", remove_fn)?;
+  define_field(&obj, "remove", remove_fn)?;
 
   let rename_fn = Function::new(
     ctx.clone(),
@@ -151,20 +226,28 @@ pub(crate) fn build_file_named<'js>(
       }
     }),
   )?;
-  obj.set("rename", rename_fn)?;
+  define_field(&obj, "rename", rename_fn)?;
 
   let append_fn = Function::new(
     ctx.clone(),
     MutFn::from({
       let path = path.clone();
       move |ctx: Ctx<'_>, data: Value<'_>| -> rquickjs::Result<Promised<_>> {
-        let bytes = data_bytes(&ctx, &data, "append")?;
+        let data = payload(&data, "append")?;
         let path = path.clone();
-        Ok(with_in_flight(&ctx, "file", async move { fs::append(&path, &bytes).await }))
+        let hold = PendingOps::of(&ctx).in_flight("file");
+        Ok(Promised(async move {
+          let appended = match data {
+            Payload::Bytes(bytes) => fs::append(&path, &bytes).await.map_err(BlobError::Io),
+            Payload::Blob(blob) => fs::append_blob(&path, &blob).await.map_err(stream_error),
+          };
+          drop(hold);
+          BlobResult(appended)
+        }))
       }
     }),
   )?;
-  obj.set("append", append_fn)?;
+  define_field(&obj, "append", append_fn)?;
 
   // Carry a native seekable source so a consumer that needs sync, seekable bytes
   // off the JS thread (audio streaming) can open the file on demand. The opener
@@ -176,13 +259,20 @@ pub(crate) fn build_file_named<'js>(
   Ok(obj)
 }
 
-/// The lazy `name` of a `file()` or `dir()` reference: the given name, or
-/// the location's display name resolved on the first read and kept.
-pub(crate) fn attach_name<'js>(obj: &Object<'js>, path: Rc<String>, name: Option<String>) -> rquickjs::Result<()> {
-  let cache = Rc::new(std::cell::RefCell::new(name));
-  let getter =
-    MutFn::from(move || -> String { cache.borrow_mut().get_or_insert_with(|| fs::display_name(&path)).clone() });
-  obj.prop("name", Accessor::new_get(getter).enumerable())
+/// The lazy `name` of a `file()` or `dir()` reference (see `LazyName`), and
+/// the name itself for the reference's own methods.
+pub(crate) fn attach_name<'js>(
+  obj: &Object<'js>,
+  path: Rc<String>,
+  name: Option<String>,
+) -> rquickjs::Result<Rc<LazyName>> {
+  let lazy = Rc::new(LazyName { path, cache: RefCell::new(name) });
+  let getter = MutFn::from({
+    let lazy = lazy.clone();
+    move || -> String { lazy.get() }
+  });
+  obj.prop("name", Accessor::new_get(getter).enumerable())?;
+  Ok(lazy)
 }
 
 pub(crate) fn file_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {

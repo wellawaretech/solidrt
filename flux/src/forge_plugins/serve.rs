@@ -13,9 +13,9 @@ use crate::forge_plugins::p2p::P2pEndpoint;
 use crate::forge_plugins::websocket::{message_payload, parse_ws_handlers, spawn_socket, ServeUpgrade, WsHandlers};
 use crate::logger::{format_js_error, CtxLogger, Logger};
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{mark_observed, OptArg};
-use crate::standards_plugins::body::{pump_async_iterable, ByteStream, MessageBody};
-use crate::standards_plugins::headers::headers_from_init;
+use crate::plugins::marshal::{define_field, mark_observed, usv_string, OptArg};
+use crate::standards_plugins::body::{pump_async_iterable, ByteStream, ReplyBody};
+use crate::standards_plugins::headers::header_pairs_from_init;
 use crate::standards_plugins::request::{request_from_parts, Request};
 use crate::standards_plugins::response::Response;
 #[cfg(feature = "p2p")]
@@ -40,27 +40,29 @@ const SERVE_TLS_ALPN: [&str; 2] = ["h2", "http/1.1"];
 #[cfg(feature = "p2p")]
 const NOT_A_PROTOCOL: &str = "is not in the endpoint's protocols";
 
-/// Read a Response's buffered bytes. A stream body (a `ReadableStream` given
-/// to the constructor, or the network stream of a fetched Response) is
-/// relayed separately; an `Incoming` body seen here was already consumed, so
-/// it yields nothing.
-fn buffered_bytes(r: &Response<'_>) -> Vec<u8> {
-  match &r.body {
-    MessageBody::Buffered(state) => state.take().unwrap_or_default(),
-    MessageBody::Incoming(_) => Vec::new(),
+/// Take a Response's bytes or blob as a blob; a body that is a stream (or
+/// none) gives an empty one.
+fn buffered_blob(r: &Response<'_>) -> forge::blob::Blob {
+  match r.body.take_for_reply() {
+    ReplyBody::Bytes(bytes) => forge::blob::Blob::from_bytes(bytes),
+    ReplyBody::Blob(blob) => blob,
+    _ => forge::blob::Blob::default(),
   }
-}
-
-fn response_from_native<'js>(r: &Response<'js>) -> Reply {
-  Reply::full(r.status, &r.headers.borrow().entries(), buffered_bytes(r))
 }
 
 /// Build a streamed reply: spawn a task that drives the JS stream body
 /// (`resp.stream`), feeding its chunks into the reply over chunked transfer
 /// encoding (no Content-Length). The handler has already returned, so production
 /// continues on the executor while hyper flushes frames as they arrive.
-fn stream_response<'js>(ctx: &Ctx<'js>, resp: &Response<'js>, iterable: Object<'js>) -> Reply {
-  let (tx, reply) = Reply::streamed(resp.status, &resp.headers.borrow().entries());
+fn stream_response<'js>(ctx: &Ctx<'js>, resp: &Response<'js>, iterable: Object<'js>, logger: &Logger) -> Reply {
+  let (tx, reply) = match Reply::streamed(resp.status, &resp.headers.borrow().pairs()) {
+    Ok(streamed) => streamed,
+    Err(e) => {
+      // The body goes nowhere: its stream is cancelled, so its source stops.
+      cancel_stream(&iterable);
+      return refused(&e, logger);
+    }
+  };
 
   let pump_ctx = ctx.clone();
   let logger = ctx.logger();
@@ -75,8 +77,11 @@ fn stream_response<'js>(ctx: &Ctx<'js>, resp: &Response<'js>, iterable: Object<'
 /// fetched Response (`return fetch(upstream)`), whose body is the network
 /// stream itself, relayed chunk by chunk without a pass through JS. The relay
 /// ends with the stream, its first error, or the client going away.
-fn stream_incoming(resp: &Response<'_>, mut stream: ByteStream) -> Reply {
-  let (tx, reply) = Reply::streamed(resp.status, &resp.headers.borrow().entries());
+fn stream_incoming(resp: &Response<'_>, mut stream: ByteStream, logger: &Logger) -> Reply {
+  let (tx, reply) = match Reply::streamed(resp.status, &resp.headers.borrow().pairs()) {
+    Ok(streamed) => streamed,
+    Err(e) => return refused(&e, logger),
+  };
   tokio::spawn(async move {
     while let Some(Ok(chunk)) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
       if tx.send(chunk.to_vec()).await.is_err() {
@@ -88,22 +93,26 @@ fn stream_incoming(resp: &Response<'_>, mut stream: ByteStream) -> Reply {
 }
 
 fn response_from_value<'js>(val: Value<'js>, logger: &Logger) -> Reply {
-  if let Some(s) = val.as_string() {
-    let s = s.to_string().unwrap_or_default();
-    return Reply::text(200, &s);
+  if val.is_string() {
+    // The string's USVString (a lone surrogate as U+FFFD), as a string body
+    // of a Response is sent.
+    return match usv_string(val.ctx(), val.clone()) {
+      Ok(text) => Reply::text(200, &text),
+      Err(e) => {
+        logger.warn(&format!("[flux] serve: the response text cannot be read: {e}"));
+        internal_error()
+      }
+    };
   }
   if let Ok(class) = Class::<Response>::from_value(&val) {
     let resp = class.borrow();
-    let stream = resp.stream.borrow().clone();
-    if let Some(stream) = stream {
-      return stream_response(val.ctx(), &resp, stream);
-    }
-    if let MessageBody::Incoming(incoming) = &resp.body {
-      if let Some(stream) = incoming.take() {
-        return stream_incoming(&resp, stream);
-      }
-    }
-    return response_from_native(&resp);
+    return match resp.body.take_for_reply() {
+      ReplyBody::Js(stream) => stream_response(val.ctx(), &resp, stream, logger),
+      ReplyBody::Native(stream) => stream_incoming(&resp, stream, logger),
+      ReplyBody::Bytes(bytes) => full_or_refused(resp.status, &resp.headers.borrow().pairs(), bytes.to_vec(), logger),
+      ReplyBody::Blob(blob) => blob_or_refused(resp.status, &resp.headers.borrow().pairs(), &blob, logger),
+      ReplyBody::Empty => full_or_refused(resp.status, &resp.headers.borrow().pairs(), Vec::new(), logger),
+    };
   }
   logger.warn("[flux] serve fetch must return a string or a Response");
   internal_error()
@@ -113,17 +122,50 @@ fn internal_error() -> Reply {
   Reply::text(500, "Internal Server Error")
 }
 
+/// The 500 of a Response whose status or headers no reply may carry, said
+/// in the log.
+fn refused(error: &str, logger: &Logger) -> Reply {
+  logger.warn(&format!("[flux] serve: the response cannot be sent: {error}"));
+  internal_error()
+}
+
+/// Cancel a JS body stream that will not be sent: `stream.cancel()`, its
+/// outcome nobody's to observe.
+fn cancel_stream(stream: &Object<'_>) {
+  let Ok(Some(cancel)) = stream.get::<_, Option<Function>>("cancel") else {
+    return;
+  };
+  match cancel.call::<_, Value>((rquickjs::function::This(stream.clone()),)) {
+    Ok(outcome) => mark_observed(&outcome),
+    Err(_) => {
+      let _ = stream.ctx().catch();
+    }
+  }
+}
+
+/// `Reply::full`, or the 500 of `refused`.
+fn full_or_refused(status: u16, headers: &[(String, String)], body: Vec<u8>, logger: &Logger) -> Reply {
+  Reply::full(status, headers, body).unwrap_or_else(|e| refused(&e, logger))
+}
+
+/// A blob's reply, with a `Content-Length` (`Reply::blob`), or the 500 of
+/// `refused`.
+fn blob_or_refused(status: u16, headers: &[(String, String)], blob: &forge::blob::Blob, logger: &Logger) -> Reply {
+  Reply::blob(status, headers, blob).unwrap_or_else(|e| refused(&e, logger))
+}
+
 /// A `routes` value that is a plain `Response`, captured once at registration so
 /// the same bytes can be served on every request. A held JS `Response` would have
-/// its body consumed (`take`) after the first serve, so we snapshot it instead.
+/// its body consumed (`take`) after the first serve, so we snapshot it instead:
+/// its bytes, or its blob, whose file parts are read anew for each request.
 struct StaticResponse {
   status: u16,
   headers: Vec<(String, String)>,
-  body: Vec<u8>,
+  body: forge::blob::Blob,
 }
 
 fn snapshot_response<'js>(r: &Response<'js>) -> StaticResponse {
-  StaticResponse { status: r.status, headers: r.headers.borrow().entries(), body: buffered_bytes(r) }
+  StaticResponse { status: r.status, headers: r.headers.borrow().pairs(), body: buffered_blob(r) }
 }
 
 enum RouteHandler<'js> {
@@ -266,10 +308,7 @@ async fn error_response<'js>(
   logger: &Logger,
 ) -> Reply {
   let exception = ctx.catch();
-  logger.warn(&format!(
-    "[flux] serve fetch error: {}",
-    exception.as_exception().map_or_else(|| format!("{exception:?}"), |e| e.to_string())
-  ));
+  logger.warn(&format!("[flux] serve fetch error: {}", crate::logger::format_thrown(ctx, &exception)));
 
   let ef = match error_fn {
     Some(f) => f,
@@ -312,6 +351,7 @@ async fn dispatch_fn<'js>(
     parts.method,
     parts.url,
     parts.body,
+    parts.body_length,
     parts.headers,
     params,
     parts.upgrade,
@@ -338,14 +378,14 @@ async fn handle_request<'js>(parts: RequestParts, handlers: &Handlers<'js>, logg
     let path = parts.url.split('?').next().unwrap_or(parts.url.as_str());
     if let Some((handler, params)) = table.lookup(path) {
       match handler {
-        RouteHandler::Static(s) => return Reply::full(s.status, &s.headers, s.body.clone()),
+        RouteHandler::Static(s) => return blob_or_refused(s.status, &s.headers, &s.body, logger),
         RouteHandler::Fn(f) => return dispatch_fn(f, parts, params, handlers, logger).await,
         RouteHandler::Methods(methods) => {
           return match methods.iter().find(|(m, _)| *m == parts.method) {
             Some((_, f)) => dispatch_fn(f, parts, params, handlers, logger).await,
             None => {
               let allow = methods.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>().join(", ");
-              Reply::full(405, &[("Allow".to_string(), allow)], b"Method Not Allowed".to_vec())
+              full_or_refused(405, &[("Allow".to_string(), allow)], b"Method Not Allowed".to_vec(), logger)
             }
           };
         }
@@ -408,10 +448,11 @@ impl Server {
       data = o.get::<_, Value>("data").ok().filter(|v| !v.is_undefined() && !v.is_null());
       let headers_val: Option<Value<'js>> = o.get("headers").ok();
       if let Some(hv) = headers_val.filter(|v| !v.is_undefined() && !v.is_null()) {
-        match headers_from_init(&ctx, Some(&hv)) {
-          Ok(h) => extra_headers = h.borrow().entries(),
+        match header_pairs_from_init(&ctx, &hv, "upgrade") {
+          Ok(pairs) => extra_headers = pairs,
           Err(e) => {
-            logger.warn(&format!("[flux] serve: upgrade failed: invalid headers option: {e}"));
+            let message = crate::logger::format_js_error(&ctx, e);
+            logger.warn(&format!("[flux] serve: upgrade failed: invalid headers option: {message}"));
             return false;
           }
         }
@@ -419,7 +460,7 @@ impl Server {
     }
 
     let req = req.borrow();
-    let headers = req.headers.borrow().entries();
+    let headers = req.headers.borrow().pairs();
     let mut slot = req.upgrade.borrow_mut();
     let Some(ServeUpgrade::Ready(handle)) = slot.take() else {
       return false;
@@ -458,16 +499,16 @@ impl Server {
     match &req.borrow().remote {
       Some(Remote::Ip(addr)) => {
         let obj = Object::new(ctx)?;
-        obj.set("address", addr.ip().to_string())?;
-        obj.set("port", addr.port())?;
-        obj.set("family", if addr.is_ipv4() { "IPv4" } else { "IPv6" })?;
+        define_field(&obj, "address", addr.ip().to_string())?;
+        define_field(&obj, "port", addr.port())?;
+        define_field(&obj, "family", if addr.is_ipv4() { "IPv4" } else { "IPv6" })?;
         Ok(obj.into_value())
       }
       Some(Remote::Peer(id)) => {
         let obj = Object::new(ctx)?;
-        obj.set("address", id.as_str())?;
-        obj.set("port", 0)?;
-        obj.set("family", "p2p")?;
+        define_field(&obj, "address", id.as_str())?;
+        define_field(&obj, "port", 0)?;
+        define_field(&obj, "family", "p2p")?;
         Ok(obj.into_value())
       }
       None => Ok(Value::new_null(ctx)),
@@ -705,6 +746,12 @@ impl ModuleDef for HttpModule {
 
   fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
     use crate::forge_plugins::host_limit::{get_host_limit, set_host_limit};
+    // The console prints these by their getters.
+    crate::standards_plugins::inspect::define_class::<Server>(ctx, &["port", "host", "url"]);
+    crate::standards_plugins::inspect::define_class::<crate::forge_plugins::websocket::ServerWebSocket>(
+      ctx,
+      &["readyState", "remoteAddress", "data"],
+    );
     let serve_fn = Function::new(ctx.clone(), serve_impl)?;
     exports.export("serve", serve_fn)?;
     exports

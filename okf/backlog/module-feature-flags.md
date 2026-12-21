@@ -178,6 +178,18 @@ server), so a runtime free of TLS leaves out all three. Tying `internet:
 false` to the feature belongs to the build-time check below. The size row
 is still open.
 
+Since 2026-12-21 (the web-standards wave) forge depends on `ring`
+=0.17.14 in every build, the http-less ones included: `forge::random`
+(the OS random source behind the multipart boundary, and `getRandomValues`
+when [web-crypto](web-crypto.md) lands) and SHA-1 for the WebSocket
+accept check sit on it. A runtime free of TLS therefore still compiles
+ring (the features rustls turns on: `alloc`, `dev_urandom_fallback`,
+`std`), but links almost none of it: measured on 2026-12-21, the
+stripped release `flux` (default features, no `http`) holds only the
+OS random path (`getrandom`, under 1 KB) and none of ring's C or
+assembly, since the SHA-1 user sits behind `http`. The cost is build
+time, not size; `http` keeps everything else above.
+
 ## The build-time check
 
 With the player carrying everything, a trimmed runtime's missing module

@@ -5,7 +5,7 @@ use rquickjs::{Ctx, Exception, Function, Object, TypedArray, Value};
 use std::rc::Rc;
 
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{with_in_flight, with_standing, CopyBytes, OptArg};
+use crate::plugins::marshal::{define_field, with_in_flight, with_standing, CopyBytes, OptArg};
 use crate::plugins::value::Neutral;
 use crate::standards_plugins::body::byte_stream_readable;
 use crate::standards_plugins::streams::writable_to;
@@ -108,8 +108,8 @@ fn build_command<'js>(
   let spec = Rc::new(parse_spec(&ctx, cmd, args.0, opts.0)?);
 
   let obj = Object::new(ctx.clone())?;
-  obj.set("cmd", spec.cmd.clone())?;
-  obj.set("args", spec.args.clone())?;
+  define_field(&obj, "cmd", spec.cmd.clone())?;
+  define_field(&obj, "args", spec.args.clone())?;
 
   let output_fn = Function::new(
     ctx.clone(),
@@ -121,7 +121,7 @@ fn build_command<'js>(
       }
     }),
   )?;
-  obj.set("output", output_fn)?;
+  define_field(&obj, "output", output_fn)?;
 
   let spawn_fn = Function::new(
     ctx.clone(),
@@ -130,7 +130,7 @@ fn build_command<'js>(
       move |ctx| build_child(ctx, &spec)
     }),
   )?;
-  obj.set("spawn", spawn_fn)?;
+  define_field(&obj, "spawn", spawn_fn)?;
 
   Ok(obj)
 }
@@ -213,15 +213,16 @@ fn child_handle<'js>(
   // A detached child has null stdio; forge hands back empty streams for it, so
   // they iterate to nothing.
   let obj = Object::new(ctx.clone())?;
-  obj.set("pid", child.pid())?;
-  obj.set("stdout", byte_stream_readable(ctx, stdout, output_hold(pending))?)?;
-  obj.set("stderr", byte_stream_readable(ctx, stderr, output_hold(pending))?)?;
+  define_field(&obj, "pid", child.pid())?;
+  define_field(&obj, "stdout", byte_stream_readable(ctx, stdout, output_hold(pending))?)?;
+  define_field(&obj, "stderr", byte_stream_readable(ctx, stderr, output_hold(pending))?)?;
 
   // stdin: a WritableStream over the child's stdin pipe. Writes serialize
   // behind the stdin lock (after the initial stdin, see build_child) and resolve once the
   // pipe took the bytes, so a pipe into a slow child sees backpressure;
   // closing or aborting the stream closes the pipe, so the child sees EOF.
-  obj.set(
+  define_field(
+    &obj,
     "stdin",
     writable_to(
       ctx,
@@ -264,7 +265,7 @@ fn child_handle<'js>(
       child.kill();
     }
   })?;
-  obj.set("kill", kill_fn)?;
+  define_field(&obj, "kill", kill_fn)?;
 
   // status() -> Promise<{ code, signal, success }>, resolves when the child exits.
   let status_fn = Function::new(
@@ -281,7 +282,7 @@ fn child_handle<'js>(
       }
     }),
   )?;
-  obj.set("status", status_fn)?;
+  define_field(&obj, "status", status_fn)?;
 
   Ok(obj)
 }

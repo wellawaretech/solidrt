@@ -14,7 +14,7 @@ use crate::alloy_plugins::properties::transition::{
   decode_node_entry, decode_node_motion, decode_stagger, LaneRule, NodeEntryDecoded,
 };
 use crate::alloy_plugins::value::PropValue;
-use crate::plugins::marshal::{elements_mut_of, elements_of, OptArg};
+use crate::plugins::marshal::{define_element, define_field, elements_mut_of, elements_of, JsArray, OptArg};
 use alloy::spatial::{
   vertex_normals, write_channel, AdditiveReference, ChainMethod, ChainSpec, ChannelInterpolation, ChannelPath,
   ClipChannel, ClipEvent, ClipMarker, Component, DrawOrder, DrawQueue, DrawSink, FeetSpec, GridSpec, IkLimit, IkPoint,
@@ -380,20 +380,20 @@ fn describe_node<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Object<'js>> {
   let shown = spatial.shown(id).map_err(|e| throw_str(&ctx, &format!("describeNode: {e}")))?;
   let motion = spatial.motion_of(id).map_err(|e| throw_str(&ctx, &format!("describeNode: {e}")))?;
   let obj = Object::new(ctx.clone())?;
-  obj.set("leaving", leaving)?;
-  obj.set("shown", shown)?;
+  define_field(&obj, "leaving", leaving)?;
+  define_field(&obj, "shown", shown)?;
   let list = rquickjs::Array::new(ctx.clone())?;
   for (i, m) in motion.iter().enumerate() {
     let entry = Object::new(ctx.clone())?;
-    entry.set("component", component_name(m.component))?;
-    entry.set("to", m.to.iter().map(|&x| x as f64).collect::<Vec<f64>>())?;
+    define_field(&entry, "component", component_name(m.component))?;
+    define_field(&entry, "to", JsArray(m.to.iter().map(|&x| x as f64).collect::<Vec<f64>>()))?;
     match m.held_for_ms {
-      Some(left) => entry.set("heldFor", left)?,
-      None => entry.set("heldFor", rquickjs::Null)?,
+      Some(left) => define_field(&entry, "heldFor", left)?,
+      None => define_field(&entry, "heldFor", rquickjs::Null)?,
     }
-    list.set(i, entry)?;
+    define_element(&list, i, entry)?;
   }
-  obj.set("motion", list)?;
+  define_field(&obj, "motion", list)?;
   Ok(obj)
 }
 
@@ -925,15 +925,15 @@ fn cull_state(ctx: Ctx<'_>, id: u64, target: u64) -> rquickjs::Result<Option<Str
 fn occlusion_stats(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
   let s = super::gui(&ctx).alloy.spatial().occlusion_stats();
   let obj = Object::new(ctx.clone())?;
-  obj.set("targets", s.targets as u32)?;
-  obj.set("occluders", s.occluders as u32)?;
-  obj.set("triangles", s.triangles as u32)?;
-  obj.set("drawn", s.drawn as u32)?;
-  obj.set("skipped", s.skipped as u32)?;
-  obj.set("builds", s.builds as f64)?;
-  obj.set("buildMs", s.build_ms as f64)?;
-  obj.set("buildMaxMs", s.build_max_ms as f64)?;
-  obj.set("occluded", s.occluded as u32)?;
+  define_field(&obj, "targets", s.targets as u32)?;
+  define_field(&obj, "occluders", s.occluders as u32)?;
+  define_field(&obj, "triangles", s.triangles as u32)?;
+  define_field(&obj, "drawn", s.drawn as u32)?;
+  define_field(&obj, "skipped", s.skipped as u32)?;
+  define_field(&obj, "builds", s.builds as f64)?;
+  define_field(&obj, "buildMs", s.build_ms as f64)?;
+  define_field(&obj, "buildMaxMs", s.build_max_ms as f64)?;
+  define_field(&obj, "occluded", s.occluded as u32)?;
   Ok(obj)
 }
 
@@ -1300,17 +1300,17 @@ fn raycast<'js>(
   let arr = Array::new(ctx.clone())?;
   for (i, h) in hits.iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("node", h.node)?;
-    obj.set("distance", h.distance as f64)?;
-    obj.set("point", vec3(h.point))?;
-    obj.set("normal", vec3(h.normal))?;
+    define_field(&obj, "node", h.node)?;
+    define_field(&obj, "distance", h.distance as f64)?;
+    define_field(&obj, "point", vec3(h.point))?;
+    define_field(&obj, "normal", vec3(h.normal))?;
     if let Some(f) = h.face {
-      obj.set("face", f)?;
+      define_field(&obj, "face", f)?;
     }
     if let Some(uv) = h.uv {
-      obj.set("uv", vec![uv[0] as f64, uv[1] as f64])?;
+      define_field(&obj, "uv", JsArray(vec![uv[0] as f64, uv[1] as f64]))?;
     }
-    arr.set(i, obj)?;
+    define_element(&arr, i, obj)?;
   }
   Ok(arr)
 }
@@ -1334,8 +1334,8 @@ fn volume_arg(ctx: &Ctx<'_>, kind: &str, data: &TypedArray<'_, f64>, api: &str) 
   }
 }
 
-fn vec3(v: [f64; 3]) -> Vec<f64> {
-  vec![v[0], v[1], v[2]]
+fn vec3(v: [f64; 3]) -> JsArray<f64> {
+  JsArray(vec![v[0], v[1], v[2]])
 }
 
 /// Every shown node with bounds the volume touches, each with its deepest
@@ -1356,11 +1356,11 @@ fn overlap<'js>(
   let arr = Array::new(ctx.clone())?;
   for (i, h) in hits.iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("node", h.node)?;
-    obj.set("point", vec3(h.point))?;
-    obj.set("normal", vec3(h.normal))?;
-    obj.set("depth", h.depth as f64)?;
-    arr.set(i, obj)?;
+    define_field(&obj, "node", h.node)?;
+    define_field(&obj, "point", vec3(h.point))?;
+    define_field(&obj, "normal", vec3(h.normal))?;
+    define_field(&obj, "depth", h.depth as f64)?;
+    define_element(&arr, i, obj)?;
   }
   Ok(arr)
 }
@@ -1388,7 +1388,7 @@ fn sweep<'js>(
     .map_err(|e| throw_str(&ctx, &format!("sweep: {e}")))?;
   let arr = Array::new(ctx.clone())?;
   for (i, h) in hits.iter().enumerate() {
-    arr.set(i, impact_object(&ctx, h)?)?;
+    define_element(&arr, i, impact_object(&ctx, h)?)?;
   }
   Ok(arr)
 }
@@ -1396,10 +1396,10 @@ fn sweep<'js>(
 /// One sweep/moveAndSlide impact as a `{ node, time, point, normal }` object.
 fn impact_object<'js>(ctx: &Ctx<'js>, h: &alloy::spatial::Impact) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("node", h.node)?;
-  obj.set("time", h.time as f64)?;
-  obj.set("point", vec3(h.point))?;
-  obj.set("normal", vec3(h.normal))?;
+  define_field(&obj, "node", h.node)?;
+  define_field(&obj, "time", h.time as f64)?;
+  define_field(&obj, "point", vec3(h.point))?;
+  define_field(&obj, "normal", vec3(h.normal))?;
   Ok(obj)
 }
 
@@ -1457,18 +1457,18 @@ fn move_and_slide<'js>(
     .move_and_slide(&volume, [m[0], m[1], m[2]], &options, &filter)
     .map_err(|e| throw_str(&ctx, &format!("moveAndSlide: {e}")))?;
   let obj = Object::new(ctx.clone())?;
-  obj.set("motion", vec3(r.motion))?;
+  define_field(&obj, "motion", vec3(r.motion))?;
   match r.floor {
-    Some(n) => obj.set("floor", vec3(n))?,
-    None => obj.set("floor", Value::new_null(ctx.clone()))?,
+    Some(n) => define_field(&obj, "floor", vec3(n))?,
+    None => define_field(&obj, "floor", Value::new_null(ctx.clone()))?,
   }
-  obj.set("wall", r.wall)?;
-  obj.set("ceiling", r.ceiling)?;
+  define_field(&obj, "wall", r.wall)?;
+  define_field(&obj, "ceiling", r.ceiling)?;
   let hits = Array::new(ctx.clone())?;
   for (i, h) in r.hits.iter().enumerate() {
-    hits.set(i, impact_object(&ctx, h)?)?;
+    define_element(&hits, i, impact_object(&ctx, h)?)?;
   }
-  obj.set("hits", hits)?;
+  define_field(&obj, "hits", hits)?;
   Ok(obj)
 }
 
@@ -1970,7 +1970,7 @@ fn create_player<'js>(ctx: Ctx<'js>, rig: u64, clip: u64, opts: OptArg<Object<'j
 /// window?, mask? }. Setting time re-arms a finished player's end report
 /// and returns the window changes the seek made as [marker, phase, ...]
 /// pairs (phase 1 begin, 2 end).
-fn set_player<'js>(ctx: Ctx<'js>, id: u64, value: Object<'js>) -> rquickjs::Result<Vec<u32>> {
+fn set_player<'js>(ctx: Ctx<'js>, id: u64, value: Object<'js>) -> rquickjs::Result<JsArray<u32>> {
   let update = PlayerUpdate {
     weight: value.get::<_, Option<f64>>("weight")?.map(|v| v as f64),
     fade: value.get::<_, Option<f64>>("fade")?.map(|v| v as f64),
@@ -1982,7 +1982,7 @@ fn set_player<'js>(ctx: Ctx<'js>, id: u64, value: Object<'js>) -> rquickjs::Resu
   let st = super::gui(&ctx);
   let changes = st.alloy.spatial().set_player(id, update).map_err(|e| throw_str(&ctx, &format!("setPlayer: {e}")))?;
   st.platform.request_frame();
-  Ok(changes.iter().flat_map(|&(m, phase)| [m as u32, marker_phase_code(phase)]).collect())
+  Ok(JsArray(changes.iter().flat_map(|&(m, phase)| [m as u32, marker_phase_code(phase)]).collect()))
 }
 
 /// The wire code of a marker phase (0 instant, 1 begin, 2 end).
@@ -1995,11 +1995,11 @@ fn marker_phase_code(phase: MarkerPhase) -> u32 {
 }
 
 /// A player's current time (seconds) and weight: `[time, weight]`.
-fn read_player(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Vec<f64>> {
+fn read_player(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<JsArray<f64>> {
   let st = super::gui(&ctx);
   let time = st.alloy.spatial().player_time(id).map_err(|e| throw_str(&ctx, &format!("readPlayer: {e}")))?;
   let weight = st.alloy.spatial().player_weight(id).map_err(|e| throw_str(&ctx, &format!("readPlayer: {e}")))?;
-  Ok(vec![time, weight as f64])
+  Ok(JsArray(vec![time, weight as f64]))
 }
 
 /// Whether a player is inside marker `marker`'s window.
@@ -2049,11 +2049,11 @@ fn bind_root_motion<'js>(
 
 /// Remove a player at once; returns the markers whose windows it was
 /// inside (they end with it).
-fn destroy_player(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Vec<u32>> {
+fn destroy_player(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<JsArray<u32>> {
   let st = super::gui(&ctx);
   let ended = st.alloy.spatial().destroy_player(id);
   st.platform.request_frame();
-  Ok(ended.into_iter().map(|m| m as u32).collect())
+  Ok(JsArray(ended.into_iter().map(|m| m as u32).collect()))
 }
 
 fn sync_mode(ctx: &Ctx<'_>, mode: Option<String>, api: &str) -> rquickjs::Result<SyncMode> {
@@ -2688,12 +2688,12 @@ pub(crate) fn deliver_motion(ctx: &Ctx<'_>) {
     match event {
       ClipEvent::Finished(id) | ClipEvent::Dropped(id) => {
         let reason = if matches!(event, ClipEvent::Finished(_)) { "finished" } else { "dropped" };
-        obj.set("player", id).expect("set player");
-        obj.set("reason", reason).expect("set reason");
+        define_field(&obj, "player", id).expect("set player");
+        define_field(&obj, "reason", reason).expect("set reason");
         crate::emit_event(ctx, "spatialClipEnd", obj);
       }
       ClipEvent::Loop(id) => {
-        obj.set("player", id).expect("set player");
+        define_field(&obj, "player", id).expect("set player");
         crate::emit_event(ctx, "spatialClipLoop", obj);
       }
       ClipEvent::Marker { player, marker, phase, weight, layer } => {
@@ -2702,32 +2702,32 @@ pub(crate) fn deliver_motion(ctx: &Ctx<'_>) {
           MarkerPhase::Begin => "begin",
           MarkerPhase::End => "end",
         };
-        obj.set("player", player).expect("set player");
-        obj.set("marker", marker as u32).expect("set marker");
-        obj.set("phase", phase).expect("set phase");
-        obj.set("weight", weight as f64).expect("set weight");
-        obj.set("layer", layer as u32).expect("set layer");
+        define_field(&obj, "player", player).expect("set player");
+        define_field(&obj, "marker", marker as u32).expect("set marker");
+        define_field(&obj, "phase", phase).expect("set phase");
+        define_field(&obj, "weight", weight as f64).expect("set weight");
+        define_field(&obj, "layer", layer as u32).expect("set layer");
         crate::emit_event(ctx, "spatialClipMarker", obj);
       }
       ClipEvent::RigDropped(rig) => {
-        obj.set("rig", rig).expect("set rig");
+        define_field(&obj, "rig", rig).expect("set rig");
         crate::emit_event(ctx, "spatialRigEnd", obj);
       }
     }
   }
   for (player, delta, yaw) in root_motion {
     let obj = Object::new(ctx.clone()).expect("create spatialRootMotion object");
-    obj.set("player", player).expect("set player");
-    obj.set("x", delta[0] as f64).expect("set x");
-    obj.set("y", delta[1] as f64).expect("set y");
-    obj.set("z", delta[2] as f64).expect("set z");
-    obj.set("yaw", yaw as f64).expect("set yaw");
+    define_field(&obj, "player", player).expect("set player");
+    define_field(&obj, "x", delta[0] as f64).expect("set x");
+    define_field(&obj, "y", delta[1] as f64).expect("set y");
+    define_field(&obj, "z", delta[2] as f64).expect("set z");
+    define_field(&obj, "yaw", yaw as f64).expect("set yaw");
     crate::emit_event(ctx, "spatialRootMotion", obj);
   }
   for (node, component) in settled {
     let obj = Object::new(ctx.clone()).expect("create spatialTransitionEnd object");
-    obj.set("node", node).expect("set node");
-    obj.set("component", component_name(component)).expect("set component");
+    define_field(&obj, "node", node).expect("set node");
+    define_field(&obj, "component", component_name(component)).expect("set component");
     crate::emit_event(ctx, "spatialTransitionEnd", obj);
   }
   for event in regions {
@@ -2737,10 +2737,10 @@ pub(crate) fn deliver_motion(ctx: &Ctx<'_>) {
     };
     let obj = Object::new(ctx.clone()).expect("create spatial region event object");
     match region {
-      RegionRef::Node(node) => obj.set("node", node).expect("set node"),
+      RegionRef::Node(node) => define_field(&obj, "node", node).expect("set node"),
       RegionRef::Cell { grid, cell } => {
-        obj.set("grid", grid).expect("set grid");
-        obj.set("cell", cell.to_vec()).expect("set cell");
+        define_field(&obj, "grid", grid).expect("set grid");
+        define_field(&obj, "cell", JsArray(cell.to_vec())).expect("set cell");
       }
     }
     crate::emit_event(ctx, name, obj);
@@ -2778,7 +2778,7 @@ pub(crate) fn tick(ctx: &Ctx<'_>) -> SpatialTick {
   let regions = st.alloy.spatial().residency_demand();
   for node in freed {
     let obj = Object::new(ctx.clone()).expect("create spatialNodeFreed object");
-    obj.set("node", node).expect("set node");
+    define_field(&obj, "node", node).expect("set node");
     crate::emit_event(ctx, "spatialNodeFreed", obj);
   }
   SpatialTick { active, wrote, regions }

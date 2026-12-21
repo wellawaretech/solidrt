@@ -19,8 +19,8 @@ use crate::logger::{default_logger, LogLevel, Logger};
 use crate::stream::ByteStream;
 use crate::tls::{client_config, ClientAuth, ClientOptions, ServerConfig};
 use crate::websocket::{
-  accept_upgrade, run_reader, run_writer, Kind, PendingSocket, SocketSink, Topics, WsDispatch,
-  DEFAULT_BACKPRESSURE_LIMIT,
+  accept_upgrade, run_reader, run_writer, Kind, PendingSocket, SocketSink, Topics, WsDispatch, CLOSE_ANSWER_GRACE,
+  DEFAULT_BACKPRESSURE_LIMIT, MESSAGE_MAX_BYTES, SEND_BUFFER_MAX_BYTES,
 };
 
 /// The protocols the server accepts by ALPN, as flux:http's `serve` does.
@@ -102,7 +102,7 @@ async fn body_text(mut body: ByteStream) -> String {
 
 /// GET `url` through `client`: whether it came over HTTP/2, and the body.
 async fn get(client: &Client, url: &str) -> Result<(bool, String), String> {
-  let resp = send(client, "GET", url, vec![], None).await?;
+  let resp = send(client, "GET", url, vec![], None).await.map_err(|e| e.to_string())?;
   assert_eq!(resp.status, 200);
   Ok((resp.http2, body_text(resp.body).await))
 }
@@ -236,8 +236,9 @@ impl WsDispatch for Echo {
 
 /// Run an accepted upgrade's socket with `Echo`, as the host's socket tasks do.
 async fn echo_socket(socket: PendingSocket, shutdown_rx: watch::Receiver<bool>) {
-  let (read, write) = socket.accept().await.expect("upgraded");
-  let (sink, queue) = SocketSink::new(Topics::default(), DEFAULT_BACKPRESSURE_LIMIT);
+  let (read, write) = socket.accept(MESSAGE_MAX_BYTES).await.expect("upgraded");
+  let (sink, queue) =
+    SocketSink::new(Topics::default(), DEFAULT_BACKPRESSURE_LIMIT, SEND_BUFFER_MAX_BYTES, CLOSE_ANSWER_GRACE);
   let logger = default_logger();
   let writer = run_writer(write, queue, sink.clone(), &Echo, &sink, &logger);
   let reader = run_reader(read, sink.clone(), Rc::new(Notify::new()), shutdown_rx, &Echo, &sink, &logger);
@@ -268,4 +269,55 @@ async fn a_websocket_upgrades_over_http1_on_the_https_server() {
     sockets.stop();
   })
   .await;
+}
+
+// Header values cross as Latin-1, each byte one code point (the Fetch
+// standard's isomorphic decode and encode): nothing outside ASCII is lost.
+#[test]
+fn header_values_are_latin1_both_ways() {
+  let value = header_value_bytes("caf\u{E9} \u{FF}").expect("Latin-1 fits");
+  assert_eq!(value.as_bytes(), b"caf\xE9 \xFF");
+  assert_eq!(header_value_text(&value), "caf\u{E9} \u{FF}");
+  let err = header_value_bytes("\u{20AC}").expect_err("above U+00FF");
+  assert!(err.contains("U+20AC"), "{err}");
+  assert!(header_value_bytes("a\r\nb").is_err());
+  assert!(header_value_bytes("a\0b").is_err());
+  assert!(header_name("x-ok").is_ok());
+  assert!(header_name("x bad").is_err());
+}
+
+// A reply's status and headers follow the one header rule; a bad one is the
+// host's to report, not a silent 500.
+#[test]
+fn a_reply_with_a_bad_header_or_status_is_an_error() {
+  let bad_value = Reply::full(200, &[("x-a".to_string(), "a\u{1}b".to_string())], Vec::new());
+  assert!(bad_value.err().is_some_and(|e| e.contains("x-a")));
+  assert!(Reply::full(200, &[("bad name".to_string(), "v".to_string())], Vec::new()).is_err());
+  assert!(Reply::full(1000, &[], Vec::new()).is_err());
+  assert!(Reply::streamed(200, &[("x-ok".to_string(), "caf\u{E9}".to_string())]).is_ok());
+}
+
+#[test]
+fn the_header_rule_is_one_for_names_methods_and_values() {
+  use crate::header::{is_token, value_bytes, value_text};
+  assert!(is_token("x-ok") && is_token("PATCH") && !is_token("") && !is_token("a b") && !is_token("caf\u{E9}"));
+  assert_eq!(value_bytes("a\tb"), Ok(b"a\tb".to_vec()));
+  assert!(value_bytes("a\u{7F}").is_err());
+  assert_eq!(value_text(&[0xE9]), "\u{E9}");
+}
+
+// A blob reply carries the blob's bytes whether it is one buffer or parts
+// read as they are sent; a bad status is the host's to report.
+#[tokio::test]
+async fn a_blob_reply_sends_the_blob() {
+  use crate::blob::Blob;
+  use http_body_util::BodyExt;
+  let one = Blob::from_bytes(b"abc".to_vec());
+  let parts = Blob::concat([Blob::from_bytes(b"ab".to_vec()), Blob::from_bytes(b"cd".to_vec())]);
+  for (blob, expected) in [(one, &b"abc"[..]), (parts, &b"abcd"[..])] {
+    let reply = Reply::blob(200, &[], &blob).expect("a reply");
+    let body = reply.into_response().into_body().collect().await.expect("the body").to_bytes();
+    assert_eq!(&body[..], expected);
+  }
+  assert!(Reply::blob(1000, &[], &Blob::default()).is_err());
 }

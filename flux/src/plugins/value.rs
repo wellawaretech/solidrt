@@ -33,15 +33,13 @@
 
 use rquickjs::{Array, ArrayBuffer, Ctx, Exception, FromJs, IntoJs, Object, TypedArray, Value as JsValue};
 
-use super::marshal::{array_length, CopyBytes};
+use super::marshal::{array_length, CopyBytes, MAX_SAFE_INTEGER};
 
+use crate::plugins::marshal::{define_element, FreshFields};
 use forge::{Elem, Value};
 
 /// Nesting limit for JS -> Value; deeper (or cyclic) input throws.
 const MAX_DEPTH: usize = 256;
-
-/// Largest integer JS represents exactly (`Number.MAX_SAFE_INTEGER`).
-const MAX_SAFE: f64 = 9007199254740991.0;
 
 /// Marshalling newtype: `Neutral(value)` as a binding return type encodes the
 /// value; as a binding parameter it decodes the argument.
@@ -60,6 +58,16 @@ impl<'js> FromJs<'js> for Neutral {
 }
 
 pub fn into_js<'js>(ctx: &Ctx<'js>, value: Value) -> rquickjs::Result<JsValue<'js>> {
+  into_js_with(ctx, value, &mut None)
+}
+
+/// `into_js`, the maps' objects filled through one `FreshFields` for the
+/// whole value (made at the first map).
+fn into_js_with<'js>(
+  ctx: &Ctx<'js>,
+  value: Value,
+  fields: &mut Option<FreshFields<'js>>,
+) -> rquickjs::Result<JsValue<'js>> {
   match value {
     Value::Null => Ok(JsValue::new_null(ctx.clone())),
     Value::Bool(b) => b.into_js(ctx),
@@ -70,14 +78,19 @@ pub fn into_js<'js>(ctx: &Ctx<'js>, value: Value) -> rquickjs::Result<JsValue<'j
     Value::List(items) => {
       let arr = Array::new(ctx.clone())?;
       for (i, item) in items.into_iter().enumerate() {
-        arr.set(i, into_js(ctx, item)?)?;
+        define_element(&arr, i, into_js_with(ctx, item, fields)?)?;
       }
       Ok(arr.into_value())
     }
     Value::Map(pairs) => {
       let obj = Object::new(ctx.clone())?;
       for (k, v) in pairs {
-        obj.set(k, into_js(ctx, v)?)?;
+        let v = into_js_with(ctx, v, fields)?;
+        let fields = match fields {
+          Some(fields) => fields,
+          None => fields.insert(FreshFields::new(ctx)?),
+        };
+        fields.define(&obj, &k, v)?;
       }
       Ok(obj.into_value())
     }
@@ -161,7 +174,7 @@ fn decode<'js>(ctx: &Ctx<'js>, value: JsValue<'js>, depth: usize) -> rquickjs::R
 }
 
 fn number(f: f64) -> Value {
-  let integral = f.fract() == 0.0 && f.abs() <= MAX_SAFE && !(f == 0.0 && f.is_sign_negative());
+  let integral = f.fract() == 0.0 && f.abs() <= MAX_SAFE_INTEGER && !(f == 0.0 && f.is_sign_negative());
   if integral {
     Value::Int(f as i64)
   } else {

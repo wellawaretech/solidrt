@@ -16,6 +16,7 @@ use alloy::rendertree::composite::PaintStats;
 use alloy::rendertree::{self, FrameBuilder, PendingFrame, PlatformContext, RenderTree};
 
 use super::{camera, font, gpu, raf, spatial, tree};
+use crate::plugins::marshal::define_field;
 
 /// The demand reason of an async GPU job's result waiting for the frame
 /// that delivers it (`gpu::jobs_ready`).
@@ -143,8 +144,8 @@ pub fn current_frame(ctx: &Ctx<'_>) -> u64 {
 
 fn frame_payload<'js>(ctx: &Ctx<'js>, frame: u64, now_ms: f64) -> Object<'js> {
   let payload = Object::new(ctx.clone()).expect("create frame event object");
-  payload.set("frame", frame).expect("set frame");
-  payload.set("time", now_ms / 1000.0).expect("set time");
+  define_field(&payload, "frame", frame).expect("set frame");
+  define_field(&payload, "time", now_ms / 1000.0).expect("set time");
   payload
 }
 

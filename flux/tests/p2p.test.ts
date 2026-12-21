@@ -46,6 +46,19 @@ let sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, m
 // QUIC stream reaches the acceptor with its first bytes.
 const GREETING = "hello"
 
+// The rest of a stream as text. A stream already read from is no body:
+// `new Response` refuses a disturbed stream, as the standard says.
+async function rest(stream: ReadableStream<Uint8Array>): Promise<string> {
+  let reader = stream.getReader()
+  let decoder = new TextDecoder()
+  let text = ""
+  for (;;) {
+    let { value, done } = await reader.read()
+    if (done) return text + decoder.decode()
+    text += decoder.decode(value, { stream: true })
+  }
+}
+
 async function pair() {
   let server = await Endpoint.create({ protocols: [PROTOCOL] })
   let client = await Endpoint.create()
@@ -69,7 +82,7 @@ test("a stream pair echoes over readable and writable", async () => {
   await writer.write("ping")
   await writer.close()
   // The half-close arrives: b reads to end-of-stream, then answers.
-  expect(await new Response(b.readable).text()).toBe("ping")
+  expect(await rest(b.readable)).toBe("ping")
   let back = b.writable.getWriter()
   await back.write("pong")
   await back.close()
@@ -140,7 +153,7 @@ test("two endpoints meet through a relay served here", async () => {
   let b = (await accepted).value as P2pStream
   expect(await new Response(b.readable).text()).toBe(GREETING)
   let info = await server.connInfo(client.id)
-  expect(info.addresses.some(entry => entry.kind === "relay")).toBe(true)
+  expect(info.addresses.some((entry) => entry.kind === "relay")).toBe(true)
   a.close()
   b.close()
   await client.close()
@@ -171,7 +184,9 @@ test("an endpoint without a relay connects through the relay a ticket names", as
   expect(bob.relayStatus()).toBe(null)
   // iroh makes the adopted relay home: relays() reports it.
   for (let i = 0; i < CLIENT_POLLS && !bob.relays()[0]?.home; i++) await sleep(CLIENT_POLL_MS)
-  expect(bob.relays()).toEqual([{ url: relay.url.replace(/\/\/[^@]*@/, "//"), configured: false, home: true }])
+  expect(bob.relays()).toEqual([
+    { url: relay.url.replace(/\/\/[^@]*@/, "//"), configured: false, home: true },
+  ])
   a.close()
   b.close()
   await bob.close()
@@ -195,7 +210,9 @@ test("parseTicket splits a ticket and keeps the relay token", () => {
 // may take: one call only.
 test("ticket rejects when the relay refuses the token", async () => {
   let relay = await serveRelay()
-  let endpoint = await Endpoint.create({ relayUrl: relay.url.replace(/\/\/[^@]*@/, "//wrong-token@") })
+  let endpoint = await Endpoint.create({
+    relayUrl: relay.url.replace(/\/\/[^@]*@/, "//wrong-token@"),
+  })
   await expect(endpoint.ticket()).rejects.toThrow("Authentication denied")
   let status = endpoint.relayStatus()
   expect(status?.connected).toBe(false)
@@ -207,7 +224,8 @@ test("ticket rejects when the relay refuses the token", async () => {
 
 // Poll `relay.clients()` until it has `count` entries.
 async function clientsReach(relay: { clients(): string[] }, count: number) {
-  for (let i = 0; i < CLIENT_POLLS && relay.clients().length !== count; i++) await sleep(CLIENT_POLL_MS)
+  for (let i = 0; i < CLIENT_POLLS && relay.clients().length !== count; i++)
+    await sleep(CLIENT_POLL_MS)
   return relay.clients()
 }
 
@@ -249,7 +267,11 @@ test("an HTTPS relay admits an allowed id and setAllow drops it", async () => {
   let id = keyed.id
   await keyed.close()
   let made = generateCertificate({ names: ["127.0.0.1"] })
-  let relay = await serveRelay({ host: "127.0.0.1", tls: { cert: made.cert, key: made.key }, allow: [id] })
+  let relay = await serveRelay({
+    host: "127.0.0.1",
+    tls: { cert: made.cert, key: made.key },
+    allow: [id],
+  })
   let endpoint = await Endpoint.create({ secretKey, relayUrl: relay.url })
   await endpoint.ticket()
   expect(await clientsReach(relay, 1)).toEqual([id])
@@ -265,7 +287,10 @@ test("an HTTPS relay's URL carries the pin of its self-signed certificate", asyn
   expect(relay.url.startsWith("https://")).toBe(true)
   expect(relay.url.endsWith(`:${relay.port}/?pin=${made.pin}`)).toBe(true)
   await relay.close()
-  let unpinned = await serveRelay({ host: "127.0.0.1", tls: { cert: made.cert, key: made.key, pinned: false } })
+  let unpinned = await serveRelay({
+    host: "127.0.0.1",
+    tls: { cert: made.cert, key: made.key, pinned: false },
+  })
   expect(unpinned.url.includes("pin=")).toBe(false)
   await unpinned.close()
   // A generateCertificate result passes as it is; its pin string is not read.
@@ -309,12 +334,16 @@ test("setCertificate keeps a pinned relay's key and needs tls", async () => {
   expect(() => pinned.setCertificate(generateCertificate({ names: ["127.0.0.1"] }))).toThrow(
     "setCertificate: cert: another key than the pin in this relay's url names",
   )
-  expect(() => pinned.setCertificate({ ...made, pinned: false } as never)).toThrow("pinned stays as the server")
+  expect(() => pinned.setCertificate({ ...made, pinned: false } as never)).toThrow(
+    "pinned stays as the server",
+  )
   pinned.setCertificate(made)
   expect(pinned.url).toBe(url)
   await pinned.close()
   let plain = await serveRelay({ host: "127.0.0.1" })
-  expect(() => plain.setCertificate(made)).toThrow("setCertificate: a plain HTTP relay has no certificate")
+  expect(() => plain.setCertificate(made)).toThrow(
+    "setCertificate: a plain HTTP relay has no certificate",
+  )
   await plain.close()
 })
 
@@ -327,19 +356,24 @@ test("serveRelay throws on an invalid option", () => {
   expect(() => serveRelay({ allow: ["not-an-id"] })).toThrow("allow")
   expect(() => serveRelay({ url: "http://relay.example.test/?pin=00" })).toThrow("url")
   expect(() => serveRelay({ url: "ftp://relay.example.test/" })).toThrow("url")
-  expect(() => serveRelay({ tls: { cert: made.cert, key: made.key, caCerts: [made.cert] } as never })).toThrow(
-    "caCerts",
+  expect(() =>
+    serveRelay({ tls: { cert: made.cert, key: made.key, caCerts: [made.cert] } as never }),
+  ).toThrow("caCerts")
+  expect(() =>
+    serveRelay({ tls: { cert: made.cert, key: made.key, anyClientCert: true } as never }),
+  ).toThrow("anyClientCert")
+  expect(() => serveRelay({ tls: { cert: made.cert } as never })).toThrow(
+    "cert and key are required",
   )
-  expect(() => serveRelay({ tls: { cert: made.cert, key: made.key, anyClientCert: true } as never })).toThrow(
-    "anyClientCert",
-  )
-  expect(() => serveRelay({ tls: { cert: made.cert } as never })).toThrow("cert and key are required")
-  expect(() => serveRelay({ tls: { cert: made.cert, key: made.key }, url: "http://relay.example.test/" })).toThrow(
-    "url",
-  )
+  expect(() =>
+    serveRelay({ tls: { cert: made.cert, key: made.key }, url: "http://relay.example.test/" }),
+  ).toThrow("url")
   expect(() => serveRelay({ host: "::1", tls: { cert: made.cert, key: made.key } })).toThrow("IPv6")
   expect(() =>
-    serveRelay({ tls: { cert: made.cert, key: made.key, pinned: false }, url: "http://relay.example.test/" }),
+    serveRelay({
+      tls: { cert: made.cert, key: made.key, pinned: false },
+      url: "http://relay.example.test/",
+    }),
   ).toThrow("url: a tls relay needs an https:// url")
   expect(() => serveRelay({ url: "https://relay.example.test/a|b" })).toThrow("url")
 })
@@ -386,11 +420,15 @@ test("a pinned relayUrl works beside relayCaCerts", async () => {
 
 test("Endpoint.create rejects a pin on http, a malformed pin, a password, a fragment and bad relayCaCerts", async () => {
   let made = generateCertificate({ names: ["127.0.0.1"] })
-  await expect(Endpoint.create({ relayUrl: `http://${TOKEN_A}@127.0.0.1:1/?pin=${made.pin}` })).rejects.toThrow(
-    "https://",
+  await expect(
+    Endpoint.create({ relayUrl: `http://${TOKEN_A}@127.0.0.1:1/?pin=${made.pin}` }),
+  ).rejects.toThrow("https://")
+  await expect(Endpoint.create({ relayUrl: "https://127.0.0.1:1/?pin=00" })).rejects.toThrow(
+    "pin must be",
   )
-  await expect(Endpoint.create({ relayUrl: "https://127.0.0.1:1/?pin=00" })).rejects.toThrow("pin must be")
-  await expect(Endpoint.create({ relayUrl: "https://127.0.0.1:1/?quic=7842" })).rejects.toThrow("unknown query")
+  await expect(Endpoint.create({ relayUrl: "https://127.0.0.1:1/?quic=7842" })).rejects.toThrow(
+    "unknown query",
+  )
   await expect(Endpoint.create({ relayCaCerts: ["not pem"] })).rejects.toThrow("relayCaCerts")
   let password = await Endpoint.create({ relayUrl: "https://sekrit:hunter2@127.0.0.1:1/" }).then(
     () => "",
@@ -399,7 +437,9 @@ test("Endpoint.create rejects a pin on http, a malformed pin, a password, a frag
   expect(password.includes("password")).toBe(true)
   expect(password.includes("sekrit") || password.includes("hunter2")).toBe(false)
   await expect(Endpoint.create({ relayUrl: "https://127.0.0.1:1/#x" })).rejects.toThrow("fragment")
-  await expect(Endpoint.create({ relayUrl: `wss://${TOKEN_A}@127.0.0.1:1/` })).rejects.toThrow("not http or https")
+  await expect(Endpoint.create({ relayUrl: `wss://${TOKEN_A}@127.0.0.1:1/` })).rejects.toThrow(
+    "not http or https",
+  )
   await expect(Endpoint.create({ relayUrl: `http://${TOKEN_A}@127.0.0.1:1/a|b` })).rejects.toThrow(
     "separates a ticket's fields",
   )
@@ -491,10 +531,12 @@ test("a known relay keeps its token, and adoptRelay: false adopts nothing", asyn
   await expect(refused).rejects.toThrow("new endpoint")
   expect(parseTicket(ticket).addresses.length).toBeGreaterThan(0)
   let carol = await Endpoint.create()
-  let unreachable = await carol.connect(relayOnlyTicket(ticket), PROTOCOL, { adoptRelay: false }).then(
-    () => "",
-    (e) => String(e),
-  )
+  let unreachable = await carol
+    .connect(relayOnlyTicket(ticket), PROTOCOL, { adoptRelay: false })
+    .then(
+      () => "",
+      (e) => String(e),
+    )
   expect(unreachable).toContain(
     `Relay ${bare}: not known to this endpoint and adoptRelay is false, and the ticket carries no direct address`,
   )
@@ -525,9 +567,9 @@ test("setRelayUrl moves an endpoint to another relay", async () => {
   expect(parseTicket(await endpoint.ticket()).relayUrl).toBe(second.url)
   expect(endpoint.relayStatus()).toEqual({ url: bare, connected: true })
   expect(endpoint.relays()).toEqual([{ url: bare, configured: true, home: true }])
-  await expect(endpoint.setRelayUrl(second.url.replace(/\/\/[^@]*@/, `//${TOKEN_B}@`))).rejects.toThrow(
-    `Relay ${bare}: the URL carries another token than this endpoint uses for it`,
-  )
+  await expect(
+    endpoint.setRelayUrl(second.url.replace(/\/\/[^@]*@/, `//${TOKEN_B}@`)),
+  ).rejects.toThrow(`Relay ${bare}: the URL carries another token than this endpoint uses for it`)
   let message = "setRelayUrl: takes a relay URL, or null to drop the relay"
   expect(() => endpoint.setRelayUrl(42 as never)).toThrow(message)
   expect(() => Reflect.apply(endpoint.setRelayUrl, endpoint, [])).toThrow(message)
@@ -553,9 +595,9 @@ test("setRelayUrl(null) drops the relay", async () => {
   expect(parseTicket(await endpoint.ticket()).relayUrl).toBe(null)
   await endpoint.setRelayUrl(null)
   expect(endpoint.relays()).toEqual([])
-  await expect(endpoint.setRelayUrl(relay.url.replace(/\/\/[^@]*@/, `//${TOKEN_B}@`))).rejects.toThrow(
-    `Relay ${bare}: the URL carries another token than this endpoint uses for it`,
-  )
+  await expect(
+    endpoint.setRelayUrl(relay.url.replace(/\/\/[^@]*@/, `//${TOKEN_B}@`)),
+  ).rejects.toThrow(`Relay ${bare}: the URL carries another token than this endpoint uses for it`)
   await endpoint.setRelayUrl(relay.url)
   expect(parseTicket(await endpoint.ticket()).relayUrl).toBe(relay.url)
   let relayOnly = await Endpoint.create({ relayUrl: relay.url, paths: "relay" })
@@ -579,12 +621,17 @@ test("ticket without the relay is direct-only, and refused on a relay-only endpo
   // more than addresses: "all" writes, and no IPv6.
   let all = parseTicket(await endpoint.ticket({ relay: false, addresses: "all" })).addresses
   expect(parts.addresses.every((addr) => all.includes(addr) && !addr.startsWith("["))).toBe(true)
-  expect(() => endpoint.ticket({ addresses: "lan" as "all" })).toThrow('addresses must be "auto" or "all", not "lan"')
+  expect(() => endpoint.ticket({ addresses: "lan" as "all" })).toThrow(
+    'addresses must be "auto" or "all", not "lan"',
+  )
   expect(endpoint.relayStatus()?.connected).toBe(false)
   expect(endpoint.relays()).toEqual([{ url: "http://127.0.0.1:1/", configured: true, home: false }])
   await endpoint.close()
-  let relayOnlyEndpoint = await Endpoint.create({ relayUrl: `http://${TOKEN_A}@127.0.0.1:1/`, paths: "relay" })
-  await expect(relayOnlyEndpoint.ticket({ relay: false })).rejects.toThrow("paths \"relay\"")
+  let relayOnlyEndpoint = await Endpoint.create({
+    relayUrl: `http://${TOKEN_A}@127.0.0.1:1/`,
+    paths: "relay",
+  })
+  await expect(relayOnlyEndpoint.ticket({ relay: false })).rejects.toThrow('paths "relay"')
   await relayOnlyEndpoint.close()
 })
 
@@ -600,7 +647,11 @@ const SHORT_FIRST_STREAM_MS = 300
 
 // Answer every stream on `protocol` with "pong" after its first chunk, and
 // hand that chunk to `seen`. Resolves when the endpoint closes.
-async function answer(endpoint: Endpoint, protocol: string, seen: (first: string) => void = () => {}) {
+async function answer(
+  endpoint: Endpoint,
+  protocol: string,
+  seen: (first: string) => void = () => {},
+) {
   for await (let s of endpoint.accept(protocol)) {
     let reader = s.readable.getReader()
     seen(new TextDecoder().decode((await reader.read()).value))
@@ -638,9 +689,14 @@ test("two loops on one protocol share its streams", async () => {
   let cli = await Endpoint.create()
   let first: string[] = []
   let second: string[] = []
-  let loops = [answer(srv, PROTOCOL_A, (m) => first.push(m)), answer(srv, PROTOCOL_A, (m) => second.push(m))]
+  let loops = [
+    answer(srv, PROTOCOL_A, (m) => first.push(m)),
+    answer(srv, PROTOCOL_A, (m) => second.push(m)),
+  ]
   let ticket = await srv.ticket({ addresses: "all" })
-  let dials = Array.from({ length: SHARED_DIALS }, (_, i) => ask(cli, ticket, PROTOCOL_A, `dial-${i}`))
+  let dials = Array.from({ length: SHARED_DIALS }, (_, i) =>
+    ask(cli, ticket, PROTOCOL_A, `dial-${i}`),
+  )
   expect(await Promise.all(dials)).toEqual(Array(SHARED_DIALS).fill("pong"))
   let all = [...first, ...second]
   expect(all.length).toBe(SHARED_DIALS)
@@ -662,15 +718,19 @@ test("accept throws for a protocol the endpoint was not created with", async () 
 test("serve over p2p and an accept loop share an endpoint", async () => {
   let srv = await Endpoint.create({ protocols: [PROTOCOL_HTTP, PROTOCOL_A] })
   let cli = await Endpoint.create()
-  let server = serve({ port: 0, fetch: () => "up", p2p: { endpoint: srv, protocol: PROTOCOL_HTTP } })
+  let server = serve({
+    port: 0,
+    fetch: () => "up",
+    p2p: { endpoint: srv, protocol: PROTOCOL_HTTP },
+  })
   let loop = answer(srv, PROTOCOL_A)
   let ticket = await srv.ticket({ addresses: "all" })
   let request = "GET / HTTP/1.1\r\nHost: p2p\r\nConnection: close\r\n\r\n"
   expect(await ask(cli, ticket, PROTOCOL_HTTP, request)).toContain("up")
   expect(await ask(cli, ticket, PROTOCOL_A, "ping")).toBe("pong")
-  expect(() => serve({ port: 0, fetch: () => "up", p2p: { endpoint: srv, protocol: PROTOCOL_NONE } })).toThrow(
-    "protocols",
-  )
+  expect(() =>
+    serve({ port: 0, fetch: () => "up", p2p: { endpoint: srv, protocol: PROTOCOL_NONE } }),
+  ).toThrow("protocols")
   server.close()
   await srv.close()
   await loop
@@ -678,10 +738,15 @@ test("serve over p2p and an accept loop share an endpoint", async () => {
 })
 
 test("a dial that opens no stream is closed with a reason the dialer reads", async () => {
-  let srv = await Endpoint.create({ protocols: [PROTOCOL_A], firstStreamTimeoutMs: SHORT_FIRST_STREAM_MS })
+  let srv = await Endpoint.create({
+    protocols: [PROTOCOL_A],
+    firstStreamTimeoutMs: SHORT_FIRST_STREAM_MS,
+  })
   let cli = await Endpoint.create()
   let silent = await cli.connect(await srv.ticket({ addresses: "all" }), PROTOCOL_A)
-  await expect(silent.readable.getReader().read()).rejects.toThrow("closed by peer: No stream opened")
+  await expect(silent.readable.getReader().read()).rejects.toThrow(
+    "closed by peer: No stream opened",
+  )
   await srv.close()
   await cli.close()
 })
@@ -690,7 +755,9 @@ test("an invalid firstStreamTimeoutMs throws", () => {
   expect(() => Endpoint.create({ firstStreamTimeoutMs: -1 })).toThrow("firstStreamTimeoutMs")
   expect(() => Endpoint.create({ firstStreamTimeoutMs: Infinity })).toThrow("firstStreamTimeoutMs")
   expect(() => Endpoint.create({ firstStreamTimeoutMs: NaN })).toThrow("firstStreamTimeoutMs")
-  expect(() => Endpoint.create({ firstStreamTimeoutMs: 1e30 })).toThrow("firstStreamTimeoutMs is too large")
+  expect(() => Endpoint.create({ firstStreamTimeoutMs: 1e30 })).toThrow(
+    "firstStreamTimeoutMs is too large",
+  )
   expect(() => Endpoint.create({ firstStreamTimeoutMs: "10" as never })).toThrow("(string given)")
   expect(() => Endpoint.create({ firstStreamTimeoutMs: {} as never })).toThrow("(object given)")
 })

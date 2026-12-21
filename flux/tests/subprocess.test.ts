@@ -9,7 +9,7 @@ if (platform !== "win32") {
     let child = command("cat").spawn()
     expect(child.stdin instanceof WritableStream).toBe(true)
     // The pipe closes stdin at the body's end, so cat sees EOF and exits.
-    await new Response("piped through cat").body.pipeTo(child.stdin)
+    await new Response("piped through cat").body!.pipeTo(child.stdin)
     expect(await new Response(child.stdout).text()).toBe("piped through cat")
     expect((await child.status()).success).toBe(true)
   })

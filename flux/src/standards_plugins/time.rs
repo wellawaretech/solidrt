@@ -1,4 +1,5 @@
-use rquickjs::{function::MutFn, Ctx, Exception, Function, JsLifetime, Object, Persistent, Value};
+use rquickjs::function::{MutFn, Rest, This};
+use rquickjs::{CatchResultExt, Coerced, Ctx, Exception, FromJs, Function, JsLifetime, Object, Persistent, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -7,9 +8,11 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::logger::report_uncaught;
+use crate::engine::EngineExec;
+use crate::logger::{report_uncaught, report_uncaught_value};
 use crate::pending::{Hold, PendingOps};
-use crate::plugins::marshal::OptArg;
+use crate::plugins::js_source::{self, include_source, JsSource};
+use crate::plugins::marshal::{define_field, OptArg};
 
 // ----- Virtual time: embedder-driven timers -----
 
@@ -37,10 +40,10 @@ struct VirtualState {
   // Firing order: (deadline ms bits, registration seq). Deadlines never go
   // negative, so the f64 bit pattern orders like the number.
   queue: RefCell<BTreeMap<(u64, u64), VirtualEntry>>,
-  // id -> callback and the timer's standing hold on the engine.
-  // Cancellation removes the callback and leaves the queue entry stale
-  // (lazy deletion); advance() skips ids with no callback.
-  callbacks: RefCell<HashMap<u32, (Persistent<Function<'static>>, Hold)>>,
+  // id -> callback and the timer's standing hold on the engine (none for
+  // an unheld timer). Cancellation removes the callback and leaves the
+  // queue entry stale (lazy deletion); advance() skips ids with no callback.
+  callbacks: RefCell<HashMap<TimerKey, VirtualCallback>>,
   // Optional fresh reading of the same timeline the advances report,
   // sampled at schedule time (see set_virtual_now_source). Without one,
   // deadlines anchor to the last advance's reading, which is up to one
@@ -50,21 +53,43 @@ struct VirtualState {
   now_source: RefCell<Option<Box<dyn Fn() -> f64>>>,
 }
 
+// A virtual timer's callback and its standing hold, if it takes one.
+type VirtualCallback = (Persistent<Function<'static>>, Option<Hold>);
+
+/// A timer in the virtual queue: one the app holds an id of, or an unheld
+/// one (`Timers::set_timeout_unheld`), whose ids are a space of their own
+/// that `clearTimeout` and friends never reach.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TimerKey {
+  Public(u32),
+  Unheld(u32),
+}
+
 struct VirtualEntry {
-  id: u32,
+  id: TimerKey,
   // Some(period): re-arm after firing (setInterval).
   period_ms: Option<f64>,
 }
 
 impl VirtualTime {
-  fn insert(&self, deadline_ms: f64, id: u32, period_ms: Option<f64>) {
+  fn insert(&self, deadline_ms: f64, id: TimerKey, period_ms: Option<f64>) {
     let seq = self.0.seq.get();
     self.0.seq.set(seq + 1);
     self.0.queue.borrow_mut().insert((deadline_ms.max(0.0).to_bits(), seq), VirtualEntry { id, period_ms });
   }
 
-  fn schedule<'js>(&self, ctx: &Ctx<'js>, cb: Function<'js>, id: u32, delay_ms: f64, period_ms: Option<f64>) {
-    let hold = PendingOps::of(ctx).standing(if period_ms.is_some() { "interval" } else { "timer" });
+  /// `hold` is the timer's standing hold on the engine, released when it
+  /// fires or is cancelled; None for a timer that does not keep the engine
+  /// alive (`Timers::set_timeout_unheld`).
+  fn schedule<'js>(
+    &self,
+    ctx: &Ctx<'js>,
+    cb: Function<'js>,
+    id: TimerKey,
+    delay_ms: f64,
+    period_ms: Option<f64>,
+    hold: Option<Hold>,
+  ) {
     self.0.callbacks.borrow_mut().insert(id, (Persistent::save(ctx, cb), hold));
     // Deadline base: the fresh reading when a source is installed (never
     // behind the advance timeline - max keeps a lagging source from
@@ -77,7 +102,7 @@ impl VirtualTime {
   }
 
   /// Remove a live timer; false when the id is unknown or already fired.
-  fn cancel(&self, id: u32) -> bool {
+  fn cancel(&self, id: TimerKey) -> bool {
     self.0.callbacks.borrow_mut().remove(&id).is_some()
   }
 
@@ -202,6 +227,11 @@ pub fn advance_virtual_time(ctx: &Ctx<'_>, now_ms: f64) {
 // first.
 type ActiveMap = Rc<RefCell<HashMap<u32, (oneshot::Sender<()>, Hold)>>>;
 
+// id -> the callback of a wall-clock timer that holds nothing and the
+// cancel signal of its sleep (see `Timers::set_timeout_unheld`).
+// Keyed by ids of their own (`Timers::next_unheld`), which no clear reaches.
+type UnheldMap = Rc<RefCell<HashMap<u32, (Persistent<Function<'static>>, oneshot::Sender<()>)>>>;
+
 // The scheduling state of a context, one id space for everything it hands
 // out (timers, immediates, idle callbacks): an id lives in exactly one
 // store, so a cancel can try each in turn. In context userdata so the frame
@@ -215,8 +245,14 @@ type ActiveMap = Rc<RefCell<HashMap<u32, (oneshot::Sender<()>, Hold)>>>;
 pub(crate) struct Timers {
   #[qjs(skip_trace)]
   next_id: Rc<Cell<u32>>,
+  // The id space of the unheld timers, apart from the one the app's ids
+  // come from: a clear of an app's id never matches an unheld timer.
+  #[qjs(skip_trace)]
+  next_unheld: Rc<Cell<u32>>,
   #[qjs(skip_trace)]
   active: ActiveMap,
+  #[qjs(skip_trace)]
+  unheld: UnheldMap,
   #[qjs(skip_trace)]
   idle: Rc<RefCell<IdleQueue>>,
   #[qjs(skip_trace)]
@@ -227,7 +263,9 @@ impl Timers {
   pub fn new(ctx: &Ctx<'_>) -> Self {
     Self {
       next_id: Rc::new(Cell::new(1)),
+      next_unheld: Rc::new(Cell::new(1)),
       active: Rc::new(RefCell::new(HashMap::new())),
+      unheld: Rc::new(RefCell::new(HashMap::new())),
       idle: Rc::new(RefCell::new(IdleQueue::default())),
       pending: PendingOps::of(ctx),
     }
@@ -236,6 +274,12 @@ impl Timers {
   fn alloc_id(&self) -> u32 {
     let id = self.next_id.get();
     self.next_id.set(id + 1);
+    id
+  }
+
+  fn alloc_unheld_id(&self) -> u32 {
+    let id = self.next_unheld.get();
+    self.next_unheld.set(id.wrapping_add(1));
     id
   }
 
@@ -248,7 +292,7 @@ impl Timers {
     // allocated from the same counter either way, so an id lives in exactly
     // one of the two stores.
     if let Some(vt) = ctx.userdata::<VirtualTime>() {
-      if vt.clone().cancel(id) {
+      if vt.clone().cancel(TimerKey::Public(id)) {
         return;
       }
     }
@@ -262,7 +306,7 @@ impl Timers {
   fn set_timeout<'js>(&self, ctx: &Ctx<'js>, cb: Function<'js>, ms: u64) -> u32 {
     let id = self.alloc_id();
     if let Some(vt) = ctx.userdata::<VirtualTime>() {
-      vt.clone().schedule(ctx, cb, id, ms as f64, None);
+      vt.clone().schedule(ctx, cb, TimerKey::Public(id), ms as f64, None, Some(self.pending.standing("timer")));
       return id;
     }
     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
@@ -280,6 +324,40 @@ impl Timers {
       }
     });
     id
+  }
+
+  /// `set_timeout` without the standing hold: the timer fires if the engine
+  /// is still running when it is due, and never keeps it running
+  /// (`AbortSignal.timeout`: the work a timeout bounds holds the engine, the
+  /// timeout does not). On the virtual timeline it is a timer without a
+  /// hold. On the wall clock the sleep is a native task outside the engine's
+  /// spawner, which the engine loop would wait for as it waits for every
+  /// task there, and the fire comes back through the engine's exec queue;
+  /// the callback waits in this context's userdata, dropped with it.
+  /// Nothing cancels it: its id is of a space no clear reaches.
+  pub(crate) fn set_timeout_unheld<'js>(&self, ctx: &Ctx<'js>, cb: Function<'js>, ms: u64) -> rquickjs::Result<()> {
+    if let Some(vt) = ctx.userdata::<VirtualTime>() {
+      let id = self.alloc_unheld_id();
+      vt.clone().schedule(ctx, cb, TimerKey::Unheld(id), ms as f64, None, None);
+      return Ok(());
+    }
+    let Some(exec) = ctx.userdata::<EngineExec>().map(|exec| exec.0.clone()) else {
+      return Err(Exception::throw_message(ctx, "timers: this context has no engine loop to fire an unheld timer on"));
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+      return Err(Exception::throw_message(ctx, "timers: no async runtime to sleep on"));
+    };
+    let id = self.alloc_unheld_id();
+    let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
+    self.unheld.borrow_mut().insert(id, (Persistent::save(ctx, cb), cancel_tx));
+    runtime.spawn(async move {
+      tokio::select! {
+          _ = tokio::time::sleep(Duration::from_millis(ms)) => exec.exec(move |ctx| fire_unheld(&ctx, id)),
+          // The context (and with it the sender) is gone.
+          _ = cancel_rx => {}
+      }
+    });
+    Ok(())
   }
 
   // Run `cb` on the next turn of the engine loop: after the current task
@@ -315,27 +393,57 @@ impl Timers {
     let id = self.alloc_id();
     if let Some(vt) = ctx.userdata::<VirtualTime>() {
       // First fire after one period, like the tokio path's skipped first tick.
-      vt.clone().schedule(ctx, cb, id, ms as f64, Some(ms as f64));
+      vt.clone().schedule(
+        ctx,
+        cb,
+        TimerKey::Public(id),
+        ms as f64,
+        Some(ms as f64),
+        Some(self.pending.standing("interval")),
+      );
       return id;
     }
     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
     self.active.borrow_mut().insert(id, (cancel_tx, self.pending.standing("interval")));
     ctx.spawn(async move {
-      let mut interval = tokio::time::interval(Duration::from_millis(ms));
+      let mut interval = tokio::time::interval(Duration::from_millis(ms.max(MIN_INTERVAL_MS)));
+      // Missed periods collapse (the next tick is a period after the late
+      // one), as in HTML and on the frame clock, instead of a burst of calls.
+      interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
       interval.tick().await; // skip immediate first tick
-      tokio::select! {
-          _ = async {
-              loop {
-                  interval.tick().await;
-                  if let Err(e) = cb.call::<(), ()>(()) {
-                    report_uncaught(cb.ctx(), e, "setInterval callback");
-                  }
-              }
-          } => {}
-          _ = cancel_rx => {}
+      tokio::pin!(cancel_rx);
+      loop {
+        // The cancel is looked at before every tick: a callback that clears
+        // its own interval while ticks are due at once (missed periods
+        // collapse into a burst) is not called again.
+        tokio::select! {
+            biased;
+            _ = &mut cancel_rx => break,
+            _ = interval.tick() => {}
+        }
+        if let Err(e) = cb.call::<(), ()>(()) {
+          report_uncaught(cb.ctx(), e, "setInterval callback");
+        }
       }
     });
     id
+  }
+}
+
+// An unheld wall-clock timer came due (`Timers::set_timeout_unheld`): run
+// its callback.
+fn fire_unheld(ctx: &Ctx<'_>, id: u32) {
+  let Some(timers) = ctx.userdata::<Timers>().map(|timers| timers.clone()) else {
+    return;
+  };
+  let Some((callback, _cancel)) = timers.unheld.borrow_mut().remove(&id) else {
+    return;
+  };
+  let Ok(cb) = callback.restore(ctx) else {
+    return;
+  };
+  if let Err(e) = cb.call::<(), ()>(()) {
+    report_uncaught(ctx, e, "unheld timeout callback");
   }
 }
 
@@ -372,10 +480,10 @@ struct IdleQueue {
 // the period's end, `didTimeout` says the timeout ran it instead.
 fn idle_deadline<'js>(ctx: Ctx<'js>, until: Instant, did_timeout: bool) -> rquickjs::Result<Object<'js>> {
   let deadline = Object::new(ctx.clone())?;
-  deadline.set("didTimeout", did_timeout)?;
+  define_field(&deadline, "didTimeout", did_timeout)?;
   let time_remaining =
     Function::new(ctx, move || until.saturating_duration_since(Instant::now()).as_secs_f64() * 1000.0)?;
-  deadline.set("timeRemaining", time_remaining)?;
+  define_field(&deadline, "timeRemaining", time_remaining)?;
   Ok(deadline)
 }
 
@@ -507,34 +615,40 @@ pub fn run_idle_period(ctx: &Ctx<'_>, until: Option<Instant>) {
   }
 }
 
-// The engine's native queueMicrotask, stashed in context userdata by
-// init_timers before the global is overwritten with the flux wrapper.
-// (Userdata rather than a closure capture: rquickjs callback params are
-// higher-ranked over 'js, so a captured Function can't unify with them.)
-#[derive(JsLifetime)]
-struct NativeQueueMicrotask<'js>(Function<'js>);
+// queueMicrotask: one JS wrapper over the engine's own (microtask.js),
+// built once per context, so a call allocates no native function. A throw
+// in the callback is reported here, labelled as the callback's.
+const MICROTASK_SOURCE: JsSource = include_source!("microtask");
 
-// Schedule a callback as a microtask by delegating to the engine's native
-// queueMicrotask: one job record, no promise machinery. This is the reactive
-// scheduler's per-flush path, so the enqueue cost matters. The callback is
-// wrapped so a throw is reported as an uncaught error, matching the behavior
-// of setTimeout/setInterval rather than falling into rquickjs's raw job-error
-// fallback.
-fn schedule_microtask<'js>(cb: Function<'js>) -> rquickjs::Result<()> {
-  let ctx = cb.ctx().clone();
-  let Some(native) = ctx.userdata::<NativeQueueMicrotask>() else {
-    return Err(Exception::throw_message(&ctx, "queueMicrotask: timers not initialized"));
-  };
-  let wrapper = Function::new(
-    ctx.clone(),
-    MutFn::from(move || {
-      if let Err(e) = cb.call::<(), ()>(()) {
-        report_uncaught(cb.ctx(), e, "queueMicrotask callback");
-      }
-    }),
-  )?;
-  native.0.call::<_, ()>((wrapper,))
+/// `report(error)` for microtask.js: a callback's throw nobody caught.
+fn report_microtask_error<'js>(ctx: Ctx<'js>, error: Value<'js>) {
+  report_uncaught_value(&ctx, error, "queueMicrotask callback");
 }
+
+/// The callback a timer fires: `cb` itself when no extra arguments were
+/// given, else `cb` with them bound once (`setTimeout(handler, timeout,
+/// ...arguments)`), so the wall-clock and the virtual-time paths call it
+/// the same way.
+fn with_arguments<'js>(cb: Function<'js>, args: Rest<Value<'js>>) -> rquickjs::Result<Function<'js>> {
+  if args.0.is_empty() {
+    return Ok(cb);
+  }
+  let ctx = cb.ctx().clone();
+  let Some(bind) = ctx.userdata::<BindIntrinsic>().map(|bind| bind.0.clone()) else {
+    return Err(Exception::throw_message(&ctx, "timers: not initialized"));
+  };
+  let bind = bind.restore(&ctx)?;
+  let mut bound = Vec::with_capacity(args.0.len() + 1);
+  bound.push(Value::new_undefined(cb.ctx().clone()));
+  bound.extend(args.0);
+  bind.call((This(cb), Rest(bound)))
+}
+
+/// `Function.prototype.bind` as it was before app code ran, in context
+/// userdata: what `with_arguments` binds with, whatever `bind` the callback
+/// or the app defines.
+#[derive(Clone, JsLifetime)]
+struct BindIntrinsic(#[qjs(skip_trace)] Persistent<Function<'static>>);
 
 // Extract a timer id from clearTimeout/clearInterval's argument. Node and the
 // browser ignore anything that isn't a live id - a missing argument, undefined,
@@ -554,30 +668,80 @@ fn timer_id(arg: OptArg<Value<'_>>) -> Option<u32> {
 
 // The `timeout` of requestIdleCallback's options: a positive finite number
 // of ms arms the timeout, anything else (no options, no timeout, 0) does not.
-fn idle_timeout_ms(opts: OptArg<Value<'_>>) -> Option<u64> {
-  let timeout: f64 = opts.0?.into_object()?.get::<_, Option<f64>>("timeout").ok()??;
-  (timeout.is_finite() && timeout > 0.0).then(|| timeout as u64)
+// Its member is converted as Web IDL converts an `unsigned long`
+// (ToNumber, which throws only for a Symbol or a BigInt).
+fn idle_timeout_ms<'js>(opts: OptArg<Value<'js>>) -> rquickjs::Result<Option<u64>> {
+  let Some(options) = opts.0.and_then(|o| o.into_object()) else { return Ok(None) };
+  let timeout: Value<'js> = options.get("timeout")?;
+  if timeout.is_undefined() {
+    return Ok(None);
+  }
+  let timeout = Coerced::<f64>::from_js(options.ctx(), timeout)?.0;
+  Ok((timeout.is_finite() && timeout > 0.0).then_some(timeout as u64))
 }
 
-// The delay argument as the web reads it: omitted, undefined or null is 0
-// (the next frame), a negative or NaN value is 0, a fraction truncates.
-fn delay_ms(ms: OptArg<f64>) -> u64 {
-  ms.0.filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0) as u64
+/// Web IDL's `long` wraps a number modulo 2^32 into the signed range.
+const LONG_MODULUS: f64 = 4_294_967_296.0;
+/// The first number past the top of a `long`.
+const LONG_LIMIT: f64 = 2_147_483_648.0;
+
+// The delay argument as HTML reads it, a Web IDL `long`: through ToNumber
+// (so "10" is 10, and only a Symbol or a BigInt throws), NaN and the
+// infinities as 0, truncated, wrapped into the signed 32-bit range; omitted,
+// undefined, null or negative is 0 (the next frame). So a delay is at most
+// 2^31 - 1 ms, and 2^31 wraps to a negative, 0, as in the browsers.
+fn delay_ms(ms: OptArg<Coerced<f64>>) -> u64 {
+  let n = ms.0.map(|v| v.0).unwrap_or(0.0);
+  let n = if n.is_finite() { n.trunc().rem_euclid(LONG_MODULUS) } else { 0.0 };
+  let n = if n >= LONG_LIMIT { n - LONG_MODULUS } else { n };
+  n.max(0.0) as u64
+}
+
+/// The shortest period of a wall-clock interval: a period of 0 (`setInterval(fn)`,
+/// `setInterval(fn, NaN)`) runs once a millisecond, not in a busy loop (tokio
+/// refuses a zero period). The browsers clamp nested intervals to 4 ms; 1 ms
+/// keeps the timing an app asked for as close as the clock allows.
+const MIN_INTERVAL_MS: u64 = 1;
+
+/// `setTimeout(handler, timeout, ...arguments)`.
+fn set_timeout_global<'js>(
+  cb: Function<'js>,
+  ms: OptArg<Coerced<f64>>,
+  args: Rest<Value<'js>>,
+) -> rquickjs::Result<u32> {
+  let ctx = cb.ctx().clone();
+  let cb = with_arguments(cb, args)?;
+  let timers = ctx.userdata::<Timers>().expect("timers installed");
+  Ok(timers.set_timeout(&ctx, cb, delay_ms(ms)))
+}
+
+/// `setInterval(handler, timeout, ...arguments)`.
+fn set_interval_global<'js>(
+  cb: Function<'js>,
+  ms: OptArg<Coerced<f64>>,
+  args: Rest<Value<'js>>,
+) -> rquickjs::Result<u32> {
+  let ctx = cb.ctx().clone();
+  let cb = with_arguments(cb, args)?;
+  let timers = ctx.userdata::<Timers>().expect("timers installed");
+  Ok(timers.set_interval(&ctx, cb, delay_ms(ms)))
+}
+
+/// `setImmediate(handler, ...arguments)`.
+fn set_immediate_global<'js>(cb: Function<'js>, args: Rest<Value<'js>>) -> rquickjs::Result<u32> {
+  let ctx = cb.ctx().clone();
+  let cb = with_arguments(cb, args)?;
+  let timers = ctx.userdata::<Timers>().expect("timers installed");
+  Ok(timers.set_immediate(&ctx, cb))
 }
 
 fn init_timers(ctx: &Ctx<'_>) {
+  let bind: Function = ctx.eval("Function.prototype.bind").expect("Function.prototype.bind");
+  ctx.store_userdata(BindIntrinsic(Persistent::save(ctx, bind))).expect("store the bind intrinsic");
   ctx.store_userdata(Timers::new(ctx)).expect("store timers");
   let globals = ctx.globals();
 
-  let set_timeout = Function::new(
-    ctx.clone(),
-    MutFn::from(|cb: Function<'_>, ms: OptArg<f64>| -> u32 {
-      let ctx = cb.ctx().clone();
-      let timers = ctx.userdata::<Timers>().expect("timers installed");
-      timers.set_timeout(&ctx, cb, delay_ms(ms))
-    }),
-  )
-  .unwrap();
+  let set_timeout = Function::new(ctx.clone(), set_timeout_global).expect("the setTimeout function");
 
   let clear_timeout = Function::new(
     ctx.clone(),
@@ -587,17 +751,9 @@ fn init_timers(ctx: &Ctx<'_>) {
       }
     }),
   )
-  .unwrap();
+  .expect("the clearTimeout function");
 
-  let set_interval = Function::new(
-    ctx.clone(),
-    MutFn::from(|cb: Function<'_>, ms: OptArg<f64>| -> u32 {
-      let ctx = cb.ctx().clone();
-      let timers = ctx.userdata::<Timers>().expect("timers installed");
-      timers.set_interval(&ctx, cb, delay_ms(ms))
-    }),
-  )
-  .unwrap();
+  let set_interval = Function::new(ctx.clone(), set_interval_global).expect("the setInterval function");
 
   let clear_interval = Function::new(
     ctx.clone(),
@@ -607,17 +763,9 @@ fn init_timers(ctx: &Ctx<'_>) {
       }
     }),
   )
-  .unwrap();
+  .expect("the clearInterval function");
 
-  let set_immediate = Function::new(
-    ctx.clone(),
-    MutFn::from(|cb: Function<'_>| -> u32 {
-      let ctx = cb.ctx().clone();
-      let timers = ctx.userdata::<Timers>().expect("timers installed");
-      timers.set_immediate(&ctx, cb)
-    }),
-  )
-  .unwrap();
+  let set_immediate = Function::new(ctx.clone(), set_immediate_global).expect("the setImmediate function");
 
   // clearImmediate: the one cancel serves every id the context hands out.
   let clear_immediate = Function::new(
@@ -628,17 +776,18 @@ fn init_timers(ctx: &Ctx<'_>) {
       }
     }),
   )
-  .unwrap();
+  .expect("the clearImmediate function");
 
   let request_idle_callback = Function::new(
     ctx.clone(),
     MutFn::from(|cb: Function<'_>, opts: OptArg<Value<'_>>| -> rquickjs::Result<u32> {
       let ctx = cb.ctx().clone();
       let timers = ctx.userdata::<Timers>().expect("timers installed");
-      timers.request_idle_callback(&ctx, cb, idle_timeout_ms(opts))
+      let timeout = idle_timeout_ms(opts)?;
+      timers.request_idle_callback(&ctx, cb, timeout)
     }),
   )
-  .unwrap();
+  .expect("the requestIdleCallback function");
 
   let cancel_idle_callback = Function::new(
     ctx.clone(),
@@ -648,23 +797,28 @@ fn init_timers(ctx: &Ctx<'_>) {
       }
     }),
   )
-  .unwrap();
+  .expect("the cancelIdleCallback function");
 
-  // Stash the engine's native queueMicrotask before the global is overwritten
-  // below - reading it afterwards would recurse into our wrapper.
-  let native_queue: Function = globals.get("queueMicrotask").expect("engine queueMicrotask");
-  ctx.store_userdata(NativeQueueMicrotask(native_queue)).expect("store native queueMicrotask");
-  let queue_microtask = Function::new(ctx.clone(), MutFn::from(|cb: Function<'_>| schedule_microtask(cb))).unwrap();
+  // Built over the engine's own queueMicrotask, read before the global is
+  // replaced below.
+  let deps = Object::new(ctx.clone()).expect("microtask deps");
+  let native: Function = globals.get("queueMicrotask").expect("engine queueMicrotask");
+  define_field(&deps, "native", native).expect("microtask deps native");
+  define_field(&deps, "report", Function::new(ctx.clone(), report_microtask_error)).expect("microtask deps report");
+  let exports = js_source::build(ctx, &MICROTASK_SOURCE, (deps,)).catch(ctx).expect("build microtask.js");
+  let queue_microtask = js_source::export(ctx, &exports, "queueMicrotask").catch(ctx).expect("queueMicrotask");
 
-  globals.set("setTimeout", set_timeout).unwrap();
-  globals.set("clearTimeout", clear_timeout).unwrap();
-  globals.set("setInterval", set_interval).unwrap();
-  globals.set("clearInterval", clear_interval).unwrap();
-  globals.set("setImmediate", set_immediate).unwrap();
-  globals.set("clearImmediate", clear_immediate).unwrap();
-  globals.set("requestIdleCallback", request_idle_callback).unwrap();
-  globals.set("cancelIdleCallback", cancel_idle_callback).unwrap();
-  globals.set("queueMicrotask", queue_microtask).unwrap();
+  globals.set("setTimeout", set_timeout).expect("set setTimeout");
+  globals.set("clearTimeout", clear_timeout).expect("set clearTimeout");
+  globals.set("setInterval", set_interval).expect("set setInterval");
+  globals.set("clearInterval", clear_interval).expect("set clearInterval");
+  globals.set("setImmediate", set_immediate).expect("set setImmediate");
+  globals.set("clearImmediate", clear_immediate).expect("set clearImmediate");
+  globals.set("requestIdleCallback", request_idle_callback).expect("set requestIdleCallback");
+  globals.set("cancelIdleCallback", cancel_idle_callback).expect("set cancelIdleCallback");
+  // An operation on the global, enumerable as Web IDL defines one (the
+  // engine's own was not).
+  js_source::install_operation(ctx, "queueMicrotask", queue_microtask).expect("set queueMicrotask");
 }
 
 // ----- performance.now() -----
@@ -687,7 +841,9 @@ fn origin() -> &'static (Instant, f64) {
   })
 }
 
-fn perf_now() -> f64 {
+/// `performance.now()`: elapsed ms since the time origin, real time (not
+/// the frame timeline).
+pub(crate) fn perf_now() -> f64 {
   origin().0.elapsed().as_secs_f64() * 1000.0
 }
 
@@ -730,8 +886,8 @@ fn init_performance(ctx: &Ctx<'_>) {
   // on the process-wide origin.
   let performance = Object::new(ctx.clone()).expect("create performance object");
   let now = Function::new(ctx.clone(), perf_now).expect("create performance.now");
-  performance.set("now", now).expect("set performance.now");
-  performance.set("timeOrigin", origin().1).expect("set performance.timeOrigin");
+  define_field(&performance, "now", now).expect("set performance.now");
+  define_field(&performance, "timeOrigin", origin().1).expect("set performance.timeOrigin");
   ctx.globals().set("performance", performance).expect("set performance global");
 }
 

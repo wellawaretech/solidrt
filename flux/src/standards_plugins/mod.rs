@@ -1,13 +1,22 @@
 // Web-standard JS APIs (WHATWG / web platform): console, fetch, the Fetch
-// types (Headers / Request / Response / Body), TextEncoder/Decoder, the
+// types (Headers / Request / Response / Body), Blob / File / FormData,
+// TextEncoder/Decoder, the
 // streams (ReadableStream / WritableStream / TransformStream, the text
-// streams and the compression streams), timers, the WebSocket client,
+// streams and the compression streams), URL / URLSearchParams, timers, the
+// WebSocket client, Event / EventTarget and the event classes with
+// `reportError` and the global object as a target,
 // AbortController/AbortSignal, navigator (its languages and share).
-// Installed as globals. The
-// Fetch types are reused by the `flux:http` server in the sibling `modules`
-// layer.
+// Installed as globals. The surfaces that are short in JS are per-engine
+// sources (plugins/js_source.rs) beside their Rust file, each built over
+// webidl.js (Web IDL's binding: the shaping of an interface, the brand
+// check and the argument conversions): streams.js,
+// url.js, event_target.js, abort.js, blob.js, websocket.js, console.js over
+// inspect.js (the value printer the console, flux:test and the uncaught-value
+// log share), and microtask.js. The Fetch types are reused by the `flux:http` server in
+// the sibling `modules` layer.
 
 pub mod abort;
+pub mod blob;
 pub mod body;
 // Web standard by surface (see the placement rule in flux/CLAUDE.md),
 // ore-backed, and gui-gated: the clipboard needs the windowing platform's
@@ -17,10 +26,12 @@ pub mod clipboard;
 pub mod compression;
 pub mod console;
 pub mod crypto;
+pub mod event_target;
 #[cfg(feature = "http")]
 pub mod fetch;
 pub mod headers;
 pub mod http;
+pub mod inspect;
 pub mod navigator;
 pub mod random;
 pub mod request;
@@ -29,5 +40,7 @@ pub mod share;
 pub mod streams;
 pub mod text;
 pub mod time;
+pub mod url;
+pub mod webidl;
 #[cfg(feature = "http")]
 pub mod websocket;

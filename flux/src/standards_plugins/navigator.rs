@@ -6,6 +6,7 @@
 //! below, so neither is ever empty, as on the web. The gui seam adds
 //! `navigator.clipboard` (clipboard.rs).
 
+use crate::plugins::marshal::define_element;
 use rquickjs::object::Accessor;
 use rquickjs::{Array, Ctx, Function, Object};
 
@@ -24,7 +25,7 @@ pub fn init_navigator(ctx: &Ctx<'_>) {
 fn languages<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Array<'js>> {
   let languages = Array::new(ctx.clone())?;
   for (i, tag) in tags().into_iter().enumerate() {
-    languages.set(i, tag)?;
+    define_element(&languages, i, tag)?;
   }
   let object: Object = ctx.globals().get("Object")?;
   let freeze: Function = object.get("freeze")?;

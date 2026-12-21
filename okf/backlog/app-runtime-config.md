@@ -249,6 +249,42 @@ the validation item), 20 for the stack fix, 40 of TS, the tests and docs.
    Recommended; the alternative is an `engine` group that also takes
    `validation`.
 
+## Compile-time limits (added 2026-12-21)
+
+The maintainer's decision (2026-12-21, from the web-standards wave): the
+runtime's limits on outside input are configurable at compile time, the
+knob GUARDRAILS asks for beside each named default. Not start-only keys
+and not per-call options: a build that needs other limits sets them, and
+every engine of that build has them. Not decided yet: the mechanism
+(the custom runtime's crate, as the module features are chosen
+([[module-feature-flags]]), a build-time environment value read by a
+build script, or a config file of the project read by `sol pack` and the
+runtime build), and how a running engine reports the values in force.
+
+The limits to cover, as the wave left them (each a named constant today):
+
+| limit | default | where |
+|---|---|---|
+| whole-body read cap (`maxBytes` default) | 64 MiB | `forge::stream::BODY_READ_MAX_BYTES` |
+| form parts (`maxParts` default) | 1000 | `forge::multipart::FORM_DATA_MAX_PARTS` |
+| multipart part header, boundary length | 16 KiB, 70 | `forge::multipart::PART_HEADER_MAX_BYTES`, `BOUNDARY_MAX_LEN` |
+| in-memory copy of a self-overlapping or document blob | 64 MiB | `forge::fs::BLOB_COPY_MEMORY_MAX_BYTES` |
+| redirects followed | 20 | `forge::fetch::REDIRECT_MAX` |
+| concurrent fetches per host | 6 | flux `engine.rs` `FETCHES_PER_HOST` |
+| WebSocket message (incoming, and a Blob sent) | 64 MiB | `forge::websocket::MESSAGE_MAX_BYTES` |
+| WebSocket send queue | 256 MiB | `forge::websocket::SEND_BUFFER_MAX_BYTES` |
+| WebSocket connect and handshake | 10 s | `forge::websocket::CONNECT_TIMEOUT` |
+| WebSocket wait for the peer's close | 10 s | `forge::websocket::CLOSE_ANSWER_GRACE` |
+| WebSocket close flush stall, server stop flush | 3 s, 3 s | `forge::websocket::CLOSE_GRACE`, `STOP_FLUSH_MAX` |
+| WebSocket failure close frame | 1 s | `forge::websocket::FAIL_CLOSE_TIMEOUT` |
+| isolate error name, message, stack | 256 B, 64 KiB, 64 KiB | flux `forge_plugins/isolate.rs` |
+
+The per-call options that exist stay (`maxBytes` and `maxParts` on the
+body readers, `backpressureLimit`); a compile-time value changes their
+default. The socket's limits get no per-call option (the maintainer's
+decision): the earlier proposal `maxMessageBytes`, `maxBufferedBytes`,
+`timeoutMs` and `closeTimeoutMs` on `WebSocketOptions` is rejected.
+
 ## Neighbours
 
 [shared-config-constants](../done/shared-config-constants.md) collects the

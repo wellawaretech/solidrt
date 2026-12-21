@@ -25,7 +25,7 @@ use rquickjs::promise::Promised;
 use rquickjs::{Ctx, Function, Object};
 
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{with_in_flight, OptArg};
+use crate::plugins::marshal::{with_in_flight, JsArray, OptArg};
 use crate::plugins::value::Neutral;
 use forge::Value;
 
@@ -64,9 +64,9 @@ fn mdns_browse<'js>(
 fn mdns_services<'js>(
   ctx: Ctx<'js>,
   opts: OptArg<Object<'js>>,
-) -> rquickjs::Result<Promised<impl Future<Output = JsResult<Vec<String>>>>> {
+) -> rquickjs::Result<Promised<impl Future<Output = JsResult<JsArray<String>>>>> {
   let timeout_ms = opt_timeout(&opts)?;
-  Ok(with_in_flight(&ctx, "mdns query", async move { forge::mdns::services(timeout_ms).await }))
+  Ok(with_in_flight(&ctx, "mdns query", async move { forge::mdns::services(timeout_ms).await.map(JsArray) }))
 }
 
 // ---- module + helpers -------------------------------------------------------

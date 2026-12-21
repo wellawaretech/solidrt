@@ -2,8 +2,13 @@
 // TransformStream, plus TextDecoderStream and TextEncoderStream over the
 // TextDecoder/TextEncoder globals, and CompressionStream and
 // DecompressionStream over the native DeflateCodec (compression.rs) this
-// source takes. Evaluated once per context by streams.rs, which installs
-// what this source returns as globals. Plain JS on purpose: streams are
+// source takes in its deps, beside defineInspect (inspect.js), which gives
+// a class the method the console prints it by, and webidl, the exports of
+// webidl.js (`webIdl` shapes a class as Web IDL shapes an interface: its
+// members enumerable, its `Symbol.toStringTag`). A per-engine source
+// (plugins/js_source.rs), built once per context by streams.rs, which
+// installs what this source returns as globals and keeps its internals.
+// Plain JS on purpose: streams are
 // promise and queue plumbing, which is short here and miserable in rquickjs
 // (okf/done/web-streams.md).
 //
@@ -11,7 +16,9 @@
 // BYOB readers or byte streams, a chunk-count highWaterMark as the only
 // queuing strategy, no pipeTo options. One reader or writer at a time, as
 // on the web.
-(DeflateCodec) => {
+export default ({ DeflateCodec, defineInspect, webidl }) => {
+  let { isObject, webIdl, dictionary, brand, promised } = webidl
+
   // Chunks a stream queues ahead of its consumer before it stops pulling,
   // or ahead of its sink before a writer sees backpressure (the spec's
   // default count queuing strategy).
@@ -29,9 +36,34 @@
   const HIGH_SURROGATE_FIRST = 0xd800
   const HIGH_SURROGATE_LAST = 0xdbff
 
-  // The internal state of every stream, reader, writer and controller: the
-  // public objects carry no properties of their own, as on the web.
-  let internals = new WeakMap()
+  // The internal state of every stream, reader, writer and controller, with
+  // the class it belongs to as its kind: the public objects carry no
+  // properties of their own, as on the web.
+  let slots = new WeakMap()
+
+  // Give `object`, a new instance of the class `kind`, its state.
+  function setSlot(object, kind, state) {
+    slots.set(object, { kind, state })
+  }
+
+  // Whether `value` is an instance of the class `kind` by its state: the
+  // brand, which a prototype cannot fake.
+  function isKind(value, kind) {
+    return slots.get(value)?.kind === kind
+  }
+
+  // The state of `value` as a `kind`, after the brand check of its member
+  // `member` (webidl's `brand`): anything else is the "Illegal invocation"
+  // TypeError.
+  function slotOf(value, kind, member) {
+    brand(value, (candidate) => isKind(candidate, kind), `${kind.name}.${member}`)
+    return slots.get(value).state
+  }
+
+  // The state of an object this source made itself (a transform's sides).
+  function stateOf(object) {
+    return slots.get(object).state
+  }
 
   function noop() {}
 
@@ -72,7 +104,8 @@
 
   function highWaterMarkOf(strategy, fallback, api) {
     if (strategy === undefined || strategy === null) return fallback
-    if (strategy.size !== undefined) throw new RangeError(`${api}: a queuing strategy with a size function is not supported`)
+    if (strategy.size !== undefined)
+      throw new RangeError(`${api}: a queuing strategy with a size function is not supported`)
     let hwm = strategy.highWaterMark
     if (hwm === undefined) return fallback
     if (typeof hwm !== "number" || Number.isNaN(hwm) || hwm < 0) {
@@ -81,15 +114,13 @@
     return hwm
   }
 
-  function isObject(value) {
-    return (typeof value === "object" && value !== null) || typeof value === "function"
-  }
-
   // -- ReadableStream --
 
   // rs: { state, storedError, queue, reader, readRequests, closeRequested,
   //       started, pulling, pullAgain, highWaterMark, pull, cancel }
-  // `reader` is the active reader's internals, or null when unlocked.
+  // `reader` is the active reader's slots, or null when unlocked.
+  // `disturbed` is set by the first read or cancel, for good: what a body
+  // over the stream reads as used (`Response.bodyUsed`).
 
   function rsDesiredSize(rs) {
     if (rs.state === "errored") return null
@@ -126,12 +157,14 @@
     rs.state = "closed"
     let reader = rs.reader
     if (reader === null) return
-    for (let request of reader.readRequests.splice(0)) request.resolve({ value: undefined, done: true })
+    for (let request of reader.readRequests.splice(0))
+      request.resolve({ value: undefined, done: true })
     reader.closed.resolve()
   }
 
   function rsEnqueue(rs, chunk) {
-    if (rs.closeRequested || rs.state !== "readable") throw new TypeError("ReadableStream: the stream is not readable")
+    if (rs.closeRequested || rs.state !== "readable")
+      throw new TypeError("ReadableStream: the stream is not readable")
     let reader = rs.reader
     if (reader !== null && reader.readRequests.length > 0) {
       reader.readRequests.shift().resolve({ value: chunk, done: false })
@@ -142,7 +175,8 @@
   }
 
   function rsClose(rs) {
-    if (rs.closeRequested || rs.state !== "readable") throw new TypeError("ReadableStream: the stream is not readable")
+    if (rs.closeRequested || rs.state !== "readable")
+      throw new TypeError("ReadableStream: the stream is not readable")
     rs.closeRequested = true
     if (rs.queue.length === 0) rsFinishClose(rs)
   }
@@ -159,6 +193,7 @@
   }
 
   function rsRead(rs) {
+    rs.disturbed = true
     if (rs.state === "closed") return Promise.resolve({ value: undefined, done: true })
     if (rs.state === "errored") return Promise.reject(rs.storedError)
     if (rs.queue.length > 0) {
@@ -174,6 +209,7 @@
   }
 
   function rsCancel(rs, reason) {
+    rs.disturbed = true
     if (rs.state === "closed") return Promise.resolve()
     if (rs.state === "errored") return Promise.reject(rs.storedError)
     rs.queue = []
@@ -183,59 +219,71 @@
 
   class ReadableStreamDefaultController {
     constructor(rs) {
-      internals.set(this, rs)
+      setSlot(this, ReadableStreamDefaultController, rs)
     }
 
     get desiredSize() {
-      return rsDesiredSize(internals.get(this))
+      return rsDesiredSize(slotOf(this, ReadableStreamDefaultController, "desiredSize"))
     }
 
     enqueue(chunk) {
-      rsEnqueue(internals.get(this), chunk)
+      rsEnqueue(slotOf(this, ReadableStreamDefaultController, "enqueue"), chunk)
     }
 
     close() {
-      rsClose(internals.get(this))
+      rsClose(slotOf(this, ReadableStreamDefaultController, "close"))
     }
 
     error(e) {
-      rsError(internals.get(this), e)
+      rsError(slotOf(this, ReadableStreamDefaultController, "error"), e)
     }
   }
 
   class ReadableStreamDefaultReader {
     constructor(stream) {
-      let rs = internals.get(stream)
-      if (rs === undefined || !(stream instanceof ReadableStream)) {
+      if (!isKind(stream, ReadableStream)) {
         throw new TypeError("ReadableStreamDefaultReader: not a ReadableStream")
       }
+      let rs = stateOf(stream)
       if (rs.reader !== null) throw new TypeError("ReadableStream: the stream is locked")
       let reader = { rs, readRequests: [], closed: deferred() }
       handled(reader.closed.promise)
       if (rs.state === "closed") reader.closed.resolve()
       else if (rs.state === "errored") reader.closed.reject(rs.storedError)
       rs.reader = reader
-      internals.set(this, reader)
+      setSlot(this, ReadableStreamDefaultReader, reader)
     }
 
     get closed() {
-      return internals.get(this).closed.promise
+      return promised(() => {
+        return slotOf(this, ReadableStreamDefaultReader, "closed").closed.promise
+      })
     }
 
     read() {
-      let reader = internals.get(this)
-      if (reader.rs === null) return Promise.reject(new TypeError("ReadableStreamDefaultReader: the reader was released"))
-      return rsRead(reader.rs)
+      return promised(() => {
+        let reader = slotOf(this, ReadableStreamDefaultReader, "read")
+        if (reader.rs === null)
+          return Promise.reject(
+            new TypeError("ReadableStreamDefaultReader: the reader was released"),
+          )
+        return rsRead(reader.rs)
+      })
     }
 
     cancel(reason) {
-      let reader = internals.get(this)
-      if (reader.rs === null) return Promise.reject(new TypeError("ReadableStreamDefaultReader: the reader was released"))
-      return rsCancel(reader.rs, reason)
+      return promised(() => {
+        let reader = slotOf(this, ReadableStreamDefaultReader, "cancel")
+        if (reader.rs === null)
+          return Promise.reject(
+            new TypeError("ReadableStreamDefaultReader: the reader was released"),
+          )
+        return rsCancel(reader.rs, reason)
+      })
     }
 
     releaseLock() {
-      let reader = internals.get(this)
+      let reader = slotOf(this, ReadableStreamDefaultReader, "releaseLock")
       let rs = reader.rs
       if (rs === null) return
       let released = new TypeError("ReadableStreamDefaultReader: the reader was released")
@@ -248,9 +296,9 @@
 
   class ReadableStream {
     constructor(underlyingSource = {}, strategy = {}) {
-      if (underlyingSource === null) underlyingSource = {}
-      if (!isObject(underlyingSource)) throw new TypeError("ReadableStream: the underlying source must be an object")
-      if (underlyingSource.type !== undefined) throw new RangeError("ReadableStream: byte streams (type: \"bytes\") are not supported")
+      underlyingSource = dictionary(underlyingSource, "ReadableStream", "underlying source")
+      if (underlyingSource.type !== undefined)
+        throw new RangeError('ReadableStream: byte streams (type: "bytes") are not supported')
       let start = methodOf(underlyingSource, "start", "ReadableStream")
       let pull = methodOf(underlyingSource, "pull", "ReadableStream")
       let cancel = methodOf(underlyingSource, "cancel", "ReadableStream")
@@ -266,11 +314,12 @@
         highWaterMark: highWaterMarkOf(strategy, DEFAULT_HIGH_WATER_MARK, "ReadableStream"),
         pull: null,
         cancel: null,
+        disturbed: false,
       }
       let controller = new ReadableStreamDefaultController(rs)
       rs.pull = () => invoke(pull, underlyingSource, [controller])
       rs.cancel = (reason) => invoke(cancel, underlyingSource, [reason])
-      internals.set(this, rs)
+      setSlot(this, ReadableStream, rs)
       invoke(start, underlyingSource, [controller]).then(
         () => {
           rs.started = true
@@ -281,28 +330,34 @@
     }
 
     get locked() {
-      return internals.get(this).reader !== null
+      return slotOf(this, ReadableStream, "locked").reader !== null
     }
 
     getReader(options) {
+      slotOf(this, ReadableStream, "getReader")
       if (options !== undefined && options !== null && options.mode !== undefined) {
-        throw new TypeError("ReadableStream: BYOB readers (mode: \"byob\") are not supported")
+        throw new TypeError('ReadableStream: BYOB readers (mode: "byob") are not supported')
       }
       return new ReadableStreamDefaultReader(this)
     }
 
     cancel(reason) {
-      let rs = internals.get(this)
-      if (rs.reader !== null) return Promise.reject(new TypeError("ReadableStream: the stream is locked"))
-      return rsCancel(rs, reason)
+      return promised(() => {
+        let rs = slotOf(this, ReadableStream, "cancel")
+        if (rs.reader !== null)
+          return Promise.reject(new TypeError("ReadableStream: the stream is locked"))
+        return rsCancel(rs, reason)
+      })
     }
 
     // The async iterator: a reader for the iteration's lifetime, released
     // at the end; `break` (the iterator's `return`) cancels the stream
     // unless `preventCancel` says not to.
     values(options) {
+      slotOf(this, ReadableStream, "values")
       let reader = this.getReader()
-      let preventCancel = options !== undefined && options !== null && Boolean(options.preventCancel)
+      let preventCancel =
+        options !== undefined && options !== null && Boolean(options.preventCancel)
       let finished = false
       let iterator = {
         next() {
@@ -337,24 +392,36 @@
     }
 
     [Symbol.asyncIterator]() {
+      slotOf(this, ReadableStream, "[Symbol.asyncIterator]")
       return this.values()
     }
 
     pipeTo(destination, options) {
-      if (!(destination instanceof WritableStream)) throw new TypeError("pipeTo: the destination must be a WritableStream")
-      checkPipeOptions(options, "pipeTo")
-      if (this.locked) return Promise.reject(new TypeError("pipeTo: the stream is locked"))
-      if (destination.locked) return Promise.reject(new TypeError("pipeTo: the destination is locked"))
-      return pipe(this, destination)
+      return promised(() => {
+        slotOf(this, ReadableStream, "pipeTo")
+        if (!isKind(destination, WritableStream))
+          throw new TypeError("pipeTo: the destination must be a WritableStream")
+        checkPipeOptions(options, "pipeTo")
+        if (this.locked) return Promise.reject(new TypeError("pipeTo: the stream is locked"))
+        if (destination.locked)
+          return Promise.reject(new TypeError("pipeTo: the destination is locked"))
+        return pipe(this, destination)
+      })
     }
 
     pipeThrough(transform, options) {
-      if (!isObject(transform) || !(transform.readable instanceof ReadableStream) || !(transform.writable instanceof WritableStream)) {
+      slotOf(this, ReadableStream, "pipeThrough")
+      if (
+        !isObject(transform) ||
+        !isKind(transform.readable, ReadableStream) ||
+        !isKind(transform.writable, WritableStream)
+      ) {
         throw new TypeError("pipeThrough: the transform must be a { readable, writable } pair")
       }
       checkPipeOptions(options, "pipeThrough")
       if (this.locked) throw new TypeError("pipeThrough: the stream is locked")
-      if (transform.writable.locked) throw new TypeError("pipeThrough: the transform's writable side is locked")
+      if (transform.writable.locked)
+        throw new TypeError("pipeThrough: the transform's writable side is locked")
       handled(pipe(this, transform.writable))
       return transform.readable
     }
@@ -362,6 +429,7 @@
     // Two streams over this one: every chunk goes to both branches, the
     // source is cancelled once both branches are.
     tee() {
+      slotOf(this, ReadableStream, "tee")
       let reader = this.getReader()
       let reading = false
       let cancelled = [false, false]
@@ -388,7 +456,8 @@
       let cancel = (i) => (reason) => {
         cancelled[i] = true
         reasons[i] = reason
-        if (cancelled[0] && cancelled[1]) reader.cancel(reasons).then(sourceCancelled.resolve, sourceCancelled.reject)
+        if (cancelled[0] && cancelled[1])
+          reader.cancel(reasons).then(sourceCancelled.resolve, sourceCancelled.reject)
         return sourceCancelled.promise
       }
       let branches = [0, 1].map(
@@ -412,16 +481,20 @@
     // read, and cancelling the stream returns the iterator.
     static from(iterable) {
       let getAsync = isObject(iterable) ? iterable[Symbol.asyncIterator] : undefined
-      let getSync = isObject(iterable) || typeof iterable === "string" ? iterable[Symbol.iterator] : undefined
+      let getSync =
+        isObject(iterable) || typeof iterable === "string" ? iterable[Symbol.iterator] : undefined
       let async = typeof getAsync === "function"
-      if (!async && typeof getSync !== "function") throw new TypeError("ReadableStream.from: the argument is not iterable")
+      if (!async && typeof getSync !== "function")
+        throw new TypeError("ReadableStream.from: the argument is not iterable")
       let iterator = async ? getAsync.call(iterable) : getSync.call(iterable)
-      if (!isObject(iterator)) throw new TypeError("ReadableStream.from: the iterator is not an object")
+      if (!isObject(iterator))
+        throw new TypeError("ReadableStream.from: the iterator is not an object")
       return new ReadableStream(
         {
           async pull(controller) {
             let result = await iterator.next()
-            if (!isObject(result)) throw new TypeError("ReadableStream.from: the iterator result is not an object")
+            if (!isObject(result))
+              throw new TypeError("ReadableStream.from: the iterator result is not an object")
             if (result.done) controller.close()
             else controller.enqueue(async ? result.value : await result.value)
           },
@@ -429,7 +502,8 @@
             let ret = iterator.return
             if (ret === undefined || ret === null) return
             let result = await ret.call(iterator, reason)
-            if (!isObject(result)) throw new TypeError("ReadableStream.from: the iterator result is not an object")
+            if (!isObject(result))
+              throw new TypeError("ReadableStream.from: the iterator result is not an object")
           },
         },
         { highWaterMark: FROM_HIGH_WATER_MARK },
@@ -440,7 +514,8 @@
   function checkPipeOptions(options, api) {
     if (options === undefined || options === null) return
     for (let name of ["preventClose", "preventAbort", "preventCancel", "signal"]) {
-      if (options[name] !== undefined) throw new TypeError(`${api}: the ${name} option is not supported`)
+      if (options[name] !== undefined)
+        throw new TypeError(`${api}: the ${name} option is not supported`)
     }
   }
 
@@ -451,8 +526,8 @@
   async function pipe(source, destination) {
     let reader = source.getReader()
     let writer = destination.getWriter()
-    let rs = internals.get(source)
-    let ws = internals.get(destination)
+    let rs = stateOf(source)
+    let ws = stateOf(destination)
     try {
       while (true) {
         if (ws.state === "errored" || ws.state === "erroring") throw ws.storedError
@@ -483,7 +558,7 @@
   //       started, writer, highWaterMark, write, close, abort }
   // `queue` holds the write requests not yet finished; its head is the one
   // in flight while `inFlight` is set. `writer` is the active writer's
-  // internals, or null when unlocked.
+  // slots, or null when unlocked.
 
   function wsDesiredSize(ws) {
     if (ws.state === "errored" || ws.state === "erroring") return null
@@ -513,7 +588,14 @@
   }
 
   function wsAdvance(ws) {
-    if (!ws.started || ws.inFlight || ws.state === "erroring" || ws.state === "errored" || ws.state === "closed") return
+    if (
+      !ws.started ||
+      ws.inFlight ||
+      ws.state === "erroring" ||
+      ws.state === "errored" ||
+      ws.state === "closed"
+    )
+      return
     if (ws.queue.length > 0) {
       let request = ws.queue[0]
       ws.inFlight = true
@@ -601,7 +683,8 @@
 
   function wsWrite(ws, chunk) {
     if (ws.state === "errored" || ws.state === "erroring") return Promise.reject(ws.storedError)
-    if (ws.state !== "writable") return Promise.reject(new TypeError("WritableStream: the stream is closing or closed"))
+    if (ws.state !== "writable")
+      return Promise.reject(new TypeError("WritableStream: the stream is closing or closed"))
     let request = deferred()
     request.chunk = chunk
     ws.queue.push(request)
@@ -612,7 +695,8 @@
 
   function wsClose(ws) {
     if (ws.state === "errored" || ws.state === "erroring") return Promise.reject(ws.storedError)
-    if (ws.state !== "writable") return Promise.reject(new TypeError("WritableStream: the stream is closing or closed"))
+    if (ws.state !== "writable")
+      return Promise.reject(new TypeError("WritableStream: the stream is closing or closed"))
     ws.state = "closing"
     ws.closeRequest = deferred()
     let promise = ws.closeRequest.promise
@@ -637,20 +721,20 @@
 
   class WritableStreamDefaultController {
     constructor(ws) {
-      internals.set(this, ws)
+      setSlot(this, WritableStreamDefaultController, ws)
     }
 
     error(e) {
-      wsStartErroring(internals.get(this), e)
+      wsStartErroring(slotOf(this, WritableStreamDefaultController, "error"), e)
     }
   }
 
   class WritableStreamDefaultWriter {
     constructor(stream) {
-      let ws = internals.get(stream)
-      if (ws === undefined || !(stream instanceof WritableStream)) {
+      if (!isKind(stream, WritableStream)) {
         throw new TypeError("WritableStreamDefaultWriter: not a WritableStream")
       }
+      let ws = stateOf(stream)
       if (ws.writer !== null) throw new TypeError("WritableStream: the stream is locked")
       let writer = { ws, ready: deferred(), readySettled: false, closed: deferred() }
       handled(writer.ready.promise)
@@ -668,43 +752,63 @@
         writer.readySettled = true
       }
       ws.writer = writer
-      internals.set(this, writer)
+      setSlot(this, WritableStreamDefaultWriter, writer)
     }
 
     get ready() {
-      return internals.get(this).ready.promise
+      return promised(() => {
+        return slotOf(this, WritableStreamDefaultWriter, "ready").ready.promise
+      })
     }
 
     get closed() {
-      return internals.get(this).closed.promise
+      return promised(() => {
+        return slotOf(this, WritableStreamDefaultWriter, "closed").closed.promise
+      })
     }
 
     get desiredSize() {
-      let writer = internals.get(this)
-      if (writer.ws === null) throw new TypeError("WritableStreamDefaultWriter: the writer was released")
+      let writer = slotOf(this, WritableStreamDefaultWriter, "desiredSize")
+      if (writer.ws === null)
+        throw new TypeError("WritableStreamDefaultWriter: the writer was released")
       return wsDesiredSize(writer.ws)
     }
 
     write(chunk) {
-      let writer = internals.get(this)
-      if (writer.ws === null) return Promise.reject(new TypeError("WritableStreamDefaultWriter: the writer was released"))
-      return wsWrite(writer.ws, chunk)
+      return promised(() => {
+        let writer = slotOf(this, WritableStreamDefaultWriter, "write")
+        if (writer.ws === null)
+          return Promise.reject(
+            new TypeError("WritableStreamDefaultWriter: the writer was released"),
+          )
+        return wsWrite(writer.ws, chunk)
+      })
     }
 
     close() {
-      let writer = internals.get(this)
-      if (writer.ws === null) return Promise.reject(new TypeError("WritableStreamDefaultWriter: the writer was released"))
-      return wsClose(writer.ws)
+      return promised(() => {
+        let writer = slotOf(this, WritableStreamDefaultWriter, "close")
+        if (writer.ws === null)
+          return Promise.reject(
+            new TypeError("WritableStreamDefaultWriter: the writer was released"),
+          )
+        return wsClose(writer.ws)
+      })
     }
 
     abort(reason) {
-      let writer = internals.get(this)
-      if (writer.ws === null) return Promise.reject(new TypeError("WritableStreamDefaultWriter: the writer was released"))
-      return wsAbort(writer.ws, reason)
+      return promised(() => {
+        let writer = slotOf(this, WritableStreamDefaultWriter, "abort")
+        if (writer.ws === null)
+          return Promise.reject(
+            new TypeError("WritableStreamDefaultWriter: the writer was released"),
+          )
+        return wsAbort(writer.ws, reason)
+      })
     }
 
     releaseLock() {
-      let writer = internals.get(this)
+      let writer = slotOf(this, WritableStreamDefaultWriter, "releaseLock")
       let ws = writer.ws
       if (ws === null) return
       let released = new TypeError("WritableStreamDefaultWriter: the writer was released")
@@ -720,9 +824,9 @@
 
   class WritableStream {
     constructor(underlyingSink = {}, strategy = {}) {
-      if (underlyingSink === null) underlyingSink = {}
-      if (!isObject(underlyingSink)) throw new TypeError("WritableStream: the underlying sink must be an object")
-      if (underlyingSink.type !== undefined) throw new RangeError("WritableStream: the type option is not supported")
+      underlyingSink = dictionary(underlyingSink, "WritableStream", "underlying sink")
+      if (underlyingSink.type !== undefined)
+        throw new RangeError("WritableStream: the type option is not supported")
       let start = methodOf(underlyingSink, "start", "WritableStream")
       let write = methodOf(underlyingSink, "write", "WritableStream")
       let close = methodOf(underlyingSink, "close", "WritableStream")
@@ -745,7 +849,7 @@
       ws.write = (chunk) => invoke(write, underlyingSink, [chunk, controller])
       ws.close = () => invoke(close, underlyingSink, [])
       ws.abort = (reason) => invoke(abort, underlyingSink, [reason])
-      internals.set(this, ws)
+      setSlot(this, WritableStream, ws)
       invoke(start, underlyingSink, [controller]).then(
         () => {
           ws.started = true
@@ -760,23 +864,30 @@
     }
 
     get locked() {
-      return internals.get(this).writer !== null
+      return slotOf(this, WritableStream, "locked").writer !== null
     }
 
     getWriter() {
+      slotOf(this, WritableStream, "getWriter")
       return new WritableStreamDefaultWriter(this)
     }
 
     abort(reason) {
-      let ws = internals.get(this)
-      if (ws.writer !== null) return Promise.reject(new TypeError("WritableStream: the stream is locked"))
-      return wsAbort(ws, reason)
+      return promised(() => {
+        let ws = slotOf(this, WritableStream, "abort")
+        if (ws.writer !== null)
+          return Promise.reject(new TypeError("WritableStream: the stream is locked"))
+        return wsAbort(ws, reason)
+      })
     }
 
     close() {
-      let ws = internals.get(this)
-      if (ws.writer !== null) return Promise.reject(new TypeError("WritableStream: the stream is locked"))
-      return wsClose(ws)
+      return promised(() => {
+        let ws = slotOf(this, WritableStream, "close")
+        if (ws.writer !== null)
+          return Promise.reject(new TypeError("WritableStream: the stream is locked"))
+        return wsClose(ws)
+      })
     }
   }
 
@@ -796,7 +907,7 @@
   }
 
   function tsErrorWritable(ts, e) {
-    wsStartErroring(internals.get(ts.writable), e)
+    wsStartErroring(stateOf(ts.writable), e)
     tsSetBackpressure(ts, false)
   }
 
@@ -807,17 +918,19 @@
 
   class TransformStreamDefaultController {
     constructor(ts) {
-      internals.set(this, ts)
+      setSlot(this, TransformStreamDefaultController, ts)
     }
 
     get desiredSize() {
-      return internals.get(this).readableController.desiredSize
+      return slotOf(this, TransformStreamDefaultController, "desiredSize").readableController
+        .desiredSize
     }
 
     enqueue(chunk) {
-      let ts = internals.get(this)
-      let rs = internals.get(ts.readable)
-      if (rs.closeRequested || rs.state !== "readable") throw new TypeError("TransformStream: the readable side is closed")
+      let ts = slotOf(this, TransformStreamDefaultController, "enqueue")
+      let rs = stateOf(ts.readable)
+      if (rs.closeRequested || rs.state !== "readable")
+        throw new TypeError("TransformStream: the readable side is closed")
       try {
         ts.readableController.enqueue(chunk)
       } catch (e) {
@@ -828,12 +941,12 @@
     }
 
     error(e) {
-      tsError(internals.get(this), e)
+      tsError(slotOf(this, TransformStreamDefaultController, "error"), e)
     }
 
     terminate() {
-      let ts = internals.get(this)
-      let rs = internals.get(ts.readable)
+      let ts = slotOf(this, TransformStreamDefaultController, "terminate")
+      let rs = stateOf(ts.readable)
       if (rs.state === "readable" && !rs.closeRequested) ts.readableController.close()
       tsErrorWritable(ts, new TypeError("TransformStream: terminated"))
     }
@@ -841,25 +954,31 @@
 
   class TransformStream {
     constructor(transformer = {}, writableStrategy = {}, readableStrategy = {}) {
-      if (transformer === null) transformer = {}
-      if (!isObject(transformer)) throw new TypeError("TransformStream: the transformer must be an object")
+      transformer = dictionary(transformer, "TransformStream", "transformer")
       if (transformer.readableType !== undefined || transformer.writableType !== undefined) {
         throw new RangeError("TransformStream: readableType and writableType are not supported")
       }
       let start = methodOf(transformer, "start", "TransformStream")
       let transform = methodOf(transformer, "transform", "TransformStream")
       let flush = methodOf(transformer, "flush", "TransformStream")
-      let ts = { readable: null, writable: null, readableController: null, backpressure: true, changed: deferred() }
+      let ts = {
+        readable: null,
+        writable: null,
+        readableController: null,
+        backpressure: true,
+        changed: deferred(),
+      }
       let controller = new TransformStreamDefaultController(ts)
       let started = invoke(start, transformer, [controller])
       // The identity transform passes the chunk through.
       let transformChunk = (chunk) =>
-        (transform === undefined ? invoke(controller.enqueue, controller, [chunk]) : invoke(transform, transformer, [chunk, controller])).catch(
-          (e) => {
-            tsError(ts, e)
-            throw e
-          },
-        )
+        (transform === undefined
+          ? invoke(controller.enqueue, controller, [chunk])
+          : invoke(transform, transformer, [chunk, controller])
+        ).catch((e) => {
+          tsError(ts, e)
+          throw e
+        })
       ts.readable = new ReadableStream(
         {
           start(readableController) {
@@ -874,7 +993,13 @@
             tsErrorWritable(ts, reason)
           },
         },
-        { highWaterMark: highWaterMarkOf(readableStrategy, TRANSFORM_READABLE_HIGH_WATER_MARK, "TransformStream") },
+        {
+          highWaterMark: highWaterMarkOf(
+            readableStrategy,
+            TRANSFORM_READABLE_HIGH_WATER_MARK,
+            "TransformStream",
+          ),
+        },
       )
       ts.writable = new WritableStream(
         {
@@ -884,7 +1009,7 @@
           async write(chunk) {
             if (ts.backpressure) {
               await ts.changed.promise
-              let ws = internals.get(ts.writable)
+              let ws = stateOf(ts.writable)
               if (ws.state === "erroring" || ws.state === "errored") throw ws.storedError
             }
             return transformChunk(chunk)
@@ -896,25 +1021,31 @@
               tsError(ts, e)
               throw e
             }
-            let rs = internals.get(ts.readable)
+            let rs = stateOf(ts.readable)
             if (rs.state === "readable" && !rs.closeRequested) ts.readableController.close()
           },
           abort(reason) {
-            let rs = internals.get(ts.readable)
+            let rs = stateOf(ts.readable)
             if (rs.state === "readable") ts.readableController.error(reason)
           },
         },
-        { highWaterMark: highWaterMarkOf(writableStrategy, DEFAULT_HIGH_WATER_MARK, "TransformStream") },
+        {
+          highWaterMark: highWaterMarkOf(
+            writableStrategy,
+            DEFAULT_HIGH_WATER_MARK,
+            "TransformStream",
+          ),
+        },
       )
-      internals.set(this, ts)
+      setSlot(this, TransformStream, ts)
     }
 
     get readable() {
-      return internals.get(this).readable
+      return slotOf(this, TransformStream, "readable").readable
     }
 
     get writable() {
-      return internals.get(this).writable
+      return slotOf(this, TransformStream, "writable").writable
     }
   }
 
@@ -933,27 +1064,27 @@
           if (text !== "") controller.enqueue(text)
         },
       })
-      internals.set(this, { decoder, transform })
+      setSlot(this, TextDecoderStream, { decoder, transform })
     }
 
     get encoding() {
-      return internals.get(this).decoder.encoding
+      return slotOf(this, TextDecoderStream, "encoding").decoder.encoding
     }
 
     get fatal() {
-      return internals.get(this).decoder.fatal
+      return slotOf(this, TextDecoderStream, "fatal").decoder.fatal
     }
 
     get ignoreBOM() {
-      return internals.get(this).decoder.ignoreBOM
+      return slotOf(this, TextDecoderStream, "ignoreBOM").decoder.ignoreBOM
     }
 
     get readable() {
-      return internals.get(this).transform.readable
+      return slotOf(this, TextDecoderStream, "readable").transform.readable
     }
 
     get writable() {
-      return internals.get(this).transform.writable
+      return slotOf(this, TextDecoderStream, "writable").transform.writable
     }
   }
 
@@ -977,19 +1108,19 @@
           if (pending !== "") controller.enqueue(encoder.encode(pending))
         },
       })
-      internals.set(this, { encoder, transform })
+      setSlot(this, TextEncoderStream, { encoder, transform })
     }
 
     get encoding() {
-      return internals.get(this).encoder.encoding
+      return slotOf(this, TextEncoderStream, "encoding").encoder.encoding
     }
 
     get readable() {
-      return internals.get(this).transform.readable
+      return slotOf(this, TextEncoderStream, "readable").transform.readable
     }
 
     get writable() {
-      return internals.get(this).transform.writable
+      return slotOf(this, TextEncoderStream, "writable").transform.writable
     }
   }
 
@@ -1000,14 +1131,15 @@
   function bytesOf(chunk, api) {
     if (chunk instanceof Uint8Array) return chunk
     if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk)
-    if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    if (ArrayBuffer.isView(chunk))
+      return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     throw new TypeError(`${api}: a chunk must be an ArrayBuffer or an ArrayBuffer view`)
   }
 
   // Whether the readable side still takes chunks: not once it is cancelled,
   // errored or closing.
   function tsReadable(ts) {
-    let rs = internals.get(ts.readable)
+    let rs = stateOf(ts.readable)
     return rs.state === "readable" && !rs.closeRequested
   }
 
@@ -1041,36 +1173,74 @@
         return run(controller, () => codec.finish())
       },
     })
-    ts = internals.get(transform)
+    ts = stateOf(transform)
     return transform
   }
 
   class CompressionStream {
     constructor(format) {
-      internals.set(this, codecStream(new DeflateCodec("compress", format), "CompressionStream"))
+      setSlot(
+        this,
+        CompressionStream,
+        codecStream(new DeflateCodec("compress", format), "CompressionStream"),
+      )
     }
 
     get readable() {
-      return internals.get(this).readable
+      return slotOf(this, CompressionStream, "readable").readable
     }
 
     get writable() {
-      return internals.get(this).writable
+      return slotOf(this, CompressionStream, "writable").writable
     }
   }
 
   class DecompressionStream {
     constructor(format) {
-      internals.set(this, codecStream(new DeflateCodec("decompress", format), "DecompressionStream"))
+      setSlot(
+        this,
+        DecompressionStream,
+        codecStream(new DeflateCodec("decompress", format), "DecompressionStream"),
+      )
     }
 
     get readable() {
-      return internals.get(this).readable
+      return slotOf(this, DecompressionStream, "readable").readable
     }
 
     get writable() {
-      return internals.get(this).writable
+      return slotOf(this, DecompressionStream, "writable").writable
     }
+  }
+
+  // The console prints each class by its getters (their state is in the
+  // slots, so it would print as `{}`).
+  let inspected = [
+    [ReadableStream, ["locked"]],
+    [ReadableStreamDefaultReader, ["closed"]],
+    [ReadableStreamDefaultController, ["desiredSize"]],
+    [WritableStream, ["locked"]],
+    [WritableStreamDefaultController, []],
+    [WritableStreamDefaultWriter, ["closed", "ready", "desiredSize"]],
+    [TransformStream, ["readable", "writable"]],
+    [TransformStreamDefaultController, ["desiredSize"]],
+    [TextDecoderStream, ["encoding", "fatal", "ignoreBOM", "readable", "writable"]],
+    [TextEncoderStream, ["encoding", "readable", "writable"]],
+    [CompressionStream, ["readable", "writable"]],
+    [DecompressionStream, ["readable", "writable"]],
+  ]
+  for (let [Class, getters] of inspected) {
+    defineInspect(Class.prototype, getters, (value) => slotOf(value, Class, "[inspect]"))
+    webIdl(Class, Class.name)
+  }
+
+  // Captured before app code runs, as the prototypes are the app's to change.
+  let teeIntrinsic = ReadableStream.prototype.tee
+  let addEventListenerIntrinsic = EventTarget.prototype.addEventListener
+
+  function readableSlots(value) {
+    if (!isKind(value, ReadableStream)) throw new TypeError("streams: not a ReadableStream")
+    return stateOf(value)
   }
 
   return {
@@ -1081,5 +1251,32 @@
     TextEncoderStream,
     CompressionStream,
     DecompressionStream,
+    // What a body over a stream (body.rs) reads it with.
+    internals: {
+      isReadableStream: (value) => isKind(value, ReadableStream),
+      isDisturbed: (stream) => readableSlots(stream).disturbed,
+      isLocked: (stream) => readableSlots(stream).reader !== null,
+      tee: (stream) => teeIntrinsic.call(stream),
+      // Error the stream with the signal's reason once it aborts, and cancel
+      // its source (a native body drops its connection then).
+      errorOnAbort(stream, signal) {
+        let rs = readableSlots(stream)
+        let abort = () => {
+          if (rs.state !== "readable") return
+          let reason = signal.reason
+          rsError(rs, reason)
+          handled(rs.cancel(reason))
+        }
+        if (signal.aborted) abort()
+        else addEventListenerIntrinsic.call(signal, "abort", abort, { once: true })
+      },
+      // A closed stream that reads as used: the `.body` of a body a reader
+      // already took in whole.
+      consumed() {
+        let stream = new ReadableStream()
+        handled(rsCancel(stateOf(stream)))
+        return stream
+      },
+    },
   }
 }

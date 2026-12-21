@@ -3,7 +3,7 @@ use rquickjs::{Array, Ctx, Exception, Function, IntoJs, Object, Value};
 
 use forge::svg::{SvgDocument, SvgDraw, SvgDrawStyle, SvgFillRule, SvgPaint, SvgSpread, SvgStrokeCap, SvgStrokeJoin};
 
-use crate::plugins::marshal::OptArg;
+use crate::plugins::marshal::{define_element, define_field, JsArray, OptArg};
 
 // Marshalling for `flux:svg`: adapt JS args to the engine-free `forge::svg`
 // parser and shape its plain draw data into the objects the render tree
@@ -43,31 +43,33 @@ fn parse_svg<'js>(ctx: Ctx<'js>, src: String, opts: OptArg<Object<'js>>) -> rqui
 
 fn build_document<'js>(ctx: Ctx<'js>, doc: SvgDocument) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("width", doc.width)?;
-  obj.set("height", doc.height)?;
+  define_field(&obj, "width", doc.width)?;
+  define_field(&obj, "height", doc.height)?;
   let draws = Array::new(ctx.clone())?;
   for (i, draw) in doc.draws.into_iter().enumerate() {
-    draws.set(i, build_draw(ctx.clone(), draw)?)?;
+    define_element(&draws, i, build_draw(ctx.clone(), draw)?)?;
   }
-  obj.set("draws", draws)?;
+  define_field(&obj, "draws", draws)?;
   Ok(obj)
 }
 
 fn build_draw<'js>(ctx: Ctx<'js>, draw: SvgDraw) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("d", draw.d)?;
-  obj.set(
+  define_field(&obj, "d", draw.d)?;
+  define_field(
+    &obj,
     "drawStyle",
     match draw.style {
       SvgDrawStyle::Fill => "fill",
       SvgDrawStyle::Stroke => "stroke",
     },
   )?;
-  obj.set("color", build_color(ctx.clone(), draw.paint)?)?;
+  define_field(&obj, "color", build_color(ctx.clone(), draw.paint)?)?;
   // Optional keys are omitted, not set to undefined, so spreading a draw onto
   // an element never writes an undefined prop.
   if let Some(rule) = draw.fill_rule {
-    obj.set(
+    define_field(
+      &obj,
       "fillRule",
       match rule {
         SvgFillRule::NonZero => "nonzero",
@@ -76,10 +78,11 @@ fn build_draw<'js>(ctx: Ctx<'js>, draw: SvgDraw) -> rquickjs::Result<Object<'js>
     )?;
   }
   if let Some(width) = draw.stroke_width {
-    obj.set("strokeWidth", width)?;
+    define_field(&obj, "strokeWidth", width)?;
   }
   if let Some(cap) = draw.stroke_cap {
-    obj.set(
+    define_field(
+      &obj,
       "strokeCap",
       match cap {
         SvgStrokeCap::Butt => "butt",
@@ -89,7 +92,8 @@ fn build_draw<'js>(ctx: Ctx<'js>, draw: SvgDraw) -> rquickjs::Result<Object<'js>
     )?;
   }
   if let Some(join) = draw.stroke_join {
-    obj.set(
+    define_field(
+      &obj,
       "strokeJoin",
       match join {
         SvgStrokeJoin::Miter => "miter",
@@ -106,17 +110,17 @@ fn build_color<'js>(ctx: Ctx<'js>, paint: SvgPaint) -> rquickjs::Result<Value<'j
     SvgPaint::Solid(c) => format!("#{c:08x}").into_js(&ctx),
     SvgPaint::Linear { x0, y0, x1, y1, stops, spread, transform } => {
       let obj = gradient_object(ctx.clone(), "linear", stops, spread, transform)?;
-      obj.set("x0", x0)?;
-      obj.set("y0", y0)?;
-      obj.set("x1", x1)?;
-      obj.set("y1", y1)?;
+      define_field(&obj, "x0", x0)?;
+      define_field(&obj, "y0", y0)?;
+      define_field(&obj, "x1", x1)?;
+      define_field(&obj, "y1", y1)?;
       obj.into_js(&ctx)
     }
     SvgPaint::Radial { cx, cy, r, stops, spread, transform } => {
       let obj = gradient_object(ctx.clone(), "radial", stops, spread, transform)?;
-      obj.set("cx", cx)?;
-      obj.set("cy", cy)?;
-      obj.set("r", r)?;
+      define_field(&obj, "cx", cx)?;
+      define_field(&obj, "cy", cy)?;
+      define_field(&obj, "r", r)?;
       obj.into_js(&ctx)
     }
   }
@@ -132,26 +136,26 @@ fn gradient_object<'js>(
   transform: [f32; 6],
 ) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("__gradient", kind)?;
-  obj.set("units", "absolute")?;
+  define_field(&obj, "__gradient", kind)?;
+  define_field(&obj, "units", "absolute")?;
   let arr = Array::new(ctx.clone())?;
   for (i, stop) in stops.into_iter().enumerate() {
     let s = Object::new(ctx.clone())?;
-    s.set("offset", stop.offset)?;
+    define_field(&s, "offset", stop.offset)?;
     // As f64, never u32: rquickjs converts a u32 whose i32 cast roundtrips
     // (any color with a high red byte) into a NEGATIVE JS int, which the
     // property decode's `as u32` then saturates to transparent black.
-    s.set("color", stop.color as f64)?;
-    arr.set(i, s)?;
+    define_field(&s, "color", stop.color as f64)?;
+    define_element(&arr, i, s)?;
   }
-  obj.set("stops", arr)?;
+  define_field(&obj, "stops", arr)?;
   match spread {
     SvgSpread::Pad => {}
-    SvgSpread::Reflect => obj.set("spread", "reflect")?,
-    SvgSpread::Repeat => obj.set("spread", "repeat")?,
+    SvgSpread::Reflect => define_field(&obj, "spread", "reflect")?,
+    SvgSpread::Repeat => define_field(&obj, "spread", "repeat")?,
   }
   if transform != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
-    obj.set("transform", transform.to_vec())?;
+    define_field(&obj, "transform", JsArray(transform.to_vec()))?;
   }
   Ok(obj)
 }

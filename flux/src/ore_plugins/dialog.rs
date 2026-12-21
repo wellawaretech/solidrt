@@ -20,8 +20,8 @@ use tokio::sync::oneshot;
 use ore::availability::{Availability, Facility};
 use ore::dialog::{DialogAnswer, DialogError, DialogFilter, DialogKind, DialogRequest, DialogResponder, Session};
 
-use crate::plugins::js_error::named_error;
-use crate::plugins::marshal::OptArg;
+use crate::plugins::js_error::throw_dom_exception;
+use crate::plugins::marshal::{define_element, OptArg};
 
 #[derive(Clone, JsLifetime)]
 struct DialogState(#[qjs(skip_trace)] Arc<Session>);
@@ -216,19 +216,23 @@ impl<'js> IntoJs<'js> for Settled {
     let picked = match self.answer {
       Ok(picked) => picked,
       Err(error) => {
-        let value = match &error {
-          DialogError::Busy => named_error(ctx, "InvalidStateError", &format!("{}: {error}", self.kind.name()))?,
-          DialogError::Unavailable => named_error(ctx, "NotSupportedError", &format!("{}: {error}", self.kind.name()))?,
-          DialogError::Failed(message) => Exception::from_message(ctx.clone(), message)?.into_value(),
-        };
-        return Err(ctx.throw(value));
+        let message = format!("{}: {error}", self.kind.name());
+        return Err(match &error {
+          DialogError::Busy => throw_dom_exception(ctx, "InvalidStateError", &message),
+          DialogError::Unavailable => throw_dom_exception(ctx, "NotSupportedError", &message),
+          DialogError::Failed(message) => ctx.throw(Exception::from_message(ctx.clone(), message)?.into_value()),
+        });
       }
     };
     match self.kind {
       Kind::OpenFiles => {
         let arr = Array::new(ctx.clone())?;
         for (i, p) in picked.into_iter().enumerate() {
-          arr.set(i, crate::forge_plugins::file::build_file_named(ctx.clone(), p.location, Some(p.name))?)?;
+          define_element(
+            &arr,
+            i,
+            crate::forge_plugins::file::build_file_named(ctx.clone(), p.location, Some(p.name))?,
+          )?;
         }
         Ok(arr.into_value())
       }

@@ -2,17 +2,7 @@
 // serves on port 0 and closes its server at the end.
 import { expect, test } from "flux:test"
 import { serve, type ServeOptions } from "flux:http"
-
-// Serve `options` on a free loopback port for the duration of `run`, which
-// gets the base URL to fetch from.
-async function serving(options: ServeOptions, run: (base: string, server: ReturnType<typeof serve>) => Promise<void>) {
-  let server = serve({ port: 0, ...options })
-  try {
-    await run(`http://127.0.0.1:${server.port}`, server)
-  } finally {
-    server.close()
-  }
-}
+import { serving } from "./common/helpers"
 
 test("serve and fetch round trip", async () => {
   await serving(
@@ -43,29 +33,42 @@ test("serve and fetch round trip", async () => {
       // A custom status and header round-trip; 418 resolves to its canonical
       // reason phrase and ok is false (not 2xx).
       let r3 = await fetch(base + "/custom")
-      expect([r3.status, r3.statusText, r3.ok, r3.headers.get("x-brewed-by")]).toEqual([418, "I'm a teapot", false, "flux"])
+      expect([r3.status, r3.statusText, r3.ok, r3.headers.get("x-brewed-by")]).toEqual([
+        418,
+        "I'm a teapot",
+        false,
+        "flux",
+      ])
       expect(await r3.text()).toBe("made")
 
-      // A POST body and a request header reach the handler; the method is
-      // uppercased.
-      let r4 = await fetch(base + "/echo", { method: "POST", body: "hi", headers: { "X-Demo": "abc" } })
+      // A POST body and a request header reach the handler.
+      let r4 = await fetch(base + "/echo", {
+        method: "POST",
+        body: "hi",
+        headers: { "X-Demo": "abc" },
+      })
       expect(await r4.text()).toBe("POST:hi:abc")
 
       // A Headers instance works as the headers option (its entries live in
       // Rust, so it must be recognized, not iterated as a plain object).
-      let r5 = await fetch(base + "/echo", { method: "POST", body: "hi", headers: new Headers({ "X-Demo": "inst" }) })
+      let r5 = await fetch(base + "/echo", {
+        method: "POST",
+        body: "hi",
+        headers: new Headers({ "X-Demo": "inst" }),
+      })
       expect(await r5.text()).toBe("POST:hi:inst")
     },
   )
 })
 
-test("fetch rejects an unsupported header or body value", () => {
-  // Both throw at the call site (caller bugs, not environmental failures),
-  // before any network activity, so no server is needed.
-  // @ts-expect-error a plain object is no body; fetch has to say so at runtime too
-  expect(() => fetch("http://127.0.0.1:9/", { method: "POST", body: { a: 1 } })).toThrow("Fetch body")
-  // @ts-expect-error a number is no header value; fetch has to say so at runtime too
-  expect(() => fetch("http://127.0.0.1:9/", { headers: { "X-N": 5 } })).toThrow("must be a string")
+test("fetch rejects, and never throws, for a bad argument", async () => {
+  // Rejected before any network activity, so no server is needed.
+  await expect(fetch("http://127.0.0.1:9/", { headers: { "bad name": "x" } })).rejects.toThrow(
+    TypeError,
+  )
+  await expect(fetch("/relative")).rejects.toThrow("invalid URL")
+  await expect(fetch("http://127.0.0.1:9/", { body: "a GET has none" })).rejects.toThrow(TypeError)
+  await expect((fetch as any)()).rejects.toThrow(TypeError)
 })
 
 test("serve returns a handle and stops", async () => {
@@ -254,7 +257,11 @@ test("serve routes per method", async () => {
       // An unlisted method is a 405 with Allow listing the registered
       // methods in order.
       let d = await fetch(base + "/api", { method: "DELETE" })
-      expect([d.status, d.headers.get("allow"), await d.text()]).toEqual([405, "GET, POST", "Method Not Allowed"])
+      expect([d.status, d.headers.get("allow"), await d.text()]).toEqual([
+        405,
+        "GET, POST",
+        "Method Not Allowed",
+      ])
     },
   )
 })
@@ -318,7 +325,7 @@ test("fetch iterates a streamed response body", async () => {
       let r = await fetch(base + "/")
       let dec = new TextDecoder()
       let text = ""
-      for await (let chunk of r.body) {
+      for await (let chunk of r.body!) {
         text += dec.decode(chunk, { stream: true })
       }
       text += dec.decode()
@@ -341,7 +348,7 @@ test("serve iterates a streamed request body", async () => {
       async fetch(req) {
         let dec = new TextDecoder()
         let text = ""
-        for await (let chunk of req.body) {
+        for await (let chunk of req.body!) {
           text += dec.decode(chunk, { stream: true })
         }
         text += dec.decode()
@@ -353,4 +360,30 @@ test("serve iterates a streamed request body", async () => {
       expect(await r.text()).toBe("got:incremental upload")
     },
   )
+})
+
+test("a lone surrogate in a string body or a string chunk is sent as U+FFFD", async () => {
+  let lone = String.fromCharCode(0xd800)
+  async function* chunked() {
+    yield `a${lone}`
+    yield "b"
+  }
+  await serving(
+    {
+      routes: {
+        "/text": () => `x${lone}y`,
+        "/chunks": () => new Response(chunked()),
+      },
+    },
+    async (base) => {
+      expect(await (await fetch(`${base}/text`)).text()).toBe("x\ufffdy")
+      expect(await (await fetch(`${base}/chunks`)).text()).toBe("a\ufffdb")
+    },
+  )
+})
+
+test("a Response no reply can carry is a 500", async () => {
+  await serving({ fetch: () => Response.error() }, async (base) => {
+    expect((await fetch(base)).status).toBe(500)
+  })
 })

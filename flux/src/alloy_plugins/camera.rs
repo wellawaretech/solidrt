@@ -25,8 +25,8 @@ use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promise;
 use rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Object, Persistent, TypedArray};
 
-use crate::plugins::js_error::named_error;
-use crate::plugins::marshal::{bytes_of, OptArg};
+use crate::plugins::js_error::dom_exception;
+use crate::plugins::marshal::{bytes_of, define_element, define_field, OptArg};
 
 fn throw_str(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
   rquickjs::Exception::throw_message(ctx, msg)
@@ -41,7 +41,7 @@ pub(crate) const CAPABILITY: &str = "camera";
 /// reached.
 fn refused<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Promise<'js>> {
   let (promise, _resolve, reject) = Promise::new(ctx)?;
-  let error = named_error(ctx, "NotSupportedError", "openCamera: the project declared it does not use the camera")?;
+  let error = dom_exception(ctx, "NotSupportedError", "openCamera: the project declared it does not use the camera")?;
   reject.call::<_, ()>((error,))?;
   Ok(promise)
 }
@@ -130,10 +130,10 @@ fn list_impl(ctx: Ctx<'_>) -> rquickjs::Result<Array<'_>> {
   let arr = Array::new(ctx.clone())?;
   for (i, cam) in state.0.gui.alloy.list_cameras().iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("id", cam.id)?;
-    obj.set("name", cam.name.as_str())?;
-    obj.set("facing", facing_str(cam.facing))?;
-    arr.set(i, obj)?;
+    define_field(&obj, "id", cam.id)?;
+    define_field(&obj, "name", cam.name.as_str())?;
+    define_field(&obj, "facing", facing_str(cam.facing))?;
+    define_element(&arr, i, obj)?;
   }
   Ok(arr)
 }
@@ -327,9 +327,9 @@ fn scan_image_impl<'js>(
   let arr = Array::new(ctx.clone())?;
   for (i, content) in forge::barcode::scan_rgba(pixels, width, height).into_iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("data", content)?;
-    obj.set("format", "qr")?;
-    arr.set(i, obj)?;
+    define_field(&obj, "data", content)?;
+    define_field(&obj, "format", "qr")?;
+    define_element(&arr, i, obj)?;
   }
   Ok(arr)
 }
@@ -404,16 +404,16 @@ fn session_object(
   height: u32,
 ) -> rquickjs::Result<Object<'_>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("texture", texture_id)?;
-  obj.set("width", width)?;
-  obj.set("height", height)?;
-  obj.set("close", Function::new(ctx.clone(), move |ctx: Ctx<'_>| close_impl(ctx, session))?)?;
+  define_field(&obj, "texture", texture_id)?;
+  define_field(&obj, "width", width)?;
+  define_field(&obj, "height", height)?;
+  define_field(&obj, "close", Function::new(ctx.clone(), move |ctx: Ctx<'_>| close_impl(ctx, session))?)?;
   let on_barcode_fn = Function::new(ctx.clone(), move |callback: Function<'_>| {
     // Derive the Ctx from the callback so their lifetimes unify.
     let ctx = callback.ctx().clone();
     set_barcode_impl(ctx, session, callback);
   })?;
-  obj.set("onBarcode", on_barcode_fn)?;
+  define_field(&obj, "onBarcode", on_barcode_fn)?;
   Ok(obj)
 }
 
@@ -434,8 +434,8 @@ fn dispatch_barcodes(ctx: &Ctx<'_>, state: &CameraPluginState) {
     for data in scanner.map(|scanner| scanner.take()).unwrap_or_default() {
       let call = || -> rquickjs::Result<()> {
         let obj = Object::new(ctx.clone())?;
-        obj.set("data", data.as_str())?;
-        obj.set("format", "qr")?;
+        define_field(&obj, "data", data.as_str())?;
+        define_field(&obj, "format", "qr")?;
         handler.clone().restore(ctx)?.call::<_, ()>((obj,))
       };
       if let Err(e) = call() {

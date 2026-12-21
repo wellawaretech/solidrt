@@ -13,11 +13,18 @@ alloy), exposed as methods the plugin forwards to.
 Four plugin layers, crate-level siblings under `flux/src/`, named for what
 they marshal:
 
-- `standards_plugins/`: web-standard JS APIs installed as globals (`console`,
-  `fetch`, the Fetch types `Headers`/`Request`/`Response`/`Body`, the streams
+- `standards_plugins/`: web-standard JS APIs installed as globals (`console`
+  (plain JS in `console.js` over the value printer `inspect.js`, which
+  `flux:test` and the uncaught-value log share, and `forge::console`),
+  `fetch`, the Fetch types `Headers`/`Request`/`Response`/`Body`, `Blob`/
+  `File`/`FormData` (plain JS in `blob.js` over `forge::blob`), the streams
   `ReadableStream`/`WritableStream`/`TransformStream` (plain JS in
-  `streams.js`, like `test.js`), timers, `WebSocket` client,
-  `TextEncoder`/`Decoder`, `navigator`), whatever backs them.
+  `streams.js`, a per-engine JS source like `test.js`), `URL`/`URLSearchParams`
+  (plain JS in `url.js`, a per-engine JS source over `forge::url`), timers,
+  the `WebSocket` client (plain JS in `websocket.js` over the
+  `forge::websocket` client), `TextEncoder`/`Decoder`, `Event`/`EventTarget` and the
+  event classes (`event_target.js`), `AbortController`/`AbortSignal`
+  (`abort.js` over the native signal), `navigator`), whatever backs them.
 - `forge_plugins/`: the `flux:*` capability modules, imported as `flux:http`,
   `flux:sqlite`, `flux:subprocess`, ... - marshalling over the forge capability
   cores.
@@ -79,7 +86,8 @@ only the instance id and forwards to a free `*_impl` fn. Models:
 `spatial.rs`, `gpu.rs`, `tree.rs`.
 
 `plugins/` holds what the layers share: `js_error.rs` + `marshal.rs` +
-`value.rs` + `seekable.rs`, the marshalling toolkit; `events.rs`, the event
+`value.rs` + `seekable.rs`, the marshalling toolkit; `js_source.rs`, the
+loader of the per-engine JS sources (below); `events.rs`, the event
 bus mechanism (listener registry, sticky cache, standing hold) with no JS
 surface of its own, which forge plugins and lattice build their `on`/`once`
 surfaces on; and `mod.rs`, which builds the JS context and registers the
@@ -87,6 +95,42 @@ layers. `value.rs` is where
 `forge::Value` meets JS: a forge result type implements `From<T> for Value` in
 forge and the plugin returns `Neutral(result.into())`; do not hand-write a
 per-type `IntoJs` for plain data results.
+
+A surface that is short in JS and long in rquickjs (the streams, `URL`, the
+event classes, abort, the console and its value printer, `queueMicrotask`,
+`flux:test`) is a per-engine JS source, loaded through
+`plugins/js_source.rs` only. The
+source is one file, `<name>.js` beside the Rust file that owns it, in one of
+build.rs's `SOURCE_DIRS`: a module whose one export is the default, a factory
+`export default (deps) => ({ ...exports })`, where `deps` is one object of
+named natives and of other sources' exports, formatted with the repo's
+prettier. build.rs compiles every source on the host to bytecode, the module
+`flux:<name>` (what its stack frames cite, with their lines) in the one
+bytecode format of `src/bytecode.rs` (what `fluxc` writes too), source text
+kept for `Function.prototype.toString`; a change to a source or to rquickjs
+reruns it, and a test checks that its engine fingerprint is the runtime's.
+`include_source!("<name>")` embeds the bytecode; `js_source::build` loads it,
+evaluates the module and calls the factory; `install_globals`
+defines the exports a standard names as globals the way Web IDL defines an
+interface object (writable, configurable, not enumerable). `webidl.js` is
+built first, and every source takes its exports in `deps` (`webIdl`, the
+brand check, the argument and dictionary checks, the conversions). What Rust
+calls later (a brand check, a constructor for a native value, a dispatch)
+the factory returns under the one key `internals`;
+`js_source::store_internals::<Tag>` keeps the exports in context userdata
+under the source's tag type (a `Persistent` in userdata, as below), and
+`js_source::call::<Tag, R>` calls an internal by name. A native class or
+function is installed the same way: `define_class` defines a class's
+constructor as an interface object and names its members as Web IDL does
+(`name_members`), and a native class's methods and getters take
+`marshal::Branded<Self>` (or `BrandedOrReject` for an operation that
+returns a promise) in place of `&self`, so a foreign `this` is the
+"<Class>.<member>: Illegal invocation" `TypeError` at no extra cost;
+`install_operation(s)` defines a global
+operation (writable, enumerable, configurable). A source reaches another
+source's internals only through `deps`, never through a global an app can
+replace. Models: `streams.rs`, `url.rs` (internals in userdata),
+`test_plugins/mod.rs`.
 
 JS buffer bytes (an `ArrayBuffer` or typed array argument) are borrowed
 through `marshal::JsBytes` and its helpers - `bytes_of`, `elements_of`,
@@ -232,4 +276,7 @@ When Rust invokes a JS callback with no JS caller above it (timers, event
 listeners, rAF), report a throw with `report_uncaught` (`crate::logger`): it
 pulls the pending exception off the context so the message and stack reach
 the log instead of a bare "Exception generated by QuickJS". Never discard the
-`Err` - that swallows the user's exception silently.
+`Err` - that swallows the user's exception silently. A caught JS value goes
+to `report_uncaught_value`. Both fire the global's cancelable `error` event
+first (`event_target::dispatch_error`); only an error no listener cancelled
+reaches the log and the host's `on_uncaught` hook.

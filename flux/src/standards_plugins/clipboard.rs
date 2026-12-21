@@ -3,14 +3,16 @@
 //! engine keeps. The standard shape (`readText`/`writeText`, `read`/`write`
 //! over `ClipboardItem`, all promises) with simplified semantics: no
 //! permissions model and no clipboard events (a single known app does not
-//! ask itself for permission), a `ClipboardItem` over `Uint8Array`s since
-//! flux has no `Blob`, and an image as the one item with the one type
+//! ask itself for permission), a `ClipboardItem` over `Blob`s (a Blob, a
+//! string, or a promise of one per type, as the standard has it, checked
+//! when the item is made), and an image as the one item with the one type
 //! `image/png`. `read` reports only that image, never `text/plain`: text
 //! stays with `readText`, which resolves "" for an empty or non-text
 //! clipboard. Every failure rejects rather than throwing (an async binding
 //! never throws synchronously); only the `ClipboardItem` constructor
-//! throws. A bitmap a Windows clipboard holds in place of a PNG (ore hands
-//! it over as a BMP) is converted to PNG here, through forge's codec.
+//! throws. `write` reads the item's Blob before it calls ore. A bitmap a
+//! Windows clipboard holds in place of a PNG (ore hands it over as a BMP)
+//! is converted to PNG here, through forge's codec.
 //!
 //! Each call holds the engine as work in flight until it is answered, so
 //! `settle` waits on it. Installed from `gui::install` (the clipboard
@@ -19,7 +21,9 @@
 //! availability check for text, and `Flux.availability("clipboard-image")`
 //! the one for images.
 
+use std::cell::RefCell;
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ore::availability::{Availability, Facility};
@@ -27,13 +31,13 @@ use ore::clipboard::{ClipboardError, Image, ImageFormat, Responder, Session};
 use rquickjs::class::Trace;
 use rquickjs::promise::Promised;
 use rquickjs::{
-  Array, CatchResultExt, CaughtError, Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Promise, TypedArray,
-  Value,
+  Array, CatchResultExt, CaughtError, Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Value,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
-use crate::plugins::js_error::named_error;
-use crate::plugins::marshal::{bytes_of, OptArg};
+use crate::plugins::js_error::throw_dom_exception;
+use crate::plugins::marshal::{define_element, on_settled, usv_string, Branded, BrandedOrReject, Constructing, OptArg};
+use crate::standards_plugins::blob::{blob_of, JsBlob};
 
 /// The one item type `write` takes and `read` reports.
 const PNG_TYPE: &str = "image/png";
@@ -43,6 +47,7 @@ const WRITE_TEXT_API: &str = "navigator.clipboard.writeText";
 const READ_API: &str = "navigator.clipboard.read";
 const WRITE_API: &str = "navigator.clipboard.write";
 const ITEM_API: &str = "ClipboardItem";
+const GET_TYPE_API: &str = "ClipboardItem.getType";
 
 #[derive(Clone, JsLifetime)]
 struct ClipboardState(#[qjs(skip_trace)] Arc<Session>);
@@ -78,7 +83,9 @@ pub fn set_record_only(ctx: &Ctx<'_>) {
 /// Define `navigator.clipboard` and the `ClipboardItem` global. Runs after
 /// the navigator is installed.
 pub(crate) fn init_clipboard(ctx: &Ctx<'_>) {
-  Class::<ClipboardItem>::define(&ctx.globals()).expect("define ClipboardItem class");
+  crate::plugins::js_source::define_class::<ClipboardItem>(ctx).expect("define ClipboardItem class");
+  crate::plugins::marshal::to_string_tag::<ClipboardItem>(ctx, "ClipboardItem");
+  crate::standards_plugins::inspect::define_class::<ClipboardItem>(ctx, &["types"]);
   let clipboard = Object::new(ctx.clone()).expect("create navigator.clipboard");
   clipboard
     .set("readText", Function::new(ctx.clone(), read_text).expect("create navigator.clipboard.readText"))
@@ -96,14 +103,69 @@ pub(crate) fn init_clipboard(ctx: &Ctx<'_>) {
   navigator.set("clipboard", clipboard).expect("set navigator.clipboard");
 }
 
-/// `ClipboardItem`: a snapshot of typed bytes, a MIME type to a
-/// `Uint8Array` each. Holds only Rust data (see flux/CLAUDE.md,
+/// One type of a `ClipboardItem`: its data, a Blob and the Blob's type,
+/// once the value given for it settled. Rust data only: a promise given for
+/// it is reacted to, never held.
+struct Representation {
+  settled: RefCell<Option<Settled>>,
+  notify: Notify,
+}
+
+/// What a representation's value settled to.
+#[derive(Clone)]
+enum Settled {
+  /// A Blob, or a string as the UTF-8 bytes of a Blob of the item's type.
+  Data(forge::blob::Blob, String),
+  /// The promise rejected.
+  Rejected,
+  /// The promise resolved with neither a Blob nor a string.
+  NotData,
+}
+
+impl Representation {
+  fn ready(settled: Settled) -> Rc<Representation> {
+    Rc::new(Representation { settled: RefCell::new(Some(settled)), notify: Notify::new() })
+  }
+
+  fn settle(&self, settled: Settled) {
+    *self.settled.borrow_mut() = Some(settled);
+    self.notify.notify_waiters();
+  }
+
+  /// What the value settled to, once it has.
+  async fn settled(&self) -> Settled {
+    loop {
+      // Made before the check: a settle in between still wakes it.
+      let notified = self.notify.notified();
+      if let Some(settled) = self.settled.borrow().clone() {
+        return settled;
+      }
+      notified.await;
+    }
+  }
+}
+
+/// A representation's data from a Blob or a string value; `None` for
+/// anything else. `kind` is the item's type, a string's Blob type.
+fn data_of<'js>(ctx: &Ctx<'js>, value: &Value<'js>, kind: &str) -> rquickjs::Result<Option<Settled>> {
+  if let Some((blob, blob_type)) = blob_of(ctx, value)? {
+    return Ok(Some(Settled::Data(blob, blob_type)));
+  }
+  if value.is_string() {
+    let bytes = usv_string(ctx, value.clone())?.into_bytes();
+    return Ok(Some(Settled::Data(forge::blob::Blob::from_bytes(bytes), kind.to_string())));
+  }
+  Ok(None)
+}
+
+/// `ClipboardItem`: a MIME type to a Blob each, given as a Blob, a string
+/// or a promise of one. Holds only Rust data (see flux/CLAUDE.md,
 /// "Persistent handles and classes").
 #[derive(JsLifetime)]
 #[rquickjs::class(rename = "ClipboardItem")]
 pub struct ClipboardItem {
   #[qjs(skip_trace)]
-  entries: Vec<(String, Arc<[u8]>)>,
+  entries: Vec<(String, Rc<Representation>)>,
 }
 
 impl<'js> Trace<'js> for ClipboardItem {
@@ -112,14 +174,19 @@ impl<'js> Trace<'js> for ClipboardItem {
 
 #[rquickjs::methods]
 impl ClipboardItem {
-  /// `new ClipboardItem({ "image/png": bytes })`: the bytes are copied,
-  /// any type string is taken. Throws a `TypeError` for a non-object, an
-  /// empty record, a type that is not valid text (a lone surrogate), or a
-  /// value that is not a `Uint8Array`.
+  /// `new ClipboardItem({ "image/png": blob })`: a Blob (its bytes shared,
+  /// never copied), a string (its UTF-8, as a Blob of the item's type), or
+  /// a promise of either, per type; any type string is taken. Throws a
+  /// `TypeError` for a non-object, an empty record, a type that is not
+  /// valid text (a lone surrogate), or a value that is none of the three.
   #[qjs(constructor)]
-  pub fn new<'js>(ctx: Ctx<'js>, record: OptArg<Value<'js>>) -> rquickjs::Result<Self> {
+  pub fn new<'js>(
+    ctx: Ctx<'js>,
+    _new: Constructing<ClipboardItem>,
+    record: OptArg<Value<'js>>,
+  ) -> rquickjs::Result<Self> {
     let not_a_record =
-      || Exception::throw_type(&ctx, &format!("new {ITEM_API}: pass an object mapping a MIME type to a Uint8Array"));
+      || Exception::throw_type(&ctx, &format!("new {ITEM_API}: pass an object mapping a MIME type to a Blob"));
     let Some(record) = record.0.as_ref().and_then(Value::as_object) else {
       return Err(not_a_record());
     };
@@ -133,10 +200,36 @@ impl ClipboardItem {
         return Err(Exception::throw_type(&ctx, &format!("new {ITEM_API}: a type must be valid text")));
       };
       let value: Value<'js> = record.get(key)?;
-      let Ok(bytes) = TypedArray::<u8>::from_value(value) else {
-        return Err(Exception::throw_type(&ctx, &format!("new {ITEM_API}: the value for {kind} must be a Uint8Array")));
+      let representation = match (data_of(&ctx, &value, &kind)?, value.as_promise()) {
+        (Some(settled), _) => Representation::ready(settled),
+        (None, Some(promise)) => {
+          let pending = Rc::new(Representation { settled: RefCell::new(None), notify: Notify::new() });
+          let target = pending.clone();
+          let promised_kind = kind.clone();
+          on_settled(&ctx, promise.clone(), move |ctx, outcome| {
+            let settled = match outcome {
+              Ok(value) => match data_of(&ctx, &value, &promised_kind) {
+                Ok(Some(settled)) => settled,
+                Ok(None) => Settled::NotData,
+                Err(error) => {
+                  if error.is_exception() {
+                    let _ = ctx.catch();
+                  }
+                  Settled::NotData
+                }
+              },
+              Err(_) => Settled::Rejected,
+            };
+            target.settle(settled);
+          })?;
+          pending
+        }
+        (None, None) => {
+          let message = format!("new {ITEM_API}: the value for {kind} must be a Blob, a string or a promise of one");
+          return Err(Exception::throw_type(&ctx, &message));
+        }
       };
-      entries.push((kind, Arc::from(bytes_of(&ctx, &bytes, &format!("new {ITEM_API}"))?)));
+      entries.push((kind, representation));
     }
     if entries.is_empty() {
       return Err(not_a_record());
@@ -145,11 +238,12 @@ impl ClipboardItem {
   }
 
   /// The item's types, a frozen array, in the record's order.
-  #[qjs(get, enumerable)]
-  pub fn types<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Array<'js>> {
+  #[qjs(get, enumerable, configurable)]
+  pub fn types<'js>(this: Branded<'js, Self>, ctx: Ctx<'js>) -> rquickjs::Result<Array<'js>> {
+    let this = this.borrow();
     let types = Array::new(ctx.clone())?;
-    for (i, (kind, _)) in self.entries.iter().enumerate() {
-      types.set(i, kind.as_str())?;
+    for (i, (kind, _)) in this.entries.iter().enumerate() {
+      define_element(&types, i, kind.as_str())?;
     }
     let object: Object = ctx.globals().get("Object")?;
     let freeze: Function = object.get("freeze")?;
@@ -157,43 +251,63 @@ impl ClipboardItem {
     Ok(types)
   }
 
-  /// `getType(type)`: a promise of a fresh `Uint8Array` copy of the bytes,
-  /// rejected with a `TypeError` for a type that is not a string and with
-  /// a `NotFoundError` for a type the item does not hold. Never throws.
+  /// `getType(type)`: a promise of the type's Blob (a Blob value's own
+  /// type, a string's the item's), once its value settled. Rejected with a
+  /// `TypeError` for a type that is not a string or a value that settled
+  /// to neither a Blob nor a string, and with a "NotFoundError"
+  /// `DOMException` for a type the item does not hold or whose promise
+  /// rejected. Never throws.
   #[qjs(rename = "getType")]
-  pub fn get_type<'js>(&self, ctx: Ctx<'js>, kind: OptArg<Value<'js>>) -> rquickjs::Result<Promise<'js>> {
-    let (promise, resolve, reject) = Promise::new(&ctx)?;
-    let api = format!("{ITEM_API}.getType");
-    let kind = match string_argument(&ctx, kind.0) {
-      Ok(kind) => kind,
-      Err(message) => {
-        reject.call::<_, ()>((type_error(&ctx, &format!("{api}: the type {message}")),))?;
-        return Ok(promise);
-      }
+  pub(crate) fn get_type<'js>(
+    this: BrandedOrReject<'js, Self>,
+    ctx: Ctx<'js>,
+    kind: OptArg<Value<'js>>,
+  ) -> rquickjs::Result<Promised<impl Future<Output = Answer<JsBlob>> + use<'js>>> {
+    // A failed brand check rejects, as every failure here does.
+    let found = match this.0 {
+      Err(_) => Err(Failure::Argument("Illegal invocation".to_string())),
+      Ok(this) => match string_argument(&ctx, kind.0) {
+        Ok(kind) => match this.borrow().entries.iter().find(|(held, _)| *held == kind) {
+          Some((_, representation)) => Ok((kind, representation.clone())),
+          None => Err(Failure::Dom(NOT_FOUND, format!("the item holds no {kind}"))),
+        },
+        Err(message) => Err(Failure::Argument(format!("the type {message}"))),
+      },
     };
-    match self.entries.iter().find(|(held, _)| *held == kind) {
-      Some((_, bytes)) => {
-        resolve.call::<_, ()>((TypedArray::<u8>::new(ctx.clone(), bytes.to_vec())?,))?;
-      }
-      None => {
-        let message = format!("{api}: the item holds no {kind}");
-        reject.call::<_, ()>((named_error(&ctx, "NotFoundError", &message)?,))?;
-      }
-    }
-    Ok(promise)
+    Ok(Promised(async move {
+      let result = match found {
+        Ok((kind, representation)) => match representation.settled().await {
+          Settled::Data(blob, blob_type) => Ok(JsBlob(blob, blob_type)),
+          Settled::Rejected => Err(Failure::Dom(NOT_FOUND, format!("the promise for {kind} rejected"))),
+          Settled::NotData => Err(Failure::Argument(not_data(&kind))),
+        },
+        Err(failure) => Err(failure),
+      };
+      Answer { api: GET_TYPE_API, result }
+    }))
   }
 }
 
+/// The `DOMException` names a call rejects with beside the clipboard's own.
+const NOT_FOUND: &str = "NotFoundError";
+const NOT_ALLOWED: &str = "NotAllowedError";
+
+/// Why a representation's promise gave no data.
+fn not_data(kind: &str) -> String {
+  format!("the promise for {kind} resolved with neither a Blob nor a string")
+}
+
 /// Why a call rejects: an argument the API does not take (a `TypeError`),
-/// or the session's answer.
+/// a `DOMException` of a standard's name, or the session's answer.
 enum Failure {
   Argument(String),
+  Dom(&'static str, String),
   Clipboard(ClipboardError),
 }
 
 /// A settled call: the value, or a rejection named for why it failed,
 /// its message prefixed with the API name.
-struct Answer<T> {
+pub(crate) struct Answer<T> {
   api: &'static str,
   result: Result<T, Failure>,
 }
@@ -204,11 +318,12 @@ impl<'js, T: IntoJs<'js>> IntoJs<'js> for Answer<T> {
     let error = match self.result {
       Ok(value) => return value.into_js(ctx),
       Err(Failure::Argument(message)) => return Err(Exception::throw_type(ctx, &format!("{api}: {message}"))),
+      Err(Failure::Dom(name, message)) => return Err(throw_dom_exception(ctx, name, &format!("{api}: {message}"))),
       Err(Failure::Clipboard(error)) => error,
     };
     let message = format!("{api}: {error}");
     match error {
-      ClipboardError::Unavailable => Err(ctx.throw(named_error(ctx, "NotSupportedError", &message)?)),
+      ClipboardError::Unavailable => Err(throw_dom_exception(ctx, "NotSupportedError", &message)),
       ClipboardError::NotPng => Err(Exception::throw_type(ctx, &message)),
       ClipboardError::Failed(_) => Err(Exception::throw_message(ctx, &message)),
     }
@@ -222,7 +337,13 @@ impl<'js> IntoJs<'js> for Items {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     let items = Array::new(ctx.clone())?;
     if let Some(png) = self.0 {
-      items.set(0, Class::instance(ctx.clone(), ClipboardItem { entries: vec![(PNG_TYPE.to_string(), png)] })?)?;
+      let blob = forge::blob::Blob::from_bytes(forge::stream::Bytes::from_owner(png));
+      let representation = Representation::ready(Settled::Data(blob, PNG_TYPE.to_string()));
+      define_element(
+        &items,
+        0,
+        Class::instance(ctx.clone(), ClipboardItem { entries: vec![(PNG_TYPE.to_string(), representation)] })?,
+      )?;
     }
     Ok(items.into_value())
   }
@@ -293,21 +414,60 @@ fn read(ctx: Ctx<'_>) -> rquickjs::Result<Promised<impl Future<Output = Answer<I
   Ok(ask(&ctx, READ_API, call, |image| as_png(image).map(Items)))
 }
 
-/// `write(items)`: the clipboard holds the one item's PNG from now on.
+/// `write(items)`: the clipboard holds the one item's PNG from now on, its
+/// Blob read first (a promise of it awaited).
 fn write<'js>(
   ctx: Ctx<'js>,
   items: OptArg<Value<'js>>,
 ) -> rquickjs::Result<Promised<impl Future<Output = Answer<()>>>> {
-  let call = one_png(&ctx, items.0)
-    .map(|png| move |session: &Arc<Session>, respond: Responder<()>| session.write_image(png, respond));
-  Ok(ask(&ctx, WRITE_API, call, Ok))
+  let representation = one_png(&ctx, items.0);
+  let session = session(&ctx);
+  let hold = crate::pending::PendingOps::of(&ctx).in_flight("clipboard");
+  Ok(Promised(async move {
+    let result = write_png(representation, session).await;
+    drop(hold);
+    Answer { api: WRITE_API, result }
+  }))
 }
 
-/// The PNG of `items`, an array of exactly one `ClipboardItem` with the
-/// one type `image/png`; the error says what else it is. Reading the
-/// array can run script (an index getter), so every read goes through
-/// `argument` and a throw becomes the error.
-fn one_png<'js>(ctx: &Ctx<'js>, items: Option<Value<'js>>) -> Result<Arc<[u8]>, String> {
+/// Read the item's PNG and hand it to the session.
+async fn write_png(
+  representation: Result<Rc<Representation>, String>,
+  session: Option<Arc<Session>>,
+) -> Result<(), Failure> {
+  let representation = representation.map_err(Failure::Argument)?;
+  let blob = match representation.settled().await {
+    Settled::Data(blob, _) => blob,
+    Settled::Rejected => return Err(Failure::Dom(NOT_ALLOWED, format!("the promise for {PNG_TYPE} rejected"))),
+    Settled::NotData => return Err(Failure::Argument(not_data(PNG_TYPE))),
+  };
+  let png: Arc<[u8]> = match blob.read().await {
+    Ok(bytes) => bytes.into(),
+    Err(forge::blob::BlobError::NotReadable(message)) => {
+      return Err(Failure::Dom(crate::standards_plugins::blob::NOT_READABLE, message))
+    }
+    Err(forge::blob::BlobError::Io(message)) => return Err(Failure::Clipboard(ClipboardError::Failed(message))),
+  };
+  let Some(session) = session else {
+    return Err(Failure::Clipboard(ClipboardError::Failed("no clipboard session in this engine".to_string())));
+  };
+  let (tx, rx) = oneshot::channel();
+  session.write_image(
+    png,
+    Box::new(move |result| {
+      tx.send(result).ok();
+    }),
+  );
+  rx.await
+    .unwrap_or_else(|_| Err(ClipboardError::Failed("the platform did not answer".to_string())))
+    .map_err(Failure::Clipboard)
+}
+
+/// The PNG representation of `items`, an array of exactly one
+/// `ClipboardItem` with the one type `image/png`; the error says what else
+/// it is. Reading the array can run script (an index getter), so every
+/// read goes through `argument` and a throw becomes the error.
+fn one_png<'js>(ctx: &Ctx<'js>, items: Option<Value<'js>>) -> Result<Rc<Representation>, String> {
   let Some(items) = items.as_ref().and_then(Value::as_array) else {
     return Err(format!("pass an array of one ClipboardItem holding {PNG_TYPE}"));
   };
@@ -323,7 +483,7 @@ fn one_png<'js>(ctx: &Ctx<'js>, items: Option<Value<'js>>) -> Result<Arc<[u8]>, 
   };
   let item = item.borrow();
   match item.entries.as_slice() {
-    [(kind, png)] if kind == PNG_TYPE => Ok(png.clone()),
+    [(kind, representation)] if kind == PNG_TYPE => Ok(representation.clone()),
     entries => {
       let types: Vec<&str> = entries.iter().map(|(kind, _)| kind.as_str()).collect();
       Err(format!("the item must hold the one type {PNG_TYPE}, it holds {}", types.join(", ")))
@@ -354,13 +514,6 @@ fn argument<'js, T>(ctx: &Ctx<'js>, result: rquickjs::Result<T>) -> Result<T, St
     drop(ctx.catch());
   }
   result
-}
-
-/// A `TypeError` as a value, to reject with: thrown, then taken back off
-/// the context.
-fn type_error<'js>(ctx: &Ctx<'js>, message: &str) -> Value<'js> {
-  let _ = Exception::throw_type(ctx, message);
-  ctx.catch()
 }
 
 /// The clipboard's image as PNG bytes: a BMP (a Windows bitmap, or one a

@@ -30,19 +30,98 @@ pub enum Thrown {
 
 impl From<String> for Thrown {
   fn from(message: String) -> Self {
-    Thrown::Error(CallError { name: "Error".to_string(), message, stack: None, cause: None })
+    Thrown::Error(CallError::bounded("Error".to_string(), message, None, None, false))
   }
+}
+
+/// The most bytes of an error's `name` that cross a link; the rest is cut
+/// off. Error names are short words.
+pub const MAX_ERROR_NAME_BYTES: usize = 256;
+/// The most bytes of an error's `message` that cross a link; the rest is
+/// cut off.
+pub const MAX_ERROR_MESSAGE_BYTES: usize = 64 * 1024;
+/// The most bytes of an error's `stack` that cross a link; the rest is cut
+/// off. Room for a deep stack's frames.
+pub const MAX_ERROR_STACK_BYTES: usize = 64 * 1024;
+
+/// `text` cut to at most `max` bytes, at a character boundary.
+fn cut(mut text: String, max: usize) -> String {
+  if text.len() > max {
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+      end -= 1;
+    }
+    text.truncate(end);
+  }
+  text
 }
 
 /// A thrown error as data: the error's `name` (its constructor's), `message`,
 /// its stack text, and its `cause` chain - each cause another error or a
 /// sendable value; an unsendable cause is dropped, as is anything past the
-/// sender's depth cap (which also ends a cyclic chain).
+/// sender's depth cap (which also ends a cyclic chain). The name, the
+/// message and the stack are bounded (`bounded`, the only way to make one).
 pub struct CallError {
+  name: String,
+  message: String,
+  stack: Option<String>,
+  cause: Option<Box<Thrown>>,
+  dom_exception: bool,
+}
+
+/// The parts of a `CallError`, taken apart by its receiver (`into_parts`).
+pub struct CallErrorParts {
   pub name: String,
   pub message: String,
   pub stack: Option<String>,
   pub cause: Option<Box<Thrown>>,
+  /// Web IDL's `DOMException` rather than an ECMAScript error: the receiver
+  /// rebuilds the same class, with the same `name`.
+  pub dom_exception: bool,
+}
+
+impl CallError {
+  /// An error as it crosses a link: the name, the message and the stack
+  /// cut to `MAX_ERROR_NAME_BYTES`, `MAX_ERROR_MESSAGE_BYTES` and
+  /// `MAX_ERROR_STACK_BYTES` (a peer's error is outside input).
+  pub fn bounded(
+    name: String,
+    message: String,
+    stack: Option<String>,
+    cause: Option<Box<Thrown>>,
+    dom_exception: bool,
+  ) -> CallError {
+    CallError {
+      name: cut(name, MAX_ERROR_NAME_BYTES),
+      message: cut(message, MAX_ERROR_MESSAGE_BYTES),
+      stack: stack.map(|stack| cut(stack, MAX_ERROR_STACK_BYTES)),
+      cause,
+      dom_exception,
+    }
+  }
+
+  pub fn name(&self) -> &str {
+    &self.name
+  }
+
+  pub fn message(&self) -> &str {
+    &self.message
+  }
+
+  pub fn stack(&self) -> Option<&str> {
+    self.stack.as_deref()
+  }
+
+  /// Whether the error is a `DOMException`.
+  pub fn dom_exception(&self) -> bool {
+    self.dom_exception
+  }
+
+  /// The parts, for the receiver that rebuilds the error.
+  pub fn into_parts(self) -> CallErrorParts {
+    let CallError { name, message, stack, cause, dom_exception } = self;
+    CallErrorParts { name, message, stack, cause, dom_exception }
+  }
 }
 
 /// One message on a link.

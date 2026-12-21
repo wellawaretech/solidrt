@@ -1,7 +1,8 @@
 // The compression streams: CompressionStream and DecompressionStream over
 // gzip, deflate (zlib) and deflate-raw.
 import { expect, test } from "flux:test"
-import { serve, type ServeOptions } from "flux:http"
+import { type ServeOptions } from "flux:http"
+import { serving } from "./common/helpers"
 
 // The most bytes one piece of output holds (forge::compression's
 // OUTPUT_CHUNK_BYTES): what the cap test measures against.
@@ -11,30 +12,20 @@ const TEXT = "hello, compression streams"
 // TEXT as gzip (no header fields), as gzip with a file name field, and as
 // zlib, made by other tools.
 const GZIP = Uint8Array.from([
-  31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 215, 81, 72, 206, 207, 45, 40, 74, 45, 46, 206, 204, 207,
-  83, 40, 46, 41, 74, 77, 204, 45, 6, 0, 158, 95, 108, 197, 26, 0, 0, 0,
+  31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 215, 81, 72, 206, 207, 45, 40, 74, 45,
+  46, 206, 204, 207, 83, 40, 46, 41, 74, 77, 204, 45, 6, 0, 158, 95, 108, 197, 26, 0, 0, 0,
 ])
 const GZIP_NAMED = Uint8Array.from([
-  31, 139, 8, 8, 0, 0, 0, 0, 2, 255, 104, 101, 108, 108, 111, 46, 116, 120, 116, 0, 203, 72, 205, 201, 201, 215, 81, 72,
-  206, 207, 45, 40, 74, 45, 46, 206, 204, 207, 83, 40, 46, 41, 74, 77, 204, 45, 6, 0, 158, 95, 108, 197, 26, 0, 0, 0,
+  31, 139, 8, 8, 0, 0, 0, 0, 2, 255, 104, 101, 108, 108, 111, 46, 116, 120, 116, 0, 203, 72, 205,
+  201, 201, 215, 81, 72, 206, 207, 45, 40, 74, 45, 46, 206, 204, 207, 83, 40, 46, 41, 74, 77, 204,
+  45, 6, 0, 158, 95, 108, 197, 26, 0, 0, 0,
 ])
 const ZLIB = Uint8Array.from([
-  120, 156, 203, 72, 205, 201, 201, 215, 81, 72, 206, 207, 45, 40, 74, 45, 46, 206, 204, 207, 83, 40, 46, 41, 74, 77,
-  204, 45, 6, 0, 134, 166, 10, 50,
+  120, 156, 203, 72, 205, 201, 201, 215, 81, 72, 206, 207, 45, 40, 74, 45, 46, 206, 204, 207, 83,
+  40, 46, 41, 74, 77, 204, 45, 6, 0, 134, 166, 10, 50,
 ])
 
 const FORMATS: CompressionFormat[] = ["gzip", "deflate", "deflate-raw"]
-
-// Serve `options` on a free loopback port for the duration of `run`, which
-// gets the base URL to fetch from.
-async function serving(options: ServeOptions, run: (base: string) => Promise<void>) {
-  let server = serve({ port: 0, ...options })
-  try {
-    await run(`http://127.0.0.1:${server.port}`)
-  } finally {
-    server.close()
-  }
-}
 
 // A stream of the given chunks, closed after the last one.
 function streamOf<T>(...chunks: T[]): ReadableStream<T> {
@@ -116,7 +107,7 @@ test("a fetched body decompresses through pipeThrough", async () => {
     },
     async (base) => {
       let res = await fetch(base + "/asset.gz")
-      let text = await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).text()
+      let text = await new Response(res.body!.pipeThrough(new DecompressionStream("gzip"))).text()
       expect(text).toBe(TEXT)
     },
   )
@@ -139,8 +130,10 @@ test("a writer feeds a CompressionStream any buffer shape, chunk by chunk", asyn
 
 test("an unknown format and a chunk that is no buffer are TypeErrors", async () => {
   expect(() => new CompressionStream("br" as CompressionFormat)).toThrow(TypeError)
-  expect(() => new CompressionStream("br" as CompressionFormat)).toThrow("unsupported format \"br\"")
-  expect(() => new DecompressionStream(undefined as unknown as CompressionFormat)).toThrow(TypeError)
+  expect(() => new CompressionStream("br" as CompressionFormat)).toThrow('unsupported format "br"')
+  expect(() => new DecompressionStream(undefined as unknown as CompressionFormat)).toThrow(
+    TypeError,
+  )
   let cs = new CompressionStream("gzip")
   // A write into a transform waits for its reader, so read first.
   let readable = collect(cs.readable)
@@ -185,9 +178,13 @@ test("input cut short errors when the writable side closes", async () => {
 })
 
 test("data after the end of the stream is an error, a second gzip member included", async () => {
-  await expect(decompress("gzip", GZIP, Uint8Array.of(0))).rejects.toThrow("trailing data after the end of the gzip stream")
+  await expect(decompress("gzip", GZIP, Uint8Array.of(0))).rejects.toThrow(
+    "trailing data after the end of the gzip stream",
+  )
   await expect(decompress("gzip", concat([GZIP, GZIP]))).rejects.toThrow(TypeError)
-  await expect(decompress("deflate", ZLIB, ZLIB)).rejects.toThrow("trailing data after the end of the deflate stream")
+  await expect(decompress("deflate", ZLIB, ZLIB)).rejects.toThrow(
+    "trailing data after the end of the deflate stream",
+  )
 })
 
 test("output comes in pieces of at most 64 KiB, each as the reader asks", async () => {

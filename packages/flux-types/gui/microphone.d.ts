@@ -53,7 +53,9 @@ declare module "flux:microphone" {
    * other platforms show none. Resolves once capture runs. Rejects when the
    * user denies the permission ("microphone permission denied"), when the
    * device cannot be opened, and under a test when the sample rate differs
-   * from the installed clip's.
+   * from the installed clip's. Rejects with a "NotSupportedError"
+   * `DOMException`, before any device is reached, in an app whose project
+   * declares `"microphone": false` in `solidrt.uses`.
    */
   export function open(options?: MicrophoneOpenOptions): Promise<MicrophoneSession>
 }

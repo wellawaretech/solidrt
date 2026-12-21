@@ -5,8 +5,8 @@
 // "available", "unavailable" (a Linux session with neither the
 // xdg-desktop-portal nor xdg-open has none) or "unknown" (the portal
 // alone, until a probe or a call settles it). Offer the link unless it is
-// "unavailable"; a call there rejects with an error named
-// "NotSupportedError". Under `sol test` no link is opened: the test host
+// "unavailable"; a call there rejects with a "NotSupportedError"
+// `DOMException`. Under `sol test` no link is opened: the test host
 // records it (`app.requestedLinks()`), so a test engine reads "available"
 // whatever its platform has. A dev client opens it and records it too,
 // for an agent to read back.
@@ -19,7 +19,8 @@ declare module "flux:link" {
    *
    * Resolves once the platform's opener accepted the link. Rejects when the
    * platform refuses it (on Android, Windows and macOS: nothing handles the
-   * link), with a "NotSupportedError" where the platform has no opener.
+   * link), with a "NotSupportedError" `DOMException` where the platform has no
+   * opener.
    * Says nothing about what the other app does with it. On Linux the
    * `xdg-open` fallback runs in the background, so a link nothing handles
    * still resolves there.

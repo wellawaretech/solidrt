@@ -20,18 +20,23 @@
 
 // Web-standard globals. The runtime is QuickJS, not a browser or Node, so it
 // ships no lib.dom / @types/bun: these declarations are the sole source for
-// console, fetch, the Fetch types, the streams, the compression streams,
-// timers, WebSocket, the encoders, crypto, and navigator (its languages,
-// share and permissions).
+// console, timers, the encoders, base64, URL and URLSearchParams, fetch and
+// the Fetch types, Blob, File and FormData, the streams and the compression
+// streams, WebSocket, AbortController and AbortSignal, Event, EventTarget and
+// the event classes, DOMException and reportError, crypto, navigator (its
+// languages, share and permissions) and the clipboard.
 /// <reference path="./standards/console.d.ts" />
 /// <reference path="./standards/time.d.ts" />
 /// <reference path="./standards/text.d.ts" />
 /// <reference path="./standards/streams.d.ts" />
 /// <reference path="./standards/compression.d.ts" />
 /// <reference path="./standards/base64.d.ts" />
+/// <reference path="./standards/url.d.ts" />
 /// <reference path="./standards/fetch.d.ts" />
+/// <reference path="./standards/file.d.ts" />
 /// <reference path="./standards/websocket.d.ts" />
 /// <reference path="./standards/abort.d.ts" />
+/// <reference path="./standards/events.d.ts" />
 /// <reference path="./standards/crypto.d.ts" />
 /// <reference path="./standards/navigator.d.ts" />
 /// <reference path="./standards/share.d.ts" />

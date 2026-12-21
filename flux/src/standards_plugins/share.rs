@@ -21,7 +21,7 @@ use rquickjs::promise::Promised;
 use rquickjs::{Array, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Value};
 use tokio::sync::oneshot;
 
-use crate::plugins::js_error::named_error;
+use crate::plugins::js_error::throw_dom_exception;
 use crate::plugins::marshal::string_opt;
 
 const API: &str = "navigator.share";
@@ -128,13 +128,12 @@ impl<'js> IntoJs<'js> for Shared {
       Err(error) => error,
     };
     let message = format!("{API}: {error}");
-    let value = match error {
-      ShareError::Cancelled => named_error(ctx, "AbortError", &message)?,
-      ShareError::Busy => named_error(ctx, "InvalidStateError", &message)?,
-      ShareError::Unavailable => named_error(ctx, "NotSupportedError", &message)?,
-      ShareError::NotShareable(_) => return Err(Exception::throw_type(ctx, &message)),
-      ShareError::Failed(_) => return Err(Exception::throw_message(ctx, &message)),
-    };
-    Err(ctx.throw(value))
+    Err(match error {
+      ShareError::Cancelled => throw_dom_exception(ctx, "AbortError", &message),
+      ShareError::Busy => throw_dom_exception(ctx, "InvalidStateError", &message),
+      ShareError::Unavailable => throw_dom_exception(ctx, "NotSupportedError", &message),
+      ShareError::NotShareable(_) => Exception::throw_type(ctx, &message),
+      ShareError::Failed(_) => Exception::throw_message(ctx, &message),
+    })
   }
 }

@@ -5,7 +5,7 @@ use std::future::Future;
 
 use super::{dir, file};
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{string_opt, with_in_flight, OptArg};
+use crate::plugins::marshal::{string_opt, with_in_flight, JsArray, OptArg};
 use forge::fs;
 
 // `realpath(path)`: the canonical absolute path, resolved by the OS. A plain
@@ -32,13 +32,13 @@ fn glob<'js>(
   ctx: Ctx<'js>,
   pattern: String,
   opts: OptArg<Object<'js>>,
-) -> rquickjs::Result<Promised<impl Future<Output = JsResult<Vec<String>>>>> {
+) -> rquickjs::Result<Promised<impl Future<Output = JsResult<JsArray<String>>>>> {
   let cwd = match &opts.0 {
     Some(o) => string_opt(&ctx, o, "cwd", "glob")?,
     None => None,
   };
   forge::path::check_glob(&pattern).map_err(|e| Exception::throw_message(&ctx, &format!("glob: {e}")))?;
-  Ok(with_in_flight(&ctx, "fs", async move { fs::glob(&pattern, cwd.as_deref()).await }))
+  Ok(with_in_flight(&ctx, "fs", async move { fs::glob(&pattern, cwd.as_deref()).await.map(JsArray) }))
 }
 
 pub struct FsModule;

@@ -26,7 +26,7 @@ When writing solidrt application code (examples, scratch apps, repo tools, scaff
 ## Rust
 Never only use `.unwrap()`; use `.expect(..)` or `.unwrap_or(..)` or something similar to explicitly handle the scenario where the result is not Ok.
 
-Plugins (the `*/plugins/` modules that register `ffi`/global functions) should be thin FFI layers: marshal arguments and results between JavaScript and Rust, and nothing more. Domain logic belongs in the owning module (e.g. rendertree), exposed as methods the plugin closure forwards to.
+Plugins (the `*/plugins/` modules that register `ffi`/global functions) should be thin FFI layers: marshal arguments and results between JavaScript and Rust, and nothing more. Domain logic belongs in the owning module (e.g. rendertree), exposed as methods the plugin closure forwards to. The same holds for a plugin's per-engine JS source (`flux/src/*_plugins/*.js`): it holds only what needs JS values (Web IDL shaping and conversions, dispatch to JS listeners, formatting JS values for the console); a rule that needs no engine (parsing, validation tables, list and state rules) goes to the owning crate, reached through a native function.
 
 The rendertree must stay engine-independent: no QuickJS/`rquickjs` (or any JavaScript) references. It should be usable from other engines, not even necessarily JavaScript. JS value parsing belongs in the plugin layer; rendertree methods take and return native Rust types only.
 

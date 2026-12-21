@@ -681,12 +681,12 @@ impl HttpSource {
       limits.record(host, response.version() == reqwest::Version::HTTP_2);
     }
     let status = response.status().as_u16();
-    let header = |name| response.headers().get(name).and_then(|v| v.to_str().ok());
+    let header = |name| response.headers().get(name).map(crate::http::header_value_text);
     let (start, len, seekable) = match status {
       206 => {
         let range = header(CONTENT_RANGE).ok_or_else(|| io::Error::other("206 without content-range"))?;
         let (start, total) =
-          parse_content_range(range).ok_or_else(|| io::Error::other(format!("bad content-range {range:?}")))?;
+          parse_content_range(&range).ok_or_else(|| io::Error::other(format!("bad content-range {range:?}")))?;
         (start, total, true)
       }
       200 => (0, header(CONTENT_LENGTH).and_then(|v| v.parse().ok()), false),
@@ -702,7 +702,7 @@ impl HttpSource {
       }
       Some(_) => {}
       None => {
-        let validator = header(ETAG).or_else(|| header(LAST_MODIFIED)).map(str::to_string);
+        let validator = header(ETAG).or_else(|| header(LAST_MODIFIED));
         self.identity = Some(Identity { total: len, validator });
       }
     }

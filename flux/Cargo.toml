@@ -62,8 +62,8 @@ wasm = ["forge/wasm"]
 # which this build got.
 wasm-native = ["wasm", "forge/wasm-native"]
 # flux:test (test, expect), the test host (flux::test) and the `test`
-# capability: what `sol test` runs a test file with. The module evaluates
-# an embedded JS source, hence `compile`.
+# capability: what `sol test` runs a test file with. The host evaluates a
+# test file from its source, hence `compile`.
 # Not a cargo default: the Makefile turns it on for the `flux` binary only,
 # so no shipping runtime (fluxrt, the production solidrt) carries it.
 test = ["compile", "dep:serde_json"]
@@ -94,6 +94,13 @@ tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros
 # The capability cores and every transport crate (reqwest, hyper, iroh,
 # fastwebsockets, rusqlite, ...) live in forge; flux names only the crates the
 # marshalling layer itself is written against.
+
+[build-dependencies]
+# build.rs compiles the per-engine JS sources to bytecode on the host
+# (src/plugins/js_source.rs): the same engine as the runtime's, so the same
+# pin, and the one Cargo.lock resolves the same rquickjs-sys for both. None
+# of the runtime's rquickjs features changes the bytecode, so it takes none.
+rquickjs = "=0.15.0"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }

@@ -6,8 +6,8 @@
 // "unavailable" (a hidden window, iOS, a Linux session without the portal
 // or zenity, an Android without a document picker) or "unknown" (the
 // portal alone, until its probe or a call settles it). Offer the picker
-// unless it is "unavailable"; a call there rejects with an error named
-// "NotSupportedError". Under `sol test` no dialog is shown: the test
+// unless it is "unavailable"; a call there rejects with a
+// "NotSupportedError" `DOMException`. Under `sol test` no dialog is shown: the test
 // answers it (`app.dialog`), and so can an agent over the control API,
 // before the app asks; a test engine therefore reads "available" whatever
 // its platform can show, so an app that gates on it asks there.
@@ -61,9 +61,9 @@ declare module "flux:dialog" {
    * `multiple`, and an empty array on a cancel. Each handle's `path` is a
    * path on desktop and a `content://` URI on Android (persisted, so the
    * string reopens the document after a restart), and its `name` is what
-   * the picker showed. Rejects with an error named "NotSupportedError"
-   * where no dialog can show, "InvalidStateError" while another dialog is
-   * open, and a plain Error when the platform failed to show it.
+   * the picker showed. Rejects with a `DOMException` named
+   * "NotSupportedError" where no dialog can show, "InvalidStateError" while
+   * another dialog is open, and a plain Error when the platform failed to show it.
    */
   export function openFiles(options?: OpenFilesOptions): Promise<FluxFile[]>
   /**

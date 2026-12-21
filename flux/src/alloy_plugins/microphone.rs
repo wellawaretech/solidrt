@@ -15,8 +15,8 @@ use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promise;
 use rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Object, Persistent, TypedArray};
 
-use crate::plugins::js_error::named_error;
-use crate::plugins::marshal::OptArg;
+use crate::plugins::js_error::dom_exception;
+use crate::plugins::marshal::{define_element, define_field, OptArg};
 
 fn throw_str(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
   rquickjs::Exception::throw_message(ctx, msg)
@@ -32,7 +32,7 @@ pub(crate) const CAPABILITY: &str = "microphone";
 fn refused<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Promise<'js>> {
   let (promise, _resolve, reject) = Promise::new(ctx)?;
   let error =
-    named_error(ctx, "NotSupportedError", "openMicrophone: the project declared it does not use the microphone")?;
+    dom_exception(ctx, "NotSupportedError", "openMicrophone: the project declared it does not use the microphone")?;
   reject.call::<_, ()>((error,))?;
   Ok(promise)
 }
@@ -105,9 +105,9 @@ fn list_impl(ctx: Ctx<'_>) -> rquickjs::Result<Array<'_>> {
   let arr = Array::new(ctx.clone())?;
   for (i, mic) in state(&ctx).gui.alloy.list_microphones().iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("id", mic.id)?;
-    obj.set("name", mic.name.as_str())?;
-    arr.set(i, obj)?;
+    define_field(&obj, "id", mic.id)?;
+    define_field(&obj, "name", mic.name.as_str())?;
+    define_element(&arr, i, obj)?;
   }
   Ok(arr)
 }
@@ -196,15 +196,15 @@ fn reject_with(ctx: &Ctx<'_>, reject: Persistent<Function<'static>>, msg: &str) 
 /// The session object JS holds: `{ id, sampleRate, read, close }`.
 fn session_object(ctx: Ctx<'_>, session: u64, sample_rate: u32) -> rquickjs::Result<Object<'_>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("id", session)?;
-  obj.set("sampleRate", sample_rate)?;
+  define_field(&obj, "id", session)?;
+  define_field(&obj, "sampleRate", sample_rate)?;
   // read()/close() are bound to this session so the raw handle stays in Rust.
   // read returns an invariant TypedArray<'js>, so its closure needs the HRTB
   // coercion (see flux/CLAUDE.md); close returns () and does not.
   let read_fn = Function::new(ctx.clone(), read_builder(move |ctx| read_impl(ctx, session)))?;
-  obj.set("read", read_fn)?;
+  define_field(&obj, "read", read_fn)?;
   let close_fn = Function::new(ctx.clone(), move |ctx: Ctx<'_>| close_impl(ctx, session))?;
-  obj.set("close", close_fn)?;
+  define_field(&obj, "close", close_fn)?;
   Ok(obj)
 }
 

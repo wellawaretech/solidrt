@@ -1,20 +1,21 @@
+use super::TempDir;
 use crate::fs::FileWindow;
 use std::io::{Read, Seek, SeekFrom, Write};
 
-// A temp file with known content, plus a window over its middle section.
-fn window(tag: &str) -> FileWindow {
-  let path = std::env::temp_dir().join(format!("forge-fs-window-{}-{tag}", std::process::id()));
+// A file in `dir` with known content, plus a window over its middle
+// section. The window is dropped before the directory (declared after it).
+fn window(dir: &std::path::Path) -> FileWindow {
+  let path = dir.join("window");
   let mut f = std::fs::File::create(&path).expect("create temp file");
   f.write_all(b"HEAD0123456789TAIL").expect("write temp file");
-  // The temp file stays behind (deleting an open file is unix-only behavior);
-  // create() truncates it on the next run.
   let file = std::fs::File::open(&path).expect("open temp file");
   FileWindow { file, start: 4, len: 10, pos: 0 }
 }
 
 #[test]
 fn window_reads_are_clamped() {
-  let mut w = window("read");
+  let dir = TempDir::new("fs-window-read");
+  let mut w = window(&dir);
   let mut all = Vec::new();
   w.read_to_end(&mut all).expect("read to end");
   // Only the windowed bytes, never the surrounding HEAD/TAIL.
@@ -26,7 +27,8 @@ fn window_reads_are_clamped() {
 
 #[test]
 fn window_seeks_are_window_relative() {
-  let mut w = window("seek");
+  let dir = TempDir::new("fs-window-seek");
+  let mut w = window(&dir);
   let mut buf = [0u8; 3];
 
   assert_eq!(w.seek(SeekFrom::Start(7)).expect("seek start"), 7);
@@ -50,9 +52,7 @@ fn window_seeks_are_window_relative() {
 
 #[tokio::test]
 async fn rename_moves_files_and_dirs() {
-  let dir = std::env::temp_dir().join(format!("forge-fs-rename-{}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
-  std::fs::create_dir_all(&dir).expect("create test dir");
+  let dir = TempDir::new("fs-rename");
   let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
 
   // A file moves: the source is gone, the contents arrive under the new name.
@@ -76,8 +76,6 @@ async fn rename_moves_files_and_dirs() {
   // A missing source is an error: nothing moved, unlike remove's missing path.
   let gone = crate::fs::rename(&at("missing.txt"), &at("wherever.txt")).await;
   assert!(gone.is_err(), "rename of a missing source should error");
-
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Sequential appends land in call order and only resolve once the bytes are
@@ -89,9 +87,8 @@ async fn append_keeps_sequential_chunks_in_order() {
   // Enough chunks of varying sizes to give a race a fair chance; a fast
   // desktop may still not hit it, so this is a regression guard.
   const CHUNKS: usize = 400;
-  let path = std::env::temp_dir().join(format!("forge-fs-append-{}", std::process::id()));
-  let path = path.to_string_lossy().into_owned();
-  let _ = std::fs::remove_file(&path);
+  let dir = TempDir::new("fs-append");
+  let path = dir.join("appended").to_string_lossy().into_owned();
 
   let mut expected = Vec::new();
   for i in 0..CHUNKS {
@@ -102,13 +99,11 @@ async fn append_keeps_sequential_chunks_in_order() {
   let actual = crate::fs::read(&path).await.expect("read appended file");
   assert_eq!(actual.len(), expected.len());
   assert!(actual == expected, "appended chunks are out of order");
-  let _ = std::fs::remove_file(&path);
 }
 
 #[tokio::test]
 async fn realpath_resolves_symlinks_and_dots() {
-  let dir = std::env::temp_dir().join(format!("forge-fs-realpath-{}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
+  let dir = TempDir::new("fs-realpath");
   std::fs::create_dir_all(dir.join("real")).expect("create real dir");
   // The reference is realpath's own spelling of the plain path: canonical,
   // but without the verbatim `\\?\` prefix std's canonicalize keeps on
@@ -131,7 +126,6 @@ async fn realpath_resolves_symlinks_and_dots() {
 
   let missing = crate::fs::realpath(&dir.join("missing").to_string_lossy()).await;
   assert!(missing.is_err(), "a missing path errors");
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 // A directory watch reports a created file and the target name of a rename
@@ -141,9 +135,7 @@ async fn dir_watcher_reports_create_and_rename_target() {
   use crate::fs::{DirWatcher, WatchKind};
   use std::time::Duration;
 
-  let dir = std::env::temp_dir().join(format!("forge-fs-watch-{}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
-  std::fs::create_dir_all(&dir).expect("create temp dir");
+  let dir = TempDir::new("fs-watch");
   let mut watcher = DirWatcher::open(&dir.to_string_lossy(), false).expect("open watcher");
 
   std::fs::write(dir.join("a.tmp"), "x").expect("write a.tmp");
@@ -164,14 +156,12 @@ async fn dir_watcher_reports_create_and_rename_target() {
 
   let missing = dir.join("no-such-dir");
   assert!(DirWatcher::open(&missing.to_string_lossy(), false).is_err());
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 // A project tree to scan: files at three depths, a hidden one, an empty
 // directory.
-fn glob_tree(tag: &str) -> std::path::PathBuf {
-  let dir = std::env::temp_dir().join(format!("forge-fs-glob-{}-{tag}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
+fn glob_tree(tag: &str) -> TempDir {
+  let dir = TempDir::new(&format!("fs-glob-{tag}"));
   for file in [
     "assets/lion_head.png",
     "assets/lion_tail.png",
@@ -206,7 +196,6 @@ async fn glob_lists_the_files_a_pattern_matches() {
   assert_eq!(glob_from(&dir, "assets/base.jpg").await, ["assets/base.jpg"]);
   assert_eq!(glob_from(&dir, "**/icon.png").await, ["assets/ui/dark/icon.png", "assets/ui/icon.png"]);
   assert_eq!(glob_from(&dir, "*/index.tsx").await, ["src/index.tsx"]);
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 // A closing "**" is every file below, as the matcher reads it, and a
@@ -221,7 +210,6 @@ async fn glob_with_a_closing_double_star_lists_every_file_below() {
   );
   assert_eq!(glob_from(&dir, "assets/empty/**").await, Vec::<String>::new());
   assert_eq!(glob_from(&dir, "**").await.len(), 7);
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 // What the scan lists is what the matcher matches: no file the one finds
@@ -240,7 +228,6 @@ async fn glob_agrees_with_the_matcher() {
       .collect();
     assert_eq!(glob_from(&dir, pattern).await, matched, "{pattern}");
   }
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -253,7 +240,6 @@ async fn glob_without_a_match_is_empty_and_a_malformed_pattern_errs() {
     failed,
     Err("glob: the pattern \"assets/[\" is malformed at character 7: invalid range pattern".to_string())
   );
-  let _ = std::fs::remove_dir_all(&dir);
 }
 
 // A packed mount has no directories to walk: its files are the keys of its
@@ -264,4 +250,275 @@ fn glob_of_a_packed_mount_matches_its_index() {
     ["assets/ui/icon.png", "assets/lion.png", "assets/model.sol3m", "isolates/worker.fluxbc"].map(String::from);
   let pattern = crate::path::glob_pattern("assets/**/*.png").expect("the pattern is well formed");
   assert_eq!(crate::fs::matching_paths(index.iter(), &pattern), ["assets/lion.png", "assets/ui/icon.png"]);
+}
+
+// --- blob writes ---
+
+use crate::blob::{Blob, BlobError};
+use crate::fs::{append_blob, append_blob_within, write_atomic, write_blob, write_blob_within};
+
+// A fresh directory for one blob-write test.
+fn blob_dir(tag: &str) -> TempDir {
+  TempDir::new(&format!("fs-blob-{tag}"))
+}
+
+fn text(path: &std::path::Path) -> String {
+  std::fs::read_to_string(path).expect("read back")
+}
+
+// The stray temporaries of atomic writes in `dir`.
+fn temporaries(dir: &std::path::Path) -> Vec<String> {
+  std::fs::read_dir(dir)
+    .expect("list")
+    .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+    .filter(|name| name.ends_with(".tmp"))
+    .collect()
+}
+
+async fn file_blob(path: &std::path::Path) -> Blob {
+  Blob::from_file(&path.to_string_lossy()).await.expect("from_file").0
+}
+
+#[tokio::test]
+async fn a_write_in_place_reads_a_blob_of_the_target_first() {
+  let dir = blob_dir("self");
+  let target = dir.join("t.txt");
+  std::fs::write(&target, b"keep me").expect("write");
+  let own = file_blob(&target).await;
+  let path = target.to_string_lossy().into_owned();
+  write_blob(&path, &Blob::concat([own.clone(), Blob::from_bytes(&b"!"[..])]), false).await.expect("write");
+  assert_eq!(text(&target), "keep me!");
+  // An append of the target appends the file as it was.
+  let own = file_blob(&target).await;
+  append_blob(&path, &own).await.expect("append");
+  assert_eq!(text(&target), "keep me!keep me!");
+  assert!(temporaries(&dir).is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_source_leaves_the_target_untouched() {
+  let dir = blob_dir("stale");
+  let source = dir.join("src.txt");
+  std::fs::write(&source, b"old").expect("write");
+  let stale = file_blob(&source).await;
+  std::fs::write(&source, b"new and longer").expect("change");
+  let target = dir.join("dst.txt");
+  std::fs::write(&target, b"untouched").expect("write");
+  let path = target.to_string_lossy().into_owned();
+  for atomic in [false, true] {
+    let error = write_blob(&path, &stale, atomic).await.expect_err("stale");
+    assert!(matches!(BlobError::of(&error), BlobError::NotReadable(_)), "{error}");
+    assert_eq!(text(&target), "untouched");
+  }
+  let error = append_blob(&path, &Blob::concat([Blob::from_bytes(&b"x"[..]), stale])).await.expect_err("stale");
+  assert!(matches!(BlobError::of(&error), BlobError::NotReadable(_)), "{error}");
+  assert_eq!(text(&target), "untouched");
+  assert!(temporaries(&dir).is_empty());
+}
+
+#[tokio::test]
+async fn a_blob_of_the_target_over_the_memory_cap_fails_before_the_target_is_touched() {
+  let dir = blob_dir("cap");
+  let target = dir.join("t.txt");
+  std::fs::write(&target, b"0123456789").expect("write");
+  let own = file_blob(&target).await;
+  let path = target.to_string_lossy().into_owned();
+  let error = write_blob_within(&path, &own, false, 4).await.expect_err("over the cap");
+  assert!(error.to_string().contains("more than 4"), "{error}");
+  assert!(error.to_string().contains("write with atomic"), "{error}");
+  let error = append_blob_within(&path, &own, 4).await.expect_err("over the cap");
+  assert!(error.to_string().contains("more than 4"), "{error}");
+  assert!(!error.to_string().contains("atomic"), "an append has no atomic: {error}");
+  assert_eq!(text(&target), "0123456789");
+  // Another file of any size streams in place; `atomic` takes any size.
+  let other = dir.join("other.txt");
+  std::fs::write(&other, b"other bytes").expect("write");
+  write_blob_within(&path, &file_blob(&other).await, false, 4).await.expect("streamed");
+  assert_eq!(text(&target), "other bytes");
+  let own = file_blob(&target).await;
+  write_blob_within(&path, &Blob::concat([own.clone(), own]), true, 4).await.expect("atomic");
+  assert_eq!(text(&target), "other bytesother bytes");
+}
+
+#[tokio::test]
+async fn only_the_parts_that_read_the_target_are_read_first() {
+  let dir = blob_dir("parts");
+  let target = dir.join("t.txt");
+  std::fs::write(&target, b"0123").expect("write");
+  let other = dir.join("other.txt");
+  std::fs::write(&other, b"other bytes").expect("write");
+  let path = target.to_string_lossy().into_owned();
+  // The target's 4 bytes are read first, within the cap; the other file
+  // streams, whatever its size.
+  let blob = Blob::concat([file_blob(&target).await, file_blob(&other).await]);
+  write_blob_within(&path, &blob, false, 4).await.expect("within the cap");
+  assert_eq!(text(&target), "0123other bytes");
+  let blob = Blob::concat([file_blob(&other).await, file_blob(&dir.join("t.txt")).await.slice(0, 4)]);
+  append_blob_within(&path, &blob, 4).await.expect("within the cap");
+  assert_eq!(text(&target), "0123other bytesother bytes0123");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_atomic_write_through_a_dangling_symlink_creates_its_target() {
+  let dir = blob_dir("dangling");
+  let made = dir.join("made.txt");
+  let link = dir.join("link.txt");
+  std::os::unix::fs::symlink("made.txt", &link).expect("symlink");
+  let link_path = link.to_string_lossy().into_owned();
+  write_blob(&link_path, &Blob::from_bytes(&b"blob"[..]), true).await.expect("atomic blob");
+  assert!(std::fs::symlink_metadata(&link).expect("meta").file_type().is_symlink());
+  assert_eq!(text(&made), "blob");
+  std::fs::remove_file(&made).expect("remove");
+  write_atomic(&link_path, b"bytes").await.expect("atomic");
+  assert!(std::fs::symlink_metadata(&link).expect("meta").file_type().is_symlink());
+  assert_eq!(text(&made), "bytes");
+  assert!(temporaries(&dir).is_empty());
+}
+
+#[tokio::test]
+async fn an_atomic_write_keeps_the_target_read_only() {
+  let dir = blob_dir("readonly");
+  let target = dir.join("ro.txt");
+  std::fs::write(&target, b"before").expect("write");
+  let mut permissions = std::fs::metadata(&target).expect("meta").permissions();
+  permissions.set_readonly(true);
+  std::fs::set_permissions(&target, permissions).expect("set read-only");
+  let path = target.to_string_lossy().into_owned();
+  write_atomic(&path, b"after").await.expect("atomic write");
+  assert_eq!(text(&target), "after");
+  assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
+  write_blob(&path, &Blob::concat([Blob::from_bytes(&b"a"[..]), Blob::from_bytes(&b"b"[..])]), true)
+    .await
+    .expect("blob");
+  assert_eq!(text(&target), "ab");
+  assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
+  assert!(temporaries(&dir).is_empty());
+}
+
+// Two writers of one read-only file at once: each replace is one rename
+// that keeps the flag, so no interleaving leaves the file writable.
+#[tokio::test]
+async fn concurrent_atomic_writes_of_a_read_only_file_keep_it_read_only() {
+  /// How many pairs of writes race.
+  const ROUNDS: usize = 20;
+  let dir = blob_dir("readonly-concurrent");
+  let target = dir.join("ro.txt");
+  std::fs::write(&target, b"before").expect("write");
+  let mut permissions = std::fs::metadata(&target).expect("meta").permissions();
+  permissions.set_readonly(true);
+  std::fs::set_permissions(&target, permissions).expect("set read-only");
+  let path = target.to_string_lossy().into_owned();
+  for _ in 0..ROUNDS {
+    let (a, b) = tokio::join!(write_atomic(&path, b"a"), write_atomic(&path, b"b"));
+    a.expect("the first write");
+    b.expect("the second write");
+    assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
+    assert!(["a", "b"].contains(&text(&target).as_str()));
+  }
+  assert!(temporaries(&dir).is_empty());
+}
+
+// A directory cannot be renamed over by a file: the replace fails after
+// the read-only flag was set on the temporary (and, on Windows, cleared on
+// the target).
+#[tokio::test]
+async fn a_failed_atomic_write_over_a_read_only_target_leaves_it_and_no_temporary() {
+  let dir = blob_dir("readonly-failed");
+  let target = dir.join("ro");
+  std::fs::create_dir(&target).expect("create the target");
+  let original = std::fs::metadata(&target).expect("meta").permissions();
+  let mut permissions = original.clone();
+  permissions.set_readonly(true);
+  std::fs::set_permissions(&target, permissions).expect("set read-only");
+  assert!(write_atomic(&target.to_string_lossy(), b"after").await.is_err());
+  assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
+  assert!(temporaries(&dir).is_empty());
+  std::fs::set_permissions(&target, original).expect("restore the permissions");
+}
+
+#[tokio::test]
+async fn a_write_in_place_to_a_read_only_file_rejects_and_a_rename_replaces_it() {
+  let dir = blob_dir("readonly-in-place");
+  let target = dir.join("ro.txt");
+  std::fs::write(&target, b"before").expect("write");
+  let mut permissions = std::fs::metadata(&target).expect("meta").permissions();
+  permissions.set_readonly(true);
+  std::fs::set_permissions(&target, permissions).expect("set read-only");
+  let path = target.to_string_lossy().into_owned();
+  // Permissions do not bind every user (root on unix): there the OS opens
+  // the file for writing, and in place has nothing to reject.
+  if std::fs::OpenOptions::new().write(true).open(&target).is_err() {
+    assert!(crate::fs::write(&path, b"after").await.is_err());
+    assert!(write_blob(&path, &Blob::from_bytes(&b"after"[..]), false).await.is_err());
+    assert!(crate::fs::append(&path, b"after").await.is_err());
+    assert_eq!(text(&target), "before");
+  }
+  let source = dir.join("new.txt");
+  std::fs::write(&source, b"renamed").expect("write the source");
+  crate::fs::rename(&source.to_string_lossy(), &path).await.expect("rename over a read-only file");
+  assert_eq!(text(&target), "renamed");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn writes_keep_a_symlink_a_hard_link_and_the_mode() {
+  use std::os::unix::fs::PermissionsExt;
+  /// A private file's mode.
+  const PRIVATE: u32 = 0o600;
+  let dir = blob_dir("links");
+  let real = dir.join("real.txt");
+  std::fs::write(&real, b"real").expect("write");
+  std::fs::set_permissions(&real, std::fs::Permissions::from_mode(PRIVATE)).expect("chmod");
+  let link = dir.join("link.txt");
+  std::os::unix::fs::symlink(&real, &link).expect("symlink");
+  let link_path = link.to_string_lossy().into_owned();
+  // Atomic through the link: the file it leads to is replaced, the link and
+  // the mode stay.
+  write_atomic(&link_path, b"atomic").await.expect("atomic");
+  write_blob(&link_path, &Blob::concat([Blob::from_bytes(&b"blob "[..]), file_blob(&real).await]), true)
+    .await
+    .expect("atomic blob");
+  assert!(std::fs::symlink_metadata(&link).expect("meta").file_type().is_symlink());
+  assert_eq!(text(&real), "blob atomic");
+  assert_eq!(std::fs::metadata(&real).expect("meta").permissions().mode() & 0o777, PRIVATE);
+  // In place through a hard link of the target: read first, the file kept.
+  let hard = dir.join("hard.txt");
+  std::fs::hard_link(&real, &hard).expect("hard link");
+  write_blob(&real.to_string_lossy(), &Blob::concat([file_blob(&hard).await, Blob::from_bytes(&b"+"[..])]), false)
+    .await
+    .expect("in place");
+  assert_eq!(text(&real), "blob atomic+");
+  assert_eq!(text(&hard), "blob atomic+");
+  assert_eq!(std::fs::metadata(&real).expect("meta").permissions().mode() & 0o777, PRIVATE);
+}
+
+#[tokio::test]
+async fn a_dropped_atomic_write_removes_its_temporary() {
+  /// The parts of the blob, each written by its own blocking write, so the
+  /// copy is in flight long enough to be dropped.
+  const PARTS: usize = 64;
+  const PART_BYTES: usize = 1024 * 1024;
+  let dir = blob_dir("dropped");
+  let target = dir.join("big.bin");
+  let part = bytes::Bytes::from(vec![7u8; PART_BYTES]);
+  let blob = Blob::concat((0..PARTS).map(|_| Blob::from_bytes(part.clone())));
+  let path = target.to_string_lossy().into_owned();
+  let mut write = Box::pin(write_blob(&path, &blob, true));
+  let mut seen = false;
+  for _ in 0..100_000 {
+    tokio::select! {
+      biased;
+      _ = write.as_mut() => panic!("the write finished before it could be dropped"),
+      _ = tokio::task::yield_now() => {}
+    }
+    if !temporaries(&dir).is_empty() {
+      seen = true;
+      break;
+    }
+  }
+  assert!(seen, "the temporary appeared");
+  drop(write);
+  assert!(temporaries(&dir).is_empty());
+  assert!(!target.exists());
 }

@@ -2,30 +2,37 @@
 // `TransformStream`, plus `TextDecoderStream` and `TextEncoderStream`, and
 // the Compression Streams API's `CompressionStream` and
 // `DecompressionStream`. The classes are plain JS (streams.js: promise and
-// queue plumbing, short there and miserable in rquickjs), evaluated once per
-// context here and installed as globals; the compression streams are built
-// over the native `DeflateCodec` (compression.rs) the source is handed.
+// queue plumbing, short there and miserable in rquickjs), a per-engine source
+// (plugins/js_source.rs) built here and installed as globals; the compression
+// streams are built over the native `DeflateCodec` (compression.rs) the
+// source is handed in its deps.
 // `readable_from` is what the body and subprocess plugins wrap a native
 // byte source with (okf/done/web-streams.md); `writable_to` is the dual for
 // a native byte sink (a socket's write half, a child's stdin), what the
 // duplexes of flux:net, flux:p2p and flux:subprocess hand out as `writable`
-// (okf/done/flux-duplex-streams.md).
+// (okf/done/flux-duplex-streams.md). The source's internals (a brand check,
+// the disturbed and locked flags, `tee`) stay in context userdata for the
+// body of a `Request` or `Response` over a stream (body.rs).
 
 use std::future::Future;
 use std::pin::Pin;
 
-use rquickjs::context::EvalOptions;
 use rquickjs::function::{Constructor, MutFn, This};
 use rquickjs::promise::Promised;
-use rquickjs::{Coerced, Ctx, FromJs, Function, Object, Value};
+use rquickjs::{CatchResultExt, Coerced, Ctx, Exception, FromJs, Function, Object, Value};
 
-use crate::plugins::marshal::{with_in_flight, OptArg};
-use crate::standards_plugins::body::extract_body_value;
+use crate::plugins::js_source::{self, include_source, JsSource, SourceTag};
+use crate::plugins::marshal::{define_field, with_in_flight, OptArg};
+use crate::standards_plugins::body::chunk_bytes;
 
-const SOURCE: &str = include_str!("streams.js");
+/// The tag of streams.js's exports; stack frames inside the implementation
+/// cite `flux:streams`. Its internals: the brand check, the disturbed and
+/// locked flags, `tee`, `errorOnAbort` and `consumed`.
+struct StreamsSource;
 
-/// The file name stack frames inside the implementation cite.
-const FILE_NAME: &str = "flux:streams";
+impl SourceTag for StreamsSource {
+  const SOURCE: JsSource = include_source!("streams");
+}
 
 const GLOBALS: &[&str] = &[
   "ReadableStream",
@@ -38,15 +45,62 @@ const GLOBALS: &[&str] = &[
 ];
 
 pub(crate) fn init_streams(ctx: &Ctx<'_>) {
-  let mut options = EvalOptions::default();
-  options.filename = Some(FILE_NAME.to_string());
-  let build: Function = ctx.eval_with_options(SOURCE, options).expect("evaluate streams.js");
-  let codec = crate::standards_plugins::compression::constructor(ctx);
-  let api: Object = build.call((codec,)).expect("build the streams classes");
-  for name in GLOBALS {
-    let class: Value = api.get(*name).expect("streams class");
-    ctx.globals().set(*name, class).expect("install streams global");
+  let deps = Object::new(ctx.clone()).expect("streams deps");
+  define_field(&deps, "DeflateCodec", crate::standards_plugins::compression::constructor(ctx))
+    .expect("streams deps codec");
+  deps
+    .set("defineInspect", crate::standards_plugins::inspect::definer(ctx).expect("the inspect definer"))
+    .expect("streams deps");
+  deps
+    .set("webidl", crate::standards_plugins::webidl::exports(ctx).expect("the webidl exports"))
+    .expect("streams deps");
+  let exports = js_source::build(ctx, &StreamsSource::SOURCE, (deps,)).catch(ctx).expect("build streams.js");
+  js_source::install_globals(ctx, &exports, GLOBALS).catch(ctx).expect("install the streams globals");
+  js_source::store_internals::<StreamsSource>(ctx, &exports).catch(ctx).expect("store the streams internals");
+}
+
+/// Whether `value` is a `ReadableStream` of this context (by its brand, so
+/// a look-alike object is not one).
+pub(crate) fn is_readable_stream<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<bool> {
+  js_source::call::<StreamsSource, _>(ctx, "isReadableStream", (value.clone(),))
+}
+
+/// Whether `stream` was read from or cancelled: the standard's disturbed
+/// flag, what a body over it reads as used.
+pub(crate) fn is_disturbed<'js>(ctx: &Ctx<'js>, stream: &Object<'js>) -> rquickjs::Result<bool> {
+  js_source::call::<StreamsSource, _>(ctx, "isDisturbed", (stream.clone(),))
+}
+
+/// Whether `stream` has a reader.
+pub(crate) fn is_locked<'js>(ctx: &Ctx<'js>, stream: &Object<'js>) -> rquickjs::Result<bool> {
+  js_source::call::<StreamsSource, _>(ctx, "isLocked", (stream.clone(),))
+}
+
+/// `stream.tee()`, by the source's own method: the two branches.
+pub(crate) fn tee<'js>(ctx: &Ctx<'js>, stream: &Object<'js>) -> rquickjs::Result<(Object<'js>, Object<'js>)> {
+  let branches: Vec<Object<'js>> = js_source::call::<StreamsSource, _>(ctx, "tee", (stream.clone(),))?;
+  let mut branches = branches.into_iter();
+  match (branches.next(), branches.next()) {
+    (Some(a), Some(b)) => Ok((a, b)),
+    _ => Err(Exception::throw_internal(ctx, "streams: tee gave no two branches")),
   }
+}
+
+/// Error `stream` with `signal`'s reason once it aborts (now, when it has),
+/// and cancel its source, which drops a native stream behind it: the body
+/// of a fetched response whose request was aborted after the headers.
+pub(crate) fn error_on_abort<'js>(
+  ctx: &Ctx<'js>,
+  stream: &Object<'js>,
+  signal: &rquickjs::Class<'js, crate::standards_plugins::abort::AbortSignal<'js>>,
+) -> rquickjs::Result<()> {
+  js_source::call::<StreamsSource, _>(ctx, "errorOnAbort", (stream.clone(), signal.clone()))
+}
+
+/// A closed stream that reads as used: the `.body` of a body that a reader
+/// took in whole.
+pub(crate) fn consumed<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+  js_source::call::<StreamsSource, _>(ctx, "consumed", ())
 }
 
 /// `iterable` as a `ReadableStream`: itself when it already is one, else
@@ -82,24 +136,27 @@ pub(crate) fn writable_to<'js>(
   abort: impl Fn(String) -> SinkFuture + 'static,
 ) -> rquickjs::Result<Object<'js>> {
   let sink = Object::new(ctx.clone())?;
-  sink.set(
+  define_field(
+    &sink,
     "write",
     Function::new(
       ctx.clone(),
       MutFn::from(move |ctx: Ctx<'_>, chunk: Value<'_>| -> rquickjs::Result<Promised<_>> {
-        let bytes = extract_body_value(&chunk, api)?;
+        let bytes = chunk_bytes(&chunk, api)?;
         Ok(with_in_flight(&ctx, kind, write(bytes)))
       }),
     )?,
   )?;
-  sink.set(
+  define_field(
+    &sink,
     "close",
     Function::new(
       ctx.clone(),
       MutFn::from(move |ctx: Ctx<'_>| -> rquickjs::Result<Promised<_>> { Ok(with_in_flight(&ctx, kind, close())) }),
     )?,
   )?;
-  sink.set(
+  define_field(
+    &sink,
     "abort",
     Function::new(
       ctx.clone(),

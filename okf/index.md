@@ -157,6 +157,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
+- **[Wave - the web standards flux is missing or bends](plans/wave-flux-web-standards.md)** [2026-12-20]
+  Four items that give flux the web-standard globals a networking library
+  assumes (URL and URLSearchParams, EventTarget, Blob, File and FormData) and
+  make the existing ones (fetch, Headers, Request, Response, TextDecoder,
+  console, timers) behave as their standards say; two lanes and a base commit,
+  no device.
 - **[Documentation website](plans/website.md)** [2026-07-16]
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from
@@ -533,12 +539,6 @@ Shaped, not started.
   shows APIs by old names, the runtime docs say crypto is absent, and
   CLAUDE.md lists anvil's dependencies wrongly; make each document match the
   code.
-- **[Add Event, EventTarget and CustomEvent, and addEventListener where flux has handler properties](backlog/event-target.md)** [2026-12-19]
-  flux has no Event, EventTarget or CustomEvent, and its event sources
-  (WebSocket, AbortSignal) have handler properties only, so a library written
-  against the standard that subscribes with addEventListener fails; add the
-  three classes and make every standard event source an EventTarget, with the
-  handler properties kept as the standard defines them.
 - **[Move the fetch disk cache out of forge?](backlog/fetch-cache-out-of-forge.md)** [2026-07-24]
   Lattice is now the only cache configurer, so should the mechanism follow the
   policy out of forge, and which of the three candidate shapes pays for
@@ -569,13 +569,6 @@ Shaped, not started.
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
   evaluation of the same contract.
-- **[flux web standards fidelity - Headers, Request and Response, console, timers, rejection reporting](backlog/flux-standards-fidelity.md)** [2026-12-19]
-  flux's Headers cannot be iterated and refuses the sequence init, Response
-  accepts any status and fetch takes no Request, console prints a Map as {}
-  and a cycle as [object], setTimeout drops its extra arguments,
-  queueMicrotask allocates per call, and unhandled rejections are reported
-  only when nothing else is running, late or never; make each behave as the
-  standard says.
 - **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
   A grid app that draws regular, bold, italic and bold italic needs four
   flux:font handles, so four atlas textures and four texture bindings or
@@ -691,12 +684,6 @@ Shaped, not started.
   icon.svg, so a derived icon.png is checked in and every app must maintain
   one by hand; the runtime can rasterize it itself via captureSnapshot +
   encodeImage.
-- **[Add the Intl global](backlog/intl.md)** [2026-12-19]
-  flux has no Intl, and the locale methods that stand in for it ignore their
-  arguments silently, so an app cannot format a date, a number or a list for
-  its user, compare strings by a locale's rules, or build an i18n layer; add
-  DateTimeFormat, NumberFormat, ListFormat, Collator and PluralRules over
-  ICU4X, with the locale data set as an explicit build choice.
 - **[Invariants live in types - thread affinity, surface lifetimes, handles across a context loss](backlog/invariants-in-types.md)** [2026-12-19]
   alloy marks Rc and RefCell holders Send and Sync on a thread convention
   nothing checks and keeps two per-process GL statics, ore's GlSurface is Send
@@ -1135,11 +1122,6 @@ Shaped, not started.
   flux:tty raw mode and the sol repl are crossterm-backed and compile for
   Windows and Android, but neither has been run there - the Windows console
   ANSI path and Android termios from a terminal emulator are unverified.
-- **[Add the WHATWG URL global](backlog/url-global.md)** [2026-11-16]
-  flux has no URL class, so new URL(...) throws "URL is not defined" and an
-  app parses a relay URL or any URL by splitting strings; a thin
-  standards_plugins marshal over the url crate forge already pins gives the
-  standard shape.
 - **[Video playback](backlog/video-playback.md)** [2026-08-12]
   The texture video path plays VP9 and Opus in WebM on every platform, in
   sync, with seek; open are loop, rate and frame step on both players in
@@ -1193,6 +1175,12 @@ Directions the size of a project, where whether we want them is still open. Only
   on the renderer it already has; what is missing is a per-app manifest opt-in
   through sol pack, a Play upload path, and a verification pass on the Desktop
   Head Unit for the second display, the density change and the driving block.
+- **[Add the Intl global](horizon/intl.md)** [2026-12-19]
+  flux ships no ECMA-402, which ECMA-262 allows; a library that needs Intl
+  fails at load unless the app bundles a polyfill. The direction is a native
+  Intl over ICU4X, measured at about +3.9 MB for English alone and +14.7 MB
+  for every locale; the maintainer left it out on 2026-12-20 because no app
+  has needed it, and the shape if it comes back is an opt-in build feature.
 - **[A splat world larger than one cloud has seams between clouds, no tiling bake, no streaming and no merged far LOD](horizon/splat-large-worlds.md)** [2026-10-22]
   One cloud culls and thins per chunk under the view, but a world made of
   several clouds blends wrong where they meet because each sorts alone and the
@@ -1836,6 +1824,12 @@ Finished, kept for the reasoning.
   An omitted option object arrives at the binding as an explicit undefined,
   which Opt<Object> refuses - so createTexture without opts throws and every
   <Image> load fails.
+- **[Add Blob, File and FormData, as fetch bodies and as body readers](done/blob-formdata-file.md)** [2026-12-21]
+  flux has no Blob, File or FormData, so an HTTP client library that
+  classifies a body with instanceof FormData throws a ReferenceError on every
+  request, a multipart upload cannot be written, and Response has no blob() or
+  formData(); add the three classes over bytes the runtime holds, accept them
+  as fetch bodies, and read them back.
 - **[Border widths land off the device grid at fractional scales](done/border-width-device-pixels.md)** [2026-11-11]
   A 1 logical px stroke at 1.5x is 1.5 device pixels, so its inner edge sits
   on a half pixel and reads as a soft second row whatever the box does; a
@@ -2118,6 +2112,12 @@ Finished, kept for the reasoning.
   Events dispatched in one run-loop drain run without a microtask flush
   between them, so a handler reads stale signal values written by the previous
   event - lost edits, intermittent state corruption.
+- **[Add Event, EventTarget and CustomEvent, and addEventListener where flux has handler properties](done/event-target.md)** [2026-12-21]
+  flux has no Event, EventTarget or CustomEvent, and its event sources
+  (WebSocket, AbortSignal) have handler properties only, so a library written
+  against the standard that subscribes with addEventListener fails; add the
+  three classes and make every standard event source an EventTarget, with the
+  handler properties kept as the standard defines them.
 - **[Input events carry a timeStamp](done/event-timestamp.md)** [2026-11-12]
   PointerEvent carries no timestamp, so the velocity tracker, double-tap and
   the 2d and 3d dispatchers stamp events with performance.now() at handler
@@ -2242,6 +2242,13 @@ Finished, kept for the reasoning.
   standards/ was named for its contract, so placement was a judgment call; the
   layers are now crate-level siblings standards_plugins/, forge_plugins/ and
   alloy_plugins/, which makes it mechanical.
+- **[flux web standards fidelity - Headers, Request and Response, console, timers, rejection reporting](done/flux-standards-fidelity.md)** [2026-12-21]
+  flux's Headers cannot be iterated and refuses the sequence init, Response
+  accepts any status and fetch takes no Request, console prints a Map as {}
+  and a cycle as [object], setTimeout drops its extra arguments,
+  queueMicrotask allocates per call, and unhandled rejections are reported
+  only when nothing else is running, late or never; make each behave as the
+  standard says.
 - **[flux:wasm memory views and named call-mismatch errors](done/flux-wasm-memory-access.md)** [2026-08-03]
   readMemory copies into a fresh Uint8Array per call - 9 MB/s of garbage
   lifting a 32bpp framebuffer whose size never changes - while the pure-JS
@@ -3744,6 +3751,11 @@ Finished, kept for the reasoning.
   Element-valued props built a native subtree on every read, so typeof probes
   orphaned unmounted builds forever; fixed by resolving once through
   children(), with orphan stats.
+- **[Add the WHATWG URL global](done/url-global.md)** [2026-12-21]
+  flux has no URL class, so new URL(...) throws "URL is not defined" and an
+  app parses a relay URL or any URL by splitting strings; a thin
+  standards_plugins marshal over the url crate forge already pins gives the
+  standard shape.
 - **[Encode video and audio](done/video-encode.md)** [2026-11-14]
   The runtime decodes VP9 and Opus but cannot encode either, so an app cannot
   record its camera and microphone to a file or send them anywhere; a VP9

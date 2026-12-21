@@ -1,6 +1,6 @@
 // Timers, task scheduling, idle callbacks, microtask scheduling, and the
-// monotonic clock. flux's timers differ from the browser in one way: no
-// extra callback arguments are forwarded.
+// monotonic clock. Left out of the HTML timers: a string handler (it would
+// be `eval`), and the 4 ms floor of deeply nested timeouts.
 //
 // Two kinds of scheduling. What names a point in time (setTimeout,
 // setInterval, requestAnimationFrame) runs on the app's frame clock, as
@@ -25,29 +25,37 @@
 // servers) keeps ordinary wall-clock timers.
 
 /**
- * Run `callback` after at least `ms` milliseconds (default 0, as on the
- * web: the next frame in a GUI runtime). Returns a timer id for
+ * Run `callback(...args)` after at least `ms` milliseconds (default 0, as
+ * on the web: the next frame in a GUI runtime). Returns a timer id for
  * {@link clearTimeout}.
  */
-declare function setTimeout(callback: () => void, ms?: number): number
+declare function setTimeout<A extends any[]>(
+  callback: (...args: A) => void,
+  ms?: number,
+  ...args: A
+): number
 /** Cancel a pending timeout. Unknown or missing ids are ignored. */
 declare function clearTimeout(id?: number): void
 /**
- * Run `callback` every `ms` milliseconds (default 0: once per frame in a
- * GUI runtime). Returns a timer id for {@link clearInterval}.
+ * Run `callback(...args)` every `ms` milliseconds (default 0: once per
+ * frame in a GUI runtime). Returns a timer id for {@link clearInterval}.
  */
-declare function setInterval(callback: () => void, ms?: number): number
+declare function setInterval<A extends any[]>(
+  callback: (...args: A) => void,
+  ms?: number,
+  ...args: A
+): number
 /** Cancel a running interval. Unknown or missing ids are ignored. */
 declare function clearInterval(id?: number): void
 /**
- * Run `callback` on the next turn of the engine loop: after the current
+ * Run `callback(...args)` on the next turn of the engine loop: after the current
  * task and its microtasks, with no delay floor. Not a timer: in a GUI
  * runtime it runs between frames (a chain of immediates makes progress at
  * CPU speed while frames keep coming) and a paused clock does not hold it;
  * it always runs before a `setTimeout(fn, 0)` registered with it there.
  * Returns an id for {@link clearImmediate}.
  */
-declare function setImmediate(callback: () => void): number
+declare function setImmediate<A extends any[]>(callback: (...args: A) => void, ...args: A): number
 /** Cancel a pending immediate. Unknown or missing ids are ignored. */
 declare function clearImmediate(id?: number): void
 
@@ -80,12 +88,17 @@ interface IdleRequestOptions {
  * periods. Headless flux has no frames: the callback runs on the next
  * turn with the full 50 ms. Returns an id for {@link cancelIdleCallback}.
  */
-declare function requestIdleCallback(callback: (deadline: IdleDeadline) => void, options?: IdleRequestOptions): number
+declare function requestIdleCallback(
+  callback: (deadline: IdleDeadline) => void,
+  options?: IdleRequestOptions,
+): number
 /** Cancel a pending idle callback. Unknown or missing ids are ignored. */
 declare function cancelIdleCallback(id?: number): void
 /**
  * Queue `callback` to run as a microtask: after the current job finishes, before
- * any timer fires.
+ * any timer fires. A throw in it is reported as an uncaught error (the global's
+ * `error` event first), and the next microtask still runs. Anything but a
+ * function throws a TypeError.
  */
 declare function queueMicrotask(callback: () => void): void
 

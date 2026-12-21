@@ -6,7 +6,7 @@
 
 use rquickjs::{Ctx, Exception, Value};
 
-use crate::plugins::marshal::OptArg;
+use crate::plugins::marshal::{self, OptArg};
 use crate::standards_plugins::http::FetchLimits;
 
 fn limits(ctx: &Ctx<'_>) -> std::sync::Arc<forge::fetch::HostLimits> {
@@ -43,16 +43,10 @@ pub(crate) fn set_host_limit<'js>(
   limit: OptArg<Value<'js>>,
   host: OptArg<Value<'js>>,
 ) -> rquickjs::Result<()> {
-  let limit = match limit.0.and_then(|v| v.as_number()) {
-    Some(n) if n == f64::INFINITY => None,
-    Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= forge::fetch::MAX_HOST_LIMIT as f64 => Some(n as usize),
-    _ => {
-      return Err(Exception::throw_type(
-        &ctx,
-        "setHostLimit: limit must be a positive integer within the runtime's maximum, or Infinity",
-      ))
-    }
-  };
+  let limit = limit.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+  let limit = marshal::limit(&limit, forge::fetch::MAX_HOST_LIMIT as u64, "setHostLimit", "limit")
+    .map_err(|message| Exception::throw_type(&ctx, &message))?
+    .map(|n| n as usize);
   let host = read_host(&ctx, "setHostLimit", host)?;
   limits(&ctx).set_limit(host.as_deref(), limit);
   Ok(())

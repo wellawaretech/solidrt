@@ -60,6 +60,11 @@ impl Captured {
     self.entries.iter().filter(|(l, _)| *l == level).map(|(_, m)| m.as_str()).collect()
   }
 
+  /// Every message in the order it was logged, with its level.
+  pub fn ordered(&self) -> Vec<(LogLevel, &str)> {
+    self.entries.iter().map(|(level, m)| (*level, m.as_str())).collect()
+  }
+
   /// Whether any message was logged at error level.
   pub fn has_error(&self) -> bool {
     self.entries.iter().any(|(l, _)| *l == LogLevel::Error)

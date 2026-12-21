@@ -19,7 +19,7 @@ use rquickjs::promise::Promised;
 use rquickjs::{Ctx, Exception, Function, IntoJs, JsLifetime, Value};
 use tokio::sync::oneshot;
 
-use crate::plugins::js_error::named_error;
+use crate::plugins::js_error::throw_dom_exception;
 
 #[derive(Clone, JsLifetime)]
 struct LinkState(#[qjs(skip_trace)] Arc<Session>);
@@ -128,7 +128,7 @@ impl<'js> IntoJs<'js> for Opened {
     match self.0 {
       Ok(()) => Ok(Value::new_undefined(ctx.clone())),
       Err(error @ LinkError::Unavailable) => {
-        Err(ctx.throw(named_error(ctx, "NotSupportedError", &format!("openLink: {error}"))?))
+        Err(throw_dom_exception(ctx, "NotSupportedError", &format!("openLink: {error}")))
       }
       Err(LinkError::Failed(message)) => Err(Exception::throw_message(ctx, &format!("openLink: {message}"))),
     }

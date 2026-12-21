@@ -24,7 +24,7 @@ declare module "flux:fs" {
      * provider's display name of a picked document.
      */
     name: string
-    /** Read the whole file as UTF-8 text. */
+    /** Read the whole file as UTF-8 text (a BOM removed, U+FFFD for an invalid sequence). */
     text(): Promise<string>
     /** Read the whole file as raw bytes. */
     bytes(): Promise<Uint8Array>
@@ -37,31 +37,69 @@ declare module "flux:fs" {
     /** Resolve to the file's metadata (size, type, mtime). */
     stat(): Promise<FileStat>
     /**
+     * Resolve to a `File` over the file as it is now: its `name`, its
+     * modification time as `lastModified` (now where the platform has
+     * none) and `options.type` as its type (default ""; no type is guessed
+     * from the name). The bytes are not read here: they are read when the
+     * File is read, uploaded, served or written to another file, without
+     * passing through JS. A read after the file changed (another size or
+     * modification time, or the file gone) rejects with a
+     * "NotReadableError" `DOMException`. Rejects when the path is no file.
+     */
+    blob(options?: { type?: string }): Promise<File>
+    /**
      * Read exactly `length` bytes starting at byte `offset`. A range extending
      * past end-of-file rejects rather than short-reading; clamp against
      * `stat()` size first.
      */
     read(offset: number, length: number): Promise<Uint8Array>
     /**
-     * Write `data`, replacing any existing contents. In place by default: a
-     * crash mid-write leaves a truncated file. With `atomic`, the bytes go
+     * Write `data`, replacing any existing contents. In place by default:
+     * a crash mid-write leaves a truncated file. With `atomic`, the bytes go
      * to a temporary file beside the target that is renamed over it, so a
      * reader (and a crash) sees the old file or the new one, never a
-     * half-written one; what a user's document wants. On a `content://`
-     * document (Android) there is no rename, so `atomic` writes in place.
+     * half-written one; what a user's document wants. The target of a
+     * symlink is replaced (the link stays), and it keeps its permissions;
+     * a symlink to a missing file creates that file, as a write in place
+     * does. A read-only file: in place, the write rejects (the OS will not
+     * open it for writing); with `atomic` it is replaced, as `rename`
+     * replaces it, and stays read-only. On Windows 10 before version 1809,
+     * or on a file system without the one-call rename, its read-only flag
+     * is cleared for the moment of the rename: a crash in that moment
+     * leaves the old file whole but writable.
+     * On a `content://` document (Android) there is no rename, so `atomic`
+     * writes in place.
+     *
+     * A `Blob` is copied to the file in chunks, never through JS: a File
+     * from `blob()` is a copy from file to file. Before the file is cut,
+     * every File in the Blob is checked: one whose file changed rejects
+     * with a "NotReadableError" `DOMException` and leaves this file as it
+     * was. The Files that may read this file are read into memory first,
+     * at most 64 MiB of them: a File of this file itself (through any path
+     * or link to it) and every File of a `content://` document (two
+     * locations can name one document). More rejects before the file is
+     * touched (use `atomic`, which copies any size). The other Files
+     * stream: in place, a source that changes during the copy cuts this
+     * file short; use `atomic` where that matters.
      */
-    write(data: string | Uint8Array, options?: { atomic?: boolean }): Promise<void>
-    /** Append `data` to the end of the file, creating it if missing. */
-    append(data: string | Uint8Array): Promise<void>
+    write(data: string | Uint8Array | Blob, options?: { atomic?: boolean }): Promise<void>
+    /**
+     * Append `data` to the end of the file, creating it if missing; a
+     * `Blob` as `write` copies it in place. Every File in it is checked
+     * first, so one whose file changed appends nothing; the Files that may
+     * read this file (as `write` says) are read first, at most 64 MiB of
+     * them, so a File of this file itself appends the file as it was.
+     */
+    append(data: string | Uint8Array | Blob): Promise<void>
     /** Remove the file. A missing file is not an error. */
     remove(): Promise<void>
     /**
      * Move the file to `to` (the OS rename: an existing target is replaced,
-     * a missing source rejects, a move across filesystems rejects rather
-     * than copying, and `to`'s parent directories are not created). The
-     * atomic-write step: write a temporary file, then rename it over the
-     * real one. This handle keeps its old `path`; open the new one with
-     * `file(to)`.
+     * a read-only one too on every platform, a missing source rejects, a
+     * move across filesystems rejects rather than copying, and `to`'s
+     * parent directories are not created). The atomic-write step: write a
+     * temporary file, then rename it over the real one. This handle keeps
+     * its old `path`; open the new one with `file(to)`.
      */
     rename(to: string): Promise<void>
   }
@@ -134,9 +172,10 @@ declare module "flux:fs" {
   export function realpath(path: string): Promise<string>
   /**
    * Move a file or directory from `from` to `to`. The OS rename: an existing
-   * target is replaced, a missing source rejects (nothing moved), and a move
-   * across filesystems rejects rather than falling back to a copy. Parent
-   * directories of `to` are not created.
+   * target is replaced (a read-only file too, on every platform), a missing
+   * source rejects (nothing moved), and a move across filesystems rejects
+   * rather than falling back to a copy. Parent directories of `to` are not
+   * created.
    *
    * @param from  Path of the file or directory to move.
    * @param to    Path it should have afterwards.

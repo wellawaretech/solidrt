@@ -132,9 +132,10 @@ impl AsyncRead for ReadPart {
   }
 }
 
-/// The write half of a `Conn`, the mirror of `ReadPart`.
+/// The write half of a `Conn`, the mirror of `ReadPart`. The TCP half's
+/// writes are bounded (`wire::BoundedWrite`); a TLS stream bounds its own.
 enum WritePart {
-  Tcp(OwnedWriteHalf),
+  Tcp(crate::wire::BoundedWrite<OwnedWriteHalf>),
   #[cfg(feature = "tls")]
   Tls(tokio::io::WriteHalf<TlsTcp>),
 }
@@ -208,7 +209,14 @@ impl Conn {
     let peer = stream.peer_addr().map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     let (read, write) = stream.into_split();
-    Ok(Conn::from_parts(ReadPart::Tcp(read), WritePart::Tcp(write), peer, None, None, false))
+    Ok(Conn::from_parts(
+      ReadPart::Tcp(read),
+      WritePart::Tcp(crate::wire::BoundedWrite::new(write)),
+      peer,
+      None,
+      None,
+      false,
+    ))
   }
 
   /// `client_identity` is the client's options identity, `None` on the
@@ -441,7 +449,7 @@ pub async fn start_tls(conn: &Conn, timeout_ms: u64, role: TlsRole) -> Result<Co
   // Ends the old view and its writes; the halves are out of their slots
   // already, so nothing is dropped.
   conn.closing.close();
-  let stream = read.reunite(write).map_err(|e| e.to_string())?;
+  let stream = read.reunite(write.into_inner()).map_err(|e| e.to_string())?;
   let peer = conn.peer;
   let timeout = Duration::from_millis(timeout_ms);
   let (upgraded, identity) = match role {

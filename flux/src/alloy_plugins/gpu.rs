@@ -9,7 +9,7 @@ use rquickjs::{Array, ArrayBuffer, Ctx, Exception, Function, JsLifetime, Object,
 use super::properties::{decode_params, decode_texture_bindings};
 use super::tree::to_prop_value;
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{array_buffer_over, bytes_of, elements_of, OptArg};
+use crate::plugins::marshal::{array_buffer_over, bytes_of, define_element, define_field, elements_of, OptArg};
 use alloy::{CaptureInfo, TextureBox, TextureRect, TextureShape};
 
 // Per-engine texture bookkeeping, held in context userdata so engine teardown
@@ -1150,17 +1150,17 @@ impl ModuleDef for GpuModule {
     // there is nothing to call, the values never change.
     let limits = state(ctx).gui.alloy.gpu_limits();
     let limits_obj = Object::new(ctx.clone())?;
-    limits_obj.set("maxTextureSize", limits.max_texture_size)?;
-    limits_obj.set("maxCubeMapSize", limits.max_cube_map_size)?;
-    limits_obj.set("max3DTextureSize", limits.max_3d_texture_size)?;
-    limits_obj.set("maxArrayTextureLayers", limits.max_array_texture_layers)?;
-    limits_obj.set("maxTextureUnits", limits.max_texture_units)?;
-    limits_obj.set("maxVertexAttribs", limits.max_vertex_attribs)?;
-    limits_obj.set("maxAnisotropy", limits.max_anisotropy)?;
-    limits_obj.set("maxVertexUniformVectors", limits.max_vertex_uniform_vectors)?;
-    limits_obj.set("halfFloatRenderable", limits.half_float_renderable)?;
-    limits_obj.set("bc7Textures", limits.bc7_textures)?;
-    limits_obj.set("parallelShaderCompile", limits.parallel_shader_compile)?;
+    define_field(&limits_obj, "maxTextureSize", limits.max_texture_size)?;
+    define_field(&limits_obj, "maxCubeMapSize", limits.max_cube_map_size)?;
+    define_field(&limits_obj, "max3DTextureSize", limits.max_3d_texture_size)?;
+    define_field(&limits_obj, "maxArrayTextureLayers", limits.max_array_texture_layers)?;
+    define_field(&limits_obj, "maxTextureUnits", limits.max_texture_units)?;
+    define_field(&limits_obj, "maxVertexAttribs", limits.max_vertex_attribs)?;
+    define_field(&limits_obj, "maxAnisotropy", limits.max_anisotropy)?;
+    define_field(&limits_obj, "maxVertexUniformVectors", limits.max_vertex_uniform_vectors)?;
+    define_field(&limits_obj, "halfFloatRenderable", limits.half_float_renderable)?;
+    define_field(&limits_obj, "bc7Textures", limits.bc7_textures)?;
+    define_field(&limits_obj, "parallelShaderCompile", limits.parallel_shader_compile)?;
     exports.export("limits", limits_obj)?;
     Ok(())
   }
@@ -1891,9 +1891,9 @@ fn program_attributes<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Array<'js
   let arr = Array::new(ctx.clone())?;
   for (i, (name, format)) in table.iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("name", name.as_str())?;
-    obj.set("format", format.name())?;
-    arr.set(i, obj)?;
+    define_field(&obj, "name", name.as_str())?;
+    define_field(&obj, "format", format.name())?;
+    define_element(&arr, i, obj)?;
   }
   Ok(arr)
 }
@@ -2511,9 +2511,9 @@ fn read_texture<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Object<'js>> {
   let (width, height, pixels) =
     state(&ctx).gui.alloy.read_texture_by_id(id).map_err(|e| throw_str(&ctx, &format!("readTexture: {e}")))?;
   let obj = Object::new(ctx.clone())?;
-  obj.set("width", width)?;
-  obj.set("height", height)?;
-  obj.set("data", TypedArray::new(ctx.clone(), pixels)?)?;
+  define_field(&obj, "width", width)?;
+  define_field(&obj, "height", height)?;
+  define_field(&obj, "data", TypedArray::new(ctx.clone(), pixels)?)?;
   Ok(obj)
 }
 
@@ -2586,9 +2586,9 @@ pub(crate) fn tick(ctx: &Ctx<'_>) {
           match value {
             SettleValue::Pixels { width, height, data } => {
               let obj = Object::new(ctx.clone())?;
-              obj.set("width", width)?;
-              obj.set("height", height)?;
-              obj.set("data", TypedArray::new(ctx.clone(), data)?)?;
+              define_field(&obj, "width", width)?;
+              define_field(&obj, "height", height)?;
+              define_field(&obj, "data", TypedArray::new(ctx.clone(), data)?)?;
               resolve.call::<_, ()>((obj,))
             }
             SettleValue::Id(id) => resolve.call::<_, ()>((id,)),

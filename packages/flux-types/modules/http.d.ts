@@ -64,7 +64,9 @@ declare module "flux:http" {
      * Queue a message: a string sends a text frame, a Uint8Array a binary frame.
      * Returns the bytes queued, 0 if the socket is no longer open, or -1 when the
      * queue exceeds `backpressureLimit` (the message is still queued and `drain`
-     * fires once the queue empties).
+     * fires once the queue empties). A message that takes the queue past 256 MiB
+     * is dropped and fails the connection (0; `close` with 1006): a peer that
+     * stops reading cannot fill memory.
      */
     send(data: string | Uint8Array): number
     /**
@@ -89,8 +91,12 @@ declare module "flux:http" {
      */
     publish(topic: string, data: string | Uint8Array): number
     /**
-     * Send a close frame (default code 1000). The connection finishes once the
-     * peer echoes the close, or the grace period expires.
+     * Close the connection (default code 1000): what was queued before the
+     * call goes out first, then the close frame, for as long as the peer
+     * reads. After 3 seconds in which no byte went out (a peer that stopped
+     * reading) the connection is dropped (`close` with 1006). Once the close
+     * frame went out, the peer has 10 seconds to answer it, else the same.
+     * No option changes these bounds.
      */
     close(code?: number, reason?: string): void
     /** Connection state: CONNECTING 0, OPEN 1, CLOSING 2, CLOSED 3. */
@@ -110,7 +116,17 @@ declare module "flux:http" {
   type WebSocketHandlers = {
     /** Fired once a connection is established (after `server.upgrade`). */
     open?(ws: ServerWebSocket): void
-    /** Fired for each text (string) or binary (Uint8Array) message. */
+    /**
+     * Fired for each text (string) or binary (Uint8Array) message, whole: the
+     * fragments of a fragmented one are joined first. A message larger than
+     * 64 MiB (close code 1009), text that is not UTF-8 (1007) or a broken
+     * protocol (a frame without a mask, a fragment out of place, a control
+     * frame over 125 bytes: 1002) fails the connection: what is queued is
+     * dropped, and a close frame with the code goes out when the socket is
+     * between frames; `close` fires with 1006. After a large message a socket
+     * keeps the read buffer of the largest frame it received until it closes,
+     * bounded by the 64 MiB cap: the frame reader has no way to give it back.
+     */
     message?(ws: ServerWebSocket, data: string | Uint8Array): void
     /** Fired when a backpressured send queue empties. */
     drain?(ws: ServerWebSocket): void
@@ -120,7 +136,8 @@ declare module "flux:http" {
     close?(ws: ServerWebSocket, code: number, reason: string): void
     /**
      * Queue-size threshold (bytes) at which `send` returns -1 and `drain` later
-     * fires. Defaults to the runtime's built-in limit.
+     * fires: a positive integer, or `Infinity` for none; anything else makes
+     * `serve` throw a `TypeError`. Defaults to the runtime's built-in limit.
      */
     backpressureLimit?: number
   }
@@ -199,7 +216,10 @@ declare module "flux:http" {
     setCertificate(tls: { cert: string; key: string }): void
     /**
      * Stop accepting new connections and gracefully shut down open ones. Safe to
-     * call more than once.
+     * call more than once. Each open WebSocket is closed with code 1001: it
+     * gets 3 seconds in all to send what was queued and its close frame (a
+     * socket closing already gets them too), then the peer 3 seconds to
+     * answer; past either the connection is dropped (`close` with 1006).
      */
     close(): void
   }

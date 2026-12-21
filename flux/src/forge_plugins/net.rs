@@ -57,8 +57,10 @@ use rquickjs::{Array, Class, Ctx, Exception, FromJs, Function, IntoJs, JsLifetim
 
 use crate::pending::PendingOps;
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{attach_async_iterator, iter_result, with_in_flight, with_standing, OptArg};
-use crate::standards_plugins::body::{byte_stream_readable, extract_body_value};
+use crate::plugins::marshal::{
+  attach_async_iterator, define_element, define_field, iter_result, with_in_flight, with_standing, OptArg,
+};
+use crate::standards_plugins::body::{byte_stream_readable, chunk_bytes};
 use crate::standards_plugins::streams::writable_to;
 
 // ---- free functions ---------------------------------------------------------
@@ -413,9 +415,9 @@ fn net_generate_certificate<'js>(ctx: Ctx<'js>, opts: OptArg<Object<'js>>) -> rq
   };
   let made = forge::tls::generate_certificate(&request).map_err(|m| throw(&m))?;
   let result = Object::new(ctx.clone())?;
-  result.set("cert", made.cert)?;
-  result.set("key", made.key)?;
-  result.set("pin", made.pin)?;
+  define_field(&result, "cert", made.cert)?;
+  define_field(&result, "key", made.key)?;
+  define_field(&result, "pin", made.pin)?;
   Ok(result)
 }
 
@@ -475,7 +477,7 @@ fn net_icmp_echo<'js>(
   opts: OptArg<Object<'js>>,
 ) -> rquickjs::Result<Promised<impl Future<Output = JsResult<IcmpMsg>>>> {
   let bytes = match payload.0 {
-    Some(v) => extract_body_value(&v, "icmpEcho")?,
+    Some(v) => chunk_bytes(&v, "icmpEcho")?,
     None => Vec::new(),
   };
   let timeout_ms = opt_u64(&opts, "timeoutMs", 1000)?;
@@ -489,7 +491,7 @@ fn net_icmp_echo<'js>(
 fn net_interfaces<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Array<'js>> {
   let arr = Array::new(ctx.clone())?;
   for (i, iface) in forge::net::interfaces().into_iter().enumerate() {
-    arr.set(i, iface_to_js(&ctx, iface)?)?;
+    define_element(&arr, i, iface_to_js(&ctx, iface)?)?;
   }
   Ok(arr)
 }
@@ -541,8 +543,8 @@ impl NetConn {
       },
     )?;
     let instance = Class::instance(ctx.clone(), NetConn { inner })?;
-    instance.set("readable", readable)?;
-    instance.set("writable", writable)?;
+    define_field(&instance, "readable", readable)?;
+    define_field(&instance, "writable", writable)?;
     Ok(instance)
   }
 }
@@ -698,7 +700,7 @@ impl NetUdp {
     host: String,
     port: u16,
   ) -> rquickjs::Result<Promised<impl Future<Output = JsResult<()>>>> {
-    let bytes = extract_body_value(&data, "Udp.send")?;
+    let bytes = chunk_bytes(&data, "Udp.send")?;
     let inner = self.inner.clone();
     Ok(with_in_flight(&ctx, "socket write", async move { inner.send(&bytes, &host, port).await.map(|_| ()) }))
   }
@@ -775,12 +777,12 @@ impl<'js> IntoJs<'js> for IcmpMsg {
     let obj = Object::new(ctx.clone())?;
     match self.0 {
       forge::net::IcmpEcho::Reply { payload, rtt_ms } => {
-        obj.set("status", "reply")?;
-        obj.set("rttMs", rtt_ms)?;
-        obj.set("payload", TypedArray::<u8>::new(ctx.clone(), payload)?)?;
+        define_field(&obj, "status", "reply")?;
+        define_field(&obj, "rttMs", rtt_ms)?;
+        define_field(&obj, "payload", TypedArray::<u8>::new(ctx.clone(), payload)?)?;
       }
-      forge::net::IcmpEcho::Timeout => obj.set("status", "timeout")?,
-      forge::net::IcmpEcho::Unsupported => obj.set("status", "unsupported")?,
+      forge::net::IcmpEcho::Timeout => define_field(&obj, "status", "timeout")?,
+      forge::net::IcmpEcho::Unsupported => define_field(&obj, "status", "unsupported")?,
     }
     Ok(obj.into_value())
   }
@@ -797,9 +799,9 @@ impl<'js> IntoJs<'js> for RecvMsg {
       return Ok(Value::new_null(ctx.clone()));
     };
     let obj = Object::new(ctx.clone())?;
-    obj.set("data", TypedArray::<u8>::new(ctx.clone(), data)?)?;
-    obj.set("host", host)?;
-    obj.set("port", port)?;
+    define_field(&obj, "data", TypedArray::<u8>::new(ctx.clone(), data)?)?;
+    define_field(&obj, "host", host)?;
+    define_field(&obj, "port", port)?;
     Ok(obj.into_value())
   }
 }
@@ -840,6 +842,13 @@ impl ModuleDef for NetModule {
     exports.export("udp", Function::new(ctx.clone(), net_udp)?)?;
     exports.export("icmpEcho", Function::new(ctx.clone(), net_icmp_echo)?)?;
     exports.export("interfaces", Function::new(ctx.clone(), net_interfaces)?)?;
+    // The console prints these by their getters.
+    crate::standards_plugins::inspect::define_class::<NetConn>(
+      ctx,
+      &["remoteAddress", "remotePort", "alpnProtocol", "peerKey", "resumed"],
+    );
+    crate::standards_plugins::inspect::define_class::<NetListener>(ctx, &["localAddress", "localPort"]);
+    crate::standards_plugins::inspect::define_class::<NetUdp>(ctx, &["localAddress", "localPort"]);
     Ok(())
   }
 }
@@ -848,24 +857,24 @@ impl ModuleDef for NetModule {
 /// addresses: [{ ip, prefix, family }] }`.
 fn iface_to_js<'js>(ctx: &Ctx<'js>, iface: forge::net::NetInterface) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("name", iface.name)?;
+  define_field(&obj, "name", iface.name)?;
   match iface.mac {
-    Some(mac) => obj.set("mac", mac)?,
-    None => obj.set("mac", Value::new_null(ctx.clone()))?,
+    Some(mac) => define_field(&obj, "mac", mac)?,
+    None => define_field(&obj, "mac", Value::new_null(ctx.clone()))?,
   }
-  obj.set("up", iface.up)?;
-  obj.set("default", iface.default)?;
-  obj.set("loopback", iface.loopback)?;
-  obj.set("multicast", iface.multicast)?;
+  define_field(&obj, "up", iface.up)?;
+  define_field(&obj, "default", iface.default)?;
+  define_field(&obj, "loopback", iface.loopback)?;
+  define_field(&obj, "multicast", iface.multicast)?;
   let addresses = Array::new(ctx.clone())?;
   for (i, addr) in iface.addresses.into_iter().enumerate() {
     let entry = Object::new(ctx.clone())?;
-    entry.set("ip", addr.ip)?;
-    entry.set("prefix", addr.prefix)?;
-    entry.set("family", addr.family)?;
-    addresses.set(i, entry)?;
+    define_field(&entry, "ip", addr.ip)?;
+    define_field(&entry, "prefix", addr.prefix)?;
+    define_field(&entry, "family", addr.family)?;
+    define_element(&addresses, i, entry)?;
   }
-  obj.set("addresses", addresses)?;
+  define_field(&obj, "addresses", addresses)?;
   Ok(obj)
 }
 

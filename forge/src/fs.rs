@@ -12,7 +12,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+use crate::blob::Blob;
 use crate::seek::SeekableReader;
+use crate::stream::ByteStream;
 use crate::Value;
 
 /// A file's metadata, as returned by `stat`. `file_type` is `"file"`,
@@ -321,33 +323,249 @@ pub async fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
 
 /// Write bytes to a file so that a reader never sees a half-written one: the
 /// bytes go to a temporary file beside the target, which is then renamed
-/// over it (the OS rename is atomic on one file system). A crash mid-write
-/// leaves the old file whole and a stray temporary beside it.
-// Distinguishes the temporary files of atomic writes in flight at once in
-// this process (two writers of one target must not share a temporary).
-static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
+/// over it (the OS rename is atomic on one file system). The target is the
+/// file a symlink leads to, so the link stays a link, and the temporary
+/// takes the target's permissions before the rename: a read-only file is
+/// replaced and stays read-only, on every platform (`ore::file_replace`).
+/// A failed write removes the temporary; a crash mid-write leaves the old
+/// file whole and a stray temporary beside it.
 pub async fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
   // A document has no rename: the provider truncates and writes in place.
   if is_content_uri(path) {
     return write(path, bytes).await;
   }
   check_writable(path, "write")?;
-  let target = Path::new(path);
-  let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-  let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-  if name.is_empty() {
-    return Err(format!("write {path}: not a file path"));
+  let err = |e: std::io::Error| format!("write {path}: {e}");
+  let atomic = AtomicWrite::begin(path).await.map_err(err)?;
+  tokio::fs::write(&atomic.temp, bytes).await.map_err(err)?;
+  atomic.commit().await.map_err(err)
+}
+
+// Distinguishes the temporary files of atomic writes in flight at once in
+// this process (two writers of one target must not share a temporary).
+static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An atomic write in progress: the file renamed over and the temporary
+/// beside it. Dropped before `commit` (a failed copy, or a write whose
+/// future was dropped mid-copy), it removes the temporary.
+struct AtomicWrite {
+  target: PathBuf,
+  temp: PathBuf,
+  committed: bool,
+}
+
+impl AtomicWrite {
+  /// The temporary for `path`: beside the file a symlink leads to, which is
+  /// what the rename replaces (the link stays). A dangling symlink leads to
+  /// the file it names, which the rename creates, as a write in place does.
+  async fn begin(path: &str) -> Result<AtomicWrite, std::io::Error> {
+    let target = match tokio::fs::canonicalize(path).await {
+      Ok(target) => target,
+      Err(_) => link_target(Path::new(path)).await?,
+    };
+    let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if name.is_empty() {
+      return Err(std::io::Error::other("not a file path"));
+    }
+    let seq = ATOMIC_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    Ok(AtomicWrite { target, temp, committed: false })
   }
-  let seq = ATOMIC_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-  let temp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
-  let err = |what: &str, e: std::io::Error| format!("{what} {path}: {e}");
-  tokio::fs::write(&temp, bytes).await.map_err(|e| err("write", e))?;
-  if let Err(e) = tokio::fs::rename(&temp, target).await {
-    let _ = tokio::fs::remove_file(&temp).await;
-    return Err(err("write", e));
+
+  /// Give the temporary the target's permissions (when the target exists:
+  /// the unix mode, the Windows read-only flag) and rename it over the
+  /// target, a read-only one too (`ore::file_replace`).
+  async fn commit(mut self) -> Result<(), std::io::Error> {
+    if let Ok(meta) = tokio::fs::metadata(&self.target).await {
+      tokio::fs::set_permissions(&self.temp, meta.permissions()).await?;
+    }
+    let (temp, target) = (self.temp.clone(), self.target.clone());
+    tokio::task::spawn_blocking(move || ore::file_replace::replace(&temp, &target)).await??;
+    self.committed = true;
+    Ok(())
   }
-  Ok(())
+}
+
+/// The most symlinks a dangling link's path is followed through, as the
+/// OS bounds a path's resolution (Linux's `MAXSYMLINKS`).
+const MAX_SYMLINK_HOPS: usize = 40;
+
+/// The file `path` names when it does not exist yet: `path` itself, or
+/// for a (chain of) dangling symlink(s) the missing file the last one names,
+/// relative to the link's directory. A loop is the OS's error.
+async fn link_target(path: &Path) -> Result<PathBuf, std::io::Error> {
+  let mut at = path.to_path_buf();
+  for _ in 0..MAX_SYMLINK_HOPS {
+    match tokio::fs::read_link(&at).await {
+      // `join` keeps an absolute link target as it is.
+      Ok(next) => at = at.parent().map_or_else(|| next.clone(), |dir| dir.join(&next)),
+      Err(_) => return Ok(at),
+    }
+  }
+  Err(std::io::Error::other("too many levels of symbolic links"))
+}
+
+impl Drop for AtomicWrite {
+  fn drop(&mut self) {
+    if !self.committed {
+      // One unlink: no wait worth moving off this thread.
+      let _ = std::fs::remove_file(&self.temp);
+    }
+  }
+}
+
+/// The most bytes a write or an append of a Blob reads into memory before
+/// it touches the target: the parts that may read the target (`staged`).
+/// A Blob with more fails before the target is touched. The
+/// cap of a whole-body read (`stream::BODY_READ_MAX_BYTES`), so one bound
+/// serves both; no option sets it: on a path, `atomic` copies any size.
+pub const BLOB_COPY_MEMORY_MAX_BYTES: u64 = crate::stream::BODY_READ_MAX_BYTES;
+
+/// Write the bytes of `blob` to a file, replacing its contents, part by
+/// part (a file part read from disk as it is copied, never through a
+/// script). With `atomic` (a path; a content document has no rename), as
+/// `write_atomic`: through a temporary file renamed over the target, any
+/// size, the target whole whatever fails. Without it, in place, the file
+/// itself kept (its links, its permissions): every file part's snapshot is
+/// checked before the target is cut, and the parts that may read the
+/// target (`staged`) are read into memory first, at most
+/// `BLOB_COPY_MEMORY_MAX_BYTES` of them; the other parts stream. A source
+/// that changes during the copy then cuts the target short. A failed read keeps its `BlobError`
+/// (`BlobError::of`); a file error names the path.
+pub async fn write_blob(path: &str, blob: &Blob, atomic: bool) -> Result<(), std::io::Error> {
+  write_blob_within(path, blob, atomic, BLOB_COPY_MEMORY_MAX_BYTES).await
+}
+
+/// `write_blob` with `memory_max` in place of `BLOB_COPY_MEMORY_MAX_BYTES`.
+pub(crate) async fn write_blob_within(
+  path: &str,
+  blob: &Blob,
+  atomic: bool,
+  memory_max: u64,
+) -> Result<(), std::io::Error> {
+  let err = |e: std::io::Error| std::io::Error::other(format!("write {path}: {e}"));
+  if atomic && !is_content_uri(path) {
+    check_writable(path, "write").map_err(std::io::Error::other)?;
+    let atomic = AtomicWrite::begin(path).await.map_err(err)?;
+    let file = tokio::fs::File::create(&atomic.temp).await.map_err(err)?;
+    pour(file, blob.stream(), err).await?;
+    return atomic.commit().await.map_err(err);
+  }
+  let source = staged(path, blob, memory_max, "write").await?;
+  let file = match is_content_uri(path) {
+    true => open_content(path, OpenMode::Write).await?,
+    false => {
+      check_writable(path, "write").map_err(std::io::Error::other)?;
+      tokio::fs::File::create(path).await.map_err(err)?
+    }
+  };
+  pour(file, source, err).await
+}
+
+/// Append the bytes of `blob` to a file, creating it if missing, by the
+/// rule of a write in place: every file part's snapshot is checked first,
+/// so a changed source appends nothing, and the parts that may read the
+/// target are read into memory first (the file as it was appended). A failure later
+/// in the copy leaves what was appended so far. Errors as `write_blob`.
+pub async fn append_blob(path: &str, blob: &Blob) -> Result<(), std::io::Error> {
+  append_blob_within(path, blob, BLOB_COPY_MEMORY_MAX_BYTES).await
+}
+
+/// `append_blob` with `memory_max` in place of `BLOB_COPY_MEMORY_MAX_BYTES`.
+pub(crate) async fn append_blob_within(path: &str, blob: &Blob, memory_max: u64) -> Result<(), std::io::Error> {
+  let err = |e: std::io::Error| std::io::Error::other(format!("append {path}: {e}"));
+  if !is_content_uri(path) {
+    check_writable(path, "append").map_err(std::io::Error::other)?;
+  }
+  let source = staged(path, blob, memory_max, "append").await?;
+  let file = match is_content_uri(path) {
+    true => open_content(path, OpenMode::Append).await?,
+    false => tokio::fs::OpenOptions::new().create(true).append(true).open(path).await.map_err(err)?,
+  };
+  pour(file, source, err).await
+}
+
+/// What a copy in place to `path` reads, decided before the target is
+/// touched: the blob's parts that may read the target read now, the others
+/// streamed as the copy goes. A part may read the target when it is a
+/// content document (two locations can name one document, and a document
+/// can be the file at a path), or, on a path target, the target's file by
+/// identity (`ore::file_id`: a hard link and a symlink are the file they
+/// name). A changed file part, or parts to read now over `memory_max`
+/// bytes, is the error.
+async fn staged(path: &str, blob: &Blob, memory_max: u64, what: &str) -> Result<ByteStream, std::io::Error> {
+  if blob.file_paths().next().is_none() {
+    return Ok(blob.stream());
+  }
+  blob.check().await.map_err(std::io::Error::other)?;
+  let first = parts_reading(blob, path).await;
+  if first.is_empty() {
+    return Ok(blob.stream());
+  }
+  let reads_first = |part: &str| first.contains(part);
+  let size = blob.file_bytes(reads_first);
+  if size > memory_max {
+    let reason = match (is_content_uri(path), what) {
+      (true, _) => "a copy to a document reads the Blob's documents into memory first".to_string(),
+      (false, "write") => {
+        "they may read this file, so the write reads them into memory first; write with atomic".to_string()
+      }
+      (false, _) => format!("they may read this file, so the {what} reads them into memory first"),
+    };
+    return Err(std::io::Error::other(format!(
+      "{what} {path}: the Blob's parts to read first are {size} bytes, more than {memory_max}: {reason}"
+    )));
+  }
+  let read = blob.read_files(reads_first).await.map_err(std::io::Error::other)?;
+  Ok(read.stream())
+}
+
+/// The locations of `blob`'s file parts that may read the target `path`
+/// (see `staged`). A target that does not exist is read by no path part.
+async fn parts_reading(blob: &Blob, path: &str) -> std::collections::HashSet<String> {
+  let (documents, paths): (Vec<String>, Vec<String>) =
+    blob.file_paths().map(str::to_string).partition(|part| is_content_uri(part));
+  let mut first: std::collections::HashSet<String> = documents.into_iter().collect();
+  if is_content_uri(path) || paths.is_empty() {
+    return first;
+  }
+  let target = path.to_string();
+  let same = tokio::task::spawn_blocking(move || {
+    let Some(target) = ore::file_id::of(Path::new(&target)) else {
+      return Vec::new();
+    };
+    paths.into_iter().filter(|part| ore::file_id::of(Path::new(part)).as_ref() == Some(&target)).collect()
+  })
+  .await;
+  match same {
+    Ok(same) => first.extend(same),
+    // The check could not run: read every part first, which is safe either
+    // way.
+    Err(_) => first.extend(blob.file_paths().map(str::to_string)),
+  }
+  first
+}
+
+/// A content document opened as an async file.
+async fn open_content(path: &str, mode: OpenMode) -> Result<tokio::fs::File, std::io::Error> {
+  let uri = path.to_string();
+  let file = with_content(move || content::open(&uri, mode)).await.map_err(std::io::Error::other)?;
+  Ok(tokio::fs::File::from_std(file))
+}
+
+/// Write every chunk of `stream` to `file` and flush it (see `append` on
+/// why the flush matters). `err` names a failure of the file.
+async fn pour(
+  mut file: tokio::fs::File,
+  mut stream: ByteStream,
+  err: impl Fn(std::io::Error) -> std::io::Error,
+) -> Result<(), std::io::Error> {
+  use tokio::io::AsyncWriteExt;
+  while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+    file.write_all(&chunk?).await.map_err(&err)?;
+  }
+  file.flush().await.map_err(err)
 }
 
 /// Remove a file. Missing is not an error: the caller wants it gone, and it
@@ -366,16 +584,19 @@ pub async fn remove(path: &str) -> Result<(), String> {
 }
 
 /// Move a file or directory from `from` to `to`. The OS rename: an existing
-/// target is replaced, a missing source is an error (nothing moved), and a
-/// move across filesystems fails rather than falling back to a copy. Parent
-/// directories of `to` are not created.
+/// target is replaced (a read-only file too, on every platform:
+/// `ore::file_replace`), a missing source is an error (nothing moved), and
+/// a move across filesystems fails rather than falling back to a copy.
+/// Parent directories of `to` are not created.
 pub async fn rename(from: &str, to: &str) -> Result<(), String> {
   if is_content_uri(from) || is_content_uri(to) {
     return Err(not_a_path(if is_content_uri(from) { from } else { to }, "rename"));
   }
   check_writable(from, "rename")?;
   check_writable(to, "rename to")?;
-  tokio::fs::rename(from, to).await.map_err(|e| format!("rename {from} to {to}: {e}"))
+  let (source, target) = (PathBuf::from(from), PathBuf::from(to));
+  let renamed = tokio::task::spawn_blocking(move || ore::file_replace::replace(&source, &target)).await;
+  renamed.unwrap_or_else(|e| Err(std::io::Error::other(e))).map_err(|e| format!("rename {from} to {to}: {e}"))
 }
 
 /// Append bytes to a file, creating it if missing.

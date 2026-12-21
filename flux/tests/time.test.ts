@@ -136,6 +136,39 @@ test("queueMicrotask after a timer", async () => {
   expect(seen).toBe("nested microtask")
 })
 
+test("queueMicrotask takes a function only", () => {
+  expect(() => queueMicrotask("code" as any)).toThrow(
+    "queueMicrotask: the callback must be a function",
+  )
+  expect(() => (queueMicrotask as any)()).toThrow(TypeError)
+})
+
+test("setTimeout, setInterval and setImmediate pass their extra arguments", async () => {
+  let fromTimeout = await new Promise<string>((resolve) =>
+    setTimeout((a: string, b: number) => resolve(`${a}${b}`), 1, "t", 1),
+  )
+  expect(fromTimeout).toBe("t1")
+  let fromImmediate = await new Promise<string[]>((resolve) =>
+    setImmediate((...args: string[]) => resolve(args), "a", "b"),
+  )
+  expect(fromImmediate).toEqual(["a", "b"])
+  let seen: string[] = []
+  await new Promise<void>((resolve) => {
+    let id = setInterval(
+      (label: string) => {
+        seen.push(label)
+        if (seen.length === 2) {
+          clearInterval(id)
+          resolve()
+        }
+      },
+      1,
+      "i",
+    )
+  })
+  expect(seen).toEqual(["i", "i"])
+})
+
 test("a microtask updates state a later timer reads", async () => {
   let state = "initial"
   let seen = await new Promise<string>((resolve) => {
@@ -303,4 +336,33 @@ test("performance.timeOrigin tracks the wall clock", () => {
   // timeOrigin is the wall-clock ms of the process origin, so
   // timeOrigin + now() tracks Date.now() like the browser.
   expect(Math.abs(performance.timeOrigin + performance.now() - Date.now())).toBeLessThan(1000)
+})
+
+test("a timer's delay goes through ToNumber", async () => {
+  let fired = await new Promise<string>((resolve) =>
+    setTimeout(() => resolve("string delay"), "5" as any),
+  )
+  expect(fired).toBe("string delay")
+  expect(() => setTimeout(() => {}, Symbol() as any)).toThrow(TypeError)
+  expect(() => setInterval(() => {}, Symbol() as any)).toThrow(TypeError)
+  let idle = await new Promise<boolean>((resolve) =>
+    requestIdleCallback((d) => resolve(d.didTimeout), { timeout: "5" as any }),
+  )
+  expect(typeof idle).toBe("boolean")
+})
+
+test("a callback's own bind does not change its arguments", async () => {
+  let seen = await new Promise<string>((resolve) => {
+    let callback = (value: string) => resolve(value)
+    ;(callback as any).bind = () => () => resolve("hijacked")
+    setTimeout(callback, 0, "real")
+  })
+  expect(seen).toBe("real")
+})
+
+test("a delay is a Web IDL long: 2^32 + 5 wraps to 5", async () => {
+  let start = performance.now()
+  await new Promise<void>((resolve) => setTimeout(resolve, 2 ** 32 + 5))
+  // Far below the 49 days the unwrapped delay would be.
+  expect(performance.now() - start).toBeLessThan(5000)
 })

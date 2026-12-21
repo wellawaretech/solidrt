@@ -53,7 +53,7 @@ use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 
 use super::video::video_error;
 use crate::pending::{Hold, PendingOps};
-use crate::plugins::marshal::OptArg;
+use crate::plugins::marshal::{define_field, OptArg};
 use crate::standards_plugins::body::byte_stream_readable;
 
 /// A recording's window tap: the tap's id, the node whose box it cuts out
@@ -488,20 +488,20 @@ fn build_object<'js>(
 ) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   // An audio-only recording has no codec: the field lands as undefined.
-  obj.set("codec", codec.map(VideoCodec::name))?;
+  define_field(&obj, "codec", codec.map(VideoCodec::name))?;
   if let Some(output) = output {
     // A read waiting on the recorder lasts until the app stops it: standing.
     let pending = PendingOps::of(&ctx);
-    obj.set("readable", byte_stream_readable(&ctx, output, move || pending.standing("video record read"))?)?;
+    define_field(&obj, "readable", byte_stream_readable(&ctx, output, move || pending.standing("video record read"))?)?;
   }
-  obj.set("recording", Function::new(ctx.clone(), move |ctx: Ctx<'_>| recording_impl(ctx, id))?)?;
+  define_field(&obj, "recording", Function::new(ctx.clone(), move |ctx: Ctx<'_>| recording_impl(ctx, id))?)?;
   let duration = shared.clone();
-  obj.set("duration", Function::new(ctx.clone(), move || duration.duration_us() as f64 / 1_000_000.0)?)?;
-  obj.set("pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, id, true))?)?;
-  obj.set("resume", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, id, false))?)?;
-  obj.set("stop", Function::new(ctx.clone(), promise_builder(move |ctx| stop_impl(ctx, id)))?)?;
+  define_field(&obj, "duration", Function::new(ctx.clone(), move || duration.duration_us() as f64 / 1_000_000.0)?)?;
+  define_field(&obj, "pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, id, true))?)?;
+  define_field(&obj, "resume", Function::new(ctx.clone(), move |ctx: Ctx<'_>| set_paused_impl(ctx, id, false))?)?;
+  define_field(&obj, "stop", Function::new(ctx.clone(), promise_builder(move |ctx| stop_impl(ctx, id)))?)?;
   let error = shared;
-  obj.set("error", Function::new(ctx.clone(), value_builder(move |ctx| error_impl(ctx, &error)))?)?;
+  define_field(&obj, "error", Function::new(ctx.clone(), value_builder(move |ctx| error_impl(ctx, &error)))?)?;
   Ok(obj)
 }
 

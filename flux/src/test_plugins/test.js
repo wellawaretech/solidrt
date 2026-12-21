@@ -1,9 +1,11 @@
 // The JavaScript half of flux:test: the registry behind `test` and the
-// `expect` matchers. Evaluated once per context by the module definition
-// (mod.rs), which exports `test` and `expect` and keeps `names` and `runOne`
-// for the host that runs the file (host.rs). Plain JS on purpose: the flux
-// build has no bundling step (okf/done/test-harness.md, D21).
-() => {
+// `expect` matchers. A per-engine source (plugins/js_source.rs), built once
+// per context by the module definition (mod.rs), which exports `test` and
+// `expect` and keeps the internals `names` and `runOne` for the host that
+// runs the file (host.rs). Plain JS on purpose: the flux build has no
+// bundling step (okf/done/test-harness.md, D21). Values in a failure
+// message are printed by the console's printer (inspect.js), its deps.
+export default ({ inspect }) => {
   // `toBeCloseTo` without `digits`: equal to two decimal places.
   const DEFAULT_CLOSE_DIGITS = 2
   // How deep a value is printed in a failure message before it is cut to
@@ -16,10 +18,15 @@
   let running = false
 
   function test(name, fn) {
-    if (typeof name !== "string" || name === "") throw new TypeError("test: the name must be a non-empty string")
+    if (typeof name !== "string" || name === "")
+      throw new TypeError("test: the name must be a non-empty string")
     if (typeof fn !== "function") throw new TypeError(`test: "${name}" needs a function`)
-    if (running) throw new Error(`test: "${name}" is registered while a test runs; register tests at the top level`)
-    if (tests.some((entry) => entry.name === name)) throw new Error(`test: "${name}" is registered twice`)
+    if (running)
+      throw new Error(
+        `test: "${name}" is registered while a test runs; register tests at the top level`,
+      )
+    if (tests.some((entry) => entry.name === name))
+      throw new Error(`test: "${name}" is registered twice`)
     tests.push({ name, fn })
   }
 
@@ -33,64 +40,14 @@
     return ArrayBuffer.isView(value) && !(value instanceof DataView)
   }
 
-  function formatItems(items, total, open, close) {
-    if (total > items.length) items.push(`... ${total - items.length} more`)
-    return items.length === 0 ? open + close : `${open}${items.join(", ")}${close}`
-  }
-
-  function format(value, depth = 0, seen = []) {
-    switch (typeof value) {
-      case "string":
-        return JSON.stringify(value)
-      case "number":
-        return Object.is(value, -0) ? "-0" : String(value)
-      case "bigint":
-        return `${value}n`
-      case "symbol":
-        return value.toString()
-      case "function":
-        return `[Function ${value.name || "anonymous"}]`
-      case "object":
-        break
-      default:
-        return String(value)
-    }
-    if (value === null) return "null"
-    if (seen.includes(value)) return "[Circular]"
-    if (value instanceof Error) return `[${value.name}: ${value.message}]`
-    if (value instanceof Date) return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString()
-    if (value instanceof RegExp) return String(value)
-    let name = value.constructor?.name
-    if (depth >= FORMAT_MAX_DEPTH) return `[${name ?? "Object"}]`
-    let inner = (item) => format(item, depth + 1, [...seen, value])
-    if (value instanceof ArrayBuffer) value = new Uint8Array(value)
-    if (value instanceof DataView) value = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-    if (Array.isArray(value) || isTypedArray(value)) {
-      let items = []
-      for (let i = 0; i < value.length && i < FORMAT_MAX_ITEMS; i++) items.push(inner(value[i]))
-      let prefix = Array.isArray(value) ? "" : `${name} `
-      return formatItems(items, value.length, `${prefix}[`, "]")
-    }
-    if (value instanceof Map) {
-      let items = []
-      for (let [key, item] of value) {
-        if (items.length === FORMAT_MAX_ITEMS) break
-        items.push(`${inner(key)} => ${inner(item)}`)
-      }
-      return formatItems(items, value.size, "Map {", "}")
-    }
-    if (value instanceof Set) {
-      let items = []
-      for (let item of value) {
-        if (items.length === FORMAT_MAX_ITEMS) break
-        items.push(inner(item))
-      }
-      return formatItems(items, value.size, "Set {", "}")
-    }
-    let keys = Object.keys(value)
-    let items = keys.slice(0, FORMAT_MAX_ITEMS).map((key) => `${key}: ${inner(value[key])}`)
-    let prefix = name && name !== "Object" ? `${name} ` : ""
-    return formatItems(items, keys.length, `${prefix}{`, "}")
+  // A value in a failure message: strings quoted, deeper than the console
+  // prints by default, and fewer entries of a collection.
+  function format(value) {
+    return inspect(value, {
+      depth: FORMAT_MAX_DEPTH,
+      maxItems: FORMAT_MAX_ITEMS,
+      quoteStrings: true,
+    })
   }
 
   // -- Comparing values --
@@ -133,7 +90,9 @@
         for (let [key, item] of a) {
           if (b.has(key)) {
             if (!inner(item, b.get(key))) return false
-          } else if (![...b].some(([otherKey, other]) => inner(key, otherKey) && inner(item, other))) {
+          } else if (
+            ![...b].some(([otherKey, other]) => inner(key, otherKey) && inner(item, other))
+          ) {
             return false
           }
         }
@@ -166,7 +125,9 @@
       return pattern.every((item, i) => matches(received[i], item))
     }
     if (tagOf(pattern) === "[object Object]" && typeof received === "object" && received !== null) {
-      return Object.keys(pattern).every((key) => key in received && matches(received[key], pattern[key]))
+      return Object.keys(pattern).every(
+        (key) => key in received && matches(received[key], pattern[key]),
+      )
     }
     return equals(received, pattern)
   }
@@ -205,61 +166,115 @@
   // Each matcher returns whether it holds, what it expected in words, and
   // (where the received value alone is not the useful half) what it got.
   const MATCHERS = {
-    toBe: (received, expected) => ({ pass: Object.is(received, expected), expected: format(expected) }),
+    toBe: (received, expected) => ({
+      pass: Object.is(received, expected),
+      expected: format(expected),
+    }),
 
-    toEqual: (received, expected) => ({ pass: equals(received, expected), expected: format(expected) }),
+    toEqual: (received, expected) => ({
+      pass: equals(received, expected),
+      expected: format(expected),
+    }),
 
     // A number against a number, or an array of numbers (a point, a normal,
     // a motion) against one of the same length, each entry within the
     // tolerance; the failure prints both arrays whole.
     toBeCloseTo(received, expected, digits = DEFAULT_CLOSE_DIGITS) {
-      if (!Number.isInteger(digits) || digits < 0) throw new TypeError(`toBeCloseTo: digits must be a non-negative integer, got ${format(digits)}`)
+      if (!Number.isInteger(digits) || digits < 0)
+        throw new TypeError(
+          `toBeCloseTo: digits must be a non-negative integer, got ${format(digits)}`,
+        )
       let tolerance = 10 ** -digits / 2
       // The equality test is what lets an infinity be close to itself.
       let close = (a, b) => a === b || Math.abs(b - a) < tolerance
       if (Array.isArray(expected)) {
-        if (!expected.every((entry) => typeof entry === "number")) throw new TypeError(`toBeCloseTo: the expected array must hold numbers, got ${format(expected)}`)
+        if (!expected.every((entry) => typeof entry === "number"))
+          throw new TypeError(
+            `toBeCloseTo: the expected array must hold numbers, got ${format(expected)}`,
+          )
         if (!Array.isArray(received) || !received.every((entry) => typeof entry === "number")) {
-          throw new TypeError(`toBeCloseTo: the received value must be an array of numbers to compare with one, got ${format(received)}`)
+          throw new TypeError(
+            `toBeCloseTo: the received value must be an array of numbers to compare with one, got ${format(received)}`,
+          )
         }
-        let pass = received.length === expected.length && expected.every((entry, i) => close(received[i], entry))
+        let pass =
+          received.length === expected.length &&
+          expected.every((entry, i) => close(received[i], entry))
         return { pass, expected: `${format(expected)} (each within ${tolerance})` }
       }
-      if (typeof expected !== "number") throw new TypeError(`toBeCloseTo: the expected value must be a number or an array of numbers, got ${format(expected)}`)
-      if (typeof received !== "number") throw new TypeError(`toBeCloseTo: the received value must be a number, got ${format(received)}`)
-      return { pass: close(received, expected), expected: `${format(expected)} (within ${tolerance})` }
+      if (typeof expected !== "number")
+        throw new TypeError(
+          `toBeCloseTo: the expected value must be a number or an array of numbers, got ${format(expected)}`,
+        )
+      if (typeof received !== "number")
+        throw new TypeError(
+          `toBeCloseTo: the received value must be a number, got ${format(received)}`,
+        )
+      return {
+        pass: close(received, expected),
+        expected: `${format(expected)} (within ${tolerance})`,
+      }
     },
 
     toBeNull: (received) => ({ pass: received === null, expected: "null" }),
-    toBeDefined: (received) => ({ pass: received !== undefined, expected: "a value other than undefined" }),
+    toBeDefined: (received) => ({
+      pass: received !== undefined,
+      expected: "a value other than undefined",
+    }),
     toBeUndefined: (received) => ({ pass: received === undefined, expected: "undefined" }),
 
     toHaveLength(received, length) {
-      if (!Number.isInteger(length) || length < 0) throw new TypeError(`toHaveLength: the length must be a non-negative integer, got ${format(length)}`)
+      if (!Number.isInteger(length) || length < 0)
+        throw new TypeError(
+          `toHaveLength: the length must be a non-negative integer, got ${format(length)}`,
+        )
       if (received === null || received === undefined || typeof received.length !== "number") {
-        throw new TypeError(`toHaveLength: the received value must have a numeric length (a string, an array, a typed array), got ${format(received)}`)
+        throw new TypeError(
+          `toHaveLength: the received value must have a numeric length (a string, an array, a typed array), got ${format(received)}`,
+        )
       }
-      return { pass: received.length === length, expected: `a length of ${length}`, received: `a length of ${received.length}` }
+      return {
+        pass: received.length === length,
+        expected: `a length of ${length}`,
+        received: `a length of ${received.length}`,
+      }
     },
 
     toBeInstanceOf(received, expected) {
-      if (typeof expected !== "function") throw new TypeError(`toBeInstanceOf: the expected value must be a class or constructor, got ${format(expected)}`)
-      return { pass: received instanceof expected, expected: `an instance of ${expected.name || "the given class"}` }
+      if (typeof expected !== "function")
+        throw new TypeError(
+          `toBeInstanceOf: the expected value must be a class or constructor, got ${format(expected)}`,
+        )
+      return {
+        pass: received instanceof expected,
+        expected: `an instance of ${expected.name || "the given class"}`,
+      }
     },
 
     toContain(received, item) {
       if (typeof received === "string") {
-        if (typeof item !== "string") throw new TypeError(`toContain: a string contains strings only, got ${format(item)}`)
+        if (typeof item !== "string")
+          throw new TypeError(`toContain: a string contains strings only, got ${format(item)}`)
         return { pass: received.includes(item), expected: `a string containing ${format(item)}` }
       }
-      if (received === null || received === undefined || typeof received[Symbol.iterator] !== "function") {
-        throw new TypeError(`toContain: the received value must be a string or iterable, got ${format(received)}`)
+      if (
+        received === null ||
+        received === undefined ||
+        typeof received[Symbol.iterator] !== "function"
+      ) {
+        throw new TypeError(
+          `toContain: the received value must be a string or iterable, got ${format(received)}`,
+        )
       }
-      return { pass: [...received].some((entry) => entry === item), expected: `a collection containing ${format(item)}` }
+      return {
+        pass: [...received].some((entry) => entry === item),
+        expected: `a collection containing ${format(item)}`,
+      }
     },
 
     toMatchObject(received, pattern) {
-      if (typeof pattern !== "object" || pattern === null) throw new TypeError(`toMatchObject: the pattern must be an object, got ${format(pattern)}`)
+      if (typeof pattern !== "object" || pattern === null)
+        throw new TypeError(`toMatchObject: the pattern must be an object, got ${format(pattern)}`)
       return { pass: matches(received, pattern), expected: `an object matching ${format(pattern)}` }
     },
 
@@ -269,7 +284,10 @@
     toBeGreaterThanOrEqual: ordering("toBeGreaterThanOrEqual", ">=", (a, b) => a >= b),
 
     toThrow(received, expected) {
-      if (typeof received !== "function") throw new TypeError(`toThrow: the received value must be a function, got ${format(received)}`)
+      if (typeof received !== "function")
+        throw new TypeError(
+          `toThrow: the received value must be a function, got ${format(received)}`,
+        )
       let wanted
       let check
       if (expected === undefined) {
@@ -285,7 +303,9 @@
         wanted = `an instance of ${expected.name || "the given class"}`
         check = (thrown) => thrown instanceof expected
       } else {
-        throw new TypeError(`toThrow: expected a message part, a pattern, an error class or nothing, got ${format(expected)}`)
+        throw new TypeError(
+          `toThrow: expected a message part, a pattern, an error class or nothing, got ${format(expected)}`,
+        )
       }
       try {
         received()
@@ -315,7 +335,14 @@
     }
 
     static check(expectation, name, args) {
-      Expectation.verdict(MATCHERS[name](expectation.#received, ...args), expectation.#received, expectation.#negated, "expect(received)", name, args)
+      Expectation.verdict(
+        MATCHERS[name](expectation.#received, ...args),
+        expectation.#received,
+        expectation.#negated,
+        "expect(received)",
+        name,
+        args,
+      )
     }
 
     static verdict(outcome, received, negated, chain, name, args) {
@@ -373,8 +400,20 @@
             `Received: a promise fulfilled with ${format(value)}`,
         )
       }
-      let received = name === "toThrow" ? () => { throw reason } : reason
-      Expectation.verdict(MATCHERS[name](received, ...args), reason, rejection.#negated, chain, name, args)
+      let received =
+        name === "toThrow"
+          ? () => {
+              throw reason
+            }
+          : reason
+      Expectation.verdict(
+        MATCHERS[name](received, ...args),
+        reason,
+        rejection.#negated,
+        chain,
+        name,
+        args,
+      )
     }
   }
 
@@ -391,7 +430,8 @@
   // -- What the host calls --
 
   function describeError(thrown) {
-    if (thrown instanceof Error) return { message: `${thrown.name}: ${thrown.message}`, stack: thrown.stack ?? "" }
+    if (thrown instanceof Error)
+      return { message: `${thrown.name}: ${thrown.message}`, stack: thrown.stack ?? "" }
     return { message: `Thrown: ${format(thrown)}`, stack: "" }
   }
 
@@ -419,5 +459,5 @@
       )
   }
 
-  return { test, expect, names, runOne }
+  return { test, expect, internals: { names, runOne } }
 }

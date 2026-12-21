@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use rquickjs::module::ModuleDef;
 
-use crate::logger::{default_logger, report_error, report_job_error, CtxLogger, LogLevel, Logger, UncaughtHook};
+use crate::logger::{
+  default_logger, report_error, report_job_error, report_thrown, CtxLogger, LogLevel, Logger, UncaughtHook,
+};
+use crate::plugins::rejections::{self, RejectionsPending};
 use crate::plugins::{self, ModuleFn, PluginFn, UserdataFn};
 
 type ShutdownFn = Box<dyn FnOnce(&Logger) + Send>;
@@ -115,6 +118,12 @@ impl ExecHandle {
     self.tx.same_channel(&other.tx)
   }
 }
+
+/// The engine's own exec handle in its context's userdata: how native work
+/// that runs outside the engine's spawner (an unheld timer's sleep, which
+/// must not keep the engine loop waiting) gets back in.
+#[derive(Clone, JsLifetime)]
+pub(crate) struct EngineExec(#[qjs(skip_trace)] pub(crate) ExecHandle);
 
 /// A JS module ready to evaluate: source text (dev, standalone `flux`) or
 /// QuickJS bytecode (packed apps; the production runtime has no compiler).
@@ -408,6 +417,10 @@ impl FluxEngineBuilder {
       ctx.store_userdata(stored).expect("store engine config");
     }));
     let (exec_tx, exec_rx) = tokio::sync::mpsc::unbounded_channel();
+    let exec = EngineExec(ExecHandle { tx: exec_tx.clone() });
+    userdata.push(Box::new(move |ctx| {
+      ctx.store_userdata(exec).expect("store the engine's exec handle");
+    }));
     FluxEngine {
       setups: self.plugins,
       userdata,
@@ -485,7 +498,7 @@ impl FluxEngine {
         match loaded {
           Ok(module) => match module.eval().map(|(_, promise)| promise).catch(&ctx) {
             Ok(promise) => report_rejection(&ctx, promise),
-            Err(e) => report_error(&ctx, &format!("module error: {e}")),
+            Err(e) => ModuleFailure::Caught(e).report(&ctx),
           },
           Err(e) => report_error(&ctx, &format!("bytecode load error: {e}")),
         }
@@ -502,7 +515,7 @@ impl FluxEngine {
         use rquickjs::{CatchResultExt, Module};
         match Module::evaluate(ctx.clone(), ENTRY_MODULE, code).catch(&ctx) {
           Ok(promise) => report_rejection(&ctx, promise),
-          Err(e) => report_error(&ctx, &format!("module error: {e}")),
+          Err(e) => ModuleFailure::Caught(e).report(&ctx),
         }
       })
       .await;
@@ -536,23 +549,22 @@ impl FluxEngine {
       .run(move |ctx| {
         use rquickjs::{CatchResultExt, Module};
         let declared = match code {
-          ModuleCode::Bytecode(bytes) => {
-            unsafe { Module::load(ctx.clone(), &bytes) }.map_err(|e| format!("bytecode load error: {e}"))
-          }
+          ModuleCode::Bytecode(bytes) => unsafe { Module::load(ctx.clone(), &bytes) }
+            .map_err(|e| ModuleFailure::Text(format!("bytecode load error: {e}"))),
           #[cfg(feature = "compile")]
           ModuleCode::Source(source) => {
-            Module::declare(ctx.clone(), name, source).catch(&ctx).map_err(|e| format!("module error: {e}"))
+            Module::declare(ctx.clone(), name, source).catch(&ctx).map_err(ModuleFailure::Caught)
           }
           #[cfg(not(feature = "compile"))]
           ModuleCode::Source(_) => {
-            Err(format!("this build cannot evaluate source module '{name}' (compile feature off)"))
+            Err(ModuleFailure::Text(format!("this build cannot evaluate source module '{name}' (compile feature off)")))
           }
         };
-        let evaluated = declared.and_then(|m| m.eval().catch(&ctx).map_err(|e| format!("module error: {e}")));
+        let evaluated = declared.and_then(|m| m.eval().catch(&ctx).map_err(ModuleFailure::Caught));
         let (module, promise) = match evaluated {
           Ok(pair) => pair,
-          Err(msg) => {
-            report_error(&ctx, &msg);
+          Err(failure) => {
+            failure.report(&ctx);
             return on_failed(ctx);
           }
         };
@@ -588,7 +600,6 @@ impl FluxEngine {
   {
     let shutdown_hooks = ShutdownHooks::new();
     let logger = self.logger.clone();
-    let on_uncaught = self.on_uncaught.clone();
     let mut exec_rx = self.exec_rx;
     let busy = self.busy;
     let set_busy = |b: bool| {
@@ -622,8 +633,7 @@ impl FluxEngine {
     context.with(|ctx| task(ctx)).await;
     // Checkpoint after the entry evaluation too: exec closures queued during
     // startup must not race the module's own microtasks.
-    drain_job_queue(&context).await;
-    flush_rejections(&rejections, &logger, on_uncaught.as_ref());
+    checkpoint(&context).await;
 
     // Set once runtime.idle() completes (jobs drained, spawner empty) while
     // pending ops still hold the engine open. Re-polling idle() then resolves
@@ -648,26 +658,35 @@ impl FluxEngine {
           Some(f) = exec_rx.recv() => {
               set_busy(true);
               context.with(|ctx| f(ctx)).await;
-              drain_job_queue(&context).await;
-              flush_rejections(&rejections, &logger, on_uncaught.as_ref());
+              let fired = checkpoint(&context).await;
               set_busy(false);
+              yield_after(fired).await;
               runtime_drained = false;
           }
           _ = &mut notified => {}
-          drained = runtime.idle(), if !runtime_drained => {
+          pass = idle_pass(&runtime, &rejections), if !runtime_drained => match pass {
+              // A rejection was recorded while other work stands (a timer,
+              // a server, a socket): the job queue is dry, so this is its
+              // checkpoint, not the end of everything.
+              IdlePass::Checkpoint => {
+                  let fired = checkpoint(&context).await;
+                  yield_after(fired).await;
+              }
               // idle() stops at a failed job: report it, then poll again to
               // run the rest of the queue.
-              if let Err(e) = drained {
-                  context.with(|ctx| report_job_error(&ctx, &e)).await;
-                  continue;
+              IdlePass::Drained(Err(e)) => context.with(|ctx| report_job_error(&ctx, &e)).await,
+              IdlePass::Drained(Ok(())) => {
+                  // Nothing left to run: the final checkpoint. Its
+                  // listeners may have queued work: then poll again.
+                  if context.with(|ctx| rejections::flush(&ctx)).await {
+                      yield_after(true).await;
+                      continue;
+                  }
+                  if pending.is_idle() {
+                      break;
+                  }
+                  runtime_drained = true;
               }
-              // Job queue drained: this is the microtask checkpoint at which any
-              // still-unhandled rejection is genuinely unhandled. Report them.
-              flush_rejections(&rejections, &logger, on_uncaught.as_ref());
-              if pending.is_idle() {
-                  break;
-              }
-              runtime_drained = true;
           }
       }
     }
@@ -691,18 +710,51 @@ async fn drain_job_queue(context: &rquickjs::AsyncContext) {
     .await;
 }
 
-/// Report and clear the unhandled promise rejections recorded since the last
-/// checkpoint. The tracker (see `plugins::init_context`) cannot report on the
-/// spot because a rejection may be handled a microtask later; once the job queue
-/// drains, whatever remains here is genuinely unhandled.
-fn flush_rejections(rejections: &plugins::RejectionLog, logger: &Logger, on_uncaught: Option<&UncaughtHook>) {
-  let mut pending = rejections.0.lock().expect("rejection log poisoned");
-  for (_key, message) in pending.drain() {
-    logger.error(&message);
-    if let Some(hook) = on_uncaught {
-      hook.call(&message);
-    }
+/// The microtask checkpoint: the job queue run dry, then the unhandled
+/// rejections recorded since the last one reported (`rejections::flush`).
+/// A rejection may be handled a microtask later, so only what is left once
+/// the queue is dry is unhandled.
+/// True when the report fired an event.
+async fn checkpoint(context: &rquickjs::AsyncContext) -> bool {
+  drain_job_queue(context).await;
+  context.with(|ctx| rejections::flush(&ctx)).await
+}
+
+/// After a checkpoint that fired an event, a turn for the rest of the
+/// runtime: a listener that rejects again on every event would otherwise
+/// keep the loop on checkpoints, and the timers, the I/O and the exec
+/// queue would never get one.
+async fn yield_after(fired: bool) {
+  if fired {
+    tokio::task::yield_now().await;
   }
+}
+
+/// What one poll of the engine's idle future gave.
+enum IdlePass {
+  /// `runtime.idle()` finished: the jobs and every spawned future are done,
+  /// or a job failed.
+  Drained(Result<(), rquickjs::runtime::JobError>),
+  /// The poll left work standing, and a rejection waits for its
+  /// checkpoint.
+  Checkpoint,
+}
+
+/// `runtime.idle()`, which also resolves `Checkpoint` once a poll of it
+/// returns pending with a rejection recorded: each poll runs the job queue
+/// dry before it polls the spawned futures, so that is the first dry point
+/// after the rejection, whatever else is still running. The flag is clear
+/// after the checkpoint, so the loop does not spin on it.
+fn idle_pass<'a>(
+  runtime: &'a rquickjs::AsyncRuntime,
+  pending: &'a RejectionsPending,
+) -> impl std::future::Future<Output = IdlePass> + 'a {
+  let mut idle = Box::pin(runtime.idle());
+  std::future::poll_fn(move |cx| match std::future::Future::poll(idle.as_mut(), cx) {
+    std::task::Poll::Ready(result) => std::task::Poll::Ready(IdlePass::Drained(result)),
+    std::task::Poll::Pending if pending.is_set() => std::task::Poll::Ready(IdlePass::Checkpoint),
+    std::task::Poll::Pending => std::task::Poll::Pending,
+  })
 }
 
 /// Attach the entry module's completion handlers: `on_ready` with the
@@ -734,6 +786,35 @@ where
   then.call::<_, ()>((This(promise), fulfilled, rejected))
 }
 
+/// Why a module did not run: a load that failed with no JS value, or what
+/// its declaration or evaluation threw.
+enum ModuleFailure<'js> {
+  Text(String),
+  Caught(rquickjs::CaughtError<'js>),
+}
+
+impl<'js> ModuleFailure<'js> {
+  /// A thrown value is reported as every uncaught one is, the global's
+  /// `error` event first (HTML reports a module's exception so); a
+  /// cancelled one goes no further.
+  fn report(self, ctx: &Ctx<'js>) {
+    use rquickjs::CaughtError;
+    const LEAD: &str = "module error: ";
+    match self {
+      ModuleFailure::Text(text) => report_error(ctx, &text),
+      ModuleFailure::Caught(CaughtError::Exception(exception)) => report_thrown(ctx, exception.into_value(), LEAD),
+      ModuleFailure::Caught(CaughtError::Value(value)) => report_thrown(ctx, value, LEAD),
+      ModuleFailure::Caught(CaughtError::Error(error)) => report_error(ctx, &format!("{LEAD}{error}")),
+    }
+  }
+}
+
+/// The entry module's promise rejected (a top-level throw or a rejected
+/// top-level `await`): reported through the global's `error` event first.
+fn entry_rejected<'js>(ctx: Ctx<'js>, err: rquickjs::Value<'js>) {
+  report_thrown(&ctx, err, "");
+}
+
 /// Attach a rejection handler to the entry module promise so a rejection is
 /// reported even when it occurs after a top-level `await`. At that point the
 /// promise is still pending when `eval`/`eval_source` returns, so inspecting its
@@ -741,30 +822,16 @@ where
 /// from `serve()` running after an awaited import) would otherwise be swallowed
 /// and the process would exit cleanly with no diagnostic. The handler also fires
 /// for an already-rejected promise, since `then` schedules it as a microtask the
-/// run loop drains.
-///
-/// A synchronous top-level throw makes QuickJS reject two promises: the one it
-/// returns (handled here) and an internal one nothing can observe, which the
-/// tracker records as unhandled. The handler drops that duplicate from the log
-/// by message so one error is reported once.
+/// run loop drains. The engine's own promises of the module's evaluation are
+/// handled by then, so the rejection log holds only the app's: a top-level
+/// throw is reported once, and an app's rejection of the same value
+/// (`Promise.reject(e); throw e`) is still its own report
+/// (flux/tests/promises.rs).
 fn report_rejection<'js>(ctx: &Ctx<'js>, promise: rquickjs::Promise<'js>) {
   use rquickjs::function::{MutFn, This};
-  use rquickjs::{Function, Undefined, Value};
+  use rquickjs::{Function, Undefined};
 
-  let on_rejected = match Function::new(
-    ctx.clone(),
-    MutFn::from(move |ctx: Ctx<'_>, err: Value<'_>| {
-      let message = match err.as_exception() {
-        Some(exc) => format!("{exc}"),
-        None => format!("{err:?}"),
-      };
-      let duplicate = format!("Uncaught (in promise) {message}");
-      if let Some(log) = ctx.userdata::<plugins::RejectionLog>() {
-        log.0.lock().expect("rejection log poisoned").retain(|_, m| *m != duplicate);
-      }
-      report_error(&ctx, &message);
-    }),
-  ) {
+  let on_rejected = match Function::new(ctx.clone(), MutFn::from(entry_rejected)) {
     Ok(f) => f,
     Err(e) => {
       ctx.logger().error(&format!("failed to build rejection handler: {e}"));

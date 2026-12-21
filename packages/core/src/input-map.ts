@@ -55,7 +55,11 @@ import { resolveSource } from "./input-id"
 import { keySpec } from "./input-keyboard"
 
 export type ActionKind = "button" | "axis" | "vec2"
-export type ActionValue<K extends ActionKind> = K extends "button" ? boolean : K extends "axis" ? number : Vec2
+export type ActionValue<K extends ActionKind> = K extends "button"
+  ? boolean
+  : K extends "axis"
+    ? number
+    : Vec2
 export type ActionsDecl = Record<string, ActionKind>
 
 /** Where a delta source delivers: the gesture brackets and the deltas.
@@ -146,8 +150,14 @@ export interface RebindOptions {
   part?: RebindPart
 }
 
-type AxisActions<A extends ActionsDecl> = { [N in keyof A]: A[N] extends "button" ? never : N }[keyof A] & string
-type ButtonActions<A extends ActionsDecl> = { [N in keyof A]: A[N] extends "button" ? N : never }[keyof A] & string
+type AxisActions<A extends ActionsDecl> = {
+  [N in keyof A]: A[N] extends "button" ? never : N
+}[keyof A] &
+  string
+type ButtonActions<A extends ActionsDecl> = {
+  [N in keyof A]: A[N] extends "button" ? N : never
+}[keyof A] &
+  string
 
 export interface InputMap<A extends ActionsDecl> {
   readonly actions: A
@@ -167,7 +177,10 @@ export interface InputMap<A extends ActionsDecl> {
   onPress(action: ButtonActions<A>, callback: () => void): () => void
   onRelease(action: ButtonActions<A>, callback: () => void): () => void
   /** Subscribe to an axis or vec2 action's delta channel. */
-  onGesture<N extends AxisActions<A>>(action: N, listener: GestureListener<A[N] extends "axis" ? "axis" : "vec2">): () => void
+  onGesture<N extends AxisActions<A>>(
+    action: N,
+    listener: GestureListener<A[N] extends "axis" ? "axis" : "vec2">,
+  ): () => void
   /** Injection by name, for scripts, debug commands, peers: `set` holds
    * a rate until set again (a value source of the map's own); `press`/
    * `release` do the same for a button; `nudge`, `begin` and `end` feed
@@ -206,7 +219,11 @@ export interface InputMap<A extends ActionsDecl> {
    * button, trigger or stick, a pointer gesture's first movement.
    * Resolves with the source bound. One rebind at a time per map.
    */
-  rebind(action: keyof A & string, devices: InputDeviceSet, options?: RebindOptions): Promise<InputSource>
+  rebind(
+    action: keyof A & string,
+    devices: InputDeviceSet,
+    options?: RebindOptions,
+  ): Promise<InputSource>
   /** Key events for the bound keyboard sources: spread on the window
    * (app-global) or on the leaf that should hold focus for them. */
   handlers: {
@@ -220,7 +237,10 @@ export interface InputMap<A extends ActionsDecl> {
    * an axis). Both channels: rates as a source, deltas and brackets as
    * nudges. Returns the disconnect.
    */
-  drive<X extends AxesDecl>(axes: Axes<X>, names?: Partial<Record<keyof X & string, keyof A & string | null>>): () => void
+  drive<X extends AxesDecl>(
+    axes: Axes<X>,
+    names?: Partial<Record<keyof X & string, (keyof A & string) | null>>,
+  ): () => void
 }
 
 // Per action: the bound sources and the script value are plain state (a
@@ -244,18 +264,27 @@ type ActionState = {
   watch: Map<InputSource, () => void>
 }
 
-let compatible = (source: ActionKind, action: ActionKind): boolean => source === action || (source === "button" && action === "axis")
+let compatible = (source: ActionKind, action: ActionKind): boolean =>
+  source === action || (source === "button" && action === "axis")
 
-let neutral = (kind: ActionKind): boolean | number | Vec2 => (kind === "button" ? false : kind === "axis" ? 0 : [0, 0])
+let neutral = (kind: ActionKind): boolean | number | Vec2 =>
+  kind === "button" ? false : kind === "axis" ? 0 : [0, 0]
 
-let isNeutral = (v: boolean | number | Vec2): boolean => (typeof v === "boolean" ? !v : typeof v === "number" ? v === 0 : v[0] === 0 && v[1] === 0)
+let isNeutral = (v: boolean | number | Vec2): boolean =>
+  typeof v === "boolean" ? !v : typeof v === "number" ? v === 0 : v[0] === 0 && v[1] === 0
 
 function checkValue(what: string, kind: ActionKind, v: unknown): void {
   if (kind === "button") {
     if (typeof v !== "boolean") throw new Error(`${what}: expected a boolean, got ${String(v)}`)
   } else if (kind === "axis") {
-    if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${what}: expected a finite number, got ${String(v)}`)
-  } else if (!Array.isArray(v) || v.length !== 2 || !Number.isFinite(v[0]) || !Number.isFinite(v[1])) {
+    if (typeof v !== "number" || !Number.isFinite(v))
+      throw new Error(`${what}: expected a finite number, got ${String(v)}`)
+  } else if (
+    !Array.isArray(v) ||
+    v.length !== 2 ||
+    !Number.isFinite(v[0]) ||
+    !Number.isFinite(v[1])
+  ) {
     throw new Error(`${what}: expected [x, y] finite numbers, got ${JSON.stringify(v)}`)
   }
 }
@@ -265,13 +294,17 @@ const AXIS_PARTS: RebindPart[] = ["neg", "pos"]
 const VEC2_PARTS: RebindPart[] = ["up", "down", "left", "right"]
 
 export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
-  if (!actions || typeof actions !== "object") throw new Error("createInputMap: expected an object of action kinds")
+  if (!actions || typeof actions !== "object")
+    throw new Error("createInputMap: expected an object of action kinds")
   let states = new Map<string, ActionState>()
   // ownedWrite: the device changes inside the watchers' effects and from
   // gesture deltas delivered by event handlers.
   let [device, setDevice] = createSignal<DeviceName | undefined>(undefined, { ownedWrite: true })
   for (let [name, kind] of Object.entries(actions)) {
-    if (kind !== "button" && kind !== "axis" && kind !== "vec2") throw new Error(`createInputMap: action "${name}" has kind "${String(kind)}", expected "button", "axis" or "vec2"`)
+    if (kind !== "button" && kind !== "axis" && kind !== "vec2")
+      throw new Error(
+        `createInputMap: action "${name}" has kind "${String(kind)}", expected "button", "axis" or "vec2"`,
+      )
     // ownedWrite: bind() and set() run from component bodies.
     let [version, setVersion] = createSignal(0, { ownedWrite: true })
     let state: ActionState = {
@@ -288,7 +321,7 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
         let s = state.script
         if (kind === "button") {
           if (s === true) return true
-          return state.sources.some(src => src.rate?.() === true)
+          return state.sources.some((src) => src.rate?.() === true)
         }
         let values: (number | Vec2)[] = []
         if (s !== null) values.push(s as number | Vec2)
@@ -312,17 +345,22 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
   }
   let state = (name: string): ActionState => {
     let s = states.get(name)
-    if (!s) throw new Error(`createInputMap: no action "${name}" (declared: ${[...states.keys()].join(", ")})`)
+    if (!s)
+      throw new Error(
+        `createInputMap: no action "${name}" (declared: ${[...states.keys()].join(", ")})`,
+      )
     return s
   }
   let axisState = (name: string, what: string): ActionState => {
     let s = state(name)
-    if (s.kind === "button") throw new Error(`createInputMap: ${what} needs an axis or vec2 action, "${name}" is a button`)
+    if (s.kind === "button")
+      throw new Error(`createInputMap: ${what} needs an axis or vec2 action, "${name}" is a button`)
     return s
   }
   let buttonState = (name: string, what: string): ActionState => {
     let s = state(name)
-    if (s.kind !== "button") throw new Error(`createInputMap: ${what} needs a button action, "${name}" is a ${s.kind}`)
+    if (s.kind !== "button")
+      throw new Error(`createInputMap: ${what} needs a button action, "${name}" is a ${s.kind}`)
     return s
   }
   let touched = (source: InputSource | undefined): void => {
@@ -334,20 +372,20 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
   // device source also names it the active device.
   let closeGesture = (s: ActionState, velocity?: number | Vec2): void => {
     s.depth--
-    s.gesture.forEach(g => g.end?.(velocity as never))
+    s.gesture.forEach((g) => g.end?.(velocity as never))
   }
   let sink = (s: ActionState, source?: InputSource): DeltaSink => ({
     begin: () => {
       if (!s.enabled) return
       s.depth++
-      s.gesture.forEach(g => g.begin?.())
+      s.gesture.forEach((g) => g.begin?.())
     },
     delta: (value, focal) => {
       touched(source)
       if (!s.enabled) return
-      s.gesture.forEach(g => g.delta?.(value as never, focal))
+      s.gesture.forEach((g) => g.delta?.(value as never, focal))
     },
-    end: velocity => {
+    end: (velocity) => {
       if (s.depth > 0) closeGesture(s, velocity)
     },
   })
@@ -357,10 +395,10 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
   // (forwardKey), since writes that net to the committed value within one
   // flush (a tap, a re-press) wake no effect.
   let watchDevice = (source: InputSource): (() => void) =>
-    createRoot(dispose => {
+    createRoot((dispose) => {
       createEffect(
         () => source.rate!(),
-        v => {
+        (v) => {
           if (!isNeutral(v)) touched(source)
         },
         { defer: true },
@@ -381,7 +419,10 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
   let checkBind = (name: string, source: InputSource): ActionState => {
     let s = state(name)
     checkSource(source)
-    if (!compatible(source.kind, s.kind)) throw new Error(`createInputMap: cannot bind ${source.kind} source "${source.label}" to ${s.kind} action "${name}"`)
+    if (!compatible(source.kind, s.kind))
+      throw new Error(
+        `createInputMap: cannot bind ${source.kind} source "${source.label}" to ${s.kind} action "${name}"`,
+      )
     return s
   }
   let bindOne = (name: string, source: InputSource): void => {
@@ -411,19 +452,22 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
   }
   let edge = (name: string, want: boolean, callback: () => void): (() => void) => {
     let s = buttonState(name, want ? "onPress" : "onRelease")
-    if (typeof callback !== "function") throw new Error(`createInputMap: ${want ? "onPress" : "onRelease"}("${name}") expects a function`)
+    if (typeof callback !== "function")
+      throw new Error(
+        `createInputMap: ${want ? "onPress" : "onRelease"}("${name}") expects a function`,
+      )
     // The edge is relative to the value at registration, kept here rather
     // than read from the effect's previous value: a deferred effect created
     // while a pending write sits on the action (a bind in the same tick)
     // runs on that flush with no previous value, which would count a source
     // already held at registration as a press.
     let last = untrack(() => s.value() as boolean)
-    return createRoot(dispose => {
+    return createRoot((dispose) => {
       // The callback is a side effect that may read state of its own (a
       // focus, a pose): a snapshot, not a dependency, so untracked.
       createEffect(
         () => s.value() as boolean,
-        pressed => {
+        (pressed) => {
           if (pressed === want && last !== want) untrack(callback)
           last = pressed
         },
@@ -440,7 +484,9 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
   let map: InputMap<A> = {
     actions,
     bind(actionOrList: string | Binding[], ...sources: InputSource[]) {
-      let list: Binding[] = Array.isArray(actionOrList) ? actionOrList : sources.map(source => ({ action: actionOrList, source }))
+      let list: Binding[] = Array.isArray(actionOrList)
+        ? actionOrList
+        : sources.map((source) => ({ action: actionOrList, source }))
       if (list.length === 0) throw new Error("createInputMap: bind() needs at least one source")
       for (let b of list) bindOne(b.action, b.source)
       return () => {
@@ -467,7 +513,8 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
     onRelease: (action, callback) => edge(action, false, callback),
     onGesture(action, listener) {
       let s = axisState(action, "onGesture")
-      if (!listener || typeof listener !== "object") throw new Error(`createInputMap: onGesture("${action}") expects a listener object`)
+      if (!listener || typeof listener !== "object")
+        throw new Error(`createInputMap: onGesture("${action}") expects a listener object`)
       s.gesture.add(listener as GestureListener)
       return () => {
         s.gesture.delete(listener as GestureListener)
@@ -513,17 +560,21 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
     device,
     save() {
       let out = {} as Record<keyof A & string, string[]>
-      for (let [name, s] of states) out[name as keyof A & string] = s.sources.map(source => source.id)
+      for (let [name, s] of states)
+        out[name as keyof A & string] = s.sources.map((source) => source.id)
       return out
     },
     load(saved, devices) {
-      if (!saved || typeof saved !== "object") throw new Error("createInputMap: load() expects an object of id lists per action")
-      if (!devices || typeof devices !== "object") throw new Error("createInputMap: load() expects the devices to resolve through")
+      if (!saved || typeof saved !== "object")
+        throw new Error("createInputMap: load() expects an object of id lists per action")
+      if (!devices || typeof devices !== "object")
+        throw new Error("createInputMap: load() expects the devices to resolve through")
       // Resolve everything first: a bad id leaves the map as it was.
       let plan: [string, InputSource[]][] = []
       for (let [name, ids] of Object.entries(saved)) {
-        if (!Array.isArray(ids)) throw new Error(`createInputMap: load() action "${name}": expected an array of ids`)
-        let sources = ids.map(id => resolveSource(id, devices))
+        if (!Array.isArray(ids))
+          throw new Error(`createInputMap: load() action "${name}": expected an array of ids`)
+        let sources = ids.map((id) => resolveSource(id, devices))
         for (let source of sources) checkBind(name, source)
         plan.push([name, sources])
       }
@@ -534,26 +585,31 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
     },
     rebind(action, devices, options = {}) {
       let s = state(action)
-      if (!devices || typeof devices !== "object") throw new Error("createInputMap: rebind() expects the devices to listen on")
+      if (!devices || typeof devices !== "object")
+        throw new Error("createInputMap: rebind() expects the devices to listen on")
       if (capture) throw new Error("createInputMap: a rebind is already pending on this map")
       let { signal, replace = true, part } = options
       let parts = s.kind === "axis" ? AXIS_PARTS : s.kind === "vec2" ? VEC2_PARTS : []
       if (part !== undefined) {
-        if (s.kind === "button") throw new Error(`createInputMap: rebind("${action}") part: "${action}" is a button, a key rebinds it whole`)
-        if (!parts.includes(part)) throw new Error(`createInputMap: rebind("${action}") part "${part}": a ${s.kind} action has ${parts.join("/")}`)
+        if (s.kind === "button")
+          throw new Error(
+            `createInputMap: rebind("${action}") part: "${action}" is a button, a key rebinds it whole`,
+          )
+        if (!parts.includes(part))
+          throw new Error(
+            `createInputMap: rebind("${action}") part "${part}": a ${s.kind} action has ${parts.join("/")}`,
+          )
       }
-      if (!devices.keyboard && !devices.gamepad?.listen && !devices.pointer?.listen) throw new Error(`createInputMap: rebind("${action}") has no device to listen on`)
+      if (!devices.keyboard && !devices.gamepad?.listen && !devices.pointer?.listen)
+        throw new Error(`createInputMap: rebind("${action}") has no device to listen on`)
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("rebind aborted"))
       return new Promise<InputSource>((resolve, reject) => {
         let stops: (() => void)[] = []
         let settled = false
-        // The signal's onabort is a single handler property (the runtime's
-        // AbortSignal subset): chain onto whatever the app set and restore it.
-        let prevAbort = signal?.onabort ?? null
         let cleanup = () => {
           settled = true
           capture = null
-          if (signal) signal.onabort = prevAbort
+          signal?.removeEventListener("abort", abort)
           for (let stop of stops) stop()
         }
         let abort = () => {
@@ -569,7 +625,9 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
           queueMicrotask(() => {
             try {
               cleanup()
-              if (replacing) for (let bound of [...s.sources]) if (bound.device === source.device) unbindOne(action, bound)
+              if (replacing)
+                for (let bound of [...s.sources])
+                  if (bound.device === source.device) unbindOne(action, bound)
               bindOne(action, source)
               resolve(source)
             } catch (err) {
@@ -582,7 +640,7 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
         // other parts stay.
         let keyboard = devices.keyboard
         if (keyboard) {
-          capture = event => {
+          capture = (event) => {
             let spec = keySpec(event)
             if (spec === null) return
             if (s.kind === "button") {
@@ -591,11 +649,17 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
             }
             if (part === undefined) return
             let prefix = `${s.kind}:`
-            let composite = s.sources.find(b => b.device === "keyboard" && b.id.startsWith(`keyboard:${prefix}`))
+            let composite = s.sources.find(
+              (b) => b.device === "keyboard" && b.id.startsWith(`keyboard:${prefix}`),
+            )
             if (!composite) {
               settled = true
               cleanup()
-              reject(new Error(`createInputMap: rebind("${action}") part "${part}": no keyboard ${s.kind} composite is bound to "${action}"`))
+              reject(
+                new Error(
+                  `createInputMap: rebind("${action}") part "${part}": no keyboard ${s.kind} composite is bound to "${action}"`,
+                ),
+              )
               return
             }
             let specs = composite.id.slice(`keyboard:${prefix}`.length).split("/")
@@ -612,23 +676,18 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
           let d = devices[name]
           if (d?.listen) {
             stops.push(
-              d.listen(s.kind, source => {
+              d.listen(s.kind, (source) => {
                 if (compatible(source.kind, s.kind)) found(source, replace)
               }),
             )
           }
         }
-        if (signal) {
-          signal.onabort = event => {
-            prevAbort?.(event)
-            abort()
-          }
-        }
+        signal?.addEventListener("abort", abort, { once: true })
       })
     },
     handlers: {
-      onKeyDown: event => forwardKey(event, true),
-      onKeyUp: event => forwardKey(event, false),
+      onKeyDown: (event) => forwardKey(event, true),
+      onKeyUp: (event) => forwardKey(event, false),
       onBlur: () => {
         let seen = new Set<InputSource>()
         for (let s of states.values()) {
@@ -646,16 +705,21 @@ export function createInputMap<A extends ActionsDecl>(actions: A): InputMap<A> {
         let mapped = names && axis in names ? names[axis] : axis
         if (mapped === null) continue
         if (mapped === undefined || !states.has(mapped)) {
-          throw new Error(`createInputMap: drive() has no action for axis "${axis}" (declared: ${[...states.keys()].join(", ")}); declare it, map it with names, or skip it with null`)
+          throw new Error(
+            `createInputMap: drive() has no action for axis "${axis}" (declared: ${[...states.keys()].join(", ")}); declare it, map it with names, or skip it with null`,
+          )
         }
         let s = state(mapped)
-        if (s.kind !== kind) throw new Error(`createInputMap: drive() maps ${kind} axis "${axis}" to ${s.kind} action "${mapped}"`)
+        if (s.kind !== kind)
+          throw new Error(
+            `createInputMap: drive() maps ${kind} axis "${axis}" to ${s.kind} action "${mapped}"`,
+          )
         stops.push(axes.add(axis, () => s.value() as never))
         stops.push(
           map.onGesture(mapped as never, {
             begin: () => axes.begin(axis),
             delta: (value, focal) => axes.nudge(axis, value as never, focal),
-            end: velocity => axes.end(axis, velocity as never),
+            end: (velocity) => axes.end(axis, velocity as never),
           }),
         )
       }

@@ -117,6 +117,13 @@ platform-wide and bite in every app:
    work and memory held until that scope disposes. Read such props exactly
    once, where they mount; inspect them through the `children()` helper.
 
+One platform gap that type-checks: there is no `Intl` (flux ships no locale
+data). TypeScript's ESNext library still declares it, so `sol check` passes
+and the code throws a `ReferenceError` at run time; the `toLocale*` methods
+and `localeCompare` ignore their locale and options arguments and give the
+same output whatever the device's locale. An app that
+needs `Intl` bundles a polyfill and imports it before the code that uses it.
+
 ## Run / verify
 
 - FIRST check whether a dev server and its clients (possibly several) are

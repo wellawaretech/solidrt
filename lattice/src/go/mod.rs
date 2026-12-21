@@ -2,7 +2,7 @@ mod config;
 mod connection;
 pub(crate) mod control;
 pub(crate) mod icon;
-mod proxy;
+pub(crate) mod proxy;
 mod session;
 pub(crate) mod store;
 pub(crate) mod tunnel;

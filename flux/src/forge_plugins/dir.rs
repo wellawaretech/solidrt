@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 use crate::plugins::events::{add_listener, remove_listener};
-use crate::plugins::marshal::{with_in_flight, OptArg};
+use crate::plugins::marshal::{define_field, with_in_flight, OptArg};
 use crate::plugins::value::Neutral;
 use forge::fs;
 use forge::Value;
@@ -122,7 +122,7 @@ fn build_dir<'js>(ctx: Ctx<'js>, path: String) -> rquickjs::Result<Object<'js>> 
 pub(crate) fn build_dir_named<'js>(ctx: Ctx<'js>, path: String, name: Option<String>) -> rquickjs::Result<Object<'js>> {
   let path = Rc::new(path);
   let obj = Object::new(ctx.clone())?;
-  obj.set("path", path.as_ref().clone())?;
+  define_field(&obj, "path", path.as_ref().clone())?;
   super::file::attach_name(&obj, path.clone(), name)?;
 
   let entries_fn = Function::new(
@@ -137,7 +137,7 @@ pub(crate) fn build_dir_named<'js>(ctx: Ctx<'js>, path: String, name: Option<Str
       }
     }),
   )?;
-  obj.set("entries", entries_fn)?;
+  define_field(&obj, "entries", entries_fn)?;
 
   let exists_fn = Function::new(
     ctx.clone(),
@@ -149,7 +149,7 @@ pub(crate) fn build_dir_named<'js>(ctx: Ctx<'js>, path: String, name: Option<Str
       }
     }),
   )?;
-  obj.set("exists", exists_fn)?;
+  define_field(&obj, "exists", exists_fn)?;
 
   let create_fn = Function::new(
     ctx.clone(),
@@ -161,9 +161,9 @@ pub(crate) fn build_dir_named<'js>(ctx: Ctx<'js>, path: String, name: Option<Str
       }
     }),
   )?;
-  obj.set("create", create_fn)?;
+  define_field(&obj, "create", create_fn)?;
 
-  obj.set("watch", Function::new(ctx.clone(), watch)?)?;
+  define_field(&obj, "watch", Function::new(ctx.clone(), watch)?)?;
 
   Ok(obj)
 }

@@ -15,7 +15,7 @@ use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 
 use crate::logger::CtxLogger;
-use crate::plugins::marshal::OptArg;
+use crate::plugins::marshal::{define_field, OptArg};
 
 /// The lowest and highest `intensity` an impact takes.
 const MIN_INTENSITY: f64 = 0.0;
@@ -175,13 +175,13 @@ fn feedback_support<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Object<'js>> {
   };
   let intents = Object::new(ctx.clone())?;
   for intent in Intent::ALL {
-    intents.set(intent.name(), facts.level(intent).name())?;
+    define_field(&intents, intent.name(), facts.level(intent).name())?;
   }
   freeze(&ctx, &intents)?;
   let support = Object::new(ctx.clone())?;
-  support.set("actuator", facts.actuator)?;
-  support.set("intents", intents)?;
-  support.set("impactIntensity", facts.impact_intensity)?;
+  define_field(&support, "actuator", facts.actuator)?;
+  define_field(&support, "intents", intents)?;
+  define_field(&support, "impactIntensity", facts.impact_intensity)?;
   freeze(&ctx, &support)?;
   Ok(support)
 }

@@ -80,7 +80,7 @@ use rquickjs::{Array, Class, Ctx, Exception, Function, JsLifetime, Value};
 
 use crate::logger::report_uncaught;
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{array_length, with_in_flight, OptArg};
+use crate::plugins::marshal::{array_length, with_in_flight, JsArray, OptArg};
 use crate::plugins::value::{self, Neutral};
 use forge::sqlite::{SqlValue, SqliteConnection};
 
@@ -228,10 +228,10 @@ impl Statement {
   pub fn tables<'js>(
     &self,
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = JsResult<Vec<String>>>>> {
+  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = JsResult<JsArray<String>>>>> {
     let conn = self.conn.clone();
     let sql = self.sql.clone();
-    Ok(with_in_flight(&ctx, "sqlite", async move { conn.read_set(sql).await }))
+    Ok(with_in_flight(&ctx, "sqlite", async move { conn.read_set(sql).await.map(JsArray) }))
   }
 
   /// All matching rows, as an array of plain objects.

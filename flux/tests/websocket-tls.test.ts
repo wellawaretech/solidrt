@@ -18,14 +18,16 @@ const UNOFFERED = "unoffered"
  */
 function echoServer(
   tls: { cert: string; key: string },
-  pick: (offered: string | null) => string | null = (offered) => offered?.split(",")[0]?.trim() ?? null,
+  pick: (offered: string | null) => string | null = (offered) =>
+    offered?.split(",")[0]?.trim() ?? null,
 ) {
   return serve({
     host: "127.0.0.1",
     tls,
     fetch(req, server) {
       let picked = pick(req.headers.get("sec-websocket-protocol"))
-      let headers: Record<string, string> = picked === null ? {} : { "Sec-WebSocket-Protocol": picked }
+      let headers: Record<string, string> =
+        picked === null ? {} : { "Sec-WebSocket-Protocol": picked }
       if (server.upgrade(req, { headers })) return
       return "not a websocket"
     },
@@ -107,7 +109,12 @@ test("the standard second argument offers subprotocols over ws://", async () => 
     host: "127.0.0.1",
     fetch(req, server) {
       let offered = req.headers.get("sec-websocket-protocol") ?? "none"
-      if (server.upgrade(req, { headers: { "Sec-WebSocket-Protocol": offered.split(", ")[1] ?? "none" } })) return
+      if (
+        server.upgrade(req, {
+          headers: { "Sec-WebSocket-Protocol": offered.split(", ")[1] ?? "none" },
+        })
+      )
+        return
       return "not a websocket"
     },
     websocket: { message: (ws, message) => ws.send("echo: " + message) },
@@ -155,7 +162,10 @@ test("a closed client reports an error, then an unclean close", async () => {
   client.close()
   try {
     let ws = new WebSocket(`wss://localhost:${server.port}/echo`, { client })
-    expect(await exchange(ws)).toEqual(["error: WebSocket: the client is closed", "close: 1006 false"])
+    expect(await exchange(ws)).toEqual([
+      "error: WebSocket: the client is closed",
+      "close: 1006 false",
+    ])
     expect(ws.readyState).toBe(WebSocket.CLOSED)
   } finally {
     server.close()
@@ -164,14 +174,41 @@ test("a closed client reports an error, then an unclean close", async () => {
 
 test("the constructor checks its second argument", () => {
   let url = "ws://127.0.0.1:1/"
-  expect(() => new WebSocket(url, "")).toThrow(SyntaxError)
+  let syntaxError = (run: () => unknown) => {
+    try {
+      run()
+    } catch (error) {
+      return error instanceof DOMException && error.name === "SyntaxError"
+    }
+    return false
+  }
+  expect(syntaxError(() => new WebSocket(url, ""))).toBe(true)
   expect(() => new WebSocket(url, "a b")).toThrow("WebSocket: invalid subprotocol: a b")
-  expect(() => new WebSocket(url, ["chat", "chat"])).toThrow("WebSocket: duplicate subprotocol: chat")
-  expect(() => new WebSocket(url, { protocols: ["ok", "bad,token"] })).toThrow("invalid subprotocol")
-  // @ts-expect-error: not a string, an array or an options object.
-  expect(() => new WebSocket(url, 7)).toThrow(SyntaxError)
+  expect(() => new WebSocket(url, ["chat", "chat"])).toThrow(
+    "WebSocket: duplicate subprotocol: chat",
+  )
+  expect(() => new WebSocket(url, { protocols: ["ok", "bad,token"] })).toThrow(
+    "invalid subprotocol",
+  )
+  // Each protocol is converted to a string, as Web IDL converts a DOMString.
+  let spaced = { toString: () => "a b" }
   // @ts-expect-error: an array of strings only.
-  expect(() => new WebSocket(url, ["chat", 7])).toThrow(SyntaxError)
+  expect(syntaxError(() => new WebSocket(url, ["chat", spaced]))).toBe(true)
+  // @ts-expect-error: a symbol has no string conversion.
+  expect(() => new WebSocket(url, Symbol("p"))).toThrow(TypeError)
   // @ts-expect-error: the client must be an HttpClient.
   expect(() => new WebSocket(url, { client: {} })).toThrow("client must be an HttpClient")
+})
+
+test("an https: URL is a wss: socket", async () => {
+  let server = echoServer({ cert: SERVER, key: SERVER_KEY })
+  let client = createHttpClient({ caCerts: [CA] })
+  try {
+    let ws = new WebSocket(`https://localhost:${server.port}/echo`, { client })
+    expect(ws.url).toBe(`wss://localhost:${server.port}/echo`)
+    expect(await exchange(ws)).toEqual(['open: ""', "text: echo: hello", "close: 1000 true"])
+  } finally {
+    server.close()
+    client.close()
+  }
 })

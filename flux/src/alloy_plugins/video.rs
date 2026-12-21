@@ -50,7 +50,7 @@ use rquickjs::promise::Promise;
 use rquickjs::{Class, Ctx, Exception, Function, JsLifetime, Object, Value};
 
 use super::audio::mixer;
-use crate::plugins::marshal::{bool_opt, OptArg};
+use crate::plugins::marshal::{bool_opt, define_field, OptArg};
 use crate::plugins::seekable::{SeekableOpener, SeekableSource};
 use crate::standards_plugins::abort::AbortSignal;
 use crate::standards_plugins::body::{drive_async_iterable, is_async_iterable};
@@ -470,7 +470,7 @@ fn read_signal<'js>(options: &OptArg<Object<'js>>) -> rquickjs::Result<Option<Cl
 /// to key on (a plane-to-texture fallback on "no-plane" only).
 pub(super) fn video_error<'js>(ctx: &Ctx<'js>, error: &StreamError, prefix: &str) -> rquickjs::Result<Value<'js>> {
   let err = Exception::from_message(ctx.clone(), &format!("{prefix}{}", error.message))?;
-  err.set("kind", error.kind.name())?;
+  define_field(&err, "kind", error.kind.name())?;
   Ok(err.into_value())
 }
 
@@ -512,7 +512,7 @@ fn open_impl<'js>(ctx: Ctx<'js>, source: Value<'js>, options: OptArg<Object<'js>
   let label = source.label();
   let user_agent = crate::standards_plugins::http::user_agent(&ctx);
   let (reader, opened) = Reader::open_with(source.into_opener(&ctx, user_agent, limits), live);
-  let aborted = signal.as_ref().map(|sig| sig.borrow().subscribe());
+  let aborted = signal.as_ref().map(crate::standards_plugins::abort::subscribe);
   let hold = crate::pending::PendingOps::of(&ctx).in_flight("video open");
   let task_ctx = ctx.clone();
   ctx.spawn(async move {
@@ -525,7 +525,7 @@ fn open_impl<'js>(ctx: Ctx<'js>, source: Value<'js>, options: OptArg<Object<'js>
     tokio::pin!(timeout);
     let outcome = tokio::select! {
       answer = opened => Outcome::Opened(answer.unwrap_or_else(|_| Err(StreamError::network("the reader stopped before answering")))),
-      _ = async { match aborted { Some(rx) => { let _ = rx.await; } None => std::future::pending::<()>().await } } => Outcome::Aborted,
+      _ = async { match aborted { Some(subscription) => { let _ = subscription.rx.await; } None => std::future::pending::<()>().await } } => Outcome::Aborted,
       _ = &mut timeout => Outcome::TimedOut,
     };
     // A predecessor still closing holds the platform's one plane until its
@@ -731,26 +731,31 @@ fn build_object<'js>(
   let build = || -> rquickjs::Result<Object<'js>> {
     let obj = Object::new(ctx.clone())?;
     if let Some(texture) = texture {
-      obj.set("texture", texture)?;
+      define_field(&obj, "texture", texture)?;
     }
-    obj.set("width", info.width)?;
-    obj.set("height", info.height)?;
+    define_field(&obj, "width", info.width)?;
+    define_field(&obj, "height", info.height)?;
     // None (undefined in JS) when the source has no duration: a live stream.
-    obj.set("duration", info.duration_us.map(|d| d as f64 / 1_000_000.0))?;
-    obj.set("hasAudio", has_audio)?;
-    obj.set("seekable", info.seekable)?;
-    obj.set("play", Function::new(ctx.clone(), move |ctx: Ctx<'_>| play_impl(ctx, id))?)?;
-    obj.set("pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| pause_impl(ctx, id))?)?;
-    obj.set("seek", Function::new(ctx.clone(), move |ctx: Ctx<'_>, seconds: f64| seek_impl(ctx, id, seconds))?)?;
-    obj.set("playing", Function::new(ctx.clone(), move |ctx: Ctx<'_>| playing_impl(ctx, id))?)?;
-    obj.set("currentTime", Function::new(ctx.clone(), move |ctx: Ctx<'_>| current_time_impl(ctx, id))?)?;
-    obj.set("finished", Function::new(ctx.clone(), move |ctx: Ctx<'_>| finished_impl(ctx, id))?)?;
-    obj.set("buffering", Function::new(ctx.clone(), move |ctx: Ctx<'_>| buffering_impl(ctx, id))?)?;
-    obj.set(
+    define_field(&obj, "duration", info.duration_us.map(|d| d as f64 / 1_000_000.0))?;
+    define_field(&obj, "hasAudio", has_audio)?;
+    define_field(&obj, "seekable", info.seekable)?;
+    define_field(&obj, "play", Function::new(ctx.clone(), move |ctx: Ctx<'_>| play_impl(ctx, id))?)?;
+    define_field(&obj, "pause", Function::new(ctx.clone(), move |ctx: Ctx<'_>| pause_impl(ctx, id))?)?;
+    define_field(
+      &obj,
+      "seek",
+      Function::new(ctx.clone(), move |ctx: Ctx<'_>, seconds: f64| seek_impl(ctx, id, seconds))?,
+    )?;
+    define_field(&obj, "playing", Function::new(ctx.clone(), move |ctx: Ctx<'_>| playing_impl(ctx, id))?)?;
+    define_field(&obj, "currentTime", Function::new(ctx.clone(), move |ctx: Ctx<'_>| current_time_impl(ctx, id))?)?;
+    define_field(&obj, "finished", Function::new(ctx.clone(), move |ctx: Ctx<'_>| finished_impl(ctx, id))?)?;
+    define_field(&obj, "buffering", Function::new(ctx.clone(), move |ctx: Ctx<'_>| buffering_impl(ctx, id))?)?;
+    define_field(
+      &obj,
       "setGain",
       Function::new(ctx.clone(), gain_builder(move |ctx, gain, options| set_gain_impl(ctx, id, gain, options)))?,
     )?;
-    obj.set("error", Function::new(ctx.clone(), value_builder(move |ctx| error_impl(ctx, id)))?)?;
+    define_field(&obj, "error", Function::new(ctx.clone(), value_builder(move |ctx| error_impl(ctx, id)))?)?;
     // The one-shot: resolves with the failure that stops playback, with
     // undefined when the player closes without one.
     let (failed, resolve_failed, _reject) = Promise::new(&ctx)?;
@@ -765,8 +770,8 @@ fn build_object<'js>(
         log::warn!("[video] settle failed: {e}");
       }
     });
-    obj.set("failed", failed)?;
-    obj.set("close", Function::new(ctx.clone(), move |ctx: Ctx<'_>| close_impl(ctx, id))?)?;
+    define_field(&obj, "failed", failed)?;
+    define_field(&obj, "close", Function::new(ctx.clone(), move |ctx: Ctx<'_>| close_impl(ctx, id))?)?;
     Ok(obj)
   };
   build().map_err(|e| StreamError::decode(format!("build player object: {e}")))

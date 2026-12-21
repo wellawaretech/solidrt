@@ -209,26 +209,30 @@ declare class TransformStream<I = any, O = any> {
    * readable side's to 0, so a chunk is transformed as the reader asks. A
    * write waits while the readable side's queue is full.
    */
-  constructor(transformer?: Transformer<I, O>, writableStrategy?: QueuingStrategy, readableStrategy?: QueuingStrategy)
+  constructor(
+    transformer?: Transformer<I, O>,
+    writableStrategy?: QueuingStrategy,
+    readableStrategy?: QueuingStrategy,
+  )
   readonly readable: ReadableStream<O>
   readonly writable: WritableStream<I>
 }
 
 /**
- * A TransformStream from UTF-8 bytes (Uint8Array or ArrayBuffer chunks) to
- * strings: a {@link TextDecoder} in `stream` mode, so a multibyte sequence
- * split across chunks decodes whole. Chunks that decode to nothing are not
- * enqueued.
+ * A TransformStream from bytes (ArrayBuffer, typed array or DataView
+ * chunks) in the label's encoding to strings: a {@link TextDecoder} in
+ * `stream` mode, so a multibyte sequence split across chunks decodes whole.
+ * Chunks that decode to nothing are not enqueued.
  */
 declare class TextDecoderStream {
-  /** As the {@link TextDecoder} constructor: UTF-8 labels only. */
+  /** As the {@link TextDecoder} constructor: any Encoding Standard label (default "utf-8"). */
   constructor(label?: string, options?: TextDecoderOptions)
-  /** Always "utf-8". */
+  /** The encoding's name, lower case, as {@link TextDecoder.encoding}. */
   readonly encoding: string
   readonly fatal: boolean
   readonly ignoreBOM: boolean
   readonly readable: ReadableStream<string>
-  readonly writable: WritableStream<Uint8Array | ArrayBuffer>
+  readonly writable: WritableStream<ArrayBuffer | ArrayBufferView>
 }
 
 /**

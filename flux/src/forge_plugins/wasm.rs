@@ -57,7 +57,7 @@ use rquickjs::{
   ArrayBuffer, Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Persistent, TypedArray, Value,
 };
 
-use crate::plugins::marshal::{array_buffer_over, bytes_of, CopyBytes};
+use crate::plugins::marshal::{array_buffer_over, bytes_of, define_element, define_field, CopyBytes};
 use forge::wasm::{ExportInfo, FuncSig, ImportInfo, WasmType, WasmValue};
 
 // Per-instance JS state lives here, in context userdata, NOT in the
@@ -169,11 +169,11 @@ impl Module {
     let arr = rquickjs::Array::new(ctx.clone())?;
     for (i, info) in self.inner.imports().iter().enumerate() {
       let obj = Object::new(ctx.clone())?;
-      obj.set("module", info.module.clone())?;
-      obj.set("name", info.name.clone())?;
-      obj.set("params", type_names(&ctx, &info.sig.params)?)?;
-      obj.set("results", type_names(&ctx, &info.sig.results)?)?;
-      arr.set(i, obj)?;
+      define_field(&obj, "module", info.module.clone())?;
+      define_field(&obj, "name", info.name.clone())?;
+      define_field(&obj, "params", type_names(&ctx, &info.sig.params)?)?;
+      define_field(&obj, "results", type_names(&ctx, &info.sig.results)?)?;
+      define_element(&arr, i, obj)?;
     }
     Ok(arr.into_value())
   }
@@ -237,17 +237,17 @@ impl Instance {
     let arr = rquickjs::Array::new(ctx.clone())?;
     for (i, (name, info)) in self.inner.exports().iter().enumerate() {
       let obj = Object::new(ctx.clone())?;
-      obj.set("name", name.clone())?;
+      define_field(&obj, "name", name.clone())?;
       match info {
         ExportInfo::Func(sig) => {
-          obj.set("kind", "function")?;
-          obj.set("params", type_names(&ctx, &sig.params)?)?;
-          obj.set("results", type_names(&ctx, &sig.results)?)?;
+          define_field(&obj, "kind", "function")?;
+          define_field(&obj, "params", type_names(&ctx, &sig.params)?)?;
+          define_field(&obj, "results", type_names(&ctx, &sig.results)?)?;
         }
-        ExportInfo::Memory => obj.set("kind", "memory")?,
-        ExportInfo::Other => obj.set("kind", "other")?,
+        ExportInfo::Memory => define_field(&obj, "kind", "memory")?,
+        ExportInfo::Other => define_field(&obj, "kind", "other")?,
       }
-      arr.set(i, obj)?;
+      define_element(&arr, i, obj)?;
     }
     Ok(arr.into_value())
   }
@@ -436,7 +436,7 @@ fn err_string<E: std::fmt::Display>(e: E) -> String {
 fn type_names<'js>(ctx: &Ctx<'js>, types: &[WasmType]) -> rquickjs::Result<rquickjs::Array<'js>> {
   let arr = rquickjs::Array::new(ctx.clone())?;
   for (i, t) in types.iter().enumerate() {
-    arr.set(i, t.name())?;
+    define_element(&arr, i, t.name())?;
   }
   Ok(arr)
 }
@@ -503,7 +503,7 @@ fn results_to_js<'js>(ctx: &Ctx<'js>, mut out: Vec<WasmValue>) -> rquickjs::Resu
       let arr = rquickjs::Array::new(ctx.clone())?;
       for (i, v) in out.into_iter().enumerate() {
         let jv = wasm_to_js(ctx, v).map_err(|m| Exception::throw_message(ctx, &m))?;
-        arr.set(i, jv)?;
+        define_element(&arr, i, jv)?;
       }
       Ok(arr.into_value())
     }
@@ -545,6 +545,9 @@ impl ModuleDef for WasmModuleDef {
   fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
     let ctor = Class::<Module>::create_constructor(ctx)?.expect("Module class has a constructor");
     exports.export("Module", ctor)?;
+    // The console prints these by their getters.
+    crate::standards_plugins::inspect::define_class::<Module>(ctx, &["imports"]);
+    crate::standards_plugins::inspect::define_class::<Instance>(ctx, &["exports", "memory"]);
     Ok(())
   }
 }

@@ -18,6 +18,17 @@
 //! Errors are the standard's: corrupt input, input cut short at `Finish`,
 //! and data after the end of the stream (a second gzip member included)
 //! fail the step. A failed codec is not stepped again.
+//!
+//! `Codec::lenient_decoder` decodes an HTTP content coding the way the
+//! browsers do instead: every member of a multi-member gzip stream, raw
+//! deflate where `deflate` (zlib) was named but the data has no zlib header,
+//! and bytes after the last member ignored, those that start like another
+//! member's header but are none included.
+//!
+//! `BrotliDecoder` (behind `http`) decodes the `br` content coding (RFC
+//! 7932) in the same steps, on brotli-decompressor. It serves the HTTP
+//! coding only: `Format` has no brotli member, so the Compression Streams
+//! take none.
 
 use std::sync::OnceLock;
 
@@ -131,6 +142,19 @@ enum Engine {
 /// not consumed yet.
 struct Frame {
   format: Format,
+  /// A lenient decoder (`Codec::lenient_decoder`).
+  lenient: bool,
+  /// Lenient deflate: whether the first bytes were checked for a zlib
+  /// header yet.
+  zlib_checked: bool,
+  /// Lenient: what follows the last member is being ignored.
+  ignoring: bool,
+  /// Lenient gzip: the header being read follows a member, so bytes that
+  /// are no member's header are trailing bytes, not corrupt data.
+  later_member: bool,
+  /// gzip: how far the header being read is read, so a header that arrives
+  /// in pieces is scanned once.
+  header: HeaderRead,
   /// Input not yet consumed: a step stops at `OUTPUT_CHUNK_BYTES` of output,
   /// and a gzip header or trailer waits here until it is whole.
   input: Vec<u8>,
@@ -157,8 +181,30 @@ impl Codec {
       Direction::Decompress => Engine::Inflate(Decompress::new(zlib_header)),
     };
     let stage = if format == Format::Gzip { Stage::Header } else { Stage::Body };
-    let frame = Frame { format, input: Vec::new(), crc: Crc::new(), stage, finishing: false, pending: false };
+    let frame = Frame {
+      format,
+      lenient: false,
+      zlib_checked: false,
+      ignoring: false,
+      later_member: false,
+      header: HeaderRead::default(),
+      input: Vec::new(),
+      crc: Crc::new(),
+      stage,
+      finishing: false,
+      pending: false,
+    };
     Codec { engine, frame }
+  }
+
+  /// A decompressor for an HTTP content coding (`gzip` or `deflate`), as
+  /// lenient as the browsers: a multi-member gzip stream decodes every
+  /// member, `deflate` data without a zlib header is taken as raw deflate,
+  /// and bytes after the last member are ignored.
+  pub fn lenient_decoder(format: Format) -> Codec {
+    let mut codec = Codec::new(format, Direction::Decompress);
+    codec.frame.lenient = true;
+    codec
   }
 
   /// Whether another step would produce output for what the codec already
@@ -166,6 +212,14 @@ impl Codec {
   /// finish is still flushing.
   pub fn pending(&self) -> bool {
     self.frame.pending
+  }
+
+  /// Whether a lenient decoder's stream has ended for good: whatever input
+  /// comes after is ignored, so its reader can stop reading. A gzip stream
+  /// ends so once the bytes after a member are known to be no other member.
+  pub fn ended(&self) -> bool {
+    let frame = &self.frame;
+    frame.lenient && (frame.ignoring || (frame.stage == Stage::Done && frame.format != Format::Gzip))
   }
 
   /// One step: take `step`, then produce the next piece of output, at most
@@ -258,15 +312,41 @@ impl Frame {
   /// The next piece of decompressed output into `out`; its length.
   fn decompress(&mut self, engine: &mut Decompress, out: &mut [u8]) -> Result<usize, String> {
     self.pending = false;
+    if self.ignoring {
+      self.input.clear();
+      return Ok(0);
+    }
+    if self.lenient && self.format == Format::Deflate && !self.zlib_checked {
+      if self.input.len() < ZLIB_HEADER && !self.finishing {
+        return Ok(0);
+      }
+      self.zlib_checked = true;
+      if !is_zlib_header(&self.input) {
+        // Named deflate, sent raw: what the browsers accept too.
+        engine.reset(false);
+        self.format = Format::DeflateRaw;
+      }
+    }
     let name = self.format.name();
     let cut_short = || format!("the {name} data is cut short");
     if self.stage == Stage::Header {
-      match gzip_header_len(&self.input).map_err(|e| format!("the gzip data is corrupt ({e})"))? {
-        Some(header) => {
+      match self.header.advance(&self.input) {
+        Ok(Some(header)) => {
           self.input.drain(..header);
+          self.header = HeaderRead::default();
           self.stage = Stage::Body;
         }
-        None => return if self.finishing { Err(cut_short()) } else { Ok(0) },
+        Ok(None) if !self.finishing => return Ok(0),
+        // After a member, bytes that only start like one: trailing bytes,
+        // ignored as the others are.
+        Ok(None) | Err(_) if self.later_member => {
+          self.input.clear();
+          self.ignoring = true;
+          self.stage = Stage::Done;
+          return Ok(0);
+        }
+        Ok(None) => return Err(cut_short()),
+        Err(e) => return Err(format!("the gzip data is corrupt ({e})")),
       }
     }
     let mut len = 0;
@@ -304,9 +384,29 @@ impl Frame {
       self.stage = Stage::Done;
     }
     if self.stage == Stage::Done {
-      if !self.input.is_empty() {
+      if self.input.is_empty() {
+        return Ok(len);
+      }
+      if !self.lenient {
         return Err(format!("trailing data after the end of the {name} stream"));
       }
+      if self.format == Format::Gzip && self.input.len() < GZIP_ID.len() && !self.finishing {
+        // Too few bytes to tell another member from trailing bytes yet.
+        return Ok(len);
+      }
+      if self.format == Format::Gzip && self.input.starts_with(&GZIP_ID) {
+        // Another member, when a header follows: decoded as the first was.
+        engine.reset(false);
+        self.crc = Crc::new();
+        self.stage = Stage::Header;
+        self.header = HeaderRead::default();
+        self.later_member = true;
+        self.pending = true;
+        return Ok(len);
+      }
+      // Bytes after the last member: ignored, as the browsers do.
+      self.input.clear();
+      self.ignoring = true;
       return Ok(len);
     }
     self.pending = body_pending;
@@ -317,11 +417,111 @@ impl Frame {
   }
 }
 
-/// The length of the gzip header at the start of `bytes` (RFC 1952, 2.3):
-/// `None` while more bytes are needed to tell, an error for what is not a
-/// gzip header. The optional header CRC is skipped, not checked, as zlib
-/// does.
-fn gzip_header_len(bytes: &[u8]) -> Result<Option<usize>, String> {
+/// The two bytes of a zlib header (RFC 1950, 2.2).
+const ZLIB_HEADER: usize = 2;
+/// The compression method a zlib header names in its low nibble: deflate.
+const ZLIB_METHOD_DEFLATE: u8 = 8;
+/// The low nibble of a byte.
+const NIBBLE: u8 = 0x0f;
+/// A zlib header, read as a big-endian 16-bit number, is a multiple of 31.
+const ZLIB_CHECK_DIVISOR: u16 = 31;
+
+/// Whether `bytes` start with a zlib header: the deflate method and the
+/// header check (RFC 1950, 2.2).
+fn is_zlib_header(bytes: &[u8]) -> bool {
+  match bytes {
+    [cmf, flg, ..] => cmf & NIBBLE == ZLIB_METHOD_DEFLATE && u16::from_be_bytes([*cmf, *flg]) % ZLIB_CHECK_DIVISOR == 0,
+    _ => false,
+  }
+}
+
+/// The most bytes a gzip header may have: room for the largest extra field
+/// (64 KiB) and a file name and comment far longer than any tool writes. A
+/// longer one is corrupt; without a bound, a name with no end would be held
+/// in memory for as long as the body lasts.
+const GZIP_HEADER_MAX_BYTES: usize = 128 * 1024;
+
+/// The part of a gzip header being read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HeaderPart {
+  /// The fixed part and the extra field: read whole, or not yet.
+  #[default]
+  Fixed,
+  /// The zero-terminated file name, when FLG names one.
+  Name,
+  /// The zero-terminated comment, when FLG names one.
+  Comment,
+  /// The header CRC, when FLG names one.
+  Crc,
+}
+
+/// How far a gzip header that arrives in pieces is read (RFC 1952, 2.3):
+/// each `advance` goes on where the last stopped, so every byte of a long
+/// name or comment is looked at once.
+#[derive(Clone, Copy, Debug, Default)]
+struct HeaderRead {
+  part: HeaderPart,
+  /// The FLG byte, once the fixed part is read.
+  flags: u8,
+  /// Where the part being read starts, or, in a zero-terminated part, how
+  /// far it was searched for its end.
+  at: usize,
+}
+
+impl HeaderRead {
+  /// The length of the gzip header at the start of `bytes` (the same bytes
+  /// as the last call, and maybe more): `None` while more bytes are needed
+  /// to tell, an error for what is not a gzip header or one longer than
+  /// `GZIP_HEADER_MAX_BYTES`. The optional header CRC is skipped, not
+  /// checked, as zlib does.
+  fn advance(&mut self, bytes: &[u8]) -> Result<Option<usize>, String> {
+    let too_long = || format!("the header is longer than {GZIP_HEADER_MAX_BYTES} bytes");
+    loop {
+      match self.part {
+        HeaderPart::Fixed => {
+          let Some(end) = gzip_fixed_len(bytes)? else { return Ok(None) };
+          if end > GZIP_HEADER_MAX_BYTES {
+            return Err(too_long());
+          }
+          self.flags = bytes[3];
+          self.at = end;
+          self.part = HeaderPart::Name;
+        }
+        HeaderPart::Name | HeaderPart::Comment => {
+          let flag = if self.part == HeaderPart::Name { FLG_FNAME } else { FLG_FCOMMENT };
+          if self.flags & flag != 0 {
+            match bytes.get(self.at..).unwrap_or_default().iter().position(|&b| b == 0) {
+              Some(end) => self.at += end + 1,
+              None => {
+                self.at = self.at.max(bytes.len());
+                if self.at > GZIP_HEADER_MAX_BYTES {
+                  return Err(too_long());
+                }
+                return Ok(None);
+              }
+            }
+          }
+          self.part = if self.part == HeaderPart::Name { HeaderPart::Comment } else { HeaderPart::Crc };
+        }
+        HeaderPart::Crc => {
+          let end = if self.flags & FLG_FHCRC != 0 { self.at + GZIP_HEADER_CRC } else { self.at };
+          if end > GZIP_HEADER_MAX_BYTES {
+            return Err(too_long());
+          }
+          return Ok((bytes.len() >= end).then_some(end));
+        }
+      }
+    }
+  }
+}
+
+/// The bytes of the optional header CRC.
+const GZIP_HEADER_CRC: usize = 2;
+
+/// The length of the fixed part and the extra field of the gzip header at
+/// the start of `bytes`: `None` while more bytes are needed to tell, an
+/// error for what is not a gzip header.
+fn gzip_fixed_len(bytes: &[u8]) -> Result<Option<usize>, String> {
   for (at, expected) in GZIP_ID.iter().enumerate() {
     if bytes.get(at).is_some_and(|b| b != expected) {
       return Err("not a gzip stream".to_string());
@@ -345,19 +545,113 @@ fn gzip_header_len(bytes: &[u8]) -> Result<Option<usize>, String> {
       return Ok(None);
     }
   }
-  for flag in [FLG_FNAME, FLG_FCOMMENT] {
-    if flags & flag != 0 {
-      match bytes.get(at..).unwrap_or_default().iter().position(|&b| b == 0) {
-        Some(end) => at += end + 1,
-        None => return Ok(None),
+  Ok(Some(at))
+}
+
+/// The `br` content coding's decoder (RFC 7932): the steps of `Codec`, each
+/// piece at most `OUTPUT_CHUNK_BYTES`, so a tiny body that decodes to
+/// gigabytes stays a piece ahead of its reader. The decoder takes the
+/// standard's window only (at most 16 MiB, the bound of its ring buffer),
+/// not the large-window variant. As the browsers do (Chromium's
+/// `BrotliSourceStream`), bytes after the end of the stream are ignored.
+/// Corrupt input, and input cut short at `Finish`, fail the step; a failed
+/// decoder is not stepped again.
+#[cfg(feature = "http")]
+pub struct BrotliDecoder {
+  state: Box<BrotliState>,
+  /// Input not yet consumed: a step stops at `OUTPUT_CHUNK_BYTES` of output.
+  input: Vec<u8>,
+  /// `Finish` was stepped: the input must have ended the stream.
+  finishing: bool,
+  /// Another step would produce output without more input.
+  pending: bool,
+  /// The stream ended; what follows is ignored.
+  done: bool,
+}
+
+#[cfg(feature = "http")]
+type BrotliState = brotli_decompressor::BrotliState<
+  brotli_decompressor::StandardAlloc,
+  brotli_decompressor::StandardAlloc,
+  brotli_decompressor::StandardAlloc,
+>;
+
+#[cfg(feature = "http")]
+impl Default for BrotliDecoder {
+  fn default() -> BrotliDecoder {
+    BrotliDecoder::new()
+  }
+}
+
+#[cfg(feature = "http")]
+impl BrotliDecoder {
+  pub fn new() -> BrotliDecoder {
+    use brotli_decompressor::StandardAlloc;
+    // `new_strict`: RFC 7932's window bits only; `new` would also take a
+    // large-window stream, whose window (up to 1 GiB) the coding has not.
+    let state = BrotliState::new_strict(StandardAlloc::default(), StandardAlloc::default(), StandardAlloc::default());
+    BrotliDecoder { state: Box::new(state), input: Vec::new(), finishing: false, pending: false, done: false }
+  }
+
+  /// Whether another step would produce output for what the decoder
+  /// already holds.
+  pub fn pending(&self) -> bool {
+    self.pending
+  }
+
+  /// Whether the stream has ended: whatever input comes after is ignored,
+  /// so its reader can stop reading.
+  pub fn ended(&self) -> bool {
+    self.done
+  }
+
+  /// One step, as `Codec::step`: take `step`, then produce the next piece
+  /// of output, at most `OUTPUT_CHUNK_BYTES`.
+  pub fn step(&mut self, step: Step) -> Result<Vec<u8>, String> {
+    use brotli_decompressor::{BrotliDecompressStream, BrotliResult};
+    match step {
+      Step::Push(bytes) if self.done => drop(bytes),
+      Step::Push(bytes) if self.input.is_empty() => self.input = bytes,
+      Step::Push(bytes) => self.input.extend_from_slice(&bytes),
+      Step::Next => {}
+      Step::Finish => self.finishing = true,
+    }
+    self.pending = false;
+    if self.done {
+      return Ok(Vec::new());
+    }
+    let mut out = vec![0u8; OUTPUT_CHUNK_BYTES];
+    let mut available_in = self.input.len();
+    let mut input_offset = 0;
+    let mut available_out = out.len();
+    let mut output_offset = 0;
+    let mut total_out = 0;
+    let result = BrotliDecompressStream(
+      &mut available_in,
+      &mut input_offset,
+      &self.input,
+      &mut available_out,
+      &mut output_offset,
+      &mut out,
+      &mut total_out,
+      &mut self.state,
+    );
+    out.truncate(output_offset);
+    self.input.drain(..input_offset);
+    match result {
+      BrotliResult::ResultSuccess => {
+        // Bytes after the end of the stream: ignored, as the browsers do.
+        self.input = Vec::new();
+        self.done = true;
+      }
+      // The piece filled up: more comes without new input.
+      BrotliResult::NeedsMoreOutput => self.pending = true,
+      BrotliResult::NeedsMoreInput if self.finishing => return Err("the br data is cut short".to_string()),
+      BrotliResult::NeedsMoreInput => {}
+      BrotliResult::ResultFailure => {
+        return Err(format!("the br data is corrupt ({:?})", self.state.error_code));
       }
     }
+    Ok(out)
   }
-  if flags & FLG_FHCRC != 0 {
-    at += 2;
-    if bytes.len() < at {
-      return Ok(None);
-    }
-  }
-  Ok(Some(at))
 }

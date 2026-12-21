@@ -55,7 +55,7 @@ use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promise;
 use rquickjs::{Ctx, Exception, FromJs, Function, JsLifetime, Object, Persistent, TypedArray, Value};
 
-use crate::plugins::marshal::{elements_of, OptArg};
+use crate::plugins::marshal::{define_field, elements_of, JsArray, OptArg};
 
 /// Texels per em of a distance-field atlas when the app names none: what
 /// Godot's MSDF import samples at, sharp through the zoom range labels see.
@@ -320,30 +320,30 @@ fn font_atlas(ctx: Ctx<'_>, font: u64) -> rquickjs::Result<Object<'_>> {
   let texture = handle.texture().ok_or_else(|| throw_str(&ctx, &format!("fontAtlas: font {font} has no texture")))?;
   let (width, height) = handle.size();
   let obj = Object::new(ctx.clone())?;
-  obj.set("texture", texture)?;
-  obj.set("width", width)?;
-  obj.set("height", height)?;
+  define_field(&obj, "texture", texture)?;
+  define_field(&obj, "width", width)?;
+  define_field(&obj, "height", height)?;
   // A count of moves; f64 is exact far past any count a font reaches.
-  obj.set("moves", handle.moves() as f64)?;
-  obj.set("maxSide", handle.max_side())?;
-  obj.set("fontSize", handle.style().font_size)?;
-  obj.set("faces", handle.families().to_vec())?;
+  define_field(&obj, "moves", handle.moves() as f64)?;
+  define_field(&obj, "maxSide", handle.max_side())?;
+  define_field(&obj, "fontSize", handle.style().font_size)?;
+  define_field(&obj, "faces", JsArray(handle.families().to_vec()))?;
   let hint = match handle.hint() {
     Hint::Off => "off",
     Hint::Light => "light",
     Hint::Full => "full",
   };
-  obj.set("hint", hint)?;
+  define_field(&obj, "hint", hint)?;
   match handle.kind() {
     CellKind::Mask { ppem } => {
-      obj.set("cells", "mask")?;
-      obj.set("size", ppem)?;
-      obj.set("range", 0.0f32)?;
+      define_field(&obj, "cells", "mask")?;
+      define_field(&obj, "size", ppem)?;
+      define_field(&obj, "range", 0.0f32)?;
     }
     CellKind::Msdf { ppem, range } => {
-      obj.set("cells", "msdf")?;
-      obj.set("size", ppem)?;
-      obj.set("range", range)?;
+      define_field(&obj, "cells", "msdf")?;
+      define_field(&obj, "size", ppem)?;
+      define_field(&obj, "range", range)?;
     }
   }
   Ok(obj)
@@ -405,7 +405,7 @@ fn prepare_text<'js>(
     .unwrap_or_default();
   let prepared = super::tree::prepared_to_js(&ctx, text, columns)?;
   let glyphs: Object<'js> = prepared.get("glyphs")?;
-  glyphs.set("face", TypedArray::<u16>::new(ctx.clone(), faces)?)?;
+  define_field(&glyphs, "face", TypedArray::<u16>::new(ctx.clone(), faces)?)?;
   Ok(prepared)
 }
 
@@ -603,14 +603,14 @@ fn cell_columns<'js>(
     top[i] = placement.top;
   }
   let obj = Object::new(ctx.clone())?;
-  obj.set("state", TypedArray::<u8>::new(ctx.clone(), states)?)?;
-  obj.set("ready", TypedArray::<u8>::new(ctx.clone(), ready)?)?;
-  obj.set("x", TypedArray::<u16>::new(ctx.clone(), x)?)?;
-  obj.set("y", TypedArray::<u16>::new(ctx.clone(), y)?)?;
-  obj.set("width", TypedArray::<u16>::new(ctx.clone(), width)?)?;
-  obj.set("height", TypedArray::<u16>::new(ctx.clone(), height)?)?;
-  obj.set("left", TypedArray::<i32>::new(ctx.clone(), left)?)?;
-  obj.set("top", TypedArray::<i32>::new(ctx.clone(), top)?)?;
+  define_field(&obj, "state", TypedArray::<u8>::new(ctx.clone(), states)?)?;
+  define_field(&obj, "ready", TypedArray::<u8>::new(ctx.clone(), ready)?)?;
+  define_field(&obj, "x", TypedArray::<u16>::new(ctx.clone(), x)?)?;
+  define_field(&obj, "y", TypedArray::<u16>::new(ctx.clone(), y)?)?;
+  define_field(&obj, "width", TypedArray::<u16>::new(ctx.clone(), width)?)?;
+  define_field(&obj, "height", TypedArray::<u16>::new(ctx.clone(), height)?)?;
+  define_field(&obj, "left", TypedArray::<i32>::new(ctx.clone(), left)?)?;
+  define_field(&obj, "top", TypedArray::<i32>::new(ctx.clone(), top)?)?;
   Ok(obj)
 }
 

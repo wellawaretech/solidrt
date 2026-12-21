@@ -50,7 +50,9 @@ declare module "flux:isolate" {
    * `terminate()`. Non-function exports are not reachable.
    */
   type Isolated<T> = {
-    [K in keyof T as T[K] extends (...args: any[]) => any ? K : never]: T[K] extends (...args: infer A) => infer R
+    [K in keyof T as T[K] extends (...args: any[]) => any ? K : never]: T[K] extends (
+      ...args: infer A
+    ) => infer R
       ? 0 extends 1 & R // an `any` result (untyped module) is a plain call, not a stream
         ? (...args: A) => Promise<any>
         : R extends AsyncIterable<infer Y>
@@ -93,11 +95,13 @@ declare module "flux:isolate" {
    * stream steps run at each `await`; an export that must not interleave with
    * itself serialises inside the module. A throw in the export rejects that
    * call (a throw in a generator rejects the pending step) with the error
-   * rebuilt from its data: `name`, `message` and `stack` carry over, `e
-   * instanceof RangeError` holds for the standard error types (a custom error
-   * class arrives as an `Error` with its `name`), and the `cause` chain
-   * carries over - each cause another rebuilt error or a {@link Sendable}
-   * value (an unsendable cause is dropped; the chain is capped). A thrown
+   * rebuilt from its data: `name`, `message` and `stack` carry over (the
+   * name cut to 256 bytes, the message and the stack to 64 KiB each), `e instanceof RangeError`
+   * holds for the standard error types, a `DOMException` arrives as one (any
+   * other error class arrives as an `Error` with its `name`), and the
+   * `cause` chain carries over - each cause another rebuilt error or a
+   * {@link Sendable} value (an unsendable cause is dropped; the chain is
+   * capped). A thrown
    * non-Error rejects with the thrown value itself when it is sendable, else
    * with an `Error` describing it. An uncaught
    * error that ends the child rejects pending and later calls with a message
@@ -126,5 +130,8 @@ declare module "flux:isolate" {
    *
    * Reserved names: `terminate`, `exited`, `then`.
    */
-  export function isolate<T = Record<string, (...args: any[]) => any>>(id: string, opts?: IsolateOptions): Isolated<T>
+  export function isolate<T = Record<string, (...args: any[]) => any>>(
+    id: string,
+    opts?: IsolateOptions,
+  ): Isolated<T>
 }

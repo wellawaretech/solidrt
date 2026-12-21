@@ -19,7 +19,7 @@ use rquickjs::{Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Valu
 
 use crate::pending::PendingOps;
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{attach_async_iterator, iter_result, with_in_flight, OptArg};
+use crate::plugins::marshal::{attach_async_iterator, define_field, iter_result, with_in_flight, OptArg};
 use crate::plugins::value::Neutral;
 use crate::standards_plugins::body::byte_stream_readable;
 use crate::standards_plugins::streams::writable_to;
@@ -221,7 +221,7 @@ impl P2pEndpoint {
         }
       })))
     })?;
-    iter.set("next", next_fn)?;
+    define_field(&iter, "next", next_fn)?;
     attach_async_iterator(&ctx, &iter)?;
     Ok(iter)
   }
@@ -294,8 +294,8 @@ impl P2pStream {
       },
     )?;
     let instance = Class::instance(ctx.clone(), P2pStream { inner })?;
-    instance.set("readable", readable)?;
-    instance.set("writable", writable)?;
+    define_field(&instance, "readable", readable)?;
+    define_field(&instance, "writable", writable)?;
     Ok(instance)
   }
 }

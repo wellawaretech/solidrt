@@ -2,7 +2,12 @@
 //!
 //! `forge` holds the portable capabilities, the same code on every
 //! platform: the HTTP server core, the engine-free halves of sqlite/p2p/
-//! subprocess/fetch/fs/path/process/events/websocket, the decoders, the
+//! subprocess/fetch/fs/path/process/events/websocket, the bytes behind a
+//! `Blob` with the MIME and multipart formats, the web standards' rules
+//! that need no engine (the HTTP header list, methods and statuses in
+//! `header` and `status`, the URL and the `URLSearchParams` list in
+//! `url`, text encoding, the console's counters and text layout), the OS random source
+//! (`random`), the decoders, the
 //! audio mixer (which opens ore's playback device), barcode decoding, the
 //! shared byte-stream primitive, and the logging sink. What reaches the OS
 //! or SDL (anything per platform, any `cfg(target_os)`) is ore's, the OS
@@ -21,14 +26,18 @@
 pub mod audio;
 #[cfg(feature = "barcode")]
 pub mod barcode;
+pub mod blob;
 #[cfg(feature = "http")]
 pub mod cache;
 pub mod compression;
+pub mod console;
 pub mod crypto;
+pub mod encoding;
 pub mod events;
 #[cfg(feature = "http")]
 pub mod fetch;
 pub mod fs;
+pub mod header;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod image;
@@ -37,14 +46,18 @@ pub mod isolate;
 pub mod ktx2;
 pub mod logger;
 pub mod mdns;
+pub mod mime;
+pub mod multipart;
 pub mod net;
 #[cfg(any(feature = "p2p", feature = "p2p-relay"))]
 pub mod p2p;
 pub mod path;
 pub mod process;
+pub mod random;
 pub mod seek;
 pub mod source;
 pub mod sqlite;
+pub mod status;
 pub mod stream;
 pub mod subprocess;
 pub mod svg;
@@ -52,6 +65,7 @@ pub mod svg;
 pub mod tls;
 pub mod trailer;
 pub mod tty;
+pub mod url;
 pub mod value;
 #[cfg(feature = "video")]
 pub mod video;
@@ -59,6 +73,7 @@ pub mod video;
 pub mod wasm;
 #[cfg(feature = "http")]
 pub mod websocket;
+mod wire;
 pub mod workers;
 
 #[cfg(test)]

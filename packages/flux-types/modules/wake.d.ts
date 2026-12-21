@@ -11,7 +11,8 @@
 //
 // Whether this platform schedules wakes is `Flux.availability("wake")`:
 // "available" on Android and the desktops, "unavailable" where the runtime
-// has no wakes yet (iOS); a call there rejects with a "NotSupportedError",
+// has no wakes yet (iOS); a call there rejects with a "NotSupportedError"
+// `DOMException`,
 // and so does a call in an app whose project declares `"wake": false` in
 // `solidrt.uses`. On Android the OS fires the wake, also
 // with the app closed, and re-arms every wake after a reboot. A desktop

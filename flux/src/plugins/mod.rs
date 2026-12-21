@@ -1,6 +1,8 @@
 // Shared plugin infrastructure: the marshalling toolkit (js_error, marshal,
-// value, seekable) every plugin layer uses, the event bus mechanism (events:
-// listener registry and sticky cache, no JS surface of its own), and
+// value, seekable) every plugin layer uses, the loader of the per-engine JS
+// sources (js_source), the event bus mechanism (events:
+// listener registry and sticky cache, no JS surface of its own), the log of
+// unhandled promise rejections (rejections), and
 // `init_context`, which builds the JS context and registers the layers. The layers themselves are crate-level
 // siblings named for what they marshal (see flux/CLAUDE.md):
 // `standards_plugins` = web-standard JS APIs (console, fetch, Headers/Request/
@@ -11,42 +13,29 @@
 // flux:test, over flux's own facilities (feature `test`).
 pub mod events;
 pub mod js_error;
+pub(crate) mod js_source;
 pub mod marshal;
+pub(crate) mod rejections;
 pub mod seekable;
 pub mod value;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rquickjs::loader::{BuiltinResolver, ModuleLoader};
 use rquickjs::object::Property;
-use rquickjs::{Array, AsyncContext, AsyncRuntime, Ctx, Function, JsLifetime, Object, Value};
+use rquickjs::{Array, AsyncContext, AsyncRuntime, Ctx, Function, JsLifetime, Object};
 
 use crate::engine::ShutdownHooks;
 use crate::logger::{Logger, UncaughtHook};
 use crate::pending::PendingOps;
+use crate::plugins::marshal::{define_element, define_field};
 
 pub(crate) type PluginFn = Box<dyn for<'js> FnOnce(Ctx<'js>) + Send>;
 pub(crate) type UserdataFn = Box<dyn for<'js> FnOnce(&Ctx<'js>) + Send>;
 pub(crate) type ModuleFn = Box<dyn FnOnce(&mut BuiltinResolver, &mut ModuleLoader) + Send>;
-
-/// Pending unhandled promise rejections, keyed by promise identity, awaiting the
-/// next microtask checkpoint. The value is the already-formatted message. See
-/// `set_host_promise_rejection_tracker` below and `engine::flush_rejections`.
-#[derive(Clone, JsLifetime)]
-pub(crate) struct RejectionLog(#[qjs(skip_trace)] pub Arc<Mutex<HashMap<u64, String>>>);
-
-/// A stable identity for a JS value across tracker calls. `Value`'s `Hash` keys
-/// on tag plus pointer bits, so the same promise object hashes the same on its
-/// reject and its later handle; distinct objects effectively never collide.
-fn value_identity(value: &Value<'_>) -> u64 {
-  let mut hasher = std::collections::hash_map::DefaultHasher::new();
-  value.hash(&mut hasher);
-  hasher.finish()
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn init_context(
@@ -59,43 +48,15 @@ pub(crate) async fn init_context(
   interrupt: Option<Arc<AtomicBool>>,
   on_uncaught: Option<UncaughtHook>,
   shutdown_hooks: ShutdownHooks,
-) -> (AsyncRuntime, AsyncContext, PendingOps, RejectionLog) {
+) -> (AsyncRuntime, AsyncContext, PendingOps, rejections::RejectionsPending) {
   let runtime = AsyncRuntime::new().expect("failed to create JS runtime");
 
   runtime.set_max_stack_size(stack_size).await;
 
-  // Global safety net for promises that reject with no handler attached. Without
-  // this QuickJS swallows them silently (unlike a browser, which logs, or Node,
-  // which crashes); only the entry-module promise is otherwise reported.
-  //
-  // The tracker cannot report on the spot: QuickJS fires is_handled=false the
-  // instant a promise rejects unhandled, then is_handled=true if a handler is
-  // attached afterwards (e.g. `Promise.reject(e).catch(f)` fires both). Logging
-  // immediately would cry wolf on every later-handled rejection. So we record
-  // pending rejections here and let the run loop report whatever is still
-  // unhandled once the job queue drains (engine::flush_rejections) -- the
-  // microtask-checkpoint semantics the HTML spec uses.
-  let rejections = RejectionLog(Arc::new(Mutex::new(HashMap::new())));
-  {
-    let rejections = rejections.clone();
-    runtime
-      .set_host_promise_rejection_tracker(Some(Box::new(
-        move |_ctx: Ctx<'_>, promise: Value<'_>, reason: Value<'_>, is_handled: bool| {
-          let key = value_identity(&promise);
-          let mut pending = rejections.0.lock().expect("rejection log poisoned");
-          if is_handled {
-            pending.remove(&key);
-          } else {
-            let message = match reason.as_exception() {
-              Some(exc) => format!("Uncaught (in promise) {exc}"),
-              None => format!("Uncaught (in promise) {reason:?}"),
-            };
-            pending.insert(key, message);
-          }
-        },
-      )))
-      .await;
-  }
+  // Promises that reject with no handler are recorded and reported at the
+  // next microtask checkpoint (plugins/rejections.rs); without the tracker
+  // QuickJS drops them silently.
+  rejections::install(&runtime).await;
 
   let mut resolver = BuiltinResolver::default();
   let mut loader = ModuleLoader::default();
@@ -184,15 +145,15 @@ pub(crate) async fn init_context(
 
   let pending = PendingOps::new();
 
-  context
+  let rejections = context
     .with(|ctx| {
-      ctx.store_userdata(pending.clone()).unwrap();
+      let rejections = rejections::store(&ctx);
+      ctx.store_userdata(pending.clone()).expect("store the pending ops");
       crate::logger::store_logger(&ctx, logger);
       if let Some(hook) = on_uncaught {
         crate::logger::store_uncaught_hook(&ctx, hook);
       }
-      ctx.store_userdata(rejections.clone()).expect("store rejection log");
-      ctx.store_userdata(shutdown_hooks).unwrap();
+      ctx.store_userdata(shutdown_hooks).expect("store the shutdown hooks");
       ctx.store_userdata(CapabilityRegistry::seeded()).expect("store capability registry");
       crate::ore_plugins::link::store_state(&ctx);
       crate::ore_plugins::haptics::store_state(&ctx);
@@ -204,32 +165,48 @@ pub(crate) async fn init_context(
       for store in userdata {
         store(&ctx);
       }
-      let flux_obj = Object::new(ctx.clone()).unwrap();
+      let flux_obj = Object::new(ctx.clone()).expect("the Flux object");
 
+      crate::plugins::js_error::store_dom_exception(&ctx);
+      crate::plugins::js_error::store_error_constructors(&ctx);
+      crate::plugins::js_error::seal_call_sites(&ctx);
+      // Web IDL's binding before every source, which takes it; the printer
+      // before anything that prints or defines a class.
+      crate::standards_plugins::webidl::init_webidl(&ctx);
+      crate::standards_plugins::inspect::init_inspect(&ctx);
       #[cfg(feature = "http")]
       crate::standards_plugins::http::init_http(&ctx);
       crate::standards_plugins::time::init(&ctx);
+      // The global becomes an EventTarget before anything can report an
+      // uncaught error, and abort.js builds on its classes; fetch reads a
+      // signal after both.
+      crate::standards_plugins::event_target::init_event_target(&ctx);
+      crate::standards_plugins::abort::init_abort(&ctx);
       #[cfg(feature = "http")]
       crate::standards_plugins::fetch::init_fetch(&ctx);
       crate::standards_plugins::console::init_console(&ctx);
       crate::standards_plugins::navigator::init_navigator(&ctx);
       crate::standards_plugins::share::init_share(&ctx);
       events::init(&ctx);
-      flux_obj.set("version", env!("FLUX_VERSION")).expect("failed to set Flux.version");
+      define_field(&flux_obj, "version", env!("FLUX_VERSION")).expect("failed to set Flux.version");
       crate::ore_plugins::availability::init(&ctx, &flux_obj);
       crate::ore_plugins::permission::init(&ctx, &flux_obj);
       crate::standards_plugins::headers::init_headers(&ctx);
       crate::standards_plugins::request::init_request(&ctx);
       crate::standards_plugins::response::init_response(&ctx);
       crate::standards_plugins::text::init_text(&ctx);
+      crate::standards_plugins::url::init_url(&ctx);
       crate::standards_plugins::streams::init_streams(&ctx);
+      // After the event classes (its classes take their Web IDL shape);
+      // the bodies of the Fetch types reach it at run time only.
+      crate::standards_plugins::blob::init_blob(&ctx);
       #[cfg(feature = "http")]
       crate::standards_plugins::websocket::init_websocket(&ctx);
-      crate::standards_plugins::abort::init_abort(&ctx);
       crate::standards_plugins::crypto::init_crypto(&ctx);
       remove_array_buffer_transfer(&ctx);
+      enumerate_engine_operations(&ctx);
 
-      ctx.globals().set("Flux", flux_obj).unwrap();
+      ctx.globals().set("Flux", flux_obj).expect("set the Flux global");
 
       for setup in setups {
         setup(ctx.clone());
@@ -240,6 +217,7 @@ pub(crate) async fn init_context(
       define_capabilities(&ctx).expect("failed to define Flux.capabilities");
       crate::ore_plugins::availability::emit(&ctx).expect("emit the availability snapshot");
       crate::ore_plugins::permission::emit(&ctx).expect("emit the permission map");
+      rejections
     })
     .await;
 
@@ -257,6 +235,17 @@ pub(crate) async fn init_context(
   }
 
   (runtime, context, pending, rejections)
+}
+
+/// The web operations the engine itself defines on the global (`atob`,
+/// `btoa`), redefined as Web IDL defines an operation on the global, as
+/// flux's own are: enumerable (the engine's are not).
+fn enumerate_engine_operations(ctx: &Ctx<'_>) {
+  for name in ["atob", "btoa"] {
+    if let Ok(operation) = ctx.globals().get::<_, Function>(name) {
+      js_source::install_operation(ctx, name, operation).expect("redefine an engine operation");
+    }
+  }
 }
 
 /// `ArrayBuffer.prototype.transfer` and friends come off the prototype:
@@ -415,7 +404,7 @@ pub fn listed_capabilities(ctx: &Ctx<'_>) -> Vec<String> {
 fn define_capabilities(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
   let array = Array::new(ctx.clone())?;
   for (i, name) in listed_capabilities(ctx).into_iter().enumerate() {
-    array.set(i, name)?;
+    define_element(&array, i, name)?;
   }
   if let Some(registry) = ctx.userdata::<CapabilityRegistry>() {
     registry.0.borrow_mut().frozen = true;

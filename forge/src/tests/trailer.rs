@@ -1,3 +1,4 @@
+use super::TempDir;
 use crate::trailer::{self, SECTION_FILE, SECTION_MANIFEST};
 use std::io::Write;
 
@@ -24,11 +25,14 @@ fn image(sections: &[(u32, &str, &[u8])]) -> Vec<u8> {
   out
 }
 
-fn write_image(tag: &str, bytes: &[u8]) -> std::path::PathBuf {
-  let path = std::env::temp_dir().join(format!("forge-trailer-{}-{tag}", std::process::id()));
+/// An image of `bytes` in a directory of its own; the image goes with the
+/// directory.
+fn write_image(tag: &str, bytes: &[u8]) -> (TempDir, std::path::PathBuf) {
+  let dir = TempDir::new(&format!("trailer-{tag}"));
+  let path = dir.join("image");
   let mut f = std::fs::File::create(&path).expect("create temp file");
   f.write_all(bytes).expect("write temp file");
-  path
+  (dir, path)
 }
 
 #[test]
@@ -38,7 +42,7 @@ fn round_trip() {
     (SECTION_FILE, "bundle.fluxbc", b"MAIN"),
     (SECTION_FILE, "isolates/worker.fluxbc", b"WORKER"),
   ]);
-  let path = write_image("roundtrip", &bytes);
+  let (_path_dir, path) = write_image("roundtrip", &bytes);
   let trailer = trailer::read(path, MAGIC).expect("parse trailer");
   assert_eq!(trailer.sections.len(), 3);
   let manifest = &trailer.sections[0];
@@ -53,16 +57,16 @@ fn round_trip() {
 #[test]
 fn rejects_bad_images() {
   // No trailer at all.
-  let plain = write_image("plain", b"RUNNER ONLY");
+  let (_plain_dir, plain) = write_image("plain", b"RUNNER ONLY");
   assert!(trailer::read(plain, MAGIC).is_none());
   // Wrong magic.
   let bytes = image(&[(SECTION_FILE, "bundle.fluxbc", b"MAIN")]);
-  let wrong = write_image("wrong-magic", &bytes);
+  let (_wrong_dir, wrong) = write_image("wrong-magic", &bytes);
   assert!(trailer::read(wrong, b"OTHER\x88\x44").is_none());
   // A section reaching past the table start.
   let mut overrun = image(&[(SECTION_FILE, "bundle.fluxbc", b"MAIN")]);
   let entry_len_at = overrun.len() - MAGIC.len() - 12 - ("bundle.fluxbc".len() + 2) - 8;
   overrun[entry_len_at..entry_len_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-  let overrun = write_image("overrun", &overrun);
+  let (_overrun_dir, overrun) = write_image("overrun", &overrun);
   assert!(trailer::read(overrun, MAGIC).is_none());
 }

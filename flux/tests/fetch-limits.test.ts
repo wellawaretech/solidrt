@@ -42,7 +42,10 @@ test("the parent and an isolate share the cap and the cooldown", async () => {
       },
       "/busy": () => {
         busyAt = performance.now()
-        return new Response("busy", { status: 429, headers: { "retry-after": String(RETRY_AFTER_S) } })
+        return new Response("busy", {
+          status: 429,
+          headers: { "retry-after": String(RETRY_AFTER_S) },
+        })
       },
       "/after": () => {
         afterAt = performance.now()
@@ -59,7 +62,9 @@ test("the parent and an isolate share the cap and the cooldown", async () => {
   // of the isolate arriving late.
   expect(await worker.burst(`${base}/slow`, 0)).toBe(0)
 
-  let mine = Promise.all(Array.from({ length: BURST }, () => fetch(`${base}/slow`).then((res) => res.text())))
+  let mine = Promise.all(
+    Array.from({ length: BURST }, () => fetch(`${base}/slow`).then((res) => res.text())),
+  )
   let [theirs] = await Promise.all([worker.burst(`${base}/slow`, BURST), mine])
   expect(theirs).toBe(BURST)
   expect(peak).toBe(SLOTS)
@@ -140,8 +145,8 @@ test("a fetch with slot: false goes past the cap", async () => {
   server.close()
 })
 
-test("the cap and the slot option are validated", () => {
-  let badLimit = "setHostLimit: limit must be a positive integer within the runtime's maximum, or Infinity"
+test("the cap and the slot option are validated", async () => {
+  let badLimit = "setHostLimit: limit must be a positive integer or Infinity"
   expect(() => setHostLimit(0)).toThrow(badLimit)
   expect(() => setHostLimit(1.5)).toThrow(badLimit)
   expect(() => setHostLimit(-Infinity)).toThrow(badLimit)
@@ -149,10 +154,18 @@ test("the cap and the slot option are validated", () => {
   expect(() => setHostLimit(NaN)).toThrow(badLimit)
   expect(() => setHostLimit("2" as any)).toThrow(badLimit)
   expect(() => (setHostLimit as any)()).toThrow(badLimit)
-  expect(() => setHostLimit(2, "example.com")).toThrow('setHostLimit: host must be a "host:port" key or a URL')
-  expect(() => getHostLimit("example.com:http")).toThrow('getHostLimit: host must be a "host:port" key or a URL')
-  expect(() => getHostLimit(443 as any)).toThrow('getHostLimit: host must be a "host:port" key or a URL')
-  expect(() => fetch("http://127.0.0.1:9/", { slot: "no" as any })).toThrow("fetch: slot must be a boolean")
+  expect(() => setHostLimit(2, "example.com")).toThrow(
+    'setHostLimit: host must be a "host:port" key or a URL',
+  )
+  expect(() => getHostLimit("example.com:http")).toThrow(
+    'getHostLimit: host must be a "host:port" key or a URL',
+  )
+  expect(() => getHostLimit(443 as any)).toThrow(
+    'getHostLimit: host must be a "host:port" key or a URL',
+  )
+  await expect(fetch("http://127.0.0.1:9/", { slot: "no" as any })).rejects.toThrow(
+    "fetch: slot must be a boolean",
+  )
   // A failed call leaves the cap as it was.
   expect(getHostLimit()).toBe(SLOTS)
 })

@@ -1,6 +1,8 @@
 // forge::isolate::Link: the port link semantics the flux Port class marshals.
 
-use crate::isolate::{Kill, Link, Msg};
+use crate::isolate::{
+  CallError, Kill, Link, Msg, MAX_ERROR_MESSAGE_BYTES, MAX_ERROR_NAME_BYTES, MAX_ERROR_STACK_BYTES,
+};
 use crate::Value;
 
 fn call(id: u64) -> Msg {
@@ -40,4 +42,25 @@ async fn kill_fires_once_before_or_after_await() {
   kill.fire();
   assert!(kill.flag().load(std::sync::atomic::Ordering::Relaxed));
   kill.fired().await;
+}
+
+#[test]
+fn an_error_is_bounded_at_a_character_boundary() {
+  // A two-byte character straddles the name's bound: the cut stops before it.
+  let name = format!("{}\u{E9}", "n".repeat(MAX_ERROR_NAME_BYTES - 1));
+  let message = "m".repeat(MAX_ERROR_MESSAGE_BYTES + 1);
+  let stack = "s".repeat(MAX_ERROR_STACK_BYTES * 2);
+  let error = CallError::bounded(name, message, Some(stack), None, true);
+  assert_eq!(error.name(), "n".repeat(MAX_ERROR_NAME_BYTES - 1));
+  assert_eq!(error.message().len(), MAX_ERROR_MESSAGE_BYTES);
+  assert_eq!(error.stack().map(str::len), Some(MAX_ERROR_STACK_BYTES));
+  assert!(error.dom_exception());
+  let short = CallError::bounded("TypeError".into(), "bad".into(), None, None, false).into_parts();
+  assert_eq!((short.name.as_str(), short.message.as_str(), short.stack), ("TypeError", "bad", None));
+  // An internal failure's message is bounded too.
+  let crate::isolate::Thrown::Error(internal) = crate::isolate::Thrown::from("x".repeat(MAX_ERROR_MESSAGE_BYTES * 2))
+  else {
+    panic!("a message is an error");
+  };
+  assert_eq!(internal.message().len(), MAX_ERROR_MESSAGE_BYTES);
 }

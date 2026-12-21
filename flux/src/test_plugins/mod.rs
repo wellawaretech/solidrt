@@ -4,11 +4,12 @@
 // nor alloy, but flux's own facilities. Behind the `test` feature, which
 // only the `flux` binary turns on, so no shipping runtime carries it.
 //
-// The surface is plain JS (test.js), embedded here and evaluated once per
-// context; this file exports what that source returns beside the native
-// `settle`, and keeps the two functions the host runs a file through
-// (host.rs): every test of a file
-// gets an engine of its own, so the file is evaluated once to list its
+// The surface is plain JS (test.js), a per-engine source
+// (plugins/js_source.rs) built once per context over the console's printer
+// (standards_plugins/inspect.rs); this file exports what
+// that source returns beside the native `settle`, and keeps its internals,
+// the two functions the host runs a file through (host.rs): every test of a
+// file gets an engine of its own, so the file is evaluated once to list its
 // tests and once more for each of them.
 
 #[cfg(feature = "gui")]
@@ -17,17 +18,19 @@ pub mod host;
 
 use std::rc::Rc;
 
-use rquickjs::context::EvalOptions;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::promise::Promised;
-use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Persistent, Value};
+use rquickjs::{Ctx, Exception, Function, JsLifetime, Persistent};
+
+use crate::plugins::js_source::{self, include_source, JsSource};
+use crate::plugins::marshal::define_field;
 
 /// The module name, and the file name stack frames inside the harness cite
 /// ("at toBe (flux:test:210:13)"), which is how a reporter tells harness
-/// frames from the test's own.
+/// frames from the test's own. `SOURCE`'s name gives the frames that name.
 pub const MODULE_NAME: &str = "flux:test";
 
-const SOURCE: &str = include_str!("test.js");
+const SOURCE: JsSource = include_source!("test");
 
 const EXPORTS: &[&str] = &["test", "expect"];
 
@@ -80,17 +83,17 @@ impl ModuleDef for TestModule {
         "flux:test: a test file is run by a test host; use sol test <file> (or flux --test <file>)",
       ));
     }
-    let mut options = EvalOptions::default();
-    options.filename = Some(MODULE_NAME.to_string());
-    let build: Function = ctx.eval_with_options(SOURCE, options)?;
-    let api: Object = build.call(())?;
+    let deps = rquickjs::Object::new(ctx.clone())?;
+    define_field(&deps, "inspect", crate::standards_plugins::inspect::function(ctx)?)?;
+    let api = js_source::build(ctx, &SOURCE, (deps,))?;
     for name in EXPORTS {
-      exports.export(*name, api.get::<_, Value>(*name)?)?;
+      exports.export(*name, js_source::export(ctx, &api, name)?)?;
     }
     exports.export("settle", Function::new(ctx.clone(), settle)?)?;
+    let internals = js_source::internals(ctx, &api)?;
     let registry = Registry(Rc::new(RegistryInner {
-      names: Persistent::save(ctx, api.get::<_, Function>("names")?),
-      run_one: Persistent::save(ctx, api.get::<_, Function>("runOne")?),
+      names: Persistent::save(ctx, internals.get::<_, Function>("names")?),
+      run_one: Persistent::save(ctx, internals.get::<_, Function>("runOne")?),
     }));
     ctx.store_userdata(registry).expect("store test registry");
     Ok(())

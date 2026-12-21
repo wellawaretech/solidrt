@@ -23,8 +23,8 @@ use rquickjs::promise::Promised;
 use rquickjs::{Array, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Value};
 use tokio::sync::oneshot;
 
-use crate::plugins::js_error::named_error;
-use crate::plugins::marshal::array_length;
+use crate::plugins::js_error::throw_dom_exception;
+use crate::plugins::marshal::{array_length, define_element, define_field, present_field, whole_number, JsArray};
 
 #[derive(Clone, JsLifetime)]
 struct NotifyState(#[qjs(skip_trace)] Arc<Session>);
@@ -80,7 +80,7 @@ impl ModuleDef for NotifyModule {
 /// none), or the engine keeps no session.
 fn usable_session(ctx: &Ctx<'_>, api: &str) -> rquickjs::Result<Arc<Session>> {
   if crate::capability_excluded(ctx, Facility::Notify.name()) {
-    return Err(ctx.throw(named_error(ctx, "NotSupportedError", &format!("{api}: the project does not use notify"))?));
+    return Err(throw_dom_exception(ctx, "NotSupportedError", &format!("{api}: the project does not use notify")));
   }
   session(ctx).ok_or_else(|| Exception::throw_message(ctx, &format!("{api}: no notify session in this engine")))
 }
@@ -96,19 +96,6 @@ fn id_of(ctx: &Ctx<'_>, id: Value<'_>, api: &str) -> rquickjs::Result<String> {
   Ok(id)
 }
 
-/// A field of `object` that is neither undefined nor null.
-fn field<'js>(object: &Object<'js>, key: &str) -> rquickjs::Result<Option<Value<'js>>> {
-  let value: Value = object.get(key)?;
-  Ok((!value.is_undefined() && !value.is_null()).then_some(value))
-}
-
-/// Whether `value` is an integer a double holds exactly and an i64 too.
-fn whole_ms(value: f64) -> Option<i64> {
-  // 2^53: past it a double skips integers.
-  const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-  (value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER).then_some(value as i64)
-}
-
 /// The string field `key` of `object`: absent is None, a non-string or,
 /// with `non_empty`, an empty string throws a TypeError naming `what`.
 fn string_field(
@@ -119,7 +106,7 @@ fn string_field(
   non_empty: bool,
 ) -> rquickjs::Result<Option<String>> {
   const API: &str = "notify";
-  let Some(value) = field(object, key)? else {
+  let Some(value) = present_field(object, key)? else {
     return Ok(None);
   };
   let Some(text) = value.as_string().map(|s| s.to_string()).transpose()? else {
@@ -134,7 +121,7 @@ fn string_field(
 /// The boolean field `key` of `object`: absent is false, a non-boolean
 /// throws a TypeError naming `what`.
 fn bool_field(ctx: &Ctx<'_>, object: &Object<'_>, key: &str, what: &str) -> rquickjs::Result<bool> {
-  match field(object, key)? {
+  match present_field(object, key)? {
     None => Ok(false),
     Some(value) => match value.as_bool() {
       Some(value) => Ok(value),
@@ -157,7 +144,7 @@ fn one_of(names: &[&str]) -> String {
 /// distinct.
 fn actions_of(ctx: &Ctx<'_>, options: &Object<'_>) -> rquickjs::Result<Vec<Action>> {
   const API: &str = "notify";
-  let Some(actions) = field(options, "actions")? else {
+  let Some(actions) = present_field(options, "actions")? else {
     return Ok(Vec::new());
   };
   let Some(actions) = actions.as_array() else {
@@ -207,16 +194,16 @@ fn notification_of<'js>(ctx: &Ctx<'js>, id: String, options: Value<'js>) -> rqui
     return Err(Exception::throw_type(ctx, &format!("{API}: title must be a string")));
   };
   let body = string_field(ctx, options, "body", "body", false)?.unwrap_or_default();
-  let at = match field(options, "at")? {
+  let at = match present_field(options, "at")? {
     None => None,
-    Some(at) => match at.as_number().and_then(whole_ms) {
+    Some(at) => match at.as_number().and_then(whole_number) {
       Some(at) if at >= 0 => Some(at),
       _ => return Err(Exception::throw_range(ctx, &format!("{API}: at must be a whole number of ms since the epoch"))),
     },
   };
-  let every = match field(options, "every")? {
+  let every = match present_field(options, "every")? {
     None => None,
-    Some(every) => match every.as_number().and_then(whole_ms) {
+    Some(every) => match every.as_number().and_then(whole_number) {
       Some(every) if every > 0 => Some(every),
       _ => return Err(Exception::throw_range(ctx, &format!("{API}: every must be a whole number of ms above zero"))),
     },
@@ -297,10 +284,10 @@ fn cancel_notification<'js>(
 
 /// `notifications()`: every notification that waits for its time (and the
 /// repeats), in the order they were first set.
-fn notifications(ctx: Ctx<'_>) -> rquickjs::Result<Promised<impl Future<Output = Answered<Vec<RecordJs>>>>> {
+fn notifications(ctx: Ctx<'_>) -> rquickjs::Result<Promised<impl Future<Output = Answered<JsArray<RecordJs>>>>> {
   const API: &str = "notifications";
   let session = usable_session(&ctx, API)?;
-  let answer = session.list().map(|records| records.into_iter().map(RecordJs).collect());
+  let answer = session.list().map(|records| JsArray(records.into_iter().map(RecordJs).collect()));
   Ok(Promised(async move { Answered(API, answer) }))
 }
 
@@ -320,30 +307,30 @@ impl<'js> IntoJs<'js> for RecordJs {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     let Record { notification, kind } = self.0;
     let record = Object::new(ctx.clone())?;
-    record.set("id", notification.id)?;
-    record.set("title", notification.title)?;
-    record.set("body", notification.body)?;
+    define_field(&record, "id", notification.id)?;
+    define_field(&record, "title", notification.title)?;
+    define_field(&record, "body", notification.body)?;
     // Epoch ms stay exact in a double up to 2^53.
     if let Some(at) = notification.at {
-      record.set("at", at as f64)?;
+      define_field(&record, "at", at as f64)?;
     }
     if let Some(every) = notification.every {
-      record.set("every", every as f64)?;
+      define_field(&record, "every", every as f64)?;
     }
-    record.set("sound", notification.sound.name())?;
+    define_field(&record, "sound", notification.sound.name())?;
     let actions = Array::new(ctx.clone())?;
     for (index, action) in notification.actions.into_iter().enumerate() {
       let object = Object::new(ctx.clone())?;
-      object.set("id", action.id)?;
-      object.set("label", action.label)?;
-      object.set("opens", action.opens)?;
+      define_field(&object, "id", action.id)?;
+      define_field(&object, "label", action.label)?;
+      define_field(&object, "opens", action.opens)?;
       freeze(ctx, &object)?;
-      actions.set(index, object)?;
+      define_element(&actions, index, object)?;
     }
     freeze(ctx, actions.as_object())?;
-    record.set("actions", actions)?;
-    record.set("kind", kind.name())?;
-    record.set("quiet", notification.quiet)?;
+    define_field(&record, "actions", actions)?;
+    define_field(&record, "kind", kind.name())?;
+    define_field(&record, "quiet", notification.quiet)?;
     freeze(ctx, &record)?;
     Ok(record.into_value())
   }
@@ -359,10 +346,10 @@ impl<'js, T: IntoJs<'js>> IntoJs<'js> for Answered<T> {
     match answer {
       Ok(value) => value.into_js(ctx),
       Err(error @ NotifyError::Unavailable) => {
-        Err(ctx.throw(named_error(ctx, "NotSupportedError", &format!("{api}: {error}"))?))
+        Err(throw_dom_exception(ctx, "NotSupportedError", &format!("{api}: {error}")))
       }
       Err(error @ NotifyError::NotAllowed) => {
-        Err(ctx.throw(named_error(ctx, "NotAllowedError", &format!("{api}: {error}"))?))
+        Err(throw_dom_exception(ctx, "NotAllowedError", &format!("{api}: {error}")))
       }
       Err(NotifyError::Invalid(message)) => Err(Exception::throw_type(ctx, &format!("{api}: {message}"))),
       Err(error @ (NotifyError::NotOpen | NotifyError::Failed(_))) => {

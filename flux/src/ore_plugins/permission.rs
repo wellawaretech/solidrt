@@ -21,6 +21,7 @@ use ore::permission::{Permission, PermissionState};
 use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 
 use crate::plugins::events::emit_sticky;
+use crate::plugins::marshal::define_field;
 
 /// The sticky event the map travels on.
 const EVENT: &str = "permission";
@@ -75,7 +76,7 @@ pub fn state_named(name: &str) -> Option<PermissionState> {
 pub fn emit(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
   let payload = Object::new(ctx.clone())?;
   for (name, state) in snapshot(ctx) {
-    payload.set(name, state)?;
+    define_field(&payload, name, state)?;
   }
   emit_sticky(ctx, EVENT, payload);
   Ok(())

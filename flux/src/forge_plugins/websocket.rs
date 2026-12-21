@@ -7,12 +7,12 @@ use tokio::sync::{watch, Notify};
 
 use crate::logger::{format_js_error, Logger};
 use crate::pending::PendingOps;
-use crate::plugins::marshal::OptArg;
-use crate::standards_plugins::body::{extract_body_value, JsBytes};
+use crate::plugins::marshal::{limit_option, usv_string, OptArg};
+use crate::standards_plugins::body::{chunk_bytes, JsBytes};
 use forge::http::{Remote, UpgradeHandle};
 use forge::websocket::{
-  run_reader, run_writer, Handshake, Kind, PendingSocket, SocketSink, Topics, WsDispatch, DEFAULT_BACKPRESSURE_LIMIT,
-  MAX_CONTROL_PAYLOAD,
+  run_reader, run_writer, Handshake, Kind, PendingSocket, SocketSink, Topics, WsDispatch, CLOSE_ANSWER_GRACE,
+  DEFAULT_BACKPRESSURE_LIMIT, MAX_CONTROL_PAYLOAD, MESSAGE_MAX_BYTES, SEND_BUFFER_MAX_BYTES,
 };
 
 // Marshalling only: the upgrade handshake, the frame queue, the pub/sub
@@ -30,22 +30,39 @@ pub(crate) struct WsHandlers<'js> {
   pong: Option<Function<'js>>,
   close: Option<Function<'js>>,
   backpressure_limit: usize,
+  /// The largest message a socket takes in (`MESSAGE_MAX_BYTES`).
+  message_max_bytes: usize,
+  /// The most bytes a socket queues before it fails (`SEND_BUFFER_MAX_BYTES`).
+  send_buffer_max_bytes: usize,
+  /// How long a socket waits for the peer's close after its own
+  /// (`CLOSE_ANSWER_GRACE`).
+  close_answer_grace: std::time::Duration,
 }
 
 /// Parse the `websocket: { open?, message?, drain?, pong?, close?,
-/// backpressureLimit? }` serve option.
+/// backpressureLimit? }` serve option. `backpressureLimit` is a positive
+/// integer or `Infinity` (no backpressure); anything else is a `TypeError`.
 pub(crate) fn parse_ws_handlers<'js>(opts: &Object<'js>) -> rquickjs::Result<Option<Rc<WsHandlers<'js>>>> {
   let Some(obj): Option<Object<'js>> = opts.get("websocket")? else {
     return Ok(None);
   };
-  let limit: Option<f64> = obj.get("backpressureLimit").ok();
+  let limit: Value<'js> = obj.get("backpressureLimit")?;
+  let limit = limit_option(&limit, usize::MAX as u64, "serve", "websocket.backpressureLimit")
+    .map_err(|message| Exception::throw_type(obj.ctx(), &message))?;
   Ok(Some(Rc::new(WsHandlers {
     open: obj.get("open").ok(),
     message: obj.get("message").ok(),
     drain: obj.get("drain").ok(),
     pong: obj.get("pong").ok(),
     close: obj.get("close").ok(),
-    backpressure_limit: limit.map_or(DEFAULT_BACKPRESSURE_LIMIT, |l| l.max(0.0) as usize),
+    backpressure_limit: match limit {
+      None => DEFAULT_BACKPRESSURE_LIMIT,
+      Some(None) => usize::MAX,
+      Some(Some(n)) => usize::try_from(n).unwrap_or(usize::MAX),
+    },
+    message_max_bytes: MESSAGE_MAX_BYTES,
+    send_buffer_max_bytes: SEND_BUFFER_MAX_BYTES,
+    close_answer_grace: CLOSE_ANSWER_GRACE,
   })))
 }
 
@@ -75,12 +92,12 @@ impl<'js> ServeUpgrade<'js> {
 }
 
 /// Split a message value into its frame kind and payload bytes: a string
-/// sends a text frame, a Uint8Array a binary frame. Shared by send and publish
-/// (and the client's send).
+/// sends a text frame (its `USVString`, a lone surrogate as U+FFFD), a
+/// `BufferSource` a binary frame. Shared by `send` and `publish`.
 pub(crate) fn message_payload<'js>(data: &Value<'js>) -> rquickjs::Result<(Kind, Vec<u8>)> {
-  match data.as_string() {
-    Some(s) => Ok((Kind::Text, s.to_string()?.into_bytes())),
-    None => Ok((Kind::Binary, extract_body_value(data, "ServerWebSocket")?)),
+  match data.is_string() {
+    true => Ok((Kind::Text, usv_string(data.ctx(), data.clone())?.into_bytes())),
+    false => Ok((Kind::Binary, chunk_bytes(data, "ServerWebSocket")?)),
   }
 }
 
@@ -110,7 +127,7 @@ impl<'js> ServerWebSocket<'js> {
   /// enforce the RFC 6455 control-frame size limit.
   fn control_payload(ctx: &Ctx<'js>, data: OptArg<Value<'js>>) -> rquickjs::Result<Vec<u8>> {
     let payload = match data.0 {
-      Some(v) => extract_body_value(&v, "ServerWebSocket")?,
+      Some(v) => chunk_bytes(&v, "ServerWebSocket")?,
       None => Vec::new(),
     };
     if payload.len() > MAX_CONTROL_PAYLOAD {
@@ -269,14 +286,15 @@ async fn run_socket<'js>(
   remote: Option<Remote>,
   topics: Topics,
 ) {
-  let (read_half, write_half) = match socket.accept().await {
+  let (read_half, write_half) = match socket.accept(handlers.message_max_bytes).await {
     Ok(halves) => halves,
     Err(e) => {
       logger.warn(&format!("[flux] websocket upgrade failed: {e}"));
       return;
     }
   };
-  let (sink, queue) = SocketSink::new(topics, handlers.backpressure_limit);
+  let (sink, queue) =
+    SocketSink::new(topics, handlers.backpressure_limit, handlers.send_buffer_max_bytes, handlers.close_answer_grace);
   let close_notify = Rc::new(Notify::new());
 
   let socket_handle = ServerWebSocket {

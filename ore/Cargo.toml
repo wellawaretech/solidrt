@@ -118,10 +118,11 @@ serde_json = { version = "=1.0.154" }
 [target.'cfg(windows)'.dependencies]
 windows-registry = "=0.6.1"
 # GetCurrentThread/SetThreadPriority for the frame tiers (src/threads.rs),
-# the Windows half of what libc covers on unix. Already in the graph via
-# tokio/rustix/socket2, and socket2 already enables this feature, so the
-# unified build compiles no extra crate.
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Threading"] }
+# the Windows half of what libc covers on unix, and GetFileInformationByHandle
+# for a file's identity (src/file_id.rs). Already in the graph via
+# tokio/rustix/socket2, and socket2 and forge already enable these features,
+# so the unified build compiles no extra crate.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 # setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
 # and QoS classes (macOS) for thread placement (src/threads.rs), and

@@ -112,6 +112,23 @@ fn a_failure_stack_cites_the_test_and_the_harness_by_name() {
 }
 
 #[test]
+fn a_later_import_still_gets_the_module_not_its_source() {
+  // test.js loads as a module of the same name, flux:test, after the
+  // native module; an import after that resolves to the native one.
+  let results = results(
+    r#"
+    import { test, expect } from "flux:test"
+    test("imports again", async () => {
+      let again = await import("flux:test")
+      expect(Object.keys(again).sort()).toEqual(["expect", "settle", "test"])
+      expect(again.test).toBe(test)
+    })
+    "#,
+  );
+  assert_eq!(rows(&results), "imports again|true|");
+}
+
+#[test]
 fn the_filter_selects_tests_by_a_part_of_their_name() {
   let results = results_with(
     r#"
@@ -542,16 +559,19 @@ fn a_failure_message_prints_both_values() {
         message(() => expect({ a: [1, -0], b: "x" }).toEqual({ a: new Float32Array([1]) })),
         message(() => expect(() => {}).toThrow("boom")),
         message(() => expect(null).not.toBeNull()),
+        message(() => expect(new Map([["k", 1]])).toEqual(new Map([["k", 2]]))),
       ].join("\n--\n"))
     })
     "#,
   );
+  // The values print as the console prints them (inspect.js), strings quoted.
   assert_eq!(
     report,
     [
-      "expect(received).toEqual(expected)\nExpected: {a: Float32Array [1]}\nReceived: {a: [1, -0], b: \"x\"}",
+      "expect(received).toEqual(expected)\nExpected: { a: Float32Array(1) [ 1 ] }\nReceived: { a: [ 1, -0 ], b: \"x\" }",
       "expect(received).toThrow(expected)\nExpected: an error whose message contains \"boom\"\nReceived: the function did not throw",
       "expect(received).not.toBeNull()\nExpected: not null\nReceived: null",
+      "expect(received).toEqual(expected)\nExpected: Map(1) { \"k\" => 2 }\nReceived: Map(1) { \"k\" => 1 }",
     ]
     .join("\n--\n")
   );

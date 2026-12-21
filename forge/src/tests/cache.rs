@@ -7,13 +7,16 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use super::TempDir;
 use crate::cache::Cache;
 use crate::stream::ByteStream;
 
-fn temp_dir(name: &str) -> PathBuf {
-  let dir = std::env::temp_dir().join(format!("forge-cache-test-{}-{}", name, std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
-  dir
+/// A test's directory, and the cache directory in it, which the cache
+/// creates on its first write.
+fn temp_dir(name: &str) -> (TempDir, PathBuf) {
+  let tmp = TempDir::new(&format!("cache-{name}"));
+  let dir = tmp.join("cache");
+  (tmp, dir)
 }
 
 struct VecStream(VecDeque<Result<Bytes, io::Error>>);
@@ -80,7 +83,7 @@ async fn wait_for_empty(dir: &std::path::Path) {
 
 #[tokio::test]
 async fn scan_lists_committed_entries() {
-  let dir = temp_dir("scan");
+  let (tmp, dir) = temp_dir("scan");
   let cache = Cache::new(dir.clone(), 1024 * 1024);
   let tee = cache.store("k1", b"meta1".to_vec(), body(&[b"abc"]));
   drain(tee).await;
@@ -95,13 +98,13 @@ async fn scan_lists_committed_entries() {
   assert_eq!(entries[0].size, 4 + 5 + 3);
 
   // A missing dir is an empty cache.
-  assert!(crate::cache::scan(&temp_dir("scan-missing")).is_empty());
-  let _ = std::fs::remove_dir_all(&dir);
+  assert!(crate::cache::scan(&tmp.join("missing")).is_empty());
 }
 
 #[tokio::test]
 async fn roundtrip() {
-  let cache = Cache::new(temp_dir("roundtrip"), 1024 * 1024);
+  let (_tmp, dir) = temp_dir("roundtrip");
+  let cache = Cache::new(dir, 1024 * 1024);
   let tee = cache.store("k", b"meta-blob".to_vec(), body(&[b"hello ", b"world"]));
   let (passthrough, errored) = drain(tee).await;
   assert!(!errored);
@@ -115,7 +118,7 @@ async fn roundtrip() {
 
 #[tokio::test]
 async fn no_commit_on_body_error() {
-  let dir = temp_dir("body-error");
+  let (_tmp, dir) = temp_dir("body-error");
   let cache = Cache::new(dir.clone(), 1024 * 1024);
   let tee = cache.store("k", b"m".to_vec(), failing_body(&[b"partial"]));
   let (passthrough, errored) = drain(tee).await;
@@ -130,7 +133,7 @@ async fn no_commit_on_body_error() {
 
 #[tokio::test]
 async fn no_commit_on_abandoned_stream() {
-  let dir = temp_dir("abandoned");
+  let (_tmp, dir) = temp_dir("abandoned");
   let cache = Cache::new(dir.clone(), 1024 * 1024);
   let mut tee = cache.store("k", b"m".to_vec(), body(&[b"first", b"second"]));
   let first = next_chunk(&mut tee).await.expect("first chunk").expect("first chunk ok");
@@ -145,7 +148,8 @@ async fn no_commit_on_abandoned_stream() {
 async fn per_entry_cap_aborts_write_not_consumer() {
   // max 100 -> per-entry cap 25; a 30-byte body is passed through untouched
   // but never cached.
-  let cache = Cache::new(temp_dir("entry-cap"), 100);
+  let (_tmp, dir) = temp_dir("entry-cap");
+  let cache = Cache::new(dir, 100);
   let tee = cache.store("k", b"m".to_vec(), body(&[&[0u8; 15], &[1u8; 15]]));
   let (passthrough, errored) = drain(tee).await;
   assert!(!errored);
@@ -159,7 +163,8 @@ async fn per_entry_cap_aborts_write_not_consumer() {
 async fn lru_eviction_prefers_recently_used() {
   // Entry file = 4 (meta len) + 1 (meta) + 10 (body) = 15 bytes; cap 80 holds
   // five entries (75), a sixth (90) evicts the least recently used.
-  let cache = Cache::new(temp_dir("lru"), 80);
+  let (_tmp, dir) = temp_dir("lru");
+  let cache = Cache::new(dir, 80);
   for key in ["k1", "k2", "k3", "k4", "k5"] {
     let tee = cache.store(key, b"m".to_vec(), body(&[&[7u8; 10]]));
     drain(tee).await;

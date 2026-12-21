@@ -19,6 +19,7 @@ use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Body, Frame, Incoming};
+use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::server::conn::{http1, http2};
 use hyper::service::{service_fn, Service};
 use hyper::upgrade::OnUpgrade;
@@ -81,6 +82,133 @@ fn channel_body() -> (mpsc::Sender<Vec<u8>>, ResBody) {
   (tx, ChannelBody { rx }.boxed())
 }
 
+/// A body of a known length read from a byte stream: its size hint is
+/// exact, so hyper sends it with a `Content-Length` (a request through
+/// reqwest, a server reply), and many servers refuse a chunked upload. The
+/// stream is behind a mutex only to make the body `Sync`, as the boxed body
+/// types ask; polling reaches it through `&mut`, never through a lock.
+pub(crate) struct SizedBody {
+  stream: std::sync::Mutex<ByteStream>,
+  remaining: u64,
+  /// Where a failed read is recorded, for a sender whose transport drops
+  /// the body's error (hyper over HTTP/2 only logs it).
+  failure: Option<BodyFailure>,
+}
+
+/// The read failure of a body, kept for the sender to read after the send
+/// failed: the error itself does not survive every transport.
+pub(crate) type BodyFailure = std::sync::Arc<std::sync::Mutex<Option<crate::blob::BlobError>>>;
+
+impl SizedBody {
+  /// A body of `len` bytes read from `stream`.
+  pub(crate) fn new(stream: ByteStream, len: u64) -> SizedBody {
+    SizedBody { stream: std::sync::Mutex::new(stream), remaining: len, failure: None }
+  }
+
+  /// `new`, recording a failed read in `failure`.
+  pub(crate) fn recording(stream: ByteStream, len: u64, failure: BodyFailure) -> SizedBody {
+    SizedBody { stream: std::sync::Mutex::new(stream), remaining: len, failure: Some(failure) }
+  }
+}
+
+impl Body for SizedBody {
+  type Data = Bytes;
+  type Error = std::io::Error;
+
+  fn poll_frame(
+    mut self: Pin<&mut Self>,
+    cx: &mut Context<'_>,
+  ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+    let this = &mut *self;
+    let stream = this.stream.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match stream.as_mut().poll_next(cx) {
+      Poll::Pending => Poll::Pending,
+      Poll::Ready(None) => Poll::Ready(None),
+      Poll::Ready(Some(Err(e))) => {
+        if let Some(failure) = &this.failure {
+          *failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(crate::blob::BlobError::of(&e));
+        }
+        Poll::Ready(Some(Err(e)))
+      }
+      Poll::Ready(Some(Ok(chunk))) => {
+        this.remaining = this.remaining.saturating_sub(chunk.len() as u64);
+        Poll::Ready(Some(Ok(Frame::data(chunk))))
+      }
+    }
+  }
+
+  fn is_end_stream(&self) -> bool {
+    self.remaining == 0
+  }
+
+  fn size_hint(&self) -> hyper::body::SizeHint {
+    hyper::body::SizeHint::with_exact(self.remaining)
+  }
+}
+
+/// A server reply's `SizedBody`: a failed read ends the body short of its
+/// length (hyper then closes the connection, so the client sees a cut
+/// response, not a whole one), and the failure is logged.
+struct ReplySizedBody(SizedBody);
+
+impl Body for ReplySizedBody {
+  type Data = Bytes;
+  type Error = Infallible;
+
+  fn poll_frame(
+    mut self: Pin<&mut Self>,
+    cx: &mut Context<'_>,
+  ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+    match Pin::new(&mut self.0).poll_frame(cx) {
+      Poll::Ready(Some(Err(e))) => {
+        log::warn!("[forge] serve: the reply body failed: {e}");
+        self.0.remaining = 0;
+        Poll::Ready(None)
+      }
+      Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(frame))),
+      Poll::Ready(None) => Poll::Ready(None),
+      Poll::Pending => Poll::Pending,
+    }
+  }
+
+  fn is_end_stream(&self) -> bool {
+    self.0.is_end_stream()
+  }
+
+  fn size_hint(&self) -> hyper::body::SizeHint {
+    self.0.size_hint()
+  }
+}
+
+// ---- Header values ----------------------------------------------------------
+
+/// A header value as text, the Fetch standard's way (`header::value_text`):
+/// a value that is not ASCII arrives whole, never dropped.
+pub(crate) fn header_value_text(value: &HeaderValue) -> String {
+  crate::header::value_text(value.as_bytes())
+}
+
+/// A header value from text, by the one rule of `header::value_bytes`: an
+/// error names a code point above U+00FF or a control character.
+pub(crate) fn header_value_bytes(text: &str) -> Result<HeaderValue, String> {
+  let bytes = crate::header::value_bytes(text)?;
+  HeaderValue::from_bytes(&bytes).map_err(|_| format!("the header value {text:?} holds a byte no header may hold"))
+}
+
+/// A header name, checked by the one rule of `header::is_token`.
+pub(crate) fn header_name(name: &str) -> Result<HeaderName, String> {
+  match crate::header::is_token(name) {
+    true => HeaderName::from_bytes(name.as_bytes()).map_err(|_| format!("{name:?} is no header name")),
+    false => Err(format!("{name:?} is no header name")),
+  }
+}
+
+/// Every header of `headers` as (name, value) text, values decoded by
+/// `header_value_text`, in the map's order.
+pub(crate) fn header_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+  headers.iter().map(|(name, value)| (name.as_str().to_string(), header_value_text(value))).collect()
+}
+
 fn text_response(status: StatusCode, body: &str) -> HyperResponse<ResBody> {
   HyperResponse::builder()
     .status(status)
@@ -91,26 +219,28 @@ fn text_response(status: StatusCode, body: &str) -> HyperResponse<ResBody> {
 
 /// Assemble a hyper response from already-extracted parts and an (already boxed)
 /// body. Defaults the Content-Type to text/plain when the headers don't set one.
-/// Shared by buffered and streamed responses alike.
-fn build_response(status: u16, headers: &[(String, String)], body: ResBody) -> HyperResponse<ResBody> {
-  let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+/// Shared by buffered and streamed responses alike. `Err` names a status
+/// or a header no response may carry.
+fn build_response(status: u16, headers: &[(String, String)], body: ResBody) -> Result<HyperResponse<ResBody>, String> {
+  let status = StatusCode::from_u16(status).map_err(|_| format!("{status} is no HTTP status"))?;
   let mut builder = HyperResponse::builder().status(status);
   let mut has_content_type = false;
   for (k, v) in headers {
     if k.eq_ignore_ascii_case("content-type") {
       has_content_type = true;
     }
-    builder = builder.header(k.as_str(), v.as_str());
+    builder = builder.header(header_name(k)?, header_value_bytes(v).map_err(|e| format!("{k}: {e}"))?);
   }
   if !has_content_type {
     builder = builder.header("Content-Type", "text/plain");
   }
-  builder.body(body).unwrap_or_else(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
+  builder.body(body).map_err(|e| e.to_string())
 }
 
 /// What a request handler answers with, opaque to the host: a buffered body
 /// (`full`, `text`), a streamed one (`streamed`, fed through the returned
-/// sender), or the 101 of an accepted websocket upgrade
+/// sender), one of a known length read from a stream (`sized`, or `blob`
+/// over a `Blob`), or the 101 of an accepted websocket upgrade
 /// (`websocket::Handshake::into_parts`).
 pub struct Reply(HyperResponse<ResBody>);
 
@@ -121,16 +251,41 @@ impl Reply {
   }
 
   /// A buffered reply. Content-Type defaults to text/plain when `headers` do
-  /// not set one.
-  pub fn full(status: u16, headers: &[(String, String)], body: Vec<u8>) -> Reply {
-    Reply(build_response(status, headers, full_body(body)))
+  /// not set one. `Err` names a status or a header no response may carry
+  /// (the host decides what to answer then, and says why).
+  pub fn full(status: u16, headers: &[(String, String)], body: Vec<u8>) -> Result<Reply, String> {
+    build_response(status, headers, full_body(body)).map(Reply)
   }
 
   /// A streamed reply (chunked transfer encoding): the producer sends chunks
-  /// through the sender and drops it to end the body.
-  pub fn streamed(status: u16, headers: &[(String, String)]) -> (mpsc::Sender<Vec<u8>>, Reply) {
+  /// through the sender and drops it to end the body. `Err` as for `full`.
+  pub fn streamed(status: u16, headers: &[(String, String)]) -> Result<(mpsc::Sender<Vec<u8>>, Reply), String> {
     let (tx, body) = channel_body();
-    (tx, Reply(build_response(status, headers, body)))
+    build_response(status, headers, body).map(|response| (tx, Reply(response)))
+  }
+
+  /// A reply of `len` bytes read from `body` as it is sent, with a
+  /// `Content-Length`: a `Blob` (a file on disk, an encoded form) served
+  /// without its bytes in memory. A failed read ends the body short, which
+  /// closes the connection, and logs a warning. `Err` as for `full`.
+  pub fn sized(status: u16, headers: &[(String, String)], body: ByteStream, len: u64) -> Result<Reply, String> {
+    build_response(status, headers, ReplySizedBody(SizedBody::new(body, len)).boxed()).map(Reply)
+  }
+
+  /// A reply of `blob`'s bytes with a `Content-Length`: one buffer as it is
+  /// (`full`), else read as it is sent (`sized`), so a file part is never
+  /// in memory whole. `Err` as for `full`.
+  pub fn blob(status: u16, headers: &[(String, String)], blob: &crate::blob::Blob) -> Result<Reply, String> {
+    match blob.as_single_bytes() {
+      Some(bytes) => Reply::full(status, headers, bytes.to_vec()),
+      None => Reply::sized(status, headers, blob.stream(), blob.size()),
+    }
+  }
+
+  /// The response itself, for a test that reads a reply.
+  #[cfg(test)]
+  pub(crate) fn into_response(self) -> HyperResponse<ResBody> {
+    self.0
   }
 
   pub(crate) fn from_hyper(response: HyperResponse<ResBody>) -> Reply {
@@ -142,12 +297,119 @@ impl Reply {
 
 /// A request's websocket upgrade capability, carried on `RequestParts` for
 /// the host to hand back through `websocket::accept_upgrade`. Opaque: it wraps
-/// hyper's upgrade handle.
-pub struct UpgradeHandle(OnUpgrade);
+/// hyper's upgrade handle and its connection's `WireProgress`.
+pub struct UpgradeHandle(OnUpgrade, WireProgress);
 
 impl UpgradeHandle {
-  pub(crate) fn into_inner(self) -> OnUpgrade {
-    self.0
+  pub(crate) fn into_inner(self) -> (OnUpgrade, WireProgress) {
+    (self.0, self.1)
+  }
+}
+
+/// When a connection's transport last took bytes, and whether its socket's
+/// close is armed: what a closing WebSocket's stall timer reads and sets.
+/// Under TLS the layer above sees no write
+/// while the TLS buffer drains (its final flush), so the bytes are counted
+/// where they leave, beneath TLS (`ProgressIo`). Shared by the connection's
+/// stream and its socket, which run on different tasks.
+#[derive(Clone)]
+pub(crate) struct WireProgress(Arc<WireClock>);
+
+struct WireClock {
+  /// That the socket's close is armed: the connection's writes take the
+  /// closing bound from then on (`wire::WRITE_MAX_BYTES_CLOSING`).
+  close_armed: crate::wire::CloseArmed,
+  base: tokio::time::Instant,
+  /// Nanoseconds from `base` to the last write that took bytes.
+  since: std::sync::atomic::AtomicU64,
+}
+
+impl WireProgress {
+  pub(crate) fn new() -> WireProgress {
+    let base = tokio::time::Instant::now();
+    WireProgress(Arc::new(WireClock {
+      close_armed: crate::wire::CloseArmed::default(),
+      base,
+      since: std::sync::atomic::AtomicU64::new(0),
+    }))
+  }
+
+  /// The socket's close is armed: its stall timer runs, so its writes take
+  /// the finer closing bound.
+  pub(crate) fn arm_close(&self) {
+    self.0.close_armed.arm();
+  }
+
+  fn record(&self) {
+    let since = u64::try_from(self.0.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    self.0.since.fetch_max(since, std::sync::atomic::Ordering::Relaxed);
+  }
+
+  /// When the transport last took bytes (when this was made, before any).
+  pub(crate) fn last(&self) -> tokio::time::Instant {
+    self.0.base + std::time::Duration::from_nanos(self.0.since.load(std::sync::atomic::Ordering::Relaxed))
+  }
+}
+
+/// A byte stream that records each write that takes bytes in its
+/// `WireProgress`, its writes bounded (`wire::BoundedWrite`, by the closing
+/// bound once the progress's close is armed); reads and the rest pass
+/// through. It sits beneath TLS, so what it sees are the records.
+pub(crate) struct ProgressIo<T> {
+  inner: crate::wire::BoundedWrite<T>,
+  progress: WireProgress,
+}
+
+impl<T> ProgressIo<T> {
+  pub(crate) fn new(inner: T, progress: WireProgress) -> ProgressIo<T> {
+    let inner = crate::wire::BoundedWrite::armed_by(inner, progress.0.close_armed.clone());
+    ProgressIo { inner, progress }
+  }
+
+  fn record(&self, written: &Poll<std::io::Result<usize>>) {
+    if matches!(written, Poll::Ready(Ok(n)) if *n > 0) {
+      self.progress.record();
+    }
+  }
+}
+
+impl<T: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for ProgressIo<T> {
+  fn poll_read(
+    mut self: Pin<&mut Self>,
+    cx: &mut Context<'_>,
+    buf: &mut tokio::io::ReadBuf<'_>,
+  ) -> Poll<std::io::Result<()>> {
+    Pin::new(&mut self.inner).poll_read(cx, buf)
+  }
+}
+
+impl<T: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for ProgressIo<T> {
+  fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
+    let written = Pin::new(&mut self.inner).poll_write(cx, data);
+    self.record(&written);
+    written
+  }
+
+  fn poll_write_vectored(
+    mut self: Pin<&mut Self>,
+    cx: &mut Context<'_>,
+    bufs: &[std::io::IoSlice<'_>],
+  ) -> Poll<std::io::Result<usize>> {
+    let written = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
+    self.record(&written);
+    written
+  }
+
+  fn is_write_vectored(&self) -> bool {
+    self.inner.is_write_vectored()
+  }
+
+  fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+    Pin::new(&mut self.inner).poll_flush(cx)
+  }
+
+  fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+    Pin::new(&mut self.inner).poll_shutdown(cx)
   }
 }
 
@@ -160,6 +422,9 @@ pub struct RequestParts {
   pub url: String,
   pub headers: Vec<(String, String)>,
   pub body: ByteStream,
+  /// The body's length when the request states it (a `Content-Length`, or
+  /// no body at all: `Some(0)`); `None` for a body of unknown length.
+  pub body_length: Option<u64>,
   /// Present on every HTTP/1 request hyper can upgrade; consumed by the
   /// host's `server.upgrade(req)`.
   pub upgrade: Option<UpgradeHandle>,
@@ -172,7 +437,12 @@ pub struct RequestParts {
 }
 
 impl RequestParts {
-  fn from_hyper(mut req: HyperRequest<Incoming>, remote: Option<Remote>, peer_key: Option<String>) -> RequestParts {
+  fn from_hyper(
+    mut req: HyperRequest<Incoming>,
+    remote: Option<Remote>,
+    peer_key: Option<String>,
+    wire: &WireProgress,
+  ) -> RequestParts {
     let method = req.method().as_str().to_string();
     // HTTP/2 carries the target as `:scheme`, `:authority` and `:path`, which
     // hyper joins into an absolute URI and sends no `Host` header; the host
@@ -182,19 +452,16 @@ impl RequestParts {
       (hyper::Version::HTTP_2, Some(path)) => path.to_string(),
       _ => req.uri().to_string(),
     };
-    let mut headers: Vec<(String, String)> = req
-      .headers()
-      .iter()
-      .filter_map(|(name, value)| value.to_str().ok().map(|v| (name.as_str().to_string(), v.to_string())))
-      .collect();
+    let mut headers = header_pairs(req.headers());
     if req.version() == hyper::Version::HTTP_2 && !headers.iter().any(|(name, _)| name == "host") {
       if let Some(authority) = req.uri().authority() {
         headers.insert(0, ("host".to_string(), authority.to_string()));
       }
     }
-    let upgrade = req.extensions_mut().remove::<OnUpgrade>().map(UpgradeHandle);
+    let upgrade = req.extensions_mut().remove::<OnUpgrade>().map(|upgrade| UpgradeHandle(upgrade, wire.clone()));
+    let body_length = req.body().size_hint().exact();
     let body = to_byte_stream(req.into_body().into_data_stream());
-    RequestParts { method, url, headers, body, upgrade, remote, peer_key }
+    RequestParts { method, url, headers, body, body_length, upgrade, remote, peer_key }
   }
 }
 
@@ -398,6 +665,7 @@ fn service<H, Fut>(
   handler: H,
   remote: Option<Remote>,
   peer_key: Option<String>,
+  wire: WireProgress,
 ) -> impl Service<
   HyperRequest<Incoming>,
   Response = HyperResponse<ResBody>,
@@ -409,7 +677,7 @@ where
   Fut: Future<Output = Reply>,
 {
   service_fn(move |req: HyperRequest<Incoming>| {
-    let reply = handler(RequestParts::from_hyper(req, remote.clone(), peer_key.clone()));
+    let reply = handler(RequestParts::from_hyper(req, remote.clone(), peer_key.clone(), &wire));
     async move { Ok::<_, Infallible>(reply.await.0) }
   })
 }
@@ -481,10 +749,11 @@ pub async fn serve_connection<I, H, Fut>(
   H: Fn(RequestParts) -> Fut,
   Fut: Future<Output = Reply>,
 {
-  let service = service(handler, remote, None);
+  let wire = WireProgress::new();
+  let service = service(handler, remote, None, wire.clone());
   // with_upgrades keeps the connection alive past a 101 response so hyper can
   // hand the raw stream to the websocket tasks.
-  let conn = http1::Builder::new().serve_connection(TokioIo::new(io), service).with_upgrades();
+  let conn = http1::Builder::new().serve_connection(TokioIo::new(ProgressIo::new(io, wire)), service).with_upgrades();
   drive(conn, |conn| conn.graceful_shutdown(), logger, shutdown_rx).await;
 }
 
@@ -511,7 +780,9 @@ pub async fn serve_tls_connection<'a, H, Fut>(
   H: Fn(RequestParts) -> Fut + 'a,
   Fut: Future<Output = Reply> + 'a,
 {
-  let accept = TlsAcceptor::from(config).accept(stream);
+  // The bytes TLS hands the socket count as the connection's progress.
+  let wire = WireProgress::new();
+  let accept = TlsAcceptor::from(config).accept(ProgressIo::new(stream, wire.clone()));
   // A stop during the handshake drops the connection: nothing was served
   // on it yet, and a server that closed answers no new request.
   let handshake = tokio::select! {
@@ -536,7 +807,7 @@ pub async fn serve_tls_connection<'a, H, Fut>(
   };
   let (_, session) = stream.get_ref();
   let protocol = Protocol::from_alpn(tls::alpn_protocol(session).as_deref());
-  let service = service(handler, remote, tls::peer_key(session));
+  let service = service(handler, remote, tls::peer_key(session), wire);
   let io = TokioIo::new(stream);
   match protocol {
     Protocol::Http2 => {

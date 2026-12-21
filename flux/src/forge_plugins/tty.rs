@@ -9,6 +9,7 @@ use tokio::sync::Notify;
 
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, clear_listeners, emit_event, has_listeners, remove_listener};
+use crate::plugins::marshal::define_field;
 use forge::tty::{is_terminal, open_input, set_raw_mode, write as write_stdout, Input, Key};
 
 // flux:tty - the terminal attached to this process. Node's tty/readline
@@ -53,11 +54,11 @@ fn any_listener(ctx: &Ctx<'_>) -> bool {
 // The JS shape of a key: { name, char, ctrl, meta, shift }.
 fn key_object<'js>(ctx: &Ctx<'js>, key: &Key) -> rquickjs::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
-  obj.set("name", key.name.as_str())?;
-  obj.set("char", key.ch.map(|c| c.to_string()))?;
-  obj.set("ctrl", key.ctrl)?;
-  obj.set("meta", key.meta)?;
-  obj.set("shift", key.shift)?;
+  define_field(&obj, "name", key.name.as_str())?;
+  define_field(&obj, "char", key.ch.map(|c| c.to_string()))?;
+  define_field(&obj, "ctrl", key.ctrl)?;
+  define_field(&obj, "meta", key.meta)?;
+  define_field(&obj, "shift", key.shift)?;
   Ok(obj)
 }
 

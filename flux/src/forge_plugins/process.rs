@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, emit_event, has_listeners, remove_listener};
-use crate::plugins::marshal::OptArg;
+use crate::plugins::marshal::{define_element, define_field, OptArg};
 use forge::process::{alive, arch, env_vars, exec_path, exit, home_dir, kill, pid, platform, rss, SignalStream};
 
 // flux:process - process-level events. The first such surface flux owns on top
@@ -51,7 +51,7 @@ pub struct ProcessArgs(#[qjs(skip_trace)] pub Vec<String>);
 // settle on a portable user/system CPU-time split (getrusage / GetProcessTimes).
 fn memory_usage(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
   let obj = Object::new(ctx)?;
-  obj.set("rss", rss() as f64)?;
+  define_field(&obj, "rss", rss() as f64)?;
   Ok(obj)
 }
 
@@ -129,7 +129,7 @@ fn exit_impl(ctx: Ctx<'_>, code: OptArg<f64>) -> rquickjs::Result<()> {
 fn env_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
   let env = Object::new(ctx.clone())?;
   for (name, value) in env_vars() {
-    env.set(name.as_str(), value.as_str())?;
+    define_field(&env, name.as_str(), value.as_str())?;
   }
   Ok(env)
 }
@@ -169,7 +169,7 @@ impl ModuleDef for ProcessModule {
     let argv = Array::new(ctx.clone())?;
     if let Some(args) = ctx.userdata::<ProcessArgs>() {
       for (i, arg) in args.0.iter().enumerate() {
-        argv.set(i, arg.as_str())?;
+        define_element(&argv, i, arg.as_str())?;
       }
     }
     exports.export("argv", argv)?;

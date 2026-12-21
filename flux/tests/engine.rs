@@ -103,7 +103,7 @@ async fn interrupt_flag_set_at_start_spares_startup_and_stops_entry() {
   let captured = sink.captured();
   let errors = captured.lines_at(LogLevel::Error);
   assert_eq!(errors.len(), 1, "expected one error, got {errors:?}");
-  assert!(errors[0].starts_with("Error: interrupted"), "expected the interruption, got {errors:?}");
+  assert!(errors[0].contains("interrupted"), "expected the interruption, got {errors:?}");
 }
 
 // A heap limit far below what the engine's own startup allocates, so any

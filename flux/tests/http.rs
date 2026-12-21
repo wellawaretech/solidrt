@@ -321,3 +321,22 @@ fn serve_websocket_pubsub() {
   let expected = vec!["pub 1 2 2".to_string(), "closed 0".to_string(), "closed 0".to_string()];
   assert_eq!(lines, expected);
 }
+
+// A handler's throw is logged by its text: a DOMException by its name and
+// message, as any Error, not by a debug form.
+#[tokio::test]
+async fn serve_logs_a_handler_dom_exception_by_name() {
+  let out = common::run_source(
+    r#"
+      import { serve } from "flux:http"
+      let server = serve({ port: 0, fetch() { throw new DOMException("handler dm", "NotAllowedError") } })
+      let res = await fetch(`http://127.0.0.1:${server.port}/`)
+      console.log("status", res.status)
+      server.close()
+    "#,
+  )
+  .await;
+  assert!(out.log().contains("status 500"), "log: {}", out.log());
+  let warned = out.at(LogLevel::Warn);
+  assert!(warned.contains("serve fetch error: NotAllowedError: handler dm"), "warn: {warned}");
+}

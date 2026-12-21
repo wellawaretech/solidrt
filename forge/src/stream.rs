@@ -15,7 +15,9 @@
 //! reader past the view instead (`read_view`), so `startTls` can still
 //! upgrade it.
 
-use bytes::Bytes;
+/// The chunk a `ByteStream` yields, and the shared bytes of a buffered body:
+/// cloning one shares the bytes, it does not copy them.
+pub use bytes::Bytes;
 use futures_core::Stream;
 use std::future::Future;
 use std::io;
@@ -31,6 +33,70 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 /// streamed byte source in [`source`](crate::source) pumps one from the I/O
 /// runtime); every producer behind it is Send anyway.
 pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, io::Error>> + Send>>;
+
+/// The most bytes a read of a whole body (`text()`, `bytes()`, `json()`,
+/// `arrayBuffer()` of a `Request` or `Response`) takes in before it fails,
+/// unless the read names its own `maxBytes`: a peer that never stops sending
+/// cannot fill memory. 64 MiB, the message cap of the WebSocket framing
+/// (fastwebsockets' default), so one bound serves both. Reading a
+/// body as a stream (`.body`) has no cap; the app paces that itself.
+pub const BODY_READ_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Why `read_to_end` stopped before the end.
+#[derive(Debug)]
+pub enum ReadToEndError {
+  /// The stream sent more than the bound, which is named.
+  TooLarge(u64),
+  /// The stream failed.
+  Failed(io::Error),
+}
+
+/// Whether a body of `len` bytes (a declared length, a known size) fits
+/// under `max` (`None` is no bound): `Err` is the bound, so a read over it
+/// fails before a byte is read.
+pub fn check_declared(len: u64, max: Option<u64>) -> Result<(), u64> {
+  match max {
+    Some(max) if len > max => Err(max),
+    _ => Ok(()),
+  }
+}
+
+/// The bytes of a whole-body read taken in chunk by chunk, at most `max`
+/// (`None` is no bound): what `read_to_end` and a host's own drain of a
+/// body (a script-side stream) collect into.
+pub struct CappedBuf {
+  buf: Vec<u8>,
+  max: Option<u64>,
+}
+
+impl CappedBuf {
+  pub fn new(max: Option<u64>) -> CappedBuf {
+    CappedBuf { buf: Vec::new(), max }
+  }
+
+  /// Take in `chunk`; `Err` is the bound when it would go past it, and the
+  /// chunk is not taken.
+  pub fn push(&mut self, chunk: &[u8]) -> Result<(), u64> {
+    check_declared((self.buf.len() + chunk.len()) as u64, self.max)?;
+    self.buf.extend_from_slice(chunk);
+    Ok(())
+  }
+
+  pub fn into_vec(self) -> Vec<u8> {
+    self.buf
+  }
+}
+
+/// Read `stream` to its end, at most `max` bytes: once it sends more, or
+/// fails, it is dropped, which cancels it.
+pub async fn read_to_end(mut stream: ByteStream, max: Option<u64>) -> Result<Vec<u8>, ReadToEndError> {
+  let mut buf = CappedBuf::new(max);
+  while let Some(item) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+    let chunk = item.map_err(ReadToEndError::Failed)?;
+    buf.push(&chunk).map_err(ReadToEndError::TooLarge)?;
+  }
+  Ok(buf.into_vec())
+}
 
 /// Adapts a foreign byte stream into the common `ByteStream`, flattening its error
 /// to `io::Error`. The single bridge from a producer crate's stream (reqwest for
