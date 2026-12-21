@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { findIsolateModules } from "../bundle/bundler"
+import { ambientIncludes } from "./includes"
 
 // Typechecking an app entry with the project's own tsc, reporting only
 // diagnostics in app code. Used by `sol check` (the hard gate) and by the dev
@@ -31,7 +32,9 @@ function parseDiagnostics(output: string): Diagnostic[] {
   let diagnostics: Diagnostic[] = []
   let current: Diagnostic | null = null
   for (let line of output.split("\n")) {
-    let head = /^(.*?)\(\d+,\d+\): (error|warning) TS\d+: /.exec(line) ?? /^(error|warning) TS\d+: /.exec(line)
+    let head =
+      /^(.*?)\(\d+,\d+\): (error|warning) TS\d+: /.exec(line) ??
+      /^(error|warning) TS\d+: /.exec(line)
     if (head) {
       let file = line.includes("): ") ? head[1]! : ""
       current = { head: line, lines: [line], inDependencies: file.includes("node_modules") }
@@ -60,9 +63,10 @@ export type TypecheckResult = { app: Diagnostic[]; hidden: number }
 
 // Typecheck the entry's program, not the enclosing project: a transient
 // config extends the project's tsconfig and roots the program at the entry
-// alone (plus the project's ambient declarations), so tsc checks exactly the
-// entry's import closure - unrelated files are excluded by construction. The
-// config lives in the project-local .solidrt-data (the dev-artifact dir; absolute
+// alone, plus the ambient declarations inside the tsconfig's own include
+// roots, so tsc checks the entry's import closure and the .d.ts files the
+// project claims. A folder outside those roots (a checked-out repository, a
+// vendored tool) is never part of the program. The config lives in the project-local .solidrt-data (the dev-artifact dir; absolute
 // paths inside, so its location only matters for type-package resolution,
 // which walks up to the project's node_modules from there).
 export async function typecheck(root: string, entry: string): Promise<TypecheckResult | null> {
@@ -84,26 +88,55 @@ export async function typecheck(root: string, entry: string): Promise<TypecheckR
   // the program) down to declaration files only. Those are the one thing the
   // entry's import closure cannot reach: an ambient `declare module "*.glsl"`
   // applies precisely because nothing imports it, so entry-only rooting would
-  // silently drop it and every asset import would fail with TS2307. The
-  // pattern is relative to this config, which sits one level under the root.
+  // silently drop it and every asset import would fail with TS2307. They are
+  // taken from the tsconfig's include roots, not the whole root, and the
+  // inherited exclude still applies. The patterns are absolute.
   // Isolate modules are program roots of their own: main reaches them by
   // `import type` at most, and one nothing imports would otherwise go
   // unchecked.
   let files = [resolve(entry), ...findIsolateModules(dirname(resolve(entry))).map((m) => m.path)]
-  await Bun.write(config, JSON.stringify({ extends: tsconfig, include: ["../**/*.d.ts"], files }))
+  let include = ambientIncludes(await projectIncludes(tsc, root)).map((p) => resolve(root, p))
+  await Bun.write(config, JSON.stringify({ extends: tsconfig, include, files }))
   try {
     let proc = Bun.spawn([tsc, "-p", config, "--noEmit", "--pretty", "false"], {
       cwd: root,
       stdout: "pipe",
       stderr: "pipe",
     })
-    let [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+    let [out, err] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ])
     await proc.exited
     let diagnostics = parseDiagnostics(out + err)
     let app = diagnostics.filter((d) => !d.inDependencies)
     return { app, hidden: diagnostics.length - app.length }
   } finally {
     rmSync(config, { force: true })
+  }
+}
+
+// tsc's include when a tsconfig (and every config it extends) names none:
+// everything under the root.
+const DEFAULT_INCLUDE = ["**/*"]
+
+// The include patterns of the project's tsconfig, with its extends chain
+// resolved, relative to the root. `--showConfig` omits the key when no config
+// sets it, which means tsc's default. A config tsc cannot read falls back to
+// the default too; the typecheck run itself then reports the config error.
+async function projectIncludes(tsc: string, root: string): Promise<string[]> {
+  let proc = Bun.spawn([tsc, "-p", join(root, "tsconfig.json"), "--showConfig"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  let out = await new Response(proc.stdout).text()
+  if ((await proc.exited) !== 0) return DEFAULT_INCLUDE
+  try {
+    let include = JSON.parse(out).include
+    return Array.isArray(include) ? include : DEFAULT_INCLUDE
+  } catch {
+    return DEFAULT_INCLUDE
   }
 }
 
