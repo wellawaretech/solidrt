@@ -16,6 +16,8 @@ import { requireBinary } from "./lib/util"
 import { buildServerBundle } from "./lib/server-bundle"
 import { fluxScriptEnv } from "./lib/flux-script"
 import { UsageError } from "./lib/fail"
+import { killTree } from "./lib/kill-tree"
+import { LAUNCHER_EXIT_GRACE_MS } from "./lib/shutdown-bounds"
 
 // -- Help and version --
 
@@ -113,17 +115,33 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
     stdio: ["inherit", "inherit", "inherit"],
     env: fluxScriptEnv(flux),
   })
-  // The server ends itself on these (drops its record, stops the client);
-  // this process just relays them and waits.
-  let relay = () => proc.kill("SIGTERM")
-  process.on("SIGINT", relay)
-  process.on("SIGTERM", relay)
-  let code = await proc.exited
-  if (script.temp) {
+  let removeScript = () => {
+    if (!script.temp) return
     try {
       unlinkSync(script.path)
     } catch {}
   }
+  // The server ends itself on these (drops its record, stops the client,
+  // within its own deadline); this process relays them and waits, for
+  // LAUNCHER_EXIT_GRACE_MS. A server still up then is killed with all it
+  // started. Windows gets no relay: Ctrl+C reaches every process of the
+  // console already, and a relayed signal there is a hard kill.
+  let graceTimer: ReturnType<typeof setTimeout> | null = null
+  let relay = (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => {
+    if (process.platform !== "win32") proc.kill(signal)
+    graceTimer ??= setTimeout(() => {
+      console.error(
+        `Dev server did not exit within ${LAUNCHER_EXIT_GRACE_MS} ms of ${signal}; killed it`,
+      )
+      killTree(proc.pid)
+      removeScript()
+      process.exit(1)
+    }, LAUNCHER_EXIT_GRACE_MS)
+  }
+  for (let signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.on(signal, () => relay(signal))
+  let code = await proc.exited
+  removeScript()
   process.exit(code)
 }
 

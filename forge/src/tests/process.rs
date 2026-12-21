@@ -43,3 +43,93 @@ fn exec_path_names_an_existing_file() {
   let path = exec_path().expect("the test runner is a named executable");
   assert!(std::path::Path::new(&path).is_file(), "exec_path points at a file: {path}");
 }
+
+/// The environment variable that makes `descendants_helper` a sleeper that
+/// first starts one more of itself when its value is `parent`; unset, the
+/// helper does nothing (the normal test run).
+const DESCENDANTS_HELPER: &str = "FORGE_DESCENDANTS_HELPER";
+
+/// How long a helper sleeps: far past the test, which kills it first.
+const HELPER_SLEEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long the test waits for a helper's own child to show up.
+const HELPER_START: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How often the test looks for it.
+const HELPER_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// How long the test gives a helper's thread to show up in the process
+/// table, were threads listed.
+const THREAD_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Start this test binary as a sleeper helper; `parent` makes it start a
+/// child sleeper of its own first.
+fn start_helper(parent: bool) -> std::process::Child {
+  let exe = std::env::current_exe().expect("the test binary");
+  std::process::Command::new(exe)
+    .args(["--exact", "tests::process::descendants_helper", "--test-threads=1"])
+    .env(DESCENDANTS_HELPER, if parent { "parent" } else { "leaf" })
+    .stdout(std::process::Stdio::null())
+    .spawn()
+    .expect("the helper starts")
+}
+
+/// Kills the helpers it holds on every outcome of a test: its own children,
+/// waited for, and the processes below them by pid.
+struct Helpers {
+  children: Vec<std::process::Child>,
+  below: Vec<u32>,
+}
+
+impl Drop for Helpers {
+  fn drop(&mut self) {
+    for pid in &self.below {
+      crate::process::kill(*pid);
+    }
+    for child in &mut self.children {
+      let _ = child.kill();
+      let _ = child.wait();
+    }
+  }
+}
+
+#[test]
+fn descendants_helper() {
+  let Ok(role) = std::env::var(DESCENDANTS_HELPER) else {
+    return;
+  };
+  // The grandchild is a leaf: it must not start a helper of its own. A
+  // thread of the parent's is no process below it.
+  let _child = (role == "parent").then(|| start_helper(false));
+  let _thread = std::thread::spawn(|| std::thread::sleep(HELPER_SLEEP));
+  std::thread::sleep(HELPER_SLEEP);
+}
+
+#[test]
+fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
+  use crate::process::descendants;
+  let mut helpers = Helpers { children: vec![start_helper(true), start_helper(false)], below: Vec::new() };
+  let (child, sibling) = (helpers.children[0].id(), helpers.children[1].id());
+  let deadline = std::time::Instant::now() + HELPER_START;
+  while descendants(child).is_empty() && std::time::Instant::now() < deadline {
+    std::thread::sleep(HELPER_POLL);
+  }
+  // Let a thread that would be listed show up too.
+  std::thread::sleep(THREAD_SETTLE);
+  let below = descendants(child);
+  assert_eq!(below.len(), 1, "the grandchild alone, no thread: {below:?}");
+  helpers.below.extend(below.iter().map(|d| d.pid));
+  let mine = descendants(pid());
+  let pids: Vec<u32> = mine.iter().map(|d| d.pid).collect();
+  // Parents first: the child comes before its own child.
+  let at = |pid: u32| pids.iter().position(|p| *p == pid);
+  assert!(at(child).expect("the child") < at(below[0].pid).expect("the grandchild"), "{mine:?}");
+  assert!(at(sibling).is_some(), "the sibling is this process's child: {mine:?}");
+  assert!(!pids.contains(&pid()), "the pid itself is left out");
+  assert!(!below.iter().any(|d| d.pid == sibling || d.pid == child), "{below:?}");
+  let name = &mine[at(child).expect("the child")].name;
+  let exe = std::env::current_exe().expect("the test binary");
+  let stem = exe.file_stem().and_then(|s| s.to_str()).expect("a name");
+  assert!(stem.starts_with(name.trim_end_matches(".exe")) || name.starts_with(stem), "{name} for {stem}");
+  assert!(descendants(u32::MAX - 1).is_empty(), "no such process, nothing below it");
+}

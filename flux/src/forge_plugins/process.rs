@@ -10,7 +10,9 @@ use tokio::sync::Notify;
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, emit_event, has_listeners, remove_listener};
 use crate::plugins::marshal::{define_element, define_field, OptArg};
-use forge::process::{alive, arch, env_vars, exec_path, exit, home_dir, kill, pid, platform, rss, SignalStream};
+use forge::process::{
+  alive, arch, descendants, env_vars, exec_path, exit, home_dir, kill, pid, platform, rss, SignalStream,
+};
 
 // flux:process - process-level events. The first such surface flux owns on top
 // of its own event bus (register_listener + emit_event), separate from the UI
@@ -58,11 +60,12 @@ fn memory_usage(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
 // flux:process also exposes the user's home directory, the running
 // executable, a portable kill and a liveness probe:
 //
-//   import { homedir, execPath, kill, alive } from "flux:process"
+//   import { homedir, execPath, kill, alive, descendants } from "flux:process"
 //   homedir()  // "/home/me", or null when the environment names none
 //   execPath   // "/opt/solidrt/solidrt-go", or null when the OS cannot say
 //   kill(pid)  // true when the process was terminated (SIGKILL / TerminateProcess)
 //   alive(pid) // true while a process with that id exists
+//   descendants(pid) // [{ pid, name }]: what pid started, theirs included
 //
 // homedir names the one path a tool needs first (the machine-wide ~/.solidrt
 // state) without spelling the HOME/USERPROFILE split. execPath is what a dev
@@ -82,6 +85,20 @@ fn kill_impl(pid: u32) -> bool {
 
 fn alive_impl(pid: u32) -> bool {
   alive(pid)
+}
+
+// descendants(pid) lists what a process started, and what those started, as
+// `{ pid, name }` objects, parents first (forge::process::descendants): what a
+// tool that ends stops beside its own children, a child's children included.
+fn descendants_impl(ctx: Ctx<'_>, pid: u32) -> rquickjs::Result<Array<'_>> {
+  let list = Array::new(ctx.clone())?;
+  for (i, descendant) in descendants(pid).into_iter().enumerate() {
+    let entry = Object::new(ctx.clone())?;
+    define_field(&entry, "pid", descendant.pid)?;
+    define_field(&entry, "name", descendant.name)?;
+    define_element(&list, i, entry)?;
+  }
+  Ok(list)
 }
 
 // flux:process also ends the process:
@@ -156,6 +173,7 @@ impl ModuleDef for ProcessModule {
     decl.declare("execPath")?;
     decl.declare("kill")?;
     decl.declare("alive")?;
+    decl.declare("descendants")?;
     decl.declare("env")?;
     decl.declare("exit")?;
     Ok(())
@@ -181,6 +199,7 @@ impl ModuleDef for ProcessModule {
     exports.export("execPath", exec_path())?;
     exports.export("kill", Function::new(ctx.clone(), kill_impl)?)?;
     exports.export("alive", Function::new(ctx.clone(), alive_impl)?)?;
+    exports.export("descendants", Function::new(ctx.clone(), descendants_impl)?)?;
     exports.export("env", env_object(ctx)?)?;
     exports.export("exit", Function::new(ctx.clone(), exit_impl)?)?;
     Ok(())

@@ -55,15 +55,13 @@ const SETTLE_MAX_MS = 5000
 // says otherwise (the client's own default, lattice dev.rs DEBUG_MAX_MS,
 // stated here so the query timeout can be stretched by it).
 const DEBUG_MAX_MS = 10000
-// Delay between acking POST /shutdown and closing the listeners, so the
-// response reaches the caller before its connection goes.
-const SHUTDOWN_ACK_MS = 100
-
 let logs: LogEntry[] = []
 let logSeq = 0
 // Pending long-poll wakeups (see handleLogs). Flushed on every append; a
 // waiter that already timed out resolves again harmlessly.
 let logWaiters: Array<() => void> = []
+// The server is stopping: a long poll answers with what it has, at once.
+let stopping = false
 
 let nextQueryId = 1
 let pendingQueries = new Map<number, (msg: any) => void>()
@@ -83,9 +81,21 @@ export function appendLog(client: number, level: string, text: string) {
     text: remapPositions(text, state.currentMaps),
   })
   if (logs.length > LOG_CAP) logs.splice(0, logs.length - LOG_CAP)
+  wakeLogWaiters()
+}
+
+function wakeLogWaiters() {
   let waiters = logWaiters
   logWaiters = []
   for (let wake of waiters) wake()
+}
+
+/// The server is stopping: every `/logs` long poll answers now with what
+/// it has, and later ones do not wait, so a follower gets its answer
+/// rather than a connection cut by the stop.
+export function endLongPolls() {
+  stopping = true
+  wakeLogWaiters()
 }
 
 /// The client built the first frame of the last push (its `ready`
@@ -350,7 +360,7 @@ async function handleLogs(query: Map<string, string>): Promise<Response> {
   // Filtered long-poll: an append may not pass the filters, so keep waiting
   // until one does or the deadline runs out.
   let deadline = Date.now() + wait
-  while (entries.length === 0 && Date.now() < deadline) {
+  while (entries.length === 0 && Date.now() < deadline && !stopping) {
     await new Promise<void>((resolve) => {
       let timer = setTimeout(resolve, deadline - Date.now())
       logWaiters.push(() => {
@@ -438,9 +448,10 @@ export function setUserInputMuted(on: boolean) {
 // resume.
 // The server's orderly shutdown, registered by main.ts where it lives next
 // to the handles it releases: `release` drops the registry record and the
-// local client (what a caller may act on once acked), `closeListeners` ends
-// the listeners (after the ack has gone out).
-type ShutdownHooks = { release: () => Promise<void>; closeListeners: () => Promise<void> }
+// local client (what a caller may act on once acked), `finish` closes the
+// server (a request in flight, the ack among them, ends first) and exits
+// with the code.
+type ShutdownHooks = { release: () => Promise<void>; finish: (code: number) => Promise<void> }
 let shutdownHooks: ShutdownHooks | null = null
 
 export function onShutdownRequest(hooks: ShutdownHooks) {
@@ -1035,8 +1046,9 @@ export async function handleControl(
     }
     case "/__control__/shutdown": {
       // Orderly server exit over the wire, the counterpart of the repl's
-      // `quit`: releases the record and the local client first, acks, and
-      // closes the listeners after a short delay so the response gets out.
+      // `quit`: releases the record and the local client first, then acks
+      // and finishes. The ack needs no timer: this request is in flight,
+      // and the close lets a request in flight end before its connection.
       // Acking after the release means a caller that starts the next server
       // on the ack never meets this one's record. Address by port: this
       // only ever reaches the server whose port the caller was given.
@@ -1047,7 +1059,7 @@ export async function handleControl(
       console.log("[cli] Shutdown requested over the control API")
       let hooks = shutdownHooks
       await hooks.release()
-      setTimeout(() => void hooks.closeListeners(), SHUTDOWN_ACK_MS)
+      void hooks.finish(0)
       let body: ShutdownResponse = { ok: true }
       return Response.json(body)
     }

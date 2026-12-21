@@ -48,6 +48,20 @@ declare module "flux:process" {
    */
   export function alive(pid: number): boolean
   /**
+   * Every live process below `pid`: its children, their children and so
+   * on, parents before their children, `pid` itself left out. What a tool
+   * that ends stops beside the children it holds a handle for (a child's
+   * children are not its own). A parent link counts only when the child
+   * started at or after its parent, as pids are reused; a zombie counts as
+   * gone, as for {@link alive}. Empty when `pid` does not exist. No process
+   * group is involved: the same on every desktop system.
+   *
+   * @param pid  The OS process id.
+   * @returns  Each process's id and name, the OS's short name for it (on
+   *           Linux the first 15 bytes of the executable's name).
+   */
+  export function descendants(pid: number): { pid: number; name: string }[]
+  /**
    * The process environment, snapshotted when the module is evaluated: a
    * plain object, not Node's live and writable `process.env`.
    */

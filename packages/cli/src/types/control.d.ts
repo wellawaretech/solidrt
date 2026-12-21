@@ -123,7 +123,8 @@ export type StatsResponse = { ok: true; active: boolean; badge: boolean; clients
 export type WatchResponse = { ok: true; active: boolean }
 
 /** POST /shutdown: the ack, sent once the server's registry record is gone
- * and its local client stopped; the listeners close right after it. */
+ * and its local client stopped. The server then closes (its connections
+ * get 1.5 s to end), kills what still runs below it and exits, within 4 s. */
 export type ShutdownResponse = { ok: true }
 
 /** GET /snapshot and /texture: png by default, RGBA8 bytes with format=raw. */

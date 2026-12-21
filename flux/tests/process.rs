@@ -136,22 +136,30 @@ fn a_signal_without_listeners_takes_its_default_action() {
   use std::process::{Command, Stdio};
   /// How long the test waits for the script, and the script on its timer.
   const WAIT: Duration = Duration::from_secs(10);
+  /// How often the test looks whether the script ended.
+  const POLL: Duration = Duration::from_millis(10);
+  /// How long the script waits after the unsubscribe before it says it is
+  /// ready: a turn, for the watcher to let the signal go.
+  const SETTLE_MS: u64 = 50;
   let mut child = Command::new(env!("CARGO_BIN_EXE_flux"))
     .arg("-")
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .spawn()
     .expect("start the flux binary");
-  let script = r#"
-    import { on } from "flux:process"
+  let script = format!(
+    r#"
+    import {{ on }} from "flux:process"
     let off = on("SIGTERM", () => console.log("caught"))
-    setTimeout(() => {
+    setTimeout(() => {{
       off()
       // A turn later the watcher has let the signal go.
-      setTimeout(() => console.log("ready"), 50)
-    }, 10)
-    setTimeout(() => console.log("survived"), 10000)
-  "#;
+      setTimeout(() => console.log("ready"), {SETTLE_MS})
+    }})
+    setTimeout(() => console.log("survived"), {wait})
+  "#,
+    wait = WAIT.as_millis()
+  );
   child.stdin.take().expect("stdin is piped").write_all(script.as_bytes()).expect("write the script");
   let stdout = child.stdout.take().expect("stdout is piped");
   let mut lines = BufReader::new(stdout).lines();
@@ -168,7 +176,7 @@ fn a_signal_without_listeners_takes_its_default_action() {
       let _ = child.kill();
       panic!("the script outlived SIGTERM");
     }
-    std::thread::sleep(Duration::from_millis(10));
+    std::thread::sleep(POLL);
   };
   assert_eq!(status.signal(), Some(libc::SIGTERM), "{status}");
   assert_eq!(lines.next().map(|line| line.expect("a line")), None, "nothing caught it");

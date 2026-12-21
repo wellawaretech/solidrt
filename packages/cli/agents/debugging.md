@@ -722,6 +722,16 @@ when exactly one client is connected.
   is whether it watches). `{ ok, active }`. Paused, saves push nothing
   until `/reload`; changes made meanwhile are not replayed on resume. The
   pause lifts when the server stops; resume yourself when done.
+- POST `/shutdown` - stop the server. `{ ok: true }` comes once its
+  registry record is gone and its local client stopped; a `/logs` long
+  poll answers at once. The server then gives its open connections 1.5 s
+  to end (it logs `[cli] Shutdown: dropped <n> connection(s) ...` for the
+  ones it cut), kills what still runs below it (`[cli] Shutdown: killed
+  <n> leftover process(es): ...`) and exits, all within 4 s; past that it
+  logs `[cli] Shutdown did not finish within 4000 ms; ending now` and
+  exits with 1. SIGINT, SIGTERM and SIGHUP to the server, or to `sol run`
+  / `sol server` (which relay them and kill the server's whole tree if it
+  is still up 6 s later), take the same path.
 
 The loop is the same as over MCP: `/reload`, then `/logs?since=`, then
 `/tree` for coordinates and `/snapshot` of the smallest relevant node.

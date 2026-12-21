@@ -500,6 +500,58 @@ script that subscribes to SIGINT and unsubscribes ends on Ctrl+C. Also
 not covered: a hard kill of the launcher, after which the server and
 its client stay up (unix has the same hole for `kill -9`).
 
+## Implementation (lane `lane/dev-shutdown`)
+
+Parts A, B and C are on the lane, one commit each. What a review needs
+beside the plan:
+
+- **The reproduction.** `packages/cli/tests/dev-server-shutdown.test.ts`
+  run against the unfixed dev server with the server on the pre-A `flux`
+  (main's, through `SOLIDRT_HOME` for the launcher only; the harness on
+  the new one for `descendants`): case 3 hit the 30 s test cap with the
+  shutdown still in flight, case 6 failed with `Still alive after 10000
+  ms` (the launcher and the server). On the unfixed dev server with the
+  part-A `flux`, case 3 still failed (the long poll was cut, status 0) and
+  the rest passed only because A's 10 s default close bound cut the stall.
+  With C, the file passes in about 10 s (six cases), the `sol run` file in
+  about 3 s (two cases, dev client offscreen).
+- **B2, Windows, deviates.** tokio 1.54.1's console handler already answers
+  an event only while a receiver of it is alive, and hands it to the next
+  handler (the default, `STATUS_CONTROL_C_EXIT`) otherwise
+  (`tokio/src/signal/windows/sys.rs`, `handler`: a `watch::Sender::send`
+  that fails with no receiver returns FALSE). The old `SignalStream` made
+  a new receiver per `recv`, so the contract broke the other way: a Ctrl+C
+  between two deliveries, with a listener, ended the process. The stream
+  now holds one `tokio::signal::windows::CtrlC` for its life; there is no
+  console handler of ours and no `Win32_System_Console` feature. The
+  Windows unit test checks the names (SIGINT opens, SIGTERM is refused);
+  the count-to-answer decision is tokio's.
+- **B1 uses signal-hook's safe API.** `signal_hook::flag::
+  register_conditional_default` is the documented form of the planned
+  action (an `AtomicBool` the handler reads, then
+  `emulate_default_handler`); no `unsafe` of ours.
+- **A2's bound counts from when a connection waits for a request.** hyper
+  arms `header_read_timeout` when it starts to read a head: at the
+  connection's start, or after the previous response, not at the first
+  byte. The docs say so. A fresh connection with half a head is "busy" to
+  hyper, so a graceful close waits for it (the finding's stall); one that
+  served a request first is idle and closes at once.
+- **A3's idle count.** A request counts from the service call to the drop of
+  its response body; a connection whose next head is still arriving counts
+  as idle, so the keep-alive bound (10 s) cuts a slow head before the
+  header bound (30 s) does. The keep-alive wait arms one timer per idle
+  period, not one per request.
+- **`descendants` leaves threads out.** sysinfo lists a Linux process's
+  threads as processes unless told not to (`without_tasks`); the first
+  version listed the test's own threads and the kill took the test down.
+  The forge test now starts a thread in its helper and expects it absent.
+- **Release cost (A).** A loopback `fetch` against `serve` in one engine,
+  20 000 sequential requests, release binaries, 10 alternating runs each:
+  main 56.3 us per request (median; 54.8 to 58.0), the lane 58.5 us (56.9
+  to 60.0). About 2 us, mostly hyper's header timer, which boxes a sleep
+  per request head; switching either bound off alone did not move it out
+  of the run-to-run spread.
+
 ## Open questions
 
 1. **Where the `signal-hook` edge lands.** The answer on 2026-12-21

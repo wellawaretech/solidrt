@@ -303,6 +303,20 @@ jobs:
           SOLIDRT_HOME: ${{ github.workspace }}
         run: bun packages/cli/src/main.ts test --only app
 
+      # `sol run` stops whole, its dev client included: the one job with a
+      # client staged. The file runs on the flux binary (the server's
+      # runtime), the client without a display; a missing client fails it
+      # here, where test-js only says it did not run.
+      - name: Build flux
+        run: make -C flux flux PROFILE=ci
+
+      - name: Test the dev server stop with a client
+        env:
+          SOLIDRT_HOME: ${{ github.workspace }}
+          SOLIDRT_REQUIRE_DEV_CLIENT: "1"
+          SDL_VIDEODRIVER: offscreen
+        run: bun packages/cli/src/main.ts test packages/cli/tests/dev-server-run-shutdown.test.ts
+
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom
   # runtime into a temp app, its lattice line is pointed at this checkout
   # and the player is built and tested, on the same four platforms (darwin in

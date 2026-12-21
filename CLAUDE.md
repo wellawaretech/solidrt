@@ -167,15 +167,18 @@ Never use the built-in `run` skill here. Drive the app yourself:
   server with its port. One server per project: a second `--project` run
   while the user's repo-root server is up is a clash, not a second server.
 - Stop: `curl -X POST http://127.0.0.1:<port>/__control__/shutdown` - the
-  server acks `{ok: true}` and exits orderly (kills its local client,
-  removes its live.json, closes the listeners). Address it by the port YOU
-  started it on; never shut down a server the user started. Fall back to
-  signalling the sol process by pid only if the server is wedged and the
-  curl gets no answer: `pgrep -af "<entry.tsx>"`, pick the `bun`/`bunx`
-  pid, and `kill` that - it tears down the server and the client. The
-  live.json is removed on exit; a leftover record means a crash (the next
-  server start prunes it, and resolvers confirm a record against the
-  server before using it).
+  server acks `{ok: true}` and exits orderly within 4 s (removes its
+  live.json, kills its local client and every process below it, drops the
+  connections still open after 1.5 s; its log names what it cut). After
+  that none of its processes is left; one that is, is a bug to report.
+  Address it by the port YOU started it on; never shut down a server the
+  user started. Fall back to signalling the sol process by pid only if the
+  server is wedged and the curl gets no answer: `pgrep -af "<entry.tsx>"`,
+  pick the `bun`/`bunx` pid, and `kill` that - it relays the signal to the
+  server, and kills the server's whole process tree if it is not gone 6 s
+  later. The live.json is removed on exit; a leftover record means a crash
+  (the next server start prunes it, and resolvers confirm a record against
+  the server before using it).
 - The self-match trap, which bites often: any `pgrep -f` / `pkill -f` whose
   pattern is spelled out in the command that runs it also matches that
   shell, because the pattern is part of the shell's own command line. A

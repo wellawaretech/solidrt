@@ -4,7 +4,7 @@
 //! `forge_plugins/process.rs`) owns the event-bus wiring (`ctx.spawn`,
 //! emit/has-listeners, the per-context dedup) and forwards to the pieces here:
 //! host metadata (`platform`/`arch`/`rss`/`home_dir`/`exec_path`/`env_vars`, the OS and host
-//! names), `kill`/`alive`, `exit`, the allocator setting
+//! names), `kill`/`alive`/`descendants`, `exit`, the allocator setting
 //! (`return_large_allocations`), the Windows crash line (`report_crashes`),
 //! and `SignalStream`, ore's OS signal source (`ore::signal`), which hides
 //! the unix vs Windows split behind one async source.
@@ -114,6 +114,66 @@ pub fn alive(pid: u32) -> bool {
   };
   system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
   system.process(pid).is_some_and(|proc| !matches!(proc.status(), sysinfo::ProcessStatus::Zombie))
+}
+
+/// A process below another (`descendants`): its id and its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Descendant {
+  pub pid: u32,
+  pub name: String,
+}
+
+/// Every live process whose parent chain leads to `pid`, parents before
+/// their children, `pid` itself left out: what a host that ends stops, the
+/// children it has no handle for included (what its children started). A
+/// parent link counts only when the child started at or after its parent,
+/// as pids are reused and Windows keeps a dead parent's pid on its children.
+/// A zombie (exited, not yet reaped) counts as gone, as for `alive`. Empty
+/// when `pid` does not exist or the process table cannot be read. The same
+/// table on every desktop system (sysinfo's); no process group is involved.
+pub fn descendants(pid: u32) -> Vec<Descendant> {
+  use std::collections::{BTreeMap, BTreeSet, VecDeque};
+  let Ok(mut system) = System::new_with_specifics(RefreshKind::nothing()) else {
+    return Vec::new();
+  };
+  // Threads are no processes here: sysinfo lists a Linux process's tasks
+  // as processes of their own unless told not to.
+  system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().without_tasks());
+  let processes = system.processes();
+  let root = sysinfo::Pid::from_u32(pid);
+  if !processes.contains_key(&root) {
+    return Vec::new();
+  }
+  let mut children: BTreeMap<sysinfo::Pid, Vec<sysinfo::Pid>> = BTreeMap::new();
+  for (child, process) in processes {
+    if process.thread_kind().is_some() {
+      continue;
+    }
+    let Some(parent) = process.parent().filter(|parent| parent != child) else {
+      continue;
+    };
+    if processes.get(&parent).is_some_and(|parent| process.start_time() >= parent.start_time()) {
+      children.entry(parent).or_default().push(*child);
+    }
+  }
+  let mut found = Vec::new();
+  let mut seen = BTreeSet::from([root]);
+  let mut queue = VecDeque::from([root]);
+  while let Some(parent) = queue.pop_front() {
+    let mut below = children.remove(&parent).unwrap_or_default();
+    below.sort();
+    for child in below {
+      if !seen.insert(child) {
+        continue;
+      }
+      let process = &processes[&child];
+      if !matches!(process.status(), sysinfo::ProcessStatus::Zombie) {
+        found.push(Descendant { pid: child.as_u32(), name: process.name().to_string_lossy().into_owned() });
+      }
+      queue.push_back(child);
+    }
+  }
+  found
 }
 
 /// OS signal sources, from ore (`ore::signal`): a `SignalStream` per signal
