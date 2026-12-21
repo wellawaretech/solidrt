@@ -886,6 +886,11 @@ impl CloseClock {
           }
           _ = self.timer.as_mut() => {
             let now = tokio::time::Instant::now();
+            eprintln!(
+              "DBG clock check: since writer progress {:?}, since wire progress {:?}",
+              now - self.progress.get(),
+              self.wire.as_ref().map(|wire| now - wire.last())
+            );
             if self.stop_deadline.is_some_and(|stop| now >= stop) {
               return "the server stopped before the close frame went out";
             }
@@ -898,6 +903,7 @@ impl CloseClock {
           }
         },
         ClosePhase::Sent => {
+          eprintln!("DBG clock: close frame sent");
           self.timer.as_mut().await;
           return "the peer did not answer the close frame";
         }

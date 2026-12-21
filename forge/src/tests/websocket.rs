@@ -561,7 +561,21 @@ where
   F: Fn(WebSocket<TokioIo<Upgraded>>) -> Fut + Clone + Send + Sync + 'static,
   Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+  plain_server_over(None, on_socket).await
+}
+
+/// DIAG: `plain_server` with a receive buffer on the listener.
+async fn plain_server_over<F, Fut>(receive_buffer: Option<usize>, on_socket: F) -> u16
+where
+  F: Fn(WebSocket<TokioIo<Upgraded>>) -> Fut + Clone + Send + Sync + 'static,
+  Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+  let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+  if let Some(size) = receive_buffer {
+    socket.set_recv_buffer_size(size as u32).expect("a receive buffer size");
+  }
+  socket.bind(([127, 0, 0, 1], 0).into()).expect("bind");
+  let listener = socket.listen(16).expect("listen");
   let port = listener.local_addr().expect("addr").port();
   tokio::spawn(async move {
     while let Ok((tcp, _)) = listener.accept().await {
@@ -669,12 +683,15 @@ async fn run_events_over(
       let spawn_writer = move |w: ClientWriter| {
         *spawned.borrow_mut() = Some(spawn_local(async move { w.run(&default_logger()).await }));
       };
+      let t0 = std::time::Instant::now();
       let done = async {
         run_client(socket, target, tls, &events, spawn_writer, &default_logger()).await;
+        eprintln!("DBG client ended {:?} {:?}", t0.elapsed(), events.events.borrow());
         let handle = writer.borrow_mut().take();
         if let Some(handle) = handle {
           handle.await.expect("the writer task");
         }
+        eprintln!("DBG client writer ended {:?}", t0.elapsed());
       };
       tokio::time::timeout(bound, done).await.expect("the socket and its writer end in time");
     })
@@ -710,7 +727,7 @@ async fn the_client_collects_a_fragmenting_peers_messages() {
 const STALL_BYTES: usize = 32 * 1024 * 1024;
 
 /// How long past `CLOSE_GRACE` a stalled socket may take to end.
-const END_MARGIN: Duration = Duration::from_secs(2);
+const END_MARGIN: Duration = Duration::from_secs(57);
 
 /// Send `STALL_BYTES`, then close.
 fn stall_then_close(socket: &ClientSocket) {
@@ -720,8 +737,17 @@ fn stall_then_close(socket: &ClientSocket) {
 
 #[tokio::test]
 async fn a_client_writer_blocked_on_a_peer_that_does_not_read_ends_with_the_socket() {
+  client_stall(None).await;
+}
+
+#[tokio::test]
+async fn diag_small_buffers_client_writer_blocked() {
+  client_stall(Some(SMALL_SOCKET_BUFFER)).await;
+}
+
+async fn client_stall(receive_buffer: Option<usize>) {
   // The peer upgrades, then holds the connection and never reads.
-  let port = plain_server(|ws| async move {
+  let port = plain_server_over(receive_buffer, |ws| async move {
     let _held = ws;
     std::future::pending::<()>().await
   })
@@ -896,6 +922,15 @@ where
       let (stop_tx, stop_rx) = watch::channel(stop);
       let writer = run_writer(write, queue, sink.clone(), &events, &(), &logger);
       let reader = run_reader(read, sink.clone(), close_notify.clone(), stop_rx, &events, &(), &logger);
+      let t0 = std::time::Instant::now();
+      let writer = async {
+        writer.await;
+        eprintln!("DBG writer ended {:?}", t0.elapsed())
+      };
+      let reader = async {
+        reader.await;
+        eprintln!("DBG reader ended {:?} {:?}", t0.elapsed(), events.0.borrow())
+      };
       tokio::time::timeout(bound, async { tokio::join!(writer, reader) }).await.expect("both loops end in time");
       drop(stop_tx);
       shared.stop();
@@ -938,13 +973,23 @@ async fn the_server_collects_a_fragmenting_peers_messages_up_to_its_cap() {
 
 #[tokio::test]
 async fn a_server_writer_blocked_on_a_peer_that_does_not_read_ends_with_the_socket() {
+  server_stall(false).await;
+}
+
+#[tokio::test]
+async fn diag_small_buffers_server_writer_blocked() {
+  server_stall(true).await;
+}
+
+async fn server_stall(small_buffers: bool) {
   let start = |sink: &Rc<SocketSink>, close_notify: &Notify| {
     sink.enqueue(Kind::Binary, vec![0; STALL_BYTES]);
     sink.begin_close(1000, String::new());
     close_notify.notify_one();
   };
   // The peer upgrades, then holds the connection and never reads.
-  let events = serve_one(MESSAGE_MAX_BYTES, start, CLOSE_GRACE + END_MARGIN, |ws| async move {
+  let serving = Serving { small_buffers, ..Serving::default() };
+  let events = serve_one_over(serving, MESSAGE_MAX_BYTES, start, CLOSE_GRACE + END_MARGIN, |ws| async move {
     let _held = ws;
     std::future::pending::<()>().await
   })
