@@ -146,7 +146,7 @@ lyon_algorithms = "=1.0.22"
 # units the greedy breaker places. UAX #29 grapheme clusters split a unit
 # wider than its line when overflowWrap is "anywhere".
 unicode-linebreak = "=0.1.5"
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"
 # Bounded LRU for the shared shaped-word cache (rendertree/text/words.rs).
 lru = "=0.19.2"
 # The glyph engine (rendertree/text/glyphs): harfrust shapes a run (the
@@ -173,7 +173,7 @@ libloading = "=0.9.1"
 [build-dependencies]
 # Compiles the vendored msdfgen core and the C shim over it (build.rs), the
 # glyph engine's distance-field generator; forge's pin.
-cc = "=1.13.0"
+cc = "=1.15.0"
 
 [dev-dependencies]
 # The tests read back what the paint walk drew: anvil's op log

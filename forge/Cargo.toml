@@ -110,7 +110,7 @@ tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros
 # over TLS as well, though they take no per-host fetch slot. hyper's
 # `http2` serves an HTTPS `serve` connection that agreed `h2` by ALPN.
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream", "http2"], optional = true }
-hyper = { version = "=1.13.0", features = ["server", "http1", "http2"], optional = true }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"], optional = true }
 # The TLS stack behind `tls`: rustls through tokio-rustls, without its
 # default aws-lc-rs provider (a second provider and a C build), and the
 # webpki roots.
@@ -128,7 +128,7 @@ rustls-webpki = { version = "=0.103.17", default-features = false, features = ["
 # The validity dates of a generated certificate (`std` for the clock).
 # Already in the tree (rcgen depends on it).
 time = { version = "=0.3.55", default-features = false, features = ["std"], optional = true }
-hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
+hyper-util = { version = "=0.1.22", features = ["tokio"], optional = true }
 http-body-util = { version = "=0.1.5", optional = true }
 # The digest core behind crypto.subtle.digest.
 sha2 = "=0.11.3"
@@ -157,8 +157,8 @@ blake3 = { version = "=1.8.9", optional = true }
 tokio-util = { version = "=0.7.20", features = ["io"] }
 # The fetch cache's metadata blob (response snapshot stored next to the
 # body), behind `http`.
-serde = { version = "=1.0.229", features = ["derive"], optional = true }
-serde_json = { version = "=1.0.154", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 # Path decoding for the server's routes, behind `http`.
 percent-encoding = { version = "=2.3.2", optional = true }
 # The `br` content coding of a fetch response (forge::fetch), behind
@@ -196,7 +196,7 @@ netwatch = { version = "=0.20.3", optional = true }
 # The relay's access token behind `p2p-relay`: a fresh secret key's bytes,
 # from the CSPRNG iroh draws its own keys from. `key` is what iroh-relay
 # turns on already, so this adds nothing to the tree.
-iroh-base = { version = "=1.6.0", default-features = false, features = ["key"], optional = true }
+iroh-base = { version = "=1.7.0", default-features = false, features = ["key"], optional = true }
 # The relay server behind `p2p-relay`. `default-features = false` as iroh
 # declares the crate; `server` is the HTTP relay, and the metrics and ring
 # TLS it implies are what iroh picks for the client half too.
@@ -206,7 +206,7 @@ which = "=8.0.7"
 # UDP socket options the flux:net multicast beacon needs (SO_REUSEADDR/REUSEPORT)
 # that tokio's UdpSocket::bind doesn't expose: bind via socket2, then adopt with
 # UdpSocket::from_std. Already in the tree (tokio depends on it).
-socket2 = "=0.6.5"
+socket2 = "=0.6.7"
 # DNS message codec for flux:mdns (mDNS / DNS-SD). Shared with iroh's deps
 # while `p2p` is on; default features (std only) cover build + parse.
 hickory-proto = "=0.26.4"
@@ -230,7 +230,7 @@ encoding_rs = "=0.8.44"
 # The default `wat` feature also accepts text-format sources, handy for tests
 # and small inline modules. `simd` (also relaxed-simd) so modules compiled
 # with SIMD validate; v128 still never crosses the host boundary.
-wasmi = { version = "=2.0.5", features = ["simd"], optional = true }
+wasmi = { version = "=2.0.6", features = ["simd"], optional = true }
 # Full SVG document parsing/normalization for forge::svg / parseSvg (resolves
 # CSS, transforms, use/defs, gradients into a flat path tree). default-features
 # off drops the text/font stack (fontdb, rustybuzz, unicode-*); we only emit
@@ -297,11 +297,11 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 [build-dependencies]
 # Compiles the vendored opusfile and Basis Universal sources, supplies
 # libvpx's CC, and finds MSBuild on Windows (build.rs).
-cc = "=1.13.0"
+cc = "=1.15.0"
 # Drives the vendored libopus's CMake project (build.rs); already in the tree
 # (sdl3-sys builds SDL with it).
 cmake = "=0.1.58"
 
 [dev-dependencies]
 # The HTTP/2 server of the fetch tests: an HTTP/2 host takes no per-host slot.
-hyper = { version = "=1.13.0", features = ["server", "http1", "http2"] }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }

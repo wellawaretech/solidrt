@@ -21,7 +21,7 @@ sdl3 = { version = "=0.23.0", features = ["build-from-source"] }
 # plane), on the process-wide JavaVM and application context that
 # src/android.rs publishes in ndk-context. The pin alloy's graph already
 # has, so the unified build compiles no extra crate.
-jni = "=0.22.4"
+jni = "=0.22.5"
 ndk-context = "=0.1.1"
 # The APK's AAssetManager for the packed asset lookup (src/android.rs): ndk
 # the safe asset wrapper, ndk-sys the raw AAssetManager_fromJava. The
@@ -107,8 +107,8 @@ tokio = { workspace = true, features = ["io-util"] }
 # The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157" }
 
 # The per-user protocol registration a packed app writes on
 # registerProtocolHandler (src/link/registration.rs), and the camera and
@@ -143,4 +143,4 @@ zbus = { workspace = true }
 [build-dependencies]
 # Locates the target C compiler so the macOS build can link
 # libclang_rt.osx.a; see build.rs. forge's pin, already in the tree.
-cc = "=1.13.0"
+cc = "=1.15.0"
