@@ -80,7 +80,7 @@ agents/testing.md.
   to open with `openLink`, oldest first: under test each is
   recorded, none opened, and the app's call resolves at once.
   `app.requestedShares()` lists what the app handed to `navigator.share`
-  (`{ title, text, url, files: [{ path, name }] }`, unset fields null):
+  (`{ title, text, url, files: [{ path, name, type }] }`, unset fields null):
   under test no sheet shows and the call resolves at once.
   `app.requestedHaptics()` lists the touch feedback calls the app made
   (`{ intent, weight, intensity, at }`, `weight` and `intensity` null but

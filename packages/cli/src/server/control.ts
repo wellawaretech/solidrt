@@ -75,7 +75,13 @@ function sleep(ms: number): Promise<void> {
 /// A `log` message arrived from a client: buffer it and wake long-polls.
 /// Bundle positions in stack traces are remapped to .tsx sources on the way in.
 export function appendLog(client: number, level: string, text: string) {
-  logs.push({ seq: ++logSeq, at: Date.now(), client, level, text: remapPositions(text, state.currentMaps) })
+  logs.push({
+    seq: ++logSeq,
+    at: Date.now(),
+    client,
+    level,
+    text: remapPositions(text, state.currentMaps),
+  })
   if (logs.length > LOG_CAP) logs.splice(0, logs.length - LOG_CAP)
   let waiters = logWaiters
   logWaiters = []
@@ -157,8 +163,14 @@ function findClient(param: string | undefined): { ws: ServerWebSocket } | { erro
   let entries = [...state.clients.entries()]
   if (param === undefined) {
     if (entries.length === 1) return { ws: entries[0]![0] }
-    if (entries.length === 0) return { error: Response.json({ error: "No connected clients" }, { status: 503 }) }
-    return { error: Response.json({ error: "Multiple clients connected; pass a client id (list_clients has the ids)" }, { status: 400 }) }
+    if (entries.length === 0)
+      return { error: Response.json({ error: "No connected clients" }, { status: 503 }) }
+    return {
+      error: Response.json(
+        { error: "Multiple clients connected; pass a client id (list_clients has the ids)" },
+        { status: 400 },
+      ),
+    }
   }
   let id = parseInt(param, 10)
   let entry = entries.find(([, info]) => info.id === id)
@@ -181,12 +193,17 @@ function findClient(param: string | undefined): { ws: ServerWebSocket } | { erro
 // Optional crop rect shared by /snapshot and /texture: all four of
 // x/y/width/height in captured/texture pixels, or none. Returns undefined
 // when absent, a 400 Response when malformed.
-function parseRect(query: Map<string, string>): { x: number; y: number; width: number; height: number } | Response | undefined {
+function parseRect(
+  query: Map<string, string>,
+): { x: number; y: number; width: number; height: number } | Response | undefined {
   let params = ["x", "y", "width", "height"].map((k) => query.get(k))
   if (params.every((v) => v === undefined)) return undefined
   let [x, y, width, height] = params.map((v) => parseInt(v ?? "", 10))
   if (![x, y, width, height].every(Number.isFinite))
-    return Response.json({ error: "Crop rect requires all of x, y, width, height" }, { status: 400 })
+    return Response.json(
+      { error: "Crop rect requires all of x, y, width, height" },
+      { status: 400 },
+    )
   return { x: x!, y: y!, width: width!, height: height! }
 }
 
@@ -244,7 +261,12 @@ async function queryClient(
   // Error strings may carry stack traces (e.g. a debug command threw); remap
   // bundle positions to .tsx sources like appendLog does for forwarded logs.
   if (msg.error)
-    return { error: Response.json({ error: remapPositions(String(msg.error), state.currentMaps) }, { status: 502 }) }
+    return {
+      error: Response.json(
+        { error: remapPositions(String(msg.error), state.currentMaps) },
+        { status: 502 },
+      ),
+    }
   return { data: msg.data }
 }
 
@@ -313,7 +335,8 @@ async function handleLogs(query: Map<string, string>): Promise<Response> {
   let clientParam = query.get("client")
   if (clientParam !== undefined) {
     client = parseInt(clientParam, 10)
-    if (!Number.isFinite(client)) return Response.json({ error: "Client must be a numeric id" }, { status: 400 })
+    if (!Number.isFinite(client))
+      return Response.json({ error: "Client must be a numeric id" }, { status: 400 })
   }
   let select = () =>
     logs.filter(
@@ -337,13 +360,21 @@ async function handleLogs(query: Map<string, string>): Promise<Response> {
     })
     entries = select()
   }
-  let body: LogsResponse = { entries: collapseRepeats(entries), latest: logSeq, generation: state.generation }
+  let body: LogsResponse = {
+    entries: collapseRepeats(entries),
+    latest: logSeq,
+    generation: state.generation,
+  }
   return Response.json(body)
 }
 
 // Whether `path` lies under `root` (both canonical), never equal to it.
 function isUnder(path: string, root: string): boolean {
-  return path.length > root.length && path.startsWith(root) && (path[root.length] === "/" || path[root.length] === "\\")
+  return (
+    path.length > root.length &&
+    path.startsWith(root) &&
+    (path[root.length] === "/" || path[root.length] === "\\")
+  )
 }
 
 // Load (or switch) the app entry and push it: the /load route (sol mcp's
@@ -355,9 +386,14 @@ function isUnder(path: string, root: string): boolean {
 // The key never moves: it names what the server was started for, and
 // /clients reports the entry next to it. `status` is the HTTP status the
 // error maps to (400 for a bad request, 502 for a failed build).
-export async function loadEntry(requested: string): Promise<{ entry: string } | { error: string; status: number }> {
+export async function loadEntry(
+  requested: string,
+): Promise<{ entry: string } | { error: string; status: number }> {
   if (!ENTRY_EXTENSIONS.some((ext) => requested.endsWith(ext))) {
-    return { error: `Not an app entry: ${requested} (expected .tsx, .jsx, .ts, .js or .sol.js)`, status: 400 }
+    return {
+      error: `Not an app entry: ${requested} (expected .tsx, .jsx, .ts, .js or .sol.js)`,
+      status: 400,
+    }
   }
   let config = state.config
   let path = absolute(requested, config.projectDir ?? config.sourceDir)
@@ -478,7 +514,11 @@ const CONTROL_ENDPOINTS = [
   "/__control__/shutdown",
 ]
 
-export async function handleControl(req: Request, path: string, query: Map<string, string>): Promise<Response> {
+export async function handleControl(
+  req: Request,
+  path: string,
+  query: Map<string, string>,
+): Promise<Response> {
   switch (path) {
     case "/__control__/clients":
       // `key`/`mode`/`entry` identify what this server serves, for a caller
@@ -509,7 +549,10 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       if (at !== undefined) {
         let [x, y] = at.split(",").map(Number)
         if (at.split(",").length !== 2 || !Number.isFinite(x) || !Number.isFinite(y)) {
-          return Response.json({ error: "Invalid at: expected <x>,<y> in logical points" }, { status: 400 })
+          return Response.json(
+            { error: "Invalid at: expected <x>,<y> in logical points" },
+            { status: 400 },
+          )
         }
         extra.at = { x, y }
       }
@@ -557,7 +600,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
     }
     case "/__control__/snapshot": {
       let nodeId = parseInt(query.get("node") ?? "", 10)
-      if (!Number.isFinite(nodeId)) return Response.json({ error: "Snapshot requires ?node=<id>" }, { status: 400 })
+      if (!Number.isFinite(nodeId))
+        return Response.json({ error: "Snapshot requires ?node=<id>" }, { status: 400 })
       let extra: Record<string, unknown> = { nodeId }
       let rect = parseRect(query)
       if (rect instanceof Response) return rect
@@ -573,10 +617,16 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // clock runs).
       let step = query.get("step")
       if (step !== undefined) {
-        if (step !== "1" && step !== "true") return Response.json({ error: 'Step must be "1" or "true"' }, { status: 400 })
+        if (step !== "1" && step !== "true")
+          return Response.json({ error: 'Step must be "1" or "true"' }, { status: 400 })
         extra.step = true
       }
-      return handleQuery(query, "snapshot", extra, QUERY_TIMEOUT_MS + (format === "raw" ? RAW_IMAGE_EXTRA_MS : 0))
+      return handleQuery(
+        query,
+        "snapshot",
+        extra,
+        QUERY_TIMEOUT_MS + (format === "raw" ? RAW_IMAGE_EXTRA_MS : 0),
+      )
     }
     case "/__control__/gpu": {
       // ?label=<text> keeps only resources created with exactly that label;
@@ -604,7 +654,10 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       if (req.method === "POST") {
         let active = query.get("active")
         if (active !== "true" && active !== "false") {
-          return Response.json({ error: "Force full renders requires ?active=true or ?active=false" }, { status: 400 })
+          return Response.json(
+            { error: "Force full renders requires ?active=true or ?active=false" },
+            { status: 400 },
+          )
         }
         extra.active = active === "true"
       } else if (req.method !== "GET") {
@@ -619,13 +672,17 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // timeout stretches by it.
       if (req.method !== "POST") return handleQuery(query, "debug_list")
       let name = query.get("name")
-      if (!name) return Response.json({ error: "Debug call requires ?name=<command>" }, { status: 400 })
+      if (!name)
+        return Response.json({ error: "Debug call requires ?name=<command>" }, { status: 400 })
       let maxMs = DEBUG_MAX_MS
       let maxParam = query.get("max")
       if (maxParam !== undefined) {
         maxMs = parseInt(maxParam, 10)
         if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs > MAX_WAIT_MS)
-          return Response.json({ error: `Debug max must be an integer between 0 and ${MAX_WAIT_MS}` }, { status: 400 })
+          return Response.json(
+            { error: `Debug max must be an integer between 0 and ${MAX_WAIT_MS}` },
+            { status: 400 },
+          )
       }
       let args: unknown = null
       try {
@@ -643,7 +700,13 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       try {
         answer = await req.json()
       } catch {
-        return Response.json({ error: "Dialog answer requires a JSON body: { files: [...] }, { directory } or { cancel: true }" }, { status: 400 })
+        return Response.json(
+          {
+            error:
+              "Dialog answer requires a JSON body: { files: [...] }, { directory } or { cancel: true }",
+          },
+          { status: 400 },
+        )
       }
       return handleQuery(query, "dialog_answer", { answer })
     }
@@ -664,7 +727,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // onLink), and answers whether anything listened.
       if (req.method !== "POST") return handleQuery(query, "location")
       let link = query.get("link")
-      if (!link) return Response.json({ error: "Link delivery requires ?link=<link>" }, { status: 400 })
+      if (!link)
+        return Response.json({ error: "Link delivery requires ?link=<link>" }, { status: 400 })
       return handleQuery(query, "link", { link })
     }
     case "/__control__/policies":
@@ -678,9 +742,11 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // { reason, data } (every query parameter but reason and client).
       // Answers { delivered, background }: background is false under `sol
       // run`, which does not push the background entry.
-      if (req.method !== "POST") return Response.json({ error: "Wake delivery is a POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Wake delivery is a POST" }, { status: 405 })
       let reason = query.get("reason")
-      if (!reason) return Response.json({ error: "Wake delivery requires ?reason=<reason>" }, { status: 400 })
+      if (!reason)
+        return Response.json({ error: "Wake delivery requires ?reason=<reason>" }, { status: 400 })
       let data: Record<string, string> = {}
       for (let [key, value] of query) if (key !== "reason" && key !== "client") data[key] = value
       return handleQuery(query, "wake", { reason, data })
@@ -691,7 +757,7 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       return handleQuery(query, "requested_links")
     case "/__control__/requested-shares":
       // The shares the app asked for (navigator.share), oldest first:
-      // { shares: [{ title, text, url, files: [{ path, name }] }] }. The
+      // { shares: [{ title, text, url, files: [{ path, name, type }] }] }. The
       // client shows each sheet and records the share.
       return handleQuery(query, "requested_shares")
     case "/__control__/requested-haptics":
@@ -707,7 +773,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       return handleQuery(query, "clipboard")
     case "/__control__/texture": {
       let textureId = parseInt(query.get("id") ?? "", 10)
-      if (!Number.isFinite(textureId)) return Response.json({ error: "Texture requires ?id=<textureId>" }, { status: 400 })
+      if (!Number.isFinite(textureId))
+        return Response.json({ error: "Texture requires ?id=<textureId>" }, { status: 400 })
       let extra: Record<string, unknown> = { textureId }
       let rect = parseRect(query)
       if (rect instanceof Response) return rect
@@ -718,7 +785,12 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       let format = parseFormat(query)
       if (format instanceof Response) return format
       if (format) extra.format = format
-      return handleQuery(query, "texture", extra, QUERY_TIMEOUT_MS + (format === "raw" ? RAW_IMAGE_EXTRA_MS : 0))
+      return handleQuery(
+        query,
+        "texture",
+        extra,
+        QUERY_TIMEOUT_MS + (format === "raw" ? RAW_IMAGE_EXTRA_MS : 0),
+      )
     }
     case "/__control__/clock": {
       // Clock control: POST ?scale=<x> sets the client's time scale (0
@@ -726,7 +798,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // client runtime; the reply carries the resulting clock state. A
       // GET reads that state without touching it - `pendingSteps` says
       // whether stepped frames have all been applied yet.
-      if (req.method !== "POST" && req.method !== "GET") return Response.json({ error: "Clock requires GET or POST" }, { status: 405 })
+      if (req.method !== "POST" && req.method !== "GET")
+        return Response.json({ error: "Clock requires GET or POST" }, { status: 405 })
       let extra: Record<string, unknown> = {}
       if (req.method === "GET") {
         let target = findClient(query.get("client"))
@@ -747,7 +820,10 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       if (stepParam !== undefined) {
         let step = parseInt(stepParam, 10)
         if (!Number.isFinite(step) || step < 1 || step > 1000)
-          return Response.json({ error: "Clock step must be an integer between 1 and 1000" }, { status: 400 })
+          return Response.json(
+            { error: "Clock step must be an integer between 1 and 1000" },
+            { status: 400 },
+          )
         extra.step = step
         steps = step
       }
@@ -759,7 +835,12 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // push resets it).
       let target = findClient(query.get("client"))
       if ("error" in target) return target.error
-      let result = await queryClient(target.ws, "clock", extra, QUERY_TIMEOUT_MS + steps * CLOCK_STEP_WAIT_MS)
+      let result = await queryClient(
+        target.ws,
+        "clock",
+        extra,
+        QUERY_TIMEOUT_MS + steps * CLOCK_STEP_WAIT_MS,
+      )
       if ("error" in result) return result.error
       let info = state.clients.get(target.ws)
       if (info && typeof result.data?.scale === "number") info.timeScale = result.data.scale
@@ -772,11 +853,15 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // is untouched, and a tiling compositor or a fullscreen window may
       // ignore or defer it; a no-op on Android and the TV. The reply echoes
       // the request; read the result back from the tree root after /settle.
-      if (req.method !== "POST") return Response.json({ error: "Window requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Window requires POST" }, { status: 405 })
       let width = Number(query.get("width"))
       let height = Number(query.get("height"))
       if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1)
-        return Response.json({ error: "Window requires ?width=<w>&height=<h> in logical points" }, { status: 400 })
+        return Response.json(
+          { error: "Window requires ?width=<w>&height=<h> in logical points" },
+          { status: 400 },
+        )
       let target = findClient(query.get("client"))
       if ("error" in target) return target.error
       let result = await queryClient(target.ws, "window", { width, height })
@@ -790,15 +875,20 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // and rejects the whole sequence on any bad one. The query timeout
       // stretches by the sequence's own delays, since the client replies
       // only after the last event has been sent.
-      if (req.method !== "POST") return Response.json({ error: "Input requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Input requires POST" }, { status: 405 })
       let body: any = null
       try {
         body = await req.json()
       } catch {}
       let events = body?.events
       if (!Array.isArray(events) || events.length === 0)
-        return Response.json({ error: "Input requires a body {events: [...]} with at least one event" }, { status: 400 })
-      if (events.length > 200) return Response.json({ error: "Input sequences are capped at 200 events" }, { status: 400 })
+        return Response.json(
+          { error: "Input requires a body {events: [...]} with at least one event" },
+          { status: 400 },
+        )
+      if (events.length > 200)
+        return Response.json({ error: "Input sequences are capped at 200 events" }, { status: 400 })
       let totalMs = 0
       for (let e of events) {
         if (typeof e !== "object" || e === null)
@@ -807,13 +897,19 @@ export async function handleControl(req: Request, path: string, query: Map<strin
           let v = e[f]
           if (v !== undefined) {
             if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 5000)
-              return Response.json({ error: `Event ${f} must be an integer between 0 and 5000` }, { status: 400 })
+              return Response.json(
+                { error: `Event ${f} must be an integer between 0 and 5000` },
+                { status: 400 },
+              )
             totalMs += v
           }
         }
       }
       if (totalMs > 30000)
-        return Response.json({ error: "Input sequence too long: delays and holds total over 30000 ms" }, { status: 400 })
+        return Response.json(
+          { error: "Input sequence too long: delays and holds total over 30000 ms" },
+          { status: 400 },
+        )
       return handleQuery(query, "input", { events }, QUERY_TIMEOUT_MS + totalMs)
     }
     case "/__control__/settle": {
@@ -827,7 +923,10 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       if (maxParam !== undefined) {
         maxMs = parseInt(maxParam, 10)
         if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs > MAX_WAIT_MS)
-          return Response.json({ error: `Settle max must be an integer between 0 and ${MAX_WAIT_MS}` }, { status: 400 })
+          return Response.json(
+            { error: `Settle max must be an integer between 0 and ${MAX_WAIT_MS}` },
+            { status: 400 },
+          )
       }
       let frames = true
       let framesParam = query.get("frames")
@@ -840,7 +939,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
     }
     case "/__control__/buffer": {
       let bufferId = parseInt(query.get("id") ?? "", 10)
-      if (!Number.isFinite(bufferId)) return Response.json({ error: "Buffer requires ?id=<bufferId>" }, { status: 400 })
+      if (!Number.isFinite(bufferId))
+        return Response.json({ error: "Buffer requires ?id=<bufferId>" }, { status: 400 })
       let extra: Record<string, unknown> = { bufferId }
       let byteOffset = parseInt(query.get("offset") ?? "", 10)
       if (Number.isFinite(byteOffset)) extra.byteOffset = byteOffset
@@ -854,7 +954,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // Explicit rebuild-and-push, the way a coding agent applies its edits
       // (sol mcp's reload tool): a burst of edits collapses into one reload,
       // with reload-on-save paused meanwhile (/watch).
-      if (req.method !== "POST") return Response.json({ error: "Reload requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Reload requires POST" }, { status: 405 })
       let error = await rebuildAndBroadcast()
       if (error) return Response.json({ error }, { status: 502 })
       let body: ReloadResponse = { ok: true, clients: state.clients.size }
@@ -865,7 +966,8 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // the engine: `sol android --restart` against this server, so startup
       // behaviour is testable from a script. It answers once the CLI has
       // waited for the relaunched clients to connect.
-      if (req.method !== "POST") return Response.json({ error: "Android restart requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Android restart requires POST" }, { status: 405 })
       let config = state.config
       let port = state.serverUrl.slice(state.serverUrl.lastIndexOf(":") + 1)
       let args = [...config.sol.slice(1), "android", "--restart", "--port", port]
@@ -874,8 +976,13 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       let before = new Set(clientList().map((c) => c.id))
       let result = await command(config.sol[0]!, args, { cwd: config.cwd }).output()
       if (!result.success) {
-        let output = [result.stdout, result.stderr].filter((t) => typeof t === "string" && t.trim()).join("\n")
-        return Response.json({ error: `Android restart failed:\n${output.trim()}` }, { status: 502 })
+        let output = [result.stdout, result.stderr]
+          .filter((t) => typeof t === "string" && t.trim())
+          .join("\n")
+        return Response.json(
+          { error: `Android restart failed:\n${output.trim()}` },
+          { status: 502 },
+        )
       }
       let clients = clientList()
         .filter((c) => c.platform === "android" && !before.has(c.id))
@@ -884,21 +991,27 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       return Response.json(body)
     }
     case "/__control__/load": {
-      if (req.method !== "POST") return Response.json({ error: "Load requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Load requires POST" }, { status: 405 })
       let requested = (await req.json().catch(() => null))?.entry
       if (typeof requested !== "string" || !requested) {
         return Response.json({ error: "Load requires { entry: <source path> }" }, { status: 400 })
       }
       let result = await loadEntry(requested)
-      if ("error" in result) return Response.json({ error: result.error }, { status: result.status })
+      if ("error" in result)
+        return Response.json({ error: result.error }, { status: result.status })
       let body: LoadResponse = { ok: true, entry: result.entry, clients: state.clients.size }
       return Response.json(body)
     }
     case "/__control__/mute": {
-      if (req.method !== "POST") return Response.json({ error: "Mute requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Mute requires POST" }, { status: 405 })
       let active = query.get("active")
       if (active !== "true" && active !== "false") {
-        return Response.json({ error: "Mute requires ?active=true or ?active=false" }, { status: 400 })
+        return Response.json(
+          { error: "Mute requires ?active=true or ?active=false" },
+          { status: 400 },
+        )
       }
       let on = active === "true"
       setUserInputMuted(on)
@@ -906,10 +1019,14 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       return Response.json(body)
     }
     case "/__control__/watch": {
-      if (req.method !== "POST") return Response.json({ error: "Watch requires POST" }, { status: 405 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Watch requires POST" }, { status: 405 })
       let active = query.get("active")
       if (active !== "true" && active !== "false") {
-        return Response.json({ error: "Watch requires ?active=true or ?active=false" }, { status: 400 })
+        return Response.json(
+          { error: "Watch requires ?active=true or ?active=false" },
+          { status: 400 },
+        )
       }
       let on = active === "true"
       setWatchActive(on)
@@ -923,8 +1040,10 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       // Acking after the release means a caller that starts the next server
       // on the ack never meets this one's record. Address by port: this
       // only ever reaches the server whose port the caller was given.
-      if (req.method !== "POST") return Response.json({ error: "Shutdown requires POST" }, { status: 405 })
-      if (!shutdownHooks) return Response.json({ error: "Shutdown is not available on this server" }, { status: 503 })
+      if (req.method !== "POST")
+        return Response.json({ error: "Shutdown requires POST" }, { status: 405 })
+      if (!shutdownHooks)
+        return Response.json({ error: "Shutdown is not available on this server" }, { status: 503 })
       console.log("[cli] Shutdown requested over the control API")
       let hooks = shutdownHooks
       await hooks.release()
@@ -933,6 +1052,9 @@ export async function handleControl(req: Request, path: string, query: Map<strin
       return Response.json(body)
     }
     default:
-      return Response.json({ error: "Unknown control endpoint " + path, endpoints: CONTROL_ENDPOINTS }, { status: 404 })
+      return Response.json(
+        { error: "Unknown control endpoint " + path, endpoints: CONTROL_ENDPOINTS },
+        { status: 404 },
+      )
   }
 }

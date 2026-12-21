@@ -199,6 +199,16 @@ impl Blob {
     Ok(out)
   }
 
+  /// The location of the file this blob is, whole: one file part over
+  /// all of the file as it was when the blob was made. `None` for bytes in
+  /// memory, a slice of a file, or a join of parts.
+  pub fn whole_file(&self) -> Option<&str> {
+    match &*self.parts {
+      [Part::File(range)] if range.offset == 0 && range.len == range.size => Some(&range.path),
+      _ => None,
+    }
+  }
+
   /// The locations of the file parts, in order (one per part).
   pub fn file_paths(&self) -> impl Iterator<Item = &str> {
     self.parts.iter().filter_map(|part| match part {

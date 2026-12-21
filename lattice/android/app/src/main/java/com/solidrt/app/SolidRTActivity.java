@@ -184,17 +184,21 @@ public class SolidRTActivity extends SDLActivity {
     private static native void nativeShareResult(long id, boolean shared);
 
     // Show the sheet for share `id`: the files at `locations` (absolute
-    // paths in app storage, or content URIs) named `names`, a title (the
+    // paths in app storage, or content URIs) named `names`, of the MIME
+    // types `mimes` (an empty one inferred from the name), a title (the
     // subject), a text and a url (sent after the text, on a line of its
     // own); empty strings are unset. SHARE_STARTED once the chooser is up,
     // the index of the first location the provider does not serve, or
     // SHARE_NOT_STARTED.
-    public static int share(long id, String[] locations, String[] names, String title, String text, String url) {
-        if (mSingleton == null) {
+    public static int share(long id, String[] locations, String[] names, String[] mimes, String title, String text, String url) {
+        // SDL keeps the last activity after it is destroyed (until the next
+        // onCreate), so a process that outlives it must not start the
+        // chooser on it: no result would ever come back.
+        if (mSingleton == null || mSingleton.isFinishing() || mSingleton.isDestroyed()) {
             return SHARE_NOT_STARTED;
         }
         ArrayList<Uri> uris = new ArrayList<>();
-        ArrayList<String> mimes = new ArrayList<>();
+        ArrayList<String> types = new ArrayList<>();
         for (int i = 0; i < locations.length; i++) {
             Uri uri;
             if (locations[i].startsWith("content://")) {
@@ -207,11 +211,11 @@ public class SolidRTActivity extends SDLActivity {
                 }
             }
             uris.add(uri);
-            mimes.add(shareMime(uri, names[i]));
+            types.add(mimes[i].isEmpty() ? shareMime(uri, names[i]) : mimes[i]);
         }
 
         ShareCompat.IntentBuilder builder = new ShareCompat.IntentBuilder(mSingleton)
-                .setType(uris.isEmpty() ? "text/plain" : commonMime(mimes));
+                .setType(uris.isEmpty() ? "text/plain" : commonMime(types));
         String body = text.isEmpty() ? url : url.isEmpty() ? text : text + "\n" + url;
         if (!body.isEmpty()) {
             builder.setText(body);
@@ -575,6 +579,18 @@ public class SolidRTActivity extends SDLActivity {
         if (shareChosen != null) {
             unregisterReceiver(shareChosen);
             shareChosen = null;
+        }
+        // An activity that finishes with the sheet open gets no result for
+        // it: settle the share as cancelled (the app's AbortError), so its
+        // claim on the sheet and the engine's hold on it are released. A
+        // recreated activity (a rotation) is not finishing: its result
+        // still comes to the next instance.
+        if (isFinishing()) {
+            long id = pendingShareId;
+            pendingShareId = 0;
+            if (id != 0) {
+                nativeShareResult(id, false);
+            }
         }
         SolidRTWindowless.releaseFromActivity();
         super.onDestroy();

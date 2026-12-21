@@ -255,7 +255,7 @@ fn requested_links(ctx: Ctx<'_>) -> flux::rquickjs::Result<Vec<String>> {
 
 /// `requestedShares()`: the shares the app asked for (`navigator.share`),
 /// oldest first, as JSON text (`[{ title, text, url, files: [{ path,
-/// name }] }]`); a test engine records them and shows no sheet.
+/// name, type }] }]`); a test engine records them and shows no sheet.
 fn requested_shares(ctx: Ctx<'_>) -> flux::rquickjs::Result<String> {
   stepper(&ctx, "requestedShares()")?;
   Ok(crate::share::requested_json(&ctx).to_string())

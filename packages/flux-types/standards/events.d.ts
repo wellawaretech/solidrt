@@ -7,8 +7,9 @@
 // errors and unhandled rejections.
 //
 // Left out: the legacy members `srcElement`, `returnValue`, `cancelBubble`,
-// `initEvent`, `initCustomEvent` and `window.event`. `isTrusted` is a
-// getter on the prototype, not an own property. An `ErrorEvent` the runtime
+// `initEvent`, `initCustomEvent`, `initMessageEvent` and `window.event`;
+// `self` (the global object is `globalThis`) and `structuredClone`.
+// `isTrusted` is a getter on the prototype, not an own property. An `ErrorEvent` the runtime
 // fires has the defaults for `filename`, `lineno` and `colno` ("", 0, 0):
 // the engine reports no position apart from the error's stack.
 
@@ -131,6 +132,12 @@ declare let CustomEvent: {
   new <T>(type: string, eventInitDict?: CustomEventInit<T>): CustomEvent<T>
 }
 
+/**
+ * The init of a {@link MessageEvent}. `source` and `ports` are typed
+ * narrower than the standard's `MessageEventSource | null` and
+ * `MessagePort[]`: flux has no window and no `MessagePort`, so `null` and
+ * `[]` are the only values of those types it has.
+ */
 interface MessageEventInit<T = any> extends EventInit {
   data?: T
   origin?: string
@@ -139,14 +146,18 @@ interface MessageEventInit<T = any> extends EventInit {
   ports?: never[]
 }
 
-/** A message: `data`, and where it came from. */
+/**
+ * A message: `data`, and where it came from. The events the runtime fires
+ * carry a `source` of null and no `ports`; an event an app makes keeps the
+ * `source` and `ports` of its init as given.
+ */
 interface MessageEvent<T = any> extends Event {
   readonly data: T
   readonly origin: string
   readonly lastEventId: string
-  /** Always null: flux has no windows or ports to name. */
+  /** The init's `source`, null by default. */
   readonly source: null
-  /** Always empty: flux has no message ports. */
+  /** The init's `ports`, a frozen array, the same one on every read; `[]` by default. */
   readonly ports: ReadonlyArray<never>
 }
 
@@ -223,11 +234,62 @@ interface DOMException extends Error {
   readonly message: string
   /** The legacy numeric code of the name; 0 for a name without one. */
   readonly code: number
+  // The legacy codes, as `code` gives them.
+  readonly INDEX_SIZE_ERR: 1
+  readonly DOMSTRING_SIZE_ERR: 2
+  readonly HIERARCHY_REQUEST_ERR: 3
+  readonly WRONG_DOCUMENT_ERR: 4
+  readonly INVALID_CHARACTER_ERR: 5
+  readonly NO_DATA_ALLOWED_ERR: 6
+  readonly NO_MODIFICATION_ALLOWED_ERR: 7
+  readonly NOT_FOUND_ERR: 8
+  readonly NOT_SUPPORTED_ERR: 9
+  readonly INUSE_ATTRIBUTE_ERR: 10
+  readonly INVALID_STATE_ERR: 11
+  readonly SYNTAX_ERR: 12
+  readonly INVALID_MODIFICATION_ERR: 13
+  readonly NAMESPACE_ERR: 14
+  readonly INVALID_ACCESS_ERR: 15
+  readonly VALIDATION_ERR: 16
+  readonly TYPE_MISMATCH_ERR: 17
+  readonly SECURITY_ERR: 18
+  readonly NETWORK_ERR: 19
+  readonly ABORT_ERR: 20
+  readonly URL_MISMATCH_ERR: 21
+  readonly QUOTA_EXCEEDED_ERR: 22
+  readonly TIMEOUT_ERR: 23
+  readonly INVALID_NODE_TYPE_ERR: 24
+  readonly DATA_CLONE_ERR: 25
 }
 
 declare let DOMException: {
   prototype: DOMException
   new (message?: string, name?: string): DOMException
+  readonly INDEX_SIZE_ERR: 1
+  readonly DOMSTRING_SIZE_ERR: 2
+  readonly HIERARCHY_REQUEST_ERR: 3
+  readonly WRONG_DOCUMENT_ERR: 4
+  readonly INVALID_CHARACTER_ERR: 5
+  readonly NO_DATA_ALLOWED_ERR: 6
+  readonly NO_MODIFICATION_ALLOWED_ERR: 7
+  readonly NOT_FOUND_ERR: 8
+  readonly NOT_SUPPORTED_ERR: 9
+  readonly INUSE_ATTRIBUTE_ERR: 10
+  readonly INVALID_STATE_ERR: 11
+  readonly SYNTAX_ERR: 12
+  readonly INVALID_MODIFICATION_ERR: 13
+  readonly NAMESPACE_ERR: 14
+  readonly INVALID_ACCESS_ERR: 15
+  readonly VALIDATION_ERR: 16
+  readonly TYPE_MISMATCH_ERR: 17
+  readonly SECURITY_ERR: 18
+  readonly NETWORK_ERR: 19
+  readonly ABORT_ERR: 20
+  readonly URL_MISMATCH_ERR: 21
+  readonly QUOTA_EXCEEDED_ERR: 22
+  readonly TIMEOUT_ERR: 23
+  readonly INVALID_NODE_TYPE_ERR: 24
+  readonly DATA_CLONE_ERR: 25
 }
 
 /**
@@ -237,7 +299,10 @@ declare let DOMException: {
  */
 declare function reportError(e: any): void
 
-/** The events of the global object. */
+/**
+ * The events of the global object. The name is a flux one: the web splits
+ * these between `WindowEventMap` and `WorkerGlobalScopeEventMap`.
+ */
 interface GlobalEventMap {
   /**
    * An uncaught error: a throw in a listener, a timer or another callback,
@@ -285,12 +350,24 @@ declare function removeEventListener(
 declare function dispatchEvent(event: Event): boolean
 
 /**
- * The handler of the global's `error` event, called as HTML calls it:
- * with the message, the source (""), the line and column (0) and the
- * thrown value. Returning true cancels the event.
+ * The handler of an `error` event, as HTML calls it: with the message, the
+ * source, the line and column and the thrown value. Narrowed from the
+ * standard: flux always passes all five, and the first is the message
+ * string (there is no element whose `error` event would pass an `Event`).
  */
-declare var onerror:
-  ((message: string, source: string, lineno: number, colno: number, error: any) => any) | null
+interface OnErrorEventHandlerNonNull {
+  (event: string, source: string, lineno: number, colno: number, error: any): any
+}
+
+/** An `onerror` handler, or null. */
+type OnErrorEventHandler = OnErrorEventHandlerNonNull | null
+
+/**
+ * The handler of the global's `error` event, called with the message, the
+ * source (""), the line and column (0) and the thrown value. Returning
+ * true cancels the event.
+ */
+declare var onerror: OnErrorEventHandler
 /** The handler of `unhandledrejection`; returning false cancels the event. */
 declare var onunhandledrejection:
   ((this: typeof globalThis, event: PromiseRejectionEvent) => any) | null

@@ -215,6 +215,81 @@ test("a Request checks its URL and its body", () => {
   expect(() => new Request("http://x/", { redirect: "sometimes" as any })).toThrow(TypeError)
 })
 
+test("a Request takes the init members it does not act on, and checks them", () => {
+  let request = new Request("http://x/", {
+    mode: "cors",
+    credentials: "include",
+    referrer: "about:client",
+    referrerPolicy: "no-referrer",
+    integrity: "",
+    keepalive: true,
+    priority: "high",
+    window: null,
+  })
+  expect(request.url).toBe("http://x/")
+  expect(new Request("http://x/", { referrer: "", referrerPolicy: "" }).url).toBe("http://x/")
+  expect(new Request("http://x/", { referrer: "https://a.test/page" }).url).toBe("http://x/")
+  let invalid: [RequestInit, string][] = [
+    [{ mode: "navigate" }, "navigate"],
+    [{ mode: "bogus" as any }, "is not a valid mode"],
+    [{ credentials: "always" as any }, "is not a valid credentials"],
+    [{ referrerPolicy: "never" as any }, "is not a valid referrerPolicy"],
+    [{ priority: "urgent" as any }, "is not a valid priority"],
+    [{ referrer: "/relative" }, "not an absolute URL"],
+    [{ window: {} as any }, "window must be null"],
+    // flux does not check integrity metadata: asking for a check throws.
+    [{ integrity: "sha256-abc" }, "integrity is not checked by flux"],
+    [{ mode: "no-cors", method: "PUT" }, "no-cors request's method must be GET, HEAD or POST"],
+    [
+      { mode: "no-cors", method: "POST", body: new ReadableStream(), duplex: "half" },
+      "no-cors request cannot have a stream body",
+    ],
+    [
+      { method: "POST", keepalive: true, body: new ReadableStream(), duplex: "half" },
+      "keepalive request cannot have a stream body",
+    ],
+  ]
+  for (let [init, message] of invalid) {
+    expect(() => new Request("http://x/", init)).toThrow(TypeError)
+    expect(() => new Request("http://x/", init)).toThrow(message)
+  }
+  expect(new Request("http://x/", { method: "POST", keepalive: true, body: "bytes" }).method).toBe(
+    "POST",
+  )
+  expect(new Request("http://x/", { mode: "no-cors", method: "POST", body: "b" }).method).toBe(
+    "POST",
+  )
+})
+
+test("a Request derived from another keeps its keepalive flag and its no-cors mode", async () => {
+  let keepalive = new Request("http://x/", { keepalive: true })
+  let stream = { method: "POST", body: new ReadableStream(), duplex: "half" } as RequestInit
+  expect(() => new Request(keepalive, stream)).toThrow(
+    "keepalive request cannot have a stream body",
+  )
+  expect(() => new Request(keepalive.clone(), stream)).toThrow(
+    "keepalive request cannot have a stream body",
+  )
+  // The init's own keepalive wins over the input's.
+  expect(new Request(keepalive, { ...stream, keepalive: false }).method).toBe("POST")
+
+  let noCors = new Request("http://x/", { mode: "no-cors" })
+  expect(() => new Request(noCors, { method: "DELETE" })).toThrow("no-cors request's method")
+  expect(() => new Request(noCors, stream)).toThrow("no-cors request cannot have a stream body")
+  expect(new Request(noCors, { mode: "cors", method: "DELETE" }).method).toBe("DELETE")
+  // An input request's stream body under a no-cors init.
+  let streamed = new Request("http://x/", stream)
+  expect(() => new Request(streamed, { mode: "no-cors" })).toThrow(
+    "no-cors request cannot have a stream body",
+  )
+  await fetch("http://127.0.0.1:1/", { integrity: "sha256-abc" }).then(
+    () => {
+      throw new Error("Expected the fetch to reject")
+    },
+    (error: Error) => expect(error.message).toContain("integrity is not checked by flux"),
+  )
+})
+
 test("a Request takes a URL object and another Request", async () => {
   let fromUrl = new Request(new URL("http://h.test/p?q=1"))
   expect(fromUrl.url).toBe("http://h.test/p?q=1")

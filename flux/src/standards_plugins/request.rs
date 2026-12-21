@@ -5,15 +5,19 @@
 // and the body readers. `signal` is the request's own, a dependent of the
 // one given. A request the `flux:http` server builds carries its matched
 // route `params`, its peer and its upgrade beside the standard members.
-// Left out, as there is no origin or document: `mode`, `credentials`,
-// `referrer`, `referrerPolicy`, `integrity`, `keepalive`, `destination`,
-// `priority`. `duplex` is accepted and has no effect.
+// Left out, as there is no origin or document: the members `mode`,
+// `credentials`, `referrer`, `referrerPolicy`, `integrity`, `keepalive`,
+// `destination`, `priority` and `duplex`. Their init members (and
+// `window`) are converted and checked as the standard does, an invalid one
+// a `TypeError`, and then have no effect, but for `integrity`: flux does
+// not check it, so a non-empty one throws. A request keeps its mode and
+// keepalive flag, for the throws the constructor derives from them.
 
 #[cfg(feature = "http")]
 use forge::http::UpgradeHandle;
 use rquickjs::class::{Trace, Tracer};
 use rquickjs::function::Opt;
-use rquickjs::{Class, Ctx, Exception, JsLifetime, Object, Value};
+use rquickjs::{Class, Coerced, Ctx, Exception, FromJs, JsLifetime, Object, Value};
 use std::cell::RefCell;
 
 #[cfg(feature = "http")]
@@ -112,6 +116,43 @@ impl RequestRedirect {
   }
 }
 
+/// The standard's `RequestMode` values.
+const REQUEST_MODES: &[&str] = &["navigate", "same-origin", "no-cors", "cors"];
+/// The standard's `RequestCredentials` values.
+const REQUEST_CREDENTIALS: &[&str] = &["omit", "same-origin", "include"];
+/// The standard's `ReferrerPolicy` values ("" is one of them).
+const REFERRER_POLICIES: &[&str] = &[
+  "",
+  "no-referrer",
+  "no-referrer-when-downgrade",
+  "same-origin",
+  "origin",
+  "strict-origin",
+  "origin-when-cross-origin",
+  "strict-origin-when-cross-origin",
+  "unsafe-url",
+];
+/// The standard's `RequestPriority` values.
+const REQUEST_PRIORITIES: &[&str] = &["high", "low", "auto"];
+
+/// The init member `key` converted to one of `values`, as Web IDL converts
+/// an enum: `ToString`, then a `TypeError` for a string that is none of
+/// them. `None` when the member is absent.
+fn enum_member<'js>(
+  ctx: &Ctx<'js>,
+  init: Option<&Object<'js>>,
+  key: &str,
+  values: &[&str],
+  api: &str,
+) -> rquickjs::Result<Option<String>> {
+  let Some(value) = member(init, key)? else { return Ok(None) };
+  let text = to_string(ctx, value)?;
+  match values.contains(&text.as_str()) {
+    true => Ok(Some(text)),
+    false => Err(Exception::throw_type(ctx, &format!("{api}: {text:?} is not a valid {key}"))),
+  }
+}
+
 #[derive(JsLifetime)]
 #[rquickjs::class(rename = "Request")]
 pub struct Request<'js> {
@@ -131,6 +172,15 @@ pub struct Request<'js> {
   pub(crate) cache: RequestCache,
   #[qjs(skip_trace)]
   pub(crate) redirect: RequestRedirect,
+  /// The mode is "no-cors" (given in the init, or the input request's):
+  /// its method must be GET, HEAD or POST and its body no stream. The
+  /// mode has no other effect.
+  #[qjs(skip_trace)]
+  no_cors: bool,
+  /// The keepalive flag (the init's, or the input request's): a stream
+  /// body throws. No other effect.
+  #[qjs(skip_trace)]
+  keepalive: bool,
   /// WebSocket upgrade capability, set only on requests built by the flux:http
   /// server (None for JS-constructed Requests). Consumed by `server.upgrade(req)`.
   #[cfg(feature = "http")]
@@ -206,10 +256,12 @@ impl<'js> Request<'js> {
     let init = init.as_ref();
     let source = Class::<Request>::from_value(&input).ok();
 
+    let (mut no_cors, mut keepalive) = (false, false);
     let (url, mut method, mut headers, mut cache, mut redirect, mut signal, params) = match &source {
       Some(source) => {
         let source = source.borrow();
         let headers = source.headers.borrow().pairs();
+        (no_cors, keepalive) = (source.no_cors, source.keepalive);
         (
           source.url.clone(),
           source.method.clone(),
@@ -263,6 +315,37 @@ impl<'js> Request<'js> {
         return Err(type_error("duplex must be \"half\""));
       }
     }
+    // Taken and checked as the standard does, then without effect: there
+    // is no origin, no document and no credential store (fetch.d.ts).
+    if let Some(value) = member(init, "referrer")? {
+      let text = to_string(ctx, value)?;
+      if !text.is_empty() && forge::url::parse(&text, None).is_none() {
+        return Err(type_error(&format!("the referrer {text:?} is not an absolute URL")));
+      }
+    }
+    enum_member(ctx, init, "referrerPolicy", REFERRER_POLICIES, API)?;
+    match enum_member(ctx, init, "mode", REQUEST_MODES, API)?.as_deref() {
+      Some("navigate") => return Err(type_error("the mode navigate cannot be given to a request")),
+      Some(mode) => no_cors = mode == "no-cors",
+      None => {}
+    }
+    enum_member(ctx, init, "credentials", REQUEST_CREDENTIALS, API)?;
+    if let Some(value) = member(init, "integrity")? {
+      if !to_string(ctx, value)?.is_empty() {
+        return Err(type_error("integrity is not checked by flux: hash the body with crypto.subtle.digest"));
+      }
+    }
+    if let Some(value) = member(init, "keepalive")? {
+      keepalive = Coerced::<bool>::from_js(ctx, value)?.0;
+    }
+    enum_member(ctx, init, "priority", REQUEST_PRIORITIES, API)?;
+    if member(init, "window")?.is_some_and(|window| !window.is_null()) {
+      return Err(type_error("window must be null"));
+    }
+
+    if no_cors && !matches!(method.as_str(), "GET" | "HEAD" | "POST") {
+      return Err(type_error(&format!("a no-cors request's method must be GET, HEAD or POST, not {method}")));
+    }
 
     let init_body = member(init, "body")?.filter(|body| !body.is_null());
     let source_has_body = source.as_ref().is_some_and(|source| !source.borrow().body.is_null());
@@ -273,6 +356,12 @@ impl<'js> Request<'js> {
     let body = match (init_body, &source) {
       (Some(value), _) => {
         let extracted = extract_body(ctx, &value, API)?;
+        if keepalive && extracted.body.is_stream() {
+          return Err(type_error("a keepalive request cannot have a stream body"));
+        }
+        if no_cors && extracted.body.is_stream() {
+          return Err(type_error("a no-cors request cannot have a stream body"));
+        }
         if let Some(content_type) = extracted.content_type {
           let headers = headers.borrow();
           if !headers.contains("content-type") {
@@ -281,7 +370,12 @@ impl<'js> Request<'js> {
         }
         extracted.body
       }
-      (None, Some(source)) => source.borrow().body.transfer(ctx, API)?,
+      (None, Some(source)) => {
+        if no_cors && source.borrow().body.is_stream() {
+          return Err(type_error("a no-cors request cannot have a stream body"));
+        }
+        source.borrow().body.transfer(ctx, API)?
+      }
       (None, None) => Body::null(),
     };
     let signal = match signal {
@@ -301,6 +395,8 @@ impl<'js> Request<'js> {
       signal: RefCell::new(Some(signal)),
       cache,
       redirect,
+      no_cors,
+      keepalive,
       #[cfg(feature = "http")]
       upgrade: RefCell::new(None),
       #[cfg(feature = "http")]
@@ -420,6 +516,8 @@ impl<'js> Request<'js> {
       signal: RefCell::new(Some(signal)),
       cache: this.cache,
       redirect: this.redirect,
+      no_cors: this.no_cors,
+      keepalive: this.keepalive,
       #[cfg(feature = "http")]
       upgrade: RefCell::new(None),
       #[cfg(feature = "http")]
@@ -558,6 +656,8 @@ pub(crate) fn request_from_parts<'js>(
       signal: RefCell::new(None),
       cache: RequestCache::Default,
       redirect: RequestRedirect::Follow,
+      no_cors: false,
+      keepalive: false,
       upgrade: RefCell::new(upgrade.map(ServeUpgrade::Ready)),
       remote,
       peer_key,

@@ -330,6 +330,11 @@ export default ({ create, webidl }) => {
     internals: {
       // The handle of a Blob (a File too), or undefined for anything else.
       handleOf,
+      // [handle, name] of a File, or undefined for anything else.
+      fileOf: (value) => {
+        let state = fileState(value)
+        return state === undefined ? undefined : [handleOf(value), state.name]
+      },
       // A Blob over `handle`.
       blobFrom: (handle) => new Blob(FROM_HANDLE, handle),
       // A File over `handle`.

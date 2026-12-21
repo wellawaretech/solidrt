@@ -1,6 +1,10 @@
 // Timers, task scheduling, idle callbacks, microtask scheduling, and the
 // monotonic clock. Left out of the HTML timers: a string handler (it would
-// be `eval`), and the 4 ms floor of deeply nested timeouts.
+// be `eval`), and the 4 ms floor of deeply nested timeouts. Left out of
+// High Resolution Time and the Performance Timeline: `performance.mark`,
+// `measure`, `clearMarks`, `clearMeasures`, `getEntries`,
+// `getEntriesByName`, `getEntriesByType`, `toJSON`, and `performance` as
+// an `EventTarget`; `performance.now()` differences measure a span.
 //
 // Two kinds of scheduling. What names a point in time (setTimeout,
 // setInterval, requestAnimationFrame) runs on the app's frame clock, as
@@ -23,6 +27,18 @@
 // work; the onFrame / requestAnimationFrame timestamp is a separate paced
 // animation timeline. Date.now() is calendar time. Headless flux (scripts,
 // servers) keeps ordinary wall-clock timers.
+
+/**
+ * What a timer runs. Narrowed from the standard: a function only, as a
+ * string handler is left out. The timer functions type the callback by
+ * the arguments passed after `ms`.
+ */
+type TimerHandler = Function
+
+/** A callback that takes nothing and returns nothing. */
+interface VoidFunction {
+  (): void
+}
 
 /**
  * Run `callback(...args)` after at least `ms` milliseconds (default 0, as
@@ -48,7 +64,8 @@ declare function setInterval<A extends any[]>(
 /** Cancel a running interval. Unknown or missing ids are ignored. */
 declare function clearInterval(id?: number): void
 /**
- * Run `callback(...args)` on the next turn of the engine loop: after the current
+ * A flux extension, Node's: run `callback(...args)` on the next turn of
+ * the engine loop: after the current
  * task and its microtasks, with no delay floor. Not a timer: in a GUI
  * runtime it runs between frames (a chain of immediates makes progress at
  * CPU speed while frames keep coming) and a paused clock does not hold it;
@@ -56,7 +73,7 @@ declare function clearInterval(id?: number): void
  * Returns an id for {@link clearImmediate}.
  */
 declare function setImmediate<A extends any[]>(callback: (...args: A) => void, ...args: A): number
-/** Cancel a pending immediate. Unknown or missing ids are ignored. */
+/** Cancel a pending immediate (a flux extension, Node's). Unknown or missing ids are ignored. */
 declare function clearImmediate(id?: number): void
 
 /** What an idle callback is handed: how much of the idle period is left. */
@@ -100,7 +117,7 @@ declare function cancelIdleCallback(id?: number): void
  * `error` event first), and the next microtask still runs. Anything but a
  * function throws a TypeError.
  */
-declare function queueMicrotask(callback: () => void): void
+declare function queueMicrotask(callback: VoidFunction): void
 
 declare let performance: {
   /**

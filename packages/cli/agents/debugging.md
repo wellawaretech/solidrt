@@ -602,7 +602,7 @@ when exactly one client is connected.
   store page, a website or a `mailto:`.
 - `/requested-shares` - what the app handed to `navigator.share` (`{
   shares }`, oldest first, the last 64, each `{ title, text, url, files:
-  [{ path, name }] }`). The client shows the share sheet for each and
+  [{ path, name, type }] }`). The client shows the share sheet for each and
   records it.
 - `/requested-haptics` - the haptic feedback calls the app made with
   `flux:haptics` (`{ haptics }`, oldest first, the last 64, each `{

@@ -1,6 +1,7 @@
 // The Console Standard's `console` global, with its whole method set. A
 // global script file: these declarations stand in for the ones lib.dom would
-// otherwise supply.
+// otherwise supply. Left out: the browsers' `timeStamp`, `profile` and
+// `profileEnd`, which lib.dom declares and the Console Standard does not.
 //
 // Printing: arguments joined by spaces; a string as it is, any other value
 // in Node's text form (Deno's too): `{ a: 1, b: "x" }`, `[ 1, 2 ]`,
@@ -56,7 +57,8 @@ interface InspectOptions {
   stylize?(text: string, styleType: string): string
 }
 
-declare let console: {
+/** The type of the `console` global. */
+interface Console {
   log(...data: any[]): void
   /** As `log`. */
   info(...data: any[]): void
@@ -67,8 +69,11 @@ declare let console: {
   trace(...data: any[]): void
   /** Nothing when `condition` holds; else `Assertion failed: <data>` at "error". */
   assert(condition?: boolean, ...data: any[]): void
-  /** `item` in the printed form, a string quoted; `options` as {@link InspectOptions}. */
-  dir(item?: any, options?: InspectOptions): void
+  /**
+   * `item` in the printed form, a string quoted; `options` as
+   * {@link InspectOptions}, null or absent the defaults.
+   */
+  dir(item?: any, options?: InspectOptions | null): void
   /** As `dir`, for each item. */
   dirxml(...data: any[]): void
   /**
@@ -94,3 +99,5 @@ declare let console: {
   /** Ends every group; there is no screen to clear. */
   clear(): void
 }
+
+declare let console: Console

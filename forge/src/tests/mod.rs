@@ -40,6 +40,7 @@ mod p2p_ticket;
 mod p2p_relay;
 mod path;
 mod process;
+mod share;
 // Most of its cases feed the reader from the HTTP test server (`source`).
 #[cfg(all(feature = "video", feature = "http"))]
 mod reader;

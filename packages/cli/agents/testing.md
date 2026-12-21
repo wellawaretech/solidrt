@@ -197,7 +197,7 @@ the state another way, and the test uses it:
   assert the list.
 - `app.requestedShares()` lists what the app handed to
   `navigator.share`, oldest first, as `{ title, text, url, files: [{
-  path, name }] }` with unset fields null. Under test no sheet shows:
+  path, name, type }] }` with unset fields null. Under test no sheet shows:
   each share is recorded and the call resolves at once. A dismissed sheet
   (the app's `AbortError` branch) cannot be played under test yet.
 - `app.requestedHaptics()` lists the touch feedback calls the app made

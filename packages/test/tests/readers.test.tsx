@@ -41,6 +41,10 @@ const PIXELS = [
 const OPAQUE = 255
 // The eight bytes every PNG file starts with.
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+// One MiB, the part a large shared File is joined from.
+const MIB = 1024 * 1024
+// The MiB a File over the share's write limit (256 MiB) holds.
+const OVER_LIMIT_MIB = 300
 // An uncompressed 24-bit BMP: the file header, the BITMAPINFOHEADER, then
 // the rows bottom-up, BGR, each padded to ROW_ALIGN bytes. Every header
 // field is little-endian.
@@ -130,15 +134,64 @@ test("a link the app opens is recorded, not opened", async (app) => {
 test("a share the app asks for is recorded, no sheet shown", async (app) => {
   await app.mount(() => <text>board</text>)
   expect(app.requestedShares()).toEqual([])
-  await navigator.share({ text: "My board", files: [file("share/board.png")] })
+  let board = file("board.png")
+  await board.write(png())
+  await navigator.share({ text: "My board", files: [await board.blob({ type: "image/png" })] })
   expect(app.requestedShares()).toEqual([
     {
       title: null,
       text: "My board",
       url: null,
-      files: [{ path: "share/board.png", name: "board.png" }],
+      files: [{ path: "board.png", name: "board.png", type: "image/png" }],
     },
   ])
+})
+
+test("a File with no file of its own is written to the cache folder for the share", async (app) => {
+  await app.mount(() => <text>board</text>)
+  let bytes = png()
+  let first = new File([bytes], "board.png", { type: "image/png" })
+  let second = new File(["notes"], "board.png")
+  await navigator.share({ files: [first, second] })
+  let [shared] = app.requestedShares()
+  let [image, notes] = shared!.files
+  expect([image!.name, image!.type, notes!.name, notes!.type]).toEqual([
+    "board.png",
+    "image/png",
+    "board.png",
+    "",
+  ])
+  // Two files of one name each get a file of their own, named as the File.
+  expect(image!.path).not.toBe(notes!.path)
+  expect(image!.path.endsWith("board.png")).toBe(true)
+  expect(Array.from(await file(image!.path).bytes())).toEqual(Array.from(bytes))
+  expect(await file(notes!.path).text()).toBe("notes")
+  // The next share keeps them, as a target may still read them; the one
+  // after removes them.
+  await navigator.share({ files: [new File(["2"], "two.txt")] })
+  expect(await file(image!.path).exists()).toBe(true)
+  await navigator.share({ files: [new File(["3"], "three.txt")] })
+  expect(await file(image!.path).exists()).toBe(false)
+})
+
+test("Files to write over the limit reject with a TypeError naming it", async (app) => {
+  await app.mount(() => <text>board</text>)
+  // The parts share one buffer: 300 MiB of File, one MiB in memory.
+  let mib = new Blob([new Uint8Array(MIB)])
+  let large = new File(
+    Array.from({ length: OVER_LIMIT_MIB }, () => mib),
+    "large.bin",
+  )
+  let error = await rejection(() => navigator.share({ files: [large] }))
+  expect(error).toBeInstanceOf(TypeError)
+  expect(error.message).toContain("SHARE_STAGING_MAX_BYTES")
+  expect(app.requestedShares()).toEqual([])
+})
+
+test("a flux:fs handle is no File to share: its blob() is", async (app) => {
+  await app.mount(() => <text>board</text>)
+  let board = file("share/board.png") as unknown as File
+  expect(() => navigator.share({ files: [board] })).toThrow("`await f.blob()`")
 })
 
 test("haptic feedback the app asks for is recorded, nothing played", async (app) => {
@@ -248,9 +301,17 @@ test("write rejects with a TypeError for anything but one PNG item", async (app)
       "not a PNG",
     ],
     [
+      // A value that is no Blob is converted to its string: "5" is no PNG.
       () =>
         navigator.clipboard.write([new ClipboardItem({ "image/png": Promise.resolve(5 as any) })]),
-      "neither a Blob",
+      "not a PNG",
+    ],
+    [
+      () =>
+        navigator.clipboard.write([
+          new ClipboardItem({ "image/png": Promise.resolve(Symbol("no string") as any) }),
+        ]),
+      "does not convert to a string",
     ],
   ]
   for (let [call, message] of calls) {
@@ -290,10 +351,31 @@ test("write rejects, never throws, for an argument it cannot read", async (app) 
 test("a ClipboardItem holds Blobs, strings or promises, and a type it holds", async (app) => {
   await app.mount(() => <text>copy</text>)
   type Record = ConstructorParameters<typeof ClipboardItem>[0]
-  expect(() => new ClipboardItem({ "image/png": png() as unknown as Blob })).toThrow(TypeError)
-  expect(() => new ClipboardItem({ "image/png": 5 as unknown as Blob })).toThrow(
-    "a Blob, a string or a promise",
-  )
+  // Any other value is a promise resolved with it, as Web IDL converts
+  // one, and its value is converted to (DOMString or Blob): no Blob is
+  // its string, as a Blob of the item's type.
+  let number = new ClipboardItem({ "text/plain": 42 as unknown as Blob })
+  let text = await number.getType("text/plain")
+  expect([text.type, await text.text()]).toEqual(["text/plain", "42"])
+  let boxed = new ClipboardItem({ "text/plain": new String("boxed") as unknown as Blob })
+  expect(await (await boxed.getType("text/plain")).text()).toBe("boxed")
+  // Bytes are no Blob: their string is the numbers, so wrap them in one.
+  let bytes = new ClipboardItem({ "text/plain": new Uint8Array([1, 2]) as unknown as Blob })
+  expect(await (await bytes.getType("text/plain")).text()).toBe("1,2")
+  // A value with no string form rejects getType with a TypeError.
+  let unconvertible = new ClipboardItem({
+    "text/x-symbol": Symbol("no string") as unknown as Blob,
+    "text/x-throwing": {
+      toString() {
+        throw new Error("no string here")
+      },
+    } as unknown as Blob,
+  })
+  let symbol = await rejection(() => unconvertible.getType("text/x-symbol"))
+  expect(symbol).toBeInstanceOf(TypeError)
+  let throwing = await rejection(() => unconvertible.getType("text/x-throwing"))
+  expect(throwing).toBeInstanceOf(TypeError)
+  expect(throwing.message).toContain("no string here")
   expect(() => new ClipboardItem({})).toThrow(TypeError)
   expect(() => new ClipboardItem(5 as unknown as Record)).toThrow(TypeError)
   let construct = ClipboardItem as unknown as new (record?: unknown) => ClipboardItem
@@ -341,7 +423,49 @@ test("getType gives a Blob: a Blob value's own, a string's of the type, a promis
   resolve("resolved later")
   expect(await (await pending).text()).toBe("resolved later")
   expect((await rejection(() => item.getType("text/x-refused"))).name).toBe("NotFoundError")
-  expect(await rejection(() => item.getType("text/x-number"))).toBeInstanceOf(TypeError)
+  expect(await (await item.getType("text/x-number")).text()).toBe("5")
+})
+
+test("a ClipboardItem takes a thenable, as the standard takes a promise", async (app) => {
+  await app.mount(() => <text>copy</text>)
+  let thenable: PromiseLike<Blob> = {
+    then: (resolve) => (resolve?.(pngBlob()), undefined) as never,
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": thenable })])
+  expect((app.clipboard() as { type: string }).type).toBe("image/png")
+  let text: PromiseLike<string> = {
+    then: (resolve) => (resolve?.("from a thenable"), undefined) as never,
+  }
+  let throwing = {
+    then() {
+      throw new Error("no")
+    },
+  } as unknown as PromiseLike<string>
+  // A `then` getter is read once, by the promise resolution, and one that
+  // throws rejects the item's promise: the constructor does not throw.
+  let reads = 0
+  let counted = {
+    get then() {
+      reads++
+      return (resolve: (value: string) => void) => resolve("counted")
+    },
+  } as unknown as PromiseLike<string>
+  let getter = {
+    get then() {
+      throw new Error("no then")
+    },
+  } as unknown as PromiseLike<string>
+  let item = new ClipboardItem({
+    "text/plain": text,
+    "text/x-throwing": throwing,
+    "text/x-counted": counted,
+    "text/x-getter": getter,
+  })
+  expect(await (await item.getType("text/plain")).text()).toBe("from a thenable")
+  expect((await rejection(() => item.getType("text/x-throwing"))).name).toBe("NotFoundError")
+  expect(await (await item.getType("text/x-counted")).text()).toBe("counted")
+  expect(reads).toBe(1)
+  expect((await rejection(() => item.getType("text/x-getter"))).name).toBe("NotFoundError")
 })
 
 test("write awaits a promised PNG", async (app) => {

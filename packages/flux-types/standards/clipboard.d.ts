@@ -14,6 +14,11 @@
 // it is "unavailable"; a call there rejects with a "NotSupportedError"
 // `DOMException`.
 //
+// Left out: the ClipboardItem constructor's `options` argument and its
+// `presentationStyle` (there is one way to hold an item, no "inline" or
+// "attachment" to choose), and `ClipboardItem.supports()` (above).
+// `Clipboard` is not an `EventTarget`: there are no clipboard events.
+//
 // `ClipboardItem` is a native class: a construction whose `newTarget` is
 // not the class or a subclass of it (`Reflect.construct(ClipboardItem,
 // [items], Object)`) throws the `TypeError` of a call without `new`, where
@@ -49,25 +54,36 @@ declare class ClipboardItem {
   /**
    * An item of `record`: per type, a Blob (its bytes shared; a Blob is
    * immutable, so the item is a snapshot), a string (its UTF-8 as a Blob
-   * of that type), or a promise of either. Any type string is taken here;
-   * `write` takes only an item with the one type "image/png". Throws a
-   * TypeError for a non-object, an empty record, a type that is not valid
-   * text (a lone surrogate), or a value that is none of the three (a
-   * `Uint8Array` is not taken: wrap it in a Blob).
+   * of that type), or a promise of either (any thenable, as the standard
+   * takes one). Any other value is taken as the standard takes it, as a
+   * promise resolved with it. A value a promise fulfills with is converted
+   * as the standard converts it to a string or a Blob: a Blob as it is,
+   * anything else through its string form (`42` as "42"), as a Blob of
+   * the type. Bytes are no Blob (a `Uint8Array` is "1,2"): wrap them in
+   * one. Any type string is taken here; `write` takes only an item with
+   * the one type "image/png". Throws a TypeError for a non-object, an
+   * empty record, or a type that is not valid text (a lone surrogate). A
+   * thenable is resolved as a promise resolves one (its `then` read once):
+   * one whose `then` throws, on the read or the call, or rejects is a
+   * promise that rejected.
    */
-  constructor(record: Record<string, Blob | string | Promise<Blob | string>>)
+  constructor(record: Record<string, string | Blob | PromiseLike<string | Blob>>)
   /** The item's types, in the record's order (a frozen array). */
   readonly types: readonly string[]
   /**
    * Resolves to the Blob of `type` once its value settled: a Blob value
    * with its own type, a string as a Blob of `type`. Rejects with a
-   * TypeError for a type that is not a string or a promise that resolved
-   * with neither a Blob nor a string, and with a "NotFoundError"
+   * TypeError for a type that is not a string or a value with no string
+   * form (a Symbol, a `toString` that throws: its message kept), and with
+   * a "NotFoundError"
    * `DOMException` for a type the item does not hold or whose promise
    * rejected.
    */
   getType(type: string): Promise<Blob>
 }
+
+/** A list of clipboard items, what `read` resolves to and `write` takes. */
+type ClipboardItems = ClipboardItem[]
 
 interface Clipboard {
   /**
@@ -92,7 +108,7 @@ interface Clipboard {
    * `Flux.availability("clipboard-image")` is "unavailable", and on
    * platform failure.
    */
-  read(): Promise<ClipboardItem[]>
+  read(): Promise<ClipboardItems>
   /**
    * Replaces the clipboard's content, text included, with a PNG image:
    * `readText` resolves "" after it. `items` is exactly one item with the
@@ -107,7 +123,7 @@ interface Clipboard {
    * `DOMException` where `Flux.availability("clipboard-image")` is
    * "unavailable"; and on platform failure.
    */
-  write(items: ClipboardItem[]): Promise<void>
+  write(items: ClipboardItems): Promise<void>
 }
 
 interface Navigator {

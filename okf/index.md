@@ -543,6 +543,11 @@ Shaped, not started.
   Lattice is now the only cache configurer, so should the mechanism follow the
   policy out of forge, and which of the three candidate shapes pays for
   itself?
+- **[Check fetch's integrity metadata (Subresource Integrity)](backlog/fetch-subresource-integrity.md)** [2026-12-21]
+  fetch rejects a non-empty `integrity` with a TypeError because flux does not
+  check it; implement the Fetch standard's integrity check (sha256, sha384,
+  sha512 over the whole body, a mismatch is a network error) so an app that
+  pins a download's hash gets the check it asked for.
 - **["FFI write batching: batched creation, one-call drain, interned keys, command buffer"](backlog/ffi-write-batching.md)** [2026-08-05]
   Measure first: the share of property-write FFI crossings in JS time for
   JS-driven motion on the TV and the tablet (about 9 percent on desktop);

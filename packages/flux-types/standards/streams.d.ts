@@ -219,8 +219,8 @@ declare class TransformStream<I = any, O = any> {
 }
 
 /**
- * A TransformStream from bytes (ArrayBuffer, typed array or DataView
- * chunks) in the label's encoding to strings: a {@link TextDecoder} in
+ * A TransformStream from bytes (`AllowSharedBufferSource` chunks:
+ * an ArrayBuffer or a SharedArrayBuffer, or a view of one) in the label's encoding to strings: a {@link TextDecoder} in
  * `stream` mode, so a multibyte sequence split across chunks decodes whole.
  * Chunks that decode to nothing are not enqueued.
  */
@@ -232,7 +232,7 @@ declare class TextDecoderStream {
   readonly fatal: boolean
   readonly ignoreBOM: boolean
   readonly readable: ReadableStream<string>
-  readonly writable: WritableStream<ArrayBuffer | ArrayBufferView>
+  readonly writable: WritableStream<AllowSharedBufferSource>
 }
 
 /**

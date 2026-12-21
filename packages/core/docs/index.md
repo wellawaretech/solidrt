@@ -235,17 +235,17 @@ await openLink("mailto:feedback@example.com")
 ```
 
 Use `navigator.share` to give a file or a text to an app that the user
-picks: a messenger, mail, a cloud drive. Write the file with `flux:fs`
-first, then share its handle. The target app reads the file later, so do
-not delete the file after the call. The promise resolves when the user
+picks: a messenger, mail, a cloud drive. Give each file as a `File`. The
+runtime writes a `File` of bytes to a file in the cache folder. For a file
+in app storage, share `await file(path).blob()`. The target app reads
+the file later, so do not delete the file after the call. The promise resolves when the user
 picks a target. It rejects with an `AbortError` when the user closes the
 sheet. Only Android has a share sheet for now:
 `availability("share")` tells if this platform has one. Show the Share
 button unless it is `"unavailable"`.
 
 ```ts
-let png = file("share/board.png")
-await png.write(encodeImage(await captureSnapshot(boardNode)))
+let png = new File([encodeImage(await captureSnapshot(boardNode))], "board.png", { type: "image/png" })
 if (availability("share") !== "unavailable") await navigator.share({ text: "My board", files: [png] })
 ```
 

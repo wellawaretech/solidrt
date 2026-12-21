@@ -55,7 +55,11 @@ let lastGeneration: string | null = null
 const RESTART_NOTE =
   "Note: the dev server restarted since your last call. Client ids, node ids and log cursors from before are stale; re-fetch them (list_clients, get_render_tree, get_logs from since 0)."
 
-async function control(path: string, method: "GET" | "POST" = "GET", payload?: unknown): Promise<ControlResult> {
+async function control(
+  path: string,
+  method: "GET" | "POST" = "GET",
+  payload?: unknown,
+): Promise<ControlResult> {
   for (let attempt = 0; ; attempt++) {
     if (!cached) {
       let resolved = await resolvePort()
@@ -109,7 +113,9 @@ async function control(path: string, method: "GET" | "POST" = "GET", payload?: u
 let CLIENT_ARG = z
   .number()
   .int()
-  .describe("Client id from list_clients (default: the only connected client; required when several are connected)")
+  .describe(
+    "Client id from list_clients (default: the only connected client; required when several are connected)",
+  )
   .optional()
 
 let SAVE_TO_ARG = z
@@ -125,7 +131,13 @@ let SAVE_TO_ARG = z
 // action and name, a wheel its position and both deltas, text its text.
 // holdMs is a tap's down-to-up time and is refused on any other action.
 let DELAY_ARG = z.number().int().min(0).max(5000).optional().describe("Wait before this event, ms")
-let HOLD_ARG = z.number().int().min(0).max(5000).optional().describe("Tap only: time between down and up, ms")
+let HOLD_ARG = z
+  .number()
+  .int()
+  .min(0)
+  .max(5000)
+  .optional()
+  .describe("Tap only: time between down and up, ms")
 let MODIFIER_ARGS = {
   shift: z.boolean().optional(),
   ctrl: z.boolean().optional(),
@@ -142,9 +154,24 @@ let EVENT_ARG = z.discriminatedUnion("type", [
       .object({ x: z.number(), y: z.number() })
       .optional()
       .describe("drag only: where the drag ends"),
-    durationMs: z.number().int().min(0).max(5000).optional().describe("drag only: how long the drag takes (default 300)"),
-    button: z.number().int().min(0).max(4).optional().describe("0 = left (default), 1 = middle, 2 = right"),
-    pointerType: z.enum(["mouse", "touch"]).optional().describe("mouse (default) keeps hovering afterwards; touch ends hover-free"),
+    durationMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(5000)
+      .optional()
+      .describe("drag only: how long the drag takes (default 300)"),
+    button: z
+      .number()
+      .int()
+      .min(0)
+      .max(4)
+      .optional()
+      .describe("0 = left (default), 1 = middle, 2 = right"),
+    pointerType: z
+      .enum(["mouse", "touch"])
+      .optional()
+      .describe("mouse (default) keeps hovering afterwards; touch ends hover-free"),
     holdMs: HOLD_ARG,
     delayMs: DELAY_ARG,
     ...MODIFIER_ARGS,
@@ -152,7 +179,10 @@ let EVENT_ARG = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("key"),
     action: z.enum(["down", "up", "tap"]),
-    key: z.string().min(1).describe("W3C key name as the runtime reports it ('w', 'ArrowLeft', 'Enter', ' ')"),
+    key: z
+      .string()
+      .min(1)
+      .describe("W3C key name as the runtime reports it ('w', 'ArrowLeft', 'Enter', ' ')"),
     holdMs: HOLD_ARG,
     delayMs: DELAY_ARG,
     ...MODIFIER_ARGS,
@@ -184,8 +214,13 @@ let EVENT_ARG = z.discriminatedUnion("type", [
       .min(0)
       .max(15)
       .optional()
-      .describe("The pad's slot: required for set and disconnect; on connect the slot to seat in (default: the lowest free one, as a physical pad takes)"),
-    name: z.string().optional().describe("connect only: the pad's reported name (default 'Synthetic gamepad')"),
+      .describe(
+        "The pad's slot: required for set and disconnect; on connect the slot to seat in (default: the lowest free one, as a physical pad takes)",
+      ),
+    name: z
+      .string()
+      .optional()
+      .describe("connect only: the pad's reported name (default 'Synthetic gamepad')"),
     buttons: z
       .array(z.string())
       .optional()
@@ -195,8 +230,18 @@ let EVENT_ARG = z.discriminatedUnion("type", [
     axes: z
       .record(z.string(), z.number())
       .optional()
-      .describe("set only: axis values held from now on (leftX, leftY, rightX, rightY in -1..1, y down; leftTrigger, rightTrigger in 0..1); omitted = all at rest"),
-    holdMs: z.number().int().min(0).max(5000).optional().describe("set only: hold this state that long, then return the pad to rest in the same call"),
+      .describe(
+        "set only: axis values held from now on (leftX, leftY, rightX, rightY in -1..1, y down; leftTrigger, rightTrigger in 0..1); omitted = all at rest",
+      ),
+    holdMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(5000)
+      .optional()
+      .describe(
+        "set only: hold this state that long, then return the pad to rest in the same call",
+      ),
     delayMs: DELAY_ARG,
   }),
 ])
@@ -225,14 +270,14 @@ let TOOLS: {
     name: "list_clients",
     annotations: READ_ONLY,
     description:
-      "List the app clients connected to the SolidRT dev server, and what the server serves. Server fields: `generation` (identity of this server run; client ids, node ids and log cursors are only valid within one, so if it changed since your last call, re-fetch them), `key` and `mode` (the project root, or the single file, this server serves - check it is the app you intend to drive before acting), `entry` (the app source file it rebuilds; `load` moves it), `projectDir` (null for a file served on its own), `userInputMuted` (see mute_user_input) and `watchPaused` (see pause_watch). Per client: `id` (pass it as `client` to the other tools), `platform`, `version` (the runtime's git describe; a -dirty suffix means it was built from uncommitted engine changes), `profile` (debug/release), `capabilities` (the capability names compiled into that runtime), `availability` (the client's platform facts at connect: which of link, dialog, share, clipboard-image, haptics, camera, microphone, audio, video-encode, wake, notify it has, each \"available\", \"unavailable\" or \"unknown\"; null on an older runtime; get_availability reads the live map), `permission` (the client's permissions at connect: camera, microphone, exact-wake, notify and alarm, each \"granted\", \"denied\" or \"prompt\"; null on an older runtime; get_permission reads the live map), `queries` (the dev-tool query kinds that runtime answers: clock, input, snapshot, tree, ...; a list without \"input\" predates send_input, one without \"clock\" predates set_time_scale/step_frames, an empty list predates the advertisement itself - check it before planning a verification strategy), `stats` (whether its overlay is drawn, see set_stats_overlay), `badge` (whether its dev-session badge is drawn, see set_stats_overlay), `timeScale` (its clock as it last answered set_time_scale/step_frames: 0 paused, 1 real time; back to 1 on every reload), `loading` (true while it is still building the first frame of the last reload or load - queries to it wait for that frame within their timeout and answer 503 if it never comes; false once the frame is up; null on a runtime that predates the signal, which is queried right away), and what the client knows about itself: `clientDir` (its storage tree on its own machine, `<data-root>/client<N>` for a dev client), `pid`, `execPath` (the runtime binary), `host` (hostname), `os` and `kernel` (the OS as a person names it, e.g. \"Android 15 on Pixel 9 Pro\", and the kernel version), `videoDriver` (SDL's: wayland, x11, android, ...), `refreshRate` (the display's nominal refresh rate in Hz as SDL reported it at connect, what `onFrame`'s `rate` argument carries; null when the client connected before its window existed, a reconnect fills it in) and `gpu` (vendor, renderer, version as GL reports them) - each null on a runtime that predates it or has no such fact. Use version/profile to check whether a connected binary contains a given engine change before debugging against it.",
+      'List the app clients connected to the SolidRT dev server, and what the server serves. Server fields: `generation` (identity of this server run; client ids, node ids and log cursors are only valid within one, so if it changed since your last call, re-fetch them), `key` and `mode` (the project root, or the single file, this server serves - check it is the app you intend to drive before acting), `entry` (the app source file it rebuilds; `load` moves it), `projectDir` (null for a file served on its own), `userInputMuted` (see mute_user_input) and `watchPaused` (see pause_watch). Per client: `id` (pass it as `client` to the other tools), `platform`, `version` (the runtime\'s git describe; a -dirty suffix means it was built from uncommitted engine changes), `profile` (debug/release), `capabilities` (the capability names compiled into that runtime), `availability` (the client\'s platform facts at connect: which of link, dialog, share, clipboard-image, haptics, camera, microphone, audio, video-encode, wake, notify it has, each "available", "unavailable" or "unknown"; null on an older runtime; get_availability reads the live map), `permission` (the client\'s permissions at connect: camera, microphone, exact-wake, notify and alarm, each "granted", "denied" or "prompt"; null on an older runtime; get_permission reads the live map), `queries` (the dev-tool query kinds that runtime answers: clock, input, snapshot, tree, ...; a list without "input" predates send_input, one without "clock" predates set_time_scale/step_frames, an empty list predates the advertisement itself - check it before planning a verification strategy), `stats` (whether its overlay is drawn, see set_stats_overlay), `badge` (whether its dev-session badge is drawn, see set_stats_overlay), `timeScale` (its clock as it last answered set_time_scale/step_frames: 0 paused, 1 real time; back to 1 on every reload), `loading` (true while it is still building the first frame of the last reload or load - queries to it wait for that frame within their timeout and answer 503 if it never comes; false once the frame is up; null on a runtime that predates the signal, which is queried right away), and what the client knows about itself: `clientDir` (its storage tree on its own machine, `<data-root>/client<N>` for a dev client), `pid`, `execPath` (the runtime binary), `host` (hostname), `os` and `kernel` (the OS as a person names it, e.g. "Android 15 on Pixel 9 Pro", and the kernel version), `videoDriver` (SDL\'s: wayland, x11, android, ...), `refreshRate` (the display\'s nominal refresh rate in Hz as SDL reported it at connect, what `onFrame`\'s `rate` argument carries; null when the client connected before its window existed, a reconnect fills it in) and `gpu` (vendor, renderer, version as GL reports them) - each null on a runtime that predates it or has no such fact. Use version/profile to check whether a connected binary contains a given engine change before debugging against it.',
     inputSchema: {},
   },
   {
     name: "get_logs",
     annotations: READ_ONLY,
     description:
-      "Read console output and runtime errors from connected app clients. Returns entries (seq, at, client, level, text; consecutive identical entries are collapsed into one with a `repeats` count and the run's last seq, and so is a run of the runtime's once-a-second \"Slow frame\" warnings during a continuous animation, kept as its latest line, so the one real warning in between stays visible), plus `latest` (the newest seq) and `generation` (identity of this server run; if it changed since your last call, your seq cursor and client ids are stale - start over from since 0). Pass `since` (a seq or `latest` from a previous call) to only get newer entries; pass `wait_ms` to hold the call until new output arrives, e.g. right after triggering a reload; pass `level`/`contains`/`client` to filter, e.g. level \"error\" to skip chatty output, or one client's id when several are connected (entries carry `client` either way; the seq cursor is shared by all).",
+      'Read console output and runtime errors from connected app clients. Returns entries (seq, at, client, level, text; consecutive identical entries are collapsed into one with a `repeats` count and the run\'s last seq, and so is a run of the runtime\'s once-a-second "Slow frame" warnings during a continuous animation, kept as its latest line, so the one real warning in between stays visible), plus `latest` (the newest seq) and `generation` (identity of this server run; if it changed since your last call, your seq cursor and client ids are stale - start over from since 0). Pass `since` (a seq or `latest` from a previous call) to only get newer entries; pass `wait_ms` to hold the call until new output arrives, e.g. right after triggering a reload; pass `level`/`contains`/`client` to filter, e.g. level "error" to skip chatty output, or one client\'s id when several are connected (entries carry `client` either way; the seq cursor is shared by all).',
     inputSchema: {
       since: z
         .number()
@@ -244,11 +289,15 @@ let TOOLS: {
         .int()
         .min(0)
         .max(30000)
-        .describe("If nothing matches newer than `since`, wait up to this many milliseconds for new output (max 30000)")
+        .describe(
+          "If nothing matches newer than `since`, wait up to this many milliseconds for new output (max 30000)",
+        )
         .optional(),
       level: z
         .string()
-        .describe('Only return entries with one of these levels, comma-separated (e.g. "error" or "error,warn")')
+        .describe(
+          'Only return entries with one of these levels, comma-separated (e.g. "error" or "error,warn")',
+        )
         .optional(),
       contains: z
         .string()
@@ -293,7 +342,10 @@ let TOOLS: {
       "Switch the on-screen stats overlay (fps, frame times, memory, drawn in a corner of the app window) and/or the dev-session badge (MUTED while the user input is muted, INSTALLING while a push installs; nothing on a plain connection, and no fps) on or off; pass `active`, `badge`, or both. With `client` it applies to that one client; without, to every connected client and to clients joining later. Use `active` when the human at a device should read the figures live, e.g. while reproducing a stutter on a phone; for your own measurements, get_stats reads the same numbers without changing the picture. Turn `badge` off before a measurement or a pixel comparison under a mute: the MUTED word is drawn over the frame and its rectangle joins the frame's repaint when it shows or goes. Returns the state now in force and the number of clients told; list_clients reports each client's `stats` and `badge`.",
     inputSchema: {
       active: z.boolean().optional().describe("true draws the stats overlay, false hides it"),
-      badge: z.boolean().optional().describe("true draws the dev-session badge (the default), false hides it"),
+      badge: z
+        .boolean()
+        .optional()
+        .describe("true draws the dev-session badge (the default), false hides it"),
       client: CLIENT_ARG,
     },
   },
@@ -311,7 +363,9 @@ let TOOLS: {
       depth: z
         .number()
         .int()
-        .describe("Levels of children to include below the root (default: unlimited; 0 = the root node only)")
+        .describe(
+          "Levels of children to include below the root (default: unlimited; 0 = the root node only)",
+        )
         .optional(),
       query: z
         .string()
@@ -331,7 +385,9 @@ let TOOLS: {
         .optional(),
       props: z
         .boolean()
-        .describe("Include each node's current off-default property values and, for transformed nodes, the painted quad")
+        .describe(
+          "Include each node's current off-default property values and, for transformed nodes, the painted quad",
+        )
         .optional(),
       client: CLIENT_ARG,
     },
@@ -345,7 +401,9 @@ let TOOLS: {
       nodeId: z
         .number()
         .int()
-        .describe("Id of the node to capture, from get_render_tree; prefer the smallest relevant node over the root"),
+        .describe(
+          "Id of the node to capture, from get_render_tree; prefer the smallest relevant node over the root",
+        ),
       x: z
         .number()
         .int()
@@ -384,7 +442,11 @@ let TOOLS: {
       "Inventory of a running app client's GPU resources: textures (id, size - width, height and the depth of a 3D or array texture - shape (2d, cube, 3d, 2d-array), format, byteLength - the texel storage at that format, mip chain, cube faces and volume slices included - whether a shader renders into it, and its declared sampler - filter/wrap/mipmap/anisotropy - the first thing to check when a map looks soft or aliased), vertex buffers (id, byteLength), and shader/pipeline targets (output textureId, kind, the bound `buffers` ids in layout order, topology, drawCount plus firstVertex/instanceCount when off their 0/1 defaults, slices and submissionMs on an entry the submission budget cut (the submissions its last render was issued as, and the longest one in ms - the entry's own GPU cost on a weak device), list on an entry drawing a draw list - an instance order over records the app writes (population, visible - what its view drew, also its instanceCount - rebuilds, and buildMs, the last rebuild's cull, sort and gather), depth, the declared buffer layouts (stepMode, arrayStride, attributes with offsets), bound sampler texture ids, current uniform values - the most recent writes, which the next frame or readback draws with - plus passes/issueMs/execMs, cumulative per-target render count, raster-thread issue time and GPU-side execution time in whole ms: when get_stats shows gpuPasses or gpuPassExecMs running hot, these attribute the cost to the specific target; and fullRenders/damageRenders/damagedPixels on every target and sub-target, cumulative renders in full, renders from damage rectangles - a culled draw list's write redrawing only the pixels its records covered before and after - and the pixels those rectangles covered: a sparse write that grows fullRenders is paying the whole target; forceFullRenders at the top level is true while set_force_full_renders makes every changed target render in full). Use it when the render tree is just a <texture> leaf and the interesting state lives behind it; follow up with get_texture or get_buffer to see contents. Pass `label` to keep only the resources created with exactly that debug label (the create's `label` option) - the stable way to find a target again after a reload, since ids change. In a draw target's entry list, uniforms wider than a vec4 (matrices) are elided to their length (\"[16]\") so a model's hundred entries stay readable; pass `draw` (an entry id from that list, with `label` to pin the target, since entry ids are per target) to get that one entry's params in full. `groups` sums the textures and buffers by exact label (textures, textureBytes, buffers, bufferBytes, bytes): a consumer that labels everything it creates (a tile layer's chunks under the layer's label, a model's parts) reads its footprint as one number before and after a residency change - what is allocated under the label, pooled idle targets included (get_stats app.poolHeld counts those).",
     inputSchema: {
       label: z.string().describe("Keep only resources whose create label equals this").optional(),
-      draw: z.number().int().describe("Draw entry id whose params are reported in full (pair with label)").optional(),
+      draw: z
+        .number()
+        .int()
+        .describe("Draw entry id whose params are reported in full (pair with label)")
+        .optional(),
       client: CLIENT_ARG,
     },
   },
@@ -394,7 +456,11 @@ let TOOLS: {
     description:
       "Switch the damage debug switch of a running app client. active=true makes every draw target and sub-target that has dirt render in full; active=false (the default) lets a write to a culled draw list (a 2d layer with culling) re-render only the rectangles its records covered before and after. Use it when a culled view shows stale pixels (a trail, a sprite drawn half old and half new): if they go away with it on, a damage rectangle is wrong - typically a vertex stage drawing past its material's declared cullMargin. get_gpu_resources tells the two renders apart per target (fullRenders, damageRenders, damagedPixels) and reports the switch itself as forceFullRenders. Applies from the next frame, outlives a reload (a test engine starts with it off), and costs a full pass per changed target, so switch it off again when done. Returns `{ active }` as the client now has it; a client runtime that predates the switch answers that it does not support the query.",
     inputSchema: {
-      active: z.boolean().describe("true renders every changed target in full, false renders damage rectangles again"),
+      active: z
+        .boolean()
+        .describe(
+          "true renders every changed target in full, false renders damage rectangles again",
+        ),
       client: CLIENT_ARG,
     },
   },
@@ -405,7 +471,11 @@ let TOOLS: {
       "Read back any GPU texture from a running app client as a PNG, by texture id (from get_gpu_resources, or the id returned by createImage/createShaderTexture/createPipelineTexture in app code). Works on sampled textures (atlases, data textures) and shader/pipeline render targets alike, without needing a frame: a render target reads as its current output, with any pending params, geometry or sampled-input changes resolved first. Pass x/y/width/height to crop, e.g. one tile of an atlas, and `scale` to magnify small content like a single tile or glyph. This tool always returns the PNG; for pixel assertions in a script, the dev server's control API answers /texture?id=<id>&format=raw with the RGBA8 bytes instead (agents/debugging.md).",
     inputSchema: {
       id: z.number().int().describe("Texture id, from get_gpu_resources"),
-      x: z.number().int().describe("Crop rect left edge in texture pixels (requires y, width, height)").optional(),
+      x: z
+        .number()
+        .int()
+        .describe("Crop rect left edge in texture pixels (requires y, width, height)")
+        .optional(),
       y: z.number().int().describe("Crop rect top edge in texture pixels").optional(),
       width: z.number().int().describe("Crop rect width in texture pixels").optional(),
       height: z.number().int().describe("Crop rect height in texture pixels").optional(),
@@ -431,7 +501,11 @@ let TOOLS: {
     inputSchema: {
       id: z.number().int().describe("Buffer id, from get_gpu_resources"),
       offset: z.number().int().describe("Byte offset to start reading at (default 0)").optional(),
-      length: z.number().int().describe("Number of values to read (default: the rest of the buffer, capped)").optional(),
+      length: z
+        .number()
+        .int()
+        .describe("Number of values to read (default: the rest of the buffer, capped)")
+        .optional(),
       as: z.enum(["f32", "u16", "u8"]).describe("How to decode the bytes (default f32)").optional(),
       client: CLIENT_ARG,
     },
@@ -450,13 +524,20 @@ let TOOLS: {
       "Call a debug command the running app registered via registerDebug from sol:dev, by name (from list_debug). `args` is passed to the command's function as its single argument, as the value itself - the bridge serializes it, so do not JSON-encode it yourself: a string goes bare (`arcana`, not `\"arcana\"`, which arrives as a string with literal quote characters), a number as a number, structured input as an object; omit it for none. The command's return value comes back JSON-serialized (undefined as null). Commands run on the app's JS thread - use them to query app state (positions, counters, internal flags) or trigger app behavior (toggle a mode, open a door) without touching its real input handling. An async command (one touching a database, the network or a peer) is awaited: the call returns what its promise fulfilled with, or fails with what it rejected with, or once max_ms pass with the promise pending, naming the work still in flight. Its promise settling is the end: call settle after it before reading what the command started and did not await.",
     inputSchema: {
       name: z.string().describe("Debug command name, from list_debug"),
-      args: z.any().describe("Argument passed to the command, as the value itself, not JSON text: a bare string (arcana, not \"arcana\"), a number, a boolean, or an object/array (default: none)").optional(),
+      args: z
+        .any()
+        .describe(
+          'Argument passed to the command, as the value itself, not JSON text: a bare string (arcana, not "arcana"), a number, a boolean, or an object/array (default: none)',
+        )
+        .optional(),
       max_ms: z
         .number()
         .int()
         .min(0)
         .max(30000)
-        .describe("How long to wait for an async command's promise to settle, in milliseconds of wall time (default 10000, max 30000)")
+        .describe(
+          "How long to wait for an async command's promise to settle, in milliseconds of wall time (default 10000, max 30000)",
+        )
         .optional(),
       client: CLIENT_ARG,
     },
@@ -465,21 +546,21 @@ let TOOLS: {
     name: "get_dialog",
     annotations: READ_ONLY,
     description:
-      "The file dialog state of the running app (flux:dialog): `pending`, the request waiting for an answer (its kind openFiles/saveFile/openDirectory and options: multiple, suggestedName, types, startIn) or null; `last`, the last request made with its `answer` (picked entries, cancelled, or failed); `queued`, how many answers wait for the next request; `availability`, whether this client's platform can show a native dialog: \"available\", \"unavailable\" (a call rejects with NotSupportedError) or \"unknown\" (not settled yet, or only a call can tell; the dialog is still shown). Read it to verify what the app asked for (the filters, the suggested name), then answer with answer_dialog.",
+      'The file dialog state of the running app (flux:dialog): `pending`, the request waiting for an answer (its kind openFiles/saveFile/openDirectory and options: multiple, suggestedName, types, startIn) or null; `last`, the last request made with its `answer` (picked entries, cancelled, or failed); `queued`, how many answers wait for the next request; `availability`, whether this client\'s platform can show a native dialog: "available", "unavailable" (a call rejects with NotSupportedError) or "unknown" (not settled yet, or only a call can tell; the dialog is still shown). Read it to verify what the app asked for (the filters, the suggested name), then answer with answer_dialog.',
     inputSchema: { client: CLIENT_ARG },
   },
   {
     name: "get_availability",
     annotations: READ_ONLY,
     description:
-      "The platform facts of the running app's engine (Flux.availability, what core's availability(name) reads): a map of link, dialog, share, clipboard-image, haptics, camera, microphone, audio, video-encode (whether the device has a video encoder `record` can open; the codec taken is `Recording.codec`), wake and notify to \"available\" (a call is expected to work), \"unavailable\" (a call rejects with NotSupportedError; the app should hide the feature) or \"unknown\" (a probe has not settled, or only a call can tell; the app should still offer the feature). Live, with the test host's overrides applied, so it may differ from list_clients' `availability`, which is the client's own platform at connect. A failed call corrects the fact: read it again after one.",
+      'The platform facts of the running app\'s engine (Flux.availability, what core\'s availability(name) reads): a map of link, dialog, share, clipboard-image, haptics, camera, microphone, audio, video-encode (whether the device has a video encoder `record` can open; the codec taken is `Recording.codec`), wake and notify to "available" (a call is expected to work), "unavailable" (a call rejects with NotSupportedError; the app should hide the feature) or "unknown" (a probe has not settled, or only a call can tell; the app should still offer the feature). Live, with the test host\'s overrides applied, so it may differ from list_clients\' `availability`, which is the client\'s own platform at connect. A failed call corrects the fact: read it again after one.',
     inputSchema: { client: CLIENT_ARG },
   },
   {
     name: "get_permission",
     annotations: READ_ONLY,
     description:
-      "What the user allows the running app's engine (Flux.permission, what core's permission(name) reads): a map of camera, microphone, exact-wake, notify and alarm to \"granted\" (an open is expected to stream), \"denied\" (the user refused; an open fails until they allow it in the system settings) or \"prompt\" (not answered yet; the OS asks at the next open). Live, with the test host's overrides applied, so it may differ from list_clients' `permission`, which is the client's own at connect. A denied open settles the state to denied: read it again after one.",
+      'What the user allows the running app\'s engine (Flux.permission, what core\'s permission(name) reads): a map of camera, microphone, exact-wake, notify and alarm to "granted" (an open is expected to stream), "denied" (the user refused; an open fails until they allow it in the system settings) or "prompt" (not answered yet; the OS asks at the next open). Live, with the test host\'s overrides applied, so it may differ from list_clients\' `permission`, which is the client\'s own at connect. A denied open settles the state to denied: read it again after one.',
     inputSchema: { client: CLIENT_ARG },
   },
   {
@@ -488,7 +569,10 @@ let TOOLS: {
     description:
       "Answer the app's file dialog in place of a user clicking it: `files` (paths in the client's own file system, for openFiles or saveFile), `directory` (a path, for openDirectory) or `cancel: true`. A request waiting for an answer takes it at once (`answered: true`); otherwise the answer is queued for the next request the app makes (`queued: true`), so queue it BEFORE triggering the flow that opens the dialog: on a visible client an unanswered request shows the native dialog, which nothing can dismiss remotely, and only the user can finish it. Under the test host no dialog is ever shown. The app gets flux:fs handles on the paths, exactly as from a real pick; a cancel resolves its call with an empty list or null.",
     inputSchema: {
-      files: z.array(z.string()).describe("Paths to answer an openFiles (any number) or saveFile (the first) request with").optional(),
+      files: z
+        .array(z.string())
+        .describe("Paths to answer an openFiles (any number) or saveFile (the first) request with")
+        .optional(),
       directory: z.string().describe("Path to answer an openDirectory request with").optional(),
       cancel: z.boolean().describe("true to answer as a cancel").optional(),
       client: CLIENT_ARG,
@@ -500,7 +584,11 @@ let TOOLS: {
     description:
       "Deliver a link to the running app, the way a custom-scheme link routed by the OS arrives: the raw string reaches the app's onLink handlers (a router opens the screen it names; an app without a router handles it itself). Use it to open a screen directly instead of tapping through the tree - `/settings/theme` or `myapp://settings/theme`, whichever the app documents. Returns delivered: false when nothing in the app listens, in which case the link was dropped. Follow with get_location or get_snapshot to see where the app landed.",
     inputSchema: {
-      link: z.string().describe("The link, raw: a path like /settings/theme, or a full scheme link like myapp://settings/theme"),
+      link: z
+        .string()
+        .describe(
+          "The link, raw: a path like /settings/theme, or a full scheme link like myapp://settings/theme",
+        ),
       client: CLIENT_ARG,
     },
   },
@@ -510,8 +598,15 @@ let TOOLS: {
     description:
       "Deliver a wake to the running app, the way the OS pokes an app while its window runs (an Android broadcast to the app's receiver): the app's background entry (solidrt.background) runs in a JavaScript engine of its own, and the running app gets a `wake` event `{ reason, data }` on sol:events, a notification that it can refresh what the background entry stored. Returns delivered (the client took the wake) and background (a background entry runs for it; false under sol run, which does not push the background entry). Read get_logs for the background entry's output.",
     inputSchema: {
-      reason: z.string().describe("Why the app wakes, as its handler reads `reason`: an intent action on Android, any name here"),
-      data: z.record(z.string(), z.string()).optional().describe("String extras, as the handler reads `data`"),
+      reason: z
+        .string()
+        .describe(
+          "Why the app wakes, as its handler reads `reason`: an intent action on Android, any name here",
+        ),
+      data: z
+        .record(z.string(), z.string())
+        .optional()
+        .describe("String extras, as the handler reads `data`"),
       client: CLIENT_ARG,
     },
   },
@@ -519,14 +614,14 @@ let TOOLS: {
     name: "get_requested_links",
     annotations: READ_ONLY,
     description:
-      "Read the links the running app asked to open with openLink (a store page, a website, a mailto:), oldest first, the last 64: `links`, the ones the platform refused included. The client opens each link for real and records it too, so after tapping a \"Rate app\" or \"Send feedback\" button this says which link it tried. Under the test host the links are only recorded, never opened. The opposite direction of send_link, which delivers a link into the app.",
+      'Read the links the running app asked to open with openLink (a store page, a website, a mailto:), oldest first, the last 64: `links`, the ones the platform refused included. The client opens each link for real and records it too, so after tapping a "Rate app" or "Send feedback" button this says which link it tried. Under the test host the links are only recorded, never opened. The opposite direction of send_link, which delivers a link into the app.',
     inputSchema: { client: CLIENT_ARG },
   },
   {
     name: "get_requested_shares",
     annotations: READ_ONLY,
     description:
-      "Read the shares the running app asked for with navigator.share, oldest first, the last 64: `shares`, each `{ title, text, url, files: [{ path, name }] }` as the app passed it (an unset field null). On a visible client each share shows the platform's share sheet, which nothing can close remotely: only the user can pick a target or dismiss it, and the app's call waits until then. Under the test host the shares are only recorded and the call resolves at once. Read it after tapping a Share button to see what the app handed out.",
+      "Read the shares the running app asked for with navigator.share, oldest first, the last 64: `shares`, each `{ title, text, url, files: [{ path, name, type }] }` as the app passed it (an unset field null; a file's path is where the sheet reads it, the file written for a File that has none). On a visible client each share shows the platform's share sheet, which nothing can close remotely: only the user can pick a target or dismiss it, and the app's call waits until then. Under the test host the shares are only recorded and the call resolves at once. Read it after tapping a Share button to see what the app handed out.",
     inputSchema: { client: CLIENT_ARG },
   },
   {
@@ -568,7 +663,11 @@ let TOOLS: {
     description:
       "Switch the app entry: bundle the given .tsx/.jsx source file and push it to every connected client, replacing whatever is running; later reload calls rebuild this entry. A server started for a project (list_clients: mode 'project') only loads files inside that project; one started for a single file (mode 'file') loads any file. Returns the entry now served and the number of clients loaded, or a build error if the source failed to compile.",
     inputSchema: {
-      entry: z.string().describe("App entry source file to load (relative paths resolve against the bridge's working directory, normally the project root)"),
+      entry: z
+        .string()
+        .describe(
+          "App entry source file to load (relative paths resolve against the bridge's working directory, normally the project root)",
+        ),
     },
   },
   {
@@ -637,18 +736,22 @@ let TOOLS: {
     name: "settle",
     annotations: READ_ONLY,
     description:
-      "Wait until a running app client is at rest, in place of a sleep: nothing the app started is still in flight (a fetch, a file or body read, a query, an isolate call), no timer is due, and no frame is demanded (no running transition, no pending tree write). Call it after send_input, call_debug, send_link or reload and before reading the tree or taking a snapshot, so the read sees the finished state. Returns `settled` (true when the app came to rest within max_ms) and `waitedMs`; when false, what is left: `demand` (why frames are still wanted: \"onFrame\", \"a transition on view labelled ...\", \"a playing video\", \"requestAnimationFrame\", ...), `inFlight` (a count per kind of work, e.g. {fetch: 1}), `timerDue` and `idleDue`. An app that animates on its own (a game loop, a looping animation, a video) never settles: that is the answer, not an error - freeze it with set_time_scale 0 and step_frames instead, or, when something loads behind the animation (a spinner over a model load), pass frames: false to wait for the app's work alone: nothing in flight, and a frame after the last of it in which nothing more started. What stands is not waited for: servers, open sockets, timers not yet due. With max_ms 0 it reads the state without waiting.",
+      'Wait until a running app client is at rest, in place of a sleep: nothing the app started is still in flight (a fetch, a file or body read, a query, an isolate call), no timer is due, and no frame is demanded (no running transition, no pending tree write). Call it after send_input, call_debug, send_link or reload and before reading the tree or taking a snapshot, so the read sees the finished state. Returns `settled` (true when the app came to rest within max_ms) and `waitedMs`; when false, what is left: `demand` (why frames are still wanted: "onFrame", "a transition on view labelled ...", "a playing video", "requestAnimationFrame", ...), `inFlight` (a count per kind of work, e.g. {fetch: 1}), `timerDue` and `idleDue`. An app that animates on its own (a game loop, a looping animation, a video) never settles: that is the answer, not an error - freeze it with set_time_scale 0 and step_frames instead, or, when something loads behind the animation (a spinner over a model load), pass frames: false to wait for the app\'s work alone: nothing in flight, and a frame after the last of it in which nothing more started. What stands is not waited for: servers, open sockets, timers not yet due. With max_ms 0 it reads the state without waiting.',
     inputSchema: {
       max_ms: z
         .number()
         .int()
         .min(0)
         .max(30000)
-        .describe("How long to wait for rest, in milliseconds of wall time (default 5000, max 30000)")
+        .describe(
+          "How long to wait for rest, in milliseconds of wall time (default 5000, max 30000)",
+        )
         .optional(),
       frames: z
         .boolean()
-        .describe("false: wait for the app's work alone (loads, fetches, decodes), not for its frames to stop; for an app that animates while something loads (default true)")
+        .describe(
+          "false: wait for the app's work alone (loads, fetches, decodes), not for its frames to stop; for an app that animates while something loads (default true)",
+        )
         .optional(),
       client: CLIENT_ARG,
     },
@@ -674,7 +777,9 @@ function clientParam(args: any): string {
 // trip. Returns the error message, or undefined when the rect is well-formed.
 function partialCrop(tool: string, args: any): string | undefined {
   let given = ["x", "y", "width", "height"].filter((k) => typeof args?.[k] === "number").length
-  return given === 0 || given === 4 ? undefined : `${tool}: a crop needs all four of x, y, width, height`
+  return given === 0 || given === 4
+    ? undefined
+    : `${tool}: a crop needs all four of x, y, width, height`
 }
 
 async function callTool(name: string, args: any): Promise<ControlResult> {
@@ -703,7 +808,11 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       let params = new URLSearchParams()
       if (typeof args?.active === "boolean") params.set("active", String(args.active))
       if (typeof args?.badge === "boolean") params.set("badge", String(args.badge))
-      if (params.size === 0) return { ok: false, message: "set_stats_overlay requires active: true|false, badge: true|false, or both" }
+      if (params.size === 0)
+        return {
+          ok: false,
+          message: "set_stats_overlay requires active: true|false, badge: true|false, or both",
+        }
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/stats?${params.toString()}`, "POST")
     }
@@ -724,7 +833,8 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
     case "reload":
       return control("/reload", "POST")
     case "load": {
-      if (typeof args?.entry !== "string" || !args.entry) return { ok: false, message: "load requires an entry path" }
+      if (typeof args?.entry !== "string" || !args.entry)
+        return { ok: false, message: "load requires an entry path" }
       // Resolved here, against the bridge's cwd: the server would resolve
       // against the project root (or the served file's directory), which
       // the agent may not be sitting in.
@@ -749,7 +859,8 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       return { ...result, body: { ok: true, watchPaused } }
     }
     case "get_snapshot": {
-      if (typeof args?.nodeId !== "number") return { ok: false, message: "get_snapshot requires a numeric nodeId" }
+      if (typeof args?.nodeId !== "number")
+        return { ok: false, message: "get_snapshot requires a numeric nodeId" }
       let crop = partialCrop("get_snapshot", args)
       if (crop) return { ok: false, message: crop }
       let params = new URLSearchParams({ node: String(args.nodeId) })
@@ -769,13 +880,19 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       return control(`/clock?${params.toString()}`, "POST")
     }
     case "step_frames": {
-      if (typeof args?.n !== "number" || !(args.n >= 1)) return { ok: false, message: "step_frames requires n >= 1" }
+      if (typeof args?.n !== "number" || !(args.n >= 1))
+        return { ok: false, message: "step_frames requires n >= 1" }
       let params = new URLSearchParams({ step: String(args.n) })
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/clock?${params.toString()}`, "POST")
     }
     case "set_window_size": {
-      if (typeof args?.width !== "number" || !(args.width >= 1) || typeof args?.height !== "number" || !(args.height >= 1)) {
+      if (
+        typeof args?.width !== "number" ||
+        !(args.width >= 1) ||
+        typeof args?.height !== "number" ||
+        !(args.height >= 1)
+      ) {
         return { ok: false, message: "set_window_size requires width >= 1 and height >= 1" }
       }
       let params = new URLSearchParams({ width: String(args.width), height: String(args.height) })
@@ -804,7 +921,8 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       return control(`/gpu${qs ? `?${qs}` : ""}`)
     }
     case "set_force_full_renders": {
-      if (typeof args?.active !== "boolean") return { ok: false, message: "set_force_full_renders requires active: true|false" }
+      if (typeof args?.active !== "boolean")
+        return { ok: false, message: "set_force_full_renders requires active: true|false" }
       let params = new URLSearchParams({ active: String(args.active) })
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/force-full-renders?${params.toString()}`, "POST")
@@ -812,13 +930,15 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
     case "list_debug":
       return control(`/debug${clientParam(args)}`)
     case "send_link": {
-      if (typeof args?.link !== "string" || !args.link) return { ok: false, message: "send_link requires a link" }
+      if (typeof args?.link !== "string" || !args.link)
+        return { ok: false, message: "send_link requires a link" }
       let params = new URLSearchParams({ link: args.link })
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/link?${params.toString()}`, "POST")
     }
     case "send_wake": {
-      if (typeof args?.reason !== "string" || !args.reason) return { ok: false, message: "send_wake requires a reason" }
+      if (typeof args?.reason !== "string" || !args.reason)
+        return { ok: false, message: "send_wake requires a reason" }
       let params = new URLSearchParams()
       if (args.data && typeof args.data === "object") {
         // "reason" and "client" are the endpoint's own parameters.
@@ -857,14 +977,16 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       return control(`/dialog${clientParam(args)}`, "POST", answer)
     }
     case "call_debug": {
-      if (typeof args?.name !== "string") return { ok: false, message: "call_debug requires a command name" }
+      if (typeof args?.name !== "string")
+        return { ok: false, message: "call_debug requires a command name" }
       let params = new URLSearchParams({ name: args.name })
       if (typeof args?.max_ms === "number") params.set("max", String(args.max_ms))
       if (typeof args?.client === "number") params.set("client", String(args.client))
       return control(`/debug?${params.toString()}`, "POST", args?.args)
     }
     case "get_texture": {
-      if (typeof args?.id !== "number") return { ok: false, message: "get_texture requires a numeric id" }
+      if (typeof args?.id !== "number")
+        return { ok: false, message: "get_texture requires a numeric id" }
       let crop = partialCrop("get_texture", args)
       if (crop) return { ok: false, message: crop }
       let params = new URLSearchParams({ id: String(args.id) })
@@ -875,7 +997,8 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
       return control(`/texture?${params.toString()}`)
     }
     case "get_buffer": {
-      if (typeof args?.id !== "number") return { ok: false, message: "get_buffer requires a numeric id" }
+      if (typeof args?.id !== "number")
+        return { ok: false, message: "get_buffer requires a numeric id" }
       let params = new URLSearchParams({ id: String(args.id) })
       if (typeof args?.offset === "number") params.set("offset", String(args.offset))
       if (typeof args?.length === "number") params.set("length", String(args.length))
@@ -894,7 +1017,8 @@ async function toContent(name: string, result: ControlResult, args?: any): Promi
   if (result.note) content.push({ type: "text", text: result.note })
   // The bridge never asks for format=raw, so the reply carries the PNG; a
   // reply without one is left as JSON rather than passed off as an image.
-  let image = name === "get_snapshot" || name === "get_texture" ? (result.body as ImageResponse) : null
+  let image =
+    name === "get_snapshot" || name === "get_texture" ? (result.body as ImageResponse) : null
   if (image?.pngBase64) {
     let { pngBase64, width, height } = image
     let label = name === "get_snapshot" ? "Captured node snapshot" : "Texture contents"
@@ -909,7 +1033,10 @@ async function toContent(name: string, result: ControlResult, args?: any): Promi
         await Bun.write(path, Buffer.from(pngBase64, "base64"))
         text += `, saved to ${path}`
       } catch (e) {
-        return { content: [{ type: "text", text: `Captured, but saving to ${path} failed: ${e}` }], isError: true }
+        return {
+          content: [{ type: "text", text: `Captured, but saving to ${path} failed: ${e}` }],
+          isError: true,
+        }
       }
     }
     content.push({ type: "image", data: pngBase64, mimeType: "image/png" }, { type: "text", text })
@@ -919,7 +1046,10 @@ async function toContent(name: string, result: ControlResult, args?: any): Promi
   // rather than as a page of base64.
   let clipboard = name === "get_clipboard" ? (result.body as ClipboardResponse).clipboard : null
   if (clipboard && "base64" in clipboard && clipboard.type === "image/png") {
-    content.push({ type: "image", data: clipboard.base64, mimeType: "image/png" }, { type: "text", text: `Clipboard image: image/png, ${clipboard.byteLength} bytes` })
+    content.push(
+      { type: "image", data: clipboard.base64, mimeType: "image/png" },
+      { type: "text", text: `Clipboard image: image/png, ${clipboard.byteLength} bytes` },
+    )
     return { content }
   }
   content.push({ type: "text", text: JSON.stringify(result.body, null, 2) })

@@ -306,6 +306,28 @@ test("the event constructors read their init dictionaries", () => {
   ]).toEqual([1, "ws://h", "7", null, []])
   let empty = new MessageEvent("message")
   expect([empty.data, empty.origin, empty.lastEventId]).toEqual([null, "", ""])
+  expect(Object.isFrozen(empty.ports)).toBe(true)
+  expect(empty.ports).toBe(empty.ports)
+  // flux has no window or MessagePort: an app's own source and ports are
+  // kept as given, the ports frozen.
+  let source = { name: "a source" }
+  let port = { name: "a port" }
+  let given = new MessageEvent("message", {
+    source: source as unknown as null,
+    ports: [port] as unknown as never[],
+  })
+  expect(given.source).toBe(source)
+  expect(given.ports).toEqual([port])
+  expect(Object.isFrozen(given.ports)).toBe(true)
+
+  // The legacy codes, on the class and on an instance.
+  expect([
+    DOMException.INDEX_SIZE_ERR,
+    DOMException.ABORT_ERR,
+    DOMException.DATA_CLONE_ERR,
+  ]).toEqual([1, 20, 25])
+  let abort = new DOMException("m", "AbortError")
+  expect([abort.code, abort.ABORT_ERR, abort.TIMEOUT_ERR]).toEqual([20, 20, 23])
 
   let close = new CloseEvent("close", { code: 1000, reason: "done", wasClean: true })
   expect([close.code, close.reason, close.wasClean]).toEqual([1000, "done", true])

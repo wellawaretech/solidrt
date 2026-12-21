@@ -16,7 +16,34 @@
 
 import { test as register, expect } from "flux:test"
 import * as gui from "flux:test/gui"
-import { camera as installCamera, capture, clipboard as readClipboard, debug, dialog as answerDialog, frame as stepFrame, frameRate, inputPlan, inputStep, link, requestedHaptics, requestedLinks, requestedShares, microphone as installMicrophone, painted as paintFrame, setAvailability as putAvailability, setClipboard as putClipboard, setPermission as putPermission, setFrameRate, setWindow, settle, stats as queryStats, time, until as untilHolds, windowPixels as readWindow, windowReady } from "sol:test"
+import {
+  camera as installCamera,
+  capture,
+  clipboard as readClipboard,
+  debug,
+  dialog as answerDialog,
+  frame as stepFrame,
+  frameRate,
+  inputPlan,
+  inputStep,
+  link,
+  requestedHaptics,
+  requestedLinks,
+  requestedShares,
+  microphone as installMicrophone,
+  painted as paintFrame,
+  setAvailability as putAvailability,
+  setClipboard as putClipboard,
+  setPermission as putPermission,
+  setFrameRate,
+  setWindow,
+  settle,
+  stats as queryStats,
+  time,
+  until as untilHolds,
+  windowPixels as readWindow,
+  windowReady,
+} from "sol:test"
 import { createElement, insert, render, shownError } from "@solidrt/core"
 import type { Availability, PermissionState, TouchMetrics } from "@solidrt/core"
 import { setPlatformTouch, setPointsPerMm } from "@solidrt/core/internal"
@@ -149,7 +176,9 @@ export interface Pixels {
 export type RefLocator = Locator & ((node: { id: number }) => void)
 
 /** One event in the control API's `/input` shape. */
-export type InputEvent = Record<string, unknown> & { type: "pointer" | "key" | "wheel" | "text" | "gamepad" | "back" }
+export type InputEvent = Record<string, unknown> & {
+  type: "pointer" | "key" | "wheel" | "text" | "gamepad" | "back"
+}
 
 export interface PointerOptions {
   /** "mouse" (the default) or "touch". */
@@ -182,16 +211,19 @@ export interface MicrophoneClip {
  * `{ path, name }` names one as a picker would), a directory, or a cancel.
  */
 export type DialogAnswer =
-  | { files: (string | { path: string; name?: string })[] }
-  | { directory: string }
-  | { cancel: true }
+  { files: (string | { path: string; name?: string })[] } | { directory: string } | { cancel: true }
 
-/** A share the app asked for (`navigator.share`), as it passed it. */
+/**
+ * A share the app asked for (`navigator.share`), as it passed it. Each
+ * file is where the sheet reads it (a File's own file, or the file written
+ * for a File with none; "" when a refused share wrote none), its name and
+ * its MIME type ("" when it has none).
+ */
 export type RequestedShare = {
   title: string | null
   text: string | null
   url: string | null
-  files: { path: string; name: string }[]
+  files: { path: string; name: string; type: string }[]
 }
 
 /**
@@ -211,12 +243,23 @@ export type RequestedHaptic = {
  * text, or an image as its MIME type and its encoded bytes. `image/bmp`
  * is what a Windows bitmap reads as; the app's `read()` gets it as PNG.
  */
-export type ClipboardContent = { text: string } | { type: "image/png" | "image/bmp"; data: Uint8Array }
+export type ClipboardContent =
+  { text: string } | { type: "image/png" | "image/bmp"; data: Uint8Array }
 
 /** A file dialog request the app made: which function, with which options. */
 export type DialogRequest =
-  | { kind: "openFiles"; multiple: boolean; types: { description: string; extensions: string[] }[]; startIn: string | null }
-  | { kind: "saveFile"; suggestedName: string | null; types: { description: string; extensions: string[] }[]; startIn: string | null }
+  | {
+      kind: "openFiles"
+      multiple: boolean
+      types: { description: string; extensions: string[] }[]
+      startIn: string | null
+    }
+  | {
+      kind: "saveFile"
+      suggestedName: string | null
+      types: { description: string; extensions: string[] }[]
+      startIn: string | null
+    }
   | { kind: "openDirectory"; startIn: string | null }
 
 /** The app under test, as a test's function receives it. */
@@ -277,14 +320,14 @@ export interface TestApp {
   /**
    * The shares the app asked for (`navigator.share`), oldest first, the
    * last 64, each as the app passed it: `title`, `text` and `url` (null
-   * when unset) and the `files`' `{ path, name }`. Under test no sheet
+   * when unset) and the `files`' `{ path, name, type }`. Under test no sheet
    * shows: each share is recorded and the app's call resolves at once, so
    * a test asserts what a Share button hands out.
    *
    * @example
    * await app.input([{ type: "pointer", action: "tap", x: 100, y: 40 }])
    * await app.settle()
-   * expect(app.requestedShares()).toEqual([{ title: null, text: "My board", url: null, files: [{ path: "share/board.png", name: "board.png" }] }])
+   * expect(app.requestedShares()).toMatchObject([{ title: null, text: "My board", url: null, files: [{ name: "board.png", type: "image/png" }] }])
    */
   requestedShares(): RequestedShare[]
   /**
@@ -575,9 +618,16 @@ export interface TestApp {
    * A drag from one node's center (or point) to another's: down, one move
    * per frame along the line over `durationMs` (default 300), up.
    */
-  drag(from: Locator | Point, to: Locator | Point, options?: PointerOptions & { durationMs?: number }): Promise<void>
+  drag(
+    from: Locator | Point,
+    to: Locator | Point,
+    options?: PointerOptions & { durationMs?: number },
+  ): Promise<void>
   /** A key pressed and released a frame (and `holdMs`) later, by its W3C key name ("Enter", "a"). */
-  key(key: string, options?: { holdMs?: number; shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean }): Promise<void>
+  key(
+    key: string,
+    options?: { holdMs?: number; shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean },
+  ): Promise<void>
   /** Text as an input method commits it, to the focused node. */
   type(text: string): Promise<void>
   /**
@@ -630,7 +680,9 @@ export interface TestOptions {
 // -- Locators --
 
 function describeQuery(query: Query): string {
-  let parts = Object.entries(query).map(([name, value]) => `${name}: ${value instanceof RegExp ? value : JSON.stringify(value)}`)
+  let parts = Object.entries(query).map(
+    ([name, value]) => `${name}: ${value instanceof RegExp ? value : JSON.stringify(value)}`,
+  )
   return `{ ${parts.join(", ")} }`
 }
 
@@ -650,16 +702,28 @@ function holds(value: string | RegExp | undefined, actual: string | undefined): 
 
 // The records the query matches under `root` (null: the whole app).
 function search(root: number | null, query: Query): NodeRecord[] {
-  if (query === null || typeof query !== "object") throw new TypeError("find: the query must be an object, like { text: \"Save\" }")
+  if (query === null || typeof query !== "object")
+    throw new TypeError('find: the query must be an object, like { text: "Save" }')
   let names = Object.keys(query)
-  let unknown = names.find(name => name !== "text" && name !== "label" && name !== "kind")
-  if (unknown !== undefined) throw new TypeError(`find: unknown query field "${unknown}"; a node is named by text, label or kind`)
-  if (names.length === 0) throw new TypeError("find: the query names nothing; give it a text, a label or a kind")
-  let found = gui.find(root, { kind: query.kind, text: field(query.text), label: field(query.label) }, FIND_LIMIT)
+  let unknown = names.find((name) => name !== "text" && name !== "label" && name !== "kind")
+  if (unknown !== undefined)
+    throw new TypeError(
+      `find: unknown query field "${unknown}"; a node is named by text, label or kind`,
+    )
+  if (names.length === 0)
+    throw new TypeError("find: the query names nothing; give it a text, a label or a kind")
+  let found = gui.find(
+    root,
+    { kind: query.kind, text: field(query.text), label: field(query.label) },
+    FIND_LIMIT,
+  )
   if (found === null) return []
   let records = JSON.parse(found) as NodeRecord[]
-  if (records.length === FIND_LIMIT) throw new Error(`find: ${describeQuery(query)} matches ${FIND_LIMIT} nodes or more; name fewer`)
-  return records.filter(record => holds(query.text, record.text) && holds(query.label, record.label))
+  if (records.length === FIND_LIMIT)
+    throw new Error(`find: ${describeQuery(query)} matches ${FIND_LIMIT} nodes or more; name fewer`)
+  return records.filter(
+    (record) => holds(query.text, record.text) && holds(query.label, record.label),
+  )
 }
 
 // What a failed find says was there instead: the texts and labels in scope.
@@ -668,9 +732,11 @@ function foundInstead(root: number | null): string {
   let labels = gui.find(root, { label: true }, FOUND_INSTEAD_MAX)
   let parts: string[] = []
   let list = (json: string | null, pick: (record: NodeRecord) => string | undefined) =>
-    (json === null ? [] : (JSON.parse(json) as NodeRecord[])).map(record => JSON.stringify(pick(record))).join(", ")
-  let shown = list(texts, record => record.text)
-  let named = list(labels, record => record.label)
+    (json === null ? [] : (JSON.parse(json) as NodeRecord[]))
+      .map((record) => JSON.stringify(pick(record)))
+      .join(", ")
+  let shown = list(texts, (record) => record.text)
+  let named = list(labels, (record) => record.label)
   if (shown !== "") parts.push(`texts there: ${shown}`)
   if (named !== "") parts.push(`labels there: ${named}`)
   return parts.length === 0 ? "nothing with a text or a label is there" : parts.join("; ")
@@ -679,12 +745,18 @@ function foundInstead(root: number | null): string {
 // A locator over `resolve`, which answers the ids it names right now.
 // `what` says how it names them, for messages; `scope` is where a failed
 // find looks for what was there instead.
-function locatorFields(resolve: () => number[], what: string, scope: () => number | null): PropertyDescriptorMap {
+function locatorFields(
+  resolve: () => number[],
+  what: string,
+  scope: () => number | null,
+): PropertyDescriptorMap {
   let one = (): number => {
     let ids = resolve()
     if (ids.length === 1) return ids[0]!
     if (ids.length === 0) throw new Error(`No node matches ${what}; ${foundInstead(scope())}`)
-    throw new Error(`${ids.length} nodes match ${what}; a locator names one node (findAll returns them all)`)
+    throw new Error(
+      `${ids.length} nodes match ${what}; a locator names one node (findAll returns them all)`,
+    )
   }
   let record = (): NodeRecord => {
     let id = one()
@@ -694,7 +766,12 @@ function locatorFields(resolve: () => number[], what: string, scope: () => numbe
   }
   return {
     find: { value: (query: Query) => findIn(() => one(), query) },
-    findAll: { value: (query: Query) => search(one(), query).map(found => fixed(found.id, `${describeQuery(query)} (${describeNode(found)})`)) },
+    findAll: {
+      value: (query: Query) =>
+        search(one(), query).map((found) =>
+          fixed(found.id, `${describeQuery(query)} (${describeNode(found)})`),
+        ),
+    },
     exists: { get: () => resolve().length === 1 },
     visible: {
       get: () => {
@@ -723,7 +800,10 @@ function locatorFields(resolve: () => number[], what: string, scope: () => numbe
     pixel: {
       value: (x: number, y: number) => {
         let { width, height } = record()
-        if (!(x >= 0 && x < width && y >= 0 && y < height)) throw new RangeError(`pixel: ${x}, ${y} is outside ${what}, which is ${width} x ${height}`)
+        if (!(x >= 0 && x < width && y >= 0 && y < height))
+          throw new RangeError(
+            `pixel: ${x}, ${y} is outside ${what}, which is ${width} x ${height}`,
+          )
         let image = capture(one())
         let column = Math.min(image.width - 1, Math.floor((x * image.width) / width))
         let row = Math.min(image.height - 1, Math.floor((y * image.height) / height))
@@ -740,14 +820,18 @@ function locator(resolve: () => number[], what: string, scope: () => number | nu
 
 // A locator for one node by id, which stays that node: gone once it is.
 function fixed(id: number, what: string): Locator {
-  return locator(() => (gui.node(id, 0) === null ? [] : [id]), what, () => null)
+  return locator(
+    () => (gui.node(id, 0) === null ? [] : [id]),
+    what,
+    () => null,
+  )
 }
 
 // A locator for what `query` names under `root` (null: the whole app).
 function findIn(root: () => number | null, query: Query): Locator {
   // Checked now, so a malformed query fails where it is written.
   search(null, query)
-  return locator(() => search(root(), query).map(found => found.id), describeQuery(query), root)
+  return locator(() => search(root(), query).map((found) => found.id), describeQuery(query), root)
 }
 
 // -- Input --
@@ -762,17 +846,25 @@ function pointOf(target: Locator | Point, verb: string): Point {
   if (!isLocator(target)) return target
   let record = target.record
   let at = { x: record.x + record.width / 2, y: record.y + record.height / 2 }
-  if (!gui.visible(record.id)) throw new Error(`${verb}: ${describeNode(record)} is not visible (its painted box is ${record.width} x ${record.height} at ${record.x}, ${record.y})`)
+  if (!gui.visible(record.id))
+    throw new Error(
+      `${verb}: ${describeNode(record)} is not visible (its painted box is ${record.width} x ${record.height} at ${record.x}, ${record.y})`,
+    )
   let hit = gui.hit(at.x, at.y)
   let landed = hit[hit.length - 1]
   let own = gui.path(record.id) ?? []
   // Reaching the node, something inside it, or the container it sits in
   // (a node that takes no pointer events itself) is reaching it.
-  if (landed === undefined) throw new Error(`${verb}: nothing takes a pointer at ${at.x}, ${at.y}, the center of ${describeNode(record)}`)
+  if (landed === undefined)
+    throw new Error(
+      `${verb}: nothing takes a pointer at ${at.x}, ${at.y}, the center of ${describeNode(record)}`,
+    )
   if (!hit.includes(record.id) && !own.includes(landed)) {
     let cover = gui.node(landed, 0)
     let there = cover === null ? `node #${landed}` : describeNode(JSON.parse(cover) as NodeRecord)
-    throw new Error(`${verb}: ${describeNode(record)} is covered at its center (${at.x}, ${at.y}) by ${there}`)
+    throw new Error(
+      `${verb}: ${describeNode(record)} is covered at its center (${at.x}, ${at.y}) by ${there}`,
+    )
   }
   return at
 }
@@ -788,7 +880,8 @@ let mounted = false
 // Renders `ui` in a window (its own, unless it is one) and waits for the
 // first frame; returns the window's id. `verb` names the caller in errors.
 async function mountUi(ui: () => unknown, verb: string): Promise<number> {
-  if (typeof ui !== "function") throw new TypeError(`${verb}: pass a function that returns the UI, like () => <Counter />`)
+  if (typeof ui !== "function")
+    throw new TypeError(`${verb}: pass a function that returns the UI, like () => <Counter />`)
   if (mounted) throw new Error(`${verb}: this test already mounted its app; a test is one app`)
   mounted = true
   let root = 0
@@ -816,22 +909,31 @@ let app: TestApp = {
   async mountFails(ui) {
     await mountUi(ui, "mountFails")
     let error = shownError()
-    if (error === undefined) throw new Error("mountFails: the app mounted without an error; the error window is not up")
+    if (error === undefined)
+      throw new Error("mountFails: the app mounted without an error; the error window is not up")
     return error instanceof Error ? error : new Error(String(error))
   },
   async load(entry) {
-    if (typeof entry !== "function") throw new TypeError("load: pass a function that imports the entry, like () => import(\"../src/index.tsx\")")
+    if (typeof entry !== "function")
+      throw new TypeError(
+        'load: pass a function that imports the entry, like () => import("../src/index.tsx")',
+      )
     if (mounted) throw new Error("load: this test already mounted its app; a test is one app")
     mounted = true
     await entry()
     await windowReady()
     let windows = search(null, { kind: "window" })
-    if (windows.length === 0) throw new Error("load: the entry rendered no window; its top level has to call render()")
+    if (windows.length === 0)
+      throw new Error("load: the entry rendered no window; its top level has to call render()")
     return fixed(windows[0]!.id, "the app's window")
   },
   async link(target) {
-    if (typeof target !== "string" || target === "") throw new TypeError("link: pass the link as a non-empty string")
-    if (!link(target)) throw new Error(`link: the app does not listen for links (no onLink handler), so ${JSON.stringify(target)} went nowhere`)
+    if (typeof target !== "string" || target === "")
+      throw new TypeError("link: pass the link as a non-empty string")
+    if (!link(target))
+      throw new Error(
+        `link: the app does not listen for links (no onLink handler), so ${JSON.stringify(target)} went nowhere`,
+      )
     await app.frame()
   },
   requestedLinks: () => requestedLinks(),
@@ -840,92 +942,143 @@ let app: TestApp = {
   clipboard: () => readClipboard() as ClipboardContent | null,
   setClipboard(content) {
     if (content === null) return putClipboard(null)
-    if (typeof content !== "object") throw new TypeError("setClipboard: pass { text }, { type, data } or null")
+    if (typeof content !== "object")
+      throw new TypeError("setClipboard: pass { text }, { type, data } or null")
     if ("text" in content) {
-      if (typeof content.text !== "string") throw new TypeError("setClipboard: text must be a string")
+      if (typeof content.text !== "string")
+        throw new TypeError("setClipboard: text must be a string")
       return putClipboard({ text: content.text })
     }
     let { type, data } = content as { type: unknown; data: unknown }
-    if (type !== "image/png" && type !== "image/bmp") throw new TypeError(`setClipboard: an image's type is "image/png" or "image/bmp", got ${JSON.stringify(type)}`)
-    if (!(data instanceof Uint8Array)) throw new TypeError("setClipboard: an image's data must be a Uint8Array of its encoded bytes")
+    if (type !== "image/png" && type !== "image/bmp")
+      throw new TypeError(
+        `setClipboard: an image's type is "image/png" or "image/bmp", got ${JSON.stringify(type)}`,
+      )
+    if (!(data instanceof Uint8Array))
+      throw new TypeError("setClipboard: an image's data must be a Uint8Array of its encoded bytes")
     putClipboard({ type, data })
   },
   setAvailability(name, state) {
     if (state !== "available" && state !== "unavailable" && state !== "unknown") {
-      throw new TypeError(`setAvailability: the state is "available", "unavailable" or "unknown", got ${JSON.stringify(state)}`)
+      throw new TypeError(
+        `setAvailability: the state is "available", "unavailable" or "unknown", got ${JSON.stringify(state)}`,
+      )
     }
     putAvailability(name, state)
   },
   setPermission(name, state) {
     if (state !== "granted" && state !== "denied" && state !== "prompt") {
-      throw new TypeError(`setPermission: the state is "granted", "denied" or "prompt", got ${JSON.stringify(state)}`)
+      throw new TypeError(
+        `setPermission: the state is "granted", "denied" or "prompt", got ${JSON.stringify(state)}`,
+      )
     }
     putPermission(name, state)
   },
   async camera(image) {
     let ok = image !== null && typeof image === "object" && image.data instanceof Uint8Array
-    if (!ok) throw new TypeError("camera: pass { width, height, data }, with data a Uint8Array of RGBA8 (what decodeImage returns)")
+    if (!ok)
+      throw new TypeError(
+        "camera: pass { width, height, data }, with data a Uint8Array of RGBA8 (what decodeImage returns)",
+      )
     let { width, height, data } = image
-    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new TypeError(`camera: the size must be positive integers, got ${width} x ${height}`)
-    if (data.length !== width * height * RGBA) throw new TypeError(`camera: ${width} x ${height} RGBA8 is ${width * height * RGBA} bytes, got ${data.length}`)
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
+      throw new TypeError(`camera: the size must be positive integers, got ${width} x ${height}`)
+    if (data.length !== width * height * RGBA)
+      throw new TypeError(
+        `camera: ${width} x ${height} RGBA8 is ${width * height * RGBA} bytes, got ${data.length}`,
+      )
     installCamera(width, height, data)
     await app.frame()
   },
   async microphone(clip) {
     let ok = clip !== null && typeof clip === "object" && clip.samples instanceof Float32Array
-    if (!ok) throw new TypeError("microphone: pass { sampleRate, samples }, with samples a Float32Array of mono samples")
+    if (!ok)
+      throw new TypeError(
+        "microphone: pass { sampleRate, samples }, with samples a Float32Array of mono samples",
+      )
     let { sampleRate, samples } = clip
-    if (!Number.isInteger(sampleRate) || sampleRate <= 0) throw new TypeError(`microphone: the sample rate must be a positive integer, got ${sampleRate}`)
+    if (!Number.isInteger(sampleRate) || sampleRate <= 0)
+      throw new TypeError(
+        `microphone: the sample rate must be a positive integer, got ${sampleRate}`,
+      )
     installMicrophone(sampleRate, samples)
   },
   async dialog(answer) {
-    let ok = answer !== null && typeof answer === "object" && ("files" in answer || "directory" in answer || "cancel" in answer)
-    if (!ok) throw new TypeError("dialog: pass { files: [path, ...] }, { directory: path } or { cancel: true }")
+    let ok =
+      answer !== null &&
+      typeof answer === "object" &&
+      ("files" in answer || "directory" in answer || "cancel" in answer)
+    if (!ok)
+      throw new TypeError(
+        "dialog: pass { files: [path, ...] }, { directory: path } or { cancel: true }",
+      )
     return JSON.parse(await answerDialog(JSON.stringify(answer))) as DialogRequest
   },
   async debug(name, args, options = {}) {
     let maxMs = options.maxMs ?? SETTLE_MAX_MS
-    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs)) throw new TypeError(`debug: maxMs must be a non-negative number of milliseconds, got ${maxMs}`)
+    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs))
+      throw new TypeError(
+        `debug: maxMs must be a non-negative number of milliseconds, got ${maxMs}`,
+      )
     let result = await debug(name, args === undefined ? null : JSON.stringify(args), maxMs)
     await app.frame()
     return JSON.parse(result)
   },
   gpu: (options = {}) => JSON.parse(gui.gpu(options.label ?? null, options.draw ?? null)),
   forceFullRenders(active) {
-    if (active !== undefined && typeof active !== "boolean") throw new TypeError(`forceFullRenders: pass true, false or nothing, got ${active}`)
+    if (active !== undefined && typeof active !== "boolean")
+      throw new TypeError(`forceFullRenders: pass true, false or nothing, got ${active}`)
     return gui.forceFullRenders(active ?? null)
   },
   patchWindow(active) {
-    if (active !== undefined && typeof active !== "boolean" && active !== "layer") throw new TypeError(`patchWindow: pass true, false, "layer" or nothing, got ${active}`)
+    if (active !== undefined && typeof active !== "boolean" && active !== "layer")
+      throw new TypeError(`patchWindow: pass true, false, "layer" or nothing, got ${active}`)
     return gui.patchWindow(active ?? null)
   },
   windowPixels: () => readWindow(),
-  stats: (options = {}) => JSON.parse(queryStats(options.windowMs ?? null, options.windowFrames ?? null)),
-  find: query => findIn(() => null, query),
-  findAll: query => search(null, query).map(found => fixed(found.id, `${describeQuery(query)} (${describeNode(found)})`)),
+  stats: (options = {}) =>
+    JSON.parse(queryStats(options.windowMs ?? null, options.windowFrames ?? null)),
+  find: (query) => findIn(() => null, query),
+  findAll: (query) =>
+    search(null, query).map((found) =>
+      fixed(found.id, `${describeQuery(query)} (${describeNode(found)})`),
+    ),
   ref() {
     let id: number | null = null
     let ref = (node: { id: number }) => {
       id = node.id
     }
     let resolve = () => {
-      if (id === null) throw new Error("This ref names no node yet: put it on an element (ref={it}) and mount that")
+      if (id === null)
+        throw new Error(
+          "This ref names no node yet: put it on an element (ref={it}) and mount that",
+        )
       return gui.node(id, 0) === null ? [] : [id]
     }
-    return Object.defineProperties(ref, locatorFields(resolve, "the ref", () => null)) as RefLocator
+    return Object.defineProperties(
+      ref,
+      locatorFields(resolve, "the ref", () => null),
+    ) as RefLocator
   },
   async frame(count = 1) {
-    if (!Number.isInteger(count) || count < 0) throw new TypeError(`frame: the count must be a non-negative integer, got ${count}`)
+    if (!Number.isInteger(count) || count < 0)
+      throw new TypeError(`frame: the count must be a non-negative integer, got ${count}`)
     for (let i = 0; i < count; i++) await stepFrame()
   },
   painted(target) {
     // A locator is an object, a ref locator the ref function itself.
-    let locator = target !== null && (typeof target === "object" || typeof target === "function") && "record" in target
+    let locator =
+      target !== null &&
+      (typeof target === "object" || typeof target === "function") &&
+      "record" in target
     if (!locator) throw new TypeError("painted: give it a locator, the node whose paint to read")
     return paintFrame(target.record.id)
   },
   advance(ms) {
-    if (typeof ms !== "number" || !(ms >= 0) || !Number.isFinite(ms)) throw new TypeError(`advance: the time must be a non-negative number of milliseconds, got ${ms}`)
+    if (typeof ms !== "number" || !(ms >= 0) || !Number.isFinite(ms))
+      throw new TypeError(
+        `advance: the time must be a non-negative number of milliseconds, got ${ms}`,
+      )
     return app.frame(framesFor(ms))
   },
   get time() {
@@ -933,15 +1086,23 @@ let app: TestApp = {
   },
   settle(options = {}) {
     let maxMs = options.maxMs ?? SETTLE_MAX_MS
-    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs)) throw new TypeError(`settle: maxMs must be a non-negative number of milliseconds, got ${maxMs}`)
+    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs))
+      throw new TypeError(
+        `settle: maxMs must be a non-negative number of milliseconds, got ${maxMs}`,
+      )
     let frames = options.frames ?? true
-    if (typeof frames !== "boolean") throw new TypeError(`settle: frames must be a boolean, got ${frames}`)
+    if (typeof frames !== "boolean")
+      throw new TypeError(`settle: frames must be a boolean, got ${frames}`)
     return settle(maxMs, frames)
   },
   until(holds, options = {}) {
-    if (typeof holds !== "function") throw new TypeError(`until: holds must be a function, got ${typeof holds}`)
+    if (typeof holds !== "function")
+      throw new TypeError(`until: holds must be a function, got ${typeof holds}`)
     let maxMs = options.maxMs ?? SETTLE_MAX_MS
-    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs)) throw new TypeError(`until: maxMs must be a non-negative number of milliseconds, got ${maxMs}`)
+    if (typeof maxMs !== "number" || !(maxMs >= 0) || !Number.isFinite(maxMs))
+      throw new TypeError(
+        `until: maxMs must be a non-negative number of milliseconds, got ${maxMs}`,
+      )
     return untilHolds(holds, maxMs)
   },
   tap(target, options = {}) {
@@ -980,12 +1141,17 @@ let app: TestApp = {
  * no `describe`, no hooks; every test runs in an engine of its own, on the
  * file evaluated afresh, with app time at 0.
  */
-export function test(name: string, fn: (app: TestApp) => void | Promise<void>, options: TestOptions = {}): void {
+export function test(
+  name: string,
+  fn: (app: TestApp) => void | Promise<void>,
+  options: TestOptions = {},
+): void {
   register(name, () => {
     if (options.fps !== undefined) setFrameRate(options.fps)
     if (options.size !== undefined || options.scale !== undefined) {
       let size = options.size
-      if (size !== undefined && (!Array.isArray(size) || size.length !== 2)) throw new TypeError("test: size is [width, height], like { size: [390, 844] }")
+      if (size !== undefined && (!Array.isArray(size) || size.length !== 2))
+        throw new TypeError("test: size is [width, height], like { size: [390, 844] }")
       setWindow(size?.[0] ?? null, size?.[1] ?? null, options.scale ?? null)
     }
     if (options.touch !== undefined) setPlatformTouch(options.touch)

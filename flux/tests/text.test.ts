@@ -95,6 +95,26 @@ test("every BufferSource decodes", () => {
   expect(() => new TextDecoder().decode("text" as any)).toThrow(TypeError)
 })
 
+test("a SharedArrayBuffer and its views decode, as AllowSharedBufferSource", async () => {
+  let shared = new SharedArrayBuffer(3)
+  new Uint8Array(shared).set([0x68, 0x69, 0x21])
+  let buffer: ArrayBufferLike = shared
+  expect(new TextDecoder().decode(buffer)).toBe("hi!")
+  expect(new TextDecoder().decode(new Uint8Array(shared, 1))).toBe("i!")
+  expect(new TextDecoder().decode(new DataView(shared, 0, 2))).toBe("hi")
+  let resizable = new ArrayBuffer(2, { maxByteLength: 8 })
+  new Uint8Array(resizable).set([0x68, 0x69])
+  expect(new TextDecoder().decode(resizable)).toBe("hi")
+  let stream = new ReadableStream<AllowSharedBufferSource>({
+    start(c) {
+      c.enqueue(new Uint8Array(shared))
+      c.close()
+    },
+  }).pipeThrough(new TextDecoderStream())
+  let read = await stream.getReader().read()
+  expect(read.value).toBe("hi!")
+})
+
 test("TextDecoderStream decodes utf-16le", async () => {
   let stream = new ReadableStream({
     start(c) {

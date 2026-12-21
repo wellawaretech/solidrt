@@ -31,7 +31,7 @@ use ore::clipboard::{ClipboardError, Image, ImageFormat, Responder, Session};
 use rquickjs::class::Trace;
 use rquickjs::promise::Promised;
 use rquickjs::{
-  Array, CatchResultExt, CaughtError, Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Value,
+  Array, CatchResultExt, CaughtError, Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Promise, Value,
 };
 use tokio::sync::{oneshot, Notify};
 
@@ -118,8 +118,10 @@ enum Settled {
   Data(forge::blob::Blob, String),
   /// The promise rejected.
   Rejected,
-  /// The promise resolved with neither a Blob nor a string.
-  NotData,
+  /// The promise fulfilled with a value whose `ToString` threw (a Symbol,
+  /// a `toString` that throws): why. A representation holds Rust data
+  /// only, so the error is kept as its message, for a `TypeError`.
+  NotData(String),
 }
 
 impl Representation {
@@ -158,6 +160,36 @@ fn data_of<'js>(ctx: &Ctx<'js>, value: &Value<'js>, kind: &str) -> rquickjs::Res
   Ok(None)
 }
 
+/// The data of a representation's fulfilled value, converted as Web IDL
+/// converts it to `(DOMString or Blob)`: a Blob as it is, anything else
+/// through `ToString` (42 as "42") as the UTF-8 bytes of a Blob of the
+/// item's type; a `ToString` that throws is why.
+fn fulfilled_data<'js>(ctx: &Ctx<'js>, value: Value<'js>, kind: &str) -> Settled {
+  match argument(ctx, blob_of(ctx, &value)) {
+    Ok(Some((blob, blob_type))) => return Settled::Data(blob, blob_type),
+    Ok(None) => {}
+    Err(message) => return Settled::NotData(message),
+  }
+  match argument(ctx, usv_string(ctx, value)) {
+    Ok(text) => Settled::Data(forge::blob::Blob::from_bytes(text.into_bytes()), kind.to_string()),
+    Err(message) => Settled::NotData(message),
+  }
+}
+
+/// `value` as a promise, as Web IDL converts a `Promise<T>`: a promise as
+/// it is, anything else as a new promise resolved with it. Resolution
+/// reads a thenable's `then` once, in the engine's own way, and a `then`
+/// that throws (its getter or its call) rejects the promise; a value that
+/// is no thenable fulfills it.
+fn promise_of<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<Promise<'js>> {
+  if let Some(promise) = value.as_promise() {
+    return Ok(promise.clone());
+  }
+  let (promise, resolve, _reject) = ctx.promise()?;
+  resolve.call::<_, ()>((value.clone(),))?;
+  Ok(promise)
+}
+
 /// `ClipboardItem`: a MIME type to a Blob each, given as a Blob, a string
 /// or a promise of one. Holds only Rust data (see flux/CLAUDE.md,
 /// "Persistent handles and classes").
@@ -176,9 +208,11 @@ impl<'js> Trace<'js> for ClipboardItem {
 impl ClipboardItem {
   /// `new ClipboardItem({ "image/png": blob })`: a Blob (its bytes shared,
   /// never copied), a string (its UTF-8, as a Blob of the item's type), or
-  /// a promise of either, per type; any type string is taken. Throws a
-  /// `TypeError` for a non-object, an empty record, a type that is not
-  /// valid text (a lone surrogate), or a value that is none of the three.
+  /// a promise of either, per type (any other value is a promise resolved
+  /// with it, as Web IDL converts one, its value then converted as
+  /// `fulfilled_data` says); any type string is taken. Throws a `TypeError` for
+  /// a non-object, an empty record, or a type that is not valid text (a
+  /// lone surrogate).
   #[qjs(constructor)]
   pub fn new<'js>(
     ctx: Ctx<'js>,
@@ -200,33 +234,21 @@ impl ClipboardItem {
         return Err(Exception::throw_type(&ctx, &format!("new {ITEM_API}: a type must be valid text")));
       };
       let value: Value<'js> = record.get(key)?;
-      let representation = match (data_of(&ctx, &value, &kind)?, value.as_promise()) {
-        (Some(settled), _) => Representation::ready(settled),
-        (None, Some(promise)) => {
+      let representation = match data_of(&ctx, &value, &kind)? {
+        Some(settled) => Representation::ready(settled),
+        None => {
+          let promise = promise_of(&ctx, &value)?;
           let pending = Rc::new(Representation { settled: RefCell::new(None), notify: Notify::new() });
           let target = pending.clone();
           let promised_kind = kind.clone();
-          on_settled(&ctx, promise.clone(), move |ctx, outcome| {
+          on_settled(&ctx, promise, move |ctx, outcome| {
             let settled = match outcome {
-              Ok(value) => match data_of(&ctx, &value, &promised_kind) {
-                Ok(Some(settled)) => settled,
-                Ok(None) => Settled::NotData,
-                Err(error) => {
-                  if error.is_exception() {
-                    let _ = ctx.catch();
-                  }
-                  Settled::NotData
-                }
-              },
+              Ok(value) => fulfilled_data(&ctx, value, &promised_kind),
               Err(_) => Settled::Rejected,
             };
             target.settle(settled);
           })?;
           pending
-        }
-        (None, None) => {
-          let message = format!("new {ITEM_API}: the value for {kind} must be a Blob, a string or a promise of one");
-          return Err(Exception::throw_type(&ctx, &message));
         }
       };
       entries.push((kind, representation));
@@ -253,8 +275,8 @@ impl ClipboardItem {
 
   /// `getType(type)`: a promise of the type's Blob (a Blob value's own
   /// type, a string's the item's), once its value settled. Rejected with a
-  /// `TypeError` for a type that is not a string or a value that settled
-  /// to neither a Blob nor a string, and with a "NotFoundError"
+  /// `TypeError` for a type that is not a string or a value with no
+  /// string form, and with a "NotFoundError"
   /// `DOMException` for a type the item does not hold or whose promise
   /// rejected. Never throws.
   #[qjs(rename = "getType")]
@@ -279,7 +301,7 @@ impl ClipboardItem {
         Ok((kind, representation)) => match representation.settled().await {
           Settled::Data(blob, blob_type) => Ok(JsBlob(blob, blob_type)),
           Settled::Rejected => Err(Failure::Dom(NOT_FOUND, format!("the promise for {kind} rejected"))),
-          Settled::NotData => Err(Failure::Argument(not_data(&kind))),
+          Settled::NotData(why) => Err(Failure::Argument(not_data(&kind, &why))),
         },
         Err(failure) => Err(failure),
       };
@@ -292,9 +314,10 @@ impl ClipboardItem {
 const NOT_FOUND: &str = "NotFoundError";
 const NOT_ALLOWED: &str = "NotAllowedError";
 
-/// Why a representation's promise gave no data.
-fn not_data(kind: &str) -> String {
-  format!("the promise for {kind} resolved with neither a Blob nor a string")
+/// Why a representation's promise gave no data: its value does not
+/// convert to a string.
+fn not_data(kind: &str, why: &str) -> String {
+  format!("the value the promise for {kind} resolved with does not convert to a string: {why}")
 }
 
 /// Why a call rejects: an argument the API does not take (a `TypeError`),
@@ -439,7 +462,7 @@ async fn write_png(
   let blob = match representation.settled().await {
     Settled::Data(blob, _) => blob,
     Settled::Rejected => return Err(Failure::Dom(NOT_ALLOWED, format!("the promise for {PNG_TYPE} rejected"))),
-    Settled::NotData => return Err(Failure::Argument(not_data(PNG_TYPE))),
+    Settled::NotData(why) => return Err(Failure::Argument(not_data(PNG_TYPE, &why))),
   };
   let png: Arc<[u8]> = match blob.read().await {
     Ok(bytes) => bytes.into(),

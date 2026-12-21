@@ -27,13 +27,14 @@ interface WebSocketEventMap {
   /** The connection is open. */
   open: Event
   /**
-   * A message. Text arrives as a string, binary as a `Blob` or an
-   * `ArrayBuffer`, by {@link WebSocket.binaryType} when it arrives.
+   * A message. `data` is typed `any`, as on the web: text arrives as a
+   * string, binary as a `Blob` or an `ArrayBuffer`, by
+   * {@link WebSocket.binaryType} when it arrives.
    * `origin` is the origin of the socket's URL. A message is delivered only
    * while the socket is OPEN: none comes after `close()`. A message larger
    * than 64 MiB fails the connection; one of exactly 64 MiB passes.
    */
-  message: MessageEvent<string | Blob | ArrayBuffer>
+  message: MessageEvent
   /**
    * The connection failed: a refused connect, a connect that took more than
    * 10 seconds (the TCP connect, the TLS handshake and the upgrade
@@ -93,7 +94,7 @@ interface WebSocket extends EventTarget {
   /** The handler of `open`, one listener among the others. */
   onopen: ((this: WebSocket, event: Event) => any) | null
   /** The handler of `message`. */
-  onmessage: ((this: WebSocket, event: MessageEvent<string | Blob | ArrayBuffer>) => any) | null
+  onmessage: ((this: WebSocket, event: MessageEvent) => any) | null
   /** The handler of `error`. */
   onerror: ((this: WebSocket, event: ErrorEvent) => any) | null
   /** The handler of `close`. */

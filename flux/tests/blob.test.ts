@@ -43,7 +43,7 @@ test("the type is lower case printable ASCII, or empty", () => {
   expect(new Blob([], { type: "text/\u00e9" }).type).toBe("")
   expect(new Blob([], { type: "text/plain\n" }).type).toBe("")
   expect(new Blob([], { endings: "transparent" }).type).toBe("")
-  expect(() => new Blob([], { endings: "native" })).toThrow(TypeError)
+  expect(() => new Blob([], { endings: "native" as any })).toThrow(TypeError)
   expect(() => new Blob([], { endings: "other" as any })).toThrow(TypeError)
   expect(() => new Blob([], 5 as any)).toThrow(TypeError)
 })
@@ -129,7 +129,7 @@ test("a File is a Blob with a name and a time", async () => {
   // A slice of a File is a Blob.
   expect(file.slice(0, 1) instanceof File).toBe(false)
   expect(() => new (File as any)(["x"])).toThrow(TypeError)
-  expect(() => new File([], "x", { endings: "native" })).toThrow(TypeError)
+  expect(() => new File([], "x", { endings: "native" as any })).toThrow(TypeError)
   expect(File.length).toBe(2)
   expect(Blob.length).toBe(0)
 })

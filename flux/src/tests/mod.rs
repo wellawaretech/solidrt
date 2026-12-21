@@ -7,6 +7,7 @@ mod marshal;
 #[cfg(feature = "gui")]
 mod properties;
 mod random;
+mod share;
 mod shutdown;
 #[cfg(feature = "test")]
 mod test_module;

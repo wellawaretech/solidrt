@@ -199,6 +199,12 @@ impl<'js> Body<'js> {
     matches!(&*self.state.borrow(), BodyState::Null)
   }
 
+  /// Whether the body is a `ReadableStream` (given as one, or an async
+  /// iterable wrapped as one), not read yet.
+  pub(crate) fn is_stream(&self) -> bool {
+    matches!(&*self.state.borrow(), BodyState::Stream(_))
+  }
+
   /// The standard's `bodyUsed`: taken in by a reader, moved on, or its
   /// stream read from or cancelled.
   pub(crate) fn used(&self, ctx: &Ctx<'js>) -> rquickjs::Result<bool> {

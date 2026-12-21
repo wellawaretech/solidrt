@@ -107,9 +107,10 @@ declare module "sol:test" {
   export function requestedLinks(): string[]
   /**
    * The shares the app asked for (`navigator.share`), oldest first, the
-   * last 64, as JSON text: `[{ title, text, url, files: [{ path, name }]
-   * }]`, an unset field null. A test engine records them and shows no
-   * sheet.
+   * last 64, as JSON text: `[{ title, text, url, files: [{ path, name,
+   * type }] }]`, an unset field null. A test engine records them and shows no
+   * sheet. A share whose files could not be written first (over the staging
+   * cap, a changed file, no cache folder) is not logged.
    */
   export function requestedShares(): string
   /**
@@ -131,7 +132,9 @@ declare module "sol:test" {
    * for the app to paste: null empties it, as an empty text does. Throws
    * on any other shape.
    */
-  export function setClipboard(content: { text: string } | { type: "image/png" | "image/bmp"; data: Uint8Array } | null): void
+  export function setClipboard(
+    content: { text: string } | { type: "image/png" | "image/bmp"; data: Uint8Array } | null,
+  ): void
   /**
    * Sets what `Flux.availability(name)` reads in this engine and emits the
    * sticky "availability" event with the whole map. A test engine reads
@@ -141,7 +144,10 @@ declare module "sol:test" {
    * "unknown" until `flux:video` loads or a `record()` ran, "available"
    * on a desktop test host after that. Throws a TypeError on an unknown name or state.
    */
-  export function setAvailability(name: string, state: "available" | "unavailable" | "unknown"): void
+  export function setAvailability(
+    name: string,
+    state: "available" | "unavailable" | "unknown",
+  ): void
   /**
    * Sets what `Flux.permission(name)` reads in this engine and emits the
    * sticky "permission" event with the whole map. A test engine
@@ -182,5 +188,7 @@ declare module "sol:test" {
    * and painted in one frame, where `capture` paints the tree afresh
    * after the fact. One frame at a time, as `frame`.
    */
-  export function painted(node: number): Promise<{ width: number; height: number; data: Uint8Array }>
+  export function painted(
+    node: number,
+  ): Promise<{ width: number; height: number; data: Uint8Array }>
 }

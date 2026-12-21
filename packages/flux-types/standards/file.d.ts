@@ -20,7 +20,7 @@
 // - `new FormData(form, submitter)`: there are no form elements. Any
 //   argument but `undefined` throws a TypeError.
 // - `endings: "native"` throws a TypeError; "transparent" (the default) is
-//   taken. The bytes are kept as they are.
+//   taken. The bytes are kept as they are. `EndingType` is narrowed to it.
 // - `File.webkitRelativePath`, `FileReader` and `FileList`: the promise
 //   methods of Blob replace the reader.
 // - `stream()` gives a default `ReadableStream` of `Uint8Array` chunks, not
@@ -31,6 +31,13 @@
 // - A Blob as a media source (`video.open`, an audio stream, which take a
 //   FluxFile), over the isolate link, or in `structuredClone`.
 
+/**
+ * How line endings in a string part are written. Narrowed from the
+ * standard: "transparent" only, the bytes kept as they are; "native"
+ * throws a `TypeError`.
+ */
+type EndingType = "transparent"
+
 /** A part of a new Blob: bytes (copied), another Blob (shared), or text (as UTF-8). */
 type BlobPart = BufferSource | Blob | string
 
@@ -40,8 +47,8 @@ interface BlobPropertyBag {
    * U+0020 to U+007E is "".
    */
   type?: string
-  /** "transparent" only: "native" throws a TypeError. */
-  endings?: "transparent" | "native"
+  /** "transparent" only: "native" throws a TypeError ({@link EndingType}). */
+  endings?: EndingType
 }
 
 interface FilePropertyBag extends BlobPropertyBag {
@@ -107,6 +114,8 @@ declare class FormData {
    * Blob that is no File becomes a File named "blob". The bytes are shared.
    */
   append(name: string, value: Blob, filename?: string): void
+  /** Add a text or a file entry, as the two forms above. */
+  append(name: string, value: string | Blob): void
   /** Remove every entry of `name`. */
   delete(name: string): void
   /** The value of the first entry of `name`, or null. */
@@ -118,6 +127,7 @@ declare class FormData {
   /** Replace the first entry of `name` and remove the others, or add one. */
   set(name: string, value: string): void
   set(name: string, value: Blob, filename?: string): void
+  set(name: string, value: string | Blob): void
   /** Call `callback(value, name, form)` for each entry, in order. */
   forEach(
     callback: (value: FormDataEntryValue, name: string, form: FormData) => void,

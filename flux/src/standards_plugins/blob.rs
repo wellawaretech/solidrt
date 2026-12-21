@@ -173,6 +173,28 @@ pub(crate) fn blob_of<'js>(
   }))
 }
 
+/// The bytes, the type and the name of a `File`; `None` for anything else
+/// (a Blob that is no File included).
+pub(crate) fn file_of<'js>(
+  ctx: &Ctx<'js>,
+  value: &Value<'js>,
+) -> rquickjs::Result<Option<(forge::blob::Blob, String, String)>> {
+  if !value.is_object() {
+    return Ok(None);
+  }
+  let file: Option<Vec<Value<'js>>> = js_source::call::<BlobSource, _>(ctx, "fileOf", (value.clone(),))?;
+  let Some(file) = file else { return Ok(None) };
+  let malformed = || Exception::throw_internal(ctx, "blob: a File has no known shape");
+  let mut parts = file.into_iter();
+  let (Some(handle), Some(name)) = (parts.next(), parts.next()) else {
+    return Err(malformed());
+  };
+  let handle = Class::<BlobHandle>::from_value(&handle).map_err(|_| malformed())?;
+  let name: String = usv_string(ctx, name)?;
+  let handle = handle.borrow();
+  Ok(Some((handle.blob.clone(), handle.kind.clone(), name)))
+}
+
 /// A new `Blob` of `blob`'s bytes with the type `content_type` (as given).
 pub(crate) fn new_blob<'js>(
   ctx: &Ctx<'js>,

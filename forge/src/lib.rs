@@ -55,6 +55,7 @@ pub mod path;
 pub mod process;
 pub mod random;
 pub mod seek;
+pub mod share;
 pub mod source;
 pub mod sqlite;
 pub mod status;
