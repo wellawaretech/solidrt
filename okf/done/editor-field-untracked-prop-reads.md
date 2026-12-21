@@ -9,8 +9,6 @@ completed: 2026-09-21
 
 ## Symptom
 
-Reported in [[quartz-heron]] items 2 and 3.
-
 - Every mounted `TextInput` with a `ref` logs `[STRICT_READ_UNTRACKED]
   Reactive value read directly in <EditorField> will not update.`, once
   per field per mount.

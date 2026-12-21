@@ -9,8 +9,6 @@ completed: 2026-09-21
 
 ## Symptom
 
-Reported in [[quartz-heron]] items 10 and 11.
-
 - A multiline `TextInput` with `flexGrow: 1` grows with its content and
   overflows its parent instead of filling it and scrolling. What works is
   `{ flexGrow: 1, height: 0 }`, which nothing documents.

@@ -11,8 +11,7 @@ completed: 2026-09-21
 
 A `<Button>` without `size` in a row header next to text labels takes all
 the free space; the labels shrink until they wrap (a short count label
-broke onto two lines). Workaround: `size="md"`. Reported in
-[[quartz-heron]] item 1.
+broke onto two lines). Workaround: `size="md"`.
 
 ## Cause
 

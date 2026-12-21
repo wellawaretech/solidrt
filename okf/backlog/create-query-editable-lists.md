@@ -12,7 +12,7 @@ An app with one editor per database row did not use `createQuery`
 because each write re-runs the query, which returns fresh row objects, and
 a keyed `<For>` over them remounts every editor, losing focus and caret.
 It loaded the rows once into a store and wrote through instead. Inferred
-from the code, not tried. Reported in [[quartz-heron]] item 9.
+from the code, not tried.
 
 ## Done looks like
 

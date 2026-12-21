@@ -13,7 +13,7 @@ A grid of multiline `TextInput`s whose tiles glide on a `layout`
 transition: for the whole slide, `postLayoutMs` grows with the number of
 fields (several ms each on a low-end tablet) while `layoutMs` and
 `dirtiedNodes` stay at zero, and `measureCalls` shows one call per field
-per frame. Reported in [[quartz-heron]] item 4f.
+per frame.
 
 ## Cause
 

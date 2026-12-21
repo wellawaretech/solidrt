@@ -13,7 +13,6 @@ A tile enters with `from: { opacity: 0 }` and contains a view with
 `backdropFilter`. While the opacity is below 1 the content beneath is
 sharp; the frost switches on in a single frame when the fade ends. Stepped
 with the clock frozen, it stays sharp at nearly full opacity and scale.
-Reported in [[quartz-heron]] item 4d.
 
 ## Cause (probable)
 

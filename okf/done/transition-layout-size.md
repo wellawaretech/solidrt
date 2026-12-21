@@ -28,8 +28,7 @@ animates. Layout size is not animatable here on purpose
 exiting row pops out and its neighbours slide instead; a size lane is the
 one place that idiom could land.
 
-The paint-side workaround stops at clips and backdrops ([[quartz-heron]]
-4c): an app can paint a card's background as a `d-rect` with transitioned
+The paint-side workaround stops at clips and backdrops: an app can paint a card's background as a `d-rect` with transitioned
 `w`/`h` fed from `onLayout`, but `backdropFilter` and the `clipRadius`
 clip follow the layout box, so a frosted card's blur area jumps to its new
 box with square-cut corners while its painted outline is still animating.
@@ -61,8 +60,7 @@ node is drawn at, with `placement`, `painted_size`, `frame_size` and
 `content_box` as its projections; the paint walk, the overflow clip and
 `clipRadius`, the backdrop region, the design-size fit, culling, hit
 testing, the snapshot raster and the bounding box all read through it, so
-a frosted card's glass and corners follow the animated box (the
-[[quartz-heron]] 4c case). `LayoutData::solved_box` is the solved box
+a frosted card's glass and corners follow the animated box. `LayoutData::solved_box` is the solved box
 alone, for the offsetLeft-style `layout_box` query. A size change in the
 lane reports `Damage::Paint` (the node's own fill and clip redraw), a move
 alone `Damage::Compose`, as before.

@@ -13,7 +13,7 @@ completed: 2026-09-21
 theme border colour: a visible line on a coloured card, and very clear
 when the field's box snaps to a new size under an animated background.
 Workaround: `borderColor: "transparent"`, which also turns off the focus
-ring. Reported in [[quartz-heron]] item 4a.
+ring.
 
 ## Cause (probable)
 

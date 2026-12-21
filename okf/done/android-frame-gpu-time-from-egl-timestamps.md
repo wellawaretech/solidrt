@@ -15,7 +15,7 @@ An app whose slide frames cost 7 ms of CPU (sol-ui 1, sol-raster 5, swap
 frames. `cadenceHold` read 3 and never stepped down. The controller's log
 at startup: `cadence hold: 1 -> 3 refreshes (interval 4, work 45.7ms)`,
 with the recent presents' `cpu+gpu` at `12.5+32.3`, `0.0+45.7`,
-`0.0+45.7`. Seen on the [[quartz-heron]] app after its 4f fix; the same
+`0.0+45.7`. The same
 frame on the desktop client (hold policy Off) was fine.
 
 Measured: SurfaceFlinger's `--latency` frameReady minus the app's

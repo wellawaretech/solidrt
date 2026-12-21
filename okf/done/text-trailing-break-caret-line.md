@@ -11,8 +11,7 @@ completed: 2026-09-21
 
 In a multiline `TextInput`, type `abc` and press Enter: the caret stays
 drawn after the `c`. Typing `d` puts the `d` and the caret on the second
-line. Two Enters leave the caret one line too high the same way. Reported
-in [[quartz-heron]] item 4e.
+line. Two Enters leave the caret one line too high the same way.
 
 ## Cause
 
