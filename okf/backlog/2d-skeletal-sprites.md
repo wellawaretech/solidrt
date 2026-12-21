@@ -42,9 +42,25 @@ and where it sits relative to SpriteLayer draw order. A compact 3x2-row
 palette projection on the sink is an OPTIONAL later add (additive, the
 `InstanceProjection` pattern); full mat4 rows work from day one.
 
+## Continuous shape change
+
+A shape that bends continuously (a limb flexing, a sleeve between two
+joints) has no native route today. In core, `d` on `<d-path>` is a plain
+string that `transition` cannot target, so an app rebuilds the path in JS
+every frame: cheap at a few dozen short paths, but per-frame JS where the
+performance notes say to avoid it. Point-wise interpolation of `d`
+between outlines of the same structure (what CSS does for `d`) does not
+cover a bend: a curved outline blended with its mirror collapses to a
+straight line halfway. A deform (bones with weights over the vertices) is
+the primitive that does, so this item covers it: the skinned mesh here is
+the route for a bending textured part. The plan also decides whether a
+`d` transition per CSS (same structure interpolates, otherwise discrete)
+is worth its native re-tessellation per frame, and whether a weighted
+deform should reach core paths as well as 2d meshes.
+
 ## Done looks like
 
 A baked rig renders in a 2d layer, bones posed by clip playback and by
 direct node writes (both land the same frame, the flush contract), palette
-cost native, sort order sane against plain sprites. Demand-gated: shape it
-further only when an app brings a rigged 2d character.
+cost native, sort order sane against plain sprites. A limb that bends
+between two bones deforms smoothly with no per-frame JS.

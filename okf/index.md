@@ -166,12 +166,21 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
 
 Shaped, not started.
 
+- **[Read TexturePacker and Starling atlas maps into 2d frames](backlog/2d-atlas-map-import.md)** [2026-12-21]
+  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
+  2d reads neither, so every app writes its own parser to feed namedFrames;
+  add an import that returns named frames with their pivots and trim data.
 - **[Images that arrive while the app runs have no way into a sprite layer](backlog/2d-atlas-runtime-packing.md)** [2026-10-06]
   A layer draws from the atlases it declares and createAtlas uploads one
   finished sheet, so an image downloaded, user-supplied or generated at
   runtime cannot become a frame without its own atlas, and sixteen atlases is
   the layer's whole budget; a packer that allocates runtime images into a few
   pages needs a sub-rect texture upload in core first.
+- **[2d groups scale per axis, negative included, to mirror a subtree](backlog/2d-group-axis-scale.md)** [2026-12-21]
+  A 2d group takes one uniform scale, so a character whose left half is its
+  right half mirrored cannot be one mirrored group; take scale as number or
+  [x, y] as 3d does, negative allowed, since the spatial core already keeps a
+  mirroring pose.
 - **[2D layer views, the additive half - tile-layer views, the layers bitmask, into tiling, per-view tint](backlog/2d-layer-views-additive.md)** [2026-09-07]
   A view of every layer kind exists (2d-layer-views, 2d-tile-views), but a
   minimap cannot admit marker sprites only, several views cannot share one
@@ -495,6 +504,12 @@ Shaped, not started.
   (checked 2026-12-21); bump the patch releases together and each larger jump
   on its own, after the sessions now running have finished, and run make test
   once at the end.
+- **[Desktop GPU frame time reads the refresh period on a light scene](backlog/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-21]
+  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
+  reads 15-16 ms for a light scene that misses no present; the desktop timer
+  query around the window draw likely counts the wait for the back buffer (the
+  Adreno fault the EGL timestamps fixed on Android), and the same figure feeds
+  the cadence hold.
 - **[Desktop MSAA at 8x](backlog/desktop-msaa-8x.md)** [2026-08-27]
   Measure first: whether 8x MSAA on a 1x desktop display is visibly better
   than 4x for thick diagonal strokes and curves, and what it costs on an iGPU;
@@ -1115,6 +1130,12 @@ Shaped, not started.
   per-glyph cells, a text in scale motion or at a large size could draw
   distance-field cells instead, which scale without a re-raster. A design
   question for after own-renderer stage 4.
+- **[Place an image by a point inside it - an anchor on textures and sprites, a pivot on frames](backlog/texture-anchor-and-frame-pivot.md)** [2026-12-21]
+  A texture element is placed by its top-left corner and a 2d sprite by its
+  center, so a cut-out part that must sit with one point on a joint needs
+  offset arithmetic in every part and an extra view per joint; add an anchor
+  on core textures and 2d sprites, and a pivot on 2d Frame that the sprite's
+  anchor defaults to.
 - **[No way to tile or repeat a texture](backlog/texture-tile-mode.md)** [2026-08-14]
   Textures always blit once into their destination rect, so a repeating
   background has to be faked with one element per tile or a shader bake;
