@@ -708,6 +708,11 @@ Shaped, not started.
   transfer() was parked on the rquickjs quickjs-ng bump, and the workspace is
   on rquickjs 0.14.0 since, so check whether the steal is now the safe
   from_source over a slot-holding source and build stages 1+2 together.
+- **[One style write can leave a layout that differs from a fresh layout](backlog/layout-incremental-divergence.md)** [2026-12-21]
+  In about 13 of 30 000 random trees, one style write (mostly a height or a
+  min or max height near percentages) followed by an incremental layout leaves
+  a box that differs from a fresh layout of the same tree; find the stale
+  input and make an incremental layout always equal a fresh one.
 - **[Run the live player timing tests on a virtual clock](backlog/live-player-tests-virtual-clock.md)** [2026-10-21]
   Two live floor tests in forge/src/tests/live.rs feed and play frames on the
   wall clock with ~15 ms of slack for thread wakeups, so the macOS CI runner
@@ -4543,3 +4548,8 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   same-shape/different-parent-width probes a single flex pass makes evict each
   other; the cache is defeated frame-internally and one dirty node re-measures
   the whole tree.
+- **[taffy measure cache answers a measurement made under another parent height](upstream/taffy-measure-cache-ignores-parent-height.md)** [2026-12-21]
+  Cache::get matches a size-only entry on the parent's width alone, so a node
+  whose height, min-height or max-height is a percentage keeps a measurement
+  made under the old parent height when only that height changes; an
+  incremental layout then differs from a fresh one.

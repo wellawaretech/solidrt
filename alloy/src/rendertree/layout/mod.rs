@@ -1,5 +1,9 @@
+mod cache;
 mod context;
 
+pub use cache::LayoutCache;
+#[cfg(test)]
+pub(crate) use cache::MEASURE_PARENT_HEIGHTS;
 pub use context::{LayoutContext, LayoutData};
 
 use taffy::{Position, Style};

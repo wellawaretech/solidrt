@@ -8,6 +8,7 @@ use taffy::{
 };
 
 use super::super::tree::RenderTree;
+use super::cache::LayoutCache;
 use crate::rendertree::tree::NodeMap;
 use crate::rendertree::{replaced_size, BoundaryMode, ElementKind, Measurable, MeasureContext, PlatformContext};
 
@@ -26,7 +27,7 @@ fn only_placed(old: &Layout, new: &Layout) -> bool {
 pub struct LayoutData {
   pub style: Style,
   pub computed: Layout,
-  pub cache: taffy::tree::Cache,
+  pub cache: LayoutCache,
   pub layout_children: Vec<NodeId>,
   // True only when JSX explicitly set `position="relative"`. Every kind starts
   // relative (base_style), so this flag is what distinguishes a deliberately
@@ -60,7 +61,7 @@ impl LayoutData {
     Self {
       style,
       computed: Layout::new(),
-      cache: taffy::tree::Cache::new(),
+      cache: LayoutCache::new(),
       layout_children: vec![],
       positioning_context: false,
       laid_out: false,
@@ -124,6 +125,11 @@ pub struct LayoutContext<'a> {
   // earlier write already cleared, so a resize that moves nearly every node
   // costs one walk per node, not one per node per depth.
   pub paint_cleared: NodeMap<bool>,
+  // Whether the pass reads and fills the nodes' layout caches. Off only for
+  // the uncached reference layout the layout fuzzer compares against
+  // (composite::layout_phase_uncached): a cache's contract is to answer
+  // what the layout without it computes.
+  pub cached: bool,
 }
 
 impl<'a> LayoutContext<'a> {
@@ -234,19 +240,23 @@ fn bound_free(d: LengthPercentageAuto) -> bool {
   matches!(d.expand(), ExpandedLengthPercentageAuto::Auto | ExpandedLengthPercentageAuto::Length(_))
 }
 
+// Whether a node's layout may depend on its parent's height. taffy's
+// algorithms (leaf, flexbox, block, grid) read the parent's size only to
+// resolve the node's own padding and border (against the width) and its own
+// size, minimum and maximum, so a node whose three height styles are each
+// `auto` or a length gives the same layout under any parent height.
+fn reads_parent_height(style: &Style) -> bool {
+  !(height_free(style.size.height) && bound_free(style.min_size.height) && bound_free(style.max_size.height))
+}
+
 // The input a node's cache is keyed with: a performing pass's input with
 // the parent's height cleared when the node does not read it, so a child
 // whose box did not change answers from its cache when its container
-// grows, and a sibling that is a container is not run again. taffy's
-// algorithms (leaf, flexbox, block, grid) read the parent's size only to
-// resolve the node's own padding and border (against the width) and its
-// own size, minimum and maximum, so a node whose three height styles are
-// each `auto` or a length gives the same layout under any parent height.
-// taffy's measure entries already compare the parent's width alone.
-fn cache_input(style: &Style, input: &LayoutInput) -> LayoutInput {
-  let reads_height =
-    !(height_free(style.size.height) && bound_free(style.min_size.height) && bound_free(style.max_size.height));
-  if input.run_mode != RunMode::PerformLayout || input.parent_size.height.is_none() || reads_height {
+// grows, and a sibling that is a container is not run again. The measure
+// entries of a node that reads the height are kept per parent height by
+// LayoutCache.
+fn cache_input(reads_parent_height: bool, input: &LayoutInput) -> LayoutInput {
+  if input.run_mode != RunMode::PerformLayout || input.parent_size.height.is_none() || reads_parent_height {
     return *input;
   }
   LayoutInput { parent_size: Size { width: input.parent_size.width, height: None }, ..*input }
@@ -254,16 +264,23 @@ fn cache_input(style: &Style, input: &LayoutInput) -> LayoutInput {
 
 impl<'a> CacheTree for LayoutContext<'a> {
   fn cache_get(&self, node_id: NodeId, input: &LayoutInput) -> Option<taffy::LayoutOutput> {
+    if !self.cached {
+      return None;
+    }
     let data = self.render_tree.node(u64::from(node_id)).layout_data();
-    let out = data.cache.get(&cache_input(&data.style, input));
+    let reads = reads_parent_height(&data.style);
+    let out = data.cache.get(&cache_input(reads, input), reads);
     crate::rendertree::counters::note_cache_get(out.is_some());
     out
   }
 
   fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: taffy::LayoutOutput) {
+    if !self.cached {
+      return;
+    }
     let data = self.render_tree.node_mut(u64::from(node_id)).layout_data_mut();
-    let input = cache_input(&data.style, input);
-    data.cache.store(&input, layout_output)
+    let reads = reads_parent_height(&data.style);
+    data.cache.store(&cache_input(reads, input), reads, layout_output)
   }
 
   fn cache_clear(&mut self, node_id: NodeId) {

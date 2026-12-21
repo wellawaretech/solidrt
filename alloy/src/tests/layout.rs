@@ -5,13 +5,13 @@ use crate::rendertree::*;
 use std::sync::Arc;
 use taffy::prelude::*;
 
-fn attached() -> Element {
+pub(super) fn attached() -> Element {
   View::default().with_layout()
 }
 
 // A Context with no raster thread behind it: laying out views and
 // rectangles never sends a command, so a dangling channel is enough.
-fn headless() -> crate::Context {
+pub(super) fn headless() -> crate::Context {
   let stats = Arc::new(crate::raster::RasterStats::new());
   let (tx, _rx) = std::sync::mpsc::channel();
   crate::Context::new(crate::raster::RasterSender::new(tx, stats.clone()), stats, None)
@@ -35,7 +35,7 @@ fn box_of(tree: &RenderTree, id: u64) -> Size {
   tree.node(id).layout_data().size()
 }
 
-fn layout(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::Context) {
+pub(super) fn layout(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::Context) {
   platform.set_window_size(400.0, 300.0);
   layout_phase(tree, platform, alloy);
 }
@@ -1074,13 +1074,21 @@ fn percentage_padding_measures_the_width_paint_draws() {
 
 // The span of the text node `id` (text_node) sits at this offset from it:
 // above every node id the layout tests make.
-const SPAN_OF: u64 = 1_000_000;
+pub(super) const SPAN_OF: u64 = 1_000_000;
 
 // A text node `id` holding one span of `text`, at SPAN_OF + id.
-fn text_node(tree: &mut RenderTree, id: u64, text: &str) {
+pub(super) fn text_node(tree: &mut RenderTree, id: u64, text: &str) {
   tree.create_node(id, Text::default().with_layout());
   tree.create_node(SPAN_OF + id, Span { text: text.to_string(), ..Default::default() }.no_layout());
   tree.insert_node(id, SPAN_OF + id, None).expect("span");
+}
+
+// Writes `text` into the span of the text node `id`.
+pub(super) fn write_text(tree: &mut RenderTree, id: u64, text: String) {
+  tree.edit(SPAN_OF + id, |el| match &mut el.kind {
+    ElementKind::Span(span) => span.set_text(text),
+    _ => unreachable!("a text leaf's span"),
+  });
 }
 
 // A leaf whose padding exceeds its width measures in zero space: the
@@ -1105,4 +1113,170 @@ fn a_leaf_padded_past_its_width_measures_in_zero_space() {
   assert_eq!(data.size().width, 31.0, "the box is its padding");
   let overflow = data.computed.scrollable_overflow_rect.rect();
   assert_eq!(overflow.right, 15.5, "the content ends where the zero-width content box starts");
+}
+
+// Every node of `ids` has the same solved box in both trees.
+fn assert_same_boxes(tree: &RenderTree, fresh: &RenderTree, ids: std::ops::RangeInclusive<u64>) {
+  for id in ids {
+    let (got, want) = (tree.node(id).layout_data().solved_box(), fresh.node(id).layout_data().solved_box());
+    assert_eq!(got, want, "node {id}: incremental against fresh");
+  }
+}
+
+// A row holds a column pushed down by `margin-top: auto` (so not stretched:
+// its height is its content's); in the column, a box with
+// `min-height: 80%` and an aspect ratio beside an empty box. A height on the
+// empty box changes the column's height, which the box's minimum reads: the
+// box is measured again under it, not answered from its measure under the
+// old height (fuzz seed 26150, okf/upstream/taffy-measure-cache-ignores-parent-height.md).
+#[test]
+fn percent_min_height_follows_a_sibling_write() {
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let build = |empty_height: Dimension| {
+    let mut tree = RenderTree::new();
+    tree.create_node(1, attached());
+    tree.root = Some(1);
+    size(&mut tree, 1, 400.0, 300.0);
+    tree.node_mut(1).style_mut().expect("row").flex_direction = FlexDirection::Row;
+    for (parent, id) in [(1, 2), (2, 3), (2, 4)] {
+      view_in(&mut tree, parent, id);
+      let style = tree.node_mut(id).style_mut().expect("a view");
+      style.margin.top = auto();
+      style.flex_shrink = 0.0;
+    }
+    tree.node_mut(2).style_mut().expect("column").flex_direction = FlexDirection::Column;
+    let style = tree.node_mut(3).style_mut().expect("box");
+    style.min_size.height = percent(0.8);
+    style.aspect_ratio = Some(1.5);
+    tree.node_mut(4).style_mut().expect("empty").size.height = empty_height;
+    tree
+  };
+  let mut tree = build(auto());
+  layout(&mut tree, &platform, &alloy);
+  tree.edit(4, |e| {
+    e.style_mut().expect("empty").size.height = length(45.0);
+    Damage::Layout
+  });
+  layout(&mut tree, &platform, &alloy);
+  let mut fresh = build(length(45.0));
+  layout(&mut fresh, &platform, &alloy);
+  assert_same_boxes(&tree, &fresh, 2..=4);
+  assert_eq!(box_of(&tree, 2), Size::new(54.0, 81.0), "the column holds the 36 high box and the 45 high one");
+  assert_eq!(box_of(&tree, 4), Size::new(54.0, 45.0));
+}
+
+// An absolute box with `max-height: 25%` and `bottom: 100%` in a 14 high
+// box: when its containing block grows to 80, its maximum follows (20, not
+// 3.5), though the write dirties only the containing block.
+#[test]
+fn absolute_percent_max_height_follows_its_containing_block() {
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let build = |height: f32| {
+    let mut tree = RenderTree::new();
+    tree.create_node(1, attached());
+    tree.root = Some(1);
+    size(&mut tree, 1, 400.0, 300.0);
+    view_in(&mut tree, 1, 2);
+    tree.node_mut(2).style_mut().expect("block").size.height = length(height);
+    view_in(&mut tree, 2, 3);
+    let style = tree.node_mut(3).style_mut().expect("absolute");
+    style.position = Position::Absolute;
+    style.max_size.height = percent(0.25);
+    style.inset.bottom = percent(1.0);
+    text_node(&mut tree, 4, "lorem ipsum dolor sit amet");
+    tree.insert_node(3, 4, None).expect("insert");
+    tree
+  };
+  let mut tree = build(14.0);
+  layout(&mut tree, &platform, &alloy);
+  tree.edit(2, |e| {
+    e.style_mut().expect("block").size.height = length(80.0);
+    Damage::Layout
+  });
+  layout(&mut tree, &platform, &alloy);
+  let mut fresh = build(80.0);
+  layout(&mut fresh, &platform, &alloy);
+  assert_same_boxes(&tree, &fresh, 2..=4);
+  assert_eq!(box_of(&tree, 3).height, 20.0, "25% of 80");
+}
+
+// The cache misses of 10 text writes inside one column of reader_panel.
+fn misses_of_ten_writes(columns: usize) -> u32 {
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let (mut tree, text) = reader_panel(columns, 10);
+  layout(&mut tree, &platform, &alloy);
+  crate::rendertree::counters::take();
+  let mut misses = 0;
+  for i in 0..10 {
+    write_text(&mut tree, text, format!("lorem ipsum dolor sit amet {i}"));
+    layout_phase(&mut tree, &platform, &alloy);
+    let counters = crate::rendertree::counters::take();
+    misses += counters.cache_gets - counters.cache_hits;
+  }
+  misses
+}
+
+// A write inside one column costs the same with 1 or 6 sibling columns that
+// read their parent's height: their measure entries under each parent height
+// stay (a cache cleared on every new parent height would solve each sibling
+// again, twice a pass).
+// Counters, so the same in any build profile.
+#[test]
+fn a_write_costs_no_more_with_reader_siblings() {
+  assert_eq!(misses_of_ten_writes(1), misses_of_ten_writes(6));
+}
+
+// A 400 x 300 column: a 40 high header, then a flex-grown row panel (with
+// `min-height: 0`, so it takes the rest of the column as a scroll region
+// does, whatever its content) of `columns` fixed-width columns that are `height: 100%`, each holding
+// `cards` cards with a percentage `min-height` around a `height: 100%` box
+// with a text. Every node below the panel reads its parent's height.
+// Returns the tree and the first text leaf.
+pub(super) fn reader_panel(columns: usize, cards: usize) -> (RenderTree, u64) {
+  let mut tree = RenderTree::new();
+  let mut ids = 1u64..;
+  let mut id = || ids.next().expect("a node id");
+  let root = id();
+  tree.create_node(root, attached());
+  tree.root = Some(root);
+  size(&mut tree, root, 400.0, 300.0);
+  tree.node_mut(root).style_mut().expect("root").flex_direction = FlexDirection::Column;
+  let header = view_in(&mut tree, root, id());
+  tree.node_mut(header).style_mut().expect("header").size.height = length(40.0);
+  let panel = view_in(&mut tree, root, id());
+  let style = tree.node_mut(panel).style_mut().expect("panel");
+  style.flex_grow = 1.0;
+  style.min_size.height = length(0.0);
+  style.flex_direction = FlexDirection::Row;
+  let mut first_text = None;
+  for _ in 0..columns {
+    let column = view_in(&mut tree, panel, id());
+    let style = tree.node_mut(column).style_mut().expect("column");
+    style.size = taffy::Size { width: length(120.0), height: percent(1.0) };
+    style.flex_direction = FlexDirection::Column;
+    style.flex_shrink = 0.0;
+    for _ in 0..cards {
+      let card = view_in(&mut tree, column, id());
+      let style = tree.node_mut(card).style_mut().expect("card");
+      style.min_size.height = percent(0.05);
+      style.flex_direction = FlexDirection::Column;
+      let inner = view_in(&mut tree, card, id());
+      tree.node_mut(inner).style_mut().expect("inner").size.height = percent(1.0);
+      let text = id();
+      text_node(&mut tree, text, "lorem ipsum dolor sit amet");
+      tree.insert_node(inner, text, None).expect("insert");
+      first_text.get_or_insert(text);
+    }
+  }
+  (tree, first_text.expect("a text leaf"))
+}
+
+// A view `id` appended to `parent`.
+pub(super) fn view_in(tree: &mut RenderTree, parent: u64, id: u64) -> u64 {
+  tree.create_node(id, attached());
+  tree.insert_node(parent, id, None).expect("insert");
+  id
 }

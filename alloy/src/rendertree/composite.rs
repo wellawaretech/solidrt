@@ -19,6 +19,17 @@ pub(super) const CLIP_INF: f32 = 1.0e7;
 // Runs taffy layout. Safe to call repeatedly: taffy's per-node cache makes
 // a second call cheap when nothing has been invalidated since the previous run.
 pub fn layout_phase(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::Context) {
+  layout_pass(tree, platform, alloy, true);
+}
+
+// The same layout with every node's cache left unread and unfilled: the
+// reference an incremental layout must equal (tests/layout_fuzz.rs).
+#[cfg(test)]
+pub fn layout_phase_uncached(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::Context) {
+  layout_pass(tree, platform, alloy, false);
+}
+
+fn layout_pass(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate::Context, cached: bool) {
   let Some(root_id) = tree.root else { return };
   let (width, height) = platform.window_size();
 
@@ -38,6 +49,7 @@ pub fn layout_phase(tree: &mut RenderTree, platform: &PlatformContext, alloy: &c
     hidden_depth: 0,
     animated: false,
     paint_cleared: crate::rendertree::tree::NodeMap::default(),
+    cached,
   };
   taffy::compute_root_layout(&mut layout_ctx, NodeId::from(root_id), available_space);
   // Declaring nodes the pass moved or resized slide from the box they were

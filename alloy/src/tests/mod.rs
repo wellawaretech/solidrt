@@ -29,6 +29,8 @@ mod hit;
 mod inspect;
 mod layer_resolve;
 mod layout;
+mod layout_cache;
+mod layout_fuzz;
 mod layout_slides;
 mod line;
 mod liveness;
