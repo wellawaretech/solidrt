@@ -1,8 +1,9 @@
 import { appArgs, clientStorageArgs, values } from "../lib/args"
 import { requireBinary, run } from "../lib/util"
-import { bundleSolid, writeIsolates } from "../bundle/bundler"
+import { bundleSolid, isolateManifestAssets, writeIsolates } from "../bundle/bundler"
 import { fail } from "../lib/fail"
-import { collectAssets, loadAppIdentity } from "../lib/project"
+import { buildAssets } from "../lib/assets"
+import { buildManifest, loadAppIdentity } from "../lib/project"
 import { resolveMode } from "../lib/mode"
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path"
@@ -24,6 +25,9 @@ export async function main() {
   // Checked before anything is built or wiped.
   let output = values.output === undefined ? null : checkOutput(resolve(values.output), stageDir)
   let result = await bundleSolid(mode)
+  // The assets as the app receives them, converted by the asset stage in
+  // the bundle's profile (lib/assets.ts); none in file mode.
+  let built = await buildAssets(mode.projectDir, values.dev ? "dev" : "production")
   // The staged run dir (okf/done/build-output-dirs.md): bundle + isolates/ +
   // assets/ under one root - the shape of an installed version dir, so the
   // runtime's assets mount resolves both trees. Wiped first so removed
@@ -34,15 +38,15 @@ export async function main() {
   writeIsolates(join(stageDir, "isolates"), result.isolates)
   // The manifest's font annotations are what the runtime registers the
   // project's fonts from (solidrt.fonts, over its embedded defaults).
-  await Bun.write(join(stageDir, "manifest.json"), result.manifest)
-  // The project's assets/ tree, copied in (dotfiles filtered, like a pack)
-  // so `assets/...` resolves like it does under the dev server and in a
-  // packed app (the runtime's cwd is the data sandbox, which holds no
-  // assets). File mode collects none.
-  for (let asset of collectAssets(mode.projectDir).assets) {
+  await Bun.write(join(stageDir, "manifest.json"), buildManifest(result.code, entry, isolateManifestAssets(result.isolates), mode.projectDir, built))
+  // The built assets/ tree, copied in (each file from where the stage
+  // keeps it: the source, or its converted form) so `assets/...` resolves
+  // like it does under the dev server and in a packed app (the runtime's
+  // cwd is the data sandbox, which holds no assets).
+  for (let asset of built) {
     let dest = join(stageDir, asset.path)
     mkdirSync(dirname(dest), { recursive: true })
-    cpSync(join(mode.projectDir!, asset.path), dest)
+    cpSync(asset.file, dest)
   }
   let runner = requireBinary("solidrt-go")
   let framesDir = output ?? freeRenderDir(loadAppIdentity(entry, mode.projectDir).appId.split(".").pop()!)

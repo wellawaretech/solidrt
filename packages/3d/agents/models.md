@@ -138,6 +138,21 @@ models and a binary import (`import bytes from "./x.glb" with { type:
 
 ### Compressed textures
 
+The asset stage runs this tool on every `.glb` and `.gltf` under
+`assets/` (model.tool.json; how the stage works is the CLI's
+agents/assets.md): name the source file under `assets/`; the dev server
+and the build convert it, and the app receives the runtime's format under
+that path. The `.gltf`'s `.bin` and image files are inputs it consumed:
+they do not ship, and a change to one converts the model again. An image
+the model uses that the app also loads by its own path (a texture the UI
+shows too) ships only with a rule that keeps it, `{ "match":
+"assets/car/logo.png", "tool": false }` in `solidrt.assets.files`; without it the
+app's load of that path fails. Its one
+option is `compress` (a rule's `options`, in place of the flags below).
+It keeps each encoded image in the stage's cache under the hash of the
+image and its setting, so a change to `solidrt.textures` encodes only the
+images it touches.
+
 `sol tool 3d/model <in> -o assets/<name>.sol3m` bakes the images
 too: each becomes a KTX2 compressed texture with its mip chain. The file is the
 same for every platform; at load each device turns the images into the

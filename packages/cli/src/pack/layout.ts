@@ -10,6 +10,7 @@ import {
 } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { collectAssets, loadAppIdentity, manifestUses, manifestWindowSize, RUNTIME_VERSION, SOLIDRT_VERSION, type ManifestFont } from "../lib/project"
+import type { BuiltAsset } from "../types/assets"
 import type { Mode } from "../lib/mode"
 import { runnerGlLibs } from "../lib/artifacts"
 import { fail } from "../lib/fail"
@@ -42,7 +43,10 @@ export type PackFolder = {
   fonts: ManifestFont[]
 }
 
-// `isolates` are the app's isolate bundles compiled to bytecode; they ship as
+// `built` is the assets/ tree as the asset stage built it (lib/assets.ts):
+// each file is copied from where the stage keeps it, the source or its
+// converted form, under the path the app names. `isolates` are the app's
+// isolate bundles compiled to bytecode; they ship as
 // the manifest assets isolates/<id>.fluxbc (the production runtime has no
 // compiler, so pack never ships isolate source). `background` is the
 // project's background entry compiled to bytecode, or null when it declares
@@ -53,13 +57,11 @@ export function buildPackFolder(
   bytecode: Buffer,
   isolates: { id: string; bytecode: Buffer }[],
   background: Buffer | null,
+  built: BuiltAsset[],
 ): PackFolder {
   let identity = loadAppIdentity(mode.entry, mode.projectDir)
-  // File mode collects no assets, so the dir is only ever joined in project
-  // mode; the entry's dir stands in to keep the paths absolute.
-  let projectDir = mode.projectDir ?? dirname(mode.entry)
-  let { assets, fonts, icon } = collectAssets(mode.projectDir)
-  let copies = assets.map((a) => ({ from: join(projectDir, a.path), to: a.path }))
+  let { assets, fonts, icon } = collectAssets(mode.projectDir, built)
+  let copies = built.map((a) => ({ from: a.file, to: a.path }))
   let files = isolates.map((i) => ({ to: isolateAssetPath(i.id, "fluxbc"), bytes: i.bytecode }))
   for (let f of files) assets.push({ path: f.to, sha256: hashHex(f.bytes), size: f.bytes.length })
   if (background) files.push({ to: BACKGROUND_FILE, bytes: background })

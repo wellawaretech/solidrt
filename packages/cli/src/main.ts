@@ -90,9 +90,11 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
     if (values.file) args.push("--file")
   }
   if (port !== undefined) args.push("--port", String(port))
-  for (let flag of ["lan", "proxy-http", "tunnel", "stats", "minify"] as const) {
+  for (let flag of ["lan", "proxy-http", "tunnel", "stats", "minify", "raw-assets"] as const) {
     if (values[flag]) args.push(`--${flag}`)
   }
+  // A shipped demos project holds built assets and installs no tool.
+  if (demo && !values["raw-assets"]) args.push("--raw-assets")
   if (values.capture) args.push("--capture", values.capture)
   if (values["tunnel-addresses"] !== undefined) args.push("--tunnel-addresses", values["tunnel-addresses"])
   if (withClient && values.ios) {
@@ -158,7 +160,7 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
 
 // -- Dispatch --
 
-const COMMANDS = ["init", "bundle", "check", "test", "pack", "render", "client", "console", "android", "mcp", "tool"] as const
+const COMMANDS = ["init", "bundle", "check", "test", "pack", "render", "client", "console", "android", "mcp", "tool", "assets"] as const
 type Command = (typeof COMMANDS)[number]
 
 // A usage or configuration error anywhere below (lib/fail.ts) ends here: its

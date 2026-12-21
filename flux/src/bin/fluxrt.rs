@@ -7,10 +7,16 @@ use flux::{FluxEngine, LogLevel, ProcessArgs, ProcessExit};
 
 const MAGIC: &[u8; 8] = b"FLUXRT\x88\x44";
 
-// Through forge::tty so a line breaks correctly while the terminal is in raw
-// mode (flux:tty setRawMode), where a bare "\n" would not return the carriage.
-fn log_fn(_level: LogLevel, msg: &str) {
-  forge::tty::write_line(msg);
+// "log" and "debug" on stdout, "warn" and "error" on stderr, as Node, Deno
+// and Bun print them: a script whose stdout is its result keeps its
+// diagnostics off it. Through forge::tty so a line breaks correctly while
+// the terminal is in raw mode (flux:tty setRawMode), where a bare "\n"
+// would not return the carriage.
+fn log_fn(level: LogLevel, msg: &str) {
+  match level {
+    LogLevel::Debug | LogLevel::Log => forge::tty::write_line(msg),
+    LogLevel::Warn | LogLevel::Error => forge::tty::write_error_line(msg),
+  }
 }
 
 // The engine runs on a thread of its own, its native stack sized for the

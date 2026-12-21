@@ -64,7 +64,9 @@ What the individual descriptions cannot tell you:
   separate on purpose: the mute keeps the human out while you measure, the
   pause keeps your own saves out while you edit, and a human editing next
   to you keeps auto-reload unless you hold it. The bridge resumes when it
-  exits, but do not rely on that.
+  exits, but do not rely on that. An edit to a file under `assets/` that a
+  tool converts is applied the same way: `reload` waits for its
+  conversion, then pushes it.
 - A `shader` on `<window>` runs on the finished frame past the point every
   capture reads: `get_snapshot` returns the UNSHADED content (window node
   included), `get_texture` has no id for the shaded layer, and
@@ -135,12 +137,27 @@ What the dev server (`sol run` / `sol server`) is and what it serves.
 - The server is one flux process, complete on its own:
   `flux dist/server.js [file] [--project|--file] [--port N] [--lan]
   [--proxy-http] [--capture f] [--tunnel [--tunnel-addresses auto|all]] [--stats]
-  [--client N ...] [-- args]`
+  [--raw-assets] [--client N ...] [-- args]`
   (src/server/args.ts). It finds the platform binaries, bun and sol through
   `SOLIDRT_PLATFORM_DIR`, `SOLIDRT_BUN` and `SOLIDRT_CLI`, which `sol` sets; started by
   hand in a checkout it needs only `SOLIDRT_HOME`.
+- `/assets/<path>` serves what the latched push lists under that path:
+  the source, or its converted form from the asset stage (agents/assets.md;
+  `.solidrt-data/assets/`). A file a conversion consumed is a 404. While a
+  changed source converts, the earlier result is served; the next push
+  carries the new one. An explicit reload (`/__control__/reload`, MCP
+  `reload`) converts the changed sources first, so after it the app
+  holds what `GET /__control__/assets` (MCP `get_assets`) reports: what
+  each file ships as and why. With the watch paused that reload is the
+  only push: the end of a background conversion pushes nothing then.
+  Rebuilds run one at a time: a reload converts first and then takes its
+  place, so a save meanwhile pushes the earlier results at once and the
+  reload's push follows; a reload that meets a running rebuild answers
+  after that one's push and its own. A reload the shutdown overtakes
+  answers 503 with "The server is shutting down".
 - Reload-on-save watches the bundle's inputs (every file the running
-  bundle was built from, dependencies included) and the `assets/` tree, not
+  bundle was built from, dependencies included), what the asset stage
+  depends on outside `assets/` and the `assets/` tree, not
   a directory: a file the app does not import never triggers a rebuild,
   and every one it does - package sources included - pushes a fresh app
   (debug state and resource ids reset, so re-seed).
@@ -699,7 +716,15 @@ when exactly one client is connected.
   retry usually answers; only a repeat means the client's JS thread is
   busy or the app is wedged.
 - POST `/reload` - rebuild and push to every client; `{ ok, clients }` or
-  the build error.
+  the build error. It first converts every asset that is not fresh
+  (stale, failed, unsettled, and a conversion of an older save that is
+  running now) and answers after the push, so the app then holds what
+  `/assets` reports; a reload on save does not wait, it pushes the
+  earlier result.
+- GET `/assets` - the asset stage's plan now: `{ assets: [{ path, state,
+  tool, writes, consumedBy, sha256, size, error }] }`, `state` one of
+  plain, consumed, fresh, stale, missing, converting, failed, unsettled
+  (src/types/assets.d.ts). Empty for a file served on its own.
 - POST `/android-restart[?device=<serial>]` - a true cold start of the
   Android client: runs `sol android --restart` against this server, which
   force-stops the Player installed on the device and launches it again at
@@ -710,7 +735,8 @@ when exactly one client is connected.
   the error. It never installs the Player. `device` is a serial or unique
   prefix, as `--device` takes; with several devices connected it is
   required.
-- POST `/load` with `{ "entry": "<path>" }` - switch the entry and push it;
+- POST `/load` with `{ "entry": "<path>" }` - switch the entry and push it,
+  converting the changed assets first as `/reload` does;
   `{ ok, entry, clients }` or the build error. Relative paths resolve
   against the project root (file mode: the served file's directory). A
   project server only loads files inside its project.
@@ -720,7 +746,8 @@ when exactly one client is connected.
   lifts when the server stops; unmute yourself when done.
 - POST `/watch?active=true|false` - resume/pause reload-on-save (`active`
   is whether it watches). `{ ok, active }`. Paused, saves push nothing
-  until `/reload`; changes made meanwhile are not replayed on resume. The
+  until `/reload`, and neither does a background asset conversion that
+  ends meanwhile; changes made meanwhile are not replayed on resume. The
   pause lifts when the server stops; resume yourself when done.
 - POST `/shutdown` - stop the server. `{ ok: true }` comes once its
   registry record is gone and its local client stopped (with every

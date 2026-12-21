@@ -85,13 +85,15 @@ async fn levels_of_the_methods() {
     "console.info('i'); console.debug('d'); console.warn('w'); console.error('e'); console.trace('t'); console.assert(true, 'quiet'); console.assert(false, 'loud %s', 'x')",
   )
   .await;
-  let log = out.lines_at(LogLevel::Log);
-  assert_eq!(log[0], "i");
-  assert!(log[1].starts_with("Trace: t\n"), "trace has its stack: {:?}", log[1]);
-  assert!(!log[1].contains("flux:console"), "no frame of the console itself: {:?}", log[1]);
+  assert_eq!(out.lines_at(LogLevel::Log), vec!["i"]);
   assert_eq!(out.lines_at(LogLevel::Debug), vec!["d"]);
   assert_eq!(out.lines_at(LogLevel::Warn), vec!["w"]);
-  assert_eq!(out.lines_at(LogLevel::Error), vec!["e", "Assertion failed: loud x"]);
+  let errors = out.lines_at(LogLevel::Error);
+  assert_eq!(errors.len(), 3, "{errors:?}");
+  assert_eq!(errors[0], "e");
+  assert!(errors[1].starts_with("Trace: t\n"), "trace has its stack: {:?}", errors[1]);
+  assert!(!errors[1].contains("flux:console"), "no frame of the console itself: {:?}", errors[1]);
+  assert_eq!(errors[2], "Assertion failed: loud x");
 }
 
 #[tokio::test]

@@ -13,7 +13,9 @@ AGENTS.md. The contract is typed and checked in `@solidrt/core/convert`
   decoders, the texture encoder of `flux:image`). The suffix is the whole
   opt-in.
 - An installed tool is `node_modules/@solidrt/<package>/tools/<name>.ts`
-  and is named `<package>/<name>`; `bun run sol tool <package>/<name>
+  of the project's folder or of the nearest folder above it that has the
+  package (Node's resolution: a workspace member finds the packages at the
+  workspace root), and is named `<package>/<name>`; `bun run sol tool <package>/<name>
   [arguments]` runs it in the cwd. A project's own script runs by its path
   (`bun run sol tool ./scripts/<name>.ts [arguments]`). Keep it under
   `scripts/`, outside `src/` and `tests/`: a bun tool in the app's program
@@ -93,9 +95,13 @@ The process protocol:
   keys the tool takes>])`: an unknown key fails the conversion and names
   the key. The values are the tool's to check.
 - Success is exit code 0 with `output` and `result` written. Write nothing
-  else outside `cache`. Any other exit code is a failure, and stderr is
-  its message: print one sentence that names the file and what is wrong,
-  not a stack. stdout is progress.
+  else outside `cache`. Any other exit code is a failure: print one
+  sentence that names the file and what is wrong, not a stack, with
+  `console.error`, as the last thing before the exit. stdout is
+  progress. The message is the tool's stderr, where `console.error` and
+  `console.warn` print under bun and under flux alike.
+- Start no process that outlives the tool. The caller kills the tool at
+  its bound, not a process it started, and such a process keeps running.
 - The result (`ConvertResult`, checked by `convertResult`) has three
   lists:
   - `inputs`: every file the tool read besides the source and
@@ -157,3 +163,54 @@ A flux tool is the same with `flux:fs` (`file(path).bytes()`,
 Test the converting form as a user would meet it: write a request file
 into a temporary directory, run the tool on it with `flux:subprocess`,
 and read the output and the result. Remove the directory on every outcome.
+
+## How the asset stage runs a tool
+
+The caller of the contract is the asset stage (cli agents/assets.md): every
+flow (the dev server, `sol test`, `sol render`, `sol pack`, `sol assets`)
+binds each file under `assets/` to a tool and converts it.
+
+- A file is bound by the project's rules (`solidrt.assets.files`) first, then
+  by the `sources` of the installed tools' declarations. A project's own
+  script is bound by a rule only (`"tool": "./scripts/rig.flux.ts"`), and
+  needs its `.tool.json` beside it all the same.
+- The stage bundles each tool it binds into one plain-JS file (`sol
+  assets --prepare`) and keys every conversion on that bundle's hash: a
+  change to the tool's code, or to a module it imports, converts its
+  sources again. Package versions say nothing here (all are `0.0.0` in a
+  checkout).
+- A conversion's key also holds the source's bytes, the rule's
+  `options`, the value of each declared `settings` group and, for a tool
+  with a `profile`, the flow's profile. The files the result lists in
+  `inputs` are hashed beside it; a change to one converts again.
+- A file the conversion depends on that changed while the tool ran (its
+  modification time and its content differ from before the run; for a
+  file the stage did not know before the run, a time less than a tenth
+  of a second before its start, or later) converts the source again once
+  the files held still for a tenth of a second, three runs at most. That
+  is the source, the tool, package.json for a tool with `settings`, and
+  every file in `inputs`; a failed run reports none, so every file under
+  `assets/` counts. A tool that writes back the bytes it read changes
+  nothing. One that still changes leaves the source `unsettled`: no
+  record, `sol assets` and the build flows fail and name the file, and
+  the dev server converts it again only once a file it depends on
+  changes after its last run. So a tool never writes a file it reads.
+- Flux tools run one at a time (the texture encoder is parallel inside);
+  bun tools four at a time. Each runs under a bound, a rule's `timeoutMs`
+  or ten minutes, and is killed past it; the dev server kills a running
+  tool when it stops. Its output is read until it exits and half a
+  second past that: a process the tool starts and leaves running does not
+  hold the conversion, and is not killed with the tool.
+- `cache` is `.solidrt-data/assets/cache/<tool>/`, one folder per tool,
+  shared by all its sources and kept between runs. After a run that left
+  nothing stale the stage deletes the files there that no current result
+  lists and that are older than a minute, unless a conversion of any
+  process is running then. So list every file a conversion used, read or
+  written.
+- A tool's stdout shows in the flow's log, each line after the source's
+  path; on a failure its message (above) is what the flow prints (and the
+  dev server's BSOD, for a source with no earlier result). On a success
+  its stderr (a `console.warn`) shows in the log too, after its exit,
+  each line after the source's path; past 65536 characters it is cut. Name the
+  source in a progress line, not `output`: that is a work file of the
+  stage.

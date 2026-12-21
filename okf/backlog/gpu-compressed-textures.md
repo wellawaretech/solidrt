@@ -427,16 +427,18 @@ Nothing is half done: every change of 2026-09-29 and 2026-09-30 is
 built, tested and written up above. Nothing is committed; the user
 commits.
 
-**The next step** is the design of the build stage
-([asset-build-stage](../plans/asset-build-stage.md)): a design to
-review, no code. The user was asked on 2026-09-30 whether to draft it
-and has not answered, so ask first. It comes before "compressed
-textures outside a model" because it decides how an app names a baked
-file. When the work starts the item moves to `plans/`.
+**The next step** is compressed textures outside a model, on the build
+stage ([asset-build-stage](../plans/asset-build-stage.md), built
+2026-12-22): the app names `assets/<name>.png`, a rule binds it to a
+texture tool that declares the `textures` settings group, and the loaders
+that take a KTX2 tell it by content (`isKtx2`). The stage's contract
+(`@solidrt/core/convert`, `<name>.tool.json`) carries such a tool as it
+is.
 
 **Asked and not answered:**
 
-1. Whether to draft the build stage's design (above).
+1. (Answered: the build stage was planned and built in the wave of
+   2026-12-21.)
 2. `relative(from, to)` was added to `flux:path` without being asked
    for (step 4 needs the path from the project root, and it is
    Node's). Keep it or take it out.

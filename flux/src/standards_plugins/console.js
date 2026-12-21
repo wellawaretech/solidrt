@@ -11,8 +11,8 @@
 // printed cells, with its header names (headers). The group, counter and
 // table rules are forge::console's; the text of a line stays here.
 //
-// Levels as Node gives them: `info`, `trace`, `dir`, `table`, `count` and
-// `timeLog` log at "log", `assert` at "error". Left out: colors (`%c` is
+// Levels as Node gives them: `info`, `dir`, `table`, `count` and `timeLog`
+// log at "log", `trace` and `assert` at "error". Left out: colors (`%c` is
 // read and ignored), `dirxml` as anything but `dir`, `clear` as anything but
 // the end of every group.
 export default ({ inspect, emit, groups, counters, table: box, headers }) => {
@@ -213,7 +213,7 @@ export default ({ inspect, emit, groups, counters, table: box, headers }) => {
         .split("\n")
         .filter((line) => line.trim() !== "" && !line.includes("flux:console"))
       let head = data.length === 0 ? "Trace" : `Trace: ${format(data)}`
-      print("log", [head, ...frames].join("\n"))
+      print("error", [head, ...frames].join("\n"))
     },
     assert(condition, ...data) {
       if (condition) return

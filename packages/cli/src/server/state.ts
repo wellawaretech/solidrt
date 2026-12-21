@@ -4,6 +4,7 @@
 import type { ServerWebSocket } from "flux:http"
 import type { ServerConfig } from "./config"
 import type { ClientEntry } from "../types/control"
+import type { Stage } from "../stage/stage"
 
 export let state = {
   config: undefined as unknown as ServerConfig,
@@ -52,6 +53,19 @@ export let state = {
    * cannot run it.
    */
   stockClient: null as string | null,
+  /**
+   * The project's asset stage (src/stage/), null in file mode: what each
+   * file under assets/ ships as, converted where a tool is bound. Created
+   * at startup (main.ts), stopped by the shutdown.
+   */
+  stage: null as Stage | null,
+  /**
+   * The file the /assets/ route serves for each path of the latched
+   * manifest (the source, or its converted form in the stage's cache), set
+   * by every rebuild. A path not in it (a file a conversion consumed, or
+   * none) is not served.
+   */
+  assetFiles: new Map<string, string>(),
   /** The address clients reach this server on (host:port), set once bound. */
   serverUrl: "",
   /** The p2p tunnel's ticket, when the tunnel is on (--tunnel); else null. */

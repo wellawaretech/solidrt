@@ -1,0 +1,63 @@
+// cli/strip-glsl (tools/strip-glsl.ts), the tool the asset stage runs on
+// the shaders under assets/ in production flows: its declaration, its
+// converting form on a request file and its hand-run form, both through
+// `sol tool` as a user runs them. The stripping itself is
+// glsl-comments.test.ts's.
+import { expect, test } from "flux:test"
+import { dir, file, realpath } from "flux:fs"
+import { join } from "flux:path"
+import { convertResult, toolDeclaration } from "@solidrt/core/convert"
+import { stripGlslComments } from "../src/bundle/glsl-comments.ts"
+import { cliDir, removeTree, sol } from "./assets-harness.ts"
+
+const SHADER = "void main() { // the entry\n  gl_FragColor = vec4(1.0); /* white */\n}\n"
+
+async function withFolder(name: string, body: (folder: string) => Promise<void>) {
+  let folder = join(await realpath("."), name)
+  await removeTree(folder)
+  await dir(join(folder, "assets")).create()
+  try {
+    await body(folder)
+  } finally {
+    await removeTree(folder)
+  }
+}
+
+test("the declaration binds the shader extensions in production flows only", async () => {
+  let declaration = toolDeclaration(await file(join(await cliDir(), "tools", "strip-glsl.tool.json")).json())
+  expect(declaration.sources).toEqual(["**/*.glsl", "**/*.vert", "**/*.frag"])
+  expect(declaration.profile).toBe("production")
+})
+
+test("the converting form writes the shader without comments and reads nothing else", async () => {
+  await withFolder("strip-convert", async (project) => {
+    await file(join(project, "assets", "a.frag")).write(SHADER)
+    let request = join(project, "request.json")
+    let output = join(project, "out.frag")
+    let result = join(project, "result.json")
+    let cache = join(project, "cache")
+    await dir(cache).create()
+    await file(request).write(JSON.stringify({ version: 1, project, source: "assets/a.frag", output, result, options: {}, cache, profile: "production" }))
+    let run = await sol(project, ["tool", "cli/strip-glsl", "--convert", request])
+    expect(run.code).toBe(0)
+    expect(await file(output).text()).toBe(stripGlslComments([SHADER])[0]!)
+    expect(convertResult(await file(result).json())).toEqual({ inputs: [], consumed: [], cache: [] })
+    // An option it does not take fails the conversion and names the key.
+    await file(request).write(JSON.stringify({ version: 1, project, source: "assets/a.frag", output, result, options: { keep: true }, cache, profile: "production" }))
+    let wrong = await sol(project, ["tool", "cli/strip-glsl", "--convert", request])
+    expect(wrong.code).toBe(1)
+    expect(wrong.stderr).toContain('Unknown option "keep"')
+  })
+})
+
+test("the hand-run form writes -o, and refuses to write over its input", async () => {
+  await withFolder("strip-hand", async (folder) => {
+    await file(join(folder, "a.glsl")).write(SHADER)
+    let run = await sol(folder, ["tool", "cli/strip-glsl", "a.glsl", "-o", "b.glsl"])
+    expect(run.code).toBe(0)
+    expect(await file(join(folder, "b.glsl")).text()).toBe(stripGlslComments([SHADER])[0]!)
+    let over = await sol(folder, ["tool", "cli/strip-glsl", "a.glsl", "-o", "a.glsl"])
+    expect(over.code).toBe(1)
+    expect(await file(join(folder, "a.glsl")).text()).toBe(SHADER)
+  })
+})

@@ -73,6 +73,9 @@ Three's getIBLIrradiance and Godot read it - added to the hemisphere
 for the diffuse) and every `phong({ reflectivity })` material mirrors,
 typically the skybox's own cube turned with it. The cube to use is a
 BAKED one: `bun run sol tool 3d/environment sky.hdr -o assets/sky.sol3e`
+(or `assets/sky.hdr` named as it is: the asset stage runs the same tool
+on every `.hdr` under `assets/`, with the option `size`, and the app
+loads the result under that path; the CLI's agents/assets.md)
 turns an equirectangular Radiance .hdr (Poly Haven's are CC0) into the
 six faces plus the GGX-prefiltered mip chain in linear float, and
 `await loadEnvironment("assets/sky.sol3e")` uploads it as an explicit

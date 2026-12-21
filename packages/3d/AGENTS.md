@@ -16,6 +16,14 @@ vertex + fragment pair over an interleaved buffer), `gpu-draw-list.tsx`
 (compile/link/pipeline by hand). What the GPU layer can do is answered
 there, not here.
 
+Models, splat captures and `.hdr` skies come in through `assets/`. Name the
+source file under `assets/`; the dev server and the build convert it, and
+the app receives the runtime's format under that path (the CLI's
+agents/assets.md). The package's tools do the converting: `3d/model`
+(`.glb`, `.gltf`), `3d/splat` (`.ply`, `.splat`, `.spz`) and
+`3d/environment` (`.hdr`), each declared in `tools/<name>.tool.json`
+and also run by hand with `sol tool`.
+
 The files in agents/ carry the depth this one leaves out, each topic with
 its own traps; read the one that matches the work before starting it:
 - agents/cameras.md - Camera input, the orbit and first-person cameras,

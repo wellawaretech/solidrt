@@ -1,0 +1,1 @@
+{ "convert": 1, "writes": "sol3e", "sources": ["**/*.hdr"] }

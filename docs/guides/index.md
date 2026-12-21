@@ -1,5 +1,5 @@
 ---
-order: basics dev-loop coming-from-html coming-from-react coming-from-react-native coming-from-electron performance animation custom-runtime
+order: basics dev-loop assets coming-from-html coming-from-react coming-from-react-native coming-from-electron performance animation custom-runtime
 ---
 # Guides
 
@@ -10,6 +10,8 @@ Code examples and step-by-step procedures for usual tasks with SolidRT.
 - [Dev loop](/guides/dev-loop/) - edit, save, see the result. What
   causes a reload, how to run the app on your phone, and what to do when the
   window does not respond.
+- [Assets](/guides/assets/) - put files in `assets/`. What the dev
+  server and the build convert, and how to write a rule for a file.
 - [Coming from HTML](/guides/coming-from-html/) - an overview of the
   elements, compared to HTML, and the usual errors.
 - [Coming from React](/guides/coming-from-react/) - a short comparison of

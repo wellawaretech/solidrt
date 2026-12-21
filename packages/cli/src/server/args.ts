@@ -5,7 +5,7 @@
 //
 //   flux server.js [file] [--project|--file] [--port N] [--lan] [--proxy-http]
 //                  [--capture f] [--tunnel [--tunnel-addresses auto|all]]
-//                  [--stats] [--minify]
+//                  [--stats] [--minify] [--raw-assets]
 //                  [--client N [--data-root d] [--size WxH]]
 //                  [--ios-device udid --ios-bundle id [--ios-own]] [-- args]
 //
@@ -13,7 +13,9 @@
 // --ios-device and --ios-bundle launch the Player sol installed in that
 // booted iOS simulator instead (`sol run --ios`, ios/simulator.ts), the
 // project runtime's own with --ios-own, else the stock one; without either
-// the server runs alone (`sol server`). Everything after a bare
+// the server runs alone (`sol server`). --raw-assets serves assets/ as it
+// is: the asset stage converts nothing (a shipped demos project holds
+// built assets). Everything after a bare
 // "--" is the app's argument vector (flux:process argv on every client).
 // flux:process argv is the tail after the script, so a small parser covers
 // it: boolean flags, valued flags, one positional, the "--" tail.
@@ -33,6 +35,8 @@ export type ServerArgs = {
   tunnelAddresses: TunnelAddresses
   stats: boolean
   minify: boolean
+  /** Serve assets/ as it is, with no tool run (`--raw-assets`). */
+  rawAssets: boolean
   port: number | undefined
   capture: string | undefined
   /** The local client's data slot, or null for no local client. */
@@ -76,6 +80,7 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
     tunnelAddresses: "auto",
     stats: false,
     minify: false,
+    rawAssets: false,
     port: undefined,
     capture: undefined,
     client: null,
@@ -130,6 +135,9 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
         break
       case "minify":
         args.minify = true
+        break
+      case "raw-assets":
+        args.rawAssets = true
         break
       case "port":
         args.port = integer(name, value(name, ++i), 1, 65535)

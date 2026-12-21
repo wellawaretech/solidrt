@@ -13,12 +13,12 @@ import { findProjectRoot, reportTypes, typecheck } from "./typecheck"
 
 // The CLI's own commands are bun programs (bin/sol runs them under bun), so
 // they bundle for bun, where their node: imports are builtins; its server
-// folder is a flux script and bundles like app code. Everything else the
-// check covers is app code.
+// and stage folders are flux scripts and bundle like app code. Everything
+// else the check covers is app code.
 function bundleTarget(entry: string, project: Project | null): "browser" | "bun" {
   if (project?.name !== "@solidrt/cli") return "browser"
   let inside = relative(project.dir, resolve(entry))
-  return inside.startsWith(join("src", "server")) ? "browser" : "bun"
+  return inside.startsWith(join("src", "server")) || inside.startsWith(join("src", "stage")) ? "browser" : "bun"
 }
 
 // Check one entry: bundle in memory, then typecheck. Returns whether it passed.

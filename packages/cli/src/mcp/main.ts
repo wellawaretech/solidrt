@@ -653,9 +653,16 @@ let TOOLS: {
     inputSchema: { client: CLIENT_ARG },
   },
   {
+    name: "get_assets",
+    annotations: READ_ONLY,
+    description:
+      "What each file under the project's assets/ ships as, and why: the asset stage's plan now. Per file: `path` (as the app names it), `state` (plain: no tool, ships as it is; consumed: a conversion took it into its output, `consumedBy` names the source, it is not shipped and not served; fresh: converted and up to date; stale: converted earlier, the app gets that result while a new conversion runs; missing: never converted; converting: a conversion runs now; failed: the last conversion failed, `error` holds the tool's message, and it converts again once a file under assets/ changes; unsettled: a file it depends on kept changing while it converted, or conversions kept making it stale, `error` names it, and a reload, or a later change to a file it depends on, converts it again), `tool` and `writes` (the tool bound to it and the format it writes), `sha256` and `size` (of what ships). Read it when an asset loads with the wrong bytes, after editing `solidrt.assets` in package.json, or to see whether a background conversion has ended. Empty for a file served on its own (no assets).",
+    inputSchema: {},
+  },
+  {
     name: "reload",
     description:
-      "Rebuild the app from source and push it to every connected client. Call this after editing the app's .tsx/.jsx source to apply the changes: it bundles once and reloads all clients, so a burst of edits becomes a single explicit reload. Returns the number of clients reloaded, or a build error if the source failed to compile. The server also reloads on save (every file the running bundle was built from, and the assets/ tree, so writing assets counts as editing); pause_watch before an edit burst or a data-generating script so half-finished saves are not pushed to the user's screens, then reload, then resume_watch. Follow with get_logs to see runtime output from the reloaded app.",
+      "Rebuild the app from source and push it to every connected client. Call this after editing the app's .tsx/.jsx source to apply the changes: it bundles once and reloads all clients, so a burst of edits becomes a single explicit reload. Returns the number of clients reloaded, or a build error if the source failed to compile. It converts the changed files under assets/ first (see get_assets) and answers after the push, so the app then holds them. The server also reloads on save (every file the running bundle was built from, and the assets/ tree, so writing assets counts as editing); pause_watch before an edit burst or a data-generating script so half-finished saves are not pushed to the user's screens, then reload, then resume_watch. Follow with get_logs to see runtime output from the reloaded app.",
     inputSchema: {},
   },
   {
@@ -688,7 +695,7 @@ let TOOLS: {
     name: "pause_watch",
     annotations: SETS_STATE,
     description:
-      "Pause the dev server's reload-on-save until resume_watch, so your half-finished saves are not pushed to the user's screens while you edit, or while you GENERATE files the app reads - the assets/ tree is watched too, so a data-prep script writing into it rebuilds and reloads the app on every write. Call it before an edit burst or a generating script; when the edits are done, reload, then resume_watch. Changes saved while paused are not replayed on resume: reload is what pushes them. The pause lifts on resume_watch, when the dev server goes away, or when this bridge exits. ALWAYS resume when you are done: while paused, the human's own saves reach nothing. Returns `{ ok, watchPaused }`.",
+      "Pause the dev server's reload-on-save until resume_watch, so your half-finished saves are not pushed to the user's screens while you edit, or while you GENERATE files the app reads - the assets/ tree is watched too, so a data-prep script writing into it rebuilds and reloads the app on every write. Call it before an edit burst or a generating script; when the edits are done, reload, then resume_watch. Changes saved while paused are not replayed on resume: reload is what pushes them, and while paused the end of a background asset conversion pushes nothing either. The pause lifts on resume_watch, when the dev server goes away, or when this bridge exits. ALWAYS resume when you are done: while paused, the human's own saves reach nothing. Returns `{ ok, watchPaused }`.",
     inputSchema: {},
   },
   {
@@ -786,6 +793,8 @@ async function callTool(name: string, args: any): Promise<ControlResult> {
   switch (name) {
     case "list_clients":
       return control("/clients")
+    case "get_assets":
+      return control("/assets")
     case "get_logs": {
       let params = new URLSearchParams()
       if (typeof args?.since === "number") params.set("since", String(args.since))
