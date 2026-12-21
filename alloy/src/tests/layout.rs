@@ -1115,6 +1115,43 @@ fn a_leaf_padded_past_its_width_measures_in_zero_space() {
   assert_eq!(overflow.right, 15.5, "the content ends where the zero-width content box starts");
 }
 
+// A percentage inside a flex item whose padding exceeds its width resolves
+// against zero, as a browser floors the content box: a 41 wide item with
+// `padding: 8%` (32 a side of the 400 wide root) holds a text with
+// `width: 50%; padding: 8%`, whose padding is 0, not 8% of -23. No panic
+// (taffy asserts a box's overflow holds the origin), and the padding the
+// item's container recorded is the one the text was laid out with, so
+// paint's content box is the layout's.
+#[test]
+fn percentages_inside_an_over_padded_flex_item_resolve_against_zero() {
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  tree.node_mut(1).style_mut().expect("root").display = Display::Block;
+  view_in(&mut tree, 1, 2);
+  let style = tree.node_mut(2).style_mut().expect("item");
+  style.size.width = length(41.0);
+  style.padding = taffy::Rect { left: percent(0.08), right: percent(0.08), top: percent(0.08), bottom: percent(0.08) };
+  text_node(&mut tree, 3, "lorem ipsum dolor sit amet");
+  tree.insert_node(2, 3, None).expect("insert");
+  let style = tree.node_mut(3).style_mut().expect("text");
+  style.size.width = percent(0.5);
+  style.padding = taffy::Rect { left: percent(0.08), right: percent(0.08), top: percent(0.08), bottom: percent(0.08) };
+  layout(&mut tree, &platform, &alloy);
+  assert_eq!(box_of(&tree, 2), Size::new(64.0, box_of(&tree, 2).height), "the item is its padding wide");
+  let data = tree.node(3).layout_data();
+  let zero = taffy::Rect { left: 0.0, right: 0.0, top: 0.0, bottom: 0.0 };
+  assert_eq!(data.computed.padding, zero, "8% of a zero content box");
+  assert_eq!(data.size().width, 0.0, "50% of a zero content box");
+  let content = data.content_box_of(data.size());
+  let ElementKind::Text(text) = &tree.node(3).kind else { unreachable!("a text") };
+  let painted = text.layout_view(&platform, content.size.width);
+  assert_eq!(content.size.height, painted.layout.height, "paint's content box holds the lines the layout measured");
+}
+
 // Every node of `ids` has the same solved box in both trees.
 fn assert_same_boxes(tree: &RenderTree, fresh: &RenderTree, ids: std::ops::RangeInclusive<u64>) {
   for id in ids {

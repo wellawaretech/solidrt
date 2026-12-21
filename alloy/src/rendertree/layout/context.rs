@@ -417,6 +417,13 @@ impl<'a> LayoutPartialTree for LayoutContext<'a> {
   }
 
   fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
+    // The padding and border at least zero: a flex container resolves its
+    // item's against its own unfloored inner size (flexbox.rs:851 in taffy
+    // 0.17.0), while the item's own pass resolved them against the floored
+    // basis (compute_child_layout). Paint insets the content box by what
+    // the node was laid out with.
+    let floor = |v: f32| v.max(0.0);
+    let layout = &Layout { padding: layout.padding.map(floor), border: layout.border.map(floor), ..*layout };
     let id = u64::from(node_id);
     let laid_out = self.hidden_depth == 0;
     let animated = self.animated;
@@ -505,6 +512,15 @@ impl<'a> LayoutPartialTree for LayoutContext<'a> {
     if inputs.run_mode == RunMode::PerformHiddenLayout {
       return self.hidden_layout(node_id);
     }
+    // A percentage resolves against a basis of at least zero, as a browser
+    // floors a content box at zero. taffy's flexbox hands a child its own
+    // size minus its padding and border unfloored (flexbox.rs:740 in
+    // 0.17.0; block floors its inner width), so a flex container whose
+    // padding exceeds its box would give its children negative percentage
+    // paddings and sizes; a negative padding trips taffy's assertion that a
+    // box's overflow holds the origin, a panic in a debug build
+    // (okf/upstream/taffy-measure-cache-ignores-parent-height.md).
+    let inputs = LayoutInput { parent_size: inputs.parent_size.map(|basis| basis.map(|v| v.max(0.0))), ..inputs };
     compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| tree.perform(node_id, inputs))
   }
 }

@@ -663,9 +663,14 @@ fn divergent_cases() -> Vec<(u64, Vec<Spec>, Write)> {
 
 #[test]
 fn divergent_seeds_stay_fixed() {
+  assert_cases_equal(divergent_cases());
+}
+
+// Each written-out case lays out equal to the uncached layout.
+fn assert_cases_equal(cases: Vec<(u64, Vec<Spec>, Write)>) {
   let platform = super::text_platform();
   let alloy = headless();
-  let failures: Vec<(u64, Outcome)> = divergent_cases()
+  let failures: Vec<(u64, Outcome)> = cases
     .into_iter()
     .map(|(seed, specs, write)| (seed, check(&specs, &[write], &platform, &alloy)))
     .filter(|(_, outcome)| !outcome.equal())
@@ -674,7 +679,126 @@ fn divergent_seeds_stay_fixed() {
     eprintln!("case {seed}: {}", outcome.describe());
   }
   let seeds: Vec<u64> = failures.iter().map(|(seed, _)| *seed).collect();
-  assert!(failures.is_empty(), "cases that diverge again: {seeds:?}");
+  assert!(failures.is_empty(), "cases that fail again: {seeds:?}");
+}
+
+// Every seed the fuzzer found panicking on taffy 0.17.0, reduced and
+// written out: a flex item whose percentage padding exceeds its box, and
+// inside it a percentage padding resolved against the negative inner size,
+// which trips taffy's assertion that a box's overflow holds the origin
+// (LayoutContext::compute_child_layout floors the basis).
+fn negative_basis_cases() -> Vec<(u64, Vec<Spec>, Write)> {
+  let e = Spec::EMPTY;
+  let block_root = || Spec { display: 2, ..root() };
+  vec![
+    (
+      7493,
+      vec![
+        block_root(),
+        child(0, Spec { w: Dim::Len(41.0), ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(0.5), pad: Dim::Pct(0.8), text: text(), ..e.clone() }),
+      ],
+      (1, child(0, Spec { w: Dim::Len(41.0), pad: Dim::Pct(0.8), ..e.clone() })),
+    ),
+    (
+      11000,
+      vec![
+        block_root(),
+        child(0, Spec { w: Dim::Len(60.0), pad: Dim::Pct(0.8), ..e.clone() }),
+        child(1, Spec { ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(0.8), pad: Dim::Pct(1.0), text: text(), ..e.clone() }),
+      ],
+      (2, child(1, Spec { ..e.clone() })),
+    ),
+    (
+      11755,
+      vec![
+        block_root(),
+        child(0, Spec { column: true, h: Dim::Len(171.0), ..e.clone() }),
+        child(1, Spec { max_h: Dim::Pct(0.25), pad: Dim::Pct(1.0), aspect: Some(ASPECT), ..e.clone() }),
+        child(2, Spec { w: Dim::Pct(0.25), pad: Dim::Pct(0.8), text: text(), ..e.clone() }),
+      ],
+      (3, child(2, Spec { w: Dim::Pct(0.25), pad: Dim::Pct(0.8), text: text(), ..e.clone() })),
+    ),
+    (
+      14606,
+      vec![
+        block_root(),
+        child(
+          0,
+          Spec { w: Dim::Pct(0.8), max_h: Dim::Len(18.0), pad: Dim::Pct(0.5), aspect: Some(ASPECT), ..e.clone() },
+        ),
+        child(1, Spec { max_h: Dim::Pct(1.0), aspect: Some(ASPECT), text: text(), ..e.clone() }),
+      ],
+      (2, child(1, Spec { max_h: Dim::Pct(1.0), pad: Dim::Pct(1.0), aspect: Some(ASPECT), text: text(), ..e.clone() })),
+    ),
+    (
+      14701,
+      vec![
+        root(),
+        child(0, Spec { display: 2, grow: 1.0, ..e.clone() }),
+        child(0, Spec { ..e.clone() }),
+        child(1, Spec { w: Dim::Len(16.0), pad: Dim::Pct(0.8), ..e.clone() }),
+        child(3, Spec { w: Dim::Pct(1.0), pad: Dim::Pct(1.0), text: text(), ..e.clone() }),
+      ],
+      (2, child(0, Spec { ..e.clone() })),
+    ),
+    (
+      19797,
+      vec![
+        block_root(),
+        child(0, Spec { w: Dim::Len(63.0), pad: Dim::Pct(1.0), ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(0.8), text: text(), ..e.clone() }),
+      ],
+      (2, child(1, Spec { w: Dim::Pct(0.8), pad: Dim::Pct(0.8), text: text(), ..e.clone() })),
+    ),
+    (
+      21132,
+      vec![
+        block_root(),
+        child(0, Spec { w: Dim::Len(63.0), pad: Dim::Pct(0.8), ..e.clone() }),
+        child(1, Spec { ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(1.0), pad: Dim::Pct(0.5), text: text(), ..e.clone() }),
+      ],
+      (2, child(1, Spec { ..e.clone() })),
+    ),
+    (
+      23388,
+      vec![
+        Spec { column: true, ..root() },
+        child(0, Spec { w: Dim::Len(12.0), pad: Dim::Pct(0.8), ..e.clone() }),
+        child(1, Spec { ..e.clone() }),
+        child(2, Spec { ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(1.0), pad: Dim::Pct(1.0), text: text(), ..e.clone() }),
+      ],
+      (3, child(2, Spec { ..e.clone() })),
+    ),
+    (
+      25400,
+      vec![
+        Spec { column: true, ..root() },
+        child(0, Spec { h: Dim::Len(26.0), pad: Dim::Pct(1.0), aspect: Some(ASPECT), ..e.clone() }),
+        child(0, Spec { ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(0.5), pad: Dim::Pct(0.5), text: text(), ..e.clone() }),
+      ],
+      (2, child(0, Spec { ..e.clone() })),
+    ),
+    (
+      26642,
+      vec![
+        block_root(),
+        child(0, Spec { w: Dim::Len(37.0), pad: Dim::Pct(1.0), ..e.clone() }),
+        child(1, Spec { w: Dim::Pct(1.0), pad: Dim::Pct(0.5), text: text(), ..e.clone() }),
+        child(1, Spec { ..e.clone() }),
+      ],
+      (3, child(1, Spec { ..e.clone() })),
+    ),
+  ]
+}
+
+#[test]
+fn negative_basis_seeds_stay_fixed() {
+  assert_cases_equal(negative_basis_cases());
 }
 
 // A spec as the Rust a written-out case holds: its fields that are not

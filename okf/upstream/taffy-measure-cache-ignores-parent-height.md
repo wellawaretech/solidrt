@@ -1,6 +1,6 @@
 ---
 title: taffy measure cache answers a measurement made under another parent height
-description: Cache::get matches a size-only entry on the parent's width alone, so a node whose height, min-height or max-height is a percentage keeps a measurement made under the old parent height when only that height changes; an incremental layout then differs from a fresh one.
+description: Cache::get matches a size-only entry on the parent's width alone, so a node whose height, min-height or max-height is a percentage keeps a measurement made under the old parent height when only that height changes; an incremental layout then differs from a fresh one. Also flexbox's unfloored inner size, which gives a child a negative percentage basis.
 project: taffy (github.com/DioxusLabs/taffy)
 versions: taffy 0.17.0 (the tree's pin, the newest release; src/tree/cache.rs:286) and 0.15.1 (line 268) both have it; unchanged on main at 1a67557f and in 0.16.1 per the upstream issue (checked 2026-12-21, the fix is not merged)
 status: filed
@@ -80,6 +80,34 @@ Pull request 1523 compares the whole parent size in the `ComputeSize` arm.
 The issue names the cost (a node is measured again when only the parent's
 height changed, whether it reads it or not) and the remedy: clear the axes
 of `parent_size` a node cannot read before the lookup.
+
+## A second fault: flexbox does not floor its inner size
+
+Found by the same fuzzer after the tree moved to taffy 0.17.0. Nothing
+is filed; whether to report it is the maintainer's call.
+
+- `src/compute/flexbox.rs:740` (0.17.0; line 697 in 0.15.1):
+  `node_inner_size = node_outer_size.maybe_sub(content_box_inset.sum_axes())`,
+  with no floor at zero. Block layout floors its inner width
+  (`block.rs:1251`, `.max(0.0)`); flexbox does not.
+- So a flex container whose padding and border exceed its box (a flex
+  item `width: 41px; padding: 8%` in a 400 wide parent: 32 px a side)
+  hands its children a negative size as `parent_size`, and a child's
+  `padding: 8%` resolves to -1.84 px. The container also resolves the
+  child's recorded padding against the same negative size
+  (`flexbox.rs:851`).
+- 0.17.0 added a `debug_assert!` that a box's scrollable overflow holds
+  the origin (`tree/layout.rs:32`, `ScrollableOverflow::new`). The
+  negative padding trips it in `compute_leaf_layout`: a debug build
+  panics. A release build lays out with the negative padding, as 0.15.1
+  did. A browser floors a content box at zero, so the child's percentages
+  resolve against 0.
+
+Workaround here: our `compute_child_layout` floors the `parent_size` it
+hands a child at zero, and `set_unrounded_layout` floors the padding and
+border it records from a container's pass, so a child is laid out and
+painted with the same content box (alloy/src/rendertree/layout/context.rs).
+It comes out when a release floors the flex container's inner size.
 
 ## Local impact and workaround
 

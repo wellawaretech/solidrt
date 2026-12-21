@@ -4552,4 +4552,5 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   Cache::get matches a size-only entry on the parent's width alone, so a node
   whose height, min-height or max-height is a percentage keeps a measurement
   made under the old parent height when only that height changes; an
-  incremental layout then differs from a fresh one.
+  incremental layout then differs from a fresh one. Also flexbox's unfloored
+  inner size, which gives a child a negative percentage basis.

@@ -245,6 +245,25 @@ and a reader keeps more than one parent height (decision 2).
     `LayoutCache` and its tests come out and `cache_input` clears the
     parent height of a non-reader in both run modes.
 
+11. **A percentage basis, a padding and a border are floored at zero**
+    (taffy's second fault, found by this item's fuzzer after the bump;
+    decided by GUARDRAILS 2, reachable input never panics). taffy's
+    flexbox hands its children its size minus its padding and border
+    without a floor (`flexbox.rs:740` in 0.17.0, line 697 in 0.15.1;
+    block floors its inner width, `block.rs:1251`), so a flex item whose
+    percentage padding exceeds its box (`width: 41px; padding: 8%`, 32 px
+    a side) gives a child's `padding: 8%` a basis of -23 px, and records
+    that child's padding against the same negative size
+    (`flexbox.rs:851`). taffy 0.17.0 asserts that a box's overflow holds
+    the origin (`tree/layout.rs:32`), so a debug build panicked: 10 of the
+    30 000 fuzz seeds. A browser floors the content box at zero. Ours:
+    `compute_child_layout` floors the `parent_size` it hands on, and
+    `set_unrounded_layout` floors the padding and border it records, so
+    the child is laid out and painted with the same content box. Flooring
+    the basis alone ends the panics but leaves the recorded padding
+    negative (layout and paint disagree); both are needed, and the tests
+    fail without either. Reporting it upstream is the maintainer's call.
+
 ## Work
 
 The lane's worktree holds, uncommitted: the reviewer's fuzzer plus the
@@ -363,6 +382,9 @@ each comparing with a fresh tree and with literal boxes:
   nodes of seed 22071 (the shape of the upstream issue's first case): the containing
   block goes from 14 to 80 high and the box's `max-height: 25%` follows
   (20, not 3.5).
+- `percentages_inside_an_over_padded_flex_item_resolve_against_zero`:
+  the reduced case of decision 11; no panic, the text's padding and width
+  are 0, and paint's content box holds the lines the layout measured.
 - `a_write_costs_no_more_with_reader_siblings`: the panel of decision 2
   with 1 and with 6 fixed-width columns; the misses of one text write
   are equal. This holds the reason for decision 2 against a later
@@ -399,6 +421,10 @@ each comparing with a fresh tree and with literal boxes:
   The reducer printed each as its node list; the table's cases are those
   lists (in the generator's spelling: every reduced node keeps the
   generator's `margin-top: auto` and `flex-shrink: 0`).
+- `negative_basis_seeds_stay_fixed`: the ten seeds of decision 11 (7493,
+  11000, 11755, 14606, 14701, 19797, 21132, 23388, 25400, 26642), written
+  out the same way: a flex item padded past its box, a percentage padding
+  inside it.
 - `#[ignore] incremental_layout_equals_uncached_long`: seeds 0..30 000.
   The implementer and the reviewer each run it once.
 - `#[ignore] reduce_a_seed`: the reducer, for the next divergence.
@@ -448,40 +474,20 @@ step takes it after the lane is on the integration branch.
 
 ## Open questions
 
-1. **taffy 0.17.0 panics in debug builds on a negative percentage basis**
-   (found by this item's fuzzer after the bump; the maintainer decides).
+1. **`rows` is about 9% slower with `LayoutCache`, above the 5% stop**
+   (Measurement). The `rows` tree has no node that reads a parent height,
+   so its lookups take the path the base took (the predicate, then
+   taffy's `Cache`), and yet a pass costs 226 against 206 us, the same
+   sitting, the binaries interleaved. Ruled out: the bump (206 us),
+   `LayoutData`'s 24 more bytes (the per-height entries behind a `Box`:
+   no change), a missing inline (`#[inline]` on `get` and `store`: 2%
+   back). Not yet known: where the rest goes; a profile of the two
+   binaries (`perf`) is the next step.
 
-   The problem. taffy's flexbox hands its children the container's size
-   minus its padding and border without a floor at zero
-   (`flexbox.rs:740`, `node_inner_size`; 0.15.1 does the same at line
-   697). A container whose percentage padding exceeds its own size (a
-   flex item `width: 41px; padding: 8%`, 32 px a side) gives a child a
-   negative percentage basis, so the child's `padding: 8%` resolves to
-   -1.84 px. taffy 0.17.0 added `debug_assert!`s that a box's scrollable
-   overflow holds the origin (`tree/layout.rs:32`,
-   `ScrollableOverflow::new`), and the child's negative padding trips it
-   in `compute_leaf_layout`. A debug build (the dev client) panics; a
-   release build lays out as 0.15.1 did, with the negative padding. 10 of
-   the 30 000 fuzz seeds (7493, 11000, 11755, 14606, 14701, 19797, 21132,
-   23388, 25400, 26642), all this shape (reduced: 3 to 5 nodes); none
-   below 1 200, so the CI run passes and the long run reports them as
-   panicked. Browsers floor a content box at zero, so the child resolves
-   against 0. Block layout already floors its inner width
-   (`block.rs:1255`); flexbox does not. No upstream issue names it.
-
-   Tried in the lane, not committed: flooring `parent_size` at zero where
-   our `compute_child_layout` hands it on ends all ten panics and changes
-   no test, but it is partial: flexbox resolves an item's padding itself
-   against its own unfloored inner size (`flexbox.rs:851`) and writes it
-   into the item's `Layout`, so the item would be laid out with padding
-   0 and painted with -1.84 (a layout-versus-paint content box split).
-
-   Recommendation: report the flexbox floor upstream (the maintainer
-   files it; one `max(0.0)` on `node_inner_size`, as block has), and
-   until a release has it, floor on our side both the basis our seam
-   hands a child and the padding and border we record from a container's
-   pass (`set_unrounded_layout`), so layout and paint agree on 0. The
-   item then moves to `okf/done/`; until the answer, it stays here.
+   Recommendation: profile before the lane integrates; if the cost is
+   code layout that no change of ours removes, decide whether a 9%
+   slower pass of a large tree that reads no height is the price of the
+   fix. The ten negative-basis floors add 2 to 4% on top (decision 11).
 
 ## Findings
 
@@ -522,13 +528,14 @@ Taffy 0.15.1 to 0.17.0 (the bump commit):
     test `a_leaf_padded_past_its_width_measures_in_zero_space`, which
     panics without the floor). The box is unchanged; the leaf's overflow
     rect no longer ends left of its padding.
-  - taffy's, open: question 1.
+  - taffy's: decision 11, its own commit after the wrapper.
 
 The wrapper on 0.17.0 (the fix commit):
 
 - Fuzzer, 30 000 seeds against the uncached layout (the first layout
-  and each write): no divergent seed; the ten seeds of question 1 panic.
-  107 s in a debug build.
+  and each write): no divergent seed; the ten seeds of decision 11
+  panicked until its floors landed. With the floors: no divergent seed
+  and no panic in 30 000, 107 s in a debug build.
 - With `LayoutCache` bypassed (every node routed to the base `Cache`):
   all fourteen named cases diverge, the CI range fails on 1126, and the
   focused tests of 26150 and 22071 fail. With one parent height in place
@@ -537,26 +544,27 @@ The wrapper on 0.17.0 (the fix commit):
 - `a_write_costs_no_more_with_reader_siblings`: 317 misses for 10
   writes with 1 and with 6 columns (308 without the wrapper).
 
-`layout_cost`, release, medians of three runs, microseconds per pass.
-Before: the base commit on taffy 0.15.1 (the test alone on it). Bump: the
-bump commit. After: the lane's head. Per pass (after): gets, hits.
+`layout_cost`, release, microseconds per pass. Four binaries built from
+the lane's commits (each with the test alone added where it is missing),
+run in one sitting, interleaved, three rounds; the median:
 
-| Tree | Pass | Before | Bump | After | After: gets / hits |
-|---|---|---:|---:|---:|---|
-| rows | text | 218 | 215 | 224 | 3 015 / 3 001 |
-| rows | resize | 206 | 205 | 213 | 3 002 / 3 000 |
-| readers | text | 33 | 33 | 35 | 332 / 303 |
-| readers | resize | 383 | 391 | 413 | 2 538 / 1 802 (before 2 592 / 1 829) |
-| deep | text | 19 | 19 | 19 | 103 / 74 |
-| deep | resize | 104 | 109 | 111 | 742 / 613 |
+| Tree | Pass | Base (0.15.1) | Bump | Wrapper | Head (floors) | Head: gets / hits |
+|---|---|---:|---:|---:|---:|---|
+| rows | text | 207 | 206 | 226 | 231 | 3 015 / 3 001 |
+| rows | resize | 198 | 195 | 212 | 220 | 3 002 / 3 000 |
+| readers | text | 32 | 33 | 36 | 37 | 332 / 303 |
+| readers | resize | 382 | 392 | 415 | 419 | 2 538 / 1 802 (base 2 592 / 1 829) |
+| deep | text | 18 | 19 | 20 | 20 | 103 / 74 |
+| deep | resize | 99 | 101 | 120 | 114 | 742 / 613 |
 
-- `rows` (no reader): +2.8% (text) and +3.4% (resize) against the base,
-  +4% against the bump; under the 5% stop. The spread of one figure
-  across runs is up to 4% (rows text after: 222 to 230).
+- The bump costs nothing measurable. `LayoutCache` costs about 9% on
+  `rows`, which has no reader (open question 1); the floors 2 to 4% more.
 - `readers` resize: fewer lookups and hits than the base, where the base
-  answered stale; 8% slower than the base (6% against the bump): its
-  readers are measured again under each new parent height, which is the
-  fix. `deep`: the same counts as the base, the time within 7%.
+  answered stale; its readers are measured again under each new parent
+  height, which is the fix.
+- An earlier run of each, in separate sittings, read 218 (base) and 224
+  (wrapper) us for `rows` text: a sitting moves a figure by 5% or more,
+  so only the interleaved runs compare.
 - The measured trees' roots fill the window, and the readers panel has
   `min-height: 0` (a scroll region), so a window resize reaches every
   reader; without it the panel's content kept it taller than the window.
