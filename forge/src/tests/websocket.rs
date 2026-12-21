@@ -712,6 +712,13 @@ const STALL_BYTES: usize = 32 * 1024 * 1024;
 /// How long past `CLOSE_GRACE` a stalled socket may take to end.
 const END_MARGIN: Duration = Duration::from_secs(2);
 
+/// How long past `CLOSE_GRACE` a socket to a peer that does not read may
+/// take to end. Its stall starts when the kernel stops taking bytes, not
+/// at `close()`: Linux stops at once, but Windows keeps taking some from a
+/// peer that does not read for a few seconds (up to 2.9 s on a CI runner),
+/// and the writer counts that as progress.
+const STALLED_PEER_MARGIN: Duration = Duration::from_secs(10);
+
 /// Send `STALL_BYTES`, then close.
 fn stall_then_close(socket: &ClientSocket) {
   socket.send(Kind::Binary, vec![0; STALL_BYTES]);
@@ -726,9 +733,13 @@ async fn a_client_writer_blocked_on_a_peer_that_does_not_read_ends_with_the_sock
     std::future::pending::<()>().await
   })
   .await;
-  let events =
-    run_events(&format!("ws://127.0.0.1:{port}/"), ClientLimits::default(), stall_then_close, CLOSE_GRACE + END_MARGIN)
-      .await;
+  let events = run_events(
+    &format!("ws://127.0.0.1:{port}/"),
+    ClientLimits::default(),
+    stall_then_close,
+    CLOSE_GRACE + STALLED_PEER_MARGIN,
+  )
+  .await;
   assert_eq!(events, ["open", "close: 1006 false"]);
 }
 
@@ -944,7 +955,7 @@ async fn a_server_writer_blocked_on_a_peer_that_does_not_read_ends_with_the_sock
     close_notify.notify_one();
   };
   // The peer upgrades, then holds the connection and never reads.
-  let events = serve_one(MESSAGE_MAX_BYTES, start, CLOSE_GRACE + END_MARGIN, |ws| async move {
+  let events = serve_one(MESSAGE_MAX_BYTES, start, CLOSE_GRACE + STALLED_PEER_MARGIN, |ws| async move {
     let _held = ws;
     std::future::pending::<()>().await
   })
