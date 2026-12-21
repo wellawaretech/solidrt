@@ -490,6 +490,11 @@ Shaped, not started.
   storage are the project's; the gallery appeared as "SolidRT components
   demos". Renamed for now (one demo per package); a second demo in a package
   needs per-demo identity derived from the slug.
+- **[Bump the dependencies that fell behind](backlog/dependency-bump-2026-12.md)** [2026-12-21]
+  29 of 95 Rust pins and 4 JS packages are behind their newest release
+  (checked 2026-12-21); bump the patch releases together and each larger jump
+  on its own, after the sessions now running have finished, and run make test
+  once at the end.
 - **[Desktop MSAA at 8x](backlog/desktop-msaa-8x.md)** [2026-08-27]
   Measure first: whether 8x MSAA on a 1x desktop display is visibly better
   than 4x for thick diagonal strokes and curves, and what it costs on an iGPU;
@@ -510,6 +515,11 @@ Shaped, not started.
   manifest (release packs default to warn), read as Flux.validation, applied
   by one helper in flux and one in core to the inputs that have a defined
   ignore; contract errors keep throwing everywhere.
+- **[A dev server acks a shutdown but its processes stay up](backlog/dev-server-shutdown-leaves-processes.md)** [2026-12-21]
+  POST /__control__/shutdown answers {ok:true} and closes the listeners, but a
+  process of the server stays up (seen with sol server --file --lan and with
+  sol run) and in one run ignored SIGTERM, so a caller must kill it by pid;
+  the server must exit after the ack.
 - **[Dev-state KV across reloads](backlog/dev-state-across-reloads.md)** [2026-07-15]
   A host-owned per-client store (flux:dev devState) so apps can restore pose
   and UI state after a hot reload instead of resetting to start.
