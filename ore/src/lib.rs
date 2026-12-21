@@ -17,7 +17,8 @@
 //! (`redraw`, Android's surface asks), and the window-free facilities: the
 //! main-thread bridge, the links (opening one, the app's own scheme
 //! registration and its single-instance hand-off), the locale, the share
-//! sheet, haptic feedback (`haptics`), wakes (`wake`: the app woken at
+//! sheet, OS signals with their default action back after the last
+//! listener (`signal`), haptic feedback (`haptics`), wakes (`wake`: the app woken at
 //! a time, its schedule file and the OS's or a timer's arm), notifications
 //! (`notify`: what the OS shows the person, now or at a time), the clipboard, Android's content
 //! providers (`content`), a file's identity (`file_id`), replacing a file by
@@ -80,6 +81,7 @@ mod portal;
 pub mod power;
 pub mod redraw;
 pub mod share;
+pub mod signal;
 #[cfg(feature = "window")]
 pub mod text_input;
 #[cfg(feature = "window")]

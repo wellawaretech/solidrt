@@ -3690,6 +3690,7 @@ dependencies = [
  "sdl3",
  "serde",
  "serde_json",
+ "signal-hook",
  "tokio",
  "windows",
  "windows-registry",

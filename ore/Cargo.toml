@@ -102,8 +102,9 @@ libloading = { version = "=0.9.1", optional = true }
 [dependencies]
 log = { workspace = true }
 # The single-instance link listener (src/link/instance.rs): a Unix domain
-# socket or a named pipe, served on the host's runtime.
-tokio = { workspace = true, features = ["io-util"] }
+# socket or a named pipe, served on the host's runtime; and the OS signal
+# sources (src/signal.rs), tokio's.
+tokio = { workspace = true, features = ["io-util", "signal"] }
 # The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
@@ -130,6 +131,12 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 # clocks (src/touch.rs, src/display_vsync.rs); alloy's and forge's pin.
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
+# The default action of a signal once its last stream is dropped
+# (src/signal.rs): a conditional action beside tokio's, through the safe
+# `flag` API. Its registry is the one tokio's unix signals already use, so
+# the build compiles no extra crate; the version already in the graph
+# (forge's crossterm, for the tty).
+signal-hook = { version = "=0.3.18", default-features = false }
 
 # The portal introspection on Linux and the BSDs (src/portal.rs): one
 # Introspect call on the session bus, settling the dialog and link

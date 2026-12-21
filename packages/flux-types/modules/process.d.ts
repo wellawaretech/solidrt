@@ -68,7 +68,12 @@ declare module "flux:process" {
   export function exit(code?: number): never
   /**
    * Listen for an OS signal. The callback receives the signal name. Returns an
-   * unsubscribe function. Unix only; a no-op elsewhere.
+   * unsubscribe function. While a signal has a listener, the signal is caught
+   * and its default action does not run (SIGINT and SIGTERM end the
+   * process). Once its last listener is gone (unsubscribed, or a fired
+   * {@link once}), the default action comes back, as in Node. On Windows
+   * only "SIGINT" (Ctrl+C) exists: another name logs an error and its
+   * listener never fires.
    *
    * @param signal  One of "SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1",
    *                "SIGUSR2".

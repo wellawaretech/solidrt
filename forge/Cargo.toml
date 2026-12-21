@@ -103,7 +103,7 @@ log = { workspace = true }
 # The OS layer: forge calls it where a capability touches the OS, process
 # facts first (forge::process::home_dir).
 ore = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros", "rt", "net", "signal", "process"] }
+tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros", "rt", "net", "process"] }
 # The HTTP stack behind `http`: the client with TLS, the server, bodies.
 # `http2` is crate-wide: the media source clients (src/source.rs) offer h2
 # over TLS as well, though they take no per-host fetch slot. hyper's

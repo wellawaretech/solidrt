@@ -123,3 +123,53 @@ async fn exit_throws_where_the_host_did_not_allow_it() {
   assert!(out.errors().is_empty(), "stderr: {}", out.errors());
   assert_eq!(out.lines_at(flux::LogLevel::Log), vec!["true", "still here"]);
 }
+
+// Once the last listener of a signal is removed, the signal does what it did
+// before any listener (Node's contract): SIGTERM ends the process. The
+// script subscribes, unsubscribes and then waits on a timer it would
+// outlive the test with; the test signals it once it says so.
+#[cfg(unix)]
+#[test]
+fn a_signal_without_listeners_takes_its_default_action() {
+  use std::io::{BufRead, BufReader, Write};
+  use std::os::unix::process::ExitStatusExt;
+  use std::process::{Command, Stdio};
+  /// How long the test waits for the script, and the script on its timer.
+  const WAIT: Duration = Duration::from_secs(10);
+  let mut child = Command::new(env!("CARGO_BIN_EXE_flux"))
+    .arg("-")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .spawn()
+    .expect("start the flux binary");
+  let script = r#"
+    import { on } from "flux:process"
+    let off = on("SIGTERM", () => console.log("caught"))
+    setTimeout(() => {
+      off()
+      // A turn later the watcher has let the signal go.
+      setTimeout(() => console.log("ready"), 50)
+    }, 10)
+    setTimeout(() => console.log("survived"), 10000)
+  "#;
+  child.stdin.take().expect("stdin is piped").write_all(script.as_bytes()).expect("write the script");
+  let stdout = child.stdout.take().expect("stdout is piped");
+  let mut lines = BufReader::new(stdout).lines();
+  assert_eq!(lines.next().map(|line| line.expect("a line")).as_deref(), Some("ready"));
+  let pid = libc::pid_t::try_from(child.id()).expect("a pid");
+  // SAFETY: kill takes no pointer; the pid is our own child, not yet reaped.
+  assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+  let deadline = std::time::Instant::now() + WAIT;
+  let status = loop {
+    if let Some(status) = child.try_wait().expect("the child's state") {
+      break status;
+    }
+    if std::time::Instant::now() > deadline {
+      let _ = child.kill();
+      panic!("the script outlived SIGTERM");
+    }
+    std::thread::sleep(Duration::from_millis(10));
+  };
+  assert_eq!(status.signal(), Some(libc::SIGTERM), "{status}");
+  assert_eq!(lines.next().map(|line| line.expect("a line")), None, "nothing caught it");
+}

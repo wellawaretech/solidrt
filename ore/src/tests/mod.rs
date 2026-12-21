@@ -25,6 +25,7 @@ mod platform;
 mod portal;
 mod power;
 mod share;
+mod signal;
 mod wake;
 #[cfg(feature = "window")]
 mod window;

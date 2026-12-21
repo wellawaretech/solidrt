@@ -149,6 +149,13 @@ jobs:
       - name: Test forge, interpreted wasm lane
         run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
 
+      # ore, the OS layer under forge, built here already: its per-platform
+      # code (the signal sources and their default action among it) on each
+      # platform. Linux x64 runs it in `check` (the workspace test).
+      - name: Test ore
+        if: matrix.platform != 'linux'
+        run: cargo test -p ore
+
   # The headless flux runtime (QuickJS + the forge marshalling: value, time,
   # marshal, intrinsics) on the same four platforms (darwin in the macos job), same principle as
   # test-forge. `--lib` without gui: the gui half needs alloy (the GL renderer)
@@ -402,6 +409,10 @@ jobs:
           cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
           --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
           --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
+
+      - name: Test ore
+        if: ${{ !cancelled() }}
+        run: cargo test -p ore
 
       - name: Test flux
         if: ${{ !cancelled() }}
