@@ -92,6 +92,15 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
   gives a turned child through the pose record, the pick and the screen-size
   floor.
+- **[Bake 2d hull meshes at build time](plans/2d-hull-mesh-bake.md)** [2026-12-21]
+  A hull atlas builds each frame's convex mesh on the device when frames are
+  cut (about two seconds for a 2048 sheet on an Adreno 610), and a sheet
+  shipped as KTX2 has no RGBA pixels on the device to build it from; the plan
+  is a flux tool, 2d/hull, that reads the sheet and writes each frame's mesh
+  into the frame table or the grid table (bound by a rule, or chained after
+  2d/atlas with `then`), and an atlas created with mesh "table" that takes
+  those meshes and builds no coverage. The build from pixels stays for sheets
+  made on the device.
 - **[2d skeletal sprites - skinned deformation over the spatial palette sink](plans/2d-skeletal-sprites.md)** [2026-09-02]
   The 2d package has flipbook animation only; a bone hierarchy that deforms a
   textured mesh (the Spine and DragonBones class) has no path. Plan - a

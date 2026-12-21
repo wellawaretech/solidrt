@@ -18,6 +18,7 @@ wave landed.
 |---|---|---|---|
 | gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md) | alloy | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (one session at its screen); the TV if free |
 | sprites | [2d-group-axis-scale](2d-group-axis-scale.md) | alloy, 2d | desktop; tablet and TV for the release measurements |
+| sprites | [2d-hull-mesh-bake](2d-hull-mesh-bake.md) | cli, 2d | desktop; the tablet, about 30 minutes before and after, unattended |
 | skeletal | [2d-skeletal-sprites](2d-skeletal-sprites.md) | alloy, core, 2d, 3d | desktop; the tablet for about an hour |
 
 Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
@@ -25,6 +26,12 @@ Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
 first wave's anchor item and tool contract.
 
 ## State
+
+- 2026-12-21: 2d-hull-mesh-bake moved here from wave-asset-conversion
+  (planned there; it needs that wave's stage, frame table and atlas
+  converter). Its plan asks the stage for a chain (`then`), and its
+  "Overlap with the wave" lists the changes to the wave-1 plans; this
+  wave's review applies them to what wave 1 landed.
 
 - 2026-12-21: plans written; waits for wave-asset-conversion.
 
@@ -132,6 +139,67 @@ lane files the backlog item, whose first step is the measurement. A
 weighted deform on core paths is rejected: the 2d skinned mesh is the
 one deform.
 
+**2d-hull-mesh-bake: a rule can chain a second tool (`then`).**
+`assets/hero.xml` is bound to `2d/atlas`, a bun tool (its XML parser is
+bun's). The hull needs that tool's table and the sheet's pixels, and
+pixels come only from flux (checked: `Bun.Image` on the pinned bun hands
+out encoded bytes, no pixels; flux has no XML parser a script can call).
+The stage binds one tool to a source and gives no tool the converted
+form of another file, so a Starling pack with hull meshes has no path
+through the stage as planned. Recommendation: a rule names one more
+conversion of its tool's output, `"then": { "tool": "2d/hull",
+"options": { "sheet": "assets/hero.png" } }`; the stage runs the two in
+order and ships the last output under the map's path. The stage item
+builds it (its rules, key, loop and record take a list of steps; no
+type of `@solidrt/core/convert` changes). Its cost for an app: one rule
+per sheet, because a frame table does not name its image. The other
+choice is one flux tool for the map and the sheet: `2d/atlas` moves to
+flux and parses XML with `@xmldom/xmldom` (a new dependency of
+`@solidrt/2d`, the atlas plan's second choice). It needs no chain and
+one glob rule covers every pack, because a map names its image; it
+turns over two reviewed decisions and adds a package to every app that
+uses 2d. The plan goes ahead with `then`.
+
+**2d-hull-mesh-bake: the new public names.** `createAtlas(image,
+{ mesh: "table" })` (an atlas whose frames take the mesh their table
+states; it builds no coverage) and the record `mesh: { kind: "table" }`;
+`FrameEntry.mesh`, the ring as 6 to 16 integers on the 0..255 lattice,
+x then y; `GridOptions.mesh` (one ring or `null` per cell) and the type
+`GridTable` (`cols`, `rows` and the grid options, as a JSON file); the
+build-time entry `@solidrt/2d/hull` (`hullFrameTable`, `hullGridTable`);
+the tool `2d/hull` with the options `sheet`, `sdf`, `maxBytes`,
+`maxSheetBytes`. "Bake" is in no name. Recommendation: these. The plan
+goes ahead so.
+
+**2d-hull-mesh-bake: a grid sheet is converted only when its grid is a
+file.** The stage converts files, and a `grid(atlas, 16, 16)` call has
+its numbers in code. The app moves them to `assets/tiles.grid.json`
+(`{ "cols": 16, "rows": 16 }`), binds that file to `2d/hull`, reads it
+back with its meshes and calls `grid(atlas, t.cols, t.rows, t)`. A grid
+left in code keeps the build on the device (`mesh: "hull"`).
+Recommendation: accept it; the measured two seconds were a grid sheet,
+so "runtime only" for grids would leave the symptom. The plan goes
+ahead so.
+
+**2d-hull-mesh-bake: the build from pixels stays in the runtime, and a
+table atlas refuses a table without meshes.** `mesh: "hull"` stays as
+it is, for a sheet whose pixels exist only on the device (drawn or
+packed in code, cut from a picture the user picks); it is the module
+the tool runs, so it is not a second implementation. Over a
+`mesh: "table"` atlas, `namedFrames` with a table in which no entry has
+a mesh, and `grid` without the mesh list, throw and name the tool: the
+other choice draws quads with full overdraw and no sign of it.
+Recommendation: both as stated. The plan goes ahead so.
+
+**2d-hull-mesh-bake: the tablet.** The launch measurement needs the
+SM-T500 for about 30 minutes, twice (before the item and after it),
+with nobody there: a probe with a 2048 sheet of 256 cells, five cold
+starts per read, release clients. The picture is checked by the probe
+(every converted mesh against the one built from the pixels, and one
+snapshot compared pixel for pixel), so no look is needed. The item does
+its desktop reads without the tablet and waits for it only for these
+numbers.
+
 ## Notes for wave 2
 
 From the plan review of [wave-asset-conversion](wave-asset-conversion.md)
@@ -211,3 +279,55 @@ side-by-side review of this wave checks them against what landed.
   edits in the CLI (`packages/cli/src/mcp/main.ts`,
   `packages/cli/agents/debugging.md`) meet the stage item's new
   `get_assets` tool in `mcp/main.ts`: a text merge.
+
+## Decisions of 2d-hull-mesh-bake (planned in wave 1)
+
+
+1. The meshes land in the frame's own data: `mesh` on `FrameEntry`, a
+   `mesh` list in the grid's options; not a mesh file of its own, not
+   meshes on the atlas keyed by rect.
+2. The stored mesh is the ring (6 to 16 integers on the 0..255
+   lattice); not the record's six packed floats, not fractions.
+3. A separate flux tool, `2d/hull`, that takes tables only; `2d/atlas`
+   stays the one reader of maps and stays a bun tool.
+4. The source of the conversion is the table the app passes to the
+   slicer; the sheet is an input that is read and not consumed (option
+   `sheet`); not the sheet as the source, not a sidecar.
+5. A packer map gets its meshes by a chain: `then` on the rule, built
+   in the stage item; not a tool that starts a tool, not one flux tool
+   with an XML parser, not a table converted by hand.
+6. A grid sheet is covered by a grid table (`GridTable`, a JSON file
+   bound to `2d/hull`); not the grid in the rule's options, not
+   "runtime only", no new `grid` signature.
+7. `createAtlas` gets `mesh: "table"` (no coverage, no pixel read; the
+   record is `{ kind: "table" }`, so a literal over a KTX2 texture
+   works); not `coverage: false`, not a lazy coverage.
+8. The build from pixels stays as `mesh: "hull"`, for sheets made on
+   the device.
+9. A table's mesh wins over the coverage; an atlas without `mesh` uses
+   no mesh.
+10. A `mesh: "table"` atlas throws on a table that has no mesh at all;
+    not quads without a word.
+11. A mesh read back is checked: 3 to 8 points, integers 0..255, every
+    turn positive; a grid's list has `cols * rows` entries.
+12. The tool bounds the table and the sheet by size (`maxBytes`,
+    `maxSheetBytes`) and rejects a rect outside the sheet and a cell
+    under one texel.
+13. Equality with the runtime build is by construction (the same
+    `coverageMask` and `hullMesh`, the same decoder) and by a test that
+    compares the packed fields float for float.
+14. The pure half is the build-time entry `@solidrt/2d/hull`.
+15. `sol tool 2d/hull` needs `-o`; no default output name.
+16. `hull.tool.json` declares no default pattern.
+17. A KTX2 sheet's meshes come from the source image; a lossy codec may
+    leave a faint texel outside the mesh. Accepted.
+18. Not changed: the mesh's budget, lattice and record field, the
+    shaders, the layers, picking.
+
+Changes this plan asks of the reviewed plans (its "Overlap with the
+wave" has the old and new text; a second review pass applies them):
+asset-build-stage 17 becomes "the bake is the item 2d-hull-mesh-bake",
+and a new 20 adds `then`; 2d-atlas-map-import 16 becomes "not in this
+tool; `2d/hull` adds the meshes as a `then` step"; under
+texture-anchor-and-frame-pivot, `FrameEntry` gets its `mesh` field in
+2d-hull-mesh-bake.

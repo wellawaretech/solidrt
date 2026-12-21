@@ -79,6 +79,11 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-21: the maintainer approved the wave: every open question
+  below as recommended. 2d-hull-mesh-bake was planned and moved to
+  wave-sprites-and-frame-time (it needs no change to the base commit).
+  Next: the base commit, then the lanes.
+- 2026-12-21: 2d-hull-mesh-bake added to the sprites lane (question 7).
 - 2026-12-21: items moved to plans; all plans written (step 1). The wave
   was split in two.
 - 2026-12-21: the side-by-side review is done and the four plans are
@@ -151,24 +156,14 @@ above it, the nearest copy of a package wins). The visible change: `sol
 tool` in a workspace member lists the workspace's tools. The plan goes
 ahead so.
 
-**asset-build-stage: the hull mesh bake is not built in this wave.**
-`packages/2d/src/frames.ts` builds the hull meshes when frames are cut,
-about two seconds for a 2048 sheet on an Adreno 610. The planner
-suggested that the atlas converter writes them. The review says no, for
-three reasons: a hull needs the sheet's decoded pixels, and the decoder
-the tree has at build time is flux's, while the atlas converter is a bun
-tool (its XML parser is bun's); making it a flux tool puts an npm XML
-parser into every app that uses `@solidrt/2d`; and `createAtlas` builds
-its coverage from RGBA pixels, which a sheet shipped as a KTX2 does not
-have on the device, so the bake is needed exactly where the backlog
-item `gpu-compressed-textures` builds the texture tool and the loader
-that takes a KTX2. Recommendation: the bake is written into step 1 of
-that existing item ("Compressed textures outside a model") by the stage
-item's docs step; no new backlog item. This wave lands what it needs:
-the frame table and an input that is read and not consumed. If the
-maintainer wants it in this wave, it is a fifth item in the sprites
-lane with a plan of its own (a baked mesh field on `FrameEntry`, a
-`createAtlas` form that keeps no coverage, a flux tool).
+**asset-build-stage: the hull mesh bake.** Settled 2026-12-21 by the
+maintainer: the bake is its own item,
+[2d-hull-mesh-bake](2d-hull-mesh-bake.md), in
+[wave-sprites-and-frame-time](wave-sprites-and-frame-time.md). Its plan
+needs no change to this wave's tool contract; it adds a chain (`then`)
+to the stage, which that wave decides. This wave's plans stand as
+reviewed (stage decision 17, atlas decision 16, no mesh field on
+`FrameEntry`).
 
 **3d-gltf-parse-out-of-runtime: `loadGltf` is deleted, not moved.** The
 item says `loadGltf` stays in the build-time entry `@solidrt/3d/model`.
@@ -314,8 +309,8 @@ review. The numbers are the plans' own.
     on a rule); flux tools run one at a time, bun tools four.
 16. Not built here: the standalone texture tool and tool discovery
     outside `@solidrt/*` (both stay in `gpu-compressed-textures`).
-17. (review) Not built here: the hull mesh bake; it goes into the same
-    backlog item; not into the atlas converter.
+17. (review, then maintainer) Not built here: the hull mesh bake; it is
+    the item 2d-hull-mesh-bake of the next wave; not the atlas converter.
 18. (review) A tool is found as a module is resolved (upward from the
     project, nearest wins), by one function `sol tool` and the stage
     share; not the project's directory only.

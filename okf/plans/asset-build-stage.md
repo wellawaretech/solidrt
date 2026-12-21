@@ -264,28 +264,18 @@ converts, where the two editors block.
     contract carries it (a rule on the PNG, the `textures` settings
     group). Discovery of tools outside `@solidrt/*` by name stays with
     the same backlog item; a rule already reaches any tool by its path.
-17. **The hull mesh bake is not built in this wave; it goes with the
-    texture tool of `gpu-compressed-textures`** (plan review,
-    2026-12-21). Reasons: (a) a hull needs the sheet's decoded pixels,
-    and the decoder the tree has at build time is flux's `decodeImage`
-    (the pinned bun has a `Bun.Image`; whether it hands out raw pixels
-    was not checked); the tool that holds a sheet's pixels under flux is
-    the texture tool of that item, while the map converter of this wave
-    (`2d/atlas`) is a bun tool with no decoder. (b) `createAtlas` builds
-    the coverage mask from RGBA pixels (`packages/2d/src/atlas.ts`,
-    `coverageMask`); a sheet that ships as a KTX2 has no such pixels on
-    the device, so a compressed sheet needs the baked hull, and the
-    `createAtlas` form that keeps no coverage is designed with the
-    loader that takes a KTX2. (c) Building it here would move `2d/atlas`
-    to the flux host and put an npm XML parser into every app that uses
-    `@solidrt/2d`. Rejected: the atlas converter writes the hulls when
-    the sheet is beside the map (this plan's first recommendation).
-    What this wave gives that work: the frame table (`FrameEntry` of
-    `texture-anchor-and-frame-pivot`, where a baked mesh becomes a
-    field) and a contract in which the sheet is an input that is read
-    and not consumed (decision 5). Step 8 writes this into step 1 of
-    that backlog item ("Compressed textures outside a model"); no new
-    backlog item.
+17. **The hull mesh bake is not built in this wave; it is its own item,
+    [2d-hull-mesh-bake](2d-hull-mesh-bake.md), in the next wave**
+    (maintainer, 2026-12-21). It needs the sheet's decoded pixels, which
+    only flux has at build time, while the map converter (`2d/atlas`) is
+    a bun tool; that item plans a flux tool `2d/hull` and asks this stage
+    for a chain (`then`), which it adds then. Rejected: the atlas
+    converter writes the hulls (it would move `2d/atlas` to flux and put
+    an npm XML parser into every app that uses `@solidrt/2d`). What this
+    wave gives that item: the frame table (`FrameEntry` of
+    `texture-anchor-and-frame-pivot`, where the mesh becomes a field)
+    and a contract in which the sheet is an input that is read and not
+    consumed (decision 5).
 18. **A tool is found the way a module is resolved.** Chose: an
     installed tool `<pkg>/<name>` is
     `node_modules/@solidrt/<pkg>/tools/<name>.ts` in the project's
@@ -340,13 +330,9 @@ The plan goes ahead with each recommendation.
    add it (it is Rust in lattice); say so if it is wanted.
 4. **`sol bundle` does not stage assets** (decision 13), against the
    item's first "done" text. Recommendation: as decided.
-5. **The hull mesh bake is not built in this wave** (decision 17; the
-   item's "third consumer"). Where: `packages/2d/src/frames.ts` builds
-   the hulls at cut time, about two seconds for a 2048 sheet on an
-   Adreno 610. Recommendation: it is built with the texture tool of
-   `gpu-compressed-textures`, which holds the sheet's pixels under flux
-   and is where a compressed sheet makes the bake necessary; this wave
-   lands the frame table and the read-only input it needs.
+5. **The hull mesh bake is not built in this wave** (decision 17).
+   Settled by the maintainer on 2026-12-21: it is the item
+   `2d-hull-mesh-bake` of the next wave.
 6. **`sol tool` finds tools above the project's directory** (decision
    18). Scenario: `cd packages/3d && bun run sol tool` prints "No tools
    installed" today, and the stage there would ship `assets/model.glb`
@@ -703,9 +689,7 @@ block of `lib/project.ts`, `.github/workflows/release.yml` (`make -C
 packages/cli dist/server.js dist/stage.js`; look up each action's
 current release when touching the file) and `packages/cli/Makefile`.
 `okf/done/build-output-dirs.md` and the backlog item
-`gpu-compressed-textures.md` get their pointers updated; step 1 of that
-item's list ("Compressed textures outside a model") gains the hull mesh
-bake with the three reasons of decision 17.
+`gpu-compressed-textures.md` get their pointers updated.
 
 One sentence for every guide of the wave, written once in
 `packages/cli/agents/assets.md`: "Name the source file under `assets/`;
