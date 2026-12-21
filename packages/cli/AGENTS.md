@@ -29,6 +29,11 @@ the work before starting it:
 - agents/testing.md - writing tests for an app or a package with `sol
   test`: what to test at which layer, naming nodes, the time model, how to
   read a failure. Read before writing or repairing a test.
+- agents/tools.md - writing a build-time tool for `sol tool`: the two
+  hosts, the node surface a bun tool takes (`@solidrt/cli/tool-env`),
+  and the converting form (`<name>.tool.json`, `--convert <request
+  file>`, the result's inputs, consumed and cache; `@solidrt/core/convert`).
+  Read before writing a tool.
 
 ## Commands
 

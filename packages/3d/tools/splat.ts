@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/// <reference path="./node-env.d.ts" />
+/// <reference types="@solidrt/cli/tool-env" />
 
 // sol tool 3d/splat: bake a captured splat cloud into a .sol3s file - the
 // parse, the chunk quantization and SH packing (src/splat-data.ts) run

@@ -17,7 +17,7 @@ test("a source ending in .ts is a script path, an installed tool's name is not",
 test("a tool file is a .ts that is not a declaration, named without its suffix", () => {
   expect(isToolFile("model.flux.ts")).toBe(true)
   expect(isToolFile("environment.ts")).toBe(true)
-  expect(isToolFile("node-env.d.ts")).toBe(false)
+  expect(isToolFile("tool-env.d.ts")).toBe(false)
   expect(isToolFile("README.md")).toBe(false)
   expect(nameOf("model.flux.ts")).toBe("model")
   expect(nameOf("environment.ts")).toBe("environment")

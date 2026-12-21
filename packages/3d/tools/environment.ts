@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/// <reference path="./node-env.d.ts" />
+/// <reference types="@solidrt/cli/tool-env" />
 
 // sol tool 3d/environment: bake a Radiance .hdr panorama into a .sol3e
 // environment file - the six cube faces and their GGX-prefiltered mip

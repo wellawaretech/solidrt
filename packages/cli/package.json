@@ -11,6 +11,7 @@
   "types": "assets.d.ts",
   "files": [
     "assets.d.ts",
+    "tool-env.d.ts",
     "bin/",
     "src/",
     "dist/",
