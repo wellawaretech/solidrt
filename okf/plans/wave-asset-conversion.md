@@ -79,6 +79,12 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: base commit dc4e0663 (reviewed, one fix round); lanes
+  lane/assets and lane/sprites branched from it. Devices, maintainer:
+  the Windows PC is not available; the Mac mini (ssh mikmac) is the
+  second desktop OS for the stage's file and process tests; the tablet
+  (SM-T500) is connected and available for the glTF item's packed run.
+  The Windows run of the stage is owed when that machine is back.
 - 2026-12-21: the maintainer approved the wave: every open question
   below as recommended. 2d-hull-mesh-bake was planned and moved to
   wave-sprites-and-frame-time (it needs no change to the base commit).
