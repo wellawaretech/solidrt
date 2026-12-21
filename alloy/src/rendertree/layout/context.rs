@@ -129,6 +129,7 @@ pub struct LayoutContext<'a> {
   // the uncached reference layout the layout fuzzer compares against
   // (composite::layout_phase_uncached): a cache's contract is to answer
   // what the layout without it computes.
+  #[cfg(test)]
   pub cached: bool,
 }
 
@@ -143,6 +144,40 @@ impl<'a> LayoutContext<'a> {
     let style = &self.render_tree.node(u64::from(node_id)).layout_data().style;
     let calc = |val, basis| self.resolve_calc_value(val, basis);
     (style.padding().resolve_or_zero(basis, calc), style.border().resolve_or_zero(basis, calc))
+  }
+
+  // `inputs` with each known dimension at least the node's padding, border
+  // and scrollbar gutter in that axis: a box is never smaller than those, as
+  // a browser floors its content box at zero. taffy's container algorithms
+  // start from the known size minus them, unfloored (flexbox.rs:740 in
+  // 0.17.0; block's percentage height basis, block.rs:1259; grid), so a
+  // container whose padding exceeds its known size would resolve its
+  // children's percentage padding, margin, inset, gap and size, and hand
+  // them their percentage basis, against a negative content box (and trip
+  // taffy's assertion that a box's overflow holds the origin, a panic in a
+  // debug build). The box grows to them too where taffy kept the known size:
+  // a 41 wide flex item with 64 of padding under a block parent was 41 wide
+  // and is 64, as in a browser (under flex and grid parents it was 64).
+  fn at_least_insets(&self, node_id: NodeId, inputs: LayoutInput) -> LayoutInput {
+    let (padding, border) = self.insets(node_id, inputs.parent_size.width);
+    let style = &self.render_tree.node(u64::from(node_id)).layout_data().style;
+    let gutter = |scrolls: bool| if scrolls { style.scrollbar_width } else { 0.0 };
+    let least = Size {
+      width: padding.horizontal_axis_sum()
+        + border.horizontal_axis_sum()
+        + gutter(style.overflow.y == taffy::Overflow::Scroll),
+      height: padding.vertical_axis_sum()
+        + border.vertical_axis_sum()
+        + gutter(style.overflow.x == taffy::Overflow::Scroll),
+    };
+    let known = inputs.known_dimensions;
+    LayoutInput {
+      known_dimensions: Size {
+        width: known.width.map(|w| w.max(least.width)),
+        height: known.height.map(|h| h.max(least.height)),
+      },
+      ..inputs
+    }
   }
 
   fn margin(&self, node_id: NodeId) -> taffy::Rect<f32> {
@@ -249,38 +284,25 @@ fn reads_parent_height(style: &Style) -> bool {
   !(height_free(style.size.height) && bound_free(style.min_size.height) && bound_free(style.max_size.height))
 }
 
-// The input a node's cache is keyed with: a performing pass's input with
-// the parent's height cleared when the node does not read it, so a child
-// whose box did not change answers from its cache when its container
-// grows, and a sibling that is a container is not run again. The measure
-// entries of a node that reads the height are kept per parent height by
-// LayoutCache.
-fn cache_input(reads_parent_height: bool, input: &LayoutInput) -> LayoutInput {
-  if input.run_mode != RunMode::PerformLayout || input.parent_size.height.is_none() || reads_parent_height {
-    return *input;
-  }
-  LayoutInput { parent_size: Size { width: input.parent_size.width, height: None }, ..*input }
-}
-
 impl<'a> CacheTree for LayoutContext<'a> {
   fn cache_get(&self, node_id: NodeId, input: &LayoutInput) -> Option<taffy::LayoutOutput> {
+    #[cfg(test)]
     if !self.cached {
       return None;
     }
-    let data = self.render_tree.node(u64::from(node_id)).layout_data();
-    let reads = reads_parent_height(&data.style);
-    let out = data.cache.get(&cache_input(reads, input), reads);
+    let out = self.render_tree.node(u64::from(node_id)).layout_data().cache.get(input);
     crate::rendertree::counters::note_cache_get(out.is_some());
     out
   }
 
   fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: taffy::LayoutOutput) {
+    #[cfg(test)]
     if !self.cached {
       return;
     }
     let data = self.render_tree.node_mut(u64::from(node_id)).layout_data_mut();
     let reads = reads_parent_height(&data.style);
-    data.cache.store(&cache_input(reads, input), reads, layout_output)
+    data.cache.store(input, reads, layout_output)
   }
 
   fn cache_clear(&mut self, node_id: NodeId) {
@@ -304,6 +326,7 @@ impl<'a> LayoutContext<'a> {
   // them, as in taffy's own tree, so a measure never writes a box that a
   // cached final pass would not rewrite.
   fn container_layout(&mut self, node_id: NodeId, display: Display, inputs: LayoutInput) -> taffy::LayoutOutput {
+    let inputs = self.at_least_insets(node_id, inputs);
     let mut output = match display {
       Display::Flex => compute_flexbox_layout(self, node_id, inputs),
       Display::Block | Display::FlowRoot => compute_block_layout(self, node_id, inputs, None),
@@ -417,13 +440,6 @@ impl<'a> LayoutPartialTree for LayoutContext<'a> {
   }
 
   fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
-    // The padding and border at least zero: a flex container resolves its
-    // item's against its own unfloored inner size (flexbox.rs:851 in taffy
-    // 0.17.0), while the item's own pass resolved them against the floored
-    // basis (compute_child_layout). Paint insets the content box by what
-    // the node was laid out with.
-    let floor = |v: f32| v.max(0.0);
-    let layout = &Layout { padding: layout.padding.map(floor), border: layout.border.map(floor), ..*layout };
     let id = u64::from(node_id);
     let laid_out = self.hidden_depth == 0;
     let animated = self.animated;
@@ -512,15 +528,6 @@ impl<'a> LayoutPartialTree for LayoutContext<'a> {
     if inputs.run_mode == RunMode::PerformHiddenLayout {
       return self.hidden_layout(node_id);
     }
-    // A percentage resolves against a basis of at least zero, as a browser
-    // floors a content box at zero. taffy's flexbox hands a child its own
-    // size minus its padding and border unfloored (flexbox.rs:740 in
-    // 0.17.0; block floors its inner width), so a flex container whose
-    // padding exceeds its box would give its children negative percentage
-    // paddings and sizes; a negative padding trips taffy's assertion that a
-    // box's overflow holds the origin, a panic in a debug build
-    // (okf/upstream/taffy-measure-cache-ignores-parent-height.md).
-    let inputs = LayoutInput { parent_size: inputs.parent_size.map(|basis| basis.map(|v| v.max(0.0))), ..inputs };
     compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| tree.perform(node_id, inputs))
   }
 }

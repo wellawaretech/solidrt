@@ -686,7 +686,7 @@ fn assert_cases_equal(cases: Vec<(u64, Vec<Spec>, Write)>) {
 // written out: a flex item whose percentage padding exceeds its box, and
 // inside it a percentage padding resolved against the negative inner size,
 // which trips taffy's assertion that a box's overflow holds the origin
-// (LayoutContext::compute_child_layout floors the basis).
+// (LayoutContext::at_least_insets floors the content box at zero).
 fn negative_basis_cases() -> Vec<(u64, Vec<Spec>, Write)> {
   let e = Spec::EMPTY;
   let block_root = || Spec { display: 2, ..root() };

@@ -49,8 +49,12 @@ fn layout_pass(tree: &mut RenderTree, platform: &PlatformContext, alloy: &crate:
     hidden_depth: 0,
     animated: false,
     paint_cleared: crate::rendertree::tree::NodeMap::default(),
+    #[cfg(test)]
     cached,
   };
+  // Outside tests a pass always caches (LayoutContext::cached).
+  #[cfg(not(test))]
+  let _ = cached;
   taffy::compute_root_layout(&mut layout_ctx, NodeId::from(root_id), available_space);
   // Declaring nodes the pass moved or resized slide from the box they were
   // painted at; the children of the resizing ones lay out against it.
