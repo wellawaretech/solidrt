@@ -1071,3 +1071,38 @@ fn percentage_padding_measures_the_width_paint_draws() {
   assert_eq!(data.size().height, painted.layout.height, "the box holds the lines paint draws");
   assert_eq!(text.balanced(), painted.balanced, "the layout pass's balanced is paint's");
 }
+
+// The span of the text node `id` (text_node) sits at this offset from it:
+// above every node id the layout tests make.
+const SPAN_OF: u64 = 1_000_000;
+
+// A text node `id` holding one span of `text`, at SPAN_OF + id.
+fn text_node(tree: &mut RenderTree, id: u64, text: &str) {
+  tree.create_node(id, Text::default().with_layout());
+  tree.create_node(SPAN_OF + id, Span { text: text.to_string(), ..Default::default() }.no_layout());
+  tree.insert_node(id, SPAN_OF + id, None).expect("span");
+}
+
+// A leaf whose padding exceeds its width measures in zero space: the
+// content box floors at zero, the box is its padding, and no kind answers a
+// negative size (taffy asserts that a leaf's overflow holds the origin).
+#[test]
+fn a_leaf_padded_past_its_width_measures_in_zero_space() {
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  tree.node_mut(1).style_mut().expect("root").display = Display::Block;
+  text_node(&mut tree, 2, "lorem ipsum dolor sit amet");
+  tree.insert_node(1, 2, None).expect("insert");
+  let style = tree.node_mut(2).style_mut().expect("text");
+  style.size.width = length(12.0);
+  style.padding = taffy::Rect { left: length(15.5), right: length(15.5), top: length(15.5), bottom: length(15.5) };
+  layout(&mut tree, &platform, &alloy);
+  let data = tree.node(2).layout_data();
+  assert_eq!(data.size().width, 31.0, "the box is its padding");
+  let overflow = data.computed.scrollable_overflow_rect.rect();
+  assert_eq!(overflow.right, 15.5, "the content ends where the zero-width content box starts");
+}

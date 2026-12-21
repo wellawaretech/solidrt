@@ -253,8 +253,8 @@ fn cache_input(style: &Style, input: &LayoutInput) -> LayoutInput {
 }
 
 impl<'a> CacheTree for LayoutContext<'a> {
-  fn cache_get(&mut self, node_id: NodeId, input: &LayoutInput) -> Option<taffy::LayoutOutput> {
-    let data = self.render_tree.node_mut(u64::from(node_id)).layout_data_mut();
+  fn cache_get(&self, node_id: NodeId, input: &LayoutInput) -> Option<taffy::LayoutOutput> {
+    let data = self.render_tree.node(u64::from(node_id)).layout_data();
     let out = data.cache.get(&cache_input(&data.style, input));
     crate::rendertree::counters::note_cache_get(out.is_some());
     out
@@ -534,10 +534,16 @@ impl<'a> LayoutContext<'a> {
             // compute_leaf_layout itself passes, so a padded text wraps at
             // the width it will paint at
             // (okf/done/padding-box-divergence.md).
+            // A content box is never negative: a leaf whose padding and
+            // border exceed its box measures in zero space, both in the
+            // known size and in the space compute_leaf_layout hands over
+            // (its size minus the inset), so no kind answers a negative
+            // size (taffy asserts the leaf's overflow holds the origin).
             let known = taffy::Size {
               width: known.width.map(|w| (w - inset.horizontal_axis_sum()).max(0.0)),
               height: known.height.map(|h| (h - inset.vertical_axis_sum()).max(0.0)),
             };
+            let available = available.map(|space| space.map_definite_value(|v| v.max(0.0)));
             // Size containment: the leaf measures as if empty, so nothing
             // of its content reaches the parent and the kind's own measure
             // is not consulted (a text still lays its lines out at paint).

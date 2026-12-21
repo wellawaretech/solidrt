@@ -137,7 +137,7 @@ csscolorparser = { version = "=0.9.2", default-features = false, features = ["na
 # The vocabulary's Point/Size/Rect/Matrix are euclid aliases
 # (anvil's vocab.rs); the pin is alloy's own.
 euclid = "=0.22.14"
-taffy = "=0.15.1"
+taffy = "=0.17.0"
 svgtypes = "=0.16.2"
 lyon_path = "=1.0.19"
 lyon_algorithms = "=1.0.22"
