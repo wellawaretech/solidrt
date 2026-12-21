@@ -29,7 +29,7 @@ true of `flux:wasm` (only the lane is a feature; wasmi is always compiled),
 that has no use for peer-to-peer gets iroh and its TLS and QUIC stack
 anyway.
 
-The size work in [runtime-optimization](runtime-optimization.md) names the
+The size work in [runtime-optimization](../horizon/runtime-optimization.md) names the
 p2p stack and sqlite among the unmeasured weights; a feature per module is
 also what makes those measurable, one build with and one without.
 

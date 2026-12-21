@@ -327,6 +327,6 @@ buys nothing, so its size was not measured and the compiler is Cranelift.
 |---|---|
 | packed and OTA apps compile a module at first use, not at install | [client-storage-updates](../plans/client-storage-updates.md) stage 4 |
 | precompiled wasm in an AAB | [play-store-aab](../backlog/play-store-aab.md) |
-| runtime size budget this competes for | [runtime-optimization](../backlog/runtime-optimization.md) |
+| runtime size budget this competes for | [runtime-optimization](../horizon/runtime-optimization.md) |
 | no glue generator | no item yet (section 3) |
 | no async-with-zero-copy execution | no item yet (section 3) |

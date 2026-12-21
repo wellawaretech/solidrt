@@ -1031,11 +1031,6 @@ Shaped, not started.
   "Back to a list screen remounts it, so its scroll offset and focused row are
   lost; each stack entry should own a keyed store that lives while the entry
   is on the stack, with ScrollView opting in and focus restored on pop."
-- **[Runtime optimization - what the binary weighs and how to shrink it](backlog/runtime-optimization.md)** [2026-09-29]
-  The runtime is 61 MB at release (about 40 MB at release-opt) and size
-  already decides what ships - speech recognition is compiled out of every
-  build for it; this collects the measured weights and the ways down, starting
-  with a per-crate size audit nobody has run yet.
 - **[Nothing can set a default text style for a subtree](backlog/scoped-text-defaults.md)** [2026-07-26]
   Every <text> carries its own props because the rendertree is flat
   per-element writes with no cascade, so a raw <text> comes out unstyled;
@@ -1237,6 +1232,11 @@ Directions the size of a project, where whether we want them is still open. Only
   Intl over ICU4X, measured at about +3.9 MB for English alone and +14.7 MB
   for every locale; the maintainer left it out on 2026-12-20 because no app
   has needed it, and the shape if it comes back is an opt-in build feature.
+- **[Runtime optimization - what the binary weighs and how to shrink it](horizon/runtime-optimization.md)** [2026-09-29]
+  The runtime is 61 MB at release (about 40 MB at release-opt) and size
+  already decides what ships - speech recognition is compiled out of every
+  build for it; this collects the measured weights and the ways down, starting
+  with a per-crate size audit nobody has run yet.
 - **[A splat world larger than one cloud has seams between clouds, no tiling bake, no streaming and no merged far LOD](horizon/splat-large-worlds.md)** [2026-10-22]
   One cloud culls and thins per chunk under the view, but a world made of
   several clouds blends wrong where they meet because each sorts alone and the

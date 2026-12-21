@@ -98,6 +98,42 @@ published `release-opt` build gains; that figure is not measured yet.
   table lookup; the BC7 table alone is 174 KiB of source. That is the
   price of a fast transcode and not a target.
 
+### Web Crypto (AWS-LC)
+
+Since [web-crypto](../done/web-crypto.md), forge's crypto runs on AWS-LC
+(`aws-lc-rs` =1.20.0) in every build, because `crypto` is a standard
+global. The stripped release `flux` with default features (no `http`)
+grew from 21,027,432 bytes on ring and p256 to 23,437,080 bytes on
+AWS-LC, measured 2026-12-21 on linux x86-64 (the table is in
+[module-feature-flags](../backlog/module-feature-flags.md)). Before
+web-crypto that build linked almost no crypto code.
+
+flux calls a small part of AWS-LC: the SHA digests, HMAC, ECDSA on P-256
+and P-384, and the random generator. AWS-LC is a whole libcrypto (a
+BoringSSL fork), and its generic key parsing (`EVP_parse_private_key`
+behind `EcdsaKeyPair::from_pkcs8`, the SPKI path of `ParsedPublicKey`)
+dispatches through a table of every key type it knows (RSA, DSA, DH,
+Ed25519, X25519, ML-KEM, ML-DSA and their ASN.1 code), so the linker
+keeps them all. That is the expected cause of most of the 2.4 MB, not a
+measured one. In `http` and p2p builds the cost mostly disappears once
+[ring-out-of-tls-quic-dns](../backlog/ring-out-of-tls-quic-dns.md) puts
+TLS on aws-lc-rs: those builds carry AWS-LC for TLS anyway. The build
+without TLS is where it counts.
+
+- **Measure** what AWS-LC contributes, by object file or symbol group,
+  in an unstripped release `flux`.
+- **AWS-LC trimmed.** Build private keys only through
+  `EcdsaKeyPair::from_private_key_and_public_key` and public keys only
+  from SEC1 points, never through `from_pkcs8` or an SPKI parse; the
+  outer DER is already ours (`spki`, `pkcs8`), the inner ECPrivateKey
+  would need a reader on `der` again. Check that aws-lc-sys compiles with
+  `-ffunction-sections -fdata-sections` and that the link garbage-collects
+  sections, and what LTO does for the C objects.
+- **RustCrypto for `forge::crypto`** (`p256`, `p384`, `ecdsa`, `hmac`,
+  `sha2`, all maintained), which links only what is used. Against it: an
+  `http` build then carries two crypto libraries (RustCrypto for Web
+  Crypto, AWS-LC for TLS), and `forge::random` needs its own backend.
+
 ### Speech recognition
 
 The engine cannot shrink to fit (the models are the feature), so it left
@@ -105,7 +141,7 @@ the tree and comes back as an external runtime module in the custom
 runtime of an app that wants it
 ([speech-out-of-tree](../done/speech-out-of-tree.md)). A custom runtime is the
 route for anything heavy and rare: it adds what one app needs and, once
-modules are features ([module-feature-flags](module-feature-flags.md)),
+modules are features ([module-feature-flags](../backlog/module-feature-flags.md)),
 leaves out what it does not. Loading a capability on demand beside the
 stock runtime stays open only if an app must reach one without a runtime
 of its own.
@@ -114,14 +150,14 @@ of its own.
 
 - `release-opt` is the publish profile and takes the runtime from about
   60 MB to about 40 MB; see
-  [make-goals-and-dist-profile](make-goals-and-dist-profile.md). Open
+  [make-goals-and-dist-profile](../backlog/make-goals-and-dist-profile.md). Open
   there: verifying the darwin and Android publish builds.
 - Feature unification: audit every dependency's default features the way
   rxing was (`default-features = false` plus the features named), since
   one crate's defaults are paid by the workspace.
 - A runtime chooses its capabilities as lattice cargo features in its
   own Cargo.toml, the stock set by default and the player carrying all of
-  them: [module-feature-flags](module-feature-flags.md), wasm first.
+  them: [module-feature-flags](../backlog/module-feature-flags.md), wasm first.
 
 ## Not the goal
 

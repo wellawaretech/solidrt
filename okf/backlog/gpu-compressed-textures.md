@@ -668,7 +668,7 @@ Smaller:
 ## Found, outside this plan
 
 Each is additive on what is built. None is started; the ones about
-weight live in [runtime-optimization](../backlog/runtime-optimization.md).
+weight live in [runtime-optimization](../horizon/runtime-optimization.md).
 
 - **Opaque textures pay for an alpha channel they do not have.** ETC2
   RGBA8 is 16 bytes per block; ETC2 RGB8 is 8. Every Sponza base color
@@ -1123,7 +1123,7 @@ The zstd rows are object sizes before the linker drops what is
 unreferenced; forge links the whole library because encoder and
 transcoder share one feature. A runtime that only transcodes needs the
 decoder alone, which is the split
-[runtime-optimization](../backlog/runtime-optimization.md) would make.
+[runtime-optimization](../horizon/runtime-optimization.md) would make.
 
 The transcoder is a transcoder to some 25 formats from five codecs, not a
 decoder of one. ETC1S reaches each target by table lookup (150 to 180 KiB

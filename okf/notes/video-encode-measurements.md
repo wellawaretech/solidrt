@@ -71,7 +71,7 @@ okf/done/live-latency-floor.md lowered it to 0.15 s, and the call runs at
 ## Size
 
 - **The VP9 encoder** costs 1.28 MB of linked binary: the libvpx part is
-  1732 KiB with it, 448 KiB without (okf/backlog/runtime-optimization.md).
+  1732 KiB with it, 448 KiB without (okf/horizon/runtime-optimization.md).
   The Opus encoder was already linked with the decoder.
 - **The relay server** (`p2p-relay`): the flux binary (release,
   unstripped, Linux x64) grows from 57.06 MB to 59.52 MB. iroh-relay's

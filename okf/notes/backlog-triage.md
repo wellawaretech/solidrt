@@ -29,7 +29,7 @@ Agents can do these in parallel, one lane per area, each lane in sequence. Withi
 - **renderer**: [gpu-depth-func](../backlog/gpu-depth-func.md) S; [gradient-color-transition](../backlog/gradient-color-transition.md) S; [texture-tile-mode](../backlog/texture-tile-mode.md) S
 - **text**: [rich-text-editor](../backlog/rich-text-editor.md) M (inline atoms, list markers); [text-bidi](../backlog/text-bidi.md) L; [text-line-breaking-quality](../backlog/text-line-breaking-quality.md) L
 - **cli**: [detached-nesting-static-check](../backlog/detached-nesting-static-check.md) S; [flux-import-attributes](../backlog/flux-import-attributes.md) M
-- **runtime**: [module-feature-flags](../backlog/module-feature-flags.md) L (decided 2026-10-12; staged); [runtime-optimization](../backlog/runtime-optimization.md) M (starts with a size audit)
+- **runtime**: [module-feature-flags](../backlog/module-feature-flags.md) L (decided 2026-10-12; staged)
 - **router**: [router-link-parent-stack](../backlog/router-link-parent-stack.md) S; [router-per-entry-retention](../backlog/router-per-entry-retention.md) M
 - **docs**: [core-docs-generated-props](../backlog/core-docs-generated-props.md) M
 - **pacing**: [frame-driver-pacing-contract](../backlog/frame-driver-pacing-contract.md) M (stage 1: the synthetic vsync harness)
@@ -293,7 +293,6 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [router-link-parent-stack](../backlog/router-link-parent-stack.md) | router | ready | - | S |  |
 | [router-per-entry-retention](../backlog/router-per-entry-retention.md) | router | ready | - | M |  |
 | [module-feature-flags](../backlog/module-feature-flags.md) | runtime | ready | - | L | decided 2026-10-12; staged |
-| [runtime-optimization](../backlog/runtime-optimization.md) | runtime | ready | - | M | starts with a size audit |
 | [parse-svg-clip-path](../backlog/parse-svg-clip-path.md) | svg | ready | tablet | M | measure clip cost on Android |
 | [parse-svg-tree](../backlog/parse-svg-tree.md) | svg | ready | - | M |  |
 | [color-glyph-cells](../backlog/color-glyph-cells.md) | text | ready | look | M |  |

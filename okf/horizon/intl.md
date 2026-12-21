@@ -206,7 +206,7 @@ or IPA per ABI. Not built for those targets here; the crates are plain Rust
 with no per-target code, so the desktop figure is taken as the estimate.
 
 Against the runtime (about 40 MB at `release-opt`,
-[runtime-optimization](../backlog/runtime-optimization.md)): +37% for the
+[runtime-optimization](../horizon/runtime-optimization.md)): +37% for the
 full set with the experimental parts, +22% for the stable components only.
 
 What this plan uses from the table, after the maintainer's decision of
