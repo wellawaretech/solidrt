@@ -676,6 +676,49 @@ pub(crate) fn limit_option(value: &Value<'_>, max: u64, api: &str, name: &str) -
   limit(value, max, api, name).map(Some)
 }
 
+/// A time bound in milliseconds an app passes (flux:http's
+/// `headersTimeoutMs`, `keepAliveTimeoutMs` and `close`'s `timeoutMs`): a
+/// positive number, `Some`, or `Infinity` for none, `None`; 0 too when `zero`
+/// allows it. Anything else is `Err` with the message of the `TypeError` it
+/// is, naming `api` and the option (`name`).
+#[cfg(feature = "http")]
+pub(crate) fn timeout_ms(
+  value: &Value<'_>,
+  zero: bool,
+  api: &str,
+  name: &str,
+) -> Result<Option<std::time::Duration>, String> {
+  let accepted = match zero {
+    true => "0, a positive number of milliseconds, or Infinity",
+    false => "a positive number of milliseconds, or Infinity",
+  };
+  let invalid = || format!("{api}: {name} must be {accepted}");
+  match value.as_number() {
+    Some(ms) if ms == f64::INFINITY => Ok(None),
+    Some(ms) if ms > 0.0 || (zero && ms == 0.0) => {
+      std::time::Duration::try_from_secs_f64(ms / 1000.0).map(Some).map_err(|_| invalid())
+    }
+    _ => Err(invalid()),
+  }
+}
+
+/// The bound `name` of the options object `opts`, or `default` when it is
+/// absent (`timeout_ms`; a bad one throws a `TypeError`).
+#[cfg(feature = "http")]
+pub(crate) fn timeout_option<'js>(
+  ctx: &Ctx<'js>,
+  opts: Option<&Object<'js>>,
+  zero: bool,
+  api: &str,
+  name: &str,
+  default: std::time::Duration,
+) -> rquickjs::Result<Option<std::time::Duration>> {
+  match opts.map(|opts| present_field(opts, name)).transpose()?.flatten() {
+    Some(value) => timeout_ms(&value, zero, api, name).map_err(|message| Exception::throw_type(ctx, &message)),
+    None => Ok(Some(default)),
+  }
+}
+
 /// `value` as Web IDL converts a `USVString`: `ToString`, then each lone
 /// surrogate as U+FFFD (the engine hands such a string out as WTF-8, which
 /// a Rust string cannot hold).

@@ -13,17 +13,17 @@ use crate::forge_plugins::p2p::P2pEndpoint;
 use crate::forge_plugins::websocket::{message_payload, parse_ws_handlers, spawn_socket, ServeUpgrade, WsHandlers};
 use crate::logger::{format_js_error, CtxLogger, Logger};
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{define_field, mark_observed, quiet, usv_string, OptArg};
+use crate::plugins::marshal::{define_field, mark_observed, quiet, timeout_option, usv_string, OptArg};
 use crate::standards_plugins::body::{pump_async_iterable, ByteStream, ReplyBody};
 use crate::standards_plugins::headers::header_pairs_from_init;
 use crate::standards_plugins::request::{request_from_parts, Request};
 use crate::standards_plugins::response::Response;
-#[cfg(feature = "p2p")]
-use forge::http::accept_loop_p2p;
 use forge::http::{
   accept_loop, bind_listener, serve_connection, serve_tls_connection, LocalExecutor, Remote, Reply, RequestParts,
-  Route, RouteTable, ServerShared,
+  Route, RouteTable, ServeLimits, ServerShared, CLOSE_DRAIN_TIMEOUT,
 };
+#[cfg(feature = "p2p")]
+use forge::http::{accept_loop_p2p, serve_p2p_connection};
 use forge::websocket::{accept_upgrade, Topics};
 
 // Marshalling only: the listener, connection lifecycle, request parts, reply
@@ -233,7 +233,7 @@ struct Handlers<'js> {
   error_fn: Option<Function<'js>>,
   routes: Option<Rc<RouteTable<RouteHandler<'js>>>>,
   websocket: Option<Rc<WsHandlers<'js>>>,
-  server: Class<'js, Server>,
+  server: Class<'js, Server<'js>>,
 }
 
 /// Invoke a JS request handler `(req, server)`, await a promise result, and turn
@@ -249,7 +249,7 @@ async fn call_handler<'js>(
   let ctx = f.ctx().clone();
   let error_fn = handlers.error_fn.as_ref();
   let val = match f
-    .call::<(Class<'_, Request<'_>>, Class<'_, Server>), Value<'_>>((req_class.clone(), handlers.server.clone()))
+    .call::<(Class<'_, Request<'_>>, Class<'_, Server<'_>>), Value<'_>>((req_class.clone(), handlers.server.clone()))
   {
     Ok(v) => v,
     Err(e) => return error_response(&ctx, e, error_fn, logger).await,
@@ -289,9 +289,9 @@ fn take_upgrade<'js>(
     return Some(internal_error());
   };
   let server = handlers.server.borrow();
-  let shutdown_rx = server.shared.subscribe();
+  let phase = server.shared.subscribe();
   let (reply, socket) = handshake.into_parts();
-  spawn_socket(ctx, socket, ws_handlers, shutdown_rx, logger.clone(), data, remote, server.topics.clone());
+  spawn_socket(ctx, socket, ws_handlers, phase, logger.clone(), data, remote, server.topics.clone());
   Some(reply)
 }
 
@@ -401,33 +401,36 @@ async fn handle_request<'js>(parts: RequestParts, handlers: &Handlers<'js>, logg
 }
 
 /// Handle returned by `serve` (`flux:http`). Loosely models Bun's `Server`:
-/// `close()` plus `port`/`host`/`url` introspection. `close()` is synchronous
-/// and graceful: it stops accepting and asks each open connection to shut down
-/// gracefully, so in-flight requests finish and idle keep-alive connections
-/// close promptly.
-#[derive(Trace, JsLifetime)]
+/// `close()` plus `port`/`host`/`url` introspection. `close()` returns the
+/// drain (`forge::http::ServerShared::close`): it stops accepting, asks each
+/// open connection to end, and drops what is still open at its bound.
+#[derive(JsLifetime)]
 #[rquickjs::class(rename = "Server")]
-pub struct Server {
-  #[qjs(skip_trace)]
+pub struct Server<'js> {
   shared: Arc<ServerShared>,
-  #[qjs(skip_trace)]
+  /// The promise of the first `close()`, which every later call returns.
+  closed: std::cell::RefCell<Option<rquickjs::Promise<'js>>>,
   port: u16,
-  #[qjs(skip_trace)]
   host: String,
   /// Whether `serve` got a `websocket` option; without one `upgrade()` refuses.
-  #[qjs(skip_trace)]
   has_websocket: bool,
   /// The pub/sub topic registry shared with every socket of this server.
-  #[qjs(skip_trace)]
   topics: Topics,
   /// The certificate the TCP listener presents when `serve` got a `tls`
   /// option (it serves HTTPS); `None` for plain HTTP.
-  #[qjs(skip_trace)]
   cert: Option<forge::tls::ServerCert>,
 }
 
+impl<'js> Trace<'js> for Server<'js> {
+  fn trace<'a>(&self, tracer: rquickjs::class::Tracer<'a, 'js>) {
+    if let Some(closed) = self.closed.borrow().as_ref() {
+      closed.trace(tracer);
+    }
+  }
+}
+
 #[rquickjs::methods]
-impl Server {
+impl<'js> Server<'js> {
   /// Accept a websocket handshake for `req`. On true the handler must return
   /// nothing: the held 101 reply is sent when it returns, and the `websocket`
   /// callbacks take over the connection. False means the request cannot upgrade
@@ -436,7 +439,7 @@ impl Server {
   /// `ws.data` on the socket handle; `headers` (object or Headers) are added to
   /// the 101 response (e.g. Set-Cookie). A getter of the options that
   /// throws throws out of the call.
-  pub fn upgrade<'js>(
+  pub fn upgrade(
     &self,
     ctx: Ctx<'js>,
     req: Class<'js, Request<'js>>,
@@ -485,7 +488,7 @@ impl Server {
 
   /// Publish a message (string or Uint8Array) to every socket subscribed to
   /// `topic`. Returns the number of sockets the message was queued to.
-  pub fn publish<'js>(&self, topic: String, data: Value<'js>) -> rquickjs::Result<i32> {
+  pub fn publish(&self, topic: String, data: Value<'js>) -> rquickjs::Result<i32> {
     let (kind, payload) = message_payload(&data)?;
     Ok(self.topics.publish(&topic, kind, payload, None))
   }
@@ -501,7 +504,7 @@ impl Server {
   /// Bun's `server.requestIP`. A p2p peer has no IP: `address` is its endpoint
   /// id, `port` is 0, and `family` is `"p2p"`.
   #[qjs(rename = "requestIP")]
-  pub fn request_ip<'js>(&self, ctx: Ctx<'js>, req: Class<'js, Request<'js>>) -> rquickjs::Result<Value<'js>> {
+  pub fn request_ip(&self, ctx: Ctx<'js>, req: Class<'js, Request<'js>>) -> rquickjs::Result<Value<'js>> {
     match &req.borrow().remote {
       Some(Remote::Ip(addr)) => {
         let obj = Object::new(ctx)?;
@@ -526,17 +529,39 @@ impl Server {
   /// SubjectPublicKeyInfo as lowercase hex), or null: no client certificate,
   /// plain HTTP, p2p, or a JS-constructed Request.
   #[qjs(rename = "peerKey")]
-  pub fn peer_key<'js>(&self, ctx: Ctx<'js>, req: Class<'js, Request<'js>>) -> rquickjs::Result<Value<'js>> {
+  pub fn peer_key(&self, ctx: Ctx<'js>, req: Class<'js, Request<'js>>) -> rquickjs::Result<Value<'js>> {
     match req.borrow().peer_key.clone() {
       Some(key) => key.into_js(&ctx),
       None => Ok(Value::new_null(ctx)),
     }
   }
 
-  /// Close the server: stop accepting new connections and gracefully shut down
-  /// open ones. Safe to call more than once.
-  pub fn close(&self) {
-    self.shared.stop();
+  /// `close({ timeoutMs? })`: stop accepting, ask every open connection to
+  /// end, and drop what is still open after `timeoutMs` (`CLOSE_DRAIN_TIMEOUT`
+  /// by default, `Infinity` for no bound, 0 at once). The promise resolves
+  /// with `{ dropped }`, the connections the bound cut, once nothing is
+  /// open. A later call returns the same promise and only pulls the
+  /// deadline in.
+  pub fn close(&self, ctx: Ctx<'js>, opts: OptArg<Object<'js>>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+    let timeout = timeout_option(&ctx, opts.0.as_ref(), true, "close", "timeoutMs", CLOSE_DRAIN_TIMEOUT)?;
+    let Some(drain) = self.shared.close(timeout) else {
+      return Ok(self.closed.borrow().clone().expect("a closed server holds its close promise"));
+    };
+    let (promise, resolve, _) = rquickjs::Promise::new(&ctx)?;
+    *self.closed.borrow_mut() = Some(promise.clone());
+    let resolve_ctx = ctx.clone();
+    ctx.spawn(async move {
+      let dropped = drain.await;
+      let settle = || -> rquickjs::Result<()> {
+        let outcome = Object::new(resolve_ctx.clone())?;
+        define_field(&outcome, "dropped", dropped)?;
+        resolve.call::<_, ()>((outcome,))
+      };
+      if let Err(e) = settle() {
+        resolve_ctx.logger().warn(&format!("[flux] serve: close: {}", format_js_error(&resolve_ctx, e)));
+      }
+    });
+    Ok(promise)
   }
 
   #[qjs(get)]
@@ -560,7 +585,7 @@ impl Server {
   /// the connections made before keep theirs. Throws for a bad pair, which
   /// leaves the current one in place, and on a server without `tls`.
   #[qjs(rename = "setCertificate")]
-  pub fn set_certificate<'js>(&self, ctx: Ctx<'js>, tls: OptArg<Value<'js>>) -> rquickjs::Result<()> {
+  pub fn set_certificate(&self, ctx: Ctx<'js>, tls: OptArg<Value<'js>>) -> rquickjs::Result<()> {
     let throw = |m: &str| Exception::throw_message(&ctx, &format!("setCertificate: {m}"));
     let (cert, key) = certificate_arg(&ctx, tls)?;
     match &self.cert {
@@ -586,8 +611,8 @@ fn request_handler<'js>(
 
 /// `serve(opts)`: bind a listener, spawn the accept loop, return a `Server`.
 /// A free function (not a closure) so its `'js` is properly higher-ranked, which
-/// the invariant `Class<'js, Server>` return type requires.
-fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'js, Server>> {
+/// the invariant `Class<'js, Server<'js>>` return type requires.
+fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'js, Server<'js>>> {
   // `port` 0 (or omitted) asks the OS for a free port; the bound one is
   // read back from the listener below, so `server.port` is always real.
   let port: u16 = opts.get::<_, Option<u16>>("port")?.unwrap_or(0);
@@ -648,7 +673,25 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     .map_err(|e| Exception::throw_message(&ctx, &format!("serve: failed to read the bound address: {e}")))?
     .port();
 
-  let shared = ServerShared::new();
+  let limits = ServeLimits {
+    headers_timeout: timeout_option(
+      &ctx,
+      Some(&opts),
+      false,
+      "serve",
+      "headersTimeoutMs",
+      forge::http::HEADERS_TIMEOUT,
+    )?,
+    keep_alive_timeout: timeout_option(
+      &ctx,
+      Some(&opts),
+      false,
+      "serve",
+      "keepAliveTimeoutMs",
+      forge::http::KEEP_ALIVE_TIMEOUT,
+    )?,
+  };
+  let shared = ServerShared::new(limits);
 
   // Build the handle up front so the same `Server` is both returned to the
   // caller and passed as the second `fetch(req, server)` argument.
@@ -656,6 +699,7 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     ctx.clone(),
     Server {
       shared: shared.clone(),
+      closed: std::cell::RefCell::new(None),
       port,
       host,
       has_websocket: websocket.is_some(),
@@ -671,7 +715,6 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
   let loop_shared = shared.clone();
   let loop_handlers = handlers.clone();
   ctx.spawn(async move {
-    let shutdown_rx = loop_shared.subscribe();
     let accept_logger = loop_logger.clone();
     // With `tls`, one executor per server spawns the HTTP/2 streams of its
     // connections on the JS executor, as their request futures are not `Send`.
@@ -682,8 +725,7 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     // Each accepted socket spawns its own connection task. Spawning stays here in
     // the marshalling layer (the engine-free core hands sockets back through this
     // closure) so the core never touches `ctx.spawn`.
-    let on_conn = move |remote, sock| {
-      let conn_rx = loop_shared.subscribe();
+    let on_conn = move |remote, sock, life| {
       let handler = request_handler(loop_handlers.clone(), loop_logger.clone());
       match &tls {
         Some((config, exec)) => loop_ctx.spawn(serve_tls_connection(
@@ -692,14 +734,14 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
           remote,
           handler,
           loop_logger.clone(),
-          conn_rx,
+          life,
           exec.clone(),
         )),
-        None => loop_ctx.spawn(serve_connection(sock, remote, handler, loop_logger.clone(), conn_rx)),
+        None => loop_ctx.spawn(serve_connection(sock, remote, handler, loop_logger.clone(), life)),
       }
     };
-    accept_loop(listener, accept_logger, shutdown_rx, on_conn).await;
-    // Connection tasks shut themselves down on the same signal, so the
+    accept_loop(listener, accept_logger, loop_shared.clone(), on_conn).await;
+    // Connection tasks end on the same close, within its bound, so the
     // runtime drains and the engine can exit.
     drop(loop_hold);
   });
@@ -715,21 +757,11 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     let loop_logger = logger.clone();
     let loop_shared = shared.clone();
     ctx.spawn(async move {
-      let shutdown_rx = loop_shared.subscribe();
-      let on_conn = move |remote, io: forge::p2p::ConnIo| {
-        let conn_rx = loop_shared.subscribe();
+      let on_conn = move |remote, io: forge::p2p::ConnIo, life| {
         let handler = request_handler(handlers.clone(), loop_logger.clone());
-        // Hold the QUIC connection past the served io: dropping it on the heels
-        // of the final write would discard the unacknowledged tail (see
-        // `ConnIo::closed`).
-        let closed = io.closed();
-        let conn_logger = loop_logger.clone();
-        loop_ctx.spawn(async move {
-          serve_connection(io, Some(remote), handler, conn_logger, conn_rx).await;
-          closed.await;
-        });
+        loop_ctx.spawn(serve_p2p_connection(io, remote, handler, loop_logger.clone(), life));
       };
-      accept_loop_p2p(acceptor, shutdown_rx, on_conn).await;
+      accept_loop_p2p(acceptor, loop_shared, on_conn).await;
       drop(loop_hold);
     });
   }

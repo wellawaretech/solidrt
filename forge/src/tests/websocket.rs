@@ -542,7 +542,7 @@ async fn a_ping_flood_owes_one_pong_for_the_latest_ping() {
 // ---- Fragmenting and stalled peers over TCP ---------------------------------
 
 /// Runs hyper's HTTP/1 client connection task (a `wss`-less test peer).
-struct TestExecutor;
+pub(super) struct TestExecutor;
 
 impl<Fut> hyper::rt::Executor<Fut> for TestExecutor
 where
@@ -829,11 +829,10 @@ where
       let (socket_tx, mut socket_rx) = mpsc::unbounded_channel();
       let listener = crate::http::bind_listener("127.0.0.1", 0).expect("bind");
       let port = listener.local_addr().expect("addr").port();
-      let shared = crate::http::ServerShared::new();
+      let shared = crate::http::ServerShared::new(crate::http::ServeLimits::default());
       let loop_shared = shared.clone();
       spawn_local(async move {
-        let shutdown_rx = loop_shared.subscribe();
-        let on_conn = move |remote, sock: tokio::net::TcpStream| {
+        let on_conn = move |remote, sock: tokio::net::TcpStream, life| {
           if small_buffers {
             socket2::SockRef::from(&sock).set_send_buffer_size(SMALL_SOCKET_BUFFER).expect("a send buffer size");
           }
@@ -844,29 +843,21 @@ where
             let _ = socket_tx.send(socket);
             async move { reply }
           };
-          let shutdown_rx = loop_shared.subscribe();
           match &server_tls {
             Some(config) => {
               let exec = crate::http::LocalExecutor::new(|fut| {
                 spawn_local(fut);
               });
-              let conn = crate::http::serve_tls_connection(
-                sock,
-                config.clone(),
-                remote,
-                handler,
-                default_logger(),
-                shutdown_rx,
-                exec,
-              );
+              let conn =
+                crate::http::serve_tls_connection(sock, config.clone(), remote, handler, default_logger(), life, exec);
               spawn_local(conn);
             }
             None => {
-              spawn_local(crate::http::serve_connection(sock, remote, handler, default_logger(), shutdown_rx));
+              spawn_local(crate::http::serve_connection(sock, remote, handler, default_logger(), life));
             }
           }
         };
-        crate::http::accept_loop(listener, default_logger(), shutdown_rx, on_conn).await;
+        crate::http::accept_loop(listener, default_logger(), loop_shared, on_conn).await;
       });
       let client = tokio::spawn(async move {
         let tcp = tokio::net::TcpSocket::new_v4().expect("a socket");
@@ -904,12 +895,13 @@ where
       start(&sink, &close_notify);
       let events = ServerEvents::default();
       let logger = default_logger();
-      let (stop_tx, stop_rx) = watch::channel(stop);
+      let start_phase = if stop { crate::http::Phase::Draining } else { crate::http::Phase::Running };
+      let (stop_tx, stop_rx) = watch::channel(start_phase);
       let writer = run_writer(write, queue, sink.clone(), &events, &(), &logger);
       let reader = run_reader(read, sink.clone(), close_notify.clone(), stop_rx, &events, &(), &logger);
       tokio::time::timeout(bound, async { tokio::join!(writer, reader) }).await.expect("both loops end in time");
       drop(stop_tx);
-      shared.stop();
+      let _ = shared.close(None);
       // A peer that holds the connection forever is cut off.
       let mut client = client;
       let _ = tokio::time::timeout(PEER_END, &mut client).await;

@@ -40,30 +40,36 @@ where
   H: Fn(RequestParts) -> Fut + Clone + 'static,
   Fut: Future<Output = Reply> + 'static,
 {
+  https_server_with(ServeLimits::default(), config, handler)
+}
+
+/// `https_server` with `limits` on its connections.
+fn https_server_with<H, Fut>(limits: ServeLimits, config: Arc<ServerConfig>, handler: H) -> (u16, Arc<ServerShared>)
+where
+  H: Fn(RequestParts) -> Fut + Clone + 'static,
+  Fut: Future<Output = Reply> + 'static,
+{
   let listener = bind_listener("127.0.0.1", 0).expect("bind");
   let port = listener.local_addr().expect("bound address").port();
-  let shared = ServerShared::new();
+  let shared = ServerShared::new(limits);
   let loop_shared = shared.clone();
   spawn_local(async move {
     let exec = LocalExecutor::new(|fut| {
       spawn_local(fut);
     });
-    let shutdown_rx = loop_shared.subscribe();
-    let on_conn = move |remote, sock| {
-      let conn = serve_tls_connection(
-        sock,
-        config.clone(),
-        remote,
-        handler.clone(),
-        default_logger(),
-        loop_shared.subscribe(),
-        exec.clone(),
-      );
+    let on_conn = move |remote, sock, life| {
+      let conn =
+        serve_tls_connection(sock, config.clone(), remote, handler.clone(), default_logger(), life, exec.clone());
       spawn_local(conn);
     };
-    accept_loop(listener, default_logger(), shutdown_rx, on_conn).await;
+    accept_loop(listener, default_logger(), loop_shared, on_conn).await;
   });
   (port, shared)
+}
+
+/// Close `shared` with no bound, for a test that is done with its server.
+fn stop(shared: &Arc<ServerShared>) {
+  let _ = shared.close(None);
 }
 
 /// Answers every request with its method, url and `Host` header: over h2
@@ -119,7 +125,7 @@ async fn h2_round_trip_with_a_private_ca() {
       get(&fetch_client(&private_ca()), &format!("https://127.0.0.1:{port}/x?y=1")).await.expect("fetch");
     assert!(http2, "the client agreed h2");
     assert_eq!(body, format!("GET /x?y=1 127.0.0.1:{port}"));
-    shared.stop();
+    stop(&shared);
   })
   .await;
 }
@@ -135,7 +141,7 @@ async fn http1_round_trip_with_a_private_ca() {
     let resp = client.get(format!("https://127.0.0.1:{port}/x")).send().await.expect("fetch");
     assert_eq!(resp.version(), reqwest::Version::HTTP_11);
     assert_eq!(resp.text().await.expect("body"), format!("GET /x 127.0.0.1:{port}"));
-    shared.stop();
+    stop(&shared);
   })
   .await;
 }
@@ -153,7 +159,7 @@ async fn any_client_cert_reports_the_peer_key() {
     // client without one (over TLS 1.3 the client hears of it on its first
     // read), so the request fails rather than reaching the handler.
     assert!(get(&fetch_client(&private_ca()), &url).await.is_err(), "the server refuses a client without one");
-    shared.stop();
+    stop(&shared);
   })
   .await;
 }
@@ -169,7 +175,7 @@ async fn a_stalled_client_does_not_hold_up_the_next_handshake() {
     let round_trip = tokio::time::timeout(STALL_BUDGET, get(&client, &url));
     let (_, body) = round_trip.await.expect("within the budget").expect("fetch");
     assert_eq!(body, format!("GET / 127.0.0.1:{port}"));
-    shared.stop();
+    stop(&shared);
   })
   .await;
 }
@@ -179,7 +185,7 @@ async fn a_client_hanging_up_on_a_graceful_shutdown_is_no_error() {
   local(async {
     let listener = bind_listener("127.0.0.1", 0).expect("bind");
     let port = listener.local_addr().expect("bound address").port();
-    let shared = ServerShared::new();
+    let shared = ServerShared::new(ServeLimits::default());
     let warnings = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = warnings.clone();
     let logger = Logger::new(Box::new(move |level, msg| {
@@ -203,7 +209,7 @@ async fn a_client_hanging_up_on_a_graceful_shutdown_is_no_error() {
       None,
       echo_request,
       logger,
-      shared.subscribe(),
+      shared.connection(),
       exec,
     ));
     let (client, fetched) = fetch.await.expect("fetch task");
@@ -211,7 +217,7 @@ async fn a_client_hanging_up_on_a_graceful_shutdown_is_no_error() {
     // The server's closing handshake (GOAWAY and PING, then its TLS
     // close_notify) is still running when the client closes its pooled
     // connection, so the close_notify meets a reset socket: a broken pipe.
-    shared.stop();
+    stop(&shared);
     drop(client);
     tokio::time::timeout(CLOSE_BUDGET, conn).await.expect("the connection closes").expect("connection task");
     assert_eq!(*warnings.lock().unwrap_or_else(PoisonError::into_inner), Vec::<String>::new());
@@ -235,13 +241,13 @@ impl WsDispatch for Echo {
 }
 
 /// Run an accepted upgrade's socket with `Echo`, as the host's socket tasks do.
-async fn echo_socket(socket: PendingSocket, shutdown_rx: watch::Receiver<bool>) {
+async fn echo_socket(socket: PendingSocket, phase: watch::Receiver<Phase>) {
   let (read, write) = socket.accept(MESSAGE_MAX_BYTES).await.expect("upgraded");
   let (sink, queue) =
     SocketSink::new(Topics::default(), DEFAULT_BACKPRESSURE_LIMIT, SEND_BUFFER_MAX_BYTES, CLOSE_ANSWER_GRACE);
   let logger = default_logger();
   let writer = run_writer(write, queue, sink.clone(), &Echo, &sink, &logger);
-  let reader = run_reader(read, sink.clone(), Rc::new(Notify::new()), shutdown_rx, &Echo, &sink, &logger);
+  let reader = run_reader(read, sink.clone(), Rc::new(Notify::new()), phase, &Echo, &sink, &logger);
   tokio::join!(writer, reader);
 }
 
@@ -249,7 +255,7 @@ async fn echo_socket(socket: PendingSocket, shutdown_rx: watch::Receiver<bool>) 
 async fn a_websocket_upgrades_over_http1_on_the_https_server() {
   local(async {
     // The sockets' own stop signal: the handler exists before the server.
-    let sockets = ServerShared::new();
+    let sockets = ServerShared::new(ServeLimits::default());
     let upgrade_sockets = sockets.clone();
     let upgrade = move |parts: RequestParts| {
       let sockets = upgrade_sockets.clone();
@@ -265,8 +271,8 @@ async fn a_websocket_upgrades_over_http1_on_the_https_server() {
     let tls = client_config(&private_ca()).expect("client config");
     let events = run(&format!("wss://localhost:{port}/echo"), tls).await;
     assert_eq!(events, ["open", "text: hello", "close: 1000 true"]);
-    server.stop();
-    sockets.stop();
+    stop(&server);
+    stop(&sockets);
   })
   .await;
 }
@@ -320,4 +326,226 @@ async fn a_blob_reply_sends_the_blob() {
     assert_eq!(&body[..], expected);
   }
   assert!(Reply::blob(1000, &[], &Blob::default()).is_err());
+}
+
+// ---- Bounds and the close ----------------------------------------------------
+
+/// The bound the lifetime tests give a server: short, so a test that waits
+/// for one stays quick.
+const SHORT_BOUND: Duration = Duration::from_millis(200);
+
+/// How long past a bound an end may come and still count as the bound's:
+/// loopback and a timer are late by milliseconds, not by this much.
+const BOUND_SLACK: Duration = Duration::from_millis(1500);
+
+/// How much longer than the keep-alive bound a silent handler takes: well
+/// past it, so a bound that cut a request in flight would show.
+const SILENT_HANDLER_FACTOR: u32 = 3;
+
+/// A bound no test reaches.
+const NEVER: Duration = Duration::from_secs(3600);
+
+/// Start a plain HTTP server on 127.0.0.1 with `limits`, answering with
+/// `handler`; its port and its lifecycle. Must run on a `LocalSet`.
+fn http_server<H, Fut>(limits: ServeLimits, handler: H) -> (u16, Arc<ServerShared>)
+where
+  H: Fn(RequestParts) -> Fut + Clone + 'static,
+  Fut: Future<Output = Reply> + 'static,
+{
+  let listener = bind_listener("127.0.0.1", 0).expect("bind");
+  let port = listener.local_addr().expect("bound address").port();
+  let shared = ServerShared::new(limits);
+  let loop_shared = shared.clone();
+  spawn_local(async move {
+    let on_conn = move |remote, sock, life| {
+      spawn_local(serve_connection(sock, remote, handler.clone(), default_logger(), life));
+    };
+    accept_loop(listener, default_logger(), loop_shared, on_conn).await;
+  });
+  (port, shared)
+}
+
+/// Answers "up" at once.
+async fn up(_: RequestParts) -> Reply {
+  Reply::text(200, "up")
+}
+
+/// Answers "late" after `SHORT_BOUND * SILENT_HANDLER_FACTOR`.
+async fn late(_: RequestParts) -> Reply {
+  tokio::time::sleep(SHORT_BOUND * SILENT_HANDLER_FACTOR).await;
+  Reply::text(200, "late")
+}
+
+/// A raw connection to `port` that sent `head`: half a request (a stalled
+/// peer), or a whole one.
+async fn raw_peer(port: u16, head: &str) -> tokio::net::TcpStream {
+  use tokio::io::AsyncWriteExt;
+  let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+  stream.write_all(head.as_bytes()).await.expect("send the head");
+  stream
+}
+
+/// Read `stream` until the server ends it, within `budget`: what it got, or
+/// `None` when the server still held it open.
+async fn read_to_end(stream: &mut tokio::net::TcpStream, budget: Duration) -> Option<String> {
+  use tokio::io::AsyncReadExt;
+  let mut bytes = Vec::new();
+  match tokio::time::timeout(budget, stream.read_to_end(&mut bytes)).await {
+    Ok(_) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+    Err(_) => None,
+  }
+}
+
+const HALF_A_HEAD: &str = "GET / HTTP/1.1\r\nHost: x\r\n";
+const WHOLE_REQUEST: &str = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+
+#[tokio::test]
+async fn half_a_header_block_is_closed_at_the_header_bound() {
+  local(async {
+    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: Some(NEVER) };
+    let (port, shared) = http_server(limits, up);
+    let started = tokio::time::Instant::now();
+    let mut stalled = raw_peer(port, HALF_A_HEAD).await;
+    let got = read_to_end(&mut stalled, SHORT_BOUND + BOUND_SLACK).await;
+    assert!(got.is_some(), "the server closed the stalled connection");
+    assert!(started.elapsed() >= SHORT_BOUND, "not before the bound");
+    // A whole request inside the bound is served.
+    let mut whole = raw_peer(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+    let answer = read_to_end(&mut whole, BOUND_SLACK).await.expect("an answer");
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("up"), "{answer}");
+    stop(&shared);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn an_idle_connection_is_closed_at_the_keep_alive_bound_but_a_request_in_flight_is_not() {
+  local(async {
+    let limits = ServeLimits { headers_timeout: Some(NEVER), keep_alive_timeout: Some(SHORT_BOUND) };
+    let (port, shared) = http_server(limits, late);
+    let silent = SHORT_BOUND * SILENT_HANDLER_FACTOR;
+    // The handler stays silent for three bounds, and is still answered; then
+    // the connection idles out.
+    let started = tokio::time::Instant::now();
+    let mut peer = raw_peer(port, WHOLE_REQUEST).await;
+    let got = read_to_end(&mut peer, silent + SHORT_BOUND + BOUND_SLACK).await.expect("the server ends it");
+    assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("late"), "{got}");
+    assert!(started.elapsed() >= silent + SHORT_BOUND, "idle for the bound after the answer");
+    // A connection that never sends a request is idle from its start.
+    let mut idle = raw_peer(port, "").await;
+    assert_eq!(read_to_end(&mut idle, SHORT_BOUND + BOUND_SLACK).await.as_deref(), Some(""));
+    stop(&shared);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn close_with_nothing_open_resolves_at_once_with_none_dropped() {
+  local(async {
+    let (_, shared) = http_server(ServeLimits::default(), up);
+    let drain = shared.close(Some(NEVER)).expect("the first close drains");
+    let dropped = tokio::time::timeout(BOUND_SLACK, drain).await.expect("at once");
+    assert_eq!(dropped, 0);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn close_lets_a_request_in_flight_finish() {
+  local(async {
+    let (port, shared) = http_server(ServeLimits::default(), late);
+    let mut peer = raw_peer(port, WHOLE_REQUEST).await;
+    // Let the request reach the handler.
+    tokio::time::sleep(SHORT_BOUND).await;
+    let drain = spawn_local(shared.close(Some(NEVER)).expect("the first close drains"));
+    let got = read_to_end(&mut peer, SHORT_BOUND * SILENT_HANDLER_FACTOR + BOUND_SLACK).await.expect("answered");
+    assert!(got.ends_with("late"), "{got}");
+    let dropped = tokio::time::timeout(BOUND_SLACK, drain).await.expect("the drain ends").expect("drain task");
+    assert_eq!(dropped, 0);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn close_drops_a_stalled_peer_at_its_deadline() {
+  local(async {
+    let (port, shared) = http_server(ServeLimits::default(), up);
+    let mut stalled = raw_peer(port, HALF_A_HEAD).await;
+    // The connection is accepted and counted before the close.
+    tokio::time::sleep(SHORT_BOUND / 2).await;
+    let started = tokio::time::Instant::now();
+    let drain = shared.close(Some(SHORT_BOUND)).expect("the first close drains");
+    let dropped = tokio::time::timeout(SHORT_BOUND + BOUND_SLACK, drain).await.expect("ends at the deadline");
+    assert_eq!(dropped, 1);
+    assert!(started.elapsed() >= SHORT_BOUND, "not before the deadline");
+    assert!(read_to_end(&mut stalled, BOUND_SLACK).await.is_some(), "the peer sees the cut");
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn a_close_at_zero_drops_at_once_and_a_later_shorter_close_wins() {
+  local(async {
+    let (port, shared) = http_server(ServeLimits::default(), up);
+    let _stalled = raw_peer(port, HALF_A_HEAD).await;
+    tokio::time::sleep(SHORT_BOUND / 2).await;
+    let drain = shared.close(None).expect("the first close drains");
+    assert!(shared.close(Some(NEVER)).is_none(), "a later close only moves the deadline");
+    assert!(shared.close(Some(Duration::ZERO)).is_none());
+    let dropped = tokio::time::timeout(BOUND_SLACK, drain).await.expect("the zero deadline wins");
+    assert_eq!(dropped, 1);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn an_open_websocket_and_an_h2_connection_count_and_end_inside_the_bound() {
+  local(async {
+    // An h2 connection stays open in the client's pool after its request.
+    let (port, server) = https_server(ca_server(ClientAuth::None), echo_request);
+    let client = fetch_client(&private_ca());
+    let (http2, _) = get(&client, &format!("https://127.0.0.1:{port}/")).await.expect("fetch");
+    assert!(http2);
+    let drain = server.close(Some(BOUND_SLACK)).expect("the first close drains");
+    // The pooled connection ends on the server's GOAWAY, not at the bound.
+    let dropped = tokio::time::timeout(BOUND_SLACK, drain).await.expect("ends inside the bound");
+    assert_eq!(dropped, 0);
+
+    // A WebSocket whose peer never answers the close: the bound cuts it. The
+    // socket follows the phase of the server it came from, which exists only
+    // after the handler does.
+    let phase_of: Rc<std::cell::RefCell<Option<Arc<ServerShared>>>> = Rc::default();
+    let handler_phase = phase_of.clone();
+    let upgrade = move |parts: RequestParts| {
+      let phase = handler_phase.borrow().as_ref().expect("the server is up").subscribe();
+      async move {
+        let handle = parts.upgrade.expect("an HTTP/1.1 request can upgrade");
+        let (reply, socket) = accept_upgrade(&parts.headers, handle, &[]).expect("accept upgrade").into_parts();
+        spawn_local(echo_socket(socket, phase));
+        reply
+      }
+    };
+    let (port, server) = http_server(ServeLimits::default(), upgrade);
+    *phase_of.borrow_mut() = Some(server.clone());
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let req = hyper::Request::builder()
+      .uri("/")
+      .header("Host", format!("127.0.0.1:{port}"))
+      .header("Upgrade", "websocket")
+      .header("Connection", "upgrade")
+      .header("Sec-WebSocket-Key", fastwebsockets::handshake::generate_key())
+      .header("Sec-WebSocket-Version", "13")
+      .body(http_body_util::Empty::<bytes::Bytes>::new())
+      .expect("request");
+    // Upgraded, and then never read from or answered.
+    let (_ws, _) =
+      fastwebsockets::handshake::client(&super::websocket::TestExecutor, req, stream).await.expect("upgrade");
+    tokio::time::sleep(SHORT_BOUND / 2).await;
+    let started = tokio::time::Instant::now();
+    let drain = server.close(Some(SHORT_BOUND)).expect("the first close drains");
+    let dropped = tokio::time::timeout(SHORT_BOUND + BOUND_SLACK, drain).await.expect("ends at the bound");
+    assert_eq!(dropped, 1, "the upgraded socket counts as the connection it was");
+    assert!(started.elapsed() >= SHORT_BOUND);
+  })
+  .await;
 }

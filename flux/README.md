@@ -83,9 +83,13 @@ let server = serve({
   error(err) {
     return new Response("error", { status: 500 })
   },
+  headersTimeoutMs: 30_000, // the default: a request's headers within 30 s
+  keepAliveTimeoutMs: 10_000, // the default: an idle connection closes after 10 s
 })
 
-server.stop()
+// Stop accepting and let open connections end; what is still open after
+// timeoutMs (10 s by default) is dropped, and `dropped` counts it.
+let { dropped } = await server.close({ timeoutMs: 5_000 })
 ```
 
 ### `flux:fs`

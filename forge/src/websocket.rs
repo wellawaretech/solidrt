@@ -39,7 +39,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 use crate::blob::Blob;
-use crate::http::{wait_for_stop, ProgressIo, Reply, UpgradeHandle, WireProgress};
+use crate::http::{next_phase, ConnHold, Phase, ProgressIo, Reply, UpgradeHandle, WireProgress};
 use crate::logger::Logger;
 use crate::url::{Component, UrlRecord};
 
@@ -914,24 +914,28 @@ impl CloseClock {
 type Io = TokioIo<Upgraded>;
 
 /// The read half of an upgraded socket, reading whole messages: what
-/// `run_reader` drives.
-pub struct SocketRead(MessageReader<ReadHalf<Io>>);
+/// `run_reader` drives. It holds the server connection it was, when it came
+/// from one, so the server counts the socket as open until both halves end.
+pub struct SocketRead(MessageReader<ReadHalf<Io>>, Option<ConnHold>);
 
-/// The write half of an upgraded socket: what `run_writer` drives.
-pub struct SocketWrite(FrameWriter<WriteHalf<Io>>);
+/// The write half of an upgraded socket: what `run_writer` drives. Holds the
+/// server connection as `SocketRead` does.
+pub struct SocketWrite(FrameWriter<WriteHalf<Io>>, Option<ConnHold>);
 
 /// The halves of `ws` in `role`, the read one taking messages of at most
-/// `message_max_bytes`; `wire` is its transport's progress.
+/// `message_max_bytes`; `wire` is its transport's progress, `hold` the
+/// server connection it was.
 fn split_socket(
   ws: WebSocket<Io>,
   role: Role,
   message_max_bytes: usize,
   wire: WireProgress,
+  hold: Option<ConnHold>,
 ) -> (SocketRead, SocketWrite) {
   // Nothing was read yet: the upgraded stream holds every byte after the 101.
   let (read, write) = tokio::io::split(ws.into_inner());
   let (reader, writer) = halves(read, write, role, message_max_bytes, Some(wire));
-  (SocketRead(reader), SocketWrite(writer))
+  (SocketRead(reader, hold.clone()), SocketWrite(writer, hold))
 }
 
 // ---- Server upgrade --------------------------------------------------------
@@ -951,8 +955,8 @@ impl Handshake {
 }
 
 /// The socket of an accepted upgrade, ready once hyper hands over the
-/// connection (after the 101 went out).
-pub struct PendingSocket(UpgradeFut, WireProgress);
+/// connection (after the 101 went out); it holds the server connection.
+pub struct PendingSocket(UpgradeFut, WireProgress, Option<ConnHold>);
 
 impl PendingSocket {
   /// The socket's halves once the connection is handed over; the read half
@@ -960,7 +964,7 @@ impl PendingSocket {
   /// default).
   pub async fn accept(self, message_max_bytes: usize) -> Result<(SocketRead, SocketWrite), String> {
     let ws = self.0.await.map_err(|e| e.to_string())?;
-    Ok(split_socket(ws, Role::Server, message_max_bytes, self.1))
+    Ok(split_socket(ws, Role::Server, message_max_bytes, self.1, self.2))
   }
 }
 
@@ -986,7 +990,7 @@ pub fn accept_upgrade(
   if !is_upgrade_request(&req) {
     return Err("not a websocket upgrade request".to_string());
   }
-  let (upgrade_handle, wire) = handle.into_inner();
+  let (upgrade_handle, wire, hold) = handle.into_inner();
   req.extensions_mut().insert(upgrade_handle);
   let (response, socket) = upgrade(&mut req).map_err(|e| e.to_string())?;
   let mut response = response.map(BodyExt::boxed);
@@ -995,7 +999,7 @@ pub fn accept_upgrade(
     let value = crate::http::header_value_bytes(v).map_err(|e| format!("invalid header value for {k}: {e}"))?;
     response.headers_mut().append(name, value);
   }
-  Ok(Handshake { reply: Reply::from_hyper(response), socket: PendingSocket(socket, wire) })
+  Ok(Handshake { reply: Reply::from_hyper(response), socket: PendingSocket(socket, wire, hold) })
 }
 
 // ---- Server sink and pub/sub -----------------------------------------------
@@ -1296,8 +1300,10 @@ pub trait WsDispatch {
   fn on_close(&self, handle: &Self::Handle, code: u16, reason: String);
 }
 
-/// Drive the read half until the peer closes, errors, or the server shuts down.
-/// Owns the close timeline (`CloseClock`) and forwards the read half's
+/// Drive the read half until the peer closes, errors, or the server drops
+/// it. A closing server (`phase`) starts a 1001 close within the stop's
+/// bounds; a server that drops its connections ends the socket at once, as
+/// a dead peer does (1006 to the host). Owns the close timeline (`CloseClock`) and forwards the read half's
 /// obligated sends (the pong owed, the close echo) to the writer; whole
 /// messages go to `dispatch`. On exit it ends the writer: `Ending::Clean`
 /// after the peer's close frame, `Ending::Fail` when the peer broke the
@@ -1308,17 +1314,22 @@ pub async fn run_reader<D>(
   read_half: SocketRead,
   sink: Rc<SocketSink>,
   close_notify: Rc<Notify>,
-  mut shutdown_rx: watch::Receiver<bool>,
+  mut phase: watch::Receiver<Phase>,
   dispatch: &D,
   handle: &D::Handle,
   logger: &Logger,
 ) where
   D: WsDispatch,
 {
-  let mut reader = read_half.0;
+  // The hold keeps the server connection counted until the loop ends.
+  let SocketRead(mut reader, _hold) = read_half;
   let mut clock = reader.close_clock(sink.close_answer_grace);
   let obligated = Obligated { tx: &sink.tx, pong: &sink.pong };
-  let mut stopping = false;
+  let mut seen = *phase.borrow_and_update();
+  if seen >= Phase::Draining {
+    let _ = sink.begin_close(GOING_AWAY, String::new());
+    clock.stop();
+  }
 
   // (code, reason) reported to the close callback.
   let mut close_info = (ABNORMAL_CLOSURE, String::new());
@@ -1348,12 +1359,17 @@ pub async fn run_reader<D>(
           }
         }
       }
-      // The server is stopping: a socket that was already closing gets the
-      // stop's bounds too.
-      _ = wait_for_stop(&mut shutdown_rx), if !stopping => {
-        stopping = true;
-        let _ = sink.begin_close(GOING_AWAY, String::new());
-        clock.stop();
+      // The server is closing: a socket that was already closing gets the
+      // stop's bounds too. Past the server's drain bound it drops the socket.
+      next = next_phase(&mut phase, seen), if seen < Phase::Dropping => {
+        if seen < Phase::Draining {
+          let _ = sink.begin_close(GOING_AWAY, String::new());
+          clock.stop();
+        }
+        seen = next;
+        if seen == Phase::Dropping {
+          break;
+        }
       }
       // ws.close() was called from the host: the close timeline starts.
       _ = close_notify.notified(), if !clock.closing() => clock.start(),
@@ -1402,7 +1418,7 @@ pub async fn run_writer<D>(
 ) where
   D: WsDispatch,
 {
-  let mut writer = write_half.0;
+  let SocketWrite(mut writer, _hold) = write_half;
   let SinkQueue { mut rx, ended } = queue;
   let mut end = EndWatch::new(ended);
   loop {
@@ -2023,8 +2039,9 @@ pub async fn run_client<D, S>(
     },
   };
 
-  let (read_half, write_half) = split_socket(ws, Role::Client, limits.message_max_bytes, wire);
-  let mut reader = read_half.0;
+  let (read_half, write_half) = split_socket(ws, Role::Client, limits.message_max_bytes, wire, None);
+  // A client socket is no server's connection: it has no hold.
+  let SocketRead(mut reader, _) = read_half;
   let mut clock = reader.close_clock(limits.close_answer_grace);
   let (tx, rx) = mpsc::unbounded_channel::<OutMsg>();
   let (ended_tx, ended) = oneshot::channel();

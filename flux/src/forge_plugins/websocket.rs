@@ -9,7 +9,7 @@ use crate::logger::{format_js_error, Logger};
 use crate::pending::PendingOps;
 use crate::plugins::marshal::{limit_option, usv_string, OptArg};
 use crate::standards_plugins::body::{chunk_bytes, JsBytes};
-use forge::http::{Remote, UpgradeHandle};
+use forge::http::{Phase, Remote, UpgradeHandle};
 use forge::websocket::{
   run_reader, run_writer, Handshake, Kind, PendingSocket, SocketSink, Topics, WsDispatch, CLOSE_ANSWER_GRACE,
   DEFAULT_BACKPRESSURE_LIMIT, MAX_CONTROL_PAYLOAD, MESSAGE_MAX_BYTES, SEND_BUFFER_MAX_BYTES,
@@ -253,15 +253,15 @@ impl<'js> WsDispatch for JsDispatch<'js> {
 
 /// Run an accepted socket: build the handle, fire `open`, spawn the writer task,
 /// then drive the read loop (both loops are engine-free, in forge) until the
-/// peer closes, errors, or the server shuts down. Holds a pending op per task so
-/// the runtime stays alive while the socket is open. Runs on the JS executor:
-/// the callbacks are JS functions.
+/// peer closes, errors, or the server drops the socket (`phase`). Holds a
+/// pending op per task so the runtime stays alive while the socket is open.
+/// Runs on the JS executor: the callbacks are JS functions.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_socket<'js>(
   ctx: &Ctx<'js>,
   socket: PendingSocket,
   handlers: Rc<WsHandlers<'js>>,
-  shutdown_rx: watch::Receiver<bool>,
+  phase: watch::Receiver<Phase>,
   logger: Logger,
   data: Option<Value<'js>>,
   remote: Option<Remote>,
@@ -271,7 +271,7 @@ pub(crate) fn spawn_socket<'js>(
   let hold = pending.standing("websocket");
   let ctx2 = ctx.clone();
   ctx.spawn(async move {
-    run_socket(ctx2, socket, handlers, shutdown_rx, logger, &pending, data, remote, topics).await;
+    run_socket(ctx2, socket, handlers, phase, logger, &pending, data, remote, topics).await;
     drop(hold);
   });
 }
@@ -281,7 +281,7 @@ async fn run_socket<'js>(
   ctx: Ctx<'js>,
   socket: PendingSocket,
   handlers: Rc<WsHandlers<'js>>,
-  shutdown_rx: watch::Receiver<bool>,
+  phase: watch::Receiver<Phase>,
   logger: Logger,
   pending: &PendingOps,
   data: Option<Value<'js>>,
@@ -329,7 +329,7 @@ async fn run_socket<'js>(
     drop(writer_hold);
   });
 
-  run_reader(read_half, sink, close_notify, shutdown_rx, &*dispatch, &handle, &logger).await;
+  run_reader(read_half, sink, close_notify, phase, &*dispatch, &handle, &logger).await;
 }
 
 /// Invoke an optional websocket callback, logging a throw instead of

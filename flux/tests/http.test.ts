@@ -2,7 +2,79 @@
 // serves on port 0 and closes its server at the end.
 import { expect, test } from "flux:test"
 import { serve, type ServeOptions } from "flux:http"
+import { type Conn, connect } from "flux:net"
 import { serving } from "./common/helpers"
+
+// The bounds the lifetime tests give a server: short, so a test that waits
+// for one stays quick.
+const SHORT_BOUND_MS = 200
+// How long past a bound a close may come and still count as the bound's:
+// loopback and a timer are late by milliseconds, not by this much.
+const BOUND_SLACK_MS = 1500
+// How much longer than the keep-alive bound a silent handler takes: well
+// past it, so a bound that cut a request in flight would show.
+const SILENT_HANDLER_FACTOR = 3
+
+// Open a raw connection to `server` and send `head` on it: half a request
+// (a stalled peer), or a whole one.
+async function rawPeer(port: number, head: string): Promise<Conn> {
+  let conn = await connect("127.0.0.1", port)
+  let writer = conn.writable.getWriter()
+  await writer.write(head)
+  writer.releaseLock()
+  return conn
+}
+
+// A server whose handler reads the request body, and a peer whose request
+// is in flight: its body never comes whole. Resolves once the handler has
+// the request, so the server surely counts the connection.
+async function stalledRequest(): Promise<{ server: ReturnType<typeof serve>; peer: Conn }> {
+  let reached: () => void = () => {}
+  let inHandler = new Promise<void>((resolve) => {
+    reached = resolve
+  })
+  let server = serve({
+    host: "127.0.0.1",
+    port: 0,
+    fetch: async (req) => {
+      reached()
+      return await req.text()
+    },
+  })
+  let peer = await rawPeer(
+    server.port,
+    "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nab",
+  )
+  await inHandler
+  return { server, peer }
+}
+
+// Read `conn` until it ends; the text it got, and whether it ended within
+// `ms` (false: the server still holds it open).
+async function readToEnd(conn: Conn, ms: number): Promise<{ text: string; ended: boolean }> {
+  let text = ""
+  let decoder = new TextDecoder()
+  let reader = conn.readable.getReader()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  let ended = (async () => {
+    try {
+      for (;;) {
+        let { done, value } = await reader.read()
+        if (done) return true
+        text += decoder.decode(value, { stream: true })
+      }
+    } catch {
+      return true
+    }
+  })()
+  let result = await Promise.race([ended, timeout])
+  clearTimeout(timer)
+  if (!result) conn.close()
+  return { text, ended: result }
+}
 
 test("serve and fetch round trip", async () => {
   await serving(
@@ -398,4 +470,97 @@ test("a throwing option getter throws out of serve", () => {
     },
   }
   expect(() => serve(options as unknown as ServeOptions)).toThrow("fetch getter")
+})
+
+test("close resolves with what it dropped: nothing on a server at rest", async () => {
+  let server = serve({ host: "127.0.0.1", port: 0, fetch: () => "up" })
+  expect(await (await fetch(server.url)).text()).toBe("up")
+  // The pooled keep-alive connection ends on the close's own ask.
+  expect(await server.close()).toEqual({ dropped: 0 })
+})
+
+test("close lets a request in flight finish", async () => {
+  let server = serve({
+    host: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      new Promise<string>((resolve) => setTimeout(() => resolve("late"), SHORT_BOUND_MS)),
+  })
+  let answer = fetch(server.url).then((r) => r.text())
+  // Let the request reach the handler before the close.
+  await new Promise<void>((resolve) => setTimeout(resolve, SHORT_BOUND_MS / 2))
+  let closed = server.close()
+  expect(await answer).toBe("late")
+  expect(await closed).toEqual({ dropped: 0 })
+})
+
+test("close drops a stalled peer at its bound, and says so", async () => {
+  let { server, peer } = await stalledRequest()
+  let started = Date.now()
+  expect(await server.close({ timeoutMs: SHORT_BOUND_MS })).toEqual({ dropped: 1 })
+  expect(Date.now() - started).toBeLessThan(SHORT_BOUND_MS + BOUND_SLACK_MS)
+  expect((await readToEnd(peer, BOUND_SLACK_MS)).ended).toBe(true)
+})
+
+test("a second close pulls the deadline in, and returns the same promise", async () => {
+  let { server, peer } = await stalledRequest()
+  let started = Date.now()
+  let first = server.close({ timeoutMs: Infinity })
+  let second = server.close({ timeoutMs: 0 })
+  expect(second).toBe(first)
+  expect(await first).toEqual({ dropped: 1 })
+  expect(Date.now() - started).toBeLessThan(BOUND_SLACK_MS)
+  peer.close()
+})
+
+test("headersTimeoutMs closes a connection whose headers never end", async () => {
+  await serving({ headersTimeoutMs: SHORT_BOUND_MS, fetch: () => "up" }, async (_, server) => {
+    let started = Date.now()
+    let peer = await rawPeer(server.port, "GET / HTTP/1.1\r\nHost: x\r\n")
+    let { ended } = await readToEnd(peer, SHORT_BOUND_MS + BOUND_SLACK_MS)
+    expect(ended).toBe(true)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(SHORT_BOUND_MS)
+    // A request whose headers come whole is served.
+    expect(await (await fetch(server.url)).text()).toBe("up")
+  })
+})
+
+test("keepAliveTimeoutMs closes an idle connection but never a request in flight", async () => {
+  let silent = SHORT_BOUND_MS * SILENT_HANDLER_FACTOR
+  await serving(
+    {
+      keepAliveTimeoutMs: SHORT_BOUND_MS,
+      fetch: (req) =>
+        req.url === "/silent"
+          ? new Promise<string>((resolve) => setTimeout(() => resolve("patient"), silent))
+          : "up",
+    },
+    async (_, server) => {
+      // A whole request, answered; the connection then idles out.
+      let idle = await rawPeer(server.port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      let { text, ended } = await readToEnd(idle, SHORT_BOUND_MS + BOUND_SLACK_MS)
+      expect(ended).toBe(true)
+      expect(text.endsWith("up")).toBe(true)
+      // A handler silent for three bounds is still answered.
+      let slow = await rawPeer(server.port, "GET /silent HTTP/1.1\r\nHost: x\r\n\r\n")
+      let answer = await readToEnd(slow, silent + SHORT_BOUND_MS + BOUND_SLACK_MS)
+      expect(answer.text.endsWith("patient")).toBe(true)
+    },
+  )
+})
+
+test("a bad bound is a TypeError", async () => {
+  for (let bad of [0, -1, Number.NaN, "100"]) {
+    expect(() => serve({ port: 0, headersTimeoutMs: bad as any, fetch: () => "" })).toThrow(
+      TypeError,
+    )
+    expect(() => serve({ port: 0, keepAliveTimeoutMs: bad as any, fetch: () => "" })).toThrow(
+      TypeError,
+    )
+  }
+  let server = serve({ host: "127.0.0.1", port: 0, fetch: () => "" })
+  for (let bad of [-1, Number.NaN, "100"]) {
+    expect(() => server.close({ timeoutMs: bad as any })).toThrow(TypeError)
+  }
+  expect(await server.close()).toEqual({ dropped: 0 })
 })

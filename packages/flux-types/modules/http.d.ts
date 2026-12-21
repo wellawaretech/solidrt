@@ -215,13 +215,27 @@ declare module "flux:http" {
      */
     setCertificate(tls: { cert: string; key: string }): void
     /**
-     * Stop accepting new connections and gracefully shut down open ones. Safe to
-     * call more than once. Each open WebSocket is closed with code 1001: it
-     * gets 3 seconds in all to send what was queued and its close frame (a
-     * socket closing already gets them too), then the peer 3 seconds to
-     * answer; past either the connection is dropped (`close` with 1006).
+     * Close the server: stop accepting, and ask every open connection to
+     * end. A request in flight finishes first, and an idle connection
+     * closes at once. Each open WebSocket is closed with code 1001: it gets
+     * 3 seconds in all to send what was queued and its close frame (a socket
+     * closing already gets them too), then the peer 3 seconds to answer;
+     * past either the connection is dropped (`close` with 1006).
+     *
+     * A connection still open `timeoutMs` after the call is dropped: an
+     * HTTP connection is cut where it stands, and a WebSocket gets `close`
+     * with 1006. `timeoutMs` is 0 (drop at once), a positive number of
+     * milliseconds, or `Infinity` (wait without a bound); it defaults to
+     * 10 000. Anything else throws a `TypeError`.
+     *
+     * The promise resolves once the listeners and every connection are
+     * gone, with `dropped`: how many connections the bound cut (0 when all
+     * ended by themselves). A later call returns the same promise; its
+     * `timeoutMs` moves the deadline only when it is earlier, so `close()`
+     * then `close({ timeoutMs: 0 })` cuts what the first one waits for. The
+     * promise does not keep the program running by itself.
      */
-    close(): void
+    close(options?: { timeoutMs?: number }): Promise<{ dropped: number }>
   }
 
   /** Options for accepting `flux:p2p` connections alongside the TCP listener. */
@@ -289,8 +303,8 @@ declare module "flux:http" {
      * on another protocol of the same endpoint gets its own streams. A
      * connection that sends no request within the endpoint's
      * `firstStreamTimeoutMs` is closed before it reaches the server.
-     * `server.close()`
-     * stops accepting; the endpoint itself stays open for its owner. Needs
+     * `server.close()` stops accepting and ends the p2p connections as it
+     * does the others; the endpoint itself stays open for its owner. Needs
      * the "p2p" capability as well; without it the option throws. A p2p
      * connection is encrypted by iroh and serves plain HTTP/1.1, with or
      * without {@link tls}.
@@ -305,6 +319,28 @@ declare module "flux:http" {
      * certificate with {@link Server.setCertificate}.
      */
     tls?: ServeTlsOptions
+    /**
+     * How long, in milliseconds, an HTTP/1 connection may take to send a
+     * request's headers, counted from when it waits for a request (its
+     * start, or the end of the previous response). Past it the connection
+     * is closed and a `[flux] serve connection error` warning is logged. A
+     * positive number or `Infinity` (no bound), else `serve` throws a
+     * `TypeError`; defaults to 30 000. HTTP/2
+     * is bounded by {@link keepAliveTimeoutMs} alone.
+     */
+    headersTimeoutMs?: number
+    /**
+     * How long, in milliseconds, a connection may stay open with no request
+     * in flight (none received yet, or every response sent) before the
+     * server closes it. A request in flight is never cut by it, however long
+     * its handler or its body takes: a long poll is safe. An upgraded
+     * WebSocket keeps its own bounds. A positive number or `Infinity` (no
+     * bound), else `serve` throws a `TypeError`; defaults to 10 000. No
+     * option bounds a request in flight:
+     * how long a handler takes is the app's to decide, and
+     * {@link Server.close} cuts what is left at its own bound.
+     */
+    keepAliveTimeoutMs?: number
   }
 
   /**

@@ -276,17 +276,18 @@ async fn a_silent_dial_does_not_hold_up_the_next() {
 async fn serve_and_accept_share_an_endpoint() {
   use tokio::io::AsyncReadExt;
 
-  use crate::http::{accept_loop_p2p, Remote};
+  use crate::http::{accept_loop_p2p, Remote, ServeLimits, ServerShared};
 
   const PROTOCOL_HTTP: &str = "forge-test/http";
   let server = bind(&[PROTOCOL_HTTP, PROTOCOL_A]).await;
   let client = bind(&[]).await;
   let ticket = direct_ticket(&server).await;
   let (conns_tx, mut conns) = tokio::sync::mpsc::unbounded_channel();
-  let (stop, stop_rx) = tokio::sync::watch::channel(false);
-  let serving = tokio::spawn(accept_loop_p2p(acceptor(&server, PROTOCOL_HTTP), stop_rx, move |remote: Remote, io| {
-    let _ = conns_tx.send((remote, io));
-  }));
+  let shared = ServerShared::new(ServeLimits::default());
+  let serving =
+    tokio::spawn(accept_loop_p2p(acceptor(&server, PROTOCOL_HTTP), shared.clone(), move |remote: Remote, io, _| {
+      let _ = conns_tx.send((remote, io));
+    }));
   let accept = spawn_accept(&server, PROTOCOL_A);
   let _dial_http = dial(&client, &ticket, PROTOCOL_HTTP, b"http").await;
   let _dial_a = dial(&client, &ticket, PROTOCOL_A, b"plain").await;
@@ -297,7 +298,7 @@ async fn serve_and_accept_share_an_endpoint() {
   tokio::time::timeout(DIAL_WAIT, io.read_exact(&mut head)).await.expect("a read in time").expect("the bytes");
   assert_eq!(&head, b"http");
   assert_eq!(first_bytes(accept).await, b"plain");
-  stop.send(true).expect("the loop listens");
+  let _ = shared.close(None);
   tokio::time::timeout(DIAL_WAIT, serving).await.expect("the loop stops").expect("the task ran");
   server.close().await;
   client.close().await;

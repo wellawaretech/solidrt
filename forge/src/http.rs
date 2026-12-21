@@ -1,8 +1,10 @@
 //! Engine-free HTTP server core.
 //!
 //! The scripting-engine-independent foundation of the `flux:http` server:
-//! routing, request and reply plumbing, connection lifecycle, and graceful
-//! shutdown. It names no scripting-engine types, and no hyper type crosses
+//! routing, request and reply plumbing, the connection bounds
+//! (`ServeLimits`), and the close (`ServerShared`): graceful first, then
+//! what is still open dropped at a deadline, counted. It names no
+//! scripting-engine types, and no hyper type crosses
 //! its boundary: a request reaches the host as `RequestParts`, the host
 //! answers with a `Reply`, and a websocket upgrade travels as an opaque
 //! `UpgradeHandle`. Everything that must call back into a script is
@@ -32,6 +34,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
@@ -297,12 +300,16 @@ impl Reply {
 
 /// A request's websocket upgrade capability, carried on `RequestParts` for
 /// the host to hand back through `websocket::accept_upgrade`. Opaque: it wraps
-/// hyper's upgrade handle and its connection's `WireProgress`.
-pub struct UpgradeHandle(OnUpgrade, WireProgress);
+/// hyper's upgrade handle, its connection's `WireProgress`, and a reference
+/// to the connection's hold, which an accepted upgrade takes on so the
+/// socket counts as the connection it was.
+pub struct UpgradeHandle(OnUpgrade, WireProgress, std::sync::Weak<HoldInner>);
 
 impl UpgradeHandle {
-  pub(crate) fn into_inner(self) -> (OnUpgrade, WireProgress) {
-    (self.0, self.1)
+  /// The upgrade, the progress, and the connection's hold when the
+  /// connection is still open.
+  pub(crate) fn into_inner(self) -> (OnUpgrade, WireProgress, Option<ConnHold>) {
+    (self.0, self.1, self.2.upgrade().map(ConnHold))
   }
 }
 
@@ -442,6 +449,7 @@ impl RequestParts {
     remote: Option<Remote>,
     peer_key: Option<String>,
     wire: &WireProgress,
+    hold: &std::sync::Weak<HoldInner>,
   ) -> RequestParts {
     let method = req.method().as_str().to_string();
     // HTTP/2 carries the target as `:scheme`, `:authority` and `:path`, which
@@ -458,7 +466,8 @@ impl RequestParts {
         headers.insert(0, ("host".to_string(), authority.to_string()));
       }
     }
-    let upgrade = req.extensions_mut().remove::<OnUpgrade>().map(|upgrade| UpgradeHandle(upgrade, wire.clone()));
+    let upgrade =
+      req.extensions_mut().remove::<OnUpgrade>().map(|upgrade| UpgradeHandle(upgrade, wire.clone(), hold.clone()));
     let body_length = req.body().size_hint().exact();
     let body = to_byte_stream(req.into_body().into_data_stream());
     RequestParts { method, url, headers, body, body_length, upgrade, remote, peer_key }
@@ -566,36 +575,347 @@ impl<H> RouteTable<H> {
 
 // ---- Server lifecycle ------------------------------------------------------
 
-/// Shutdown signal shared between a server handle, its accept loop, and each
-/// connection task. A `watch` channel latches (once true it stays true) and
-/// broadcasts to every subscriber. Held in an `Arc` so the accept loop keeps it
-/// alive independent of any handle's lifetime: dropping the handle leaves the
-/// server running.
+/// The default of how long a closing server waits for its open connections
+/// to end by themselves before it drops them (`ServerShared::close`): above
+/// the `STOP_FLUSH_MAX` plus `CLOSE_GRACE` a stopping WebSocket gets.
+pub const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The default of how long a connection may take to send a request's headers
+/// (`ServeLimits::headers_timeout`): hyper's own default.
+pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The default of how long a connection may stay open with no request in
+/// flight before the server closes it (`ServeLimits::keep_alive_timeout`):
+/// Bun's idle bound; Node has 5 s.
+pub const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The bounds a server puts on each connection. `None` is no bound.
+#[derive(Clone, Copy, Debug)]
+pub struct ServeLimits {
+  /// How long an HTTP/1 connection may take to send a request's headers,
+  /// counted from when it waits for a request (its start, or the end of the
+  /// previous response); past it the connection is closed. HTTP/2 frames its
+  /// headers itself and is bounded by `keep_alive_timeout` alone.
+  pub headers_timeout: Option<Duration>,
+  /// How long a connection may go with no request in flight (none received
+  /// yet, or every response sent) before it is closed gracefully. A request
+  /// in flight is never cut by it, however long its handler or its body
+  /// takes. An upgraded WebSocket keeps its own bounds.
+  pub keep_alive_timeout: Option<Duration>,
+}
+
+impl Default for ServeLimits {
+  fn default() -> Self {
+    ServeLimits { headers_timeout: Some(HEADERS_TIMEOUT), keep_alive_timeout: Some(KEEP_ALIVE_TIMEOUT) }
+  }
+}
+
+/// Where a server is in its life. Ordered: it only ever moves forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Phase {
+  /// Accepting and serving.
+  Running,
+  /// Closed: no new connection is accepted, and each open one is asked to
+  /// end (a request in flight finishes; a WebSocket gets a 1001 close).
+  Draining,
+  /// The drain bound passed: every connection still open is cut now.
+  Dropping,
+}
+
+/// What a server still has open: its listeners (an accept loop each) and its
+/// connections.
+#[derive(Clone, Copy, Default)]
+struct Open {
+  listeners: usize,
+  connections: usize,
+}
+
+/// The lifecycle a server handle, its accept loops and each of its
+/// connections share: the phase, broadcast to every subscriber, the count of
+/// what is open, and the drain deadline of a close. Held in an `Arc` so the
+/// accept loops and the connections keep it alive independent of any
+/// handle's lifetime: dropping the handle leaves the server running.
 pub struct ServerShared {
-  shutdown: watch::Sender<bool>,
+  phase: watch::Sender<Phase>,
+  open: watch::Sender<Open>,
+  /// When a closing server drops what is still open; `None` before the
+  /// close and for a close without a bound.
+  deadline: watch::Sender<Option<tokio::time::Instant>>,
+  limits: ServeLimits,
 }
 
 impl ServerShared {
-  pub fn new() -> Arc<Self> {
-    let (shutdown, _) = watch::channel(false);
-    Arc::new(ServerShared { shutdown })
+  pub fn new(limits: ServeLimits) -> Arc<Self> {
+    Arc::new(ServerShared {
+      phase: watch::channel(Phase::Running).0,
+      open: watch::channel(Open::default()).0,
+      deadline: watch::channel(None).0,
+      limits,
+    })
   }
 
-  pub fn subscribe(&self) -> watch::Receiver<bool> {
-    self.shutdown.subscribe()
+  /// The server's phase, as a receiver that sees every change: what an
+  /// upgraded socket's loops watch (`websocket::run_reader`).
+  pub fn subscribe(&self) -> watch::Receiver<Phase> {
+    self.phase.subscribe()
   }
 
-  /// Signal shutdown. A send error means there are no live subscribers (the loop
-  /// already exited), i.e. already stopped.
-  pub fn stop(&self) {
-    let _ = self.shutdown.send(true);
+  /// The bounds each connection of this server gets.
+  pub fn limits(&self) -> ServeLimits {
+    self.limits
+  }
+
+  /// Count one accepted connection, open until the returned `Connection`
+  /// and every part of it (an upgraded socket's halves) are dropped.
+  pub fn connection(self: &Arc<Self>) -> Connection {
+    self.open.send_modify(|open| open.connections += 1);
+    Connection {
+      hold: ConnHold(Arc::new(HoldInner { shared: self.clone() })),
+      phase: self.subscribe(),
+      limits: self.limits,
+    }
+  }
+
+  /// Count one accept loop, open until the returned guard is dropped.
+  fn listening(self: &Arc<Self>) -> ListenerHold {
+    self.open.send_modify(|open| open.listeners += 1);
+    ListenerHold(self.clone())
+  }
+
+  /// Close the server: stop accepting, ask every open connection to end, and
+  /// drop what is still open `timeout` from now (`None`: never; zero: at
+  /// once). The first call returns the drain to drive: it resolves once the
+  /// listeners and every connection are gone, with how many connections the
+  /// bound had to drop. A later call returns `None` and only pulls the
+  /// deadline in, when its own is earlier.
+  pub fn close(self: &Arc<Self>, timeout: Option<Duration>) -> Option<impl Future<Output = usize> + 'static> {
+    let deadline = timeout.map(|timeout| tokio::time::Instant::now() + timeout);
+    let first = self.phase.send_if_modified(|phase| match phase {
+      Phase::Running => {
+        *phase = Phase::Draining;
+        true
+      }
+      _ => false,
+    });
+    if !first {
+      self.deadline.send_if_modified(|current| match (deadline, *current) {
+        (Some(new), Some(old)) if new >= old => false,
+        (Some(new), _) => {
+          *current = Some(new);
+          true
+        }
+        (None, _) => false,
+      });
+      return None;
+    }
+    self.deadline.send_replace(deadline);
+    Some(self.clone().drain())
+  }
+
+  /// The drain of a close: wait until nothing is open, or until the deadline,
+  /// whichever comes first; at the deadline, drop what is open and wait for
+  /// it to go. How many connections were dropped.
+  async fn drain(self: Arc<Self>) -> usize {
+    let mut open = self.open.subscribe();
+    let mut deadline = self.deadline.subscribe();
+    let nothing_open = |open: &Open| open.listeners == 0 && open.connections == 0;
+    loop {
+      let at = *deadline.borrow_and_update();
+      let expired = async {
+        match at {
+          Some(at) => tokio::time::sleep_until(at).await,
+          None => std::future::pending().await,
+        }
+      };
+      tokio::select! {
+        _ = open.wait_for(nothing_open) => return 0,
+        _ = expired => break,
+        // A later close pulled the deadline in: wait for the new one.
+        _ = deadline.changed() => {}
+      }
+    }
+    let dropped = self.open.borrow().connections;
+    self.phase.send_replace(Phase::Dropping);
+    let _ = open.wait_for(nothing_open).await;
+    dropped
   }
 }
 
-/// Resolve once a stop has been signalled (value `true`). A dropped sender also
-/// resolves it: nothing can signal a stop anymore, so treat it as one.
-pub async fn wait_for_stop(rx: &mut watch::Receiver<bool>) {
-  let _ = rx.wait_for(|&stop| stop).await;
+/// A count of one accept loop on its server, released on drop.
+struct ListenerHold(Arc<ServerShared>);
+
+impl Drop for ListenerHold {
+  fn drop(&mut self) {
+    self.0.open.send_modify(|open| open.listeners -= 1);
+  }
+}
+
+/// One open connection of a server, counted from its accept to its end, an
+/// upgraded socket's included: its hold is shared by every part of it. It
+/// carries the server's phase and the connection's bounds.
+pub struct Connection {
+  hold: ConnHold,
+  phase: watch::Receiver<Phase>,
+  limits: ServeLimits,
+}
+
+/// A part of an open connection: the connection stays counted until every
+/// part is dropped.
+#[derive(Clone)]
+pub(crate) struct ConnHold(Arc<HoldInner>);
+
+struct HoldInner {
+  shared: Arc<ServerShared>,
+}
+
+impl Drop for HoldInner {
+  fn drop(&mut self) {
+    self.shared.open.send_modify(|open| open.connections -= 1);
+  }
+}
+
+impl ConnHold {
+  /// A reference that does not keep the connection counted, for a request
+  /// that may hand the connection on (`UpgradeHandle`).
+  fn downgrade(&self) -> std::sync::Weak<HoldInner> {
+    Arc::downgrade(&self.0)
+  }
+}
+
+/// Resolve once the server is closing (`Phase::Draining` or later). A dropped
+/// sender also resolves it: nothing can signal a close anymore, so treat it
+/// as one.
+pub async fn wait_for_stop(rx: &mut watch::Receiver<Phase>) {
+  let _ = rx.wait_for(|&phase| phase >= Phase::Draining).await;
+}
+
+/// Resolve once the server drops its connections (`Phase::Dropping`). Never
+/// with a dropped sender: nothing can drop them anymore.
+pub async fn wait_for_drop(rx: &mut watch::Receiver<Phase>) {
+  if rx.wait_for(|&phase| phase == Phase::Dropping).await.is_err() {
+    std::future::pending::<()>().await;
+  }
+}
+
+/// The phase after `seen`, once the server reaches it. A dropped sender is a
+/// close (`Phase::Draining`) when none was seen yet, else never resolves.
+pub async fn next_phase(rx: &mut watch::Receiver<Phase>, seen: Phase) -> Phase {
+  match rx.wait_for(|&phase| phase > seen).await {
+    Ok(phase) => *phase,
+    Err(_) if seen < Phase::Draining => Phase::Draining,
+    Err(_) => std::future::pending().await,
+  }
+}
+
+/// The count of requests in flight on one connection: up when the service is
+/// called, down when the response's body is dropped (sent, or the
+/// connection gone). Over HTTP/2, the open streams. It also keeps when the
+/// count last fell to zero, so the keep-alive wait arms one timer and
+/// re-arms it only when it fires, not per request.
+#[derive(Clone)]
+struct InFlight(Arc<InFlightInner>);
+
+struct InFlightInner {
+  count: std::sync::atomic::AtomicUsize,
+  /// Nanoseconds from `base` to when the last request ended: when the count
+  /// last fell to zero, while it is zero.
+  idle_since: std::sync::atomic::AtomicU64,
+  base: tokio::time::Instant,
+  /// Notified when the count falls to zero.
+  idle: tokio::sync::Notify,
+}
+
+/// One request in flight, ended on drop.
+struct InFlightGuard(InFlight);
+
+impl Drop for InFlightGuard {
+  fn drop(&mut self) {
+    let inner = &(self.0).0;
+    // Stored before the count falls, so whoever sees the count at zero sees
+    // when it fell.
+    let since = u64::try_from(inner.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    inner.idle_since.fetch_max(since, std::sync::atomic::Ordering::AcqRel);
+    if inner.count.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+      inner.idle.notify_waiters();
+    }
+  }
+}
+
+impl InFlight {
+  fn new() -> InFlight {
+    InFlight(Arc::new(InFlightInner {
+      count: std::sync::atomic::AtomicUsize::new(0),
+      idle_since: std::sync::atomic::AtomicU64::new(0),
+      base: tokio::time::Instant::now(),
+      idle: tokio::sync::Notify::new(),
+    }))
+  }
+
+  fn enter(&self) -> InFlightGuard {
+    self.0.count.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    InFlightGuard(self.clone())
+  }
+
+  /// When the count last fell to zero (the connection's start before any).
+  fn idle_since(&self) -> tokio::time::Instant {
+    self.0.base + Duration::from_nanos(self.0.idle_since.load(std::sync::atomic::Ordering::Acquire))
+  }
+
+  /// Resolve once no request has been in flight for `bound` (`None`: never).
+  async fn idle_for(&self, bound: Option<Duration>) {
+    let Some(bound) = bound else {
+      return std::future::pending().await;
+    };
+    let timer = tokio::time::sleep_until(self.idle_since() + bound);
+    tokio::pin!(timer);
+    loop {
+      let idle = self.0.idle.notified();
+      tokio::pin!(idle);
+      idle.as_mut().enable();
+      if self.0.count.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        // A request is in flight: wait for the count to fall to zero.
+        idle.await;
+      } else {
+        let deadline = self.idle_since() + bound;
+        if tokio::time::Instant::now() >= deadline {
+          return;
+        }
+        // Idle since `idle_since`, as far as is known: wake at its bound
+        // and look again (a request may have come and gone meanwhile).
+        if timer.deadline() != deadline {
+          timer.as_mut().reset(deadline);
+        }
+        timer.as_mut().await;
+      }
+    }
+  }
+}
+
+/// A response body that holds its request's place in flight until it is
+/// dropped.
+struct CountedBody {
+  inner: ResBody,
+  _in_flight: InFlightGuard,
+}
+
+impl Body for CountedBody {
+  type Data = Bytes;
+  type Error = Infallible;
+
+  fn poll_frame(
+    mut self: Pin<&mut Self>,
+    cx: &mut Context<'_>,
+  ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+    Pin::new(&mut self.inner).poll_frame(cx)
+  }
+
+  fn is_end_stream(&self) -> bool {
+    self.inner.is_end_stream()
+  }
+
+  fn size_hint(&self) -> hyper::body::SizeHint {
+    self.inner.size_hint()
+  }
 }
 
 /// Bind a non-blocking TCP listener for the HTTP server, registered with tokio.
@@ -660,25 +980,29 @@ impl Protocol {
 
 /// The hyper service both protocols serve: each request becomes
 /// `RequestParts` (with the connection's `remote` and `peer_key`) for the
-/// host's `handler`.
+/// host's `handler`, and counts in `in_flight` until its response's body is
+/// dropped.
 fn service<H, Fut>(
   handler: H,
   remote: Option<Remote>,
   peer_key: Option<String>,
   wire: WireProgress,
+  hold: std::sync::Weak<HoldInner>,
+  in_flight: InFlight,
 ) -> impl Service<
   HyperRequest<Incoming>,
-  Response = HyperResponse<ResBody>,
+  Response = HyperResponse<CountedBody>,
   Error = Infallible,
-  Future = impl Future<Output = Result<HyperResponse<ResBody>, Infallible>>,
+  Future = impl Future<Output = Result<HyperResponse<CountedBody>, Infallible>>,
 >
 where
   H: Fn(RequestParts) -> Fut,
   Fut: Future<Output = Reply>,
 {
   service_fn(move |req: HyperRequest<Incoming>| {
-    let reply = handler(RequestParts::from_hyper(req, remote.clone(), peer_key.clone(), &wire));
-    async move { Ok::<_, Infallible>(reply.await.0) }
+    let guard = in_flight.enter();
+    let reply = handler(RequestParts::from_hyper(req, remote.clone(), peer_key.clone(), &wire, &hold));
+    async move { Ok::<_, Infallible>(reply.await.0.map(|inner| CountedBody { inner, _in_flight: guard })) }
   })
 }
 
@@ -703,58 +1027,98 @@ fn peer_hung_up(e: &hyper::Error) -> bool {
   false
 }
 
-/// Run a hyper connection `conn` to its end. On a stop signal, finish any
-/// in-flight request then close (`graceful` asks the connection to); an idle
-/// keep-alive connection has nothing in flight, so it closes promptly.
-/// Closing is a handshake with the peer (an HTTP/2 GOAWAY and PING, the TLS
-/// close_notify), and a peer that hangs up before it ends has done what the
-/// server asked: its reset or broken pipe ends the connection without a
-/// report. Every other error, and any error before the stop, is reported.
-async fn drive<C>(conn: C, graceful: impl FnOnce(Pin<&mut C>), logger: Logger, mut shutdown_rx: watch::Receiver<bool>)
+/// Run a hyper connection `conn` to its end. When the server closes, or when
+/// no request was in flight for the keep-alive bound, `graceful` asks the
+/// connection to end: a request in flight finishes first, and an idle
+/// connection closes at once. When the server then drops its connections,
+/// the connection is cut where it stands. Closing is a handshake with the
+/// peer (an HTTP/2 GOAWAY and PING, the TLS close_notify), and a peer that
+/// hangs up before it ends has done what the server asked: its reset or
+/// broken pipe ends the connection without a report. Every other error, and
+/// any error before the ask (a header read past its bound among them), is
+/// reported.
+async fn drive<C>(conn: C, graceful: impl FnOnce(Pin<&mut C>), logger: Logger, life: Connection, in_flight: InFlight)
 where
   C: Future<Output = Result<(), hyper::Error>>,
 {
+  // The connection counts as open until this returns (or longer, through an
+  // upgraded socket's own hold).
+  let Connection { hold: _hold, mut phase, limits } = life;
   tokio::pin!(conn);
   tokio::select! {
     res = conn.as_mut() => {
       if let Err(e) = res {
         logger.warn(&format!("[flux] serve connection error: {e}"));
       }
+      return;
     }
-    _ = wait_for_stop(&mut shutdown_rx) => {
-      graceful(conn.as_mut());
-      match conn.as_mut().await {
-        Err(e) if !peer_hung_up(&e) => logger.warn(&format!("[flux] serve connection error: {e}")),
-        _ => {}
-      }
-    }
+    _ = wait_for_stop(&mut phase) => {}
+    _ = in_flight.idle_for(limits.keep_alive_timeout) => {}
+  }
+  graceful(conn.as_mut());
+  tokio::select! {
+    res = conn.as_mut() => match res {
+      Err(e) if !peer_hung_up(&e) => logger.warn(&format!("[flux] serve connection error: {e}")),
+      _ => {}
+    },
+    _ = wait_for_drop(&mut phase) => {}
   }
 }
 
-/// Serve one accepted connection: run HTTP/1 with websocket upgrades and graceful
-/// shutdown. On a stop signal, finish any in-flight request then close; an idle
-/// keep-alive connection has nothing in flight, so it closes promptly. Generic
-/// over the request `handler` so the engine-free core never names the host's
-/// (script-bound) types, and over the `io` so any byte duplex serves (an accepted
-/// TCP socket, a p2p connection's `ConnIo`). `remote` rides onto every request
-/// the connection carries. Plain HTTP is HTTP/1.1 only (no h2c).
-pub async fn serve_connection<I, H, Fut>(
-  io: I,
-  remote: Option<Remote>,
-  handler: H,
-  logger: Logger,
-  shutdown_rx: watch::Receiver<bool>,
-) where
+/// An HTTP/1 connection builder with the connection's header read bound.
+fn http1_builder(limits: &ServeLimits) -> http1::Builder {
+  let mut builder = http1::Builder::new();
+  builder.timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(limits.headers_timeout);
+  builder
+}
+
+/// Serve one accepted connection: run HTTP/1 with websocket upgrades, within
+/// the bounds of `life` (`drive`). Generic over the request `handler` so the
+/// engine-free core never names the host's (script-bound) types, and over the
+/// `io` so any byte duplex serves (an accepted TCP socket, a p2p
+/// connection's `ConnIo`). `remote` rides onto every request the connection
+/// carries. Plain HTTP is HTTP/1.1 only (no h2c).
+pub async fn serve_connection<I, H, Fut>(io: I, remote: Option<Remote>, handler: H, logger: Logger, life: Connection)
+where
   I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
   H: Fn(RequestParts) -> Fut,
   Fut: Future<Output = Reply>,
 {
   let wire = WireProgress::new();
-  let service = service(handler, remote, None, wire.clone());
+  let in_flight = InFlight::new();
+  let service = service(handler, remote, None, wire.clone(), life.hold.downgrade(), in_flight.clone());
   // with_upgrades keeps the connection alive past a 101 response so hyper can
   // hand the raw stream to the websocket tasks.
-  let conn = http1::Builder::new().serve_connection(TokioIo::new(ProgressIo::new(io, wire)), service).with_upgrades();
-  drive(conn, |conn| conn.graceful_shutdown(), logger, shutdown_rx).await;
+  let conn =
+    http1_builder(&life.limits).serve_connection(TokioIo::new(ProgressIo::new(io, wire)), service).with_upgrades();
+  drive(conn, |conn| conn.graceful_shutdown(), logger, life, in_flight).await;
+}
+
+#[cfg(feature = "p2p")]
+/// Serve one p2p connection (`serve_connection` over its first bi-stream),
+/// then hold the QUIC connection until the peer closes it: dropping it on
+/// the heels of the final write would discard the unacknowledged tail
+/// (`ConnIo::closed`). The connection counts as open until then, and a server
+/// that drops its connections stops holding it.
+pub async fn serve_p2p_connection<H, Fut>(
+  io: crate::p2p::ConnIo,
+  remote: Remote,
+  handler: H,
+  logger: Logger,
+  life: Connection,
+) where
+  H: Fn(RequestParts) -> Fut,
+  Fut: Future<Output = Reply>,
+{
+  let closed = io.closed();
+  let hold = life.hold.clone();
+  let mut phase = life.phase.clone();
+  serve_connection(io, Some(remote), handler, logger, life).await;
+  tokio::select! {
+    _ = closed => {}
+    _ = wait_for_drop(&mut phase) => {}
+  }
+  drop(hold);
 }
 
 /// Serve one accepted TCP connection over TLS. The handshake runs here, in
@@ -765,16 +1129,16 @@ pub async fn serve_connection<I, H, Fut>(
 /// through `exec`; `http/1.1` (or no ALPN) as `serve_connection` does, with
 /// websocket upgrades. The upgrade is HTTP/1.1 only (no RFC 8441 extended
 /// CONNECT), so a browser opens its WebSocket on a separate HTTP/1.1
-/// connection. Both shut down gracefully on the stop signal; a stop during
-/// the handshake drops the connection. The client certificate's key, if any,
-/// rides onto every request as `peer_key`.
+/// connection. Both run within the bounds of `life` (`drive`); a close during
+/// the handshake drops the connection. The client certificate's key, if
+/// any, rides onto every request as `peer_key`.
 pub async fn serve_tls_connection<'a, H, Fut>(
   stream: TcpStream,
   config: Arc<tls::ServerConfig>,
   remote: Option<Remote>,
   handler: H,
   logger: Logger,
-  mut shutdown_rx: watch::Receiver<bool>,
+  mut life: Connection,
   exec: LocalExecutor<'a>,
 ) where
   H: Fn(RequestParts) -> Fut + 'a,
@@ -783,11 +1147,11 @@ pub async fn serve_tls_connection<'a, H, Fut>(
   // The bytes TLS hands the socket count as the connection's progress.
   let wire = WireProgress::new();
   let accept = TlsAcceptor::from(config).accept(ProgressIo::new(stream, wire.clone()));
-  // A stop during the handshake drops the connection: nothing was served
+  // A close during the handshake drops the connection: nothing was served
   // on it yet, and a server that closed answers no new request.
   let handshake = tokio::select! {
     r = tokio::time::timeout(tls::HANDSHAKE_TIMEOUT, accept) => r,
-    _ = wait_for_stop(&mut shutdown_rx) => return,
+    _ = wait_for_stop(&mut life.phase) => return,
   };
   let stream = match handshake {
     Ok(Ok(stream)) => stream,
@@ -807,70 +1171,73 @@ pub async fn serve_tls_connection<'a, H, Fut>(
   };
   let (_, session) = stream.get_ref();
   let protocol = Protocol::from_alpn(tls::alpn_protocol(session).as_deref());
-  let service = service(handler, remote, tls::peer_key(session), wire);
+  let in_flight = InFlight::new();
+  let service = service(handler, remote, tls::peer_key(session), wire, life.hold.downgrade(), in_flight.clone());
   let io = TokioIo::new(stream);
   match protocol {
     Protocol::Http2 => {
       let conn = http2::Builder::new(exec).serve_connection(io, service);
-      drive(conn, |conn| conn.graceful_shutdown(), logger, shutdown_rx).await;
+      drive(conn, |conn| conn.graceful_shutdown(), logger, life, in_flight).await;
     }
     Protocol::Http1 => {
-      let conn = http1::Builder::new().serve_connection(io, service).with_upgrades();
-      drive(conn, |conn| conn.graceful_shutdown(), logger, shutdown_rx).await;
+      let conn = http1_builder(&life.limits).serve_connection(io, service).with_upgrades();
+      drive(conn, |conn| conn.graceful_shutdown(), logger, life, in_flight).await;
     }
   }
 }
 
-/// Accept connections until shutdown, handing each accepted socket and its
-/// peer to `on_conn` (which the marshalling layer uses to spawn a connection
-/// task). Owns the accept/stop `select!` and accept-error logging; the spawn
+/// Accept connections until the server closes, handing each accepted socket,
+/// its peer and its `Connection` (counted on `shared` from here on) to
+/// `on_conn`, which the marshalling layer uses to spawn a connection task.
+/// Owns the accept/close `select!` and accept-error logging; the spawn
 /// itself stays with the caller so the engine-free core never spawns
-/// engine-bound tasks.
-pub async fn accept_loop<F>(
-  listener: TcpListener,
-  logger: Logger,
-  mut shutdown_rx: watch::Receiver<bool>,
-  mut on_conn: F,
-) where
-  F: FnMut(Option<Remote>, TcpStream),
+/// engine-bound tasks. The listener counts as open on `shared` until the
+/// loop returns.
+pub async fn accept_loop<F>(listener: TcpListener, logger: Logger, shared: Arc<ServerShared>, mut on_conn: F)
+where
+  F: FnMut(Option<Remote>, TcpStream, Connection),
 {
+  let _listening = shared.listening();
+  let mut phase = shared.subscribe();
   loop {
     tokio::select! {
       accepted = listener.accept() => {
         match accepted {
           Ok((sock, _)) => {
             let remote = sock.peer_addr().ok().map(Remote::Ip);
-            on_conn(remote, sock)
+            on_conn(remote, sock, shared.connection())
           }
           Err(e) => logger.warn(&format!("[flux] serve accept error: {e}")),
         }
       }
-      _ = wait_for_stop(&mut shutdown_rx) => break,
+      _ = wait_for_stop(&mut phase) => break,
     }
   }
 }
 
 #[cfg(feature = "p2p")]
 /// The p2p sibling of `accept_loop`: accept the incoming connections of one
-/// protocol of an endpoint (its `acceptor`) until shutdown (or the endpoint
-/// closes), handing each connection's first bi-stream to `on_conn` as a byte
-/// duplex plus the remote peer. One QUIC connection carries one HTTP
-/// connection, mirroring how the dev tunnel client dials
-/// (lattice/src/go/tunnel.rs). The shutdown only stops accepting; the
-/// endpoint stays open for its owner.
-pub async fn accept_loop_p2p<F>(acceptor: crate::p2p::Acceptor, mut shutdown_rx: watch::Receiver<bool>, mut on_conn: F)
+/// protocol of an endpoint (its `acceptor`) until the server closes (or the
+/// endpoint does), handing each connection's first bi-stream to `on_conn` as
+/// a byte duplex plus the remote peer and its `Connection`. One QUIC
+/// connection carries one HTTP connection, mirroring how the dev tunnel
+/// client dials (lattice/src/go/tunnel.rs). The close only stops accepting;
+/// the endpoint stays open for its owner.
+pub async fn accept_loop_p2p<F>(acceptor: crate::p2p::Acceptor, shared: Arc<ServerShared>, mut on_conn: F)
 where
-  F: FnMut(Remote, crate::p2p::ConnIo),
+  F: FnMut(Remote, crate::p2p::ConnIo, Connection),
 {
+  let _listening = shared.listening();
+  let mut phase = shared.subscribe();
   loop {
     tokio::select! {
       accepted = acceptor.next_io() => {
         match accepted {
-          Some((remote, io)) => on_conn(Remote::Peer(remote), io),
+          Some((remote, io)) => on_conn(Remote::Peer(remote), io, shared.connection()),
           None => break,
         }
       }
-      _ = wait_for_stop(&mut shutdown_rx) => break,
+      _ = wait_for_stop(&mut phase) => break,
     }
   }
 }
