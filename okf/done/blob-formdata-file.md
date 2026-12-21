@@ -409,6 +409,6 @@ change) for the one approval of the wave.
 ## Findings
 
 - Landed in the wave of
-  [wave-flux-web-standards](../plans/wave-flux-web-standards.md), with
+  [wave-flux-web-standards](wave-flux-web-standards.md), with
   its consolidation, the crate-boundary pass and the Windows fixes; the
   wave file holds the findings that span items.

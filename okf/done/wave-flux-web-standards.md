@@ -2,6 +2,7 @@
 title: Wave - the web standards flux is missing or bends
 description: Four items that give flux the web-standard globals a networking library assumes (URL and URLSearchParams, EventTarget, Blob, File and FormData) and make the existing ones (fetch, Headers, Request, Response, TextDecoder, console, timers) behave as their standards say; two lanes and a base commit, no device.
 created: 2026-12-20
+completed: 2026-12-21
 ---
 
 # Wave - the web standards flux is missing or bends
@@ -530,17 +531,13 @@ From the wave audit (2710e75d..965059fc, audit script clean):
   is shared by every worktree). The stash was restored as the same commit
   objects in the same order; no file of the main checkout was touched.
 
-## State (for a session that continues the wave)
+## State
 
-- 2026-12-21: the wave is done and staged on `main` (equal to
-  `wave/integration` at 60f321c1 in `../wt-integration`), with the four
-  maintainer answers implemented (brotli, ring, bytecode; the socket
-  limits went to [app-runtime-config](../backlog/app-runtime-config.md)),
-  the crate-boundary pass, and the Windows fixes checked on the Windows PC.
-  All four items are in `okf/done/`.
-- Waiting on the maintainer: the surface review (step 5), the commit, and
-  Developer Mode on the Windows PC for the one read-only-symlink test that
-  needs it.
-- After the commit: remove the worktrees `../wt-events`, `../wt-fetch`,
-  `../wt-integration` and the branches `wave/base`, `wave/events`,
-  `wave/fetch`, `wave/integration`.
+- Done 2026-12-21: the wave is 5e0d6ea2; the surface review became the
+  standards alignment of flux-types, 33f7d3b0. All four items are in
+  `okf/done/`. The wave's worktrees and branches are removed.
+- Left after it: one Windows test (a read-only symlink replaced by
+  `ore::file_replace`) needs Developer Mode on the PC to run; Subresource
+  Integrity is [fetch-subresource-integrity](../backlog/fetch-subresource-integrity.md);
+  the socket limits are on the compile-time list in
+  [app-runtime-config](../backlog/app-runtime-config.md).

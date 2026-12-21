@@ -290,7 +290,7 @@ None. The overlap review settled the two points this plan raised:
 ## Findings
 
 - Landed in the wave of
-  [wave-flux-web-standards](../plans/wave-flux-web-standards.md)
+  [wave-flux-web-standards](wave-flux-web-standards.md)
   (a6e8393d on the wave's integration branch). The review's 65535-pair
   bug (QuickJS caps a call at 65535 arguments, so `push(...array)`
   throws past it) is fixed with one list helper; the Web IDL helpers

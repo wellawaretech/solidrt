@@ -157,12 +157,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
-- **[Wave - the web standards flux is missing or bends](plans/wave-flux-web-standards.md)** [2026-12-20]
-  Four items that give flux the web-standard globals a networking library
-  assumes (URL and URLSearchParams, EventTarget, Blob, File and FormData) and
-  make the existing ones (fetch, Headers, Request, Response, TextDecoder,
-  console, timers) behave as their standards say; two lanes and a base commit,
-  no device.
 - **[Documentation website](plans/website.md)** [2026-07-16]
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from
@@ -3826,6 +3820,12 @@ Finished, kept for the reasoning.
   constant factor over JavaScript on tight compute", but nobody has measured
   wasmi against QuickJS in flux; a small benchmark would back that claim with
   a number.
+- **[Wave - the web standards flux is missing or bends](done/wave-flux-web-standards.md)** [2026-12-21]
+  Four items that give flux the web-standard globals a networking library
+  assumes (URL and URLSearchParams, EventTarget, Blob, File and FormData) and
+  make the existing ones (fetch, Headers, Request, Response, TextDecoder,
+  console, timers) behave as their standards say; two lanes and a base commit,
+  no device.
 - **[Add ReadableStream, WritableStream and TransformStream as a documented subset](done/web-streams.md)** [2026-10-09]
   Flux has no web streams by decision; the first API whose standard shape is a
   transform (CompressionStream) shows that each stream-shaped standard would

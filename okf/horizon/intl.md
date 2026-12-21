@@ -9,7 +9,7 @@ created: 2026-12-19
 ## Where it stands
 
 The maintainer's decision (2026-12-20): flux ships no `Intl` for now. It
-was planned in the wave of okf/plans/wave-flux-web-standards.md and taken
+was planned in the wave of [wave-flux-web-standards](../done/wave-flux-web-standards.md) and taken
 out before any code: the cost is megabytes in every app, and no app has
 needed it yet. How more than one locale would ship is also undecided.
 The absence is documented in `packages/flux-types` and
