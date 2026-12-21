@@ -634,7 +634,9 @@ fn set_draw_count(ctx: Ctx<'_>, id: u64, count: u32) -> rquickjs::Result<()> {
 /// Fill `out` (a Float32Array of 16) with the node's current world matrix.
 fn world_matrix(ctx: Ctx<'_>, id: u64, out: TypedArray<'_, f64>) -> rquickjs::Result<()> {
   let world = super::gui(&ctx).alloy.spatial().world(id).map_err(|e| throw_str(&ctx, &format!("worldMatrix: {e}")))?;
-  let dst = elements_mut_of(&ctx, &out, "worldMatrix")?;
+  // SAFETY: `out` is the only borrow of its bytes while `dst` lives,
+  // and no JS runs before the last use of `dst`.
+  let dst = unsafe { elements_mut_of(&ctx, &out, "worldMatrix") }?;
   if dst.len() != 16 {
     return Err(throw_str(&ctx, "worldMatrix: out must be a Float64Array of 16"));
   }
@@ -1244,7 +1246,10 @@ fn compute_normals<'js>(
     vertex_normals(v, positions.stride as usize, positions.offset as usize, &indices)
       .map_err(|e| throw_str(&ctx, &format!("computeNormals: {e}")))?
   };
-  let target = elements_mut_of(&ctx, &normals.data, "computeNormals")?;
+  // SAFETY: `normals.data` is the only borrow of its bytes while `target`
+  // lives (the read of `positions` ended above, even over the same buffer),
+  // and no JS runs before the last use of `target`.
+  let target = unsafe { elements_mut_of(&ctx, &normals.data, "computeNormals") }?;
   write_channel(&computed, 3, target, normals.stride as usize, normals.offset as usize)
     .map_err(|e| throw_str(&ctx, &format!("computeNormals: {e}")))
 }
@@ -1607,7 +1612,9 @@ fn read_weights(ctx: Ctx<'_>, id: u64, out: TypedArray<'_, f32>) -> rquickjs::Re
   let gui = super::gui(&ctx);
   let spatial = gui.alloy.spatial();
   let weights = spatial.weights_of(id).map_err(|e| throw_str(&ctx, &format!("readWeights: {e}")))?;
-  let dst = elements_mut_of(&ctx, &out, "readWeights")?;
+  // SAFETY: `out` is the only borrow of its bytes while `dst` lives,
+  // and no JS runs before the last use of `dst`.
+  let dst = unsafe { elements_mut_of(&ctx, &out, "readWeights") }?;
   for (k, slot) in dst.iter_mut().enumerate() {
     *slot = weights.get(k).copied().unwrap_or(0.0) as f32;
   }
@@ -2114,7 +2121,9 @@ fn read_curve(ctx: Ctx<'_>, rig: u64, name: String) -> rquickjs::Result<Option<f
 fn read_transform(ctx: Ctx<'_>, id: u64, out: TypedArray<'_, f64>) -> rquickjs::Result<()> {
   let (p, q, s) =
     super::gui(&ctx).alloy.spatial().transform_of(id).map_err(|e| throw_str(&ctx, &format!("readTransform: {e}")))?;
-  let dst = elements_mut_of(&ctx, &out, "readTransform")?;
+  // SAFETY: `out` is the only borrow of its bytes while `dst` lives,
+  // and no JS runs before the last use of `dst`.
+  let dst = unsafe { elements_mut_of(&ctx, &out, "readTransform") }?;
   if dst.len() != 10 {
     return Err(throw_str(&ctx, "readTransform: out must be a Float64Array of 10"));
   }

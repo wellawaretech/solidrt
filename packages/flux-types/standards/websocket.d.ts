@@ -103,7 +103,9 @@ interface WebSocket extends EventTarget {
    * Queue a message, sent after the ones queued before it. A string sends
    * a text frame. An `ArrayBuffer`, a view of one or a `Blob` sends a
    * binary frame; a `Blob` on disk is read when its turn comes. Any other
-   * value is sent as its string. Throws an "InvalidStateError"
+   * value is sent as its string. A view of a `SharedArrayBuffer` and a
+   * resizable buffer or a view of one throw a `TypeError` (not a
+   * `BufferSource`). Throws an "InvalidStateError"
    * `DOMException` while CONNECTING; once the socket is closing or closed,
    * the message is dropped.
    *

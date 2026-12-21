@@ -5,12 +5,14 @@
 // streams and the compression streams), URL / URLSearchParams, timers, the
 // WebSocket client, Event / EventTarget and the event classes with
 // `reportError` and the global object as a target,
-// AbortController/AbortSignal, navigator (its languages and share).
+// AbortController/AbortSignal, navigator (its languages and share), and
+// crypto with Crypto / SubtleCrypto / CryptoKey (Web Crypto).
 // Installed as globals. The surfaces that are short in JS are per-engine
 // sources (plugins/js_source.rs) beside their Rust file, each built over
 // webidl.js (Web IDL's binding: the shaping of an interface, the brand
 // check and the argument conversions): streams.js,
-// url.js, event_target.js, abort.js, blob.js, websocket.js, console.js over
+// url.js, event_target.js, abort.js, blob.js, websocket.js, crypto.js,
+// console.js over
 // inspect.js (the value printer the console, flux:test and the uncaught-value
 // log share), and microtask.js. The Fetch types are reused by the `flux:http` server in
 // the sibling `modules` layer.

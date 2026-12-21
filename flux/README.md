@@ -57,7 +57,8 @@ echo 'console.log("hello")' | fluxc > app.bin
 | `fetch(url, opts?)`                | returns a `Response`                                          |
 | `Request` / `Response` / `Headers` | web-standard                                                  |
 | `TextEncoder` / `TextDecoder`      |                                                               |
-| `crypto.subtle.digest(alg, data)`  | SHA-256/384/512 only; resolves to an `ArrayBuffer`            |
+| `crypto.getRandomValues` / `randomUUID` | a cryptographic generator the OS seeds, never seeded by a host |
+| `crypto.subtle`                    | `digest` (SHA-1/256/384/512); `generateKey`, `importKey`, `exportKey`, `sign`, `verify` for ECDSA P-256 and P-384 with SHA-256/384/512 and HMAC; other algorithms reject with `NotSupportedError` |
 
 ### `Flux` global
 

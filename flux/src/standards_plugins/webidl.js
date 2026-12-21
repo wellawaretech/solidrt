@@ -7,7 +7,8 @@
 // deps as `webidl`, so a rule of Web IDL is written once.
 //
 // What the helpers call (%IteratorPrototype%, the well-known symbols,
-// `Object`, `Math`, `Number` and `Reflect` methods, `toWellFormed`) is
+// `Object`, `Math`, `Number` and `Reflect` methods, `toWellFormed`, the
+// buffer getters of ArrayBuffer, the typed arrays and DataView) is
 // captured here, when the source is built, before app code runs: an app
 // that replaces a global or a prototype method changes none of it. What
 // they read of an argument (its iterator, its `toString`) is the
@@ -30,6 +31,8 @@ export default () => {
   // The top of Web IDL's `unsigned long long` that a JS number holds
   // exactly.
   const UNSIGNED_LONG_LONG_MAX = Number.MAX_SAFE_INTEGER
+  // The top of Web IDL's `unsigned long`.
+  const UNSIGNED_LONG_MAX = 4294967295
 
   let defineProperty = Object.defineProperty
   let getOwnPropertyNames = Object.getOwnPropertyNames
@@ -43,6 +46,32 @@ export default () => {
   let toWellFormed = String.prototype.toWellFormed
   const ITERATOR = Symbol.iterator
   const TO_STRING_TAG = Symbol.toStringTag
+
+  // The brands and the viewed ranges of the buffer types, by their own
+  // getters: an object that only claims to be a buffer or a view is not
+  // one. %TypedArray%.prototype's Symbol.toStringTag getter answers a typed
+  // array's name, and undefined (no throw) for anything else.
+  let getter = (target, key) => getOwnPropertyDescriptor(target, key).get
+  let isView = ArrayBuffer.isView
+  let Uint8ArrayClass = Uint8Array
+  let arrayBufferByteLength = getter(ArrayBuffer.prototype, "byteLength")
+  let arrayBufferDetached = getter(ArrayBuffer.prototype, "detached")
+  // An engine without resizable ArrayBuffers has no such getter, and no
+  // such buffers.
+  let resizableDescriptor = getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable")
+  let arrayBufferResizable = resizableDescriptor === undefined ? undefined : resizableDescriptor.get
+  let sharedByteLength = getter(SharedArrayBuffer.prototype, "byteLength")
+  // The same for growable SharedArrayBuffers.
+  let growableDescriptor = getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "growable")
+  let sharedGrowable = growableDescriptor === undefined ? undefined : growableDescriptor.get
+  let typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
+  let typedArrayName = getter(typedArrayPrototype, TO_STRING_TAG)
+  let typedArrayBuffer = getter(typedArrayPrototype, "buffer")
+  let typedArrayByteOffset = getter(typedArrayPrototype, "byteOffset")
+  let typedArrayByteLength = getter(typedArrayPrototype, "byteLength")
+  let dataViewBuffer = getter(DataView.prototype, "buffer")
+  let dataViewByteOffset = getter(DataView.prototype, "byteOffset")
+  let dataViewByteLength = getter(DataView.prototype, "byteLength")
 
   function isObject(value) {
     return (typeof value === "object" && value !== null) || typeof value === "function"
@@ -364,6 +393,187 @@ export default () => {
     return n
   }
 
+  // `enum`: the string form of `value`, one of `values`, else a TypeError
+  // naming what it is (`what`).
+  function toEnum(value, values, api, what) {
+    let string = toDOMString(value)
+    for (let i = 0; i < values.length; i++) if (values[i] === string) return string
+    throw new TypeError(`${api}: "${string}" is not a valid ${what}`)
+  }
+
+  // [EnforceRange] unsigned long: NaN and the infinities, and a value
+  // outside 0..2^32 - 1 after truncation, are a TypeError.
+  function toEnforcedUnsignedLong(value, api) {
+    let n = +value
+    if (!numberIsFinite(n)) throw new TypeError(`${api}: the value is not a finite number`)
+    n = trunc(n) + 0
+    if (n < 0 || n > UNSIGNED_LONG_MAX) throw new TypeError(`${api}: the value is out of range`)
+    return n
+  }
+
+  // Whether `value` passes `brand`, a buffer type's own getter.
+  function branded(value, brand) {
+    try {
+      apply(brand, value, [])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // Whether `value` is an ArrayBuffer (not a SharedArrayBuffer), resizable
+  // or not.
+  function isArrayBuffer(value) {
+    return branded(value, arrayBufferByteLength)
+  }
+
+  // Whether `value` is a SharedArrayBuffer, growable or not.
+  function isSharedArrayBuffer(value) {
+    return branded(value, sharedByteLength)
+  }
+
+  // Whether buffer `buffer` (an ArrayBuffer or a SharedArrayBuffer) can
+  // change its length: Web IDL's IsFixedLengthArrayBuffer is false.
+  function isResizable(buffer) {
+    // The resizable getter throws for a SharedArrayBuffer, and the growable
+    // one for an ArrayBuffer.
+    try {
+      return arrayBufferResizable !== undefined && apply(arrayBufferResizable, buffer, []) === true
+    } catch {
+      return sharedGrowable !== undefined && apply(sharedGrowable, buffer, []) === true
+    }
+  }
+
+  // The buffer a typed array or a DataView views; undefined for anything
+  // else.
+  function viewedBuffer(value) {
+    return viewedBufferOf(value, apply(typedArrayName, value, []))
+  }
+
+  // `viewedBuffer` of `value`, whose typed array name (the getter's answer:
+  // undefined, without a throw, for anything but a typed array) is `name`.
+  function viewedBufferOf(value, name) {
+    if (name !== undefined) return apply(typedArrayBuffer, value, [])
+    if (!isView(value)) return undefined
+    return apply(dataViewBuffer, value, [])
+  }
+
+  // What `value` is to Web IDL's buffer types, the one rule every
+  // conversion of one follows (the JS sources here, and marshal.rs's
+  // `buffer_source_bytes` for the native ones):
+  //   "fixed": an ArrayBuffer of fixed length, or a view of one: a
+  //     BufferSource.
+  //   "shared": a SharedArrayBuffer (not growable), which only an
+  //     AllowSharedBufferSource takes; a BufferSource union converts it by
+  //     another member.
+  //   "sharedView": a view of one, which only [AllowShared] takes; a
+  //     BufferSource refuses it with a TypeError.
+  //   "resizable": a resizable ArrayBuffer, a growable SharedArrayBuffer,
+  //     or a view of either, which only [AllowResizable] takes: every
+  //     buffer type here refuses it with a TypeError.
+  //   undefined: no buffer.
+  function bufferKind(value) {
+    return bufferKindOf(value, apply(typedArrayName, value, []))
+  }
+
+  // `bufferKind` of `value`, whose typed array name is `name`.
+  function bufferKindOf(value, name) {
+    // A view first: the common case, and no brand check that throws.
+    let buffer = viewedBufferOf(value, name)
+    if (buffer !== undefined) {
+      if (isArrayBuffer(buffer)) return isResizable(buffer) ? "resizable" : "fixed"
+      return isResizable(buffer) ? "resizable" : "sharedView"
+    }
+    if (!isObject(value)) return undefined
+    if (isArrayBuffer(value)) return isResizable(value) ? "resizable" : "fixed"
+    if (isSharedArrayBuffer(value)) return isResizable(value) ? "resizable" : "shared"
+    return undefined
+  }
+
+  // Web IDL's ArrayBufferView (no [AllowShared], no [AllowResizable]): a
+  // typed array or a DataView over an ArrayBuffer of fixed length.
+  function isArrayBufferView(value) {
+    return isView(value) && bufferKind(value) === "fixed"
+  }
+
+  // A buffer a BufferSource union refuses with a TypeError (a Blob part,
+  // an import's key data), where it converts anything else that is no
+  // BufferSource, a SharedArrayBuffer itself included, by another member.
+  function isRefusedBuffer(value) {
+    let kind = bufferKind(value)
+    return kind === "resizable" || kind === "sharedView"
+  }
+
+  // Web IDL's BufferSource: an ArrayBuffer or an ArrayBufferView, neither
+  // shared nor resizable.
+  function isBufferSource(value) {
+    return bufferKind(value) === "fixed"
+  }
+
+  // Whether `buffer` (an ArrayBuffer or a SharedArrayBuffer) is detached; a
+  // SharedArrayBuffer never is.
+  function isDetached(buffer) {
+    return isArrayBuffer(buffer) && apply(arrayBufferDetached, buffer, [])
+  }
+
+  // The bytes a buffer (a BufferSource, a SharedArrayBuffer or a view of
+  // one) holds, as a Uint8Array over them (no copy): the whole buffer, or
+  // the view's own range. A detached buffer holds none.
+  function viewBytes(source) {
+    // A view first, by getters that do not throw; only a buffer itself
+    // goes through the brand checks.
+    let name = apply(typedArrayName, source, [])
+    if (name === "Uint8Array") return source
+    let buffer
+    let offset
+    let length
+    if (name !== undefined) {
+      buffer = apply(typedArrayBuffer, source, [])
+      if (isDetached(buffer)) return new Uint8ArrayClass(0)
+      offset = apply(typedArrayByteOffset, source, [])
+      length = apply(typedArrayByteLength, source, [])
+    } else if (isView(source)) {
+      buffer = apply(dataViewBuffer, source, [])
+      if (isDetached(buffer)) return new Uint8ArrayClass(0)
+      offset = apply(dataViewByteOffset, source, [])
+      length = apply(dataViewByteLength, source, [])
+    } else {
+      if (isDetached(source)) return new Uint8ArrayClass(0)
+      return new Uint8ArrayClass(source)
+    }
+    return new Uint8ArrayClass(buffer, offset, length)
+  }
+
+  // The buffer types of a native conversion (marshal.rs `BufferType`, the
+  // same numbers): BufferSource, AllowSharedBufferSource, and any buffer
+  // (no Web IDL type).
+  const BUFFER_SOURCE = 0
+  const ALLOW_SHARED_BUFFER_SOURCE = 1
+  const ANY_BUFFER = 2
+  // What `bufferBytes` answers for a buffer the type refuses (marshal.rs,
+  // the same numbers).
+  const REFUSED_SHARED_VIEW = 1
+  const REFUSED_RESIZABLE = 2
+
+  // A native conversion's one call (marshal.rs `buffer_source_bytes`):
+  // `value` converted to buffer type `type` by `bufferKind`'s rule.
+  // Answers undefined for no buffer of that type (a union converts it by
+  // another member), a REFUSED_* number for one the type refuses, the value
+  // itself when it is an ArrayBuffer or a Uint8Array (read natively as it
+  // is), and else a Uint8Array over its bytes.
+  function bufferBytes(value, type) {
+    let name = apply(typedArrayName, value, [])
+    let kind = bufferKindOf(value, name)
+    if (kind === undefined) return undefined
+    if (kind === "resizable" && type !== ANY_BUFFER) return REFUSED_RESIZABLE
+    if (kind === "shared" && type !== ALLOW_SHARED_BUFFER_SOURCE) return undefined
+    if (kind === "sharedView" && type === BUFFER_SOURCE) return REFUSED_SHARED_VIEW
+    if (kind === "shared") return viewBytes(value)
+    // A Uint8Array and a buffer itself are read as they are.
+    if (name === "Uint8Array" || (name === undefined && !isView(value))) return value
+    return viewBytes(value)
+  }
+
   return {
     INSPECT,
     ITERATOR_PROTOTYPE,
@@ -387,5 +597,14 @@ export default () => {
     toClampedUnsignedShort,
     toClampedLongLong,
     toEnforcedUnsignedLongLong,
+    toEnforcedUnsignedLong,
+    toEnum,
+    isArrayBuffer,
+    isArrayBufferView,
+    isRefusedBuffer,
+    bufferKind,
+    bufferBytes,
+    isBufferSource,
+    viewBytes,
   }
 }

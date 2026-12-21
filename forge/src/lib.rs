@@ -6,8 +6,10 @@
 //! `Blob` with the MIME and multipart formats, the web standards' rules
 //! that need no engine (the HTTP header list, methods and statuses in
 //! `header` and `status`, the URL and the `URLSearchParams` list in
-//! `url`, text encoding, the console's counters and text layout), the OS random source
-//! (`random`), the decoders, the
+//! `url`, text encoding, the console's counters and text layout), the random source
+//! (`random`), the Web Crypto operations over AWS-LC (`crypto`: digest,
+//! random values and UUIDs, ECDSA P-256 and P-384 and HMAC keys), the
+//! decoders, the
 //! audio mixer (which opens ore's playback device), barcode decoding, the
 //! shared byte-stream primitive, and the logging sink. What reaches the OS
 //! or SDL (anything per platform, any `cfg(target_os)`) is ore's, the OS

@@ -29,7 +29,9 @@
  * tests that ran before. It is the engine's generator in kind and
  * resolution, only its start is fixed. An isolate the test spawns is
  * seeded too, with a seed derived from the test's. `sol test --seed <n>`
- * runs the tests on another sequence.
+ * runs the tests on another sequence. `crypto.getRandomValues()` and
+ * `crypto.randomUUID()` are never seeded by the test host: they read a
+ * cryptographic generator the OS seeds.
  *
  * A test that does not finish within 5 seconds of real time fails as timed
  * out, a synchronous loop included, and a test that waits on a promise

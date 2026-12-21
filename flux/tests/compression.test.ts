@@ -144,6 +144,25 @@ test("an unknown format and a chunk that is no buffer are TypeErrors", async () 
   await expect(readable).rejects.toThrow("ArrayBuffer")
 })
 
+test("a chunk over a shared or a resizable buffer is a TypeError", async () => {
+  let ResizableBuffer = ArrayBuffer as unknown as new (
+    length: number,
+    options: { maxByteLength: number },
+  ) => ArrayBuffer
+  let chunks = [
+    new Uint8Array(new SharedArrayBuffer(4)) as unknown as Uint8Array,
+    new ResizableBuffer(4, { maxByteLength: 8 }),
+    new Uint8Array(new ResizableBuffer(4, { maxByteLength: 8 })),
+  ]
+  for (let chunk of chunks) {
+    let cs = new CompressionStream("gzip")
+    let readable = collect(cs.readable)
+    let writer = cs.writable.getWriter()
+    await expect(writer.write(chunk)).rejects.toThrow(TypeError)
+    await expect(readable).rejects.toThrow("ArrayBuffer")
+  }
+})
+
 test("corrupt input errors both sides with a TypeError", async () => {
   // Four bytes of the deflate body zeroed.
   let corrupt = GZIP.slice().fill(0, 20, 24)

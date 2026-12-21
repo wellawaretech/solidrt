@@ -313,7 +313,7 @@ build-dependency of flux).
     an attacker supplies could then forge parts (the class of undici's
     CVE-2025-22150). flux has no OS random source today (no
     `getRandomValues`). ring is in every forge build with `http`
-    (through rustls and rcgen), and [web-crypto](../backlog/web-crypto.md)
+    (through rustls and rcgen), and [web-crypto](web-crypto.md)
     plans ring's `SystemRandom` as flux's entropy source.
     The `WebSocket` client has the same need for SHA-1: it does not
     check the server's `Sec-WebSocket-Accept` (RFC 6455 4.1 says fail

@@ -34,7 +34,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use sha2::{Digest, Sha256};
+use aws_lc_rs::digest::{Context, SHA256};
 
 use wasmtime::{
   AsContextMut, Caller, Config, ExternType, Func, FuncType, Linker, Memory, Store, StoreContextMut, Table, Trap, Val,
@@ -209,14 +209,14 @@ fn remove(path: &Path) {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-  Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+  aws_lc_rs::digest::digest(&SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A stable digest of wasmtime's precompile compatibility hash. It is only
 /// exposed as a `Hash` impl; feeding it to sha256 instead of the std hasher
 /// keeps the directory name independent of the Rust release's hash algorithm.
 fn engine_hash(engine: &wasmtime::Engine) -> String {
-  struct Digesting(Sha256);
+  struct Digesting(Context);
   impl Hasher for Digesting {
     fn write(&mut self, bytes: &[u8]) {
       self.0.update(bytes);
@@ -225,9 +225,9 @@ fn engine_hash(engine: &wasmtime::Engine) -> String {
       0
     }
   }
-  let mut hasher = Digesting(Sha256::new());
+  let mut hasher = Digesting(Context::new(&SHA256));
   engine.precompile_compatibility_hash().hash(&mut hasher);
-  hasher.0.finalize().iter().take(ENGINE_HASH_BYTES).map(|b| format!("{b:02x}")).collect()
+  hasher.0.finish().as_ref().iter().take(ENGINE_HASH_BYTES).map(|b| format!("{b:02x}")).collect()
 }
 
 /// A compiled module plus its resolved import list.

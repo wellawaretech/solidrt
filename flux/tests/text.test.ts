@@ -102,9 +102,10 @@ test("a SharedArrayBuffer and its views decode, as AllowSharedBufferSource", asy
   expect(new TextDecoder().decode(buffer)).toBe("hi!")
   expect(new TextDecoder().decode(new Uint8Array(shared, 1))).toBe("i!")
   expect(new TextDecoder().decode(new DataView(shared, 0, 2))).toBe("hi")
+  // A resizable buffer is none (no [AllowResizable] on the typedef).
   let resizable = new ArrayBuffer(2, { maxByteLength: 8 })
-  new Uint8Array(resizable).set([0x68, 0x69])
-  expect(new TextDecoder().decode(resizable)).toBe("hi")
+  expect(() => new TextDecoder().decode(resizable)).toThrow(TypeError)
+  expect(() => new TextDecoder().decode(new Uint8Array(resizable))).toThrow(TypeError)
   let stream = new ReadableStream<AllowSharedBufferSource>({
     start(c) {
       c.enqueue(new Uint8Array(shared))
@@ -134,4 +135,16 @@ test("the classes are constructors only, and carry their tag", () => {
   expect(() => (TextDecoder as any).call(Object)).toThrow(TypeError)
   expect(String(new TextDecoder())).toBe("[object TextDecoder]")
   expect(Object.prototype.toString.call(new TextEncoder())).toBe("[object TextEncoder]")
+})
+
+test("encodeInto writes into a shared destination, not into a resizable one", () => {
+  let shared = new Uint8Array(new SharedArrayBuffer(4))
+  expect(new TextEncoder().encodeInto("hi", shared as unknown as Uint8Array)).toEqual({
+    read: 2,
+    written: 2,
+  })
+  expect(Array.from(shared.subarray(0, 2))).toEqual([0x68, 0x69])
+  let resizable = new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 }))
+  expect(() => new TextEncoder().encodeInto("hi", resizable)).toThrow(TypeError)
+  expect(Array.from(resizable)).toEqual([0, 0, 0, 0])
 })

@@ -59,8 +59,11 @@
 type HeadersInit = Headers | Iterable<Iterable<string>> | Record<string, string>
 
 /**
- * Any `ArrayBuffer`, typed array or `DataView`; its viewed bytes are
- * copied.
+ * An `ArrayBuffer` of fixed length, or a typed array or `DataView` over
+ * one; its viewed bytes are copied. A view of a `SharedArrayBuffer` and a
+ * resizable `ArrayBuffer` or a view of one are a `TypeError`, as Web IDL
+ * says (a `SharedArrayBuffer` itself, where a union also takes a string,
+ * is converted to its string).
  */
 type BufferSource = ArrayBuffer | ArrayBufferView
 

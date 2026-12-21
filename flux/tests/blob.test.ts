@@ -28,6 +28,23 @@ test("a Blob joins parts of every kind", async () => {
   expect(new Blob([]).type).toBe("")
 })
 
+test("a SharedArrayBuffer part is a string; a view of one, and a resizable buffer, a TypeError", async () => {
+  // Web IDL: a BufferSource (no [AllowShared], no [AllowResizable]) refuses
+  // a view of a SharedArrayBuffer and a resizable ArrayBuffer or a view of
+  // one, and the union takes a SharedArrayBuffer itself as a string.
+  let shared = new SharedArrayBuffer(2)
+  expect(await new Blob([shared as any]).text()).toBe("[object SharedArrayBuffer]")
+  expect(() => new Blob([new Uint8Array(shared) as any])).toThrow(TypeError)
+  expect(() => new Blob([new DataView(shared) as any])).toThrow(TypeError)
+  let ResizableBuffer = ArrayBuffer as unknown as new (
+    length: number,
+    options: { maxByteLength: number },
+  ) => ArrayBuffer
+  let resizable = new ResizableBuffer(2, { maxByteLength: 4 })
+  expect(() => new Blob([resizable])).toThrow(TypeError)
+  expect(() => new Blob([new Uint8Array(resizable)])).toThrow(TypeError)
+})
+
 test("a Blob's parts must be a sequence", () => {
   expect(() => new Blob("abc" as any)).toThrow(TypeError)
   expect(() => new Blob(5 as any)).toThrow(TypeError)

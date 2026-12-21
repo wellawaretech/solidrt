@@ -143,6 +143,8 @@ Date()` start at 2000-01-01T00:00:00Z (UTC) and move with the frames, so a
 countdown or an elapsed-time display is testable. `Math.random()` is
 seeded, so random inputs and code that draws random numbers do the same
 every run; `--seed <n>` tries another sequence and the report names it.
+`crypto.getRandomValues()` and `crypto.randomUUID()` are never seeded by
+the test host: they read a cryptographic generator the OS seeds.
 
 `settle()` ends when nothing the app started is in flight (a fetch, a
 file read, a query), no timer is due, and no frame is demanded. A

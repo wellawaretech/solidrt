@@ -60,7 +60,8 @@ so they are not in this package.
   `CompressionStream`/`DecompressionStream`,
   `setTimeout`/`setInterval`/`setImmediate`/`requestIdleCallback`/`queueMicrotask`, `performance`, `WebSocket`,
   `TextEncoder`/`TextDecoder` and `TextEncoderStream`/`TextDecoderStream`,
-  `URL`/`URLSearchParams`, `crypto.subtle.digest`,
+  `URL`/`URLSearchParams`, `crypto` (`getRandomValues`, `randomUUID`,
+  `subtle`) with `Crypto`/`SubtleCrypto`/`CryptoKey`,
   `Event`/`EventTarget`/`CustomEvent` with `MessageEvent`/`CloseEvent`/`ErrorEvent`/`PromiseRejectionEvent`,
   `AbortController`/`AbortSignal`, `DOMException`, `reportError`, and the global's own
   `addEventListener` with `onerror`/`onunhandledrejection`/`onrejectionhandled`.

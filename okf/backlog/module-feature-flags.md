@@ -178,17 +178,27 @@ server), so a runtime free of TLS leaves out all three. Tying `internet:
 false` to the feature belongs to the build-time check below. The size row
 is still open.
 
-Since 2026-12-21 (the web-standards wave) forge depends on `ring`
-=0.17.14 in every build, the http-less ones included: `forge::random`
-(the OS random source behind the multipart boundary, and `getRandomValues`
-when [web-crypto](web-crypto.md) lands) and SHA-1 for the WebSocket
-accept check sit on it. A runtime free of TLS therefore still compiles
-ring (the features rustls turns on: `alloc`, `dev_urandom_fallback`,
-`std`), but links almost none of it: measured on 2026-12-21, the
-stripped release `flux` (default features, no `http`) holds only the
-OS random path (`getrandom`, under 1 KB) and none of ring's C or
-assembly, since the SHA-1 user sits behind `http`. The cost is build
-time, not size; `http` keeps everything else above.
+Since 2026-12-21 forge depends on `aws-lc-rs` =1.20.0 (AWS-LC) in every
+build, the http-less ones included: `forge::random` (the multipart
+boundary, `crypto.getRandomValues`), `forge::crypto` (the `crypto` global
+of every build: the digests, ECDSA on P-256 and P-384, HMAC, see
+[web-crypto](../done/web-crypto.md)), the WebSocket accept check's SHA-1
+and the SHA-256 of the TLS pin and the wasm artifacts sit on it, with
+RustCrypto's `der`, `spki` and `pkcs8` for the key formats' outer DER.
+forge no longer depends on ring: a build without `http` and `p2p` links
+no ring at all, while the http and p2p builds carry both ring (through
+rustls, reqwest, rcgen and iroh) and AWS-LC until
+[ring-out-of-tls-quic-dns](ring-out-of-tls-quic-dns.md) moves those
+stacks. Measured on 2026-12-21 (stripped release `flux`, linux x86-64):
+
+| Build | Base (271dde41) | ring and p256 | AWS-LC |
+|---|---|---|---|
+| default features (no `http`) | 20,537,496 | 21,027,432 | 23,437,080 |
+| `make -C flux flux` (every module) | 57,878,952 | 58,140,184 | 60,754,408 |
+
+AWS-LC adds about 2.4 MB to a build without TLS and 2.6 MB to the full
+`flux` beside the ring it still carries. `crypto` is a standard global,
+so it is in every build.
 
 ## The build-time check
 

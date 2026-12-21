@@ -61,7 +61,9 @@ declare class Blob {
   /**
    * The parts one after the other. A part that is no `BufferSource` and no
    * Blob is converted to a string. Throws a TypeError when `blobParts` is
-   * not a sequence.
+   * not a sequence, and for a part that is a resizable ArrayBuffer or a
+   * view of a shared or a resizable buffer (no `BufferSource`, as Web IDL
+   * says; a SharedArrayBuffer itself is converted to a string).
    */
   constructor(blobParts?: Iterable<BlobPart>, options?: BlobPropertyBag)
   /** The number of bytes. */

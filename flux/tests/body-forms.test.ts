@@ -220,3 +220,28 @@ test("a bad read option is a TypeError", async () => {
   // maxParts is formData()'s only: another reader ignores it.
   expect(await new Response("x").text({ maxParts: "bad" } as any)).toBe("x")
 })
+
+test("a body that is a shared or a resizable buffer is a TypeError, as Web IDL converts BodyInit", async () => {
+  let ResizableBuffer = ArrayBuffer as unknown as new (
+    length: number,
+    options: { maxByteLength: number },
+  ) => ArrayBuffer
+  let resizable = new ResizableBuffer(4, { maxByteLength: 8 })
+  let refused = [
+    new Uint8Array(new SharedArrayBuffer(4)) as unknown as Uint8Array,
+    new DataView(new SharedArrayBuffer(4)) as unknown as DataView,
+    resizable,
+    new Uint8Array(resizable),
+  ]
+  for (let body of refused) {
+    expect(() => new Response(body)).toThrow(TypeError)
+    expect(() => new Request("http://x/", { method: "POST", body })).toThrow(TypeError)
+    expect(
+      await rejection(() => fetch("http://127.0.0.1:1/", { method: "POST", body })),
+    ).toBeInstanceOf(TypeError)
+  }
+  // A SharedArrayBuffer itself is no BufferSource: the union takes it as a
+  // string.
+  let shared = new SharedArrayBuffer(4) as unknown as BodyInit
+  expect(await new Response(shared).text()).toBe("[object SharedArrayBuffer]")
+})

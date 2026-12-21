@@ -5,8 +5,9 @@
 // TextEncoderStream / TextDecoderStream, are in streams.d.ts.
 //
 // The bytes a decoder takes are an `AllowSharedBufferSource`: an
-// `ArrayBuffer` or a `SharedArrayBuffer` (resizable or not), or a view of
-// one.
+// `ArrayBuffer` or a `SharedArrayBuffer`, or a view of one. A resizable
+// buffer, or a view of one, is a `TypeError` (Web IDL: the type carries no
+// [AllowResizable]); so is a `encodeInto` destination over one.
 //
 // One deviation: both are native classes, and a construction whose
 // `newTarget` is not the class or a subclass of it
@@ -24,7 +25,8 @@ interface TextEncoderEncodeIntoResult {
 
 /**
  * Bytes a decoder takes: an `ArrayBuffer` or a `SharedArrayBuffer`, or a
- * typed array or `DataView` over one. Its viewed bytes are copied.
+ * typed array or `DataView` over one, none resizable. Its viewed bytes are
+ * copied.
  */
 type AllowSharedBufferSource = ArrayBufferLike | ArrayBufferView
 
@@ -36,7 +38,8 @@ interface TextEncoder {
   /**
    * Encode `source` into `destination` in place, as many whole characters
    * as fit: `read` counts the UTF-16 code units of `source` taken,
-   * `written` the bytes written.
+   * `written` the bytes written. `destination` may view a
+   * `SharedArrayBuffer`; one over a resizable buffer throws a `TypeError`.
    */
   encodeInto(source: string, destination: Uint8Array): TextEncoderEncodeIntoResult
 }

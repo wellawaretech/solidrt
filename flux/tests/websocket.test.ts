@@ -346,6 +346,31 @@ test("the constructor throws a SyntaxError DOMException for a bad url", () => {
   expect(() => WebSocket("ws://127.0.0.1:1/")).toThrow(TypeError)
 })
 
+test("send refuses a shared or a resizable buffer with a TypeError", async () => {
+  let server = echoServer()
+  try {
+    let ws = new WebSocket(`ws://127.0.0.1:${server.port}/`)
+    await next(ws, "open")
+    let ResizableBuffer = ArrayBuffer as unknown as new (
+      length: number,
+      options: { maxByteLength: number },
+    ) => ArrayBuffer
+    let resizable = new ResizableBuffer(4, { maxByteLength: 8 })
+    for (let data of [
+      new Uint8Array(new SharedArrayBuffer(4)) as unknown as Uint8Array,
+      resizable,
+      new Uint8Array(resizable),
+    ]) {
+      expect(() => ws.send(data)).toThrow(TypeError)
+    }
+    expect(ws.bufferedAmount).toBe(0)
+    ws.close()
+    await next(ws, "close")
+  } finally {
+    server.close()
+  }
+})
+
 test("send while connecting and the close arguments throw the standard's exceptions", async () => {
   let server = echoServer()
   try {

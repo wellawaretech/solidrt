@@ -1,6 +1,8 @@
 // The Compression Streams API: CompressionStream and DecompressionStream,
 // TransformStreams over the deflate formats, with the standard's names and
-// shapes. A chunk written in is an ArrayBuffer or a view of one; what comes
+// shapes. A chunk written in is an ArrayBuffer or a view of one (neither
+// shared nor resizable: a SharedArrayBuffer, a resizable ArrayBuffer and a
+// view of either are a TypeError, as Web IDL says); what comes
 // out is Uint8Arrays of at most 64 KiB each, produced as the reader pulls,
 // so a small input that inflates to a lot never runs ahead of its reader.
 // The codec runs off the JS thread, a step per piece.

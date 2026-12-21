@@ -34,7 +34,7 @@ use crate::logger::Logger;
 use crate::pending::{Hold, PendingOps};
 use crate::plugins::js_error::JsResult;
 use crate::plugins::marshal::{
-  attach_async_iterator, buffer_source_bytes, define_field, limit_option, mark_observed, usv_string, Step,
+  attach_async_iterator, buffer_source_bytes, define_field, limit_option, mark_observed, usv_string, BufferType, Step,
 };
 use crate::standards_plugins::abort::{self, AbortSignal};
 use crate::standards_plugins::blob::{throw_blob_error, JsBlob, JsFormData};
@@ -425,7 +425,9 @@ fn native_readable<'js>(ctx: &Ctx<'js>, stream: ByteStream) -> rquickjs::Result<
 /// Extract a body from a `BodyInit` value, as the Fetch standard's "extract a
 /// body" does: a string (`text/plain;charset=UTF-8`), a `Blob` (its parts
 /// shared, its `type` when it has one), a `BufferSource` (an `ArrayBuffer`
-/// or any view, copied), a `FormData` (encoded as `multipart/form-data`
+/// of fixed length or a view of one, copied; a view of a
+/// `SharedArrayBuffer` and a resizable buffer are a `TypeError`, as Web IDL
+/// converts the union), a `FormData` (encoded as `multipart/form-data`
 /// with a new boundary, a blob whose file parts are the entries' own), a
 /// `URLSearchParams`
 /// (`application/x-www-form-urlencoded;charset=UTF-8`), a `ReadableStream`
@@ -448,7 +450,7 @@ pub(crate) fn extract_body<'js>(ctx: &Ctx<'js>, value: &Value<'js>, api: &str) -
     let content_type = (!kind.is_empty()).then_some(kind);
     return Ok(Extracted { body: Body::blob(blob), content_type });
   }
-  if let Some(bytes) = buffer_source_bytes(ctx, value)? {
+  if let Some(bytes) = buffer_source_bytes(ctx, value, BufferType::BufferSource, api)? {
     return Ok(Extracted { body: Body::bytes(bytes), content_type: None });
   }
   if let Some(entries) = crate::standards_plugins::blob::form_data_entries(ctx, value)? {
@@ -478,8 +480,9 @@ pub(crate) fn extract_body<'js>(ctx: &Ctx<'js>, value: &Value<'js>, api: &str) -
 
 /// The bytes of a stream chunk or a socket payload: a string (the UTF-8 of
 /// its `USVString`, a lone surrogate as U+FFFD, as a string body) or a
-/// `BufferSource`; `null` and `undefined` are no bytes. Anything else is
-/// an error naming `api`.
+/// buffer of any kind (`BufferType::AnyBuffer`: no Web IDL type governs a
+/// chunk here); `null` and `undefined` are no bytes. Anything else is an
+/// error naming `api`.
 pub(crate) fn chunk_bytes<'js>(value: &Value<'js>, api: &'static str) -> rquickjs::Result<Vec<u8>> {
   if value.is_null() || value.is_undefined() {
     return Ok(Vec::new());
@@ -487,7 +490,7 @@ pub(crate) fn chunk_bytes<'js>(value: &Value<'js>, api: &'static str) -> rquickj
   if value.is_string() {
     return Ok(usv_string(value.ctx(), value.clone())?.into_bytes());
   }
-  match buffer_source_bytes(value.ctx(), value)? {
+  match buffer_source_bytes(value.ctx(), value, BufferType::AnyBuffer, api)? {
     Some(bytes) => Ok(bytes),
     None => Err(rquickjs::Error::new_from_js_message("value", api, "must be a string or a BufferSource")),
   }

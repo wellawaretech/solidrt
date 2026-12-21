@@ -23,7 +23,8 @@
 // console, timers, the encoders, base64, URL and URLSearchParams, fetch and
 // the Fetch types, Blob, File and FormData, the streams and the compression
 // streams, WebSocket, AbortController and AbortSignal, Event, EventTarget and
-// the event classes, DOMException and reportError, crypto, navigator (its
+// the event classes, DOMException and reportError, crypto (getRandomValues,
+// randomUUID, subtle) with Crypto, SubtleCrypto and CryptoKey, navigator (its
 // languages, share and permissions) and the clipboard.
 /// <reference path="./standards/console.d.ts" />
 /// <reference path="./standards/time.d.ts" />

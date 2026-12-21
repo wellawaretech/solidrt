@@ -72,9 +72,12 @@ the work before starting it:
   `performance.now()`, `Date.now()`); `settle()` from `flux:test` waits for
   work the test set off without holding its promise. `Math.random()` is seeded
   in every test's engine, so random inputs are the same on every run;
-  `--seed <n>` picks another sequence. `--filter <text>` runs the tests
-  whose name contains the text; `--only flux|app` runs one layer;
-  everything after `--` reaches the test files as `flux:process` argv.
+  `--seed <n>` picks another sequence. `crypto.getRandomValues()` and
+  `crypto.randomUUID()` are never seeded by the test host: they read a
+  cryptographic generator the OS seeds.
+  `--filter <text>` runs the tests whose name contains the text;
+  `--only flux|app` runs one layer; everything after `--` reaches the
+  test files as `flux:process` argv.
   Exits nonzero on any failure; a failure prints expected, received and
   the source line, what was in flight, and for an app test the app time
   and frame, what still demanded frames, the outline and the path of a
@@ -160,7 +163,9 @@ behavior in isolation.
 - There is no wall clock in a render: `performance.now()` reads 0, the
   date starts at 2000-01-01 UTC and moves with the frames, `Math.random()`
   is seeded (`--seed <n>` for another sequence). Two renders of one app
-  write identical frames.
+  write identical frames, unless the app draws from
+  `crypto.getRandomValues()` or `crypto.randomUUID()`: they read a
+  cryptographic generator the OS seeds, which the render host never seeds.
 - `--fps` is a positive INTEGER (`--fps 0.5` is rejected); slow a scene down
   with fewer frames over a longer `--duration`, or with the app's own clock.
 - Run from the project directory. There is no `bunx --cwd` flag.

@@ -17,7 +17,7 @@
 // queuing strategy, no pipeTo options. One reader or writer at a time, as
 // on the web.
 export default ({ DeflateCodec, defineInspect, webidl }) => {
-  let { isObject, webIdl, dictionary, brand, promised } = webidl
+  let { isObject, webIdl, dictionary, brand, promised, isBufferSource, viewBytes } = webidl
 
   // Chunks a stream queues ahead of its consumer before it stops pulling,
   // or ahead of its sink before a writer sees backpressure (the spec's
@@ -1127,13 +1127,13 @@ export default ({ DeflateCodec, defineInspect, webidl }) => {
   // -- The compression streams --
 
   // A chunk written to a compression stream, as the bytes the codec takes:
-  // an ArrayBuffer or any view of one (the standard's BufferSource).
+  // an ArrayBuffer or a view of one (the standard's BufferSource; a shared
+  // or a resizable buffer, or a view of one, is none).
   function bytesOf(chunk, api) {
-    if (chunk instanceof Uint8Array) return chunk
-    if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk)
-    if (ArrayBuffer.isView(chunk))
-      return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-    throw new TypeError(`${api}: a chunk must be an ArrayBuffer or an ArrayBuffer view`)
+    if (isBufferSource(chunk)) return viewBytes(chunk)
+    throw new TypeError(
+      `${api}: a chunk must be an ArrayBuffer or an ArrayBuffer view, neither shared nor resizable`,
+    )
   }
 
   // Whether the readable side still takes chunks: not once it is cancelled,

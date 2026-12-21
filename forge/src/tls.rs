@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
+use aws_lc_rs::digest::{Context, Digest, SHA256};
 use tokio_rustls::rustls;
 use tokio_rustls::rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use tokio_rustls::rustls::client::{Resumption, WebPkiServerVerifier};
@@ -138,32 +138,37 @@ pub type ClientIdentity = [u8; PIN_LEN];
 /// no two distinct options encode the same. A TLS client `net::Conn`
 /// records the identity of the options it was made with.
 pub fn client_identity(opts: &ClientOptions) -> ClientIdentity {
-  fn bytes(hash: &mut Sha256, b: &[u8]) {
-    hash.update((b.len() as u64).to_le_bytes());
+  fn bytes(hash: &mut Context, b: &[u8]) {
+    hash.update(&(b.len() as u64).to_le_bytes());
     hash.update(b);
   }
-  fn optional(hash: &mut Sha256, b: Option<&[u8]>) {
+  fn optional(hash: &mut Context, b: Option<&[u8]>) {
     match b {
       Some(b) => {
-        hash.update([1]);
+        hash.update(&[1]);
         bytes(hash, b);
       }
-      None => hash.update([0]),
+      None => hash.update(&[0]),
     }
   }
-  let mut hash = Sha256::new();
-  hash.update((opts.ca_certs.len() as u64).to_le_bytes());
+  let mut hash = Context::new(&SHA256);
+  hash.update(&(opts.ca_certs.len() as u64).to_le_bytes());
   for blob in &opts.ca_certs {
     bytes(&mut hash, blob);
   }
   optional(&mut hash, opts.cert.as_deref());
   optional(&mut hash, opts.key.as_deref());
   optional(&mut hash, opts.pin.as_ref().map(|p| p.as_slice()));
-  hash.update((opts.alpn.len() as u64).to_le_bytes());
+  hash.update(&(opts.alpn.len() as u64).to_le_bytes());
   for p in &opts.alpn {
     bytes(&mut hash, p.as_bytes());
   }
-  hash.finalize().into()
+  sha256_bytes(hash.finish())
+}
+
+/// A SHA-256 digest as its 32 bytes.
+fn sha256_bytes(digest: Digest) -> [u8; PIN_LEN] {
+  digest.as_ref().try_into().expect("a SHA-256 digest is PIN_LEN bytes")
 }
 
 /// How a TLS server authenticates its clients.
@@ -391,7 +396,7 @@ pub fn server_name(host: &str) -> Result<ServerName<'static>, String> {
 /// certificate that does not parse.
 pub fn spki_sha256(cert: &CertificateDer<'_>) -> Option<[u8; PIN_LEN]> {
   let parsed = ParsedCertificate::try_from(cert).ok()?;
-  Some(Sha256::digest(parsed.subject_public_key_info().as_ref()).into())
+  Some(sha256_bytes(aws_lc_rs::digest::digest(&SHA256, parsed.subject_public_key_info().as_ref())))
 }
 
 /// The leaf of a PEM certificate chain: its first certificate. Errors name

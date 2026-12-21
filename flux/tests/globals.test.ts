@@ -23,6 +23,9 @@ const INTERFACES = [
   "EventTarget",
   "ReadableStream",
   "WebSocket",
+  "Crypto",
+  "SubtleCrypto",
+  "CryptoKey",
 ]
 
 // The operations on the global, flux's own and the engine's.

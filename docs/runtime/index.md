@@ -30,7 +30,9 @@ you know from the web:
 - `TextEncoder` and `TextDecoder`, with `TextEncoderStream` and
   `TextDecoderStream`.
 - `atob` and `btoa`.
-- `crypto`, with `crypto.subtle.digest`.
+- `crypto`, with `getRandomValues`, `randomUUID` and `subtle` (`digest`,
+  `generateKey`, `importKey`, `exportKey`, `sign` and `verify`). `Crypto`,
+  `SubtleCrypto` and `CryptoKey` are their classes.
 - `URL` and `URLSearchParams`.
 - `AbortController` and `AbortSignal`.
 - `Event`, `EventTarget` and `CustomEvent`, with `MessageEvent`,
@@ -458,7 +460,9 @@ exports. The plugins of flux use the same toolkit:
   place. `elements_of` gives the typed view, and `elements_mut_of` gives a
   view that you can write into. These are valid only during the call. When
   JS runs again, the buffer can change. Thus, copy the bytes that you must
-  keep after the call.
+  keep after the call. `elements_mut_of` is an `unsafe fn`: while its view
+  lives, make sure that no other view of the same bytes exists and that no
+  JS runs.
 - `with_in_flight(&ctx, "name", future)` is the async binding. It returns
   the promise for a future of `Result<T, String>`. Until the future
   settles, the engine counts it as work in flight (a reload and the settle

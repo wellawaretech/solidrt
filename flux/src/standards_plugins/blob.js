@@ -29,6 +29,9 @@ export default ({ create, webidl }) => {
     toUSV,
     toLongLong,
     toClampedLongLong,
+    isBufferSource,
+    isRefusedBuffer,
+    viewBytes,
   } = webidl
 
   // Tokens only this source holds: `new Blob(FROM_HANDLE, handle)`, `new
@@ -38,18 +41,6 @@ export default ({ create, webidl }) => {
   const FROM_ENTRIES = {}
   // The name a Blob that is no File has as a FormData entry.
   const BLOB_ENTRY_NAME = "blob"
-
-  // ArrayBuffer's brand, by its own getter, captured before app code runs:
-  // an object that only claims to be an ArrayBuffer is not one.
-  let byteLengthGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get
-  function isArrayBuffer(value) {
-    try {
-      byteLengthGetter.call(value)
-      return true
-    } catch {
-      return false
-    }
-  }
 
   // The `endings` member: "transparent" only; "native" is left out.
   function checkEndings(value, api) {
@@ -64,13 +55,20 @@ export default ({ create, webidl }) => {
   }
 
   // A sequence<BlobPart>: each part a Blob (its handle), a BufferSource
-  // (kept for the native side to copy), or a string.
+  // (its bytes, for the native side to copy), or a string. A resizable
+  // ArrayBuffer and a view of a SharedArrayBuffer or of a resizable one are
+  // no BufferSource, and the union refuses them (Web IDL); a
+  // SharedArrayBuffer itself is converted as a string.
   function convertParts(parts, api) {
     if (parts === undefined) return []
     return sequence(parts, api, "parts", (part) => {
       let handle = handleOf(part)
       if (handle !== undefined) return handle
-      if (isArrayBuffer(part) || ArrayBuffer.isView(part)) return part
+      if (isBufferSource(part)) return viewBytes(part)
+      if (isRefusedBuffer(part))
+        throw new TypeError(
+          `${api}: a part cannot be a resizable ArrayBuffer or a view of a shared or resizable buffer`,
+        )
       return toUSV(part)
     })
   }

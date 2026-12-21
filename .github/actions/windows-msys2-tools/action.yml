@@ -3,7 +3,8 @@ description: >
   Put the image's MSYS2 (C:\msys64, preinstalled but not on PATH) ahead of
   everything else and install the tools the build needs in it: make and
   diffutils for the vendored libvpx's configure and makefiles, nasm for its
-  x86 SIMD code, unzip for the ANGLE DLLs (lattice/Makefile.windows). The
+  x86 SIMD code and for AWS-LC's assembly (aws-lc-sys, forge's crypto),
+  unzip for the ANGLE DLLs (lattice/Makefile.windows). The
   makefiles run #!/bin/bash generator scripts, and forge's build.rs takes the
   make from beside the sh it finds, so the make must be MSYS2's; a native make
   would launch bash through CreateProcess, which finds the WSL launcher in

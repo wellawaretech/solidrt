@@ -24,7 +24,9 @@ they marshal:
   the `WebSocket` client (plain JS in `websocket.js` over the
   `forge::websocket` client), `TextEncoder`/`Decoder`, `Event`/`EventTarget` and the
   event classes (`event_target.js`), `AbortController`/`AbortSignal`
-  (`abort.js` over the native signal), `navigator`), whatever backs them.
+  (`abort.js` over the native signal), `crypto`/`Crypto`/`SubtleCrypto`/
+  `CryptoKey` (plain JS in `crypto.js` over `forge::crypto`), `navigator`),
+  whatever backs them.
 - `forge_plugins/`: the `flux:*` capability modules, imported as `flux:http`,
   `flux:sqlite`, `flux:subprocess`, ... - marshalling over the forge capability
   cores.
@@ -138,8 +140,15 @@ through `marshal::JsBytes` and its helpers - `bytes_of`, `elements_of`,
 `"<api>: detached buffer"`), `CopyBytes::copy_bytes` for bytes that outlive
 the call - never `as_raw`/`as_bytes` plus `from_raw_parts` in a plugin.
 The borrow is engine memory that only stays valid while no JS runs; that
-contract is stated once, on `JsBytes`, and the helpers are the only
-`unsafe` for it.
+contract is stated once, on `JsBytes`, and the read helpers are the only
+`unsafe` for it; the write helpers (`bytes_mut`, `elements_mut`,
+`elements_mut_of`) are `unsafe fn`, and each call site states in a SAFETY
+comment that nothing else borrows the bytes and no JS runs while the slice
+lives. An argument of a Web IDL buffer type (`BufferSource`,
+`AllowSharedBufferSource`) converts through `marshal::buffer_source_bytes`
+with its `BufferType`, which follows webidl.js's `bufferKind`, the one
+rule for shared and resizable buffers; a JS source uses `bufferKind` and
+the predicates over it.
 
 ## Module surface
 

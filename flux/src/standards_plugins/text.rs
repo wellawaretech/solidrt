@@ -10,7 +10,9 @@ use rquickjs::class::{Trace, Tracer};
 use rquickjs::function::Opt;
 use rquickjs::{Coerced, Ctx, Exception, FromJs, JsLifetime, Object, TypedArray, Value};
 
-use crate::plugins::marshal::{buffer_source_bytes, define_field, elements_mut_of, usv_string, Branded, Constructing};
+use crate::plugins::marshal::{
+  buffer_source_bytes, check_buffer, define_field, elements_mut_of, usv_string, Branded, BufferType, Constructing,
+};
 use forge::encoding::Decoder;
 
 #[derive(JsLifetime)]
@@ -58,10 +60,14 @@ impl TextEncoder {
   ) -> rquickjs::Result<Object<'js>> {
     const API: &str = "TextEncoder.encodeInto";
     let text = usv_string(&ctx, source)?;
+    // `[AllowShared] Uint8Array`: shared is fine, resizable is not.
+    check_buffer(&ctx, &destination, BufferType::AllowSharedBufferSource, API)?;
     let Ok(destination) = TypedArray::<u8>::from_value(destination) else {
       return Err(Exception::throw_type(&ctx, &format!("{API}: the destination must be a Uint8Array")));
     };
-    let out = elements_mut_of(&ctx, &destination, API)?;
+    // SAFETY: `destination` is the only borrow of its bytes while `out`
+    // lives (`text` is a Rust copy), and no JS runs before its last use.
+    let out = unsafe { elements_mut_of(&ctx, &destination, API) }?;
     let (read, written) = forge::encoding::encode_into(&text, out);
     let result = Object::new(ctx)?;
     define_field(&result, "read", read)?;
@@ -145,7 +151,8 @@ impl TextDecoder {
     value
   }
 
-  /// Decode `input` (a `BufferSource`; default none). With
+  /// Decode `input` (an `AllowSharedBufferSource`: shared buffers too, a
+  /// resizable one a `TypeError`; default none). With
   /// `{ stream: true }` the bytes of a character cut off at the end wait for
   /// the next call; otherwise the decoder flushes and starts over. A
   /// malformed sequence is U+FFFD, or a `TypeError` with `fatal`.
@@ -158,7 +165,7 @@ impl TextDecoder {
     let this = this.borrow();
     const API: &str = "TextDecoder.decode";
     let bytes = match input.0.filter(|value| !value.is_undefined()) {
-      Some(value) => match buffer_source_bytes(&ctx, &value)? {
+      Some(value) => match buffer_source_bytes(&ctx, &value, BufferType::AllowSharedBufferSource, API)? {
         Some(bytes) => bytes,
         None => return Err(Exception::throw_type(&ctx, &format!("{API}: the input must be a BufferSource"))),
       },

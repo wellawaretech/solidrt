@@ -20,7 +20,7 @@ use crate::logger::{format_js_error, CtxLogger, Logger};
 use crate::pending::PendingOps;
 use crate::plugins::js_error::throw_dom_exception;
 use crate::plugins::js_source::{self, include_source, JsSource};
-use crate::plugins::marshal::{buffer_source_bytes, define_field, usv_string, OptArg};
+use crate::plugins::marshal::{buffer_source_bytes, define_field, usv_string, BufferType, OptArg};
 use crate::standards_plugins::blob::{blob_of, new_blob};
 use crate::standards_plugins::body::JsArrayBuffer;
 use forge::websocket::{
@@ -56,7 +56,8 @@ pub(crate) struct WebSocketHandle {
 
 #[rquickjs::methods]
 impl WebSocketHandle {
-  /// Queue a message: a `Blob`, a `BufferSource` (a binary frame), or
+  /// Queue a message: a `Blob`, a `BufferSource` (a binary frame; a view of
+  /// a `SharedArrayBuffer` and a resizable buffer are a `TypeError`), or
   /// anything else as a `USVString` (a text frame), in that order, as Web
   /// IDL converts the union. Throws an "InvalidStateError" `DOMException`
   /// while CONNECTING.
@@ -67,7 +68,7 @@ impl WebSocketHandle {
     }
     let message = if let Some((blob, _)) = blob_of(&ctx, &data)? {
       Message::Blob(blob)
-    } else if let Some(bytes) = buffer_source_bytes(&ctx, &data)? {
+    } else if let Some(bytes) = buffer_source_bytes(&ctx, &data, BufferType::BufferSource, "WebSocket.send")? {
       Message::Bytes(Kind::Binary, bytes)
     } else {
       Message::Bytes(Kind::Text, usv_string(&ctx, data)?.into_bytes())

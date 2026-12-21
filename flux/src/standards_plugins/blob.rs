@@ -19,7 +19,7 @@ use rquickjs::{CatchResultExt, Class, Ctx, Exception, Function, IntoJs, JsLifeti
 use crate::pending::PendingOps;
 use crate::plugins::js_error::throw_dom_exception;
 use crate::plugins::js_source::{self, include_source, JsSource, SourceTag};
-use crate::plugins::marshal::{buffer_source_bytes, define_element, define_field, usv_string, OptArg};
+use crate::plugins::marshal::{buffer_source_bytes, define_element, define_field, usv_string, BufferType, OptArg};
 use crate::standards_plugins::body::{
   collect_array_buffer, collect_bytes, collect_text, BodyError, BodyFuture, BodyRead, JsArrayBuffer, JsBytes,
 };
@@ -137,7 +137,7 @@ fn create<'js>(ctx: Ctx<'js>, parts: Vec<Value<'js>>, kind: Value<'js>) -> rquic
       blobs.push(handle.borrow().blob.clone());
     } else if part.is_string() {
       blobs.push(forge::blob::Blob::from_bytes(usv_string(&ctx, part)?.into_bytes()));
-    } else if let Some(bytes) = buffer_source_bytes(&ctx, &part)? {
+    } else if let Some(bytes) = buffer_source_bytes(&ctx, &part, BufferType::BufferSource, "Blob")? {
       blobs.push(forge::blob::Blob::from_bytes(bytes));
     } else {
       return Err(Exception::throw_type(&ctx, "Blob: a part must be a Blob, a BufferSource or a string"));

@@ -1491,8 +1491,7 @@ const ACCEPT_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /// The `Sec-WebSocket-Accept` a server answers `key` with (RFC 6455 4.2.2):
 /// the base64 of the SHA-1 of the key and `ACCEPT_GUID`.
 pub(crate) fn expected_accept(key: &str) -> String {
-  let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}{ACCEPT_GUID}").as_bytes());
-  base64(digest.as_ref())
+  base64(&crate::crypto::Hash::Sha1.digest(format!("{key}{ACCEPT_GUID}").as_bytes()))
 }
 
 /// The random bytes of a client's `Sec-WebSocket-Key` (RFC 6455 4.1).

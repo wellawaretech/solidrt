@@ -1,6 +1,6 @@
 ---
 title: Docs state what is true now - contracts, crate docs and READMEs that disagree with the code
-description: anvil's draw clears less than its contract says and its crate doc reads as a changelog, ore's locale doc promises an event that does not exist, forge's ICMP doc promises an Unsupported answer Windows does not give, flux's README shows APIs by old names, the runtime docs say crypto is absent, and CLAUDE.md lists anvil's dependencies wrongly; make each document match the code.
+description: anvil's draw clears less than its contract says and its crate doc reads as a changelog, ore's locale doc promises an event that does not exist, forge's ICMP doc promises an Unsupported answer Windows does not give, flux's README shows APIs by old names, and CLAUDE.md lists anvil's dependencies wrongly; make each document match the code.
 created: 2026-12-19
 ---
 
@@ -27,11 +27,9 @@ now". Findings from the crate reviews of 2026-12-10 in
 4. **forge's ICMP doc promises `Unsupported` on Windows** (forge 17); the
    socket can open there and the failing send reports `Timeout`, so
    "cannot ask" and "host silent" look the same.
-5. **flux's README and the runtime docs** (flux D13). The README shows
-   `Database.connect`, `stmt.first` and `dir().list()` where the code has
-   `Database.open`, `get` and `entries()`, and its API table omits most
-   modules. `docs/runtime/index.md` says `crypto` is absent while
-   `crypto.subtle.digest` exists.
+5. **flux's README** (flux D13). The README shows `Database.connect`,
+   `stmt.first` and `dir().list()` where the code has `Database.open`,
+   `get` and `entries()`, and its API table omits most modules.
 6. **CLAUDE.md on anvil's dependencies** (anvil, "Layering and style"):
    "glow and euclid only", while anvil pins `log` and lyon, and lyon is
    part of its public surface.
@@ -50,7 +48,7 @@ now". Findings from the crate reviews of 2026-12-10 in
   every SDL version mention matches the pin.
 - forge's ICMP answers `Unsupported` where it cannot ask, or the doc says
   what Windows does.
-- The flux README and `docs/runtime/index.md` match the API.
+- The flux README matches the API.
 - CLAUDE.md names anvil's dependencies.
 - Every relative link in okf resolves, and `scripts/build-okf-index.ts
   --check` fails on a broken one, so a move that forgets its links fails the

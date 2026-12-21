@@ -387,8 +387,11 @@ where
 /// The borrow is the engine's memory. It stays valid only while no JS runs:
 /// a script can write into, detach or (resizable buffers) move the backing
 /// store. Every accessor below hands out a slice for synchronous native use
-/// during the binding call, which is the one pattern the plugins have, so
-/// the unsafety lives here and nowhere else.
+/// during the binding call, which is the one pattern the plugins have. The
+/// read helpers are safe on that contract; the write helpers (`bytes_mut`,
+/// `elements_mut`, `elements_mut_of`) are `unsafe fn`, because two of them
+/// over the same buffer, or a read beside one, would alias a `&mut`: each
+/// caller states that nothing else borrows the bytes.
 pub trait JsBytes {
   /// The viewed bytes, `None` when the buffer is detached.
   fn raw_bytes(&self) -> Option<NonNull<[u8]>>;
@@ -422,6 +425,20 @@ pub fn bytes<'a>(buf: &'a impl JsBytes) -> Option<&'a [u8]> {
   buf.raw_bytes().map(|raw| unsafe { raw.as_ref() })
 }
 
+/// The buffer's bytes for writing (an `out` parameter), `None` when it is
+/// detached.
+///
+/// # Safety
+/// While the slice lives, nothing else borrows these bytes (no other
+/// `bytes_mut`, `elements_mut` or read helper over the same buffer or a
+/// view of it) and no JS runs.
+#[allow(clippy::mut_from_ref, reason = "the engine's buffer behind a shared handle; the caller upholds # Safety")]
+pub unsafe fn bytes_mut(buf: &impl JsBytes) -> Option<&mut [u8]> {
+  // SAFETY: the view is exactly `len` bytes of engine memory (`JsBytes`),
+  // and the caller guarantees the borrow is the only one.
+  buf.raw_bytes().map(|raw| unsafe { std::slice::from_raw_parts_mut(raw.as_ptr().cast::<u8>(), raw.len()) })
+}
+
 /// The typed array's elements, `None` when its buffer is detached.
 pub fn elements<'a, T: Element>(ta: &'a TypedArray<'_, T>) -> Option<&'a [T]> {
   // SAFETY: see `JsBytes`; a typed array's view starts element-aligned and
@@ -431,9 +448,14 @@ pub fn elements<'a, T: Element>(ta: &'a TypedArray<'_, T>) -> Option<&'a [T]> {
 
 /// The typed array's elements for writing (an `out` parameter), `None` when
 /// its buffer is detached.
-pub fn elements_mut<'a, T: Element>(ta: &'a TypedArray<'_, T>) -> Option<&'a mut [T]> {
-  // SAFETY: as for `elements`; the engine hands out no other reference to
-  // its bytes while JS is not running.
+///
+/// # Safety
+/// As for `bytes_mut`: while the slice lives, nothing else borrows these
+/// bytes and no JS runs.
+#[allow(clippy::mut_from_ref, reason = "the engine's buffer behind a shared handle; the caller upholds # Safety")]
+pub unsafe fn elements_mut<'a, T: Element>(ta: &'a TypedArray<'_, T>) -> Option<&'a mut [T]> {
+  // SAFETY: as for `elements` (element-aligned, whole elements, any bytes
+  // valid), and the caller guarantees the borrow is the only one.
   ta.raw_bytes().map(|raw| unsafe {
     std::slice::from_raw_parts_mut(raw.as_ptr().cast::<T>(), raw.len() / std::mem::size_of::<T>())
   })
@@ -450,12 +472,17 @@ pub fn elements_of<'a, T: Element>(ctx: &Ctx<'_>, ta: &'a TypedArray<'_, T>, api
 }
 
 /// `elements_mut`, throwing `"<api>: detached buffer"` for a detached buffer.
-pub fn elements_mut_of<'a, T: Element>(
+///
+/// # Safety
+/// As for `elements_mut`.
+#[allow(clippy::mut_from_ref, reason = "the engine's buffer behind a shared handle; the caller upholds # Safety")]
+pub unsafe fn elements_mut_of<'a, T: Element>(
   ctx: &Ctx<'_>,
   ta: &'a TypedArray<'_, T>,
   api: &str,
 ) -> rquickjs::Result<&'a mut [T]> {
-  elements_mut(ta).ok_or_else(|| Exception::throw_message(ctx, &format!("{api}: detached buffer")))
+  // SAFETY: the caller upholds `elements_mut`'s contract.
+  unsafe { elements_mut(ta) }.ok_or_else(|| Exception::throw_message(ctx, &format!("{api}: detached buffer")))
 }
 
 /// Copy a buffer's bytes out of the engine; empty when the buffer is
@@ -471,32 +498,82 @@ impl<B: JsBytes> CopyBytes for B {
   }
 }
 
-/// The bytes of a Web IDL `BufferSource` (an `ArrayBuffer`, a typed array of
-/// any element type, a `DataView`: its own viewed range), copied out; `None`
-/// for any other value. A detached buffer has no bytes, as the standards'
-/// "get a copy of the bytes held by the buffer source" says.
-pub fn buffer_source_bytes<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<Option<Vec<u8>>> {
-  if let Some(buffer) = ArrayBuffer::from_value(value.clone()) {
-    return Ok(Some(buffer.copy_bytes()));
+/// The buffer types a native conversion is to, each as Web IDL defines it.
+/// The discriminants are webidl.js's `bufferBytes` type numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferType {
+  /// `BufferSource`: an `ArrayBuffer` of fixed length or a view of one. A
+  /// view of a `SharedArrayBuffer` and a resizable buffer or a view of one
+  /// are a `TypeError`; a `SharedArrayBuffer` itself is no buffer to it (a
+  /// union converts it by another member).
+  BufferSource = 0,
+  /// `AllowSharedBufferSource`: a `BufferSource`, a `SharedArrayBuffer` or
+  /// a view of one. A resizable or growable buffer, or a view of one, is a
+  /// `TypeError` (the typedef carries no `[AllowResizable]`).
+  AllowSharedBufferSource = 1,
+  /// No Web IDL type: the bytes of a flux module's argument or of a stream
+  /// chunk, an `ArrayBuffer` (resizable too) or a view of any buffer.
+  AnyBuffer = 2,
+}
+
+/// What webidl.js's `bufferBytes` answers for a buffer the type refuses
+/// (the same numbers).
+const REFUSED_SHARED_VIEW: i32 = 1;
+const REFUSED_RESIZABLE: i32 = 2;
+
+/// `value` converted to buffer type `ty` (webidl.js `bufferBytes`, the one
+/// rule): `None` for no buffer of that type, a `TypeError` naming `api` for
+/// one the type refuses, else an `ArrayBuffer` or `Uint8Array` over the
+/// bytes.
+fn convert_buffer<'js>(
+  ctx: &Ctx<'js>,
+  value: &Value<'js>,
+  ty: BufferType,
+  api: &str,
+) -> rquickjs::Result<Option<Value<'js>>> {
+  if !value.is_object() {
+    return Ok(None);
   }
-  if let Ok(view) = TypedArray::<u8>::from_value(value.clone()) {
+  let answer: Value<'js> = crate::standards_plugins::webidl::buffer_bytes_fn(ctx)?.call((value.clone(), ty as i32))?;
+  match answer.as_int() {
+    Some(REFUSED_SHARED_VIEW) => {
+      Err(Exception::throw_type(ctx, &format!("{api}: a view of a SharedArrayBuffer is no BufferSource")))
+    }
+    Some(REFUSED_RESIZABLE) => {
+      Err(Exception::throw_type(ctx, &format!("{api}: a resizable buffer, or a view of one, is not accepted")))
+    }
+    _ if answer.is_undefined() => Ok(None),
+    _ => Ok(Some(answer)),
+  }
+}
+
+/// The bytes of `value` converted to the buffer type `ty` (the viewed
+/// range of a view), copied out; `None` for a value that is no buffer to
+/// that type, and a `TypeError` naming `api` for one the type refuses. A
+/// detached buffer has no bytes, as the standards' "get a copy of the
+/// bytes held by the buffer source" says.
+pub fn buffer_source_bytes<'js>(
+  ctx: &Ctx<'js>,
+  value: &Value<'js>,
+  ty: BufferType,
+  api: &str,
+) -> rquickjs::Result<Option<Vec<u8>>> {
+  let Some(source) = convert_buffer(ctx, value, ty, api)? else {
+    return Ok(None);
+  };
+  if let Ok(view) = TypedArray::<u8>::from_value(source.clone()) {
     return Ok(Some(view.copy_bytes()));
   }
-  let Some(object) = value.as_object() else {
-    return Ok(None);
-  };
-  let class: Object<'js> = ctx.globals().get(PredefinedAtom::ArrayBuffer)?;
-  let is_view: Function<'js> = class.get("isView")?;
-  if !is_view.call::<_, bool>((value.clone(),))? {
-    return Ok(None);
+  match ArrayBuffer::from_value(source) {
+    Some(buffer) => Ok(Some(buffer.copy_bytes())),
+    None => Err(Exception::throw_internal(ctx, &format!("{api}: webidl.js answered no bytes"))),
   }
-  let Some(buffer) = ArrayBuffer::from_value(object.get("buffer")?) else {
-    return Ok(None);
-  };
-  let offset: usize = object.get("byteOffset")?;
-  let length: usize = object.get("byteLength")?;
-  let viewed = bytes(&buffer).and_then(|all| all.get(offset..offset.checked_add(length)?));
-  Ok(Some(viewed.map(<[u8]>::to_vec).unwrap_or_default()))
+}
+
+/// `Err` (a `TypeError` naming `api`) when `value`, a buffer, is one buffer
+/// type `ty` refuses; the check without the copy, for a destination.
+pub(crate) fn check_buffer<'js>(ctx: &Ctx<'js>, value: &Value<'js>, ty: BufferType, api: &str) -> rquickjs::Result<()> {
+  convert_buffer(ctx, value, ty, api).map(|_| ())
 }
 
 /// The largest integer a JS number holds exactly (`Number.MAX_SAFE_INTEGER`):

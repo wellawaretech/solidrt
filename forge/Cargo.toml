@@ -60,7 +60,6 @@ http = [
   "dep:serde_json",
   "dep:percent-encoding",
   "dep:brotli-decompressor",
-  "dep:base64",
 ]
 # forge::p2p (flux:p2p): direct peer-to-peer connections over iroh, its QUIC
 # and TLS stack, and the p2p accept loop of the HTTP server. Implies `tls`
@@ -111,15 +110,16 @@ tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros
 # `http2` serves an HTTPS `serve` connection that agreed `h2` by ALPN.
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream", "http2"], optional = true }
 hyper = { version = "=1.13.0", features = ["server", "http1", "http2"], optional = true }
-# The TLS stack behind `tls`: rustls through tokio-rustls, without its
-# default aws-lc-rs provider (a second provider and a C build), and the
-# webpki roots.
+# The TLS stack behind `tls`: rustls through tokio-rustls on its ring
+# provider, and the webpki roots. Moving it to aws-lc-rs, the library
+# forge::crypto uses, is okf/backlog/ring-out-of-tls-quic-dns.md.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"], optional = true }
 webpki-roots = { version = "=1.0.12", optional = true }
 # The certificates of flux:net's generateCertificate, behind `tls`: rcgen,
-# rustls's own project, on ring. Already in the tree (iroh-relay depends on
-# it). The explicit feature list keeps a future default from pulling aws-lc
-# in; `pem` and `x509-parser` read an issuer's PEM.
+# rustls's own project, on ring like the TLS stack. Already in the tree
+# (iroh-relay depends on it). The explicit feature list keeps a future
+# default from adding a provider; `pem` and `x509-parser` read an issuer's
+# PEM.
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"], optional = true }
 # The issuer and subject of a certificate (forge::tls::is_self_signed),
 # behind `tls`: rustls's own certificate parser, already in the tree under
@@ -130,8 +130,6 @@ rustls-webpki = { version = "=0.103.17", default-features = false, features = ["
 time = { version = "=0.3.55", default-features = false, features = ["std"], optional = true }
 hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
 http-body-util = { version = "=0.1.5", optional = true }
-# The digest core behind crypto.subtle.digest.
-sha2 = "=0.11.3"
 # forge::compression (CompressionStream / DecompressionStream): deflate, the
 # zlib format and the gzip framing's CRC-32, on the pure-Rust backend. Already
 # in the tree (image -> png depends on it).
@@ -141,13 +139,37 @@ futures-core = "=0.3.34"
 # Jitter for the fetch 429 backoff: no secret, so not the OS source.
 # Already in the tree (tokio and others depend on it).
 fastrand = "=2.5.0"
-# The OS random source (forge::random: the boundary of a multipart/form-data
-# body and the WebSocket client's key) and SHA-1 for that client's
-# Sec-WebSocket-Accept check. In every forge build, the ones without `http`
-# or `tls` included: FormData is a global of every build. Builds with `tls`
-# had it already (rustls, rcgen); the default features are the ones those
-# turn on.
-ring = "=0.17.14"
+# forge's one crypto library, in every build: the Web Crypto core
+# (forge::crypto: the SHA digests, ECDSA on P-256 and P-384, HMAC), the
+# random source (forge::random: a cryptographic generator the OS seeds,
+# behind getRandomValues, randomUUID, the multipart boundary and the
+# WebSocket client's key), SHA-1 for the WebSocket accept check, and the
+# SHA-256 of the TLS pin (forge::tls, the p2p relay) and of the native
+# wasm lane's artifact names. AWS's maintained library (rustls's default
+# provider), not FIPS; aws-lc-sys builds AWS-LC's C and assembly. On
+# Linux x86-64, macOS arm64, Windows x86-64 (MSVC), Android arm64-v8a,
+# armeabi-v7a and x86_64, and iOS (device and simulator, arm64) it uses
+# its cc builder with the pregenerated "universal" bindings: no CMake or
+# bindgen run (aws-lc-sys keeps a CMake builder it picks on other
+# configurations). x86-64 Windows assembles with NASM (the pinned MSYS2
+# nasm on PATH). The TLS and QUIC stacks still bring ring (see
+# okf/backlog/ring-out-of-tls-quic-dns.md).
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }
+# The outer DER of the Web Crypto key formats (forge::crypto::ec): the
+# SubjectPublicKeyInfo (spki) and PrivateKeyInfo (pkcs8) an import checks
+# exactly (no trailing bytes, the algorithm and the named curve) before
+# AWS-LC reads the key in them, and the PrivateKeyInfo around AWS-LC's
+# ECPrivateKey on export. RustCrypto's crates, already in the tree (rcgen
+# and iroh's keys depend on them); the smallest feature sets.
+der = { version = "=0.8.0", default-features = false, features = ["oid", "alloc"] }
+spki = { version = "=0.8.0", default-features = false }
+pkcs8 = { version = "=0.11.0", default-features = false }
+# crypto.randomUUID's version 4 UUID from 16 random bytes. Already in the
+# tree; no features (forge::random supplies the bytes).
+uuid = { version = "=1.29.2", default-features = false }
+# Private and secret key bytes that forge::crypto keeps for an export are
+# wiped when the key drops. Already in the tree.
+zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }
 # Entry file names for forge::cache (hash of the cache key), behind `http`.
 # Already in the tree (iroh depends on it).
 blake3 = { version = "=1.8.9", optional = true }
@@ -165,10 +187,10 @@ percent-encoding = { version = "=2.3.2", optional = true }
 # `http`: the decoder half of Dropbox's pure-Rust Brotli port, no encoder.
 brotli-decompressor = { version = "=6.4.2", optional = true }
 # The base64 of the WebSocket client's `Sec-WebSocket-Key` and of its
-# `Sec-WebSocket-Accept` check (forge::websocket), behind `http`: the
-# standard alphabet with padding. The version lattice pins; already in the
-# tree.
-base64 = { version = "=0.23.1", optional = true }
+# `Sec-WebSocket-Accept` check (forge::websocket): the standard alphabet
+# with padding; and the base64url of a JSON Web Key (forge::crypto), in
+# every build. The version lattice pins; already in the tree.
+base64 = "=0.23.1"
 # Raw terminal mode and key events for forge::tty (a safe binding crate:
 # termios on unix, the Console API on Windows). No event-stream: keys are
 # read blocking on the stdin reader thread.

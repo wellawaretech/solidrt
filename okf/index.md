@@ -589,9 +589,8 @@ Shaped, not started.
   anvil's draw clears less than its contract says and its crate doc reads as a
   changelog, ore's locale doc promises an event that does not exist, forge's
   ICMP doc promises an Unsupported answer Windows does not give, flux's README
-  shows APIs by old names, the runtime docs say crypto is absent, and
-  CLAUDE.md lists anvil's dependencies wrongly; make each document match the
-  code.
+  shows APIs by old names, and CLAUDE.md lists anvil's dependencies wrongly;
+  make each document match the code.
 - **[Move the fetch disk cache out of forge?](backlog/fetch-cache-out-of-forge.md)** [2026-07-24]
   Lattice is now the only cache configurer, so should the mechanism follow the
   policy out of forge, and which of the three candidate shapes pays for
@@ -1018,6 +1017,12 @@ Shaped, not started.
   (prepareText over styled runs, a document buffer, the shared EditorField
   shell, RichTextEditor with range selection since 2026-09-02). Open: inline
   atoms draw as U+FFFC only, and lists have no marker or indent.
+- **[Move the TLS, QUIC and DNS stacks off ring](backlog/ring-out-of-tls-quic-dns.md)** [2026-12-21]
+  forge's own crypto runs on AWS-LC (aws-lc-rs) since web-crypto, but every
+  http and p2p build still compiles and links ring 0.17.14 through rustls,
+  tokio-rustls, reqwest, rustls-webpki, rcgen, x509-parser, quinn-proto,
+  noq-proto, hickory-proto, tokio-rustls-acme and tokio-websockets; move each
+  onto aws-lc-rs so the tree has one maintained crypto library.
 - **[Router link into a nested screen has nothing beneath it](backlog/router-link-parent-stack.md)** [2026-09-25]
   "A launch link into a screen outside the tabs lands as a stack of one, so
   back leaves the app instead of going to the list; a route option to
@@ -1191,13 +1196,6 @@ Shaped, not started.
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
   the app on every file, and the client thrashes reloading half-written data;
   the watch should settle a burst instead of chasing it.
-- **[Web Crypto beyond digest - randomness, UUIDs and ECDSA P-256](backlog/web-crypto.md)** [2026-12-19]
-  flux's crypto has subtle.digest only, so an app has no unpredictable
-  randomness, no standard unique id, and no way to hold a signing key; add
-  getRandomValues, randomUUID and ECDSA P-256 generateKey, exportKey,
-  importKey, sign and verify over ring, which the tree already links, so an
-  app can sign proof-of-possession (DPoP) headers for authenticated remote
-  connections.
 - **[Nothing builds the website in CI](backlog/website-build-in-ci.md)** [2026-08-19]
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
@@ -3890,6 +3888,14 @@ Finished, kept for the reasoning.
   make the existing ones (fetch, Headers, Request, Response, TextDecoder,
   console, timers) behave as their standards say; two lanes and a base commit,
   no device.
+- **[Web Crypto beyond digest - randomness, UUIDs, ECDSA P-256 and P-384 and HMAC](done/web-crypto.md)** [2026-12-21]
+  flux's crypto had subtle.digest only, so an app had no unpredictable
+  randomness, no standard unique id, and no way to hold a signing key; it now
+  has getRandomValues, randomUUID, the Crypto, SubtleCrypto and CryptoKey
+  interfaces, SHA-1 beside the SHA-2 digests, and ECDSA P-256 and P-384 and
+  HMAC keys (generate, import, export, sign, verify) over AWS-LC (aws-lc-rs),
+  so an app can sign proof-of-possession (DPoP) headers for authenticated
+  remote connections.
 - **[Add ReadableStream, WritableStream and TransformStream as a documented subset](done/web-streams.md)** [2026-10-09]
   Flux has no web streams by decision; the first API whose standard shape is a
   transform (CompressionStream) shows that each stream-shaped standard would

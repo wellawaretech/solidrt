@@ -25,7 +25,6 @@ use iroh_relay::server::{
   Access, AccessControl, CertConfig, ClientRequest, ConnectionId, RelayConfig, RelayService, Server, ServerConfig,
   TlsConfig,
 };
-use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -431,7 +430,10 @@ const TOKEN_DIGEST_LEN: usize = 32;
 
 /// A token's SHA-256 digest, what `Policy` compares.
 fn token_digest(token: &str) -> [u8; TOKEN_DIGEST_LEN] {
-  Sha256::digest(token.as_bytes()).into()
+  aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, token.as_bytes())
+    .as_ref()
+    .try_into()
+    .expect("a SHA-256 digest is TOKEN_DIGEST_LEN bytes")
 }
 
 /// The IPv4 address a relay bound to an unspecified host names in its URL
