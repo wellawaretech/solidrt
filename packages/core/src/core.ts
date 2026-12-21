@@ -406,8 +406,9 @@ export function prepareText(text: string, options?: tree.MeasureTextOptions): tr
 /**
  * Every line `prepared` breaks into at `width`, in one native call: the
  * <text> breaker itself, so the breaks are the ones a <text> of the same
- * words would make, and `textWrap` balances or rescues a lone last word as
- * a <text> does. The lines come back as columns (`lines.from[i]`,
+ * words would make, and `textWrap` balances (up to `balanceMaxLines` lines)
+ * or rescues a lone last word as a <text> does. The lines come back as
+ * columns (`lines.from[i]`,
  * `lines.y[i]`, ...): line `i` holds units `from[i]` to `to[i]`, its text is
  * `prepared.text.slice(prepared.start[from[i]], prepared.end[to[i] - 1])`,
  * and `y` is its top, so a long text's visible lines are a binary search

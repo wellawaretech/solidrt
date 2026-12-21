@@ -11,6 +11,8 @@
 //!
 //! Run: cargo test -p alloy --test shader_uniforms
 
+mod common;
+
 use alloy::renderer::ISize;
 use alloy::ParamValue;
 
@@ -142,7 +144,7 @@ fn main() {
     expect_color(&pixels, X_ARR, Y_ARR1, (255, 128, 0, 255), "array update reaches uPalette[1]");
     expect_color(&pixels, X_TINT, Y, (204, 51, 102, 255), "uTint survives the array update");
 
-    image::save_buffer("/tmp/shader_uniforms.png", &pixels, W, H, image::ColorType::Rgba8).expect("save png");
-    println!("saved /tmp/shader_uniforms.png; typed uniform dispatch, array uniforms, and params merge verified");
+    common::save_png("shader_uniforms", &pixels, W, H);
+    println!("typed uniform dispatch, array uniforms, and params merge verified");
   });
 }

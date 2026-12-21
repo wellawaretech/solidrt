@@ -1,8 +1,8 @@
 use alloy::rendertree::{FontStyle, FontWeight, TextAlignment};
 
-use super::{opt, opt_f32, opt_non_negative_f32, opt_positive_f32, paint, str_of};
+use super::{opt, opt_f32, opt_f64, opt_non_negative_f32, opt_positive_f32, paint, str_of};
 use crate::alloy_plugins::value::PropValue;
-use alloy::rendertree::text::layout::Wrap;
+use alloy::rendertree::text::layout::{balance_max_lines_of, Wrap};
 use alloy::rendertree::Damage;
 use alloy::rendertree::{OverflowWrap, Span, Text, TextAnchor, TextOverflow};
 
@@ -59,6 +59,10 @@ pub fn apply(text: &mut Text, name: &str, value: &PropValue) -> Result<Option<Da
         v => return Err(format!("Unknown textWrap value \"{v}\"; expected wrap, balance or pretty")),
       })
     })?),
+    // A positive integer, Infinity (no limit) or null (the default); the
+    // binding has refused anything else with a TypeError (tree.rs
+    // set_property).
+    "balanceMaxLines" => text.set_balance_max_lines(balance_max_lines_of(opt_f64(value, "balanceMaxLines")?)?),
     "fontStyle" => text.set_font_style(font_style_of(value)?),
     "fontWeight" => text.set_font_weight(font_weight_of(value)?),
     "fontStretch" => text.set_font_stretch(opt_positive_f32(value, "fontStretch")?),

@@ -32,6 +32,15 @@ Paragraph-level behavior lives here: `textAlign`, `maxLines` with
 `textOverflow`, `textIndent`, and `textWrap` for line-breaking quality
 (`"balance"` for headings, `"pretty"` to avoid a lone last word).
 
+`textWrap="balance"` is for a few lines. A text that breaks into more lines
+than `balanceMaxLines` keeps its usual lines, as `"wrap"` gives them. The
+default limit is 6. Set a larger number to balance a longer text. Set
+`Infinity` to balance a text of any length. Then each change to the text
+breaks all of its lines again, one time for each balancing step. The tree
+record of the text tells you the result of its last layout: `balanced` is
+`false` when the limit stopped the balancing. It is also `false` when
+`maxLines` cut the text, because a cut text is not balanced.
+
 An element child of a `<text>` is an inline atom, which is where the
 [layout](/core/layout/) props `float` and `clear` apply: a floated
 atom leaves the flow and the lines it overlaps wrap around it.
@@ -120,3 +129,30 @@ A scroller draws the paragraphs in view and the next few; a paragraph not
 prepared yet can hold a height estimated from its length until it is. To
 prepare a long text in one go, do it once behind a drawn screen (a heading,
 a loading line), not on a frame that has to animate.
+
+## Streamed text
+
+Streamed text is text that grows a few words at a time: a chat answer, a
+log, live captions. You can put it in one `<text>`. When the content
+changes, the `<text>` prepares and breaks its lines again from the
+paragraph where the change starts. A paragraph ends at a `\n`. The lines
+before that paragraph keep their breaks and their glyphs. The `<text>`
+draws only the lines that are near the screen. Thus an append costs the
+last paragraph and the new words, not the full text.
+
+Some changes still cost the full text:
+
+- A paragraph with no `\n` in it. Each change to it breaks all of its
+  lines again.
+- A new width, or a change of the font. All lines break again.
+- A change in the middle of the text. All lines from that paragraph to the
+  end break again.
+
+The full string also goes from JS to the engine on each change.
+
+You can also put each paragraph or block in a `<text>` of its own, with a
+`<For>` over the blocks. Only the last block changes. The engine does not
+touch a block that is complete. But each change costs a layout-cache lookup
+for each block in the same container. Thus keep each container to hundreds
+of blocks: use one container for each message, not one for all of the
+history. `examples/text-stream.tsx` shows the two forms.

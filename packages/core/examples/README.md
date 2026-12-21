@@ -15,6 +15,7 @@ for the element/prop model see `@solidrt/core/AGENTS.md`.
 
 ## Text
 - `text-flow.tsx` - app-side line breaking: `prepareText` shapes a paragraph's words once, `layoutNextLine` breaks one line per call at any width. Poured band by band into a circle (each band the chord at its height), then the cursor continues in a column beside it; every line is a `d-text` of its own text. Re-breaks fully on resize for arithmetic plus word-cache hits.
+- `text-stream.tsx` - streamed text (a chat answer, a log, live captions): a timer appends a few words at a time while the scroll view follows the end, in one long `<text>` (`mode one`) or one `<text>` per paragraph under a `<For>` (`mode blocks`). Debug commands seed, append, scroll and sweep it, and `scripts/text-stream-bench.ts` drives them to measure what an append and a frame at rest cost.
 - `text-glyphs.tsx` - per-glyph positions: `prepareText(text, { carets: true })` reports each unit's kerned grapheme x positions from the shaping that is drawn. One `d-text` per glyph placed from carets sits exactly on the whole headline; the same glyphs placed by per-character `measureText` drift on every kerning pair.
 
 ## Frame and lifecycle

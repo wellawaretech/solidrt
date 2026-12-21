@@ -19,6 +19,8 @@
 //!
 //! Run: cargo test -p alloy --test texture_paint
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
   BlendMode, Color, ColorSource, DisplayList, DisplayListBuilder, DrawStyle, ISize, Paint, Point, Rect, Size,
@@ -256,7 +258,7 @@ fn main() {
     }
 
     let side = TARGET * LARGE_SCALE;
-    image::save_buffer("/tmp/texture_paint.png", &pixels, side, side, image::ColorType::Rgba8).expect("save png");
-    println!("saved /tmp/texture_paint.png; all paint cases verified");
+    common::save_png("texture_paint", &pixels, side, side);
+    println!("all paint cases verified");
   });
 }

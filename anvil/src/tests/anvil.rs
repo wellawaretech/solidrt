@@ -24,7 +24,7 @@ use crate::renderer::{
   paint_fragment_source, report, test_paint_shader, test_texture, DeletionQueue, Freed, PAINT_FRAGMENT_EPILOGUE,
   SOURCE_HEADER,
 };
-use crate::{BlendMode, CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
+use crate::{BlendMode, CoverageMode, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, RAMP_WIDTH};
 use crate::{
   ClipOperation, Color, ColorSource, DisplayList, DisplayListBuilder, DrawStyle, ISize, Matrix, Paint, PaintShader,
   Point, Rect, RoundingRadii, ShaderInput, ShaderParam, Size, StrokeCap, Texture, TextureSampling, TextureWrap,
@@ -904,8 +904,8 @@ fn glyph(x: f32, y: f32, sx: f32) -> GlyphQuad {
 }
 
 // Two glyphs side by side at y = 10, from x.
-fn word(x: f32) -> Arc<[GlyphQuad]> {
-  Arc::from([glyph(x, 10.0, 0.0), glyph(x + 5.0, 10.0, 4.0)])
+fn word(x: f32) -> GlyphRun {
+  GlyphRun::new(vec![glyph(x, 10.0, 0.0), glyph(x + 5.0, 10.0, 4.0)])
 }
 
 // The color of a white glyph run.
@@ -944,7 +944,7 @@ fn a_glyph_run_walks_into_glyph_instances() {
   let color = [1.0, 0.5, 0.0, 0.5];
   let policy = CoveragePolicy::default();
   let mut b = DisplayListBuilder::new(None);
-  b.translate(10.0, 20.0).draw_glyphs(&atlas, &Arc::from([glyph(2.0, 3.0, 16.0)]), color, policy, None);
+  b.translate(10.0, 20.0).draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(2.0, 3.0, 16.0)]), color, policy, None);
   let out = walked_all(b);
   assert_eq!(out.instances.len(), 1);
   let i = &out.instances[0];
@@ -957,6 +957,19 @@ fn a_glyph_run_walks_into_glyph_instances() {
   assert!(approx(i.color, color), "{:?}", i.color);
   assert!(approx(i.clip, [0.0, 0.0, TARGET, TARGET]), "{:?}", i.clip);
   assert_eq!(out.batches, vec![glyphs(0, 1, &atlas, policy)]);
+}
+
+// A run's bounds are the union of its quads, made with it; an empty run's
+// are an empty rect at the origin.
+#[test]
+fn a_glyph_runs_bounds_are_the_union_of_its_quads() {
+  let run = GlyphRun::new(vec![glyph(2.0, 3.0, 0.0), glyph(10.0, 1.0, 4.0), glyph(-1.0, 8.0, 8.0)]);
+  assert_eq!(run.bounds(), rect(-1.0, 1.0, 15.0, 13.0));
+  assert_eq!(run.quads().len(), 3);
+  assert_eq!(GlyphRun::new(Vec::new()).bounds(), rect(0.0, 0.0, 0.0, 0.0));
+  let shared = run.clone();
+  assert!(shared.same(&run), "a clone is the same run");
+  assert!(!GlyphRun::new(run.quads().to_vec()).same(&run), "an equal run made apart is not");
 }
 
 #[test]
@@ -993,9 +1006,9 @@ fn glyph_runs_are_rejected_whole_and_per_quad() {
   // A fully transparent run is skipped whole; an empty run draws nothing.
   let mut b = DisplayListBuilder::new(None);
   let clear = [1.0, 1.0, 1.0, 0.0];
-  let empty: Arc<[GlyphQuad]> = Arc::from([]);
-  b.draw_glyphs(&atlas, &Arc::from([glyph(0.0, 0.0, 0.0)]), clear, policy, None)
-    .draw_glyphs(&atlas, &Arc::from([glyph(5.0, 0.0, 4.0)]), WHITE, policy, None)
+  let empty = GlyphRun::new(Vec::new());
+  b.draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(0.0, 0.0, 0.0)]), clear, policy, None)
+    .draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(5.0, 0.0, 4.0)]), WHITE, policy, None)
     .draw_glyphs(&atlas, &empty, WHITE, policy, None);
   let out = walked(b);
   assert_eq!(out.len(), 1);

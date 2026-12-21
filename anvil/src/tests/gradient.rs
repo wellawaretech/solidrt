@@ -11,7 +11,9 @@ use crate::renderer::walk::{
   walk, BatchProgram, GradientClass, Instance, Walked, KIND_LINE, KIND_OVAL, KIND_RECT, KIND_ROUNDED_RECT, TILE_CLAMP,
   TILE_REPEAT,
 };
-use crate::{affine, Affine, Color, ColorSource, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
+use crate::{
+  affine, Affine, Color, ColorSource, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, RAMP_WIDTH,
+};
 use crate::{DisplayListBuilder, DrawStyle, ISize, Paint, Point, Rect, RoundingRadii, Size, TileMode};
 use std::sync::Arc;
 
@@ -437,7 +439,7 @@ fn a_glyph_gradient_carries_the_ops_rows() {
     )
     .expect("a linear gradient"),
   );
-  let quads: Arc<[GlyphQuad]> = Arc::from([GlyphQuad { dst: [30.0, 10.0, 4.0, 6.0], src: [0.0; 4] }]);
+  let quads = GlyphRun::new(vec![GlyphQuad { dst: [30.0, 10.0, 4.0, 6.0], src: [0.0; 4] }]);
   let mut b = DisplayListBuilder::new(None);
   b.translate(10.0, 20.0).scale(2.0, 2.0).draw_glyphs(
     &atlas,

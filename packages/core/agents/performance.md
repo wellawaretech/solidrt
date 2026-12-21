@@ -291,6 +291,19 @@ Rules, in order of leverage:
    as the reader reaches it, and break it with `breakLines` (one native
    call for every line at one width). The cache keeps a long text's whole
    vocabulary, so preparing it again costs the lookups only.
+   A content change to a `<text>` costs its paragraphs from the one the
+   change starts in (a paragraph ends at a `\n`): an append to a chat
+   answer, a log or captions prepares and breaks the last paragraph and
+   makes the glyphs of the lines it changed, in blocks of 16 lines, and a
+   frame draws the blocks near the screen, so a long text costs per frame
+   what is on screen. Still linear in the text: one paragraph with no line
+   break in it (done whole on every change), a new width or a font change
+   (every line broken again), an edit in the middle (from its paragraph to
+   the end), the string crossing from JS, and `textWrap="balance"` with
+   `balanceMaxLines={Infinity}`. Content split into one `<text>` per block
+   under a `<For>` touches only the changed block; each sibling block in
+   the same container costs a layout-cache lookup on every change, so keep
+   such a container to hundreds of blocks.
 
 ## Isolates: heavy work off the JS thread
 

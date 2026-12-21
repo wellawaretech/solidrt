@@ -31,7 +31,7 @@ pub use damage::{DamageRects, ListDamage, PxRect, TargetDirt, DAMAGE_EDGE_PX};
 pub use dirt::{Dirt, DirtySet};
 pub use draw_list::{gather_list, CellIndex, DrawList, ListChange, ListOrder};
 // The glyph vocabulary is anvil's, re-exported under its former path.
-pub use anvil::{CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
+pub use anvil::{CoverageMode, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, RAMP_WIDTH};
 pub use jobs::{GpuJobDone, GpuJobLanded, GpuJobMode};
 pub use lease::WriteLeases;
 pub use limits::GpuLimits;

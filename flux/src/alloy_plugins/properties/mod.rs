@@ -421,6 +421,12 @@ pub(super) fn opt_f32(value: &PropValue, what: &str) -> Result<Option<f32>, Stri
   f32_of(value, what).map(Some)
 }
 
+// `opt_f32` at full precision: for a value whose rule reads it whole (an
+// integer, Infinity).
+pub(super) fn opt_f64(value: &PropValue, what: &str) -> Result<Option<f64>, String> {
+  opt(value, |v| v.as_f64().ok_or_else(|| format!("{what} must be a number, got {}", describe(v))))
+}
+
 // A declared length or scale: null resets, anything else must be positive.
 pub(super) fn opt_positive_f32(value: &PropValue, what: &str) -> Result<Option<f32>, String> {
   match opt_f32(value, what)? {

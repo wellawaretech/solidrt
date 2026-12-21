@@ -1063,12 +1063,6 @@ Shaped, not started.
   An app test with { size } sometimes mounts at the run's window (1280x720)
   instead of the size it set; seen twice in CI on "a size alone keeps scale
   1", while the same commit passes on rerun.
-- **[Appending to a long text re-breaks every line](backlog/text-append-relayout.md)** [2026-12-21]
-  A content change to one long <text> breaks the whole text into lines again,
-  so streamed text (a chat answer, a log, live captions) grows its layout cost
-  with the length of the text, not with what was appended, and drops frames on
-  phones; re-break from the first changed paragraph and reuse the lines before
-  it.
 - **[Bidirectional text in the owned layout](backlog/text-bidi.md)** [2026-08-17]
   The owned text engine places wrap units on a line in logical order and
   treats "start" as left, so RTL rich text spanning styled runs on one line,
@@ -3562,6 +3556,12 @@ Finished, kept for the reasoning.
   the paragraph and redoes the per-glyph work, the atlas holds every glyph
   twice in CPU memory, and the layer machinery, its names and two backlog
   notes are left over. Three items, no pixel changes, one step.
+- **[Appending to a long text re-breaks every line](done/text-append-relayout.md)** [2026-12-21]
+  A content change to one long <text> breaks the whole text into lines again,
+  so streamed text (a chat answer, a log, live captions) grows its layout cost
+  with the length of the text, not with what was appended, and drops frames on
+  phones; re-break from the first changed paragraph and reuse the lines before
+  it.
 - **[Cap the text atlas below the device's texture limit](done/text-atlas-cap.md)** [2026-11-19]
   The text atlas grows by doubling up to the GPU's maximum texture side before
   it evicts anything, so a churning repertoire takes it to 16384x8192 on a

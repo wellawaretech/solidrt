@@ -20,7 +20,7 @@ use super::vocab::{
   BlendMode, ClipOperation, Color, ColorMatrix, DrawStyle, FillType, ISize, Matrix, Point, Rect, RoundingRadii,
   ShaderParam, StrokeCap, StrokeJoin, TextureSampling, TileMode, UniformInfo,
 };
-use crate::{CoveragePolicy, GlyphQuad, RampGradient};
+use crate::{CoveragePolicy, GlyphRun, RampGradient};
 use std::os::raw::c_void;
 use std::sync::Arc;
 
@@ -223,14 +223,15 @@ pub trait DisplayListBuilder: Sized {
   /// current space. `color` is the run's color, straight alpha in 0..1 (the
   /// program premultiplies); under a gradient only its alpha counts, and a
   /// run whose alpha is 0 draws nothing. Drawn source-over, premultiplied;
-  /// the sampling is linear. What a `<text>` records per paint run. The run
+  /// the sampling is linear. What a `<text>` records per paint run of a
+  /// block of lines. The run (its quads and their bounds, made together)
   /// and its gradient are shared, not copied: a retained recording and a
   /// text that keeps its runs hold the one slice the text made, and a
   /// recolored run passes the same slice with a new `color`.
   fn draw_glyphs(
     &mut self,
     atlas: &super::Texture,
-    quads: &Arc<[GlyphQuad]>,
+    run: &GlyphRun,
     color: [f32; 4],
     policy: CoveragePolicy,
     gradient: Option<&Arc<RampGradient>>,

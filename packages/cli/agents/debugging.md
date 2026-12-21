@@ -215,6 +215,12 @@ when exactly one client is connected.
     time (a `timeScale` on it or an ancestor): 0 is frozen, so a
     transition that does not move under a paused panel reads as such
     here, and `props.timeScale` shows on the declaring node.
+  - `balanced: true | false` on a `<text>` with `textWrap="balance"`:
+    whether its last layout balanced. False when its greedy break had
+    more lines than its `balanceMaxLines` (default 6), or `maxLines` cut
+    it short: it keeps the greedy lines. A `<text>` reports it from the
+    layout pass, drawn or not; a `<d-text>` has no layout box and reports
+    it only once it is drawn.
 - `/snapshot?node=<id>` - `{ width, height, pngBase64 }`, display-scaled;
   add `&format=raw` for `rgbaBase64` (RGBA8 bytes, no decoder needed for
   pixel assertions), `&x=&y=&width=&height=` (all four) to crop,
@@ -422,11 +428,15 @@ when exactly one client is connected.
   with the counters under bimodal frame times. Two breakdowns name a
   cost without a reload per hypothesis: `paintOps` (top level for the
   latest rebuild, and in `window.worst`) counts the display-list ops the
-  paint walk recorded - `draws` (a text draws one per paint run),
-  `textRasters` (the texts whose glyph runs the walk remade: a shaping
-  change, a new raster scale at rest, an atlas move; a solid color
-  change recolors the kept runs and is not counted, a gradient change
-  remakes them and is), `clips` (of which
+  paint walk recorded - `draws` (a text draws one per paint run per
+  drawn block of 16 lines, and only the blocks near the screen; inside a
+  repaint-boundary recording, every block), `textRasters` (the texts
+  whose glyph runs the walk remade, any block of them: a shaping change,
+  a new raster scale at rest, an atlas move; a solid color change
+  recolors the kept runs and is not counted, a gradient change remakes
+  them and is), `glyphsPlaced` (the glyphs whose quads the walk made: an
+  append to a long text makes those of the blocks it changed, a remade
+  record those of every line), `clips` (of which
   `roundedClips`),
   `saveLayers`, and
   the paints that leave a tiled GPU's cheap path, `blends` (not
@@ -855,7 +865,10 @@ The loop is the same as over MCP: `/reload`, then `/logs?since=`, then
   (a thousand-node tree relays out in well under a millisecond). If layoutMs
   still grows with tree size, read the get_stats counters - a low
   cacheHits/cacheGets ratio means the layout cache is being defeated, high
-  wordShapes means text is actually reshaping. Paint is viewport-culled:
+  wordShapes means text is actually reshaping, and a `linesBroken` (in
+  `window.worst`) that grows with a text's length on every append means
+  the text is broken whole: a change past its first paragraph breaks
+  again from the paragraph it starts in. Paint is viewport-culled:
   under an `overflow="hidden"` scroller only the subtrees that can reach the
   visible box are painted, so paintMs tracks what is on screen, not what is
   mounted (nodesPainted in get_stats shows the count). Very long lists still

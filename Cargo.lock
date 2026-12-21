@@ -103,6 +103,7 @@ dependencies = [
  "lyon_algorithms",
  "lyon_path",
  "ore",
+ "rustc-hash",
  "skrifa",
  "svgtypes",
  "taffy",

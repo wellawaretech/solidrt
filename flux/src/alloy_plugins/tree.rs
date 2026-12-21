@@ -444,6 +444,19 @@ fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) 
   if property == "timeScale" {
     return set_time_scale(&ctx, node_id, &value);
   }
+  // On a text, a refused line limit is a TypeError naming the accepted
+  // values; the write itself goes the property path (properties/text.rs),
+  // which is also what any other kind meets, as with every text-only prop.
+  if property == "balanceMaxLines" {
+    let site = match s.tree.borrow().try_node(node_id).map(|el| (&el.kind, el.has_layout())) {
+      Some((alloy::rendertree::ElementKind::Text(_), true)) => Some("<text>"),
+      Some((alloy::rendertree::ElementKind::Text(_), false)) => Some("<d-text>"),
+      _ => None,
+    };
+    if let Some(site) = site {
+      balance_max_lines_arg(&ctx, &value, site)?;
+    }
+  }
   // Native transitions: a numeric write to an animatable property on
   // an element declaring a transition for it becomes a track target
   // (Rust interpolates from the next frame on) instead of a snap. A
@@ -506,6 +519,25 @@ fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) 
     .map_err(|msg| rquickjs::Exception::throw_message(&ctx, &msg))?;
   s.gui.platform.request_frame();
   Ok(())
+}
+
+// A balance line limit as alloy's rule reads it (layout::balance_max_lines_of):
+// a number or null/undefined, the limit back; a refusal is a TypeError named
+// for `site`.
+fn balance_max_lines_arg(ctx: &Ctx<'_>, value: &Value<'_>, site: &str) -> rquickjs::Result<Option<u32>> {
+  use alloy::rendertree::text::layout::{balance_max_lines_of, BALANCE_MAX_LINES_RULE};
+  let number = if value.is_null() || value.is_undefined() {
+    None
+  } else {
+    match value.as_number() {
+      Some(n) => Some(n),
+      None => {
+        let shown = value.type_name();
+        return Err(rquickjs::Exception::throw_type(ctx, &format!("{site}: {BALANCE_MAX_LINES_RULE}; got {shown}")));
+      }
+    }
+  };
+  balance_max_lines_of(number).map_err(|msg| rquickjs::Exception::throw_type(ctx, &format!("{site}: {msg}")))
 }
 
 // `timeScale`: the rate of the native motion in the element's subtree
@@ -957,7 +989,8 @@ fn break_lines<'js>(
       &format!("breakLines: width must be a non-negative number or Infinity, got {width}"),
     ));
   }
-  let wrap = match options.0.map(|o| o.get::<_, Option<String>>("textWrap")).transpose()?.flatten().as_deref() {
+  let wrap = match options.0.as_ref().map(|o| o.get::<_, Option<String>>("textWrap")).transpose()?.flatten().as_deref()
+  {
     None | Some("wrap") => Wrap::Wrap,
     Some("balance") => Wrap::Balance,
     Some("pretty") => Wrap::Pretty,
@@ -968,6 +1001,11 @@ fn break_lines<'js>(
       ))
     }
   };
+  let limit: Value<'js> = match &options.0 {
+    Some(o) => o.get("balanceMaxLines")?,
+    None => Value::new_undefined(ctx.clone()),
+  };
+  let balance_max_lines = balance_max_lines_arg(&ctx, &limit, "breakLines")?;
   let len = prepared
     .get::<_, f64>("length")
     .ok()
@@ -997,7 +1035,7 @@ fn break_lines<'js>(
       clear: None,
     })
     .collect();
-  let lines = alloy::rendertree::text::layout::break_lines(&runs, width as f32, wrap);
+  let lines = alloy::rendertree::text::layout::break_lines(&runs, width as f32, wrap, balance_max_lines);
   let n = lines.len();
   let (mut from, mut to, mut y, mut line_width, mut line_ascent, mut height, mut hard) = (
     Vec::with_capacity(n),

@@ -148,3 +148,36 @@ test("fontSize 0 measures and prepares as nothing, and a negative size throws", 
   expect(() => measureText("a", { fontSize: -1 })).toThrow("fontSize must be a non-negative number")
   expect(() => prepareText("a", { fontSize: Number.NaN })).toThrow("fontSize must be a non-negative number")
 })
+
+// Seven short paragraphs of seven words: each breaks 6 + 1 greedily at the
+// width of six words and balances to 4 + 3.
+let paragraphs = (count: number) =>
+  Array.from({ length: count }, () => "aa aa aa aa aa aa aa").join("\n")
+
+test("breakLines balances up to balanceMaxLines lines", () => {
+  let six = prepareText(paragraphs(3), FONT)
+  let width = breakLines(prepareText("aa aa aa aa aa aa", FONT), Infinity).width[0]! + 1
+  let firstLine = (lines: { to: Uint32Array }) => lines.to[0]
+  let greedy = breakLines(six, width)
+  expect(greedy.length).toBe(6)
+  expect(firstLine(greedy)).toBe(6)
+  // At the default limit (6) a six-line text balances.
+  expect(firstLine(breakLines(six, width, { textWrap: "balance" }))).toBe(4)
+  let eight = prepareText(paragraphs(4), FONT)
+  // Past it the lines are the greedy ones: more lines than the limit says so.
+  let past = breakLines(eight, width, { textWrap: "balance" })
+  expect(past.length).toBe(8)
+  expect(firstLine(past)).toBe(6)
+  expect(firstLine(breakLines(eight, width, { textWrap: "balance", balanceMaxLines: 8 }))).toBe(4)
+  expect(
+    firstLine(breakLines(eight, width, { textWrap: "balance", balanceMaxLines: Infinity })),
+  ).toBe(4)
+  expect(firstLine(breakLines(eight, width, { textWrap: "balance", balanceMaxLines: null }))).toBe(
+    6,
+  )
+  for (let refused of [0, 2.5, -1, NaN, "6"]) {
+    expect(() =>
+      breakLines(eight, width, { textWrap: "balance", balanceMaxLines: refused as number }),
+    ).toThrow(TypeError)
+  }
+})

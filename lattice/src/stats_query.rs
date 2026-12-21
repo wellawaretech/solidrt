@@ -82,6 +82,7 @@ pub(crate) fn stats_data(r: StatsQuery<'_>) -> serde_json::Map<String, serde_jso
   put("textAtlasHeight", s.text_atlas.1.into());
   put("nodes", s.node_count.into());
   put("measureCalls", s.measure_calls.into());
+  put("linesBroken", s.lines_broken.into());
   put("wordShapes", s.word_shapes.into());
   put("wordHits", s.word_hits.into());
   put("dirtiedNodes", s.dirtied.into());
@@ -267,6 +268,7 @@ fn window_json(
       "paintMs": round2(worst.paint_ms),
       "hoverMs": round2(worst.hover_ms),
       "measureCalls": worst.counters.measure_calls,
+      "linesBroken": worst.counters.lines_broken,
       "wordShapes": worst.counters.word_shapes,
       "wordHits": worst.counters.word_hits,
       "dirtiedNodes": worst.counters.dirtied,
@@ -332,6 +334,7 @@ fn paint_ops_json(c: &alloy::rendertree::counters::LayoutCounters) -> serde_json
   serde_json::json!({
     "draws": c.draws,
     "textRasters": c.text_rasters,
+    "glyphsPlaced": c.glyphs_placed,
     "clips": c.clips,
     "roundedClips": c.rounded_clips,
     "saveLayers": c.save_layers,

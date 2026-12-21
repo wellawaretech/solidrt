@@ -368,6 +368,23 @@ moves core's peerDependencies and the scaffold's pins
   inline atom flowing with the words as one unbreakable box on the baseline;
   give it margins for spacing, since JSX trims the whitespace around it.
 
+- A `<text>` whose content changes is prepared, broken and drawn again
+  from the last paragraph that starts before the change (a paragraph ends
+  at a `\n`), and a long text draws only the lines near the screen:
+  appending to a long text costs its last paragraph plus what was added.
+  What still grows: one paragraph with no line break in it is done whole
+  on every change, a new width or a font change breaks every line, and
+  the whole string crosses from JS on every change. Streamed or long
+  content can also go in one `<text>` per paragraph or block, a `<For>`
+  over the blocks where only the last one changes: nothing of a finished
+  block is touched, and a change costs a cache lookup per sibling block in
+  the same container, so keep that container to hundreds of blocks (one
+  container per message, not one for the whole history)
+  (examples/text-stream.tsx).
+
+  `textWrap="balance"` is for a few lines: a text of more than
+  `balanceMaxLines` lines (default 6) breaks as `wrap`.
+
 - App-side line breaking, for text a `<text>` box cannot express: text
   poured into a shape, parting around an obstacle that is not in the flow,
   continued across columns, fitted to a box by size, or placed glyph by

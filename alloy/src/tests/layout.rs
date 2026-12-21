@@ -777,3 +777,297 @@ fn contained_view_places_absolute_children_in_its_box() {
   let loc = tree.node(3).layout_data().location();
   assert_xy(Point::new(loc.x, loc.y), 170.0, 70.0);
 }
+
+// A final layout is keyed without the parent's height unless the node reads
+// it (LayoutContext::cache_input): a container that grows does not perform
+// its unchanged children again.
+
+// The word a growing leaf of the column tests gains per step.
+const GROW_WORDS: &str = " lo";
+// Steps the growing leaf takes: enough to add several lines at the column
+// width.
+const GROW_STEPS: usize = 24;
+// Width of the column, px: a few words a line at the test font's size.
+const COLUMN_WIDTH: f32 = 200.0;
+
+// A text node `id` holding one span `id + 1` with `text`.
+fn text_leaf(tree: &mut RenderTree, id: u64, text: &str) {
+  tree.create_node(id, Text::default().with_layout());
+  tree.create_node(id + 1, Span { text: text.into(), ..Default::default() }.no_layout());
+  tree.insert_node(id, id + 1, None).expect("insert span");
+}
+
+fn set_span(tree: &mut RenderTree, span: u64, text: String) {
+  tree.edit(span, |el| match &mut el.kind {
+    ElementKind::Span(s) => s.set_text(text),
+    _ => unreachable!("a span"),
+  });
+}
+
+// root(1, 400x300) > column(2, COLUMN_WIDTH wide, auto height) > one child
+// per entry of `texts`, ids 10, 20, ...: a text (span id + 1), or with
+// `wrapped` a view (id) holding the text (id + 2, span id + 3).
+fn column_of(texts: &[String], wrapped: bool) -> RenderTree {
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.create_node(2, attached());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  let column = tree.node_mut(2).style_mut().expect("column");
+  column.size.width = length(COLUMN_WIDTH);
+  column.flex_shrink = 0.0;
+  for (i, text) in texts.iter().enumerate() {
+    let id = 10 * (i as u64 + 1);
+    if wrapped {
+      tree.create_node(id, attached());
+      text_leaf(&mut tree, id + 2, text);
+      tree.insert_node(id, id + 2, None).expect("insert text");
+    } else {
+      text_leaf(&mut tree, id, text);
+    }
+    tree.insert_node(2, id, None).expect("insert child");
+  }
+  tree
+}
+
+// Every laid-out node's box, by id.
+fn boxes(tree: &RenderTree) -> Vec<(u64, crate::renderer::Rect)> {
+  let mut out = Vec::new();
+  let mut stack = vec![tree.root.expect("root")];
+  while let Some(id) = stack.pop() {
+    let node = tree.node(id);
+    if node.layout.is_some() {
+      out.push((id, node.layout_data().solved_box()));
+    }
+    stack.extend(node.children.iter().copied());
+  }
+  out.sort_by_key(|(id, _)| *id);
+  out
+}
+
+// The growing-leaf run over a column of `count` children: every step that
+// changes the column's height measures what a step that does not change it
+// measures (the changed leaf alone), and the boxes equal a fresh tree's.
+fn grow_last(count: usize, wrapped: bool) {
+  let mut texts: Vec<String> = (0..count).map(|i| format!("block {i} of the column")).collect();
+  let mut tree = column_of(&texts, wrapped);
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  layout(&mut tree, &platform, &alloy);
+  let last = 10 * count as u64;
+  let span = if wrapped { last + 3 } else { last + 1 };
+  let (mut grown, mut still) = (Vec::new(), Vec::new());
+  for _ in 0..GROW_STEPS {
+    texts[count - 1].push_str(GROW_WORDS);
+    let before = box_of(&tree, 2).height;
+    set_span(&mut tree, span, texts[count - 1].clone());
+    counters::take();
+    layout(&mut tree, &platform, &alloy);
+    // What the step measured and how many nodes it solved again.
+    let c = counters::take();
+    let work = (c.measure_calls, c.cache_gets - c.cache_hits);
+    if box_of(&tree, 2).height != before {
+      grown.push(work);
+    } else {
+      still.push(work);
+    }
+  }
+  assert!(!grown.is_empty() && !still.is_empty(), "the run must cross lines and stay on some: {grown:?} {still:?}");
+  let most_measured = still.iter().map(|w| w.0).max().expect("not empty");
+  let most_solved = still.iter().map(|w| w.1).max().expect("not empty");
+  assert!(
+    grown.iter().all(|&(measured, solved)| measured <= most_measured && solved <= most_solved),
+    "a step that grows the column performs no sibling: grown {grown:?}, still {still:?}"
+  );
+  let mut fresh = column_of(&texts, wrapped);
+  layout(&mut fresh, &platform, &alloy);
+  assert_eq!(boxes(&tree), boxes(&fresh));
+}
+
+#[test]
+fn a_growing_child_performs_no_sibling() {
+  grow_last(12, false);
+}
+
+#[test]
+fn a_growing_child_performs_no_sibling_container() {
+  grow_last(12, true);
+}
+
+// A child whose own height, minimum or maximum is a percentage reads its
+// parent's height: it keeps the height in its key, is performed again and
+// takes the new size, and so does its own child of full height. A sibling
+// of fixed height keeps its box. In block flow the child resolves its own
+// height against the parent's; in a flex column the parent resolves it.
+#[test]
+fn a_percentage_height_child_follows_its_parent() {
+  // root(1, 400x300) > container(2, 300x200) > half(3) > inner(4, 100% high)
+  //                                          > fixed(5, 20 high)
+  for (prop, display, set) in [
+    ("height", Display::Block, (|s: &mut Style| s.size.height = percent(0.5)) as fn(&mut Style)),
+    ("height", Display::Flex, |s: &mut Style| s.size.height = percent(0.5)),
+    ("min height", Display::Flex, |s: &mut Style| s.min_size.height = percent(0.5)),
+    ("max height", Display::Flex, |s: &mut Style| {
+      s.size.height = length(500.0);
+      s.max_size.height = percent(0.5);
+    }),
+  ] {
+    let mut tree = RenderTree::new();
+    for id in 1..=5 {
+      tree.create_node(id, attached());
+    }
+    tree.insert_node(1, 2, None).expect("insert");
+    tree.insert_node(2, 3, None).expect("insert");
+    tree.insert_node(3, 4, None).expect("insert");
+    tree.insert_node(2, 5, None).expect("insert");
+    tree.root = Some(1);
+    size(&mut tree, 1, 400.0, 300.0);
+    size(&mut tree, 2, 300.0, 200.0);
+    let container = tree.node_mut(2).style_mut().expect("container");
+    container.display = display;
+    container.flex_direction = FlexDirection::Column;
+    container.align_items = AlignItems::FLEX_START;
+    tree.node_mut(3).style_mut().expect("half").display = Display::Block;
+    tree.node_mut(3).style_mut().expect("half").flex_shrink = 0.0;
+    tree.node_mut(5).style_mut().expect("fixed").flex_shrink = 0.0;
+    set(tree.node_mut(3).style_mut().expect("half"));
+    tree.node_mut(4).style_mut().expect("inner").size.height = percent(1.0);
+    tree.node_mut(5).style_mut().expect("fixed").size.height = length(20.0);
+    let platform = PlatformContext::new(Vec::new());
+    let alloy = headless();
+    layout(&mut tree, &platform, &alloy);
+    assert_eq!(box_of(&tree, 3).height, 100.0, "{prop}");
+    assert_eq!(box_of(&tree, 4).height, 100.0, "{prop}");
+
+    tree.edit(2, |e| {
+      e.style_mut().expect("container").size.height = length(300.0);
+      Damage::Layout
+    });
+    layout(&mut tree, &platform, &alloy);
+    assert_eq!(box_of(&tree, 3).height, 150.0, "{prop}");
+    assert_eq!(box_of(&tree, 4).height, 150.0, "{prop}: the child is performed again");
+    assert_eq!(box_of(&tree, 5).height, 20.0, "{prop}");
+  }
+}
+
+// Children inserted at the end, at the start and in the middle, and one
+// removed: the boxes equal those of a tree laid out from nothing.
+#[test]
+fn inserted_and_removed_children_lay_out_as_fresh() {
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let texts: Vec<String> = (0..6).map(|i| format!("block {i} with a few words to wrap")).collect();
+  // The tree keeps `order` (indices into `texts`) as its column's children.
+  let mut tree = column_of(&texts[..3], false);
+  layout(&mut tree, &platform, &alloy);
+  let place = |tree: &mut RenderTree, index: usize, anchor: Option<u64>| {
+    let id = 10 * (index as u64 + 1);
+    text_leaf(tree, id, &texts[index]);
+    tree.insert_node(2, id, anchor).expect("insert");
+  };
+  // At the end, at the start, in the middle.
+  place(&mut tree, 3, None);
+  layout(&mut tree, &platform, &alloy);
+  place(&mut tree, 4, Some(10));
+  layout(&mut tree, &platform, &alloy);
+  place(&mut tree, 5, Some(30));
+  layout(&mut tree, &platform, &alloy);
+  tree.detach_node(2, 20).expect("detach");
+  layout(&mut tree, &platform, &alloy);
+  let order = [4usize, 0, 5, 2, 3];
+  let mut fresh = RenderTree::new();
+  fresh.create_node(1, attached());
+  fresh.create_node(2, attached());
+  fresh.insert_node(1, 2, None).expect("insert");
+  fresh.root = Some(1);
+  size(&mut fresh, 1, 400.0, 300.0);
+  let column = fresh.node_mut(2).style_mut().expect("column");
+  column.size.width = length(COLUMN_WIDTH);
+  column.flex_shrink = 0.0;
+  for index in order {
+    let id = 10 * (index as u64 + 1);
+    text_leaf(&mut fresh, id, &texts[index]);
+    fresh.insert_node(2, id, None).expect("insert");
+  }
+  layout(&mut fresh, &platform, &alloy);
+  let laid = |t: &RenderTree| boxes(t).into_iter().filter(|(id, _)| *id != 20 && *id != 21).collect::<Vec<_>>();
+  assert_eq!(laid(&tree), laid(&fresh));
+}
+
+// A balanced text's `balanced` tells of its box from the layout pass,
+// drawn or not: read after a layout with no paint, and after a change of
+// its limit or its wrap.
+#[test]
+fn balanced_is_known_from_the_layout_pass() {
+  let seven = "a b\nc d\ne f\ng h\ni j\nk l\nm n";
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.create_node(2, Text::default().with_layout());
+  tree.create_node(3, Span { text: seven.into(), ..Default::default() }.no_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  let set = |tree: &mut RenderTree, f: &dyn Fn(&mut Text) -> Damage| {
+    tree.edit(2, |el| match &mut el.kind {
+      ElementKind::Text(t) => f(t),
+      _ => unreachable!("a text"),
+    });
+  };
+  let balanced = |tree: &RenderTree| match &tree.node(2).kind {
+    ElementKind::Text(t) => t.balanced(),
+    _ => unreachable!("a text"),
+  };
+  set(&mut tree, &|t| t.set_text_wrap(Some(crate::rendertree::text::layout::Wrap::Balance)));
+  layout(&mut tree, &platform, &alloy);
+  assert_eq!(balanced(&tree), Some(false), "seven lines, past the default limit");
+  set(&mut tree, &|t| t.set_balance_max_lines(Some(8)));
+  layout(&mut tree, &platform, &alloy);
+  assert_eq!(balanced(&tree), Some(true), "within a limit of eight");
+  set(&mut tree, &|t| t.set_text_wrap(None));
+  layout(&mut tree, &platform, &alloy);
+  assert_eq!(balanced(&tree), None, "not a balanced text");
+}
+
+// A text's percentage padding resolves against its containing block's
+// width, in the measure as in the box paint draws in: the text is as tall
+// as the lines paint draws at its content width, and the layout pass's
+// `balanced` is the one of those lines.
+#[test]
+fn percentage_padding_measures_the_width_paint_draws() {
+  const COLUMN: f32 = 200.0;
+  // A side's padding, of the column's width.
+  const SIDE: f32 = 0.2;
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.create_node(2, attached());
+  tree.create_node(3, Text::default().with_layout());
+  let words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+  tree.create_node(4, Span { text: words.into(), ..Default::default() }.no_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.insert_node(3, 4, None).expect("insert");
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  tree.node_mut(2).style_mut().expect("column").size.width = length(COLUMN);
+  let style = tree.node_mut(3).style_mut().expect("text");
+  style.padding.left = percent(SIDE);
+  style.padding.right = percent(SIDE);
+  tree.edit(3, |el| match &mut el.kind {
+    ElementKind::Text(t) => t.set_text_wrap(Some(crate::rendertree::text::layout::Wrap::Balance)),
+    _ => unreachable!("a text"),
+  });
+  let platform = crate::tests::text_platform();
+  let alloy = headless();
+  layout(&mut tree, &platform, &alloy);
+  let data = tree.node(3).layout_data();
+  let content = data.content_box_of(data.size());
+  assert!((content.size.width - COLUMN * (1.0 - 2.0 * SIDE)).abs() < 1e-3, "paint's content width");
+  let ElementKind::Text(text) = &tree.node(3).kind else { unreachable!("a text") };
+  let painted = text.layout_view(&platform, content.size.width);
+  assert_eq!(data.size().height, painted.layout.height, "the box holds the lines paint draws");
+  assert_eq!(text.balanced(), painted.balanced, "the layout pass's balanced is paint's");
+}

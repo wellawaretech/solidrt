@@ -17,10 +17,12 @@ use super::{PaintShader, ShaderInput, Texture};
 use crate::contract;
 #[cfg(any(test, feature = "oplog"))]
 use crate::oplog::{Op as LogOp, PaintLog};
-use crate::{affine, CoveragePolicy, GlyphQuad, RampGradient};
+#[cfg(any(test, feature = "oplog"))]
+use crate::GlyphQuad;
+use crate::{affine, CoveragePolicy, GlyphRun, RampGradient};
 use crate::{
-  BlendMode, ClipOperation, Color, ColorMatrix, DrawStyle, Matrix, Point, Rect, RoundingRadii, ShaderParam, Size,
-  StrokeCap, StrokeJoin, TextureSampling, TileMode,
+  BlendMode, ClipOperation, Color, ColorMatrix, DrawStyle, Matrix, Point, Rect, RoundingRadii, ShaderParam, StrokeCap,
+  StrokeJoin, TextureSampling, TileMode,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -49,7 +51,7 @@ impl DisplayList {
     let mut out = Vec::new();
     for op in self.executable() {
       match op {
-        Op::DrawGlyphs { atlas, quads, .. } => out.push((quads.clone(), atlas.clone())),
+        Op::DrawGlyphs { atlas, run, .. } => out.push((run.quads().clone(), atlas.clone())),
         Op::DrawList { list, .. } => out.extend(list.glyph_runs()),
         _ => {}
       }
@@ -206,15 +208,6 @@ fn draw_matrix(paint: &Paint) -> Option<ColorMatrix> {
     unsupported!("an image filter on a draw's paint", "the draw is not filtered");
   }
   paint.color_filter.as_ref().map(|f| f.matrix)
-}
-
-/// The union of the quads' `dst` rects; an empty rect at the origin for
-/// no quads.
-fn glyph_bounds(quads: &[GlyphQuad]) -> Rect {
-  let rect = |q: &GlyphQuad| Rect::new(Point::new(q.dst[0], q.dst[1]), Size::new(q.dst[2], q.dst[3]));
-  let mut iter = quads.iter().map(rect);
-  let Some(first) = iter.next() else { return Rect::zero() };
-  iter.fold(first, |acc, r| acc.union(&r))
 }
 
 /// A rect's stroke turns its corners with a miter join (sharp corners)
@@ -546,22 +539,26 @@ impl contract::DisplayListBuilder for DisplayListBuilder {
   fn draw_glyphs(
     &mut self,
     atlas: &Texture,
-    quads: &Arc<[GlyphQuad]>,
+    run: &GlyphRun,
     color: [f32; 4],
     policy: CoveragePolicy,
     gradient: Option<&Arc<RampGradient>>,
   ) -> &mut Self {
-    let bounds = glyph_bounds(quads);
     self.ops.push(Op::DrawGlyphs {
       atlas: atlas.clone(),
-      quads: quads.clone(),
-      bounds,
+      run: run.clone(),
       color,
       policy,
       gradient: gradient.cloned(),
     });
     #[cfg(any(test, feature = "oplog"))]
-    self.log.push(LogOp::DrawGlyphs { bounds, quads: quads.len(), color, policy, gradient: gradient.is_some() });
+    self.log.push(LogOp::DrawGlyphs {
+      bounds: run.bounds(),
+      quads: run.quads().len(),
+      color,
+      policy,
+      gradient: gradient.is_some(),
+    });
     self
   }
 

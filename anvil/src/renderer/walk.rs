@@ -1259,8 +1259,8 @@ fn walk_ops(ops: &[Op], state: &mut State, stack: &mut Vec<Saved>, ramps: &mut R
           push_texture(state, texture, src, dst, *sampling, *alpha, blend, out)
         })
       }
-      Op::DrawGlyphs { atlas, quads, bounds, color, policy, gradient } => {
-        push_glyphs(state, atlas, quads, bounds, *color, *policy, gradient.as_ref(), ramps, out)
+      Op::DrawGlyphs { atlas, run, color, policy, gradient } => {
+        push_glyphs(state, atlas, run.quads(), &run.bounds(), *color, *policy, gradient.as_ref(), ramps, out)
       }
       Op::DrawShader { rect, shader, params, inputs } => push_paint(state, rect, shader, params, inputs, out),
       Op::DrawPath { path, style, color, source, blend, matrix, mask_blur } => {

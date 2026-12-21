@@ -7,8 +7,8 @@
 //! not by call-site convention.
 
 use crate::rendertree::cull;
+use crate::rendertree::tree::NodeSet;
 use crate::rendertree::{BackdropRegion, FrameDamage, Rect};
-use std::collections::HashSet;
 
 // Damage accumulation cap: past this many damaged nodes in one frame the
 // frame is treated as fully damaged instead of paying per-node rect math (a
@@ -23,7 +23,7 @@ const MAX_DAMAGED_NODES: usize = 256;
 pub(crate) struct DamageLedger {
   // Nodes whose on-screen pixels may differ from the last painted frame;
   // resolved against the elements' last_extent cells by the caller.
-  damaged: HashSet<u64>,
+  damaged: NodeSet,
   // Window rectangles (logical px) whose pixels may differ, noted already
   // resolved: the part of a texture node a content change stayed inside
   // (RenderTree::texture_content_changed), smaller than the node's extent.
@@ -42,7 +42,7 @@ impl DamageLedger {
   /// Starts fully damaged: nothing has been painted yet.
   pub(crate) fn new() -> Self {
     Self {
-      damaged: HashSet::new(),
+      damaged: NodeSet::default(),
       damaged_area: cull::Extent::Empty,
       damaged_full: true,
       frame_damage: FrameDamage::Full,

@@ -18,6 +18,8 @@
 //!
 //! Run: cargo test -p alloy --test paint_shader
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
   ClipOperation, DisplayList, DisplayListBuilder, ISize, Matrix, PaintShader, Point, Rect, RoundingRadii, ShaderInput,
@@ -98,10 +100,9 @@ fn close(a: [u8; 4], b: [u8; 4]) -> bool {
   a.iter().zip(b.iter()).all(|(a, b)| (*a as i32 - *b as i32).abs() <= TOLERANCE)
 }
 
+// A case's picture, written only when the run asks (`-- --save <dir>`).
 fn save(name: &str, pixels: &[u8]) {
-  let path = format!("/tmp/paint_shader_{name}.png");
-  image::save_buffer(&path, pixels, SIZE, SIZE, image::ColorType::Rgba8).expect("save png");
-  println!("saved {path}");
+  common::save_png(&format!("paint_shader_{name}"), pixels, SIZE, SIZE);
 }
 
 // One list: `setup` puts the state, then the paint shader draws over the

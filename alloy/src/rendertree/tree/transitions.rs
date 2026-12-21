@@ -8,7 +8,6 @@ use super::RenderTree;
 use crate::motion::{check_time_scale, TrackStart};
 use crate::rendertree::transitions::{AnimValue, PendingWrite};
 use crate::rendertree::{AnimProp, Damage, ElementKind, Endpoint, Rect, Size, Slide, Vector};
-use std::collections::HashMap;
 
 /// What a sliding node has still to cover to its solved box: the offset of
 /// its painted origin and the growth of its painted size, for the dev
@@ -437,7 +436,7 @@ impl RenderTree {
     if !force && self.rate_for(id, parent_rate) == el.rate {
       return false;
     }
-    let mut changed: HashMap<u64, f64> = HashMap::new();
+    let mut changed: super::NodeMap<f64> = super::NodeMap::default();
     let mut stack = vec![(id, parent_rate)];
     while let Some((node, parent_rate)) = stack.pop() {
       let rate = self.rate_for(node, parent_rate);
@@ -672,7 +671,7 @@ impl RenderTree {
   /// The nodes whose children need a layout against their painted box (see
   /// `resizing`), with the size the last run used; taken, so the caller
   /// re-adds the ones still in flight through `keep_resizing`.
-  pub(crate) fn take_resizing(&mut self) -> HashMap<u64, Option<Size>> {
+  pub(crate) fn take_resizing(&mut self) -> super::NodeMap<Option<Size>> {
     std::mem::take(&mut self.resizing)
   }
 

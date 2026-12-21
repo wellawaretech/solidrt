@@ -23,6 +23,8 @@ thread_local! {
   static CACHE_HITS: Cell<u32> = const { Cell::new(0) };
   static DRAWS: Cell<u32> = const { Cell::new(0) };
   static TEXT_RASTERS: Cell<u32> = const { Cell::new(0) };
+  static LINES_BROKEN: Cell<u32> = const { Cell::new(0) };
+  static GLYPHS_PLACED: Cell<u32> = const { Cell::new(0) };
   static CLIPS: Cell<u32> = const { Cell::new(0) };
   static ROUNDED_CLIPS: Cell<u32> = const { Cell::new(0) };
   static SAVE_LAYERS: Cell<u32> = const { Cell::new(0) };
@@ -39,6 +41,10 @@ pub struct LayoutCounters {
   pub word_shapes: u32,
   /// Words answered from the shared word cache (see rendertree/text/words.rs).
   pub word_hits: u32,
+  /// Lines the text line breaker closed (text/layout.rs): what breaking
+  /// cost. An append to a long text breaks its last paragraph again, not
+  /// every line; a new width or a full prepare breaks every line.
+  pub lines_broken: u32,
   /// Taffy layout caches cleared by property writes (invalidate_cache walks;
   /// how much of the tree a write burst dirtied).
   pub dirtied: u32,
@@ -63,6 +69,10 @@ pub struct LayoutCounters {
   /// and is counted).
   pub draws: u32,
   pub text_rasters: u32,
+  /// Glyphs whose quads the paint walk made (Text::record_glyphs): a text
+  /// whose record is current makes none, an append makes those of the
+  /// blocks of lines it changed, a remade record those of every line.
+  pub glyphs_placed: u32,
   pub clips: u32,
   pub rounded_clips: u32,
   pub save_layers: u32,
@@ -107,6 +117,16 @@ pub fn note_text_raster_made() {
   TEXT_RASTERS.with(|c| c.set(c.get() + 1));
 }
 
+/// One line closed by the text line breaker.
+pub fn note_line_broken() {
+  LINES_BROKEN.with(|c| c.set(c.get() + 1));
+}
+
+/// `count` glyphs whose quads a text's record made.
+pub fn note_glyphs_placed(count: u32) {
+  GLYPHS_PLACED.with(|c| c.set(c.get() + count));
+}
+
 /// One clip op; `rounded` for a rounded-rect or oval clip.
 pub fn note_clip(rounded: bool) {
   CLIPS.with(|c| c.set(c.get() + 1));
@@ -139,11 +159,13 @@ pub fn take() -> LayoutCounters {
     measure_calls: MEASURE_CALLS.with(|c| c.replace(0)),
     word_shapes: WORD_SHAPES.with(|c| c.replace(0)),
     word_hits: WORD_HITS.with(|c| c.replace(0)),
+    lines_broken: LINES_BROKEN.with(|c| c.replace(0)),
     dirtied: DIRTIED.with(|c| c.replace(0)),
     cache_gets: CACHE_GETS.with(|c| c.replace(0)),
     cache_hits: CACHE_HITS.with(|c| c.replace(0)),
     draws: DRAWS.with(|c| c.replace(0)),
     text_rasters: TEXT_RASTERS.with(|c| c.replace(0)),
+    glyphs_placed: GLYPHS_PLACED.with(|c| c.replace(0)),
     clips: CLIPS.with(|c| c.replace(0)),
     rounded_clips: ROUNDED_CLIPS.with(|c| c.replace(0)),
     save_layers: SAVE_LAYERS.with(|c| c.replace(0)),

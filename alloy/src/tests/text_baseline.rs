@@ -13,7 +13,7 @@
 //
 // and read the diff: every changed line is a word or a paragraph whose
 // layout moved.
-use crate::rendertree::text::layout::{self, Align, LineCursor, LineExtent, Run, Wrap};
+use crate::rendertree::text::layout::{self, Align, LineCursor, LineExtent, Run, Wrap, BALANCE_MAX_LINES};
 use crate::rendertree::text::{prepare_units, Fallback, PreparedUnit, RunStyle};
 use crate::rendertree::text::{FontStyle, FontWeight};
 use crate::rendertree::{FontPayload, PaintState, PlatformContext};
@@ -85,7 +85,7 @@ fn runs_of(units: &[PreparedUnit]) -> Vec<Run> {
 // The index of the first unit on each line when `units` wrap at `width`.
 fn breaks(units: &[PreparedUnit], width: f32) -> Vec<usize> {
   let extent = move |_: LineCursor| vec![LineExtent::full(width)];
-  let layout = layout::layout_wrap(&runs_of(units), &extent, Align::Left, 0, None, Wrap::Wrap);
+  let layout = layout::layout_wrap(&runs_of(units), &extent, Align::Left, 0, None, Wrap::Wrap, Some(BALANCE_MAX_LINES));
   layout.lines.iter().map(|l| l.first).collect()
 }
 

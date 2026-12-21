@@ -12,9 +12,10 @@ use crate::renderer::walk::{
 };
 use crate::renderer::{report, rescale_composite, test_texture};
 use crate::{BlendMode, Matrix, Paint, PathBuilder, Point, Rect, RoundingRadii, Size, TextureSampling};
-use crate::{ClipOperation, Color, CoveragePolicy, DisplayList, DisplayListBuilder, FillType, GlyphQuad, ISize};
+use crate::{
+  ClipOperation, Color, CoveragePolicy, DisplayList, DisplayListBuilder, FillType, GlyphQuad, GlyphRun, ISize,
+};
 use euclid::default::{Box2D, Point2D};
-use std::sync::Arc;
 
 // How far a walked value may sit from the expected one: float noise.
 const EPS: f32 = 1e-5;
@@ -204,11 +205,10 @@ fn a_layer_over_disjoint_rects_folds_its_alpha() {
 #[test]
 fn a_glyph_run_folds_into_its_straight_alpha() {
   let atlas = test_texture(ATLAS_NAME, ISize::new(ATLAS_SIDE, ATLAS_SIDE));
-  let quads: Arc<[GlyphQuad]> = vec![
+  let quads = GlyphRun::new(vec![
     GlyphQuad { dst: [10.0, 10.0, 8.0, 10.0], src: [0.0, 0.0, 8.0, 10.0] },
     GlyphQuad { dst: [20.0, 10.0, 8.0, 10.0], src: [8.0, 0.0, 8.0, 10.0] },
-  ]
-  .into();
+  ]);
   let white = [1.0, 1.0, 1.0, 1.0];
   let mut b = DisplayListBuilder::new(None);
   b.save_layer(&Rect::zero(), Some(&paint(HALF)));
@@ -446,7 +446,7 @@ fn no_instance_joins_across_a_layer_marker() {
   // the end marker, which takes no fill, though the fill meets none of the
   // run's glyphs.
   let atlas = test_texture(ATLAS_NAME, ISize::new(ATLAS_SIDE, ATLAS_SIDE));
-  let quads: Arc<[GlyphQuad]> = vec![GlyphQuad { dst: [50.0, 50.0, 8.0, 10.0], src: [0.0, 0.0, 8.0, 10.0] }].into();
+  let quads = GlyphRun::new(vec![GlyphQuad { dst: [50.0, 50.0, 8.0, 10.0], src: [0.0, 0.0, 8.0, 10.0] }]);
   let mut b = DisplayListBuilder::new(None);
   b.save_layer(&Rect::zero(), Some(&paint(HALF)));
   overlapping(&mut b);

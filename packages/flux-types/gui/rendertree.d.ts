@@ -125,6 +125,14 @@ declare module "flux:rendertree" {
   export interface BreakLinesOptions {
     /** How lines are chosen beyond greedy fitting, as a `<text>`'s `textWrap`; default "wrap". */
     textWrap?: "wrap" | "balance" | "pretty"
+    /**
+     * The most lines "balance" balances at, as a `<text>`'s
+     * `balanceMaxLines`: a positive integer, Infinity for no limit, null or
+     * absent for the default 6. Past it the lines are the greedy ones, so
+     * a result with more lines than the limit was not balanced. Any other
+     * value throws a TypeError.
+     */
+    balanceMaxLines?: number | null
   }
 
   /** Create the window root node with the given id. */
@@ -271,8 +279,9 @@ declare module "flux:rendertree" {
    * break lands where a `<text>` of the same words would (greedy: units go
    * on while their ink fits; a hard break ends a line; a unit wider than
    * `width` goes on a line of its own and overflows), and `textWrap`
-   * balances or rescues a lone last word as a `<text>` does. `width` is in
-   * the prepared text's pixels, Infinity for hard breaks only; throws on a
+   * balances (up to `balanceMaxLines` lines) or rescues a lone last word
+   * as a `<text>` does. `width` is in the prepared text's pixels, Infinity
+   * for hard breaks only; throws on a
    * negative or NaN width or on columns that disagree with `length`.
    * Any PreparedText-shaped columns break, not only prepareText's own.
    */

@@ -1,13 +1,15 @@
 //! Validates offscreen display-list rasterization (stage 1 of snapshot
 //! repaint boundaries): renders shapes, including a clip, into a 256x256
 //! texture via Context::render_display_list_to_texture, reads the pixels back
-//! and asserts colors, saves /tmp/offscreen_raster.png, then composites the
+//! and asserts colors, saves them when asked (`-- --save <dir>`), then composites the
 //! adopted texture into window frames for STRESS_FRAMES frames while
 //! re-rasterizing it every RERASTER_EVERY frames, each re-raster read back
 //! and asserted (the UI -> render thread visibility of the offscreen
 //! contents under load).
 //!
 //! Run: cargo test -p alloy --test offscreen_raster
+
+mod common;
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
@@ -104,8 +106,7 @@ fn main() {
     expect_color(&pixels, 240, 92, (255, 255, 0, 255), "concave L path horizontal arm");
     expect_color(&pixels, 240, 40, (0, 0, 0, 0), "concave L path notch stays empty");
 
-    image::save_buffer("/tmp/offscreen_raster.png", &pixels, TEX_W, TEX_H, image::ColorType::Rgba8).expect("save png");
-    println!("saved /tmp/offscreen_raster.png");
+    common::save_png("offscreen_raster", &pixels, TEX_W, TEX_H);
 
     // Stress the production condition: the render thread continuously draws
     // frames while the UI thread re-rasterizes snapshots on the shared GL

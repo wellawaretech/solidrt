@@ -32,6 +32,8 @@
 //!
 //! Run: cargo test -p alloy --test path_mesh
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
   ClipOperation, Color, ColorSource, DisplayList, DisplayListBuilder, DrawStyle, FillType, ISize, Matrix, Paint, Path,
@@ -137,10 +139,9 @@ fn close(a: [u8; 4], b: [u8; 4]) -> bool {
   a.iter().zip(b.iter()).all(|(a, b)| (*a as f32 - *b as f32).abs() <= TOLERANCE)
 }
 
+// A case's picture, written only when the run asks (`-- --save <dir>`).
 fn save(name: &str, pixels: &[u8]) {
-  let path = format!("/tmp/path_mesh_{name}.png");
-  image::save_buffer(&path, pixels, SIZE, SIZE, image::ColorType::Rgba8).expect("save png");
-  println!("saved {path}");
+  common::save_png(&format!("path_mesh_{name}"), pixels, SIZE, SIZE);
 }
 
 fn list(build: impl FnOnce(&mut DisplayListBuilder)) -> DisplayList {

@@ -1,9 +1,9 @@
 use crate::color::{color_to_oklab, oklab_to_color};
 use crate::motion::{scaled_step, spring_step, TrackStart};
 use crate::renderer::{Color, Point, Rect, Size};
+use crate::rendertree::tree::NodeMap;
 use crate::rendertree::{Damage, Element, ElementKind, OriginCoord, ShadowState};
 use std::cell::Cell;
-use std::collections::HashMap;
 
 pub use crate::motion::{Curve, TransitionSpec};
 
@@ -495,7 +495,7 @@ impl Transitions {
   /// script work governs from that frame's stamp on (the spatial arena,
   /// which advances before the script work, does the same), and a resume
   /// never applies the frozen span at once.
-  pub fn rebase(&mut self, changed: &HashMap<u64, f64>) {
+  pub fn rebase(&mut self, changed: &NodeMap<f64>) {
     let now = self.now_ms;
     for t in &mut self.tracks {
       if let Some(&old) = changed.get(&t.node) {

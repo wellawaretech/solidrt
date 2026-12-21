@@ -36,15 +36,18 @@
 //! And through `Context::raster_counters`: a solid rect then a gradient
 //! rect draw in two draw calls, two gradient rects in one.
 //!
-//! Run: cargo test -p alloy --test transform_cases
+//! Run: cargo test -p alloy --test transform_cases (add `-- --save <dir>`
+//! to write each case's picture as a PNG into `<dir>`; a plain run writes
+//! nothing).
+
+mod common;
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
   Color, ColorSource, DisplayList, DisplayListBuilder, DrawStyle, FillType, ISize, Matrix, Paint, Path, PathBuilder,
   Point, Rect, RoundingRadii, Size, StrokeCap, Texture, TextureSampling, TileMode,
 };
-use alloy::{Context, CoveragePolicy, GlyphQuad, SamplerState, TextureFormat};
-use std::sync::Arc;
+use alloy::{Context, CoveragePolicy, GlyphQuad, GlyphRun, SamplerState, TextureFormat};
 
 // The target's edge in pixels.
 const SIZE: u32 = 256;
@@ -162,10 +165,9 @@ fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
   [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
 }
 
+// A case's picture, written only when the run asks (`-- --save <dir>`).
 fn save(name: &str, pixels: &[u8]) {
-  let path = format!("/tmp/transform_cases_{name}.png");
-  image::save_buffer(&path, pixels, SIZE, SIZE, image::ColorType::Rgba8).expect("save png");
-  println!("saved {path}");
+  common::save_png(&format!("transform_cases_{name}"), pixels, SIZE, SIZE);
 }
 
 fn list(build: impl FnOnce(&mut DisplayListBuilder)) -> DisplayList {
@@ -353,7 +355,7 @@ fn main() {
     let first = c - (GLYPH + GLYPH_GAP / 2.0);
     let second = c + GLYPH_GAP / 2.0;
     let top = c - GLYPH / 2.0;
-    let quads: Arc<[GlyphQuad]> = Arc::from([
+    let quads = GlyphRun::new(vec![
       GlyphQuad { dst: [first, top, GLYPH, GLYPH], src: [0.0, 0.0, side, side] },
       GlyphQuad { dst: [second, top, GLYPH, GLYPH], src: [0.0, 0.0, side, side] },
     ]);

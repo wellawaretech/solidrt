@@ -14,7 +14,7 @@ use crate::{
   FillType, ISize, ImageFilter, MaskFilter, Matrix, Paint, PathBuilder, Point, Rect, RoundingRadii, Size, StrokeCap,
   StrokeJoin, TextureSampling, TileMode,
 };
-use crate::{CoveragePolicy, GlyphQuad};
+use crate::{CoveragePolicy, GlyphQuad, GlyphRun};
 use std::sync::Arc;
 
 // How far a mapped coordinate may sit from the expected one: float noise.
@@ -100,7 +100,7 @@ fn every_recording_op_builds_a_list() {
   // A two-quad glyph run over a handle with no GL behind it.
   let atlas = test_texture(1, ISize::new(64, 64));
   let white = [1.0; 4];
-  let glyphs: Arc<[GlyphQuad]> = Arc::from(vec![
+  let glyphs = GlyphRun::new(vec![
     GlyphQuad { dst: [2.0, 3.0, 4.0, 5.0], src: [0.0, 0.0, 4.0, 5.0] },
     GlyphQuad { dst: [8.0, 1.0, 3.0, 6.0], src: [4.0, 0.0, 3.0, 6.0] },
   ]);

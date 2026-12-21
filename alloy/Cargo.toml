@@ -149,6 +149,11 @@ unicode-linebreak = "=0.1.5"
 unicode-segmentation = "=1.13.3"
 # Bounded LRU for the shared shaped-word cache (rendertree/text/words.rs).
 lru = "=0.19.2"
+# The hasher of the rendertree's node-id maps (tree/mod.rs NodeMap): one
+# multiply per lookup where SipHash costs several, on every style read,
+# cache lookup and box write of a layout pass. Node ids are the app's own
+# counters, not outside input, so SipHash's flooding resistance buys nothing.
+rustc-hash = "=2.1.3"
 # The glyph engine (rendertree/text/glyphs): harfrust shapes a run (the
 # HarfBuzz team's Rust port; rustybuzz was archived in its favour), skrifa
 # (fontations, the parser harfrust reads with) scales glyph outlines,

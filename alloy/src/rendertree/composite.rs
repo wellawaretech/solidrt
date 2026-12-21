@@ -37,7 +37,7 @@ pub fn layout_phase(tree: &mut RenderTree, platform: &PlatformContext, alloy: &c
     alloy,
     hidden_depth: 0,
     animated: false,
-    paint_cleared: std::collections::HashMap::new(),
+    paint_cleared: crate::rendertree::tree::NodeMap::default(),
   };
   taffy::compute_root_layout(&mut layout_ctx, NodeId::from(root_id), available_space);
   // Declaring nodes the pass moved or resized slide from the box they were

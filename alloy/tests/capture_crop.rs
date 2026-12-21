@@ -4,11 +4,13 @@
 //! (Historically this also exercised the crop of a 64px tile round-up in the
 //! render-target allocation; storage is exact-size now, and this example
 //! guards that the readback still reads exactly the content extent.) Saves
-//! /tmp/capture_crop.png, then re-uploads the pixels (the compose-a-texture
+//! the capture when asked (`-- --save <dir>`), then re-uploads the pixels (the compose-a-texture
 //! path the capture API no longer does for you) and reads the upload back
 //! unchanged.
 //!
 //! Run: cargo test -p alloy --test capture_crop
+
+mod common;
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayList, DisplayListBuilder, ISize, Paint, Point, Rect, Size};
@@ -76,8 +78,8 @@ fn main() {
     // read the full 100px width rather than a padding-shifted region.
     expect_color(&pixels, 99, 60, (255, 255, 0, 255), "far-right column is content, not padding");
 
-    image::save_buffer("/tmp/capture_crop.png", &pixels, TEX_W, TEX_H, image::ColorType::Rgba8).expect("save png");
-    println!("saved /tmp/capture_crop.png; all corners + crop verified");
+    common::save_png("capture_crop", &pixels, TEX_W, TEX_H);
+    println!("all corners + crop verified");
 
     // Re-upload the captured pixels: they are directly usable as texture
     // content, and read back unchanged.

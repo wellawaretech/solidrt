@@ -9,7 +9,7 @@
 // the texture a run samples), and which runs a text recorded by reference
 // from its record (anvil's `DisplayList::glyph_runs`). The pixels are
 // alloy/tests/glyph_run.rs.
-use crate::gpu::GlyphQuad;
+use crate::gpu::{GlyphQuad, GlyphRun};
 use crate::raster::RasterCmd;
 use crate::renderer::anvil::ramps::RampTable;
 use crate::renderer::anvil::walk::{walk, KIND_GLYPH};
@@ -18,10 +18,12 @@ use crate::renderer::prelude::*;
 use crate::renderer::{test_texture, DisplayList, DisplayListBuilder, ISize, Rect, Size};
 use crate::rendertree::composite::{apply_content_changes, paint_phase, PaintStats};
 use crate::rendertree::text::glyphs::FaceQuery;
+use crate::rendertree::text::GLYPH_BLOCK_LINES;
 use crate::rendertree::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
+use taffy::style::Overflow;
 
 const ROOT: u64 = 1;
 const HOLDER: u64 = 2;
@@ -631,3 +633,534 @@ fn a_stretched_run_places_its_quads_in_proportion_anywhere() {
     assert!((ratio - PARENT_SCALE).abs() < SCALE_SLACK, "{scaled:?} over {base_device:?}: {ratio}");
   }
 }
+
+// The glyph record in blocks of lines (Text::record_glyphs, TextRaster): a
+// long text keeps the blocks before an append and makes the rest, and a
+// frame draws the blocks near the screen.
+
+const SCROLLER: u64 = 20;
+const COLUMN: u64 = 21;
+const LONG: u64 = 22;
+// A second text in the column: a fresh one of the long text's content.
+const FRESH: u64 = 23;
+// The long text's paragraphs and the words in each, and its width.
+const LONG_PARAGRAPHS: usize = 40;
+const LONG_WORDS: usize = 8;
+const LONG_WIDTH: f32 = 360.0;
+// Frames a new display scale takes to rest and be rastered at: past the
+// raster policy's rest looks (text::SCALE_REST_LOOKS).
+const SCALE_REST_FRAMES: u32 = 6;
+// The scroll step of the cull sweep, logical px.
+const SWEEP_STEP: f32 = 150.0;
+
+fn long_content() -> String {
+  let words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
+  (0..LONG_PARAGRAPHS)
+    .map(|p| (0..LONG_WORDS).map(|w| words[(p + w) % words.len()]).collect::<Vec<_>>().join(" "))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+// root(1) > scroller(20, clips, a Recording boundary when `recording`) >
+// column(21) > long(22, LONG_WIDTH wide)
+fn long_stage(recording: bool) -> Stage {
+  let mut tree = RenderTree::new();
+  tree.create_node(ROOT, View::default().with_layout());
+  let mut scroller = View::default().with_layout();
+  if recording {
+    scroller.repaint_boundary = BoundaryMode::Recording;
+  }
+  tree.create_node(SCROLLER, scroller);
+  tree.create_node(COLUMN, View::default().with_layout());
+  tree.create_node(LONG, label(&long_content()).with_layout());
+  tree.insert_node(ROOT, SCROLLER, None).expect("insert");
+  tree.insert_node(SCROLLER, COLUMN, None).expect("insert");
+  tree.insert_node(COLUMN, LONG, None).expect("insert");
+  tree.root = Some(ROOT);
+  size(&mut tree, ROOT, WINDOW_W, WINDOW_H);
+  size(&mut tree, SCROLLER, WINDOW_W, WINDOW_H);
+  let scroller = tree.node_mut(SCROLLER).style_mut().expect("laid-out node");
+  scroller.overflow.x = Overflow::Hidden;
+  scroller.overflow.y = Overflow::Hidden;
+  tree.node_mut(COLUMN).style_mut().expect("laid-out node").flex_shrink = 0.0;
+  tree.node_mut(LONG).style_mut().expect("laid-out node").size.width = length(LONG_WIDTH);
+  let mut stage = Stage::new();
+  stage.tree = tree;
+  stage
+}
+
+impl Stage {
+  fn set_text(&mut self, id: u64, content: String) {
+    self.tree.edit(id, |el| match &mut el.kind {
+      ElementKind::Text(text) => {
+        text.set_plain_text(content);
+        Damage::Layout
+      }
+      _ => panic!("node {id} is a text"),
+    });
+  }
+
+  fn scroll_to(&mut self, y: f32) {
+    self.tree.edit(SCROLLER, |el| match &mut el.kind {
+      ElementKind::View(view) => view.set_scroll_y(Some(y)),
+      _ => panic!("the scroller is a view"),
+    });
+  }
+
+  // A fresh text of `content` beside the long one, built in the same
+  // frames, against the same atlas.
+  fn add_fresh(&mut self, content: &str) {
+    self.tree.create_node(FRESH, label(content).with_layout());
+    self.tree.insert_node(COLUMN, FRESH, None).expect("insert");
+    self.tree.node_mut(FRESH).style_mut().expect("laid-out node").size.width = length(LONG_WIDTH);
+  }
+
+  fn blocks(&self, id: u64) -> Vec<Vec<GlyphRun>> {
+    self.text(id).record_blocks()
+  }
+}
+
+fn quads_of(blocks: &[Vec<GlyphRun>]) -> Vec<Vec<Vec<GlyphQuad>>> {
+  blocks.iter().map(|b| b.iter().map(|r| r.quads().to_vec()).collect()).collect()
+}
+
+fn glyphs_placed() -> u32 {
+  crate::rendertree::counters::take().glyphs_placed
+}
+
+// A text of several blocks records one run per paint per block (inside a
+// recording, every block), a block a line range of GLYPH_BLOCK_LINES.
+#[test]
+fn a_long_text_records_a_run_per_block() {
+  let mut stage = long_stage(true);
+  let dl = stage.rest();
+  let blocks = stage.blocks(LONG);
+  assert!(blocks.len() >= 4, "a long text: {} blocks", blocks.len());
+  assert!(blocks.iter().all(|b| b.len() == 1), "one paint, one run a block");
+  assert_eq!(runs(&dl).len(), blocks.len(), "every block recorded inside the recording");
+}
+
+// An append keeps the blocks before the first line broken again, by
+// reference, makes the rest, and ends equal to a fresh text of the content.
+#[test]
+fn an_append_makes_the_changed_blocks_only() {
+  let mut stage = long_stage(true);
+  stage.rest();
+  let before = stage.blocks(LONG);
+  let mut content = long_content();
+  content.push_str(" iota kappa");
+  stage.set_text(LONG, content.clone());
+  glyphs_placed();
+  stage.frame();
+  let placed = glyphs_placed();
+  let after = stage.blocks(LONG);
+  let changed = after.len() - 1;
+  for i in 0..changed.min(before.len() - 1) {
+    assert!(before[i].iter().zip(&after[i]).all(|(a, b)| a.same(b)), "block {i} was remade");
+  }
+  let tail: usize = after[changed - 1..].iter().flatten().map(|r| r.quads().len()).sum();
+  assert!(placed > 0 && placed as usize <= tail, "placed {placed} glyphs, the last two blocks hold {tail}");
+  stage.add_fresh(&content);
+  stage.rest();
+  assert_eq!(quads_of(&stage.blocks(LONG)), quads_of(&stage.blocks(FRESH)), "the appended record is a fresh one");
+}
+
+// The cull: the frame records the blocks that meet the window only, a
+// sweep of scroll offsets records every block between them, and a frame
+// at rest records the same runs by reference. Inside a recording every
+// block is recorded, and anvil's walk keeps the instances in the clip.
+#[test]
+fn a_frame_draws_the_blocks_near_the_screen() {
+  let mut stage = long_stage(false);
+  let first = stage.rest();
+  let blocks = stage.blocks(LONG);
+  let drawn = runs(&first);
+  assert!(!drawn.is_empty() && drawn.len() < blocks.len(), "{} of {} blocks drawn", drawn.len(), blocks.len());
+  let (again, _) = stage.frame();
+  assert!(same_runs(&drawn, &runs(&again)), "a frame at rest records the same runs");
+  let height = stage.tree.node(LONG).layout_data().size().height;
+  let mut seen: Vec<Arc<[GlyphQuad]>> = Vec::new();
+  let mut y = 0.0;
+  while y < height {
+    stage.scroll_to(y);
+    let (dl, _) = stage.frame();
+    for run in runs(&dl) {
+      if !seen.iter().any(|s| Arc::ptr_eq(s, &run)) {
+        seen.push(run);
+      }
+    }
+    y += SWEEP_STEP;
+  }
+  assert_eq!(seen.len(), blocks.len(), "the sweep drew every block");
+  // Inside a recording every block is recorded; the walk keeps only the
+  // glyphs in the window's clip.
+  let mut recorded = long_stage(true);
+  let dl = recorded.rest();
+  assert_eq!(runs(&dl).len(), recorded.blocks(LONG).len());
+  let size = ISize::new((WINDOW_W * HIDPI) as i64, (WINDOW_H * HIDPI) as i64);
+  let walked = walk(&dl, size, &mut RampTable::new());
+  let glyphs = walked.instances.iter().filter(|i| i.offset_kind_stroke[2] == KIND_GLYPH).count();
+  let all: usize = recorded.blocks(LONG).iter().flatten().map(|r| r.quads().len()).sum();
+  assert!(glyphs > 0 && glyphs < all / 2, "{glyphs} of {all} glyphs walked");
+}
+
+// A record kept on an append takes what else changed with it: a paint
+// first used in the appended lines, a color change in the same frame, and
+// a gradient (one shared gradient, the kept quads).
+#[test]
+fn an_append_with_paint_changes_keeps_the_blocks() {
+  let mut stage = long_stage(true);
+  stage.rest();
+  let before = stage.blocks(LONG);
+  let red = crate::renderer::Color::new_srgba(1.0, 0.0, 0.0, 1.0);
+  let mut content = long_content();
+  content.push_str(" iota");
+  stage.set_text(LONG, content.clone());
+  stage.tree.edit(LONG, |el| el.kind.paint_mut().expect("a text paints").set_color(Some(red)));
+  let (dl, _) = stage.frame();
+  let after = stage.blocks(LONG);
+  assert!(before[0][0].same(&after[0][0]), "a recolor and an append keep the first block");
+  assert!(run_colors(&dl).iter().all(|c| *c == [1.0, 0.0, 0.0, 1.0]), "every block takes the new color");
+
+  // A second paint, first used in the appended lines: a span.
+  let mut stage = long_stage(true);
+  stage.tree.create_node(30, Span { text: long_content(), ..Default::default() }.no_layout());
+  let mut blue = Span { text: String::new(), ..Default::default() };
+  blue.overrides.paint =
+    Some(PaintState { color: crate::renderer::Color::new_srgba(0.0, 0.0, 1.0, 1.0), ..PaintState::default() });
+  stage.tree.create_node(31, blue.no_layout());
+  stage.tree.edit(LONG, |el| match &mut el.kind {
+    ElementKind::Text(text) => {
+      text.set_plain_text(String::new());
+      Damage::Layout
+    }
+    _ => panic!("a text"),
+  });
+  stage.tree.insert_node(LONG, 30, None).expect("insert");
+  stage.tree.insert_node(LONG, 31, None).expect("insert");
+  stage.rest();
+  let before = stage.blocks(LONG);
+  stage.tree.edit(31, |el| match &mut el.kind {
+    ElementKind::Span(s) => s.set_text(" blue words at the end".into()),
+    _ => panic!("a span"),
+  });
+  stage.frame();
+  let after = stage.blocks(LONG);
+  assert!(before[0][0].same(&after[0][0]), "the first block kept");
+  assert_eq!(after.last().expect("blocks").len(), 2, "the last block holds both paints");
+
+  // A gradient text: one gradient shared by every block, the kept quads.
+  let mut stage = long_stage(true);
+  let stops = vec![
+    GradientStop { offset: 0.0, color: crate::renderer::Color::new_srgba(1.0, 0.0, 0.0, 1.0) },
+    GradientStop { offset: 1.0, color: crate::renderer::Color::new_srgba(0.0, 0.0, 1.0, 1.0) },
+  ];
+  let gradient =
+    Gradient::linear_box(crate::renderer::Point::new(0.0, 0.0), crate::renderer::Point::new(0.0, 1.0), stops);
+  stage.tree.edit(LONG, |el| el.kind.paint_mut().expect("a text paints").set_gradient(gradient));
+  stage.rest();
+  let before = stage.blocks(LONG);
+  stage.set_text(LONG, format!("{}\nmore words\nand more", long_content()));
+  stage.frame();
+  let after = stage.blocks(LONG);
+  assert!(before[0][0].same(&after[0][0]), "a gradient text keeps its first block's quads");
+  let gradients = stage.text(LONG).record_gradients();
+  assert_eq!(gradients.len(), after.len());
+  assert!(gradients.iter().all(|g| Arc::ptr_eq(g, &gradients[0])), "one gradient, shared by every block");
+}
+
+// What else the record was made for changes with the append: the record is
+// remade whole, and equal to a fresh one.
+#[test]
+fn an_append_with_a_new_scale_or_rendering_remakes_the_record() {
+  type Change = fn(&mut Stage);
+  let changes: [(&str, Change); 3] = [
+    ("scale", |stage| stage.platform.set_display_scale(HIDPI + 1.0)),
+    ("rendering", |stage| {
+      let mut rendering = stage.platform.text_rendering();
+      rendering.coverage.gamma += 0.1;
+      stage.platform.set_text_rendering(rendering);
+    }),
+    ("font reset", |stage| {
+      stage.platform.reset_fonts(vec![FontPayload {
+        alias: Some("sans".to_string()),
+        bytes: std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/NotoSans.ttf")),
+      }])
+    }),
+  ];
+  for (what, change) in changes {
+    let mut stage = long_stage(true);
+    stage.rest();
+    let before = stage.blocks(LONG);
+    change(&mut stage);
+    let content = format!("{} iota", long_content());
+    stage.set_text(LONG, content.clone());
+    glyphs_placed();
+    // A new scale is taken once it rests (the raster scale policy): the
+    // frames up to it.
+    for _ in 0..SCALE_REST_FRAMES {
+      stage.frame();
+    }
+    stage.rest();
+    let placed = glyphs_placed();
+    let after = stage.blocks(LONG);
+    assert!(!before[0][0].same(&after[0][0]), "{what}: the first block was kept");
+    let all: usize = after.iter().flatten().map(|r| r.quads().len()).sum();
+    assert!(placed as usize >= all, "{what}: placed {placed} of the text's {all}");
+    stage.add_fresh(&content);
+    stage.rest();
+    assert_eq!(quads_of(&stage.blocks(LONG)), quads_of(&stage.blocks(FRESH)), "{what}");
+  }
+}
+
+// An underlined long text draws the underlines of the lines in view, not
+// every line's.
+#[test]
+fn an_underlined_long_text_draws_the_underlines_in_view() {
+  let mut stage = long_stage(false);
+  underline(&mut stage, None);
+  let dl = stage.rest();
+  let lines = rect_draws(&dl);
+  let total = stage.blocks(LONG).len() * GLYPH_BLOCK_LINES;
+  assert!(lines > 0 && lines < total / 2, "{lines} underlines of a text of about {total} lines");
+}
+
+fn underline(stage: &mut Stage, offset: Option<f32>) {
+  stage.tree.edit(LONG, |el| match &mut el.kind {
+    ElementKind::Text(text) => {
+      text.set_underline_offset(offset);
+      text.set_underline(Some(true))
+    }
+    _ => panic!("a text"),
+  });
+}
+
+// Paragraphs whose last lines have no descender, so an underline reaches
+// below the glyphs' ink, and below a block's.
+const CAPITALS_PARAGRAPHS: usize = 80;
+// The scroll step of the cull-edge sweep: half a logical pixel, a device
+// pixel at HIDPI.
+const HALF_PIXEL: f32 = 0.5;
+// The underline offset below the baseline of the second sweep: far below
+// the ink.
+const LOW_UNDERLINE: f32 = 6.0;
+
+// What a frame shows of the text in device pixels: its glyph instances
+// that reach the window (snapped to a sixteenth of a pixel) and the
+// underline rects that do, both sorted.
+fn shown(dl: &DisplayList) -> (Vec<[i64; 4]>, Vec<[i64; 4]>) {
+  const SUBPIXELS: f32 = 16.0;
+  let size = ISize::new((WINDOW_W * HIDPI) as i64, (WINDOW_H * HIDPI) as i64);
+  let window = Rect::new(crate::renderer::Point::zero(), Size::new(WINDOW_W * HIDPI, WINDOW_H * HIDPI));
+  let snap = |r: Rect| [r.origin.x, r.origin.y, r.size.width, r.size.height].map(|v| (v * SUBPIXELS).round() as i64);
+  let walked = walk(dl, size, &mut RampTable::new());
+  let mut glyphs: Vec<[i64; 4]> = walked
+    .instances
+    .iter()
+    .filter(|i| i.offset_kind_stroke[2] == KIND_GLYPH)
+    .map(|i| {
+      let x = i.rect[0] * i.linear[0] + i.offset_kind_stroke[0];
+      let y = i.rect[1] * i.linear[3] + i.offset_kind_stroke[1];
+      Rect::new(crate::renderer::Point::new(x, y), Size::new(i.rect[2], i.rect[3]))
+    })
+    .filter(|r| r.intersects(&window))
+    .map(snap)
+    .collect();
+  let mut underlines: Vec<[i64; 4]> = placed(dl.ops())
+    .iter()
+    .filter(|p| matches!(p.op, Op::DrawRect { .. }))
+    .filter_map(|p| p.device_rect())
+    .filter(|r| r.intersects(&window))
+    .map(snap)
+    .collect();
+  glyphs.sort_unstable();
+  underlines.sort_unstable();
+  (glyphs, underlines)
+}
+
+// A culled record draws what a whole record draws, glyphs and underlines,
+// at every half pixel of scroll where a block crosses the window's top or
+// bottom edge: an underline below a block's ink, by the font's metrics or
+// by an offset, is drawn while it can be seen.
+#[test]
+fn a_culled_record_draws_what_a_whole_record_draws_at_the_cull_edge() {
+  let content = vec!["AAAA BBBB"; CAPITALS_PARAGRAPHS].join("\n");
+  for offset in [None, Some(LOW_UNDERLINE)] {
+    let make = |recording: bool| {
+      let mut stage = long_stage(recording);
+      stage.set_text(LONG, content.clone());
+      underline(&mut stage, offset);
+      stage.rest();
+      stage
+    };
+    let (mut culled, mut whole) = (make(false), make(true));
+    let height = culled.tree.node(LONG).layout_data().size().height;
+    let line = height / CAPITALS_PARAGRAPHS as f32;
+    let boundary = line * GLYPH_BLOCK_LINES as f32;
+    // The second block's top at the window's top, then at its bottom: a
+    // few lines either side, a half pixel at a time.
+    let mut compared = 0;
+    for edge in [boundary, boundary - WINDOW_H] {
+      let mut y = edge - 2.0 * line;
+      while y < edge + line {
+        culled.scroll_to(y);
+        whole.scroll_to(y);
+        let (a, _) = culled.frame();
+        let (b, _) = whole.frame();
+        let (got, want) = (shown(&a), shown(&b));
+        assert!(!want.1.is_empty(), "underlines in view at {y}");
+        assert_eq!(got, want, "offset {offset:?}, scrolled {y}");
+        compared += 1;
+        y += HALF_PIXEL;
+      }
+    }
+    assert!(compared > 0);
+  }
+}
+
+// A text that loses its lines draws none of its old blocks, and one that
+// shrinks keeps the blocks before the change.
+#[test]
+fn a_text_that_shrinks_draws_its_new_lines_only() {
+  let mut stage = long_stage(true);
+  stage.rest();
+  let before = stage.blocks(LONG);
+  let half = long_content().split('\n').take(LONG_PARAGRAPHS / 2).collect::<Vec<_>>().join("\n");
+  stage.set_text(LONG, half.clone());
+  stage.frame();
+  let after = stage.blocks(LONG);
+  assert!(after.len() < before.len(), "{} blocks after {}", after.len(), before.len());
+  assert!(before[0][0].same(&after[0][0]), "the first block kept");
+  stage.add_fresh(&half);
+  stage.rest();
+  assert_eq!(quads_of(&stage.blocks(LONG)), quads_of(&stage.blocks(FRESH)));
+  stage.set_text(LONG, String::new());
+  let (dl, _) = stage.frame();
+  assert_eq!(runs(&dl).len(), stage.blocks(FRESH).len(), "only the fresh text draws");
+}
+
+// The record a text of `content` made fresh beside the long one, in the
+// same frames, against the long one's: equal quads, block by block.
+fn assert_record_is_fresh(stage: &mut Stage, content: &str, what: &str) {
+  if stage.tree.try_node(FRESH).is_some() {
+    stage.tree.delete_node(COLUMN, FRESH).expect("delete the fresh text");
+  }
+  stage.add_fresh(content);
+  stage.rest();
+  assert_eq!(quads_of(&stage.blocks(LONG)), quads_of(&stage.blocks(FRESH)), "{what}");
+}
+
+// A unit too wide for its line, re-split at graphemes, splits only its own
+// pieces: the record equals a fresh text's with it and after it went, and
+// once it went the layout holds no pieces of its own.
+#[test]
+fn a_split_unit_joins_nothing_beside_it() {
+  let mut stage = long_stage(true);
+  stage.rest();
+  let wide = "w".repeat(WIDE_UNIT_CHARS);
+  let with = format!("{} {wide} end", long_content());
+  stage.set_text(LONG, with.clone());
+  stage.frame();
+  assert!(stage.text(LONG).layout_view(&stage.platform, LONG_WIDTH).own.is_some(), "the wide unit was split");
+  assert_record_is_fresh(&mut stage, &with, "with the wide unit");
+  let without = format!("{} a shorter end of the paragraph now", long_content());
+  stage.set_text(LONG, without.clone());
+  stage.frame();
+  assert!(stage.text(LONG).layout_view(&stage.platform, LONG_WIDTH).own.is_none(), "the split pieces were dropped");
+  assert_record_is_fresh(&mut stage, &without, "after the wide unit went");
+}
+
+// The atlas moves while an append's glyphs are made (new glyphs grow it):
+// the kept blocks' placements are into the old texture, so every block is
+// made in that call, and the record is the one a remake gives.
+#[test]
+fn an_atlas_move_during_an_append_remakes_every_block() {
+  let mut stage = long_stage(true);
+  stage.rest();
+  let before = stage.blocks(LONG);
+  let generation = stage.platform.text_atlas_generation();
+  // Glyphs the atlas has not seen: Latin Extended-A, Greek and Cyrillic.
+  let unseen: String =
+    UNSEEN_GLYPHS.iter().flat_map(|r| r.clone()).filter_map(char::from_u32).flat_map(|c| [c, ' ']).collect();
+  let content = format!("{} {unseen}", long_content());
+  stage.set_text(LONG, content.clone());
+  glyphs_placed();
+  stage.frame();
+  let placed = glyphs_placed();
+  assert_ne!(stage.platform.text_atlas_generation(), generation, "the append grew the atlas");
+  let after = stage.blocks(LONG);
+  assert!(!before[0][0].same(&after[0][0]), "a kept block survived the move");
+  let all: usize = after.iter().flatten().map(|r| r.quads().len()).sum();
+  assert_eq!(placed as usize, all, "every glyph was placed again");
+  assert_record_is_fresh(&mut stage, &content, "after the move");
+}
+
+// Seeded edits of a long text (appends, paragraphs, deletions, insertions
+// in the middle and in the first paragraph): after each the record equals
+// a fresh text's.
+#[test]
+fn records_after_edits_equal_fresh_ones() {
+  let words = ["alpha", "beta", "gamma", "delta", "Mi", "fi", "AV", "To"];
+  for seed in 0..RECORD_SEEDS {
+    let mut rng = Lcg(seed);
+    let mut stage = long_stage(true);
+    stage.rest();
+    let mut content = long_content();
+    for step in 0..RECORD_STEPS {
+      let what = match rng.next() % 6 {
+        0..=2 => {
+          for _ in 0..1 + rng.next() % 6 {
+            content.push(' ');
+            content.push_str(words[rng.next() % words.len()]);
+          }
+          "append words"
+        }
+        3 => {
+          content.push_str("\nnew paragraph of words here");
+          "append a paragraph"
+        }
+        4 => {
+          let at = floor_char(&content, rng.next() % content.len());
+          content.insert_str(at, " mid ");
+          "insert in the middle"
+        }
+        _ => {
+          let cut = (1 + rng.next() % 200).min(content.len() - 1);
+          content.truncate(floor_char(&content, content.len() - cut));
+          "delete the tail"
+        }
+      };
+      stage.set_text(LONG, content.clone());
+      stage.frame();
+      assert_record_is_fresh(&mut stage, &content, &format!("seed {seed} step {step}: {what}"));
+    }
+  }
+}
+
+fn floor_char(s: &str, mut at: usize) -> usize {
+  while !s.is_char_boundary(at) {
+    at -= 1;
+  }
+  at
+}
+
+// The seeded edits' generator: a 64-bit LCG (Knuth's MMIX constants).
+struct Lcg(u64);
+
+impl Lcg {
+  fn next(&mut self) -> usize {
+    self.0 = self.0.wrapping_mul(LCG_MUL).wrapping_add(LCG_ADD);
+    (self.0 >> LCG_SHIFT) as usize
+  }
+}
+
+const LCG_MUL: u64 = 6_364_136_223_846_793_005;
+const LCG_ADD: u64 = 1_442_695_040_888_963_407;
+const LCG_SHIFT: u32 = 33;
+// Seeds and edits per seed of the record check.
+const RECORD_SEEDS: u64 = 12;
+const RECORD_STEPS: usize = 6;
+// A unit far wider than the long text's line.
+const WIDE_UNIT_CHARS: usize = 120;
+// Code points of glyphs no other test text draws.
+const UNSEEN_GLYPHS: [std::ops::Range<u32>; 3] = [0x100..0x17F, 0x391..0x3C9, 0x410..0x44F];

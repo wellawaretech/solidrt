@@ -60,7 +60,7 @@ pub use gpu::{
   TargetSpec, TextureBinding, Topology, UniformKind, UniformSlot, UniformTable, VertexAttr, WindowShader,
   CELL_BOX_FLOATS, COVERING_TRIANGLE_VERTICES, INDEX_NONE, MAX_BUFFERS, RUN_RAMP_SAMPLES,
 };
-pub use gpu::{CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, RAMP_WIDTH};
+pub use gpu::{CoverageMode, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, RAMP_WIDTH};
 pub use gpu::{GpuJobDone, GpuJobLanded, GpuJobMode};
 pub use gpu::{PxRect, DAMAGE_EDGE_PX};
 pub use input::InputState;

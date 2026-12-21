@@ -11,7 +11,7 @@ use crate::TileMode;
 use crate::{
   BlendMode, ClipOperation, Color, ColorMatrix, Matrix, Point, Rect, ShaderParam, StrokeCap, TextureSampling,
 };
-use crate::{CoveragePolicy, GlyphQuad, RampGradient};
+use crate::{CoveragePolicy, GlyphRun, RampGradient};
 use euclid::default::Transform2D;
 use std::sync::{Arc, OnceLock};
 
@@ -189,14 +189,13 @@ pub(super) enum Op {
     blend: BlendMode,
     matrix: Option<ColorMatrix>,
   },
-  /// A glyph run: `quads` over `atlas`, whose red channel is coverage,
-  /// under `policy`, colored by `color` or along `gradient`. `bounds` is the
-  /// quads' union in the op's space, so the walk rejects a whole run that
-  /// falls outside the clip before it looks at a glyph.
+  /// A glyph run: its quads over `atlas`, whose red channel is coverage,
+  /// under `policy`, colored by `color` or along `gradient`. The run's
+  /// bounds are the quads' union in the op's space, so the walk rejects a
+  /// whole run that falls outside the clip before it looks at a glyph.
   DrawGlyphs {
     atlas: Texture,
-    quads: Arc<[GlyphQuad]>,
-    bounds: Rect,
+    run: GlyphRun,
     /// The run's color, straight alpha (see `draw_glyphs`).
     color: [f32; 4],
     policy: CoveragePolicy,

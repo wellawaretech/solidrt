@@ -2,14 +2,14 @@ use taffy::prelude::*;
 use taffy::tree::LayoutInput;
 use taffy::{
   compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
-  compute_leaf_layout, compute_oof_layout, CacheTree, CoreStyle, DetailedGridInfo, DetailedLayoutInfo,
-  LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, RequestedAxis,
-  ResolveOrZero, RunMode, SizingMode,
+  compute_leaf_layout, compute_oof_layout, CacheTree, CoreStyle, DetailedGridInfo, DetailedLayoutInfo, Dimension,
+  ExpandedDimension, ExpandedLengthPercentageAuto, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
+  LayoutGridContainer, RequestedAxis, ResolveOrZero, RunMode, SizingMode,
 };
 
 use super::super::tree::RenderTree;
+use crate::rendertree::tree::NodeMap;
 use crate::rendertree::{replaced_size, BoundaryMode, ElementKind, Measurable, MeasureContext, PlatformContext};
-use std::collections::HashMap;
 
 // Whether two layouts of one node differ only in where its box sits among
 // its siblings (location, order, margin): what the node's own paint is made
@@ -123,17 +123,20 @@ pub struct LayoutContext<'a> {
   // at a frozen node: a box write clears up to the first ancestor an
   // earlier write already cleared, so a resize that moves nearly every node
   // costs one walk per node, not one per node per depth.
-  pub paint_cleared: HashMap<u64, bool>,
+  pub paint_cleared: NodeMap<bool>,
 }
 
 impl<'a> LayoutContext<'a> {
-  // Padding and border of a node's style, resolved with no percentage basis:
-  // the layout box's inset (`Layout::padding`/`border`) that composite reads
-  // to derive the content box.
-  fn insets(&self, node_id: NodeId) -> (taffy::Rect<f32>, taffy::Rect<f32>) {
+  // Padding and border of a node's style, a percentage resolved against
+  // `basis` as taffy resolves them: the width of the containing block, the
+  // `parent_size.width` of the node's own layout input (None: a percentage
+  // counts as 0). The layout box's inset (`Layout::padding`/`border`) that
+  // composite reads to derive the content box, so a measure inset by it
+  // wraps at the width paint draws at.
+  fn insets(&self, node_id: NodeId, basis: Option<f32>) -> (taffy::Rect<f32>, taffy::Rect<f32>) {
     let style = &self.render_tree.node(u64::from(node_id)).layout_data().style;
     let calc = |val, basis| self.resolve_calc_value(val, basis);
-    (style.padding().resolve_or_zero(None, calc), style.border().resolve_or_zero(None, calc))
+    (style.padding().resolve_or_zero(basis, calc), style.border().resolve_or_zero(basis, calc))
   }
 
   fn margin(&self, node_id: NodeId) -> taffy::Rect<f32> {
@@ -168,8 +171,9 @@ impl<'a> LayoutContext<'a> {
       t.set_atom_size(u64::from(atom), size);
     }
     // Position comes after the text's own layout (place_atoms); the box is
-    // final now.
-    let (padding, border) = self.insets(atom);
+    // final now. The atom is its own root: no containing block, as its
+    // layout input above says.
+    let (padding, border) = self.insets(atom, None);
     let mut layout = self.render_tree.node(u64::from(atom)).layout_data().computed;
     layout.size = output.size;
     layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
@@ -180,9 +184,10 @@ impl<'a> LayoutContext<'a> {
   }
 
   // Write each atom's location from the text's line layout at its final
-  // (content) width, relative to the text's box.
-  fn place_atoms(&mut self, text: u64, size: Size<f32>) {
-    let (padding, border) = self.insets(NodeId::from(text));
+  // (content) width, relative to the text's box; `basis` is the text's
+  // containing block width (see insets).
+  fn place_atoms(&mut self, text: u64, size: Size<f32>, basis: Option<f32>) {
+    let (padding, border) = self.insets(NodeId::from(text), basis);
     let inset = padding + border;
     let width = size.width - inset.horizontal_axis_sum();
     let positions = match &self.render_tree.node(text).kind {
@@ -218,15 +223,47 @@ impl<'a> TraversePartialTree for LayoutContext<'a> {
   }
 }
 
+// Whether a height style resolves without the parent's height: `auto` or
+// a length. A percentage, a calc or a sizing keyword may read it.
+fn height_free(d: Dimension) -> bool {
+  matches!(d.expand(), ExpandedDimension::Auto | ExpandedDimension::Length(_))
+}
+
+// The same for a minimum or a maximum.
+fn bound_free(d: LengthPercentageAuto) -> bool {
+  matches!(d.expand(), ExpandedLengthPercentageAuto::Auto | ExpandedLengthPercentageAuto::Length(_))
+}
+
+// The input a node's cache is keyed with: a performing pass's input with
+// the parent's height cleared when the node does not read it, so a child
+// whose box did not change answers from its cache when its container
+// grows, and a sibling that is a container is not run again. taffy's
+// algorithms (leaf, flexbox, block, grid) read the parent's size only to
+// resolve the node's own padding and border (against the width) and its
+// own size, minimum and maximum, so a node whose three height styles are
+// each `auto` or a length gives the same layout under any parent height.
+// taffy's measure entries already compare the parent's width alone.
+fn cache_input(style: &Style, input: &LayoutInput) -> LayoutInput {
+  let reads_height =
+    !(height_free(style.size.height) && bound_free(style.min_size.height) && bound_free(style.max_size.height));
+  if input.run_mode != RunMode::PerformLayout || input.parent_size.height.is_none() || reads_height {
+    return *input;
+  }
+  LayoutInput { parent_size: Size { width: input.parent_size.width, height: None }, ..*input }
+}
+
 impl<'a> CacheTree for LayoutContext<'a> {
   fn cache_get(&mut self, node_id: NodeId, input: &LayoutInput) -> Option<taffy::LayoutOutput> {
-    let out = self.render_tree.node_mut(u64::from(node_id)).layout_data_mut().cache.get(input);
+    let data = self.render_tree.node_mut(u64::from(node_id)).layout_data_mut();
+    let out = data.cache.get(&cache_input(&data.style, input));
     crate::rendertree::counters::note_cache_get(out.is_some());
     out
   }
 
   fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: taffy::LayoutOutput) {
-    self.render_tree.node_mut(u64::from(node_id)).layout_data_mut().cache.store(input, layout_output)
+    let data = self.render_tree.node_mut(u64::from(node_id)).layout_data_mut();
+    let input = cache_input(&data.style, input);
+    data.cache.store(&input, layout_output)
   }
 
   fn cache_clear(&mut self, node_id: NodeId) {
@@ -481,7 +518,7 @@ impl<'a> LayoutContext<'a> {
         }
         let platform = tree.platform;
         let alloy = tree.alloy;
-        let (padding, border) = tree.insets(node_id);
+        let (padding, border) = tree.insets(node_id, inputs.parent_size.width);
         let inset = padding + border;
         let layout = tree.render_tree.node(id).layout_data();
         let style = &layout.style;
@@ -512,8 +549,13 @@ impl<'a> LayoutContext<'a> {
             Size { width: size.width, height: size.height }
           },
         );
-        if !atoms.is_empty() && inputs.run_mode == RunMode::PerformLayout {
-          tree.place_atoms(id, output.size);
+        if inputs.run_mode == RunMode::PerformLayout {
+          if let ElementKind::Text(t) = &tree.render_tree.node(id).kind {
+            t.note_box_width(platform, output.size.width - inset.horizontal_axis_sum());
+          }
+          if !atoms.is_empty() {
+            tree.place_atoms(id, output.size, inputs.parent_size.width);
+          }
         }
         output
       } else {

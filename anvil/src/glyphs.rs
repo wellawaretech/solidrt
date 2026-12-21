@@ -5,6 +5,9 @@
 //! records them) and the raster thread (where the glyph program draws
 //! them).
 
+use crate::{Point, Rect, Size};
+use std::sync::Arc;
+
 /// One glyph of a run: where its cell lands and which atlas texels it
 /// samples. The run's color is on the op (`draw_glyphs`), not on each quad,
 /// so a recolored run draws the quads it already has.
@@ -16,6 +19,47 @@ pub struct GlyphQuad {
   pub dst: [f32; 4],
   /// The cell in atlas texels: x, y, width, height.
   pub src: [f32; 4],
+}
+
+/// A run of glyph quads and the union of their `dst` rects, made together
+/// once: the bounds are of these quads, which the type holds (the fields
+/// are private and the one constructor computes them). What `draw_glyphs`
+/// records, and what the walk rejects whole by its bounds before it looks
+/// at a glyph. Shared, not copied: a clone is a reference, so a retained
+/// recording and a text that keeps its runs hold the one slice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlyphRun {
+  quads: Arc<[GlyphQuad]>,
+  bounds: Rect,
+}
+
+impl GlyphRun {
+  /// The run of `quads`, its bounds their union (an empty rect at the
+  /// origin for none).
+  pub fn new(quads: Vec<GlyphQuad>) -> Self {
+    let rect = |q: &GlyphQuad| Rect::new(Point::new(q.dst[0], q.dst[1]), Size::new(q.dst[2], q.dst[3]));
+    let mut iter = quads.iter().map(rect);
+    let bounds = match iter.next() {
+      Some(first) => iter.fold(first, |acc, r| acc.union(&r)),
+      None => Rect::zero(),
+    };
+    Self { quads: Arc::from(quads), bounds }
+  }
+
+  /// The quads, shared.
+  pub fn quads(&self) -> &Arc<[GlyphQuad]> {
+    &self.quads
+  }
+
+  /// The union of the quads' `dst` rects, in the run's space.
+  pub fn bounds(&self) -> Rect {
+    self.bounds
+  }
+
+  /// Whether `other` is this very run (the same slice), not an equal one.
+  pub fn same(&self, other: &GlyphRun) -> bool {
+    Arc::ptr_eq(&self.quads, &other.quads)
+  }
 }
 
 /// How a mask's coverage becomes color: the swash spike's four modes and

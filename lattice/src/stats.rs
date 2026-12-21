@@ -59,6 +59,7 @@ pub struct StatsSnapshot {
   /// alloy::rendertree::counters.
   pub node_count: usize,
   pub measure_calls: u32,
+  pub lines_broken: u32,
   pub word_shapes: u32,
   pub word_hits: u32,
   pub dirtied: u32,
@@ -289,6 +290,7 @@ impl Stats {
       text_atlas,
       node_count: self.node_count,
       measure_calls: self.layout_counters.measure_calls,
+      lines_broken: self.layout_counters.lines_broken,
       word_shapes: self.layout_counters.word_shapes,
       word_hits: self.layout_counters.word_hits,
       dirtied: self.layout_counters.dirtied,

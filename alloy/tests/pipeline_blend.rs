@@ -8,6 +8,8 @@
 //!
 //! Run: cargo test -p alloy --test pipeline_blend
 
+mod common;
+
 use alloy::renderer::ISize;
 
 const W: u32 = 128;
@@ -154,7 +156,7 @@ fn main() {
     expect_color(&split, 32, 64, single, "split path: left splat alone");
     expect_color(&split, 64, 64, doubled, "split path: overlap matches the fused create");
 
-    image::save_buffer("/tmp/pipeline_blend.png", &add, W, H, image::ColorType::Rgba8).expect("save png");
-    println!("saved /tmp/pipeline_blend.png; blend semantics verified");
+    common::save_png("pipeline_blend", &add, W, H);
+    println!("blend semantics verified");
   });
 }

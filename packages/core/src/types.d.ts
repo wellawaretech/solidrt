@@ -1295,9 +1295,20 @@ export interface TextProps extends PaintProps, InputProps, TextRunProps {
    * (default) is greedy; "balance" evens the line lengths while keeping the
    * line count (headings, captions); "pretty" is greedy except that a lone
    * word on the last line pulls one down from the line above. Neither
-   * applies once maxLines truncates.
+   * applies once maxLines truncates. "balance" is for a few lines: a text
+   * whose greedy break has more than `balanceMaxLines` lines keeps the
+   * greedy break, as "wrap" (the node's tree record reads `balanced`).
    */
   textWrap?: "wrap" | "balance" | "pretty"
+  /**
+   * The most lines a `textWrap="balance"` text balances at: a positive
+   * integer, or Infinity for no limit (every change to the text then breaks
+   * it whole once per balancing step). null or absent is the default, 6
+   * (Chrome's limit). Past the limit the text keeps its greedy lines, and
+   * its tree record (`/tree`, `app.find(...).record`) reads
+   * `balanced: false`. Any other value throws a TypeError.
+   */
+  balanceMaxLines?: number | null
 }
 
 /**

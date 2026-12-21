@@ -17,7 +17,7 @@ use alloy::rendertree::text::glyphs::{
   AtlasPacker, CellKind, CellRequest, Fallback, FontSet, GlyphAtlas, Hint, Rasterizer, ShapeStyle, ShapedGlyphs,
 };
 use alloy::rendertree::FontPayload;
-use alloy::{CoverageMode, CoveragePolicy, GlyphQuad, GradientKind, RampGradient, SamplerState, RAMP_WIDTH};
+use alloy::{CoverageMode, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, SamplerState, RAMP_WIDTH};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -189,7 +189,7 @@ fn draw_runs(ctx: &alloy::Context, atlas: &Texture, runs: &[Run], policy: Covera
   let mut b = DisplayListBuilder::new(None);
   for run in runs {
     // The contract takes the run shared, as a text keeps it.
-    let quads: Arc<[GlyphQuad]> = Arc::from(run.quads.as_slice());
+    let quads = GlyphRun::new(run.quads.clone());
     let gradient = run.gradient.clone().map(Arc::new);
     b.draw_glyphs(atlas, &quads, run.color, policy, gradient.as_ref());
   }

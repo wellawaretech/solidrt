@@ -20,6 +20,14 @@ use crate::rendertree::{
   Texture, ATOM_CHAR,
 };
 
+/// A map keyed by node id, on rustc-hash's hasher: one multiply per
+/// lookup, where the layout traits look a node up on every style read,
+/// cache lookup and box write. Node ids are the app's own counters, not
+/// input from outside, so SipHash's flooding resistance buys nothing here.
+pub(crate) type NodeMap<V> = HashMap<u64, V, rustc_hash::FxBuildHasher>;
+/// A set of node ids, on the hasher of `NodeMap`.
+pub(crate) type NodeSet = HashSet<u64, rustc_hash::FxBuildHasher>;
+
 // Paint walks a boundary switched off keeps its snapshot storage for the
 // switch back before it is released (RenderTree::release_off_snapshots):
 // two seconds at 60 Hz, counted in text atlas frames, so a switch that
@@ -27,7 +35,7 @@ use crate::rendertree::{
 const SNAPSHOT_RELEASE_FRAMES: u64 = 120;
 
 pub struct RenderTree {
-  nodes: HashMap<u64, Element>,
+  nodes: NodeMap<Element>,
   pub root: Option<u64>,
   // Content revision: bumped on structural changes and on property writes
   // whose damage says content changed (apply_damage, Compose and up).
@@ -49,37 +57,37 @@ pub struct RenderTree {
   // text atlas or a text rendering change re-records
   // (composite::apply_content_changes), so that costs the texts that drew
   // and not every node.
-  text_rasters: RefCell<HashSet<u64>>,
+  text_rasters: RefCell<NodeSet>,
   // Nodes switched off a snapshot boundary that hold its snapshot for the
   // switch back (Element::holds_off_snapshot), each with the text atlas
   // frame its release age counts from: None until the first sweep after it
   // joined (release_off_snapshots), the sweep after the walk its mode write
   // caused. Membership is reconciled after every edit/try_edit and dropped
   // with the node and with drop_paint_caches.
-  off_snapshots: HashMap<u64, Option<u64>>,
+  off_snapshots: NodeMap<Option<u64>>,
   // Texts and recording boundaries that kept their raster under a composite
   // scale that moved this frame and want a look at the next, to tell rest
   // from motion (text::raster_scale): the frame start gives each a Compose
   // damage, caches intact, so the walk reaches it.
-  scale_waits: RefCell<HashSet<u64>>,
+  scale_waits: RefCell<NodeSet>,
   // Snapshot boundaries whose raster for density the raster budget deferred
   // in the last walk (boundary::RasterBudget), each with the place it was
   // deferred at in that walk and what it noted: the next walk grants them,
   // the most stretched first, and takes the list. Dropped with the node.
-  snapshot_deferrals: RefCell<HashMap<u64, (usize, Deferral)>>,
+  snapshot_deferrals: RefCell<NodeMap<(usize, Deferral)>>,
   // Recording boundaries' frames as the last walk that reached each saw
   // them (cull::RecordingFrame): what content damage under a replayed
   // recording composes its window position from. Written on every visit of
   // a Recording boundary (composite::build_recursive), dropped when the
   // node is destroyed or stops being one.
-  recording_frames: RefCell<HashMap<u64, cull::RecordingFrame>>,
+  recording_frames: RefCell<NodeMap<cull::RecordingFrame>>,
   // Nodes referencing any texture-registry id (Element::references_textures):
   // texture elements with a source, views whose shader samples extra texture
   // inputs. Keeps texture_content_changed and the destroy sweep at
   // O(referencers) instead of O(nodes). Membership is reconciled after every
   // edit/try_edit and on create/destroy, so it cannot drift from element
   // state whatever a write closure touched.
-  texture_referencers: HashSet<u64>,
+  texture_referencers: NodeSet,
   // Partial repaint (okf/done/partial-repaint.md): the damage accumulated
   // since the last resolve and the resolution state, owned as one protocol
   // (see damage.rs). Every damage and structural mutation path funnels into
@@ -100,7 +108,7 @@ pub struct RenderTree {
   // layout invalidation anywhere, which may have re-solved the children).
   // Fed by the slide diff and the advance, drained by layout/context.rs
   // animated_layouts, which re-adds the ones still in flight.
-  resizing: HashMap<u64, Option<Size>>,
+  resizing: NodeMap<Option<Size>>,
 }
 
 // Taffy's CompactLength stores f32 values as tagged pointers (*const ()),
@@ -111,20 +119,20 @@ unsafe impl Send for RenderTree {}
 impl RenderTree {
   pub fn new() -> Self {
     Self {
-      nodes: HashMap::new(),
+      nodes: NodeMap::default(),
       root: None,
       revision: 0,
       transitions: Transitions::default(),
       released_snapshot_textures: RefCell::new(Vec::new()),
-      text_rasters: RefCell::new(HashSet::new()),
-      off_snapshots: HashMap::new(),
-      scale_waits: RefCell::new(HashSet::new()),
-      snapshot_deferrals: RefCell::new(HashMap::new()),
-      recording_frames: RefCell::new(HashMap::new()),
-      texture_referencers: HashSet::new(),
+      text_rasters: RefCell::new(NodeSet::default()),
+      off_snapshots: NodeMap::default(),
+      scale_waits: RefCell::new(NodeSet::default()),
+      snapshot_deferrals: RefCell::new(NodeMap::default()),
+      recording_frames: RefCell::new(NodeMap::default()),
+      texture_referencers: NodeSet::default(),
       damage: DamageLedger::new(),
       reflowed: Vec::new(),
-      resizing: HashMap::new(),
+      resizing: NodeMap::default(),
     }
   }
 
@@ -156,7 +164,7 @@ impl RenderTree {
   }
 
   #[cfg(test)]
-  pub(crate) fn texture_referencers(&self) -> &HashSet<u64> {
+  pub(crate) fn texture_referencers(&self) -> &NodeSet {
     &self.texture_referencers
   }
 
@@ -564,7 +572,7 @@ impl RenderTree {
   /// that ends early at a visited node takes it from there.
   pub fn apply_damage_batch(&mut self, items: &[(u64, Damage)]) {
     let mut bump = false;
-    let mut visited: HashMap<u64, bool> = HashMap::new();
+    let mut visited: NodeMap<bool> = NodeMap::default();
     for &(node_id, damage) in items {
       if matches!(damage, Damage::None | Damage::Present) {
         continue;
@@ -740,7 +748,7 @@ impl RenderTree {
   /// stops there again, by the node's own rule, and the clear of its own box
   /// change, which passes it, starts at its parent
   /// (LayoutContext::set_unrounded_layout).
-  pub(crate) fn invalidate_paint_batched(&self, node_id: u64, visited: &mut HashMap<u64, bool>) -> bool {
+  pub(crate) fn invalidate_paint_batched(&self, node_id: u64, visited: &mut NodeMap<bool>) -> bool {
     let mut cleared = 0usize;
     let mut stopped = false;
     let mut current = Some(node_id);

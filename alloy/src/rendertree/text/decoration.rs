@@ -6,6 +6,7 @@ use crate::renderer::prelude::*;
 use crate::renderer::{DisplayListBuilder, Point, Rect, Size};
 use crate::rendertree::text::layout::{Layout, PlacedRun};
 use crate::rendertree::PaintState;
+use std::ops::Range;
 
 /// Underline geometry in em: `position` is the stroke's center below the
 /// baseline (the OpenType `post` value, negated), `thickness` its height.
@@ -40,7 +41,33 @@ impl Underline {
   }
 }
 
-/// Draw the underlines of `layout` at `origin`. `underline_of` answers a
+/// The lines of `layout` (at `origin`) whose `underlines` can meet `cull`
+/// (what the walk can see, in the same frame; None: every line). An
+/// underline lies `offset` to `offset + thickness` below its line's
+/// baseline, which sits between the line's top and the tallest line's
+/// height below it, and the lines are in y order: two binary searches give
+/// a range that holds every line whose underline meets the cull rect's
+/// rows (a line or two more, never fewer). Across, nothing is culled.
+pub fn lines_in_view<'a>(
+  layout: &Layout,
+  origin: Point,
+  cull: Option<Rect>,
+  underlines: impl Iterator<Item = &'a Underline>,
+) -> Range<usize> {
+  let Some(cull) = cull else { return 0..layout.lines.len() };
+  let (above, below) =
+    underlines.fold((f32::MAX, f32::MIN), |(a, b), u| (a.min(u.offset), b.max(u.offset + u.thickness)));
+  if above > below {
+    return 0..0;
+  }
+  let (top, bottom) = (cull.min_y() - origin.y, cull.max_y() - origin.y);
+  let first = layout.lines.partition_point(|l| l.y + layout.tallest + below < top);
+  let end = layout.lines.partition_point(|l| l.y + above <= bottom);
+  first..end.max(first)
+}
+
+/// Draw the underlines of the lines `lines` of `layout` at `origin` (a
+/// text draws those that can be seen, `lines_in_view`). `underline_of` answers a
 /// placed run with its underline and paint (None: not underlined, or an
 /// atom), `ink_of` with its ink width. Maximal runs of adjacent underlined
 /// runs with the same geometry and paint on a line become one rect from the
@@ -50,10 +77,11 @@ pub fn draw_underlines<'a>(
   builder: &mut DisplayListBuilder,
   origin: Point,
   layout: &Layout,
+  lines: Range<usize>,
   underline_of: impl Fn(&PlacedRun) -> Option<(Underline, &'a PaintState)>,
   ink_of: impl Fn(&PlacedRun) -> f32,
 ) {
-  for line in &layout.lines {
+  for line in &layout.lines[lines] {
     let baseline = origin.y + line.y + line.ascent;
     let placed = &layout.runs[line.first..line.end];
     let mut i = 0;

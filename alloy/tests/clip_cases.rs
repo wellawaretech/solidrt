@@ -34,6 +34,8 @@
 //!
 //! Run: cargo test -p alloy --test clip_cases
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
   ClipOperation, Color, DisplayList, DisplayListBuilder, ISize, Matrix, Paint, Point, Rect, RoundingRadii, Size,
@@ -169,10 +171,9 @@ fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
   [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
 }
 
+// A case's picture, written only when the run asks (`-- --save <dir>`).
 fn save(name: &str, pixels: &[u8]) {
-  let path = format!("/tmp/clip_cases_{name}.png");
-  image::save_buffer(&path, pixels, SIZE, SIZE, image::ColorType::Rgba8).expect("save png");
-  println!("saved {path}");
+  common::save_png(&format!("clip_cases_{name}"), pixels, SIZE, SIZE);
 }
 
 fn list(build: impl FnOnce(&mut DisplayListBuilder)) -> DisplayList {

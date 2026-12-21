@@ -1,6 +1,6 @@
 use crate::rendertree::text::layout::{
-  break_lines, layout, layout_wrap, max_intrinsic_width, min_intrinsic_width, segments, Align, Clear, LineCursor,
-  LineExtent, PlacedRun, Run, RunMetrics, Side, Wrap,
+  break_lines, layout, layout_wrap, max_intrinsic_width, min_intrinsic_width, segments, Align, BreakInput, Checkpoint,
+  Clear, Layout, LineBreaker, LineCursor, LineExtent, PlacedRun, Run, RunMetrics, Side, Wrap, BALANCE_MAX_LINES,
 };
 
 fn full(width: f32) -> impl Fn(LineCursor) -> Vec<LineExtent> {
@@ -154,7 +154,7 @@ fn ellipsis_line_box_keeps_the_deepest_descent() {
 #[test]
 fn break_lines_reports_the_breakers_lines() {
   let runs = [word(10.0, 8.0), word(10.0, 8.0), hard(10.0, 8.0), word(10.0, 8.0), glued(10.0, 8.0)];
-  let lines = break_lines(&runs, 25.0, Wrap::Wrap);
+  let lines = break_lines(&runs, 25.0, Wrap::Wrap, Some(BALANCE_MAX_LINES));
   let ranges: Vec<_> = lines.iter().map(|l| (l.first, l.end)).collect();
   assert_eq!(ranges, vec![(0, 2), (2, 3), (3, 5)]);
   assert_eq!(lines[0].width, 18.0, "the last unit's ink, not its advance");
@@ -170,17 +170,17 @@ fn break_lines_reports_the_breakers_lines() {
 #[test]
 fn break_lines_at_infinity_breaks_at_hard_breaks_only() {
   let runs = [word(10.0, 8.0), hard(10.0, 8.0), word(10.0, 8.0), word(10.0, 8.0)];
-  let lines = break_lines(&runs, f32::INFINITY, Wrap::Wrap);
+  let lines = break_lines(&runs, f32::INFINITY, Wrap::Wrap, Some(BALANCE_MAX_LINES));
   let ranges: Vec<_> = lines.iter().map(|l| (l.first, l.end)).collect();
   assert_eq!(ranges, vec![(0, 2), (2, 4)]);
-  assert!(break_lines(&[], 100.0, Wrap::Wrap).is_empty());
+  assert!(break_lines(&[], 100.0, Wrap::Wrap, Some(BALANCE_MAX_LINES)).is_empty());
 }
 
 #[test]
 fn break_lines_balances_like_a_text() {
   let runs: Vec<Run> = (0..5).map(|_| word(10.0, 8.0)).collect();
-  let greedy = break_lines(&runs, 40.0, Wrap::Wrap);
-  let balanced = break_lines(&runs, 40.0, Wrap::Balance);
+  let greedy = break_lines(&runs, 40.0, Wrap::Wrap, Some(BALANCE_MAX_LINES));
+  let balanced = break_lines(&runs, 40.0, Wrap::Balance, Some(BALANCE_MAX_LINES));
   assert_eq!(greedy.iter().map(|l| l.end - l.first).collect::<Vec<_>>(), vec![4, 1]);
   assert_eq!(balanced.iter().map(|l| l.end - l.first).collect::<Vec<_>>(), vec![3, 2]);
 }
@@ -434,27 +434,30 @@ fn balance_evens_lines_and_pretty_rescues_a_lone_last_word() {
   // and 3; pretty only pulls one down (5 and 2). Alignment still uses the
   // full width: right-aligned balanced lines end at 70.
   let runs: Vec<Run> = (0..7).map(|_| word(12.0, 10.0)).collect();
-  let greedy = layout_wrap(&runs, &full(70.0), Align::Left, 0, None, Wrap::Wrap);
+  let greedy = layout_wrap(&runs, &full(70.0), Align::Left, 0, None, Wrap::Wrap, Some(BALANCE_MAX_LINES));
   assert_eq!(greedy.lines.len(), 2);
   assert_eq!(greedy.lines[0].end, 6);
-  let balanced = layout_wrap(&runs, &full(70.0), Align::Left, 0, None, Wrap::Balance);
+  let balanced = layout_wrap(&runs, &full(70.0), Align::Left, 0, None, Wrap::Balance, Some(BALANCE_MAX_LINES));
   assert_eq!(balanced.lines.len(), 2);
   assert_eq!(balanced.lines[0].end, 4);
   assert_eq!(balanced.runs[4].y, 10.0);
-  let pretty = layout_wrap(&runs, &full(70.0), Align::Left, 0, None, Wrap::Pretty);
+  let pretty = layout_wrap(&runs, &full(70.0), Align::Left, 0, None, Wrap::Pretty, Some(BALANCE_MAX_LINES));
   assert_eq!(pretty.lines.len(), 2);
   assert_eq!(pretty.lines[0].end, 5);
-  let right = layout_wrap(&runs, &full(70.0), Align::Right, 0, None, Wrap::Balance);
+  let right = layout_wrap(&runs, &full(70.0), Align::Right, 0, None, Wrap::Balance, Some(BALANCE_MAX_LINES));
   assert_eq!(right.runs[3].x + 10.0, 70.0);
   assert_eq!(right.runs[6].x + 10.0, 70.0);
   // Nothing to do: one line, or a last line that is not a lone word.
   let short: Vec<Run> = (0..3).map(|_| word(12.0, 10.0)).collect();
-  assert_eq!(layout_wrap(&short, &full(70.0), Align::Left, 0, None, Wrap::Balance).lines.len(), 1);
+  assert_eq!(
+    layout_wrap(&short, &full(70.0), Align::Left, 0, None, Wrap::Balance, Some(BALANCE_MAX_LINES)).lines.len(),
+    1
+  );
   let eight: Vec<Run> = (0..8).map(|_| word(12.0, 10.0)).collect();
-  let p = layout_wrap(&eight, &full(70.0), Align::Left, 0, None, Wrap::Pretty);
+  let p = layout_wrap(&eight, &full(70.0), Align::Left, 0, None, Wrap::Pretty, Some(BALANCE_MAX_LINES));
   assert_eq!(p.lines[0].end, 6);
   // Truncated text is left greedy.
-  let t = layout_wrap(&runs, &full(70.0), Align::Left, 1, None, Wrap::Balance);
+  let t = layout_wrap(&runs, &full(70.0), Align::Left, 1, None, Wrap::Balance, Some(BALANCE_MAX_LINES));
   assert!(t.truncated);
   assert_eq!(t.lines[0].end, 6);
 }
@@ -469,7 +472,7 @@ fn zero_width_line_terminates_with_the_unit_overflowing() {
   assert_eq!(l.lines.len(), 2);
   assert_eq!(l.overflowing, vec![0, 1]);
   assert_eq!(l.height, 20.0);
-  let balanced = layout_wrap(&runs, &full(0.0), Align::Left, 0, None, Wrap::Balance);
+  let balanced = layout_wrap(&runs, &full(0.0), Align::Left, 0, None, Wrap::Balance, Some(BALANCE_MAX_LINES));
   assert_eq!(balanced.lines.len(), 2);
 }
 
@@ -559,4 +562,249 @@ fn shrink_wrapped_text_fits_its_own_measure() {
     }
   }
   assert!(broken.is_empty(), "wrapped inside the word:\n{}", broken.join("\n"));
+}
+
+// The resumable breaker (LineBreaker, Checkpoint): a break taken back to a
+// paragraph's checkpoint and fed a different tail lays out exactly as the
+// new runs broken from nothing.
+
+// The test's pseudo-random runs: a 64-bit LCG (Knuth's MMIX constants).
+const LCG_MUL: u64 = 6_364_136_223_846_793_005;
+const LCG_ADD: u64 = 1_442_695_040_888_963_407;
+// The bits of an LCG step kept: the high ones, the well mixed.
+const LCG_SHIFT: u32 = 33;
+// Runs in a random list, and paragraphs of its tail swapped per check.
+const RANDOM_RUNS: usize = 60;
+// Seeds of the random lists.
+const RANDOM_SEEDS: [u64; 4] = [1, 7, 42, 1234];
+// The widths every random list breaks at: narrower than a word to wider
+// than a paragraph.
+const RESUME_WIDTHS: [f32; 5] = [5.0, 25.0, 60.0, 150.0, 1000.0];
+// The line caps (0: none).
+const RESUME_MAX_LINES: [u32; 4] = [0, 1, 3, 7];
+// The first line's indent of the indent extent.
+const RESUME_INDENT: f32 = 15.0;
+
+struct Lcg(u64);
+
+impl Lcg {
+  fn next(&mut self) -> u32 {
+    self.0 = self.0.wrapping_mul(LCG_MUL).wrapping_add(LCG_ADD);
+    (self.0 >> LCG_SHIFT) as u32
+  }
+
+  fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+    of[self.next() as usize % of.len()]
+  }
+}
+
+// A random run list: words of mixed widths and heights, units glued from
+// several pieces, hard breaks, left and right floats and clears.
+fn random_runs(rng: &mut Lcg, count: usize) -> Vec<Run> {
+  let mut runs: Vec<Run> = Vec::new();
+  while runs.len() < count {
+    let metrics = |rng: &mut Lcg| {
+      let ink = rng.pick(&[3.0, 8.0, 14.0, 22.0, 40.0]);
+      let gap = rng.pick(&[0.0, 2.0, 4.0]);
+      RunMetrics {
+        advance: ink + gap,
+        ink_width: ink,
+        ascent: rng.pick(&[8.0, 12.0, 20.0]),
+        descent: rng.pick(&[2.0, 4.0]),
+      }
+    };
+    match rng.next() % 16 {
+      0 | 1 => {
+        let side = if rng.next().is_multiple_of(2) { Side::Left } else { Side::Right };
+        let hard_break = rng.next().is_multiple_of(4);
+        runs.push(Run { metrics: metrics(rng), hard_break, glue: false, float: Some(side), clear: None });
+      }
+      _ => {
+        let clear = (rng.next().is_multiple_of(12)).then(|| rng.pick(&[Clear::Left, Clear::Right, Clear::Both]));
+        let pieces = 1 + rng.next() as usize % 3 / 2;
+        let hard_break = rng.next().is_multiple_of(6);
+        for p in 0..pieces {
+          let last = p + 1 == pieces;
+          let clear = if p == 0 { clear } else { None };
+          runs.push(Run { metrics: metrics(rng), hard_break: hard_break && last, glue: p > 0, float: None, clear });
+        }
+      }
+    }
+  }
+  runs
+}
+
+// The first run of every paragraph: 0 and every run after a hard break.
+fn paragraph_starts(runs: &[Run]) -> Vec<usize> {
+  let mut starts = vec![0];
+  starts.extend((1..runs.len()).filter(|&i| runs[i - 1].hard_break));
+  starts
+}
+
+// `runs` fed a paragraph at a time, a checkpoint asked for at each start:
+// the layout and the checkpoints, one per paragraph reached.
+fn break_by_paragraph(
+  runs: &[Run],
+  extent: &dyn Fn(LineCursor) -> Vec<LineExtent>,
+  align: Align,
+  max_lines: u32,
+  ellipsis: Option<RunMetrics>,
+) -> (Layout, Vec<Option<Checkpoint>>) {
+  let input = BreakInput { runs, extent, align, max_lines, cap: None };
+  let starts = paragraph_starts(runs);
+  let mut breaker = LineBreaker::new();
+  let mut checkpoints = Vec::new();
+  for (k, _) in starts.iter().enumerate() {
+    let end = starts.get(k + 1).copied().unwrap_or(runs.len());
+    checkpoints.push(breaker.checkpoint(max_lines));
+    breaker.feed(&input, end, k + 1 < starts.len());
+    if breaker.stopped() {
+      break;
+    }
+  }
+  (breaker.finish(&input, ellipsis), checkpoints)
+}
+
+#[test]
+fn a_resumed_break_equals_a_full_break() {
+  let indent = |width: f32| {
+    move |c: LineCursor| {
+      let x = if c.index == 0 { RESUME_INDENT } else { 0.0 };
+      vec![LineExtent { x, width: (width - x).max(0.0) }]
+    }
+  };
+  let ellipsis = RunMetrics { advance: 9.0, ink_width: 9.0, ascent: 8.0, descent: 2.0 };
+  let mut checked = 0;
+  for seed in RANDOM_SEEDS {
+    let mut rng = Lcg(seed);
+    let old = random_runs(&mut rng, RANDOM_RUNS);
+    let starts = paragraph_starts(&old);
+    // One new tail per paragraph of the old list.
+    let tails: Vec<Vec<Run>> = starts.iter().map(|_| random_runs(&mut rng, RANDOM_RUNS / 2)).collect();
+    for align in [Align::Left, Align::Center, Align::Right, Align::Justify] {
+      for width in RESUME_WIDTHS {
+        let plain = full(width);
+        let indented = indent(width);
+        let extents: [&dyn Fn(LineCursor) -> Vec<LineExtent>; 2] = [&plain, &indented];
+        for extent in extents {
+          for max_lines in RESUME_MAX_LINES {
+            for ell in [None, Some(ellipsis)] {
+              let (old_layout, checkpoints) = break_by_paragraph(&old, extent, align, max_lines, ell);
+              assert_eq!(old_layout, layout(&old, extent, align, max_lines, ell), "by paragraph equals at once");
+              for (k, &start) in starts.iter().enumerate() {
+                let mut new = old[..start].to_vec();
+                new.extend_from_slice(&tails[k]);
+                let fresh = layout(&new, extent, align, max_lines, ell);
+                let Some(checkpoint) = checkpoints.iter().take(k + 1).rev().find_map(|c| *c) else { continue };
+                let input = BreakInput { runs: &new, extent, align, max_lines, cap: None };
+                let mut resumed = LineBreaker::resume(old_layout.clone(), &checkpoint);
+                resumed.feed(&input, new.len(), false);
+                let resumed = resumed.finish(&input, ell);
+                assert_eq!(
+                  resumed,
+                  fresh,
+                  "seed {seed} {align:?} width {width} max_lines {max_lines} ellipsis {} paragraph {k}",
+                  ell.is_some()
+                );
+                checked += 1;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert!(checked > 0);
+}
+
+// A float waiting for the next line top makes the next paragraph start no
+// checkpoint: the lines after it place it.
+#[test]
+fn no_checkpoint_while_a_float_waits() {
+  let float = Run { float: Some(Side::Left), hard_break: true, ..word(20.0, 20.0) };
+  let runs = [hard(12.0, 10.0), float, word(12.0, 10.0)];
+  let (_, checkpoints) = break_by_paragraph(&runs, &full(100.0), Align::Left, 0, None);
+  assert!(checkpoints[0].is_some());
+  assert!(checkpoints[1].is_some(), "the float's paragraph starts on an empty line");
+  assert!(checkpoints[2].is_none(), "the float waits for a line top");
+}
+
+// No checkpoint at or past the line cap; a text of exactly the cap's lines
+// that ends in a hard break, then more text, truncates as a full break does.
+#[test]
+fn checkpoints_stop_at_the_line_cap() {
+  let runs = [hard(12.0, 10.0), hard(12.0, 10.0), hard(12.0, 10.0)];
+  let (_, checkpoints) = break_by_paragraph(&runs, &full(100.0), Align::Left, 2, None);
+  assert_eq!(checkpoints.len(), 2, "the cap stops the break in the second paragraph");
+  assert!(checkpoints.iter().all(|c| c.is_some_and(|c| c.lines < 2)));
+
+  let ellipsis = Some(RunMetrics { advance: 9.0, ink_width: 9.0, ascent: 8.0, descent: 2.0 });
+  let exact = [hard(12.0, 10.0), hard(12.0, 10.0)];
+  let (old, checkpoints) = break_by_paragraph(&exact, &full(100.0), Align::Left, 2, ellipsis);
+  assert!(!old.truncated);
+  assert_eq!(old.lines.len(), 2);
+  let more = [hard(12.0, 10.0), hard(12.0, 10.0), word(12.0, 10.0)];
+  let fresh = layout(&more, &full(100.0), Align::Left, 2, ellipsis);
+  assert!(fresh.truncated);
+  let last = checkpoints.iter().rev().find_map(|c| *c).expect("a checkpoint");
+  let extent = full(100.0);
+  let input = BreakInput { runs: &more, extent: &extent, align: Align::Left, max_lines: 2, cap: None };
+  let mut resumed = LineBreaker::resume(old, &last);
+  resumed.feed(&input, more.len(), false);
+  assert_eq!(resumed.finish(&input, ellipsis), fresh);
+}
+
+// Paragraphs of seven units of ink 10 at 70: each breaks 6 + 1 greedily and
+// balances to 4 + 3.
+fn seven_word_paragraphs(paragraphs: usize, lone: bool) -> Vec<Run> {
+  let mut runs = Vec::new();
+  for _ in 0..paragraphs {
+    runs.extend((0..6).map(|_| word(12.0, 10.0)));
+    runs.push(hard(12.0, 10.0));
+  }
+  if lone {
+    runs.push(word(12.0, 10.0));
+  }
+  runs
+}
+
+// `textWrap="balance"` is bounded: at the limit a text balances, one line
+// past it keeps the greedy break, a higher limit balances it again, and no
+// limit balances at any length. break_lines reads the same.
+#[test]
+fn balance_stops_past_its_line_limit() {
+  let balanced = |l: &Layout| l.lines[0].end == 4;
+  let wrap = |runs: &[Run], limit| layout_wrap(runs, &full(70.0), Align::Left, 0, None, Wrap::Balance, limit);
+  let six = seven_word_paragraphs(3, false);
+  assert_eq!(layout(&six, &full(70.0), Align::Left, 0, None).lines.len(), 6);
+  assert!(balanced(&wrap(&six, Some(BALANCE_MAX_LINES))), "at the limit");
+  let seven = seven_word_paragraphs(3, true);
+  assert_eq!(layout(&seven, &full(70.0), Align::Left, 0, None).lines.len(), 7);
+  let greedy = layout(&seven, &full(70.0), Align::Left, 0, None);
+  assert_eq!(wrap(&seven, Some(BALANCE_MAX_LINES)), greedy, "one line past the limit");
+  assert!(crate::rendertree::text::layout::balanced(&greedy, Some(7)));
+  assert!(!crate::rendertree::text::layout::balanced(&greedy, Some(BALANCE_MAX_LINES)));
+  assert!(balanced(&wrap(&seven, Some(8))), "a higher limit");
+  assert!(balanced(&wrap(&seven, None)), "no limit");
+  let lines = |limit| break_lines(&seven, 70.0, Wrap::Balance, limit);
+  assert_eq!(lines(Some(BALANCE_MAX_LINES)), break_lines(&seven, 70.0, Wrap::Wrap, None));
+  assert_eq!(lines(Some(BALANCE_MAX_LINES)).len(), 7, "longer than the limit says it");
+  assert_eq!(lines(None)[0].end, 4);
+}
+
+// The breaker counts the lines it closes: a full break every line, a
+// resumed one the lines after its checkpoint.
+#[test]
+fn lines_broken_counts_the_lines_closed() {
+  let runs = seven_word_paragraphs(4, false);
+  crate::rendertree::counters::take();
+  let (full_layout, checkpoints) = break_by_paragraph(&runs, &full(70.0), Align::Left, 0, None);
+  assert_eq!(crate::rendertree::counters::take().lines_broken as usize, full_layout.lines.len());
+  let last = checkpoints.last().copied().flatten().expect("the last paragraph's checkpoint");
+  let extent = full(70.0);
+  let input = BreakInput { runs: &runs, extent: &extent, align: Align::Left, max_lines: 0, cap: None };
+  let mut resumed = LineBreaker::resume(full_layout.clone(), &last);
+  resumed.feed(&input, runs.len(), false);
+  assert_eq!(resumed.finish(&input, None), full_layout);
+  assert_eq!(crate::rendertree::counters::take().lines_broken, 2, "the last paragraph's two lines");
 }

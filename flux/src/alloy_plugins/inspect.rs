@@ -14,7 +14,8 @@ fn round2(v: f32) -> f64 {
 /// means is documented once, in packages/cli/agents/debugging.md ("The
 /// control API without MCP", the `/tree` entry); a field added here is
 /// added there. `props`, when set, is the live tree, and the fields that
-/// need it (`props`, `quad`, `exiting`/`exit`, `slide`, `timeRate`) come
+/// need it (`props`, `quad`, `exiting`/`exit`, `slide`, `timeRate`,
+/// `balanced`) come
 /// from it.
 pub fn node_record(
   node: &alloy::rendertree::NodeSnapshot,
@@ -54,6 +55,13 @@ pub fn node_record(
       // stepped values.
       if element.lifecycle.exiting {
         map.insert("exiting".into(), true.into());
+      }
+      // Under textWrap="balance": whether the text's last layout balanced
+      // (false past its balanceMaxLines, where it keeps the greedy lines).
+      if let alloy::rendertree::ElementKind::Text(text) = &element.kind {
+        if let Some(balanced) = text.balanced() {
+          map.insert("balanced".into(), balanced.into());
+        }
       }
       // The rate the node's native motion runs at, when not app time: an
       // inherited freeze shows on every node under the declaring one.

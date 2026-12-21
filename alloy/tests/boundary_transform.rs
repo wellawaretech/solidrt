@@ -18,6 +18,8 @@
 //!
 //! Run: cargo test -p alloy --test boundary_transform
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
 use alloy::rendertree::composite::{paint_phase, PaintStats};
@@ -280,8 +282,7 @@ fn main() {
     assert_eq!((s10.snapshots_reused, s10.snapshots_rasterized), (1, 0), "opacity write reuses B's texture");
     expect_color(&f10, 10, 150, (0, 0, 128, 128), "snapshot faded to half");
 
-    image::save_buffer("/tmp/boundary_transform.png", &f6, W, H, image::ColorType::Rgba8).expect("save png");
-    println!("saved /tmp/boundary_transform.png");
+    common::save_png("boundary_transform", &f6, W, H);
     println!("all boundary transform checks passed");
   });
 }

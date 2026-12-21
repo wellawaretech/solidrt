@@ -6,7 +6,7 @@
 // (composite::build_recursive / record_node) stays in composite.rs and calls
 // in here at each boundary node.
 
-use std::collections::{HashMap, HashSet};
+use crate::rendertree::tree::{NodeMap, NodeSet};
 use std::time::{Duration, Instant};
 
 use crate::gpu::NodeShader;
@@ -351,9 +351,9 @@ pub(crate) struct RasterBudget {
   budget: Option<Duration>,
   /// Granted ahead of the walk and not visited yet, with the cost reserved
   /// for each.
-  granted: HashMap<u64, Duration>,
+  granted: NodeMap<Duration>,
   /// Deferred by the walk before and not granted: deferred again.
-  waiting: HashSet<u64>,
+  waiting: NodeSet,
   /// The sum of the costs in `granted`.
   reserved: Duration,
   /// The time the walk's snapshot rasters took so far.
@@ -371,7 +371,7 @@ impl RasterBudget {
     grant_order(&mut deferred);
     let count = granted(deferred.iter().map(|(_, d)| d.cost), budget);
     let (grants, rest) = deferred.split_at(count);
-    let granted: HashMap<u64, Duration> = grants.iter().map(|&(id, d)| (id, d.cost)).collect();
+    let granted: NodeMap<Duration> = grants.iter().map(|&(id, d)| (id, d.cost)).collect();
     let reserved = granted.values().sum();
     Self {
       budget,

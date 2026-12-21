@@ -2,8 +2,15 @@
 // pre-measured runs, in the shape of pretext's prepare/layout split. The
 // shaper (today the glyph engine's, glyphs/shape.rs) supplies RunMetrics
 // once; this module segments text into wrap units, breaks lines greedily and
-// places runs on baselines. It knows nothing about fonts, paragraphs or the
-// scripting engine, so measurement and drawing can be swapped underneath it.
+// places runs on baselines. It knows nothing about fonts or the scripting
+// engine, so measurement and drawing can be swapped underneath it.
+//
+// The breaker is a value (`LineBreaker`): it is fed runs a stretch at a
+// time, takes a `Checkpoint` at a paragraph start (a run after a hard
+// break) where the lines before cannot depend on what follows, rewinds to
+// one and finishes. A text whose content changed is broken again from the
+// checkpoint of the paragraph the change starts in (shape.rs). `layout`,
+// `layout_wrap` and `break_lines` feed every run and finish.
 //
 // LTR only for now: runs are placed in logical order and "start" is left. Bidi
 // levels become an input to `layout` later, not a redesign (see the backlog
@@ -228,6 +235,12 @@ pub struct Layout {
   /// they overflow their line. The caller may re-split them finer and lay
   /// out again (overflowWrap: anywhere).
   pub overflowing: Vec<usize>,
+  /// The boxes of the placed floats, in placement order: what a resumed
+  /// break cuts its lines around.
+  pub exclusions: Vec<Exclusion>,
+  /// The height of the tallest line: the slack the painted box keeps
+  /// around the lines for ink that overhangs them.
+  pub tallest: f32,
 }
 
 /// Greedy line breaking: wrap units (a run plus the glued runs after it) go
@@ -253,8 +266,9 @@ pub fn layout(
 }
 
 /// How lines are chosen beyond greedy fitting (CSS text-wrap). Post-passes
-/// over the greedy result, arithmetic only; both keep the greedy line count
-/// and neither applies once `max_lines` truncates.
+/// over the greedy result, arithmetic only (the rules `balance_cap`,
+/// `balance_takes`, `pretty_cap`, `pretty_takes`); both keep the greedy line
+/// count and neither applies once `max_lines` truncates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Wrap {
   /// Greedy: each line takes as much as fits.
@@ -262,13 +276,52 @@ pub enum Wrap {
   Wrap,
   /// Even line lengths: the widest line gives up its last unit while the
   /// line count holds, so a two-line heading does not leave a lone word.
+  /// Only for a text of a few lines (`BALANCE_MAX_LINES`, `balanced`).
   Balance,
   /// Greedy, except a lone word on the last line pulls a unit down from the
   /// line above when that keeps the count.
   Pretty,
 }
 
-/// `layout` with a wrapping policy.
+/// How many lines a text may have and still be balanced
+/// (`Wrap::Balance`): a text whose greedy break has more keeps the greedy
+/// break, so a change to a long text is not a whole break per balancing
+/// step. Chrome's `kMaxLinesForBalance` (score_line_break_context.h) is the
+/// same 6, with no property; here `balanceMaxLines` sets it per text.
+pub const BALANCE_MAX_LINES: u32 = 6;
+
+/// What a declared balance line limit must be, in the words every refusal
+/// uses (`balance_max_lines_of`, and a binding refusing a value that is no
+/// number).
+pub const BALANCE_MAX_LINES_RULE: &str = "balanceMaxLines must be a positive integer, Infinity, or null";
+
+/// The one check for a declared balance line limit (a `<text>`'s
+/// `balanceMaxLines`, `breakLines`' option), as `layout_wrap` takes it:
+/// null (None) is the default `BALANCE_MAX_LINES`, Infinity is no limit
+/// (None), a positive integer is the limit. Anything else is refused with
+/// `BALANCE_MAX_LINES_RULE`, the value printed as a number reads (`NaN`,
+/// `-Infinity` spelled out).
+pub fn balance_max_lines_of(value: Option<f64>) -> Result<Option<u32>, String> {
+  let Some(value) = value else {
+    return Ok(Some(BALANCE_MAX_LINES));
+  };
+  if value == f64::INFINITY {
+    return Ok(None);
+  }
+  if value >= 1.0 && value.fract() == 0.0 {
+    // A limit past any line count a text can reach is no limit.
+    return Ok(Some(value.min(u32::MAX as f64) as u32));
+  }
+  let shown = match value {
+    f64::NEG_INFINITY => "-Infinity".to_string(),
+    v if v.is_nan() => "NaN".to_string(),
+    v => v.to_string(),
+  };
+  Err(format!("{BALANCE_MAX_LINES_RULE}; got {shown}"))
+}
+
+/// `layout` with a wrapping policy. `balance_max_lines` bounds balancing
+/// (see `balanced`); None balances at any length.
 pub fn layout_wrap(
   runs: &[Run],
   extent: &dyn Fn(LineCursor) -> Vec<LineExtent>,
@@ -276,42 +329,109 @@ pub fn layout_wrap(
   max_lines: u32,
   ellipsis: Option<RunMetrics>,
   wrap: Wrap,
+  balance_max_lines: Option<u32>,
 ) -> Layout {
-  let mut best = layout(runs, extent, align, max_lines, ellipsis);
-  if best.truncated || best.lines.len() < 2 {
-    return best;
-  }
-  let lines = best.lines.len();
-  let overflowing = best.overflowing.len();
-  // A candidate is acceptable when it changed nothing but where lines break.
-  let same_shape = |l: &Layout| l.lines.len() == lines && l.overflowing.len() == overflowing && !l.truncated;
+  let greedy = layout(runs, extent, align, max_lines, ellipsis);
   match wrap {
-    Wrap::Wrap => {}
-    Wrap::Balance => loop {
-      // Cap every line just under the widest one's ink edge, so that line
-      // drops its last unit; stop when that costs a line.
-      let cap = best.lines.iter().map(|l| l.right_edge()).fold(0.0, f32::max);
-      let next = layout_capped(runs, extent, align, max_lines, ellipsis, Some((0, cap)));
-      if !same_shape(&next) || next.lines.iter().map(|l| l.right_edge()).fold(0.0, f32::max) >= cap {
-        break;
+    Wrap::Wrap => greedy,
+    Wrap::Balance => {
+      if !balanced(&greedy, balance_max_lines) || greedy.lines.len() < 2 {
+        return greedy;
       }
-      best = next;
-    },
-    Wrap::Pretty => {
-      let last = &best.lines[lines - 1];
-      let units = |l: &Line, out: &Layout| out.runs[l.first..l.end].iter().filter(|p| !runs[p.run].glue).count();
-      if units(last, &best) == 1 {
-        // Cap the line above (and only it) under its ink edge so its last
-        // unit joins the lone word.
-        let cap = best.lines[lines - 2].right_edge();
-        let next = layout_capped(runs, extent, align, max_lines, ellipsis, Some((lines - 2, cap)));
-        if same_shape(&next) && units(&next.lines[lines - 1], &next) >= 2 {
-          best = next;
+      let shape = Shape::of(&greedy);
+      let mut best = greedy;
+      loop {
+        let cap = balance_cap(&best);
+        let next = layout_capped(runs, extent, align, max_lines, ellipsis, Some((0, cap)));
+        if !balance_takes(shape, &next, cap) {
+          return best;
         }
+        best = next;
       }
     }
+    Wrap::Pretty => match pretty_cap(runs, &greedy) {
+      Some(cap) => {
+        let next = layout_capped(runs, extent, align, max_lines, ellipsis, Some(cap));
+        if pretty_takes(runs, Shape::of(&greedy), &next) {
+          next
+        } else {
+          greedy
+        }
+      }
+      None => greedy,
+    },
   }
-  best
+}
+
+/// What the wrap rules compare a candidate with: the greedy layout's line
+/// count and its overflowing units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+  lines: usize,
+  overflowing: usize,
+}
+
+impl Shape {
+  pub fn of(layout: &Layout) -> Self {
+    Self { lines: layout.lines.len(), overflowing: layout.overflowing.len() }
+  }
+}
+
+// A candidate is acceptable when it changed nothing but where lines break.
+fn same_shape(greedy: Shape, candidate: &Layout) -> bool {
+  candidate.lines.len() == greedy.lines && candidate.overflowing.len() == greedy.overflowing && !candidate.truncated
+}
+
+// The rightmost ink edge over a layout's lines.
+fn widest(layout: &Layout) -> f32 {
+  layout.lines.iter().map(|l| l.right_edge()).fold(0.0, f32::max)
+}
+
+/// Whether a greedy layout is balanced under `Wrap::Balance`: not cut
+/// short by `max_lines`, and of at most `limit` lines (None: no limit). A
+/// text past the limit keeps its greedy break; a text of one line is
+/// balanced as it is. The balancing steps run on a balanced text of two
+/// lines or more.
+pub fn balanced(greedy: &Layout, limit: Option<u32>) -> bool {
+  !greedy.truncated && limit.is_none_or(|n| greedy.lines.len() <= n as usize)
+}
+
+/// The balance rule's next cap, from the best layout so far: just under
+/// the widest line's ink edge, so that line drops its last unit. Every
+/// line is capped (from line 0).
+pub fn balance_cap(best: &Layout) -> f32 {
+  widest(best)
+}
+
+/// Whether a layout made under the balance cap `cap` is taken over the
+/// best so far: it keeps the greedy shape and its widest line moved left
+/// of the cap. The balancing stops at the first that is not.
+pub fn balance_takes(greedy: Shape, next: &Layout, cap: f32) -> bool {
+  same_shape(greedy, next) && widest(next) < cap
+}
+
+// The number of wrap units on a line (glued pieces count with their unit).
+fn units_on(runs: &[Run], layout: &Layout, line: &Line) -> usize {
+  layout.runs[line.first..line.end].iter().filter(|p| !runs[p.run].glue).count()
+}
+
+/// The pretty rule: a lone unit on the last line of a greedy layout asks
+/// for a break with the line above it capped under its own ink edge (that
+/// line and the ones after it, `(from_line, x)`), so its last unit joins
+/// the lone one. None when the rule does not apply: fewer than two lines,
+/// a truncated layout, or a last line of two units or more.
+pub fn pretty_cap(runs: &[Run], greedy: &Layout) -> Option<(usize, f32)> {
+  let lines = greedy.lines.len();
+  if greedy.truncated || lines < 2 || units_on(runs, greedy, &greedy.lines[lines - 1]) != 1 {
+    return None;
+  }
+  Some((lines - 2, greedy.lines[lines - 2].right_edge()))
+}
+
+/// Whether the layout made under the pretty cap is taken: it keeps the
+/// greedy shape and its last line holds two units or more.
+pub fn pretty_takes(runs: &[Run], greedy: Shape, next: &Layout) -> bool {
+  same_shape(greedy, next) && next.lines.last().is_some_and(|l| units_on(runs, next, l) >= 2)
 }
 
 /// One line of `break_lines`: the runs `first..end` it holds, its top `y`,
@@ -333,10 +453,13 @@ pub struct BrokenLine {
 /// `width` under `wrap`: the `<text>` breaker itself on a plain column,
 /// left aligned and uncapped, so app-side breaking of a prepared text
 /// lands every break where a `<text>` of the same words would. A width of
-/// infinity breaks at hard breaks only.
-pub fn break_lines(runs: &[Run], width: f32, wrap: Wrap) -> Vec<BrokenLine> {
+/// infinity breaks at hard breaks only. `balance_max_lines` bounds
+/// balancing as on a `<text>` (`balanced`): past it the lines are the
+/// greedy ones, so a result longer than the limit says the text was not
+/// balanced.
+pub fn break_lines(runs: &[Run], width: f32, wrap: Wrap, balance_max_lines: Option<u32>) -> Vec<BrokenLine> {
   let extent = move |_: LineCursor| vec![LineExtent::full(width)];
-  let layout = layout_wrap(runs, &extent, Align::Left, 0, None, wrap);
+  let layout = layout_wrap(runs, &extent, Align::Left, 0, None, wrap, balance_max_lines);
   // No floats and no cap: every run is placed, in order, so the placed
   // ranges are run ranges.
   debug_assert_eq!(layout.runs.len(), runs.len(), "break_lines takes in-flow runs only");
@@ -358,7 +481,7 @@ pub fn break_lines(runs: &[Run], width: f32, wrap: Wrap) -> Vec<BrokenLine> {
 // `layout` with an optional break cap `(from_line, x)`: on lines with index
 // >= from_line a unit only fits while its ink ends left of `x` (from the
 // layout origin). Fitting only; alignment and justify still use the real
-// extents.
+// extents. Every run fed, then finished.
 fn layout_capped(
   runs: &[Run],
   extent: &dyn Fn(LineCursor) -> Vec<LineExtent>,
@@ -367,121 +490,68 @@ fn layout_capped(
   ellipsis: Option<RunMetrics>,
   cap: Option<(usize, f32)>,
 ) -> Layout {
-  let mut b = Breaker {
-    runs,
-    extent,
-    align,
-    cap,
-    out: Layout::default(),
-    line: Line::default(),
-    extents: Vec::new(),
-    seg: 0,
-    seg_first: 0,
-    seg_ink: 0.0,
-    pen: 0.0,
-    y: 0.0,
-    descent: 0.0,
-    pending: Vec::new(),
-    exclusions: Vec::new(),
-  };
-  // Whether closing the open line would exceed the cap: the open line counts.
-  let last_line = |b: &Breaker| max_lines > 0 && b.out.lines.len() as u32 + 1 >= max_lines;
-
-  let mut index = 0;
-  'runs: while index < runs.len() {
-    let run = runs[index];
-    if let Some(clear) = run.clear {
-      if b.line.end > b.line.first {
-        if last_line(&b) {
-          b.out.truncated = true;
-          break;
-        }
-        b.close_line(false);
-      }
-      b.flush_pending();
-      b.clear(clear);
-    }
-    if run.float.is_some() {
-      // Out of the flow: on this line's top if it is still empty (re-ask its
-      // extents so it lands before the segments are cut), else on the next.
-      if b.line.end == b.line.first {
-        b.extents.clear();
-      }
-      b.pending.push(index);
-      if run.hard_break && b.line.end > b.line.first {
-        b.close_line(false);
-      }
-      index += 1;
-      continue;
-    }
-    if !run.glue {
-      let ink = unit_ink(runs, index);
-      let height = run.metrics.height();
-      loop {
-        let width = b.open(height);
-        if b.pen + ink <= width + FIT_SLACK && b.under_cap(b.pen + ink) {
-          break;
-        }
-        // Does not fit here: try the line's next segment, then the next
-        // line if this one has content; an empty line takes it regardless.
-        if b.next_segment(true) {
-          continue;
-        }
-        if b.line.end == b.line.first {
-          b.out.overflowing.push(index);
-          break;
-        }
-        if last_line(&b) {
-          b.out.truncated = true;
-          break 'runs;
-        }
-        b.close_line(true);
-      }
-    }
-    b.place(index);
-    if run.hard_break {
-      let more = index + 1 < runs.len();
-      if more && last_line(&b) {
-        b.out.truncated = true;
-        break;
-      }
-      b.close_line(false);
-    }
-    index += 1;
-  }
-
-  if b.out.truncated {
-    if let Some(ell) = ellipsis {
-      b.trim_for_ellipsis(ell);
-    }
-  }
-  if b.line.end > b.line.first || b.out.ellipsis.is_some() {
-    b.close_line(false);
-  }
-  // Floats after the last text land below it; past a truncation they are cut
-  // with the text.
-  if !b.out.truncated {
-    b.flush_pending();
-  }
-  b.out.height = b.y.max(b.exclusions.iter().map(|e| e.bottom).fold(0.0, f32::max));
-  b.out
+  let input = BreakInput { runs, extent, align, max_lines, cap };
+  let mut breaker = LineBreaker::new();
+  breaker.feed(&input, runs.len(), false);
+  breaker.finish(&input, ellipsis)
 }
 
-// A float's box: the lines it overlaps lose `left..right`.
-#[derive(Clone, Copy)]
-struct Exclusion {
-  left: f32,
-  right: f32,
-  top: f32,
-  bottom: f32,
-  side: Side,
+/// A float's box: the lines it overlaps lose `left..right`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Exclusion {
+  pub left: f32,
+  pub right: f32,
+  pub top: f32,
+  pub bottom: f32,
+  pub side: Side,
 }
 
-struct Breaker<'a> {
-  runs: &'a [Run],
-  extent: &'a dyn Fn(LineCursor) -> Vec<LineExtent>,
-  align: Align,
-  cap: Option<(usize, f32)>,
+/// What a break reads besides its own state: the runs (`runs[i]` is the
+/// run a placed `run: i` names; a feed reads up to its end), the extent
+/// hook, the alignment, the line cap (`max_lines`, 0 for none) and the
+/// break cap of the pretty and balance rules (see `layout_capped`).
+pub struct BreakInput<'r, 'e> {
+  pub runs: &'r [Run],
+  pub extent: &'e dyn Fn(LineCursor) -> Vec<LineExtent>,
+  pub align: Align,
+  pub max_lines: u32,
+  pub cap: Option<(usize, f32)>,
+}
+
+/// The state of a break where the lines before it cannot depend on what
+/// follows: the start of a paragraph (a run after a hard break, or the
+/// first run) with the open line empty, no float waiting for a line top,
+/// and fewer lines closed than the line cap. Counts into the layout's
+/// lists, which only grow before it, and the running figures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Checkpoint {
+  /// The next run to feed.
+  pub index: usize,
+  /// The lines closed.
+  pub lines: usize,
+  runs: usize,
+  floats: usize,
+  exclusions: usize,
+  overflowing: usize,
+  y: f32,
+  width: f32,
+  tallest: f32,
+}
+
+impl Checkpoint {
+  /// The overflowing units found before it (`Layout::overflowing`).
+  pub fn overflowing(&self) -> usize {
+    self.overflowing
+  }
+}
+
+/// The greedy line breaker as a value (see the file header): the layout so
+/// far, the open line and the floats waiting for a line top. Fed runs in
+/// order (`feed`), it can take a `Checkpoint` at a paragraph start, rewind
+/// to one, and `finish` into the `Layout`. `resume` takes a finished layout
+/// back to one of its checkpoints.
+#[derive(Clone, Debug, Default)]
+pub struct LineBreaker {
   out: Layout,
   // The open line: `first..end` of `out.runs` are on it, `y` its top. Its
   // segments are `extents` (empty until the line's first unit arrives) and
@@ -498,12 +568,190 @@ struct Breaker<'a> {
   // The open line's deepest descent below its baseline (its ascent is the
   // line's own `ascent`).
   descent: f32,
-  // Float runs waiting for the next line top, and the boxes of the placed ones.
+  // Float runs waiting for the next line top (their boxes, once placed,
+  // are `out.exclusions`).
   pending: Vec<usize>,
-  exclusions: Vec<Exclusion>,
+  // The next run to feed.
+  index: usize,
+  // The line cap cut the text short: nothing more is placed.
+  stopped: bool,
 }
 
-impl Breaker<'_> {
+impl LineBreaker {
+  /// A break at the first run.
+  pub fn new() -> Self {
+    Self::default()
+  }
+
+  /// A finished `layout` taken back to `checkpoint`, one of the checkpoints
+  /// taken while it was made: the lines, runs and floats before it are
+  /// kept, the rest is dropped, and the next feed continues from there.
+  pub fn resume(layout: Layout, checkpoint: &Checkpoint) -> Self {
+    let mut breaker = Self { out: layout, ..Self::default() };
+    breaker.rewind(checkpoint);
+    breaker
+  }
+
+  /// Whether the line cap cut the text short: a later feed places nothing.
+  pub fn stopped(&self) -> bool {
+    self.stopped
+  }
+
+  /// The overflowing units found so far (`Layout::overflowing`).
+  pub fn overflowing(&self) -> &[usize] {
+    &self.out.overflowing
+  }
+
+  /// A checkpoint here, when the break is at a point where the lines
+  /// before cannot depend on what follows (see `Checkpoint`); the caller
+  /// asks at a paragraph start, under the line cap it feeds with.
+  pub fn checkpoint(&self, max_lines: u32) -> Option<Checkpoint> {
+    let open_empty = self.line.end == self.line.first && self.extents.is_empty();
+    let under_cap = max_lines == 0 || self.out.lines.len() < max_lines as usize;
+    (open_empty && self.pending.is_empty() && under_cap && !self.stopped).then_some(Checkpoint {
+      index: self.index,
+      lines: self.out.lines.len(),
+      runs: self.out.runs.len(),
+      floats: self.out.floats.len(),
+      exclusions: self.out.exclusions.len(),
+      overflowing: self.out.overflowing.len(),
+      y: self.y,
+      width: self.out.width,
+      tallest: self.out.tallest,
+    })
+  }
+
+  /// Back to `checkpoint`, one this break (or the one it resumed) took.
+  pub fn rewind(&mut self, checkpoint: &Checkpoint) {
+    let c = checkpoint;
+    self.out.lines.truncate(c.lines);
+    self.out.runs.truncate(c.runs);
+    self.out.floats.truncate(c.floats);
+    self.out.exclusions.truncate(c.exclusions);
+    self.out.overflowing.truncate(c.overflowing);
+    self.out.width = c.width;
+    self.out.tallest = c.tallest;
+    self.out.height = 0.0;
+    self.out.truncated = false;
+    self.out.ellipsis = None;
+    self.line = Line { first: c.runs, end: c.runs, ..Line::default() };
+    self.extents.clear();
+    self.seg = 0;
+    self.seg_first = c.runs;
+    self.seg_ink = 0.0;
+    self.pen = 0.0;
+    self.y = c.y;
+    self.descent = 0.0;
+    self.pending.clear();
+    self.index = c.index;
+    self.stopped = false;
+  }
+
+  // Whether closing the open line would exceed the line cap: the open line
+  // counts.
+  fn last_line(&self, max_lines: u32) -> bool {
+    max_lines > 0 && self.out.lines.len() as u32 + 1 >= max_lines
+  }
+
+  /// Feed the runs from the next one up to `end` (exclusive) of
+  /// `input.runs`. `more_after` says whether runs follow `end` in the text
+  /// (a later feed): the line cap cuts the text short at a hard break only
+  /// when more follows. A unit's glued pieces are fed with it, so `end`
+  /// falls between units (a paragraph end always does).
+  pub fn feed(&mut self, input: &BreakInput<'_, '_>, end: usize, more_after: bool) {
+    let runs = input.runs;
+    let max_lines = input.max_lines;
+    'runs: while self.index < end && !self.stopped {
+      let index = self.index;
+      let run = runs[index];
+      if let Some(clear) = run.clear {
+        if self.line.end > self.line.first {
+          if self.last_line(max_lines) {
+            self.stop();
+            break;
+          }
+          self.close_line(input, false);
+        }
+        self.flush_pending(input);
+        self.clear(clear);
+      }
+      if run.float.is_some() {
+        // Out of the flow: on this line's top if it is still empty (re-ask its
+        // extents so it lands before the segments are cut), else on the next.
+        if self.line.end == self.line.first {
+          self.extents.clear();
+        }
+        self.pending.push(index);
+        if run.hard_break && self.line.end > self.line.first {
+          self.close_line(input, false);
+        }
+        self.index += 1;
+        continue;
+      }
+      if !run.glue {
+        let ink = unit_ink(runs, index);
+        let height = run.metrics.height();
+        loop {
+          let width = self.open(input, height);
+          if self.pen + ink <= width + FIT_SLACK && self.under_cap(input, self.pen + ink) {
+            break;
+          }
+          // Does not fit here: try the line's next segment, then the next
+          // line if this one has content; an empty line takes it regardless.
+          if self.next_segment(input, true) {
+            continue;
+          }
+          if self.line.end == self.line.first {
+            self.out.overflowing.push(index);
+            break;
+          }
+          if self.last_line(max_lines) {
+            self.stop();
+            break 'runs;
+          }
+          self.close_line(input, true);
+        }
+      }
+      self.place(input, index);
+      if run.hard_break {
+        let more = index + 1 < end || more_after;
+        if more && self.last_line(max_lines) {
+          self.stop();
+          break;
+        }
+        self.close_line(input, false);
+      }
+      self.index += 1;
+    }
+  }
+
+  // The line cap cut the text short here.
+  fn stop(&mut self) {
+    self.out.truncated = true;
+    self.stopped = true;
+  }
+
+  /// The layout: the ellipsis placed when the line cap cut the text short,
+  /// the open line closed, the floats still waiting placed below the text
+  /// (cut with it past a truncation), and the height.
+  pub fn finish(mut self, input: &BreakInput<'_, '_>, ellipsis: Option<RunMetrics>) -> Layout {
+    if self.out.truncated {
+      if let Some(ell) = ellipsis {
+        self.trim_for_ellipsis(input, ell);
+      }
+    }
+    if self.line.end > self.line.first || self.out.ellipsis.is_some() {
+      self.close_line(input, false);
+    }
+    // Floats after the last text land below it; past a truncation they are cut
+    // with the text.
+    if !self.out.truncated {
+      self.flush_pending(input);
+    }
+    self.out.height = self.y.max(self.out.exclusions.iter().map(|e| e.bottom).fold(0.0, f32::max));
+    self.out
+  }
+
   // The current segment's width, opening the line first if needed: asks
   // `extent` with the opening run's `height`, places the floats waiting for
   // this line top against the answer's outer edges, cuts the answer around
@@ -512,11 +760,11 @@ impl Breaker<'_> {
   // of zero-width extents with no float in the band is taken as it is,
   // since nothing further down can open room and the descent would never
   // end (a text with content laid out against a 0-wide box).
-  fn open(&mut self, height: f32) -> f32 {
+  fn open(&mut self, input: &BreakInput<'_, '_>, height: f32) -> f32 {
     if self.extents.is_empty() {
       let mut segments = loop {
-        let extents = (self.extent)(LineCursor { index: self.out.lines.len(), y: self.y, height });
-        self.place_pending(&extents);
+        let extents = (input.extent)(LineCursor { index: self.out.lines.len(), y: self.y, height });
+        self.place_pending(input, &extents);
         let segments = self.cut(&extents, height);
         if !segments.is_empty() || height <= 0.0 || (!extents.is_empty() && !self.blocked(height)) {
           break segments;
@@ -538,13 +786,13 @@ impl Breaker<'_> {
   // Whether a float overlaps the open line's band at the current y.
   fn blocked(&self, height: f32) -> bool {
     let (top, bottom) = (self.y, self.y + height);
-    self.exclusions.iter().any(|e| e.top < bottom && e.bottom > top)
+    self.out.exclusions.iter().any(|e| e.top < bottom && e.bottom > top)
   }
 
   // Whether an ink edge at `pen` in the current segment is left of the break
   // cap, if one applies to the open line.
-  fn under_cap(&self, pen: f32) -> bool {
-    match self.cap {
+  fn under_cap(&self, input: &BreakInput<'_, '_>, pen: f32) -> bool {
+    match input.cap {
       Some((from, x)) if self.out.lines.len() >= from => self.extents[self.seg].x + pen < x,
       _ => true,
     }
@@ -552,19 +800,20 @@ impl Breaker<'_> {
 
   // Place the waiting floats at the current y without opening a line: asks
   // the hook for the edges with the tallest float's height.
-  fn flush_pending(&mut self) {
+  fn flush_pending(&mut self, input: &BreakInput<'_, '_>) {
     if self.pending.is_empty() {
       return;
     }
-    let height = self.pending.iter().map(|&i| self.runs[i].metrics.height()).fold(0.0, f32::max);
-    let extents = (self.extent)(LineCursor { index: self.out.lines.len(), y: self.y, height });
-    self.place_pending(&extents);
+    let height = self.pending.iter().map(|&i| input.runs[i].metrics.height()).fold(0.0, f32::max);
+    let extents = (input.extent)(LineCursor { index: self.out.lines.len(), y: self.y, height });
+    self.place_pending(input, &extents);
     self.extents.clear();
   }
 
   // Move the (empty) open line down below every float on the cleared side.
   fn clear(&mut self, clear: Clear) {
     let bottom = self
+      .out
       .exclusions
       .iter()
       .filter(|e| match clear {
@@ -583,22 +832,22 @@ impl Breaker<'_> {
   // Place the waiting floats at the current y: a left float against the
   // first extent's left edge, a right float against the last extent's right
   // edge, each beside the same-side floats its top band overlaps.
-  fn place_pending(&mut self, extents: &[LineExtent]) {
+  fn place_pending(&mut self, input: &BreakInput<'_, '_>, extents: &[LineExtent]) {
     let (Some(first), Some(last)) = (extents.first(), extents.last()) else {
       return;
     };
     let (left_edge, right_edge) = (first.x, last.x + last.width);
     for index in std::mem::take(&mut self.pending) {
-      let run = self.runs[index];
+      let run = input.runs[index];
       let (width, height) = (run.metrics.advance, run.metrics.height());
       let (top, bottom) = (self.y, self.y + height);
       let side = run.float.unwrap_or(Side::Left);
-      let overlapping = self.exclusions.iter().filter(|e| e.side == side && e.top < bottom && e.bottom > top);
+      let overlapping = self.out.exclusions.iter().filter(|e| e.side == side && e.top < bottom && e.bottom > top);
       let x = match side {
         Side::Left => overlapping.map(|e| e.right).fold(left_edge, f32::max),
         Side::Right => overlapping.map(|e| e.left).fold(right_edge, f32::min) - width,
       };
-      self.exclusions.push(Exclusion { left: x, right: x + width, top, bottom, side });
+      self.out.exclusions.push(Exclusion { left: x, right: x + width, top, bottom, side });
       self.out.floats.push(PlacedRun { run: index, x, y: top });
       self.out.width = self.out.width.max(x + width);
     }
@@ -608,7 +857,7 @@ impl Breaker<'_> {
   fn cut(&self, extents: &[LineExtent], height: f32) -> Vec<LineExtent> {
     let (top, bottom) = (self.y, self.y + height);
     let mut cuts: Vec<(f32, f32)> =
-      self.exclusions.iter().filter(|e| e.top < bottom && e.bottom > top).map(|e| (e.left, e.right)).collect();
+      self.out.exclusions.iter().filter(|e| e.top < bottom && e.bottom > top).map(|e| (e.left, e.right)).collect();
     cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = Vec::new();
     for e in extents {
@@ -629,9 +878,9 @@ impl Breaker<'_> {
     out
   }
 
-  fn place(&mut self, index: usize) {
-    let run = &self.runs[index];
-    self.open(run.metrics.height());
+  fn place(&mut self, input: &BreakInput<'_, '_>, index: usize) {
+    let run = &input.runs[index];
+    self.open(input, run.metrics.height());
     self.out.runs.push(PlacedRun { run: index, x: self.pen, y: 0.0 });
     self.line.end = self.out.runs.len();
     self.seg_ink = self.pen + run.metrics.ink_width;
@@ -643,11 +892,11 @@ impl Breaker<'_> {
 
   // Move to the line's next segment, closing the current one; false when
   // the current segment is the line's last.
-  fn next_segment(&mut self, wrapped: bool) -> bool {
+  fn next_segment(&mut self, input: &BreakInput<'_, '_>, wrapped: bool) -> bool {
     if self.seg + 1 >= self.extents.len() {
       return false;
     }
-    self.close_segment(wrapped);
+    self.close_segment(input, wrapped);
     self.seg += 1;
     self.seg_first = self.out.runs.len();
     self.seg_ink = 0.0;
@@ -658,25 +907,25 @@ impl Breaker<'_> {
   // Close the current segment: align its runs within its extent (justify
   // only when text overflowed it), and record it on the line. Run y is the
   // line's business, settled at close_line.
-  fn close_segment(&mut self, wrapped: bool) {
+  fn close_segment(&mut self, input: &BreakInput<'_, '_>, wrapped: bool) {
     let e = self.extents[self.seg];
     let slack = (e.width - self.seg_ink).max(0.0);
-    let offset = match self.align {
+    let offset = match input.align {
       Align::Left | Align::Justify => 0.0,
       Align::Center => slack / 2.0,
       Align::Right => slack,
     };
     let (first, end) = (self.seg_first, self.out.runs.len());
     let mut justify_step = 0.0;
-    if self.align == Align::Justify && wrapped {
-      let units = self.out.runs[first..end].iter().filter(|p| !self.runs[p.run].glue).count();
+    if input.align == Align::Justify && wrapped {
+      let units = self.out.runs[first..end].iter().filter(|p| !input.runs[p.run].glue).count();
       if units > 1 {
         justify_step = slack / (units - 1) as f32;
       }
     }
     let mut unit = 0usize;
     for (i, placed) in self.out.runs[first..end].iter_mut().enumerate() {
-      if i > 0 && !self.runs[placed.run].glue {
+      if i > 0 && !input.runs[placed.run].glue {
         unit += 1;
       }
       placed.x += e.x + offset + justify_step * unit as f32;
@@ -692,11 +941,11 @@ impl Breaker<'_> {
 
   // Close the open line: close its last segment, settle every run's y on the
   // baseline, and start the next line.
-  fn close_line(&mut self, wrapped: bool) {
-    self.close_segment(wrapped);
+  fn close_line(&mut self, input: &BreakInput<'_, '_>, wrapped: bool) {
+    self.close_segment(input, wrapped);
     let (first, end) = (self.line.first, self.line.end);
     for placed in &mut self.out.runs[first..end] {
-      placed.y = self.y + self.line.ascent - self.runs[placed.run].metrics.ascent;
+      placed.y = self.y + self.line.ascent - input.runs[placed.run].metrics.ascent;
     }
     if let Some((_, y)) = &mut self.out.ellipsis {
       // `y` held the ellipsis run's ascent until now.
@@ -704,22 +953,24 @@ impl Breaker<'_> {
     }
     self.line.y = self.y;
     self.y += self.line.height;
+    self.out.tallest = self.out.tallest.max(self.line.height);
     let next = Line { first: self.out.runs.len(), end: self.out.runs.len(), ..Line::default() };
     self.descent = 0.0;
     self.out.lines.push(std::mem::replace(&mut self.line, next));
     self.extents.clear();
     self.pen = 0.0;
+    crate::rendertree::counters::note_line_broken();
   }
 
   // Drop runs from the end of the open line's current segment until the
   // ellipsis fits after the last one's ink, then reserve its slot. A segment
   // that cannot fit even the ellipsis alone keeps just the ellipsis.
-  fn trim_for_ellipsis(&mut self, ell: RunMetrics) {
-    let width = self.open(ell.height());
+  fn trim_for_ellipsis(&mut self, input: &BreakInput<'_, '_>, ell: RunMetrics) {
+    let width = self.open(input, ell.height());
     let mut ell_x = 0.0;
     while self.line.end > self.seg_first {
       let placed = self.out.runs[self.line.end - 1];
-      ell_x = placed.x + self.runs[placed.run].metrics.ink_width;
+      ell_x = placed.x + input.runs[placed.run].metrics.ink_width;
       if ell_x + ell.ink_width <= width + FIT_SLACK {
         break;
       }
@@ -731,7 +982,7 @@ impl Breaker<'_> {
     let mut ascent = ell.ascent;
     let mut descent = ell.descent;
     for placed in &self.out.runs[self.line.first..self.line.end] {
-      let m = self.runs[placed.run].metrics;
+      let m = input.runs[placed.run].metrics;
       ascent = ascent.max(m.ascent);
       descent = descent.max(m.descent);
     }

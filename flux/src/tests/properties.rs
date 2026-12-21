@@ -1399,3 +1399,37 @@ fn transform_takes_six_finite_numbers() {
   let ElementKind::View(v) = &el.kind else { panic!("view kind") };
   assert_eq!(v.transform, None);
 }
+
+// `balanceMaxLines` on a text: a positive integer is the limit, Infinity
+// none, null the default; anything else is refused with the rule's words
+// (the binding throws it as a TypeError before this path).
+#[test]
+fn balance_max_lines_decodes_the_limit() {
+  use alloy::rendertree::text::layout::BALANCE_MAX_LINES;
+  let limit = |value: PropValue| {
+    let mut el = Element::from_kind("text").expect("known kind");
+    apply_el(&mut el, "balanceMaxLines", value).map(|_| match &el.kind {
+      ElementKind::Text(t) => t.balance_max_lines,
+      _ => unreachable!("a text"),
+    })
+  };
+  assert_eq!(limit(num(9.0)), Ok(Some(9)));
+  assert_eq!(limit(num(f64::INFINITY)), Ok(None));
+  assert_eq!(limit(PropValue::Null), Ok(Some(BALANCE_MAX_LINES)));
+  for refused in [0.0, -2.0, 2.5, f64::NAN, f64::NEG_INFINITY] {
+    let err = limit(num(refused)).expect_err("refused");
+    assert!(err.contains("positive integer, Infinity, or null"), "{err}");
+  }
+  assert!(limit(text("6")).is_err());
+}
+
+// `balanceMaxLines` is a text prop: on any other kind it is an unknown
+// property, as every other text-only prop is there (core's renderer warns
+// and goes on), whatever its value.
+#[test]
+fn balance_max_lines_on_a_view_is_unknown_like_other_text_props() {
+  let err = apply("view", "balanceMaxLines", num(-1.0)).unwrap_err();
+  assert!(err.starts_with("Unknown property"), "{err}");
+  let other = apply("view", "textWrap", text("balance")).unwrap_err();
+  assert!(other.starts_with("Unknown property"), "{other}");
+}
