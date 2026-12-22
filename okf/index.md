@@ -564,11 +564,6 @@ Shaped, not started.
   manifest (release packs default to warn), read as Flux.validation, applied
   by one helper in flux and one in core to the inputs that have a defined
   ignore; contract errors keep throwing everywhere.
-- **[A dev server acks a shutdown but its processes stay up](backlog/dev-server-shutdown-leaves-processes.md)** [2026-12-21]
-  POST /__control__/shutdown answers {ok:true} and closes the listeners, but a
-  process of the server stays up (seen with sol server --file --lan and with
-  sol run) and in one run ignored SIGTERM, so a caller must kill it by pid;
-  the server must exit after the ack.
 - **[Dev-state KV across reloads](backlog/dev-state-across-reloads.md)** [2026-07-15]
   A host-owned per-client store (flux:dev devState) so apps can restore pose
   and UI state after a hot reload instead of resetting to start.
@@ -2109,6 +2104,11 @@ Finished, kept for the reasoning.
   Start clients from the running dev session with repl targets and launch
   commands (desktop spawn or adb install), then control endpoints and MCP
   tools for agents.
+- **[A dev server acks a shutdown but its processes stay up](done/dev-server-shutdown-leaves-processes.md)** [2026-12-22]
+  POST /__control__/shutdown answers {ok:true} and closes the listeners, but a
+  process of the server stays up (seen with sol server --file --lan and with
+  sol run) and in one run ignored SIGTERM, so a caller must kill it by pid;
+  the server must exit after the ack.
 - **[Dev-server typecheck](done/dev-server-typecheck.md)** [2026-07-25]
   Run the project's tsc once at dev-server startup, fire and forget, to catch
   the unbound identifiers Bun.build and the QuickJS compile accept silently;

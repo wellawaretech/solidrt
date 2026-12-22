@@ -2,6 +2,7 @@
 title: A dev server acks a shutdown but its processes stay up
 description: POST /__control__/shutdown answers {ok:true} and closes the listeners, but a process of the server stays up (seen with sol server --file --lan and with sol run) and in one run ignored SIGTERM, so a caller must kill it by pid; the server must exit after the ack.
 created: 2026-12-21
+completed: 2026-12-22
 ---
 
 # A dev server acks a shutdown but its processes stay up
@@ -123,6 +124,22 @@ Other facts found:
   display.
 - Three stale `/tmp/sol-dev-server-<pid>.js` files from the earlier
   `kill -9` runs are still in `/tmp` on the dev machine.
+- The marshal of `which` in flux:subprocess also answered `undefined` for
+  a tool not on PATH, against its `string | null` (the third review); it
+  goes through `marshal::or_null` too.
+
+Closing, 2026-12-22:
+
+- The maintainer's three looks at the Windows PC's console passed: Ctrl+C
+  in a running `sol server` stops all its processes, with no kill line; a
+  flux script that subscribed to SIGINT and removed its listener ends on
+  Ctrl+C; one that keeps its listener survives quick presses.
+- The Windows runs (at `d0956f1a`, `166b0b21` and `325c7d6b`) found what
+  the implementation notes below record (the offscreen client, `git` off
+  PATH, `null` bindings, the leftover line), each fixed on the lane.
+- The reviews: the first asked for the bound fixes and the stop module,
+  the second for the framing reader's removal (option A), the third
+  passed with `which` and the "queued" wording, both fixed.
 
 ## Prior art
 
@@ -622,20 +639,25 @@ beside the plan:
 
 ## Open questions
 
-1. **Where the `signal-hook` edge lands.** The answer on 2026-12-21
+Every question is answered; nothing stays open.
+
+1. **Where the `signal-hook` edge lands.** Decided with the plan's
+   approval on 2026-12-21: ore. The answer on 2026-12-21
    named forge. CLAUDE.md's placement rule sends new per-platform code
    to ore, and the Windows half is Win32 code, so the plan puts the OS
    half in `ore::signal` and the edge on ore. Recommendation: ore. If
    forge is meant, B is the same code in `forge/src/process.rs` and
    nothing else changes.
-2. **New public shapes in `flux:http`** (decisions A1 to A3):
+2. **New public shapes in `flux:http`** (decisions A1 to A3), approved
+   with the plan on 2026-12-21:
    `close(options?: { timeoutMs?: number }): Promise<{ dropped: number }>`,
    and the serve options `headersTimeoutMs` (30 s) and
    `keepAliveTimeoutMs` (10 s). `close` returned nothing before, and a
    closed server now drops its connections after 10 s by default.
    Recommendation: approve as written.
 3. **Two looks at the Windows PC's console** for Ctrl+C (see the
-   Windows run): about five minutes, someone at the keyboard.
+   Windows run): taken by the maintainer on 2026-12-22, all passed (see
+   Findings).
 4. **A start time on `descendants` entries.** Decided 2026-12-22: entries
    are `{ pid, name, startedAt }`, `startedAt` in milliseconds since the
    epoch at the OS's precision (whole seconds). Prior art: psutil's
