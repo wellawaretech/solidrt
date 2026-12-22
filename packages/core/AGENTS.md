@@ -252,16 +252,26 @@ moves core's peerDependencies and the scaffold's pins
   or origin of its own; to spin or scale one in place, wrap it in a `d-view`
   carrying the transform, with the origin set in pixels as above. So a
   rotating glyph is two nodes, the view at the pivot and the text placed
-  around it - `<d-view x={cx} y={cy} rotate={r}><d-text anchor="middle"
+  around it - `<d-view x={cx} y={cy} rotate={r}><d-text anchorX="middle"
   y={-h / 2}>{ch}</d-text></d-view>`.
 
-- A `d-text` label is anchored, not boxed: `anchor="start" | "middle" |
+- A detached box (`d-rect`, `d-oval`, `d-texture`, `d-shader`) sits on
+  `x`/`y` by its top-left corner; `anchorX`/`anchorY` (fractions of the
+  box, default 0, any finite number) name another point of it to sit
+  there: `anchorX={0.5} anchorY={1}` stands a picture on its feet. Paint,
+  hit testing and bounds use the placed box; `fit` maps pixels inside it.
+  A cut-out figure is one `d-view` per joint with each part at 0, 0 and
+  its anchor on the joint, so it turns about the joint with no offset
+  arithmetic (docs/detached.md, "The anchor"). Layout forms have no
+  anchor (their box is their layout box).
+
+- A `d-text` label is anchored, not boxed: `anchorX="start" | "middle" |
   "end"` makes `x` a point on the line (SVG's text-anchor), the text shapes
   at its natural width (no wrap) and its lines align to the anchor's side.
-  Without `anchor` a d-text is a paragraph box wrapping at `w` or at the
+  Without `anchorX` a d-text is a paragraph box wrapping at `w` or at the
   inherited box, and `textAlign` aligns inside that width - so
   `textAlign="right"` on a `w`-less d-text aligns to the ancestor's right
-  edge, not to `x`. Reach for `anchor` on chart, axis and diagram labels.
+  edge, not to `x`. Reach for `anchorX` on chart, axis and diagram labels.
 
 - Layout-affecting vs not (this matters for per-frame work). Props fall in three
   buckets, split by where they take effect:

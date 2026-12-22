@@ -16,7 +16,7 @@
 declare module "node:fs" {
   export function readFileSync(path: string): Uint8Array
   export function writeFileSync(path: string, data: Uint8Array | string): void
-  export function statSync(path: string): { size: number }
+  export function statSync(path: string): { size: number; isFile(): boolean }
 }
 
 declare module "node:path" {

@@ -12,12 +12,12 @@ pub fn apply(text: &mut Text, name: &str, value: &PropValue) -> Result<Option<Da
     "y" => text.set_y(opt_f32(value, "y")?),
     "w" => text.set_w(opt_f32(value, "w")?),
     "h" => text.set_h(opt_f32(value, "h")?),
-    "anchor" => text.set_anchor(opt(value, |v| {
-      Ok(match str_of(v, "anchor")? {
+    "anchorX" => text.set_anchor(opt(value, |v| {
+      Ok(match str_of(v, "anchorX")? {
         "start" => TextAnchor::Start,
         "middle" => TextAnchor::Middle,
         "end" => TextAnchor::End,
-        v => return Err(format!("Unknown anchor value \"{v}\"; expected start, middle or end")),
+        v => return Err(format!("Unknown anchorX value \"{v}\"; expected start, middle or end")),
       })
     })?),
     // Role names ("sans", "serif", "mono") are registered font aliases; every

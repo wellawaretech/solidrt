@@ -39,15 +39,24 @@ box's twelve triangles, so its hits carry the struck face's `normal` and
 no `face`/`uv` - and a ray from inside it meets the far side, the
 surface contract overlap/sweep share. Both methods
 flush pending writes first (the lookAt/project immediacy contract), and
-both skip invisible meshes. A sprite under a screen-size clamp
-(`sprite({ minScreenPx, maxScreenPx })`) draws at a size the index does
-not know - the vertex stage scales it by the pixels per unit at its
-depth under the camera drawing it - so `pick` (which has a camera; a
-view's pick its own) replaces the ray's hits on clamped sprites with an
-exact ray-quad test at the drawn size, the quad rebuilt as the stage
-builds it (camera right/up, or a fixed-y sprite's yaw basis), hits
-carrying the plane distance and a normal facing the ray. `raycast` is a
-world query and keeps the index's unit-box answer.
+both skip invisible meshes. A sprite draws a quad that fills only a
+part of its index box (the box that holds the quad at any facing about
+its anchor, materials.md), and under a screen-size clamp (`sprite({
+minScreenPx, maxScreenPx })`) at a size the index does not know - the
+vertex stage scales it by the pixels per unit at its depth under the
+camera drawing it. So `pick` (which has a camera; a view's pick its
+own) replaces the ray's hits on sprites with an exact ray-quad test at
+the drawn size and place, the quad rebuilt as the stage builds it
+(camera right/up, or a fixed-y sprite's yaw basis, about the anchor),
+hits carrying the plane distance and a normal facing the ray. A ceiling
+only shrinks the quad, so the ray's hits are the candidates; a floor
+grows it past any box, so `pick` tests every floored sprite in the
+scene (a cost that grows with their number). A sprite drawn with a
+material that turns no quad (any material but `sprite()`: no
+`billboard`) draws its plane in its node's plane, and `pick` keeps its
+box hit; a `uScreenPx` in its params is no floor (its culling stays on,
+and `pick` does not test it as a floored sprite). `raycast` is a world query
+and keeps the index's box answer, as the collision queries below do.
 
 ## Collision
 

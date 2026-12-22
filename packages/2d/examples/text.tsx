@@ -66,9 +66,9 @@ function App() {
     addSprite(layer, { x, y, w: SPRITE, h: SPRITE, frame: frames[i % 4], tint: SPRITE_TINT })
     // The name under the sprite, centered on it: the run's anchor is its
     // middle, its top the gap below the sprite.
-    labels.push(addText(layer, { font, text: NAMES[i % NAMES.length]!, x, y: y + SPRITE / 2 + LABEL_GAP, anchor: "middle", tint: LABEL_TINT, outline: OUTLINE }))
+    labels.push(addText(layer, { font, text: NAMES[i % NAMES.length]!, x, y: y + SPRITE / 2 + LABEL_GAP, anchorX: "middle", tint: LABEL_TINT, outline: OUTLINE }))
   }
-  counter = addText(layer, { font, text: "0 ticks", x: WORLD.width / 2, y: LABEL_PX, anchor: "middle", tint: COUNTER_TINT, outline: OUTLINE })
+  counter = addText(layer, { font, text: "0 ticks", x: WORLD.width / 2, y: LABEL_PX, anchorX: "middle", tint: COUNTER_TINT, outline: OUTLINE })
 
   cam = createCamera2d([world], { world: WORLD, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM })
   let pointer = createPointerFeed()
@@ -108,7 +108,7 @@ function App() {
           the imperative layer: no view of its own, the texture above shows
           it. */}
       <SpriteLayer layer={layer} output={false}>
-        <Text2d font={font} text="World-space text" x={WORLD.width / 2} y={WORLD.height - LABEL_PX} fontSize={LABEL_PX * 2} anchor="middle" anchorY="bottom" tint={LABEL_TINT} outline={OUTLINE} />
+        <Text2d font={font} text="World-space text" x={WORLD.width / 2} y={WORLD.height - LABEL_PX} fontSize={LABEL_PX * 2} anchorX="middle" anchorY="bottom" tint={LABEL_TINT} outline={OUTLINE} />
       </SpriteLayer>
       <view pointerEvents="none" gap={6} padding={20}>
         <text color="#eef4ff" fontSize={24} fontWeight={700}>

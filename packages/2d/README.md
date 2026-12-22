@@ -31,7 +31,13 @@ the display exactly, which suits smooth art).
 A frame knows the sheet it is cut from, so a layer declaring several
 atlases draws sprites from any of them in the same draw (the multi-texture
 batch), and a mipmapped sheet goes through `extrudeGrid`/`extrudeRects`
-first so its mip chain does not bleed across cells.
+first so its mip chain does not bleed across cells. A packed sheet's frame
+table (`namedFrames(atlas, { hero: { x, y, w, h, anchorX, anchorY, trim }
+})`) carries each frame's anchor, the point a sprite stands on, and its
+trim, so a cropped animation draws without jitter; a sprite takes its own
+`anchorX`/`anchorY` too. `sol tool 2d/atlas` converts a TexturePacker JSON
+or Starling XML map into that table at build time, pivots and trims
+included.
 
 The rendertree already handles 2D well: a `d-texture` with atlas sub-rects is
 a sprite, with native transitions, gesture-arena pointer events, and
@@ -73,7 +79,8 @@ a sound placed at a sprite's node pans and fades with the camera, in the
 spatial core, with no per-frame JS.
 
 In the package: atlas creation, slicing and extrusion (`createAtlas`,
-`grid`, `namedFrames`, `fullFrame`, `extrudeGrid`, `extrudeRects`), the
+`grid`, `namedFrames`, `fullFrame`, `frameSize`, `extrudeGrid`,
+`extrudeRects`), the
 sprite layer with its views, cameras and shots, materials (the stock `unlit`
 with its blend and a `surface` slot over the sprite, `shaderMaterial`
 over the layer's GLSL set, per-sprite style records in any vertex format

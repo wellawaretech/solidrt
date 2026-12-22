@@ -100,7 +100,7 @@ import { on } from "sol:events"
 import { checkAtlases, frameIndex } from "./atlas.ts"
 import type { Atlas } from "./atlas.ts"
 import { unprojectCamera } from "./camera.ts"
-import { isFrame, writeFrame } from "./frames.ts"
+import { FRAME_TRIMMED, frameShape, frameSize, NOT_A_FRAME, trimError, writeFrame } from "./frames.ts"
 import type { Frame } from "./frames.ts"
 import { atlasBindings, RECORD_ATTRIBUTES } from "./glsl.ts"
 import { checkParams, checkTint } from "./layer.ts"
@@ -800,11 +800,6 @@ function gcd(a: number, b: number): number {
   return a
 }
 
-/** The pixel size of a frame on its atlas. */
-function frameSize(frame: Frame, atlas: Atlas): [number, number] {
-  return [Math.abs(frame.u1 - frame.u0) * atlas.width, Math.abs(frame.v1 - frame.v0) * atlas.height]
-}
-
 /**
  * Create a baked tile layer of `tileW` x `tileH` pixel cells, every cell
  * drawing one atlas frame at the frame's own size, baked into chunk
@@ -865,7 +860,9 @@ export function createTileLayer<T = undefined>(tileW: number, tileH: number, atl
     table = new Float32Array(frames.length * TABLE_FLOATS)
     for (let i = 0; i < frames.length; i++) {
       let f = frames[i]!
-      if (!isFrame(f)) throw new Error(`createTileLayer: frames[${i}] is not a frame, got ${JSON.stringify(f)}`)
+      let shape = frameShape(f)
+      if (shape === NOT_A_FRAME) throw new Error(`createTileLayer: frames[${i}] is not a frame, got ${JSON.stringify(f)}`)
+      if ((shape & FRAME_TRIMMED) !== 0) throw trimError(`createTileLayer: frames[${i}]`, "tile layer")
       let atlas = frameIndex(`createTileLayer: frames[${i}]`, atlasIndex, f)
       let [fw, fh] = frameSize(f, atlases[atlas]!)
       let at = i * TABLE_FLOATS
@@ -1720,7 +1717,9 @@ export function createTileLayer<T = undefined>(tileW: number, tileH: number, atl
         }
         clearCell(chunk, chunk.records, at)
       } else {
-        if (!isFrame(frame)) throw new Error(`setTile: not a frame, got ${JSON.stringify(frame)}`)
+        let shape = frameShape(frame)
+        if (shape === NOT_A_FRAME) throw new Error(`setTile: not a frame, got ${JSON.stringify(frame)}`)
+        if ((shape & FRAME_TRIMMED) !== 0) throw trimError("setTile", "tile layer")
         if (opts?.tint !== undefined) checkTint("setTile", opts.tint)
         checkStyle("setTile", opts?.style)
         let atlas = frameIndex("setTile", atlasIndex, frame)
@@ -1770,7 +1769,9 @@ export function createTileLayer<T = undefined>(tileW: number, tileH: number, atl
         for (let i = 0; i < objs!.length; i++) {
           let f = objs![i]
           if (f === null || f === undefined) continue
-          if (!isFrame(f)) throw new Error(`setTiles: cell ${i} is neither a frame nor null, got ${JSON.stringify(f)}`)
+          let shape = frameShape(f)
+          if (shape === NOT_A_FRAME) throw new Error(`setTiles: cell ${i} is neither a frame nor null, got ${JSON.stringify(f)}`)
+          if ((shape & FRAME_TRIMMED) !== 0) throw trimError(`setTiles: cell ${i}`, "tile layer")
           let atlas = frameIndex(`setTiles: cell ${i}`, atlasIndex, f)
           let [fw, fh] = frameSize(f, atlases[atlas]!)
           checkOverhang(`setTiles: cell ${i}`, fw, fh, optTranspose)

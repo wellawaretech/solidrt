@@ -93,10 +93,12 @@ export type ShaderMaterialClassOptions = {
    * (iPos, iRot, iScale, iUv, iTint, iScreenPx, iAtlas, iOutline - the
    * same names on every layer kind) and your own instance buffers';
    * undeclared ones are skipped. The vertex itself comes from
-   * `spriteCorner(size, zoom, outlinePx, iUv)`, which the layer prepends
-   * (the quad's corner, or a hull layer's mesh point): a stage never
-   * declares or reads the corner input `aPos` (a throw right here).
-   * SPRITE_VERTEX is the stock stage.
+   * `spriteCorner(spriteQuadSize(size), zoom, outlinePx, iUv)`, which the
+   * layer prepends (the quad's corner, or a hull layer's mesh point), and
+   * MUST be placed with `spritePlace(unit) * size` (the sprite's anchor,
+   * its frame's trim and its flips; a stage without a spritePlace call
+   * throws right here); a stage never declares or reads the corner input
+   * `aPos` (a throw right here either). SPRITE_VERTEX is the stock stage.
    */
   vertex: string
   /**
@@ -222,6 +224,16 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   if (/\baPos\b/.test(opts.vertex)) {
     throw new Error("shaderMaterial vertex stage must not declare or read 'aPos': the layer prepends the corner; place the vertex with spriteCorner(size, zoom, outlinePx, iUv) (see SPRITE_VERTEX_BODY in @solidrt/2d/glsl)")
   }
+  // The anchor, the trim and the flips reach the vertex through
+  // spritePlace alone: a stage without it would draw an anchored or
+  // trimmed sprite centered and whole, with no error.
+  if (!/\bspritePlace\s*\(/.test(opts.vertex)) {
+    throw new Error(
+      "shaderMaterial vertex stage must place its corner with spritePlace: " +
+        "corner = spritePlace(spriteCorner(spriteQuadSize(size), zoom, outlinePx, iUv)) * size " +
+        "(the anchor, the frame's trim and the flips; see unlitVertex in @solidrt/2d/glsl)",
+    )
+  }
   let cullMargin = opts.cullMargin ?? 0
   if (!(Number.isFinite(cullMargin) && cullMargin >= 0)) {
     throw new Error(`shaderMaterial cullMargin must be a finite non-negative number of layer pixels, got ${opts.cullMargin}`)
@@ -266,11 +278,15 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   }
   // The hull variant's key: its push also varies on the mip chains.
   let hullKey = (atlases: readonly AtlasShading[], hull: boolean): string => (hull ? (atlases.some(a => a.mipmap === true) ? "|hull-mip" : "|hull") : "")
-  let programFor = (atlases: readonly AtlasShading[], hull: boolean): ProgramId => {
-    let key = atlasKey(atlases) + hullKey(atlases, hull)
+  // A layer whose records carry the box (the node layer's `iBox`,
+  // SPRITE_ATTRIBUTES) gets the placing variant of the corner source,
+  // which reads it; the record and tile layers the identity one.
+  let placedBy = (layouts: readonly VertexAttribute[][]): boolean => layouts.some(l => l.some(a => a.name === "iBox"))
+  let programFor = (atlases: readonly AtlasShading[], hull: boolean, placed: boolean): ProgramId => {
+    let key = atlasKey(atlases) + hullKey(atlases, hull) + (placed ? "|placed" : "")
     let program = programs.get(key)
     if (program === undefined) {
-      let vs = compileShader("vertex", spriteCornerSource(atlases, hull) + opts.vertex, { header: true })
+      let vs = compileShader("vertex", spriteCornerSource(atlases, hull, placed) + opts.vertex, { header: true })
       let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
       program = linkProgram(vs, fs, { label })
       destroyShader(vs)
@@ -284,7 +300,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     let pipeline = pipelines.get(key)
     if (pipeline === undefined) {
       let corner: VertexAttribute = hull ? { name: "aCorner", format: "float32" } : { name: "aPos", format: "float32x2" }
-      pipeline = createRenderPipeline(programFor(atlases, hull), {
+      pipeline = createRenderPipeline(programFor(atlases, hull, placedBy(layouts)), {
         label: `${label}-${layerLabel}`,
         topology: "triangle-strip",
         buffers: [{ attributes: [corner] }, ...layouts.map(attributes => ({ stepMode: "instance" as const, attributes })), ...(instanceBuffers ?? [])],

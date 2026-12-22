@@ -26,7 +26,8 @@ discard casting through the shadow twin like phong's.
 ### sprite
 
 `sprite({ color?, map?, transparent?, blend?, billboard?, shape?,
-falloff?, minScreenPx?, maxScreenPx?, prelude?, surface? })` - unlit on a quad
+falloff?, minScreenPx?, maxScreenPx?, anchorX?, anchorY?, prelude?,
+surface? })` - unlit on a quad
 that turns to face the camera IN THE VERTEX STAGE (off the shared
 uCamRight/uCamUp, or uCamPos for `billboard: "fixed-y"`, which yaws
 only and stays upright on world y - Godot's BILLBOARD_FIXED_Y, the
@@ -35,14 +36,39 @@ the screen). No per-frame JS however many sprites. `transparent`
 defaults to TRUE here (cutouts; Three's SpriteMaterial default), cull is
 off. Draw with `createSprite(material)` / `<Sprite>`: a Mesh over a
 shared unit plane, no geometry argument, `scale` = world size, rotation
-ignored. Picks by a unit box around its center (its reach at any
-facing), so hits carry no normal/face/uv. `shape: "radial"` is a
+ignored. `anchorX`/`anchorY` (default 0.5, 0.5) name the point of the
+quad that sits on the mesh's position, as fractions of the quad from the
+picture's left and TOP edge - the unit of @solidrt/2d's sprite anchor and
+core's detached boxes, so `anchorY: 1` stands a character on its
+position (Three's `Sprite.center` counts y from the bottom; this one
+does not). The per-entry `uAnchor`; a per-mesh `params: { uAnchor: [x,
+y] }` overrides it, as `uScreenPx` is overridden. The scene index holds
+a sprite as a box with no facing: the box that holds, at any facing, the
+sphere about its position through the quad's farthest corner from the
+anchor (radius `hypot(mx * w, my * h)`, `mx = max(|anchorX|, |1 -
+anchorX|)`, `my` likewise, w and h the x and y scale). It follows the
+sprite's own scale as last written with `setTransform`: it holds the
+quad under any rotation and any uniform scale above the sprite. Three
+cases leave a part of the quad outside it, where frustum culling can
+hide that part and a `pick` ray through it misses: a non-uniformly
+scaled ancestor; a scale the core animates (a transition, a clip, a
+spring) between two aspects, which the box does not follow in flight;
+and a z scale of 0, which makes the box flat while the quad still
+draws. A bound the spatial core keeps removes all three
+(okf/plans/3d-billboard-bound-in-core.md). The camera-free `raycast`, the volume
+queries, collisions and frustum culling see that box - so frustum
+culling keeps a sprite whose quad is in view while its position is not,
+and a sprite collides larger than it draws. `pick` tests every sprite
+against the quad it draws (the camera gives the facing), so its hits
+carry the quad's normal facing the ray and no face/uv; a `createSprite`
+mesh with another material turns no quad, keeps its box hit, and takes
+no floor from a `uScreenPx` in its params (interaction.md). `shape: "radial"` is a
 procedural falloff over the quad's inscribed disc, `(1 - 2|uv -
 0.5|)^falloff` (default 1; 2 a soft puff) multiplying color and alpha,
 so a glow, flare or puff needs no texture; it composes with a `map`
 and with `blend: "add"`. `minScreenPx`/`maxScreenPx` clamp the quad's
 smaller axis on SCREEN (pixels; 0 = off), scaled uniformly about its
-center in the vertex stage by the pixels one world unit covers at the
+anchor in the vertex stage by the pixels one world unit covers at the
 quad's depth (depth alone, from the shared uniforms, so perspective
 and orthographic alike): a floor is the marker that stays findable at
 distance, a ceiling the label that must not balloon, equal bounds a

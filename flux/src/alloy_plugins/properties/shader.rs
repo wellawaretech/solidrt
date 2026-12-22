@@ -1,4 +1,4 @@
-use super::{decode_params, decode_texture_bindings, describe, opt_f32, opt_radius};
+use super::{decode_params, decode_texture_bindings, describe, opt_f32, opt_finite_f32, opt_radius};
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::{Damage, Shader};
 
@@ -57,6 +57,8 @@ pub fn apply(
     "y" => shader.set_y(opt_f32(value, "y")?),
     "w" => shader.set_w(opt_f32(value, "w")?),
     "h" => shader.set_h(opt_f32(value, "h")?),
+    "anchorX" => shader.set_anchor_x(opt_finite_f32(value, "anchorX")?),
+    "anchorY" => shader.set_anchor_y(opt_finite_f32(value, "anchorY")?),
     _ => return Ok(None),
   }))
 }

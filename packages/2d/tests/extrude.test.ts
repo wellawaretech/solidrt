@@ -14,6 +14,7 @@ import type { DecodedImage } from "@solidrt/core"
 import type { TextureId } from "@solidrt/core/gpu"
 import { extrudeGrid, extrudeRects } from "../src/extrude.ts"
 import { grid, namedFrames } from "../src/frames.ts"
+import type { FrameTable } from "../src/frames.ts"
 
 function int(lo: number, hi: number): number {
   return lo + Math.floor(Math.random() * (hi - lo + 1))
@@ -169,17 +170,17 @@ test("extrudeRects: every rect's pixels are the clamped source pixels, placement
     let gutter = 1 << int(0, 3)
     let src = noise(gutter * int(4, 12), gutter * int(4, 12))
     let n = int(1, 6)
-    let rects: Record<string, [number, number, number, number]> = {}
+    let rects: FrameTable = {}
     for (let i = 0; i < n; i++) {
       let w = gutter * int(1, Math.floor(src.width / gutter))
       let h = gutter * int(1, Math.floor(src.height / gutter))
-      rects[`r${i}`] = [int(0, src.width - w), int(0, src.height - h), w, h]
+      rects[`r${i}`] = { x: int(0, src.width - w), y: int(0, src.height - h), w, h }
     }
-    let { image, rects: placed } = extrudeRects(src, rects, gutter)
+    let { image, table: placed } = extrudeRects(src, rects, gutter)
     let names = Object.keys(rects)
     for (let name of names) {
-      let [sx, sy, w, h] = rects[name]!
-      let [dx, dy, pw, ph] = placed[name]!
+      let { x: sx, y: sy, w, h } = rects[name]!
+      let { x: dx, y: dy, w: pw, h: ph } = placed[name]!
       if (pw !== w || ph !== h) fail(`rect ${name} resized from ${w} x ${h} to ${pw} x ${ph}`)
       if (dx % gutter !== 0 || dy % gutter !== 0) fail(`rect ${name} placed at (${dx}, ${dy}), not on the ${gutter} alignment`)
       if (!(dx >= gutter && dy >= gutter && dx + w + gutter <= image.width && dy + h + gutter <= image.height)) fail(`rect ${name} and its gutter leave the sheet`)
@@ -193,8 +194,8 @@ test("extrudeRects: every rect's pixels are the clamped source pixels, placement
     // Extruded regions (rect plus gutter) never overlap.
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < i; j++) {
-        let [ax, ay, aw, ah] = placed[names[i]!]!
-        let [bx, by, bw, bh] = placed[names[j]!]!
+        let { x: ax, y: ay, w: aw, h: ah } = placed[names[i]!]!
+        let { x: bx, y: by, w: bw, h: bh } = placed[names[j]!]!
         let apart = ax - gutter >= bx + bw + gutter || bx - gutter >= ax + aw + gutter || ay - gutter >= by + bh + gutter || by - gutter >= ay + ah + gutter
         if (!apart) fail(`extruded rects ${names[i]} and ${names[j]} overlap`)
       }
@@ -202,7 +203,7 @@ test("extrudeRects: every rect's pixels are the clamped source pixels, placement
     // namedFrames over the table addresses exactly the placed rects.
     let frames = namedFrames({ texture, width: image.width, height: image.height }, placed)
     let name = names[int(0, n - 1)]!
-    let [dx, dy, w, h] = placed[name]!
+    let { x: dx, y: dy, w, h } = placed[name]!
     let f = frames[name]!
     if (!(Math.round(f.u0 * image.width) === dx && Math.round(f.v0 * image.height) === dy && Math.round(f.u1 * image.width) === dx + w && Math.round(f.v1 * image.height) === dy + h)) {
       fail(`namedFrames over the extruded table misses rect ${name}`)
@@ -218,10 +219,43 @@ test("extrudeGrid and extrudeRects: alignment and shape throws", () => {
   assertThrows("grid past the sheet", () => extrudeGrid(sheet, 2, 1, 2, { cellW: 24, cellH: 16 }))
   assertThrows("fractional cols", () => extrudeGrid(sheet, 1.5, 1, 2))
   assertThrows("short data", () => extrudeGrid({ data: new Uint8Array(8), width: 4, height: 4 }, 1, 1, 1))
-  assertThrows("rect not a multiple of the gutter", () => extrudeRects(sheet, { a: [0, 0, 6, 8] }, 4))
-  assertThrows("rect outside the sheet", () => extrudeRects(sheet, { a: [28, 0, 8, 8] }, 4))
+  assertThrows("rect not a multiple of the gutter", () => extrudeRects(sheet, { a: { x: 0, y: 0, w: 6, h: 8 } }, 4))
+  assertThrows("rect outside the sheet", () => extrudeRects(sheet, { a: { x: 28, y: 0, w: 8, h: 8 } }, 4))
   assertThrows("no rects", () => extrudeRects(sheet, {}, 4))
   // The valid shapes pass: a gutter of 1 accepts any integer cell.
   extrudeGrid(noise(24, 8), 3, 1, 1)
-  extrudeRects(sheet, { a: [0, 0, 7, 5] }, 1)
+  extrudeRects(sheet, { a: { x: 0, y: 0, w: 7, h: 5 } }, 1)
+})
+
+test("extrudeRects keeps every entry's anchor and trim, moving only x and y", () => {
+  let sheet = noise(32, 16)
+  let table: FrameTable = {
+    a: { x: 0, y: 0, w: 8, h: 8, anchorX: 0.5, anchorY: 1 },
+    b: { x: 8, y: 0, w: 8, h: 16, trim: { x: 2, y: 1, w: 12, h: 20 } },
+    c: { x: 16, y: 0, w: 16, h: 8 },
+  }
+  let { image, table: placed } = extrudeRects(sheet, table, 4)
+  for (let name of Object.keys(table)) {
+    let before = table[name]!
+    let after = placed[name]!
+    if (after.w !== before.w || after.h !== before.h) fail(`${name} resized`)
+    if (after.anchorX !== before.anchorX || after.anchorY !== before.anchorY) fail(`${name} lost its anchor`)
+    if (JSON.stringify(after.trim) !== JSON.stringify(before.trim)) fail(`${name} trim is ${JSON.stringify(after.trim)}`)
+    if (after.trim !== undefined && after.trim === before.trim) fail(`${name} shares its trim with the input`)
+  }
+  if ("anchorX" in placed.c! || "trim" in placed.c!) fail("an entry without anchor or trim grew one")
+  // The table slices the repacked sheet with the trims intact.
+  let frames = namedFrames({ texture, width: image.width, height: image.height }, placed)
+  if (frames.b!.trim === undefined || frames.a!.anchorY !== 1) fail("namedFrames over the extruded table drops the anchor or the trim")
+})
+
+// A rect name is any string: `__proto__` names a rect like any other, it
+// does not set the returned table's prototype.
+test("extrudeRects: a rect named __proto__ is a rect of the returned table", () => {
+  let table = JSON.parse('{ "__proto__": { "x": 0, "y": 0, "w": 8, "h": 8 } }') as FrameTable
+  let { table: placed } = extrudeRects(noise(8, 8), table, 4)
+  if (Object.getPrototypeOf(placed) !== Object.prototype) fail("the table's prototype moved")
+  if (JSON.stringify(Object.keys(placed)) !== JSON.stringify(["__proto__"])) fail(`the table names ${JSON.stringify(Object.keys(placed))}`)
+  let rect = Object.getOwnPropertyDescriptor(placed, "__proto__")?.value as { w: number; h: number } | undefined
+  if (rect === undefined || rect.w !== 8 || rect.h !== 8) fail(`__proto__ is ${JSON.stringify(rect)}`)
 })

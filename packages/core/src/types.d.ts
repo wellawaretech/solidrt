@@ -519,8 +519,23 @@ export interface PositionProps {
   y?: number
 }
 
+/**
+ * Detached-only, like x/y: which point of the element's box sits on x/y,
+ * as a fraction of the box from its left and top edge. 0 (the default) is
+ * the top-left corner, 0.5 the middle, 1 the far edge; any finite number
+ * is valid (a point outside the box). The anchor places the box and
+ * nothing else: `fit` maps a texture's pixels into the placed box, and
+ * `originX`/`originY` of an enclosing `d-view` are untouched, so a part at
+ * x = 0, y = 0 under a `d-view` turns about its anchor. null resets. Not a
+ * transition property. On d-rect, d-oval, d-texture and d-shader.
+ */
+export interface AnchorProps {
+  anchorX?: number | null
+  anchorY?: number | null
+}
+
 /** See {@link PositionProps}: detached-only, never affects layout. */
-export interface GeometryProps extends PositionProps {
+export interface GeometryProps extends PositionProps, AnchorProps {
   /** Drawn width; defaults to the inherited box width. */
   w?: number
   /** Drawn height; defaults to the inherited box height. */
@@ -528,7 +543,7 @@ export interface GeometryProps extends PositionProps {
 }
 
 /** See {@link PositionProps}: detached-only, never affects layout. */
-export interface OvalGeometryProps extends PositionProps {
+export interface OvalGeometryProps extends PositionProps, AnchorProps {
   /** Bounding box width of the ellipse (not a radius); defaults to the inherited box. */
   w?: number
   /** Bounding box height of the ellipse (not a radius); defaults to the inherited box. */
@@ -537,7 +552,7 @@ export interface OvalGeometryProps extends PositionProps {
 
 /**
  * See {@link PositionProps}: detached-only, never affects layout. A d-text
- * is boxed or anchored. Boxed (no `anchor`): it wraps at `w`, or at the box
+ * is boxed or anchored. Boxed (no `anchorX`): it wraps at `w`, or at the box
  * inherited from the nearest laid-out ancestor, and `textAlign` aligns
  * lines inside that width - so a right-aligned label needs a `w`. Anchored:
  * `x` is a point on the line (SVG's text-anchor), which is what a label on a
@@ -552,7 +567,7 @@ export interface TextGeometryProps extends PositionProps {
    * `textAlign` defaults to the anchor's side. With `w` set, the `w`-wide
    * box is what gets anchored at `x`.
    */
-  anchor?: "start" | "middle" | "end"
+  anchorX?: "start" | "middle" | "end"
   // Shaping (wrap) width; unset, boxed text wraps at the inherited box and
   // anchored text does not wrap.
   w?: number

@@ -1,5 +1,5 @@
 use super::dash::{box_outline, dashed_path, walked_length, Dash, Piece};
-use super::{PaintState, ShadowState};
+use super::{DetachedBox, PaintState, ShadowState};
 use crate::renderer::prelude::*;
 use crate::renderer::{ClipOperation, DisplayListBuilder, DrawStyle, Paint, Point, Rect, RoundingRadii, Size};
 use crate::rendertree::grid;
@@ -11,10 +11,9 @@ use crate::rendertree::{
 
 #[derive(Clone, Debug, Default)]
 pub struct Rectangle {
-  pub x: Option<f32>,
-  pub y: Option<f32>,
-  pub w: Option<f32>,
-  pub h: Option<f32>,
+  // Paint-only geometry for the detached (`d-rect`) form: x/y/w/h and the
+  // anchor (DetachedBox). Unset on a layout rect, whose box is its layout box.
+  pub geometry: DetachedBox,
   // [top-left, top-right, bottom-right, bottom-left], CSS border-radius order.
   pub radius: Option<[f32; 4]>,
   pub on_length: Option<f32>,
@@ -69,7 +68,7 @@ impl Buildable for Rectangle {
   // one (painted_stroke_width), so its inner edge lands on the grid its
   // snapped outer edge is on. Hit testing keeps the declared width.
   fn build<'a>(&'a self, ctx: &mut BuildContext<'a>, builder: &mut DisplayListBuilder) {
-    let rect = self.geometry(ctx.size);
+    let rect = self.geometry.rect(ctx.size);
     // The shadow paints first, under the shape, cast by the outer box (CSS
     // border-box semantics: strokes paint inside, so the box is the shape's
     // outer edge for every draw style): offset, grown by the spread, radii
@@ -122,20 +121,12 @@ impl Buildable for Rectangle {
 }
 
 impl Rectangle {
-  // The authored box, its x/y/w/h resolved against the layout size.
-  fn geometry(&self, size: Size) -> Rect {
-    Rect::new(
-      Point::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
-      Size::new(self.w.unwrap_or(size.width), self.h.unwrap_or(size.height)),
-    )
-  }
-
   // Whether the rect takes its whole geometry from the frame: none of x, y,
-  // w and h is set. That is every laid-out rect, and a detached rect that
-  // fills the frame it inherits; a detached rect with geometry of its own
-  // is the animation lane and its stroke stays as written.
+  // w, h and the anchor is set. That is every laid-out rect, and a detached
+  // rect that fills the frame it inherits; a detached rect with geometry of
+  // its own is the animation lane and its stroke stays as written.
   fn fills_frame(&self) -> bool {
-    self.x.is_none() && self.y.is_none() && self.w.is_none() && self.h.is_none()
+    self.geometry.is_unset()
   }
 
   // The width the stroke paints at: for a rect that fills its frame, the
@@ -169,7 +160,7 @@ impl Rectangle {
   // the width the stroke paints at, its radii shrunk by the same amount to
   // keep the stroke parallel to the box corner.
   fn stroke_path(&self, size: Size, stroke_width: f32) -> (Rect, Option<[f32; 4]>) {
-    let rect = self.geometry(size);
+    let rect = self.geometry.rect(size);
     let d = self.paint.stroke_inset(stroke_width, rect.size.width, rect.size.height);
     let path = Rect::new(
       Point::new(rect.origin.x + d, rect.origin.y + d),
@@ -209,30 +200,36 @@ impl Measurable for Rectangle {
 
 impl Bounded for Rectangle {
   fn local_bounds(&self, fallback: Size) -> Rect {
-    Rect::new(
-      Point::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
-      Size::new(self.w.unwrap_or(fallback.width), self.h.unwrap_or(fallback.height)),
-    )
+    self.geometry.rect(fallback)
   }
 }
 
 impl Rectangle {
   // Rectangle geometry is painted within its layout box, so none of these
-  // affect layout. None resets to unset (x/y to 0, w/h to fill the box).
+  // affect layout. None resets to unset (x/y and the anchor to 0, w/h to
+  // fill the box).
   pub fn set_x(&mut self, v: Option<f32>) -> Damage {
-    self.x = v;
+    self.geometry.x = v;
     Damage::Paint
   }
   pub fn set_y(&mut self, v: Option<f32>) -> Damage {
-    self.y = v;
+    self.geometry.y = v;
     Damage::Paint
   }
   pub fn set_w(&mut self, v: Option<f32>) -> Damage {
-    self.w = v;
+    self.geometry.w = v;
     Damage::Paint
   }
   pub fn set_h(&mut self, v: Option<f32>) -> Damage {
-    self.h = v;
+    self.geometry.h = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_x(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_x = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_y(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_y = v;
     Damage::Paint
   }
   // [top-left, top-right, bottom-right, bottom-left].
@@ -277,10 +274,8 @@ impl Rectangle {
 
 impl Hittable for Rectangle {
   fn is_in_bounds(&self, point: Point, ctx: &HitContext) -> bool {
-    let rx = self.x.unwrap_or(0.0);
-    let ry = self.y.unwrap_or(0.0);
-    let rw = self.w.unwrap_or(ctx.size.width);
-    let rh = self.h.unwrap_or(ctx.size.height);
+    let rect = self.geometry.rect(ctx.size);
+    let (rx, ry, rw, rh) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     let [tl, tr, br, bl] = self.radius.unwrap_or([0.0; 4]);
 
     // Strokes paint inside the box (see `build`), so the box is the outer edge

@@ -18,8 +18,8 @@ pub use boundary::{BakedBackdrops, PaintCache, RecordingCache, ShadedCache, Snap
 pub use frame::{Commit, FrameBuilder, FrameDriver, PendingFrame};
 pub use hit::{EventInterest, HitConfig, PointerEvents};
 pub use kinds::{
-  fit_rects, FilterState, Gradient, GradientStop, GradientUnits, Line, OriginCoord, Oval, PaintState, Path, Rectangle,
-  Shader, ShadowState, Shown, Texture, TextureFit, View, Window, DEFAULT_STROKE_WIDTH,
+  fit_rects, DetachedBox, FilterState, Gradient, GradientStop, GradientUnits, Line, OriginCoord, Oval, PaintState,
+  Path, Rectangle, Shader, ShadowState, Shown, Texture, TextureFit, View, Window, DEFAULT_STROKE_WIDTH,
 };
 pub use layout::{base_style, LayoutContext, LayoutData};
 pub use platform::{FontPayload, PlatformContext};

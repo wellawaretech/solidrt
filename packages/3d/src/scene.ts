@@ -69,7 +69,7 @@ export type { EnvironmentOptions } from "./environment.ts"
 import type { Material } from "./material.ts"
 import { activateMorph, fillTransform, freeLeaving, leaveScene, makeNode, setTimeScale, setTransition, timeRate, worldInto } from "./node.ts"
 import type { SceneHooks, SceneNode, ScenePointerListener, CurveBinding, SubtreeBinding } from "./node.ts"
-import { checkInstancePairing, checkMask, checkOrderPairing, drawCount, instanceBinding, localBounds, publishRecords, spriteScreenPx } from "./mesh.ts"
+import { checkInstancePairing, checkMask, checkOrderPairing, drawCount, instanceBinding, localBounds, publishRecords, reboundSprite } from "./mesh.ts"
 import type { InstancedMesh, InstanceNode, Mesh, MeshInstances, ResolvedInstanceOrder } from "./mesh.ts"
 import type { CullState } from "./occluder.ts"
 import { createListener } from "flux:audio"
@@ -136,9 +136,11 @@ let pickDir: Vec3 = [0, 0, 0]
  * the ray, the triangle index `face` and the interpolated texture `uv`.
  * An instanced mesh is picked per instance, by the geometry's triangles
  * placed as that instance (`instance` names it, Three's instanceId). A
- * record mesh is picked by the faces of its explicit population box and
- * a sprite by those of a unit box around its center, so their hits carry
- * the struck face's `normal` and no `face`/`uv`. */
+ * record mesh is picked by the faces of its explicit population box, so
+ * its hits carry the struck face's `normal` and no `face`/`uv`. A
+ * sprite's pick hit is on the quad it draws, with the quad's `normal`
+ * facing the ray and no `face`/`uv` (the camera-free raycast meets its
+ * index box instead). */
 export type Hit = {
   mesh: Mesh
   /** The instance struck, for an instanced mesh. */
@@ -1017,9 +1019,10 @@ export type Scene = {
    * project()'s space, the inverse direction) and return every visible
    * mesh it hits, nearest first. An ordinary mesh tests per triangle
    * against its geometry (hits carry `face`, `uv`, a world-space `normal`
-   * facing the ray, and a ray through a knot's hole misses); an instanced
-   * mesh or sprite is tested by its box's faces (a `normal`, no
-   * `face`/`uv`). Broadphase runs over a BVH kept in step
+   * facing the ray, and a ray through a knot's hole misses); a record
+   * mesh is tested by its box's faces (a `normal`, no `face`/`uv`), a
+   * sprite by the quad it draws (its anchor and screen-size clamp
+   * included: a `normal`, no `face`/`uv`). Broadphase runs over a BVH kept in step
    * by the sync walk, and a large geometry's triangles are BVH-indexed
    * too (built by the first ray that reaches it), so merged static
    * geometry stays cheap to query. Reflects pending setTransform/add
@@ -1408,6 +1411,15 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   let moved: SceneNode[] = []
   // Populated meshes with record writes to publish at the next sync.
   let recordsDirty = new Set<Mesh>()
+  // The attached sprites under a screen-size floor: they draw beyond any
+  // box, so a pick tests each of them, not only the ray's index hits. A
+  // sprite whose material turns no quad (no billboard) is not one: its
+  // facts carry no clamp (refreshSprite).
+  let flooredSprites = new Set<Mesh>()
+  let sortFloored = (mesh: Mesh): void => {
+    if (mesh._sprite !== null && mesh._sprite.minPx > 0) flooredSprites.add(mesh)
+    else flooredSprites.delete(mesh)
+  }
   // Instanced meshes whose cull group - their live instance nodes - changed
   // since the last sync: one setCullGroup per mesh however many entered
   // or left.
@@ -2429,8 +2441,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       // box in the index (without them it is not picked at all) for RAYS
       // alone - a population's box is no solid to a body, which would be
       // walled by or pushed out of the whole population - as is a
-      // sprite's unit box (its triangles lie wherever the camera is, not
-      // where the geometry says), which IS a solid.
+      // sprite's box (its triangles lie wherever the camera is, not where
+      // the geometry says; mesh.ts spriteBox), which IS a solid.
       if (inst === null && !mesh._sprite) spatial.setShape(mesh._node!, bufs.shape)
       else if (inst !== null && inst.nodes !== null) spatial.setCullBounds(mesh._node!, inst.bounds)
       else {
@@ -2464,9 +2476,11 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       if (inst !== null && inst.nodes !== null && inst.bounds === null) groupDirty.add(mesh as InstancedMesh)
       byNode.set(mesh._node!, mesh)
       meshes.push(mesh)
+      sortFloored(mesh)
       this._schedule()
     },
     _detach(mesh) {
+      flooredSprites.delete(mesh)
       if (mesh._buffers !== null) {
         recordsDirty.delete(mesh)
         groupDirty.delete(mesh as InstancedMesh)
@@ -2518,6 +2532,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     },
     _exiting(mesh) {
       if (mesh._node !== null) byNode.delete(mesh._node)
+      flooredSprites.delete(mesh)
     },
     _detachInstance(instance) {
       // The core node is destroyed right after (or animates out, picked
@@ -2532,6 +2547,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     },
     _setParams(mesh, params) {
       if (mesh._buffers === null || disposed) return
+      if (params.uScreenPx !== undefined) sortFloored(mesh)
       if (mesh._entry !== null) setDrawParams(texture, mesh._entry, params)
       // A view drawing the mesh's own material carries its params too; an
       // overridden view has none of them.
@@ -2633,6 +2649,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       }
       this._schedule()
     },
+    _rescaled: reboundSprite,
     _bindLod(node) {
       if (disposed || node._node === null) return
       let config = node._lod
@@ -2729,17 +2746,22 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     return hits
   }
 
-  // Sprites under a screen-size clamp (the sprite material's
-  // minScreenPx/maxScreenPx) draw at a size the index does not know: the
-  // vertex stage scales the quad by the pixels one unit covers at its
-  // depth under THE CAMERA DRAWING IT. So a pick - which has a camera -
-  // replaces the ray's hits on them with an exact ray-quad test at the
-  // drawn size: the quad's basis as the stage builds it (camera right and
-  // up, or a fixed-y sprite's yaw basis), the scale from core's
-  // screenSizeScale over the stage's own pixels-per-unit derivation. The
-  // world-space raycast keeps the index's answer. Reads pickOrigin/pickDir
-  // as pixelRayOf left them; `th` is the target's pixel height the stage
-  // sees as uViewport.y.
+  // A sprite's index box holds its quad at any facing (mesh.ts
+  // spriteBox), so it is far larger than the quad the camera sees; and a
+  // sprite under a screen-size clamp (the sprite material's
+  // minScreenPx/maxScreenPx) draws at a size the index does not know: the
+  // vertex stage scales the quad about its anchor by the pixels one unit
+  // covers at its depth under THE CAMERA DRAWING IT. So a pick - which
+  // has a camera - replaces the ray's hits on sprites with an exact
+  // ray-quad test at the drawn size and place: the quad's basis as the
+  // stage builds it (camera right and up, or a fixed-y sprite's yaw
+  // basis), the quad about its anchor, the scale from core's
+  // screenSizeScale over the stage's own pixels-per-unit derivation. A
+  // ceiling only shrinks the quad inside its box, so the ray's index hits
+  // are the candidates; a floor grows it past any box, so every floored
+  // sprite is tested (flooredSprites). The world-space raycast keeps the
+  // index's answer. Reads pickOrigin/pickDir as pixelRayOf left them;
+  // `th` is the target's pixel height the stage sees as uViewport.y.
   let spriteWorld = mat4()
   let spriteClip: Vec4 = [0, 0, 0, 0]
   let spriteProbe: Vec3 = [0, 0, 0]
@@ -2747,28 +2769,37 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     for (; node !== null; node = node.parent) if (!node.visible) return false
     return true
   }
-  let clampedSpriteHit = (mesh: Mesh, px: [number, number], cam: Camera, th: number): Hit | null => {
+  let spriteQuadHit = (mesh: Mesh, cam: Camera, th: number): Hit | null => {
+    let facts = mesh._sprite!
     let m = worldInto(spriteWorld, mesh)
     let cx = m[12], cy = m[13], cz = m[14]
     let w = Math.hypot(m[0], m[1], m[2])
     let h = Math.hypot(m[4], m[5], m[6])
     let v = cam.view
     let upX = v[1], upY = v[5], upZ = v[9]
-    spriteProbe[0] = cx
-    spriteProbe[1] = cy
-    spriteProbe[2] = cz
-    transformPoint(spriteClip, cam.viewProj, spriteProbe)
-    let cw = spriteClip[3]
-    if (!(cw > 1e-6)) return null
-    let centerNdcY = spriteClip[1] / cw
-    spriteProbe[0] = cx + upX
-    spriteProbe[1] = cy + upY
-    spriteProbe[2] = cz + upZ
-    transformPoint(spriteClip, cam.viewProj, spriteProbe)
-    let pxPerUnit = Math.abs(spriteClip[1] / spriteClip[3] - centerNdcY) * 0.5 * th
-    let s = screenSizeScale(w, h, pxPerUnit, px[0], px[1])
-    let halfW = (w * s) / 2
-    let halfH = (h * s) / 2
+    let s = 1
+    if (facts.minPx > 0 || facts.maxPx > 0) {
+      spriteProbe[0] = cx
+      spriteProbe[1] = cy
+      spriteProbe[2] = cz
+      transformPoint(spriteClip, cam.viewProj, spriteProbe)
+      let cw = spriteClip[3]
+      if (!(cw > 1e-6)) return null
+      let centerNdcY = spriteClip[1] / cw
+      spriteProbe[0] = cx + upX
+      spriteProbe[1] = cy + upY
+      spriteProbe[2] = cz + upZ
+      transformPoint(spriteClip, cam.viewProj, spriteProbe)
+      let pxPerUnit = Math.abs(spriteClip[1] / spriteClip[3] - centerNdcY) * 0.5 * th
+      s = screenSizeScale(w, h, pxPerUnit, facts.minPx, facts.maxPx)
+    }
+    // The drawn quad about the center, scaled about the anchor: x from
+    // -anchorX to 1 - anchorX of its width, y (up) from anchorY - 1 to
+    // anchorY of its height (the picture's y points down).
+    let ax = facts.anchorX
+    let ay = facts.anchorY
+    let dw = w * s
+    let dh = h * s
     let rx: number, ry: number, rz: number
     if (mesh.material.billboard === "fixed-y") {
       let tx = cam.eye[0] - cx
@@ -2804,24 +2835,42 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     let hx = ox + t * dx, hy = oy + t * dy, hz = oz + t * dz
     let lx = (hx - cx) * rx + (hy - cy) * ry + (hz - cz) * rz
     let ly = (hx - cx) * upX + (hy - cy) * upY + (hz - cz) * upZ
-    if (Math.abs(lx) > halfW || Math.abs(ly) > halfH) return null
+    if (lx < -ax * dw || lx > (1 - ax) * dw || ly < (ay - 1) * dh || ly > ay * dh) return null
     // Facing the ray, like every core hit; distance along the normalized ray.
     let flip = denom > 0 ? -1 : 1
     return { mesh, distance: t * Math.hypot(dx, dy, dz), point: [hx, hy, hz], normal: [nx * flip, ny * flip, nz * flip] }
   }
-  let clampSpriteHits = (hits: Hit[], cam: Camera, th: number): Hit[] => {
-    let out: Hit[] | null = null
-    for (let mesh of meshes) {
-      if (!mesh._sprite) continue
-      let px = spriteScreenPx(mesh)
-      if (px === null) continue
-      if (out === null) out = hits.filter(hit => !(hit.mesh._sprite && spriteScreenPx(hit.mesh) !== null))
-      if ((mesh.layers & sceneMask) === 0 || !shown(mesh)) continue
-      let hit = clampedSpriteHit(mesh, px, cam, th)
-      if (hit !== null) out.push(hit)
+  // The ray's hits with each sprite hit replaced by its quad test (or
+  // dropped), and the floored sprites tested wherever they are. In place:
+  // `hits` is raycastAs's own array. A scene without sprites pays one
+  // field read per hit. A sprite drawn with a material that turns no quad
+  // (no billboard: the unit plane stays in its node's plane) keeps its
+  // box hit: the camera-facing quad test would test a quad it does not
+  // draw.
+  let spriteHits = (hits: Hit[], cam: Camera, th: number): Hit[] => {
+    let replaced = false
+    let n = 0
+    for (let hit of hits) {
+      let facts = hit.mesh._sprite
+      if (facts === null || hit.mesh.material.billboard === undefined) {
+        hits[n++] = hit
+        continue
+      }
+      if (facts.minPx > 0) continue
+      let quad = spriteQuadHit(hit.mesh, cam, th)
+      if (quad === null) continue
+      hits[n++] = quad
+      replaced = true
     }
-    if (out === null) return hits
-    return out.sort((a, b) => a.distance - b.distance)
+    hits.length = n
+    for (let mesh of flooredSprites) {
+      if ((mesh.layers & sceneMask) === 0 || !shown(mesh)) continue
+      let quad = spriteQuadHit(mesh, cam, th)
+      if (quad === null) continue
+      hits.push(quad)
+      replaced = true
+    }
+    return replaced ? hits.sort((a, b) => a.distance - b.distance) : hits
   }
 
   let scene: Scene = {
@@ -3053,7 +3102,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
     },
     pick(x, y) {
       pixelRay(x, y)
-      return clampSpriteHits(raycastAs(texture, pickOrigin, pickDir, undefined), camera, height)
+      return spriteHits(raycastAs(texture, pickOrigin, pickDir, undefined), camera, height)
     },
     unproject(x, y, w, out = [0, 0, 0]) {
       pixelRay(x, y)
@@ -3226,7 +3275,7 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
         pick(x, y) {
           if (v.disposed) return []
           pixelRayOf(v.camera, v.width, v.height, x, y)
-          return clampSpriteHits(raycastAs(v.texture, pickOrigin, pickDir, undefined), v.camera, v.height)
+          return spriteHits(raycastAs(v.texture, pickOrigin, pickDir, undefined), v.camera, v.height)
         },
         project(point) {
           return projectWith(v.camera, v.width, v.height, point)

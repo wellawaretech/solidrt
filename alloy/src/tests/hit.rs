@@ -597,3 +597,113 @@ fn singular_transform_is_a_clean_miss() {
   let ids: Vec<u64> = path.iter().map(|&(id, _, _)| id).collect();
   assert_eq!(ids, vec![1]);
 }
+
+// The anchor moves a detached box kind's box, and hit testing and bounds
+// follow it with the build: a 40 x 20 box whose center sits on (100, 50),
+// origin (80, 40), for each of the four box kinds. The oval's center is
+// the box's center, so its ellipse moves with it.
+#[test]
+fn anchored_box_kinds_hit_and_bound_their_anchored_box() {
+  let ctx =
+    hit::HitContext { size: Size::new(400.0, 300.0), content: Rect::new(Point::zero(), Size::new(400.0, 300.0)) };
+  let anchored = Rect::new(Point::new(80.0, 40.0), Size::new(40.0, 20.0));
+  let place = |set: &mut dyn FnMut(&str, f32)| {
+    set("x", 100.0);
+    set("y", 50.0);
+    set("w", 40.0);
+    set("h", 20.0);
+    set("anchorX", 0.5);
+    set("anchorY", 0.5);
+  };
+  let mut rect = Rectangle::default();
+  place(&mut |name, v| {
+    match name {
+      "x" => rect.set_x(Some(v)),
+      "y" => rect.set_y(Some(v)),
+      "w" => rect.set_w(Some(v)),
+      "h" => rect.set_h(Some(v)),
+      "anchorX" => rect.set_anchor_x(Some(v)),
+      _ => rect.set_anchor_y(Some(v)),
+    };
+  });
+  let mut oval = Oval::default();
+  place(&mut |name, v| {
+    match name {
+      "x" => oval.set_x(Some(v)),
+      "y" => oval.set_y(Some(v)),
+      "w" => oval.set_w(Some(v)),
+      "h" => oval.set_h(Some(v)),
+      "anchorX" => oval.set_anchor_x(Some(v)),
+      _ => oval.set_anchor_y(Some(v)),
+    };
+  });
+  let mut texture = Texture::default();
+  place(&mut |name, v| {
+    match name {
+      "x" => texture.set_x(Some(v)),
+      "y" => texture.set_y(Some(v)),
+      "w" => texture.set_w(Some(v)),
+      "h" => texture.set_h(Some(v)),
+      "anchorX" => texture.set_anchor_x(Some(v)),
+      _ => texture.set_anchor_y(Some(v)),
+    };
+  });
+  let mut shader = Shader::default();
+  place(&mut |name, v| {
+    match name {
+      "x" => shader.set_x(Some(v)),
+      "y" => shader.set_y(Some(v)),
+      "w" => shader.set_w(Some(v)),
+      "h" => shader.set_h(Some(v)),
+      "anchorX" => shader.set_anchor_x(Some(v)),
+      _ => shader.set_anchor_y(Some(v)),
+    };
+  });
+  let size = Size::new(400.0, 300.0);
+  assert_eq!(rect.local_bounds(size), anchored);
+  assert_eq!(oval.local_bounds(size), anchored);
+  assert_eq!(texture.local_bounds(size), anchored);
+  assert_eq!(shader.local_bounds(size), anchored);
+  // Inside the anchored box, near its top-left corner (and the center for
+  // the oval); outside it at the unanchored origin's interior, where the
+  // box sat without the anchor.
+  let inside = Point::new(82.0, 42.0);
+  let center = Point::new(100.0, 50.0);
+  let unanchored = Point::new(130.0, 65.0);
+  for (kind, hits) in
+    [("rect", &rect as &dyn Hittable), ("texture", &texture as &dyn Hittable), ("shader", &shader as &dyn Hittable)]
+  {
+    assert!(hits.is_in_bounds(inside, &ctx), "{kind}");
+    assert!(hits.is_in_bounds(center, &ctx), "{kind}");
+    assert!(!hits.is_in_bounds(unanchored, &ctx), "{kind}");
+  }
+  assert!(oval.is_in_bounds(center, &ctx));
+  assert!(!oval.is_in_bounds(inside, &ctx), "the box corner is outside the ellipse");
+  assert!(!oval.is_in_bounds(unanchored, &ctx));
+}
+
+// Through the walk: a detached rect anchored at its bottom-right corner on
+// (100, 100) of a 200 x 200 root covers (60, 80)..(100, 100), and nothing
+// past the point.
+#[test]
+fn anchored_detached_rect_hits_through_the_tree() {
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  let mut rect = Rectangle::default();
+  rect.set_x(Some(100.0));
+  rect.set_y(Some(100.0));
+  rect.set_w(Some(40.0));
+  rect.set_h(Some(20.0));
+  rect.set_anchor_x(Some(1.0));
+  rect.set_anchor_y(Some(1.0));
+  tree.create_node(2, rect.no_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.root = Some(1);
+  place(&mut tree, 1, 0.0, 0.0, 200.0, 200.0);
+  let ids = |tree: &RenderTree, x: f32, y: f32| -> Vec<u64> {
+    DefaultHitTester.hit_test(tree, Point::new(x, y)).iter().map(|&(id, _, _)| id).collect()
+  };
+  assert_eq!(ids(&tree, 70.0, 90.0), vec![1, 2]);
+  assert_eq!(ids(&tree, 105.0, 105.0), vec![1]);
+  assert_eq!(ids(&tree, 55.0, 90.0), vec![1]);
+}

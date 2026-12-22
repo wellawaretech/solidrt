@@ -11,7 +11,7 @@
 import type { FontPreparedText } from "flux:font"
 
 /** The anchor of the run's x: where the point sits on each line's
- * extent (SVG's text-anchor, d-text's `anchor`). */
+ * extent (SVG's text-anchor, d-text's `anchorX`). */
 export type TextAnchor = "start" | "middle" | "end"
 /** The anchor of the run's y: the top of the first line, the middle of
  * the box, the first baseline, or the bottom of the last line. */
@@ -26,7 +26,7 @@ export type TextLayoutOptions = {
   /** Line alignment inside the run's width; default "left". */
   align?: TextAlign
   /** Default "start". */
-  anchor?: TextAnchor
+  anchorX?: TextAnchor
   /** Default "top". */
   anchorY?: TextAnchorY
   /** Baseline to baseline, run pixels; default each line's own ascent
@@ -96,9 +96,9 @@ export function layoutText(prepared: FontPreparedText, opts?: TextLayoutOptions)
   }
   let height = top
   // The anchor point's offset: what every x and y shifts by.
-  let anchor = opts?.anchor ?? "start"
+  let anchorX = opts?.anchorX ?? "start"
   let anchorY = opts?.anchorY ?? "top"
-  let dx = anchor === "middle" ? -runWidth / 2 : anchor === "end" ? -runWidth : 0
+  let dx = anchorX === "middle" ? -runWidth / 2 : anchorX === "end" ? -runWidth : 0
   let firstAscent = lines[0]!.ascent
   let dy = anchorY === "middle" ? -height / 2 : anchorY === "baseline" ? -firstAscent : anchorY === "bottom" ? -height : 0
   let glyphs: GlyphPlacement[] = []
