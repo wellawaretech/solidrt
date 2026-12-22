@@ -79,6 +79,11 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: maintainer accepted the shape `solidrt.assets: { files:
+  [rules], maxConversions, maxBatches }` (as solidrt.textures), and that an
+  explicit reload converts before it takes its queue slot. At merge, the
+  atlas and hull plans' `"assets": [ ... ]` examples become
+  `"assets": { "files": [ ... ] }`.
 - 2026-12-22: the sprites lane is done in its lane (anchor dac411ff, atlas
   ad88219e). Maintainer: the stage's two loop limits (conversions per
   source in one loop, batches per loop) get knobs in `solidrt.assets`
