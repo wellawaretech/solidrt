@@ -25,8 +25,11 @@ they marshal:
   `forge::websocket` client), `TextEncoder`/`Decoder`, `Event`/`EventTarget` and the
   event classes (`event_target.js`), `AbortController`/`AbortSignal`
   (`abort.js` over the native signal), `crypto`/`Crypto`/`SubtleCrypto`/
-  `CryptoKey` (plain JS in `crypto.js` over `forge::crypto`), `navigator`),
-  whatever backs them.
+  `CryptoKey` (plain JS in `crypto.js` over `forge::crypto`), `navigator`,
+  and, behind the `intl` feature, ECMA-402's `Intl` with
+  `getCanonicalLocales` and `DateTimeFormat` (plain JS in `intl.js` and
+  `intl_datetime.js` over `forge::intl`; the `toLocaleString` family stays
+  the engine's)), whatever backs them.
 - `forge_plugins/`: the `flux:*` capability modules, imported as `flux:http`,
   `flux:sqlite`, `flux:subprocess`, ... - marshalling over the forge capability
   cores.

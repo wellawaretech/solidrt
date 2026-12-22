@@ -25,9 +25,10 @@
 //! a rename (`file_replace`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
-//! placement, the clock (`time`), the log sink, the terminal (`tty`:
-//! whether stdin is one, its lines or raw-mode keys, raw mode, and line
-//! writes that break correctly in it), each facility's
+//! placement, the clock (`time`), the system time zone (`timezone`), the
+//! log sink, the terminal (`tty`: whether stdin is one, its lines or
+//! raw-mode keys, raw mode, and line writes that break correctly in it),
+//! each facility's
 //! availability (`availability`: available, unavailable or unknown, and its
 //! changes through the pump), and the platform vocabulary of input,
 //! display, gamepad and lifecycle types. Its window
@@ -90,6 +91,7 @@ pub mod text_input;
 pub mod theme;
 pub mod threads;
 pub mod time;
+pub mod timezone;
 #[cfg(target_os = "android")]
 pub mod touch;
 pub mod tty;

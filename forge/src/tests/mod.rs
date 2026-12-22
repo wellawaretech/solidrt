@@ -18,6 +18,8 @@ mod header;
 #[cfg(feature = "http")]
 mod http;
 mod image;
+#[cfg(feature = "intl")]
+mod intl;
 mod isolate;
 #[cfg(feature = "ktx2")]
 mod ktx2;

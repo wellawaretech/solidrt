@@ -173,6 +173,7 @@ pub(crate) async fn init_context(
       // Web IDL's binding before every source, which takes it; the printer
       // before anything that prints or defines a class.
       crate::standards_plugins::webidl::init_webidl(&ctx);
+      crate::standards_plugins::intrinsics::init_intrinsics(&ctx);
       crate::standards_plugins::inspect::init_inspect(&ctx);
       #[cfg(feature = "http")]
       crate::standards_plugins::http::init_http(&ctx);
@@ -203,6 +204,8 @@ pub(crate) async fn init_context(
       #[cfg(feature = "http")]
       crate::standards_plugins::websocket::init_websocket(&ctx);
       crate::standards_plugins::crypto::init_crypto(&ctx);
+      #[cfg(feature = "intl")]
+      crate::standards_plugins::intl::init_intl(&ctx);
       remove_array_buffer_transfer(&ctx);
       enumerate_engine_operations(&ctx);
 
@@ -300,6 +303,8 @@ const BASE_CAPABILITIES: &[&str] = &[
   "tty",
   #[cfg(feature = "ktx2")]
   "ktx2",
+  #[cfg(feature = "intl")]
+  "intl",
   #[cfg(feature = "test")]
   "test",
 ];

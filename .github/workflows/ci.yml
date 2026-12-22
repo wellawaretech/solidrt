@@ -66,13 +66,24 @@ jobs:
       # workspace build carries them through lattice; flux's own are named
       # so its gui video plugin and texture marshalling compile here too.
       - name: Check
-        run: cargo check --workspace --all-targets --features flux/video,flux/ktx2,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay
+        run: cargo check --workspace --all-targets --features flux/video,flux/ktx2,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl
 
       # A runtime that trims lattice's capabilities (default-features =
       # false) must still build: every cfg a feature gates is checked here,
       # so a break reaches no custom runtime.
       - name: Check without capabilities
         run: cargo check -p lattice --no-default-features
+      # ... and links none of a trimmed capability's crates: here Intl's
+      # formatters and zone rules (ICU4X's locale core stays, under url).
+      # The tree goes to a file first, so a failing cargo tree fails the step
+      # instead of reading as an empty match.
+      - name: No Intl without the feature
+        run: |
+          cargo tree -p lattice --no-default-features -e normal --prefix none > lattice-trimmed-tree.txt
+          if grep -E '^(icu_datetime|icu_time|icu_calendar|icu_plurals|icu_decimal|icu_locale|icu_locale_fallback|icu_pattern|fixed_decimal|jiff) ' lattice-trimmed-tree.txt; then
+            echo "A lattice build without intl links the crates above"
+            exit 1
+          fi
 
       # The Linux-only suites: alloy (hit testing, routing, layout cache, GPU
       # graph propagation), flux with the gui feature (unified in through
@@ -82,8 +93,13 @@ jobs:
       # elsewhere and the gui half has no other home. --no-fail-fast, as cargo
       # otherwise stops at the first failing test binary and every binary
       # after it goes unrun, its failures hidden until the first is fixed.
+      # The workspace run includes flux's intl_zone, whose namespace tests
+      # need unprivileged user namespaces: the same lift of Ubuntu 24.04's
+      # AppArmor restriction as in test-flux (actions/runner-images#10443).
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
-        run: cargo test --workspace --exclude forge --no-fail-fast --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay
+        run: cargo test --workspace --exclude forge --no-fail-fast --features flux/video-encode,flux/wasm-native,flux/http,flux/p2p,flux/p2p-relay,flux/intl
 
       # `go` is not a default feature, so the step above compiles none of the
       # client-only code - including lattice's app-store and dev-server-tunnel
@@ -145,9 +161,9 @@ jobs:
       # iOS builds ship), so both engines meet the same contract on every
       # platform.
       - name: Test forge
-        run: cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode -- --test-threads=1
+        run: cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
       - name: Test forge, interpreted wasm lane
-        run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
+        run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
 
       # ore, the OS layer under forge, built here already: its per-platform
       # code (the signal sources and their default action among it) on each
@@ -193,7 +209,27 @@ jobs:
         uses: ./.github/actions/linux-system-deps
 
       - name: Test flux
-        run: cargo test -p flux --lib --features test,http
+        run: cargo test -p flux --lib --features test,http,intl
+      # A build without a capability (default features: no `intl`) has none
+      # of it: no Intl global, no capability name.
+      - name: Test flux without intl
+        run: cargo test -p flux --test capabilities
+      # Ubuntu 24.04 restricts unprivileged user namespaces through
+      # AppArmor (actions/runner-images#10443; the image change that would
+      # lift it, #11489, was closed), and the zone-change tests of intl_zone
+      # run flux in one (`unshare -Urm`). They fail under CI where the
+      # namespace is refused, so a silent skip cannot come back; this
+      # lifts the restriction for the job.
+      - name: Allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Intl and Date agree on the local zone (per zone through TZ on Unix,
+      # the present moment in the system zone on Windows), and ore's system
+      # zone fact on this OS (ore's other tests run on Linux only).
+      - name: Test Intl against Date
+        run: cargo test -p flux --features intl --test intl_zone
+      - name: Test the time zone fact
+        run: cargo test -p ore --lib timezone
 
   # The flux tests (`tests/*.test.ts` of the packages that import only
   # headless modules, and the flux module tests in `flux/tests/`), run by
@@ -428,13 +464,13 @@ jobs:
       # Mac hardware): okf/backlog/live-player-tests-virtual-clock.md.
       - name: Test forge
         run: >-
-          cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode -- --test-threads=1
+          cargo test -p forge --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
           --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
           --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
       - name: Test forge, interpreted wasm lane
         if: ${{ !cancelled() }}
         run: >-
-          cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode -- --test-threads=1
+          cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl -- --test-threads=1
           --skip tests::live::a_source_paced_at_the_floor_plays_without_buffering
           --skip tests::live::a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it
 
@@ -444,7 +480,16 @@ jobs:
 
       - name: Test flux
         if: ${{ !cancelled() }}
-        run: cargo test -p flux --lib --features test,http
+        run: cargo test -p flux --lib --features test,http,intl
+      - name: Test flux without intl
+        if: ${{ !cancelled() }}
+        run: cargo test -p flux --test capabilities
+      - name: Test Intl against Date
+        if: ${{ !cancelled() }}
+        run: cargo test -p flux --features intl --test intl_zone
+      - name: Test the time zone fact
+        if: ${{ !cancelled() }}
+        run: cargo test -p ore --lib timezone
 
       - name: Build flux
         id: flux-binary

@@ -61,6 +61,12 @@ wasm = ["forge/wasm"]
 # target has a backend, wasmi elsewhere; the `wasm-native` capability says
 # which this build got.
 wasm-native = ["wasm", "forge/wasm-native"]
+# The Intl global (en-US: getCanonicalLocales and DateTimeFormat), with the
+# `intl` capability (behind forge/intl: ICU4X with baked en-US data, jiff's
+# zone rules). Not a cargo default; lattice's default set and its player
+# turn it on. Without it `typeof Intl` is "undefined". The toLocale*
+# methods are the engine's own either way. See okf/done/intl-en-us.md.
+intl = ["forge/intl"]
 # flux:test (test, expect), the test host (flux::test) and the `test`
 # capability: what `sol test` runs a test file with. The host evaluates a
 # test file from its source, hence `compile`.

@@ -38,7 +38,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 // lattice/Makefile and flux/Makefile pass for the `dist` goals.
 const ROOTS: { manifest: string; features: string }[] = [
   { manifest: "lattice/Cargo.toml", features: "go,video,ktx2,flux/compile" },
-  { manifest: "flux/Cargo.toml", features: "compile,ktx2" },
+  { manifest: "flux/Cargo.toml", features: "compile,ktx2,intl" },
 ]
 
 // Files in a package that carry license or notice text.
@@ -100,6 +100,9 @@ const NATIVE: Native[] = [
     only: (target) => target.includes("android"),
   },
   { name: "Noto fonts", what: "Noto Sans, Noto Serif and Noto Sans Mono; embedded", files: ["alloy/assets/fonts/OFL.txt"] },
+  // CLDR's en-US data baked into forge::intl (forge/src/intl/data/): the
+  // Unicode License v3, the text ICU4X's crates carry.
+  { name: "Unicode CLDR", what: "the en-US locale data of Intl; compiled in", crate: "icu_provider", linkedBy: "icu_datetime", files: ["LICENSE"] },
 ]
 
 // The npm packages bundled into the built-in apps, and the folders they
@@ -110,7 +113,10 @@ const JS_ROOTS = ["node_modules", "packages/components/node_modules", "packages/
 
 // Compiled in, with no license to reproduce: their authors placed them in
 // the public domain.
-const PUBLIC_DOMAIN = ["SQLite (https://www.sqlite.org/copyright.html), built from source"]
+const PUBLIC_DOMAIN = [
+  "SQLite (https://www.sqlite.org/copyright.html), built from source",
+  "the IANA time zone database (https://www.iana.org/time-zones): the zone data of Intl, bundled into the runtime and used where the system has none",
+]
 
 type Package = {
   id: string

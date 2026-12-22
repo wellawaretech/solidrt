@@ -115,6 +115,12 @@ serde_json = { version = "=1.0.154" }
 # event-stream: keys are read blocking on the stdin reader thread. forge's
 # former pin, already in the tree.
 crossterm = { version = "=0.29.0", default-features = false, features = ["windows", "events"] }
+# The local zone's name for display (src/timezone.rs) where `TZ` does not
+# give it: the /etc/localtime link (or /etc/timezone) on Linux,
+# CFTimeZoneCopySystem on Apple targets, the persist.sys.timezone property
+# on Android, Windows' Calendar.GetTimeZone. Only a name: the offsets are
+# the C library's. Already in the tree (chrono and rxing depend on it).
+iana-time-zone = "=0.1.65"
 
 # The per-user protocol registration a packed app writes on
 # registerProtocolHandler (src/link/registration.rs), and the camera and
@@ -128,9 +134,12 @@ windows-registry = "=0.6.1"
 # for a file's identity (src/file_id.rs). Already in the graph via
 # tokio/rustix/socket2, and socket2 and forge already enable these features,
 # so the unified build compiles no extra crate.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+# GetTimeZoneInformation for the local zone's offset (src/timezone.rs), as
+# QuickJS-ng's Date reads it.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Time"] }
 
-# setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
+# localtime_r for the local zone's offset (src/timezone.rs), the call
+# QuickJS-ng's Date makes; setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
 # and QoS classes (macOS) for thread placement (src/threads.rs), and
 # clock_gettime(CLOCK_MONOTONIC) on Android for the touch and vsync frame-time
 # clocks (src/touch.rs, src/display_vsync.rs); alloy's and forge's pin.

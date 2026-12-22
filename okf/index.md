@@ -480,6 +480,13 @@ Shaped, not started.
   Folder-mode sol check discovers the app entry from a hardcoded src/index.tsx
   glob and never reads solidrt.entry, so a project with a declared entry is
   either not found or checked against the wrong file.
+- **[Make sol check name a use of a left-out Intl constructor](backlog/check-left-out-intl-constructors.md)** [2026-12-22]
+  TypeScript's ESNext library declares every Intl constructor and
+  Intl.supportedValuesOf, and flux's en-US Intl holds only getCanonicalLocales
+  and DateTimeFormat (without formatRange), so sol check passes code that
+  throws a TypeError on its first run; scan the program with TypeScript 7's
+  checker (async API), with dominating guards and a package.json polyfills
+  opt-out, and close the false positives and negatives three reviews found.
 - **[Check the clipboard image on Windows and macOS](backlog/clipboard-image-windows-bitmap.md)** [2026-11-11]
   "The clipboard image read falls back to a Windows bitmap (CF_DIB, read as
   image/bmp and converted to PNG on the JS thread) but has only been compiled,
@@ -1094,6 +1101,14 @@ Shaped, not started.
   clamp is a constant a kilometre-scale capture would clip; and the
   Mip-Splatting compensation has never been looked at on a capture trained
   with it.
+- **[Make the standards JS sources hold up against changed built-ins](backlog/standards-js-captured-intrinsics.md)** [2026-12-22]
+  The JS halves of flux's web standards (url, streams, abort, event_target,
+  webidl, inspect, console, blob, websocket, crypto, microtask) read built-ins
+  such as Array.prototype[Symbol.iterator], Object.assign or
+  Promise.prototype.then when they run, so an app that replaces one changes or
+  breaks the standard; move them to the captured-intrinsics helper the en-US
+  Intl item added, after a release measurement of what it costs on the
+  per-call paths.
 - **[Every widget hand-wires its own hover/pressed/disabled variants](backlog/state-variant-selection.md)** [2026-07-26]
   Button picks fill/hover/label with a switch over its variant and derives the
   background from press state by hand, and every other widget repeats the
@@ -1229,11 +1244,13 @@ Directions the size of a project, where whether we want them is still open. Only
   through sol pack, a Play upload path, and a verification pass on the Desktop
   Head Unit for the second display, the density change and the driving block.
 - **[Add the Intl global](horizon/intl.md)** [2026-12-19]
-  flux ships no ECMA-402, which ECMA-262 allows; a library that needs Intl
-  fails at load unless the app bundles a polyfill. The direction is a native
-  Intl over ICU4X, measured at about +3.9 MB for English alone and +14.7 MB
-  for every locale; the maintainer left it out on 2026-12-20 because no app
-  has needed it, and the shape if it comes back is an opt-in build feature.
+  The rest of ECMA-402 beyond the time-zone DateTimeFormat of the intl-en-us
+  item - more locales, PluralRules, NumberFormat, ListFormat, Locale,
+  formatRange, the redefined toLocale methods, Collator, Segmenter, the
+  icu_experimental parts - with what a full en-US build of the stable parts
+  taught on 2026-12-22 (measured needs, ICU4X 2.4 range defects, number and
+  plural rules, robustness, test262) and its sizes; which parts ship, for
+  which locales, is open.
 - **[Runtime optimization - what the binary weighs and how to shrink it](horizon/runtime-optimization.md)** [2026-09-29]
   The runtime is 61 MB at release (about 40 MB at release-opt) and size
   already decides what ships - speech recognition is compiled out of every
@@ -2770,6 +2787,12 @@ Finished, kept for the reasoning.
   A packed SolidRT app presenting live runtime introspection (stats, logs,
   tree over snapshot, clock transport) as a peer front-end to the MCP bridge,
   both clients of /__control__. Never a dev-server client.
+- **[Add an en-US Intl to flux](done/intl-en-us.md)** [2026-12-23]
+  flux has no Intl, so code cannot learn the host's IANA time zone or convert
+  between named zones without a 1.4 MB polyfill; ship an en-US Intl with
+  getCanonicalLocales and DateTimeFormat (every IANA zone, the host zone from
+  the C library) over ICU4X and jiff's zone rules, and leave the rest on the
+  intl horizon (cut to that scope by the maintainer, decided question 8).
 - **[Isolate follow-ups](done/isolate-follow-ups.md)** [2026-08-21]
   The open ends left when isolates (okf/done/isolates-and-ports.md) closed,
   kept in one place so none vanished with the done record. All of them are now
@@ -4560,6 +4583,13 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   corruption), and re-homes the pointer with a NULL opaque when it does not
   (breaks the free-callback contract, escapes embedder invalidation). resize()
   guards external buffers; transfer() lacks the same guard.
+- **[quickjs-ng uses the current UTC offset for every date on Windows](upstream/quickjs-ng-windows-date-offset-ignores-the-date.md)** [2026-12-22]
+  On Windows, QuickJS computes the local offset of a Date from
+  GetTimeZoneInformation, which answers for the present moment only, so a date
+  in the other half of the daylight saving year reads one hour off in
+  getHours, toString and the local-time constructor; on every platform the
+  offset of an instant before 1970 is read at the second after it, so in the
+  second before a change the offset is the one after the change.
 - **[rquickjs buffer accessors answer None and leave the exception pending](upstream/rquickjs-buffer-accessors-leave-exception.md)** [2026-12-22]
   ArrayBuffer::from_value/from_object/as_raw,
   Object::is_array_buffer/as_array_buffer and TypedArray::as_raw answer None

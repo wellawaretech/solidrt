@@ -200,6 +200,20 @@ AWS-LC adds about 2.4 MB to a build without TLS and 2.6 MB to the full
 `flux` beside the ring it still carries. `crypto` is a standard global,
 so it is in every build.
 
+## intl
+
+Landed 2026-12-22 with [intl-en-us](../done/intl-en-us.md), born a
+feature: forge's `intl` owns the ICU4X components and jiff
+(`forge::intl`), flux's gates the `Intl` global and the `"intl"`
+capability (the `toLocale*` methods stay the engine's either way), lattice lists it in
+`default` and in `go`, and the `flux` and `fluxrt` binaries name it.
+Checked: no ICU4X formatter crate and no jiff in `cargo tree` for lattice
+with `default-features = false`; a flux build without it has
+`typeof Intl === "undefined"` and no `"intl"` capability
+(`flux/tests/capabilities.rs`). `Intl` is a standard global, so a
+trimmed runtime that lacks it shows only in that `typeof`: the build-time
+check below covers it too.
+
 ## The build-time check
 
 With the player carrying everything, a trimmed runtime's missing module

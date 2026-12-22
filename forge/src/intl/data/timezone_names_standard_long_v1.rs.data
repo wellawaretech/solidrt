@@ -1,0 +1,98 @@
+// @generated
+/// Implement `DataProvider<TimezoneNamesStandardLongV1>` on the given struct using the data
+/// hardcoded in this file. This allows the struct to be used with
+/// `icu`'s `_unstable` constructors.
+///
+/// Using this implementation will embed the following data in the binary's data segment:
+/// * 45B for the lookup data structure (3 data identifiers)
+/// * 938B[^1] for the actual data (2 unique structs)
+///
+/// [^1]: these numbers can be smaller in practice due to linker deduplication
+///
+/// This macro requires the following crates:
+/// * `icu_datetime`
+/// * `icu_provider`
+/// * `icu_provider/baked`
+/// * `zerovec`
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_timezone_names_standard_long_v1 {
+  ($ provider : ty) => {
+    #[clippy::msrv = "1.88"]
+    const _: () = <$provider>::MUST_USE_MAKE_PROVIDER_MACRO;
+    #[clippy::msrv = "1.88"]
+    impl $provider {
+      #[doc(hidden)]
+      pub const TIMEZONE_NAMES_STANDARD_LONG_V1_CHECKSUM: u64 = 17900563160711936613u64;
+      const DATA_TIMEZONE_NAMES_STANDARD_LONG_V1: icu_provider::baked::zerotrie::Data<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1> = {
+        const TRIE: icu_provider::baked::zerotrie::ZeroTrieSimpleAscii<&'static [u8]> = icu_provider::baked::zerotrie::ZeroTrieSimpleAscii { store: b"\xC2eu\x06n\x80-US\x80nd\x81" };
+        const VALUES: &'static [<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1 as icu_provider::baked::zerotrie::DynamicDataMarker>::DataStruct] = &[
+          icu_datetime::provider::time_zones::MetazoneGenericNames {
+            defaults: unsafe {
+              #[allow(unused_unsafe)]
+              zerovec::ZeroMap::from_parts_unchecked(unsafe { zerovec::ZeroVec::from_bytes_unchecked(b"\x03\x04\x05\x06\x1F *569=?CDEFGHOPQVY[\\^osy{}\x7F\x81\x92\x97") }, unsafe { zerovec::vecs::VarZeroVec16::from_bytes_unchecked(b"#\0\x13\0#\0=\0M\0W\0m\0\x84\0\x97\0\xA5\0\xB9\0\xCB\0\xD6\0\xE9\0\xFA\0\x08\x01\x1E\x014\x01J\x01Y\x01m\x01\x81\x01\x92\x01\x9F\x01\xAD\x01\xC2\x01\xCD\x01\xE2\x01\xF6\x01\x02\x02\x15\x02,\x02>\x02H\x02S\x02Central Africa TimeEast Africa TimeSouth Africa Standard TimeWest Africa TimeCasey TimeChamorro Standard TimeDumont d\xE2\x80\x99Urville TimeGreenwich Mean TimeGalapagos TimeGilbert Islands TimeGulf Standard TimeHawaii TimeIndia Standard TimeIndian Ocean TimeIndochina TimeCentral Indonesia TimeEastern Indonesia TimeWestern Indonesia TimeKazakhstan TimeEast Kazakhstan TimeWest Kazakhstan TimeLine Islands TimeMalaysia TimeMarquesas TimeMarshall Islands TimeMawson TimePapua New Guinea TimePhoenix Islands TimeRothera TimeAmerican Samoa TimeSingapore Standard TimeSouth Georgia TimeSyowa TimeVostok TimeYukon Time") })
+            },
+            overrides: unsafe {
+              #[allow(unused_unsafe)]
+              zerovec::ZeroMap::from_parts_unchecked(unsafe { zerovec::ZeroVec::from_bytes_unchecked(b"utc\0\0\0\0\0") }, unsafe { zerovec::vecs::VarZeroVec16::from_bytes_unchecked(b"\x01\0Coordinated Universal Time") })
+            },
+          },
+          icu_datetime::provider::time_zones::MetazoneGenericNames {
+            defaults: unsafe {
+              #[allow(unused_unsafe)]
+              zerovec::ZeroMap::from_parts_unchecked(zerovec::ZeroVec::new(), zerovec::vecs::VarZeroVec16::new())
+            },
+            overrides: unsafe {
+              #[allow(unused_unsafe)]
+              zerovec::ZeroMap::from_parts_unchecked(zerovec::ZeroVec::new(), zerovec::vecs::VarZeroVec16::new())
+            },
+          },
+        ];
+        unsafe { icu_provider::baked::zerotrie::Data::from_trie_and_values_unchecked(TRIE, VALUES) }
+      };
+    }
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::DataProvider<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1> for $provider {
+      fn load(&self, req: icu_provider::DataRequest) -> Result<icu_provider::DataResponse<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1>, icu_provider::DataError> {
+        let metadata = icu_provider::DataResponseMetadata::default().with_checksum(Self::TIMEZONE_NAMES_STANDARD_LONG_V1_CHECKSUM);
+        let Some(payload) = icu_provider::baked::DataStore::get(&Self::DATA_TIMEZONE_NAMES_STANDARD_LONG_V1, req.id, req.metadata.attributes_prefix_match) else { return Err(icu_provider::DataErrorKind::IdentifierNotFound.with_req(<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1 as icu_provider::DataMarker>::INFO, req)) };
+        Ok(icu_provider::DataResponse { payload, metadata })
+      }
+    }
+  };
+  ($ provider : ty , ITER) => {
+    __impl_timezone_names_standard_long_v1!($provider);
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::IterableDataProvider<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1> for $provider {
+      fn iter_ids(&self) -> Result<std::collections::BTreeSet<icu_provider::DataIdentifierCow<'static>>, icu_provider::DataError> {
+        Ok(icu_provider::baked::DataStore::iter(&Self::DATA_TIMEZONE_NAMES_STANDARD_LONG_V1).collect())
+      }
+    }
+  };
+  ($ provider : ty , DRY) => {
+    __impl_timezone_names_standard_long_v1!($provider);
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::DryDataProvider<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1> for $provider {
+      fn dry_load(&self, req: icu_provider::DataRequest) -> Result<icu_provider::DataResponseMetadata, icu_provider::DataError> {
+        icu_provider::DataProvider::<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1>::load(self, req).map(|r| r.metadata)
+      }
+    }
+  };
+  ($ provider : ty , DRY , ITER) => {
+    __impl_timezone_names_standard_long_v1!($provider);
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::DryDataProvider<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1> for $provider {
+      fn dry_load(&self, req: icu_provider::DataRequest) -> Result<icu_provider::DataResponseMetadata, icu_provider::DataError> {
+        icu_provider::DataProvider::<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1>::load(self, req).map(|r| r.metadata)
+      }
+    }
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::IterableDataProvider<icu_datetime::provider::time_zones::TimezoneNamesStandardLongV1> for $provider {
+      fn iter_ids(&self) -> Result<std::collections::BTreeSet<icu_provider::DataIdentifierCow<'static>>, icu_provider::DataError> {
+        Ok(icu_provider::baked::DataStore::iter(&Self::DATA_TIMEZONE_NAMES_STANDARD_LONG_V1).collect())
+      }
+    }
+  };
+}
+#[doc(inline)]
+pub use __impl_timezone_names_standard_long_v1 as impl_timezone_names_standard_long_v1;

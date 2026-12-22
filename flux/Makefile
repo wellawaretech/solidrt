@@ -35,13 +35,15 @@ build-opt:
 # halves of flux:p2p are in the stock runtime, so they are here too, and the
 # dev server's tunnel accepts on the endpoint.
 # The interpreted wasm lane on a desktop is a cargo line with `wasm` alone
-# (okf/notes/wasm-vs-js-throughput.md).
-FLUX_FEATURES = --features ktx2,wasm-native,http,p2p,p2p-relay,test
+# (okf/notes/wasm-vs-js-throughput.md). Intl is a standard global the stock
+# runtime has, so it is here too.
+FLUX_FEATURES = --features ktx2,wasm-native,http,p2p,p2p-relay,intl,test
 
 # fluxrt is the runner a packed flux program ships on: the networking a
 # headless program had before the modules became features (HTTP with TLS,
-# and the p2p endpoint), no more.
-FLUXRT_FEATURES = --features http,p2p
+# and the p2p endpoint), and Intl: a packed flux program keeps the
+# standard globals it had under `flux`.
+FLUXRT_FEATURES = --features http,p2p,intl
 
 flux:
 	cargo build $(CARGO_PROFILE_FLAG) $(FLUX_FEATURES) --bin flux

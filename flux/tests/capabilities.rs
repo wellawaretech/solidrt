@@ -92,3 +92,41 @@ async fn flux_capabilities_is_not_writable() {
     .await;
   assert_eq!(sink.captured().log(), "true\ntrue");
 }
+
+// A build without the `intl` feature (a custom runtime that trims it) has
+// no Intl global, lists no `intl` capability, and keeps the engine's own
+// toLocaleString.
+#[cfg(not(feature = "intl"))]
+#[tokio::test]
+async fn a_build_without_intl_has_no_intl() {
+  let sink = LogSink::new();
+  let engine = engine(&sink, Arc::new(Mutex::new(Vec::new())));
+  engine
+    .eval_source(
+      r#"
+      console.log(typeof Intl)
+      console.log(Flux.capabilities.includes("intl"))
+      console.log((1234.5).toLocaleString("en-US"))
+      "#,
+    )
+    .await;
+  assert_eq!(sink.captured().log(), "undefined\nfalse\n1234.5");
+}
+
+#[cfg(feature = "intl")]
+#[tokio::test]
+async fn a_build_with_intl_lists_it() {
+  let sink = LogSink::new();
+  let engine = engine(&sink, Arc::new(Mutex::new(Vec::new())));
+  engine
+    .eval_source(
+      r#"
+      console.log(typeof Intl)
+      console.log(Flux.capabilities.includes("intl"))
+      console.log((1234.5).toLocaleString("en-US"))
+      "#,
+    )
+    .await;
+  // The toLocaleString family stays the engine's with Intl too.
+  assert_eq!(sink.captured().log(), "object\ntrue\n1234.5");
+}
