@@ -31,22 +31,39 @@ declare module "flux:process" {
    * not a bare runtime.
    */
   export let execPath: string | null
+  /** The signals {@link kill} sends, by Node's names for them. */
+  type SignalName =
+    | "SIGKILL"
+    | "SIGTERM"
+    | "SIGINT"
+    | "SIGHUP"
+    | "SIGQUIT"
+    | "SIGUSR1"
+    | "SIGUSR2"
+    | "SIGSTOP"
+    | "SIGCONT"
   /**
-   * Terminate another process. Portable (SIGKILL / TerminateProcess), so
-   * there is no signal argument, unlike Node's `process.kill(pid, signal)`.
+   * Send a signal to another process, Node's `process.kill(pid, signal)`
+   * with the signal as an option: SIGKILL (the default) ends it at once.
+   * On Windows, which has no signals between processes, SIGKILL, SIGTERM
+   * and SIGINT each end the process (TerminateProcess), as in Node, and
+   * every other name throws a `TypeError`: SIGSTOP and SIGCONT do not
+   * exist there.
    *
    * @param pid  The OS process id.
-   * @param startedAt  With it, only the process that started then is
-   *          terminated (a start time as {@link descendants} reports it): the
-   *          start is checked in the same lookup as the kill, so a later
-   *          process the OS gave the same pid is left alone (a window of
-   *          microseconds remains between the check and the kill). A
-   *          whole number of milliseconds (undefined or null: none given),
-   *          else a `TypeError`.
-   * @returns `true` when the process was terminated; `false` when it does not
-   *          exist (or started at another time) or the OS refused.
+   * @param options.startedAt  With it, only the process that started then
+   *          gets the signal (a start time as {@link descendants} reports
+   *          it): the start is checked in the same lookup as the send, so a
+   *          later process the OS gave the same pid is left alone (a window
+   *          of microseconds remains between the check and the send). A
+   *          whole number of milliseconds.
+   * @param options.signal  One of the names of {@link SignalName}, else a
+   *          `TypeError`, as is any other option of the wrong type, or
+   *          options that are no object (undefined or null: none given).
+   * @returns `true` when the OS took the signal; `false` when the process
+   *          does not exist (or started at another time) or the OS refused.
    */
-  export function kill(pid: number, startedAt?: number): boolean
+  export function kill(pid: number, options?: { startedAt?: number; signal?: SignalName }): boolean
   /**
    * Whether a process with `pid` exists. The `process.kill(pid, 0)` idiom
    * under its own name. A zombie (exited, not yet reaped) counts as gone.

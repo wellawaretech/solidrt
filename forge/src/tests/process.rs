@@ -85,7 +85,7 @@ struct Helpers {
 impl Drop for Helpers {
   fn drop(&mut self) {
     for (pid, started_at) in &self.below {
-      crate::process::kill(*pid, Some(*started_at));
+      crate::process::kill(*pid, Some(*started_at), crate::process::sigkill());
     }
     for child in &mut self.children {
       let _ = child.kill();
@@ -155,9 +155,9 @@ fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
   let other = entry.started_at + 1000;
   assert!(alive(child, Some(entry.started_at)));
   assert!(!alive(child, Some(other)));
-  assert!(!kill(child, Some(other)));
+  assert!(!kill(child, Some(other), crate::process::sigkill()));
   assert!(alive(child, None), "not killed under another start time");
-  assert!(kill(child, Some(entry.started_at)));
+  assert!(kill(child, Some(entry.started_at), crate::process::sigkill()));
   let _ = helpers.children[0].wait();
   assert!(!alive(child, None));
 }
@@ -197,7 +197,7 @@ fn a_gone_process_with_its_start_names_its_orphans() {
   let started = descendants(pid(), None).into_iter().find(|d| d.pid == child).expect("the child").started_at;
   let below = descendants(child, None);
   helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
-  assert!(kill(child, Some(started)));
+  assert!(kill(child, Some(started), crate::process::sigkill()));
   let _ = helpers.children[0].wait();
   assert!(descendants(child, None).is_empty(), "gone: without its start, nothing");
   assert_eq!(descendants(child, Some(started)), below, "with it, its orphan");

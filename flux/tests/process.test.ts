@@ -65,17 +65,17 @@ test("descendants lists a child and its child, parents first", async () => {
     // Another start is another process: neither alive nor killed.
     expect(alive(child.pid!, started)).toBe(true)
     expect(alive(child.pid!, started + MS_PER_SECOND)).toBe(false)
-    expect(kill(child.pid!, started + MS_PER_SECOND)).toBe(false)
+    expect(kill(child.pid!, { startedAt: started + MS_PER_SECOND })).toBe(false)
     expect(alive(child.pid!)).toBe(true)
     // An argument of undefined or null is none given, as for every flux
     // argument.
     for (let bad of [-1, 1.5, "1"]) {
       expect(() => alive(child.pid!, bad as any)).toThrow(TypeError)
-      expect(() => kill(child.pid!, bad as any)).toThrow(TypeError)
+      expect(() => kill(child.pid!, { startedAt: bad as any })).toThrow(TypeError)
     }
   } finally {
     // Read now, so every one of them is ours.
-    for (let d of descendants(pid)) kill(d.pid, d.startedAt)
+    for (let d of descendants(pid)) kill(d.pid, { startedAt: d.startedAt })
   }
   expect(descendants(4294967294)).toEqual([])
 })
@@ -126,4 +126,48 @@ test("a reader typed `T | null` answers null, not undefined", async () => {
   // homedir() is null; ignoredAtStart a boolean, or null on Windows; which
   // of a tool that is not there null.
   expect((await run.output()).stdout.toString().trim()).toBe("true true true")
+})
+
+test("kill sends the signal named, only to the process that started then", async () => {
+  let child = command(execPath!, ["-"], { stdin: `setTimeout(() => {}, ${SLEEP_MS})` }).spawn()
+  await child.stdin.close()
+  try {
+    let entry = descendants(pid).find((d) => d.pid === child.pid)!
+    let startedAt = entry.startedAt
+    // Options that are no object, an unknown or mistyped signal, a bad start.
+    for (let bad of [5, "SIGTERM"]) expect(() => kill(child.pid!, bad as any)).toThrow(TypeError)
+    for (let bad of [
+      { signal: "SIGNOPE" },
+      { signal: 15 },
+      { startedAt: -1 },
+      { startedAt: null },
+    ]) {
+      expect(() => kill(child.pid!, bad as any)).toThrow(TypeError)
+    }
+    // Another start is another process: no signal.
+    expect(kill(child.pid!, { startedAt: startedAt + MS_PER_SECOND, signal: "SIGTERM" })).toBe(
+      false,
+    )
+    expect(alive(child.pid!)).toBe(true)
+    if (platform === "win32") {
+      // Windows has no SIGSTOP or SIGCONT.
+      expect(() => kill(child.pid!, { signal: "SIGSTOP" })).toThrow(TypeError)
+    } else {
+      let state = async () =>
+        (await command("ps", ["-o", "stat=", "-p", String(child.pid)]).output()).stdout
+          .toString()
+          .trim()
+      expect(kill(child.pid!, { startedAt, signal: "SIGSTOP" })).toBe(true)
+      expect((await state()).startsWith("T")).toBe(true)
+      expect(kill(child.pid!, { startedAt, signal: "SIGCONT" })).toBe(true)
+      expect((await state()).startsWith("T")).toBe(false)
+    }
+    expect(kill(child.pid!, { startedAt, signal: "SIGTERM" })).toBe(true)
+    let status = await child.status()
+    // Windows ends the process for SIGTERM, with exit code 1.
+    if (platform === "win32") expect(status.code).toBe(1)
+    else expect(status.signal).toBe("SIGTERM")
+  } finally {
+    for (let d of descendants(pid)) kill(d.pid, { startedAt: d.startedAt })
+  }
 })

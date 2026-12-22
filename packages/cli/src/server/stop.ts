@@ -42,7 +42,7 @@ export async function stopTree(child: Child, boundMs: number): Promise<Proc[]> {
   let stop = (found: Proc[]) => {
     for (let entry of found) {
       if (known(entry)) continue
-      kill(entry.pid, entry.startedAt)
+      kill(entry.pid, { startedAt: entry.startedAt })
       killed.push({ pid: entry.pid, startedAt: entry.startedAt })
     }
   }
@@ -77,7 +77,7 @@ export async function gone(procs: Proc[], ms: number): Promise<void> {
  * many there were. */
 export function reap(root: number, log: (line: string) => void): number {
   let left = descendants(root)
-  for (let entry of left) kill(entry.pid, entry.startedAt)
+  for (let entry of left) kill(entry.pid, { startedAt: entry.startedAt })
   if (left.length > 0) {
     let names = left.map((entry) => `${entry.pid} ${entry.name}`).join(", ")
     log(`[cli] Shutdown: killed ${left.length} leftover process(es): ${names}`)

@@ -48,3 +48,35 @@ fn windows_opens_sigint_and_refuses_sigterm() {
     assert!(refused.contains("unsupported signal"), "{refused}");
   });
 }
+
+// `send` takes Node's signal names and refuses any other.
+#[test]
+fn a_sendable_signal_is_parsed_by_its_name() {
+  use crate::signal::Sendable;
+  assert_eq!(Sendable::parse("SIGKILL").expect("sendable").name(), "SIGKILL");
+  let refused = Sendable::parse("SIGNOPE").expect_err("refused");
+  assert!(refused.contains("unknown signal"), "{refused}");
+  assert!(Sendable::parse("sigkill").is_err(), "names are exact");
+}
+
+// Every signal between processes on Windows ends the process, so only the
+// three that end it are taken there.
+#[cfg(windows)]
+#[test]
+fn windows_sends_only_the_signals_that_end_a_process() {
+  use crate::signal::Sendable;
+  assert!(Sendable::parse("SIGTERM").is_ok());
+  let refused = Sendable::parse("SIGSTOP").expect_err("refused");
+  assert!(refused.contains("cannot be sent on Windows"), "{refused}");
+}
+
+// A pid no process has takes no signal, and pid 0 (this process group on
+// unix) is never signalled.
+#[cfg(unix)]
+#[test]
+fn a_signal_to_no_process_is_not_taken() {
+  use crate::signal::{send, Sendable};
+  let cont = Sendable::parse("SIGCONT").expect("sendable");
+  assert!(!send(u32::MAX, cont));
+  assert!(!send(0, cont));
+}

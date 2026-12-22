@@ -22,6 +22,6 @@ test("killTree kills a process and the process below it, not one beside it", asy
     expect(alive(beside.pid!)).toBe(true)
   } finally {
     // Read now: every process still below this test is one it started.
-    for (let d of descendants(pid)) kill(d.pid, d.startedAt)
+    for (let d of descendants(pid)) kill(d.pid, { startedAt: d.startedAt })
   }
 })

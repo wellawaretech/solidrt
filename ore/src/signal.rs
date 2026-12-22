@@ -43,6 +43,57 @@ pub fn ignored_at_start(signal: &str) -> Result<Option<bool>, String> {
   return Ok(None);
 }
 
+/// The signals `send` takes by name: Node's names for them.
+pub const SENDABLE_SIGNALS: &[&str] =
+  &["SIGKILL", "SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2", "SIGSTOP", "SIGCONT"];
+
+/// The signals Windows can send: each ends the process, as Node does there
+/// (TerminateProcess). Windows has no other signals between processes.
+#[cfg(windows)]
+const WINDOWS_SENDABLE: &[&str] = &["SIGKILL", "SIGTERM", "SIGINT"];
+
+/// A signal `send` can send on this platform, checked by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sendable(&'static str);
+
+impl Sendable {
+  /// `name` as a signal this platform can send: `Err` names an unknown
+  /// signal, or one this platform cannot send (on Windows anything but
+  /// SIGKILL, SIGTERM and SIGINT).
+  pub fn parse(name: &str) -> Result<Sendable, String> {
+    let Some(known) = SENDABLE_SIGNALS.iter().find(|known| **known == name) else {
+      return Err(format!("unknown signal {name:?} (one of {})", SENDABLE_SIGNALS.join(", ")));
+    };
+    #[cfg(windows)]
+    if !WINDOWS_SENDABLE.contains(known) {
+      return Err(format!("{name} cannot be sent on Windows (only {})", WINDOWS_SENDABLE.join(", ")));
+    }
+    Ok(Sendable(known))
+  }
+
+  /// The signal's name.
+  pub fn name(self) -> &'static str {
+    self.0
+  }
+}
+
+/// Send `signal` to the process `pid`: whether the OS took it (`false` for
+/// no such process, pid 0 (which unix reads as this process group), or one
+/// the OS does not let this process signal). Unix:
+/// `kill(2)`. Windows: every sendable signal ends the process
+/// (TerminateProcess), as Node does.
+pub fn send(pid: u32, signal: Sendable) -> bool {
+  if pid == 0 {
+    return false;
+  }
+  #[cfg(unix)]
+  return unix::send(pid, signal.0);
+  #[cfg(windows)]
+  return win::terminate(pid);
+  #[cfg(not(any(unix, windows)))]
+  return false;
+}
+
 /// An async source of one OS signal's deliveries. `open` installs the
 /// watcher; each `recv().await` resolves on the next delivery and returns
 /// `false` once the source ends. While any stream of a signal is open the
@@ -208,6 +259,26 @@ mod unix {
     read == 0 && old.sa_sigaction == libc::SIG_IGN
   }
 
+  /// The number of a sendable signal's name.
+  fn send_number(signal: &str) -> Option<libc::c_int> {
+    match signal {
+      "SIGKILL" => Some(libc::SIGKILL),
+      "SIGSTOP" => Some(libc::SIGSTOP),
+      "SIGCONT" => Some(libc::SIGCONT),
+      other => number(other),
+    }
+  }
+
+  /// `kill(2)` of `signal` to `pid`.
+  pub(super) fn send(pid: u32, signal: &str) -> bool {
+    let (Ok(pid), Some(number)) = (libc::pid_t::try_from(pid), send_number(signal)) else {
+      return false;
+    };
+    // SAFETY: kill takes plain values and no pointer; a pid that is no
+    // process only makes it fail.
+    unsafe { libc::kill(pid, number) == 0 }
+  }
+
   /// How many streams of `signal` are open, for the tests.
   #[cfg(test)]
   pub(crate) fn open_streams(signal: libc::c_int) -> usize {
@@ -218,3 +289,28 @@ mod unix {
 
 #[cfg(all(test, unix))]
 pub(crate) use unix::open_streams;
+
+#[cfg(windows)]
+mod win {
+  use windows_sys::Win32::Foundation::CloseHandle;
+  use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+  /// The exit code a process ended by `send` gets, as a killed one does
+  /// under Node.
+  const TERMINATED_EXIT_CODE: u32 = 1;
+
+  /// End the process `pid` (TerminateProcess).
+  pub(super) fn terminate(pid: u32) -> bool {
+    // SAFETY: OpenProcess takes plain values and returns a handle or null.
+    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if handle.is_null() {
+      return false;
+    }
+    // SAFETY: `handle` is a process handle opened above with
+    // PROCESS_TERMINATE, closed once below.
+    let ended = unsafe { TerminateProcess(handle, TERMINATED_EXIT_CODE) } != 0;
+    // SAFETY: as above; the handle is not used after.
+    unsafe { CloseHandle(handle) };
+    ended
+  }
+}

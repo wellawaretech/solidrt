@@ -303,7 +303,8 @@ function serverScriptOf(launcher: number): string {
 export async function cleanUp(server: DevServer) {
   if (!server.stopped) {
     let launcherAlive = !server.ended
-    for (let proc of [...descendants(ownPid), ...server.seen]) kill(proc.pid, proc.startedAt)
+    for (let proc of [...descendants(ownPid), ...server.seen])
+      kill(proc.pid, { startedAt: proc.startedAt })
     if (launcherAlive) {
       await file(serverScriptOf(server.launcher.pid!))
         .remove()

@@ -115,12 +115,19 @@ fn with_process<T>(pid: u32, started: Option<u64>, then: impl FnOnce(&sysinfo::P
   (same && !matches!(process.status(), sysinfo::ProcessStatus::Zombie)).then(|| then(process))
 }
 
-/// Terminate the process with id `pid`, only if it started at `started_at`
-/// when one is given (the pid read with it from `descendants`, never a later
-/// process's). `false` when no such process exists or the OS refused
-/// (permissions). SIGKILL / TerminateProcess, like `Child::kill`.
-pub fn kill(pid: u32, started_at: Option<u64>) -> bool {
-  with_process(pid, started_at, |process| process.kill()).unwrap_or(false)
+/// Send `signal` to the process with id `pid` (`ore::signal::send`), only
+/// if it started at `started_at` when one is given (the pid read with it
+/// from `descendants`, never a later process's): the start is checked in the
+/// same lookup as the send. `false` when no such process exists (or it
+/// started at another time) or the OS refused (permissions).
+pub fn kill(pid: u32, started_at: Option<u64>, signal: Sendable) -> bool {
+  with_process(pid, started_at, |_| ore::signal::send(pid, signal)).unwrap_or(false)
+}
+
+/// SIGKILL (TerminateProcess on Windows), what `kill` sends by default, as
+/// `Child::kill` does.
+pub fn sigkill() -> Sendable {
+  Sendable::parse("SIGKILL").expect("SIGKILL is sendable on every platform")
 }
 
 /// Whether a process with id `pid` exists and, given `started_at`, started
@@ -232,7 +239,7 @@ pub fn descendants(pid: u32, started: Option<u64>) -> Vec<Descendant> {
 /// signal gets its default action back (SIGTERM ends the process).
 /// `KNOWN_SIGNALS` are the names with an OS watcher; `ignored_at_start` says
 /// whether the process was started with a signal ignored (`nohup`).
-pub use ore::signal::{ignored_at_start, SignalStream, KNOWN_SIGNALS};
+pub use ore::signal::{ignored_at_start, Sendable, SignalStream, KNOWN_SIGNALS, SENDABLE_SIGNALS};
 
 /// End the current process now with `code` as its exit status. Nothing
 /// pending runs: what is left is the terminal put back out of raw mode and

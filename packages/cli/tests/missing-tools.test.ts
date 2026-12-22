@@ -65,6 +65,6 @@ test("killTree kills the process itself without ps or taskkill", async () => {
     expect(run.success).toBe(true)
     expect(await until(() => !alive(target.pid!))).toBe(true)
   } finally {
-    for (let d of descendants(pid)) kill(d.pid, d.startedAt)
+    for (let d of descendants(pid)) kill(d.pid, { startedAt: d.startedAt })
   }
 })

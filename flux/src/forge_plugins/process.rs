@@ -11,8 +11,8 @@ use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, emit_event, has_listeners, remove_listener};
 use crate::plugins::marshal::{define_element, define_field, or_null, whole_number, OptArg};
 use forge::process::{
-  alive, arch, descendants, env_vars, exec_path, exit, home_dir, ignored_at_start, kill, pid, platform, rss,
-  SignalStream,
+  alive, arch, descendants, env_vars, exec_path, exit, home_dir, ignored_at_start, kill, pid, platform, rss, sigkill,
+  Sendable, SignalStream,
 };
 
 // flux:process - process-level events. The first such surface flux owns on top
@@ -95,8 +95,30 @@ fn started_at_arg<'js>(ctx: &Ctx<'js>, value: OptArg<Value<'js>>, api: &str) -> 
   }
 }
 
-fn kill_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
-  Ok(kill(pid, started_at_arg(&ctx, started_at, "kill")?))
+// kill(pid, { startedAt?, signal? }): `signal` is a name of
+// SENDABLE_SIGNALS this platform can send (SIGKILL when absent); options of
+// undefined or null are none given, as Web IDL takes an options dictionary.
+fn kill_impl<'js>(ctx: Ctx<'js>, pid: u32, options: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+  let throw = |message: &str| Exception::throw_type(&ctx, &format!("kill: {message}"));
+  let (started_at, signal) = match options.0 {
+    None => (None, sigkill()),
+    Some(value) => {
+      let Some(options) = value.into_object() else {
+        return Err(throw("the options must be an object"));
+      };
+      let started_at = started_at_arg(&ctx, OptArg(Some(options.get("startedAt")?)), "kill")?;
+      let signal: Value<'js> = options.get("signal")?;
+      let signal = match signal.is_undefined() {
+        true => sigkill(),
+        false => match signal.as_string().map(|name| name.to_string()).transpose()? {
+          Some(name) => Sendable::parse(&name).map_err(|message| throw(&message))?,
+          None => return Err(throw("signal must be a signal name such as \"SIGTERM\"")),
+        },
+      };
+      (started_at, signal)
+    }
+  };
+  Ok(kill(pid, started_at, signal))
 }
 
 fn alive_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> rquickjs::Result<bool> {

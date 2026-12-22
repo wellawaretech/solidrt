@@ -33,7 +33,7 @@ async function twoLevels() {
 
 /** Kill what is still below this test: read now, so all of it is ours. */
 function killOurs() {
-  for (let d of descendants(pid)) kill(d.pid, d.startedAt)
+  for (let d of descendants(pid)) kill(d.pid, { startedAt: d.startedAt })
 }
 
 test("stopTree stops a child and what it started, and the reap after finds nothing", async () => {
