@@ -100,7 +100,8 @@ the icosphere), a profile kit for custom solids (`extrude` with bevels,
 `fillet`/`roundRect`/`triangulate` helpers), geometry as data
 (`transformGeometry` bakes a placement into vertices, `mergeGeometries`
 concatenates parts, `withAttribute`/`withColors` append named channels
-materials read by name, morph targets), models (`loadGltf`/`loadModel`,
+materials read by name, morph targets), models (`loadModel` on a source named
+under `assets/`,
 skins, a clip mixer with root motion, a baked `.sol3m` container with
 compressed textures), Gaussian splats, level of detail, views of one
 scene (split screen, a minimap, a reflection probe), environment and sky

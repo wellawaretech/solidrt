@@ -17,6 +17,7 @@
     "src/",
     "tools/",
     "examples/",
+    "assets/model.glb",
     "agents/",
     "AGENTS.md"
   ],

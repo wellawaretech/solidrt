@@ -45,9 +45,11 @@ its own traps; read the one that matches the work before starting it:
 - agents/environment.md - Background, cube maps, environment lighting,
   reflection probes, baked sky, panoramas and fog. Read before setting a
   background or sky, image-based lighting, reflections or fog.
-- agents/models.md - glTF models: the three layers, async loading,
-  sockets, wardrobe pieces, applied material fields, skins and morph
-  targets. Read before loading or placing a model.
+- agents/models.md - Source models named under assets/ (glTF, baked to
+  .sol3m by the stage): the two runtime layers, what the bake reads,
+  async loading, models that arrive at runtime, sockets, wardrobe pieces,
+  applied material fields, skins and morph targets. Read before loading
+  or placing a model.
 - agents/animation.md - Retargeted motion, animation clips and the mixer,
   root motion, spring bones and inverse kinematics. Read before animating
   anything: a transition, a clip, a rig.
@@ -212,16 +214,28 @@ faces); an instance is just per-entry uniforms (`uColor`) and bindings
 ### Pure pieces and checks
 
 The pure pieces (`math.ts`, `color.ts`, `geometry.ts`,
-`profile.ts`, `sweep.ts`, `gltf.ts`, `model-file.ts`, `splat-data.ts`)
-are Solid-free and
-GPU-free BY DESIGN so they can be checked headless and run under bun:
-`src/model-data.ts` re-exports exactly this set as the published
+`profile.ts`, `sweep.ts`, `model-types.ts`, `gltf.ts`, `model-file.ts`,
+`splat-file.ts`, `splat-bake.ts`, `environment-file.ts`,
+`environment-bake.ts`) are Solid-free and GPU-free BY DESIGN so they can
+be checked headless and run under bun:
+`src/model-data.ts` re-exports the model set as the published
 `@solidrt/3d/model` entry (the bake tool and app bake scripts), and
 `tests/model-data.test.ts` imports it under `sol test`, on the bare flux
 binary, so a gui or `sol:` import creeping into any of them fails there
 (a headless `flux:` import would not); keep them that way.
-`src/splat-data.ts` is its own published entry the same way
-(`@solidrt/3d/splat`, guarded by `tests/splat-data.test.ts`).
+`src/splat-data.ts` re-exports `splat-file.ts` and `splat-bake.ts` as its
+own published entry the same way (`@solidrt/3d/splat`, guarded by
+`tests/splat-data.test.ts`); the environment tool imports
+`environment-bake.ts` and `environment-file.ts` directly.
+Each outside format has its parser in a module of its own, beside the
+runtime's container: `gltf.ts` beside `model-file.ts` (and
+`model-types.ts`), `splat-bake.ts` (the capture parsers and the bake)
+beside `splat-file.ts`, `environment-bake.ts` (the `.hdr` decoder and
+the convolution) beside `environment-file.ts`. No module of the runtime
+entry (`src/index.ts`) imports a parser module, so an app ships none
+whatever the bundler's tree shaking does
+(`tests/runtime-entry.test.tsx`; the CLI's `tests/bundle-parsers.test.ts`
+checks that a model example's bundle loads none of the three).
 The tests under `tests/` run with `bun run sol test packages/3d` from the
 repo root, or one file, or `--filter <text>` for the tests whose name
 contains it: the pure modules on the bare flux binary, and the files

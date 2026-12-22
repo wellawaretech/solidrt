@@ -143,7 +143,7 @@ convert it, and the app receives the runtime's format under that path.
   is text-loaded with no attribute needed. The types come from `@solidrt/cli`
   (its `assets.d.ts`, named in tsconfig `types` next to `@solidrt/flux-types`):
   the common extensions (`.svg`/`.glsl`/`.vert`/`.frag` as text, `.png`/`.jpg`/
-  `.wav`/`.opus`/`.glb`/`.wasm`/... as bytes) typecheck without setup, and any
+  `.wav`/`.opus`/`.sol3m`/`.wasm`/... as bytes) typecheck without setup, and any
   other extension gets a `declare module "*.ext"` of the same shape in a `.d.ts`
   of the project. Inlining trades update granularity for zero I/O - keep big or
   streamable files (audio, images) in `assets/`.

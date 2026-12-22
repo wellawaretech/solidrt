@@ -15,7 +15,8 @@
 
 import { test, expect } from "@solidrt/test"
 import type { Pixels, RefLocator, TestApp } from "@solidrt/test"
-import { add, createScene, createSplatMesh, disposeInstances, parseSplat, setRecordCount, setRecordLod, SPLAT_CHUNK_MAX, SPLAT_GROUP } from "../src/index.ts"
+import { add, createScene, createSplatMesh, disposeInstances, setRecordCount, setRecordLod, SPLAT_CHUNK_MAX, SPLAT_GROUP } from "../src/index.ts"
+import { parseSplat } from "../src/splat-data.ts"
 import type { SceneHandle, SplatMeshNode, SplatShEncoding } from "../src/index.ts"
 
 const SIZE = 64

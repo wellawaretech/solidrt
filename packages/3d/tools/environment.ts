@@ -25,7 +25,8 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { basename, extname } from "node:path"
 import { checkConvertOptions, convertRequest, convertRequestPath } from "@solidrt/core/convert"
 import type { ConvertResult } from "@solidrt/core/convert"
-import { decodeHdr, encodeEnvironment, panoramaToCube, prefilterCube } from "../src/environment-bake.ts"
+import { decodeHdr, panoramaToCube, prefilterCube } from "../src/environment-bake.ts"
+import { encodeEnvironment } from "../src/environment-file.ts"
 
 // The face edge default and its allowed range (powers of two).
 const DEFAULT_SIZE = 128

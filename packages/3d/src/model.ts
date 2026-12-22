@@ -1,21 +1,23 @@
-// Models in a scene: ModelData (parsed glTF or a decoded .sol3m) becomes a
-// Group carrying the file's node hierarchy - nested Groups with the file's
-// local TRS, each part's mesh under its node - with the images uploaded as
-// textures and a material per glTF material: Three's `gltf.scene`, an
-// object you add to the scene and place with setTransform, whose named
-// nodes (`model.nodes`) can be moved individually. A part several nodes
-// place (ModelPart.placements: a reused mesh, EXT_mesh_gpu_instancing) is
-// ONE InstancedMesh at identity under the model root with an instance
-// under every placement node, so the copies are one draw entry and still
-// ride, animate, pick and cull as nodes of the hierarchy. The file's
-// extras and blobs come along as plain data. The model owns what it
-// created (geometry buffers, record buffers, textures): dispose() frees
-// them and detaches the group. loadGltf / loadModel are the
-// read-then-create conveniences over flux:fs; parseGltf / decodeModel +
-// createModel are the primitives under them, for bytes obtained any other
-// way (a binary import, a fetch). Compressed images (KTX2, what `sol tool
-// 3d/model` bakes) are turned into this device's block format by
-// transcodeModelImages, the one asynchronous step between the two.
+// Models in a scene: ModelData (a decoded .sol3m, or data the app built)
+// becomes a Group carrying the file's node hierarchy - nested Groups with
+// the file's local TRS, each part's mesh under its node - with the images
+// uploaded as textures and a material per model material: Three's
+// `gltf.scene`, an object you add to the scene and place with setTransform,
+// whose named nodes (`model.nodes`) can be moved individually. A part
+// several nodes place (ModelPart.placements: a reused mesh,
+// EXT_mesh_gpu_instancing) is ONE InstancedMesh at identity under the model
+// root with an instance under every placement node, so the copies are one
+// draw entry and still ride, animate, pick and cull as nodes of the
+// hierarchy. The file's extras and blobs come along as plain data. The
+// model owns what it created (geometry buffers, record buffers, textures):
+// dispose() frees them and detaches the group. loadModel is the
+// read-then-create convenience over flux:fs; decodeModel + createModel are
+// the primitives under it, for bytes obtained any other way (a fetch). A
+// source model (.glb, .gltf) never reaches this module: the asset build
+// stage converts it to a .sol3m before the runtime (the parser is in
+// @solidrt/3d/model). Compressed images (KTX2, what the bake writes) are
+// turned into this device's block format by transcodeModelImages, the one
+// asynchronous step between the two.
 
 import { file } from "flux:fs"
 import * as spatial from "flux:spatial"
@@ -24,10 +26,10 @@ import type { Owner } from "@solidrt/core"
 import { createMutableTexture, createTexture, destroyTexture, setTextureSampling, uploadTexture } from "@solidrt/core/gpu"
 import type { TextureFormat, TextureId } from "@solidrt/core/gpu"
 import { resourcePool, textureClass } from "./resource-pool.ts"
-import { mipLevels } from "./environment-bake.ts"
+import { mipLevels } from "./environment-file.ts"
 import { QUALITY_TIERS, textureSampling } from "./quality.ts"
-import { gltfExternalUris, modelImageUses, parseGltf } from "./gltf.ts"
-import type { ModelClip, ModelData, ModelExtras, ModelMaterial } from "./gltf.ts"
+import { modelImageUses } from "./model-types.ts"
+import type { ModelClip, ModelData, ModelExtras, ModelMaterial } from "./model-types.ts"
 import { decodeModel } from "./model-file.ts"
 import { disposeGeometry } from "./geometry-gpu.ts"
 import { layoutSlot } from "./geometry.ts"
@@ -105,7 +107,7 @@ export type ModelOptions = {
   label?: string
   /** Free the model with the owning reactive scope (default true, like
    * createScene: `dispose()` runs at the scope's cleanup); `false` opts
-   * out, then call dispose yourself. For loadGltf/loadModel the scope is
+   * out, then call dispose yourself. For loadModel the scope is
    * the caller's at the call, before the await. */
   autoFree?: boolean
 }
@@ -180,10 +182,10 @@ export type ModelSkinNodes = {
 /**
  * Transcode the model's compressed images (KTX2) into this device's block
  * format, off the JS thread (all are started at once; the runtime runs a
- * few at a time), and return the data with them as `textures`; the images that are PNG or JPEG are left for
- * createModel to decode. The step between a parse (or decodeModel) and
- * createModel for data that may hold KTX2 images; loadModel and loadGltf
- * run it. Data with no KTX2 image comes back as it is.
+ * few at a time), and return the data with them as `textures`; the
+ * images that are PNG or JPEG are left for createModel to decode. The
+ * step between decodeModel and createModel for data that may hold KTX2
+ * images; loadModel runs it. Data with no KTX2 image comes back as it is.
  */
 export async function transcodeModelImages(data: ModelData): Promise<ModelData> {
   if (!data.images.some((image) => isKtx2(image.bytes))) return data
@@ -296,7 +298,7 @@ export function* modelSteps(data: ModelData, opts: ModelOptions = {}): Generator
         bytes += textureBytes(ready.width, ready.height, ready.format, ready.mipmap, ready.data)
       } else {
         if (isKtx2(image.bytes)) {
-          throw new Error("createModel: image '" + image.name + "' is a KTX2 compressed texture, which is transcoded before the model is created: await transcodeModelImages(data) first (loadModel and loadGltf do)")
+          throw new Error("createModel: image '" + image.name + "' is a KTX2 compressed texture, which is transcoded before the model is created: await transcodeModelImages(data) first (loadModel does)")
         }
         let decoded = decodeImage(image.bytes)
         let format: TextureFormat = uses[i]!.srgb ? "rgba8-srgb" : "rgba8"
@@ -462,7 +464,7 @@ export function* modelSteps(data: ModelData, opts: ModelOptions = {}): Generator
         // clip, a transition) moves the copy, hiding it hides the copy,
         // and a pick lands on the instance. Skins place by palette and
         // morph weights are per node, so neither can share one geometry;
-        // parseGltf never folds them, and a hand-built ModelData that does
+        // the bake never folds them, and a hand-built ModelData that does
         // is refused rather than drawn wrong.
         if (skinned) throw new Error("createModel: part '" + part.name + "' is skinned and has placements; a skinned part cannot be shared")
         if (morphed) throw new Error("createModel: part '" + part.name + "' has morph targets and placements; a morphed part cannot be shared")
@@ -577,32 +579,20 @@ function buildOwned(owner: Owner | null, opts: ModelOptions | undefined, build: 
   return runWithOwner(owner, build)
 }
 
-/**
- * Read a .glb or .gltf (with its external .bin and image files, resolved
- * next to it) and build the model. The parse runs on the runtime - fine
- * for models of tens of thousands of vertices; bake bigger ones with
- * `sol tool 3d/model` and use loadModel.
- */
-export async function loadGltf(path: string, opts?: ModelOptions): Promise<Model> {
-  let owner = getOwner()
-  let bytes = await file(path).bytes()
-  // A .glb usually embeds everything, but external uris are legal there
-  // too (some exporters keep images as files), so both containers get
-  // the same prefetch; gltfExternalUris is empty for a self-contained one.
-  let files = new Map<string, Uint8Array>()
-  let dir = path.slice(0, path.lastIndexOf("/") + 1)
-  for (let uri of gltfExternalUris(bytes)) {
-    if (!files.has(uri)) files.set(uri, await file(dir + decodeURIComponent(uri)).bytes())
-  }
-  let data = await transcodeModelImages(parseGltf(bytes, (uri) => files.get(uri)!))
-  return buildOwned(owner, opts, () => createModel(data, opts))
-}
-
-/** Read a baked .sol3m model (`sol tool 3d/model`) and build it: no parsing,
- * the geometry views the file's bytes directly. */
+/** Read a model and build it: no parsing, the geometry views the file's
+ * bytes directly. The bytes are a .sol3m, whatever the path is called:
+ * the asset build stage serves a source model (.glb, .gltf) named under
+ * assets/ as its baked .sol3m. Rejects, naming the path, when the bytes
+ * are not a .sol3m. */
 export async function loadModel(path: string, opts?: ModelOptions): Promise<Model> {
   let owner = getOwner()
   let bytes = await file(path).bytes()
-  let data = await transcodeModelImages(decodeModel(bytes))
+  let decoded: ModelData
+  try {
+    decoded = decodeModel(bytes)
+  } catch (err) {
+    throw new Error("loadModel: " + path + ": " + (err instanceof Error ? err.message : String(err)), { cause: err })
+  }
+  let data = await transcodeModelImages(decoded)
   return buildOwned(owner, opts, () => createModel(data, opts))
 }

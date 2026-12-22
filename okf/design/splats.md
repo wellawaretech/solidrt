@@ -1,6 +1,6 @@
 ---
 title: Gaussian splats
-description: The splat viewer in one place - the .sol3s bake and its chunked 16-bit record, the data textures and the one-texel vertex decode, the packed depth key the core sorts on its own thread, the chunk as a run the core culls by its box and thins by its importance ramp under the view, the blend space a capture is trained against, the decisions behind each with the alternatives that were rejected and measured, and the known limits with their open items. Read before touching splat-data.ts, splat.ts, the order module or the splat probe.
+description: The splat viewer in one place - the .sol3s bake and its chunked 16-bit record, the data textures and the one-texel vertex decode, the packed depth key the core sorts on its own thread, the chunk as a run the core culls by its box and thins by its importance ramp under the view, the blend space a capture is trained against, the decisions behind each with the alternatives that were rejected and measured, and the known limits with their open items. Read before touching splat-file.ts, splat-bake.ts, splat-data.ts, splat.ts, the order module or the splat probe.
 created: 2026-10-18
 ---
 
@@ -13,9 +13,11 @@ answered its question in its own file and the next session re-derived the
 picture from the fragments. This document is the picture, kept current;
 the records are linked where they carry the measurements.
 
-The code this describes: `packages/3d/src/splat-data.ts` (the parsers,
-the bake, the container, the reference decoder; the runtime-free
-`@solidrt/3d/splat` entry), `packages/3d/tools/splat.ts` (`sol tool
+The code this describes: `packages/3d/src/splat-file.ts` (the container
+and the reference decoder, on the runtime side),
+`packages/3d/src/splat-bake.ts` (the capture parsers and the bake), and
+`packages/3d/src/splat-data.ts` (the runtime-free `@solidrt/3d/splat`
+entry over both), `packages/3d/tools/splat.ts` (`sol tool
 3d/splat`), `packages/3d/src/splat.ts` (the material, the data textures,
 `createSplatMesh`), `packages/3d/src/mesh.ts` (the indexed instance order
 and the hand-off), `alloy/src/gpu/order.rs` (the key vocabulary, the
@@ -125,7 +127,7 @@ thread), `alloy/src/context/order.rs` (the registry and the mirrors),
 9. **Vertex stage**: the id from the instance's 16 ids by quad, the
    record texel, the chunk's three texels (the chunk index from the
    record's second word), the decode (`decodeRecord`
-   in splat-data.ts is the reference it must agree with), the covariance
+   in splat-file.ts is the reference it must agree with), the covariance
    R S St Rt rebuilt, the projection through the Jacobian of
    `uViewProj * uModel` (no focal or view uniforms), the 0.3 px^2
    dilation, optionally the Mip-Splatting compensation, the SH bands per

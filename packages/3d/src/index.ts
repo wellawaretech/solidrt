@@ -86,17 +86,15 @@ export type {
   ShotProps,
   ShotsProps,
 } from "./components/index.ts"
-export { gltfExternalUris, isGlb, modelImageUses, parseGltf } from "./gltf.ts"
-export type { ModelChannel, ModelClip, ModelCurve, ModelData, ModelExtras, ModelImage, ModelImageUse, ModelMarker, ModelMaterial, ModelNode, ModelPart, ModelSkin, ModelTexture, UriResolver } from "./gltf.ts"
+export type { ModelChannel, ModelClip, ModelCurve, ModelData, ModelExtras, ModelImage, ModelImageUse, ModelMarker, ModelMaterial, ModelNode, ModelPart, ModelSkin, ModelTexture } from "./model-types.ts"
 export { decodeModel, encodeModel } from "./model-file.ts"
-export { createModel, loadGltf, loadModel, transcodeModelImages } from "./model.ts"
+export { createModel, loadModel, transcodeModelImages } from "./model.ts"
 export type { Model, ModelMaps, ModelOptions } from "./model.ts"
 export {
   decodeRecord,
   decodeSh,
   decodeSplat,
   encodeSplat,
-  parseSplat,
   splatChunkBounds,
   SPLAT_ATTRIBUTES,
   SPLAT_CHUNK_BYTES,
@@ -124,8 +122,8 @@ export {
   SPLAT_SH_TEXELS,
   SPLAT_STEP_VISIBLE,
   SPLAT_TEXEL_BYTES,
-} from "./splat-data.ts"
-export type { BakeReport, ParseSplatOptions, SplatData, SplatFormat, SplatRecord, SplatShEncoding, SplatShSubspace } from "./splat-data.ts"
+} from "./splat-file.ts"
+export type { BakeReport, SplatData, SplatFormat, SplatRecord, SplatShEncoding, SplatShSubspace } from "./splat-file.ts"
 export { createSplatMesh, loadSplat, splatMaterialClass, splatVertexSource, SPLAT_FRAGMENT, SPLAT_GROUP, SPLAT_ID_ATTRIBUTES, SPLAT_LOD_THRESHOLD } from "./splat.ts"
 export type { SplatMaterialOptions, SplatMesh as SplatMeshNode, SplatMeshOptions } from "./splat.ts"
 export { bindSkeleton } from "./skeleton.ts"

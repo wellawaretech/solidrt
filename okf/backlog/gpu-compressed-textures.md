@@ -244,7 +244,7 @@ Files: `forge/Cargo.toml`, `forge/build.rs`, `forge/src/lib.rs`,
   `data.textures` (by image index), rather than replacing the entries:
   a parse and every existing consumer keep their types, and transcoded
   data can still be written by `encodeModel`, which never writes
-  `textures`. `loadModel` and `loadGltf`, already async, call it before
+  `textures`. `loadModel`, already async, calls it before
   `createModel`. `createModel` uploads a ready payload at its format and
   decodes everything else as today; a KTX2 image it meets untranscoded
   throws naming the function to await first. A KTX2 image takes its

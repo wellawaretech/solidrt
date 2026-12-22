@@ -1,8 +1,9 @@
 // sol tool 3d/model: bake a glTF into a .sol3m model file - the parse
 // (src/gltf.ts) run once here, the result written in the exact layout
-// loadModel views without any per-vertex work at runtime. Same parser,
-// same subset, same result as loadGltf; this only moves the cost to build
-// time. Put the output under assets/ so it ships with the app.
+// loadModel views without any per-vertex work at runtime. The runtime
+// holds no glTF parser: this tool is where a source model becomes what an
+// app loads. The asset stage runs it on every .glb and .gltf under
+// assets/; by hand, put the output under assets/ so it ships with the app.
 //
 // The images are baked too: each PNG or JPEG becomes a KTX2 compressed
 // texture with its mip chain, which the device turns into its own block
@@ -213,7 +214,7 @@ type Converted = { encoded: Uint8Array; data: ModelData; baked: Baked; parsedMs:
 // settings checked, the images baked.
 async function convertModel(input: string, compress: boolean | undefined, locate: (uri: string) => string, cache: ImageCache | null): Promise<Converted> {
   // The parse is synchronous, so the external files it will open are read
-  // ahead of it (the same prefetch loadGltf does).
+  // ahead of it.
   let bytes = await file(input).bytes()
   let files = new Map<string, Uint8Array>()
   let externals: string[] = []

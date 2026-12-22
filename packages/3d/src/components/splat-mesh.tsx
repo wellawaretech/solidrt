@@ -7,7 +7,7 @@ import { add, destroy } from "../node.ts"
 import { disposeInstances, setRecordCount, setRecordLod } from "../mesh.ts"
 import { createSplatMesh } from "../splat.ts"
 import type { SplatMesh as SplatMeshNode, SplatMeshOptions } from "../splat.ts"
-import type { SplatData } from "../splat-data.ts"
+import type { SplatData } from "../splat-file.ts"
 
 export type SplatMeshProps = PopulatedMeshProps & {
   /** The baked cloud (loadSplat). Write-once: the records went to the

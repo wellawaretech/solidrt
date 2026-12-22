@@ -85,7 +85,7 @@ device; created after an await, so not auto-freed). Unity convolves at
 import the same way; Three's PMREMGenerator and Godot's radiance map do
 it at runtime. The roughness-to-level rule is `ENVIRONMENT`'s:
 roughness r samples level `r * (log2(size) - 2)`, so a roughness of 1
-lands on the 4x4 level (ENV_ROUGH_FACE in environment-bake.ts), the
+lands on the 4x4 level (ENV_ROUGH_FACE in environment-file.ts), the
 last one the bake convolves; a `mipmap: true` cube from six faces
 (equirectToCube, a JS-baked sky) merely box-filters that chain, so its
 rough reflections are sharper than they should be and its diffuse term
@@ -220,8 +220,9 @@ clamp (`repeat` also wraps vertically and bleeds the poles). An HDR
 panorama uploaded as rgba16f converts into a half-float cube (sharp:
 a skybox, or `mipmap: true` for the box chain); its PREFILTERED form is
 the bake tool above, whose CPU pipeline (`src/environment-bake.ts`:
-decodeHdr, panoramaToCube, prefilterCube, the .sol3e encode/decode) is
-pure TypeScript and bun-tested - there is no runtime .hdr decoder.
+decodeHdr, panoramaToCube, prefilterCube; the .sol3e encode/decode in
+`src/environment-file.ts`) is pure TypeScript and bun-tested - there is
+no runtime .hdr decoder.
 
 ## Fog
 
