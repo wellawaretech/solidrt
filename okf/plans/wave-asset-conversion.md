@@ -79,6 +79,11 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: the sprites lane is done in its lane (anchor dac411ff, atlas
+  ad88219e). Maintainer: the stage's two loop limits (conversions per
+  source in one loop, batches per loop) get knobs in `solidrt.assets`
+  (e.g. `maxConversions`, `maxBatches`), as GUARDRAILS asks for a limit on
+  outside input.
 - 2026-12-22: texture-anchor-and-frame-pivot passed review (lane/sprites
   dac411ff). Maintainer: the stage's cap counts per source (a source
   converted N times in one loop and stale again becomes unsettled; a
