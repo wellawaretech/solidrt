@@ -45,6 +45,7 @@ Contents:
   - [Visibility](#visibility)
   - [Flips](#flips)
   - [Anchors and trims](#anchors-and-trims)
+  - [Bringing a sprite pack in](#bringing-a-sprite-pack-in)
   - [Mutations batch to the frame](#mutations-batch-to-the-frame)
   - [Layer space](#layer-space)
   - [The camera](#the-camera)
@@ -332,6 +333,75 @@ the node layer. Core's `d-texture` draws only the rect it is given; its
 own `anchorX`/`anchorY` and the crop formula are core's
 docs/detached.md.
 
+### Bringing a sprite pack in
+
+A sprite pack ships its sheet with a packer's MAP: TexturePacker JSON
+(hash or array form, or the one sheet of the Phaser 3 form; Aseprite
+writes the same) or Starling/Sparrow XML. The map's text is UTF-8, or
+UTF-16 by its byte order mark; an XML map is read in the encoding its
+declaration names (UTF-8, US-ASCII, UTF-16 or ISO-8859-1), any other is
+an error, and so are bytes the encoding does not allow. A Starling map
+holds only frames: every element in `<TextureAtlas>` is a `<SubTexture>`,
+spelled so, with no element inside it; any other element (nested,
+prefixed, another case, another name) or text is an error, not a frame
+the table drops. Comments and processing instructions are skipped. Every
+number is finite (`1e999` is an error), `rotated` is `true` or `false`
+(any case; `"1"` is an error), and the paired attributes
+(`frameX`/`frameY`, `frameWidth`/`frameHeight`, `pivotX`/`pivotY`) come
+both or neither. Spacing around a value is space, tab, CR or LF only
+(a no-break space is an error). A name the tool does not know (an
+attribute of a frame or of `<TextureAtlas>`, a field of a JSON frame,
+of the root or of `meta`) is named in its report; a known name in
+another case or with a namespace prefix (`Rotated`, `PivotX`,
+`s:rotated`) is an error that names both. A message quotes a name or
+value cut and with its control characters escaped, on one line.
+The runtime reads no packer format: `sol tool 2d/atlas` converts the map
+at build time into the frame table above, each pivot as the frame's
+`anchorX`/`anchorY` and each crop as its `trim`.
+
+1. Export the sheet without rotation and one sheet per map: a rotated
+   frame and a multipack (a `textures` list of more than one sheet, or
+   `related_multi_packs`) are errors that name what to change. A map
+   with no frames is an error too.
+2. Put the map under `assets/` beside its sheet
+   (`assets/sprites/hero.xml`, `assets/sprites/hero.png`) and bind it
+   to the tool with a rule in package.json:
+   `"solidrt": { "assets": [{ "match": "assets/sprites/*.xml", "tool":
+   "2d/atlas" }] }`. An `.xml` or `.json` has no tool of its own; only a
+   rule binds one. The dev server and the build convert the map and
+   serve the table under the map's own path (the asset rules are in
+   @solidrt/cli's agents/assets.md).
+3. Read it as JSON and name the frames:
+   `namedFrames(atlas, await file("assets/sprites/hero.xml").json())`.
+
+The hand-run form is the same conversion without the rule:
+`bun run sol tool 2d/atlas hero.xml -o assets/sprites/hero.frames.json`
+(default output `<map name>.frames.json` in the current folder), and the
+app reads that file. `--spread-pivots` (the rule's option
+`"spreadPivots": true`) is Starling's rule for an Adobe Animate export,
+which writes the pivot on the first frame of a numbered run
+(`walk0001`) only: it copies that pivot to the run's frames that state
+none. It is off by default, and the tool prints a hint when a map has
+the pattern. It applies to XML maps only: on a JSON map it changes
+nothing, and the report says so. `--max-bytes` (`"maxBytes"`) bounds
+the map, 16 MiB by default: a positive integer, in decimal digits on
+the command line. Names stay as written (`hero.png` stays `hero.png`), in the
+map's order, except that names that read as integers (`7`, not `07`)
+come first in ascending order: a JS object's key order, in the file and
+in namedFrames' result. A name twice is an error in the array form and
+in XML; in the hash form JSON.parse keeps the last of two equal keys, so
+the tool cannot see it. What the table has no place for
+(animations, durations, frame tags, slices, 9-slice borders, polygon
+meshes, a `meta.scale` other than 1, the names the tool does not know)
+is left out and named in the tool's report. A table read from JSON types its names as `string`:
+every name compiles, a typo included (see namedFrames).
+
+Maps that arrive at runtime: the producer converts them, never the app.
+A content server runs the tool, or imports the build-time entry
+`@solidrt/2d/atlas-map` (`texturePackerFrames(parsedJson)`,
+`starlingFrames(rootAttributes, subTextureAttributes)`, parsed input in,
+the table and the report's counts out) and serves the table.
+
 ### Mutations batch to the frame
 
 Mutations batch: style lease publish + count setDraw + `spatial.flush()`
@@ -399,7 +469,13 @@ dispatch.ts, oversample-math.ts, tiles-math.ts (the
 tile grid's chunk and slot math, tests/tiles.test.ts) and text-layout.ts
 (glyph placement over prepared units, tests/text-layout.test.ts) are pure
 (no GPU imports) BY DESIGN so they can be checked headless; keep them
-that way.
+that way. atlas-map.ts (the packer maps to the frame table) is pure the
+same way and more: it is the build-time entry `@solidrt/2d/atlas-map`,
+which no runtime entry imports and which imports nothing but types and
+show.ts (how a message quotes the map's values, cut; shared with the
+tool, build-time only, exported from no entry);
+`sol tool 2d/atlas` (tools/atlas.ts, the package's one tool) runs it
+under bun, and tests/atlas-map.test.ts loads it on the bare flux binary.
 
 ## Components
 

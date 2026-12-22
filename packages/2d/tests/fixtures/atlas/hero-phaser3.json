@@ -1,0 +1,43 @@
+{
+"textures": [
+	{
+		"image": "hero.png",
+		"format": "RGBA8888",
+		"size": {"w":16,"h":8},
+		"scale": 1,
+		"frames": [
+			{
+				"filename": "walk_01.png",
+				"rotated": false,
+				"trimmed": true,
+				"sourceSize": {"w":8,"h":8},
+				"spriteSourceSize": {"x":2,"y":1,"w":4,"h":4},
+				"frame": {"x":0,"y":0,"w":4,"h":4},
+				"anchor": {"x":0.5,"y":1}
+			},
+			{
+				"filename": "walk_02.png",
+				"rotated": false,
+				"trimmed": true,
+				"sourceSize": {"w":8,"h":8},
+				"spriteSourceSize": {"x":0,"y":2,"w":5,"h":3},
+				"frame": {"x":4,"y":0,"w":5,"h":3},
+				"anchor": {"x":0.5,"y":1}
+			},
+			{
+				"filename": "arm.png",
+				"rotated": false,
+				"trimmed": false,
+				"sourceSize": {"w":4,"h":8},
+				"spriteSourceSize": {"x":0,"y":0,"w":4,"h":8},
+				"frame": {"x":10,"y":0,"w":4,"h":8},
+				"anchor": {"x":0.5,"y":0.125}
+			}
+		]
+	}
+],
+"meta": {
+	"app": "https://www.codeandweb.com/texturepacker",
+	"version": "3.0"
+}
+}

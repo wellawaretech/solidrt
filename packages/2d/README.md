@@ -35,7 +35,9 @@ first so its mip chain does not bleed across cells. A packed sheet's frame
 table (`namedFrames(atlas, { hero: { x, y, w, h, anchorX, anchorY, trim }
 })`) carries each frame's anchor, the point a sprite stands on, and its
 trim, so a cropped animation draws without jitter; a sprite takes its own
-`anchorX`/`anchorY` too.
+`anchorX`/`anchorY` too. `sol tool 2d/atlas` converts a TexturePacker JSON
+or Starling XML map into that table at build time, pivots and trims
+included.
 
 The rendertree already handles 2D well: a `d-texture` with atlas sub-rects is
 a sprite, with native transitions, gesture-arena pointer events, and

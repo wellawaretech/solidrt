@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by a sheet packer -->
+<TextureAtlas imagePath="hero.png">
+    <!-- The walk run, trimmed -->
+    <?packer smart-update="1"?>
+    <SubTexture name="walk_01.png" x="0" y="0" width="4" height="4" frameX="-2" frameY="-1" frameWidth="8" frameHeight="8" pivotX="4" pivotY="8"/>
+    <SubTexture name="walk_02.png" x="4" y="0" width="5" height="3" frameX="0" frameY="-2" frameWidth="8" frameHeight="8" pivotX="4" pivotY="8">
+        <!-- The second step -->
+        <?packer frame="2"?>
+    </SubTexture>
+    <SubTexture name="arm.png" x="10" y="0" width="4" height="8" pivotX="2" pivotY="1"/>
+</TextureAtlas>

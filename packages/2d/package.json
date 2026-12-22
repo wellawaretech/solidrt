@@ -8,10 +8,12 @@
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./atlas-map": "./src/atlas-map.ts",
     "./glsl": "./src/glsl.ts"
   },
   "files": [
     "src/",
+    "tools/",
     "examples/",
     "agents/",
     "AGENTS.md"
