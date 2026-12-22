@@ -79,6 +79,11 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: the maintainer kept the four names of the last fix round
+  (errorMessage, maxTotalBytes, ore::content::find,
+  SOLIDRT_TEST_EXPECT_CLIENT). Next: rebase onto main
+  (`git rebase --rebase-merges main`), rerun the checks, the maintainer
+  reviews the branch and merges it with `git merge --no-ff`.
 - 2026-12-22: the consolidation's review follow-ups are done, staged for
   the integrator, with the maintainer's three surface decisions: one
   logger spelling (`FluxEngineBuilder::logger(Fn(level, kind, msg))`,
