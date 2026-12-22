@@ -322,6 +322,24 @@ needs a new core API (e.g. `setBillboardBounds(node, mx, my)` in
 flux:spatial). Recommendation: a small item in wave 2, beside
 2d-group-axis-scale.
 
+**asset-build-stage (review 3, not converged): what "unsettled" means
+for a developer's own saves.** After three runs whose dependencies kept
+moving, a source is unsettled, and in dev nothing converts it again
+until an explicit reload: an artist saving a texture during a slow model
+conversion keeps the old result (or a BSOD) after the last save.
+Recommendation: unsettled gets the rule failed has (stale again when a
+dependency moves after the last run; "moved" decided by content), the
+message stops blaming the tool, and a save that lands during the last
+run is caught by a short named quiet wait before a rerun (the watchers'
+debounce, as webpack's aggregateTimeout).
+
+**asset-build-stage (review 3, not converged): dev latches a capped
+loop.** Two sources whose tools rewrite each other run without end in
+dev (771 runs in 45 s): the capped loop's own push starts the next loop.
+Recommendation: the dev server latches capped sources (as unsettled,
+naming them) and does not restart them from its own push, only on a
+reload or a change that arrives while nothing converts.
+
 ## Decisions for approval
 
 One approval covers these. Each line: what the plan chose; "not" is what
