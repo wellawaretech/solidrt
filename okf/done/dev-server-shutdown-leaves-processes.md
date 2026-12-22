@@ -633,6 +633,24 @@ beside the plan:
   host's gui, whose callers compare with `=== null`). The bindings that
   promise `undefined` (`readCurve`, `URLSearchParams` `at`, sqlite `get`,
   `ws.remoteAddress`) keep it.
+- **A stop re-looks for what a killed process started.** The Windows run
+  at `920601a6` saw `dev-server-shutdown.test.ts` hang at the 120 s file
+  cap in 3 of 17 runs, right after the startup-typecheck case. Likely (not
+  proven): the check's bun starts tsc in the moment it is killed; Windows
+  keeps the dead parent's pid on tsc, so no walk from a live process
+  reaches it, and tsc holds the launcher's output pipe, which kept the
+  harness's reads open. `stopTree` lists the tree before any kill, kills
+  it parents first (a killed parent starts nothing more; bottom-up would
+  let a parent start a new child while its children die), then looks
+  again for `TREE_STOP_MS` for the orphans of every process it killed,
+  through `descendants(pid, startedAt)`, which follows a gone process's
+  recorded children by its start. Unix hands such an orphan to init at
+  once, out of every tree: there the moment between the listing and a
+  parent's kill stays open (a Linux subreaper, or freezing the tree first,
+  would close it). The harness's reads of the launcher's output now end
+  `PIPE_DRAIN_MS` after the launcher exits, so a held pipe cannot hang a
+  test file; `dev-server-stop.test.ts` holds one with a shell's background
+  sleeper (it timed out on the old read).
 - **The launcher's grace** is tested end to end (unix): the server is
   stopped with SIGSTOP, SIGTERM goes to the launcher, which kills the tree
   after 6 s, says so and exits 1.

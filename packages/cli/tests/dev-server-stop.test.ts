@@ -7,12 +7,15 @@
 // tree, so only an `output()` bundle is ever left, and its bounded steps
 // fit the deadline).
 import { expect, test } from "flux:test"
-import { alive, descendants, kill, pid } from "flux:process"
+import { alive, descendants, kill, pid, platform } from "flux:process"
+import { command } from "flux:subprocess"
+import { collect } from "./dev-server-harness.ts"
 import { gone, orderlyStop, reap, stopTree } from "../src/server/stop.ts"
 import {
   CHILD_EXIT_WAIT_MS,
   SHUTDOWN_DEADLINE_MS,
   STOP_STEPS_MS,
+  TREE_STOP_MS,
 } from "../src/lib/shutdown-bounds.ts"
 import { sleeper, until } from "./process-tree.ts"
 
@@ -36,7 +39,7 @@ function killOurs() {
 test("stopTree stops a child and what it started, and the reap after finds nothing", async () => {
   try {
     let { parent, grandchild, grandchildStart } = await twoLevels()
-    let stopped = stopTree(parent)
+    let stopped = await stopTree(parent, TREE_STOP_MS)
     expect(stopped.map((proc) => proc.pid)).toEqual([parent.pid!, grandchild])
     await gone(stopped, CHILD_EXIT_WAIT_MS)
     // Gone already: nothing left for the reap to kill and name.
@@ -121,3 +124,26 @@ test("an orderly stop releases and exits once, with its code", async () => {
 test("the stop's bounded steps fit its deadline", () => {
   expect(STOP_STEPS_MS).toBeLessThan(SHUTDOWN_DEADLINE_MS)
 })
+
+/** How long past its launcher's exit a held output may stay open in the
+ * harness: its drain bound and room for the loop. */
+const HELD_PIPE_BUDGET_MS = 3000
+
+/** How long the process that holds the pipe sleeps, in seconds: past the
+ * budget, and short, as a failed run cannot kill it. */
+const HELD_PIPE_SLEEP_S = 10
+
+if (platform !== "win32") {
+  test("a launcher's output read ends after its exit, though a process it left holds the pipe", async () => {
+    // A shell that leaves a sleeper with its stdout behind, and exits.
+    let launcher = command("sh", ["-c", `sleep ${HELD_PIPE_SLEEP_S} & echo $!`]).spawn()
+    await launcher.stdin.close()
+    let output: string[] = []
+    let started = Date.now()
+    await collect(launcher.stdout, output, launcher.status())
+    expect(Date.now() - started).toBeLessThan(HELD_PIPE_BUDGET_MS)
+    let sleeper = Number(output[0])
+    expect(Number.isInteger(sleeper)).toBe(true)
+    kill(sleeper)
+  })
+}

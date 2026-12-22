@@ -14,21 +14,50 @@ import type { Child } from "flux:subprocess"
 /** A process as the stop remembers it: its pid and its start. */
 export type Proc = { pid: number; startedAt: number }
 
-/** Stop a child the server holds a handle for, and every process below it:
- * the list is read first, as the child's children outlive it otherwise. What
- * the dev client's app started goes with the client. The processes it
- * stopped, the child first, for `gone`. */
-export function stopTree(child: Child): Proc[] {
+/** How often `stopTree` looks again for what started meanwhile, and how
+ * many looks in a row that find nothing end it. */
+const TREE_POLL_MS = 20
+const TREE_QUIET_LOOKS = 2
+
+/** Stop a child the server holds a handle for, and every process below it.
+ * The tree is listed before any kill and killed parents first: a killed
+ * parent starts nothing more, and its listed children are killed by pid and
+ * start. What a process started in the moment between the listing and its
+ * kill is looked for after, for up to `boundMs`: on Windows such an orphan
+ * keeps the dead parent's pid (`descendants(pid, startedAt)` finds it);
+ * unix hands it to init at once, out of every tree. What the dev client's
+ * app started goes with the client. The processes it stopped, the child
+ * first, for `gone`. */
+export async function stopTree(child: Child, boundMs: number): Promise<Proc[]> {
   if (child.pid === undefined) {
     child.kill()
     return []
   }
-  let self = descendants(ownPid).filter((entry) => entry.pid === child.pid)
-  let below = descendants(child.pid)
+  let root = descendants(ownPid).find((entry) => entry.pid === child.pid)
+  let first = descendants(child.pid, root?.startedAt)
   child.kill()
-  // By pid and start time: a pid freed since the listing is not killed.
-  for (let entry of below) kill(entry.pid, entry.startedAt)
-  return [...self, ...below].map((entry) => ({ pid: entry.pid, startedAt: entry.startedAt }))
+  let killed: Proc[] = root ? [{ pid: root.pid, startedAt: root.startedAt }] : []
+  let known = (proc: Proc) =>
+    killed.some((done) => done.pid === proc.pid && done.startedAt === proc.startedAt)
+  let stop = (found: Proc[]) => {
+    for (let entry of found) {
+      if (known(entry)) continue
+      kill(entry.pid, entry.startedAt)
+      killed.push({ pid: entry.pid, startedAt: entry.startedAt })
+    }
+  }
+  stop(first)
+  let deadline = Date.now() + boundMs
+  let quiet = 0
+  while (quiet < TREE_QUIET_LOOKS && Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, TREE_POLL_MS))
+    let fresh = killed
+      .flatMap((done) => descendants(done.pid, done.startedAt))
+      .filter((entry) => !known(entry))
+    quiet = fresh.length === 0 ? quiet + 1 : 0
+    stop(fresh)
+  }
+  return killed
 }
 
 /** How often `gone` looks again. */

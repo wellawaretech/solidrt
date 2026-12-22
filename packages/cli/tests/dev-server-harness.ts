@@ -80,12 +80,30 @@ async function freePort(): Promise<number> {
   return port
 }
 
-/** Collect `stream` into `output`, line by line. */
-async function collect(stream: ReadableStream<Uint8Array>, output: string[]) {
+/** How long the reads of a launcher's output go on after it exited: what
+ * it printed last is in by then. A process that outlived it and holds its
+ * pipe (a failed stop's) cannot keep the read, and the test file, open. */
+const PIPE_DRAIN_MS = 500
+
+/** Collect `stream` into `output`, line by line, until it ends or until
+ * PIPE_DRAIN_MS after `exited` settles. */
+export async function collect(
+  stream: ReadableStream<Uint8Array>,
+  output: string[],
+  exited: Promise<unknown>,
+) {
   let decoder = new TextDecoder()
   let rest = ""
-  for await (let chunk of stream) {
-    rest += decoder.decode(chunk, { stream: true })
+  let reader = stream.getReader()
+  let cut = exited.then(() => sleep(PIPE_DRAIN_MS)).then(() => null)
+  for (;;) {
+    let next = await Promise.race([reader.read(), cut])
+    if (next === null) {
+      await reader.cancel().catch(() => {})
+      break
+    }
+    if (next.done) break
+    rest += decoder.decode(next.value, { stream: true })
     let lines = rest.split("\n")
     rest = lines.pop() ?? ""
     output.push(...lines.map((line) => line.replace(/\r$/, "")))
@@ -120,9 +138,9 @@ export async function startServer(
   }).spawn()
   await launcher.stdin.close()
   let output: string[] = []
-  void collect(launcher.stdout, output)
-  void collect(launcher.stderr, output)
   let exited = launcher.status()
+  void collect(launcher.stdout, output, exited)
+  void collect(launcher.stderr, output, exited)
   let server: DevServer = {
     launcher,
     port,

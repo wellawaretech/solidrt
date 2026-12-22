@@ -24,6 +24,7 @@ import { absolute, resolveMode, sourceDirOf } from "./mode"
 import { windowSizeFlag } from "../lib/window-size"
 import {
   CHILD_EXIT_WAIT_MS,
+  TREE_STOP_MS,
   SHUTDOWN_DEADLINE_MS,
   SHUTDOWN_DRAIN_MS,
   SIMCTL_TERMINATE_TIMEOUT_MS,
@@ -494,7 +495,8 @@ let stop = orderlyStop({
     endLongPolls()
     await removeRecord(config.serverDir)
     // The killed trees are gone before the reap looks below the server.
-    let stopped = [localClient, checkChild].flatMap((child) => (child ? stopTree(child) : []))
+    let children = [localClient, checkChild].filter((child): child is Child => child !== null)
+    let stopped = (await Promise.all(children.map((child) => stopTree(child, TREE_STOP_MS)))).flat()
     await gone(stopped, CHILD_EXIT_WAIT_MS)
     // simctl's console ends with its process; the app in the simulator does
     // not, so it is stopped by name.
