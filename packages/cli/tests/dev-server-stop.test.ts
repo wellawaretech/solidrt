@@ -8,8 +8,12 @@
 // fit the deadline).
 import { expect, test } from "flux:test"
 import { alive, descendants, kill, pid } from "flux:process"
-import { orderlyStop, reap, stopTree } from "../src/server/stop.ts"
-import { SHUTDOWN_DEADLINE_MS, STOP_STEPS_MS } from "../src/lib/shutdown-bounds.ts"
+import { gone, orderlyStop, reap, stopTree } from "../src/server/stop.ts"
+import {
+  CHILD_EXIT_WAIT_MS,
+  SHUTDOWN_DEADLINE_MS,
+  STOP_STEPS_MS,
+} from "../src/lib/shutdown-bounds.ts"
 import { sleeper, until } from "./process-tree.ts"
 
 /** The deadline the stop tests give: short, so the test that waits for it
@@ -29,11 +33,17 @@ function killOurs() {
   for (let d of descendants(pid)) kill(d.pid, d.startedAt)
 }
 
-test("stopTree stops a child and what it started", async () => {
+test("stopTree stops a child and what it started, and the reap after finds nothing", async () => {
   try {
     let { parent, grandchild, grandchildStart } = await twoLevels()
-    stopTree(parent)
-    expect(await until(() => !alive(parent.pid!) && !alive(grandchild, grandchildStart))).toBe(true)
+    let stopped = stopTree(parent)
+    expect(stopped.map((proc) => proc.pid)).toEqual([parent.pid!, grandchild])
+    await gone(stopped, CHILD_EXIT_WAIT_MS)
+    // Gone already: nothing left for the reap to kill and name.
+    let lines: string[] = []
+    expect(reap(pid, (line) => lines.push(line))).toBe(0)
+    expect(lines).toEqual([])
+    expect(!alive(parent.pid!) && !alive(grandchild, grandchildStart)).toBe(true)
   } finally {
     killOurs()
   }

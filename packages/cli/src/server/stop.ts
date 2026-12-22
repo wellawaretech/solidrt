@@ -8,17 +8,39 @@
 // handle, present and future, and an engine that ends by itself kills its
 // direct children only.
 
-import { descendants, exit as processExit, kill } from "flux:process"
+import { alive, descendants, exit as processExit, kill, pid as ownPid } from "flux:process"
 import type { Child } from "flux:subprocess"
+
+/** A process as the stop remembers it: its pid and its start. */
+export type Proc = { pid: number; startedAt: number }
 
 /** Stop a child the server holds a handle for, and every process below it:
  * the list is read first, as the child's children outlive it otherwise. What
- * the dev client's app started goes with the client. */
-export function stopTree(child: Child) {
-  let below = child.pid === undefined ? [] : descendants(child.pid)
+ * the dev client's app started goes with the client. The processes it
+ * stopped, the child first, for `gone`. */
+export function stopTree(child: Child): Proc[] {
+  if (child.pid === undefined) {
+    child.kill()
+    return []
+  }
+  let self = descendants(ownPid).filter((entry) => entry.pid === child.pid)
+  let below = descendants(child.pid)
   child.kill()
   // By pid and start time: a pid freed since the listing is not killed.
   for (let entry of below) kill(entry.pid, entry.startedAt)
+  return [...self, ...below].map((entry) => ({ pid: entry.pid, startedAt: entry.startedAt }))
+}
+
+/** How often `gone` looks again. */
+const GONE_POLL_MS = 10
+
+/** Wait until every one of `procs` is gone (by pid and start), or `ms` has
+ * passed: a kill can return before the process is torn down (Windows). */
+export async function gone(procs: Proc[], ms: number): Promise<void> {
+  let deadline = Date.now() + ms
+  while (procs.some((proc) => alive(proc.pid, proc.startedAt)) && Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, GONE_POLL_MS))
+  }
 }
 
 /** Kill every process still running below `root` (a bundle run through

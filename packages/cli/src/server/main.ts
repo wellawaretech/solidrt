@@ -23,12 +23,13 @@ import type { ServerConfig } from "./config"
 import { absolute, resolveMode, sourceDirOf } from "./mode"
 import { windowSizeFlag } from "../lib/window-size"
 import {
+  CHILD_EXIT_WAIT_MS,
   SHUTDOWN_DEADLINE_MS,
   SHUTDOWN_DRAIN_MS,
   SIMCTL_TERMINATE_TIMEOUT_MS,
   TUNNEL_CLOSE_TIMEOUT_MS,
 } from "../lib/shutdown-bounds"
-import { orderlyStop, stopTree } from "./stop"
+import { gone, orderlyStop, stopTree } from "./stop"
 import { requireBinary, solCommand } from "./binaries"
 import { noRuntimeDeclared, runtimeBuild } from "./runtime-messages"
 import * as cache from "./cache"
@@ -492,8 +493,9 @@ let stop = orderlyStop({
     stopWatcher()
     endLongPolls()
     await removeRecord(config.serverDir)
-    if (localClient) stopTree(localClient)
-    if (checkChild) stopTree(checkChild)
+    // The killed trees are gone before the reap looks below the server.
+    let stopped = [localClient, checkChild].flatMap((child) => (child ? stopTree(child) : []))
+    await gone(stopped, CHILD_EXIT_WAIT_MS)
     // simctl's console ends with its process; the app in the simulator does
     // not, so it is stopped by name.
     if (simulatorClient) await stopSimulatorClient(simulatorClient)

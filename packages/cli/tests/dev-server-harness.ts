@@ -29,6 +29,9 @@ const POLL_MS = 20
 /** The longest wait a `/logs` long poll takes (control.ts, MAX_WAIT_MS). */
 const LONGEST_POLL_MS = 30000
 
+/** What a server's reap logs for a process it found still running. */
+const LEFTOVER = "leftover process(es)"
+
 /** The line a server prints once its first bundle is done. */
 export const BUNDLED = "[cli] Reload on save is on"
 
@@ -217,6 +220,9 @@ export async function stopsWhole(
     await stop()
     let took = await goneWithin(procs, STOP_BOUND_MS)
     expect((await server.exited).code).toBe(code)
+    // What the server stopped by its handles is gone before its reap: no
+    // process is left over to kill and name.
+    expect(server.output.filter((line) => line.includes(LEFTOVER))).toEqual([])
     server.stopped = true
     return took
   } catch (e) {

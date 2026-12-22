@@ -7,6 +7,12 @@
  * terminate takes well under a second; a wedged CoreSimulator never answers. */
 export const SIMCTL_TERMINATE_TIMEOUT_MS = 1000
 
+/** How long a stopping server waits for the children it killed (the local
+ * client, the startup typecheck, with what they started) to be gone: a
+ * kill on Windows (TerminateProcess) returns before the process is torn
+ * down, and the reap after must not meet it. */
+export const CHILD_EXIT_WAIT_MS = 500
+
 /** How long a stopping server lets its open connections end by themselves
  * (`server.close({ timeoutMs })`) before it drops them. */
 export const SHUTDOWN_DRAIN_MS = 1500
@@ -22,10 +28,10 @@ export const TUNNEL_CLOSE_TIMEOUT_MS = 500
 export const SHUTDOWN_DEADLINE_MS = 4000
 
 /** The stop's bounded steps in the worst case, one after another: the
- * simulator, the drain, the tunnel. What is left of SHUTDOWN_DEADLINE_MS
- * is for the record's removal, the reap and the exit. */
+ * children's end, the simulator, the drain, the tunnel. What is left of
+ * SHUTDOWN_DEADLINE_MS is for the record's removal, the reap and the exit. */
 export const STOP_STEPS_MS =
-  SIMCTL_TERMINATE_TIMEOUT_MS + SHUTDOWN_DRAIN_MS + TUNNEL_CLOSE_TIMEOUT_MS
+  CHILD_EXIT_WAIT_MS + SIMCTL_TERMINATE_TIMEOUT_MS + SHUTDOWN_DRAIN_MS + TUNNEL_CLOSE_TIMEOUT_MS
 
 /** How long past the server's own deadline the launcher waits, for the
  * server's reap and exit to land. */

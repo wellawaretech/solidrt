@@ -598,6 +598,24 @@ beside the plan:
   fit its deadline (they did not: 2 s + 1.5 s + 1 s against 4 s). 20 runs
   in a row of `dev-server-shutdown.test.ts`, 7 tests each, all passed,
   four of them under load from other sessions (up to 47 s a run).
+- **The stop waits for the trees it killed.** On Windows a kill
+  (TerminateProcess) returns before the process is torn down, so the reap
+  right after met the local client still listed and killed and named it
+  again (`[cli] Shutdown: killed 1 leftover process(es): <pid>
+  solidrt-go.exe`, the Windows run). `stopTree` now returns what it
+  killed, and the release waits for it to be gone (`CHILD_EXIT_WAIT_MS`,
+  inside the deadline) before the reap. Every `stopsWhole` in the tests
+  asserts that the output has no leftover line.
+- **A binding typed `T | null` answers `null`.** rquickjs turns `None` into
+  `undefined`, so `ignoredAtStart` gave `undefined` on Windows (the
+  Windows run). `marshal::or_null` is applied at every binding whose
+  `.d.ts` promises `null`: `homedir`, `execPath`, `ignoredAtStart`
+  (flux:process), `getBoundingBox`, `getBoundingBoxViewport`,
+  `getLayoutBox` (the render tree), `lodLevel`, `cullState`, `cellState`,
+  `regionState` (spatial), and `find`, `node`, `outline`, `path` (the test
+  host's gui, whose callers compare with `=== null`). The bindings that
+  promise `undefined` (`readCurve`, `URLSearchParams` `at`, sqlite `get`,
+  `ws.remoteAddress`) keep it.
 - **The launcher's grace** is tested end to end (unix): the server is
   stopped with SIGSTOP, SIGTERM goes to the launcher, which kills the tree
   after 6 s, says so and exits 1.
