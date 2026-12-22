@@ -485,6 +485,7 @@ let simulatorClient: { device: string; bundleId: string } | null = null
 let stop = orderlyStop({
   root: pid,
   deadlineMs: SHUTDOWN_DEADLINE_MS,
+  reapMs: TREE_STOP_MS,
   log: (line) => console.log(line),
   error: (line) => console.error(line),
   release: async () => {
@@ -495,8 +496,13 @@ let stop = orderlyStop({
     endLongPolls()
     await removeRecord(config.serverDir)
     // The killed trees are gone before the reap looks below the server.
+    // One TREE_STOP_MS for every tree: a unix freeze runs before its first
+    // await, so the next tree gets what the one before left.
     let children = [localClient, checkChild].filter((child): child is Child => child !== null)
-    let stopped = (await Promise.all(children.map((child) => stopTree(child, TREE_STOP_MS)))).flat()
+    let treesBy = Date.now() + TREE_STOP_MS
+    let stopped = (
+      await Promise.all(children.map((child) => stopTree(child, Math.max(0, treesBy - Date.now()))))
+    ).flat()
     await gone(stopped, CHILD_EXIT_WAIT_MS)
     // simctl's console ends with its process; the app in the simulator does
     // not, so it is stopped by name.

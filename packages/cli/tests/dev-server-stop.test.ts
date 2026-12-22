@@ -44,7 +44,7 @@ test("stopTree stops a child and what it started, and the reap after finds nothi
     await gone(stopped, CHILD_EXIT_WAIT_MS)
     // Gone already: nothing left for the reap to kill and name.
     let lines: string[] = []
-    expect(reap(pid, (line) => lines.push(line))).toBe(0)
+    expect(reap(pid, (line) => lines.push(line), TREE_STOP_MS)).toBe(0)
     expect(lines).toEqual([])
     expect(!alive(parent.pid!) && !alive(grandchild, grandchildStart)).toBe(true)
   } finally {
@@ -56,7 +56,7 @@ test("reap kills what still runs below the root and names it", async () => {
   try {
     let { parent, grandchild, grandchildStart } = await twoLevels()
     let lines: string[] = []
-    expect(reap(pid, (line) => lines.push(line))).toBe(2)
+    expect(reap(pid, (line) => lines.push(line), TREE_STOP_MS)).toBe(2)
     expect(lines.length).toBe(1)
     expect(lines[0]).toContain("[cli] Shutdown: killed 2 leftover process(es): ")
     expect(lines[0]).toContain(`${grandchild} `)
@@ -74,6 +74,7 @@ test("a stop past its deadline reaps, says so and exits with 1", async () => {
     let stop = orderlyStop({
       root: pid,
       deadlineMs: SHORT_DEADLINE_MS,
+      reapMs: TREE_STOP_MS,
       log: (line) => lines.push(line),
       error: (line) => lines.push(line),
       release: async () => {},
@@ -100,6 +101,7 @@ test("an orderly stop releases and exits once, with its code", async () => {
   let stop = orderlyStop({
     root: pid,
     deadlineMs: SHORT_DEADLINE_MS,
+    reapMs: TREE_STOP_MS,
     log: () => {},
     error: (line) => {
       throw new Error(`unexpected: ${line}`)
@@ -145,5 +147,73 @@ if (platform !== "win32") {
     let sleeper = Number(output[0])
     expect(Number.isInteger(sleeper)).toBe(true)
     kill(sleeper)
+  })
+}
+
+/** How long the spawning parent of the late-child test waits between two
+ * children: often enough that one falls into the moment between a listing
+ * and its parent's kill. */
+const SPAWN_GAP_S = 0.005
+
+/** How many tries the reference stop gets to leave a stray. */
+const STRAY_TRIES = 5
+
+/** How long the late-child test lets the spawner run before the stop, and
+ * waits after it for a stray to show. */
+const SPAWNING_MS = 300
+const STRAY_SETTLE_MS = 200
+
+/** A shell that starts a sleeper every SPAWN_GAP_S and prints its pid; the
+ * pids printed so far. */
+async function spawner() {
+  let child = command("sh", [
+    "-c",
+    `while :; do sleep 30 & echo $!; sleep ${SPAWN_GAP_S}; done`,
+  ]).spawn()
+  await child.stdin.close()
+  let pids: number[] = []
+  let reader = (async () => {
+    let decoder = new TextDecoder()
+    let rest = ""
+    for await (let chunk of child.stdout) {
+      rest += decoder.decode(chunk, { stream: true })
+      let lines = rest.split("\n")
+      rest = lines.pop() ?? ""
+      for (let line of lines) if (line.trim()) pids.push(Number(line))
+    }
+  })()
+  return { child, pids, reader }
+}
+
+if (platform !== "win32") {
+  test("a child started while its parent is being stopped stays in the tree and is stopped", async () => {
+    // The stop before the freeze, as a reference: list, kill the parent,
+    // kill what was listed. A sleeper started in between goes to init.
+    let strays = async (
+      stop: (child: Awaited<ReturnType<typeof spawner>>["child"]) => Promise<void>,
+    ) => {
+      let { child, pids } = await spawner()
+      await new Promise<void>((resolve) => setTimeout(resolve, SPAWNING_MS))
+      await stop(child)
+      await new Promise<void>((resolve) => setTimeout(resolve, STRAY_SETTLE_MS))
+      let left = pids.filter((pid) => alive(pid))
+      for (let pid of left) kill(pid)
+      return left
+    }
+    let listedOnce = async (child: Awaited<ReturnType<typeof spawner>>["child"]) => {
+      let below = descendants(child.pid!)
+      child.kill()
+      for (let d of below) kill(d.pid, { startedAt: d.startedAt })
+    }
+    let before = 0
+    // A stray needs a child started in that moment: a few tries are plenty.
+    for (let attempt = 0; attempt < STRAY_TRIES && before === 0; attempt++) {
+      before = (await strays(listedOnce)).length
+    }
+    expect(before).toBeGreaterThan(0)
+    let after = await strays(async (child) => {
+      await gone(await stopTree(child, TREE_STOP_MS), CHILD_EXIT_WAIT_MS)
+    })
+    expect(after).toEqual([])
   })
 }

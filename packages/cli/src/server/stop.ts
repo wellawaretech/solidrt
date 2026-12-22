@@ -8,42 +8,86 @@
 // handle, present and future, and an engine that ends by itself kills its
 // direct children only.
 
-import { alive, descendants, exit as processExit, kill, pid as ownPid } from "flux:process"
+import {
+  alive,
+  descendants,
+  exit as processExit,
+  kill,
+  pid as ownPid,
+  platform,
+} from "flux:process"
 import type { Child } from "flux:subprocess"
 
 /** A process as the stop remembers it: its pid and its start. */
 export type Proc = { pid: number; startedAt: number }
 
-/** How often `stopTree` looks again for what started meanwhile, and how
- * many looks in a row that find nothing end it. */
+/** How often `stopTree` looks again for what started meanwhile (Windows),
+ * and how many looks in a row that find nothing end it. */
 const TREE_POLL_MS = 20
 const TREE_QUIET_LOOKS = 2
 
-/** Stop a child the server holds a handle for, and every process below it.
- * The tree is listed before any kill and killed parents first: a killed
- * parent starts nothing more, and its listed children are killed by pid and
- * start. What a process started in the moment between the listing and its
- * kill is looked for after, for up to `boundMs`: on Windows such an orphan
- * keeps the dead parent's pid (`descendants(pid, startedAt)` finds it);
- * unix hands it to init at once, out of every tree. What the dev client's
- * app started goes with the client. The processes it stopped, the child
- * first, for `gone`. */
+/** Whether `proc` is among `procs`, by pid and start. */
+function among(procs: Proc[], proc: Proc): boolean {
+  return procs.some((known) => known.pid === proc.pid && known.startedAt === proc.startedAt)
+}
+
+/** Unix: freeze what `list` gives with SIGSTOP, parents first as it lists
+ * them, and list again until a listing finds nothing new or `boundMs` has
+ * passed. A stopped process starts nothing, so once a listing finds nothing
+ * new the whole tree is frozen, and none of it can leave by a child started
+ * at the last moment. What it froze, for the SIGKILL that ends a stopped
+ * process as it is. */
+function freeze(list: () => Proc[], boundMs: number): Proc[] {
+  let frozen: Proc[] = []
+  let deadline = Date.now() + boundMs
+  for (;;) {
+    let fresh = list().filter((proc) => !among(frozen, proc))
+    for (let proc of fresh) {
+      kill(proc.pid, { startedAt: proc.startedAt, signal: "SIGSTOP" })
+      frozen.push({ pid: proc.pid, startedAt: proc.startedAt })
+    }
+    if (fresh.length === 0 || Date.now() > deadline) return frozen
+  }
+}
+
+/** SIGKILL each of `procs`, by pid and start. */
+function killAll(procs: Proc[]) {
+  for (let proc of procs) kill(proc.pid, { startedAt: proc.startedAt })
+}
+
+/** Stop a child the server holds a handle for, and every process below it;
+ * what the dev client's app started goes with the client. The processes it
+ * stopped, the child first, for `gone`.
+ *
+ * Unix: the child, then its tree, frozen (`freeze`), then killed: a child
+ * started at the moment of its parent's kill would go to init, out of every
+ * tree. Windows has no SIGSTOP: the tree is listed before any kill and
+ * killed parents first (a killed parent starts nothing more), and what a
+ * process started in the moment before its kill is looked for after, for up
+ * to `boundMs`: such an orphan keeps the dead parent's pid there, and
+ * `descendants(pid, startedAt)` finds it. A `boundMs` of 0 still lists
+ * and stops the tree once. */
 export async function stopTree(child: Child, boundMs: number): Promise<Proc[]> {
   if (child.pid === undefined) {
     child.kill()
     return []
   }
-  let root = descendants(ownPid).find((entry) => entry.pid === child.pid)
-  let first = descendants(child.pid, root?.startedAt)
+  let found = descendants(ownPid).find((entry) => entry.pid === child.pid)
+  let root = found ? [{ pid: found.pid, startedAt: found.startedAt }] : []
+  if (platform !== "win32") {
+    let frozen = freeze(() => [...root, ...descendants(child.pid!, found?.startedAt)], boundMs)
+    child.kill()
+    killAll(frozen)
+    return [...root, ...frozen.filter((proc) => !among(root, proc))]
+  }
+  let first = descendants(child.pid, found?.startedAt)
   child.kill()
-  let killed: Proc[] = root ? [{ pid: root.pid, startedAt: root.startedAt }] : []
-  let known = (proc: Proc) =>
-    killed.some((done) => done.pid === proc.pid && done.startedAt === proc.startedAt)
-  let stop = (found: Proc[]) => {
-    for (let entry of found) {
-      if (known(entry)) continue
-      kill(entry.pid, { startedAt: entry.startedAt })
-      killed.push({ pid: entry.pid, startedAt: entry.startedAt })
+  let killed: Proc[] = [...root]
+  let stop = (procs: Proc[]) => {
+    for (let proc of procs) {
+      if (among(killed, proc)) continue
+      kill(proc.pid, { startedAt: proc.startedAt })
+      killed.push({ pid: proc.pid, startedAt: proc.startedAt })
     }
   }
   stop(first)
@@ -53,7 +97,7 @@ export async function stopTree(child: Child, boundMs: number): Promise<Proc[]> {
     await new Promise<void>((resolve) => setTimeout(resolve, TREE_POLL_MS))
     let fresh = killed
       .flatMap((done) => descendants(done.pid, done.startedAt))
-      .filter((entry) => !known(entry))
+      .filter((entry) => !among(killed, entry))
     quiet = fresh.length === 0 ? quiet + 1 : 0
     stop(fresh)
   }
@@ -74,12 +118,19 @@ export async function gone(procs: Proc[], ms: number): Promise<void> {
 
 /** Kill every process still running below `root` (a bundle run through
  * `output()`, what a killed child started) and say so through `log`; how
- * many there were. */
-export function reap(root: number, log: (line: string) => void): number {
-  let left = descendants(root)
-  for (let entry of left) kill(entry.pid, { startedAt: entry.startedAt })
+ * many there were. Unix freezes them first, as `stopTree` does, within
+ * `boundMs`. */
+export function reap(root: number, log: (line: string) => void, boundMs: number): number {
+  let named = new Map<number, string>()
+  let list = () =>
+    descendants(root).map((entry) => {
+      named.set(entry.pid, entry.name)
+      return { pid: entry.pid, startedAt: entry.startedAt }
+    })
+  let left = platform !== "win32" ? freeze(list, boundMs) : list()
+  killAll(left)
   if (left.length > 0) {
-    let names = left.map((entry) => `${entry.pid} ${entry.name}`).join(", ")
+    let names = left.map((entry) => `${entry.pid} ${named.get(entry.pid)}`).join(", ")
     log(`[cli] Shutdown: killed ${left.length} leftover process(es): ${names}`)
   }
   return left.length
@@ -94,6 +145,8 @@ export type StopSteps = {
   root: number
   /** The deadline over the whole stop, from the release's start. */
   deadlineMs: number
+  /** How long the reap may take to freeze what it finds (unix). */
+  reapMs: number
   log: (line: string) => void
   error: (line: string) => void
   /** How the process ends: flux:process `exit` unless a test gives its own. */
@@ -120,7 +173,7 @@ export function orderlyStop(steps: StopSteps): OrderlyStop {
     if (ended) return
     ended = true
     if (deadline !== null) clearTimeout(deadline)
-    reap(steps.root, steps.log)
+    reap(steps.root, steps.log, steps.reapMs)
     exit(code)
   }
   let release = () => {
