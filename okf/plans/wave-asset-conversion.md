@@ -304,6 +304,24 @@ object being shared by reference. Recommendation: frozen frames. If no,
 the item ends near +15% and the docs point mass flipbooks at the raw
 record path.
 
+**texture-anchor-and-frame-pivot (fix round 2): centered 3d sprites
+pick by their quad.** Once the 3d index bound held the quad at any
+facing, a box pick of a wide centered sprite hit far above and below the
+drawn quad. `scene.pick` now tests every sprite against its quad (hits
+carry the quad's normal); the camera-free `raycast`, volume queries and
+collisions still use the box. A visible change for centered sprites.
+Recommendation: keep it (the docs already promised that pick tests the
+quad).
+
+**texture-anchor-and-frame-pivot (fix round 2): a billboard bound in the
+core.** The 3d sprite's index bound is recomputed on the sprite's own
+scale writes, so a non-uniformly scaled ancestor, or a scale transition
+between two aspects in flight, can leave part of the quad outside it
+(culled while visible). A bound derived at flush from the world columns
+needs a new core API (e.g. `setBillboardBounds(node, mx, my)` in
+flux:spatial). Recommendation: a small item in wave 2, beside
+2d-group-axis-scale.
+
 ## Decisions for approval
 
 One approval covers these. Each line: what the plan chose; "not" is what
