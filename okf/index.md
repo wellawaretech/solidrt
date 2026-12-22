@@ -784,6 +784,11 @@ Shaped, not started.
   @solidrt/core subpath modules but has no geolocation API, so apps fall back
   to a coarse IP lookup over fetch; add flux:location and
   @solidrt/core/location in the established device-module shape.
+- **[The macOS client crashes at startup in its headless test mode](backlog/macos-headless-test-client-crash.md)** [2026-12-22]
+  On an M1 Mac mini (macOS 27, ANGLE over Metal) the debug client's headless
+  test mode ends with SIGSEGV right after "GPU ready", so no app test runs on
+  macOS; it worked on 2026-12-15 and the native code of main at a1b3d03e has
+  the crash.
 - **[Read anvil on macOS](backlog/macos-renderer-read.md)** [2026-12-03]
   The own renderer is read on Linux, three Android devices and Windows, not on
   macOS, where it draws through ANGLE over Metal. Render the reference set
@@ -876,6 +881,12 @@ Shaped, not started.
   eglSwapBuffers blocking behind the previous frame's GPU work; the signal
   could fire ~6 ms later, which is that much input-to-glass latency given
   away.
+- **[sol pack --apk refuses the default app id of a package named like 3d](backlog/pack-apk-default-app-id.md)** [2026-12-22]
+  A project without solidrt.appId gets an app id derived from its package
+  name, and for a name such as "3d" that id is not a valid Android application
+  id, so `sol pack --apk` fails with no CLI or env override; the default must
+  be valid on every target, or the pack must say plainly that an appId is
+  required.
 - **[Signable single-file packed executables (macOS Mach-O segment, Windows PE resource)](backlog/packed-exe-signable-container.md)** [2026-08-18]
   The pack trailer is appended after the runner's code signature, so a packed
   macOS binary fails codesign strict validation and Gatekeeper, and a signed
