@@ -167,7 +167,7 @@ above takes the first.
 12. Chose that the app names the map and reads the table as an asset:
     `namedFrames(atlas, await file("assets/hero.xml").json())`, with
     the rule `{ "match": "assets/sprites/*.xml", "tool": "2d/atlas" }`
-    in `solidrt.assets`. This is the path the docs teach. The hand-run
+    in `solidrt.assets.files`. This is the path the docs teach. The hand-run
     form (decision 11, then `file("assets/hero.frames.json").json()`)
     is the primitive under the stage and the way to not use it, as
     `sol tool 3d/model` is for models. Rejected documenting a JSON
@@ -295,9 +295,11 @@ writes:
 
 ```json
 "solidrt": {
-  "assets": [
-    { "match": "assets/sprites/*.xml", "tool": "2d/atlas", "options": { "spreadPivots": true } }
-  ]
+  "assets": {
+    "files": [
+      { "match": "assets/sprites/*.xml", "tool": "2d/atlas", "options": { "spreadPivots": true } }
+    ]
+  }
 }
 ```
 

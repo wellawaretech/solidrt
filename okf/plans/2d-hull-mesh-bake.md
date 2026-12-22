@@ -241,7 +241,7 @@ not from the converter itself.
 The plan goes ahead with each recommendation.
 
 1. **A rule can chain a second tool (`then`), a new key of
-   `solidrt.assets`.** Where: `assets/hero.xml` is bound to `2d/atlas`
+   a rule in `solidrt.assets.files`.** Where: `assets/hero.xml` is bound to `2d/atlas`
    (bun, because of `Bun.XML.parse`). The hull needs that tool's table
    and the sheet's pixels (flux, because bun hands out no pixels). The
    stage binds one tool to a source and gives no tool the converted
@@ -452,11 +452,13 @@ What an app writes:
 
 ```json
 "solidrt": {
-  "assets": [
-    { "match": "assets/hero.xml", "tool": "2d/atlas",
-      "then": { "tool": "2d/hull", "options": { "sheet": "assets/hero.png" } } },
-    { "match": "assets/tiles.grid.json", "tool": "2d/hull", "options": { "sheet": "assets/tiles.png" } }
-  ]
+  "assets": {
+    "files": [
+      { "match": "assets/hero.xml", "tool": "2d/atlas",
+        "then": { "tool": "2d/hull", "options": { "sheet": "assets/hero.png" } } },
+      { "match": "assets/tiles.grid.json", "tool": "2d/hull", "options": { "sheet": "assets/tiles.png" } }
+    ]
+  }
 }
 ```
 

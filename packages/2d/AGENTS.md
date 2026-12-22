@@ -366,8 +366,8 @@ at build time into the frame table above, each pivot as the frame's
 2. Put the map under `assets/` beside its sheet
    (`assets/sprites/hero.xml`, `assets/sprites/hero.png`) and bind it
    to the tool with a rule in package.json:
-   `"solidrt": { "assets": [{ "match": "assets/sprites/*.xml", "tool":
-   "2d/atlas" }] }`. An `.xml` or `.json` has no tool of its own; only a
+   `"solidrt": { "assets": { "files": [{ "match":
+   "assets/sprites/*.xml", "tool": "2d/atlas" }] } }`. An `.xml` or `.json` has no tool of its own; only a
    rule binds one. The dev server and the build convert the map and
    serve the table under the map's own path (the asset rules are in
    @solidrt/cli's agents/assets.md).
