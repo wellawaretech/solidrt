@@ -15,34 +15,22 @@ import { file, realpath } from "flux:fs"
 import { join } from "flux:path"
 import { command, which } from "flux:subprocess"
 import { CONVERT_VERSION, convertResult, toolDeclaration } from "@solidrt/core/convert"
+import { packageDir, runCommand, type Run } from "../../cli/tests/run-harness.ts"
 
 // How long one run of the tool may take: a conversion of a fixture is
 // milliseconds; this bounds a hung child.
 const TOOL_TIMEOUT_MS = 30_000
 
-// sol test runs this file in the sandbox <package>/.solidrt-data/test/data,
-// so the package is three folders up; its package.json confirms it.
-async function packageDir(): Promise<string> {
-  let dir = await realpath(join("..", "..", ".."))
-  let pkg = await file(join(dir, "package.json")).json()
-  if (pkg.name !== "@solidrt/2d")
-    throw new Error(`The sandbox is not three folders below @solidrt/2d: ${dir} holds ${pkg.name}`)
-  return dir
-}
-
 let bun = which("bun")
-let pkg = await packageDir()
+let pkg = await packageDir("@solidrt/2d")
 let sandbox = await realpath(".")
 let tool = join(pkg, "tools", "atlas.ts")
 let fixture = (name: string) => join(pkg, "tests", "fixtures", "atlas", name)
 let expected = await file(fixture("hero.frames.json")).text()
 
-type Run = { code: number | null; stdout: string; stderr: string }
-
 async function runTool(args: string[], cwd = sandbox): Promise<Run> {
   if (bun === null) throw new Error("bun is not on the PATH")
-  let out = await command(bun, [tool, ...args], { cwd, timeoutMs: TOOL_TIMEOUT_MS }).output()
-  return { code: out.code, stdout: String(out.stdout), stderr: String(out.stderr) }
+  return runCommand(bun, [tool, ...args], cwd, TOOL_TIMEOUT_MS)
 }
 
 // The sandbox paths a test writes, removed at its end on every outcome.
@@ -551,7 +539,7 @@ test("no runtime entry of the package bundles the mapping module", async () => {
     )
     let code = await bundle(control!)
     expect(holds(code, "atlas-map.ts")).toBe(true)
-    expect(holds(code, "show.ts")).toBe(true)
+    expect(holds(code, "map-text.ts")).toBe(true)
   })
   let manifest = await file(join(pkg, "package.json")).json()
   let runtime = Object.entries(manifest.exports as Record<string, string>).filter(
@@ -563,7 +551,7 @@ test("no runtime entry of the package bundles the mapping module", async () => {
     // The control: the entry's own module is named in its bundle.
     expect(holds(code, path.replace("./src/", ""))).toBe(true)
     expect(holds(code, "atlas-map.ts")).toBe(false)
-    expect(holds(code, "show.ts")).toBe(false)
+    expect(holds(code, "map-text.ts")).toBe(false)
     // A self-import would stay outside the bundle: there is none.
     expect(code.includes(`"@solidrt/2d`)).toBe(false)
   }
@@ -602,15 +590,14 @@ test("--convert writes the table and a result with three empty lists", async () 
       let written = await file(result!).json()
       expect(written).toEqual({ inputs: [], consumed: [], cache: [] })
       expect(convertResult(written)).toEqual(written)
-      // The report goes to stdout, as progress, naming the source.
-      expect(run.stdout).toBe(
-        "tests/fixtures/atlas/hero.xml: 3 frames, 2 trimmed, 3 with an anchor\n",
-      )
+      // The report goes to stdout, as progress, without the source's path:
+      // the asset stage puts it in front of each line.
+      expect(run.stdout).toBe("3 frames, 2 trimmed, 3 with an anchor\n")
     },
   )
 })
 
-test("--convert applies spreadPivots and maxBytes, and rejects a wrong option naming the file", async () => {
+test("--convert applies spreadPivots and maxBytes, and rejects a wrong option in one sentence", async () => {
   await withFiles(
     ["run.xml", "request.json", "output", "result.json"],
     async ([map, requestFile, output, result]) => {
@@ -638,12 +625,12 @@ test("--convert applies spreadPivots and maxBytes, and rejects a wrong option na
       let unknown = await convert({ spreadPivot: true })
       expect(unknown.code).toBe(1)
       expect(unknown.stderr).toBe(
-        `run.xml: Unknown option "spreadPivot" (expected spreadPivots, maxBytes)\n`,
+        `Unknown option "spreadPivot" (expected spreadPivots, maxBytes)\n`,
       )
       let wrongType = await convert({ spreadPivots: "yes" })
       expect(wrongType.code).toBe(1)
       expect(wrongType.stderr).toBe(
-        `run.xml: Option "spreadPivots" must be true or false, not "yes"\n`,
+        `Option "spreadPivots" must be true or false, not "yes"\n`,
       )
       // An option's value is quoted cut.
       let long = await convert({ spreadPivots: "y".repeat(LONG) })
@@ -653,7 +640,7 @@ test("--convert applies spreadPivots and maxBytes, and rejects a wrong option na
       expect(long.stderr.length < 400).toBe(true)
       let small = await convert({ maxBytes: 10 })
       expect(small.code).toBe(1)
-      expect(small.stderr.startsWith("run.xml: The map is ")).toBe(true)
+      expect(small.stderr.startsWith("The map is ")).toBe(true)
       for (let [bound, shown] of [
         [1.5, "1.5"],
         [0, "0"],
@@ -664,7 +651,7 @@ test("--convert applies spreadPivots and maxBytes, and rejects a wrong option na
         let badBound = await convert({ maxBytes: bound })
         expect(badBound.code).toBe(1)
         expect(badBound.stderr).toBe(
-          `run.xml: Option "maxBytes" must be a positive integer, not ${shown}\n`,
+          `Option "maxBytes" must be a positive integer, not ${shown}\n`,
         )
       }
       // No failure wrote an output or a result.

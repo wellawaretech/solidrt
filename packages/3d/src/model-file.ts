@@ -35,7 +35,7 @@ const SOURCE_MODEL_HINT = "A source model (.glb, .gltf) is converted before it r
 // instead of world-baked - and carries skins (joints + inverse binds,
 // parts in the "skinned" layout) and animation clips (channel
 // times/values as payload blocks). Version-2 files world-baked and have
-// none of it, so they are rejected - re-bake with `sol tool 3d/model`.
+// none of it, so they are rejected - convert it again with `sol tool 3d/model`.
 // Version 4 adds the metalness/roughness fields to the material records
 // (metalness, roughness, metalnessRoughnessMap); a version-3 file lacks
 // them, so it is rejected the same way rather than read as all-metal.
@@ -268,7 +268,7 @@ export function decodeModel(bytes: Uint8Array): ModelData {
   let head = new DataView(buffer, base, 12)
   if (head.getUint32(0, true) !== MAGIC) throw new Error("decodeModel: not a .sol3m model file. " + SOURCE_MODEL_HINT)
   let version = head.getUint32(4, true)
-  if (version !== VERSION) throw new Error("decodeModel: version " + version + ", expected " + VERSION + " - re-bake with sol tool 3d/model")
+  if (version !== VERSION) throw new Error("decodeModel: version " + version + ", expected " + VERSION + " - convert it again with sol tool 3d/model")
   let jsonLength = head.getUint32(8, true)
   let header: Header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, base + 12, jsonLength)))
   let payload = base + 12 + jsonLength + ((4 - (jsonLength % 4)) % 4)

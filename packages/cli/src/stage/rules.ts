@@ -14,7 +14,8 @@
 //         { "match": "assets/raw/**", "tool": false }
 //       ],
 //       "maxConversions": 8,
-//       "maxBatches": 64
+//       "maxBatches": 64,
+//       "maxFilesPerConversion": 4096
 //     }
 //   }
 //
@@ -25,13 +26,15 @@
 // pattern that matches it apply: none ships the file as it is, two are an
 // error that asks for a rule. `tool: false` ships the file as it is.
 
+import { isRecord, show } from "@solidrt/core/convert"
+
 /** How long one conversion may run before the stage kills the tool, without
  * a rule's `timeoutMs`: a 70-image model takes about a minute, so ten leave
  * room for a large one on a slow machine and still end a hung tool. */
 export const CONVERT_TIMEOUT_MS = 600_000
 
 const RULE_KEYS = ["match", "tool", "options", "timeoutMs"]
-const CONFIG_KEYS = ["files", "maxConversions", "maxBatches"]
+const CONFIG_KEYS = ["files", "maxConversions", "maxBatches", "maxFilesPerConversion"]
 
 /** How many times one conversion loop (the stage's settle) converts one
  * source at most, without `maxConversions`: each batch plans again when it
@@ -56,6 +59,13 @@ export const MAX_SETTLE_CONVERSIONS = 8
  * still take are "unsettled", as the cap per source leaves its own. */
 export const MAX_SETTLE_BATCHES = 64
 
+/** How many files one conversion may list in each list of its result
+ * (inputs, consumed, cache), without `maxFilesPerConversion`: a model's
+ * images and buffers are tens to hundreds, a sheet's frames are not files.
+ * A result that lists more fails the conversion; the stage's record of it
+ * holds the same lists, under the same bound. */
+export const MAX_FILES_PER_CONVERSION = 4096
+
 /** One checked entry of `solidrt.assets`. */
 export type AssetRule = {
   /** Patterns (matchesGlob's language) on the path from the project root. */
@@ -77,6 +87,8 @@ export type AssetConfig = {
   maxConversions: number
   /** How many batches one conversion loop runs at most. */
   maxBatches: number
+  /** How many files one conversion may list in each list of its result. */
+  maxFilesPerConversion: number
 }
 
 /** A tool that binds files by its declared `sources`. */
@@ -97,32 +109,31 @@ export type AssetBinding = {
 
 export type GlobMatcher = (path: string, pattern: string) => boolean
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 /** The checked `solidrt.assets`: no rules and the default bounds for an
  * absent or null key, and a null entry is one left out. Throws an Error
  * that names the entry and its key, and a TypeError that names a bound and
  * the values it takes. */
 export function assetConfig(json: unknown): AssetConfig {
-  if (json === undefined || json === null) return { files: [], maxConversions: MAX_SETTLE_CONVERSIONS, maxBatches: MAX_SETTLE_BATCHES }
+  if (json === undefined || json === null) {
+    return { files: [], maxConversions: MAX_SETTLE_CONVERSIONS, maxBatches: MAX_SETTLE_BATCHES, maxFilesPerConversion: MAX_FILES_PER_CONVERSION }
+  }
   if (!isRecord(json)) throw new Error(`"solidrt.assets" must be an object { ${CONFIG_KEYS.join(", ")} }: the rules go in "files"`)
   for (let key of Object.keys(json)) {
-    if (!CONFIG_KEYS.includes(key)) throw new Error(`"solidrt.assets": unknown key "${key}" (expected ${CONFIG_KEYS.join(", ")})`)
+    if (!CONFIG_KEYS.includes(key)) throw new Error(`"solidrt.assets": unknown key ${show(key)} (expected ${CONFIG_KEYS.join(", ")})`)
   }
   return {
     files: assetRules(json.files),
     maxConversions: positiveInteger(json.maxConversions, "maxConversions", MAX_SETTLE_CONVERSIONS),
     maxBatches: positiveInteger(json.maxBatches, "maxBatches", MAX_SETTLE_BATCHES),
+    maxFilesPerConversion: positiveInteger(json.maxFilesPerConversion, "maxFilesPerConversion", MAX_FILES_PER_CONVERSION),
   }
 }
 
 // A bound of `solidrt.assets`: `fallback` when absent or null.
 function positiveInteger(value: unknown, key: string, fallback: number): number {
   if (value === undefined || value === null) return fallback
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-    throw new TypeError(`"solidrt.assets.${key}" must be a positive integer (1, 2, 3, ...; ${fallback} without it), not ${JSON.stringify(value)}`)
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new TypeError(`"solidrt.assets.${key}" must be a positive integer (1, 2, 3, ...; ${fallback} without it), not ${show(value)}`)
   }
   return value
 }
@@ -136,7 +147,7 @@ export function assetRules(json: unknown): AssetRule[] {
     let at = `"solidrt.assets.files[${i}]"`
     if (!isRecord(entry)) throw new Error(`${at} must be an object with "match" and "tool"`)
     for (let key of Object.keys(entry)) {
-      if (!RULE_KEYS.includes(key)) throw new Error(`${at}: unknown key "${key}" (expected ${RULE_KEYS.join(", ")})`)
+      if (!RULE_KEYS.includes(key)) throw new Error(`${at}: unknown key ${show(key)} (expected ${RULE_KEYS.join(", ")})`)
     }
     let match = typeof entry.match === "string" ? [entry.match] : entry.match
     if (!Array.isArray(match) || match.length === 0 || !match.every((p) => typeof p === "string" && p !== "")) {

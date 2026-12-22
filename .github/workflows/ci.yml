@@ -300,10 +300,11 @@ jobs:
         run: make client PROFILE=ci
 
       # flux for the asset stage and fluxc for the pack of the asset flow
-      # test, which runs here a second time: with the client beside it, its
-      # fixture app test reads the converted assets on a real client and
-      # fails when it does not (test-js has no client and checks the staged
-      # tree only).
+      # test. The two files that hold a fixture app test (asset-flows and
+      # atlas-stage) run here a second time: with the client beside it,
+      # each app test reads the converted assets on a real client and fails
+      # when it does not (test-js has no client and checks the staged tree
+      # only; the one pass rule is appTestPassed in assets-harness.ts).
       - name: Build flux
         run: make -C flux flux fluxc PROFILE=ci
 
@@ -326,7 +327,7 @@ jobs:
       - name: Test the asset flows on the client
         env:
           SOLIDRT_HOME: ${{ github.workspace }}
-        run: bun packages/cli/src/main.ts test packages/cli/tests/asset-flows.test.ts
+        run: bun packages/cli/src/main.ts test packages/cli/tests/asset-flows.test.ts packages/cli/tests/atlas-stage.test.ts
 
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom
   # runtime into a temp app, its lattice line is pointed at this checkout

@@ -76,6 +76,10 @@ These tools have no default. Write a rule to use them:
 |---|---|---|
 | `2d/atlas` | a sprite sheet map from TexturePacker (JSON) or Starling (XML) | the frame table of the sheet, at the path of the map |
 
+The `2d/atlas` tool reads an XML map with the XML parser of bun. For an
+XML map, use bun 1.4 or a later version. A JSON map has no minimum
+version.
+
 Read the frame table as JSON, and give it to `namedFrames`:
 
 ```tsx
@@ -92,6 +96,31 @@ all conversions, write one rule: `{ "match": "assets/**", "tool": false }`.
 
 A pattern that agrees with no file is an error. A tool that does not exist
 is an error.
+
+## Give options to a tool
+
+Write the options of a tool in the `options` of its rule. A tool checks
+each option. An option that the tool does not know is an error. A value
+of the wrong type is an error: `"sh": "2"` is an error, `"sh": 2` is
+correct.
+
+Each tool has the option `maxBytes`. It is the maximum size of the source
+file, in bytes. A larger source is an error. These options are
+important:
+
+| Tool | Options |
+|---|---|
+| `3d/model` | `compress` (true or false: compress the textures), `maxBytes` (the model and each file that it refers to) |
+| `3d/splat` | `sh` (0, 1, 2 or 3: the bands of spherical harmonics), `shEncoding` (`"pq"` or `"u8"`), `keepOrientation`, `antialiased`, `maxBytes`, `maxInflatedBytes` (the maximum size of a `.spz` file after decompression) |
+| `3d/environment` | `size` (the edge of a cube face: 16, 32, 64, 128, 256, 512 or 1024), `maxBytes`, `maxPixels` (the maximum number of pixels of the panorama) |
+| `2d/atlas` | `spreadPivots` (true or false: copy the pivot of the first frame of a numbered sequence to the other frames), `maxBytes` |
+| `cli/strip-glsl` | `maxBytes` |
+
+For example:
+
+```json
+{ "match": "assets/sky.hdr", "tool": "3d/environment", "options": { "size": 256 } }
+```
 
 ## Set the limits of a conversion loop
 
@@ -117,6 +146,14 @@ names the limit. Change a file of the conversion, start a reload, or run
 `sol assets` to convert them again. Make a limit larger only when your
 conversions change many files in many steps.
 
+One more limit applies to each conversion. `maxFilesPerConversion` is the
+maximum number of files in each list of the result of one conversion: the
+files that the tool read, the files that it consumed, and its cache files.
+The default is 4096. The rules are the same as for the loop limits. If a
+result lists more files, the conversion fails and the message names the
+limit. Make the limit larger only for a source that reads more files, for
+example a model with thousands of images.
+
 ## Convert by hand
 
 Each build converts the files that changed. You do not have to run a
@@ -137,6 +174,12 @@ assets/car.bin  used by assets/car.gltf, not shipped
 If a conversion fails, the command and the build fail. If a file changes
 while the tool reads it, the tool runs again. If the file continues to
 change, the command fails. Run the command again when the file is stable.
+
+## Serve the files without a conversion
+
+To serve `assets/` as it is, give `--raw-assets` to `sol run` or `sol
+server`. No tool converts a file. `sol demo` does this, because a demo
+project contains files that are already converted.
 
 ## The cache
 

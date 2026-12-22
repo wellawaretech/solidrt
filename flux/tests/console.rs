@@ -3,7 +3,8 @@
 mod common;
 
 use common::{run_source, LogSink};
-use flux::{FluxEngine, LogLevel, Timeline};
+use flux::{FluxEngine, LogKind, LogLevel, Timeline};
+use std::sync::{Arc, Mutex};
 
 // What the console prints, as the log sees it: the Console Standard's
 // methods, its Formatter, and the printer's text form (Node's, which Deno
@@ -85,15 +86,32 @@ async fn levels_of_the_methods() {
     "console.info('i'); console.debug('d'); console.warn('w'); console.error('e'); console.trace('t'); console.assert(true, 'quiet'); console.assert(false, 'loud %s', 'x')",
   )
   .await;
-  assert_eq!(out.lines_at(LogLevel::Log), vec!["i"]);
+  let log = out.lines_at(LogLevel::Log);
+  assert_eq!(log[0], "i");
+  assert!(log[1].starts_with("Trace: t\n"), "trace has its stack: {:?}", log[1]);
+  assert!(!log[1].contains("flux:console"), "no frame of the console itself: {:?}", log[1]);
   assert_eq!(out.lines_at(LogLevel::Debug), vec!["d"]);
   assert_eq!(out.lines_at(LogLevel::Warn), vec!["w"]);
-  let errors = out.lines_at(LogLevel::Error);
-  assert_eq!(errors.len(), 3, "{errors:?}");
-  assert_eq!(errors[0], "e");
-  assert!(errors[1].starts_with("Trace: t\n"), "trace has its stack: {:?}", errors[1]);
-  assert!(!errors[1].contains("flux:console"), "no frame of the console itself: {:?}", errors[1]);
-  assert_eq!(errors[2], "Assertion failed: loud x");
+  assert_eq!(out.lines_at(LogLevel::Error), vec!["e", "Assertion failed: loud x"]);
+}
+
+// A trace is filed at "log" and carries its kind, so a host can print it
+// apart (the flux binary on stderr); every other line is of the plain kind.
+#[tokio::test]
+async fn a_trace_carries_its_kind() {
+  let lines: Arc<Mutex<Vec<(LogLevel, LogKind, String)>>> = Arc::default();
+  let sink = lines.clone();
+  let engine = FluxEngine::builder()
+    .logger_with_kind(move |level, kind, msg| sink.lock().expect("log lock").push((level, kind, msg.to_string())))
+    .build();
+  engine.eval_source("console.log('l'); console.trace('t'); console.error('e')").await;
+  let lines = lines.lock().expect("log lock");
+  let kinds: Vec<(LogLevel, LogKind)> = lines.iter().map(|(level, kind, _)| (*level, *kind)).collect();
+  assert_eq!(
+    kinds,
+    [(LogLevel::Log, LogKind::Line), (LogLevel::Log, LogKind::Trace), (LogLevel::Error, LogKind::Line)]
+  );
+  assert!(lines[1].2.starts_with("Trace: t\n"), "the trace's text: {:?}", lines[1].2);
 }
 
 #[tokio::test]

@@ -1360,6 +1360,25 @@ earlier round wrote on the same subject.
   `--pin <pid>` in place of `--json-file`, and stops on SIGINT and
   SIGTERM.
 
+### Consolidation (2026-12-22, the wave audit)
+
+The audit's decisions change four findings above. `console.trace` keeps
+its old level, "log", in every host; only the flux binaries print it on
+stderr, by its kind (`forge::logger::LogKind::Trace`, the sink of
+`FluxEngineBuilder::logger_with_kind`). flux:fs removes a tree now:
+`rm(path, { recursive: true, force: true })`, Node's `fs.rm` (forge
+`fs::rm`), and the tests use it in place of `rm -rf` and `rmdir`. The
+bound of the files one conversion may list, 4096 per list, is the knob
+`solidrt.assets.maxFilesPerConversion` (rules.ts
+`MAX_FILES_PER_CONVERSION`), and the result's and a record's byte bound
+follows it (`BYTES_PER_LISTED_FILE`, cache.ts). A failure message of the
+converting form names no source (the stage puts it in front) and names
+only another file; the fixture tools print so. The option readers,
+`show`/`cut`/`plural`/`isRecord` and `sha256Hex` are
+`@solidrt/core/convert`'s; `maxBytes` is the source file's size in every
+tool. Open question 2 is answered so: the splat tool's inflation bound
+is `maxInflatedBytes` (`--max-inflated-bytes`), and `maxBytes`
+(`--max-bytes`) bounds the source file, as in every tool.
 
 ## Open questions
 

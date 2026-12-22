@@ -53,7 +53,7 @@ let options = request.options
 checkConvertOptions(options, ["include", "consume", "suffix", "fail", "failWhile", "waitMs", "holdWhile", "touch", "grow", "ahead", "childMs", "report"])
 console.log("run")
 if (options.fail === true || (typeof options.failWhile === "string" && existsSync(options.failWhile))) {
-  console.error(`upper: ${request.source} fails on purpose`)
+  console.error("upper: fails on purpose")
   process.exit(1)
 }
 if (typeof options.childMs === "number") {

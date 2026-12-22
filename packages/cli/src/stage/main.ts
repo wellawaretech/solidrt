@@ -26,9 +26,7 @@ import type { AssetsOutput, PlannedAsset } from "../types/assets"
 import { cacheLayout, writePin } from "./cache"
 import { builtAssets, createStage, type ConvertOutcome } from "./stage"
 import { signalExitCode, STOP_SIGNALS, type StopSignal } from "../lib/signals"
-
-// A duration as the listing gives it: seconds with one decimal.
-const MS_PER_SECOND = 1000
+import { MS_PER_SECOND } from "../lib/time"
 
 let json = false
 let dev = false
@@ -53,6 +51,7 @@ function describe(asset: PlannedAsset, outcome: ConvertOutcome): string | null {
   // Converted, and fresh still: a source converted and then capped by the
   // loop, or failed in a later batch, says what it is now.
   let took = asset.state === "fresh" ? outcome.durations[asset.path] : undefined
+  // A duration as the listing gives it: seconds with one decimal.
   let state = took === undefined ? asset.state : `converted in ${(took / MS_PER_SECOND).toFixed(1)} s`
   return `${asset.path}  ${asset.tool} -> ${asset.writes}  ${state}`
 }

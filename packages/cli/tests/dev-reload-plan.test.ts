@@ -11,7 +11,7 @@
 import { expect, test } from "flux:test"
 import { file } from "flux:fs"
 import { join } from "flux:path"
-import { sha256 } from "../src/stage/names.ts"
+import { sha256Hex } from "@solidrt/core/convert"
 import { state } from "../src/server/state.ts"
 import { rebuildAndBroadcast } from "../src/server/rebuild.ts"
 import { lineCount, save, until } from "./dev-harness.ts"
@@ -43,7 +43,7 @@ test("a reload with nothing to convert plans once: its turn takes the plan its l
 test("a watched change after an idle reload's loop ended makes its turn plan again, with reload-on-save paused, and push the new bytes", async () => {
   await withInProcess("dev-reload-watched", null, async (server, project) => {
     expect(await within(server, "the first push", rebuildAndBroadcast())).toBe(null)
-    let newest = await sha256("BRAVO\n")
+    let newest = await sha256Hex("BRAVO\n")
     // Paused, so the change queues no save's rebuild, and every read of the
     // pause counted: the watch's onChange reads it right after it cleared
     // the mark (watcher.ts), and nothing else here reads it.
@@ -87,8 +87,8 @@ test("a save that lands while a reload waits for its turn makes that turn plan a
     },
     async (server, project) => {
       expect(await within(server, "the first push", rebuildAndBroadcast())).toBe(null)
-      let earlier = await sha256("BETA\n")
-      let newest = await sha256("BRAVO\n")
+      let earlier = await sha256Hex("BETA\n")
+      let newest = await sha256Hex("BRAVO\n")
       let pushes = () => server.pushes("assets/b.txt")
       expect(pushes()).toEqual([earlier])
       // A save's rebuild holds for n.rev's first conversion, and n.rev goes
@@ -128,8 +128,8 @@ test("a background batch while a reload waits for its turn makes that turn plan 
     },
     async (server, project) => {
       expect(await within(server, "the first push", rebuildAndBroadcast())).toBe(null)
-      let earlier = await sha256("BETA\n")
-      let newest = await sha256("BRAVO\n")
+      let earlier = await sha256Hex("BETA\n")
+      let newest = await sha256Hex("BRAVO\n")
       let pushes = () => server.pushes("assets/b.txt")
       expect(pushes()).toEqual([earlier])
       await file(join(project, HOLD)).write("")

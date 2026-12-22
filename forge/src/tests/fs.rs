@@ -78,6 +78,57 @@ async fn rename_moves_files_and_dirs() {
   assert!(gone.is_err(), "rename of a missing source should error");
 }
 
+// rm is Node's fs.rm: a file goes; a directory only with recursive, and then
+// with everything below it; a missing path is an error unless force.
+#[tokio::test]
+async fn rm_removes_a_file_and_a_tree_as_node_does() {
+  use crate::fs::RmOptions;
+  let dir = TempDir::new("fs-rm");
+  let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+  let recursive = RmOptions { recursive: true, force: false };
+
+  crate::fs::write(&at("one.txt"), b"x").await.expect("write file");
+  crate::fs::rm(&at("one.txt"), RmOptions::default()).await.expect("rm a file");
+  assert!(!crate::fs::file_exists(&at("one.txt")).await);
+
+  crate::fs::create_dir(&at("tree/a/b")).await.expect("create tree");
+  crate::fs::write(&at("tree/a/b/deep.txt"), b"x").await.expect("write deep");
+  crate::fs::write(&at("tree/top.txt"), b"x").await.expect("write top");
+  // Without recursive a directory is an error, and it stays whole.
+  let refused = crate::fs::rm(&at("tree"), RmOptions::default()).await;
+  assert!(refused.is_err_and(|e| e.contains("recursive")), "a directory needs recursive");
+  assert!(crate::fs::file_exists(&at("tree/a/b/deep.txt")).await);
+  crate::fs::rm(&at("tree"), recursive).await.expect("rm a tree");
+  assert!(!crate::fs::dir_exists(&at("tree")).await);
+
+  // A missing path: an error that names it, and nothing with force.
+  let missing = crate::fs::rm(&at("tree"), recursive).await;
+  assert!(missing.is_err_and(|e| e.starts_with("rm ") && e.contains("tree")), "a missing path is an error");
+  crate::fs::rm(&at("tree"), RmOptions { recursive: true, force: true }).await.expect("force takes a missing path");
+}
+
+// rm of a link removes the link, and a tree with a link inside it removes the
+// link, never what it points to.
+#[cfg(unix)]
+#[tokio::test]
+async fn rm_follows_no_symlink() {
+  use crate::fs::RmOptions;
+  let dir = TempDir::new("fs-rm-link");
+  let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+  crate::fs::create_dir(&at("kept")).await.expect("create kept");
+  crate::fs::write(&at("kept/file.txt"), b"x").await.expect("write kept");
+  std::os::unix::fs::symlink(dir.join("kept"), dir.join("link")).expect("link to kept");
+  crate::fs::rm(&at("link"), RmOptions::default()).await.expect("rm a link without recursive");
+  assert!(std::fs::symlink_metadata(dir.join("link")).is_err(), "the link is gone");
+  assert!(crate::fs::file_exists(&at("kept/file.txt")).await, "the target stays");
+
+  crate::fs::create_dir(&at("tree")).await.expect("create tree");
+  std::os::unix::fs::symlink(dir.join("kept"), dir.join("tree/inner")).expect("link inside the tree");
+  crate::fs::rm(&at("tree"), RmOptions { recursive: true, force: false }).await.expect("rm the tree");
+  assert!(!crate::fs::dir_exists(&at("tree")).await);
+  assert!(crate::fs::file_exists(&at("kept/file.txt")).await, "the link's target stays");
+}
+
 // Sequential appends land in call order and only resolve once the bytes are
 // in the file. Each append opens its own O_APPEND handle; without a flush the
 // background write of one append can race the next one's (seen as swapped

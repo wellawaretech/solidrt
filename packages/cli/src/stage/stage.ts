@@ -18,7 +18,8 @@
 // with the project root as its cwd, under a bound (a rule's timeoutMs,
 // else CONVERT_TIMEOUT_MS); flux tools run one at a time (the texture
 // encoder is parallel inside), bun tools BUN_CONVERSIONS_IN_FLIGHT at a
-// time. The stage holds a handle
+// time. A result lists `maxFilesPerConversion` files per list at most
+// (solidrt.assets), and so does the record made of it. The stage holds a handle
 // for every process it starts, and stop() kills them (process.ts).
 //
 // What a conversion depends on, and when it is stale: its source, its
@@ -52,14 +53,14 @@ import { dir, file } from "flux:fs"
 import { join, matchesGlob } from "flux:path"
 import { env, execPath, pid } from "flux:process"
 import { command } from "flux:subprocess"
-import { CONVERT_FLAG, CONVERT_VERSION, convertResult, type ConvertRequest, type ConvertResult } from "@solidrt/core/convert"
-import type { AssetState, BuiltAsset, PlannedAsset } from "../types/assets"
+import { CONVERT_FLAG, CONVERT_VERSION, convertResult, show, type ConvertRequest, type ConvertResult, sha256Hex } from "@solidrt/core/convert"
+import type { AssetState, BuiltAsset, PlannedAsset, Profile } from "../types/assets"
 import { NO_SOL_COMMAND, solCommandOf } from "../lib/sol-command"
 import { declarationOf, isScriptPath } from "../tool/pick"
 import {
   cacheLayout,
+  BYTES_PER_LISTED_FILE,
   hashFile,
-  MAX_LIST_ENTRIES,
   objectPath,
   prune,
   PRUNE_GRACE_MS,
@@ -71,12 +72,13 @@ import {
   type AssetRecord,
   type RecordedInput,
 } from "./cache"
-import { sha256, toolFileName } from "./names"
+import { toolFileName } from "./names"
 import { lineSplitter, supervise, type Supervised } from "./process"
 import {
   assetConfig,
   bindAssets,
   CONVERT_TIMEOUT_MS,
+  MAX_FILES_PER_CONVERSION,
   MAX_SETTLE_BATCHES,
   MAX_SETTLE_CONVERSIONS,
   unmatchedRulePatterns,
@@ -93,10 +95,6 @@ export const STAGE_VERSION = 1
 export const BUN_CONVERSIONS_IN_FLIGHT = 4
 const FLUX_CONVERSIONS_IN_FLIGHT = 1
 
-// The largest result file the stage reads: MAX_LIST_ENTRIES paths per list
-// at a few hundred bytes each.
-const MAX_RESULT_BYTES = 4 * 1024 * 1024
-
 // How much of a tool's stderr the stage keeps, in UTF-16 code units: a
 // failure's message, or a success's warnings, not a flood.
 const MAX_ERROR_LENGTH = 64 * 1024
@@ -109,7 +107,7 @@ export const CONVERT_ATTEMPTS = 3
  * again after one of them moved: a burst of saves (an editor's save in two
  * writes, a formatter's save after the developer's, a save repeated in
  * quick succession) ends first, and the next run reads its last bytes. The
- * dev server's watch debounces its changes by the same time (DEBOUNCE_MS,
+ * dev server's watch debounces its changes by this time too (DEBOUNCE_MS,
  * server/watcher.ts), as webpack's aggregateTimeout does. */
 export const CONVERT_QUIET_MS = 100
 
@@ -150,8 +148,6 @@ function loopEnded(maxBatches: number) {
 
 // The folder under the project the stage converts.
 const ASSETS_DIR = "assets"
-
-export type Profile = "dev" | "production"
 
 export type StageOptions = {
   /** The project root (absolute). */
@@ -273,7 +269,7 @@ async function conversionKey(parts: {
   settings: Record<string, unknown>
   source: string
 }): Promise<string> {
-  return sha256(canonical({ stage: STAGE_VERSION, ...parts }))
+  return sha256Hex(canonical({ stage: STAGE_VERSION, ...parts }))
 }
 
 // A semaphore: at most `size` of the callers run at once.
@@ -330,7 +326,7 @@ export function createStage(opts: StageOptions): Stage {
   let recordedOutside: string[] = []
   let ruleScripts: string[] = []
   // The loop's bounds, as the last plan read them.
-  let limits = { maxConversions: MAX_SETTLE_CONVERSIONS, maxBatches: MAX_SETTLE_BATCHES }
+  let limits = { maxConversions: MAX_SETTLE_CONVERSIONS, maxBatches: MAX_SETTLE_BATCHES, maxFilesPerConversion: MAX_FILES_PER_CONVERSION }
   // The conversions in flight, by source (each resolves with how long it
   // ran, null when it wrote no record), and the last outcome of each that
   // wrote no record.
@@ -345,7 +341,7 @@ export function createStage(opts: StageOptions): Stage {
     let solidrt = await readSolidrt()
     let config = assetConfig(solidrt.assets)
     let rules = config.files
-    limits = { maxConversions: config.maxConversions, maxBatches: config.maxBatches }
+    limits = { maxConversions: config.maxConversions, maxBatches: config.maxBatches, maxFilesPerConversion: config.maxFilesPerConversion }
     // A project's own tool script is watched from here on, so a plan that
     // fails on it (no declaration, a declaration that is wrong, a script
     // that does not bundle) is planned again once it is fixed.
@@ -355,7 +351,7 @@ export function createStage(opts: StageOptions): Stage {
       return [script, declarationOf(script)]
     })
     let unmatched = unmatchedRulePatterns(paths, rules, matchesGlob)
-    if (unmatched.length > 0) throw new Error(`"solidrt.assets.files": no file under assets/ matches ${unmatched.map((p) => `"${p}"`).join(", ")}`)
+    if (unmatched.length > 0) throw new Error(`"solidrt.assets.files": no file under assets/ matches ${unmatched.map((p) => show(p)).join(", ")}`)
     let toolSet = await loadTools(project, rules)
     let bindings = bindAssets(paths, rules, toolSet.defaults, matchesGlob)
 
@@ -398,7 +394,7 @@ export function createStage(opts: StageOptions): Stage {
           source,
         })
         nextBound.set(binding.path, { binding, tool, prepared: tooling, key, source })
-        let record = await readRecord(layout, binding.path)
+        let record = await readRecord(layout, binding.path, limits.maxFilesPerConversion)
         records.set(binding.path, record)
         for (let input of record?.inputs ?? []) if (!input.path.startsWith(`${ASSETS_DIR}/`)) outside.add(join(project, input.path))
       }),
@@ -651,7 +647,7 @@ export function createStage(opts: StageOptions): Stage {
     for (let asset of over) {
       let info = bound.get(asset.path)
       if (!info || inFlight.has(asset.path)) continue
-      let record = await readRecord(layout, asset.path)
+      let record = await readRecord(layout, asset.path, limits.maxFilesPerConversion)
       let error = because(info.tool.name, asset.path, paths)
       unrecorded.set(asset.path, {
         key: info.key,
@@ -711,7 +707,7 @@ export function createStage(opts: StageOptions): Stage {
         let fixedDeps = [fixed.source, fixed.bundle, ...(fixed.settings ? [fixed.settings] : [])]
         // The inputs the stage knows before a run: the earlier record's for
         // the first, the last run's for a rerun.
-        let expected = ((await readRecord(layout, path).catch(() => null))?.inputs ?? []).map((input) => input.path)
+        let expected = ((await readRecord(layout, path, limits.maxFilesPerConversion).catch(() => null))?.inputs ?? []).map((input) => input.path)
         let everyAsset = false
         let key = info.key
         let moved: string[] = []
@@ -871,7 +867,9 @@ export function createStage(opts: StageOptions): Stage {
   async function readResult(path: string): Promise<ConvertResult> {
     let size = await fileSize(path)
     if (size === null) throw new Error(`The tool wrote no result (${path})`)
-    if (size > MAX_RESULT_BYTES) throw new Error(`The result is ${size} bytes, over the limit of ${MAX_RESULT_BYTES}`)
+    let { maxFilesPerConversion } = limits
+    let maxBytes = maxFilesPerConversion * BYTES_PER_LISTED_FILE
+    if (size > maxBytes) throw new Error(`The result is ${size} bytes, over the limit of ${maxBytes} (${BYTES_PER_LISTED_FILE} per file of solidrt.assets.maxFilesPerConversion)`)
     let json: unknown
     try {
       json = JSON.parse(await file(path).text())
@@ -881,8 +879,8 @@ export function createStage(opts: StageOptions): Stage {
     // Before the checks, which compare every entry with every other.
     for (let list of ["inputs", "consumed", "cache"]) {
       let entries = (json as Record<string, unknown> | null)?.[list]
-      if (Array.isArray(entries) && entries.length > MAX_LIST_ENTRIES) {
-        throw new Error(`The result's "${list}" lists ${entries.length} entries, over the limit of ${MAX_LIST_ENTRIES}`)
+      if (Array.isArray(entries) && entries.length > maxFilesPerConversion) {
+        throw new Error(`The result's "${list}" lists ${entries.length} files, over the limit of ${maxFilesPerConversion} (solidrt.assets.maxFilesPerConversion)`)
       }
     }
     return convertResult(json)
@@ -897,7 +895,7 @@ export function createStage(opts: StageOptions): Stage {
       // request is written once, and the tool runs CONVERT_ATTEMPTS times
       // under the longest bound of this project's rules.
       let longest = Math.max(CONVERT_TIMEOUT_MS, ...[...bound.values()].map((info) => info.binding.timeoutMs))
-      return prune(layout, kept, CONVERT_ATTEMPTS * longest + PRUNE_GRACE_MS)
+      return prune(layout, kept, CONVERT_ATTEMPTS * longest + PRUNE_GRACE_MS, PRUNE_GRACE_MS, limits.maxFilesPerConversion)
     },
     async pin(files) {
       // After stop() the pin is gone for good.

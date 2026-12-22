@@ -1048,11 +1048,12 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
    * (okf/plans/3d-billboard-bound-in-core.md). The camera-free raycast,
    * the volume queries, collisions and frustum culling see that box, so
    * for them a sprite is larger than it draws. The per-entry `uAnchor`; a
-   * per-mesh `params: { uAnchor: [x, y] }` may override it, as
-   * `uScreenPx` is overridden.
+   * per-mesh `params: { uAnchor: [x, y] }` (two finite numbers, checked
+   * as these are) may override it, as `uScreenPx` is overridden. null
+   * (the default) is the center, 0.5, as in core and 2d.
    */
-  anchorX?: number
-  anchorY?: number
+  anchorX?: number | null
+  anchorY?: number | null
 }
 
 // The billboard vertex stages: the unit quad's corners placed along the

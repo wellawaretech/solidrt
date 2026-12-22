@@ -10,6 +10,7 @@ import {
   assetRules,
   bindAssets,
   CONVERT_TIMEOUT_MS,
+  MAX_FILES_PER_CONVERSION,
   MAX_SETTLE_BATCHES,
   MAX_SETTLE_CONVERSIONS,
   unmatchedRulePatterns,
@@ -82,17 +83,19 @@ test("each wrong rule is an error that names the entry and the key", () => {
 })
 
 test("the loop's bounds default without a key, and a wrong one is a TypeError that names it and what it takes", () => {
-  let defaults = { files: [], maxConversions: MAX_SETTLE_CONVERSIONS, maxBatches: MAX_SETTLE_BATCHES }
+  let defaults = { files: [], maxConversions: MAX_SETTLE_CONVERSIONS, maxBatches: MAX_SETTLE_BATCHES, maxFilesPerConversion: MAX_FILES_PER_CONVERSION }
   expect(assetConfig(undefined)).toEqual(defaults)
   expect(assetConfig(null)).toEqual(defaults)
-  expect(assetConfig({ maxConversions: null, maxBatches: null })).toEqual(defaults)
-  let config = assetConfig({ files: [{ match: "x", tool: false }], maxConversions: 2, maxBatches: 4 })
-  expect([config.files.length, config.maxConversions, config.maxBatches]).toEqual([1, 2, 4])
+  expect(assetConfig({ maxConversions: null, maxBatches: null, maxFilesPerConversion: null })).toEqual(defaults)
+  let config = assetConfig({ files: [{ match: "x", tool: false }], maxConversions: 2, maxBatches: 4, maxFilesPerConversion: 16 })
+  expect([config.files.length, config.maxConversions, config.maxBatches, config.maxFilesPerConversion]).toEqual([1, 2, 4, 16])
   for (let [key, value] of [
     ["maxConversions", 0],
     ["maxBatches", -1],
     ["maxBatches", 1.5],
     ["maxConversions", "8"],
+    ["maxFilesPerConversion", 0],
+    ["maxFilesPerConversion", "4096"],
   ] as const) {
     let error: unknown = null
     try {
@@ -103,6 +106,6 @@ test("the loop's bounds default without a key, and a wrong one is a TypeError th
     expect(error instanceof TypeError).toBe(true)
     expect((error as Error).message).toContain(`"solidrt.assets.${key}" must be a positive integer (1, 2, 3, ...`)
   }
-  expect(() => assetConfig([{ match: "x", tool: false }])).toThrow('"solidrt.assets" must be an object { files, maxConversions, maxBatches }: the rules go in "files"')
+  expect(() => assetConfig([{ match: "x", tool: false }])).toThrow('"solidrt.assets" must be an object { files, maxConversions, maxBatches, maxFilesPerConversion }: the rules go in "files"')
   expect(() => assetConfig({ rules: [] })).toThrow('"solidrt.assets": unknown key "rules"')
 })

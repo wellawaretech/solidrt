@@ -1,7 +1,7 @@
-// dir(path): entries(), exists(), watch(); realpath and glob. Fixtures are
+// dir(path): entries(), exists(), watch(); realpath, glob and rm. Fixtures are
 // laid down in the sandbox through dir().create() and file().write().
 import { expect, test } from "flux:test"
-import { dir, file, glob, realpath } from "flux:fs"
+import { dir, file, glob, realpath, rm } from "flux:fs"
 import { basename, join } from "flux:path"
 
 test("entries lists names and types", async () => {
@@ -65,4 +65,23 @@ test("glob lists the matching files from cwd", async () => {
   expect(() => glob("sprites/[", { cwd })).toThrow(/^glob: the pattern "sprites\/\[" is malformed at character 8: invalid range pattern$/)
   // @ts-expect-error not a cwd; glob has to say so at runtime too
   expect(() => glob("sprites/*", { cwd: 7 })).toThrow(/^glob: cwd must be a string$/)
+})
+
+test("rm removes a file, and a directory tree only with recursive", async () => {
+  // Node's fs.rm: a directory without recursive rejects and stays whole; a
+  // missing path rejects unless force.
+  await dir("tree/a/b").create()
+  await file("tree/a/b/deep.txt").write("x")
+  await file("tree/top.txt").write("x")
+  await file("one.txt").write("x")
+  await rm("one.txt")
+  expect(await file("one.txt").exists()).toBe(false)
+  await expect(rm("tree")).rejects.toThrow(/^rm tree: .*recursive/)
+  expect(await file("tree/a/b/deep.txt").exists()).toBe(true)
+  await rm("tree", { recursive: true })
+  expect(await dir("tree").exists()).toBe(false)
+  await expect(rm("tree", { recursive: true })).rejects.toThrow(/^rm tree: /)
+  await rm("tree", { recursive: true, force: true })
+  // @ts-expect-error not a boolean; rm has to say so at runtime too
+  expect(() => rm("tree", { recursive: "yes" })).toThrow(/^rm: recursive must be a boolean$/)
 })

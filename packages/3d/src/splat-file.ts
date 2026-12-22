@@ -495,7 +495,7 @@ export function decodeSplat(bytes: Uint8Array): SplatData {
   let dv = new DataView(bytes.buffer, bytes.byteOffset, 12)
   if (dv.getUint32(0, true) !== MAGIC) throw new Error("decodeSplat: not a splat file (bad magic)")
   let version = dv.getUint32(4, true)
-  if (version !== VERSION) throw new Error("decodeSplat: version " + version + ", expected " + VERSION + " - re-bake with `sol tool 3d/splat`")
+  if (version !== VERSION) throw new Error("decodeSplat: version " + version + ", expected " + VERSION + " - convert it again with `sol tool 3d/splat`")
   let jsonLength = dv.getUint32(8, true)
   if (bytes.byteLength < 12 + jsonLength) throw new Error("decodeSplat: shorter than its header")
   let header: Header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + jsonLength)))

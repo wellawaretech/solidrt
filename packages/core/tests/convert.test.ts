@@ -4,7 +4,24 @@
 // and every reader of the tool contract takes a well-formed value and
 // throws a TypeError naming the first wrong key of anything else.
 import { expect, test } from "flux:test"
-import { CONVERT_FLAG, CONVERT_VERSION, checkConvertOptions, convertRequest, convertRequestPath, convertResult, toolDeclaration } from "@solidrt/core/convert"
+import {
+  booleanOption,
+  choiceOption,
+  CONVERT_FLAG,
+  CONVERT_VERSION,
+  checkConvertOptions,
+  convertRequest,
+  convertRequestPath,
+  convertResult,
+  cut,
+  finiteNumberOption,
+  isRecord,
+  plural,
+  positiveIntegerOption,
+  sha256Hex,
+  show,
+  toolDeclaration,
+} from "@solidrt/core/convert"
 
 let request = (change: Record<string, unknown> = {}) => ({
   version: CONVERT_VERSION,
@@ -62,6 +79,8 @@ test("toolDeclaration throws a TypeError naming each wrong key", () => {
     [{ convert: 1, writes: "" }, '"writes" must be a non-empty string'],
     [{ convert: 1, writes: "x".repeat(33) }, '"writes" must be a format name of at most 32 characters'],
     [{ convert: 1, writes: "sol3m\nfake line" }, '"writes" must be a format name of at most 32 characters without control characters'],
+    [{ convert: 1, writes: "sol3m\u0085next" }, '"writes" must be a format name of at most 32 characters without control characters'],
+    [{ convert: 1, writes: "sol3m\u2028next" }, '"writes" must be a format name of at most 32 characters without control characters'],
     [{ convert: 1, writes: "x", sources: "**/*.glb" }, '"sources" must be a list of strings'],
     [{ convert: 1, writes: "x", sources: ["**/*.glb", 3] }, '"sources[1]" must be a non-empty string'],
     [{ convert: 1, writes: "x", settings: [""] }, '"settings[0]" must be a non-empty string'],
@@ -183,4 +202,70 @@ test("checkConvertOptions names the first unknown option", () => {
     'Unknown option "spreadPivot" (expected spreadPivots, maxBytes)',
   )
   expect(() => checkConvertOptions({ size: 128 }, [])).toThrow('Unknown option "size" (this tool takes none)')
+})
+
+test("checkConvertOptions and readObject quote an unknown key, its controls escaped", () => {
+  expect(() => checkConvertOptions({ "a\nforged": 1 }, ["b"])).toThrow('Unknown option "a\\nforged" (expected b)')
+  expect(() => toolDeclaration({ convert: 1, writes: "x", "k\u2028": 1 })).toThrow('unknown key "k\\u2028"')
+})
+
+test("show and cut quote any value on one line, cut short, and never throw", () => {
+  expect(show(Number.NaN)).toBe("NaN")
+  expect(show(Number.POSITIVE_INFINITY)).toBe("Infinity")
+  expect(show("a")).toBe('"a"')
+  expect(show(undefined)).toBe("undefined")
+  expect(show(1n)).toBe("1")
+  // C0, DEL, C1 (NEL) and the line separators, each escaped.
+  expect(cut("a\u001b[31m\u007f\u0085\u2028\u2029\n")).toBe("a\\u001b[31m\\u007f\\u0085\\u2028\\u2029\\n")
+  expect(cut("x".repeat(1000))).toBe(`${"x".repeat(200)}...`)
+  // Too deep for JSON and for String: a fixed phrase, not a throw.
+  let deep: unknown[] = []
+  let at = deep
+  for (let i = 0; i < 100000; i++) {
+    let next: unknown[] = []
+    at.push(next)
+    at = next
+  }
+  expect(typeof show(deep)).toBe("string")
+  let hostile = { toJSON() { throw new Error("no") }, toString() { throw new Error("no") } }
+  expect(show(hostile)).toBe("(a value that cannot be quoted)")
+})
+
+test("plural, isRecord and sha256Hex", async () => {
+  expect([plural(1, "frame"), plural(0, "frame"), plural(3, "frame")]).toEqual(["1 frame", "0 frames", "3 frames"])
+  expect([isRecord({}), isRecord([]), isRecord(null), isRecord("x")]).toEqual([true, false, false, false])
+  // The SHA-256 of "abc" (FIPS 180-2's first example), from a string and from bytes.
+  let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  expect(await sha256Hex("abc")).toBe(abc)
+  expect(await sha256Hex(new TextEncoder().encode("abc"))).toBe(abc)
+})
+
+test("the option readers take their kind, give the fallback for absent or null, and coerce nothing", () => {
+  let options = { on: true, n: 4, x: 1.5, mode: "pq", sh: 2, nothing: null }
+  expect(booleanOption(options, "on", false)).toBe(true)
+  expect(booleanOption(options, "gone", false)).toBe(false)
+  expect(booleanOption(options, "nothing", undefined)).toBe(undefined)
+  expect(positiveIntegerOption(options, "n", 1)).toBe(4)
+  expect(positiveIntegerOption(options, "nothing", 7)).toBe(7)
+  expect(finiteNumberOption(options, "x", 0)).toBe(1.5)
+  expect(choiceOption(options, "mode", ["pq", "u8"], "u8")).toBe("pq")
+  expect(choiceOption(options, "sh", [0, 1, 2, 3], 0)).toBe(2)
+  expect(choiceOption(options, "gone", [0, 1, 2, 3], 0)).toBe(0)
+  let cases: [() => unknown, string][] = [
+    [() => booleanOption({ on: "true" }, "on", false), 'Option "on" must be true or false, not "true"'],
+    [() => booleanOption({ on: 1 }, "on", false), 'Option "on" must be true or false, not 1'],
+    [() => positiveIntegerOption({ n: "2" }, "n", 1), 'Option "n" must be a positive integer, not "2"'],
+    [() => positiveIntegerOption({ n: 0 }, "n", 1), 'Option "n" must be a positive integer, not 0'],
+    [() => positiveIntegerOption({ n: 2.5 }, "n", 1), 'Option "n" must be a positive integer, not 2.5'],
+    [() => positiveIntegerOption({ n: 2 ** 60 }, "n", 1), `Option "n" must be a positive integer, not ${2 ** 60}`],
+    [() => finiteNumberOption({ x: Number.NaN }, "x", 0), 'Option "x" must be a finite number, not NaN'],
+    [() => finiteNumberOption({ x: "1" }, "x", 0), 'Option "x" must be a finite number, not "1"'],
+    [() => choiceOption({ sh: "2" }, "sh", [0, 1, 2, 3], 0), 'Option "sh" must be 0, 1, 2 or 3, not "2"'],
+    [() => choiceOption({ mode: "u16" }, "mode", ["pq", "u8"], "pq"), 'Option "mode" must be "pq" or "u8", not "u16"'],
+    [() => choiceOption({ mode: "x" }, "mode", ["only"], "only"), 'Option "mode" must be "only", not "x"'],
+  ]
+  for (let [read, message] of cases) {
+    expect(read).toThrow(TypeError)
+    expect(read).toThrow(message)
+  }
 })

@@ -25,11 +25,20 @@
 
 import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, extname } from "node:path"
-import { checkConvertOptions, convertRequest, convertRequestPath } from "@solidrt/core/convert"
-import type { ConvertResult } from "@solidrt/core/convert"
+import {
+  booleanOption,
+  checkConvertOptions,
+  convertRequest,
+  convertRequestPath,
+  cut,
+  plural,
+  positiveIntegerOption,
+  show,
+} from "@solidrt/core/convert"
+import type { ConvertRequest, ConvertResult } from "@solidrt/core/convert"
 import { starlingFrames, texturePackerFrames } from "../src/atlas-map.ts"
 import type { AtlasMapResult } from "../src/atlas-map.ts"
-import { cut, plural, show, stripSpacing } from "../src/show.ts"
+import { stripSpacing } from "../src/map-text.ts"
 
 // The largest map this tool reads, the default of --max-bytes and
 // `maxBytes`: a map is outside input. A map of 10000 frames is about
@@ -288,13 +297,20 @@ function convertMap(path: string, maxBytes: number, spreadPivots: boolean): Conv
 
 // What the tool prints on success: the counts, what the table has no
 // place for, a hint when the run rule would add pivots, and a note when it
-// was asked for on a JSON map, where it does nothing. `knob` is how the
-// running form spells that option.
-function report(name: string, converted: Converted, spreadPivots: boolean, knob: string): string[] {
+// was asked for on a JSON map, where it does nothing. `name` is what the
+// first line puts in front: the output a hand run wrote, or nothing in a
+// conversion, whose lines the asset stage puts the source's path in front
+// of. `knob` is how the running form spells that option.
+function report(
+  name: string | null,
+  converted: Converted,
+  spreadPivots: boolean,
+  knob: string,
+): string[] {
   let result = converted.result
   let count = Object.keys(result.frames).length
   let lines = [
-    `${name}: ${plural(count, "frame")}, ${result.trimmed} trimmed, ${result.anchors} with an anchor`,
+    `${name === null ? "" : `${name}: `}${plural(count, "frame")}, ${result.trimmed} trimmed, ${result.anchors} with an anchor`,
   ]
   if (result.dropped.length > 0) lines.push(`  Not in the record: ${result.dropped.join(", ")}`)
   if (spreadPivots && converted.json)
@@ -317,28 +333,30 @@ function usage(error?: string): never {
   process.exit(error ? 1 : 0)
 }
 
+// The converting form: one sentence on failure, which the asset stage
+// puts the source's path in front of; a request file that is not one is
+// named in front, as the other file it is.
 function convertForm(requestPath: string): void {
-  let file = requestPath
+  let request: ConvertRequest
   try {
-    let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
-    file = request.source
+    request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+  } catch (error) {
+    console.error(`${requestPath}: ${message(error)}`)
+    process.exit(1)
+  }
+  try {
     checkConvertOptions(request.options, ["spreadPivots", "maxBytes"])
-    let spread = request.options.spreadPivots ?? false
-    if (typeof spread !== "boolean")
-      throw new TypeError(`Option "spreadPivots" must be true or false, not ${show(spread)}`)
-    let maxBytes = request.options.maxBytes ?? MAX_MAP_BYTES
-    if (!(typeof maxBytes === "number" && Number.isSafeInteger(maxBytes) && maxBytes > 0)) {
-      throw new TypeError(`Option "maxBytes" must be a positive integer, not ${show(maxBytes)}`)
-    }
+    let spread = booleanOption(request.options, "spreadPivots", false)
+    let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_MAP_BYTES)
     // `source` is a path from the project root: the cwd is the project.
     let converted = convertMap(request.source, maxBytes, spread)
     writeFileSync(request.output, converted.table)
     let done: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(done))
-    for (let line of report(request.source, converted, spread, `the option "spreadPivots"`))
+    for (let line of report(null, converted, spread, `the option "spreadPivots"`))
       console.log(line)
   } catch (error) {
-    console.error(`${file}: ${message(error)}`)
+    console.error(message(error))
     process.exit(1)
   }
 }

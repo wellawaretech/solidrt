@@ -12,7 +12,7 @@
 import { expect, test } from "flux:test"
 import { file } from "flux:fs"
 import { join } from "flux:path"
-import { sha256 } from "../src/stage/names.ts"
+import { sha256Hex } from "@solidrt/core/convert"
 import { assetOf, BUNDLED, get, lineCount, lineIndex, save, sleep, SLOW_MS, stateOf, until, withServer } from "./dev-harness.ts"
 
 const UPPER = "./scripts/upper.ts"
@@ -73,8 +73,8 @@ test("a reload asked for while a save's rebuild holds pushes after it, and the l
     },
     async (server, project) => {
       await until(server, "first push", () => lineIndex(server, BUNDLED) >= 0)
-      let earlier = await sha256("BETA\n")
-      let newest = await sha256("BRAVO\n")
+      let earlier = await sha256Hex("BETA\n")
+      let newest = await sha256Hex("BRAVO\n")
       let pushes: (string | null)[] = []
       let socket = new WebSocket(`ws://127.0.0.1:${server.port}`)
       pushesOf(socket, "assets/b.txt", pushes)
@@ -131,8 +131,8 @@ test("a save while a reload converts pushes the earlier result at once, and the 
     },
     async (server, project) => {
       await until(server, "first push", () => lineIndex(server, BUNDLED) >= 0)
-      let earlier = await sha256("BETA\n")
-      let newest = await sha256("BRAVO\n")
+      let earlier = await sha256Hex("BETA\n")
+      let newest = await sha256Hex("BRAVO\n")
       let pushes: (string | null)[] = []
       let times: number[] = []
       let socket = new WebSocket(`ws://127.0.0.1:${server.port}`)
@@ -247,7 +247,7 @@ test("a source the background failed while a reload's loop ran keeps its own err
       expect((await reload).status).toBe(200)
       let kept = await assetOf(server, "assets/b.txt")
       expect(kept?.state).toBe("failed")
-      expect(kept?.error).toContain("upper: assets/b.txt fails on purpose")
+      expect(kept?.error).toContain("upper: fails on purpose")
       expect(kept?.error?.includes("the conversion loop ended")).toBe(false)
       expect(await get(server, "/assets/sub/c.rev")).toEqual({ status: 200, text: "world\n" })
     },

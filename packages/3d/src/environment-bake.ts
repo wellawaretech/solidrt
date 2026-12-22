@@ -37,14 +37,32 @@ const RUN_FLAG = 128
 // The RGBE exponent bias: a mantissa byte scales by 2^(e - 128) / 255.
 const RGBE_EXPONENT_BIAS = 128
 
+/** The most pixels decodeHdr decodes without `maxPixels`: a 16K
+ * panorama (16384 x 8192, the largest an HDRI library ships), 1.5 GiB of
+ * linear floats. The header is outside input, and a run-length file of a
+ * few kilobytes can claim gigapixels: the count is checked before the
+ * pixels are allocated. */
+export const HDR_MAX_PIXELS = 16384 * 8192
+
+/** What decodeHdr takes beside the bytes. */
+export type DecodeHdrOptions = {
+  /** The most pixels (width times height) the header may claim;
+   * HDR_MAX_PIXELS without it. */
+  maxPixels?: number
+}
+
 /**
  * Decode a Radiance .hdr (RGBE) file into linear rgb floats: the header
  * (`#?` signature, `FORMAT=32-bit_rle_rgbe`), the standard `-Y h +X w`
  * orientation, flat or new-style run-length scanlines - what every HDRI
  * source ships (Three's RGBELoader reads the same subset). Throws on a
- * truncated file, another orientation or the pre-1990 old-style RLE.
+ * truncated file, another orientation, the pre-1990 old-style RLE, or a
+ * header that claims more than `maxPixels` pixels (HDR_MAX_PIXELS), before
+ * it allocates them.
  */
-export function decodeHdr(bytes: Uint8Array): Panorama {
+export function decodeHdr(bytes: Uint8Array, options: DecodeHdrOptions = {}): Panorama {
+  let maxPixels = options.maxPixels ?? HDR_MAX_PIXELS
+  if (!Number.isSafeInteger(maxPixels) || maxPixels < 1) throw new RangeError("decodeHdr: maxPixels must be a positive integer, not " + String(maxPixels))
   let pos = 0
   let readLine = (): string => {
     let s = ""
@@ -70,8 +88,11 @@ export function decodeHdr(bytes: Uint8Array): Panorama {
   }
   let height = Number(res[1])
   let width = Number(res[3])
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
     throw new Error("decodeHdr: bad resolution " + res.join(" "))
+  }
+  if (width * height > maxPixels) {
+    throw new RangeError("decodeHdr: the panorama is " + width + "x" + height + ", over the limit of " + maxPixels + " pixels")
   }
   let data = new Float32Array(width * height * 3)
   let rgbe = new Uint8Array(width * 4)

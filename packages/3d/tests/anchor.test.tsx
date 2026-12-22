@@ -138,10 +138,23 @@ test("frustum culling keeps a sprite whose quad is in view while its position is
   expectBox(lit(scene), { x0: MID - PX_PER_UNIT / 2, y0: SIZE - 2 * PX_PER_UNIT, x1: MID + PX_PER_UNIT / 2, y1: SIZE })
 })
 
-test("the anchor is validated", async app => {
+test("the anchor is validated, and null is the center", async app => {
   await app.mount(() => <view />)
   expect(() => sprite({ anchorX: Number.NaN })).toThrow(/anchorX/)
   expect(() => sprite({ anchorY: Number.POSITIVE_INFINITY })).toThrow(/anchorY/)
+  expect(sprite({ anchorX: null, anchorY: null }).params.uAnchor).toEqual([0.5, 0.5])
+})
+
+test("a per-mesh uAnchor is checked finite, and a wrong one moves nothing", async app => {
+  let { scene, mesh } = await mounted(app, sprite({ color: [1, 1, 1], transparent: false }))
+  let centered = { x0: MID - PX_PER_UNIT / 2, y0: MID - PX_PER_UNIT / 2, x1: MID + PX_PER_UNIT / 2, y1: MID + PX_PER_UNIT / 2 }
+  for (let wrong of [[Number.NaN, 0], [0, Number.POSITIVE_INFINITY], [0.5], 0.5]) {
+    expect(() => setMeshParams(mesh, { uAnchor: wrong as [number, number] })).toThrow(/uAnchor must be \[x, y\] of finite numbers/)
+  }
+  await app.frame()
+  expectBox(lit(scene), centered)
+  // A finite point outside the quad is valid.
+  setMeshParams(mesh, { uAnchor: [2, -1] })
 })
 
 // Seen from the side, along +x: the camera at [SIDE_DEPTH, 0, 0] with a

@@ -15,14 +15,14 @@
 // conversion converts again once a file it may have read changes, and not
 // before; and a server whose test process is gone is ended by its reaper.
 import { expect, test } from "flux:test"
-import { dir, file } from "flux:fs"
+import { dir, file, rm } from "flux:fs"
 import { join } from "flux:path"
 import { pid } from "flux:process"
 import { command } from "flux:subprocess"
-import { sha256 } from "../src/stage/names.ts"
+import { sha256Hex } from "@solidrt/core/convert"
 import { CONVERT_ATTEMPTS } from "../src/stage/stage.ts"
 import { MAX_SETTLE_BATCHES, MAX_SETTLE_CONVERSIONS } from "../src/stage/rules.ts"
-import { DATA_DIR, editConfig, removeTree, withProject } from "./assets-harness.ts"
+import { DATA_DIR, editConfig, withProject } from "./assets-harness.ts"
 import { assetOf, BUNDLED, CHANGED, get, lineCount, lineIndex, save, serverPid, sleep, SLOW_MS, startServer, stateOf, stop, until, untilGone, withServer } from "./dev-harness.ts"
 
 /** How long the touching tool's source is watched after it settled: many
@@ -202,7 +202,7 @@ test("a prune a running conversion kept from it runs after a later push", async 
     async (server, project) => {
       await until(server, "first push", () => lineIndex(server, BUNDLED) >= 0)
       let cache = join(project, DATA_DIR, "assets")
-      let record = join(cache, "records", `${await sha256("assets/b.txt")}.json`)
+      let record = join(cache, "records", `${await sha256Hex("assets/b.txt")}.json`)
       expect(await file(record).exists()).toBe(true)
       // b.txt goes, so a prune deletes its record; a.txt converts, so the
       // push after it prunes.
@@ -251,7 +251,7 @@ test("a failed first conversion converts again once a file it may have read chan
       await until(server, "the fixed result", async () => (await get(server, "/assets/a.txt")).text === "ALPHA\nPIECE\n")
     } finally {
       await stop(server)
-      await removeTree(server.home)
+      await rm(server.home, { recursive: true, force: true })
     }
   })
 })
@@ -273,7 +273,7 @@ test("a server whose test process is gone is ended by its reaper", async () => {
     } finally {
       standIn.kill()
       await stop(server)
-      await removeTree(server.home)
+      await rm(server.home, { recursive: true, force: true })
     }
   })
 })

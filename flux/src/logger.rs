@@ -6,7 +6,7 @@ use rquickjs::{Coerced, Ctx, Exception, FromJs, JsLifetime, Object, Value};
 // The logging sink itself is engine-free and lives in forge; flux adds the
 // rquickjs glue: storing it in JS context userdata, fetching it via `ctx`, and
 // formatting JS exceptions for it.
-pub use forge::logger::{default_logger, LogLevel, Logger};
+pub use forge::logger::{default_logger, LogKind, LogLevel, Logger};
 
 /// Userdata wrapper so the engine-free `forge::logger::Logger` can be stored in
 /// the JS context. rquickjs userdata must impl `JsLifetime`, which forge's type

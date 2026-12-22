@@ -17,13 +17,13 @@
 // the next test's engine; withProject removes it after a test). stop()
 // ends the reaper with the server.
 
-import { file, glob } from "flux:fs"
+import { file, glob, rm } from "flux:fs"
 import { join } from "flux:path"
 import { alive, kill, pid as testPid } from "flux:process"
 import { command, type Child } from "flux:subprocess"
 import { listen } from "flux:net"
 import type { AssetsResponse } from "../src/types/assets"
-import { cliDir, editConfig, msLeft, removeTree, withProject } from "./assets-harness.ts"
+import { cliDir, editConfig, msLeft, withProject } from "./assets-harness.ts"
 
 /** How long the slow conversions of these tests take. */
 export const SLOW_MS = 2500
@@ -223,7 +223,7 @@ export async function withServer(
       await body(server, project)
     } finally {
       await stop(server)
-      await removeTree(server.home)
+      await rm(server.home, { recursive: true, force: true })
     }
   })
 }

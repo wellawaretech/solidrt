@@ -34,6 +34,8 @@
 // language is matchesGlob's (flux:path), which the caller passes in, as
 // it passes the scan (glob, flux:fs): this entry stays without a runtime.
 
+import { isRecord, show } from "./convert.ts"
+
 // The first twelve bytes of every KTX2 file.
 const KTX2_MAGIC = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]
 
@@ -145,10 +147,6 @@ export const DEFAULT_TEXTURE_SETTINGS: TextureSettings = frozen(
   [],
 )
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 // The fields a kind and an entry share, read into `into`. `key` names the
 // group in a message; `others` are the group's further fields, which the
 // caller reads.
@@ -157,13 +155,13 @@ function readFields(group: Record<string, unknown>, key: string, into: Partial<T
     if (given === null || others.includes(field)) continue
     let name = `${key}.${field}`
     if (field === "compress") {
-      if (typeof given !== "boolean") throw new Error(`${name}: ${JSON.stringify(given)} is not true or false`)
+      if (typeof given !== "boolean") throw new Error(`${name}: ${show(given)} is not true or false`)
       into.compress = given
     } else if (field === "codec") {
-      if (!CODECS.includes(given as TextureCodec)) throw new Error(`${name}: unknown codec ${JSON.stringify(given)} (expected "etc1s" or "uastc")`)
+      if (!CODECS.includes(given as TextureCodec)) throw new Error(`${name}: unknown codec ${show(given)} (expected "etc1s" or "uastc")`)
       into.codec = given as TextureCodec
     } else if (field === "quality") {
-      if (typeof given !== "number" || !(given >= 0 && given <= 1)) throw new Error(`${name}: ${JSON.stringify(given)} is not a number in 0..1`)
+      if (typeof given !== "number" || !(given >= 0 && given <= 1)) throw new Error(`${name}: ${show(given)} is not a number in 0..1`)
       into.quality = given
     } else {
       throw new Error(`${name}: unknown field (expected ${[...others, "compress", "codec", "quality"].join(", ")})`)
@@ -198,7 +196,7 @@ function readRule(given: unknown, key: string): TextureFileRule {
   for (let pattern of match as string[]) {
     let { file, name } = splitPattern(pattern)
     if (file === "" || name === "") {
-      throw new Error(`${key}.match: ${JSON.stringify(pattern)} must name a file before "${NAME_MARK}" and a texture after it`)
+      throw new Error(`${key}.match: ${show(pattern)} must name a file before "${NAME_MARK}" and a texture after it`)
     }
   }
   let rule: TextureFileRule = { match: match as string[] }
@@ -237,7 +235,7 @@ export function textureSettings(packageJson: unknown, run: { compress?: boolean 
 
   let app: Partial<TextureSetting> = {}
   if (given.compress !== undefined && given.compress !== null) {
-    if (typeof given.compress !== "boolean") throw new Error(`solidrt.textures.compress: ${JSON.stringify(given.compress)} is not true or false`)
+    if (typeof given.compress !== "boolean") throw new Error(`solidrt.textures.compress: ${show(given.compress)} is not true or false`)
     app.compress = given.compress
   }
   let compress = run.compress ?? app.compress ?? DEFAULT_COMPRESS

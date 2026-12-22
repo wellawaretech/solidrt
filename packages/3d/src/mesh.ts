@@ -335,6 +335,17 @@ export function createSprite(material: Material): Mesh {
   return mesh
 }
 
+// A sprite's per-mesh uAnchor: [x, y], each finite (any finite number is a
+// point of the quad or outside it). A non-finite one would place the quad
+// at NaN and make its index box NaN.
+function checkSpriteAnchor(anchor: ShaderParams[string]): void {
+  let pair = Array.isArray(anchor) || ArrayBuffer.isView(anchor) ? (anchor as ArrayLike<number>) : null
+  if (pair === null || pair.length !== 2 || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1])) {
+    let shown = pair === null ? String(anchor) : `[${Array.from(pair).join(", ")}]`
+    throw new Error(`setMeshParams: a sprite's uAnchor must be [x, y] of finite numbers, got ${shown}`)
+  }
+}
+
 // Resolve a sprite's anchor and clamp from its own params over its
 // material's (a sprite material carries both; another material neither:
 // centered, unclamped). The clamp is resolved only under a material that
@@ -1507,6 +1518,9 @@ function rebuildEntry(mesh: Mesh): void {
  * freely.
  */
 export function setMeshParams(mesh: Mesh, params: ShaderParams): void {
+  // A sprite's anchor places its quad and its index box, as sprite()'s
+  // anchorX/anchorY do: two finite numbers, checked before anything moves.
+  if (mesh._sprite !== null && params.uAnchor !== undefined) checkSpriteAnchor(params.uAnchor)
   if (mesh._params === null) mesh._params = {}
   Object.assign(mesh._params, params)
   if (mesh._sprite !== null && (params.uScreenPx !== undefined || params.uAnchor !== undefined)) {

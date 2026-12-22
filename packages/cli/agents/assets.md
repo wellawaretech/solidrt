@@ -69,6 +69,12 @@ convert it, and the app receives the runtime's format under that path.
   file it depends on, an explicit reload or `sol assets` converts it
   again. Raise a bound for a project whose conversions really chain that
   far (a generator that writes many sources in steps).
+- `maxFilesPerConversion` (default 4096, the same rule: a positive
+  integer, null or no key for the default) bounds each list of one
+  conversion's result: the files it read (`inputs`), the ones it consumed
+  and its cache files. A result that lists more fails the conversion,
+  naming the key. Raise it for a source that really reads more files (a
+  model of thousands of images).
 - `bun run sol assets` converts what is stale and prints one line per
   file that is not plain: its tool and format, and whether it was fresh,
   converted, consumed or failed. `--dev` for the dev profile, `--output

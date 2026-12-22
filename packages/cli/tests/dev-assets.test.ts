@@ -13,10 +13,10 @@
 // queue's in dev-rebuild.test.ts, and when a reload's turn plans again in
 // dev-reload-plan.test.ts.
 import { expect, test } from "flux:test"
-import { dir, file } from "flux:fs"
+import { dir, file, rm } from "flux:fs"
 import { join } from "flux:path"
 import { alive } from "flux:process"
-import { DATA_DIR, removeTree, withProject } from "./assets-harness.ts"
+import { DATA_DIR, withProject } from "./assets-harness.ts"
 import { BUNDLED, CHANGED, get, lineCount, lineIndex, NOT_FOUND, save, sleep, SLOW_MS, startServer, stateOf, stop, until, untilGone, withServer } from "./dev-harness.ts"
 
 /** How long the paused-name case gives the watch to see a change it then
@@ -112,7 +112,7 @@ test("a tool script fixed after a failed first conversion rebuilds", async () =>
       await until(server, "the fixed tool's result", async () => (await get(server, "/assets/sub/c.rev")).text === "string\n")
     } finally {
       await stop(server)
-      await removeTree(server.home)
+      await rm(server.home, { recursive: true, force: true })
     }
   })
 })
@@ -142,7 +142,7 @@ test("a pin that cannot be written warns, and reload-on-save stays on", async ()
       await until(server, "first push", () => lineIndex(server, BUNDLED) >= 0)
       // A file where the pins' folder goes: every pin write fails.
       let pins = join(project, DATA_DIR, "assets", "pins")
-      await removeTree(pins)
+      await rm(pins, { recursive: true, force: true })
       await file(pins).write("")
       await save(server, project, "assets/b.txt", "bravo\n")
       await until(server, "the new result", async () => (await get(server, "/assets/b.txt")).text === "BRAVO\n")
@@ -185,7 +185,7 @@ test("a rebuild that throws is a failed one, and reload-on-save stays on", async
       await dir(list).create()
       await save(server, project, "assets/plain.bin", "other bytes\n")
       await until(server, "the rebuild that threw", () => lineIndex(server, "[cli] Rebuild failed:") >= 0)
-      await removeTree(list)
+      await rm(list, { recursive: true, force: true })
       await save(server, project, "assets/b.txt", "bravo\n")
       await until(server, "the next result", async () => (await get(server, "/assets/b.txt")).text === "BRAVO\n")
     },

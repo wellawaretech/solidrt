@@ -79,6 +79,12 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: the consolidation (GUARDRAILS.md section 4 step 4) is
+  done in one pass on wave/asset-conversion, staged for the integrator:
+  the seven decisions (D1 to D7) and the audit's fixes (F1 to F7). The
+  done records carry a "Consolidation" paragraph each where it changes
+  what they say. The knob is named `maxFilesPerConversion`, as
+  proposed. Next: the maintainer's surface review.
 - 2026-12-22: the wave audit is done; the maintainer approved its seven
   recommendations (one quoting helper and option readers in
   @solidrt/core/convert; maxBytes is the source size in every tool, the

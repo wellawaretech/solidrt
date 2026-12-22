@@ -3,7 +3,8 @@
 // per-engine source (plugins/js_source.rs), built once per context by
 // console.rs over its deps: inspect, the value printer (inspect.js); emit,
 // the one native sink, `emit(level, text)` with the level "log", "debug",
-// "warn" or "error", which indents the text by the open groups; groups,
+// "warn" or "error", or "trace" (a trace: at "log", of the trace kind, which
+// a host may print apart), which indents the text by the open groups; groups,
 // `open()`, `close()` and `clear()` of those groups; counters, the counts
 // and timers by label (`count`, `countReset`, `time`, `timeElapsed`,
 // `timeEnd`, the elapsed ms or undefined), on the time origin's clock;
@@ -11,8 +12,8 @@
 // printed cells, with its header names (headers). The group, counter and
 // table rules are forge::console's; the text of a line stays here.
 //
-// Levels as Node gives them: `info`, `dir`, `table`, `count` and `timeLog`
-// log at "log", `trace` and `assert` at "error". Left out: colors (`%c` is
+// Levels as Node gives them: `info`, `trace`, `dir`, `table`, `count` and
+// `timeLog` log at "log", `assert` at "error". Left out: colors (`%c` is
 // read and ignored), `dirxml` as anything but `dir`, `clear` as anything but
 // the end of every group.
 export default ({ inspect, emit, groups, counters, table: box, headers }) => {
@@ -213,7 +214,7 @@ export default ({ inspect, emit, groups, counters, table: box, headers }) => {
         .split("\n")
         .filter((line) => line.trim() !== "" && !line.includes("flux:console"))
       let head = data.length === 0 ? "Trace" : `Trace: ${format(data)}`
-      print("error", [head, ...frames].join("\n"))
+      print("trace", [head, ...frames].join("\n"))
     },
     assert(condition, ...data) {
       if (condition) return

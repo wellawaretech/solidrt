@@ -6,19 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use flux::{FluxEngine, FluxEngineBuilder, LogLevel, ModuleCode, ProcessArgs, ProcessExit};
+use flux::{FluxEngine, FluxEngineBuilder, ModuleCode, ProcessArgs, ProcessExit};
 
-// "log" and "debug" on stdout, "warn" and "error" on stderr, as Node, Deno
-// and Bun print them: a script whose stdout is its result keeps its
-// diagnostics off it. Through ore::tty so a line breaks correctly while
-// the terminal is in raw mode (flux:tty setRawMode), where a bare "\n"
-// would not return the carriage.
-fn log_fn(level: LogLevel, msg: &str) {
-  match level {
-    LogLevel::Debug | LogLevel::Log => ore::tty::write_line(msg),
-    LogLevel::Warn | LogLevel::Error => ore::tty::write_error_line(msg),
-  }
-}
+#[path = "common/terminal_log.rs"]
+mod terminal_log;
+use terminal_log::terminal_log;
 
 // The builder of one engine. `exit` is whether the program may end the
 // process (`exit()` from flux:process): a plain run is the process, so yes;
@@ -30,7 +22,7 @@ fn log_fn(level: LogLevel, msg: &str) {
 // plain run; `None` for a test run, which resolves through the assets mount
 // (`--assets`) as the runtime does, since its cwd is the sandbox.
 fn engine_builder(base: Option<&Path>, argv: &[String], exit: bool) -> FluxEngineBuilder {
-  let builder = FluxEngine::builder().logger(log_fn).userdata(ProcessArgs(argv.to_vec()));
+  let builder = FluxEngine::builder().logger_with_kind(terminal_log).userdata(ProcessArgs(argv.to_vec()));
   let builder = match base {
     None => builder.isolate_resolver(flux::resolve_isolate_from_assets),
     Some(base) => {

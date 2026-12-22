@@ -337,7 +337,9 @@ docs/detached.md.
 
 A sprite pack ships its sheet with a packer's MAP: TexturePacker JSON
 (hash or array form, or the one sheet of the Phaser 3 form; Aseprite
-writes the same) or Starling/Sparrow XML. The map's text is UTF-8, or
+writes the same) or Starling/Sparrow XML (the tool reads XML with bun's
+own parser, `Bun.XML`: an XML map needs bun 1.4 or later, a JSON map any
+bun). The map's text is UTF-8, or
 UTF-16 by its byte order mark; an XML map is read in the encoding its
 declaration names (UTF-8, US-ASCII, UTF-16 or ISO-8859-1), any other is
 an error, and so are bytes the encoding does not allow. A Starling map
@@ -471,9 +473,10 @@ tile grid's chunk and slot math, tests/tiles.test.ts) and text-layout.ts
 (no GPU imports) BY DESIGN so they can be checked headless; keep them
 that way. atlas-map.ts (the packer maps to the frame table) is pure the
 same way and more: it is the build-time entry `@solidrt/2d/atlas-map`,
-which no runtime entry imports and which imports nothing but types and
-show.ts (how a message quotes the map's values, cut; shared with the
-tool, build-time only, exported from no entry);
+which no runtime entry imports and which imports nothing but types,
+map-text.ts (what counts as spacing in a map; shared with the tool,
+build-time only, exported from no entry) and @solidrt/core/convert (how
+a message quotes the map's values, cut);
 `sol tool 2d/atlas` (tools/atlas.ts, the package's one tool) runs it
 under bun, and tests/atlas-map.test.ts loads it on the bare flux binary.
 

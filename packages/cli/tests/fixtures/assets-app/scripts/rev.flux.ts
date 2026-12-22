@@ -42,7 +42,7 @@ if (typeof hold === "string") {
   while (Date.now() < end && (await file(hold).exists())) await new Promise<void>((resolve) => setTimeout(resolve, HOLD_POLL_MS))
 }
 if (text.trim() === "fail") {
-  console.error(`rev: ${request.source} fails on purpose`)
+  console.error("rev: fails on purpose")
   exit(1)
 }
 await file(request.output).write([...text.trimEnd()].reverse().join("") + "\n")

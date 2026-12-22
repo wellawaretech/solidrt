@@ -12,11 +12,12 @@
 
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { sha256Hex } from "@solidrt/core/convert"
 import { buildFluxScript, buildInputs } from "../lib/flux-script"
 import { fail } from "../lib/fail"
 import { hostOf, installedTools, isScriptPath } from "../tool/pick"
 import type { Host } from "../tool/pick"
-import { sha256, toolFileName } from "../stage/names"
+import { toolFileName } from "../stage/names"
 import type { PreparedTool } from "../types/assets"
 
 function names(dir: string): string[] {
@@ -65,7 +66,7 @@ export async function prepare(outDir: string, tools: string[]): Promise<Prepared
     let inputs = await bundle(source, host, temp, name)
     let code = await Bun.file(temp).bytes()
     renameSync(temp, script)
-    prepared.push({ name, host, script, sha256: await sha256(code), inputs: inputs.filter((input) => existsSync(input)).sort() })
+    prepared.push({ name, host, script, sha256: await sha256Hex(code), inputs: inputs.filter((input) => existsSync(input)).sort() })
   }
   return prepared
 }

@@ -75,7 +75,8 @@ fn exit_ends_the_process_with_the_code() {
 }
 
 // The binary prints "log" and "debug" on stdout, "warn" and "error" on
-// stderr (a trace and an uncaught error too), as Node, Deno and Bun do.
+// stderr, as Node, Deno and Bun do: a trace too, which every host files at
+// "log" (the binary goes by its kind), and an uncaught error.
 #[test]
 fn warnings_and_errors_print_on_stderr() {
   let out = run_flux(

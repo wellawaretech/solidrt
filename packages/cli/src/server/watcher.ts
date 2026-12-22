@@ -2,6 +2,7 @@ import { dir } from "flux:fs"
 import { state } from "./state"
 import { dirname } from "./mode"
 import { forgetReloadPlan, rebuildAndBroadcast, showBuildFailure } from "./rebuild"
+import { CONVERT_QUIET_MS } from "../stage/stage"
 
 // Reload-on-save. Not a directory watch: the watch set is the bundle's own
 // input list (BundleOutput.inputs: the app's modules, the dependency modules
@@ -30,7 +31,10 @@ import { forgetReloadPlan, rebuildAndBroadcast, showBuildFailure } from "./rebui
 // next push); the agent's reload is, and it waits for the stale assets
 // (rebuild.ts).
 
-const DEBOUNCE_MS = 100
+// How long a burst of changes is gathered before one rebuild: the stage's
+// quiet time (CONVERT_QUIET_MS), one time for both, so a burst of saves
+// is one rebuild and one conversion of its last bytes.
+const DEBOUNCE_MS = CONVERT_QUIET_MS
 const SOURCE_EXT = /\.(tsx?|jsx?)$/
 
 let offs: (() => void)[] = []

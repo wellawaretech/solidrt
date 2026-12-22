@@ -814,11 +814,11 @@ fn spawn_thread(
   // log line) are noise: the parent asked for silence.
   let parent_logger = config.logger.clone();
   let log_flag = kill.flag();
-  config.logger = Logger::new(Box::new(move |level, msg| {
+  config.logger = Logger::with_kind(move |level, kind, msg| {
     if !log_flag.load(Ordering::Relaxed) {
-      (parent_logger.0)(level, msg)
+      parent_logger.line(level, kind, msg)
     }
-  }));
+  });
   let error_link = link.clone();
   let error_flag = kill.flag();
   // The child inherits the parent's JS stack limit, so its thread is sized

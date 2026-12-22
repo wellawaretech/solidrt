@@ -241,7 +241,7 @@ function parseProjectConfig(raw: unknown, dir: string): ProjectConfig {
   // What is in the group is the asset stage's to check (assetConfig in
   // src/stage/rules.ts), which every flow runs.
   if ("assets" in config && (typeof config.assets !== "object" || Array.isArray(config.assets))) {
-    fail('"solidrt": "assets" must be an object { files, maxConversions, maxBatches }: the rules go in "files"')
+    fail('"solidrt": "assets" must be an object { files, maxConversions, maxBatches, maxFilesPerConversion }: the rules go in "files"')
   }
   if ("windowSize" in config) {
     let error = checkWindowSize(config.windowSize)

@@ -841,3 +841,11 @@ Desktop only (the lane's table). Release builds for every timing.
   6.37 to 6.61, 7.60 to 7.64, 5.73 to 5.76. The cost before this item
   was the walk over every mesh of the scene on each pick; a floored
   sprite still costs a quad test on every pick.
+
+### Consolidation (2026-12-22, the wave audit)
+
+The 3d sprite's anchor takes `number | null` as core and 2d do (null is
+the center, 0.5), and a per-mesh `params: { uAnchor: [x, y] }` on a
+sprite is checked as `sprite()` checks its anchor: two finite numbers,
+else `setMeshParams` throws before anything moves
+(`tests/anchor.test.tsx`).

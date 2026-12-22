@@ -4,6 +4,11 @@
 // src/assets/prepare.ts) hands it back. Type-only, shared by the bun side
 // and the flux side (see bundle.d.ts on this folder).
 
+import type { ConvertRequest } from "@solidrt/core/convert"
+
+/** Which flows a conversion is for: the tool contract's `profile`. */
+export type Profile = ConvertRequest["profile"]
+
 /** One file of the built assets tree: its path in the app, the file that
  * holds its bytes (the source, or the converted file in the stage's cache)
  * and that file's hash and size, the manifest's entry. */

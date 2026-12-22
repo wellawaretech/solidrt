@@ -852,3 +852,15 @@ checks the first CI run on Windows (the spawn of `bun` by name).
   (JSON.parse cuts its own). The mapping module and the tool quote every
   outside value through one cut, `packages/2d/src/show.ts`, a build-time
   module of the package that no entry exports.
+
+### Consolidation (2026-12-22, the wave audit)
+
+The quoting helper is one, in `@solidrt/core/convert` (`show`, `cut`,
+`plural`, `isRecord`), built from `packages/2d/src/show.ts`, which is
+gone; `stripSpacing` stays in 2d as `src/map-text.ts`, and the bundle
+guard looks for that module. The tool reads its options with the
+contract's readers (`booleanOption`, `positiveIntegerOption`). Its
+converting form prints no source in front of a failure or of its
+report (the stage puts the source's path there); a request file that is
+not one is named, as the other file it is. An XML map needs bun 1.4 or
+later (2d AGENTS.md, docs/guides/assets.md).

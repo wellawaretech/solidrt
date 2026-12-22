@@ -4,22 +4,22 @@
 // `sol tool` as a user runs them. The stripping itself is
 // glsl-comments.test.ts's.
 import { expect, test } from "flux:test"
-import { dir, file, realpath } from "flux:fs"
+import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
 import { convertResult, toolDeclaration } from "@solidrt/core/convert"
 import { stripGlslComments } from "../src/bundle/glsl-comments.ts"
-import { cliDir, removeTree, sol } from "./assets-harness.ts"
+import { cliDir, sol } from "./assets-harness.ts"
 
 const SHADER = "void main() { // the entry\n  gl_FragColor = vec4(1.0); /* white */\n}\n"
 
 async function withFolder(name: string, body: (folder: string) => Promise<void>) {
   let folder = join(await realpath("."), name)
-  await removeTree(folder)
+  await rm(folder, { recursive: true, force: true })
   await dir(join(folder, "assets")).create()
   try {
     await body(folder)
   } finally {
-    await removeTree(folder)
+    await rm(folder, { recursive: true, force: true })
   }
 }
 
@@ -47,6 +47,34 @@ test("the converting form writes the shader without comments and reads nothing e
     let wrong = await sol(project, ["tool", "cli/strip-glsl", "--convert", request])
     expect(wrong.code).toBe(1)
     expect(wrong.stderr).toContain('Unknown option "keep"')
+  })
+})
+
+test("the converting form bounds the source by maxBytes, read as a positive integer only", async () => {
+  await withFolder("strip-bound", async (project) => {
+    await file(join(project, "assets", "a.frag")).write(SHADER)
+    let request = join(project, "request.json")
+    let output = join(project, "out.frag")
+    let result = join(project, "result.json")
+    let cache = join(project, "cache")
+    await dir(cache).create()
+    let run = async (options: Record<string, unknown>) => {
+      await file(request).write(JSON.stringify({ version: 1, project, source: "assets/a.frag", output, result, options, cache, profile: "production" }))
+      return sol(project, ["tool", "cli/strip-glsl", "--convert", request])
+    }
+    let over = await run({ maxBytes: SHADER.length - 1 })
+    expect(over.code).toBe(1)
+    // One sentence, without the source's path: the stage puts it in front.
+    expect(over.stderr).toBe(`The source is ${SHADER.length} bytes, over the limit of ${SHADER.length - 1}\n`)
+    let text = await run({ maxBytes: String(SHADER.length) })
+    expect(text.code).toBe(1)
+    expect(text.stderr).toBe(`Option "maxBytes" must be a positive integer, not "${SHADER.length}"\n`)
+    expect((await run({ maxBytes: SHADER.length })).code).toBe(0)
+    // A missing request path is one sentence and the usage, not a stack.
+    let bare = await sol(project, ["tool", "cli/strip-glsl", "--convert"])
+    expect(bare.code).toBe(1)
+    expect(bare.stderr.startsWith("--convert needs the path of a request file after it\nUsage: ")).toBe(true)
+    expect(bare.stderr.includes("    at ")).toBe(false)
   })
 })
 

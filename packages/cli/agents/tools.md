@@ -93,13 +93,33 @@ The process protocol:
   below `cache`.
 - Check the options with `checkConvertOptions(request.options, [<the
   keys the tool takes>])`: an unknown key fails the conversion and names
-  the key. The values are the tool's to check.
+  the key. Read each value with an option reader of the same entry:
+  `booleanOption`, `positiveIntegerOption`, `finiteNumberOption` or
+  `choiceOption(options, key, choices, fallback)`. Each gives the
+  fallback for an absent or null option and throws `Option "<key>" must
+  be ..., not <value>` for anything else; none coerces, so `"sh": "2"`
+  and `"maxBytes": "64"` fail. Never `Number(..)` an option.
+- Bound the source: read it only when it is a regular file of at most
+  `maxBytes`, checked with a stat before the read and again on the bytes
+  read (the file can grow between). `maxBytes` is an option of every
+  tool, with a named default of the tool (`MAX_SOURCE_BYTES`), and the
+  hand-run form takes it as `--max-bytes`. A tool that reads more files
+  bounds each the same way; a bound on what the source expands to (an
+  inflated stream, the pixels a header claims) is an option of its own
+  (`maxInflatedBytes`, `maxPixels`), checked before the allocation.
 - Success is exit code 0 with `output` and `result` written. Write nothing
   else outside `cache`. Any other exit code is a failure: print one
-  sentence that names the file and what is wrong, not a stack, with
-  `console.error`, as the last thing before the exit. stdout is
-  progress. The message is the tool's stderr, where `console.error` and
-  `console.warn` print under bun and under flux alike.
+  sentence that says what is wrong, not a stack, with `console.error`, as
+  the last thing before the exit. Do not name the source: the stage puts
+  its path in front of the message (and of each progress line). Name a
+  file only when it is another one, an input the fault is in
+  (`assets/tri.bin is ... bytes, over the limit of ...`). The hand-run
+  form names its input in front itself. Quote any outside value in a
+  message with `show` (a value) or `cut` (text) of the same entry: cut
+  short, its control characters escaped, so one bad name cannot flood the
+  log or forge a line. stdout is progress. The message is the tool's
+  stderr, where `console.error` and `console.warn` print under bun and
+  under flux alike.
 - Start no process that outlives the tool. The caller kills the tool at
   its bound, not a process it started, and such a process keeps running.
 - The result (`ConvertResult`, checked by `convertResult`) has three
@@ -127,42 +147,58 @@ A bun tool with both forms:
 /// <reference types="@solidrt/cli/tool-env" />
 
 import { readFileSync, statSync, writeFileSync } from "node:fs"
-import { checkConvertOptions, convertRequest, convertRequestPath } from "@solidrt/core/convert"
+import { checkConvertOptions, convertRequest, convertRequestPath, finiteNumberOption, positiveIntegerOption } from "@solidrt/core/convert"
 import type { ConvertResult } from "@solidrt/core/convert"
 import { convertThing } from "../src/thing.ts"
 
-// The largest source this tool reads: a source is outside input.
+// The largest source this tool reads, the default of `maxBytes`: a source
+// is outside input.
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024
 
-let requestPath = convertRequestPath(process.argv)
-if (requestPath !== undefined) {
-  try {
+// The source's bytes: a regular file of at most `maxBytes`, its size
+// checked before the read and again after it.
+function readSource(path: string, maxBytes: number): Uint8Array {
+  let stat = statSync(path)
+  if (!stat.isFile()) throw new Error("The source is not a regular file")
+  if (stat.size > maxBytes) throw new RangeError(`The source is ${stat.size} bytes, over the limit of ${maxBytes}`)
+  let bytes = new Uint8Array(readFileSync(path))
+  if (bytes.length > maxBytes) throw new RangeError(`The source is ${bytes.length} bytes, over the limit of ${maxBytes}`)
+  return bytes
+}
+
+try {
+  let requestPath = convertRequestPath(process.argv)
+  if (requestPath !== undefined) {
     let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
-    checkConvertOptions(request.options, ["scale"])
-    let scale = request.options.scale ?? 1
-    if (typeof scale !== "number") throw new TypeError(`Option "scale" must be a number`)
+    checkConvertOptions(request.options, ["scale", "maxBytes"])
+    let scale = finiteNumberOption(request.options, "scale", 1)
+    let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_SOURCE_BYTES)
     // `source` is a path from the project root, so this read relies on the
     // cwd being `request.project`, as the protocol says it is.
-    let size = statSync(request.source).size
-    if (size > MAX_SOURCE_BYTES) throw new RangeError(`${request.source} is ${size} bytes, over the limit of ${MAX_SOURCE_BYTES}`)
-    writeFileSync(request.output, convertThing(readFileSync(request.source), scale))
+    writeFileSync(request.output, convertThing(readSource(request.source, maxBytes), scale))
     let result: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(result))
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
-    process.exit(1)
+  } else {
+    // The hand-run form: parse process.argv (`--max-bytes` among the
+    // flags), call convertThing, write -o, and put the input's path in
+    // front of a failure's message.
   }
-} else {
-  // The hand-run form: parse process.argv, call convertThing, write -o.
+} catch (error) {
+  // One sentence; the stage puts the source's path in front.
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
 }
 ```
 
-A flux tool is the same with `flux:fs` (`file(path).bytes()`,
-`file(path).write(..)`) and `argv` and `exit` of `flux:process`.
+A flux tool is the same with `flux:fs` (`file(path).stat()` for the
+bound, `file(path).bytes()`, `file(path).write(..)`) and `argv` and
+`exit` of `flux:process`.
 
 Test the converting form as a user would meet it: write a request file
 into a temporary directory, run the tool on it with `flux:subprocess`,
-and read the output and the result. Remove the directory on every outcome.
+and read the output and the result. Remove the directory on every outcome
+with `rm(dir, { recursive: true, force: true })` of `flux:fs`, in a
+`finally`.
 
 ## How the asset stage runs a tool
 

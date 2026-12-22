@@ -583,6 +583,64 @@ pub async fn remove(path: &str) -> Result<(), String> {
   }
 }
 
+/// What `rm` does beyond removing one file: Node's `fs.rm` options.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RmOptions {
+  /// A directory is removed with everything below it; without, a directory
+  /// is an error.
+  pub recursive: bool,
+  /// A missing path is not an error.
+  pub force: bool,
+}
+
+/// Remove a file, a symlink (the link itself, never what it points to) or,
+/// with `recursive`, a directory and everything below it: Node's `fs.rm`.
+/// A missing path is an error unless `force`; a directory without
+/// `recursive` is an error and stays. The tree is removed by std's
+/// `remove_dir_all`, which follows no symlink below the root either and
+/// does not race a link swapped in during the walk; a file below that
+/// cannot be removed ends it with an error, never a retry, and leaves the
+/// rest. A content document is removed by its provider.
+pub async fn rm(path: &str, options: RmOptions) -> Result<(), String> {
+  if is_content_uri(path) {
+    let path = path.to_string();
+    return with_content(move || {
+      if !options.recursive && content::stat(&path)?.file_type == "directory" {
+        return Err(format!("rm {path}: a directory (pass recursive: true to remove it)"));
+      }
+      content::remove(&path)
+    })
+    .await;
+  }
+  check_writable(path, "rm")?;
+  let target = PathBuf::from(path);
+  let removed = tokio::task::spawn_blocking(move || -> Result<(), std::io::Error> {
+    let kind = std::fs::symlink_metadata(&target)?.file_type();
+    if kind.is_symlink() {
+      // remove_dir_all removes a link itself, a link to a directory too
+      // (which remove_file refuses on Windows).
+      std::fs::remove_dir_all(&target)
+    } else if kind.is_dir() {
+      if !options.recursive {
+        return Err(std::io::Error::new(
+          std::io::ErrorKind::IsADirectory,
+          "a directory (pass recursive: true to remove it)",
+        ));
+      }
+      std::fs::remove_dir_all(&target)
+    } else {
+      std::fs::remove_file(&target)
+    }
+  })
+  .await
+  .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+  match removed {
+    Ok(()) => Ok(()),
+    Err(e) if options.force && e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+    Err(e) => Err(format!("rm {path}: {e}")),
+  }
+}
+
 /// Move a file or directory from `from` to `to`. The OS rename: an existing
 /// target is replaced (a read-only file too, on every platform:
 /// `ore::file_replace`), a missing source is an error (nothing moved), and

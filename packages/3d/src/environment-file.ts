@@ -63,7 +63,7 @@ export function decodeEnvironment(bytes: Uint8Array): { size: number; levels: Cu
   let view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (view.getUint32(0, true) !== MAGIC) throw new Error("decodeEnvironment: not an environment file (bad magic)")
   let version = view.getUint32(4, true)
-  if (version !== VERSION) throw new Error("decodeEnvironment: version " + version + ", expected " + VERSION + " - re-bake with sol tool 3d/environment")
+  if (version !== VERSION) throw new Error("decodeEnvironment: version " + version + ", expected " + VERSION + " - convert it again with sol tool 3d/environment")
   let size = view.getUint32(8, true)
   let count = view.getUint32(12, true)
   if (size < 1 || count !== mipLevels(size)) throw new Error("decodeEnvironment: a " + size + " chain has " + mipLevels(size) + " levels, file says " + count)

@@ -74,8 +74,11 @@ for the diffuse) and every `phong({ reflectivity })` material mirrors,
 typically the skybox's own cube turned with it. The cube to use is a
 BAKED one: `bun run sol tool 3d/environment sky.hdr -o assets/sky.sol3e`
 (or `assets/sky.hdr` named as it is: the asset stage runs the same tool
-on every `.hdr` under `assets/`, with the option `size`, and the app
-loads the result under that path; the CLI's agents/assets.md)
+on every `.hdr` under `assets/`, with the options `size`, `maxBytes`
+and `maxPixels`, and the app loads the result under that path; the
+CLI's agents/assets.md; the source is read only when it is a regular
+file of at most `--max-bytes`, 1 GiB by default, and decoded only when
+its header claims at most `--max-pixels`, a 16K panorama by default)
 turns an equirectangular Radiance .hdr (Poly Haven's are CC0) into the
 six faces plus the GGX-prefiltered mip chain in linear float, and
 `await loadEnvironment("assets/sky.sol3e")` uploads it as an explicit
@@ -159,7 +162,7 @@ meshes as the last frame's flush placed them, so call it when the
 surroundings moved (every frame for a moving scene, once for a still
 one), then the PREFILTER: the faces convolved on the GPU into a second,
 `mipmap: true` cube target level by level (`renderTarget(chain, face,
-level)`, one small pass each - 48 at 128 - the bake tool's GGX
+level)`, one small pass each - 48 at 128 - the conversion tool's GGX
 importance sampling as a fragment, `createPrefilter` in environment.ts,
 with the same roughness-to-level rule as a .sol3e chain), so `standard`
 blurs a probe by roughness exactly like a baked environment; `prefilter:
@@ -219,10 +222,12 @@ centers +X, a quarter turn away. Leave the source texture's wrap at
 clamp (`repeat` also wraps vertically and bleeds the poles). An HDR
 panorama uploaded as rgba16f converts into a half-float cube (sharp:
 a skybox, or `mipmap: true` for the box chain); its PREFILTERED form is
-the bake tool above, whose CPU pipeline (`src/environment-bake.ts`:
-decodeHdr, panoramaToCube, prefilterCube; the .sol3e encode/decode in
-`src/environment-file.ts`) is pure TypeScript and bun-tested - there is
-no runtime .hdr decoder.
+the conversion tool above, whose CPU pipeline is the build-time entry
+`@solidrt/3d/environment` (`src/environment-data.ts`: decodeHdr with its
+`maxPixels` bound, panoramaToCube, prefilterCube from
+`src/environment-bake.ts`; the .sol3e encode/decode from
+`src/environment-file.ts`), pure TypeScript and tested on the bare flux
+binary - there is no runtime .hdr decoder.
 
 ## Fog
 
@@ -271,7 +276,7 @@ clip. `examples/fog.tsx` cycles the forms over a valley;
 - A generated cube chain (`mipmap: true` from six faces) is a box
   filter, not the GGX convolution the roughness-to-level rule assumes:
   rough reflections read too sharp and the diffuse `envIrradiance` is a
-  4x4 average. Bake with `sol tool 3d/environment` for anything
+  4x4 average. Convert with `sol tool 3d/environment` for anything
   photographed; the JS sky gradients in the examples get away with it.
 - The background covers the whole target with depth off, drawn first: it
   REPLACES the clearColor visually (the clear still runs; you just never

@@ -6,6 +6,7 @@ import { armWatcher, queueRebuild } from "./watcher"
 import type { BundleOutput } from "../types/bundle"
 import type { BuiltAsset, PlannedAsset } from "../types/assets"
 import { builtAssets, type Settled } from "../stage/stage"
+import { MS_PER_SECOND } from "../lib/time"
 
 // The single rebuild-and-push path: the initial bundle at start, every
 // MCP reload and every reload-on-save go through here, one at a time, in
@@ -62,8 +63,6 @@ export const CONVERT_PROGRESS_INTERVAL_MS = 5000
  * bundle (or its push), so the shutdown does not wait for a bundle per
  * queued reload. */
 export const SHUT_DOWN = "The server is shutting down"
-
-const MS_PER_SECOND = 1000
 
 // Build the reload message for the client protocol. `manifest` is the
 // bundle's version manifest JSON string; when present, clients install the

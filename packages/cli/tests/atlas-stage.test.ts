@@ -11,12 +11,8 @@
 import { expect, test } from "flux:test"
 import { dir, file } from "flux:fs"
 import { join } from "flux:path"
-import { assets, cliDir, DATA_DIR, editConfig, sol, textOf, withProject } from "./assets-harness.ts"
+import { appTestPassed, assets, cliDir, DATA_DIR, editConfig, sol, textOf, withProject } from "./assets-harness.ts"
 import { BUNDLED, get, lineIndex, until, withServer } from "./dev-harness.ts"
-
-// What `sol test` prints when this machine has no dev client to run an app
-// test on (lib/util.ts, requireBinary), as in asset-flows.test.ts.
-const NO_CLIENT = "Could not find solidrt-go binary"
 
 const XML_MAP = "assets/hero.xml"
 const JSON_MAP = "assets/hero.json"
@@ -83,8 +79,6 @@ test("an app test reads the converted map and draws through namedFrames", async 
     // The app's stage (named after the test file) is written before the
     // client is looked for.
     expect(await file(join(project, DATA_DIR, "test", "atlas", XML_MAP)).text()).toBe(await fixture("hero.frames.json"))
-    let output = `${run.stdout}${run.stderr}`
-    if (output.includes(NO_CLIENT)) return
-    if (run.code !== 0 || !output.includes("1 passed")) throw new Error(`The app test failed:\n${output}`)
+    appTestPassed(run)
   })
 })

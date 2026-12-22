@@ -7,7 +7,7 @@ import { fail } from "./fail"
 import { requireBinary } from "./util"
 import { signalExitCode, STOP_SIGNALS, type StopSignal } from "./signals"
 import { CACHE_DIR, pinFileName, PINS_DIR } from "../stage/names"
-import type { AssetsOutput, BuiltAsset } from "../types/assets"
+import type { AssetsOutput, BuiltAsset, Profile } from "../types/assets"
 
 // The asset stage for the bun commands: the project's assets/ as the app
 // receives them, converted where a tool is bound (src/stage/, a flux
@@ -15,8 +15,6 @@ import type { AssetsOutput, BuiltAsset } from "../types/assets"
 // flows read its JSON). A published CLI ships the script prebuilt as
 // dist/stage.js (the Makefile target, run at release time); a checkout
 // builds it per run, as it does the dev server.
-
-export type Profile = "dev" | "production"
 
 // How long the stage gets to stop its tools after a signal (stage/main.ts
 // kills them and exits) before it is killed itself.

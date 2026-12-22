@@ -11,7 +11,7 @@
 import { expect, test } from "flux:test"
 import { file } from "flux:fs"
 import { join } from "flux:path"
-import { sha256 } from "../src/stage/names.ts"
+import { sha256Hex } from "@solidrt/core/convert"
 import { PRUNE_GRACE_MS } from "../src/stage/cache.ts"
 import { age, DATA_DIR, sol } from "./assets-harness.ts"
 import { BUNDLED, get, lineCount, lineIndex, NOT_FOUND, save, stateOf, until, withServer } from "./dev-harness.ts"
@@ -23,7 +23,7 @@ const FLAG = "fail.flag"
 /** The object file a source's record names. */
 async function objectOf(project: string, path: string): Promise<string> {
   let cache = join(project, DATA_DIR, "assets")
-  let record = await file(join(cache, "records", `${await sha256(path)}.json`)).json()
+  let record = await file(join(cache, "records", `${await sha256Hex(path)}.json`)).json()
   return join(cache, "objects", record.output)
 }
 

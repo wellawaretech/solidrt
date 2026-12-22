@@ -29,19 +29,20 @@
 // pin its tree while it runs; a SIGTERM to `sol assets` ends its stage and
 // its tool.
 import { expect, test } from "flux:test"
-import { dir, file, realpath } from "flux:fs"
+import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
 import { alive, execPath, kill, pid, platform } from "flux:process"
 import { command } from "flux:subprocess"
+import { sha256Hex } from "@solidrt/core/convert"
 import { stripGlslComments } from "../src/bundle/glsl-comments.ts"
 import { cacheLayout, filesBelow, hashFile, prune, PRUNE_GRACE_MS } from "../src/stage/cache.ts"
 import { lineSplitter, MAX_LINE_LENGTH } from "../src/stage/process.ts"
-import { sha256, toolFileName } from "../src/stage/names.ts"
+import { toolFileName } from "../src/stage/names.ts"
 import { signalExitCode } from "../src/lib/signals.ts"
 import { CONVERT_ATTEMPTS, CONVERT_QUIET_MS } from "../src/stage/stage.ts"
 import { MAX_SETTLE_BATCHES, MAX_SETTLE_CONVERSIONS } from "../src/stage/rules.ts"
 import type { AssetsOutput } from "../src/types/assets"
-import { age, assets, cliDir, editConfig, lineOf, msLeft, removeTree, sol, startSol, textOf, withProject } from "./assets-harness.ts"
+import { age, assets, cliDir, editConfig, lineOf, msLeft, sol, startSol, textOf, withProject } from "./assets-harness.ts"
 
 const UPPER = "./scripts/upper.ts"
 // The bound of the timeout case, and how long its tool waits: far past it.
@@ -294,7 +295,7 @@ test("a failing tool fails the command with its message, and a slow one is stopp
     let failed = await sol(project, ["assets", "--json"])
     expect(failed.code).toBe(1)
     expect(failed.stdout).toBe("")
-    expect(failed.stderr).toContain("assets/b.txt: ./scripts/upper.ts: upper: assets/b.txt fails on purpose")
+    expect(failed.stderr).toContain("assets/b.txt: ./scripts/upper.ts: upper: fails on purpose\n")
     await editConfig(project, (solidrt) => {
       solidrt.assets.files[solidrt.assets.files.length - 1] = { match: "assets/b.txt", tool: UPPER, options: { waitMs: LONG_WAIT_MS }, timeoutMs: SHORT_TIMEOUT_MS }
     })
@@ -312,7 +313,7 @@ test("a failing flux tool's message is its stderr, where flux prints console.err
     let failed = await sol(project, ["assets", "--json"])
     expect(failed.code).toBe(1)
     expect(failed.stdout).toBe("")
-    expect(failed.stderr).toContain("assets/sub/c.rev: ./scripts/rev.flux.ts: rev: assets/sub/c.rev fails on purpose\n")
+    expect(failed.stderr).toContain("assets/sub/c.rev: ./scripts/rev.flux.ts: rev: fails on purpose\n")
     expect(failed.stderr).not.toContain("printed no message")
   })
 })
@@ -379,10 +380,10 @@ test("a wrong rule fails before any tool runs, naming what is wrong", async () =
     })
     let list = await sol(project, ["assets"])
     expect(list.code).toBe(1)
-    expect(list.stderr).toContain('"solidrt.assets" must be an object { files, maxConversions, maxBatches }: the rules go in "files"')
+    expect(list.stderr).toContain('"solidrt.assets" must be an object { files, maxConversions, maxBatches, maxFilesPerConversion }: the rules go in "files"')
     let pack = await sol(project, ["pack", "--folder", "-o", join(project, "out")])
     expect(pack.code).toBe(1)
-    expect(pack.stderr).toContain('"solidrt": "assets" must be an object { files, maxConversions, maxBatches }: the rules go in "files"')
+    expect(pack.stderr).toContain('"solidrt": "assets" must be an object { files, maxConversions, maxBatches, maxFilesPerConversion }: the rules go in "files"')
   })
 })
 
@@ -408,7 +409,7 @@ test("after a conversion the prune keeps the listed cache files and what is youn
 
 test("the prune skips while a live process converts, and removes what nothing names once past its grace", async () => {
   let root = join(await realpath("."), "prune-unit")
-  await removeTree(root)
+  await rm(root, { recursive: true, force: true })
   try {
     let layout = cacheLayout(root)
     let orphan = join(layout.objects, "0".repeat(64))
@@ -443,7 +444,7 @@ test("the prune skips while a live process converts, and removes what nothing na
     expect(await file(orphan).exists()).toBe(false)
     expect(await file(unlisted).exists()).toBe(false)
   } finally {
-    await removeTree(root)
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -495,7 +496,7 @@ test("a tool's output splits into lines, and a line past the bound is cut, not h
 
 test("a file that is there and cannot be read is not one that is gone", async () => {
   let root = join(await realpath("."), "unreadable")
-  await removeTree(root)
+  await rm(root, { recursive: true, force: true })
   try {
     await dir(join(root, "folder")).create()
     expect(await hashFile(join(root, "none"))).toBe(null)
@@ -505,7 +506,7 @@ test("a file that is there and cannot be read is not one that is gone", async ()
     )
     expect(error).toContain("folder: it is a directory, not a file")
   } finally {
-    await removeTree(root)
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -633,6 +634,26 @@ test("an input a tool reports that cannot be read fails the conversion, naming i
   })
 })
 
+test("solidrt.assets.maxFilesPerConversion bounds each list of a result, and a raised bound converts", async () => {
+  await withProject("files-bound", async (project) => {
+    // assets/a.txt reads assets/part.inc and reports one more input: two
+    // inputs, one over a bound of 1.
+    await editConfig(project, (solidrt) => {
+      solidrt.assets.files[1].options.report = ["assets/plain.bin"]
+      solidrt.assets.maxFilesPerConversion = 1
+    })
+    let over = await sol(project, ["assets"])
+    expect(over.code).toBe(1)
+    expect(over.stderr).toContain(`assets/a.txt: ./scripts/upper.ts: The result's "inputs" lists 2 files, over the limit of 1 (solidrt.assets.maxFilesPerConversion)`)
+    await editConfig(project, (solidrt) => {
+      solidrt.assets.maxFilesPerConversion = 2
+    })
+    let raised = await assets(project)
+    expect(raised.runs).toContain("assets/a.txt")
+    expect(await textOf(raised.built, "assets/a.txt")).toBe("ALPHA\nPART\n")
+  })
+})
+
 test("a successful tool's stderr shows in the listing, each line after its source", async () => {
   await withProject("warn", async (project) => {
     await editConfig(project, (solidrt) => {
@@ -677,12 +698,12 @@ test("sources that fail hash the other files once per batch, not once each", asy
 
 test("the prune leaves another process's atomic writes alone", async () => {
   let root = join(await realpath("."), "prune-temporaries")
-  await removeTree(root)
+  await rm(root, { recursive: true, force: true })
   try {
     let layout = cacheLayout(root)
     for (let folder of [layout.records, layout.pins]) await dir(folder).create()
     // What flux:fs writes before its rename: `.<name>.<pid>.<n>.tmp`.
-    let record = join(layout.records, `.${await sha256("assets/x.txt")}.json.${pid}.1.tmp`)
+    let record = join(layout.records, `.${await sha256Hex("assets/x.txt")}.json.${pid}.1.tmp`)
     let pin = join(layout.pins, `.${pid}.json.${pid}.2.tmp`)
     await file(record).write("{")
     await file(pin).write("{")
@@ -690,7 +711,7 @@ test("the prune leaves another process's atomic writes alone", async () => {
     expect(await file(record).exists()).toBe(true)
     expect(await file(pin).exists()).toBe(true)
   } finally {
-    await removeTree(root)
+    await rm(root, { recursive: true, force: true })
   }
 })
 

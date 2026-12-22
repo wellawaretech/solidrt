@@ -28,21 +28,21 @@
 import { dir, file } from "flux:fs"
 import { basename, join } from "flux:path"
 import { alive } from "flux:process"
-import { CACHE_DIR, pinFileName, PINS_DIR, sha256, toolFileName } from "./names"
+import { sha256Hex } from "@solidrt/core/convert"
+import { CACHE_DIR, pinFileName, PINS_DIR, toolFileName } from "./names"
+import { MAX_FILES_PER_CONVERSION } from "./rules"
 
 // The largest pin the prune reads: a project's every converted file, at
 // 64 hex digits each and a few bytes of JSON. A larger file is no pin of
 // ours.
 const MAX_PIN_BYTES = 16 * 1024 * 1024
 
-// The largest record the stage reads: one source's inputs, consumed files
-// and cache names, each list at most MAX_LIST_ENTRIES paths of a few
-// hundred bytes. A larger file is no record of ours.
-const MAX_RECORD_BYTES = 4 * 1024 * 1024
-
-/** The most entries one list of a result or a record may hold: a model's
- * images and buffers are tens to hundreds, a sheet's frames are not files. */
-export const MAX_LIST_ENTRIES = 4096
+/** How many bytes one listed file takes at most in a result or a record,
+ * for its bound in bytes: the largest file the stage reads is this many
+ * per file it may list (`maxFilesPerConversion`; 4 MiB at the default),
+ * for three lists of paths of a few hundred bytes and a record's hashes.
+ * A larger file is no record of ours, and a failed result. */
+export const BYTES_PER_LISTED_FILE = 1024
 
 const HEX = /^[0-9a-f]{64}$/
 
@@ -131,7 +131,7 @@ export async function hashFile(path: string): Promise<string | null> {
   if (stat.type !== "file") throw new Error(`Cannot read ${path}: it is a ${stat.type}, not a file`)
   return withHashBudget(stat.size, async () => {
     try {
-      return await sha256(await handle.bytes())
+      return await sha256Hex(await handle.bytes())
     } catch (e) {
       // Gone between the stat and the read, or there and unreadable.
       let there = await handle.stat().then(
@@ -150,23 +150,25 @@ export function objectPath(layout: CacheLayout, output: string): string {
 }
 
 async function recordPath(layout: CacheLayout, path: string): Promise<string> {
-  return join(layout.records, `${await sha256(path)}.json`)
+  return join(layout.records, `${await sha256Hex(path)}.json`)
 }
 
-function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= MAX_LIST_ENTRIES && value.every((entry) => typeof entry === "string")
+function isStringList(value: unknown, maxFiles: number): value is string[] {
+  return Array.isArray(value) && value.length <= maxFiles && value.every((entry) => typeof entry === "string")
 }
 
 // A record as written by writeRecord, or null: the files under .solidrt-data
 // are ours, but a crash, a hand edit or another version of sol may leave
-// anything there.
-function checkRecord(json: unknown, path: string): AssetRecord | null {
+// anything there. `maxFiles` is the bound of each list
+// (`maxFilesPerConversion`): a record of a longer list was written under a
+// higher bound, and its source converts again under this one.
+function checkRecord(json: unknown, path: string, maxFiles: number): AssetRecord | null {
   if (typeof json !== "object" || json === null) return null
   let r = json as Record<string, unknown>
   if (r.path !== path || typeof r.tool !== "string" || typeof r.key !== "string") return null
   if (typeof r.output !== "string" || !HEX.test(r.output) || typeof r.size !== "number") return null
-  if (!isStringList(r.consumed) || !isStringList(r.cache)) return null
-  if (!Array.isArray(r.inputs) || r.inputs.length > MAX_LIST_ENTRIES) return null
+  if (!isStringList(r.consumed, maxFiles) || !isStringList(r.cache, maxFiles)) return null
+  if (!Array.isArray(r.inputs) || r.inputs.length > maxFiles) return null
   for (let input of r.inputs) {
     if (typeof input !== "object" || input === null) return null
     if (typeof input.path !== "string" || (input.sha256 !== null && typeof input.sha256 !== "string")) return null
@@ -193,9 +195,10 @@ async function readJson(path: string, maxBytes: number): Promise<unknown> {
   }
 }
 
-/** The record of the asset at `path`, or null. */
-export async function readRecord(layout: CacheLayout, path: string): Promise<AssetRecord | null> {
-  return checkRecord(await readJson(await recordPath(layout, path), MAX_RECORD_BYTES), path)
+/** The record of the asset at `path`, or null. `maxFiles` bounds each of
+ * its lists (`maxFilesPerConversion`). */
+export async function readRecord(layout: CacheLayout, path: string, maxFiles = MAX_FILES_PER_CONVERSION): Promise<AssetRecord | null> {
+  return checkRecord(await readJson(await recordPath(layout, path), maxFiles * BYTES_PER_LISTED_FILE), path, maxFiles)
 }
 
 export async function writeRecord(layout: CacheLayout, record: AssetRecord): Promise<void> {
@@ -306,10 +309,17 @@ async function young(path: string, now: number, graceMs: number): Promise<boolea
  * are gone go. Nothing
  * while a live process (this one too) has a younger work file, a
  * conversion running, and no object or cache file younger than `graceMs`
- * (PRUNE_GRACE_MS; a test passes 0). Whether it pruned: false when a
- * running conversion kept it from it, so the caller asks again later.
+ * (PRUNE_GRACE_MS; a test passes 0). `maxFiles` bounds a record's lists
+ * as readRecord does. Whether it pruned: false when a running conversion
+ * kept it from it, so the caller asks again later.
  */
-export async function prune(layout: CacheLayout, keep: Set<string>, workMaxAgeMs: number, graceMs = PRUNE_GRACE_MS): Promise<boolean> {
+export async function prune(
+  layout: CacheLayout,
+  keep: Set<string>,
+  workMaxAgeMs: number,
+  graceMs = PRUNE_GRACE_MS,
+  maxFiles = MAX_FILES_PER_CONVERSION,
+): Promise<boolean> {
   let now = Date.now()
   let running = false
   for (let name of await filesBelow(layout.work)) {
@@ -325,9 +335,9 @@ export async function prune(layout: CacheLayout, keep: Set<string>, workMaxAgeMs
     if (isWriteTemporary(name)) continue
     let path = join(layout.records, name)
 
-    let json = await readJson(path, MAX_RECORD_BYTES)
+    let json = await readJson(path, maxFiles * BYTES_PER_LISTED_FILE)
     let assetPath = typeof json === "object" && json !== null ? (json as { path?: unknown }).path : undefined
-    let record = typeof assetPath === "string" ? checkRecord(json, assetPath) : null
+    let record = typeof assetPath === "string" ? checkRecord(json, assetPath, maxFiles) : null
     if (record === null || !keep.has(record.path)) {
       await file(path).remove()
       continue

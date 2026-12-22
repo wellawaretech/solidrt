@@ -9,11 +9,12 @@
 // window before a test starts.
 
 import { command } from "flux:subprocess"
-import { platform } from "flux:process"
-import { dir, file, realpath } from "flux:fs"
+import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
+import { MS_PER_SECOND } from "../src/lib/time"
 import { MTIME_CLOCK_SLACK_MS } from "../src/stage/stage"
 import type { AssetsOutput, BuiltAsset } from "../src/types/assets"
+import { runSol, type Run } from "./run-harness.ts"
 
 /** flux:test's cap on one test (DEFAULT_TIMEOUT in
  * flux/src/test_plugins/host.rs): a test still running then is stopped
@@ -57,18 +58,11 @@ export async function copyProject(from: string, to: string): Promise<void> {
   }
 }
 
-/** Remove a folder and everything in it. flux:fs removes files only, so
- * the platform's own command does it. */
-export async function removeTree(path: string): Promise<void> {
-  let remove = platform === "win32" ? command("cmd", ["/c", "rmdir", "/s", "/q", path]) : command("rm", ["-rf", path])
-  await remove.output()
-}
-
 /** A fresh copy of the fixture project named `name` in the sandbox, given
  * to `body`; removed on every outcome. */
 export async function withProject(name: string, body: (project: string) => Promise<void>): Promise<void> {
   let project = join(await realpath("."), name)
-  await removeTree(project)
+  await rm(project, { recursive: true, force: true })
   await copyProject(join(await cliDir(), "tests", "fixtures", "assets-app"), project)
   // Past the window in which the stage takes a file new to it as written
   // during its conversion (and converts once more): a test counts runs.
@@ -76,21 +70,35 @@ export async function withProject(name: string, body: (project: string) => Promi
   try {
     await body(project)
   } finally {
-    await removeTree(project)
+    await rm(project, { recursive: true, force: true })
   }
 }
 
-export type Run = { code: number | null; stdout: string; stderr: string }
+export type { Run }
+
+/** What `sol test` prints when this machine has no dev client to run an
+ * app test on (lib/util.ts, requireBinary): the CI job of the flux tests
+ * builds none, and checks the stage without it. */
+export const NO_CLIENT = "Could not find solidrt-go binary"
+
+/** The pass rule of a fixture app test run through `sol test` (a run of
+ * the files that hold one, asset-flows.test.ts and atlas-stage.test.ts):
+ * without a dev client the run ends at NO_CLIENT, after the stage, which
+ * the caller checks first; with one, the run exits 0 and its summary
+ * counts passed tests and no failed one. Throws with the output else.
+ * Whether it ran on a client. The CI job of the app tests runs both files
+ * again with a client. */
+export function appTestPassed(run: Run): boolean {
+  let output = `${run.stdout}${run.stderr}`
+  if (output.includes(NO_CLIENT)) return false
+  if (run.code !== 0 || !/^Tests: [0-9]+ passed /m.test(output)) throw new Error(`The app test failed:\n${output}`)
+  return true
+}
 
 /** `sol <args...>` in `cwd`, to its end, or killed when the test's time
  * is up. */
 export async function sol(cwd: string, args: string[]): Promise<Run> {
-  let result = await command("bun", [join(await cliDir(), "bin", "sol"), ...args], { cwd, timeoutMs: msLeft() }).output()
-  return {
-    code: result.code,
-    stdout: typeof result.stdout === "string" ? result.stdout : "",
-    stderr: typeof result.stderr === "string" ? result.stderr : "",
-  }
+  return runSol(cwd, args, msLeft())
 }
 
 /** A sol command running (`pid`, the bun process that runs it), its output
@@ -164,8 +172,6 @@ export async function textOf(built: Map<string, BuiltAsset>, path: string): Prom
   if (!asset) throw new Error(`${path} is not built: ${[...built.keys()].join(", ")}`)
   return file(asset.file).text()
 }
-
-const MS_PER_SECOND = 1000
 
 /** Set a file's modification time `ms` into the past: flux:fs sets no
  * times, so bun's utimesSync does. */

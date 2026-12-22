@@ -182,6 +182,23 @@ declare module "flux:fs" {
    */
   export function rename(from: string, to: string): Promise<void>
   /**
+   * Remove a file, a symlink or, with `recursive`, a directory and
+   * everything below it: Node's `fs.rm`. A symlink is removed itself,
+   * never what it points to, and a recursive removal follows no symlink
+   * below the path either. Rejects on a missing path unless `force`, and
+   * on a directory without `recursive` (the directory stays). A file below
+   * that cannot be removed rejects the call and leaves the rest; there is
+   * no retry (Node's `maxRetries` and `retryDelay` are left out).
+   * `file(path).remove()` is the one-file form, which takes a missing file
+   * as removed.
+   *
+   * @param path  Path of the file, link or directory to remove.
+   *
+   * @example
+   * await rm("build", { recursive: true, force: true })
+   */
+  export function rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>
+  /**
    * The files whose path matches the glob `pattern`, sorted: Node's
    * `fs.glob`, as a promise of the whole list. The pattern language is
    * `matchesGlob`'s (flux:path), and the two agree: a file is listed

@@ -534,3 +534,15 @@ Recorded while building (2026-12-22).
   `model-load.tsx` 452498 to 452948 (it never shipped the parser; the
   longer messages and the decode wrapper add 450 bytes).
 
+### Consolidation (2026-12-22, the wave audit)
+
+The runtime-graph guard moved into the package it guards:
+`packages/3d/tests/bundle-parsers.test.ts` (it runs `sol bundle --json`
+of the checkout through `packages/cli/tests/run-harness.ts`), as 2d's
+guard is in `packages/2d/tests`. The environment side has a build-time
+entry of its own, `@solidrt/3d/environment` (`src/environment-data.ts`,
+`tests/environment-data.test.ts`), which the environment tool imports;
+`decodeHdr` caps the pixels a header claims before it allocates
+(`HDR_MAX_PIXELS`, the option `maxPixels`). The model tool bounds the
+model and each file it names by `maxBytes` (`--max-bytes`, 1 GiB by
+default), and its messages name no source.

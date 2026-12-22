@@ -1,92 +1,135 @@
 #!/usr/bin/env bun
 /// <reference types="@solidrt/cli/tool-env" />
 
-// sol tool 3d/splat: bake a captured splat cloud into a .sol3s file - the
-// parse, the chunk quantization and SH packing (src/splat-data.ts) run
+// sol tool 3d/splat: convert a captured splat cloud into a .sol3s file -
+// the parse, the chunk quantization and SH packing (src/splat-data.ts) run
 // once here under bun, the result written in the exact texel layout
 // createSplatMesh uploads and the engine sorts, without any per-splat
 // work at runtime. Put the output under assets/ so it ships with the app.
 // Everything here comes from the runtime-free `@solidrt/3d/splat` entry,
-// the same surface an app's own bake script uses.
+// the same surface an app's own conversion script uses.
 //
-//   sol tool 3d/splat <in.ply|in.splat|in.spz> [-o <out.sol3s>] [--sh <0..3>] [--sh-encoding <pq|u8>] [--keep-orientation] [--antialiased] [--max-bytes <n>]
+//   sol tool 3d/splat <in.ply|in.splat|in.spz> [-o <out.sol3s>] [--sh <0..3>] [--sh-encoding <pq|u8>] [--keep-orientation] [--antialiased] [--max-bytes <n>] [--max-inflated-bytes <n>]
 //
 // Inputs: a trainer's .ply, the de-facto .splat interchange, or Niantic's
 // .spz (gunzipped here; version 2 or 3). A y-down capture (.ply, .splat)
 // is stood up to y-up unless --keep-orientation; .spz is y-up already.
-// --sh bakes that many spherical-harmonic bands beyond the base color
+// --sh keeps that many spherical-harmonic bands beyond the base color
 // (capped at the capture's; default 0). --sh-encoding picks how they are
 // stored: "pq" (default) clusters them into k-means palettes per band and
 // per luma or chroma plane (2/4/8 bytes per splat plus a 32 KB palette;
 // a minute or two of clustering at a million splats), "u8" keeps a byte
-// per coefficient (16/32/48 bytes per splat; exact for an spz). --antialiased marks a capture trained with the
-// antialiasing compensation (Mip-Splatting, nerfstudio's antialiased
-// mode), which the renderer then applies. The bake is lossy (positions
-// and scales quantized against chunks of up to 256 splats, split finer
-// where a box would move a splat visibly, SH to bytes or codes) and
-// prints what it lost: the chunk count and the smallest chunk, the chunk
-// position step against each splat's largest axis (median, 99th
-// percentile, the share above a tenth), the SH coefficients clamped, and
-// under pq the palette error per subspace.
+// per coefficient (16/32/48 bytes per splat; exact for an spz).
+// --antialiased marks a capture trained with the antialiasing compensation
+// (Mip-Splatting, nerfstudio's antialiased mode), which the renderer then
+// applies. The conversion is lossy (positions and scales quantized against
+// chunks of up to 256 splats, split finer where a box would move a splat
+// visibly, SH to bytes or codes) and prints what it lost: the chunk count
+// and the smallest chunk, the chunk position step against each splat's
+// largest axis (median, 99th percentile, the share above a tenth), the SH
+// coefficients clamped, and under pq the palette error per subspace.
 //
-// A .spz inflates to at most --max-bytes (default MAX_INFLATED_BYTES): the
-// gzip header is outside input, and a small file can claim gigabytes.
+// The source is outside input: it is read when it is a regular file of at
+// most --max-bytes (default MAX_SOURCE_BYTES), and a .spz inflates to at
+// most --max-inflated-bytes (default MAX_INFLATED_BYTES): its gzip stream
+// is outside input too, and a small file can claim gigabytes.
 //
 // The asset stage runs it as `--convert <request file>` (splat.tool.json:
 // every .ply, .splat and .spz under assets/), with the options `sh`,
-// `shEncoding`, `keepOrientation`, `antialiased` and `maxBytes` in place of
-// the flags.
+// `shEncoding`, `keepOrientation`, `antialiased`, `maxBytes` and
+// `maxInflatedBytes` in place of the flags.
 
-import { readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { gunzipSync } from "node:zlib"
 import { basename, extname } from "node:path"
-import { checkConvertOptions, convertRequest, convertRequestPath } from "@solidrt/core/convert"
+import {
+  booleanOption,
+  checkConvertOptions,
+  choiceOption,
+  convertRequest,
+  convertRequestPath,
+  positiveIntegerOption,
+  show,
+} from "@solidrt/core/convert"
 import type { ConvertResult } from "@solidrt/core/convert"
 import { encodeSplat, parseSplat, SPLAT_SH_SUBSPACES, SPLAT_STEP_VISIBLE } from "../src/splat-data.ts"
 import type { SplatShEncoding } from "../src/splat-data.ts"
 
-// The most bytes a .spz inflates to: a ten-million-splat capture with all
-// three SH bands is under it.
+// The largest source this tool reads, the default of --max-bytes and
+// `maxBytes`: a ten-million-splat .ply with all three SH bands (248 bytes
+// a splat) is 2.5 GB.
+const MAX_SOURCE_BYTES = 3 * 1024 * 1024 * 1024
+
+// The most bytes a .spz inflates to, the default of --max-inflated-bytes
+// and `maxInflatedBytes`: a ten-million-splat capture with all three SH
+// bands is under it.
 const MAX_INFLATED_BYTES = 1024 * 1024 * 1024
 
-// The options of the converting form.
-const CONVERT_OPTIONS = ["sh", "shEncoding", "keepOrientation", "antialiased", "maxBytes"]
+// The SH degrees and encodings both forms take.
+const SH_DEGREES = [0, 1, 2, 3] as const
+const SH_ENCODINGS = ["pq", "u8"] as const
 
-type BakeOptions = { keepOrientation: boolean; antialiased: boolean; shDegree: number; shEncoding: SplatShEncoding; maxBytes: number }
+// The options of the converting form.
+const CONVERT_OPTIONS = ["sh", "shEncoding", "keepOrientation", "antialiased", "maxBytes", "maxInflatedBytes"]
+
+// A count a developer writes on the command line: decimal digits only; no
+// sign, spacing, exponent or `0x`.
+const DIGITS = /^[0-9]+$/
+
+const USAGE =
+  "Usage: sol tool 3d/splat <in.ply|in.splat|in.spz> [-o <out.sol3s>] [--sh <0..3>] [--sh-encoding <pq|u8>] [--keep-orientation] [--antialiased] [--max-bytes <n>] [--max-inflated-bytes <n>]"
+
+type ConvertOptions = {
+  keepOrientation: boolean
+  antialiased: boolean
+  shDegree: number
+  shEncoding: SplatShEncoding
+  maxBytes: number
+  maxInflatedBytes: number
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 function usage(error?: string): never {
   if (error) console.error(error)
-  console.log("Usage: sol tool 3d/splat <in.ply|in.splat|in.spz> [-o <out.sol3s>] [--sh <0..3>] [--sh-encoding <pq|u8>] [--keep-orientation] [--antialiased] [--max-bytes <n>]")
+  console.log(USAGE)
   process.exit(error ? 1 : 0)
 }
 
-// The checks of the values both forms take; a message for a wrong one.
-function shDegreeOf(value: unknown): number {
-  let degree = Number(value)
-  if (!(Number.isInteger(degree) && degree >= 0 && degree <= 3)) throw new RangeError(`sh takes a degree 0..3, got ${String(value)}`)
-  return degree
+// A whole number of a flag, in decimal digits, from `min`; a message that
+// names the flag for anything else.
+function flagInteger(flag: string, value: string, min: number): number {
+  let n = DIGITS.test(value) ? Number(value) : Number.NaN
+  if (!(Number.isSafeInteger(n) && n >= min)) usage(`${flag} takes a whole number of at least ${min} in decimal digits, got ${show(value)}`)
+  return n
 }
-function shEncodingOf(value: unknown): SplatShEncoding {
-  if (value !== "pq" && value !== "u8") throw new RangeError(`sh encoding takes pq or u8, got ${String(value)}`)
-  return value
-}
-function maxBytesOf(value: unknown): number {
-  let bytes = Number(value)
-  if (!(Number.isInteger(bytes) && bytes > 0)) throw new RangeError(`max bytes takes a positive whole number, got ${String(value)}`)
+
+// The source's bytes: a regular file of at most `maxBytes`, its size
+// checked before the read and again after it (the file can grow between).
+function readSource(path: string, maxBytes: number): Uint8Array {
+  let stat = statSync(path)
+  // A directory, a device or a pipe: its size says nothing, and a read can
+  // block or fail.
+  if (!stat.isFile()) throw new Error("The source is not a regular file")
+  if (stat.size > maxBytes) throw new RangeError(`The source is ${stat.size} bytes, over the limit of ${maxBytes}`)
+  let bytes = new Uint8Array(readFileSync(path))
+  if (bytes.length > maxBytes) throw new RangeError(`The source is ${bytes.length} bytes, over the limit of ${maxBytes}`)
   return bytes
 }
 
-// The one conversion both forms run. `shown` is the file the report names:
-// the output a hand run wrote, or the source a conversion took (its output
-// is a work file of the stage, which means nothing to a reader).
-function bake(input: string, output: string, options: BakeOptions, shown = output) {
-  let bytes = new Uint8Array(readFileSync(input))
+// The one conversion both forms run. `shown` is the name the report puts
+// in front: the output a hand run wrote, or nothing in a conversion, whose
+// lines the asset stage puts the source's path in front of.
+function convertSplat(input: string, output: string, options: ConvertOptions, shown: string | null) {
+  let bytes = readSource(input, options.maxBytes)
   // .spz is gzip-compressed; the parser takes the inflated bytes.
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     try {
-      bytes = new Uint8Array(gunzipSync(bytes, { maxOutputLength: options.maxBytes }))
+      bytes = new Uint8Array(gunzipSync(bytes, { maxOutputLength: options.maxInflatedBytes }))
     } catch (e) {
-      throw new Error(`${input} does not inflate within ${options.maxBytes} bytes (${e instanceof Error ? e.message : String(e)})`)
+      throw new Error(`The source does not inflate within ${options.maxInflatedBytes} bytes (${message(e)})`)
     }
   }
   let { keepOrientation, shDegree, shEncoding, antialiased } = options
@@ -100,8 +143,8 @@ function bake(input: string, output: string, options: BakeOptions, shown = outpu
   let extent = (i: number) => (b[i + 3]! - b[i]!).toFixed(1)
   let report = data.report!
   console.log(
-    `${shown}: ${data.count} splats, bounds ${extent(0)} x ${extent(1)} x ${extent(2)}, SH degree ${data.shDegree}` +
-      `${data.shDegree > 0 ? " as " + data.shEncoding : ""}${data.antialiased ? ", antialiased" : ""}, ${(encoded.byteLength / (1024 * 1024)).toFixed(1)} MiB (baked in ${parsed.toFixed(0)} ms)`,
+    `${shown === null ? "" : `${shown}: `}${data.count} splats, bounds ${extent(0)} x ${extent(1)} x ${extent(2)}, SH degree ${data.shDegree}` +
+      `${data.shDegree > 0 ? " as " + data.shEncoding : ""}${data.antialiased ? ", antialiased" : ""}, ${(encoded.byteLength / (1024 * 1024)).toFixed(1)} MiB (converted in ${parsed.toFixed(0)} ms)`,
   )
   let pct = (v: number) => (v * 100).toFixed(2) + "%"
   console.log(
@@ -119,38 +162,43 @@ function bake(input: string, output: string, options: BakeOptions, shown = outpu
   }
 }
 
-function fail(error: unknown): never {
-  console.error(error instanceof Error ? error.message : String(error))
-  process.exit(1)
-}
-
-let requestPath = convertRequestPath(process.argv)
-if (requestPath !== undefined) {
+// The converting form: one sentence on failure, which the asset stage
+// puts the source's path in front of.
+function convertForm(requestPath: string) {
   try {
     let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
     let o = request.options
     checkConvertOptions(o, CONVERT_OPTIONS)
-    for (let flag of ["keepOrientation", "antialiased"]) {
-      if (o[flag] !== undefined && typeof o[flag] !== "boolean") throw new TypeError(`Option "${flag}" must be true or false`)
+    let options: ConvertOptions = {
+      keepOrientation: booleanOption(o, "keepOrientation", false),
+      antialiased: booleanOption(o, "antialiased", false),
+      shDegree: choiceOption(o, "sh", SH_DEGREES, 0),
+      shEncoding: choiceOption(o, "shEncoding", SH_ENCODINGS, "pq"),
+      maxBytes: positiveIntegerOption(o, "maxBytes", MAX_SOURCE_BYTES),
+      maxInflatedBytes: positiveIntegerOption(o, "maxInflatedBytes", MAX_INFLATED_BYTES),
     }
     // `source` is a path from the project root: the cwd is the project.
-    bake(request.source, request.output, {
-      keepOrientation: o.keepOrientation === true,
-      antialiased: o.antialiased === true,
-      shDegree: o.sh === undefined ? 0 : shDegreeOf(o.sh),
-      shEncoding: o.shEncoding === undefined ? "pq" : shEncodingOf(o.shEncoding),
-      maxBytes: o.maxBytes === undefined ? MAX_INFLATED_BYTES : maxBytesOf(o.maxBytes),
-    }, request.source)
+    convertSplat(request.source, request.output, options, null)
     let result: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(result))
   } catch (error) {
-    fail(error)
+    console.error(message(error))
+    process.exit(1)
   }
-} else {
+}
+
+// The hand-run form: its own flags; a failure names the input in front.
+function handRunForm(args: string[]) {
   let input: string | undefined
   let output: string | undefined
-  let options: BakeOptions = { keepOrientation: false, antialiased: false, shDegree: 0, shEncoding: "pq", maxBytes: MAX_INFLATED_BYTES }
-  let args = process.argv.slice(2)
+  let options: ConvertOptions = {
+    keepOrientation: false,
+    antialiased: false,
+    shDegree: 0,
+    shEncoding: "pq",
+    maxBytes: MAX_SOURCE_BYTES,
+    maxInflatedBytes: MAX_INFLATED_BYTES,
+  }
   for (let i = 0; i < args.length; i++) {
     let arg = args[i]!
     let value = () => {
@@ -158,25 +206,39 @@ if (requestPath !== undefined) {
       if (v === undefined) usage("Missing value for " + arg)
       return v
     }
-    try {
-      if (arg === "--help" || arg === "-h") usage()
-      else if (arg === "-o" || arg === "--output") output = value()
-      else if (arg === "--sh") options.shDegree = shDegreeOf(value())
-      else if (arg === "--sh-encoding") options.shEncoding = shEncodingOf(value())
-      else if (arg === "--max-bytes") options.maxBytes = maxBytesOf(value())
-      else if (arg === "--keep-orientation") options.keepOrientation = true
-      else if (arg === "--antialiased") options.antialiased = true
-      else if (arg.startsWith("-")) usage("Unknown option " + arg)
-      else if (input === undefined) input = arg
-      else usage("Unexpected argument " + arg)
-    } catch (error) {
-      usage(error instanceof Error ? error.message : String(error))
-    }
+    if (arg === "--help" || arg === "-h") usage()
+    else if (arg === "-o" || arg === "--output") output = value()
+    else if (arg === "--sh") {
+      let degree = flagInteger(arg, value(), 0)
+      if (!(SH_DEGREES as readonly number[]).includes(degree)) usage(`--sh takes a degree 0..3, got ${degree}`)
+      options.shDegree = degree
+    } else if (arg === "--sh-encoding") {
+      let encoding = value()
+      if (encoding !== "pq" && encoding !== "u8") usage(`--sh-encoding takes pq or u8, got ${show(encoding)}`)
+      options.shEncoding = encoding
+    } else if (arg === "--max-bytes") options.maxBytes = flagInteger(arg, value(), 1)
+    else if (arg === "--max-inflated-bytes") options.maxInflatedBytes = flagInteger(arg, value(), 1)
+    else if (arg === "--keep-orientation") options.keepOrientation = true
+    else if (arg === "--antialiased") options.antialiased = true
+    else if (arg.startsWith("-")) usage("Unknown option " + arg)
+    else if (input === undefined) input = arg
+    else usage("Unexpected argument " + arg)
   }
   if (input === undefined) usage("Missing input file")
+  let out = output ?? basename(input, extname(input)) + ".sol3s"
   try {
-    bake(input, output ?? basename(input, extname(input)) + ".sol3s", options)
+    convertSplat(input, out, options, out)
   } catch (error) {
-    fail(error)
+    console.error(`${input}: ${message(error)}`)
+    process.exit(1)
   }
 }
+
+let requestPath: string | undefined
+try {
+  requestPath = convertRequestPath(process.argv)
+} catch (error) {
+  usage(message(error))
+}
+if (requestPath !== undefined) convertForm(requestPath)
+else handRunForm(process.argv.slice(2))

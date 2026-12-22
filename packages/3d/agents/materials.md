@@ -36,13 +36,15 @@ the screen). No per-frame JS however many sprites. `transparent`
 defaults to TRUE here (cutouts; Three's SpriteMaterial default), cull is
 off. Draw with `createSprite(material)` / `<Sprite>`: a Mesh over a
 shared unit plane, no geometry argument, `scale` = world size, rotation
-ignored. `anchorX`/`anchorY` (default 0.5, 0.5) name the point of the
+ignored. `anchorX`/`anchorY` (any finite number; null or none is 0.5,
+0.5, as in core and 2d) name the point of the
 quad that sits on the mesh's position, as fractions of the quad from the
 picture's left and TOP edge - the unit of @solidrt/2d's sprite anchor and
 core's detached boxes, so `anchorY: 1` stands a character on its
 position (Three's `Sprite.center` counts y from the bottom; this one
 does not). The per-entry `uAnchor`; a per-mesh `params: { uAnchor: [x,
-y] }` overrides it, as `uScreenPx` is overridden. The scene index holds
+y] }` overrides it, as `uScreenPx` is overridden, and is checked the
+same way: two finite numbers, else setMeshParams throws. The scene index holds
 a sprite as a box with no facing: the box that holds, at any facing, the
 sphere about its position through the quad's farthest corner from the
 anchor (radius `hypot(mx * w, my * h)`, `mx = max(|anchorX|, |1 -

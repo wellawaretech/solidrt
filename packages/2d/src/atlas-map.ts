@@ -1,7 +1,8 @@
 // @solidrt/2d/atlas-map: a sheet packer's map to the frame table
 // `namedFrames` takes (FrameTable, frames.ts), at build time. The build-time
 // entry of the package: no runtime entry (`.`, `./glsl`) reaches this
-// module, and it imports nothing but types and the pure show.ts, so `sol
+// module, and it imports nothing but types, the pure map-text.ts and
+// @solidrt/core/convert (how a message quotes a value), so `sol
 // tool 2d/atlas` runs it under bun, a content server runs it wherever it
 // runs, and its test (tests/atlas-map.test.ts) loads it on the bare flux
 // binary. It takes parsed input - a TexturePacker JSON value, the
@@ -31,7 +32,8 @@
 // rotated frame and a multi-sheet map rejected, Starling's pivot copy for
 // Adobe Animate runs an option. Every error names the frame (`Frame
 // 'name' ...`, or `Frame <index> ...` without a usable name); the tool puts
-// the file in front. A name or value of the map is quoted cut (show.ts).
+// the file in front. A name or value of the map is quoted cut (`show` and
+// `cut` of @solidrt/core/convert).
 //
 // How a value is read, the same at every site: one reader per kind and
 // format, and anything it does not accept is an error, never a default. A
@@ -45,7 +47,8 @@
 // case or behind a namespace prefix is an error (sortNames). A name from
 // the map is never a lookup key.
 import type { FrameEntry, FrameTable } from "./frames.ts"
-import { cut, plural, show, stripSpacing } from "./show.ts"
+import { cut, isRecord, plural, show } from "@solidrt/core/convert"
+import { stripSpacing } from "./map-text.ts"
 
 export type { FrameTable }
 
@@ -100,10 +103,6 @@ const NINE = "9".charCodeAt(0)
 type Rect = { x: number; y: number; w: number; h: number }
 type Size = { w: number; h: number }
 type Point = { x: number; y: number }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value)

@@ -7,16 +7,11 @@
 // The fixture's own app test runs under `sol test` on a copy too, and the
 // copy never takes the build state a run in the fixture left.
 import { expect, test } from "flux:test"
-import { dir, file, realpath } from "flux:fs"
+import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
-import { sha256 } from "../src/stage/names.ts"
+import { sha256Hex } from "@solidrt/core/convert"
 import { stripGlslComments } from "../src/bundle/glsl-comments.ts"
-import { copyProject, DATA_DIR, editConfig, removeTree, sol, withProject } from "./assets-harness.ts"
-
-// What `sol test` prints when this machine has no dev client to run an app
-// test on (lib/util.ts, requireBinary): the CI job of the flux tests builds
-// none, and the stage is checked without it.
-const NO_CLIENT = "Could not find solidrt-go binary"
+import { appTestPassed, copyProject, DATA_DIR, editConfig, sol, withProject } from "./assets-harness.ts"
 
 // The .solapp trailer (src/pack/trailer.ts): the table offset (u64), the
 // section count (u32) and the magic, at the end of the file.
@@ -57,7 +52,7 @@ async function expectManifestMatches(manifest: Manifest, read: (path: string) =>
   expect(assets.length > 0).toBe(true)
   for (let asset of assets) {
     let bytes = await read(asset.path)
-    expect([asset.path, await sha256(bytes), bytes.length]).toEqual([asset.path, asset.sha256, asset.size])
+    expect([asset.path, await sha256Hex(bytes), bytes.length]).toEqual([asset.path, asset.sha256, asset.size])
   }
 }
 
@@ -108,14 +103,13 @@ test("the fixture's app test reads the converted assets under sol test, on a cop
     let manifest = (await file(join(stage, "manifest.json")).json()) as Manifest
     await expectManifestMatches(manifest, (path) => file(join(stage, path)).bytes())
     expect(await file(join(stage, "assets/a.txt")).text()).toBe("ALPHA\nPART\n")
-    let output = `${run.stdout}${run.stderr}`
-    if (!output.includes(NO_CLIENT) && run.code !== 0) throw new Error(`The app test failed:\n${output}`)
+    appTestPassed(run)
   })
 })
 
 test("a copy of a project leaves out its build state", async () => {
   let root = join(await realpath("."), "copy-unit")
-  await removeTree(root)
+  await rm(root, { recursive: true, force: true })
   try {
     let from = join(root, "from")
     let to = join(root, "to")
@@ -129,6 +123,6 @@ test("a copy of a project leaves out its build state", async () => {
     expect(await file(join(to, "package.json")).text()).toBe("{}")
     expect(await dir(join(to, DATA_DIR)).exists()).toBe(false)
   } finally {
-    await removeTree(root)
+    await rm(root, { recursive: true, force: true })
   }
 })
