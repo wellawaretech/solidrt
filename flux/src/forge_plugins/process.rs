@@ -80,6 +80,15 @@ fn homedir_impl(ctx: Ctx<'_>) -> rquickjs::Result<Value<'_>> {
   or_null(&ctx, home_dir())
 }
 
+/// The pid an app passes to `kill`/`alive`/`descendants` (`api`): a whole
+/// number an OS pid can be, never truncated (1.5 is not pid 1).
+fn pid_arg(ctx: &Ctx<'_>, value: Value<'_>, api: &str) -> rquickjs::Result<u32> {
+  match value.as_number().and_then(whole_number).map(u32::try_from) {
+    Some(Ok(pid)) => Ok(pid),
+    _ => Err(Exception::throw_type(ctx, &format!("{api}: pid must be a process id (a whole number, 0 or more)"))),
+  }
+}
+
 /// An optional start time an app passes to `kill`/`alive` (`api`), as
 /// `descendants` reports it: a whole number of milliseconds, 0 or more.
 fn started_at_arg<'js>(ctx: &Ctx<'js>, value: OptArg<Value<'js>>, api: &str) -> rquickjs::Result<Option<u64>> {
@@ -98,7 +107,8 @@ fn started_at_arg<'js>(ctx: &Ctx<'js>, value: OptArg<Value<'js>>, api: &str) -> 
 // kill(pid, { startedAt?, signal? }): `signal` is a name of
 // SENDABLE_SIGNALS this platform can send (SIGKILL when absent); options of
 // undefined or null are none given, as Web IDL takes an options dictionary.
-fn kill_impl<'js>(ctx: Ctx<'js>, pid: u32, options: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+fn kill_impl<'js>(ctx: Ctx<'js>, pid: Value<'js>, options: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+  let pid = pid_arg(&ctx, pid, "kill")?;
   let throw = |message: &str| Exception::throw_type(&ctx, &format!("kill: {message}"));
   let (started_at, signal) = match options.0 {
     None => (None, sigkill()),
@@ -121,7 +131,8 @@ fn kill_impl<'js>(ctx: Ctx<'js>, pid: u32, options: OptArg<Value<'js>>) -> rquic
   Ok(kill(pid, started_at, signal))
 }
 
-fn alive_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+fn alive_impl<'js>(ctx: Ctx<'js>, pid: Value<'js>, started_at: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+  let pid = pid_arg(&ctx, pid, "alive")?;
   Ok(alive(pid, started_at_arg(&ctx, started_at, "alive")?))
 }
 
@@ -137,7 +148,12 @@ fn ignored_at_start_impl<'js>(ctx: Ctx<'js>, signal: String) -> rquickjs::Result
 // descendants(pid) lists what a process started, and what those started, as
 // `{ pid, name }` objects, parents first (forge::process::descendants): what a
 // tool that ends stops beside its own children, a child's children included.
-fn descendants_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> rquickjs::Result<Array<'js>> {
+fn descendants_impl<'js>(
+  ctx: Ctx<'js>,
+  pid: Value<'js>,
+  started_at: OptArg<Value<'js>>,
+) -> rquickjs::Result<Array<'js>> {
+  let pid = pid_arg(&ctx, pid, "descendants")?;
   let started_at = started_at_arg(&ctx, started_at, "descendants")?;
   let list = Array::new(ctx.clone())?;
   for (i, descendant) in descendants(pid, started_at).into_iter().enumerate() {

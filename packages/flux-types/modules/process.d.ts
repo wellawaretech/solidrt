@@ -50,7 +50,8 @@ declare module "flux:process" {
    * every other name throws a `TypeError`: SIGSTOP and SIGCONT do not
    * exist there.
    *
-   * @param pid  The OS process id.
+   * @param pid  The OS process id: a whole number, 0 or more (anything
+   *          else is a TypeError, never truncated).
    * @param options.startedAt  With it, only the process that started then
    *          gets the signal (a start time as {@link descendants} reports
    *          it): the start is checked in the same lookup as the send, so a
@@ -68,7 +69,8 @@ declare module "flux:process" {
    * Whether a process with `pid` exists. The `process.kill(pid, 0)` idiom
    * under its own name. A zombie (exited, not yet reaped) counts as gone.
    *
-   * @param pid  The OS process id.
+   * @param pid  The OS process id: a whole number, 0 or more (anything
+   *          else is a TypeError, never truncated).
    * @param startedAt  With it, the process counts only if it started then
    *          (as for {@link kill}): a reused pid is not the process asked
    *          for.
@@ -91,7 +93,8 @@ declare module "flux:process" {
    * finds what it started in the moment before; unix hands such orphans to
    * init at once, and none are left to find.
    *
-   * @param pid  The OS process id.
+   * @param pid  The OS process id: a whole number, 0 or more (anything
+   *          else is a TypeError, never truncated).
    * @param startedAt  The start of the process meant, as {@link descendants}
    *          reported it (undefined or null: the process that has `pid`
    *          now); anything else is a `TypeError`.

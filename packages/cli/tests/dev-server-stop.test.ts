@@ -8,7 +8,7 @@
 // fit the deadline).
 import { expect, test } from "flux:test"
 import { alive, descendants, kill, pid, platform } from "flux:process"
-import { command } from "flux:subprocess"
+import { command, type Child } from "flux:subprocess"
 import { collect } from "./dev-server-harness.ts"
 import { gone, orderlyStop, reap, stopTree } from "../src/server/stop.ts"
 import {
@@ -163,12 +163,18 @@ const STRAY_TRIES = 5
 const SPAWNING_MS = 300
 const STRAY_SETTLE_MS = 200
 
+/** How long each sleeper of the late-child test lives: past SPAWNING_MS and
+ * STRAY_SETTLE_MS, so a stray is still there to be seen, and short, so a
+ * stray the reference stop leaves before it printed its pid ends by itself
+ * while the test waits it out. */
+const SLEEPER_MS = 1500
+
 /** A shell that starts a sleeper every SPAWN_GAP_S and prints its pid; the
  * pids printed so far. */
 async function spawner() {
   let child = command("sh", [
     "-c",
-    `while :; do sleep 30 & echo $!; sleep ${SPAWN_GAP_S}; done`,
+    `while :; do sleep ${SLEEPER_MS / 1000} & echo $!; sleep ${SPAWN_GAP_S}; done`,
   ]).spawn()
   await child.stdin.close()
   let pids: number[] = []
@@ -206,14 +212,46 @@ if (platform !== "win32") {
       for (let d of below) kill(d.pid, { startedAt: d.startedAt })
     }
     let before = 0
-    // A stray needs a child started in that moment: a few tries are plenty.
-    for (let attempt = 0; attempt < STRAY_TRIES && before === 0; attempt++) {
-      before = (await strays(listedOnce)).length
+    let lastReference = Date.now()
+    try {
+      // A stray needs a child started in that moment: a few tries are plenty.
+      for (let attempt = 0; attempt < STRAY_TRIES && before === 0; attempt++) {
+        before = (await strays(listedOnce)).length
+        lastReference = Date.now()
+      }
+      expect(before).toBeGreaterThan(0)
+      let after = await strays(async (child) => {
+        await gone(await stopTree(child, TREE_STOP_MS), CHILD_EXIT_WAIT_MS)
+      })
+      expect(after).toEqual([])
+    } finally {
+      // A stray the reference stop left before it printed its pid.
+      let left = lastReference + SLEEPER_MS - Date.now()
+      if (left > 0) await new Promise<void>((resolve) => setTimeout(resolve, left))
     }
-    expect(before).toBeGreaterThan(0)
-    let after = await strays(async (child) => {
-      await gone(await stopTree(child, TREE_STOP_MS), CHILD_EXIT_WAIT_MS)
-    })
-    expect(after).toEqual([])
+  })
+}
+
+if (platform !== "win32") {
+  test("stopTree lists nothing by a child no longer below the server", async () => {
+    // A shell left to init (its parent exits at once) with a sleeper below
+    // it: a process with a tree that is not below this test, as the process
+    // that got an ended child's pid would be.
+    let outer = command("sh", ["-c", 'sh -c "sleep 30; true" & echo $!']).spawn()
+    await outer.stdin.close()
+    let printed: string[] = []
+    await collect(outer.stdout, printed, outer.status())
+    let other = Number(printed[0])
+    try {
+      expect(await until(() => descendants(other).length === 1)).toBe(true)
+      let below = descendants(other)[0]!
+      let ended = { pid: other, kill: () => {} } as unknown as Child
+      expect(await stopTree(ended, TREE_STOP_MS)).toEqual([])
+      expect(alive(other)).toBe(true)
+      expect(alive(below.pid, below.startedAt)).toBe(true)
+    } finally {
+      for (let d of descendants(other)) kill(d.pid, { startedAt: d.startedAt })
+      kill(other)
+    }
   })
 }

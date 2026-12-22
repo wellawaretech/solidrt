@@ -28,6 +28,16 @@ const POLL_MS = 10
 // The milliseconds a second has: a start time is whole seconds.
 const MS_PER_SECOND = 1000
 
+// A pid is never truncated: 1.5 is not pid 1, and a pid no OS gives is no
+// pid at all.
+test("a pid that is not a whole number an OS pid can be is a TypeError", () => {
+  for (let bad of [1.5, -1, Number.NaN, Infinity, 2 ** 32, "1", null, undefined]) {
+    expect(() => alive(bad as any)).toThrow(TypeError)
+    expect(() => kill(bad as any)).toThrow(TypeError)
+    expect(() => descendants(bad as any)).toThrow(TypeError)
+  }
+})
+
 test("descendants lists a child and its child, parents first", async () => {
   // A flux child that starts a flux child of its own, both waiting on a
   // timer past the test, which kills them. flux reads a script from stdin

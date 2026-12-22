@@ -649,8 +649,12 @@ beside the plan:
   freezes first (open question 7): SIGSTOP on the child, then on what
   each listing finds, parents first, until a listing finds nothing new
   (bounded by `TREE_STOP_MS`), then SIGKILL on every frozen (pid,
-  startedAt). A stopped process starts nothing, so no child can leave the
-  tree in the moment of its parent's kill. The reap freezes what it finds
+  startedAt). A stopped process starts nothing more, so the moment in
+  which a child leaves the tree at its parent's kill is narrowed, not
+  closed: a fork already in the kernel when the SIGSTOP is queued
+  completes first, and only a later listing finds its child. A stopTree
+  whose child is no longer below the server kills the handle and lists
+  nothing: the pid may be another process's by then. The reap freezes what it finds
   the same way. `dev-server-stop.test.ts` reproduces the window with a
   shell that starts a sleeper every 5 ms: a stop that lists, kills the
   parent and kills what it listed leaves sleepers under init, and
@@ -715,10 +719,6 @@ Every question is answered; nothing stays open.
    TypeError; any bad option is a TypeError. The send is ore's
    (`ore::signal::send`, `Sendable`); forge's `kill` checks the start and
    sends in one lookup.
-7. **The unix window between the listing and a parent's kill: decided
-   2026-12-22 (option A, freeze then kill).** See the Findings. Rejected:
-   a subreaper (`PR_SET_CHILD_SUBREAPER` is Linux only; macOS has no
-   such call).
 6. **`ignoredAtStart(signal): boolean | null` in flux:process: decided
    (approved on 2026-12-22).** The maintainer decided on 2026-12-22 to keep `nohup`
    working. The fact is ore's (`ore::signal::ignored_at_start`: the
@@ -737,3 +737,7 @@ Every question is answered; nothing stays open.
    shell's `trap '' HUP`, because `Bun.spawn` starts a child with every
    signal at its default. Not verified here: macOS `ps -o sigignore=`
    (the macOS CI job runs the test).
+7. **The unix window between the listing and a parent's kill: decided
+   2026-12-22 (option A, freeze then kill).** See the Findings. Rejected:
+   a subreaper (`PR_SET_CHILD_SUBREAPER` is Linux only; macOS has no
+   such call).

@@ -33,10 +33,11 @@ function among(procs: Proc[], proc: Proc): boolean {
 
 /** Unix: freeze what `list` gives with SIGSTOP, parents first as it lists
  * them, and list again until a listing finds nothing new or `boundMs` has
- * passed. A stopped process starts nothing, so once a listing finds nothing
- * new the whole tree is frozen, and none of it can leave by a child started
- * at the last moment. What it froze, for the SIGKILL that ends a stopped
- * process as it is. */
+ * passed. A stopped process starts nothing more, so the window in which a
+ * child started at the last moment leaves the tree is narrowed, not
+ * closed: a fork already in the kernel when the SIGSTOP is queued completes
+ * first, and its child is only found by a later listing. What it froze, for
+ * the SIGKILL that ends a stopped process as it is. */
 function freeze(list: () => Proc[], boundMs: number): Proc[] {
   let frozen: Proc[] = []
   let deadline = Date.now() + boundMs
@@ -73,14 +74,20 @@ export async function stopTree(child: Child, boundMs: number): Promise<Proc[]> {
     return []
   }
   let found = descendants(ownPid).find((entry) => entry.pid === child.pid)
-  let root = found ? [{ pid: found.pid, startedAt: found.startedAt }] : []
+  // A child no longer below the server has ended: its pid may be another
+  // process's now, so nothing is listed by it.
+  if (!found) {
+    child.kill()
+    return []
+  }
+  let root = [{ pid: found.pid, startedAt: found.startedAt }]
   if (platform !== "win32") {
-    let frozen = freeze(() => [...root, ...descendants(child.pid!, found?.startedAt)], boundMs)
+    let frozen = freeze(() => [...root, ...descendants(found.pid, found.startedAt)], boundMs)
     child.kill()
     killAll(frozen)
     return [...root, ...frozen.filter((proc) => !among(root, proc))]
   }
-  let first = descendants(child.pid, found?.startedAt)
+  let first = descendants(found.pid, found.startedAt)
   child.kill()
   let killed: Proc[] = [...root]
   let stop = (procs: Proc[]) => {
