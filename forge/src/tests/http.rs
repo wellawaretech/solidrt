@@ -512,25 +512,63 @@ async fn the_header_bound_counts_from_a_heads_first_byte_and_never_cuts_an_idle_
 }
 
 #[tokio::test]
-async fn a_stalled_pipelined_head_is_cut_at_the_header_bound_after_the_response() {
+async fn a_stalled_pipelined_head_is_bounded_by_the_keep_alive_bound() {
   local(async {
-    // No keep-alive bound: only the header bound can end it.
-    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: None };
-    for (handler_is_late, reply) in [(false, "up"), (true, "late")] {
-      let (logger, kept) = warnings();
-      let (port, shared) = http_server_logged(limits, up_or_late(handler_is_late), logger);
-      let started = tokio::time::Instant::now();
-      // A whole request and half of the next one, in one write.
-      let head = format!("{WHOLE_REQUEST}{HALF_A_HEAD}");
-      let mut peer = raw_peer(port, &head).await;
-      let budget = SHORT_BOUND * SILENT_HANDLER_FACTOR + SHORT_BOUND + BOUND_SLACK;
-      let got = read_to_end(&mut peer, budget).await.expect("the server ends it");
-      assert!(got.ends_with(reply), "the response under way is sent first: {got}");
-      assert!(started.elapsed() >= SHORT_BOUND, "not before the bound");
-      let said = warned(&kept);
-      assert!(said.iter().any(|w| w.contains("did not arrive whole")), "{said:?}");
-      stop(&shared);
-    }
+    // A head whose first bytes came in with the previous request, which is
+    // still in flight: hyper holds them unread, so the connection is idle
+    // once the response is sent, and the keep-alive bound closes it then,
+    // gracefully and with no log line. The header bound does not see it.
+    let limits = ServeLimits { headers_timeout: Some(NEVER), keep_alive_timeout: Some(SHORT_BOUND) };
+    let (logger, kept) = warnings();
+    let (port, shared) = http_server_logged(limits, up, logger);
+    let started = tokio::time::Instant::now();
+    let mut peer = raw_peer(port, &format!("{WHOLE_REQUEST}{HALF_A_HEAD}")).await;
+    let got = read_to_end(&mut peer, SHORT_BOUND + BOUND_SLACK).await.expect("the server ends it");
+    assert!(got.ends_with("up"), "the response comes first: {got}");
+    assert!(started.elapsed() >= SHORT_BOUND, "not before the bound");
+    assert_eq!(warned(&kept), Vec::<String>::new());
+    stop(&shared);
+  })
+  .await;
+}
+
+/// The size of the large response of the pipelining test: far past what
+/// the socket buffers hold, so its send waits on the reader.
+const LARGE_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// How long the pipelining test's client waits before it sends the rest of
+/// its second head, and before it starts to read.
+const SECOND_HEAD_DELAY: Duration = Duration::from_millis(50);
+const READ_DELAY: Duration = Duration::from_secs(1);
+
+#[tokio::test]
+async fn a_large_response_to_a_pipelining_client_that_reads_late_is_delivered_whole() {
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
+  local(async {
+    // The header bound is far shorter than the time the first response
+    // takes to send: a head that waits behind it must not cut it.
+    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: Some(NEVER) };
+    let large = |parts: RequestParts| async move {
+      match parts.url.as_str() {
+        "/a" => Reply::full(200, &[], vec![b'x'; LARGE_BODY_BYTES]).expect("a reply"),
+        _ => Reply::text(200, "b"),
+      }
+    };
+    let (logger, kept) = warnings();
+    let (port, shared) = http_server_logged(limits, large, logger);
+    let mut peer = raw_peer(port, "GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHo").await;
+    tokio::time::sleep(SECOND_HEAD_DELAY).await;
+    peer.write_all(b"st: x\r\nConnection: close\r\n\r\n").await.expect("the rest of /b");
+    tokio::time::sleep(READ_DELAY).await;
+    let mut bytes = Vec::new();
+    let read = tokio::time::timeout(BOUND_SLACK * SILENT_HANDLER_FACTOR, peer.read_to_end(&mut bytes)).await;
+    assert!(matches!(read, Ok(Ok(_))), "read to the end: {read:?}");
+    let body_start = bytes.windows(4).position(|w| w == b"\r\n\r\n").expect("a head") + 4;
+    let xs = bytes[body_start..].iter().take_while(|b| **b == b'x').count();
+    assert_eq!(xs, LARGE_BODY_BYTES, "the first response whole");
+    assert!(bytes.ends_with(b"\r\n\r\nb"), "then the second one");
+    assert_eq!(warned(&kept), Vec::<String>::new());
+    stop(&shared);
   })
   .await;
 }
@@ -539,8 +577,9 @@ async fn a_stalled_pipelined_head_is_cut_at_the_header_bound_after_the_response(
 async fn half_a_head_over_tls_is_cut_at_the_header_bound() {
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   local(async {
-    // HTTP/1.1 over TLS: the head is followed above TLS, where the request
-    // bytes are; the handshake itself opens no head.
+    // HTTP/1.1 over TLS: the bytes are counted beneath TLS, and the clock
+    // waits for a request from the handshake's end, so the handshake opens
+    // no head and an idle connection is not cut.
     let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: None };
     let (logger, kept) = warnings();
     let (port, shared) = https_server_logged(limits, ca_server(ClientAuth::None), up, logger);
@@ -582,17 +621,6 @@ async fn an_idle_connection_after_a_body_is_not_cut_by_the_header_bound() {
     stop(&shared);
   })
   .await;
-}
-
-/// `late` or `up`, as one handler type.
-fn up_or_late(late: bool) -> impl Fn(RequestParts) -> std::pin::Pin<Box<dyn Future<Output = Reply>>> + Clone {
-  move |_| match late {
-    true => Box::pin(async {
-      tokio::time::sleep(SHORT_BOUND * SILENT_HANDLER_FACTOR).await;
-      Reply::text(200, "late")
-    }),
-    false => Box::pin(async { Reply::text(200, "up") }),
-  }
 }
 
 #[tokio::test]

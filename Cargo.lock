@@ -1586,7 +1586,6 @@ dependencies = [
  "glob",
  "hickory-proto",
  "http-body-util",
- "httparse",
  "hyper",
  "hyper-util",
  "image",

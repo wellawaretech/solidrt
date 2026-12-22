@@ -604,19 +604,3 @@ test("keepAliveTimeoutMs: Infinity keeps an idle connection, whatever the header
     },
   )
 })
-
-test("a stalled pipelined head is cut at headersTimeoutMs, even with keepAliveTimeoutMs: Infinity", async () => {
-  await serving(
-    { headersTimeoutMs: SHORT_BOUND_MS, keepAliveTimeoutMs: Infinity, fetch: () => "up" },
-    async (_, server) => {
-      // A whole request and half of the next one, in one write.
-      let peer = await rawPeer(
-        server.port,
-        "GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost:",
-      )
-      let { text, ended } = await readToEnd(peer, SHORT_BOUND_MS + BOUND_SLACK_MS)
-      expect(ended).toBe(true)
-      expect(text.endsWith("up")).toBe(true)
-    },
-  )
-})

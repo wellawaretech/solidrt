@@ -324,15 +324,18 @@ declare module "flux:http" {
     tls?: ServeTlsOptions
     /**
      * How long, in milliseconds, an HTTP/1 request's head (its request line
-     * and headers) may take from its first byte, also when that byte came
-     * while the previous request was in flight (pipelining). Past it the
-     * connection is dropped, once the response under way is sent, and a
-     * `[flux] serve connection error` warning is logged. It never cuts an
-     * idle connection: that is {@link keepAliveTimeoutMs}. A
+     * and headers) may take from its first byte. Past it the connection is
+     * dropped and a `[flux] serve connection error` warning is logged. It
+     * never cuts an idle connection: that is {@link keepAliveTimeoutMs}. A
      * positive number or `Infinity` (no bound; one too long for any clock is
      * no bound too); absent (undefined) it is 30 000, and anything else,
      * `null` included, makes `serve` throw a `TypeError`. HTTP/2 is bounded
-     * by {@link keepAliveTimeoutMs} alone.
+     * by {@link keepAliveTimeoutMs} alone. A pipelined head (its bytes sent
+     * while the previous request is still in flight) is not bounded by this:
+     * it is bounded by {@link keepAliveTimeoutMs} once that response is
+     * sent, and with `keepAliveTimeoutMs: Infinity` only by the drain bound
+     * of {@link Server.close}. Browsers and most clients do not pipeline
+     * HTTP/1.1.
      */
     headersTimeoutMs?: number
     /**

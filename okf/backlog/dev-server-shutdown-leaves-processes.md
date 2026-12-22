@@ -535,16 +535,27 @@ beside the plan:
   connection's start, or the end of the previous response), so it also cut
   idle keep-alive connections, with a warning each, and made
   `keepAliveTimeoutMs: Infinity` no bound in fact (the review's finding).
-  hyper's timer is off; the server notes the first byte of each request
-  head, and `drive` drops a head not whole within
+  hyper's timer is off; `ProgressIo` notes the first byte read while the
+  connection waits for a request, and `drive` drops a head not whole within
   the bound of it, with the `[flux] serve connection error` warning.
-  `http_head::HeadIo` sits on the stream hyper reads (above TLS) and
-  follows its HTTP/1 framing with httparse (hyper's own parser, already in
-  the tree): heads, bodies by length, chunked bodies with their trailers,
-  the empty lines between requests. So a pipelined head, read along with
-  the previous request, opens at its first byte too, and a stalled one is
-  cut once the response under way is sent, also with
-  `keepAliveTimeoutMs: Infinity`.
+- **Pipelined heads: the keep-alive bound, decided 2026-12-22 (option A).**
+  A head whose bytes come while the previous request is still in flight is
+  bounded by `keepAliveTimeoutMs` once that response is sent (hyper holds
+  the bytes unread, so the connection counts as idle), and with
+  `keepAliveTimeoutMs: Infinity` only by the drain bound of `close()`.
+  Browsers and most clients do not pipeline HTTP/1.1; the docs say so. A
+  framing reader that followed every byte above hyper (`http_head.rs`,
+  httparse) was tried and taken out: a request stops counting as in flight
+  when hyper drops the response body, which is when its last frame is
+  queued, not sent, and hyper reads the rest of a pipelined head only
+  after the response is flushed, so the header bound cut a healthy
+  pipelined connection in the middle of a large response (the second
+  review: 128 390 of 16 777 216 bytes, then a reset). The forge test
+  `a_large_response_to_a_pipelining_client_that_reads_late_is_delivered_whole`
+  holds it. Rejected, option B: keep the reader and make "in flight" last
+  until the response is flushed. It means a flush signal hyper does not
+  give (a write-side counter beneath it, with TLS between), for a client
+  behaviour browsers do not have.
 - **A3's idle.** Idle is no request in flight and no byte of a next one; the
   keep-alive bound closes an idle connection gracefully, with no log line.
   The keep-alive wait arms one timer per idle period, not one per request.
@@ -616,16 +627,16 @@ beside the plan:
    ps-tree, tree-kill). Implemented: the harness's survivor check and the
    cleanups compare (pid, startedAt), and the dev server's `stopTree` and
    reap kill by (pid, startedAt).
-5. **`alive(pid, startedAt?)` and `kill(pid, startedAt?)`: implemented, for
-   approval.** Comparing (pid, startedAt) for a remembered pid needs the
-   start time of a pid now; an optional second argument says "this
-   process, if it is still the one that started then" (psutil's
-   `is_running()`), and `kill` checks it in the same lookup as the kill,
-   so no reused pid is killed between a check and the kill. Rejected: a
-   separate `startedAt(pid)` reader (two calls, with a reuse window
-   between the read and the kill).
-6. **`ignoredAtStart(signal): boolean | null` in flux:process: implemented,
-   for approval.** The maintainer decided on 2026-12-22 to keep `nohup`
+5. **`alive(pid, startedAt?)` and `kill(pid, startedAt?)`: decided
+   (approved on 2026-12-22).** Comparing (pid, startedAt) for a
+   remembered pid needs the start time of a pid now; an optional second
+   argument says "this process, if it is still the one that started then"
+   (psutil's `is_running()`), and `kill` checks the start in the same
+   lookup as the kill (a window of microseconds remains between the two).
+   Rejected: a separate `startedAt(pid)` reader (two calls, with a longer
+   window between the read and the kill).
+6. **`ignoredAtStart(signal): boolean | null` in flux:process: decided
+   (approved on 2026-12-22).** The maintainer decided on 2026-12-22 to keep `nohup`
    working. The fact is ore's (`ore::signal::ignored_at_start`: the
    inherited disposition of every known signal, read once before ore
    installs anything; `null` on Windows, which cannot say), and the
