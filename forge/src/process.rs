@@ -149,7 +149,16 @@ pub struct Descendant {
 /// A zombie (exited, not yet reaped) counts as gone, as for `alive`. Empty
 /// when `pid` does not exist or the process table cannot be read. The same
 /// table on every desktop system (sysinfo's); no process group is involved.
-pub fn descendants(pid: u32) -> Vec<Descendant> {
+///
+/// Given `started_at` (as an entry reported it), `pid` is the process that
+/// started then, alive or not: when it is gone (or its pid is another
+/// process's now), its orphans still count, the processes whose recorded
+/// parent is `pid` and that started at or after it (before the pid's new
+/// owner, if any), and what is below them. Windows keeps a dead parent's
+/// pid on its children, so a stop that killed a process finds what it
+/// started in the meantime; unix hands orphans to init at once, so there
+/// none are left to find.
+pub fn descendants(pid: u32, started: Option<u64>) -> Vec<Descendant> {
   use std::collections::{BTreeMap, BTreeSet, VecDeque};
   let Ok(mut system) = System::new_with_specifics(RefreshKind::nothing()) else {
     return Vec::new();
@@ -159,7 +168,9 @@ pub fn descendants(pid: u32) -> Vec<Descendant> {
   system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().without_tasks());
   let processes = system.processes();
   let root = sysinfo::Pid::from_u32(pid);
-  if !processes.contains_key(&root) {
+  // The process asked for is there, as the one that started then.
+  let present = processes.get(&root).filter(|process| started.is_none_or(|at| started_at(process) == at));
+  if present.is_none() && started.is_none() {
     return Vec::new();
   }
   let mut children: BTreeMap<sysinfo::Pid, Vec<sysinfo::Pid>> = BTreeMap::new();
@@ -173,6 +184,24 @@ pub fn descendants(pid: u32) -> Vec<Descendant> {
     if processes.get(&parent).is_some_and(|parent| process.start_time() >= parent.start_time()) {
       children.entry(parent).or_default().push(*child);
     }
+  }
+  if present.is_none() {
+    // Gone: its orphans, by their recorded parent and their start, before
+    // the start of a later process with its pid.
+    let from = started.unwrap_or_default();
+    let until = processes.get(&root).map(started_at);
+    let orphans = processes
+      .iter()
+      .filter(|(child, process)| {
+        **child != root
+          && process.thread_kind().is_none()
+          && process.parent() == Some(root)
+          && started_at(process) >= from
+          && until.is_none_or(|until| started_at(process) < until)
+      })
+      .map(|(child, _)| *child)
+      .collect();
+    children.insert(root, orphans);
   }
   let mut found = Vec::new();
   let mut seen = BTreeSet::from([root]);

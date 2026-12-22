@@ -66,7 +66,18 @@ declare module "flux:process" {
    * gone, as for {@link alive}. Empty when `pid` does not exist. No process
    * group is involved: the same on every desktop system.
    *
+   * With `startedAt` (as an entry reported it), `pid` is the process that
+   * started then, alive or not: when it is gone (or its pid is another
+   * process's now), what it started still counts, the processes whose
+   * recorded parent is `pid` and that started at or after it. Windows keeps
+   * a dead parent's pid on its children, so a tool that killed a process
+   * finds what it started in the moment before; unix hands such orphans to
+   * init at once, and none are left to find.
+   *
    * @param pid  The OS process id.
+   * @param startedAt  The start of the process meant, as {@link descendants}
+   *          reported it (undefined or null: the process that has `pid`
+   *          now); anything else is a `TypeError`.
    * @returns  Each process's id, its name (the OS's short name for it, on
    *           Linux the first 15 bytes of the executable's name), and
    *           `startedAt`: when it started, in milliseconds since the Unix
@@ -76,7 +87,10 @@ declare module "flux:process" {
    *           pid it tells a process from a later one the OS gives the
    *           same pid: pass it to {@link alive} and {@link kill}.
    */
-  export function descendants(pid: number): { pid: number; name: string; startedAt: number }[]
+  export function descendants(
+    pid: number,
+    startedAt?: number,
+  ): { pid: number; name: string; startedAt: number }[]
   /**
    * The process environment, snapshotted when the module is evaluated: a
    * plain object, not Node's live and writable `process.env`.

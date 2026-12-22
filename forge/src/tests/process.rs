@@ -112,15 +112,15 @@ fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
   let mut helpers = Helpers { children: vec![start_helper(true), start_helper(false)], below: Vec::new() };
   let (child, sibling) = (helpers.children[0].id(), helpers.children[1].id());
   let deadline = std::time::Instant::now() + HELPER_START;
-  while descendants(child).is_empty() && std::time::Instant::now() < deadline {
+  while descendants(child, None).is_empty() && std::time::Instant::now() < deadline {
     std::thread::sleep(HELPER_POLL);
   }
   // Let a thread that would be listed show up too.
   std::thread::sleep(THREAD_SETTLE);
-  let below = descendants(child);
+  let below = descendants(child, None);
   assert_eq!(below.len(), 1, "the grandchild alone, no thread: {below:?}");
   helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
-  let mine = descendants(pid());
+  let mine = descendants(pid(), None);
   let pids: Vec<u32> = mine.iter().map(|d| d.pid).collect();
   // Parents first: the child comes before its own child.
   let at = |pid: u32| pids.iter().position(|p| *p == pid);
@@ -132,7 +132,7 @@ fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
   let exe = std::env::current_exe().expect("the test binary");
   let stem = exe.file_stem().and_then(|s| s.to_str()).expect("a name");
   assert!(stem.starts_with(name.trim_end_matches(".exe")) || name.starts_with(stem), "{name} for {stem}");
-  assert!(descendants(u32::MAX - 1).is_empty(), "no such process, nothing below it");
+  assert!(descendants(u32::MAX - 1, None).is_empty(), "no such process, nothing below it");
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
   use crate::process::{alive, descendants, kill};
   let mut helpers = Helpers { children: vec![start_helper(false)], below: Vec::new() };
   let child = helpers.children[0].id();
-  let mine = descendants(pid());
+  let mine = descendants(pid(), None);
   let entry = mine.iter().find(|d| d.pid == child).expect("the child is listed");
   let now_ms = u64::try_from(
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after the epoch").as_millis(),
@@ -149,7 +149,7 @@ fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
   // Whole seconds, at or before now, and not long before.
   assert_eq!(entry.started_at % 1000, 0, "the OS's precision: whole seconds");
   assert!(entry.started_at <= now_ms && now_ms - entry.started_at < HELPER_START.as_millis() as u64, "{entry:?}");
-  let again = descendants(pid()).into_iter().find(|d| d.pid == child).expect("still listed");
+  let again = descendants(pid(), None).into_iter().find(|d| d.pid == child).expect("still listed");
   assert_eq!(again.started_at, entry.started_at, "the same start on every reading");
   // Another start time is another process: neither alive nor killed.
   let other = entry.started_at + 1000;
@@ -160,4 +160,45 @@ fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
   assert!(kill(child, Some(entry.started_at)));
   let _ = helpers.children[0].wait();
   assert!(!alive(child, None));
+}
+
+#[test]
+fn a_start_time_names_the_process_whose_tree_is_asked_for() {
+  use crate::process::descendants;
+  let mut helpers = Helpers { children: vec![start_helper(true)], below: Vec::new() };
+  let child = helpers.children[0].id();
+  let deadline = std::time::Instant::now() + HELPER_START;
+  while descendants(child, None).is_empty() && std::time::Instant::now() < deadline {
+    std::thread::sleep(HELPER_POLL);
+  }
+  let started = descendants(pid(), None).into_iter().find(|d| d.pid == child).expect("the child").started_at;
+  let below = descendants(child, None);
+  helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
+  assert_eq!(below.len(), 1, "{below:?}");
+  // The process that started then: the same tree.
+  assert_eq!(descendants(child, Some(started)), below);
+  // A process with this pid that started later is another one: the one asked
+  // for is gone, and nothing it left (unix: its orphans went to init).
+  assert!(descendants(child, Some(started + 1000)).is_empty());
+}
+
+// Windows keeps a dead parent's pid on its children: a process that
+// started a child and ended still names its orphan, by its start.
+#[cfg(windows)]
+#[test]
+fn a_gone_process_with_its_start_names_its_orphans() {
+  use crate::process::{descendants, kill};
+  let mut helpers = Helpers { children: vec![start_helper(true)], below: Vec::new() };
+  let child = helpers.children[0].id();
+  let deadline = std::time::Instant::now() + HELPER_START;
+  while descendants(child, None).is_empty() && std::time::Instant::now() < deadline {
+    std::thread::sleep(HELPER_POLL);
+  }
+  let started = descendants(pid(), None).into_iter().find(|d| d.pid == child).expect("the child").started_at;
+  let below = descendants(child, None);
+  helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
+  assert!(kill(child, Some(started)));
+  let _ = helpers.children[0].wait();
+  assert!(descendants(child, None).is_empty(), "gone: without its start, nothing");
+  assert_eq!(descendants(child, Some(started)), below, "with it, its orphan");
 }
