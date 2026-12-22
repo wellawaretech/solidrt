@@ -34,7 +34,8 @@ use crate::logger::Logger;
 use crate::pending::{Hold, PendingOps};
 use crate::plugins::js_error::JsResult;
 use crate::plugins::marshal::{
-  attach_async_iterator, buffer_source_bytes, define_field, limit_option, mark_observed, usv_string, BufferType, Step,
+  attach_async_iterator, buffer_source_bytes, define_field, limit_option, mark_observed, quiet, usv_string, BufferType,
+  Step,
 };
 use crate::standards_plugins::abort::{self, AbortSignal};
 use crate::standards_plugins::blob::{throw_blob_error, JsBlob, JsFormData};
@@ -827,7 +828,8 @@ pub(crate) async fn drive_async_iterable_values<'js>(
     let Some(obj) = result.into_object() else {
       return Err(DriveError::Message("iterator result was not an object".to_string()));
     };
-    if obj.get("done").unwrap_or(true) {
+    let done: Value<'js> = obj.get("done").map_err(|e| DriveError::from_call(ctx, "could not read done", e))?;
+    if done.as_bool().unwrap_or(true) {
       return Ok(());
     }
     let value: Value<'js> =
@@ -851,16 +853,14 @@ pub(crate) async fn drive_async_iterable_values<'js>(
 
 /// Call the iterator's `return()`, if it has one, for a drive that stops
 /// before the end. Its outcome is nobody's to observe: a rejection is
-/// marked handled, a throw is taken off the context.
+/// marked handled, and a throw (of the `return` getter or of the call) is
+/// taken off the context.
 fn return_iterator<'js>(ctx: &Ctx<'js>, iter: &Object<'js>) {
-  let Ok(Some(ret)) = iter.get::<_, Option<Function<'js>>>("return") else {
+  let Some(Some(ret)) = quiet(ctx, iter.get::<_, Option<Function<'js>>>("return")) else {
     return;
   };
-  match ret.call::<_, Value<'js>>((This(iter.clone()),)) {
-    Ok(result) => mark_observed(&result),
-    Err(_) => {
-      let _ = ctx.catch();
-    }
+  if let Some(result) = quiet(ctx, ret.call::<_, Value<'js>>((This(iter.clone()),))) {
+    mark_observed(&result);
   }
 }
 

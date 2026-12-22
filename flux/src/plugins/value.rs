@@ -20,7 +20,9 @@
 //!   copy of the viewed range); an `ArrayBuffer` -> plain `U8` bytes.
 //!   `DataView` and `Uint8ClampedArray` are not accepted.
 //! - Arrays -> `List`; plain objects (`Object.prototype` or null prototype)
-//!   -> `Map` of own enumerable string keys, in order.
+//!   -> `Map` of own enumerable string keys, in order. An object with
+//!   `Object.prototype` is a plain object without further question, so an
+//!   `ArrayBuffer` a script gave that prototype decodes as an empty `Map`.
 //! - Everything else throws a `TypeError`: functions, symbols, BigInt, class
 //!   instances, `Date`/`Map`/`Set`/`RegExp`, promises. Cyclic or deeper than
 //!   `MAX_DEPTH` structures throw as well; there is no visited set, so a cycle
@@ -33,7 +35,7 @@
 
 use rquickjs::{Array, ArrayBuffer, Ctx, Exception, FromJs, IntoJs, Object, TypedArray, Value as JsValue};
 
-use super::marshal::{array_length, CopyBytes, MAX_SAFE_INTEGER};
+use super::marshal::{array_buffer_of, array_length, CopyBytes, MAX_SAFE_INTEGER};
 
 use crate::plugins::marshal::{define_element, FreshFields};
 use forge::{Elem, Value};
@@ -152,6 +154,14 @@ fn decode<'js>(ctx: &Ctx<'js>, value: JsValue<'js>, depth: usize) -> rquickjs::R
   if value.is_function() {
     return Err(unsupported(ctx, &value));
   }
+  // The questions that cannot throw come first: a view (the common bytes
+  // argument), an array, and an object whose prototype is the realm's
+  // `Object.prototype` cost no thrown error. Only what is left (a null
+  // prototype, another prototype) is asked whether it is an ArrayBuffer,
+  // which QuickJS answers with a throw that `array_buffer_of` takes. The
+  // edge this order makes: an ArrayBuffer whose prototype a script set to
+  // `Object.prototype` decodes as an empty `Map` (it has no own enumerable
+  // keys), not as bytes; with a null prototype it still decodes as bytes.
   if let Some((elem, data)) = view_bytes(obj) {
     return Ok(Value::Bytes { elem, data });
   }
@@ -162,8 +172,18 @@ fn decode<'js>(ctx: &Ctx<'js>, value: JsValue<'js>, depth: usize) -> rquickjs::R
     }
     return Ok(Value::List(items));
   }
-  if !is_plain_object(ctx, obj)? {
-    return Err(unsupported(ctx, &value));
+  let prototype = obj.get_prototype();
+  let data_object = match &prototype {
+    Some(prototype) => is_object_prototype(ctx, prototype)?,
+    None => false,
+  };
+  if !data_object {
+    if let Some(buffer) = array_buffer_of(&value) {
+      return Ok(Value::Bytes { elem: Elem::U8, data: buffer.copy_bytes() });
+    }
+    if prototype.is_some() {
+      return Err(unsupported(ctx, &value));
+    }
   }
   let mut pairs = Vec::new();
   for prop in obj.props::<String, JsValue>() {
@@ -182,12 +202,9 @@ fn number(f: f64) -> Value {
   }
 }
 
-/// The element type and bytes an `ArrayBuffer` (`U8`) or typed-array view
-/// covers, or `None` if `obj` is neither. A detached buffer reads as empty.
+/// The element type and bytes a typed-array view covers, or `None` if `obj`
+/// is none. A view of a detached buffer reads as empty.
 fn view_bytes(obj: &Object<'_>) -> Option<(Elem, Vec<u8>)> {
-  if let Some(ab) = obj.as_array_buffer() {
-    return Some((Elem::U8, ab.copy_bytes()));
-  }
   macro_rules! try_view {
     ($($t:ty => $elem:expr),*) => {
       $(
@@ -202,13 +219,11 @@ fn view_bytes(obj: &Object<'_>) -> Option<(Elem, Vec<u8>)> {
   None
 }
 
-/// `Object.prototype` or a null prototype: a data object, not an instance.
-fn is_plain_object<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) -> rquickjs::Result<bool> {
-  let Some(proto) = obj.get_prototype() else {
-    return Ok(true);
-  };
+/// Whether `prototype` is the realm's `Object.prototype`: an object with it
+/// (or with none) is a data object, not an instance.
+fn is_object_prototype<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>) -> rquickjs::Result<bool> {
   let object_prototype = Object::new(ctx.clone())?.get_prototype();
-  Ok(object_prototype.is_some_and(|p| p.as_value() == proto.as_value()))
+  Ok(object_prototype.is_some_and(|p| p.as_value() == prototype.as_value()))
 }
 
 fn unsupported(ctx: &Ctx<'_>, value: &JsValue<'_>) -> rquickjs::Error {

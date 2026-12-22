@@ -2,6 +2,7 @@
 // encoding and label it lists, fatal decoding, the BOM rules, streaming, and
 // every BufferSource as input.
 import { expect, test } from "flux:test"
+import { detachedView } from "./common/detached"
 
 let bytes = (...values: number[]) => new Uint8Array(values)
 
@@ -147,4 +148,19 @@ test("encodeInto writes into a shared destination, not into a resizable one", ()
   let resizable = new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 }))
   expect(() => new TextEncoder().encodeInto("hi", resizable)).toThrow(TypeError)
   expect(Array.from(resizable)).toEqual([0, 0, 0, 0])
+})
+
+// Decoding a view of a detached buffer leaves no exception pending: the
+// next dynamic import of a module not loaded yet would reject with it.
+test("decode of a detached view leaves the next dynamic import alone", async () => {
+  expect(new TextDecoder().decode(detachedView())).toBe("")
+  let path = await import("flux:path")
+  expect(typeof path.join).toBe("function")
+})
+
+// Encoding Standard, WPT encoding/encodeInto.any.js ("encodeInto() and a
+// detached output buffer"): a detached destination has no room, so nothing
+// is read or written, and nothing throws.
+test("encodeInto a detached view writes nothing", () => {
+  expect(new TextEncoder().encodeInto("abc", detachedView())).toEqual({ read: 0, written: 0 })
 })

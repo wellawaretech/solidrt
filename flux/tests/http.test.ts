@@ -387,3 +387,15 @@ test("a Response no reply can carry is a 500", async () => {
     expect((await fetch(base)).status).toBe(500)
   })
 })
+
+// A getter of the options that throws throws out of serve(), as Web IDL's
+// dictionary conversion does: the handler is not read as absent.
+test("a throwing option getter throws out of serve", () => {
+  let options = {
+    port: 0,
+    get fetch(): never {
+      throw new Error("fetch getter")
+    },
+  }
+  expect(() => serve(options as unknown as ServeOptions)).toThrow("fetch getter")
+})

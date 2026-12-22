@@ -57,7 +57,7 @@ use rquickjs::{
   ArrayBuffer, Class, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Persistent, TypedArray, Value,
 };
 
-use crate::plugins::marshal::{array_buffer_over, bytes_of, define_element, define_field, CopyBytes};
+use crate::plugins::marshal::{array_buffer_of, array_buffer_over, bytes_of, define_element, define_field, CopyBytes};
 use forge::wasm::{ExportInfo, FuncSig, ImportInfo, WasmType, WasmValue};
 
 // Per-instance JS state lives here, in context userdata, NOT in the
@@ -333,7 +333,8 @@ impl Instance {
   /// ranges never alias.
   #[qjs(rename = "writeMemory")]
   pub fn write_memory<'js>(&self, ctx: Ctx<'js>, ptr: usize, bytes: Value<'js>) -> rquickjs::Result<()> {
-    let slice = value_bytes(&ctx, &bytes)?;
+    let mut buffer = None;
+    let slice = value_bytes(&ctx, &bytes, &mut buffer)?;
     let (src, src_len) = (slice.as_ptr(), slice.len());
     let overlaps = self
       .inner
@@ -445,19 +446,27 @@ fn type_names<'js>(ctx: &Ctx<'js>, types: &[WasmType]) -> rquickjs::Result<rquic
 fn value_to_bytes(ctx: &Ctx<'_>, value: &Value<'_>) -> rquickjs::Result<Vec<u8>> {
   if let Ok(ta) = TypedArray::<u8>::from_value(value.clone()) {
     Ok(ta.copy_bytes())
-  } else if let Some(ab) = ArrayBuffer::from_value(value.clone()) {
+  } else if let Some(ab) = array_buffer_of(value) {
     Ok(ab.copy_bytes())
   } else {
     Err(Exception::throw_message(ctx, "expected a Uint8Array or ArrayBuffer"))
   }
 }
 
-/// Borrow the bytes of a JS `Uint8Array` or `ArrayBuffer` in place.
-fn value_bytes<'a>(ctx: &Ctx<'_>, value: &'a Value<'_>) -> rquickjs::Result<&'a [u8]> {
+/// Borrow the bytes of a JS `Uint8Array` or `ArrayBuffer` in place. A
+/// view is asked for first (the question that cannot throw); `buffer` holds
+/// the `ArrayBuffer` the borrow is of, when `value` is one.
+fn value_bytes<'a, 'js>(
+  ctx: &Ctx<'js>,
+  value: &'a Value<'js>,
+  buffer: &'a mut Option<ArrayBuffer<'js>>,
+) -> rquickjs::Result<&'a [u8]> {
   if let Some(ta) = value.as_object().and_then(|o| o.as_typed_array::<u8>()) {
     return bytes_of(ctx, ta, "writeMemory");
   }
-  if let Some(ab) = value.as_object().and_then(|o| o.as_array_buffer()) {
+  *buffer = array_buffer_of(value);
+  let buffer: &'a Option<ArrayBuffer<'js>> = buffer;
+  if let Some(ab) = buffer {
     return bytes_of(ctx, ab, "writeMemory");
   }
   Err(Exception::throw_message(ctx, "expected a Uint8Array or ArrayBuffer"))

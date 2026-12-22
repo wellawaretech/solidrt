@@ -383,7 +383,7 @@ fn collect_entry_half(
   // would be silently ignored - the shader renders with defaults - so its
   // presence throws.
   if let Some(o) = opts {
-    if o.get::<_, rquickjs::Value>("params").map(|v| !v.is_undefined()).unwrap_or(false) {
+    if !o.get::<_, rquickjs::Value>("params")?.is_undefined() {
       return Err(throw_str(
         ctx,
         &format!("{api}: 'params' is not an option; pass it as its own argument before opts"),
@@ -444,15 +444,15 @@ fn collect_entry_half(
   // an omitted instanceCount means "one instance per instance-buffer
   // record" (1 without one), so explicit negatives are rejected here, where
   // "omit it" is still meaningful advice; the other sign checks are alloy's.
-  let has = |name: &str| -> bool {
+  let has = |name: &str| -> rquickjs::Result<bool> {
     match opts {
-      Some(o) => o.get::<_, rquickjs::Value>(name).map(|v| !v.is_undefined()).unwrap_or(false),
-      None => false,
+      Some(o) => Ok(!o.get::<_, rquickjs::Value>(name)?.is_undefined()),
+      None => Ok(false),
     }
   };
   let (first_key, count_key) = if index.is_some() {
     for key in ["firstVertex", "vertexCount"] {
-      if has(key) {
+      if has(key)? {
         return Err(throw_str(
           ctx,
           &format!("{api}: '{key}' does not apply - the entry is indexed; use firstIndex/indexCount (the range counts indices)"),
@@ -462,7 +462,7 @@ fn collect_entry_half(
     ("firstIndex", "indexCount")
   } else {
     for key in ["firstIndex", "indexCount"] {
-      if has(key) {
+      if has(key)? {
         return Err(throw_str(ctx, &format!("{api}: '{key}' needs indexBuffer; use firstVertex/vertexCount")));
       }
     }
@@ -741,7 +741,7 @@ fn collect_buffer_update(ctx: &Ctx<'_>, update: &Object<'_>, api: &str) -> rquic
     }
     (None, Some(_)) => return Err(throw_str(ctx, &format!("{api}: indexFormat requires indexBuffer"))),
   };
-  let has_buffers = update.get::<_, rquickjs::Value>("buffers").map(|v| !v.is_undefined()).unwrap_or(false);
+  let has_buffers = !update.get::<_, rquickjs::Value>("buffers")?.is_undefined();
   let buffers = if has_buffers { Some(collect_buffer_ids(ctx, &Some(update.clone()), api)?) } else { None };
   Ok(alloy::BufferUpdate { buffers, index })
 }
@@ -768,7 +768,7 @@ fn collect_draw_target_spec(
     Some(o) => match o.get::<_, Option<f64>>("into")? {
       Some(parent) => {
         for key in ["depth", "format"] {
-          if o.get::<_, rquickjs::Value>(key).map(|v| !v.is_undefined()).unwrap_or(false) {
+          if !o.get::<_, rquickjs::Value>(key)?.is_undefined() {
             return Err(throw_str(
               ctx,
               &format!("{api}: '{key}' is the parent's on a sub-target; create the parent with it"),
@@ -784,7 +784,7 @@ fn collect_draw_target_spec(
     None => None,
   };
   if let Some(o) = opts {
-    if o.get::<_, rquickjs::Value>("params").map(|v| !v.is_undefined()).unwrap_or(false) {
+    if !o.get::<_, rquickjs::Value>("params")?.is_undefined() {
       return Err(throw_str(
         ctx,
         &format!("{api}: 'params' is not an option; pass it as its own argument before opts"),
@@ -801,12 +801,12 @@ fn collect_draw_target_spec(
       "instanceCount",
       "instanceOrder",
     ] {
-      if o.get::<_, rquickjs::Value>(key).map(|v| !v.is_undefined()).unwrap_or(false) {
+      if !o.get::<_, rquickjs::Value>(key)?.is_undefined() {
         return Err(throw_str(ctx, &format!("{api}: '{key}' is draw-entry state; pass it to addDraw")));
       }
     }
     for key in ["topology", "blend", "cull", "depthWrite"] {
-      if o.get::<_, rquickjs::Value>(key).map(|v| !v.is_undefined()).unwrap_or(false) {
+      if !o.get::<_, rquickjs::Value>(key)?.is_undefined() {
         return Err(throw_str(ctx, &format!("{api}: '{key}' is pipeline state; pass it to createRenderPipeline")));
       }
     }
@@ -985,7 +985,7 @@ fn reject_layout_buffers(ctx: &Ctx<'_>, opts: &Option<Object<'_>>, api: &str) ->
 fn reject_pipeline_keys(ctx: &Ctx<'_>, opts: &Option<Object<'_>>, api: &str) -> rquickjs::Result<()> {
   if let Some(o) = opts {
     for key in ["topology", "blend", "cull", "depth", "depthWrite"] {
-      if o.get::<_, rquickjs::Value>(key).map(|v| !v.is_undefined()).unwrap_or(false) {
+      if !o.get::<_, rquickjs::Value>(key)?.is_undefined() {
         return Err(throw_str(ctx, &format!("{api}: '{key}' is pipeline state; pass it to createRenderPipeline")));
       }
     }
@@ -2182,7 +2182,7 @@ fn create_cube_draw_target(
   opts: OptArg<Object<'_>>,
 ) -> rquickjs::Result<u64> {
   if let Some(o) = &opts.0 {
-    if o.get::<_, rquickjs::Value>("into").map(|v| !v.is_undefined()).unwrap_or(false) {
+    if !o.get::<_, rquickjs::Value>("into")?.is_undefined() {
       return Err(throw_str(&ctx, "createCubeDrawTarget: a cube draw target has no tiles; drop 'into'"));
     }
     if o.get::<_, Option<String>>("render")?.as_deref() == Some("auto") {

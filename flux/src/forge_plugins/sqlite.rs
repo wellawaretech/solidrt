@@ -300,7 +300,8 @@ fn extract_statements<'js>(ctx: &Ctx<'js>, arr: Array<'js>) -> rquickjs::Result<
       return Err(Exception::throw_message(ctx, "each transaction statement must be an array [sql, params?]"));
     };
     let sql: String = pair.get(0)?;
-    let params = pair.get::<Array>(1).ok();
+    // Params that are no array read as none; a getter that throws throws.
+    let params = pair.get::<Value>(1)?.into_array();
     out.push((sql, extract_params(ctx, params)?));
   }
   Ok(out)

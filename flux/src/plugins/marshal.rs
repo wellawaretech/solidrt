@@ -76,11 +76,12 @@ impl<'js, C: rquickjs::class::JsClass<'js>> FromParam<'js> for Constructing<C> {
 
   fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
     let ctx = params.ctx().clone();
-    let target_prototype = params
-      .this()
-      .as_function()
-      .filter(|f| f.is_constructor())
-      .and_then(|f| f.get::<_, Object<'js>>(PredefinedAtom::Prototype).ok());
+    // `new.target`'s `prototype`, read as the standard's construction reads
+    // it: a getter that throws throws out of the call.
+    let target_prototype = match params.this().as_function().filter(|f| f.is_constructor()) {
+      Some(target) => target.get::<_, Value<'js>>(PredefinedAtom::Prototype)?.into_object(),
+      None => None,
+    };
     let class_prototype = rquickjs::Class::<C>::prototype(&ctx)?;
     let constructing = match (target_prototype, class_prototype) {
       (Some(target), Some(class)) => inherits_from(&target, &class),
@@ -148,10 +149,8 @@ fn branded<'a, 'js, C: rquickjs::class::JsClass<'js>>(
   if let Some(class) = params.this().as_object().and_then(rquickjs::Class::<C>::from_object) {
     return Ok(class);
   }
-  let name = params.function().as_object().and_then(|function| function.get::<_, String>("name").ok());
-  if name.is_none() && params.ctx().has_exception() {
-    let _ = params.ctx().catch();
-  }
+  let ctx = params.ctx();
+  let name = params.function().as_object().and_then(|function| quiet(ctx, function.get::<_, String>("name")));
   let name = name.unwrap_or_default();
   let member = name.strip_prefix("get ").or_else(|| name.strip_prefix("set ")).unwrap_or(&name);
   Err(format!("{}.{member}: Illegal invocation", C::NAME))
@@ -341,9 +340,10 @@ pub fn attach_async_iterator<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) -> rquickjs
 /// simply reappears. A no-op `onRejected` lets the derived promise resolve.
 pub fn mark_observed<'js>(val: &Value<'js>) {
   let Some(promise) = val.as_promise() else { return };
-  let Ok(noop) = Function::new(promise.ctx().clone(), || {}) else { return };
-  let Ok(catch) = promise.catch() else { return };
-  let _ = catch.call::<_, Value<'_>>((This(promise.clone()), noop));
+  let ctx = promise.ctx();
+  let Some(noop) = quiet(ctx, Function::new(ctx.clone(), || {})) else { return };
+  let Some(catch) = quiet(ctx, promise.catch()) else { return };
+  quiet(ctx, catch.call::<_, Value<'_>>((This(promise.clone()), noop)));
 }
 
 /// Run `done` once `promise` settles: `Ok` with the value it fulfilled
@@ -381,6 +381,57 @@ where
   then.call::<_, ()>((This(promise), fulfilled, rejected))
 }
 
+/// Take the exception an rquickjs buffer accessor left on the context when
+/// it answered `None`. rquickjs asks QuickJS for the buffer, and QuickJS
+/// throws for any object that is no `ArrayBuffer` ("ArrayBuffer object
+/// expected") and for a detached buffer; rquickjs maps the null pointer to
+/// `None` and leaves the exception pending
+/// (okf/upstream/rquickjs-buffer-accessors-leave-exception.md). A native
+/// that then returns normally hands that stale exception to the next reader:
+/// the loader of a dynamic `import()` rejects with it. QuickJS's own
+/// contract is that a failed call's caller returns the exception or takes
+/// it; this takes it. The accessors (`ArrayBuffer::from_value`, `as_raw`,
+/// `TypedArray::as_raw`) are called in this file only, each followed by
+/// this.
+fn take_left_exception(ctx: &Ctx<'_>) {
+  if ctx.has_exception() {
+    drop(ctx.catch());
+  }
+}
+
+/// A fallible engine call's value, `None` when it failed, with the
+/// exception the failure left taken off the context. For a call whose
+/// failure the caller reads as "absent" or does not observe (an option
+/// whose getter throws, a settle nobody waits on): a dropped `Err` would
+/// leave the exception pending for the next, unrelated reader (a dynamic
+/// `import()`, a `ctx.catch()`), as `take_left_exception` says. Only an
+/// `Error::Exception` left one; any other error (a conversion rquickjs
+/// refused) left none, and a pending exception beside it is another
+/// call's, which is left for the test host to report.
+pub fn quiet<T>(ctx: &Ctx<'_>, result: rquickjs::Result<T>) -> Option<T> {
+  match result {
+    Ok(value) => Some(value),
+    Err(error) => {
+      if error.is_exception() {
+        take_left_exception(ctx);
+      }
+      None
+    }
+  }
+}
+
+/// `value` as an `ArrayBuffer` (a `SharedArrayBuffer` too, as rquickjs
+/// answers), `None` for any other value and for a detached buffer. The one
+/// "is this an ArrayBuffer" question a plugin asks: it leaves no exception
+/// pending (`take_left_exception`).
+pub fn array_buffer_of<'js>(value: &Value<'js>) -> Option<ArrayBuffer<'js>> {
+  let buffer = ArrayBuffer::from_value(value.clone());
+  if buffer.is_none() {
+    take_left_exception(value.ctx());
+  }
+  buffer
+}
+
 /// A JS buffer whose bytes native code can read in place: an ArrayBuffer, or
 /// a typed array (its own viewed range, not the whole buffer behind it).
 ///
@@ -391,7 +442,8 @@ where
 /// read helpers are safe on that contract; the write helpers (`bytes_mut`,
 /// `elements_mut`, `elements_mut_of`) are `unsafe fn`, because two of them
 /// over the same buffer, or a read beside one, would alias a `&mut`: each
-/// caller states that nothing else borrows the bytes.
+/// caller states that nothing else borrows the bytes. A `None` (a detached
+/// buffer) leaves no exception pending on the context.
 pub trait JsBytes {
   /// The viewed bytes, `None` when the buffer is detached.
   fn raw_bytes(&self) -> Option<NonNull<[u8]>>;
@@ -399,13 +451,21 @@ pub trait JsBytes {
 
 impl JsBytes for ArrayBuffer<'_> {
   fn raw_bytes(&self) -> Option<NonNull<[u8]>> {
-    self.as_raw()
+    let raw = self.as_raw();
+    if raw.is_none() {
+      take_left_exception(self.as_value().ctx());
+    }
+    raw
   }
 }
 
 impl<T> JsBytes for TypedArray<'_, T> {
   fn raw_bytes(&self) -> Option<NonNull<[u8]>> {
-    self.as_raw()
+    let raw = self.as_raw();
+    if raw.is_none() {
+      take_left_exception(self.as_value().ctx());
+    }
+    raw
   }
 }
 
@@ -564,7 +624,7 @@ pub fn buffer_source_bytes<'js>(
   if let Ok(view) = TypedArray::<u8>::from_value(source.clone()) {
     return Ok(Some(view.copy_bytes()));
   }
-  match ArrayBuffer::from_value(source) {
+  match array_buffer_of(&source) {
     Some(buffer) => Ok(Some(buffer.copy_bytes())),
     None => Err(Exception::throw_internal(ctx, &format!("{api}: webidl.js answered no bytes"))),
   }
@@ -694,7 +754,7 @@ pub fn array_buffer_over<'js>(ctx: &Ctx<'js>, ptr: *mut u8, len: usize) -> rquic
   if value.is_exception() {
     return Err(rquickjs::Error::Exception);
   }
-  ArrayBuffer::from_value(value).ok_or(rquickjs::Error::Unknown)
+  array_buffer_of(&value).ok_or(rquickjs::Error::Unknown)
 }
 
 /// Define element `index` of `array` as the standard's CreateDataProperty

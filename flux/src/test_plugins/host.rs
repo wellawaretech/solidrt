@@ -27,6 +27,7 @@ use rquickjs::{Ctx, Function, JsLifetime, Value};
 use crate::engine::{ExecHandle, FluxEngine, FluxEngineBuilder, ModuleCode, ENTRY_MODULE};
 use crate::logger::CtxLogger;
 use crate::pending::PendingOps;
+use crate::plugins::marshal::quiet;
 use crate::standards_plugins::random::DEFAULT_SEED;
 
 use super::Registry;
@@ -47,6 +48,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(30_000);
 /// engine is dropped. The engine stays interrupted meanwhile, so the
 /// reading is native work only and this is a bound, not a wait.
 const DETAILS_GRACE: Duration = Duration::from_millis(1000);
+/// The lead of the failure of a test that ended with an exception pending
+/// on its engine (`left_pending`).
+const LEFT_PENDING: &str = "A native call left an exception pending";
 
 /// Context userdata of an engine a test host built. `flux:test` evaluates
 /// only where it is present (see `TestModule::evaluate`).
@@ -120,7 +124,8 @@ pub enum Record {
     tests: Vec<String>,
     output: Vec<String>,
   },
-  /// The file did not evaluate, so none of its tests ran.
+  /// The file did not evaluate, or its evaluation left an exception pending
+  /// on the listing engine, so none of its tests ran.
   Failed {
     message: String,
     output: Vec<String>,
@@ -173,6 +178,9 @@ enum Listed {
 /// What the engine reports to the host waiting on it.
 enum Signal {
   Names(Vec<String>),
+  /// The listing engine's file evaluated with an exception left pending
+  /// (`left_pending`): the failure's message.
+  LeftPending(String),
   Finished,
   /// The file's evaluation failed; the error is among the uncaught ones.
   LoadFailed,
@@ -200,6 +208,8 @@ struct Shared {
   ended: Mutex<Option<(f64, Option<TestError>)>>,
   /// The failure's details, read in the engine once the failure was known.
   details: Mutex<Option<Details>>,
+  /// The exception pending on the engine at the test's end (`left_pending`).
+  left: Mutex<Option<TestError>>,
 }
 
 /// The details of a failure, read in the test's engine: what flux has in
@@ -337,6 +347,10 @@ impl Session {
         let registry = ctx.userdata::<Registry>().map(|registry| (*registry).clone());
         match name {
           None => {
+            if let Some(left) = left_pending(&ctx) {
+              let _ = tx.send(Signal::LeftPending(left.message));
+              return;
+            }
             let names = match registry.map(|registry| registry.names(&ctx)) {
               Some(Ok(names)) => names,
               Some(Err(e)) => {
@@ -381,6 +395,7 @@ impl Session {
     let output = locked(&self.shared.output).clone();
     match end {
       End::Signal(Signal::Names(names)) => Listed::Tests { names, output },
+      End::Signal(Signal::LeftPending(message)) => Listed::Failed { message, output },
       end => Listed::Failed { message: self.unfinished("The file", &end), output },
     }
   }
@@ -397,11 +412,13 @@ impl Session {
     let uncaught = locked(&self.shared.uncaught).first().cloned();
     let ended = locked(&self.shared.ended).clone();
     let details = locked(&self.shared.details).take().unwrap_or_default();
+    let left = locked(&self.shared.left).take();
     let (duration_ms, error) = match ended {
-      // The test came to its own end. An uncaught error in its engine
-      // fails it all the same; its own error is the one named.
+      // The test came to its own end. An uncaught error in its engine, or
+      // an exception a native call left pending, fails it all the same;
+      // its own error is the one named, then the uncaught one.
       Some((duration_ms, error)) => {
-        (duration_ms, error.or(uncaught.map(|message| TestError { message, stack: String::new() })))
+        (duration_ms, error.or(uncaught.map(|message| TestError { message, stack: String::new() })).or(left))
       }
       None => {
         let duration_ms = locked(&self.shared.started).map(|at| at.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
@@ -468,6 +485,9 @@ fn start<'js>(
       let relay = exec.clone();
       exec.exec(move |_| {
         relay.exec(move |ctx| {
+          let left = left_pending(&ctx);
+          let failed = failed || left.is_some();
+          *locked(&shared.left) = left;
           if failed || !locked(&shared.uncaught).is_empty() {
             *locked(&shared.details) = Some(gather_details(&ctx, &name, &details));
           }
@@ -490,9 +510,10 @@ fn start<'js>(
   };
   let mut finish = Some(finish);
   let settled = MutFn::from(move |value: Value<'_>| {
+    let ctx = value.ctx();
     let error = value.as_object().map(|thrown| TestError {
-      message: thrown.get::<_, String>("message").unwrap_or_default(),
-      stack: thrown.get::<_, String>("stack").unwrap_or_default(),
+      message: quiet(ctx, thrown.get::<_, String>("message")).unwrap_or_default(),
+      stack: quiet(ctx, thrown.get::<_, String>("stack")).unwrap_or_default(),
     });
     if let Some(finish) = finish.take() {
       finish(value.ctx(), error);
@@ -503,6 +524,19 @@ fn start<'js>(
   if let Err(e) = attached {
     ctx.logger().error(&format!("Test host: failed to wait for the test: {e}"));
   }
+}
+
+/// The failure of a test whose engine has an exception pending at its end:
+/// a native call returned normally and left it, and the next reader (a
+/// dynamic `import()`, the next native's error check) would take it as its
+/// own. Taken off the context here; a runtime defect, never the test's.
+fn left_pending(ctx: &Ctx<'_>) -> Option<TestError> {
+  if !ctx.has_exception() {
+    return None;
+  }
+  let thrown = ctx.catch();
+  let message = format!("{LEFT_PENDING}: {}", crate::logger::thrown_text(ctx, &thrown));
+  Some(TestError { message, stack: String::new() })
 }
 
 /// One file's run: the listing engine first, then an engine per test that

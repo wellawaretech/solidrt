@@ -3571,6 +3571,14 @@ Finished, kept for the reasoning.
   SolidRT's glsl (imported from @solidrt) and from every .glsl/.vert/.frag
   text import, keeping every line where it was; a light obfuscation, since no
   real shader protection exists on GLES, and not a size measure.
+- **[Stop buffer probes from leaving a pending exception that breaks the next dynamic import](done/subtle-breaks-dynamic-import.md)** [2026-12-22]
+  A native call that asks "is this an ArrayBuffer" of another object, or reads
+  a detached buffer, leaves a QuickJS exception pending on the context; the
+  next dynamic import of a module that is not loaded yet rejects with it
+  ("TypeError - ArrayBuffer object expected"). Every crypto.subtle call does
+  it, and so does a sqlite blob parameter. Fix the probes in marshal.rs, at
+  every site, and make the test host fail a test that leaves an exception
+  pending.
 - **[Shader effects on a subtree](done/subtree-effects.md)** [2026-08-04]
   A snapshot boundary already rasterizes a subtree into a texture; a shader
   prop runs one pass over that texture and composites the result. Plan decided
@@ -4515,6 +4523,13 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   corruption), and re-homes the pointer with a NULL opaque when it does not
   (breaks the free-callback contract, escapes embedder invalidation). resize()
   guards external buffers; transfer() lacks the same guard.
+- **[rquickjs buffer accessors answer None and leave the exception pending](upstream/rquickjs-buffer-accessors-leave-exception.md)** [2026-12-22]
+  ArrayBuffer::from_value/from_object/as_raw,
+  Object::is_array_buffer/as_array_buffer and TypedArray::as_raw answer None
+  after QuickJS threw (any object that is no ArrayBuffer, or a detached
+  buffer), and never take the exception; a native that then returns normally
+  hands it to the next reader, and the next dynamic import of a module not
+  loaded yet rejects with it.
 - **[rquickjs external ArrayBuffer callbacks double-invoked on detach](upstream/rquickjs-detach-double-free.md)** [2026-08-03]
   QuickJS invokes an external ArrayBuffer's free callback on detach AND again
   at finalization (with data == NULL); rquickjs's shims ignore the data

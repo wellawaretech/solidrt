@@ -67,6 +67,49 @@ Not a finding:
 - One-line adapters from one crate's trait to another crate's handle, where
   flux is the only place both crates meet.
 
+## rquickjs buffer accessors are called in marshal.rs only
+
+Rule: `flux/CLAUDE.md` "JS buffer bytes". rquickjs's buffer accessors
+answer `None` after QuickJS threw and leave the exception pending
+(`okf/upstream/rquickjs-buffer-accessors-leave-exception.md`). Only
+`flux/src/plugins/marshal.rs` calls them; a plugin asks `array_buffer_of`
+and reads bytes through `JsBytes`.
+
+How to check:
+
+- `bun scripts/audit.ts` reports, in any Rust file other than marshal.rs
+  (comment lines skipped):
+  - the probes `as_array_buffer`, `is_array_buffer`, `ref_array_buffer`;
+  - `ArrayBuffer::from_value`, `from_object`, `from_js`, a turbofish form
+    (`ArrayBuffer::<'js>::from_value`) included, and
+    `<ArrayBuffer as FromJs>::from_js`;
+  - `.as_slice::<`;
+  - the implicit FromJs route: a parameter or binding typed `ArrayBuffer`,
+    with a lifetime or without, bare or as the first argument of `Opt`,
+    `OptArg`, `Option` or `Either` (`buf: ArrayBuffer<'js>`,
+    `let b: ArrayBuffer = o.get("k")?`, `opt: OptArg<ArrayBuffer<'js>>`),
+    and `get::<K, ArrayBuffer>` or `get::<K, Option<ArrayBuffer>>` with
+    any key type.
+
+  The same check without the script (it also lists comment lines, which
+  are no finding):
+
+  ```
+  git grep -nP '\b(as_array_buffer|is_array_buffer|ref_array_buffer)\b|\bArrayBuffer\s*::\s*(<[^>]*>\s*::\s*)?(from_value|from_object|from_js)\b|<\s*(rquickjs::)?ArrayBuffer(<[^>]*>)?\s+as\s+(rquickjs::)?FromJs\b|\.as_slice::<|(?<!:):\s*((Opt|OptArg|Option|Either)\s*<\s*)?(rquickjs::)?ArrayBuffer\b(?!\s*::)|\bget::<[^,>]+,\s*(Option\s*<\s*)?(rquickjs::)?ArrayBuffer\b' -- '*.rs' ':!flux/src/plugins/marshal.rs'
+  ```
+
+  Not reported: an import (`use rquickjs::{ArrayBuffer, ..}`), a path
+  (`ArrayBuffer::new`), a return type (`-> Result<ArrayBuffer<'js>>`), a
+  `Persistent<ArrayBuffer>` and a reference to one (`&mut
+  Option<ArrayBuffer>`). Reported although no conversion: a struct field
+  typed `ArrayBuffer`; hold it as a `Persistent` instead.
+- The reviewer reads the diff of `flux/` and `lattice/` for what a grep
+  cannot tell apart: `as_raw`, `as_bytes` and a bare `as_slice` called on
+  an `ArrayBuffer` or a `TypedArray` (the names are shared with
+  `Ctx::as_raw`, `str::as_bytes`, `Vec::as_slice`), an `ArrayBuffer` in a
+  later position of a generic list (`Either<String, ArrayBuffer>`), a type
+  alias for one, and a binding whose type is inferred.
+
 ## 2d and 3d speak one language
 
 Rule: `packages/2d/CLAUDE.md`, `packages/3d/CLAUDE.md`. A concept both

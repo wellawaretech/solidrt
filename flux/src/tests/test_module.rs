@@ -717,3 +717,90 @@ fn a_timed_out_test_says_what_is_in_flight() {
   assert!(matches!(in_flight, Some(text) if text.contains("fetch")), "got {:?}", results[0].details);
   assert!(results[0].details.contains(&("At".to_string(), "the cap".to_string())), "got {:?}", results[0].details);
 }
+
+/// Run `source` as a test file on engines that have `leaveException()`, a
+/// native that throws and then returns normally: the fault the host's
+/// end-of-test check is there for.
+fn results_with_leaky_native(source: &str) -> Vec<TestResult> {
+  records_with_leaky_native(source)
+    .into_iter()
+    .filter_map(|record| match record {
+      Record::Result(result) => Some(result),
+      _ => None,
+    })
+    .collect()
+}
+
+fn records_with_leaky_native(source: &str) -> Vec<Record> {
+  let mut records = Vec::new();
+  let build = || {
+    FluxEngine::builder().plugin(|ctx| {
+      let leave = rquickjs::Function::new(ctx.clone(), |ctx: rquickjs::Ctx<'_>| {
+        drop(rquickjs::Exception::throw_type(&ctx, "left behind"));
+      })
+      .expect("leaveException");
+      ctx.globals().set("leaveException", leave).expect("set leaveException");
+    })
+  };
+  tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime").block_on(run_file(
+    ModuleCode::Source(source.to_string()),
+    RunOptions::default(),
+    build,
+    |record| records.push(record),
+  ));
+  records
+}
+
+// A test whose engine ends with an exception pending fails, and says so: a
+// native call returned normally and left it, and the next reader (a dynamic
+// import) would take it as its own. A clean test passes beside it, and a
+// test's own error stays the one named.
+#[test]
+fn a_test_that_leaves_an_exception_pending_fails() {
+  let results = results_with_leaky_native(
+    r#"
+    import { test, expect } from "flux:test"
+    test("leaves one", () => { leaveException() })
+    test("leaves one and awaits", async () => {
+      leaveException()
+      await Promise.resolve()
+    })
+    test("clean", () => { expect(1).toBe(1) })
+    test("fails on its own", () => {
+      Promise.resolve().then(() => leaveException())
+      throw new Error("its own")
+    })
+    "#,
+  );
+  let left = "A native call left an exception pending: TypeError: left behind";
+  assert_eq!(
+    rows(&results),
+    format!(
+      "leaves one|false|{left}\nleaves one and awaits|false|{left}\nclean|true|\nfails on its own|false|Error: its own"
+    ),
+    "got {results:?}"
+  );
+}
+
+// The listing engine is checked too: a file whose evaluation leaves an
+// exception pending fails to load, and none of its tests runs.
+#[test]
+fn a_file_that_leaves_an_exception_pending_fails_to_load() {
+  let records = records_with_leaky_native(
+    r#"
+    import { test } from "flux:test"
+    leaveException()
+    test("never runs", () => {})
+    "#,
+  );
+  let failed = records.iter().find_map(|record| match record {
+    Record::Failed { message, .. } => Some(message.clone()),
+    _ => None,
+  });
+  assert_eq!(
+    failed.as_deref(),
+    Some("A native call left an exception pending: TypeError: left behind"),
+    "got {records:?}"
+  );
+  assert!(!records.iter().any(|record| matches!(record, Record::Result(_))), "got {records:?}");
+}

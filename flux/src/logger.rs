@@ -207,7 +207,8 @@ fn value_text<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Option<String> {
     return text.to_string().ok();
   }
   if let Some(symbol) = value.as_symbol() {
-    let description = symbol.description().ok().and_then(|d| d.as_string().and_then(|s| s.to_string().ok()));
+    let description = crate::plugins::marshal::quiet(ctx, symbol.description())
+      .and_then(|d| d.as_string().and_then(|s| s.to_string().ok()));
     return Some(format!("Symbol({})", description.unwrap_or_default()));
   }
   match Coerced::<String>::from_js(ctx, value.clone()) {

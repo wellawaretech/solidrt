@@ -387,7 +387,7 @@ fn prepare_text<'js>(
       }
       style.letter_spacing = letter_spacing;
     }
-    carets = opts.get::<_, bool>("carets").unwrap_or(false);
+    carets = opts.get::<_, Value<'js>>("carets")?.as_bool().unwrap_or(false);
   }
   let mut columns = {
     let fonts = st.fonts.borrow();
@@ -427,8 +427,9 @@ impl<'js> U16s<'js> {
     let length = |n: f64| (n.fract() == 0.0 && n >= 0.0 && n <= u32::MAX as f64).then_some(n as u32);
     let entry = |n: f64| (n.fract() == 0.0 && n >= 0.0 && n <= u16::MAX as f64).then_some(n as u16);
     let object = value.into_object().ok_or_else(fail)?;
-    let count = object.get::<_, f64>("length").ok().and_then(length).ok_or_else(fail)?;
-    let entries = (0..count).map(|i| object.get::<_, f64>(i).ok().and_then(entry).ok_or_else(fail));
+    // A length or entry that is no number fails; a getter that throws throws.
+    let count = object.get::<_, Value<'js>>("length")?.as_number().and_then(length).ok_or_else(fail)?;
+    let entries = (0..count).map(|i| object.get::<_, Value<'js>>(i)?.as_number().and_then(entry).ok_or_else(fail));
     Ok(U16s::Plain(entries.collect::<rquickjs::Result<Vec<u16>>>()?))
   }
 

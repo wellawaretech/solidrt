@@ -282,6 +282,12 @@ the test logged.
 - `Timed out after 30000 ms` - the test never finished: a promise nothing
   settles, a synchronous loop, or work in flight (see above). The cap is
   wall time and is not a wait; a test that finishes is never held to it.
+- `A native call left an exception pending: TypeError: ...` - a runtime
+  function returned normally but left an error on the engine, which the
+  next dynamic `import()` would have rejected with. This is a defect of
+  the runtime, not of the test: report it with the test that shows it.
+  When the file's own top level left it, the file fails to load with this
+  message and none of its tests runs.
 
 An uncaught error (a throw in a timer callback, a rejection nobody
 handles) fails the test it happened in. A thrown error inside a component

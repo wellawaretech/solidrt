@@ -139,6 +139,23 @@ through `marshal::JsBytes` and its helpers - `bytes_of`, `elements_of`,
 `elements_mut_of` for a synchronous in-place read (they throw
 `"<api>: detached buffer"`), `CopyBytes::copy_bytes` for bytes that outlive
 the call - never `as_raw`/`as_bytes` plus `from_raw_parts` in a plugin.
+"Is this an ArrayBuffer" is `marshal::array_buffer_of`, never
+`as_array_buffer`, `is_array_buffer`, `ArrayBuffer::from_value` or
+`from_object`: rquickjs's buffer accessors answer `None` after QuickJS
+threw, and leave that exception pending
+(okf/upstream/rquickjs-buffer-accessors-leave-exception.md); the helpers
+in marshal.rs are the one place that calls them, and take it. The rule
+under it: a native that returns normally leaves no exception pending. A
+dropped rquickjs `Err` (`.ok()`, `let _ =`, `if let Ok`) of a call that
+can throw (a `get` that runs a getter, a `call`) leaves one the same way.
+A native that returns `rquickjs::Result` propagates the throw with `?`, as
+Web IDL's dictionary conversion does: read an option as a `Value`, then
+check its type, so a wrong type can still read as absent. Where no caller
+is left to see the failure (a fire-and-forget settle, a cleanup, a
+function with no `Result`), read the call through `marshal::quiet`, which
+takes the exception. The test host
+fails a test whose engine ends with one pending, and a file whose
+evaluation leaves one ("A native call left an exception pending").
 The borrow is engine memory that only stays valid while no JS runs; that
 contract is stated once, on `JsBytes`, and the read helpers are the only
 `unsafe` for it; the write helpers (`bytes_mut`, `elements_mut`,

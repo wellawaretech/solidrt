@@ -40,6 +40,7 @@ interface TextEncoder {
    * as fit: `read` counts the UTF-16 code units of `source` taken,
    * `written` the bytes written. `destination` may view a
    * `SharedArrayBuffer`; one over a resizable buffer throws a `TypeError`.
+   * One over a detached buffer has no room: `{ read: 0, written: 0 }`.
    */
   encodeInto(source: string, destination: Uint8Array): TextEncoderEncodeIntoResult
 }

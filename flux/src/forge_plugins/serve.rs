@@ -13,7 +13,7 @@ use crate::forge_plugins::p2p::P2pEndpoint;
 use crate::forge_plugins::websocket::{message_payload, parse_ws_handlers, spawn_socket, ServeUpgrade, WsHandlers};
 use crate::logger::{format_js_error, CtxLogger, Logger};
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{define_field, mark_observed, usv_string, OptArg};
+use crate::plugins::marshal::{define_field, mark_observed, quiet, usv_string, OptArg};
 use crate::standards_plugins::body::{pump_async_iterable, ByteStream, ReplyBody};
 use crate::standards_plugins::headers::header_pairs_from_init;
 use crate::standards_plugins::request::{request_from_parts, Request};
@@ -132,14 +132,12 @@ fn refused(error: &str, logger: &Logger) -> Reply {
 /// Cancel a JS body stream that will not be sent: `stream.cancel()`, its
 /// outcome nobody's to observe.
 fn cancel_stream(stream: &Object<'_>) {
-  let Ok(Some(cancel)) = stream.get::<_, Option<Function>>("cancel") else {
+  let ctx = stream.ctx();
+  let Some(Some(cancel)) = quiet(ctx, stream.get::<_, Option<Function>>("cancel")) else {
     return;
   };
-  match cancel.call::<_, Value>((rquickjs::function::This(stream.clone()),)) {
-    Ok(outcome) => mark_observed(&outcome),
-    Err(_) => {
-      let _ = stream.ctx().catch();
-    }
+  if let Some(outcome) = quiet(ctx, cancel.call::<_, Value>((rquickjs::function::This(stream.clone()),))) {
+    mark_observed(&outcome);
   }
 }
 
@@ -190,7 +188,8 @@ fn parse_routes<'js>(
   // The keys as JS strings, converted by length and validated: a key read
   // as a Rust string straight from its atom is cut at a NUL and not checked
   // for UTF-8. The value is read with the JS key itself.
-  for js_key in routes_obj.keys::<rquickjs::String<'js>>().flatten() {
+  for js_key in routes_obj.keys::<rquickjs::String<'js>>() {
+    let js_key = js_key?;
     let Ok(key) = js_key.to_string() else {
       logger.warn("[flux] serve route ignored: its path must be valid text");
       continue;
@@ -204,7 +203,8 @@ fn parse_routes<'js>(
       RouteHandler::Static(snapshot_response(&resp.borrow()))
     } else if let Some(obj) = value.as_object() {
       let mut methods = Vec::new();
-      for js_method in obj.keys::<rquickjs::String<'js>>().flatten() {
+      for js_method in obj.keys::<rquickjs::String<'js>>() {
+        let js_method = js_method?;
         let Ok(method) = js_method.to_string() else {
           logger.warn(&format!("[flux] serve route {key} method ignored: its name must be valid text"));
           continue;
@@ -434,26 +434,32 @@ impl Server {
   /// (not a websocket request, already upgraded, or no `websocket` option), so
   /// the handler can serve a normal response instead. Options: `data` becomes
   /// `ws.data` on the socket handle; `headers` (object or Headers) are added to
-  /// the 101 response (e.g. Set-Cookie).
-  pub fn upgrade<'js>(&self, ctx: Ctx<'js>, req: Class<'js, Request<'js>>, opts: OptArg<Object<'js>>) -> bool {
+  /// the 101 response (e.g. Set-Cookie). A getter of the options that
+  /// throws throws out of the call.
+  pub fn upgrade<'js>(
+    &self,
+    ctx: Ctx<'js>,
+    req: Class<'js, Request<'js>>,
+    opts: OptArg<Object<'js>>,
+  ) -> rquickjs::Result<bool> {
     let logger = ctx.logger();
     if !self.has_websocket {
       logger.warn("[flux] serve: upgrade() requires a websocket option on serve()");
-      return false;
+      return Ok(false);
     }
 
     let mut data: Option<Value<'js>> = None;
     let mut extra_headers = Vec::new();
     if let Some(o) = opts.0 {
-      data = o.get::<_, Value>("data").ok().filter(|v| !v.is_undefined() && !v.is_null());
-      let headers_val: Option<Value<'js>> = o.get("headers").ok();
-      if let Some(hv) = headers_val.filter(|v| !v.is_undefined() && !v.is_null()) {
-        match header_pairs_from_init(&ctx, &hv, "upgrade") {
+      data = Some(o.get::<_, Value>("data")?).filter(|v| !v.is_undefined() && !v.is_null());
+      let headers_val: Value<'js> = o.get("headers")?;
+      if !headers_val.is_undefined() && !headers_val.is_null() {
+        match header_pairs_from_init(&ctx, &headers_val, "upgrade") {
           Ok(pairs) => extra_headers = pairs,
           Err(e) => {
             let message = crate::logger::format_js_error(&ctx, e);
             logger.warn(&format!("[flux] serve: upgrade failed: invalid headers option: {message}"));
-            return false;
+            return Ok(false);
           }
         }
       }
@@ -463,16 +469,16 @@ impl Server {
     let headers = req.headers.borrow().pairs();
     let mut slot = req.upgrade.borrow_mut();
     let Some(ServeUpgrade::Ready(handle)) = slot.take() else {
-      return false;
+      return Ok(false);
     };
     match accept_upgrade(&headers, handle, &extra_headers) {
       Ok(handshake) => {
         *slot = Some(ServeUpgrade::Accepted { handshake, data, remote: req.remote.clone() });
-        true
+        Ok(true)
       }
       Err(e) => {
         logger.warn(&format!("[flux] serve: upgrade failed: {e}"));
-        false
+        Ok(false)
       }
     }
   }
@@ -585,8 +591,10 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
   // `port` 0 (or omitted) asks the OS for a free port; the bound one is
   // read back from the listener below, so `server.port` is always real.
   let port: u16 = opts.get::<_, Option<u16>>("port")?.unwrap_or(0);
-  let fetch_fn: Option<Function<'js>> = opts.get("fetch").ok();
-  let error_fn: Option<Function<'js>> = opts.get("error").ok();
+  // A handler that is no function reads as absent; a getter that throws
+  // throws out of serve().
+  let fetch_fn = opts.get::<_, Value<'js>>("fetch")?.into_function();
+  let error_fn = opts.get::<_, Value<'js>>("error")?.into_function();
   let pending = PendingOps::of(&ctx);
   let logger = ctx.logger();
   let routes = parse_routes(&opts, &logger)?;

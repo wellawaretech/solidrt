@@ -298,7 +298,9 @@ fn read_emitter(
   };
   let listener = emitter
     .get::<_, Option<Object<'_>>>("listener")?
-    .and_then(|l| l.get::<_, Option<f64>>("id").ok().flatten())
+    .map(|l| l.get::<_, Value<'_>>("id"))
+    .transpose()?
+    .and_then(|id| id.as_number())
     .ok_or_else(|| throw_str(ctx, &format!("{who}: emitter.listener must be a Listener (createListener)")))?;
   let listener = check_id(ctx, who, "emitter.listener", listener)?;
   let defaults = EmitterParams::default();

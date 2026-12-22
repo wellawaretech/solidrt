@@ -144,3 +144,29 @@ test("the default mode is read-only", async () => {
   let db = await Database.open(":memory:")
   await expect(db.exec("CREATE TABLE t (x INTEGER)")).rejects.toThrow()
 })
+
+// A blob parameter is asked whether it is an ArrayBuffer, and the answer
+// leaves no exception pending: the next dynamic import of a module this
+// file does not import would reject with it.
+test("a blob parameter leaves the next dynamic import alone", async () => {
+  let db = await Database.open(":memory:", "rw+")
+  await db.exec("CREATE TABLE t (v BLOB)")
+  await db.run("INSERT INTO t (v) VALUES (?)", [new Uint8Array(2)])
+  let path = await import("flux:path")
+  expect(typeof path.join).toBe("function")
+  await db.close()
+})
+
+// A getter that throws while a statement's params are read throws out of
+// the call, as Web IDL's conversions do: it is not read as "no params".
+test("a throwing params getter throws out of transaction", async () => {
+  let db = await Database.open(":memory:", "rw+")
+  let pair: unknown[] = ["SELECT 1"]
+  Object.defineProperty(pair, 1, {
+    get() {
+      throw new Error("params getter")
+    },
+  })
+  await expect((async () => db.transaction([pair] as never))()).rejects.toThrow("params getter")
+  await db.close()
+})

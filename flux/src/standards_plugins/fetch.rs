@@ -20,7 +20,7 @@ use std::rc::Rc;
 use crate::forge_plugins::http_client::FetchClient;
 use crate::logger::CtxLogger;
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{bool_opt, promise_or_reject};
+use crate::plugins::marshal::{bool_opt, promise_or_reject, quiet};
 use crate::standards_plugins::abort::AbortSignal;
 use crate::standards_plugins::http::{FetchLimits, HttpClient};
 use crate::standards_plugins::request::{init_dictionary, Request};
@@ -122,7 +122,7 @@ where
         Some(sent) => settle_fetch(&task_ctx, &resolve, &reject, sent, head, subscription.signal().clone()),
         None => {
           let reason = subscription.signal().borrow().reason(task_ctx.clone());
-          let _ = reject.call::<_, ()>((reason,));
+          quiet(&task_ctx, reject.call::<_, ()>((reason,)));
         }
       }
       drop(subscription);
@@ -219,11 +219,25 @@ fn settle_fetch<'js>(
   };
   match outcome {
     Ok(Ok(v)) => {
-      let _ = resolve.call::<_, ()>((v,));
+      quiet(ctx, resolve.call::<_, ()>((v,)));
     }
     Ok(Err(e)) => {
-      let _ = reject.call::<_, ()>((e,));
+      quiet(ctx, reject.call::<_, ()>((e,)));
     }
-    Err(e) => ctx.logger().warn(&format!("[flux] fetch: could not build result: {e}")),
+    // Building the result failed (the engine is out of memory): the fetch
+    // rejects with what was thrown, so its promise always settles, and the
+    // log says what that was.
+    Err(e) => {
+      let thrown = match e.is_exception() {
+        true => ctx.catch(),
+        false => match quiet(ctx, Exception::from_message(ctx.clone(), &e.to_string())) {
+          Some(error) => error.into_value(),
+          None => Value::new_undefined(ctx.clone()),
+        },
+      };
+      let text = crate::logger::thrown_text(ctx, &thrown);
+      ctx.logger().warn(&format!("[flux] fetch: could not build the result: {text}"));
+      quiet(ctx, reject.call::<_, ()>((thrown,)));
+    }
   }
 }

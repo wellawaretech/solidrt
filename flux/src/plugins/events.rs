@@ -1,5 +1,6 @@
 use crate::logger::report_uncaught;
 use crate::pending::PendingOps;
+use crate::plugins::marshal::quiet;
 use forge::events::{ListenerRegistry, StickyCache};
 use rquickjs::function::MutFn;
 use rquickjs::{Ctx, Function, IntoJs, Persistent, Value};
@@ -133,7 +134,7 @@ pub fn has_listeners(ctx: &Ctx<'_>, event: &str) -> bool {
 // Dispatches an event to all registered listeners.
 // Called from closures pushed via ExecHandle, so it always runs on the JS thread.
 pub fn emit_event<'js, D: IntoJs<'js>>(ctx: &Ctx<'js>, event: &str, data: D) {
-  let arg = data.into_js(ctx).unwrap_or_else(|_| Value::new_undefined(ctx.clone()));
+  let arg = quiet(ctx, data.into_js(ctx)).unwrap_or_else(|| Value::new_undefined(ctx.clone()));
 
   // Snapshot before calling into JS so a listener that mutates the map (e.g.
   // calls its own unsubscribe) does not invalidate iteration. Also remember the
@@ -163,7 +164,7 @@ pub fn emit_event<'js, D: IntoJs<'js>>(ctx: &Ctx<'js>, event: &str, data: D) {
 // (window size, theme) rather than occurrences; everything else dispatches via
 // emit_event directly.
 pub fn emit_sticky<'js, D: IntoJs<'js>>(ctx: &Ctx<'js>, event: &str, data: D) {
-  let arg = data.into_js(ctx).unwrap_or_else(|_| Value::new_undefined(ctx.clone()));
+  let arg = quiet(ctx, data.into_js(ctx)).unwrap_or_else(|| Value::new_undefined(ctx.clone()));
   {
     let store = ctx.userdata::<StickyMap>().expect("sticky cache userdata");
     store.0.borrow_mut().insert(event.to_string(), Persistent::save(ctx, arg.clone()));

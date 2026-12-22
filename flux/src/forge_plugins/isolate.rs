@@ -93,7 +93,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::engine::{EngineConfig, FluxEngineBuilder, ModuleCode};
 use crate::logger::{CtxLogger, Logger};
 use crate::plugins::js_error::{dom_exception, error_constructor, is_dom_exception};
-use crate::plugins::marshal::{define_field, mark_observed, with_in_flight, OptArg};
+use crate::plugins::marshal::{define_field, mark_observed, quiet, with_in_flight, OptArg};
 use crate::plugins::value::{self, Neutral};
 use crate::standards_plugins::abort::AbortConsumer;
 use crate::standards_plugins::abort::AbortSignal;
@@ -376,7 +376,7 @@ impl IsolateInner {
         let (sig, reject_ctx) = (sig.clone(), ctx.clone());
         ctx.spawn(async move {
           let reason = sig.borrow().reason(reject_ctx.clone());
-          let _ = reject.call::<_, ()>((reason,));
+          quiet(&reject_ctx, reject.call::<_, ()>((reason,)));
         });
         return Ok(promise.into_value());
       }
@@ -422,8 +422,8 @@ impl IsolateInner {
     ctx.spawn(async move {
       let _hold = hold;
       let reject_with = |t: Thrown| {
-        if let Ok(err) = build_thrown(&pump_ctx, t) {
-          let _ = reject.call::<_, ()>((err,));
+        if let Some(err) = quiet(&pump_ctx, build_thrown(&pump_ctx, t)) {
+          quiet(&pump_ctx, reject.call::<_, ()>((err,)));
         }
       };
       loop {
@@ -481,7 +481,7 @@ impl IsolateInner {
             pump_state.answer_all(Ok(None));
             mark_observed(pump_promise.as_value());
             let reason = subscription.signal().borrow().reason(pump_ctx.clone());
-            let _ = reject.call::<_, ()>((reason,));
+            quiet(&pump_ctx, reject.call::<_, ()>((reason,)));
             return;
           }
           Raced::SignalGone => {
@@ -494,7 +494,7 @@ impl IsolateInner {
           Outcome::Continue => {}
           Outcome::Over => return,
           Outcome::Settle(Ok(v)) => {
-            let _ = resolve.call::<_, ()>((Neutral(v),));
+            quiet(&pump_ctx, resolve.call::<_, ()>((Neutral(v),)));
             return;
           }
           Outcome::Settle(Err(e)) => {
@@ -562,8 +562,8 @@ impl IsolateInner {
         Some(e) => e.into_js(&settle_ctx),
         None => Ok(JsValue::new_null(settle_ctx.clone())),
       };
-      if let Ok(v) = value {
-        let _ = resolve.call::<_, ()>((v,));
+      if let Some(v) = quiet(&settle_ctx, value) {
+        quiet(&settle_ctx, resolve.call::<_, ()>((v,)));
       }
     });
     Ok(promise.into_value())
@@ -633,8 +633,8 @@ fn failed_call<'js>(ctx: &Ctx<'js>, message: String) -> rquickjs::Result<JsValue
   let (promise, _resolve, reject) = Promise::new(ctx)?;
   let (reject_ctx, reject_message) = (ctx.clone(), message.clone());
   ctx.spawn(async move {
-    if let Ok(err) = build_thrown(&reject_ctx, reject_message.into()) {
-      let _ = reject.call::<_, ()>((err,));
+    if let Some(err) = quiet(&reject_ctx, build_thrown(&reject_ctx, reject_message.into())) {
+      quiet(&reject_ctx, reject.call::<_, ()>((err,)));
     }
   });
   promise.set(
@@ -991,19 +991,6 @@ async fn iter_step<'js>(ctx: &Ctx<'js>, iter: &Object<'js>, method: &str) -> Res
 /// How deep a cause chain crosses; past this (or on a cycle) the rest is
 /// dropped.
 const MAX_CAUSE_DEPTH: usize = 8;
-
-/// Discard a failed JS access, clearing the pending exception it may have
-/// left on the context (a dropped `Err` would otherwise surface at the next
-/// unrelated `ctx.catch()`).
-fn quiet<T>(ctx: &Ctx<'_>, r: rquickjs::Result<T>) -> Option<T> {
-  match r {
-    Ok(v) => Some(v),
-    Err(_) => {
-      let _ = ctx.catch();
-      None
-    }
-  }
-}
 
 /// The rejection data for a failed call: an error's name, message, stack and
 /// cause chain; a thrown non-Error as the value itself when it is sendable,

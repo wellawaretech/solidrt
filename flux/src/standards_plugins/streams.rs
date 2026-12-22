@@ -22,7 +22,7 @@ use rquickjs::promise::Promised;
 use rquickjs::{CatchResultExt, Coerced, Ctx, Exception, FromJs, Function, Object, Value};
 
 use crate::plugins::js_source::{self, include_source, JsSource, SourceTag};
-use crate::plugins::marshal::{define_field, with_in_flight, OptArg};
+use crate::plugins::marshal::{define_field, quiet, with_in_flight, OptArg};
 use crate::standards_plugins::body::chunk_bytes;
 
 /// The tag of streams.js's exports; stack frames inside the implementation
@@ -181,9 +181,9 @@ fn reason_text<'js>(reason: Option<Value<'js>>) -> String {
   };
   let ctx = reason.ctx().clone();
   if let Some(obj) = reason.as_object() {
-    if let Ok(Some(message)) = obj.get::<_, Option<Coerced<String>>>("message") {
+    if let Some(Some(message)) = quiet(&ctx, obj.get::<_, Option<Coerced<String>>>("message")) {
       return message.0;
     }
   }
-  Coerced::<String>::from_js(&ctx, reason).map(|s| s.0).unwrap_or_else(|_| NO_REASON.to_string())
+  quiet(&ctx, Coerced::<String>::from_js(&ctx, reason)).map(|s| s.0).unwrap_or_else(|| NO_REASON.to_string())
 }

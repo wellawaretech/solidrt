@@ -50,11 +50,13 @@ pub(crate) fn parse_ws_handlers<'js>(opts: &Object<'js>) -> rquickjs::Result<Opt
   let limit = limit_option(&limit, usize::MAX as u64, "serve", "websocket.backpressureLimit")
     .map_err(|message| Exception::throw_type(obj.ctx(), &message))?;
   Ok(Some(Rc::new(WsHandlers {
-    open: obj.get("open").ok(),
-    message: obj.get("message").ok(),
-    drain: obj.get("drain").ok(),
-    pong: obj.get("pong").ok(),
-    close: obj.get("close").ok(),
+    // A handler that is no function reads as absent; a getter that throws
+    // throws out of serve().
+    open: obj.get::<_, Value<'js>>("open")?.into_function(),
+    message: obj.get::<_, Value<'js>>("message")?.into_function(),
+    drain: obj.get::<_, Value<'js>>("drain")?.into_function(),
+    pong: obj.get::<_, Value<'js>>("pong")?.into_function(),
+    close: obj.get::<_, Value<'js>>("close")?.into_function(),
     backpressure_limit: match limit {
       None => DEFAULT_BACKPRESSURE_LIMIT,
       Some(None) => usize::MAX,

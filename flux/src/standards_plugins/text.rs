@@ -11,7 +11,7 @@ use rquickjs::function::Opt;
 use rquickjs::{Coerced, Ctx, Exception, FromJs, JsLifetime, Object, TypedArray, Value};
 
 use crate::plugins::marshal::{
-  buffer_source_bytes, check_buffer, define_field, elements_mut_of, usv_string, Branded, BufferType, Constructing,
+  buffer_source_bytes, check_buffer, define_field, elements_mut, usv_string, Branded, BufferType, Constructing,
 };
 use forge::encoding::Decoder;
 
@@ -65,9 +65,11 @@ impl TextEncoder {
     let Ok(destination) = TypedArray::<u8>::from_value(destination) else {
       return Err(Exception::throw_type(&ctx, &format!("{API}: the destination must be a Uint8Array")));
     };
+    // A view of a detached buffer has no room: nothing is written, as the
+    // Encoding Standard has it (`{ read: 0, written: 0 }`).
     // SAFETY: `destination` is the only borrow of its bytes while `out`
     // lives (`text` is a Rust copy), and no JS runs before its last use.
-    let out = unsafe { elements_mut_of(&ctx, &destination, API) }?;
+    let out = unsafe { elements_mut(&destination) }.unwrap_or_default();
     let (read, written) = forge::encoding::encode_into(&text, out);
     let result = Object::new(ctx)?;
     define_field(&result, "read", read)?;

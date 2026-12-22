@@ -11,7 +11,12 @@
  * depend on the tests before it, and an uncaught error (a throw in a timer
  * callback, a rejection nobody handles) fails the test it happened in. The
  * file's top level therefore runs once per test, plus once for the
- * listing; keep it to registering tests and cheap setup.
+ * listing; keep it to registering tests and cheap setup. A test whose
+ * engine ends with an exception a runtime function left pending (a
+ * runtime defect: the next dynamic `import()` would reject with it) fails
+ * with "A native call left an exception pending: <the exception>"; its own
+ * error, or an uncaught one, is named first. A file whose evaluation
+ * leaves one fails to load with that message, and none of its tests runs.
  *
  * The names are the familiar ones and the semantics are simplified. Tests
  * are flat: there is no `describe` and there are no hooks. The file is the

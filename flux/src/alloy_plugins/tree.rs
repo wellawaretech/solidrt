@@ -135,8 +135,10 @@ fn prepared_runs<'js>(
   let mut runs: Vec<PreparedRun> = Vec::with_capacity(list.len());
   for entry in list.iter::<Object<'js>>() {
     let entry = entry?;
-    let start = entry.get::<_, f64>("start").unwrap_or(-1.0);
-    let end = entry.get::<_, f64>("end").unwrap_or(-1.0);
+    // A bound that is no number reads as out of range; a getter that throws
+    // throws out of the call.
+    let start = entry.get::<_, Value<'js>>("start")?.as_number().unwrap_or(-1.0);
+    let end = entry.get::<_, Value<'js>>("end")?.as_number().unwrap_or(-1.0);
     let previous_end = runs.last().map_or(0, |r| r.end);
     let len = (bytes.len() - 1) as f64;
     let in_text = start >= 0.0 && end > start && end <= len;
@@ -626,10 +628,17 @@ fn render(ctx: Ctx<'_>) {
   });
 }
 
-fn set_text_input_active(ctx: Ctx<'_>, active: bool, hints: OptArg<Object<'_>>) {
+// A hint of the wrong type is ignored; a getter that throws throws out of
+// the call.
+fn set_text_input_active<'js>(ctx: Ctx<'js>, active: bool, hints: OptArg<Object<'js>>) -> rquickjs::Result<()> {
+  let text = |h: &Object<'js>, key: &str| -> rquickjs::Result<Option<String>> {
+    h.get::<_, Value<'js>>(key)?.as_string().map(|s| s.to_string()).transpose()
+  };
+  let flag =
+    |h: &Object<'js>, key: &str| -> rquickjs::Result<Option<bool>> { Ok(h.get::<_, Value<'js>>(key)?.as_bool()) };
   let mut options = ore::text_input::TextInputOptions::default();
   if let Some(h) = hints.0 {
-    if let Ok(v) = h.get::<_, String>("type") {
+    if let Some(v) = text(&h, "type")? {
       options.input_type = match v.as_str() {
         "text" => Some(ore::text_input::TextInputType::Text),
         "name" => Some(ore::text_input::TextInputType::Name),
@@ -641,7 +650,7 @@ fn set_text_input_active(ctx: Ctx<'_>, active: bool, hints: OptArg<Object<'_>>) 
         _ => None,
       };
     }
-    if let Ok(v) = h.get::<_, String>("capitalize") {
+    if let Some(v) = text(&h, "capitalize")? {
       options.capitalize = match v.as_str() {
         "none" => Some(ore::text_input::TextCapitalization::None),
         "sentences" => Some(ore::text_input::TextCapitalization::Sentences),
@@ -650,14 +659,15 @@ fn set_text_input_active(ctx: Ctx<'_>, active: bool, hints: OptArg<Object<'_>>) 
         _ => None,
       };
     }
-    if let Ok(v) = h.get::<_, bool>("autocorrect") {
+    if let Some(v) = flag(&h, "autocorrect")? {
       options.autocorrect = Some(v);
     }
-    if let Ok(v) = h.get::<_, bool>("multiline") {
+    if let Some(v) = flag(&h, "multiline")? {
       options.multiline = Some(v);
     }
   }
   state(&ctx).alloy_cmd_tx.send(alloy::AlloyCommand::SetTextInputActive(active, options)).ok();
+  Ok(())
 }
 
 fn set_pointer_lock(ctx: Ctx<'_>, locked: bool) {
@@ -787,7 +797,8 @@ fn set_text_rendering<'js>(ctx: Ctx<'js>, options: Object<'js>) -> rquickjs::Res
   let s = state(&ctx);
   let platform = &s.gui.platform;
   let mut rendering = platform.text_rendering();
-  if let Ok(mode) = options.get::<_, String>("coverage") {
+  let coverage: Value<'js> = options.get("coverage")?;
+  if let Some(mode) = coverage.as_string().map(|mode| mode.to_string()).transpose()? {
     rendering.coverage.mode = match COVERAGE_MODES.iter().find(|(name, _)| *name == mode) {
       Some((_, mode)) => *mode,
       None => return Err(throw(format!("setTextRendering: unknown coverage mode '{mode}'"))),
@@ -890,8 +901,8 @@ fn prepare_input<'js>(ctx: &Ctx<'js>, text: &str, options: OptArg<Object<'js>>) 
   let mut with_runs = false;
   if let Some(opts) = options.0 {
     apply_font_options(ctx, &mut node, &opts)?;
-    carets = opts.get::<_, bool>("carets").unwrap_or(false);
-    if let Ok(list) = opts.get::<_, rquickjs::Array<'js>>("runs") {
+    carets = opts.get::<_, Value<'js>>("carets")?.as_bool().unwrap_or(false);
+    if let Some(list) = opts.get::<_, Value<'js>>("runs")?.into_array() {
       runs = prepared_runs(ctx, text, &node, list)?;
       with_runs = true;
     }
@@ -1007,8 +1018,8 @@ fn break_lines<'js>(
   };
   let balance_max_lines = balance_max_lines_arg(&ctx, &limit, "breakLines")?;
   let len = prepared
-    .get::<_, f64>("length")
-    .ok()
+    .get::<_, Value<'js>>("length")?
+    .as_number()
     .filter(|n| *n >= 0.0 && n.fract() == 0.0)
     .ok_or_else(|| rquickjs::Exception::throw_message(&ctx, "breakLines: prepared.length must be the unit count"))?
     as usize;

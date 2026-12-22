@@ -144,3 +144,60 @@ fn round_trip_through_js_preserves_shape() {
     );
   });
 }
+
+// Decoding asks each object whether it is a buffer; the answer leaves no
+// exception pending, for a value that is no buffer and for a detached one
+// (okf/upstream/rquickjs-buffer-accessors-leave-exception.md).
+#[test]
+fn decoding_leaves_no_exception_pending() {
+  with_ctx(|ctx| {
+    let sources = [
+      "({ a: 1, b: [2, 3] })",
+      "[{ x: 1 }, 'y']",
+      "new Uint8Array([1, 2])",
+      "new ArrayBuffer(2)",
+      "(() => { let w = new ArrayBuffer(4); let v = new Uint8Array(w); w.transfer(); return v })()",
+    ];
+    for source in sources {
+      decode(ctx, source);
+      assert!(!ctx.has_exception(), "from_js({source}) left an exception pending");
+    }
+    assert_eq!(
+      decode(ctx, "(() => { let w = new ArrayBuffer(4); let v = new Uint8Array(w); w.transfer(); return v })()"),
+      Value::Bytes { elem: Elem::U8, data: Vec::new() }
+    );
+    let detached = "(() => { let b = new ArrayBuffer(4); b.transfer(); return b })()";
+    decode_err(ctx, detached);
+    assert!(!ctx.has_exception(), "from_js(detached buffer) left an exception pending");
+  });
+}
+
+// An object with the realm's Object.prototype is a data object without a
+// buffer probe; one with a null prototype is asked first, so a buffer whose
+// prototype was taken away still decodes as bytes, and a null-prototype
+// record as a map. Neither leaves an exception pending.
+#[test]
+fn a_null_prototype_is_asked_whether_it_is_a_buffer() {
+  with_ctx(|ctx| {
+    let bare_buffer = "(() => { let b = new ArrayBuffer(2); Object.setPrototypeOf(b, null); return b })()";
+    assert_eq!(decode(ctx, bare_buffer), Value::Bytes { elem: Elem::U8, data: vec![0, 0] });
+    assert!(!ctx.has_exception());
+    let bare_record = "Object.assign(Object.create(null), { a: 1 })";
+    assert_eq!(decode(ctx, bare_record), Value::Map(vec![("a".to_string(), Value::Int(1))]));
+    assert!(!ctx.has_exception(), "the probe of a null-prototype record left an exception pending");
+    decode_err(ctx, "new (class Point {})()");
+    assert!(!ctx.has_exception());
+  });
+}
+
+// The documented edge of that order (plugins/value.rs): an ArrayBuffer a
+// script gave Object.prototype is a data object without own enumerable
+// keys, so it decodes as an empty map, not as bytes.
+#[test]
+fn an_array_buffer_with_object_prototype_decodes_as_an_empty_map() {
+  with_ctx(|ctx| {
+    let disguised = "(() => { let b = new ArrayBuffer(2); Object.setPrototypeOf(b, Object.prototype); return b })()";
+    assert_eq!(decode(ctx, disguised), Value::Map(Vec::new()));
+    assert!(!ctx.has_exception());
+  });
+}

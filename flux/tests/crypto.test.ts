@@ -4,8 +4,8 @@
 // and A.2.6, RFC 7515 A.3, RFC 7517 A.1, RFC 4231); detached, shared and
 // resizable buffers, and the bounds on outside input.
 import { expect, test } from "flux:test"
+import { detachedView } from "./common/detached"
 import { rejection } from "./common/helpers"
-import { Module } from "flux:wasm"
 
 // Web Crypto 10.1.1: the most bytes one getRandomValues call fills.
 const MAX_RANDOM_BYTES = 65536
@@ -658,19 +658,6 @@ test("the RFC 6979 A.2.6 key imports as an ES384 JWK", async () => {
 
 // -- Detached and resizable buffers --
 
-// A view whose buffer is detached: wasm linear memory detaches its buffer
-// when it grows.
-function detachedView(): Uint8Array {
-  let instance = new Module(
-    utf8(`(module
-      (memory (export "memory") 1 4)
-      (func (export "grow") (result i32) i32.const 1 memory.grow))`),
-  ).instantiate({})
-  let view = new Uint8Array(instance.memory!, 0, 4)
-  instance.call("grow")
-  return view
-}
-
 test("a detached buffer holds no bytes", async () => {
   let empty = await crypto.subtle.digest("SHA-256", new Uint8Array(0))
   expect(hex(await crypto.subtle.digest("SHA-256", detachedView()))).toBe(hex(empty))
@@ -685,6 +672,25 @@ test("a detached buffer holds no bytes", async () => {
   )
   let view = detachedView()
   expect(crypto.getRandomValues(view)).toBe(view)
+})
+
+// A native that asks "is this a buffer" of an object, or reads a detached
+// one, leaves no exception pending: the next dynamic import of a module not
+// loaded yet would reject with it. Every test has an engine of its own, and
+// this file imports neither module, so each import loads it.
+test("a subtle call leaves the next dynamic import alone", async () => {
+  await crypto.subtle.digest("SHA-256", new Uint8Array(1))
+  let path = await import("flux:path")
+  expect(typeof path.join).toBe("function")
+  await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"])
+  let fs = await import("flux:fs")
+  expect(typeof fs.file).toBe("function")
+})
+
+test("getRandomValues of a detached view leaves the next dynamic import alone", async () => {
+  crypto.getRandomValues(detachedView())
+  let path = await import("flux:path")
+  expect(typeof path.join).toBe("function")
 })
 
 test("a resizable buffer, and a view of one, is no BufferSource", async () => {
