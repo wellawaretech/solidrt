@@ -723,7 +723,8 @@ when exactly one client is connected.
   until `/reload`; changes made meanwhile are not replayed on resume. The
   pause lifts when the server stops; resume yourself when done.
 - POST `/shutdown` - stop the server. `{ ok: true }` comes once its
-  registry record is gone and its local client stopped; a `/logs` long
+  registry record is gone and its local client stopped (with every
+  process below it, what the app started included); a `/logs` long
   poll answers at once. The server then gives its open connections 1.5 s
   to end (it logs `[cli] Shutdown: dropped <n> connection(s) ...` for the
   ones it cut), kills what still runs below it (`[cli] Shutdown: killed

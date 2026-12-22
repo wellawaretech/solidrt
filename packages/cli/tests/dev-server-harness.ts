@@ -1,16 +1,18 @@
 // The harness of the dev server's shutdown tests (dev-server-shutdown.test.ts,
 // dev-server-run-shutdown.test.ts). Not a test file itself: `sol test` runs
 // only `*.test.ts`. A server is the real command (`bun bin/sol ...`)
-// started through flux:subprocess, with HOME pointed at a folder of the
-// test's own, so the machine's registry is never touched, on a free port.
-// Its processes are recorded before the stop, and the test expects every
-// one of them gone within the stop's bounds.
+// started through flux:subprocess, with HOME pointed at a folder of its own
+// in the OS's temp folder (unique per run, so neither the machine's
+// registry nor another run's is ever read), on a port given to it. Its
+// processes are recorded before the stop, and the test expects every one of
+// them gone within the stop's bounds.
 
 import { command, type Child } from "flux:subprocess"
-import { alive, descendants, env, kill, platform } from "flux:process"
+import { alive, descendants, env, kill, pid as ownPid, platform } from "flux:process"
 import { dir, file, glob, realpath } from "flux:fs"
 import { join } from "flux:path"
 import { connect, listen, type Conn } from "flux:net"
+import { expect } from "flux:test"
 import { LAUNCHER_EXIT_GRACE_MS, SHUTDOWN_DEADLINE_MS } from "../src/lib/shutdown-bounds.ts"
 
 /** How long every process of a stopped server may take to be gone: the
@@ -23,6 +25,9 @@ const START_MS = 30000
 /** How often a wait looks again. */
 const POLL_MS = 20
 
+/** The longest wait a `/logs` long poll takes (control.ts, MAX_WAIT_MS). */
+const LONGEST_POLL_MS = 30000
+
 /** The line a server prints once its first bundle is done. */
 export const BUNDLED = "[cli] Reload on save is on"
 
@@ -30,6 +35,11 @@ export const BUNDLED = "[cli] Reload on save is on"
  * levels below (packages/cli/.solidrt-data/test/data). */
 async function cliDir(): Promise<string> {
   return realpath("../../..")
+}
+
+/** The OS's temp folder, as the launcher's `os.tmpdir()` reads it. */
+function tempDir(): string {
+  return platform === "win32" ? (env.TEMP ?? env.TMP ?? ".") : (env.TMPDIR ?? "/tmp")
 }
 
 /** The fixture app of these tests. */
@@ -50,11 +60,13 @@ export type DevServer = {
   exited: Promise<{ code: number | null; signal: string | null }>
   /** Whether the launcher has ended. */
   ended: boolean
-  /** Every pid seen in the launcher's tree (`tree`), for `cleanUp`. */
-  seen: number[]
+  /** Whether `stopsWhole` saw every process of it gone. */
+  stopped: boolean
 }
 
-/** A port nothing listens on now. */
+/** A port nothing listens on now. Another process may take it before the
+ * server binds it: the server is given it explicitly, so it then fails to
+ * start rather than move, and `startServer` checks the port it recorded. */
 async function freePort(): Promise<number> {
   let listener = await listen(0, { host: "127.0.0.1" })
   let port = listener.localPort
@@ -76,15 +88,15 @@ async function collect(stream: ReadableStream<Uint8Array>, output: string[]) {
 }
 
 /** Start `sol <args...> --port <free>` with a temp HOME of its own (`name`
- * names it in the sandbox), in `options.cwd` (a project's folder for
- * `--project`), and wait until its output has `ready`. */
+ * names it), in `options.cwd` (a project's folder for `--project`), and
+ * wait until its output has `ready`. */
 export async function startServer(
   name: string,
   args: string[],
   ready: string,
   options: { cwd?: string; env?: Record<string, string> } = {},
 ): Promise<DevServer> {
-  let home = join(await realpath("."), `home-${name}`)
+  let home = join(tempDir(), `sol-shutdown-test-${ownPid}-${Date.now()}-${name}`)
   await dir(home).create()
   let port = await freePort()
   let sol = join(await cliDir(), "bin", "sol")
@@ -97,12 +109,15 @@ export async function startServer(
   void collect(launcher.stdout, output)
   void collect(launcher.stderr, output)
   let exited = launcher.status()
-  let server: DevServer = { launcher, port, home, output, exited, ended: false, seen: [] }
+  let server: DevServer = { launcher, port, home, output, exited, ended: false, stopped: false }
   void exited.then(() => {
     server.ended = true
   })
   try {
     await waitFor(server, ready, START_MS)
+    let recorded = (await record(server)).port
+    if (recorded !== port)
+      throw new Error(`The server took port ${recorded}, not the ${port} it was given`)
   } catch (e) {
     await cleanUp(server)
     throw e
@@ -126,19 +141,23 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** The launcher and every process below it, now; kept for `cleanUp`. */
+/** The launcher and every process below it, now. */
 export function tree(server: DevServer): number[] {
   let root = server.launcher.pid!
-  let pids = [root, ...descendants(root).map((d) => d.pid)]
-  for (let pid of pids) if (!server.seen.includes(pid)) server.seen.push(pid)
-  return pids
+  return [root, ...descendants(root).map((d) => d.pid)]
+}
+
+/** The server's registry record (its own HOME holds this one only). */
+async function record(server: DevServer): Promise<{ pid: number; port: number }> {
+  let servers = join(server.home, ".solidrt", "servers")
+  let [found] = await glob("*/live.json", { cwd: servers })
+  if (!found) throw new Error("No registry record")
+  return file(join(servers, found)).json()
 }
 
 /** The server's own pid, from its registry record. */
 export async function serverPid(server: DevServer): Promise<number> {
-  let [record] = await glob("*/live.json", { cwd: join(server.home, ".solidrt", "servers") })
-  if (!record) throw new Error("No registry record")
-  return (await file(join(server.home, ".solidrt", "servers", record)).json()).pid
+  return (await record(server)).pid
 }
 
 /** How long after the call every pid of `pids` is gone; throws when one is
@@ -153,6 +172,31 @@ export async function goneWithin(pids: number[], ms: number): Promise<number> {
   }
 }
 
+/** Stop `server` with `stop`, then expect every process it had gone within
+ * the bound and the launcher to have exited with `code`. How long the last
+ * one took after the stop. A failure carries the time and what the server
+ * printed. */
+export async function stopsWhole(
+  server: DevServer,
+  stop: () => Promise<void>,
+  code: number,
+): Promise<number> {
+  let pids = tree(server)
+  let started = Date.now()
+  try {
+    await stop()
+    let took = await goneWithin(pids, STOP_BOUND_MS)
+    expect((await server.exited).code).toBe(code)
+    server.stopped = true
+    return took
+  } catch (e) {
+    let what = e instanceof Error ? e.message : String(e)
+    throw new Error(
+      `${what}\nAfter ${Date.now() - started} ms; the server printed:\n${server.output.join("\n")}`,
+    )
+  }
+}
+
 /** POST /__control__/shutdown; the ack's body. */
 export async function shutdown(server: DevServer): Promise<unknown> {
   let response = await fetch(`http://127.0.0.1:${server.port}/__control__/shutdown`, {
@@ -161,9 +205,14 @@ export async function shutdown(server: DevServer): Promise<unknown> {
   return response.json()
 }
 
+/** Send `signal` (default TERM) to `pid` (unix). */
+export async function signal(pid: number, name = "TERM") {
+  await command("kill", [`-${name}`, String(pid)]).output()
+}
+
 /** Send SIGTERM to `pid` (unix). */
 export async function terminate(pid: number) {
-  await command("kill", ["-TERM", String(pid)]).output()
+  await signal(pid)
 }
 
 /** A request in flight that never ends by itself: a fresh connection that
@@ -175,9 +224,6 @@ export async function stalledRequest(server: DevServer): Promise<Conn> {
   writer.releaseLock()
   return conn
 }
-
-/** The longest wait a `/logs` long poll takes (control.ts, MAX_WAIT_MS). */
-const LONGEST_POLL_MS = 30000
 
 /** A `/logs` long-poll of the longest wait: its status, once answered. */
 export function longPoll(server: DevServer): Promise<number> {
@@ -192,21 +238,23 @@ export function longPoll(server: DevServer): Promise<number> {
 /** The server script a launcher in a checkout builds into the temp folder
  * (src/main.ts, serverScript) and removes when it ends by itself. */
 function serverScriptOf(launcher: number): string {
-  let temp = platform === "win32" ? (env.TEMP ?? env.TMP ?? ".") : (env.TMPDIR ?? "/tmp")
-  return join(temp, `sol-dev-server-${launcher}.js`)
+  return join(tempDir(), `sol-dev-server-${launcher}.js`)
 }
 
-/** Kill whatever of the launcher's tree, now or as seen before, is left,
- * and remove the temp HOME and the server script of a launcher killed
- * here: run on every outcome. */
+/** Run on every outcome: remove the temp HOME. After a stop that ended
+ * whole nothing is killed: a remembered pid may be another process's by
+ * now. Otherwise what is still below this test process is killed (read
+ * now, so every process in it is ours), and the server script of a
+ * launcher killed here is removed. */
 export async function cleanUp(server: DevServer) {
-  let left = [...tree(server), ...server.seen]
-  let launcherKilled = alive(server.launcher.pid!)
-  for (let pid of left) if (alive(pid)) kill(pid)
-  if (launcherKilled)
-    await file(serverScriptOf(server.launcher.pid!))
-      .remove()
-      .catch(() => {})
+  if (!server.stopped) {
+    let launcherAlive = !server.ended
+    for (let entry of descendants(ownPid)) kill(entry.pid)
+    if (launcherAlive)
+      await file(serverScriptOf(server.launcher.pid!))
+        .remove()
+        .catch(() => {})
+  }
   let remove =
     platform === "win32"
       ? command("cmd", ["/c", "rmdir", "/s", "/q", server.home])

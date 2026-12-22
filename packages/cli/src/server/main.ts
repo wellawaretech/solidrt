@@ -11,7 +11,7 @@
 import { serve } from "flux:http"
 import type { FluxRequest, Server, ServerWebSocket } from "flux:http"
 import { file, realpath } from "flux:fs"
-import { descendants, exit, kill, on as onSignal, pid, platform } from "flux:process"
+import { on as onSignal, pid, platform } from "flux:process"
 import { join, resolveWithin } from "flux:path"
 import { command } from "flux:subprocess"
 import { interfaces, probe } from "flux:net"
@@ -22,7 +22,13 @@ import { fail, parseArgs } from "./args"
 import type { ServerConfig } from "./config"
 import { absolute, resolveMode, sourceDirOf } from "./mode"
 import { windowSizeFlag } from "../lib/window-size"
-import { SHUTDOWN_DEADLINE_MS, SHUTDOWN_DRAIN_MS } from "../lib/shutdown-bounds"
+import {
+  SHUTDOWN_DEADLINE_MS,
+  SHUTDOWN_DRAIN_MS,
+  SIMCTL_TERMINATE_TIMEOUT_MS,
+  TUNNEL_CLOSE_TIMEOUT_MS,
+} from "../lib/shutdown-bounds"
+import { orderlyStop, stopTree } from "./stop"
 import { requireBinary, solCommand } from "./binaries"
 import { noRuntimeDeclared, runtimeBuild } from "./runtime-messages"
 import * as cache from "./cache"
@@ -462,99 +468,59 @@ let stopRepl = () => {}
 let localClient: Child | null = null
 // The startup typecheck (`sol check`), while it runs.
 let checkChild: Child | null = null
-// How long a shutdown waits for the simulator to stop the Player: a
-// terminate takes well under a second; a wedged CoreSimulator never answers.
-// Inside SHUTDOWN_DEADLINE_MS.
-const SIMCTL_TERMINATE_TIMEOUT_MS = 2000
-// How long a shutdown waits for the tunnel endpoint to close, inside
-// SHUTDOWN_DEADLINE_MS.
-const TUNNEL_CLOSE_TIMEOUT_MS = 1000
 // The Player this server launched in an iOS simulator, stopped on shutdown;
 // null when it launched none.
 let simulatorClient: { device: string; bundleId: string } | null = null
+
+// The orderly stop (stop.ts), every path's: `release` gives up what makes
+// this server visible (the registry record, the local client and the
+// startup typecheck with what they started, the watcher, the repl, the
+// keepalive, the long polls), `finish` closes the server, its connections
+// given SHUTDOWN_DRAIN_MS to end by themselves, and exits after the reap;
+// all within SHUTDOWN_DEADLINE_MS. The split is for the control API: it
+// acks a shutdown only once the record is gone, so a `sol run` issued right
+// after the ack never meets the dying server's record.
+let stop = orderlyStop({
+  root: pid,
+  deadlineMs: SHUTDOWN_DEADLINE_MS,
+  log: (line) => console.log(line),
+  error: (line) => console.error(line),
+  release: async () => {
+    shuttingDown = true
+    clearInterval(keepalive)
+    stopRepl()
+    stopWatcher()
+    endLongPolls()
+    await removeRecord(config.serverDir)
+    if (localClient) stopTree(localClient)
+    if (checkChild) stopTree(checkChild)
+    // simctl's console ends with its process; the app in the simulator does
+    // not, so it is stopped by name.
+    if (simulatorClient) await stopSimulatorClient(simulatorClient)
+  },
+  close: async () => {
+    let { dropped } = await server.close({ timeoutMs: SHUTDOWN_DRAIN_MS })
+    if (dropped > 0) {
+      console.log(
+        `[cli] Shutdown: dropped ${dropped} connection(s) still open after ${SHUTDOWN_DRAIN_MS} ms`,
+      )
+    }
+    if (tunnel) {
+      await Promise.race([
+        tunnel.close(),
+        new Promise<void>((resolve) => setTimeout(resolve, TUNNEL_CLOSE_TIMEOUT_MS)),
+      ])
+    }
+  },
+})
+onShutdownRequest(stop)
+
 // A signal stops the server as a quit does. The listeners stay for the
 // whole life of the process: a signal during a stop is a no-op (the stop's
 // deadline is running), not the default action that would skip the reap.
 // Windows has SIGINT (Ctrl+C) alone.
 for (let signal of platform === "win32" ? ["SIGINT"] : ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  onSignal(signal, () => void finish(0))
-}
-
-// Orderly exit in two steps under one deadline: `release` gives up what
-// makes this server visible (the registry record, the local client, the
-// startup typecheck, the watcher, the repl, the keepalive, the long polls),
-// `finish` closes the server, its connections given SHUTDOWN_DRAIN_MS to
-// end by themselves, reaps the processes left below this one and exits.
-// The exit is explicit: an idle loop is a promise about every handle,
-// present and future, and an engine that ends by itself kills its direct
-// children only. The split is for the control API: it acks a shutdown only
-// once the record is gone, so a `sol run` issued right after the ack never
-// meets the dying server's record. What is not done by
-// SHUTDOWN_DEADLINE_MS after the release started is cut: the leftovers are
-// reaped and the server exits with 1.
-let released: Promise<void> | null = null
-function release(): Promise<void> {
-  released ??= releaseOnce()
-  return released
-}
-async function releaseOnce() {
-  shuttingDown = true
-  setTimeout(() => {
-    console.error(`[cli] Shutdown did not finish within ${SHUTDOWN_DEADLINE_MS} ms; ending now`)
-    end(1)
-  }, SHUTDOWN_DEADLINE_MS)
-  clearInterval(keepalive)
-  stopRepl()
-  stopWatcher()
-  endLongPolls()
-  await removeRecord(config.serverDir)
-  if (localClient) stopTree(localClient)
-  if (checkChild) stopTree(checkChild)
-  // simctl's console ends with its process; the app in the simulator does
-  // not, so it is stopped by name.
-  if (simulatorClient) await stopSimulatorClient(simulatorClient)
-}
-let finished: Promise<never> | null = null
-function finish(code: number): Promise<never> {
-  finished ??= finishOnce(code)
-  return finished
-}
-async function finishOnce(code: number): Promise<never> {
-  await release()
-  let { dropped } = await server.close({ timeoutMs: SHUTDOWN_DRAIN_MS })
-  if (dropped > 0) {
-    console.log(
-      `[cli] Shutdown: dropped ${dropped} connection(s) still open after ${SHUTDOWN_DRAIN_MS} ms`,
-    )
-  }
-  if (tunnel) {
-    await Promise.race([
-      tunnel.close(),
-      new Promise<void>((resolve) => setTimeout(resolve, TUNNEL_CLOSE_TIMEOUT_MS)),
-    ])
-  }
-  return end(code)
-}
-onShutdownRequest({ release, finish })
-
-// Stop a child this server holds a handle for, and what it started: the
-// list is read first, as the child's children outlive it otherwise.
-function stopTree(child: Child) {
-  let below = child.pid === undefined ? [] : descendants(child.pid)
-  child.kill()
-  for (let entry of below) kill(entry.pid)
-}
-
-// Kill what is still running below this process (a bundle run through
-// `output()`, what a killed child started), say so, and exit.
-function end(code: number): never {
-  let left = descendants(pid)
-  for (let entry of left) kill(entry.pid)
-  if (left.length > 0) {
-    let names = left.map((entry) => `${entry.pid} ${entry.name}`).join(", ")
-    console.log(`[cli] Shutdown: killed ${left.length} leftover process(es): ${names}`)
-  }
-  return exit(code)
+  onSignal(signal, () => void stop.finish(0))
 }
 
 // Print a child's output line by line as it arrives.
@@ -581,7 +547,7 @@ if (buildError) {
   showBuildFailure()
 }
 console.log("[cli] Reload on save is on (pause it with the MCP pause_watch tool)")
-stopRepl = startRepl(() => void finish(0))
+stopRepl = startRepl(() => void stop.finish(0))
 
 // Startup typecheck (`sol check <entry>`), deliberately not awaited: the
 // report prints when tsc finishes, and a type error never gates the boot
@@ -611,7 +577,7 @@ if (config.client?.kind === "desktop" && !shuttingDown) {
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e))
     // finish ends the process; the assignment is its `never`.
-    runner = await finish(1)
+    runner = await stop.finish(1)
   }
   if (runner.missing) {
     state.stockClient = `the local client is the stock one (no solidrt-go at ${runner.missing}). Build the runtime and restart the client with sol client.`
@@ -633,7 +599,7 @@ if (config.client?.kind === "desktop" && !shuttingDown) {
     let needed = state.projectModules[0]
     if (needed) {
       console.error(state.stockClient ? `The app imports ${needed}, which only the project's runtime has, and ${state.stockClient}` : noRuntimeDeclared(needed))
-      await finish(1)
+      await stop.finish(1)
     }
   }
   // simctl stays up with the app's console and ends when the app does, so

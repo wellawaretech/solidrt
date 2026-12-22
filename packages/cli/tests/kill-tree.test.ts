@@ -2,41 +2,11 @@
 // through bun): a process and every process below it are killed, and a
 // process beside it is not.
 import { expect, test } from "flux:test"
-import { alive, descendants, execPath, kill, pid } from "flux:process"
+import { alive, descendants, kill, pid } from "flux:process"
 import { command } from "flux:subprocess"
 import { join } from "flux:path"
 import { realpath } from "flux:fs"
-
-/** How long the tree may take to start, and to be gone once killed. */
-const BOUND_MS = 10000
-
-/** How long a sleeper waits on its timer: past the test, which kills it. */
-const SLEEP_MS = 60000
-
-/** How often the test looks again. */
-const POLL_MS = 10
-
-/** A flux process that waits on a timer past the test; with `child`, it
- * starts one more such process first. */
-async function sleeper(child: boolean) {
-  let leaf = `setTimeout(() => {}, ${SLEEP_MS})`
-  let script = child
-    ? `import { command } from "flux:subprocess"
-       let child = command(${JSON.stringify(execPath)}, ["-"], { stdin: ${JSON.stringify(leaf)} }).spawn()
-       await child.stdin.close()
-       ${leaf}`
-    : leaf
-  let spawned = command(execPath!, ["-"], { stdin: script }).spawn()
-  await spawned.stdin.close()
-  return spawned
-}
-
-async function until(holds: () => boolean) {
-  let deadline = Date.now() + BOUND_MS
-  while (!holds() && Date.now() < deadline)
-    await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
-  return holds()
-}
+import { sleeper, until } from "./process-tree.ts"
 
 test("killTree kills a process and the process below it, not one beside it", async () => {
   let parent = await sleeper(true)
@@ -51,6 +21,7 @@ test("killTree kills a process and the process below it, not one beside it", asy
     expect(await until(() => !alive(parent.pid!) && !alive(below))).toBe(true)
     expect(alive(beside.pid!)).toBe(true)
   } finally {
+    // Read now: every process still below this test is one it started.
     for (let d of descendants(pid)) kill(d.pid)
   }
 })

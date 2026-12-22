@@ -38,7 +38,7 @@
  * `crypto.randomUUID()` are never seeded by the test host: they read a
  * cryptographic generator the OS seeds.
  *
- * A test that does not finish within 5 seconds of real time fails as timed
+ * A test that does not finish within 30 seconds of real time fails as timed
  * out, a synchronous loop included, and a test that waits on a promise
  * nothing will settle fails at once. Either way its engine is dropped with
  * whatever it left running. A safety cap, not a wait.

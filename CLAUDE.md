@@ -168,8 +168,9 @@ Never use the built-in `run` skill here. Drive the app yourself:
   while the user's repo-root server is up is a clash, not a second server.
 - Stop: `curl -X POST http://127.0.0.1:<port>/__control__/shutdown` - the
   server acks `{ok: true}` and exits orderly within 4 s (removes its
-  live.json, kills its local client and every process below it, drops the
-  connections still open after 1.5 s; its log names what it cut). After
+  live.json, kills its local client and every process below it, what the
+  app started included, drops the connections still open after 1.5 s; its
+  log names what it cut). After
   that none of its processes is left; one that is, is a bug to report.
   Address it by the port YOU started it on; never shut down a server the
   user started. Fall back to signalling the sol process by pid only if the

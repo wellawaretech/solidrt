@@ -6,20 +6,19 @@
 // need the dev client, are dev-server-run-shutdown.test.ts.
 import { expect, test } from "flux:test"
 import { descendants, platform } from "flux:process"
-import { SHUTDOWN_DRAIN_MS } from "../src/lib/shutdown-bounds.ts"
+import { LAUNCHER_EXIT_GRACE_MS, SHUTDOWN_DRAIN_MS } from "../src/lib/shutdown-bounds.ts"
 import {
   BUNDLED,
   cleanUp,
   fixture,
-  goneWithin,
   longPoll,
   serverPid,
   shutdown,
+  signal,
   stalledRequest,
   startServer,
-  STOP_BOUND_MS,
+  stopsWhole,
   terminate,
-  tree,
   type DevServer,
   sleep,
 } from "./dev-server-harness.ts"
@@ -35,6 +34,9 @@ const POLL_MS = 5
 
 /** The status of an answered request. */
 const OK = 200
+
+/** The message of a launcher that killed a server past its grace. */
+const GRACE_KILL = `Dev server did not exit within ${LAUNCHER_EXIT_GRACE_MS} ms of SIGTERM; killed it`
 
 /** The line a server logs for the connections its drain bound cut. */
 const DROPPED = "[cli] Shutdown: dropped 1 connection(s)"
@@ -53,21 +55,6 @@ async function withFileServer(
   } finally {
     await cleanUp(server)
   }
-}
-
-/** Stop `server` with `stop`, then expect every pid it had gone within the
- * bound and the launcher to have exited with `code`. How long the last one
- * took after the stop. */
-async function stopsWhole(
-  server: DevServer,
-  stop: () => Promise<void>,
-  code: number,
-): Promise<number> {
-  let pids = tree(server)
-  await stop()
-  let took = await goneWithin(pids, STOP_BOUND_MS)
-  expect((await server.exited).code).toBe(code)
-  return took
 }
 
 /** The shutdown over the control API, acked. */
@@ -126,6 +113,15 @@ if (platform !== "win32") {
       await sleep(REACH_MS)
       await stopsWhole(server, () => terminate(server.launcher.pid!), 0)
       stalled.close()
+    })
+  })
+
+  test("the launcher kills a server that does not exit within its grace", async () => {
+    await withFileServer("grace", [], async (server) => {
+      // A stopped server answers no signal: only the launcher's grace ends it.
+      await signal(await serverPid(server), "STOP")
+      await stopsWhole(server, () => terminate(server.launcher.pid!), 1)
+      expect(server.output).toContain(GRACE_KILL)
     })
   })
 

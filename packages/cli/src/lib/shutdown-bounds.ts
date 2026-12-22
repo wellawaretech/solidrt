@@ -1,19 +1,36 @@
 // The bounds of a dev server's orderly stop, shared by the server (a flux
 // script, server/main.ts) and its launcher (bun, src/main.ts), and by the
-// test that holds both to them (tests/dev-server-shutdown.test.ts). Pure
-// numbers, so every runtime imports them.
+// tests that hold both to them (tests/dev-server-*.test.ts). Pure numbers,
+// so every runtime imports them.
+
+/** How long a stopping server waits for the simulator to stop the Player: a
+ * terminate takes well under a second; a wedged CoreSimulator never answers. */
+export const SIMCTL_TERMINATE_TIMEOUT_MS = 1000
 
 /** How long a stopping server lets its open connections end by themselves
  * (`server.close({ timeoutMs })`) before it drops them. */
 export const SHUTDOWN_DRAIN_MS = 1500
 
+/** How long a stopping server waits for its tunnel endpoint to close. */
+export const TUNNEL_CLOSE_TIMEOUT_MS = 500
+
 /** The one deadline over a whole stop, from the moment it starts: what is
  * not done by then is cut, the leftover processes are killed, and the
  * server exits with 1. Under the 5 s Windows gives a console process after
- * a close event. */
+ * a close event, and above the stop's bounded steps (STOP_STEPS_MS), so an
+ * orderly stop ends by itself. */
 export const SHUTDOWN_DEADLINE_MS = 4000
 
+/** The stop's bounded steps in the worst case, one after another: the
+ * simulator, the drain, the tunnel. What is left of SHUTDOWN_DEADLINE_MS
+ * is for the record's removal, the reap and the exit. */
+export const STOP_STEPS_MS =
+  SIMCTL_TERMINATE_TIMEOUT_MS + SHUTDOWN_DRAIN_MS + TUNNEL_CLOSE_TIMEOUT_MS
+
+/** How long past the server's own deadline the launcher waits, for the
+ * server's reap and exit to land. */
+export const LAUNCHER_EXIT_MARGIN_MS = 2000
+
 /** How long the launcher waits for the server after it relayed a signal,
- * before it kills the server's process tree: the server's own deadline
- * plus room for its reap and exit. */
-export const LAUNCHER_EXIT_GRACE_MS = SHUTDOWN_DEADLINE_MS + 2000
+ * before it kills the server's process tree. */
+export const LAUNCHER_EXIT_GRACE_MS = SHUTDOWN_DEADLINE_MS + LAUNCHER_EXIT_MARGIN_MS

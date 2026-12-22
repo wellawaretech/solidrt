@@ -14,12 +14,10 @@ import {
   cleanUp,
   clientRequired,
   fixture,
-  goneWithin,
   shutdown,
   startServer,
-  STOP_BOUND_MS,
+  stopsWhole,
   terminate,
-  tree,
   waitFor,
   type DevServer,
 } from "./dev-server-harness.ts"
@@ -68,21 +66,16 @@ async function withRunServer(
   }
 }
 
-/** Stop `server` with `stop`; every pid it had is gone within the bound and
- * the launcher exited with 0. */
-async function stopsWhole(server: DevServer, stop: () => Promise<void>) {
-  let pids = tree(server)
-  await stop()
-  await goneWithin(pids, STOP_BOUND_MS)
-  expect((await server.exited).code).toBe(0)
-}
-
 test("sol run on the LAN stops whole over the control API, its client included", async () => {
   if (!(await haveClient())) return
   await withRunServer("run-lan", ["--lan"], async (server) => {
-    await stopsWhole(server, async () => {
-      expect(await shutdown(server)).toEqual({ ok: true })
-    })
+    await stopsWhole(
+      server,
+      async () => {
+        expect(await shutdown(server)).toEqual({ ok: true })
+      },
+      0,
+    )
   })
 })
 
@@ -90,7 +83,7 @@ if (platform !== "win32") {
   test("sol run stops whole on SIGTERM to its launcher, its client included", async () => {
     if (!(await haveClient())) return
     await withRunServer("run-term", [], async (server) => {
-      await stopsWhole(server, () => terminate(server.launcher.pid!))
+      await stopsWhole(server, () => terminate(server.launcher.pid!), 0)
     })
   })
 }

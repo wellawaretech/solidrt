@@ -530,27 +530,61 @@ beside the plan:
   register_conditional_default` is the documented form of the planned
   action (an `AtomicBool` the handler reads, then
   `emulate_default_handler`); no `unsafe` of ours.
-- **A2's bound counts from when a connection waits for a request.** hyper
-  arms `header_read_timeout` when it starts to read a head: at the
-  connection's start, or after the previous response, not at the first
-  byte. The docs say so. A fresh connection with half a head is "busy" to
-  hyper, so a graceful close waits for it (the finding's stall); one that
-  served a request first is idle and closes at once.
-- **A3's idle count.** A request counts from the service call to the drop of
-  its response body; a connection whose next head is still arriving counts
-  as idle, so the keep-alive bound (10 s) cuts a slow head before the
-  header bound (30 s) does. The keep-alive wait arms one timer per idle
-  period, not one per request.
+- **A2's bound is ours, from a head's first byte.** hyper's
+  `header_read_timeout` starts when hyper starts to read a head (the
+  connection's start, or the end of the previous response), so it also cut
+  idle keep-alive connections, with a warning each, and made
+  `keepAliveTimeoutMs: Infinity` no bound in fact (the review's finding).
+  hyper's timer is off; `ProgressIo` notes the first byte read while the
+  connection waits for a request, and `drive` drops a head not whole within
+  the bound of it, with the `[flux] serve connection error` warning. A
+  head whose first bytes came while the previous request was in flight
+  (pipelined) is left to the keep-alive bound.
+- **A3's idle.** Idle is no request in flight and no byte of a next one; the
+  keep-alive bound closes an idle connection gracefully, with no log line.
+  The keep-alive wait arms one timer per idle period, not one per request.
+- **A bound too long for a clock is no bound.** `forge::http::BOUND_MAX`
+  (u32::MAX seconds, about 136 years): a longer bound (a close's drain, a
+  connection bound) counts as `None`, as `Infinity` does in JS, and every
+  deadline is a checked add. `close({ timeoutMs: 1e22 })` and
+  `serve({ keepAliveTimeoutMs: 1e22, headersTimeoutMs: 1e22 })` panicked
+  before (the review's finding).
+- **`null` for a bound throws.** As flux's other options (`limit_option`):
+  only undefined is absent. Options that are no object make `close` throw
+  its own TypeError; undefined or null options are none given, as Web IDL
+  takes an options dictionary.
+- **The listener counts from `serve`.** `accept_loop` counts it when called,
+  not at the loop's first poll, so a `close()` right after `serve` waits for
+  it; flux calls it before the spawn.
 - **`descendants` leaves threads out.** sysinfo lists a Linux process's
   threads as processes unless told not to (`without_tasks`); the first
   version listed the test's own threads and the kill took the test down.
   The forge test now starts a thread in its helper and expects it absent.
 - **Release cost (A).** A loopback `fetch` against `serve` in one engine,
   20 000 sequential requests, release binaries, 10 alternating runs each:
-  main 56.3 us per request (median; 54.8 to 58.0), the lane 58.5 us (56.9
-  to 60.0). About 2 us, mostly hyper's header timer, which boxes a sleep
-  per request head; switching either bound off alone did not move it out
-  of the run-to-run spread.
+  with hyper's header timer, main 56.3 us per request (median; 54.8 to
+  58.0), the lane 58.5 us (56.9 to 60.0). With the header bound ours (no
+  hyper timer per head), main 57.0 us (55.9 to 60.2), the lane 57.7 us
+  (56.5 to 59.6): inside the run-to-run spread.
+- **The stop is a module** (`packages/cli/src/server/stop.ts`): the order,
+  the deadline, `stopTree` and the reap, tested on real processes with an
+  injected exit (`tests/dev-server-stop.test.ts`). A real server never
+  reaches the deadline or a leftover by itself: every child it holds a
+  handle for is stopped as a tree at the release, so only an `output()`
+  bundle can be left, and the bounded steps (simulator 1 s, drain 1.5 s,
+  tunnel 0.5 s) fit the 4 s deadline. `stopTree` on the dev client also
+  stops what the app started (C4); the docs say so.
+- **The one observed `SIGTERM to the server` failure** (launcher exit 1)
+  did not come back: the HOME of a test server is now unique per run in
+  the OS's temp folder (it was `home-<test>` in the shared sandbox, so two
+  runs could read each other's registry record), a `stopsWhole` failure
+  carries the elapsed time and the server's output, and the stop's steps
+  fit its deadline (they did not: 2 s + 1.5 s + 1 s against 4 s). 20 runs
+  in a row of `dev-server-shutdown.test.ts`, 7 tests each, all passed,
+  four of them under load from other sessions (up to 47 s a run).
+- **The launcher's grace** is tested end to end (unix): the server is
+  stopped with SIGSTOP, SIGTERM goes to the launcher, which kills the tree
+  after 6 s, says so and exits 1.
 
 ## Open questions
 
@@ -568,3 +602,13 @@ beside the plan:
    Recommendation: approve as written.
 3. **Two looks at the Windows PC's console** for Ctrl+C (see the
    Windows run): about five minutes, someone at the keyboard.
+4. **A start time on `descendants` entries.** The tests record pids before a
+   stop and poll `alive()` on them; a pid reused within the bound (fast on
+   Windows) reads as a survivor, and killing a remembered pid could hit an
+   unrelated process. The cleanups no longer kill a remembered pid: after
+   a clean stop nothing, otherwise only what `descendants(own pid)` lists
+   now (parent links checked by start time). The survivor check still
+   reads bare pids. Recommendation: add `startedAt` (ms since the epoch,
+   sysinfo's start time) to each `descendants` entry, `{ pid, name,
+   startedAt }`, and match (pid, startedAt) in the tests. It changes the
+   approved shape, so it waits for the maintainer.
