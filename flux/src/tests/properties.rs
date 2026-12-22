@@ -935,7 +935,7 @@ fn null_resets_props_to_defaults() {
   apply_el(&mut el, "radius", num(4.0)).expect("radius applies");
   apply_el(&mut el, "radius", PropValue::Null).expect("null resets radius");
   let ElementKind::Rectangle(r) = &el.kind else { panic!("rect kind") };
-  assert_eq!((r.w, r.radius), (None, None));
+  assert_eq!((r.geometry.w, r.radius), (None, None));
 
   // Paint metrics reset to the PaintState defaults (the stroke width to
   // SVG's 1, not to 0, which would draw no stroke).
@@ -1432,4 +1432,52 @@ fn balance_max_lines_on_a_view_is_unknown_like_other_text_props() {
   assert!(err.starts_with("Unknown property"), "{err}");
   let other = apply("view", "textWrap", text("balance")).unwrap_err();
   assert!(other.starts_with("Unknown property"), "{other}");
+}
+
+// The anchor of the four detached box kinds: a finite number places the
+// box, null resets, a non-finite number or a non-number throws, the layout
+// forms refuse it as detached-only, and the tree record carries it.
+#[test]
+fn detached_box_kinds_take_the_anchor() {
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  for kind in ["d-rect", "d-oval", "d-texture", "d-shader"] {
+    let mut el = Element::from_kind(kind).expect("known kind");
+    for name in ["anchorX", "anchorY"] {
+      assert_eq!(apply_el(&mut el, name, num(0.5)), Ok(Damage::Paint), "{kind} {name}");
+      // A point outside the box is valid.
+      assert_eq!(apply_el(&mut el, name, num(-1.5)), Ok(Damage::Paint), "{kind} {name}");
+      let read = read_jsx(&el);
+      assert!(
+        read.iter().any(|(n, v)| *n == name && matches!(v, ReadValue::Num(x) if *x == -1.5)),
+        "{kind} {name} reads back"
+      );
+      assert_eq!(apply_el(&mut el, name, PropValue::Null), Ok(Damage::Paint), "{kind} {name} resets");
+      assert!(!read_jsx(&el).iter().any(|(n, _)| *n == name), "{kind} {name}: unset emits nothing");
+      for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = apply_el(&mut el, name, num(bad)).unwrap_err();
+        assert!(err.contains(name) && err.contains("finite"), "{kind} {name} {bad}: {err}");
+      }
+      let err = apply_el(&mut el, name, text("middle")).unwrap_err();
+      assert!(err.contains("must be a number"), "{kind} {name}: {err}");
+    }
+  }
+  for kind in ["rect", "oval", "texture", "shader"] {
+    let err = apply(kind, "anchorX", num(0.5)).unwrap_err();
+    assert!(err.starts_with("Detached-only"), "{kind}: {err}");
+  }
+}
+
+// Text's placement keyword is `anchorX`; the old `anchor` is unknown.
+#[test]
+fn d_text_places_x_with_anchor_x() {
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  let mut el = Element::from_kind("d-text").expect("known kind");
+  assert!(apply_el(&mut el, "anchorX", text("middle")).is_ok());
+  assert!(read_jsx(&el).iter().any(|(n, v)| *n == "anchorX" && matches!(v, ReadValue::Str(s) if s == "middle")));
+  let err = apply_el(&mut el, "anchorX", text("center")).unwrap_err();
+  assert!(err.contains("\"center\"") && err.contains("start, middle or end"), "{err}");
+  let err = apply_el(&mut el, "anchor", text("middle")).unwrap_err();
+  assert!(err.starts_with("Unknown property"), "{err}");
+  let err = apply("text", "anchorX", text("middle")).unwrap_err();
+  assert!(err.starts_with("Detached-only"), "{err}");
 }

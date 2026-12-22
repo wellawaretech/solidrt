@@ -2,6 +2,7 @@
 title: Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames
 description: A texture element is placed by its top-left corner and a 2d sprite by its center, so a cut-out part that must sit with one point on a joint needs offset arithmetic in every part; add anchorX/anchorY (a fraction of the box) on core's detached box elements, 2d sprites, 2d frames (the sprite's default) and 3d sprite materials, rename the text anchor to anchorX, and give 2d frames the trim of packed sheets through one frame table that namedFrames and extrudeRects take.
 created: 2026-12-21
+completed: 2026-12-22
 ---
 
 # Place an image by a point inside it
@@ -333,7 +334,19 @@ export function frameSize(frame: Frame, atlas: Atlas): [number, number]
   rect as today; it lives in the cropped quad.
 - `isFrame` also checks the anchor and the trim when present.
 - `frameSize` replaces the private `frameSize` of `tiles.ts`.
-- `grid` and `fullFrame` do not change.
+- `grid`, `namedFrames` and `fullFrame` return frozen frames (their trim
+  and mesh objects too), checked once at the slice and stamped with the
+  answer of `frameShape`, the one check every layer's write runs: a
+  stamped frame answers from the stamp with no field read. The stamp is
+  a non-enumerable property under a module-private symbol, so a spread
+  (`{ ...frame, anchorX: 1 }`) or a JSON copy leaves it behind and the
+  derived frame is checked field by field, as a frame the app builds
+  itself is. The stamp record names its frame, so an object made with a
+  stamped frame as its prototype does not answer from it. (Open question
+  1, decided.)
+- `namedFrames` and `extrudeRects` define each name as an own property
+  of the record they return; an assignment would set the record's
+  prototype for a frame named `__proto__`.
 - `extrude.ts`: `Rects<K>` goes; `extrudeRects(image, table:
   FrameTable<K>, gutter)` returns `{ image, table: FrameTable<K> }` with
   each entry copied and its `x`/`y` moved. The gutter rule stays on the
@@ -455,10 +468,29 @@ export type SpriteMaterialOptions = /* ... */ & {
   become `aPos.x - (uAnchor.x - 0.5)` and `aPos.y - (0.5 - uAnchor.y)`
   (the plane's y points up, the picture's down).
 - `mesh.ts`: `localBounds` of a sprite is the box that holds the quad at
-  any facing about the anchor (half extents `max(a, 1 - a)` per axis in
-  place of 0.5), refreshed where the material or the `uAnchor` param
-  changes, the hook `uncullFlooredSprite` already uses.
-- `scene.ts`: `clampedSpriteHit` tests the quad about the anchor.
+  any facing about the anchor and at any scale of the sprite's own
+  (`spriteBox`: the sphere through the quad's farthest corner from the
+  anchor, radius `hypot(mx * w, my * h)`, as a local box of half extent
+  `r / s` per axis), refreshed where the material, the `uAnchor` param
+  or the sprite's scale changes. The anchor, its reach `mx`/`my` and the
+  clamp are resolved once into the mesh's `SpriteFacts` at those hooks.
+  With every axis scaled, the box is a function of the scale ratios
+  `sy / sx` and `sz / sx` alone; `SpriteFacts` keeps the ratios it was
+  made for, so a scale write that keeps them (a uniform pulse) ends at a
+  compare. `setTransform` calls the scene's `_rescaled` hook only for a
+  sprite: any other node pays the kind read.
+- The JS-kept box has three limits, stated in the docs: a non-uniformly
+  scaled ancestor, a scale the core animates (a transition, a clip, a
+  spring) between two aspects, and a z scale of 0 (the box goes flat
+  while the quad draws). A bound the spatial core keeps removes them:
+  [3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md), planned
+  for the next wave (Open question 2, decided).
+- `scene.ts`: `spriteQuadHit` (the pick's exact quad test) tests the
+  quad about the anchor, for every sprite among the ray's index hits and
+  for every floored sprite (the scene's `flooredSprites`), when the
+  sprite's material turns a quad (`material.billboard`, set by
+  `sprite()`). A sprite drawn with another material draws its plane in
+  its node's plane and keeps its box hit.
 
 ### Files
 
@@ -555,10 +587,11 @@ export type SpriteMaterialOptions = /* ... */ & {
   `spritePlace` throws. Existing tests updated for the table and the
   rename: `atlases`, `hull-meshes`, `text`, `text-layout`,
   `screen-floor`, `view-culling`.
-- 3d app, beside `packages/3d/tests/sprite-clamp.test.tsx`: a sprite
-  anchored at its bottom center draws above its position under both
-  billboard modes, with and without a floor; pick hits the drawn quad;
-  a frustum at the quad but not at the position keeps it.
+- 3d app, `packages/3d/tests/anchor.test.tsx` (the name the 2d and core
+  tests have): a sprite anchored at its bottom center draws above its
+  position under both billboard modes, with and without a floor; pick
+  hits the drawn quad and misses below it; a frustum at the quad but not
+  at the position keeps it.
 - `bun run sol check` at the root, and `bun scripts/audit.ts` on the
   staged files. `cargo clippy -p alloy -p flux` adds no warning.
 
@@ -622,3 +655,197 @@ Desktop only (the lane's table). Release builds for every timing.
 8. 3d: the material option, the two stages, bounds and pick; the test.
 9. The "after" measurement; AGENTS files, READMEs, docs.
 10. `git mv` to `okf/done/`, regenerate the index.
+
+## Open questions
+
+1. **Decided (maintainer, 2026-12-22): frozen frames from the slicers.**
+   `grid`, `namedFrames` and `fullFrame` return frozen, stamped frames;
+   an edit of a sliced frame throws a TypeError, and an app derives a
+   frame with a spread (Design, the 2d frame; the measurement in
+   Findings).
+2. **Decided (maintainer, 2026-12-22): a sprite bound the spatial core
+   keeps is its own item.** The JS-kept box stays in this item with its
+   three limits documented (Design, 3d) and its scale-write cost cut;
+   [3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md), planned
+   for the next wave, moves the bound into the core and removes the
+   limits and the `_rescaled` hook.
+
+## Findings
+
+- A release measurement needs no dev server: in an app test on a release
+  client, `app.stats({ windowFrames: n })` reports the frame's JS time
+  (`jsMs`, the window's `p50Ms`) on the real clock and the GPU timer
+  figures (`gpuFrameExecMsPerFrame`), although the app's own clock is
+  virtual. A lane can measure before and after this way. The window
+  counts only frames that changed the picture (a 3d scene drawn into a
+  texture by `onFrame` writes did not count); `app.stats().jsMs` read
+  after each `app.frame()` is that frame's JS time in any case.
+- Before and after in one app. The machine's load swung from 4 to 60
+  within minutes during the fix round (other sessions' builds and
+  tests), and runs taken one after another moved by more than the
+  effects. What held: copies of the package's `src/` at each commit in a
+  scratch folder (with a `node_modules` link to the checkout's), each
+  imported under its own name in one probe test, each driving its own
+  scene or layer, the measured frames rotating through the copies with
+  an idle frame between two (a copy that rewrites boxes leaves work for
+  the next frame, which otherwise lands on the next copy's figure), and
+  the p10 and median of each copy's frames. The order of creation
+  biases the figures: the copy created last measured 1.2 to 2.5 ms (5 to
+  9%) slower at 25 to 35 ms per frame. So each commit runs as two
+  copies, created in mirrored order (A B C, then C B A), and a commit's
+  figure is taken over its two copies, so the bias cancels. The
+  resolution is then about 2 to 3%: a path a change does not touch (the
+  plain meshes below) moves by that much.
+- The flipbook path is sensitive to every optional key it reads. In
+  QuickJS (release flux) a read of an absent property costs about 27 ns,
+  a present one about 21 ns, and a call of a small function that writes
+  four floats about 200 ns. `setSprite(s, { frame })` over 30,000 node
+  sprites took about 59 ms of JS per frame before this item; composing
+  the box on every write took it to about 88 ms. Two changes brought it
+  to about 75 ms: the handle keeps the frame's trim, so a write whose
+  anchor, trim and flips equal the stored ones skips the box; and the
+  own anchor is read once per write. The fix round's measurements below
+  split the rest.
+- The trim is kept on the handle (`_trim`), not decoded from the box:
+  a decode from the record's f32 floats returns the trim with rounding
+  noise, which a `getSprite` round trip then writes back.
+- One check per frame write. `frameShape` (frames.ts) validates a frame
+  and answers what it brings to the box in the same pass: not a frame, a
+  plain frame (no anchor, no trim), or the anchored and trimmed bits.
+  The node layer hands the answer to the write, which reads the anchor
+  and trim fields again only from a frame that has them; the handle's
+  `_placedBox` flag (an own anchor, a frame anchor or a trim) lets a
+  plain frame on a default-box sprite skip the box with one read. A
+  centered, untrimmed box is zeros under any flip, so the flips need no
+  part in that test. The record and tile layers read the trimmed bit
+  from the same answer instead of a second call.
+- A trim is compared by value. The handle keeps its own copy of the
+  trim (allocated on the first trimmed write, then rewritten in place),
+  so a frame whose trim object changed in place draws the change at its
+  next write, and `getSprite` returns a fresh copy. An identity compare
+  missed both: the box write was skipped, and the read handed out the
+  app's own object.
+- A screen-size ceiling shrinks a sprite's box toward its anchor. For an
+  anchor outside the box (any coordinate outside 0..1) the drawn quad
+  then leaves the untrimmed box, so the index box (picking candidates,
+  view culling) must be the hull of the box and the anchor point; for an
+  anchor inside the box the hull is the box. A floor grows the quad
+  about the anchor and is covered by the floor reach.
+- The flipbook path's cost after this item, in one session (the same
+  release client for every variant, the 2d sources swapped; 30,000
+  sprites, 80 measured frames, median JS time per frame).
+  `setSprite(s, { frame })` on the node layer: 57.4 to 59.7 ms before
+  this item (dc4e0663), 64.2 to 65.4 ms after (+10%). The same loop on a
+  record layer: 50.2 to 50.6 ms before, 55.9 to 56.3 ms after (+11.5%).
+  Figures from two sessions differ by more than the effects split here:
+  the fix round's first step measured 66.3 ms in one session and 69.4 ms
+  in another, and in one session the final source is about 1.2 ms
+  faster than that step. So a before and an after are taken in one
+  session, at low load (`uptime`), or they are not compared.
+- Where the regression goes. Every write reads five keys that are
+  absent on the flipbook path: its own `anchorX` and `anchorY`, and the
+  frame's `anchorX`, `anchorY` and `trim`. At about 27 ns per absent
+  read that is about 4 ms per 30,000 writes, on both layers. The node
+  layer adds its box gate (the handle's `_placedBox` read and a compare
+  per write), about 1.3 ms; that figure and the one below come from
+  rounds at load 45 and 21 of 24 cores, so they are coarse. The record's
+  size is none of it (the old source with a 20-float stride measured as
+  the old one). The frame's field checks and its three reads go for a
+  sliced frame with the stamp (below). A static 30,000-sprite node layer in one
+  1280 x 720 view: 0.18 to 0.19 ms of GPU time per frame before and
+  after (`gpuFrameExecMsPerFrame`), and 0.02 to 0.04 ms of frame work;
+  the record's four more floats and the one more attribute do not show.
+- In 3d the scene index holds a sprite as a box with no facing. The quad
+  turns with the camera, so the box must hold it at any facing: the
+  sphere about the position through the quad's farthest corner from the
+  anchor, radius `hypot(mx * w, my * h)` with `mx = max(|ax|, |1 - ax|)`.
+  The node's matrix scales the local box, so a fixed cube is wrong for
+  any sprite whose x, y and z scales differ: a centered sprite of scale
+  `[8, 1, 1]` (the documented way to size one) reaches 4 units along
+  world z, and one anchored at its left edge 8, while the cube scaled
+  with them reaches 0.7 and 1.1 there; frustum culling hid a quad that
+  was on screen. The local
+  box is the sphere divided by the scale per axis (`r / s`), recomputed
+  on the sprite's own scale writes. It holds under any rotation and any
+  uniform scale above the sprite (the ratios divide out). Three cases are
+  not seen by a write on the sprite: a non-uniformly scaled ancestor, a
+  scale the core animates (a transition, a clip, a spring) between two
+  aspects (a transition from `[1, 1, 1]` toward `[1, 4, 1]` keeps the
+  target's box, which at `[1, 2, 1]` in flight reaches 1.03 units up
+  where the quad reaches 1.12), and a z scale of 0 (the box goes flat
+  while the quad draws). Frustum culling can then hide a part of the
+  quad and a pick ray through it misses. The docs state the three;
+  [3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md) removes
+  them (Open question 2).
+- In 3d `pick` tests every sprite with a billboard material against the
+  quad it draws, not only the clamped and off-center ones: the box that holds the quad at any
+  facing reaches far above and below a wide quad, so a box pick of a
+  centered wide sprite hit up to half its width away from it. The
+  candidates are the ray's index hits (a ceiling only shrinks the quad
+  inside its box); a floor grows it past any box, so the floored sprites
+  are kept in a per-scene set and tested wherever they are. The anchor
+  and the clamp are resolved once per sprite into `SpriteFacts` (at
+  creation, a material swap, a params write of `uAnchor` or
+  `uScreenPx`), so the pick reads fields. The camera-free raycast, the
+  volume queries and collisions keep the box: a facing needs a camera,
+  and a collision solid that turns with the camera would make a
+  simulation depend on the view. A `createSprite` mesh with a material
+  that sets no `billboard` (any but `sprite()`) draws the unit plane in
+  its node's plane, so the camera-facing quad test would test a quad it
+  does not draw: its box hit stays, and a `uScreenPx` in its params is
+  no clamp. The clamp is resolved only under a `billboard` material, so
+  such a mesh keeps its culling on and never joins the floored set.
+- 3d `setTransform({ scale })` per frame over 10,000 attached nodes on
+  the release client, the scale array reused, in one app with mirrored
+  instances (the method above: two copies each of 6d5eb351, the commit
+  before the scale hook; f16cf0ed, the hook; and 018477d7, the fix
+  round), the p10 of the JS time per frame against 6d5eb351. Plain
+  meshes, a uniform scale pulse: within +-2 to 3% for f16cf0ed and for
+  018477d7, so the hook costs a plain mesh nothing the probe resolves.
+  Sprites, the pulse: +8 to 10% at f16cf0ed, +3 to 6% at 018477d7; the
+  fix round's ratio skip (a pulse ends at a compare) shows, at about 3 to
+  5% of a sprite's pulse write. Sprites, an aspect change (`[k, 1, 1]`, a
+  box rewrite and a `setBounds` per write): +11 to 14% at f16cf0ed, +8
+  to 12% at 018477d7. The aspect figure leaves out the core's work behind
+  `setBounds` (the index update), which the idle frame between two
+  measured frames absorbs; it counts only the JS side of the write. An
+  earlier review's +19% (pulse) and +78 to 97% (aspect) did not
+  reproduce under mirrored instances. A sprite's aspect write rewrites its box in the core until
+  the core keeps the bound
+  ([3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md)).
+- Frozen, stamped frames, `setSprite(s, { frame })` over 30,000 sprites
+  from a 64-frame `grid`, one app per round (copies of f16cf0ed and the
+  fix round), the same three rounds; the median JS time per frame. Node
+  layer: 61.60, 58.38, 59.47 ms at f16cf0ed; 60.66, 57.26, 58.26 after
+  (-1.5 to -1.9%). Record layer: 53.28, 50.91, 51.57; 52.26, 49.95,
+  50.65 (-1.8 to -1.9%). A stamped but unfrozen variant measured within
+  1 ms of the frozen one: freezing costs the reads nothing measurable.
+- The slicers pay the freeze and the stamp once, at the slice: about 1.4
+  us per frame on desktop release flux (a `defineProperty` and up to
+  three `Object.freeze` calls), more on a large heap. The slicers
+  without and with `stampFrame`, the review's figures first, then a
+  second session's medians (one slice per fresh engine, the frames kept,
+  five runs, load 16.6 of 24 cores): `grid` 64 x 64 (4,096 frames) 2.2
+  to 7.6 ms, and 2.5 to 8.2 ms; `grid` 256 x 256 (65,536 frames) 40 to
+  131 ms, and 50 to 175 ms; `namedFrames` over 20,000 trimmed entries (a
+  frozen trim each) 59 to 120 ms, and 71 to 131 ms. A load-time cost, paid once per sheet; the writes it buys back
+  are the frame writes above.
+- 3d `scene.pick` cost on the release client, 2,000 sprites (or 2,000
+  plane meshes for "none") in a 50 x 40 grid, 20 picks per frame, JS
+  time per frame with picks minus without, divided by 20; three rounds
+  per tree in one session at load 1.3 to 3.2 of 24 cores. Per pick:
+  none 0.020 to 0.026 ms at dc4e0663, 0.053 to 0.056 at 6d5eb351, under
+  0.001 after; centered 0.335 to 0.343, 1.148 to 1.153, 0.001; anchored
+  (`anchorY: 1`; dc4e0663 had no anchor and drew it centered) 0.343 to
+  0.352, 8.19 to 8.61, 0.007; floored (`minScreenPx: 4`, every sprite)
+  6.37 to 6.61, 7.60 to 7.64, 5.73 to 5.76. The cost before this item
+  was the walk over every mesh of the scene on each pick; a floored
+  sprite still costs a quad test on every pick.
+
+### Consolidation (2026-12-22, the wave audit)
+
+The 3d sprite's anchor takes `number | null` as core and 2d do (null is
+the center, 0.5), and a per-mesh `params: { uAnchor: [x, y] }` on a
+sprite is checked as `sprite()` checks its anchor: two finite numbers,
+else `setMeshParams` throws before anything moves
+(`tests/anchor.test.tsx`).

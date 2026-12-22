@@ -20,19 +20,22 @@
 // one time track share theirs. decodeModel restores the same identities
 // (one view per block), so the runtime uploads shared bytes once.
 
-import type { ModelChannel, ModelClip, ModelData, ModelExtras, ModelImage, ModelMarker, ModelMaterial, ModelNode, ModelSkin } from "./gltf.ts"
+import type { ModelChannel, ModelClip, ModelData, ModelExtras, ModelImage, ModelMarker, ModelMaterial, ModelNode, ModelSkin } from "./model-types.ts"
 import { layoutStride, vertexView, VERTEX_FORMATS } from "./geometry.ts"
 import type { VertexAttribute } from "@solidrt/core/gpu"
 import type { Geometry, MorphTargets, VertexLayout } from "./geometry.ts"
 
 /** "SOLM" read as a little-endian u32. */
 const MAGIC = 0x4d4c4f53
+/** What a read of bytes that are not a .sol3m says to do: the runtime
+ * holds no parser for a source model. */
+const SOURCE_MODEL_HINT = "A source model (.glb, .gltf) is converted before it reaches the runtime: name it under assets/, or run sol tool 3d/model"
 // Version 3 retained the node hierarchy - a node table (name/parent/TRS)
 // in the header, parts referencing their node, vertices NODE-LOCAL
 // instead of world-baked - and carries skins (joints + inverse binds,
 // parts in the "skinned" layout) and animation clips (channel
 // times/values as payload blocks). Version-2 files world-baked and have
-// none of it, so they are rejected - re-bake with `sol tool 3d/model`.
+// none of it, so they are rejected - convert it again with `sol tool 3d/model`.
 // Version 4 adds the metalness/roughness fields to the material records
 // (metalness, roughness, metalnessRoughnessMap); a version-3 file lacks
 // them, so it is rejected the same way rather than read as all-metal.
@@ -41,8 +44,8 @@ const MAGIC = 0x4d4c4f53
 // carry packed channels; a version-5 file's "vec3" words do not parse.
 // Version 7 changes the named "skinned" layout's joints from float32x4 to
 // uint8x4 (an integer shader input), so a version-6 skinned part would
-// decode at the wrong stride; it is rejected. Re-bake with `sol tool
-// 3d/model`.
+// decode at the wrong stride; it is rejected. Convert the source again
+// with `sol tool 3d/model`.
 // Version 8 carries morph targets: a part's packed targets block (names,
 // the sparse-by-vertex texels, the extent - see packMorphTargets), the
 // mesh weights on the node table, and clip channels on the "weights"
@@ -56,8 +59,8 @@ const MAGIC = 0x4d4c4f53
 // geometry), and geometry as a table the parts index (shared entries and
 // shared blocks, see the header). A version-9 file has none of these and is rejected like
 // every earlier version rather than read as a file without them, so a
-// stale bake never silently drops the data an app relies on. Re-bake
-// with `sol tool 3d/model`.
+// stale bake never silently drops the data an app relies on. Convert the
+// source again with `sol tool 3d/model`.
 // Version 11 names the images: an image record is its block and the
 // image's name (ModelImage.name), which labels its texture. A
 // version-10 file has blocks alone and is rejected the same way.
@@ -261,11 +264,11 @@ export function decodeModel(bytes: Uint8Array): ModelData {
   if (bytes.byteOffset % 4 !== 0) bytes = new Uint8Array(bytes)
   let buffer = bytes.buffer as ArrayBuffer
   let base = bytes.byteOffset
-  if (bytes.byteLength < 12) throw new Error("decodeModel: not a model file (too short)")
+  if (bytes.byteLength < 12) throw new Error("decodeModel: not a .sol3m model file (too short). " + SOURCE_MODEL_HINT)
   let head = new DataView(buffer, base, 12)
-  if (head.getUint32(0, true) !== MAGIC) throw new Error("decodeModel: not a model file (bad magic)")
+  if (head.getUint32(0, true) !== MAGIC) throw new Error("decodeModel: not a .sol3m model file. " + SOURCE_MODEL_HINT)
   let version = head.getUint32(4, true)
-  if (version !== VERSION) throw new Error("decodeModel: version " + version + ", expected " + VERSION)
+  if (version !== VERSION) throw new Error("decodeModel: version " + version + ", expected " + VERSION + " - convert it again with sol tool 3d/model")
   let jsonLength = head.getUint32(8, true)
   let header: Header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, base + 12, jsonLength)))
   let payload = base + 12 + jsonLength + ((4 - (jsonLength % 4)) % 4)

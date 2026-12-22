@@ -41,7 +41,7 @@ export type TextStyle = {
   /** Line alignment inside the run's width (default "left"). */
   align?: TextAlign
   /** Where the run's x sits on its lines (default "start"). */
-  anchor?: TextAnchor
+  anchorX?: TextAnchor
   /** Where the run's y sits on its box (default "top"). */
   anchorY?: TextAnchorY
   /** The fill, RGBA 0..1 (default opaque white). */
@@ -215,7 +215,7 @@ function relayout(run: RunState, style: TextStyle): void {
   run._layout = layoutText(prepared, {
     maxWidth: style.maxWidth,
     align: style.align,
-    anchor: style.anchor,
+    anchorX: style.anchorX,
     anchorY: style.anchorY,
     lineHeight: style.lineHeight,
   })

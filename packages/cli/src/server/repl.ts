@@ -2,7 +2,7 @@ import { isTTY, on, write } from "flux:tty"
 import { dir } from "flux:fs"
 import type { ServerWebSocket } from "flux:http"
 import { state } from "./state"
-import { rebuildAndBroadcast, showBuildFailure } from "./rebuild"
+import { rebuildAndBroadcast, showBuildFailure, SHUT_DOWN } from "./rebuild"
 import { clientList, loadEntry, setOverlay, setUserInputMuted, setWatchActive } from "./control"
 import { ENTRY_EXTENSIONS, absolute } from "./mode"
 import { startLineEditor } from "./line-editor"
@@ -44,10 +44,11 @@ function describe(args: string, count: number): string {
 }
 
 async function cmdReload(args: string) {
-  let error = await rebuildAndBroadcast()
+  let error = await rebuildAndBroadcast({ waitForAssets: true })
   if (error) {
     console.error(error)
-    showBuildFailure()
+    // The shutdown's answer is no build failure.
+    if (error !== SHUT_DOWN) showBuildFailure()
     return
   }
   if (args) {

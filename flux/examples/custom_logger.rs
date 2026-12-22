@@ -1,6 +1,6 @@
-use flux::{FluxEngine, LogLevel};
+use flux::{FluxEngine, LogKind, LogLevel};
 
-fn log_fn(_level: LogLevel, msg: &str) {
+fn log_fn(_level: LogLevel, _kind: LogKind, msg: &str) {
   println!("[log] {msg}");
 }
 

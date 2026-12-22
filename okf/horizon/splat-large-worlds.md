@@ -83,8 +83,8 @@ further.
 
 ## Involves
 
-`packages/3d/src/splat-data.ts` and `tools/splat.ts` (the tiling and
-the aggregates), `packages/3d/src/splat.ts` and `region.ts` (the cell
+`packages/3d/src/splat-bake.ts`, `splat-file.ts` and `tools/splat.ts`
+(the tiling and the aggregates), `packages/3d/src/splat.ts` and `region.ts` (the cell
 content, the pool), `alloy/src/gpu/order.rs` and
 `alloy/src/context/order.rs` (a merged order across entries, if chosen),
 the scene's transparent entry placement, `probes/splat-mesh-probe.tsx`

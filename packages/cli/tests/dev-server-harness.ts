@@ -318,7 +318,4 @@ export async function cleanUp(server: DevServer) {
   await remove.output()
 }
 
-/** Whether this run must have the dev client (CI's app job). */
-export function clientRequired(): boolean {
-  return env.SOLIDRT_REQUIRE_DEV_CLIENT === "1"
-}
+export { clientRequired } from "./run-harness.ts"

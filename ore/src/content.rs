@@ -12,7 +12,10 @@
 //! opens it. Every call may block on the provider (an IPC per call).
 //!
 //! Off Android there are no content providers: every call answers an
-//! error naming the URI.
+//! error.
+//!
+//! An error is the reason alone, as a `std::io::Error` is: the caller
+//! names the call and the URI in front of it, once.
 
 /// How a document is opened: for reading, for writing from scratch
 /// (truncated), or for appending.
@@ -85,42 +88,49 @@ pub(crate) fn parse_children(triples: &[String]) -> Vec<ContentChild> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn unavailable<T>(uri: &str) -> Result<T, String> {
-  Err(format!("{uri}: content URIs are not available on this platform"))
+fn unavailable<T>() -> Result<T, String> {
+  Err("content URIs are not available on this platform".to_string())
 }
 
 /// Open the document behind `uri` in `mode`.
 #[cfg(not(target_os = "android"))]
-pub fn open(uri: &str, _mode: ContentMode) -> Result<std::fs::File, String> {
-  unavailable(uri)
+pub fn open(_uri: &str, _mode: ContentMode) -> Result<std::fs::File, String> {
+  unavailable()
 }
 
-/// The document's metadata.
+/// The document's metadata, or none when the provider has no such
+/// document. The provider's helper answers alike when it cannot stat one
+/// (it logs why), so none is also "no document this app can see".
 #[cfg(not(target_os = "android"))]
+pub fn find(_uri: &str) -> Result<Option<ContentStat>, String> {
+  unavailable()
+}
+
+/// The document's metadata: `find`, with no such document an error.
 pub fn stat(uri: &str) -> Result<ContentStat, String> {
-  unavailable(uri)
+  find(uri)?.ok_or_else(|| "no such document".to_string())
 }
 
 /// The provider's display name for the document.
 #[cfg(not(target_os = "android"))]
-pub fn display_name(uri: &str) -> Result<String, String> {
-  unavailable(uri)
+pub fn display_name(_uri: &str) -> Result<String, String> {
+  unavailable()
 }
 
 /// The children of a folder.
 #[cfg(not(target_os = "android"))]
-pub fn children(uri: &str) -> Result<Vec<ContentChild>, String> {
-  unavailable(uri)
+pub fn children(_uri: &str) -> Result<Vec<ContentChild>, String> {
+  unavailable()
 }
 
 /// Delete the document.
 #[cfg(not(target_os = "android"))]
-pub fn remove(uri: &str) -> Result<(), String> {
-  unavailable(uri)
+pub fn remove(_uri: &str) -> Result<(), String> {
+  unavailable()
 }
 
 #[cfg(target_os = "android")]
-pub use android::{children, display_name, open, remove, stat};
+pub use android::{children, display_name, find, open, remove};
 
 #[cfg(target_os = "android")]
 mod android {
@@ -167,15 +177,16 @@ mod android {
         .i()
     })?;
     if fd < 0 {
-      return Err(format!("open {uri}: no such document, or no access to it"));
+      return Err("no such document, or no access to it".to_string());
     }
     // SAFETY: the descriptor was detached from its ParcelFileDescriptor on
     // the Java side: this File is its only owner.
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
   }
 
-  /// The document's metadata.
-  pub fn stat(uri: &str) -> Result<ContentStat, String> {
+  /// The document's metadata, or none when the provider has no such
+  /// document.
+  pub fn find(uri: &str) -> Result<Option<ContentStat>, String> {
     let record = with_context("content stat", |env, context, helpers| {
       let juri = env.new_string(uri)?;
       let value = env
@@ -188,7 +199,7 @@ mod android {
         .l()?;
       java_string(env, value)
     })?;
-    parse_stat(&record).ok_or_else(|| format!("stat {uri}: no such document"))
+    Ok(parse_stat(&record))
   }
 
   /// The provider's display name for the document.
@@ -206,7 +217,7 @@ mod android {
       java_string(env, value)
     })?;
     if name.is_empty() {
-      return Err(format!("{uri}: no display name"));
+      return Err("no display name".to_string());
     }
     Ok(name)
   }
@@ -229,7 +240,7 @@ mod android {
       let array = env.cast_local::<JObjectArray<JString>>(value)?;
       java_strings(env, &array).map(Some)
     })?
-    .ok_or_else(|| format!("read dir {uri}: not a folder, or no access to it"))?;
+    .ok_or_else(|| "not a folder, or no access to it".to_string())?;
     Ok(parse_children(&triples))
   }
 
@@ -249,7 +260,7 @@ mod android {
     if removed {
       Ok(())
     } else {
-      Err(format!("remove {uri}: the provider refused"))
+      Err("the provider refused".to_string())
     }
   }
 }

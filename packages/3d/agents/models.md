@@ -1,20 +1,87 @@
 # @solidrt/3d - models
 
-glTF models: the three layers, async loading, sockets, wardrobe pieces,
-applied material fields, skins and morph targets. Read ../AGENTS.md first:
-it carries the model this file builds on.
+Models: the two runtime layers, what the conversion reads, async loading,
+models that arrive at runtime, sockets, wardrobe pieces, applied material
+fields, skins and morph targets. Read ../AGENTS.md first: it carries the
+model this file builds on.
 
-## Three layers
+## Two layers
 
 Authored models come in as glTF 2.0 (.gltf with its .bin and image files
-next to it, or single-file .glb) and become a Group carrying the file's
-node hierarchy, Three's `gltf.scene`. Three layers, use the lowest that
-fits:
+next to it, or single-file .glb), named under `assets/`. The asset build
+stage converts each one to a `.sol3m` before the runtime, in dev and in
+every build (the CLI's agents/assets.md says how the stage works), and
+on the device it becomes a Group carrying the file's node hierarchy,
+Three's `gltf.scene`. The runtime holds no glTF parser. Two layers, use
+the lowest that fits:
 
-### parseGltf
+### createModel
 
-`parseGltf(bytes, resolve?)` - the pure parser (no engine, runs under
-bun and on flux): `ModelData` = `nodes` (the retained hierarchy in
+`createModel(data, { material?, label?, autoFree? })` - uploads the images (repeat
+wrap, mipmapped, at the app quality tier's anisotropy and mip limit, re-sampled in
+place when the tier changes - see Quality in large-worlds.md; each texture is labeled `<label>-<image name>`, so the
+`/gpu` inventory names the image), makes one material per glTF material (default `standard`
+with the file's color, maps, normal scale, metalness/roughness and
+packed map, emissive and transparency - the glTF material model, so a
+scene showing a model wants an `environment` (a glTF metal in a scene
+with none renders near black); `material: (m, maps, skinned) =>
+phong({ color: m.color, map: maps.map ?? undefined, skinned })` for the
+Blinn-Phong look, or any other material; it is called once per material and shared), the node table as nested
+Groups with the file's local TRS, and one mesh per part under its node,
+all inside the returned `Model` (a Group): `add(scene.root, model)`,
+place it with `setTransform`, find parts by name in `model.parts`
+(`{ name, mesh, extras? }`), spin a wheel relative to its axle through
+`model.nodes` (`{ name, node, extras? }` in table order, parents first; names
+repeat when the file's do - `.find()` yours), `model.bounds` for
+framing a camera, `model.extras` and `model.blobs` for the app data a
+file or a conversion carried. Skinned parts get the `skinned: true` material
+variant and hang off the model ROOT (the spec ignores their node's
+transform; the palette places them - see the mixer in animation.md). A part with
+`placements` is a POPULATION: one InstancedMesh at identity under the
+model root (its `anchor`, see Instancing in instancing.md), `instanced: true` material
+variant, with an instance node at identity under every placement node
+- `part.instances`, in placement order, the part's own node first - so
+the copies are one draw entry (`/gpu` shows one entry labelled with the
+part's name, `instanceCount` = placements + 1; every mesh's entry
+carries its geometry's label there) and still ride the hierarchy: move,
+hide or animate the placement node in `model.nodes` and its copy
+follows; a pick lands on the copy (`hit.mesh` the part's mesh,
+`hit.instance` the instance, whose `parent` is the placement node);
+culling is per copy through the mesh's instance union. The one thing a
+population cannot do per copy is a material swap - `setMaterial` on the
+part's mesh restyles every copy; per-copy tint is `setInstanceStyle`
+under a material with `instanceColors`. The `material` callback's
+last flag is `instanced` (after `skinned`, `vertexColors`, `morphed`):
+pass it through, or the instanced draw has no matrix to read.
+`dispose()` detaches it and frees the geometry buffers, a population's
+record buffers and the textures - the model owns them, nothing else
+frees them.
+
+### loadModel
+
+`loadModel(path)` - read a model from `assets/` with flux:fs and build
+it. Name the source file, `loadModel("assets/car.glb")`: the stage
+serves its `.sol3m` under that path, the same parse run once at build
+time and stored in the GPU layout, so loading is views onto the file's
+bytes plus the image decodes. Numbers from a 32k-vertex, 6-texture model
+on a release client: the glTF parse takes 124 ms on flux (22 ms under
+bun), against 40 ms for the whole load of the converted file, and a runtime parse would
+pay it at every launch on every device. `loadModel` tells the format by
+content, never by the path: the bytes are a `.sol3m` whatever the path
+is called, and bytes that are not one reject with the path and what to
+do. Like every resource creator, a model frees with the owning reactive
+scope (`dispose()` at its cleanup; `autoFree: false` opts out): for
+`loadModel` that scope is the caller's at the call, captured before the
+await, so a model loaded inside a memo goes with the memo's rerun and
+one loaded in a component with its unmount. A load that settles after
+its scope is gone (unmounted mid-load) is freed on arrival and resolves
+already disposed - nothing owns it any more.
+
+### What the conversion reads
+
+What the stage accepts and what the model holds after the conversion (the
+parser is `parseGltf` in `@solidrt/3d/model`, which the tool runs):
+`ModelData` = `nodes` (the retained hierarchy in
 pre-order - name, parent index, local TRS; matrix-form nodes are
 TRS-decomposed, shear dropped; nodes that carry no part, joint or
 animation target anywhere - cameras, lights, unused empties - are
@@ -34,19 +101,19 @@ undecoded; its name in the document, else the uri of its file, else
 pose: a part's box through its node, a skinned part's per-joint boxes
 through the joints' rest transforms - where the skin places it, armature
 scale included; conservative under rotation). External
-files come through `resolve(uri)` (uri as written, still
-percent-encoded; `gltfExternalUris(bytes)` lists them so an async
-caller can read them first) - for a .gltf AND for a .glb, which is
-usually self-contained but may legally reference external images
-(real exporters do); data: uris need no resolver. Missing
+files are read beside the source (the uri as written, percent-decoded)
+- for a .gltf AND for a .glb, which is usually self-contained but may
+legally reference external images (real exporters do); data: uris are
+read in place. Missing
 normals produce FLAT shading (the spec's rule): the primitive is
 un-indexed, one vertex per corner. A mirroring node chain (negative
 rest-pose world determinant) flips the part's index winding so
 `cull: "back"` still keeps the outside. Non-triangle primitives are
-skipped; a required extension the parser does not implement throws
-naming it, and Draco or meshopt compression throws "re-export without
-mesh compression" - Blender exports Draco by DEFAULT, so that is the
-first error a real file hits.
+skipped; a required extension the parser does not implement fails the
+conversion naming it, and Draco or meshopt compression fails it with
+"re-export without mesh compression" - Blender exports Draco by
+DEFAULT, so that is the first error a real file hits. A failed first
+conversion is a build error that names the source.
 
 Reuse is kept, not unrolled. A mesh several nodes reference (Blender's
 linked duplicates export that way) becomes ONE part per primitive with
@@ -75,77 +142,33 @@ order - and the container writes each object and each buffer once
 once too). A document with no `scene`/`scenes` draws everything from
 its true roots; a hierarchy reaching a node twice (a cycle) throws.
 
-### createModel
-
-`createModel(data, { material?, label?, autoFree? })` - uploads the images (repeat
-wrap, mipmapped, at the app quality tier's anisotropy and mip limit, re-sampled in
-place when the tier changes - see Quality in large-worlds.md; each texture is labeled `<label>-<image name>`, so the
-`/gpu` inventory names the image), makes one material per glTF material (default `standard`
-with the file's color, maps, normal scale, metalness/roughness and
-packed map, emissive and transparency - the glTF material model, so a
-scene showing a model wants an `environment` (a glTF metal in a scene
-with none renders near black); `material: (m, maps, skinned) =>
-phong({ color: m.color, map: maps.map ?? undefined, skinned })` for the
-Blinn-Phong look, or any other material; it is called once per material and shared), the node table as nested
-Groups with the file's local TRS, and one mesh per part under its node,
-all inside the returned `Model` (a Group): `add(scene.root, model)`,
-place it with `setTransform`, find parts by name in `model.parts`
-(`{ name, mesh, extras? }`), spin a wheel relative to its axle through
-`model.nodes` (`{ name, node, extras? }` in table order, parents first; names
-repeat when the file's do - `.find()` yours), `model.bounds` for
-framing a camera, `model.extras` and `model.blobs` for the app data a
-file or a bake carried. Skinned parts get the `skinned: true` material
-variant and hang off the model ROOT (the spec ignores their node's
-transform; the palette places them - see the mixer in animation.md). A part with
-`placements` is a POPULATION: one InstancedMesh at identity under the
-model root (its `anchor`, see Instancing in instancing.md), `instanced: true` material
-variant, with an instance node at identity under every placement node
-- `part.instances`, in placement order, the part's own node first - so
-the copies are one draw entry (`/gpu` shows one entry labelled with the
-part's name, `instanceCount` = placements + 1; every mesh's entry
-carries its geometry's label there) and still ride the hierarchy: move,
-hide or animate the placement node in `model.nodes` and its copy
-follows; a pick lands on the copy (`hit.mesh` the part's mesh,
-`hit.instance` the instance, whose `parent` is the placement node);
-culling is per copy through the mesh's instance union. The one thing a
-population cannot do per copy is a material swap - `setMaterial` on the
-part's mesh restyles every copy; per-copy tint is `setInstanceStyle`
-under a material with `instanceColors`. The `material` callback's
-last flag is `instanced` (after `skinned`, `vertexColors`, `morphed`):
-pass it through, or the instanced draw has no matrix to read.
-`dispose()` detaches it and frees the geometry buffers, a population's
-record buffers and the textures - the model owns them, nothing else
-frees them.
-
-### loadGltf and loadModel
-
-`loadGltf(path)` / `loadModel(path)` - read from `assets/` with flux:fs
-and build. Like every resource creator, a model frees with the owning
-reactive scope (`dispose()` at its cleanup; `autoFree: false` opts out):
-for the loaders that scope is the caller's at the call, captured before
-the await, so a model loaded inside a memo goes with the memo's rerun
-and one loaded in a component with its unmount. A load that settles
-after its scope is gone (unmounted mid-load) is freed on arrival and
-resolves already disposed - nothing owns it any more. `loadModel` reads the baked `.sol3m` written by `sol tool
-3d/model <in.gltf|glb> -o assets/<name>.sol3m`: the same parse run once
-at build time, stored in the GPU layout, so loading is views onto the
-file's bytes plus the image decodes. Numbers from a 32k-vertex, 6-texture model
-on a release client: `parseGltf` 124 ms on flux (22 ms under bun) against
-40 ms for the whole baked load - the runtime parse is fine for small
-models and a binary import (`import bytes from "./x.glb" with { type:
-"binary" }` then `createModel(parseGltf(bytes))`, see
-`examples/model.tsx`); bake anything big.
-
 ### Compressed textures
 
-`sol tool 3d/model <in> -o assets/<name>.sol3m` bakes the images
-too: each becomes a KTX2 compressed texture with its mip chain. The file is the
+The asset stage runs the tool `3d/model` on every `.glb` and `.gltf`
+under `assets/` (model.tool.json; how the stage works is the CLI's
+agents/assets.md): name the source file under `assets/`; the dev server
+and the build convert it, and the app receives the runtime's format under
+that path. The `.gltf`'s `.bin` and image files are inputs it consumed:
+they do not ship, and a change to one converts the model again. An image
+the model uses that the app also loads by its own path (a texture the UI
+shows too) ships only with a rule that keeps it, `{ "match":
+"assets/car/logo.png", "tool": false }` in `solidrt.assets.files`; without it the
+app's load of that path fails. Its one
+option is `compress` (a rule's `options`, in place of the flags below).
+It keeps each encoded image in the stage's cache under the hash of the
+image and its setting, so a change to `solidrt.textures` encodes only the
+images it touches.
+
+The conversion converts the images too: each becomes a KTX2 compressed
+texture with its mip chain. `sol tool 3d/model <in> -o
+assets/<name>.sol3m` is the primitive under the stage: the same
+conversion, run by hand. The file is the
 same for every platform; at load each device turns the images into the
 block format its GPU samples (BC7 on desktops, ETC2 elsewhere), which
 holds them in a quarter of the memory of the decoded image. Measured on
 the Khronos Sponza sample (69 images): 363 MB of textures as PNG/JPEG,
 91 MB compressed. The encode is slow (a minute for that
-model) and runs once, at bake time. Block compression is lossy: judge
+model) and runs once, at conversion time. Block compression is lossy: judge
 the result on your own textures. What it saves is GPU memory; the file
 shrinks for color maps and can grow for data maps.
 
@@ -191,14 +214,19 @@ of map (`compress`, `codec`, `quality`), and single files:
 - `"compress": false` keeps the image as its PNG or JPEG. That is for
   what must come back exact (a lookup table, a distance field) and
   for sharp art and text, which block compression damages.
-- A pattern that names nothing FAILS the bake, before anything is
-  encoded: no file of the project matches it, or the baked model has
+- A pattern that names nothing FAILS the conversion, before anything is
+  encoded: no file of the project matches it, or the converted model has
   no embedded image of that name. A misspelled pattern would
   otherwise do nothing and say nothing.
 
 `--compress` and `--no-compress` stand in for the app's `compress` for
-one run (a quick bake while the model is still changing); what a kind
-or an entry says about itself still holds.
+one run (a quick conversion while the model is still changing); what a
+kind or an entry says about itself still holds. `--max-bytes` (the
+rule's option `maxBytes`, a positive integer) bounds the model and each
+file it names, 1 GiB by default: each is read only when it is a regular
+file of at most that many bytes. `--max-total-bytes` (`maxTotalBytes`)
+bounds all of them together, 2 GiB by default: the tool holds them all
+at once through the parse.
 
 The kinds are core's and say what the texels are (`@solidrt/core/textures`).
 This package maps a material's slots onto them: base color and emissive
@@ -206,8 +234,9 @@ maps are `color`, normal maps are `normal`, metallic-roughness maps
 (occlusion rides in the same image) are `data`.
 An image several slots share takes the most demanding kind, normal over
 color over data, and stays sRGB when one of them is a color slot;
-`modelImageUses(data)` returns that per image, the rule the loader and
-the bake both follow, for a bake script of your own.
+`modelImageUses(data)` (from `@solidrt/3d/model`) returns that per
+image, the rule the loader and the conversion both follow, for a conversion script
+of your own.
 `codec` and `quality` are `encodeTexture`'s: "etc1s" is small (a
 quarter of a JPEG), "uastc" is accurate and large (often larger than
 the JPEG it replaces), `quality` is 0..1. A normal map steers the
@@ -216,20 +245,20 @@ unrelated values into its channels, which the small codec handles
 badly, so both take the accurate one (what the Khronos KTX guide
 recommends). Set `data` to "etc1s" when the download matters more than
 roughness detail: on the Khronos Sponza sample that is 9 MB less for
-about 2 dB in the views that glossy surfaces fill. An unknown key, codec or field fails the bake naming the key,
-before anything is encoded, and the bake prints how many images it
+about 2 dB in the views that glossy surfaces fill. An unknown key, codec or field fails the conversion naming the key,
+before anything is encoded, and the conversion prints how many images it
 compressed with which codec and quality, and how many it kept. The color space (sRGB for `color`), the mip chain and the
 wrap are not settings: they follow how `createModel` samples. The
-settings are the app's, not this package's: an app's own bake script,
+settings are the app's, not this package's: an app's own conversion script,
 or another extension's, reads the same group with
 `textureSettings(packageJson)` from `@solidrt/core/textures` and asks
 `textureSettingFor(settings, kind, { file, name }, matchesGlob)` per
 texture (core's AGENTS.md has the rest).
 
-`loadModel` and `loadGltf` handle such a model as they are, and
-`loadGltf` reads a glTF that carries KTX2 images itself
-(`KHR_texture_basisu`). Only the primitives show the step: transcoding
-is asynchronous and `createModel` is not, so bytes obtained another way
+`loadModel` handles such a model as it is, and the conversion keeps the KTX2
+images of a glTF that carries them itself (`KHR_texture_basisu`). Only
+the primitives show the step: transcoding is asynchronous and
+`createModel` is not, so `.sol3m` bytes obtained another way (a fetch)
 go through `transcodeModelImages` between the two:
 
 ```ts
@@ -244,11 +273,11 @@ names the function. Data without KTX2 images needs no such step.
 
 Geometry an app GENERATES (a terrain, a city block, a hundred thousand
 vertices of anything) pays the same interpreter cost every start; when
-it does not depend on runtime input, bake it once too. The whole data
+it does not depend on runtime input, convert it once too. The whole data
 side of the package - the parser, the container and the pure geometry
 kit (generators, `withAttribute`, `mergeGeometries`, `transformGeometry`,
 the sweeps and profiles, the math) - is published without the runtime
-as `@solidrt/3d/model`, so a bake script runs under `bun` with no
+as `@solidrt/3d/model`, so a conversion script runs under `bun` with no
 `flux:*` shim:
 
 ```ts
@@ -264,26 +293,38 @@ await Bun.write("assets/level.sol3m", encodeModel(data))
 `loadModel("assets/level.sol3m")` then builds it like any authored model;
 `model.extras` and `model.blobs` hand the app data back (blobs are views
 onto the loaded bytes). `sol tool 3d/model` is the same entry applied
-to a glTF, so the two bakes share one code path.
+to a glTF, so the two conversions share one code path.
 
 ## Async loading
 
-Loading is async everywhere but the binary import: loadGltf/loadModel
-return promises, and the async value must be read the way Solid 2 async
-works - inside a tracking scope whose result the JSX reads back, under a
-`<Loading>` boundary. The worked shape is `examples/model-load.tsx`: the
-component keeps the async read in a memo (`let loaded = createMemo(() =>
-loadModel(path))`), derives everything - framing, mounting - in a second
-memo that reads `loaded()` FIRST and returns the scene JSX, and returns
-only that memo read; the window/view shell lives in the parent, above the
-boundary. Reading the value in the component body instead throws
-PENDING_ASYNC_UNTRACKED_READ. An element built before the suspending
-read is freed with its scope when the boundary retries, so it costs a
-rebuild per retry and nothing more. Async here means the file read: the parse and
-createModel run synchronously on main. Bake anything big to .sol3m; when
-a source glTF must be parsed at runtime, do the parse in an isolate
-(parseGltf's result is plain data and copies across) and keep
-createModel on main.
+Loading is async: `loadModel` returns a promise, and the async value
+must be read the way Solid 2 async works - inside a tracking scope whose
+result the JSX reads back, under a `<Loading>` boundary. The worked
+shape is `examples/model-load.tsx` (`model.tsx` and `wireframe.tsx` use
+it too): the component keeps the async read in a memo (`let loaded =
+createMemo(() => loadModel(path))`), derives everything - framing,
+mounting - in a second memo that reads `loaded()` FIRST and returns the
+scene JSX, and returns only that memo read; the window/view shell lives
+in the parent, above the boundary. Reading the value in the component
+body instead throws PENDING_ASYNC_UNTRACKED_READ. An element built
+before the suspending read is freed with its scope when the boundary
+retries, so it costs a rebuild per retry and nothing more. Async here
+means the file read and the image transcodes: `createModel` runs
+synchronously on main.
+
+## Models that arrive at runtime
+
+A model the app downloads (user-made levels, a mod catalog) is converted
+where it is produced: the publisher runs `sol tool 3d/model`, or the
+content server runs the same `@solidrt/3d/model` entry under bun, and
+the `.sol3m` is the exchange format. The app fetches it and builds it
+with `decodeModel`, `transcodeModelImages` and `createModel`. The device
+never pays for a parse, a mesh decompressor or uncompressed images.
+Three, Unity (glTFast) and Godot (GLTFDocument) parse glTF at runtime
+because they load any model from anywhere; one known app knows where its
+content comes from. An app whose content only the device sees (a viewer
+of a file the user picks) may import `@solidrt/3d/model` itself, as its
+own choice.
 
 ## Placement and sockets
 
@@ -353,10 +394,12 @@ rigged one; linear and premultiplied as glTF stores it) and the default
 material takes `vertexColors: true` for such parts - the callback's
 fourth argument says so, and a material shared by painted and unpainted
 parts is made once per variant, like the skinned split.
-A `.sol3m` baked before the material records carried the PBR fields
+A `.sol3m` converted before the material records carried the PBR fields
 (file version 3), or before the vertex formats took the WebGPU spelling
-and byte counts (file version 5), is rejected by loadModel - re-bake
-with `sol tool 3d/model`. A baked part keeps a quantized export's
+and byte counts (file version 5), is rejected by loadModel. The stage
+converts a source under `assets/` again when its tool changes, so this
+only meets a `.sol3m` converted by hand: convert it again with `sol tool
+3d/model`. A converted part keeps a quantized export's
 bytes: u8 colors, u8/u16 joints and normalized weights, u16 uvs land in
 their own formats, positions and normals as floats.
 
@@ -376,7 +419,7 @@ okf/done/animation-core.md records the design.
 
 Morph targets (blend shapes): a geometry carries named per-vertex
 deltas - `withMorphTargets(geometry, [{ name, position, normal? }])`
-for a hand-built shape, the loader's primitive targets for a glTF (its
+for a hand-built shape, the conversion's primitive targets for a glTF (its
 `extras.targetNames`, else `target<i>`; sparse accessors read) - packed
 SPARSE BY VERTEX on `geometry.morphs` (a header texel per vertex, then
 only the entries of the targets that move it; memory follows the
@@ -431,7 +474,9 @@ ignored (every texture repeats); additive blending draws as base color.
 The follow-ups are filed in okf/backlog/3d-model-loader.md. The `.sol3m`
 container is VERSION 11 (node table in the header, node-local vertices,
 skins, clips, packed morph targets, app data, images under their
-names); older bakes are rejected - re-bake with `sol tool 3d/model`.
+names); older files are rejected. The stage converts a source under
+`assets/` again when its tool changes; convert a `.sol3m` made by hand
+again with `sol tool 3d/model`.
 
 ## Traps
 
@@ -472,7 +517,7 @@ names); older bakes are rejected - re-bake with `sol tool 3d/model`.
   `model.parts.find` by name may find the unmirrored one only; the
   mirrored copy carries the mirroring node's name.
 - `createModel` refuses a skinned or morphed part with `placements`
-  (thrown, not drawn wrong): parseGltf never folds those, so this only
+  (thrown, not drawn wrong): the conversion never folds those, so this only
   comes from a hand-built ModelData - give each copy its own part.
 - `extras` fields exist only where the file HAD data (an empty object
   is dropped), so read them with `?.` - `model.extras?.spawn`, not

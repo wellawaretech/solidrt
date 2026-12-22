@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, clear_listeners, emit_event, has_listeners, remove_listener};
 use crate::plugins::marshal::define_field;
-use forge::tty::{is_terminal, open_input, set_raw_mode, write as write_stdout, Input, Key};
+use ore::tty::{is_terminal, open_input, set_raw_mode, write as write_stdout, Input, Key};
 
 // flux:tty - the terminal attached to this process. Node's tty/readline
 // vocabulary with the semantics a dev tool needs:
@@ -26,7 +26,7 @@ use forge::tty::{is_terminal, open_input, set_raw_mode, write as write_stdout, I
 // The same event-bus shape as flux:process on(): a listener holds the engine
 // loop alive, the last unsubscribe wakes the watcher so it stops and the loop
 // can go idle. The input source (a process-wide reader thread, raw mode, the
-// key names) lives in `forge::tty`; this layer owns the watcher task and the
+// key names) lives in `ore::tty`; this layer owns the watcher task and the
 // bus. After EOF nothing can come, so the watcher drops every tty listener
 // itself: a listener left registered would hold the loop for an event that
 // never fires.

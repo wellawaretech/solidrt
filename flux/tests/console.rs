@@ -3,7 +3,8 @@
 mod common;
 
 use common::{run_source, LogSink};
-use flux::{FluxEngine, LogLevel, Timeline};
+use flux::{FluxEngine, LogKind, LogLevel, Timeline};
+use std::sync::{Arc, Mutex};
 
 // What the console prints, as the log sees it: the Console Standard's
 // methods, its Formatter, and the printer's text form (Node's, which Deno
@@ -92,6 +93,25 @@ async fn levels_of_the_methods() {
   assert_eq!(out.lines_at(LogLevel::Debug), vec!["d"]);
   assert_eq!(out.lines_at(LogLevel::Warn), vec!["w"]);
   assert_eq!(out.lines_at(LogLevel::Error), vec!["e", "Assertion failed: loud x"]);
+}
+
+// A trace is filed at "log" and carries its kind, so a host can print it
+// apart (the flux binary on stderr); every other line is of the plain kind.
+#[tokio::test]
+async fn a_trace_carries_its_kind() {
+  let lines: Arc<Mutex<Vec<(LogLevel, LogKind, String)>>> = Arc::default();
+  let sink = lines.clone();
+  let engine = FluxEngine::builder()
+    .logger(move |level, kind, msg| sink.lock().expect("log lock").push((level, kind, msg.to_string())))
+    .build();
+  engine.eval_source("console.log('l'); console.trace('t'); console.error('e')").await;
+  let lines = lines.lock().expect("log lock");
+  let kinds: Vec<(LogLevel, LogKind)> = lines.iter().map(|(level, kind, _)| (*level, *kind)).collect();
+  assert_eq!(
+    kinds,
+    [(LogLevel::Log, LogKind::Plain), (LogLevel::Log, LogKind::Trace), (LogLevel::Error, LogKind::Plain)]
+  );
+  assert!(lines[1].2.starts_with("Trace: t\n"), "the trace's text: {:?}", lines[1].2);
 }
 
 #[tokio::test]

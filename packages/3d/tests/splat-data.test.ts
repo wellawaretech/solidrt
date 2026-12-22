@@ -11,7 +11,7 @@ import * as entry from "../src/splat-data.ts"
 import { decodeRecord, decodeSh, decodeSplat, encodeSplat, parseSplat, SPLAT_CHUNK_BYTES, SPLAT_CHUNK_MAX, SPLAT_CHUNK_MIN, SPLAT_POSITION_BITS, SPLAT_RAMP_SAMPLES, SPLAT_RECORD_BYTES, SPLAT_SCALE_BITS, SPLAT_SH_LABEL_BYTES, SPLAT_SH_PALETTE_SIZE, SPLAT_SH_SUBSPACES, SPLAT_SH_TEXELS, SPLAT_STEP_VISIBLE, SPLAT_TEXEL_BYTES } from "../src/splat-data.ts"
 import type { SplatData, SplatRecord } from "../src/splat-data.ts"
 
-// color = 0.5 + SH_C0 * dc, the DC-band mapping (splat-data's constant).
+// color = 0.5 + SH_C0 * dc, the DC-band mapping (splat-bake.ts's constant).
 const SH_C0 = 0.28209479177387814
 
 // The 3D covariance a decoded record stands for, upper triangle

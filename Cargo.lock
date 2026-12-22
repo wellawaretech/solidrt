@@ -1576,7 +1576,6 @@ dependencies = [
  "bytes",
  "cc",
  "cmake",
- "crossterm",
  "der",
  "encoding_rs",
  "fastrand",
@@ -3673,6 +3672,7 @@ version = "0.0.0"
 dependencies = [
  "block2",
  "cc",
+ "crossterm",
  "jni 0.22.4",
  "khronos-egl",
  "libc",
@@ -3687,6 +3687,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-core-video",
  "objc2-ui-kit",
+ "rustix",
  "sdl3",
  "serde",
  "serde_json",

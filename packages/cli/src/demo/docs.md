@@ -22,8 +22,9 @@ a script - the numbers follow the list.
 A package keeps its demos in `demos/` in the repository, and that folder is
 one project: its own package.json, one `assets/` folder, and `src/<name>.tsx`
 per demo. The CLI ships that project bundled (`dist/demos/<package>/`, built
-by `make -C packages/cli demos`), and `sol demo` serves it with the chosen
-bundle as its entry. So the demos of one package share a dev server and a
+by `make -C packages/cli demos`, its assets converted then with `sol
+assets --output`), and `sol demo` serves it with the chosen bundle as its
+entry and `--raw-assets`, so no tool needs to be installed. So the demos of one package share a dev server and a
 port - start a second one while the first is up and it says so. Demos from
 different packages run side by side.
 

@@ -6,6 +6,7 @@ import { fail } from "../lib/fail"
 import { ANDROID_APP_ID, ANDROID_APP_ID_HINT, loadAppIdentity, loadProject, type Project } from "../lib/project"
 import { resolveMode, type Mode } from "../lib/mode"
 import { resolveUses, type Use } from "../lib/uses"
+import { buildAssets } from "../lib/assets"
 import { packApp, packFlux, packSolid } from "./trailer"
 import { buildPackFolder, makeExecutable, writePackFiles, writePackFolder } from "./layout"
 import { patchApk } from "./android/apk"
@@ -125,7 +126,10 @@ async function buildApp(mode: Mode) {
     background = await compileToBytecode(await bundleFlux(resolve(mode.projectDir, backgroundPath)), "background")
     console.log(`>> background: ${backgroundPath}`)
   }
-  let folder = buildPackFolder(mode, bytecode, isolates, background)
+  // The assets as the app receives them, converted by the asset stage in
+  // the bundle's profile; none in file mode.
+  let built = await buildAssets(mode.projectDir, values.dev ? "dev" : "production")
+  let folder = buildPackFolder(mode, bytecode, isolates, background, built)
   let runtime = projectRuntime()
   if (runtime) await checkEngine(runtime)
   console.log(`>> fonts: ${describeFonts(folder.fonts, runtime ? runtime.fonts() : STOCK_FONT_ROLES)}`)

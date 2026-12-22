@@ -15,8 +15,8 @@ first half of a wave split on 2026-12-21; the second half is
 
 | Lane | Items, in order | Area | Devices |
 |---|---|---|---|
-| assets | [asset-build-stage](asset-build-stage.md), [3d-gltf-parse-out-of-runtime](3d-gltf-parse-out-of-runtime.md) | cli, core, 3d | desktop; a second desktop OS for the stage's file and process code; one packed run on an Android device (the glTF item's) |
-| sprites | [texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md), [2d-atlas-map-import](2d-atlas-map-import.md) | core, alloy, flux, 2d, 3d | desktop |
+| assets | [asset-build-stage](../done/asset-build-stage.md), [3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md) | cli, core, 3d | desktop; a second desktop OS for the stage's file and process code; one packed run on an Android device (the glTF item's) |
+| sprites | [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md), [2d-atlas-map-import](../done/2d-atlas-map-import.md) | core, alloy, flux, 2d, 3d | desktop |
 
 Why now: the build stage is what makes "Keep the runtime small: convert
 outside it" (GUARDRAILS.md section 2) free for an app; the glTF removal
@@ -29,7 +29,7 @@ it.
 
 ## Base commit
 
-Step 1 of [asset-build-stage](asset-build-stage.md), alone, before any
+Step 1 of [asset-build-stage](../done/asset-build-stage.md), alone, before any
 lane branches. Confirmed by the plan review as complete for the tools of
 this wave (`2d/atlas`, and the `--convert` form of the three 3d tools)
 and as placed right: the tool packages depend on core and not on the
@@ -79,6 +79,107 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-23: rebased onto main (cc94fd52). Maintainer: one variable for
+  "this run must have the dev client": main's SOLIDRT_REQUIRE_DEV_CLIENT,
+  one helper (clientRequired in packages/cli/tests/run-harness.ts) for
+  both harnesses; the wave's SOLIDRT_TEST_EXPECT_CLIENT is gone.
+- 2026-12-22: the maintainer kept the four names of the last fix round
+  (errorMessage, maxTotalBytes, ore::content::find,
+  SOLIDRT_REQUIRE_DEV_CLIENT). Next: rebase onto main
+  (`git rebase --rebase-merges main`), rerun the checks, the maintainer
+  reviews the branch and merges it with `git merge --no-ff`.
+- 2026-12-22: the consolidation's review follow-ups are done, staged for
+  the integrator, with the maintainer's three surface decisions: one
+  logger spelling (`FluxEngineBuilder::logger(Fn(level, kind, msg))`,
+  `LogKind::Plain`, one `Logger::new`); the hand-run count flags and the
+  file bounds of all five tools go through `countFlag` and
+  `checkSourceSize` of @solidrt/core/convert (one wording each, the
+  option named in the message; a missing source and a request file that
+  is not one are one rule in all five); sha256Hex, plural, cut and show
+  stay in @solidrt/core/convert. The review's findings: the model tool
+  quotes a path it decodes and bounds the sum of its files
+  (`maxTotalBytes`, `--max-total-bytes`, 2 GiB); a record has its own
+  bound (`recordMaxBytes`, cache.ts); rm removes a link to a file on
+  Windows by `remove_file` then `remove_dir` (the Windows run is owed)
+  and follows the rm rules on a content document; the bun tools read the
+  source without a copy (bun 1.4.5 reads a 3 GB file whole, so the
+  splat tool's 3 GiB default stays); the guide gives every bound's
+  default; a fixture app test fails without a client where CI sets
+  `SOLIDRT_REQUIRE_DEV_CLIENT=1`; the tool tests run each command within
+  the test's time (`msLeft`, now in run-harness.ts beside
+  `withToolProject`); `cut` never splits a surrogate pair. Next: the
+  maintainer's surface review.
+- 2026-12-22: the consolidation (GUARDRAILS.md section 4 step 4) is
+  done in one pass on wave/asset-conversion, staged for the integrator:
+  the seven decisions (D1 to D7) and the audit's fixes (F1 to F7). The
+  done records carry a "Consolidation" paragraph each where it changes
+  what they say. The knob is named `maxFilesPerConversion`, as
+  proposed. Next: the maintainer's surface review.
+- 2026-12-22: the wave audit is done; the maintainer approved its seven
+  recommendations (one quoting helper and option readers in
+  @solidrt/core/convert; maxBytes is the source size in every tool, the
+  splat inflation bound is maxInflatedBytes, the HDR decoder caps pixels
+  with maxPixels; a build-time entry @solidrt/3d/environment; flux:fs
+  rm(path, { recursive: true }); console.trace keeps its level and only the
+  flux binary routes it to stderr; a knob for the files one conversion may
+  list, named maxFilesPerConversion pending the maintainer's word). OS
+  code in forge moves to ore now: forge::tty in this consolidation, the
+  AMediaCodec side as wave 2's mediacodec-into-ore.
+- 2026-12-22: both lanes merged onto wave/asset-conversion, each as a
+  merge commit that keeps the item commits: lane/assets (db8997bf), then
+  lane/sprites (1aa19e6a), with no conflict. The four items are done
+  (okf/done/). Added after the merge: the rule examples of the atlas and
+  hull plans and of 2d's AGENTS.md take the `files` shape; the atlas
+  converter's test through the stage
+  (`packages/cli/tests/atlas-stage.test.ts`: `sol assets`, the dev
+  server's /assets/ route, an app test that draws through
+  `namedFrames`; it fails without the rule); the `2d/atlas` line in
+  docs/guides/assets.md; the splat notes name splat-file.ts and
+  splat-bake.ts. Still owed, as far as this file records: the Windows run of the stage (when that
+  machine is back) and the macOS confirmation run of the final
+  versions. Next: the wave audit (GUARDRAILS.md section 4 step 3), then
+  the consolidation and the maintainer's surface review.
+- 2026-12-22: maintainer accepted the shape `solidrt.assets: { files:
+  [rules], maxConversions, maxBatches }` (as solidrt.textures), and that an
+  explicit reload converts before it takes its queue slot. At merge, the
+  atlas and hull plans' `"assets": [ ... ]` examples become
+  `"assets": { "files": [ ... ] }`.
+- 2026-12-22: the sprites lane is done in its lane (anchor dac411ff, atlas
+  ad88219e). Maintainer: the stage's two loop limits (conversions per
+  source in one loop, batches per loop) get knobs in `solidrt.assets`
+  (e.g. `maxConversions`, `maxBatches`), as GUARDRAILS asks for a limit on
+  outside input.
+- 2026-12-22: texture-anchor-and-frame-pivot passed review (lane/sprites
+  dac411ff). Maintainer: the stage's cap counts per source (a source
+  converted N times in one loop and stale again becomes unsettled; a
+  source not yet converted in the loop is always taken) and every loop
+  starts from a plan it makes itself; the atlas converter gets one more
+  round written as rules (every XML number finite, every flag true/false
+  or an error, every root child a SubTexture or an error, a typed XML
+  node walk, own-property lookups). The macOS run of both lanes (at
+  c3ff7261 and 31cb90cc) passed; the final versions get a confirmation
+  run.
+- 2026-12-22: the maintainer accepted every recommendation of the
+  questions raised during the lanes: flux prints error and warn on stderr
+  (done in the stage's next round); reaping a killed tool's children is
+  wave 2's subprocess-process-group; frozen frames from the slicers (the
+  anchor item's next round); the Mac mini runs only when no one else is
+  active on it; centered 3d sprites pick by their quad; the anchor item
+  splits: a small fix now, the core billboard bound is wave 2's
+  3d-billboard-bound-in-core; unsettled gets the rule failed has, with a
+  quiet wait before a rerun; dev latches a capped loop. The machine
+  crashed and rebooted once; the object store checked sound.
+- 2026-12-22: base commit dc4e0663 (reviewed, one fix round); lanes
+  lane/assets and lane/sprites branched from it. Devices, maintainer:
+  the Windows PC is not available; the Mac mini (ssh mikmac) is the
+  second desktop OS for the stage's file and process tests; the tablet
+  (SM-T500) is connected and available for the glTF item's packed run.
+  The Windows run of the stage is owed when that machine is back.
+- 2026-12-21: the maintainer approved the wave: every open question
+  below as recommended. 2d-hull-mesh-bake was planned and moved to
+  wave-sprites-and-frame-time (it needs no change to the base commit).
+  Next: the base commit, then the lanes.
+- 2026-12-21: 2d-hull-mesh-bake added to the sprites lane (question 7).
 - 2026-12-21: items moved to plans; all plans written (step 1). The wave
   was split in two.
 - 2026-12-21: the side-by-side review is done and the four plans are
@@ -90,8 +191,9 @@ Files that both lanes edit, all text merges:
 Each with its recommendation; the plans go ahead with it.
 
 **asset-build-stage: the new public names.** The plan adds the command
-`sol assets`, the package.json key `solidrt.assets` (a list of rules
-`{ match, tool, options, timeoutMs }`), the declaration file
+`sol assets`, the package.json key `solidrt.assets` (`{ files:
+[rules], maxConversions, maxBatches }`, each rule `{ match, tool,
+options, timeoutMs }`; fix round 6), the declaration file
 `<name>.tool.json` beside a tool, the tool flag `--convert <request
 file>`, the core entry `@solidrt/core/convert` (its exports are listed
 under "Base commit"), the type reference `@solidrt/cli/tool-env`, the
@@ -151,24 +253,14 @@ above it, the nearest copy of a package wins). The visible change: `sol
 tool` in a workspace member lists the workspace's tools. The plan goes
 ahead so.
 
-**asset-build-stage: the hull mesh bake is not built in this wave.**
-`packages/2d/src/frames.ts` builds the hull meshes when frames are cut,
-about two seconds for a 2048 sheet on an Adreno 610. The planner
-suggested that the atlas converter writes them. The review says no, for
-three reasons: a hull needs the sheet's decoded pixels, and the decoder
-the tree has at build time is flux's, while the atlas converter is a bun
-tool (its XML parser is bun's); making it a flux tool puts an npm XML
-parser into every app that uses `@solidrt/2d`; and `createAtlas` builds
-its coverage from RGBA pixels, which a sheet shipped as a KTX2 does not
-have on the device, so the bake is needed exactly where the backlog
-item `gpu-compressed-textures` builds the texture tool and the loader
-that takes a KTX2. Recommendation: the bake is written into step 1 of
-that existing item ("Compressed textures outside a model") by the stage
-item's docs step; no new backlog item. This wave lands what it needs:
-the frame table and an input that is read and not consumed. If the
-maintainer wants it in this wave, it is a fifth item in the sprites
-lane with a plan of its own (a baked mesh field on `FrameEntry`, a
-`createAtlas` form that keeps no coverage, a flux tool).
+**asset-build-stage: the hull mesh bake.** Settled 2026-12-21 by the
+maintainer: the bake is its own item,
+[2d-hull-mesh-bake](2d-hull-mesh-bake.md), in
+[wave-sprites-and-frame-time](wave-sprites-and-frame-time.md). Its plan
+needs no change to this wave's tool contract; it adds a chain (`then`)
+to the stage, which that wave decides. This wave's plans stand as
+reviewed (stage decision 17, atlas decision 16, no mesh field on
+`FrameEntry`).
 
 **3d-gltf-parse-out-of-runtime: `loadGltf` is deleted, not moved.** The
 item says `loadGltf` stays in the build-time entry `@solidrt/3d/model`.
@@ -274,6 +366,89 @@ Recommendation: the entry `@solidrt/2d/atlas-map` (two functions, three
 types, parsed input, no parser), reached from no runtime entry. The plan
 goes ahead so.
 
+**asset-build-stage (review of ecc36667): flux prints error and warn on
+stdout.** The flux binary prints every console level on stdout
+(`flux/src/bin/flux.rs`), so a failing flux tool (3d/model) has an empty
+stderr and the stage loses its message; the stage's `--json-file` is a
+workaround for the same routing. Node, Deno and Bun print `error` and
+`warn` on stderr. Recommendation: flux prints `error` and `warn` on
+stderr (a visible behaviour change). Meanwhile the fix round takes the
+last stdout lines as the message.
+
+**asset-build-stage (review of ecc36667): a killed tool's own children.**
+A tool killed at its timeout leaves any process it started running. The
+fix round stops the hang (the stage no longer waits on the pipes after a
+kill), but the grandchild is not reaped. Reaping needs a process-group
+option on `flux:subprocess` (Node: `detached`), with ore doing the
+per-OS part (process group, job object on Windows). Recommendation: a
+separate small item in wave 2 (a new public option and per-OS code).
+
+**texture-anchor-and-frame-pivot (review of ea0678d9): frozen frames.**
+`setSprite({ frame })` over 30,000 node sprites costs about +29% JS
+against the base (record layers about +10 to +18%). The fix round removes
+the part that needs no decision (about half). Cutting the rest to about
++5% needs frames validated once, at slicing, which is sound only if a
+frame cannot change afterwards: `grid`, `namedFrames` and `fullFrame`
+would return frozen frames, so `frames[3].anchorX = 1` throws and a
+derived frame is `{ ...frame, anchorX: 1 }`. It also fixes the trim
+object being shared by reference. Recommendation: frozen frames. If no,
+the item ends near +15% and the docs point mass flipbooks at the raw
+record path.
+
+**texture-anchor-and-frame-pivot (fix round 2): centered 3d sprites
+pick by their quad.** Once the 3d index bound held the quad at any
+facing, a box pick of a wide centered sprite hit far above and below the
+drawn quad. `scene.pick` now tests every sprite against its quad (hits
+carry the quad's normal); the camera-free `raycast`, volume queries and
+collisions still use the box. A visible change for centered sprites.
+Recommendation: keep it (the docs already promised that pick tests the
+quad).
+
+**texture-anchor-and-frame-pivot (fix round 2): a billboard bound in the
+core.** The 3d sprite's index bound is recomputed on the sprite's own
+scale writes, so a non-uniformly scaled ancestor, or a scale transition
+between two aspects in flight, can leave part of the quad outside it
+(culled while visible). A bound derived at flush from the world columns
+needs a new core API (e.g. `setBillboardBounds(node, mx, my)` in
+flux:spatial). Recommendation: a small item in wave 2, beside
+2d-group-axis-scale.
+
+**asset-build-stage (review 3, not converged): what "unsettled" means
+for a developer's own saves.** After three runs whose dependencies kept
+moving, a source is unsettled, and in dev nothing converts it again
+until an explicit reload: an artist saving a texture during a slow model
+conversion keeps the old result (or a BSOD) after the last save.
+Recommendation: unsettled gets the rule failed has (stale again when a
+dependency moves after the last run; "moved" decided by content), the
+message stops blaming the tool, and a save that lands during the last
+run is caught by a short named quiet wait before a rerun (the watchers'
+debounce, as webpack's aggregateTimeout).
+
+**asset-build-stage (review 3, not converged): dev latches a capped
+loop.** Two sources whose tools rewrite each other run without end in
+dev (771 runs in 45 s): the capped loop's own push starts the next loop.
+Recommendation: the dev server latches capped sources (as unsettled,
+naming them) and does not restart them from its own push, only on a
+reload or a change that arrives while nothing converts.
+
+**Consolidation follow-ups: four names the decisions did not give.** The
+follow-up pass needed a name in four places, and took these. (1) The
+five tools' `message(error)` copies became one export of
+@solidrt/core/convert, `errorMessage(error)` (an Error's message, else
+String), beside the two helpers M2 named, `countFlag` and
+`checkSourceSize`. (2) The model tool's bound on the sum of its files
+is the option `maxTotalBytes` and the flag `--max-total-bytes`, default
+`MAX_TOTAL_BYTES` (2 GiB): a knob, as every bound on outside input
+has one, named as `maxInflatedBytes` is. (3) ore's content providers
+answer "no such document" apart from a failure through
+`ore::content::find(uri) -> Result<Option<ContentStat>, String>`;
+`stat` is `find` with none an error, and forge's `rm` and `remove`
+use it so `force` and a missing document agree with a path. (4) The CI
+step that runs the fixture app tests beside a client sets
+`SOLIDRT_REQUIRE_DEV_CLIENT=1`, which makes a client `sol test` cannot
+find fail the test (an env var: the harness cannot tell a missing
+client from a machine without one). Recommendation: these four names.
+
 ## Decisions for approval
 
 One approval covers these. Each line: what the plan chose; "not" is what
@@ -314,8 +489,8 @@ review. The numbers are the plans' own.
     on a rule); flux tools run one at a time, bun tools four.
 16. Not built here: the standalone texture tool and tool discovery
     outside `@solidrt/*` (both stay in `gpu-compressed-textures`).
-17. (review) Not built here: the hull mesh bake; it goes into the same
-    backlog item; not into the atlas converter.
+17. (review, then maintainer) Not built here: the hull mesh bake; it is
+    the item 2d-hull-mesh-bake of the next wave; not the atlas converter.
 18. (review) A tool is found as a module is resolved (upward from the
     project, nearest wins), by one function `sol tool` and the stage
     share; not the project's directory only.

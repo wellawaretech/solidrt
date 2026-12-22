@@ -15,8 +15,10 @@
 // headless flux: import it would not notice, and a bake script under bun
 // would.
 
-export { gltfExternalUris, isGlb, modelImageUses, parseGltf } from "./gltf.ts"
-export type { ModelChannel, ModelClip, ModelCurve, ModelData, ModelExtras, ModelImage, ModelImageUse, ModelMarker, ModelMaterial, ModelNode, ModelPart, ModelSkin, ModelTexture, UriResolver } from "./gltf.ts"
+export { gltfExternalUris, isGlb, parseGltf } from "./gltf.ts"
+export type { UriResolver } from "./gltf.ts"
+export { modelImageUses } from "./model-types.ts"
+export type { ModelChannel, ModelClip, ModelCurve, ModelData, ModelExtras, ModelImage, ModelImageUse, ModelMarker, ModelMaterial, ModelNode, ModelPart, ModelSkin, ModelTexture } from "./model-types.ts"
 export { decodeModel, encodeModel } from "./model-file.ts"
 export { arrowHelper, axesHelper, box, box3Helper, capsule, capsuleHelper, circle, cone, cylinder, dodecahedron, fillAttribute, fillColors, edgesGeometry, mergeVertices, normalsHelper, toNonIndexed, withNormals, geometryBounds, geometryTopology, gridHelper, icosahedron, attributeAccess, geometryAttribute, geometryKey, geometryLayouts, geometrySlot, geometryStreams, geometryVertexCount, isFloatFormat, isFloatLayout, layoutAttributes, layoutKey, layoutSlot, layoutStride, mergeGeometries, octahedron, packGeometry, packMorphTargets, plane, planeHelper, polyhedron, ring, sphere, tetrahedron, torus, torusKnot, transformGeometry, validateGeometry, wireframeGeometry, vertexBytes, vertexCount, vertexView, withAttribute, withColors, withMorphTargets, MORPH_ENTRY_TEXELS, MORPH_TEXEL_FLOATS, BASE_FLOATS, VERTEX_FORMATS, VERTEX_LAYOUTS } from "./geometry.ts"
 export type { ArrowHelperOptions, AttributeAccess, AttributeFill, VertexStream, WithAttributeOptions, AxesHelperOptions, BoxOptions, CapsuleHelperOptions, CapsuleOptions, CircleOptions, ColorFill, ConeOptions, CylinderOptions, FormatCodec, Geometry, GeometryOptions, GridHelperOptions, MorphTarget, MorphTargets, NormalsHelperOptions, PlaneHelperOptions, PlaneOptions, PolyhedronOptions, RingOptions, SphereOptions, TorusKnotOptions, TorusOptions, VertexLayout } from "./geometry.ts"

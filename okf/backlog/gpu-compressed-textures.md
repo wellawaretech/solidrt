@@ -244,7 +244,7 @@ Files: `forge/Cargo.toml`, `forge/build.rs`, `forge/src/lib.rs`,
   `data.textures` (by image index), rather than replacing the entries:
   a parse and every existing consumer keep their types, and transcoded
   data can still be written by `encodeModel`, which never writes
-  `textures`. `loadModel` and `loadGltf`, already async, call it before
+  `textures`. `loadModel`, already async, calls it before
   `createModel`. `createModel` uploads a ready payload at its format and
   decodes everything else as today; a KTX2 image it meets untranscoded
   throws naming the function to await first. A KTX2 image takes its
@@ -427,16 +427,18 @@ Nothing is half done: every change of 2026-09-29 and 2026-09-30 is
 built, tested and written up above. Nothing is committed; the user
 commits.
 
-**The next step** is the design of the build stage
-([asset-build-stage](../plans/asset-build-stage.md)): a design to
-review, no code. The user was asked on 2026-09-30 whether to draft it
-and has not answered, so ask first. It comes before "compressed
-textures outside a model" because it decides how an app names a baked
-file. When the work starts the item moves to `plans/`.
+**The next step** is compressed textures outside a model, on the build
+stage ([asset-build-stage](../done/asset-build-stage.md), built
+2026-12-22): the app names `assets/<name>.png`, a rule binds it to a
+texture tool that declares the `textures` settings group, and the loaders
+that take a KTX2 tell it by content (`isKtx2`). The stage's contract
+(`@solidrt/core/convert`, `<name>.tool.json`) carries such a tool as it
+is.
 
 **Asked and not answered:**
 
-1. Whether to draft the build stage's design (above).
+1. (Answered: the build stage was planned and built in the wave of
+   2026-12-21.)
 2. `relative(from, to)` was added to `flux:path` without being asked
    for (step 4 needs the path from the project root, and it is
    Node's). Keep it or take it out.
@@ -478,7 +480,7 @@ file. When the work starts the item moves to `plans/`.
 
 ### The build stage (decided 2026-09-30: its own item)
 
-[asset-build-stage](../plans/asset-build-stage.md). It is designed
+[asset-build-stage](../done/asset-build-stage.md). It is designed
 before "compressed textures outside a model" is built, because it
 decides how an app names a baked file, and built after tool discovery.
 
@@ -505,7 +507,7 @@ answered yet; ask before building.
 The order is a suggestion put to the user, not yet confirmed.
 
 1. **Compressed textures outside a model**, after the build stage is
-   designed ([asset-build-stage](../plans/asset-build-stage.md)),
+   designed ([asset-build-stage](../done/asset-build-stage.md)),
    which decides how an app names a baked file. Only the model bake
    exists. A 2d tile set or a standalone image under `assets/` has the
    primitives (`encodeTexture`, `transcodeTexture`, `createTexture`)
@@ -706,7 +708,7 @@ weight live in [runtime-optimization](../horizon/runtime-optimization.md).
   (UASTC to ETC2 on a slow CPU). Measure on the tablet and the TV first.
   Never a hidden default cache.
 - **Context loss** drops compressed textures like every other: alloy
-  keeps no bytes. [gpu-context-loss](../backlog/gpu-context-loss.md).
+  keeps no bytes. [gpu-context-loss](../done/gpu-context-loss.md).
 - Mutable or resizable compressed textures, compressed cube maps, a
   `.flux.ts` port of the environment and splat tools (needs gzip in
   flux).

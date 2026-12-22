@@ -110,6 +110,11 @@ tokio = { workspace = true, features = ["io-util", "signal"] }
 # in the graph.
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154" }
+# Raw terminal mode and key events for the terminal (src/tty.rs; a safe
+# binding crate: termios on unix, the Console API on Windows). No
+# event-stream: keys are read blocking on the stdin reader thread. forge's
+# former pin, already in the tree.
+crossterm = { version = "=0.29.0", default-features = false, features = ["windows", "events"] }
 
 # The per-user protocol registration a packed app writes on
 # registerProtocolHandler (src/link/registration.rs), and the camera and
@@ -135,8 +140,11 @@ libc = "=0.2.191"
 # (src/signal.rs): a conditional action beside tokio's, through the safe
 # `flag` API. Its registry is the one tokio's unix signals already use, so
 # the build compiles no extra crate; the version already in the graph
-# (forge's crossterm, for the tty).
+# (crossterm's, for the terminal).
 signal-hook = { version = "=0.3.18", default-features = false }
+# The foreground-job check behind the terminal's is_terminal (src/tty.rs:
+# tcgetpgrp / getpgrp, safe wrappers). forge's pin, already in the tree.
+rustix = { version = "=1.1.6", features = ["termios", "process"] }
 
 # The portal introspection on Linux and the BSDs (src/portal.rs): one
 # Introspect call on the session bus, settling the dialog and link

@@ -58,7 +58,8 @@ close; each bullet is dated by the work it came out of.
   coverage.
 
 - Stage B landed 2026-09-26 (uncommitted): `@solidrt/3d/splat`
-  (src/splat-data.ts, runtime-free like model-data) with `parseSplat`
+  (src/splat-data.ts over splat-bake.ts and splat-file.ts, runtime-free
+  like model-data) with `parseSplat`
   (.ply / .splat / gunzipped .spz v2-v3), the covariance bake
   (importance sort, y-up flip by conjugation - negate the xy and xz
   entries - fp16 clamped at 65504), `encodeSplat`/`decodeSplat` for the
@@ -136,7 +137,7 @@ close; each bullet is dated by the work it came out of.
   recommends.
 - The .splat and .sol3s probes cannot share a capture cache: the old
   probe fetched over HTTP with force-cache, the new one reads the baked
-  file - re-baking after a splat-data change is `curl` + one tool run
+  file - re-baking after a splat-bake.ts or splat-file.ts change is `curl` + one tool run
   (the header comment carries both commands).
 - The triple record residency
   (notes/gaussian-splats-stage-a-review.md) stands unresolved: a splat

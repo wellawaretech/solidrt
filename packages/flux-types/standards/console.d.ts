@@ -18,7 +18,9 @@
 // Levels: `log`, `info`, `trace`, `dir`, `dirxml`, `table`, `group`,
 // `count` and `timeLog` log at "log"; `debug` at "debug"; `warn` and the
 // warnings of `countReset`, `time` and `timeLog` at "warn"; `error` and a
-// failed `assert` at "error".
+// failed `assert` at "error". The flux binary prints "log" and "debug" on
+// stdout, and "warn", "error" and a trace on stderr, as Node, Deno and Bun
+// do.
 
 /**
  * The method a class prints itself with, under Node's custom inspect key
@@ -65,7 +67,8 @@ interface Console {
   debug(...data: any[]): void
   warn(...data: any[]): void
   error(...data: any[]): void
-  /** `Trace: <data>` and the stack of the call, at "log". */
+  /** `Trace: <data>` and the stack of the call, at "log" (the flux binary
+   * prints it on stderr). */
   trace(...data: any[]): void
   /** Nothing when `condition` holds; else `Assertion failed: <data>` at "error". */
   assert(condition?: boolean, ...data: any[]): void

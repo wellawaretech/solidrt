@@ -102,7 +102,7 @@ serve({
 
 | Module | What it does |
 | --- | --- |
-| `flux:fs` | Files, directories, canonical paths, and the files that match a glob pattern. |
+| `flux:fs` | Files, directories, canonical paths, the files that match a glob pattern, and the removal of a directory tree (`rm`). |
 | `flux:path` | Join paths, check if a path contains a different path, split a path (`basename` / `dirname` / `extname`), find the path from one location to a different location, and match glob patterns. |
 | `flux:http` | HTTP and WebSocket servers, with routing. |
 | `flux:net` | TCP and UDP sockets, and TLS sockets with the `tls` capability. |

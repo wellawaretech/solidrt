@@ -65,8 +65,8 @@ The architecture of an area and the decisions behind it, kept current. Read befo
   its box and thins by its importance ramp under the view, the blend space a
   capture is trained against, the decisions behind each with the alternatives
   that were rejected and measured, and the known limits with their open items.
-  Read before touching splat-data.ts, splat.ts, the order module or the splat
-  probe.
+  Read before touching splat-file.ts, splat-bake.ts, splat-data.ts, splat.ts,
+  the order module or the splat probe.
 - **[WebAssembly](design/wasm.md)** [2026-10-03]
   The route for app code that needs more than the JavaScript interpreter,
   front to back - what a module is written in and how it reaches a project,
@@ -80,18 +80,21 @@ The architecture of an area and the decisions behind it, kept current. Read befo
 
 Decided and being worked on now. A plan nobody is working on goes back to backlog/ - see okf/README.md.
 
-- **[Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas](plans/2d-atlas-map-import.md)** [2026-12-21]
-  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
-  nothing turns one into the record namedFrames takes, so every app writes its
-  own parser; add a build-time sol tool that converts a map, pivots and trim
-  included, into that record as an asset file. The runtime reads no packer
-  format.
 - **[2d groups scale per axis, negative included, to mirror a subtree](plans/2d-group-axis-scale.md)** [2026-12-21]
   A 2d group takes one uniform scale, so a character whose left half is its
   right half mirrored cannot be one mirrored group; take scale as number or
   [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
   gives a turned child through the pose record, the pick and the screen-size
   floor.
+- **[Bake 2d hull meshes at build time](plans/2d-hull-mesh-bake.md)** [2026-12-21]
+  A hull atlas builds each frame's convex mesh on the device when frames are
+  cut (about two seconds for a 2048 sheet on an Adreno 610), and a sheet
+  shipped as KTX2 has no RGBA pixels on the device to build it from; the plan
+  is a flux tool, 2d/hull, that reads the sheet and writes each frame's mesh
+  into the frame table or the grid table (bound by a rule, or chained after
+  2d/atlas with `then`), and an atlas created with mesh "table" that takes
+  those meshes and builds no coverage. The build from pixels stays for sheets
+  made on the device.
 - **[2d skeletal sprites - skinned deformation over the spatial palette sink](plans/2d-skeletal-sprites.md)** [2026-09-02]
   The 2d package has flipbook animation only; a bone hierarchy that deforms a
   textured mesh (the Spine and DragonBones class) has no path. Plan - a
@@ -100,14 +103,11 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   it sorts, culls and picks like a sprite), posed by the spatial palette sink
   and the clip players with no JS per frame; the mixer and the skin GLSL move
   to core so 2d and 3d share them.
-- **[The glTF parse leaves the runtime](plans/3d-gltf-parse-out-of-runtime.md)** [2026-12-21]
-  The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and
-  parseSplat) and the models guide teaches a runtime parse for small models;
-  once the asset build stage serves a named .glb as its baked .sol3m, the
-  outside-format parsers stay in the build-time entries (@solidrt/3d/model,
-  @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only,
-  the examples name assets/model.glb, and fetched content is baked by its
-  producer.
+- **[The core keeps a billboard's bound](plans/3d-billboard-bound-in-core.md)** [2026-12-22]
+  A 3d sprite's index bound is a JS-kept local box recomputed on the sprite's
+  own scale writes, which costs every setTransform scale write and misses a
+  non-uniformly scaled ancestor, a scale the core animates and a z scale of 0;
+  the core derives a billboard bound at flush from the world columns instead.
 - **[Spring bones - secondary motion solved in the spatial core](plans/3d-spring-bones.md)** [2026-10-19]
   A native chain solver for hair, skirts, tails and cables (Unity's
   SpringBone, Godot's SpringBoneSimulator3D, three-vrm's VRMSpringBoneJoint),
@@ -123,14 +123,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   unloaded (HLOD), streaming sources beyond cameras, and the handler lifecycle
   (load, abort, sliced build, unload, retain, state) in core so a 2d
   population handler is the same machinery one dimension down.
-- **[Assets are baked by hand, one tool run per file](plans/asset-build-stage.md)** [2026-09-30]
-  A compressed texture or a baked model exists only after the developer runs
-  `sol tool` on its source by hand, so sources and outputs drift; the plan is
-  a stage under flux that binds each file under assets/ to a tool (project
-  rules in solidrt.assets, then the tool's declared patterns), converts it
-  through one process contract (a .tool.json declaration, --convert with a
-  request file), keeps one cache per project that dev, test, render and pack
-  share, and in dev serves the last result while a changed source converts.
 - **[Report what an app can use as states, not as one yes/no list](plans/capability-states.md)** [2026-11-13]
   Flux.capabilities is a flat list of names fixed for the process, so it
   cannot say "not known yet", "only a call can tell", "the user has not
@@ -161,6 +153,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
+- **[The AMediaCodec decoder and encoder move from forge to ore](plans/mediacodec-into-ore.md)** [2026-12-22]
+  forge's video module reaches Android's AMediaCodec directly
+  (forge/src/video/mediacodec, about 650 lines over the ndk crate), which is
+  OS code and belongs in ore; move the codec side into ore behind a plain
+  interface that forge's portable video pipeline calls, so forge names no
+  Android API.
 - **["flux:notify: what the OS shows the user"](plans/notify.md)** [2026-12-07]
   "ore::notify (a pure notification store with a file, an Android arm over
   NotificationManager and the alarm-clock API, a Linux arm over
@@ -201,14 +199,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
-- **[Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames](plans/texture-anchor-and-frame-pivot.md)** [2026-12-21]
-  A texture element is placed by its top-left corner and a 2d sprite by its
-  center, so a cut-out part that must sit with one point on a joint needs
-  offset arithmetic in every part; add anchorX/anchorY (a fraction of the box)
-  on core's detached box elements, 2d sprites, 2d frames (the sprite's
-  default) and 3d sprite materials, rename the text anchor to anchorX, and
-  give 2d frames the trim of packed sheets through one frame table that
-  namedFrames and extrudeRects take.
+- **[A killed subprocess takes its own children with it](plans/subprocess-process-group.md)** [2026-12-22]
+  flux:subprocess kills only the process it started, so a tool or child that
+  started processes of its own leaves them running after a timeout or a stop
+  (the asset build stage's tools); add a process-group option (Node's
+  detached, with killing the group), with ore doing the per-OS part (a process
+  group on Unix, a job object on Windows).
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
@@ -1302,6 +1298,12 @@ Finished, kept for the reasoning.
   createAtlas only decodes an already-packed sheet, so a second sheet costs a
   second full-size render target and runtime-supplied images have no way in at
   all.
+- **[Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas](done/2d-atlas-map-import.md)** [2026-12-22]
+  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
+  nothing turns one into the record namedFrames takes, so every app writes its
+  own parser; add a build-time sol tool that converts a map, pivots and trim
+  included, into that record as an asset file. The runtime reads no packer
+  format.
 - **[Baked layers and tilemaps for @solidrt/2d](done/2d-baked-layers.md)** [2026-08-19]
   Static 2D bulk (tile worlds, backgrounds) rendered once into a texture and
   drawn as ONE quad, with incremental re-bake - the primitive-count answer for
@@ -1569,6 +1571,14 @@ Finished, kept for the reasoning.
   SHADOW_LOOKUP (shadowAt + lightShadow) joined SHADOW_SLOTS and SHADOW in
   @solidrt/3d/glsl on 2026-08-27; lit and the one custom receiver compose it,
   so the sampler if-chain has one generator.
+- **[The glTF parse leaves the runtime](done/3d-gltf-parse-out-of-runtime.md)** [2026-12-22]
+  The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and
+  parseSplat) and the models guide teaches a runtime parse for small models;
+  once the asset build stage serves a named .glb as its baked .sol3m, the
+  outside-format parsers stay in the build-time entries (@solidrt/3d/model,
+  @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only,
+  the examples name assets/model.glb, and fetched content is baked by its
+  producer.
 - **[HDR scene buffer - tone map in a resolve pass](done/3d-hdr-scene-buffer.md)** [2026-09-11]
   "Done 2026-09-11: every scene and view target is a linear buffer (half float
   where renderable) plus one resolve pass that exposes, tone maps, dithers and
@@ -1852,6 +1862,14 @@ Finished, kept for the reasoning.
   runtime waits for, plus a launch fact saying whether the system killed the
   previous session. Includes making Android exit() finish the activity instead
   of backgrounding it."
+- **[Assets are baked by hand, one tool run per file](done/asset-build-stage.md)** [2026-12-22]
+  A compressed texture or a baked model exists only after the developer runs
+  `sol tool` on its source by hand, so sources and outputs drift; the plan is
+  a stage under flux that binds each file under assets/ to a tool (project
+  rules in solidrt.assets, then the tool's declared patterns), converts it
+  through one process contract (a .tool.json declaration, --convert with a
+  request file), keeps one cache per project that dev, test, render and pack
+  share, and in dev serves the last result while a changed source converts.
 - **[JS cannot stream PCM to the audio output](done/audio-pcm-sink-js.md)** [2026-10-15]
   flux:audio plays whole clips only (load, loadPcm, stream), so speech
   synthesis and live processing have no way to play samples as they are
@@ -3737,6 +3755,14 @@ Finished, kept for the reasoning.
   every space; draw it ourselves per line from the fonts' own post-table
   metrics (ttf-parser), with CSS names and overrides, and mirror it on the
   Impeller paragraph path.
+- **[Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames](done/texture-anchor-and-frame-pivot.md)** [2026-12-22]
+  A texture element is placed by its top-left corner and a 2d sprite by its
+  center, so a cut-out part that must sit with one point on a joint needs
+  offset arithmetic in every part; add anchorX/anchorY (a fraction of the box)
+  on core's detached box elements, 2d sprites, 2d frames (the sprite's
+  default) and 3d sprite materials, rename the text anchor to anchorX, and
+  give 2d frames the trim of packed sheets through one frame table that
+  namedFrames and extrudeRects take.
 - **[Paint properties on the texture element](done/texture-element-compositing.md)** [2026-07-27]
   texture/d-texture carried no PaintProps, so two GPU layers could not be
   composited additively in the tree; fixed by giving the texture kind the same

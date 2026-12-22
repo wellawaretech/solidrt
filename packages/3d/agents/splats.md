@@ -32,9 +32,17 @@ successors) as ordinary content, the model-loading split repeated:
   nothing per-splat;
   `decodeRecord`/`decodeSh` are the reference decoders (per record: for
   tests and tools, not whole clouds). `sol tool 3d/splat <in> [-o
-  out.sol3s] [--sh 0..3] [--keep-orientation] [--antialiased]` is the
-  parse and bake under bun (tools/splat.ts), printing the report; an
-  app bake script uses the same entry.
+  out.sol3s] [--sh 0..3] [--sh-encoding pq|u8] [--keep-orientation]
+  [--antialiased] [--max-bytes n] [--max-inflated-bytes n]` is the parse
+  and conversion under bun (tools/splat.ts), printing the report; an
+  app's own conversion script uses the same entry. The source is read
+  only when it is a regular file of at most `--max-bytes` (3 GiB by
+  default), and a `.spz` inflates to at most `--max-inflated-bytes` (1
+  GiB by default). The asset stage runs the same tool on every `.ply`,
+  `.splat` and `.spz` under `assets/` (options `sh`, `shEncoding`,
+  `keepOrientation`, `antialiased`, `maxBytes`, `maxInflatedBytes`, each
+  checked without coercion: `"sh": "2"` fails), and the app loads the
+  result under the source's path (the CLI's agents/assets.md).
 - The `.sol3s` record (version 4) is 16 bytes = one rgba32ui texel, a
   chunked record in the field's shape (Unity's importer, PlayCanvas's
   compressed ply) with the position at 16 bits per axis where the field

@@ -154,8 +154,8 @@ test("lines align inside the run's width", () => {
 
 test("anchors shift the whole run", () => {
   let text = prepare("abcd")
-  expect(layoutText(text, { anchor: "middle" }).glyphs[0]!.x).toBe(-20)
-  expect(layoutText(text, { anchor: "end" }).glyphs[0]!.x).toBe(-40)
+  expect(layoutText(text, { anchorX: "middle" }).glyphs[0]!.x).toBe(-20)
+  expect(layoutText(text, { anchorX: "end" }).glyphs[0]!.x).toBe(-40)
   expect(layoutText(text, { anchorY: "baseline" }).glyphs[0]!.y).toBe(0)
   expect(layoutText(text, { anchorY: "middle" }).glyphs[0]!.y).toBe(ASCENT - (ASCENT + DESCENT) / 2)
   expect(layoutText(text, { anchorY: "bottom" }).glyphs[0]!.y).toBe(-DESCENT)

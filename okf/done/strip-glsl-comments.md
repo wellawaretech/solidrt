@@ -73,7 +73,7 @@ are safe, and our shaders are fragments joined at runtime).
   rename or compact, need complete shaders, or fail the dependency rule.
 - Shader files read from `assets/` at runtime ship byte for byte. Stripping
   them belongs to processing the assets folder as a whole, noted in
-  [asset-build-stage](../plans/asset-build-stage.md).
+  [asset-build-stage](asset-build-stage.md).
 
 ## Verified
 

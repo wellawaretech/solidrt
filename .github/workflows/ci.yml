@@ -253,8 +253,9 @@ jobs:
 
       - uses: ./.github/actions/js-install
 
+      # fluxc for the pack in the asset flow test (asset-flows.test.ts).
       - name: Build flux
-        run: make -C flux flux PROFILE=ci
+        run: make -C flux flux fluxc PROFILE=ci
 
       - name: Test JS
         env:
@@ -298,6 +299,16 @@ jobs:
       - name: Build client
         run: make client PROFILE=ci
 
+      # flux for the asset stage and fluxc for the pack of the asset flow
+      # test. The two files that hold a fixture app test (asset-flows and
+      # atlas-stage) run here a second time: with the client beside it,
+      # each app test reads the converted assets on a real client and fails
+      # when it does not (test-js has no client and checks the staged tree
+      # only; the one pass rule is appTestPassed in assets-harness.ts, and
+      # SOLIDRT_REQUIRE_DEV_CLIENT makes a client it cannot find a failure).
+      - name: Build flux
+        run: make -C flux flux fluxc PROFILE=ci
+
       - name: Test apps
         env:
           SOLIDRT_HOME: ${{ github.workspace }}
@@ -307,15 +318,18 @@ jobs:
       # client staged. The file runs on the flux binary (the server's
       # runtime), the client without a display; a missing client fails it
       # here, where test-js only says it did not run.
-      - name: Build flux
-        run: make -C flux flux PROFILE=ci
-
       - name: Test the dev server stop with a client
         env:
           SOLIDRT_HOME: ${{ github.workspace }}
           SOLIDRT_REQUIRE_DEV_CLIENT: "1"
           SDL_VIDEODRIVER: offscreen
         run: bun packages/cli/src/main.ts test packages/cli/tests/dev-server-run-shutdown.test.ts
+
+      - name: Test the asset flows on the client
+        env:
+          SOLIDRT_HOME: ${{ github.workspace }}
+          SOLIDRT_REQUIRE_DEV_CLIENT: "1"
+        run: bun packages/cli/src/main.ts test packages/cli/tests/asset-flows.test.ts packages/cli/tests/atlas-stage.test.ts
 
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom
   # runtime into a temp app, its lattice line is pointed at this checkout

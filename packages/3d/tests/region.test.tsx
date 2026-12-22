@@ -35,7 +35,7 @@ import {
 } from "../src/index.ts"
 import type { MeshNode, Model, SceneHandle } from "../src/index.ts"
 import type { Scene as SceneApi } from "../src/scene.ts"
-import type { ModelData } from "../src/gltf.ts"
+import type { ModelData } from "../src/model-types.ts"
 
 const SIZE = 64
 /** Cells 100 across on XY and a slab DEPTH thick in z; the camera over

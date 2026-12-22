@@ -17,8 +17,8 @@ pub use session::{DevExitHandle, DevSession};
 pub fn dev_logger(
   outbound_tx: tokio::sync::mpsc::UnboundedSender<String>,
   connected: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> impl Fn(flux::LogLevel, &str) + Send + Sync + 'static {
-  move |level, msg| {
+) -> impl Fn(flux::LogLevel, flux::LogKind, &str) + Send + Sync + 'static {
+  move |level, _, msg| {
     match level {
       flux::LogLevel::Debug => log::debug!("{msg}"),
       flux::LogLevel::Log => log::info!("{msg}"),

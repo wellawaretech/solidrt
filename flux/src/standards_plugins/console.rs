@@ -24,7 +24,8 @@ const SOURCE: JsSource = include_source!("console");
 type Groups = Rc<RefCell<forge::console::Groups>>;
 
 /// `emit(level, text)` for the source: one finished line, indented by the
-/// open groups, to the logger. The text is taken as a USVString (a lone
+/// open groups, to the logger. The level "trace" is a trace: at "log", of
+/// the trace kind (`LogKind::Trace`). The text is taken as a USVString (a lone
 /// surrogate as U+FFFD), so a printed value that holds one never makes the
 /// console throw.
 fn emit<'js>(ctx: Ctx<'js>, groups: &Groups, level: String, text: Value<'js>) -> rquickjs::Result<()> {
@@ -32,6 +33,7 @@ fn emit<'js>(ctx: Ctx<'js>, groups: &Groups, level: String, text: Value<'js>) ->
   let logger = ctx.logger();
   match level.as_str() {
     "log" => logger.log(&text),
+    "trace" => logger.trace(&text),
     "debug" => logger.debug(&text),
     "warn" => logger.warn(&text),
     "error" => logger.error(&text),

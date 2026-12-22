@@ -74,6 +74,28 @@ fn exit_ends_the_process_with_the_code() {
   assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "before");
 }
 
+// The binary prints "log" and "debug" on stdout, "warn" and "error" on
+// stderr, as Node, Deno and Bun do: a trace too, which every host files at
+// "log" (the binary goes by its kind), and an uncaught error.
+#[test]
+fn warnings_and_errors_print_on_stderr() {
+  let out = run_flux(
+    r#"
+      console.log("log"); console.info("info"); console.debug("debug")
+      console.warn("warn"); console.error("error"); console.assert(false, "assert")
+      console.trace("trace")
+      throw new Error("uncaught")
+    "#,
+  );
+  assert_eq!(out.status.code(), Some(1));
+  let stdout = String::from_utf8_lossy(&out.stdout);
+  assert_eq!(stdout.lines().collect::<Vec<_>>(), vec!["log", "info", "debug"]);
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  let lines: Vec<&str> = stderr.lines().collect();
+  assert_eq!(lines[..4], ["warn", "error", "Assertion failed: assert", "Trace: trace"]);
+  assert!(stderr.contains("uncaught"), "stderr: {stderr}");
+}
+
 #[test]
 fn exit_defaults_to_success() {
   let out = run_flux(

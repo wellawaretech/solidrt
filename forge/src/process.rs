@@ -246,7 +246,7 @@ pub use ore::signal::{ignored_at_start, Sendable, SignalStream, KNOWN_SIGNALS, S
 /// stdout and stderr flushed, so what was printed is not lost.
 pub fn exit(code: u8) -> ! {
   use std::io::Write;
-  crate::tty::restore();
+  ore::tty::restore();
   let _ = std::io::stdout().flush();
   let _ = std::io::stderr().flush();
   std::process::exit(i32::from(code))

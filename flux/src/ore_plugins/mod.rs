@@ -16,4 +16,5 @@ pub mod haptics;
 pub mod link;
 pub mod notify;
 pub mod permission;
+pub mod tty;
 pub mod wake;

@@ -2,6 +2,7 @@
 title: Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas
 description: Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and nothing turns one into the record namedFrames takes, so every app writes its own parser; add a build-time sol tool that converts a map, pivots and trim included, into that record as an asset file. The runtime reads no packer format.
 created: 2026-12-21
+completed: 2026-12-22
 ---
 
 # Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas
@@ -130,23 +131,34 @@ above takes the first.
    centered.
 6. Chose to reject a rotated frame with an error that names the frame
    and says to export without rotation (the item's decision; kept).
-7. Chose to reject a multi-sheet map (TexturePacker's `textures: [...]`
-   form, or `meta.related_multi_packs`) with an error that says to
-   convert one map per sheet; rejected writing several records from one
-   run because a record belongs to one atlas, and the stage's rule is
-   one source, one output.
+7. Chose to read the one sheet of TexturePacker's "Phaser 3" form
+   (`textures: [{ image, size, scale, frames }]`, its `frames` read as
+   the root's are, a list or a hash, its `size` as the sheet size, its
+   `scale` as `meta.scale` is), and to reject a multi-sheet map (a `textures` list of more than
+   one sheet, or a non-empty `meta.related_multi_packs`) with an error
+   that says to convert one map per sheet; rejected writing several
+   records from one run because a record belongs to one atlas, and the
+   stage's rule is one source, one output. Which of the two forms of
+   `frames` TexturePacker writes in a sheet of this form is not verified
+   (no export or reader of the form is in the tree), so both are read.
 8. Chose to keep frame names as written (`hero.png` stays `hero.png`),
    as Pixi, Phaser and Starling do; rejected stripping extensions
    because two frames can differ only in the extension, and the packer
    has its own option for it. A name that occurs twice is an error.
-9. Chose to ignore what the record has no place for: `meta.scale`,
-   `duration`, `animations`, `meta.frameTags`, 9-slice borders, polygon
-   `vertices`/`triangles`. The tool prints one line that names the kinds
-   it dropped. Rejected growing the record: animations and 9-slice are
-   not frame geometry.
+9. Chose to leave out what the record has no place for: `meta.scale`,
+   `duration`, `animations`, `meta.frameTags`, `meta.slices`, 9-slice
+   borders, polygon `vertices`/`verticesUV`/`triangles`, and every frame
+   or sheet name the reader does not know (rule 8). The tool prints one
+   line that names the kinds it dropped and counts the unknown names,
+   the first three quoted; nothing is dropped without a word. Rejected
+   growing the record: animations and 9-slice are not frame geometry.
 10. Chose to check each rect against the sheet size when the map states
-    one (`meta.size`; Starling states none), so a map that does not
-    match its sheet fails at build time.
+    one (`meta.size`, or the Phaser 3 form's `textures[0].size`), so a
+    map that does not match its sheet fails at build time. Starling's
+    reader reads no sheet size. Whether TexturePacker's Starling export
+    writes `width` and `height` on `<TextureAtlas>` is unverified (no
+    export of it and no documentation of the format is in the tree);
+    a root `width` or `height` is reported by rule 8, not applied.
 11. Chose the output file `<map name>.frames.json` in the current
     directory, `-o` for another path: the same default rule as
     `3d/model` and `3d/splat`. Rejected "next to the map" because a
@@ -156,7 +168,7 @@ above takes the first.
 12. Chose that the app names the map and reads the table as an asset:
     `namedFrames(atlas, await file("assets/hero.xml").json())`, with
     the rule `{ "match": "assets/sprites/*.xml", "tool": "2d/atlas" }`
-    in `solidrt.assets`. This is the path the docs teach. The hand-run
+    in `solidrt.assets.files`. This is the path the docs teach. The hand-run
     form (decision 11, then `file("assets/hero.frames.json").json()`)
     is the primitive under the stage and the way to not use it, as
     `sol tool 3d/model` is for models. Rejected documenting a JSON
@@ -256,7 +268,10 @@ sol tool 2d/atlas <map> [-o <out.frames.json>] [--spread-pivots] [--max-bytes <n
   without its extension, plus `.frames.json`, in the current directory.
 - `--spread-pivots`: Starling's rule for Adobe Animate maps (decision 5).
 - `--max-bytes`: the input size limit, default `MAX_MAP_BYTES` (16 MiB;
-  a map of 10000 frames is about 2 MiB).
+  a map of 10000 frames is about 2 MiB), a positive integer in decimal
+  digits (no sign, spacing, exponent or `0x`: `Number` alone reads
+  `0x10` and ` 1e3 `). The `--convert` form's `maxBytes` is a JSON
+  number that is a positive integer.
 - `-h`, `--help`: the usage. An unknown option or a missing value prints
   the error and the usage and exits 1, as `3d/splat` does.
 
@@ -264,7 +279,7 @@ On success it prints one line, and a second when it dropped something:
 
 ```
 hero.frames.json: 24 frames, 18 trimmed, 24 with an anchor
-  Not in the record: 3 animations, the frame durations
+  Not in the record: 3 animations, the frame durations, 1 frame attribute ("tag")
 ```
 
 Every failure prints `<map>: <what is wrong>` and exits 1 without
@@ -281,9 +296,11 @@ writes:
 
 ```json
 "solidrt": {
-  "assets": [
-    { "match": "assets/sprites/*.xml", "tool": "2d/atlas", "options": { "spreadPivots": true } }
-  ]
+  "assets": {
+    "files": [
+      { "match": "assets/sprites/*.xml", "tool": "2d/atlas", "options": { "spreadPivots": true } }
+    ]
+  }
 }
 ```
 
@@ -363,45 +380,177 @@ export function starlingFrames(
 
 Both throw an `Error` whose message starts with the frame (`Frame
 '<name>' ...`, or `Frame <index> ...` when it has no name); the tool
-puts the file in front. The checks, each with a test:
+puts the file in front.
+
+### How a map is read: the rules
+
+Each rule holds at every site, in both formats where it applies, and
+each has tests at every site it names.
+
+1. **Numbers are finite.** Every number read from a map is finite, and
+   so is every number derived from one. One reader per format does the
+   check, and nothing reads a number another way: JSON `readFields` (an
+   object of finite-number fields, read whole; the frame rect, both trim
+   boxes, the pivot, the sheet size) and XML `attrNumber` (a decimal of at
+   most `NUMBER_TEXT_MAX` characters, spacing around it allowed (rule 2),
+   whose value is finite). The sheet's scale, the one JSON value a packer
+   writes as a number or as text (`"1"`), is a finite number or decimal
+   text by the same `decimal` reader (`readScale`). `1e999` passes the
+   decimal pattern and `JSON.parse`; both read it as Infinity, so the
+   finite check is separate from the pattern. The anchor of an XML frame
+   is the pivot divided by its box, which can overflow (a pivot of 1e300
+   over a box of 1e-300): the quotient is checked. The sums of the rect
+   and trim checks add finite terms that are not negative (checked first)
+   and compare them with a finite bound, so a sum that overflows fails
+   the comparison and the frame is an error. The table holds finite
+   numbers only, and never -0: both readers give a -0 of the map as 0
+   (`value + 0`, in `decimal` and in `readFields`' copy), and so does
+   the anchor quotient of an XML frame, which can underflow to -0 (a
+   pivot of -5e-324 over a box of 4).
+2. **Flags are true or false; spacing is XML's.** JSON `rotated` and
+   `trimmed` are booleans when present (`readFlag`); XML `rotated` is
+   `"true"` or `"false"` in any case, spacing around it allowed
+   (`attrFlag`). Anything else (`"1"`, `"yes"`, `1`, a typo) is an
+   error, never read as false. Spacing, wherever map text may have it
+   (around a number or a flag, between elements, before the first
+   character, inside the XML declaration), is XML 1.0's four
+   characters: space, tab, CR and LF, which are JSON's whitespace too.
+   One helper strips it, `stripSpacing` (`show.ts`); JS's `trim` and the
+   pattern `\s` take more (a no-break space, U+3000, U+2028, U+2029, a
+   byte order mark, VT, FF), so `x="&#xA0;1"` and
+   `rotated="&#xA0;true"` are errors.
+3. **Pairs are both or neither.** XML: one pair reader, `attrPair`, for
+   `frameWidth`/`frameHeight`, `frameX`/`frameY` and `pivotX`/`pivotY`;
+   half a pair is an error that names both. An offset pair without a box
+   pair is an error; a box pair without an offset pair sits at (0, 0), as
+   Starling reads it. JSON: a pair is an object read whole by
+   `readFields`, and `spriteSourceSize` with `sourceSize` is the box pair
+   (one without the other is an error unless `trimmed` is false).
+4. **A Starling map holds only frames.** Every element child of the
+   `<TextureAtlas>` root is a `<SubTexture>`, spelled so, and a frame
+   holds no element. Any other element (`<x:SubTexture>`,
+   `<subtexture>`, `<sprite>`, a `<group>`, an element inside a frame)
+   is an error that counts them and names the first and the element it
+   sits in; an error element is not looked into. Text other than XML
+   spacing (space, tab, CR, LF), in the root or in a frame, is an error;
+   a CDATA section is text. Comments and processing instructions are
+   skipped by their kind.
+5. **The XML tree is a typed node union.** `atlas.ts` declares the nodes
+   `Bun.XML.parse(text, { compact: false })` gives on bun 1.4.5: an
+   element `{ name, attributes, children }` (both always present, empty
+   when there are none), text as a string, a comment `{ comment }`, a
+   processing instruction `{ target, data }`. The walk narrows each
+   node by kind (`typeof`, then `"name" in`, `"comment" in`, `"target"
+   in`); a node of none of the four kinds is an error, not a node read as
+   another.
+6. **A key from the map is never looked up in an object.** The declared
+   encoding is looked up in a `Map`; the hash form's names come with
+   their values from `Object.entries`; names are checked for a repeat in
+   a `Set`, and the table writes each as an own property. So
+   `encoding="constructor"` is an unknown encoding, and a frame named
+   `constructor` or `__proto__` is a frame.
+7. **Quoting never throws, and a message is one line.** Every outside
+   value in a message goes through `show` (a number as JS writes it,
+   else its JSON, else `String`, cut), and `show` is total: a value
+   neither JSON nor String can write (an array nested 100000 deep
+   overflows the stack in both) is the fixed phrase `(a value that
+   cannot be quoted)`. Outside text goes through `cut`, which `show`
+   uses too: it cuts the text at `SHOWN_TEXT_MAX` characters and escapes
+   the C0 controls, DEL, the C1 controls (NEL among them), U+2028 and
+   U+2029 (`\n`, `\r`, `\t`, else `\uXXXX`), so a frame name with ESC,
+   BEL or a newline neither drives the terminal nor forges a log line.
+8. **A name is known, or it is reported.** Every attribute of a
+   `<SubTexture>` is one of the names Starling's reader knows (`name`,
+   `x`, `y`, `width`, `height`, `frameX`, `frameY`, `frameWidth`,
+   `frameHeight`, `pivotX`, `pivotY`, `rotated`), and every attribute
+   of `<TextureAtlas>` is `imagePath`; every field of a JSON frame is
+   one the reader reads or reports by kind (`frame`, `rotated`,
+   `trimmed`, `spriteSourceSize`, `sourceSize`, `anchor`, `pivot`,
+   `duration`, `borders`, `scale9Borders`, `vertices`, `verticesUV`,
+   `triangles`; `filename` in the array form), and every field of the
+   root (`frames`, `textures`, `meta`, `animations`), of `meta` and of
+   the Phaser 3 form's sheet is one it reads or that describes the
+   export (`image`, `format`, `size`, `scale`; `app`, `version`,
+   `smartupdate`, `layers`, `related_multi_packs`, `frameTags`,
+   `slices`; in the Phaser 3 form the sheet's `image`, `format`, `size`
+   and `scale` are `textures[0]`'s, not `meta`'s). Any other name is
+   reported under "Not in the record": its kind (frame or sheet,
+   attribute or field) counted, the first three quoted (`show`), JSON's
+   with their place (`meta.mode`). A name equal to a known one except
+   for its case, or in XML for a namespace prefix (`Rotated`, `PivotX`,
+   `s:rotated`, `ImagePath`), is an error naming both: read as unknown,
+   `Rotated="true"` would give an upright frame. One function,
+   `sortNames`, applies the rule at the six sites (an XML frame, the
+   XML root, a JSON frame, the JSON root, `meta` and `textures[0]`); the
+   known names are Sets, the names by case a Map (rule 6).
+
+The checks, each with a test:
 
 - the root: `frames` is an object or an array (JSON); the root element
   is `TextureAtlas` (the tool checks it);
 - a multi-sheet map (decision 7);
 - a name: present, a non-empty string, not seen before;
-- the rect: four finite numbers, `x >= 0`, `y >= 0`, `w > 0`, `h > 0`;
-  inside `meta.size` when the map has one. XML numbers are read with
-  `Number`, and an empty or non-numeric attribute is an error (Starling's
-  `parseFloat(...) || 0` would turn a typo into 0);
-- rotation: `rotated === true` (JSON), `rotated="true"` in any case
-  (XML);
-- the trim: finite numbers; the crop lies inside its source box (`x >=
-  0`, `y >= 0`, `x + w <= sourceW`, `y + h <= sourceH`);
-- the pivot: two finite numbers; for XML both attributes or neither.
+- the rect: four finite numbers (rule 1), `x >= 0`, `y >= 0`, `w > 0`,
+  `h > 0`; inside `meta.size` when the map has one. An empty,
+  non-numeric, non-finite or longer than `NUMBER_TEXT_MAX` (32
+  characters) XML attribute is an error (Starling's `parseFloat(...) ||
+  0` would turn a typo into 0);
+- rotation: a rotated frame is an error (decision 6); the flag is read
+  by rule 2, where Pixi and Phaser read a truthy value;
+- the trim: finite numbers (rule 1), read as pairs (rule 3); the crop
+  lies inside its source box (`x >= 0`, `y >= 0`, `x + w <= sourceW`,
+  `y + h <= sourceH`). In JSON, one of `spriteSourceSize` and
+  `sourceSize` without the other is an error unless `trimmed` is false
+  (TexturePacker and Aseprite write both on every frame). In XML, a
+  `frameWidth` or `frameHeight` of 0 states no box (Starling's rule) and
+  the frame is untrimmed, a negative one is an error, and
+  `frameX`/`frameY` are a pair of numbers in both cases;
+- the pivot: two finite numbers, a pair (rules 1 and 3); the anchor an
+  XML pivot gives is finite (rule 1);
+- the sheet's scale: a finite number or decimal text (rule 1);
+- a name: known, reported, or a known name in another case or behind a
+  namespace prefix, which is an error (rule 8).
+
+No check reads outside text in more than linear time: the decimal
+pattern matches each part once and runs on at most `NUMBER_TEXT_MAX`
+characters, a run's name is found by a backward scan over the trailing
+digits, and the pivot spread is one sorted sweep (below).
 
 `spriteSourceSize.w/.h` are not read; the rect's size is the crop's
 size (Pixi's rule). The pivot spread is one helper used by the Starling
 path only, with Starling's name rule (the text before the trailing
-digits, a prefix match, only frames without a pivot).
+digits, a prefix match, only frames without a pivot): each frame without
+a pivot takes the pivot of the first frame, in document order, whose
+run's name starts its name. Starling finds that with a loop over the
+pivots inside a loop over the frames; here the run names and the names
+without a pivot are sorted together and swept once with a stack of the
+run names that start the current name.
 
 ### The tool: `packages/2d/tools/atlas.ts`
 
 Runs under bun (no `.flux` suffix: it needs no runtime facility). Thin:
 the arguments, the size check (`statSync` before the read), the read,
-the format sniff, the parse, the call into the mapping module, the
-write, the report. XML: reject a `<!DOCTYPE`, then
-`Bun.XML.parse(bytes, { compact: false })`, check the root's name, and
-hand the `attributes` of the root and of each `SubTexture` child to
-`starlingFrames`. A missing `Bun.XML` ends in `XML maps need bun 1.4 or
-later`. JSON: `JSON.parse` of the decoded text (a UTF-8 BOM removed).
-A parse failure of either prints the parser's message after the file
-name.
+the decode, the format sniff, the parse, the call into the mapping
+module, the write, the report. The decode follows XML 1.0 Appendix F (a
+byte order mark or `<?` in UTF-16 decides, else the declaration: UTF-8,
+US-ASCII, UTF-16, ISO-8859-1; any other is an error; JSON is UTF-8 or
+UTF-16 by its mark), and a UTF decode is strict: bytes the encoding does
+not allow end in `The map is not valid UTF-8` (or UTF-16), not in a
+U+FFFD. XML: reject a `<!DOCTYPE` in the decoded text, then
+`Bun.XML.parse(text, { compact: false })` on that same text, check the
+root's name, read the root and each frame node by node (rules 4 and 5),
+and hand the `attributes` of the root and of each `SubTexture` child to
+`starlingFrames`. A missing `Bun.XML` ends
+in `XML maps need bun 1.4 or later`. JSON: `JSON.parse` of the decoded
+text. A parse failure of either prints the parser's message, cut, after
+the file name; an option value of the `--convert` form is quoted cut as
+well (`show`, `packages/2d/src/show.ts`).
 
 The node surface (`node:fs` with `statSync`, `node:path`, `process`)
 comes from `/// <reference types="@solidrt/cli/tool-env" />`, the one
 declaration the base commit puts in the CLI (decision 17). `atlas.ts`
-declares the shape of `Bun.XML.parse` it uses (`declare const Bun`, in
-the module). The request and the options of the `--convert` form are
+declares the shape of `Bun.XML.parse` it uses (`declare let Bun`, in
+the module), with the node union of rule 5. The request and the options of the `--convert` form are
 checked with `convertRequest` and `checkConvertOptions` of
 `@solidrt/core/convert`.
 
@@ -489,7 +638,19 @@ stated here as fact.
   `anchor` before `pivot`; a stated (0, 0) pivot kept; the pivot spread
   on and off, and the `spreadable` count; the dropped kinds. One test
   per error in the list of the Design section, each checking that the
-  message names the frame. The module is imported through the entry's
+  message names the frame. One test per reading rule, over every site it
+  names: `1e999` and `-1e999` in each numeric attribute and JSON field
+  (the sheet size and the scale included), a pivot over a tiny box, sums
+  that overflow; the scale as `"0x1"`, `""`, `true`, `[1]`; `rotated` as
+  `"1"`, `"yes"`, `""`, a typo; each half of each pair; names
+  `constructor`, `toString`, `__proto__` in the hash form; a value nested
+  100000 deep at four quoting sites; unknown names reported (counted,
+  three quoted, cut and escaped) and each case or prefix variant of a
+  known name an error, at every site of rule 8; a no-break space,
+  U+3000, U+2028, U+2029, a byte order mark, VT and FF around a number,
+  a flag and the scale; ESC, BEL, a newline, DEL, NEL and U+2028 in a
+  name and a value, escaped in every message; -0 in XML attributes,
+  JSON fields and an underflowing anchor quotient, read as 0. The module is imported through the entry's
   path, so the test also shows that the entry loads on the bare flux
   binary.
 - `packages/2d/tests/atlas-tool.test.ts` (flux, through
@@ -500,10 +661,37 @@ stated here as fact.
   directory (the output equals the fixture, the result file holds three
   empty lists, the option `spreadPivots` is applied, an unknown option
   key exits 1 and names the key); `atlas.tool.json` passes
-  `toolDeclaration` and has no `sources`; a rotated map, a malformed XML (unclosed tag), a malformed
-  JSON, a DOCTYPE, a file over `--max-bytes` and a missing file each
-  exit 1, name the file on stderr and write no output. Outputs go to a
-  temporary directory that the test removes in a `finally`.
+  `toolDeclaration` and has no `sources`; the XML fixture holds a comment
+  and a processing instruction inside the root and inside a frame (rule
+  5); a rotated map, a malformed XML (unclosed tag), a malformed
+  JSON, a DOCTYPE, a file over `--max-bytes`, a missing file, invalid
+  bytes for the encoding, a declared encoding named `constructor`,
+  `__proto__`, `toString` or `hasOwnProperty`, an element other than a
+  frame (`<group>`, `<SUBTEXTURE>`, `<x:SubTexture>`, `<sprite>`, a
+  frame inside a frame), text or CDATA in the root or a frame, `1e999`
+  in XML and JSON, an overflowing anchor, `rotated="1"`, half a pair and
+  a JSON value nested 100000 deep each exit 1, name the
+  file on stderr and write no output; crafted maps (a 400000-digit
+  attribute, a pivoted name that nearly ends in digits, 100000 frames of
+  pivoted runs) convert or fail within a named bound. The bounds are
+  one-sided and far from both sides: two thirds of the run's timeout
+  (20 s) in the tool test, 20 s in the module test, where the linear
+  forms take up to a quarter of a second (bun) and a second (flux) on a
+  desktop and the quadratic forms they replace take from half a minute
+  (bun, the spread) to hours; a slower runner only widens the gap on the
+  quadratic side. Unknown attributes of a frame and of the root named in
+  the report; a JSON and an XML frame name with control characters
+  printed as one escaped line of stderr; a no-break space, U+3000 and
+  U+2028 around an XML value an error; `--max-bytes` given as `0x10`,
+  `1e3`, ` 1e3 `, `+16`, `1.5`, `0` and others an error, and `maxBytes`
+  as `"16"`, `0`, `-16`, `1.5` or `true`. The spread is bounded in the module test as well,
+  where its quadratic form takes about five minutes. Rejected: a ratio of
+  two sizes (N against 2N), which a load spike in either run of a shared
+  runner flips. No runtime entry
+  bundles the mapping module: the test reads bun's module path comments
+  (`// src/atlas-map.ts`, `// src/show.ts`) in each runtime entry's
+  bundle, with an entry that imports one function as the control.
+  Outputs go to the test's sandbox and are removed in a `finally`.
 - `packages/2d/tests/atlas-map-draw.test.tsx` (app test, on the dev
   client): a sheet built in code with two trimmed frames of one
   animation and one pivoted part; the fixture record through
@@ -568,3 +756,114 @@ checks the first CI run on Windows (the spawn of `bun` by name).
    line after asset-build-stage is on the integration branch (the lane
    rebases there for it); then move the item to `okf/done/` and
    regenerate the index.
+
+## Findings
+
+- A flux test under `sol test` runs in its package's sandbox,
+  `<package>/.solidrt-data/test/data` (the cwd, emptied before every
+  engine), not in the package directory. A test that needs the package's
+  own files by absolute path (a tool to spawn, fixtures outside
+  `assets/`) finds the package three folders up and checks its
+  package.json name (`tests/atlas-tool.test.ts`). flux:fs has no
+  directory removal and no temporary directory, so a test that writes
+  files uses the sandbox itself and removes each file in a `finally`.
+- `JSON.parse` keeps the last of two equal keys without a word, so a
+  TexturePacker hash map that names a frame twice reaches the mapping
+  module with one frame. Only the array form and the XML can be checked
+  for a name twice.
+- A JS object lists integer-like keys first, in ascending order: a frame
+  named `7` comes ahead of `walk` in the table file and in namedFrames'
+  result, whatever the map's order. Every other name keeps the map's
+  order.
+- The mapping module writes each frame as an own property
+  (`Object.defineProperty`), so a frame named `__proto__` is a frame of
+  the table. `namedFrames` in frames.ts assigns `out[name] = frame`,
+  which for that one name sets the result's prototype instead of a key
+  (`Object.keys` then omits it).
+- `Number()` reads `""`, `" "`, `"0x10"` and `"Infinity"` as numbers;
+  the XML attributes are matched against a decimal pattern first, so
+  those are errors, not 0 or 16.
+- Seen on bun 1.4.5: `Bun.XML.parse(text, { compact: false })` gives
+  the root element as `{ name, attributes, children }`, `attributes` and
+  `children` always present (empty when there are none), and four kinds
+  of child: an element of the same shape, text as a string (spacing
+  between elements included; a CDATA section and decoded entities join
+  the text), a comment as `{ comment }` and a processing instruction as
+  `{ target, data }`. Comments and processing instructions outside the
+  root are not given. It expands an internal entity declared in a
+  DOCTYPE (hence the DOCTYPE check before it). A walk that takes every
+  non-string child for an element crashes on the first comment
+  (`<!-- ... -->`), which packers write.
+- Decision 7 is widened (fix round, 2026-12-22): TexturePacker's
+  "Phaser 3" export writes `textures: [{ image, size, scale, frames }]`
+  for one sheet too, so a `textures` list of one sheet is read (its
+  `frames` as the root's, a list or a hash (decision 7), its `size` as
+  the sheet size, its `scale` as `meta.scale` is). A list of more than one sheet, and
+  `related_multi_packs`, stay errors that say to convert one map per
+  sheet.
+- `Bun.XML.parse` on bytes detects the encoding itself (a BOM, `<?` in
+  UTF-16, the declaration), so a DOCTYPE check on a text decoded another
+  way can miss what the parser then expands (a UTF-16 map without a BOM
+  that declares UTF-16). Given a string, it parses that string and
+  ignores the declaration's encoding (checked on 1.4.5). The tool decodes
+  once, as XML 1.0 Appendix F says (a BOM or `<?` in UTF-16 decides, else
+  the declaration: UTF-8, US-ASCII, UTF-16, ISO-8859-1; any other is an
+  error), and checks and parses that one text. ISO-8859-1 is decoded
+  byte for byte: `TextDecoder("iso-8859-1")` is windows-1252 (WHATWG),
+  which differs in 0x80 to 0x9F.
+- Fix round 2 (2026-12-22): two patterns of the first version were
+  quadratic on a crafted map of 400 KB, `^[+-]?(\d+\.?\d*|\.\d+)...$`
+  on a long digit attribute that ends in a letter (8 s for 80000 digits)
+  and `^(.+?)\d+$` on a pivoted name that nearly ends in digits (past
+  40 s), and Starling's nested pivot spread took half a minute or more on 100000 frames
+  (7 MB, under the default `--max-bytes`). All three are linear now (see
+  the Design section). `TextDecoder` without `fatal` turned invalid bytes
+  into U+FFFD in a frame name without a word. A tree-shaken bundle keeps
+  only the strings of the functions it uses, so a marker string of one
+  function does not show that the module is in a bundle; bun's module
+  path comment does.
+- `Number("1e999")` and `JSON.parse("1e999")` give Infinity, and the
+  decimal pattern accepts the text, so a finite check after the read is
+  what rejects it. `JSON.stringify` writes Infinity and NaN as `null`:
+  a message that quoted the object would say the map holds null, so the
+  JSON reader names the field and `show` writes a number with `String`.
+  `JSON.stringify` and `String` of an array nested 100000 deep both
+  throw (stack overflow), in bun and in flux; `JSON.parse` in bun reads
+  it.
+- Measured on a Ryzen 9 5900X (release builds): the 100000-frame spread
+  map converts in about 0.2 s in the tool (bun) and 1 s in the module on
+  flux; Starling's nested spread on the same names takes about 46 s on
+  bun and 325 s on flux (timed over 500 of the 50000 pivots and scaled).
+- Fix round 3 (2026-12-22): a frame attribute the reader did not know
+  was skipped without a word, so `Rotated="true"`, `PivotX` and
+  `s:rotated="true"` converted as an upright frame with no pivot (rule
+  8). Bun 1.4.5 gives an attribute's name as written, its namespace
+  prefix included (`s:rotated`), and a character reference in a value
+  decoded (`&#xA0;`, `&#10;`). JS's `trim` strips a no-break space,
+  U+3000, U+2028 and a byte order mark, so `x="&#xA0;1"` read as 1
+  (rule 2). `JSON.stringify` escapes the C0 controls but leaves DEL,
+  the C1 controls and U+2028/U+2029 raw, and `cut` printed names raw:
+  a frame name with ESC, BEL and a newline wrote a second, forged line
+  into stderr (rule 7). `Number("-0")`, `JSON.parse("-0")` and a
+  negative quotient that underflows give -0 (rule 1). `Number` read
+  `--max-bytes 0x10` as 16 and ` 1e3 ` as 1000.
+- The parsers' messages quote the input unbounded: bun's XML parser puts
+  a 200000-character element or entity name in full into its message
+  (JSON.parse cuts its own). The mapping module and the tool quote every
+  outside value through one cut, `packages/2d/src/show.ts`, a build-time
+  module of the package that no entry exports.
+
+### Consolidation (2026-12-22, the wave audit)
+
+The quoting helper is one, in `@solidrt/core/convert` (`show`, `cut`,
+`plural`, `isRecord`), built from `packages/2d/src/show.ts`, which is
+gone; `stripSpacing` stays in 2d as `src/map-text.ts`, and the bundle
+guard looks for that module. The tool reads its options with the
+contract's readers (`booleanOption`, `positiveIntegerOption`). Its
+converting form prints no source in front of a failure or of its
+report (the stage puts the source's path there); a request file that is
+not one is named, as the other file it is, as in every tool. The
+hand-run form reads `--max-bytes` with `countFlag`, and the map's bound
+and a missing map print `checkSourceSize`'s wording (`The map does not
+exist`, `... over the limit of <n> (--max-bytes)`). An XML map needs bun
+1.4 or later (2d AGENTS.md, docs/guides/assets.md).

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use rquickjs::module::ModuleDef;
 
 use crate::logger::{
-  default_logger, report_error, report_job_error, report_thrown, CtxLogger, LogLevel, Logger, UncaughtHook,
+  default_logger, report_error, report_job_error, report_thrown, CtxLogger, LogKind, LogLevel, Logger, UncaughtHook,
 };
 use crate::plugins::rejections::{self, RejectionsPending};
 use crate::plugins::{self, ModuleFn, PluginFn, UserdataFn};
@@ -271,8 +271,11 @@ impl FluxEngineBuilder {
     self
   }
 
-  pub fn logger<F: Fn(LogLevel, &str) + Send + Sync + 'static>(self, f: F) -> Self {
-    self.logger_sink(Logger::new(Box::new(f)))
+  /// The log sink, as a closure given each line's level, its kind
+  /// (`LogKind`: a host that prints a trace apart reads it; one that files
+  /// a line by its level alone ignores it) and its text.
+  pub fn logger<F: Fn(LogLevel, LogKind, &str) + Send + Sync + 'static>(self, f: F) -> Self {
+    self.logger_sink(Logger::new(f))
   }
 
   /// An existing log sink (a parent's, a shared one) instead of a closure.

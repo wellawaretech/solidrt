@@ -42,7 +42,7 @@ import type { BufferId } from "@solidrt/core/gpu"
 import type { AttributeAccess, ShaderParams } from "@solidrt/core/gpu"
 import { checkAtlases, frameIndex, hasMeshAtlas, hasNearestAtlas } from "./atlas.ts"
 import type { Atlas } from "./atlas.ts"
-import { fullFrame, isFrame, writeFrame, writeMesh } from "./frames.ts"
+import { FRAME_TRIMMED, frameShape, fullFrame, NOT_A_FRAME, trimError, writeFrame, writeMesh } from "./frames.ts"
 import type { Frame } from "./frames.ts"
 import { atlasBindings, MESH_ATTRIBUTES, RECORD_ATTRIBUTES } from "./glsl.ts"
 import { MESH_FLOATS } from "./sprite-mesh.ts"
@@ -145,11 +145,15 @@ export type UpdateRecordsOptions = { stream?: number; first?: number; count?: nu
  * On a node layer (createSpriteLayer) the records are its STYLE records,
  * SPRITE_FLOATS floats per sprite slot: [u0, v0, u1, v1, tintR, tintG,
  * tintB, tintA, renderOrder, minScreenPx, maxScreenPx, atlas, outlineR,
- * outlineG, outlineB, outlineWidth], slot i at i * SPRITE_FLOATS (a
- * sprite's slot is fixed for its life; a freed slot recycles), and on a
- * hull layer SPRITE_FLOATS + MESH_FLOATS with the mesh field at
- * SPRITE_FLOATS - the pose
- * lives in the core and is written through setSprite. The 3d
+ * outlineG, outlineB, outlineWidth, box left, top, right, bottom], slot
+ * i at i * SPRITE_FLOATS (a sprite's slot is fixed for its life; a freed
+ * slot recycles), and on a hull layer SPRITE_FLOATS + MESH_FLOATS with
+ * the mesh field at SPRITE_FLOATS - the pose lives in the core and is
+ * written through setSprite. The box is the sprite's anchor, its frame's
+ * trim and its flips composed (zeros for a centered, untrimmed sprite);
+ * setSprite owns it, with the handle's mirror of it, so change the
+ * anchor, the frame of a trimmed or anchored sprite, or a flip through
+ * setSprite, not here. The 3d
  * `records(instancedMesh)`, one dimension down: a bulk restyle (a palette
  * cycle over thousands of sprites) is one loop over this and one
  * updateRecords.
@@ -374,9 +378,16 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
     if (opts.visible !== undefined) {
       throw new Error(`${verb}: record sprites have no visibility; hide by zeroing w or h`)
     }
-    if (opts.frame === undefined) return -1
-    if (!isFrame(opts.frame)) throw new Error(`${verb}: not a frame, got ${JSON.stringify(opts.frame)}`)
-    return frameIndex(verb, atlasIndex, opts.frame)
+    if (opts.anchorX !== undefined || opts.anchorY !== undefined) {
+      throw new Error(`${verb}: record sprites have no anchor (a record is placed by its center); anchor sprites on a node layer (createSpriteLayer)`)
+    }
+    let frame = opts.frame
+    if (frame === undefined) return -1
+    // One check answers both: a frame, and not a trimmed one.
+    let shape = frameShape(frame)
+    if (shape === NOT_A_FRAME) throw new Error(`${verb}: not a frame, got ${JSON.stringify(frame)}`)
+    if ((shape & FRAME_TRIMMED) !== 0) throw trimError(verb, "record layer")
+    return frameIndex(verb, atlasIndex, frame)
   }
   // Record layout: [cx, cy, w, h, u0, v0, u1, v1, rot, tintR, tintG, tintB,
   // tintA, minScreenPx, maxScreenPx, atlas, outline rgb + width], then the
@@ -524,7 +535,27 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
         for (let s of styles) grownFrom.push(growStyle(s, next))
         layer._records = new Float32Array(stream.bytes.buffer)
       }
-      let sprite: SpriteState = { layer, node: null, _slot: index, _x: 0, _y: 0, _w: 0, _h: 0, _rot: 0, _flipX: false, _flipY: false, _visible: true, _parent: null, _transition: null }
+      let sprite: SpriteState = {
+        layer,
+        node: null,
+        _slot: index,
+        _x: 0,
+        _y: 0,
+        _w: 0,
+        _h: 0,
+        _rot: 0,
+        _flipX: false,
+        _flipY: false,
+        _anchorX: null,
+        _anchorY: null,
+        _frameAnchorX: undefined,
+        _frameAnchorY: undefined,
+        _trim: undefined,
+        _placedBox: false,
+        _visible: true,
+        _parent: null,
+        _transition: null,
+      }
       layer._order.push(sprite)
       writeRecord(sprite, record, atlas)
       // No outline until a raw writer sets one: the slot may hold a
@@ -556,10 +587,12 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
         tint: [r[at + 9]!, r[at + 10]!, r[at + 11]!, r[at + 12]!],
         minScreenPx: r[at + MIN_PX_FIELD_OFFSET]!,
         maxScreenPx: r[at + MAX_PX_FIELD_OFFSET]!,
-        // Record sprites have no key field and no visibility (see
-        // writeRecord's throws).
+        // Record sprites have no key field, no visibility and no anchor
+        // (see checkWrite's throws).
         renderOrder: 0,
         visible: true,
+        anchorX: null,
+        anchorY: null,
       }
     },
     _destroy(sprite) {

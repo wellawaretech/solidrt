@@ -18,7 +18,6 @@ pub mod serve;
 pub mod sqlite;
 pub mod subprocess;
 pub mod svg;
-pub mod tty;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 #[cfg(feature = "http")]

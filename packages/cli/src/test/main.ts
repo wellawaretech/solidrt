@@ -1,8 +1,10 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { bundleWith, composeMap, inlinePlugin, PROJECT_MODULE_SCHEME, RUNTIME_MODULES, runtimeModulesPlugin, writeIsolates } from "../bundle/bundler"
+import { bundleWith, composeMap, inlinePlugin, isolateManifestAssets, PROJECT_MODULE_SCHEME, RUNTIME_MODULES, runtimeModulesPlugin, writeIsolates } from "../bundle/bundler"
 import { appArgs, sources, values } from "../lib/args"
-import { collectAssets } from "../lib/project"
+import { buildAssets } from "../lib/assets"
+import { buildManifest } from "../lib/project"
+import type { BuiltAsset } from "../types/assets"
 import { fail } from "../lib/fail"
 import { projectEntry } from "../lib/mode"
 import { requireBinary } from "../lib/util"
@@ -176,8 +178,19 @@ async function bundleFlux(file: string): Promise<Bundled | string> {
   }
 }
 
+// The built assets of each project, once per run: every app test of a
+// project stages the same tree, and its sources do not change meanwhile.
+// The stage's listing stays out of the report; its failure does not.
+let builtAssets = new Map<string | null, Promise<BuiltAsset[]>>()
+function projectAssets(project: string | null): Promise<BuiltAsset[]> {
+  let built = builtAssets.get(project)
+  if (!built) builtAssets.set(project, (built = buildAssets(project, "dev", true)))
+  return built
+}
+
 // An app's bundle (JSX through the Solid transform), staged like a render:
-// the bundle, its isolates, the manifest and the project's assets under one
+// the bundle, its isolates, the manifest and the project's assets as the
+// asset stage builds them in the dev profile (lib/assets.ts) under one
 // root, which the client mounts. Returns the staged bundle's path.
 // The isolates are the project's, found under its source root (the
 // directory of its entry) and named as `sol run` names them, so
@@ -193,16 +206,17 @@ async function stageApp(
   let isolateRoot = entry !== null && existsSync(entry) ? dirname(entry) : undefined
   let result = await bundleWith({ entry: file, dev: true, minify: false, project, isolateRoot })
   if (!result) return "See the compile error above"
+  let built = await projectAssets(project)
   let stage = join(dir, STAGE_DIR, basename(file).replace(/\.test\.tsx?$/, ""))
   rmSync(stage, { recursive: true, force: true })
   let path = join(stage, "test.sol.js")
   await Bun.write(path, result.code)
   writeIsolates(join(stage, "isolates"), result.isolates)
-  await Bun.write(join(stage, "manifest.json"), result.manifest)
-  for (let asset of collectAssets(project).assets) {
+  await Bun.write(join(stage, "manifest.json"), buildManifest(result.code, file, isolateManifestAssets(result.isolates), project, built))
+  for (let asset of built) {
     let dest = join(stage, asset.path)
     mkdirSync(dirname(dest), { recursive: true })
-    cpSync(join(project!, asset.path), dest)
+    cpSync(asset.file, dest)
   }
   return { path, stage, map: result.map, projectModules: result.projectModules }
 }

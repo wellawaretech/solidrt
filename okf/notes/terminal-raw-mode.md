@@ -9,7 +9,7 @@ created: 2026-08-26
 
 Found while building `flux:tty` ([done/stdin-tty-support](../done/stdin-tty-support.md)).
 The first two facts are also stated at the code that carries them
-(`forge/src/tty.rs`); this note holds the reasoning and the test recipe.
+(`ore/src/tty.rs`); this note holds the reasoning and the test recipe.
 
 ## Raw mode kills output post-processing
 
@@ -18,7 +18,7 @@ along with echo, canonical input and signal keys, so a bare `\n` no longer
 returns the carriage: every `println!` in the process staircases, not just
 the editor's own output. Node's `setRawMode` (libuv) keeps `ONLCR` on, which
 is why a readline-based repl never sees this. Under flux the logger path
-writes `\r\n` while raw mode is on (`forge::tty::write_line`, the `flux` and
+writes `\r\n` while raw mode is on (`ore::tty::write_line`, the `flux` and
 `fluxrt` binaries) and anything else writing to the terminal in raw mode
 must do the same. The Windows console is unaffected (output processing is a
 separate flag crossterm leaves alone).
@@ -37,7 +37,7 @@ job is stopped by job control the moment it changes terminal settings
 process holds every signal but SIGKILL/SIGCONT, so `kill %1` does nothing
 until the shell exits and SIGHUPs it, without a clean shutdown. Reproduced
 2026-08-26 with `sol server &`. The check is `tcgetpgrp(stdin) == getpgrp()`
-(rustix, safe), folded into `forge::tty::is_terminal`: a terminal we would
+(rustix, safe), folded into `ore::tty::is_terminal`: a terminal we would
 be stopped for touching counts as none, and the server runs without a repl
 as it does under a supervisor. Windows has no job control.
 

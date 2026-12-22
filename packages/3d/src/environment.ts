@@ -23,7 +23,7 @@ import {
   setDrawParams,
 } from "@solidrt/core/gpu"
 import type { CreateOptions, DrawId, ProgramId, RenderPipelineId, SamplerOptions, TextureFormatOptions, TextureId } from "@solidrt/core/gpu"
-import { decodeEnvironment, levelRoughness, mipLevels } from "./environment-bake.ts"
+import { decodeEnvironment, levelRoughness, mipLevels } from "./environment-file.ts"
 
 /**
  * Read a baked environment (`sol tool 3d/environment sky.hdr -o

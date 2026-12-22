@@ -639,13 +639,13 @@ impl ErrorTally {
 /// (`--strict`); without one the logger passes through untouched.
 fn counting_errors(
   tally: Option<Arc<ErrorTally>>,
-  inner: impl Fn(flux::LogLevel, &str) + Send + Sync + 'static,
-) -> impl Fn(flux::LogLevel, &str) + Send + Sync + 'static {
-  move |level, msg| {
+  inner: impl Fn(flux::LogLevel, flux::LogKind, &str) + Send + Sync + 'static,
+) -> impl Fn(flux::LogLevel, flux::LogKind, &str) + Send + Sync + 'static {
+  move |level, kind, msg| {
     if let (Some(tally), flux::LogLevel::Error) = (&tally, level) {
       tally.note(msg);
     }
-    inner(level, msg)
+    inner(level, kind, msg)
   }
 }
 
@@ -1548,7 +1548,7 @@ fn ui_thread(
       let builder =
         builder.logger(counting_errors(errors.clone(), go::dev_logger(outbound_tx.clone(), dev_connected.clone())));
       #[cfg(not(feature = "go"))]
-      let builder = builder.logger(counting_errors(errors.clone(), |level, msg| match level {
+      let builder = builder.logger(counting_errors(errors.clone(), |level, _, msg| match level {
         flux::LogLevel::Debug => log::debug!("{msg}"),
         flux::LogLevel::Log => log::info!("{msg}"),
         flux::LogLevel::Warn => log::warn!("{msg}"),

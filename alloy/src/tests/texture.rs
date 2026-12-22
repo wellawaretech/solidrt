@@ -452,3 +452,110 @@ fn float_formats_sample_nearest_only() {
   assert!(state.mipmap);
   assert_eq!(state.anisotropy, 4);
 }
+
+// --- the anchor: a detached texture placed by a point of its box ------------
+//
+// The anchor places the box (`DetachedBox::rect`) and nothing else: `fit`
+// then maps the pixels into that box as it does for an unanchored one, so
+// the drawn rect is `fit_rects(fit, source, anchored box)` under every fit,
+// with w/h set and with w/h inherited from the frame.
+
+mod anchored {
+  use super::{parts, rect};
+  use crate::gpu::{SamplerState, TextureEntry, TextureFormat, TextureShape};
+  use crate::renderer::prelude::*;
+  use crate::renderer::{DisplayListBuilder, Rect};
+  use crate::rendertree::composite::paint_phase;
+  use crate::rendertree::*;
+  use std::sync::Arc;
+
+  const TEX: u64 = 7;
+  // The root's box, which a detached texture without w/h inherits.
+  const ROOT_W: f32 = 400.0;
+  const ROOT_H: f32 = 300.0;
+  // The texture's pixels: 200 x 100, so every fit maps it distinctly.
+  const TEX_W: u32 = 200;
+  const TEX_H: u32 = 100;
+  const FITS: [TextureFit; 5] =
+    [TextureFit::Fill, TextureFit::Cover, TextureFit::Contain, TextureFit::None, TextureFit::ScaleDown];
+
+  fn headless() -> crate::Context {
+    let stats = Arc::new(crate::raster::RasterStats::new());
+    let (tx, _rx) = std::sync::mpsc::channel();
+    crate::Context::new(crate::raster::RasterSender::new(tx, stats.clone()), stats, None)
+  }
+
+  // root(1, ROOT_W x ROOT_H) > d-texture(2) showing TEX with `geometry` and
+  // `fit`, painted once: the destination rect the walk drew it to.
+  fn drawn(geometry: DetachedBox, fit: TextureFit) -> Rect {
+    let mut tree = RenderTree::new();
+    tree.create_node(1, View::default().with_layout());
+    tree.create_node(2, Texture { texture_id: Some(TEX), fit, geometry, ..Texture::default() }.no_layout());
+    tree.insert_node(1, 2, None).expect("insert");
+    tree.root = Some(1);
+    let style = tree.node_mut(1).style_mut().expect("root");
+    style.size =
+      taffy::Size { width: taffy::style_helpers::length(ROOT_W), height: taffy::style_helpers::length(ROOT_H) };
+    let platform = PlatformContext::new(Vec::new());
+    let alloy = headless();
+    // A handle-less entry: the build places the draw and draws nothing.
+    alloy.textures.insert(
+      TEX,
+      TextureEntry::volume(TextureShape::D2Array, TEX_W, TEX_H, 1, SamplerState::default(), TextureFormat::Rgba8),
+    );
+    platform.set_window_size(ROOT_W, ROOT_H);
+    paint_phase(&mut DisplayListBuilder::new(None), &mut tree, &platform, &alloy);
+    match &tree.node(2).kind {
+      ElementKind::Texture(t) => t.shown.get().expect("the walk placed the texture").dst,
+      _ => unreachable!(),
+    }
+  }
+
+  fn source() -> Rect {
+    rect(0.0, 0.0, TEX_W as f32, TEX_H as f32)
+  }
+
+  #[test]
+  fn an_anchored_box_maps_under_every_fit_with_its_own_size() {
+    // A 100 x 80 box whose center sits on (200, 150): origin (150, 110).
+    let geometry = DetachedBox {
+      x: Some(200.0),
+      y: Some(150.0),
+      w: Some(100.0),
+      h: Some(80.0),
+      anchor_x: Some(0.5),
+      anchor_y: Some(0.5),
+    };
+    let anchored = rect(150.0, 110.0, 100.0, 80.0);
+    assert_eq!(parts(geometry.rect(Size::new(ROOT_W, ROOT_H))), parts(anchored));
+    for fit in FITS {
+      let (_, expected) = fit_rects(fit, source(), anchored);
+      assert_eq!(parts(drawn(geometry, fit)), parts(expected), "{fit:?}");
+    }
+  }
+
+  #[test]
+  fn an_anchored_box_maps_under_every_fit_with_the_inherited_size() {
+    // The inherited 400 x 300 box with its bottom-right corner on (100, 50),
+    // and an anchor outside the box (-0.5): the left point half a box out.
+    let corner =
+      DetachedBox { x: Some(100.0), y: Some(50.0), anchor_x: Some(1.0), anchor_y: Some(1.0), ..DetachedBox::default() };
+    let outside = DetachedBox { x: Some(0.0), anchor_x: Some(-0.5), ..DetachedBox::default() };
+    for (geometry, anchored) in
+      [(corner, rect(-300.0, -250.0, ROOT_W, ROOT_H)), (outside, rect(200.0, 0.0, ROOT_W, ROOT_H))]
+    {
+      for fit in FITS {
+        let (_, expected) = fit_rects(fit, source(), anchored);
+        assert_eq!(parts(drawn(geometry, fit)), parts(expected), "{fit:?} {geometry:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn no_anchor_is_the_top_left_corner() {
+    let plain = DetachedBox { x: Some(30.0), y: Some(20.0), w: Some(50.0), h: Some(40.0), ..DetachedBox::default() };
+    let zero = DetachedBox { anchor_x: Some(0.0), anchor_y: Some(0.0), ..plain };
+    assert_eq!(parts(drawn(plain, TextureFit::Fill)), (30.0, 20.0, 50.0, 40.0));
+    assert_eq!(parts(drawn(zero, TextureFit::Fill)), (30.0, 20.0, 50.0, 40.0));
+  }
+}

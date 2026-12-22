@@ -3,7 +3,7 @@
 // code is expected per test crate.
 #![allow(dead_code)]
 
-use flux::{FluxEngine, LogLevel};
+use flux::{FluxEngine, LogKind, LogLevel};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,9 +22,9 @@ impl LogSink {
 
   /// A logger callback that appends to this sink. Pass to
   /// `FluxEngine::builder().logger(..)`.
-  pub fn logger(&self) -> impl Fn(LogLevel, &str) + Send + Sync + 'static {
+  pub fn logger(&self) -> impl Fn(LogLevel, LogKind, &str) + Send + Sync + 'static {
     let entries = self.entries.clone();
-    move |level, msg| entries.lock().expect("log sink poisoned").push((level, msg.to_string()))
+    move |level, _, msg| entries.lock().expect("log sink poisoned").push((level, msg.to_string()))
   }
 
   /// Snapshot the captured log so far.

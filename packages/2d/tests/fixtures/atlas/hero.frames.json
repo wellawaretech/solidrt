@@ -1,0 +1,5 @@
+{
+  "walk_01.png": {"x":0,"y":0,"w":4,"h":4,"anchorX":0.5,"anchorY":1,"trim":{"x":2,"y":1,"w":8,"h":8}},
+  "walk_02.png": {"x":4,"y":0,"w":5,"h":3,"anchorX":0.5,"anchorY":1,"trim":{"x":0,"y":2,"w":8,"h":8}},
+  "arm.png": {"x":10,"y":0,"w":4,"h":8,"anchorX":0.5,"anchorY":0.125}
+}

@@ -13,19 +13,17 @@
 // createAtlas like any decoded image. No GPU or GUI imports (the
 // DecodedImage import is a type), so tests/extrude.test.ts runs headless.
 import type { DecodedImage } from "@solidrt/core"
-import type { GridOptions } from "./frames.ts"
+import type { FrameTable, GridOptions } from "./frames.ts"
 import { packRects, packWidth } from "./pack.ts"
 
 // Bytes per pixel of a DecodedImage (tightly packed RGBA8).
 const BYTES_PER_PIXEL = 4
 
-/** A named pixel-rect table, `[x, y, w, h]` per name: namedFrames' input. */
-export type Rects<K extends string> = Record<K, [number, number, number, number]>
-
 /** extrudeGrid's result: the repacked sheet and the GridOptions that slice it. */
 export type ExtrudedGrid = { image: DecodedImage; options: GridOptions }
-/** extrudeRects' result: the repacked sheet and each rect's place in it. */
-export type ExtrudedRects<K extends string> = { image: DecodedImage; rects: Rects<K> }
+/** extrudeRects' result: the repacked sheet and the frame table that
+ * slices it, each entry moved to its new place. */
+export type ExtrudedRects<K extends string> = { image: DecodedImage; table: FrameTable<K> }
 
 /**
  * Extrude a uniform sheet: every cell of the `cols` x `rows` grid (laid
@@ -69,21 +67,23 @@ export function extrudeGrid(image: DecodedImage, cols: number, rows: number, gut
 }
 
 /**
- * Extrude a hand-packed sheet: every named rect is re-placed on a new
- * sheet (a shelf packing, pack.ts) inside a `gutter`-texel border of its
- * own replicated edge pixels, and the table of new rects comes back for
- * `namedFrames(atlas, extruded.rects)`. The same alignment rule as
- * extrudeGrid: `gutter` a power of two, every rect's size a multiple of
- * it (pad a rect in the source sheet to make it so). The new sheet is a
- * power of two wide and as tall as its shelves.
+ * Extrude a hand-packed sheet: every entry of a frame table (FrameTable,
+ * what `namedFrames` takes) is re-placed on a new sheet (a shelf packing,
+ * pack.ts) inside a `gutter`-texel border of its own replicated edge
+ * pixels, and the table comes back with each entry's x/y moved, its
+ * anchor and trim kept, for `namedFrames(atlas, extruded.table)`. The same
+ * alignment rule as extrudeGrid on each packed rect: `gutter` a power of
+ * two, every rect's w/h a multiple of it (pad a rect in the source sheet
+ * to make it so). The new sheet is a power of two wide and as tall as its
+ * shelves.
  */
-export function extrudeRects<K extends string>(image: DecodedImage, rects: Rects<K>, gutter: number): ExtrudedRects<K> {
+export function extrudeRects<K extends string>(image: DecodedImage, table: FrameTable<K>, gutter: number): ExtrudedRects<K> {
   checkImage("extrudeRects", image)
   checkGutter("extrudeRects", gutter)
-  let names = Object.keys(rects) as K[]
+  let names = Object.keys(table) as K[]
   if (names.length === 0) throw new Error("extrudeRects: no rects to extrude")
   let sizes = names.map(name => {
-    let [x, y, w, h] = rects[name]
+    let { x, y, w, h } = table[name]
     checkCell(`extrudeRects: rect '${name}'`, w, h, gutter)
     if (!(Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x + w <= image.width && y + h <= image.height)) {
       throw new Error(`extrudeRects: rect '${name}' [${x}, ${y}, ${w}, ${h}] is not inside the ${image.width} x ${image.height} sheet`)
@@ -92,14 +92,18 @@ export function extrudeRects<K extends string>(image: DecodedImage, rects: Rects
   })
   let packing = packRects(sizes, packWidth(sizes))
   let out = blank(packing.width, packing.height)
-  let placed = {} as Rects<K>
+  let placed = {} as FrameTable<K>
   names.forEach((name, i) => {
-    let [x, y, w, h] = rects[name]
+    let entry = table[name]
     let p = packing.rects[i]!
-    copyCell(image, x, y, w, h, out, p.x + gutter, p.y + gutter, gutter)
-    placed[name] = [p.x + gutter, p.y + gutter, w, h]
+    copyCell(image, entry.x, entry.y, entry.w, entry.h, out, p.x + gutter, p.y + gutter, gutter)
+    let moved = { ...entry, x: p.x + gutter, y: p.y + gutter }
+    if (entry.trim !== undefined) moved.trim = { ...entry.trim }
+    // Defined, not assigned: a rect named `__proto__` is a key like any
+    // other, where an assignment would set the table's prototype.
+    Object.defineProperty(placed, name, { value: moved, enumerable: true, writable: true, configurable: true })
   })
-  return { image: out, rects: placed }
+  return { image: out, table: placed }
 }
 
 /** A transparent sheet of the given size. */

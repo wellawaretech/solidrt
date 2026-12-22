@@ -89,7 +89,7 @@ pub(crate) async fn init_context(
   loader.add_module("flux:process", crate::forge_plugins::process::ProcessModule);
 
   resolver.add_module("flux:tty");
-  loader.add_module("flux:tty", crate::forge_plugins::tty::TtyModule);
+  loader.add_module("flux:tty", crate::ore_plugins::tty::TtyModule);
 
   resolver.add_module("flux:path");
   loader.add_module("flux:path", crate::forge_plugins::path::PathModule);

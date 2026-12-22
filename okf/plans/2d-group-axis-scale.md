@@ -324,7 +324,7 @@ rule).
 
 ## Overlap with the wave
 
-- [texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md)
+- [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md)
   (same lane, before this item) changes the same three places: the
   placement in the stock vertex stage, the clamped pick's exact test,
   and the sprite's box (so the cull reach). Proposal: that item owns the
@@ -339,7 +339,7 @@ rule).
   skew to draw right. The skinned mesh takes full matrices from the
   palette sink and does not read `Pose2D`. An authored `skew`
   (maintainer question 3) belongs there if it is wanted.
-- [2d-atlas-map-import](2d-atlas-map-import.md): no shared code.
+- [2d-atlas-map-import](../done/2d-atlas-map-import.md): no shared code.
 - [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
   the desktop before and after numbers below read the GPU frame time
   that item corrects; take them on one build of that code, both sides.

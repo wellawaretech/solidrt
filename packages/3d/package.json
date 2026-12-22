@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./model": "./src/model-data.ts",
     "./splat": "./src/splat-data.ts",
+    "./environment": "./src/environment-data.ts",
     "./math": "./src/math.ts",
     "./glsl": "./src/glsl.ts"
   },
@@ -17,6 +18,7 @@
     "src/",
     "tools/",
     "examples/",
+    "assets/model.glb",
     "agents/",
     "AGENTS.md"
   ],

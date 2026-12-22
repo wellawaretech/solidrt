@@ -16,6 +16,14 @@ vertex + fragment pair over an interleaved buffer), `gpu-draw-list.tsx`
 (compile/link/pipeline by hand). What the GPU layer can do is answered
 there, not here.
 
+Models, splat captures and `.hdr` skies come in through `assets/`. Name the
+source file under `assets/`; the dev server and the build convert it, and
+the app receives the runtime's format under that path (the CLI's
+agents/assets.md). The package's tools do the converting: `3d/model`
+(`.glb`, `.gltf`), `3d/splat` (`.ply`, `.splat`, `.spz`) and
+`3d/environment` (`.hdr`), each declared in `tools/<name>.tool.json`
+and also run by hand with `sol tool`.
+
 The files in agents/ carry the depth this one leaves out, each topic with
 its own traps; read the one that matches the work before starting it:
 - agents/cameras.md - Camera input, the orbit and first-person cameras,
@@ -37,9 +45,11 @@ its own traps; read the one that matches the work before starting it:
 - agents/environment.md - Background, cube maps, environment lighting,
   reflection probes, baked sky, panoramas and fog. Read before setting a
   background or sky, image-based lighting, reflections or fog.
-- agents/models.md - glTF models: the three layers, async loading,
-  sockets, wardrobe pieces, applied material fields, skins and morph
-  targets. Read before loading or placing a model.
+- agents/models.md - Source models named under assets/ (glTF, converted
+  to .sol3m by the stage): the two runtime layers, what the conversion reads,
+  async loading, models that arrive at runtime, sockets, wardrobe pieces,
+  applied material fields, skins and morph targets. Read before loading
+  or placing a model.
 - agents/animation.md - Retargeted motion, animation clips and the mixer,
   root motion, spring bones and inverse kinematics. Read before animating
   anything: a transition, a clip, a rig.
@@ -204,16 +214,32 @@ faces); an instance is just per-entry uniforms (`uColor`) and bindings
 ### Pure pieces and checks
 
 The pure pieces (`math.ts`, `color.ts`, `geometry.ts`,
-`profile.ts`, `sweep.ts`, `gltf.ts`, `model-file.ts`, `splat-data.ts`)
-are Solid-free and
-GPU-free BY DESIGN so they can be checked headless and run under bun:
-`src/model-data.ts` re-exports exactly this set as the published
-`@solidrt/3d/model` entry (the bake tool and app bake scripts), and
+`profile.ts`, `sweep.ts`, `model-types.ts`, `gltf.ts`, `model-file.ts`,
+`splat-file.ts`, `splat-bake.ts`, `environment-file.ts`,
+`environment-bake.ts`) are Solid-free and GPU-free BY DESIGN so they can
+be checked headless and run under bun:
+`src/model-data.ts` re-exports the model set as the published
+`@solidrt/3d/model` entry (the conversion tool and an app's own
+conversion scripts), and
 `tests/model-data.test.ts` imports it under `sol test`, on the bare flux
 binary, so a gui or `sol:` import creeping into any of them fails there
 (a headless `flux:` import would not); keep them that way.
-`src/splat-data.ts` is its own published entry the same way
-(`@solidrt/3d/splat`, guarded by `tests/splat-data.test.ts`).
+`src/splat-data.ts` re-exports `splat-file.ts` and `splat-bake.ts` as its
+own published entry the same way (`@solidrt/3d/splat`, guarded by
+`tests/splat-data.test.ts`), and `src/environment-data.ts` re-exports
+`environment-bake.ts` and `environment-file.ts`
+(`@solidrt/3d/environment`, guarded by `tests/environment-data.test.ts`);
+each tool imports its entry.
+Each outside format has its parser in a module of its own, beside the
+runtime's container: `gltf.ts` beside `model-file.ts` (and
+`model-types.ts`), `splat-bake.ts` (the capture parsers and the bake)
+beside `splat-file.ts`, `environment-bake.ts` (the `.hdr` decoder and
+the convolution) beside `environment-file.ts`. No module of the runtime
+entry (`src/index.ts`) imports a parser module, so an app ships none
+whatever the bundler's tree shaking does
+(`tests/runtime-entry.test.tsx`; `tests/bundle-parsers.test.ts` checks
+that a model example's bundle, built by `sol bundle`, loads none of the
+three).
 The tests under `tests/` run with `bun run sol test packages/3d` from the
 repo root, or one file, or `--filter <text>` for the tests whose name
 contains it: the pure modules on the bare flux binary, and the files
@@ -241,7 +267,7 @@ through its debug commands, and `camera-components.test.tsx` drives
 | `Lod` | a Group whose direct children carrying `lodSize` (a prop every node component takes: the projected size below which that child hands over, see Level of detail in agents/large-worlds.md) are its levels, sorted by size, never by JSX position; plus `fade?` (the cross-fade band fraction, default 0); a child without `lodSize` is drawn always |
 | `InstancedLod` | as InstancedMesh minus `material`, plus `levels` (`[{ geometry, material, size }]` nearest first, fixed at creation; instanced materials as InstancedMesh's), `castShadow?` (every level); `<Instance>` children populate it as under `InstancedMesh`, each drawing the level its own projected size picks |
 | `Mesh` | `geometry`, `material`, transforms as Group, `params?` (per-mesh uniforms, merge semantics - no unset), `renderOrder?`, `castShadow?`, `layers?` (membership bitmask, default 1), `frustumCulled?` (default true; false for geometry a vertex stage moves beyond the node's box - a billboard, a fullscreen quad; see Culling in agents/large-worlds.md), `cullMargin?` (world units of slack around the box for bounded displacement), `occluder?` (`"geometry"`, `"bounds"` or a shape; what the mesh hides, see Culling in agents/large-worlds.md), pointer events (below), `ref?(mesh)` |
-| `Sprite` | as Mesh minus `geometry`: a camera-facing unit quad, `scale` is its world size, rotation is ignored; pair with a `sprite()` material |
+| `Sprite` | as Mesh minus `geometry`: a camera-facing unit quad, `scale` is its world size, rotation is ignored; pair with a `sprite()` material (its `anchorX`/`anchorY` place the quad by a point of it) |
 | `InstancedMesh` | as Mesh (an instanced `material`: a stock one with `instanced`/`instanceColors`, or a class declaring INSTANCE_MATRIX_ATTRIBUTES), plus `capacity?` (instance slots, default 64; the buffers double past it), `bounds?` (an optional cull box, never a hit: instances pick by themselves, and without it the mesh culls by their union), `instanceOrder?` (draw the records in key order, fixed at creation - see "Instance order" in agents/instancing.md), `label?`; a PARENT: `<Instance>` children populate it, `<Group>` children are squads; the record buffers are component-owned and freed on unmount, and `anchor?` (a SceneNode, fixed at creation: the ancestor the records are relative to, so `<Instance mesh>` children may sit anywhere under it - see createInstancedMesh) |
 | `Instance` | one instance of the enclosing `InstancedMesh`: transforms, `transition`, pointer events as Group, plus `style?` (the material's style record, one value per component - `[r, g, b, a]` under `instanceColors`), `ref?(instance)`; a parent too (a `<Mesh>` under an instance rides with it), and `mesh?` (the population, fixed at creation, when the instance is placed outside its `<InstancedMesh>` - inside that mesh's `anchor` subtree) |
 | `RecordMesh` | as Mesh, plus `records` (the per-instance records in the material's first instance layout, an ArrayBufferView; buffer capacity starts at the first value and grows on larger rewrites), `count?` (records drawn, default all), `bounds?` (local [minX..maxZ] over the population - without it the mesh never picks), `instanceOrder?` (draw the records in key order, fixed at creation - see "Instance order" in agents/instancing.md), `transfer?` (hand the records to the engine at creation, the write-once form - a later `records` value then throws; see "Instance order" in agents/instancing.md); the record buffers are component-owned and freed on unmount |

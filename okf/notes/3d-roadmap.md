@@ -78,8 +78,11 @@ what it delivered is documented in `packages/3d/AGENTS.md`, not here.
    Premultiplied settled by the pixel contract.
 7. [x] **Real models: a glTF subset loader.** Shipped 2026-08-26 as two
    layers, both in the package (the CLI gained only the generic `sol tool`
-   runner): the runtime primitive `parseGltf` + `createModel`, and the bake
+   runner): the primitive `parseGltf` + `createModel`, and the bake
    `sol tool 3d/model` writing the same parse as a `.sol3m` for `loadModel`.
+   Since the asset build stage the parse runs at build time only (the
+   stage runs the bake; `parseGltf` is on `@solidrt/3d/model`, not the
+   runtime entry).
    The bake exists because of a measurement, not a principle: 124 ms of
    interpreter time per 32k vertices against 40 ms for the whole baked load.
    Left, demand-gated, in [3d-model-loader](../backlog/3d-model-loader.md):

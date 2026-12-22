@@ -2,6 +2,7 @@
 title: The glTF parse leaves the runtime
 description: The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and parseSplat) and the models guide teaches a runtime parse for small models; once the asset build stage serves a named .glb as its baked .sol3m, the outside-format parsers stay in the build-time entries (@solidrt/3d/model, @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only, the examples name assets/model.glb, and fetched content is baked by its producer.
 created: 2026-12-21
+completed: 2026-12-22
 ---
 
 # The glTF parse leaves the runtime
@@ -80,9 +81,14 @@ app that wants to run it on the device.
 
 Sideways in this package: splats already follow the rule in their guide
 (`agents/splats.md` teaches `sol tool 3d/splat` and `loadSplat` only), but
-the runtime entry still exports the capture parser `parseSplat`
-(`src/index.ts:99`). Environments have no runtime parser (`decodeHdr` is
-in `environment-bake.ts`, reached by the tool only).
+the runtime entry exported the capture parser `parseSplat`, and its
+module graph held both other parsers: `src/index.ts` and `src/splat.ts`
+imported the splat container from `src/splat-data.ts`, which also holds
+the `.ply`/`.splat`/`.spz` readers, and `src/environment.ts` and
+`src/model.ts` imported `mipLevels`, `levelRoughness` and
+`decodeEnvironment` from `src/environment-bake.ts`, beside `decodeHdr`.
+Only tree shaking kept that code out, the property decision 4 rejects
+for glTF. Both are split the same way (decision 11).
 
 ## Decisions
 
@@ -149,8 +155,22 @@ in `environment-bake.ts`, reached by the tool only).
     format; a device-only source may import `@solidrt/3d/model` itself);
     rejected keeping the isolate recipe, because the runtime does not
     advertise that path.
+11. Chose to split the splat and environment modules as decision 4
+    splits glTF (the review's Scope finding): `src/splat-file.ts` (the
+    `.sol3s` container, its constants, types and reference decoders) and
+    `src/splat-bake.ts` (the capture parsers and the bake), re-exported
+    together by `src/splat-data.ts` as `@solidrt/3d/splat`, unchanged;
+    `src/environment-file.ts` (`ENV_ROUGH_FACE`, `mipLevels`,
+    `levelRoughness`, the `.sol3e` encode and decode) and
+    `src/environment-bake.ts` (`decodeHdr`, the cube table,
+    `panoramaToCube`, `prefilterCube`). The runtime modules import the
+    `-file` modules only. Rejected re-exporting the container names from
+    the bake modules (one place per name, as `gltf.ts`). The public
+    surface does not change.
 
 ## Decisions that need the maintainer
+
+Both approved as recommended (2026-12-22) and built.
 
 - **`loadGltf` is deleted, not moved (decision 1).** The item says it
   stays in `@solidrt/3d/model`. `packages/3d/src/model.ts:586` imports
@@ -360,16 +380,18 @@ loading a model).
   `loadModel` (format by content, not by name); raw `.glb` bytes under a
   path named `x.sol3m` reject with a message that holds the path and
   "converted before it reaches the runtime". The files are removed by a
-  guard. The implementer first checks that the test host lets an app
-  test write and read a private file; if not, the two cases run against
-  `decodeModel` and the loader's wrapper directly.
-- The module graph (decision 4), checked on a built bundle: the output
-  of `bun run sol bundle` for `packages/3d/examples/model.tsx` (the
-  code, which is all `sol bundle` writes) holds no `"parseGltf:"`
-  string (every parser error starts with it). The test sits beside the
-  stage item's flow tests (`packages/cli/tests/`); the implementer
-  first plants an import of
-  `gltf.ts` in `model.ts` to prove the check can fail.
+  guard. An app test writes and reads its private folder, so both cases
+  run through `loadModel`.
+- The module graph (decision 4), checked on a built bundle:
+  `packages/cli/tests/bundle-parsers.test.ts` runs `sol bundle --json`
+  for `packages/3d/examples/model.tsx` in `packages/3d`; its `inputs`
+  (every module the bundler loaded) hold no `src/gltf.ts`, and its code
+  holds no `"parseGltf:"` string (every parser error starts with it).
+  Planted faults that fail it: see Findings.
+- `packages/3d/tests/model-examples.test.tsx` (new, app test): the three
+  examples loaded whole get every part of the rover from
+  `assets/model.glb` through the stage of `sol test`, and the wireframe
+  example cycles its three modes with every part (Findings).
 - `packages/3d/tests/gltf.test.ts` and `splat-mesh.test.tsx` pass with
   the moved imports.
 - Commands: `bun run sol check` (every example and test typechecks; a
@@ -441,3 +463,91 @@ No GPU work: no entry of `okf/notes/gpu-driver-faults.md` applies.
    runs; the lane's Android run (this item's); bundle size before and
    after in the report. Move the item to `okf/done/`, regenerate the
    index.
+
+## Findings
+
+Recorded while building (2026-12-22).
+
+- **Where the stage as built differs from what this plan assumed.** The
+  stage wins, and this item follows it: `solidrt.assets` is `{ files:
+  [rules], maxConversions, maxBatches }`, not a bare list; only files
+  under `assets/` are converted, never an import (so the `*.glb`
+  declaration left `packages/cli/assets.d.ts`, and cli `agents/assets.md`
+  lists `.sol3m` where it listed `.glb`); `sol bundle` writes code only,
+  and the packed flows are `sol pack` (every form), `sol render` and `sol
+  test`; tools are found from the project's folder upward, as Node
+  resolves a package, so a run in `packages/3d` binds `3d/model` to
+  `assets/model.glb`; the stage item gave the 3d tools their
+  `.tool.json` and `--convert` form. The nine needs above hold as built.
+- **The 3d tests stage the package's assets.** `sol test packages/3d` now
+  has an `assets/` to stage: each app test's stage holds the converted
+  `assets/model.glb`, from the one project cache (`.solidrt-data/`,
+  ignored by git), so the first run converts it once.
+- **Every parser module is checked, not only glTF.** The bundle check
+  asserts, for each of `src/gltf.ts`, `src/splat-bake.ts` and
+  `src/environment-bake.ts`, that the module is not in `inputs` while its
+  runtime container (`model-file.ts`, `splat-file.ts`,
+  `environment-file.ts`) is, and that the code holds none of its error
+  prefixes (`parseGltf:`, `parseSplat:`, `decodeHdr:`). Planted faults
+  that fail it: `src/splat.ts` importing the container from
+  `splat-data.ts` again (names `splat-bake.ts`), and `src/model.ts` using
+  `decodeHdr` (names `environment-bake.ts`).
+- **The module graph is checked, not only the code.** The bundle check
+  (`packages/cli/tests/bundle-parsers.test.ts`) runs `sol bundle --json`
+  on `examples/model.tsx` in `packages/3d` and reads `inputs`, every
+  module the bundler loaded: no `src/gltf.ts` there, and no
+  `"parseGltf:"` in the code. Planted faults: a re-export of `parseGltf`
+  from `src/index.ts` (which tree shaking drops from the code) and a used
+  import in `src/model.ts` both fail it, naming `src/gltf.ts`; an unused
+  import does not, because TypeScript elides it and the bundler never
+  loads the module, so it is no edge of the graph.
+- **The failure messages.** `loadModel` rethrows a decode failure as
+  `loadModel: <path>: <decodeModel's message>` with the original as
+  `cause`. `decodeModel`'s bad-magic and too-short messages both say
+  "not a .sol3m model file" and what to do (one constant,
+  `SOURCE_MODEL_HINT`). The version mismatch says " - re-bake with sol
+  tool 3d/model", the shape `decodeSplat` and `decodeEnvironment` use:
+  with the stage a source under `assets/` converts again when its tool
+  changes (the prepared tool is in the cache key), so the message only
+  meets a `.sol3m` baked by hand. `decodeSplat`'s bad magic keeps its
+  text: `loadSplat` was never handed a capture by the examples or the
+  guide, and this item did not change the splat load.
+- **The examples, as built.** All three are a `Rover` component under
+  `<Loading>` with the shell above it, as `model-load.tsx` teaches, and
+  take the turn as a reactive value (`turn={t() / 3}`), not an accessor.
+  `wireframe.tsx` keeps its mode as an App signal (the space key and the
+  `wire` command write it) that an effect applies to the loaded parts.
+  It had a fault of its own, before this item and unrelated to the
+  load: the wheels are a population (one part, several placing nodes,
+  an InstancedMesh), and the one plain `unlit` line material it swapped
+  onto every part threw "the material declares no instanceBuffers" at
+  the first mode change. Each part now takes the instanced variant when
+  it has `instances`. `tests/model-examples.test.tsx` loads the three
+  examples whole, waits for every part's buffers, and cycles the
+  wireframe modes; it fails without the fix.
+- **The in-repo run.** From `packages/3d` a bare file path is refused
+  (the folder is a project), so `examples/README.md` gives `bun run sol
+  run examples/model.tsx --project`.
+- **Bundle size** (`sol bundle --stdout`, production, bytes; before is
+  the lane at b25b3664): `model.tsx` 534406 to 453185 (the parser and
+  the base64 of the model leave), `wireframe.tsx` 559278 to 479080,
+  `model-load.tsx` 452498 to 452948 (it never shipped the parser; the
+  longer messages and the decode wrapper add 450 bytes).
+
+### Consolidation (2026-12-22, the wave audit)
+
+The runtime-graph guard moved into the package it guards:
+`packages/3d/tests/bundle-parsers.test.ts` (it runs `sol bundle --json`
+of the checkout through `packages/cli/tests/run-harness.ts`), as 2d's
+guard is in `packages/2d/tests`. The environment side has a build-time
+entry of its own, `@solidrt/3d/environment` (`src/environment-data.ts`,
+`tests/environment-data.test.ts`), which the environment tool imports;
+`decodeHdr` caps the pixels a header claims before it allocates
+(`HDR_MAX_PIXELS`, the option `maxPixels`). The model tool bounds the
+model and each file it names by `maxBytes` (`--max-bytes`, 1 GiB by
+default) and all of them together by `maxTotalBytes`
+(`--max-total-bytes`, 2 GiB by default), and its messages name no
+source; a path decoded from the model is quoted with `cut` where a
+message prints it. The splat and environment tools read the source as
+bun gives it, without a copy: bun 1.4.5 reads a 3 GB file in one
+readFileSync, so the splat tool's 3 GiB default stays.

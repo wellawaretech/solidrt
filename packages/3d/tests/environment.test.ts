@@ -1,21 +1,13 @@
-// The environment bake's pure pieces (environment-bake.ts): the RGBE
-// decoder against a synthetic encoder, the cube direction table and its
-// inverse, the panorama-to-cube and GGX prefilter on maps whose answer is
-// known, and the .sol3e round trip. `sol test packages/3d`.
+// The environment bake's pure pieces (environment-bake.ts and its
+// container, environment-file.ts): the RGBE decoder against a synthetic
+// encoder, the cube direction table and its inverse, the panorama-to-cube
+// and GGX prefilter on maps whose answer is known, and the .sol3e round
+// trip. `sol test packages/3d`.
 import { expect, test } from "flux:test"
-import {
-  cubeDirection,
-  cubeLookup,
-  decodeEnvironment,
-  decodeHdr,
-  encodeEnvironment,
-  ENV_ROUGH_FACE,
-  levelRoughness,
-  mipLevels,
-  panoramaToCube,
-  prefilterCube,
-} from "../src/environment-bake.ts"
-import type { CubeFaces, Panorama } from "../src/environment-bake.ts"
+import { cubeDirection, cubeLookup, decodeHdr, HDR_MAX_PIXELS, panoramaToCube, prefilterCube } from "../src/environment-bake.ts"
+import type { Panorama } from "../src/environment-bake.ts"
+import { decodeEnvironment, encodeEnvironment, ENV_ROUGH_FACE, levelRoughness, mipLevels } from "../src/environment-file.ts"
+import type { CubeFaces } from "../src/environment-file.ts"
 
 // A float to RGBE (shared exponent, Ward's rule: the largest channel's
 // mantissa in 128..255 at the exponent frexp gives it).
@@ -109,6 +101,18 @@ test("decodeHdr: rejects a non-hdr file, another orientation and a truncated one
   let text = new TextDecoder().decode(bytes).replace("-Y 16 +X 32", "+Y 16 +X 32")
   expect(() => decodeHdr(new TextEncoder().encode(text))).toThrow("orientation")
   expect(() => decodeHdr(bytes.slice(0, bytes.length - 10))).toThrow("truncated")
+})
+
+test("decodeHdr: a header that claims more pixels than the bound fails before it allocates them", () => {
+  // A few bytes that claim 2^31 by 2^31 pixels: without the bound, the
+  // allocation is what fails (or a gigabyte succeeds).
+  let huge = new TextEncoder().encode("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2147483648 +X 2147483648\n")
+  expect(() => decodeHdr(huge)).toThrow(`over the limit of ${HDR_MAX_PIXELS} pixels`)
+  // The option lowers it: the 16 x 32 fixture is 512 pixels.
+  let bytes = encodeHdr(constant(1), false)
+  expect(() => decodeHdr(bytes, { maxPixels: 511 })).toThrow("decodeHdr: the panorama is 32x16, over the limit of 511 pixels")
+  expect(decodeHdr(bytes, { maxPixels: 512 }).width).toBe(32)
+  expect(() => decodeHdr(bytes, { maxPixels: 0 })).toThrow("maxPixels must be a positive integer")
 })
 
 test("cube table: cubeLookup inverts cubeDirection on every texel of every face", () => {

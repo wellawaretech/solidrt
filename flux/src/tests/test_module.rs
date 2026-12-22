@@ -265,7 +265,8 @@ fn a_failed_load_is_reported_at_once_whatever_the_file_left_running() {
 fn the_module_refuses_to_load_without_a_host() {
   let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
   let sink = lines.clone();
-  let engine = FluxEngine::builder().logger(move |_, msg| sink.lock().expect("log lock").push(msg.to_string())).build();
+  let engine =
+    FluxEngine::builder().logger(move |_, _, msg| sink.lock().expect("log lock").push(msg.to_string())).build();
   tokio::runtime::Builder::new_current_thread()
     .enable_all()
     .build()

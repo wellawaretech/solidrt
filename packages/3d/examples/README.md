@@ -1,7 +1,14 @@
 # @solidrt/3d examples
 
 One concept per file; run with `bun run sol run <file>` from an app that
-depends on `@solidrt/3d` (or in-repo from the package directory).
+depends on `@solidrt/3d` (or in-repo from the package directory, as the
+package's project: `bun run sol run examples/model.tsx --project`, so the
+examples that read `assets/` get the package's assets through the asset
+build stage).
+`model.tsx`, `model-load.tsx` and `wireframe.tsx` read `assets/model.glb`
+of the running project: in an app, copy
+`node_modules/@solidrt/3d/assets/model.glb` to the app's `assets/` first,
+and the asset build stage converts it to a `.sol3m`.
 
 - `scene-basic.tsx` - the whole v1 surface: a `<Scene>` composited as a
   texture leaf, `<PerspectiveCamera>`, a ground plane, a spinning
@@ -213,12 +220,14 @@ depends on `@solidrt/3d` (or in-repo from the package directory).
   stay clear), then off; two suns show the material opt-out (`unlit({
   fog: false })` stays bright, its twin fogs). The `fog` debug command
   sets the mode and its knobs and `pan` parks the camera.
-- `model.tsx` - a model from a file: `model.glb` (a small rover with
-  nested node transforms, a mirrored node, a textured material, a
-  transparent dome and a mesh without normals) parsed with `parseGltf`
-  from a binary import and built by `createModel` into a Group of named
-  parts; clicking a part hides it, clicking the body restores all.
-- `wireframe.tsx` - the rover drawn solid, as a wireframe or as its
+- `model.tsx` - a model from a file: `assets/model.glb` (a small rover
+  with nested node transforms, a mirrored node, a textured material, a
+  transparent dome and a mesh without normals) loaded with `loadModel`
+  through the asset build stage, which serves it as its baked `.sol3m`,
+  into a Group of named parts; clicking a part hides it, clicking the
+  body restores all.
+- `wireframe.tsx` - the rover (`assets/model.glb`, loaded through the
+  asset build stage) drawn solid, as a wireframe or as its
   feature edges: `wireframeGeometry`/`edgesGeometry` build "lines"
   geometry over each part's own vertices (one shared vertex upload, a
   second index buffer) and `setGeometry`/`setMaterial` swap it onto the
@@ -235,10 +244,10 @@ depends on `@solidrt/3d` (or in-repo from the package directory).
   `updateVertices`). `normalsHelper` lines on every mesh, the sphere's
   refreshed in place each frame; space or the `helpers` debug command
   (`{ on?: boolean }`) toggles them.
-- `model-load.tsx` - the same rover loaded ASYNC with `loadModel` from
-  `assets/` under a `<Loading>` boundary: the async read lives in a memo,
-  a second memo derives the scene JSX after that read, and the shell
-  stays above the boundary - the two rules that avoid
-  PENDING_ASYNC_UNTRACKED_READ and the suspend-retry element leak. Needs
-  the asset baked into the running app:
-  `bun run sol tool 3d/model examples/model.glb -o assets/model.sol3m`.
+- `model-load.tsx` - the async shape the model examples share: the
+  rover loaded with `loadModel("assets/model.glb")` (the asset build
+  stage serves its baked `.sol3m`; no manual bake) under a `<Loading>`
+  boundary: the async read lives in a memo, a second memo derives the
+  scene JSX after that read, and the shell stays above the boundary -
+  the two rules that avoid PENDING_ASYNC_UNTRACKED_READ and the
+  suspend-retry element leak.

@@ -5,7 +5,7 @@ use std::future::Future;
 
 use super::{dir, file};
 use crate::plugins::js_error::JsResult;
-use crate::plugins::marshal::{string_opt, with_in_flight, JsArray, OptArg};
+use crate::plugins::marshal::{bool_opt, string_opt, with_in_flight, JsArray, OptArg};
 use forge::fs;
 
 // `realpath(path)`: the canonical absolute path, resolved by the OS. A plain
@@ -23,6 +23,21 @@ fn rename<'js>(
   to: String,
 ) -> rquickjs::Result<Promised<impl Future<Output = JsResult<()>>>> {
   Ok(with_in_flight(&ctx, "fs", async move { fs::rename(&from, &to).await }))
+}
+
+// `rm(path, { recursive?, force? })`: Node's fs.rm. The options are read
+// here; what is removed, and when it is an error, is forge::fs::rm's.
+fn rm<'js>(
+  ctx: Ctx<'js>,
+  path: String,
+  opts: OptArg<Object<'js>>,
+) -> rquickjs::Result<Promised<impl Future<Output = JsResult<()>>>> {
+  let mut options = fs::RmOptions::default();
+  if let Some(o) = &opts.0 {
+    options.recursive = bool_opt(&ctx, o, "recursive", "rm")?.unwrap_or(false);
+    options.force = bool_opt(&ctx, o, "force", "rm")?.unwrap_or(false);
+  }
+  Ok(with_in_flight(&ctx, "fs", async move { fs::rm(&path, options).await }))
 }
 
 // `glob(pattern, { cwd? })`: the files a glob pattern matches. A malformed
@@ -49,6 +64,7 @@ impl ModuleDef for FsModule {
     decl.declare("dir")?;
     decl.declare("realpath")?;
     decl.declare("rename")?;
+    decl.declare("rm")?;
     decl.declare("glob")?;
     Ok(())
   }
@@ -59,6 +75,7 @@ impl ModuleDef for FsModule {
     exports.export("dir", dir::dir_fn(ctx)?)?;
     exports.export("realpath", Function::new(ctx.clone(), realpath)?)?;
     exports.export("rename", Function::new(ctx.clone(), rename)?)?;
+    exports.export("rm", Function::new(ctx.clone(), rm)?)?;
     exports.export("glob", Function::new(ctx.clone(), glob)?)?;
     Ok(())
   }

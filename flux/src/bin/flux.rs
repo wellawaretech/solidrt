@@ -6,13 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use flux::{FluxEngine, FluxEngineBuilder, LogLevel, ModuleCode, ProcessArgs, ProcessExit};
+use flux::{FluxEngine, FluxEngineBuilder, ModuleCode, ProcessArgs, ProcessExit};
 
-// Through forge::tty so a line breaks correctly while the terminal is in raw
-// mode (flux:tty setRawMode), where a bare "\n" would not return the carriage.
-fn log_fn(_level: LogLevel, msg: &str) {
-  forge::tty::write_line(msg);
-}
+#[path = "common/terminal_log.rs"]
+mod terminal_log;
+use terminal_log::terminal_log;
 
 // The builder of one engine. `exit` is whether the program may end the
 // process (`exit()` from flux:process): a plain run is the process, so yes;
@@ -24,7 +22,7 @@ fn log_fn(_level: LogLevel, msg: &str) {
 // plain run; `None` for a test run, which resolves through the assets mount
 // (`--assets`) as the runtime does, since its cwd is the sandbox.
 fn engine_builder(base: Option<&Path>, argv: &[String], exit: bool) -> FluxEngineBuilder {
-  let builder = FluxEngine::builder().logger(log_fn).userdata(ProcessArgs(argv.to_vec()));
+  let builder = FluxEngine::builder().logger(terminal_log).userdata(ProcessArgs(argv.to_vec()));
   let builder = match base {
     None => builder.isolate_resolver(flux::resolve_isolate_from_assets),
     Some(base) => {
@@ -81,7 +79,7 @@ async fn run() {
   // gone: put it back on every way out, the panic path included.
   let default_panic = std::panic::take_hook();
   std::panic::set_hook(Box::new(move |info| {
-    forge::tty::restore();
+    ore::tty::restore();
     default_panic(info);
   }));
   forge::process::report_crashes();
@@ -147,10 +145,9 @@ async fn run() {
       }
       engine_builder(None, &argv, false)
     };
-    let passed = flux::test::run_file(ModuleCode::Source(source), options, builder, |record| {
-      forge::tty::write_line(&record.line())
-    })
-    .await;
+    let passed =
+      flux::test::run_file(ModuleCode::Source(source), options, builder, |record| ore::tty::write_line(&record.line()))
+        .await;
     std::process::exit(if passed { 0 } else { 1 });
   }
 
@@ -162,7 +159,7 @@ async fn run() {
   let engine =
     engine_builder(Some(&base), &argv, true).on_uncaught(move |_| mark_failed.store(true, Ordering::Relaxed)).build();
   engine.eval_source(&source).await;
-  forge::tty::restore();
+  ore::tty::restore();
   if failed.load(Ordering::Relaxed) {
     std::process::exit(1);
   }

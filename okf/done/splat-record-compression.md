@@ -140,7 +140,7 @@ which cost 12x in position precision).
   bake half is a k-means to engineer, with its own quality judgement, so
   it follows phase 1 rather than holding it.
 - Entropy coding of the download belongs to the asset build stage
-  (okf/backlog/asset-build-stage.md), not the format: an interleaved
+  (okf/done/asset-build-stage.md), not the format: an interleaved
   texel block uploads verbatim, which is the zero-parse load.
 - Per-chunk frustum culling in the sort is possible on the chunk table
   later; it needs a frustum feed, not the direction feed, so it is

@@ -44,6 +44,8 @@ Contents:
   - [Groups](#groups)
   - [Visibility](#visibility)
   - [Flips](#flips)
+  - [Anchors and trims](#anchors-and-trims)
+  - [Bringing a sprite pack in](#bringing-a-sprite-pack-in)
   - [Mutations batch to the frame](#mutations-batch-to-the-frame)
   - [Layer space](#layer-space)
   - [The camera](#the-camera)
@@ -140,7 +142,8 @@ material's; two materials are two layers): slot 0 is the POSE buffer
 Pose2D record sink; one coalesced buffer write per flush however many
 nodes moved), slot 1 the SPRITE record `[u0, v0, u1, v1, tint rgba,
 renderOrder, minScreenPx, maxScreenPx, atlas, outline rgb,
-outlineWidth]` (`SPRITE_FLOATS`, 16), JS-owned through the sprite verbs
+outlineWidth, box]` (`SPRITE_FLOATS`, 20; the box is the anchor, the
+trim and the flips composed, see Anchors and trims), JS-owned through the sprite verbs
 and published through the zero-copy write lease, and after them the
 material's STYLE streams, one per instance buffer it declares (app-owned
 per-sprite data, agents/materials.md). NEVER write the pose buffer from JS -
@@ -186,8 +189,10 @@ the widest floor's reach of it (`floorReach` in pick.ts over the
 clamped sprites, recomputed on the next pick after one leaves or
 shrinks; the box overlap is a SURFACE contact in the core, so a box
 inside a big column finds nothing, which is why the ray stays in the
-union), and each is tested exactly against its drawn rect from the
-node's world matrix (`screenSizeScale` + `pointInSprite`). The pointer
+union), and each is tested exactly against its drawn box from the
+node's world matrix (`screenSizeScale` + `pointInPlacedBox`: the box
+about the anchor, scaled about it, through the matrix's inverse, so a
+mirroring group holds). The pointer
 walk and `view.pick(x, y)` pass the view camera's zoom; a bare
 `layer.pick(x, y)` is the unzoomed world. `pickRect`, overlap, sweep and
 the mover stay world-space body queries and never see a clamp. The
@@ -270,11 +275,134 @@ zeroing w or h).
 ### Flips
 
 `flipX`/`flipY` mirror on the UV SIDE: the style/record write swaps
-u0/u1 (v0/v1), so w/h stay the drawn size, a scale transition never sees
-a flip, and picking is unchanged (the vertex stage still carries no
-flip). The flags live on the Sprite and re-apply to every later frame
-write; `getSprite` returns the frame un-mirrored plus the flags. Raw
-`records` writers swap u0/u1 themselves.
+u0/u1 (v0/v1), so w/h stay the drawn size and a scale transition never
+sees a flip. They mirror about the sprite's ANCHOR (Anchors and trims):
+for a centered sprite (the default) nothing but the picture moves and
+picking is unchanged; for an off-center anchor the box mirrors about the
+anchor too, as a negative scale would, and picking follows it. The flags
+live on the Sprite and re-apply to every later frame write; `getSprite`
+returns the frame un-mirrored plus the flags. A raw `records` writer on
+a record layer, or on a node layer for a centered, untrimmed sprite,
+swaps u0/u1 itself. For an off-center or trimmed node layer sprite that
+is not enough - its box must mirror about the anchor too, in the
+record's box field the handle keeps a mirror of - so flip it through
+setSprite.
+
+### Anchors and trims
+
+A node layer sprite sits on its `x`/`y` by its ANCHOR, a point of its
+box as a fraction from the box's left and top edge: `anchorX`/
+`anchorY` in the setSprite bag (`number | null`, any finite number, a
+point outside the box included), else its frame's (`Frame.anchorX`/
+`anchorY`, from a frame table), else the center (0.5). `null` hands an
+own anchor back to the frame, so a flipbook of frames with anchors
+moves the anchor with the frame; `undefined` keeps it, as every key
+does. The frames `grid`, `namedFrames` and `fullFrame` return are
+FROZEN (their trims too) and checked once at the slice, so a write of
+one skips the field checks; an edit of one throws a TypeError. Derive a
+frame with a spread, `{ ...frame, anchorX: 0.5, anchorY: 1 }`: a write
+checks a derived frame, or one the app builds itself, field by field
+and reads it by value when it runs, so such a frame changed in place
+draws the change at its next write. Rotation, the flips and the screen-size clamp all turn and scale
+about it, and picking, `pickRect`, the queries, `moveAndSlide` and view
+culling all use the anchored box (the node's index box; under a
+`maxScreenPx` ceiling, which shrinks the drawn box toward the anchor, the
+hull of the box and the anchor point, the same box unless the anchor is
+outside it), `orderBy: "y"`
+keys on the anchor point (feet anchored at the bottom sort by the
+feet). PixiJS's `anchor` with its texture's `defaultAnchor`, Phaser's
+`setOrigin`; the y fraction counts from the top in core, 2d and 3d
+alike.
+
+A frame a sheet packer cropped carries a TRIM (`Frame.trim`, fractions
+of its untrimmed box): the UV rect is the crop and the sprite's `w`/`h`
+size the untrimmed box, where the crop draws at its place - Pixi's
+`trim` with `orig`, TexturePacker's `spriteSourceSize`. A trimmed
+animation keeps one box, one hit box and steady pixels from frame to
+frame; `frameSize(frame, atlas)` is the untrimmed size in atlas
+pixels. Both come from the frame table `namedFrames(atlas, table)`
+takes: `{ name: { x, y, w, h, anchorX?, anchorY?, trim?: { x, y, w, h }
+} }` (`FrameEntry`/`FrameTable`, plain JSON - what a packer's map
+converts to; `extrudeRects` takes and returns the same table, the
+anchors and trims kept). The node layer composes anchor, trim and flips
+into the record's box field (`iBox`), which the vertex stage reads
+through `spritePlace` (agents/materials.md). Record and tile layers have
+neither: `anchorX`/`anchorY` throw on a record layer, and a trimmed
+frame throws at the write on a record layer and a tile layer, naming
+the node layer. Core's `d-texture` draws only the rect it is given; its
+own `anchorX`/`anchorY` and the crop formula are core's
+docs/detached.md.
+
+### Bringing a sprite pack in
+
+A sprite pack ships its sheet with a packer's MAP: TexturePacker JSON
+(hash or array form, or the one sheet of the Phaser 3 form; Aseprite
+writes the same) or Starling/Sparrow XML (the tool reads XML with bun's
+own parser, `Bun.XML`: an XML map needs bun 1.4 or later, a JSON map any
+bun). The map's text is UTF-8, or
+UTF-16 by its byte order mark; an XML map is read in the encoding its
+declaration names (UTF-8, US-ASCII, UTF-16 or ISO-8859-1), any other is
+an error, and so are bytes the encoding does not allow. A Starling map
+holds only frames: every element in `<TextureAtlas>` is a `<SubTexture>`,
+spelled so, with no element inside it; any other element (nested,
+prefixed, another case, another name) or text is an error, not a frame
+the table drops. Comments and processing instructions are skipped. Every
+number is finite (`1e999` is an error), `rotated` is `true` or `false`
+(any case; `"1"` is an error), and the paired attributes
+(`frameX`/`frameY`, `frameWidth`/`frameHeight`, `pivotX`/`pivotY`) come
+both or neither. Spacing around a value is space, tab, CR or LF only
+(a no-break space is an error). A name the tool does not know (an
+attribute of a frame or of `<TextureAtlas>`, a field of a JSON frame,
+of the root or of `meta`) is named in its report; a known name in
+another case or with a namespace prefix (`Rotated`, `PivotX`,
+`s:rotated`) is an error that names both. A message quotes a name or
+value cut and with its control characters escaped, on one line.
+The runtime reads no packer format: `sol tool 2d/atlas` converts the map
+at build time into the frame table above, each pivot as the frame's
+`anchorX`/`anchorY` and each crop as its `trim`.
+
+1. Export the sheet without rotation and one sheet per map: a rotated
+   frame and a multipack (a `textures` list of more than one sheet, or
+   `related_multi_packs`) are errors that name what to change. A map
+   with no frames is an error too.
+2. Put the map under `assets/` beside its sheet
+   (`assets/sprites/hero.xml`, `assets/sprites/hero.png`) and bind it
+   to the tool with a rule in package.json:
+   `"solidrt": { "assets": { "files": [{ "match":
+   "assets/sprites/*.xml", "tool": "2d/atlas" }] } }`. An `.xml` or `.json` has no tool of its own; only a
+   rule binds one. The dev server and the build convert the map and
+   serve the table under the map's own path (the asset rules are in
+   @solidrt/cli's agents/assets.md).
+3. Read it as JSON and name the frames:
+   `namedFrames(atlas, await file("assets/sprites/hero.xml").json())`.
+
+The hand-run form is the same conversion without the rule:
+`bun run sol tool 2d/atlas hero.xml -o assets/sprites/hero.frames.json`
+(default output `<map name>.frames.json` in the current folder), and the
+app reads that file. `--spread-pivots` (the rule's option
+`"spreadPivots": true`) is Starling's rule for an Adobe Animate export,
+which writes the pivot on the first frame of a numbered run
+(`walk0001`) only: it copies that pivot to the run's frames that state
+none. It is off by default, and the tool prints a hint when a map has
+the pattern. It applies to XML maps only: on a JSON map it changes
+nothing, and the report says so. `--max-bytes` (`"maxBytes"`) bounds
+the map, 16 MiB by default: a positive integer, in decimal digits on
+the command line. Names stay as written (`hero.png` stays `hero.png`), in the
+map's order, except that names that read as integers (`7`, not `07`)
+come first in ascending order: a JS object's key order, in the file and
+in namedFrames' result. A name twice is an error in the array form and
+in XML; in the hash form JSON.parse keeps the last of two equal keys, so
+the tool cannot see it. What the table has no place for
+(animations, durations, frame tags, slices, 9-slice borders, polygon
+meshes, a `meta.scale` other than 1, the names the tool does not know)
+is left out and named in the tool's report. A table read from JSON types its names as `string`:
+every name compiles, a typo included (see namedFrames).
+
+Maps that arrive at runtime: the producer converts them, never the app.
+A content server runs the tool, or imports the build-time entry
+`@solidrt/2d/atlas-map` (`texturePackerFrames(parsedJson)`,
+`starlingFrames(rootAttributes, subTextureAttributes)`, parsed input in,
+the table and the report's counts out) and serves the table.
 
 ### Mutations batch to the frame
 
@@ -343,7 +471,14 @@ dispatch.ts, oversample-math.ts, tiles-math.ts (the
 tile grid's chunk and slot math, tests/tiles.test.ts) and text-layout.ts
 (glyph placement over prepared units, tests/text-layout.test.ts) are pure
 (no GPU imports) BY DESIGN so they can be checked headless; keep them
-that way.
+that way. atlas-map.ts (the packer maps to the frame table) is pure the
+same way and more: it is the build-time entry `@solidrt/2d/atlas-map`,
+which no runtime entry imports and which imports nothing but types,
+map-text.ts (what counts as spacing in a map; shared with the tool,
+build-time only, exported from no entry) and @solidrt/core/convert (how
+a message quotes the map's values, cut);
+`sol tool 2d/atlas` (tools/atlas.ts, the package's one tool) runs it
+under bun, and tests/atlas-map.test.ts loads it on the bare flux binary.
 
 ## Components
 
@@ -352,7 +487,7 @@ that way.
 | Component | Props |
 |---|---|
 | `SpriteLayer` | atlases (Atlas[], the sheets bound as one draw; mount-fixed) or layer (an existing createSpriteLayer handle to adopt: the component shows and populates it, keeps only the view and the leaf as its own and leaves the layer's lifetime to its maker, so `<Sprite>`/`<Text2d>` sit over an imperative layer; the creation props atlases/capacity/material/orderBy/cull then throw), capacity?, material? (the layer's material, `unlit()` default, `unlit({ blend: "add" })` for glows; mount-fixed), cull? (view culling, on by default; { cellSize } sets the cell edge, false turns it off; mount-fixed; View culling in agents/views.md), params? (layer.setParams as a prop, over the material's own; live, merge semantics), tint? ([r,g,b,a] 0..1, over the whole layer in every view), orderBy?, stagger? (ms, the layer root's enter/exit spacing), label?, ref?(layer) - the layer; plus its OWN VIEW, unless `output={false}`: width?, height? (view pixels - both, or neither = FILL: the leaf lays out at 100% of its sized parent and the view follows its box, so view pixels are the leaf's own coordinates; mount-fixed, matching `<Scene>` in @solidrt/3d), clearColor?, camera?, oversample?, oversampleStep? (the auto pick's rounding, default 1/8; 1 for pixel art), maxOversample?, maxPixels? (a cap on the view target's texel count under the auto pick, the budget form of maxOversample: one cost on every display; it can only lower the window's own device pixel count, which always bounds the pick; the same name on `<TileLayer>` and the 3d `<Scene>`), viewRef?(view), output? (a function `(texture, leaf)` composes the leaf from the texture id: `ref={leaf.ref}` makes a fill view follow your leaf, `{...leaf.handlers}` routes sprite events through it scaled to its layout, `leaf.size()` (the target's texels, view pixels times oversample) and `leaf.deviceSize()` are reactive reads a post chain sizes from, applied before the paint - the same contract as the 3d `<Scene>`'s; `events` then throws; `false` = no own view, the layer shows only through `<View2d>` children and the view props throw), events?, pointer? (a createPointerFeed fed from the view's root, what a map over this view binds; `useSpriteLayer().pointer` inside), onPointer{Down,Move,Up}?, onWheel?, onTap? (the view's root: `event.sprite` is the hit sprite or null over empty space) |
-| `Sprite` | x, y (center; local to the enclosing `<Group>`), w, h, frame?, rotation? (radians, clockwise), tint? ([r,g,b,a] 0..1), minScreenPx?, maxScreenPx? (the screen-size clamp on the smaller axis, view pixels; 0 = off; equal = constant size), style? (the sprite's style record under the layer's material, one value per component of its first instance buffer; live), visible?, transition?, onPointer{Down,Move,Up,Enter,Leave}?, onWheel?, onTap?, ref? |
+| `Sprite` | x, y (the anchor point, the center by default; local to the enclosing `<Group>`), w, h (the untrimmed box), frame?, anchorX?, anchorY? (the anchor, fractions of the box; null follows the frame's; node layer only), flipX?, flipY?, rotation? (radians, clockwise, about the anchor), tint? ([r,g,b,a] 0..1), minScreenPx?, maxScreenPx? (the screen-size clamp on the smaller axis, view pixels; 0 = off; equal = constant size), style? (the sprite's style record under the layer's material, one value per component of its first instance buffer; live), visible?, transition?, onPointer{Down,Move,Up,Enter,Leave}?, onWheel?, onTap?, ref? |
 | `Group` | x?, y?, rotation?, scale? (uniform, scales the subtree), visible? (the whole subtree), transition?, onPointer{Down,Move,Up}?, onWheel?, onTap? (bubbled from hit child sprites), ref? |
 | `Camera2d` | createCamera2d's options (world?, min/maxZoom?, pivot?, follow?, offset?, panSpeed?, zoomSpeed?, rollSpeed?, damping?, inertia?, x?, y?, zoom?, rotation?), input? (the input map driving its `pan`/`zoom`/`roll` axes; live), actions? (action names per axis when the map's differ), ref? - a `<SpriteLayer>` child driving the nearest view's camera (the `<SpriteLayer>`'s own, or inside a `<View2d>` that view; its `size()` the viewport) from the map, nothing else; read at mount; throws under `output={false}` outside a `<View2d>` |
 | `View2d` | a `<SpriteLayer>` child: one more view of the layer from a camera of its own (layer.createView as a component): width?, height? (view pixels, live - both, or neither = FILL exactly as SpriteLayer's own view: the leaf fills its sized parent and the view sizes to that box), camera? (partial CameraUpdate on the view's camera, live; the same state a `<Camera2d>` child writes), oversample?, oversampleStep?, maxOversample?, maxPixels? (the auto-pick, as SpriteLayer's), clearColor?, label? (createView's, fixed), ref?(view), output?(texture, leaf) (as SpriteLayer's; else a built-in `<texture>` leaf at the view size carrying the view's handlers), events?, pointer? (this view's feed, fed from its root), onPointer{Down,Move,Up}?, onWheel?, onTap? (the view's root: `event.sprite` null over empty space); a `<Camera2d>` child drives the VIEW from its map (inside, `useSpriteLayer()` reports the view as `viewport` and the feed as `pointer`); `<Sprite>`/`<Group>` children mount to the layer as outside |
@@ -487,9 +622,9 @@ hover, wheel and tap rules headless.
   `mipmap` atlas is different: its mip texels average across cell edges
   BEFORE sampling, and no UV-side trick undoes that. Extrude the sheet
   before `createAtlas` - `extrudeGrid(image, cols, rows, gutter)` for a
-  uniform sheet, `extrudeRects(image, rects, gutter)` for a hand-packed
+  uniform sheet, `extrudeRects(image, table, gutter)` for a hand-packed
   one: every cell is copied into a gutter of its own replicated edge
-  pixels, the result slices with the returned `options`/`rects`, and mip
+  pixels, the result slices with the returned `options`/`table`, and mip
   levels 0 through log2(gutter) sample clean (TexturePacker's "Extrude",
   Unity's "Extrude Edges"). The rules: `gutter` a power of two and every
   cell size a multiple of it, so cell edges land on mip texel edges (the

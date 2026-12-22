@@ -3,7 +3,8 @@
 // per-engine source (plugins/js_source.rs), built once per context by
 // console.rs over its deps: inspect, the value printer (inspect.js); emit,
 // the one native sink, `emit(level, text)` with the level "log", "debug",
-// "warn" or "error", which indents the text by the open groups; groups,
+// "warn" or "error", or "trace" (a trace: at "log", of the trace kind, which
+// a host may print apart), which indents the text by the open groups; groups,
 // `open()`, `close()` and `clear()` of those groups; counters, the counts
 // and timers by label (`count`, `countReset`, `time`, `timeElapsed`,
 // `timeEnd`, the elapsed ms or undefined), on the time origin's clock;
@@ -213,7 +214,7 @@ export default ({ inspect, emit, groups, counters, table: box, headers }) => {
         .split("\n")
         .filter((line) => line.trim() !== "" && !line.includes("flux:console"))
       let head = data.length === 0 ? "Trace" : `Trace: ${format(data)}`
-      print("log", [head, ...frames].join("\n"))
+      print("trace", [head, ...frames].join("\n"))
     },
     assert(condition, ...data) {
       if (condition) return

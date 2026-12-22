@@ -1,0 +1,1 @@
+{ "convert": 1, "writes": "sol3m", "sources": ["**/*.glb", "**/*.gltf"], "settings": ["textures"] }

@@ -3,15 +3,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use flux::{FluxEngine, LogLevel, ProcessArgs, ProcessExit};
+use flux::{FluxEngine, ProcessArgs, ProcessExit};
 
 const MAGIC: &[u8; 8] = b"FLUXRT\x88\x44";
 
-// Through forge::tty so a line breaks correctly while the terminal is in raw
-// mode (flux:tty setRawMode), where a bare "\n" would not return the carriage.
-fn log_fn(_level: LogLevel, msg: &str) {
-  forge::tty::write_line(msg);
-}
+#[path = "common/terminal_log.rs"]
+mod terminal_log;
+use terminal_log::terminal_log;
 
 // The engine runs on a thread of its own, its native stack sized for the
 // engine's JS call-stack limit (the default one): the main thread's stack is
@@ -66,7 +64,7 @@ async fn run() {
   let failed = Arc::new(AtomicBool::new(false));
   let mark_failed = failed.clone();
   let engine = FluxEngine::builder()
-    .logger(log_fn)
+    .logger(terminal_log)
     .userdata(ProcessArgs(argv))
     .userdata(ProcessExit)
     .on_uncaught(move |_| mark_failed.store(true, Ordering::Relaxed))

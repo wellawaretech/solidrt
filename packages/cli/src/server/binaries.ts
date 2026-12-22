@@ -13,6 +13,7 @@
 import { file } from "flux:fs"
 import { join } from "flux:path"
 import { arch, env, platform } from "flux:process"
+import { NO_SOL_COMMAND, solCommandOf } from "../lib/sol-command"
 import { fail } from "./args"
 import type { ProjectRuntime } from "./mode"
 import { missingRuntimeBinary, noRuntimeDeclared, stockRuntimeNotice } from "./runtime-messages"
@@ -69,9 +70,8 @@ export async function requireBinary(
   )
 }
 
-/** The sol command prefix, `[bun, <cli>/bin/sol]`, for the bun-side commands. */
+/** The sol command prefix, `[bun, <cli>/bin/sol]`, for the bun-side commands
+ * (lib/sol-command.ts), or a failed launch. */
 export function solCommand(): string[] {
-  let cli = env.SOLIDRT_CLI ?? (env.SOLIDRT_HOME ? join(env.SOLIDRT_HOME, "packages", "cli") : undefined)
-  if (!cli) fail("Could not find sol: set SOLIDRT_CLI to the @solidrt/cli package root, or SOLIDRT_HOME to a SolidRT checkout.")
-  return [env.SOLIDRT_BUN ?? "bun", join(cli, "bin", "sol")]
+  return solCommandOf(env, join) ?? fail(NO_SOL_COMMAND)
 }

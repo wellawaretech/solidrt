@@ -47,6 +47,8 @@ The server monitors each file that it used to build the running bundle:
 - The `assets/` folder.
 
 When you save one of these files, all connected windows load the app again.
+A file in `assets/` that has a conversion converts first.
+[Assets](/guides/assets/) tells what the app receives meanwhile.
 A file that the app does not import does not cause a reload.
 
 A reload starts the app again. Thus, the count in the example above goes

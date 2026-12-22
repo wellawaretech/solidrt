@@ -60,7 +60,7 @@
 import * as spatial from "flux:spatial"
 import type { MaskId, NodeId, PlayerId, RigId } from "flux:spatial"
 import { on } from "sol:events"
-import type { ModelChannel, ModelClip, ModelMarker } from "./gltf.ts"
+import type { ModelChannel, ModelClip, ModelMarker } from "./model-types.ts"
 import { channelElements, sampleChannel } from "./clip.ts"
 import type { Vec3 } from "./math.ts"
 import type { Mesh } from "./mesh.ts"

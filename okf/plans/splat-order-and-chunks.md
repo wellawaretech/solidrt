@@ -76,7 +76,7 @@ Rejected on the way:
 
 ## Design
 
-### Format, version 4 (`splat-data.ts`)
+### Format, version 4 (`splat-file.ts`, baked by `splat-bake.ts`)
 
 - **Runs.** `kdOrder` splits at the median of the longest axis while a
   node holds more than SPLAT_CHUNK_MAX (256) records, and goes on

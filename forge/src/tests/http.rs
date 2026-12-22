@@ -203,11 +203,11 @@ async fn a_client_hanging_up_on_a_graceful_shutdown_is_no_error() {
     let shared = ServerShared::new(ServeLimits::default());
     let warnings = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = warnings.clone();
-    let logger = Logger::new(Box::new(move |level, msg| {
+    let logger = Logger::new(move |level, _, msg| {
       if level == LogLevel::Warn {
         sink.lock().unwrap_or_else(PoisonError::into_inner).push(msg.to_string());
       }
-    }));
+    });
     let client = fetch_client(&private_ca());
     let url = format!("https://127.0.0.1:{port}/");
     let fetch = spawn_local(async move {
@@ -393,11 +393,11 @@ where
 fn warnings() -> (Logger, Arc<Mutex<Vec<String>>>) {
   let kept = Arc::new(Mutex::new(Vec::<String>::new()));
   let sink = kept.clone();
-  let logger = Logger::new(Box::new(move |level, msg| {
+  let logger = Logger::new(move |level, _, msg| {
     if level == LogLevel::Warn {
       sink.lock().unwrap_or_else(PoisonError::into_inner).push(msg.to_string());
     }
-  }));
+  });
   (logger, kept)
 }
 

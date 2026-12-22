@@ -62,9 +62,13 @@ export const POSE_ATTRIBUTES: VertexAttribute[] = [
   { name: "iScale", format: "float32x2" },
 ]
 
-/** The JS-written sprite record of the node layer (slot 1, 16 floats):
+/** The JS-written sprite record of the node layer (slot 1, 20 floats):
  * [u0, v0, u1, v1, tintR, tintG, tintB, tintA, renderOrder, minScreenPx,
- * maxScreenPx, atlas, outlineR, outlineG, outlineB, outlineWidth]. */
+ * maxScreenPx, atlas, outlineR, outlineG, outlineB, outlineWidth, box
+ * left, top, right, bottom]. The box (`iBox`) is the drawn quad's edges
+ * in box units about the pose position, the anchor, the frame's trim and
+ * the flips composed (spritePlace), stored as offsets from the centered
+ * quad [-0.5, -0.5, 0.5, 0.5], so zeros are a centered, untrimmed sprite. */
 export const SPRITE_ATTRIBUTES: VertexAttribute[] = [
   { name: "iUv", format: "float32x4" },
   { name: "iTint", format: "float32x4" },
@@ -72,6 +76,7 @@ export const SPRITE_ATTRIBUTES: VertexAttribute[] = [
   { name: "iScreenPx", format: "float32x2" },
   { name: "iAtlas", format: "float32" },
   { name: "iOutline", format: "float32x4" },
+  { name: "iBox", format: "float32x4" },
 ]
 
 /** The records layer's and the tile layer's one record (20 floats):
@@ -118,9 +123,9 @@ const MITER_EPSILON = 1e-6
 /**
  * The corner source a layer PREPENDS to its material's vertex stage (as
  * it prepends spriteSource to the fragment): the per-vertex corner input,
- * `bool spriteDrawsNothing(vec2 size)` and `vec2 spriteCorner(vec2 size,
- * float zoom, float outlinePx, vec4 uv)`, and the position
- * `SPRITE_NOWHERE`.
+ * `bool spriteDrawsNothing(vec2 size)`, `vec2 spriteQuadSize(vec2 size)`,
+ * `vec2 spriteCorner(vec2 size, float zoom, float outlinePx, vec4 uv)`,
+ * `vec2 spritePlace(vec2 unit)`, and the position `SPRITE_NOWHERE`.
  *
  * `spriteDrawsNothing` is true for a sprite of zero drawn size on either
  * axis, the normal way to keep a slot free (a reserved capacity, a
@@ -133,10 +138,22 @@ const MITER_EPSILON = 1e-6
  * is safe to test, as screenSizeScale is 1 for a collapsed sprite.
  *
  * `spriteCorner` is the vertex's position in unit-quad space (-0.5..0.5
- * over the frame, u right, v down) - what a stage places and maps its uv
- * through. `size` is the drawn world size (iScale times the screen-size
+ * over the frame, u right, v down) - what a stage maps its uv through and
+ * then places with spritePlace. `size` is the drawn quad's world size,
+ * `spriteQuadSize` of the sprite's size (iScale times the screen-size
  * clamp), `zoom` the camera zoom (uCamera.z), `outlinePx` the outline in
  * screen pixels (zero without one), `uv` the record's iUv.
+ *
+ * `spritePlace` takes that unit-quad point to the sprite's box units about
+ * its pose position: the quad the anchor, the frame's trim and the flips
+ * put there (the node layer's `iBox` record field, decoded here). The
+ * stage's world corner is `spritePlace(unit) * size`, with `size` the
+ * sprite's (already clamped, so the clamp scales about the anchor).
+ * `spriteQuadSize` is the size of that quad: the sprite's size times the
+ * crop a trim keeps. On a record layer and a tile layer (no anchor, no
+ * trim) both return their argument. EVERY vertex stage calls spritePlace
+ * (shaderMaterialClass throws on one that does not): a stage that skips
+ * it draws an anchored or trimmed sprite centered and whole.
  *
  * On a quad layer it is the unit quad's corner (`aPos`) and the arguments
  * go unused. On a HULL layer (an atlas with a mesh, see Atlas.mesh) it is
@@ -158,7 +175,27 @@ const MITER_EPSILON = 1e-6
  * leave the frame quad; the hull fragment set discards outside the frame
  * rect, so a hull layer never draws a pixel the quad would not.
  */
-export function spriteCornerSource(atlases: readonly AtlasShading[], hull: boolean): string {
+export function spriteCornerSource(atlases: readonly AtlasShading[], hull: boolean, placed: boolean): string {
+  let place = placed
+    ? glsl`
+  in vec4 iBox;
+  // The crop's size: the box's extent is one unit plus the offsets.
+  vec2 spriteQuadSize(vec2 size) {
+    return size * (1.0 + iBox.zw - iBox.xy);
+  }
+  // The unit quad's -0.5..0.5 onto the box's edges.
+  vec2 spritePlace(vec2 unit) {
+    return mix(iBox.xy - 0.5, iBox.zw + 0.5, unit + 0.5);
+  }
+`
+    : glsl`
+  vec2 spriteQuadSize(vec2 size) {
+    return size;
+  }
+  vec2 spritePlace(vec2 unit) {
+    return unit;
+  }
+`
   let drawsNothing = glsl`
   // Where a sprite that draws nothing puts every vertex: past the far
   // plane (z > w), so its collapsed primitive is clipped whole.
@@ -166,6 +203,7 @@ export function spriteCornerSource(atlases: readonly AtlasShading[], hull: boole
   bool spriteDrawsNothing(vec2 size) {
     return size.x == 0.0 || size.y == 0.0;
   }
+  ${place}
 `
   if (!hull) {
     return glsl`
@@ -255,7 +293,8 @@ export const SPRITE_VARYINGS = glsl`
  * The world -> clip mapping and the varying writes, the tail of every
  * vertex stage: expects `unit` (the vertex in unit-quad space, what
  * spriteCorner returned: the uv maps through it), `corner` (that vertex
- * in world pixels, after the screen-size clamp), `center` (the sprite's
+ * in world pixels about the pose position, `spritePlace(unit) * size`
+ * with the screen-size clamp in `size`), `center` (the sprite's
  * world position), `rot` (its rotation) and `clampScale` (the clamp's
  * scale, 1 without one) as locals, and the record's iUv, iTint, iAtlas
  * and iOutline as `in`s. Compose it after your own placement.
@@ -300,7 +339,8 @@ export function forwardedName(name: string): string {
  * The stock vertex stage, for every layer kind: the record's pose
  * (iPos, iRot, iScale - the core's pose record or the records layer's
  * fields, by name) placing spriteCorner's vertex (the unit quad's corner,
- * or a hull layer's pushed mesh point) under the screen-size clamp, then
+ * or a hull layer's pushed mesh point) through spritePlace (the anchor,
+ * the trim and the flips) under the screen-size clamp, then
  * SPRITE_VERTEX_BODY; a zero-size sprite leaves first, at
  * SPRITE_NOWHERE (spriteDrawsNothing). `forwards` are a material's own instance
  * attributes (its instanceBuffers'), each declared as an `in` and
@@ -339,8 +379,8 @@ export function unlitVertex(forwards: readonly VertexAttribute[] = []): string {
       gl_Position = SPRITE_NOWHERE;
       return;
     }
-    vec2 unit = spriteCorner(size, uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
-    vec2 corner = unit * size;
+    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+    vec2 corner = spritePlace(unit) * size;
     vec2 center = iPos;
     float rot = iRot;
     ${writes}${SPRITE_VERTEX_BODY}

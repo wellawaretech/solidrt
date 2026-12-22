@@ -1,0 +1,1 @@
+{ "convert": 1, "writes": "glsl", "sources": ["**/*.glsl", "**/*.vert", "**/*.frag"], "profile": "production" }

@@ -1,5 +1,5 @@
 use super::dash::{dashed_path, oval_outline, walked_length, Dash, Piece};
-use super::{PaintState, ShadowState};
+use super::{DetachedBox, PaintState, ShadowState};
 use crate::renderer::prelude::*;
 use crate::renderer::{ClipOperation, DisplayListBuilder, DrawStyle, Point, Rect, Size};
 use crate::rendertree::hit::{HitContext, Hittable};
@@ -10,10 +10,9 @@ use crate::rendertree::{
 
 #[derive(Clone, Debug, Default)]
 pub struct Oval {
-  pub x: Option<f32>,
-  pub y: Option<f32>,
-  pub w: Option<f32>,
-  pub h: Option<f32>,
+  // Paint-only geometry for the detached (`d-oval`) form: x/y/w/h and the
+  // anchor (DetachedBox). Unset on a layout oval, whose box is its layout box.
+  pub geometry: DetachedBox,
   pub on_length: Option<f32>,
   pub off_length: Option<f32>,
   pub dash_offset: Option<f32>,
@@ -27,7 +26,7 @@ impl Buildable for Oval {
   // the drawn oval is the box inset by half the stroke width, so the stroke's
   // outer edge lands on the box edge instead of straddling it.
   fn build<'a>(&'a self, ctx: &mut BuildContext<'a>, builder: &mut DisplayListBuilder) {
-    let rect = self.geometry(ctx.size);
+    let rect = self.geometry.rect(ctx.size);
     // The shadow paints first, under the shape, cast by the outer box like
     // `Rectangle::build`: offset, grown by the spread on both axes, and the
     // casting oval clipped out (CSS: an outer shadow never paints beneath
@@ -76,17 +75,9 @@ impl Buildable for Oval {
 }
 
 impl Oval {
-  // The authored box, its x/y/w/h resolved against the layout size.
-  fn geometry(&self, size: Size) -> Rect {
-    Rect::new(
-      Point::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
-      Size::new(self.w.unwrap_or(size.width), self.h.unwrap_or(size.height)),
-    )
-  }
-
   // The drawn oval: the box inset by the stroke inset.
   fn stroke_path(&self, size: Size) -> Rect {
-    let rect = self.geometry(size);
+    let rect = self.geometry.rect(size);
     let d = self.paint.stroke_inset(self.paint.stroke_width, rect.size.width, rect.size.height);
     Rect::new(
       Point::new(rect.origin.x + d, rect.origin.y + d),
@@ -122,28 +113,35 @@ impl Measurable for Oval {
 
 impl Bounded for Oval {
   fn local_bounds(&self, fallback: Size) -> Rect {
-    Rect::new(
-      Point::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
-      Size::new(self.w.unwrap_or(fallback.width), self.h.unwrap_or(fallback.height)),
-    )
+    self.geometry.rect(fallback)
   }
 }
 
 impl Oval {
+  // Paint-only, as on Rectangle. None resets to unset (x/y and the anchor
+  // to 0, w/h to fill the box).
   pub fn set_x(&mut self, v: Option<f32>) -> Damage {
-    self.x = v;
+    self.geometry.x = v;
     Damage::Paint
   }
   pub fn set_y(&mut self, v: Option<f32>) -> Damage {
-    self.y = v;
+    self.geometry.y = v;
     Damage::Paint
   }
   pub fn set_w(&mut self, v: Option<f32>) -> Damage {
-    self.w = v;
+    self.geometry.w = v;
     Damage::Paint
   }
   pub fn set_h(&mut self, v: Option<f32>) -> Damage {
-    self.h = v;
+    self.geometry.h = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_x(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_x = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_y(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_y = v;
     Damage::Paint
   }
   // The dash props are paint-only: the outline is walked again at build.
@@ -183,10 +181,8 @@ impl Oval {
 
 impl Hittable for Oval {
   fn is_in_bounds(&self, pt: Point, ctx: &HitContext) -> bool {
-    let ox = self.x.unwrap_or(0.0);
-    let oy = self.y.unwrap_or(0.0);
-    let ow = self.w.unwrap_or(ctx.size.width);
-    let oh = self.h.unwrap_or(ctx.size.height);
+    let rect = self.geometry.rect(ctx.size);
+    let (ox, oy, ow, oh) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     let cx = ox + ow / 2.0;
     let cy = oy + oh / 2.0;
     let dx = pt.x - cx;

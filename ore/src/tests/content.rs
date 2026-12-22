@@ -37,6 +37,7 @@ fn children_come_in_triples() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn content_uris_are_unavailable_off_android() {
+  // The reason alone: the caller names the call and the URI.
   let error = crate::content::stat("content://a/1").expect_err("no content providers here");
-  assert!(error.contains("content://a/1"), "{error}");
+  assert_eq!(error, "content URIs are not available on this platform");
 }

@@ -3,19 +3,18 @@
 // onto the six faces of a cube, convolved level by level with the GGX lobe
 // `standard`'s split sum samples (Karis's importance sampling, the source
 // lod picked from each sample's solid angle - the Filament and Unity
-// method; Godot and Three convolve the same way at runtime), and packed
-// into the .sol3e container loadEnvironment uploads as an explicit rgba16f
-// chain. Runs under bun and on the runtime alike: no GPU, no flux imports.
+// method; Godot and Three convolve the same way at runtime), and handed
+// to the .sol3e container (environment-file.ts) loadEnvironment uploads as
+// an explicit rgba16f chain. Pure: no GPU, no flux imports. No runtime
+// module imports this file: an app loads the .sol3e, never a .hdr.
 //
 // Cube faces hold what a GL lookup of a world direction returns (GL's own
 // convention, no library flip): cubeDirection is the texel-to-direction
 // table and cubeLookup its inverse.
 
-/** Face edge of the mip level a roughness of 1 samples (ENVIRONMENT in
- * glsl.ts maps roughness onto the chain by it): the chain is convolved
- * down to this edge, and the levels below repeat roughness 1 - never
- * read by a material, present because a chain must reach 1x1. */
-export const ENV_ROUGH_FACE = 4
+import { levelRoughness, mipLevels } from "./environment-file.ts"
+import type { CubeFaces } from "./environment-file.ts"
+
 // GGX samples per texel of a convolved level.
 const PREFILTER_SAMPLES = 512
 // Bias on the source lod a sample reads (Karis: +1 smooths the estimate
@@ -24,15 +23,9 @@ const SOURCE_LOD_BIAS = 1
 // A sample's normal-lobe cosine below this contributes nothing (the lobe
 // mirrored below the horizon).
 const MIN_NOL = 1e-6
-// The mip level count of a chain from `size` down to 1x1 (GL's rule).
-export function mipLevels(size: number): number {
-  return 32 - Math.clz32(size)
-}
 
 /** A decoded panorama: linear rgb floats, row-major from the top row. */
 export type Panorama = { width: number; height: number; data: Float32Array }
-/** Six rgba float faces in GL order (+X, -X, +Y, -Y, +Z, -Z). */
-export type CubeFaces = Float32Array[]
 
 // The Radiance format tag a .hdr carries (or omits, meaning the same).
 const RGBE_FORMAT = "32-bit_rle_rgbe"
@@ -44,14 +37,32 @@ const RUN_FLAG = 128
 // The RGBE exponent bias: a mantissa byte scales by 2^(e - 128) / 255.
 const RGBE_EXPONENT_BIAS = 128
 
+/** The most pixels decodeHdr decodes without `maxPixels`: a 16K
+ * panorama (16384 x 8192, the largest an HDRI library ships), 1.5 GiB of
+ * linear floats. The header is outside input, and a run-length file of a
+ * few kilobytes can claim gigapixels: the count is checked before the
+ * pixels are allocated. */
+export const HDR_MAX_PIXELS = 16384 * 8192
+
+/** What decodeHdr takes beside the bytes. */
+export type DecodeHdrOptions = {
+  /** The most pixels (width times height) the header may claim;
+   * HDR_MAX_PIXELS without it. */
+  maxPixels?: number
+}
+
 /**
  * Decode a Radiance .hdr (RGBE) file into linear rgb floats: the header
  * (`#?` signature, `FORMAT=32-bit_rle_rgbe`), the standard `-Y h +X w`
  * orientation, flat or new-style run-length scanlines - what every HDRI
  * source ships (Three's RGBELoader reads the same subset). Throws on a
- * truncated file, another orientation or the pre-1990 old-style RLE.
+ * truncated file, another orientation, the pre-1990 old-style RLE, or a
+ * header that claims more than `maxPixels` pixels (HDR_MAX_PIXELS), before
+ * it allocates them.
  */
-export function decodeHdr(bytes: Uint8Array): Panorama {
+export function decodeHdr(bytes: Uint8Array, options: DecodeHdrOptions = {}): Panorama {
+  let maxPixels = options.maxPixels ?? HDR_MAX_PIXELS
+  if (!Number.isSafeInteger(maxPixels) || maxPixels < 1) throw new RangeError("decodeHdr: maxPixels must be a positive integer, not " + String(maxPixels))
   let pos = 0
   let readLine = (): string => {
     let s = ""
@@ -77,8 +88,11 @@ export function decodeHdr(bytes: Uint8Array): Panorama {
   }
   let height = Number(res[1])
   let width = Number(res[3])
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
     throw new Error("decodeHdr: bad resolution " + res.join(" "))
+  }
+  if (width * height > maxPixels) {
+    throw new RangeError("decodeHdr: the panorama is " + width + "x" + height + ", over the limit of " + maxPixels + " pixels")
   }
   let data = new Float32Array(width * height * 3)
   let rgbe = new Uint8Array(width * 4)
@@ -316,13 +330,6 @@ function radicalInverse(i: number): number {
   return bits / 4294967296
 }
 
-/** The perceptual roughness mip level `level` of a `size` chain holds:
- * linear from 0 at the base to 1 at the ENV_ROUGH_FACE level, 1 below it. */
-export function levelRoughness(size: number, level: number): number {
-  let roughLevels = Math.log2(size) - Math.log2(ENV_ROUGH_FACE)
-  return roughLevels <= 0 ? 1 : Math.min(1, level / roughLevels)
-}
-
 /**
  * Convolve a cube into its full mip chain: level 0 the faces as given, each
  * level below prefiltered with the GGX lobe at levelRoughness (the normal,
@@ -426,67 +433,4 @@ export function prefilterCube(base: CubeFaces, size: number): CubeFaces[] {
     levels.push(faces)
   }
   return levels
-}
-
-// The .sol3e container: "SOLE" u32 | version u32 | size u32 | levels u32,
-// then the faces as float32 rgba, level-major, face-major - the exact
-// buffers createCubeTexture's explicit chain takes, viewed in place.
-/** "SOLE" read as a little-endian u32. */
-const MAGIC = 0x454c4f53
-const VERSION = 1
-const HEADER_BYTES = 16
-
-/** Serialize a prefiltered chain (prefilterCube's result) into the .sol3e container. */
-export function encodeEnvironment(levels: CubeFaces[], size: number): Uint8Array {
-  if (levels.length !== mipLevels(size)) {
-    throw new Error("encodeEnvironment: a " + size + " chain has " + mipLevels(size) + " levels, got " + levels.length)
-  }
-  let total = HEADER_BYTES
-  for (let faces of levels) for (let f of faces) total += f.byteLength
-  let out = new Uint8Array(total)
-  let view = new DataView(out.buffer)
-  view.setUint32(0, MAGIC, true)
-  view.setUint32(4, VERSION, true)
-  view.setUint32(8, size, true)
-  view.setUint32(12, levels.length, true)
-  let pos = HEADER_BYTES
-  for (let faces of levels) {
-    for (let f of faces) {
-      out.set(new Uint8Array(f.buffer, f.byteOffset, f.byteLength), pos)
-      pos += f.byteLength
-    }
-  }
-  return out
-}
-
-/** Read a .sol3e container back into its size and chain, the faces viewing
- * the bytes in place (copied only if the buffer is not float-aligned). */
-export function decodeEnvironment(bytes: Uint8Array): { size: number; levels: CubeFaces[] } {
-  if (bytes.byteLength < HEADER_BYTES) throw new Error("decodeEnvironment: not an environment file (too short)")
-  let view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (view.getUint32(0, true) !== MAGIC) throw new Error("decodeEnvironment: not an environment file (bad magic)")
-  let version = view.getUint32(4, true)
-  if (version !== VERSION) throw new Error("decodeEnvironment: version " + version + ", expected " + VERSION + " - re-bake with sol tool 3d/environment")
-  let size = view.getUint32(8, true)
-  let count = view.getUint32(12, true)
-  if (size < 1 || count !== mipLevels(size)) throw new Error("decodeEnvironment: a " + size + " chain has " + mipLevels(size) + " levels, file says " + count)
-  let aligned = (bytes.byteOffset + HEADER_BYTES) % 4 === 0
-  let pos = HEADER_BYTES
-  let levels: CubeFaces[] = []
-  for (let level = 0; level < count; level++) {
-    let edge = Math.max(1, size >> level)
-    let floats = edge * edge * 4
-    let faces: CubeFaces = []
-    for (let face = 0; face < 6; face++) {
-      if (pos + floats * 4 > bytes.byteLength) throw new Error("decodeEnvironment: truncated at level " + level + " face " + face)
-      faces.push(
-        aligned
-          ? new Float32Array(bytes.buffer, bytes.byteOffset + pos, floats)
-          : new Float32Array(bytes.slice(pos, pos + floats * 4).buffer),
-      )
-      pos += floats * 4
-    }
-    levels.push(faces)
-  }
-  return { size, levels }
 }

@@ -137,7 +137,9 @@ pub fn is_content_uri(path: &str) -> bool {
 }
 
 // The content providers are ore's (`ore::content`, which answers an error
-// off Android); this adapter maps its types onto forge's.
+// off Android); this adapter maps its types onto forge's. ore's error is
+// the reason alone, as an io::Error is: each call here puts the call and
+// the URI in front of it, once, as forge's own errors on a path read.
 mod content {
   use super::{DirEntry, OpenMode, StatInfo};
   use ore::content::{ContentKind, ContentMode};
@@ -149,35 +151,52 @@ mod content {
     }
   }
 
+  /// `<call> <uri>: <reason>`, the form of every error on a location.
+  pub(super) fn failed(call: &str, uri: &str, reason: impl std::fmt::Display) -> String {
+    format!("{call} {uri}: {reason}")
+  }
+
   pub(super) fn open(uri: &str, mode: OpenMode) -> Result<std::fs::File, String> {
     let mode = match mode {
       OpenMode::Read => ContentMode::Read,
       OpenMode::Write => ContentMode::Write,
       OpenMode::Append => ContentMode::Append,
     };
-    ore::content::open(uri, mode)
+    ore::content::open(uri, mode).map_err(|e| failed("open", uri, e))
+  }
+
+  fn stat_info(stat: ore::content::ContentStat) -> StatInfo {
+    StatInfo { size: stat.size, file_type: kind_name(stat.kind), mtime_ms: stat.mtime_ms }
   }
 
   pub(super) fn stat(uri: &str) -> Result<StatInfo, String> {
-    let stat = ore::content::stat(uri)?;
-    Ok(StatInfo { size: stat.size, file_type: kind_name(stat.kind), mtime_ms: stat.mtime_ms })
+    ore::content::stat(uri).map(stat_info).map_err(|e| failed("stat", uri, e))
+  }
+
+  /// The document's metadata, or none when there is no such document; an
+  /// error is named for `call`, the operation it is part of.
+  pub(super) fn find(uri: &str, call: &str) -> Result<Option<StatInfo>, String> {
+    Ok(ore::content::find(uri).map_err(|e| failed(call, uri, e))?.map(stat_info))
   }
 
   pub(super) fn display_name(uri: &str) -> Result<String, String> {
-    ore::content::display_name(uri)
+    ore::content::display_name(uri).map_err(|e| failed("display name", uri, e))
   }
 
   pub(super) fn list(uri: &str) -> Result<Vec<DirEntry>, String> {
     Ok(
-      ore::content::children(uri)?
+      ore::content::children(uri)
+        .map_err(|e| failed("read dir", uri, e))?
         .into_iter()
         .map(|child| DirEntry { name: child.name, kind: kind_name(child.kind), path: child.uri })
         .collect(),
     )
   }
 
-  pub(super) fn remove(uri: &str) -> Result<(), String> {
-    ore::content::remove(uri)
+  /// Delete the document; an error is named for `call`, the operation it
+  /// is part of.
+  pub(super) fn remove(uri: &str, call: &str) -> Result<(), String> {
+    ore::content::remove(uri).map_err(|e| failed(call, uri, e))
   }
 }
 
@@ -569,17 +588,88 @@ async fn pour(
 }
 
 /// Remove a file. Missing is not an error: the caller wants it gone, and it
-/// is (a record dropped twice, a cleanup after a crash).
+/// is (a record dropped twice, a cleanup after a crash). A content
+/// document is removed by its provider, and a missing one is no error
+/// either.
 pub async fn remove(path: &str) -> Result<(), String> {
   if is_content_uri(path) {
     let path = path.to_string();
-    return with_content(move || content::remove(&path)).await;
+    return with_content(move || match content::find(&path, "remove")? {
+      None => Ok(()),
+      Some(_) => content::remove(&path, "remove"),
+    })
+    .await;
   }
   check_writable(path, "remove")?;
   match tokio::fs::remove_file(path).await {
     Ok(()) => Ok(()),
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
     Err(e) => Err(format!("remove {path}: {e}")),
+  }
+}
+
+/// What `rm` does beyond removing one file: Node's `fs.rm` options.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RmOptions {
+  /// A directory is removed with everything below it; without, a directory
+  /// is an error.
+  pub recursive: bool,
+  /// A missing path is not an error.
+  pub force: bool,
+}
+
+/// Remove a file, a symlink (the link itself, never what it points to) or,
+/// with `recursive`, a directory and everything below it: Node's `fs.rm`.
+/// A missing path is an error unless `force`; a directory without
+/// `recursive` is an error and stays. The tree is removed by std's
+/// `remove_dir_all`, which follows no symlink below the root either and
+/// does not race a link swapped in during the walk; a file below that
+/// cannot be removed ends it with an error, never a retry, and leaves the
+/// rest. A content document is removed by its provider, under the same
+/// rules: a missing one is an error unless `force`, a folder needs
+/// `recursive` (the provider removes what it holds). Every error starts
+/// `rm <path>: `.
+pub async fn rm(path: &str, options: RmOptions) -> Result<(), String> {
+  if is_content_uri(path) {
+    let path = path.to_string();
+    return with_content(move || match content::find(&path, "rm")? {
+      None if options.force => Ok(()),
+      None => Err(content::failed("rm", &path, "no such document")),
+      Some(stat) if !options.recursive && stat.file_type == "directory" => {
+        Err(content::failed("rm", &path, "a directory (pass recursive: true to remove it)"))
+      }
+      Some(_) => content::remove(&path, "rm"),
+    })
+    .await;
+  }
+  check_writable(path, "rm")?;
+  let target = PathBuf::from(path);
+  let removed = tokio::task::spawn_blocking(move || -> Result<(), std::io::Error> {
+    let kind = std::fs::symlink_metadata(&target)?.file_type();
+    if kind.is_symlink() {
+      // The link itself, whatever it points to: remove_file takes a link
+      // to a file (and every link off Windows); on Windows a link to a
+      // directory (or a junction) is a directory entry, which only
+      // remove_dir takes. The first error is the one reported.
+      std::fs::remove_file(&target).or_else(|first| std::fs::remove_dir(&target).map_err(|_| first))
+    } else if kind.is_dir() {
+      if !options.recursive {
+        return Err(std::io::Error::new(
+          std::io::ErrorKind::IsADirectory,
+          "a directory (pass recursive: true to remove it)",
+        ));
+      }
+      std::fs::remove_dir_all(&target)
+    } else {
+      std::fs::remove_file(&target)
+    }
+  })
+  .await
+  .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+  match removed {
+    Ok(()) => Ok(()),
+    Err(e) if options.force && e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+    Err(e) => Err(format!("rm {path}: {e}")),
   }
 }
 

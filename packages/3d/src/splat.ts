@@ -1,5 +1,6 @@
 // The splat RUNTIME side: the stock splat material and createSplatMesh
-// over a baked SplatData (parse and bake live in ./splat-data.ts, the
+// over a baked SplatData, read through the container in ./splat-file.ts
+// (parse and bake live in ./splat-bake.ts, reached only by the
 // runtime-free `@solidrt/3d/splat` entry; `sol tool 3d/splat` writes the
 // .sol3s this loads). A splat cloud here is an ordinary record mesh in the
 // INDEXED form - the records live in an rgba32ui data texture the vertex
@@ -46,8 +47,8 @@ import {
   SPLAT_SH_SUBSPACES,
   SPLAT_SH_TEXELS,
   SPLAT_TEXEL_BYTES,
-} from "./splat-data.ts"
-import type { SplatData, SplatShEncoding } from "./splat-data.ts"
+} from "./splat-file.ts"
+import type { SplatData, SplatShEncoding } from "./splat-file.ts"
 import { SRGB } from "./glsl.ts"
 
 /** Splats per drawn instance: the stock geometry is this many quads
@@ -214,7 +215,7 @@ let materialKind = (opts: SplatMaterialOptions | undefined, site: string): Splat
  * against its chunk's three rgba32f texels from `uSplatChunks` (the chunk
  * index from the record's second word; the 16-bit position and the
  * packed log scale over the chunk's boxes, the smallest-three rotation -
- * decodeRecord in splat-data.ts is the reference), its rgba8 color from
+ * decodeRecord in splat-file.ts is the reference), its rgba8 color from
  * `uSplatColors`, the 3D covariance R S St Rt rebuilt
  * from them, the SH bands (evaluated per corner from uCamPos) from
  * `uSplatSh` under the u8 encoding or from the splat's labels in

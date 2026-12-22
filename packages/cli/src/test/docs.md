@@ -90,6 +90,11 @@ are found under the source root (the directory of the entry, `src/` unless
 `isolate("mesher")` works from the loaded app and from the test. A package
 with no app entry has no isolates of its own.
 
+An app test reads `assets/` as the app does under the dev server: as [sol
+assets](../assets/docs.md) builds it in the dev profile, a converted file
+under its source's path. A flux test reads the project's `assets/` folder
+as it is.
+
 A test can import every headless module (`flux:fs`, `flux:http`,
 `flux:sqlite`, ...): a server under test is started with `serve` and called
 with `fetch` over loopback.
