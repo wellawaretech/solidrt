@@ -18,8 +18,10 @@ A 3d sprite faces the camera, so its drawn quad turns while its node does
 not. Its index bound (culling, `scene.pick` candidates, raycast, volume
 queries, collisions) is a local box that `@solidrt/3d` recomputes in JS on
 the sprite's own scale writes (`SceneHooks._rescaled` from `setTransform`).
-That costs every scale write (measured: +19% for any node, +78 to +97% for
-sprites, 10,000 writes per frame) and misses what JS does not see: a
+That costs a sprite's scale writes (re-measured in one app with mirrored
+instances, 10,000 writes per frame: plain meshes within noise after a
+call-site gate, sprites +3 to +12% before the core's own index work; an
+earlier probe's +19% and +78 to +97% did not reproduce) and misses what JS does not see: a
 non-uniformly scaled ancestor, a scale the core animates (a transition, a
 clip, a spring) between two aspects, and a z scale of 0 (the box goes flat
 while the quad still draws).
