@@ -70,6 +70,18 @@ to change a default:
 - `timeoutMs` is the maximum time of one conversion. The default is ten
   minutes.
 
+These tools have no default. Write a rule to use them:
+
+| Tool | Files | The app gets |
+|---|---|---|
+| `2d/atlas` | a sprite sheet map from TexturePacker (JSON) or Starling (XML) | the frame table of the sheet, at the path of the map |
+
+Read the frame table as JSON, and give it to `namedFrames`:
+
+```tsx
+let frames = namedFrames(atlas, await file("assets/sprites/hero.xml").json())
+```
+
 When more than one rule agrees with a file, the last rule applies. To stop
 all conversions, write one rule: `{ "match": "assets/**", "tool": false }`.
 
