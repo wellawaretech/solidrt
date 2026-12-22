@@ -137,7 +137,9 @@ pub fn is_content_uri(path: &str) -> bool {
 }
 
 // The content providers are ore's (`ore::content`, which answers an error
-// off Android); this adapter maps its types onto forge's.
+// off Android); this adapter maps its types onto forge's. ore's error is
+// the reason alone, as an io::Error is: each call here puts the call and
+// the URI in front of it, once, as forge's own errors on a path read.
 mod content {
   use super::{DirEntry, OpenMode, StatInfo};
   use ore::content::{ContentKind, ContentMode};
@@ -149,13 +151,18 @@ mod content {
     }
   }
 
+  /// `<call> <uri>: <reason>`, the form of every error on a location.
+  pub(super) fn failed(call: &str, uri: &str, reason: impl std::fmt::Display) -> String {
+    format!("{call} {uri}: {reason}")
+  }
+
   pub(super) fn open(uri: &str, mode: OpenMode) -> Result<std::fs::File, String> {
     let mode = match mode {
       OpenMode::Read => ContentMode::Read,
       OpenMode::Write => ContentMode::Write,
       OpenMode::Append => ContentMode::Append,
     };
-    ore::content::open(uri, mode)
+    ore::content::open(uri, mode).map_err(|e| failed("open", uri, e))
   }
 
   fn stat_info(stat: ore::content::ContentStat) -> StatInfo {
@@ -163,29 +170,33 @@ mod content {
   }
 
   pub(super) fn stat(uri: &str) -> Result<StatInfo, String> {
-    ore::content::stat(uri).map(stat_info)
+    ore::content::stat(uri).map(stat_info).map_err(|e| failed("stat", uri, e))
   }
 
-  /// The document's metadata, or none when there is no such document.
-  pub(super) fn find(uri: &str) -> Result<Option<StatInfo>, String> {
-    Ok(ore::content::find(uri)?.map(stat_info))
+  /// The document's metadata, or none when there is no such document; an
+  /// error is named for `call`, the operation it is part of.
+  pub(super) fn find(uri: &str, call: &str) -> Result<Option<StatInfo>, String> {
+    Ok(ore::content::find(uri).map_err(|e| failed(call, uri, e))?.map(stat_info))
   }
 
   pub(super) fn display_name(uri: &str) -> Result<String, String> {
-    ore::content::display_name(uri)
+    ore::content::display_name(uri).map_err(|e| failed("display name", uri, e))
   }
 
   pub(super) fn list(uri: &str) -> Result<Vec<DirEntry>, String> {
     Ok(
-      ore::content::children(uri)?
+      ore::content::children(uri)
+        .map_err(|e| failed("read dir", uri, e))?
         .into_iter()
         .map(|child| DirEntry { name: child.name, kind: kind_name(child.kind), path: child.uri })
         .collect(),
     )
   }
 
-  pub(super) fn remove(uri: &str) -> Result<(), String> {
-    ore::content::remove(uri)
+  /// Delete the document; an error is named for `call`, the operation it
+  /// is part of.
+  pub(super) fn remove(uri: &str, call: &str) -> Result<(), String> {
+    ore::content::remove(uri).map_err(|e| failed(call, uri, e))
   }
 }
 
@@ -583,9 +594,9 @@ async fn pour(
 pub async fn remove(path: &str) -> Result<(), String> {
   if is_content_uri(path) {
     let path = path.to_string();
-    return with_content(move || match content::find(&path)? {
+    return with_content(move || match content::find(&path, "remove")? {
       None => Ok(()),
-      Some(_) => content::remove(&path),
+      Some(_) => content::remove(&path, "remove"),
     })
     .await;
   }
@@ -621,17 +632,13 @@ pub struct RmOptions {
 pub async fn rm(path: &str, options: RmOptions) -> Result<(), String> {
   if is_content_uri(path) {
     let path = path.to_string();
-    return with_content(move || {
-      let removed = match content::find(&path) {
-        Err(e) => Err(e),
-        Ok(None) if options.force => return Ok(()),
-        Ok(None) => Err("no such document".to_string()),
-        Ok(Some(stat)) if !options.recursive && stat.file_type == "directory" => {
-          Err("a directory (pass recursive: true to remove it)".to_string())
-        }
-        Ok(Some(_)) => content::remove(&path),
-      };
-      removed.map_err(|e| format!("rm {path}: {e}"))
+    return with_content(move || match content::find(&path, "rm")? {
+      None if options.force => Ok(()),
+      None => Err(content::failed("rm", &path, "no such document")),
+      Some(stat) if !options.recursive && stat.file_type == "directory" => {
+        Err(content::failed("rm", &path, "a directory (pass recursive: true to remove it)"))
+      }
+      Some(_) => content::remove(&path, "rm"),
     })
     .await;
   }

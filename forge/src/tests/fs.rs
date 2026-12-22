@@ -146,17 +146,25 @@ async fn rm_follows_no_symlink() {
 }
 
 // A content document's rm says what failed as every rm does: `rm <path>: `
-// in front. Off Android there are no providers, and force does not take
-// that for a missing document.
+// in front, once, over ore's reason. Off Android there are no providers,
+// and force does not take that for a missing document. The other calls
+// on a content URI name themselves the same way.
 #[cfg(not(target_os = "android"))]
 #[tokio::test]
 async fn rm_of_a_content_uri_names_the_call() {
   use crate::fs::RmOptions;
   let uri = "content://provider/document/1";
+  let reason = "content URIs are not available on this platform";
   for options in [RmOptions::default(), RmOptions { recursive: true, force: true }] {
     let error = crate::fs::rm(uri, options).await.expect_err("no content providers here");
-    assert!(error.starts_with(&format!("rm {uri}: ")), "{error}");
+    assert_eq!(error, format!("rm {uri}: {reason}"));
   }
+  let error = crate::fs::remove(uri).await.expect_err("no content providers here");
+  assert_eq!(error, format!("remove {uri}: {reason}"));
+  let error = crate::fs::stat(uri).await.err().expect("no content providers here");
+  assert_eq!(error, format!("stat {uri}: {reason}"));
+  let error = crate::fs::read(uri).await.expect_err("no content providers here");
+  assert_eq!(error, format!("open {uri}: {reason}"));
 }
 
 // Sequential appends land in call order and only resolve once the bytes are
