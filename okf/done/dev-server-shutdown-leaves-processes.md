@@ -644,10 +644,21 @@ beside the plan:
   let a parent start a new child while its children die), then looks
   again for `TREE_STOP_MS` for the orphans of every process it killed,
   through `descendants(pid, startedAt)`, which follows a gone process's
-  recorded children by its start. Unix hands such an orphan to init at
-  once, out of every tree: there the moment between the listing and a
-  parent's kill stays open (a Linux subreaper, or freezing the tree first,
-  would close it). The harness's reads of the launcher's output now end
+  recorded children by its start. That is the Windows path. Unix hands
+  such an orphan to init at once, out of every tree, so there the stop
+  freezes first (open question 7): SIGSTOP on the child, then on what
+  each listing finds, parents first, until a listing finds nothing new
+  (bounded by `TREE_STOP_MS`), then SIGKILL on every frozen (pid,
+  startedAt). A stopped process starts nothing, so no child can leave the
+  tree in the moment of its parent's kill. The reap freezes what it finds
+  the same way. `dev-server-stop.test.ts` reproduces the window with a
+  shell that starts a sleeper every 5 ms: a stop that lists, kills the
+  parent and kills what it listed leaves sleepers under init, and
+  `stopTree` leaves none (the test fails with the old unix stop). The
+  step budget is `STOP_STEPS_MS` = 3750 ms against the 4000 ms
+  `SHUTDOWN_DEADLINE_MS`: the tree stop (250), the wait for the trees to
+  be gone (250), simctl (1000), the drain (1500), the tunnel (500) and
+  the reap's freeze (250). The harness's reads of the launcher's output now end
   `PIPE_DRAIN_MS` after the launcher exits, so a held pipe cannot hang a
   test file; `dev-server-stop.test.ts` holds one with a shell's background
   sleeper (it timed out on the old read).
@@ -684,15 +695,30 @@ Every question is answered; nothing stays open.
    Bun have no such API (Node users parse `ps`/`wmic` through pidtree,
    ps-tree, tree-kill). Implemented: the harness's survivor check and the
    cleanups compare (pid, startedAt), and the dev server's `stopTree` and
-   reap kill by (pid, startedAt).
-5. **`alive(pid, startedAt?)` and `kill(pid, startedAt?)`: decided
-   (approved on 2026-12-22).** Comparing (pid, startedAt) for a
+   reap kill by (pid, startedAt). `descendants(pid, startedAt?)`, whose
+   second argument follows a gone process's recorded children by its
+   start (the Windows orphan look), approved as written on 2026-12-22.
+5. **`alive(pid, startedAt?)` and `kill(pid, { startedAt?, signal? })`:
+   decided (approved on 2026-12-22).** Comparing (pid, startedAt) for a
    remembered pid needs the start time of a pid now; an optional second
    argument says "this process, if it is still the one that started then"
    (psutil's `is_running()`), and `kill` checks the start in the same
    lookup as the kill (a window of microseconds remains between the two).
    Rejected: a separate `startedAt(pid)` reader (two calls, with a longer
-   window between the read and the kill).
+   window between the read and the kill). The freeze (question 7) needs
+   other signals than SIGKILL, so `kill` takes an options object,
+   `kill(pid, { startedAt?, signal? })`, approved on 2026-12-22; `alive`
+   stays positional. `signal` takes Node's names (SIGKILL, the default,
+   SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2, SIGSTOP, SIGCONT).
+   On Windows SIGKILL, SIGTERM and SIGINT each end the process
+   (TerminateProcess, exit code 1), as Node does, and any other name is a
+   TypeError; any bad option is a TypeError. The send is ore's
+   (`ore::signal::send`, `Sendable`); forge's `kill` checks the start and
+   sends in one lookup.
+7. **The unix window between the listing and a parent's kill: decided
+   2026-12-22 (option A, freeze then kill).** See the Findings. Rejected:
+   a subreaper (`PR_SET_CHILD_SUBREAPER` is Linux only; macOS has no
+   such call).
 6. **`ignoredAtStart(signal): boolean | null` in flux:process: decided
    (approved on 2026-12-22).** The maintainer decided on 2026-12-22 to keep `nohup`
    working. The fact is ore's (`ore::signal::ignored_at_start`: the
