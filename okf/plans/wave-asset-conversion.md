@@ -275,6 +275,23 @@ Recommendation: the entry `@solidrt/2d/atlas-map` (two functions, three
 types, parsed input, no parser), reached from no runtime entry. The plan
 goes ahead so.
 
+**asset-build-stage (review of ecc36667): flux prints error and warn on
+stdout.** The flux binary prints every console level on stdout
+(`flux/src/bin/flux.rs`), so a failing flux tool (3d/model) has an empty
+stderr and the stage loses its message; the stage's `--json-file` is a
+workaround for the same routing. Node, Deno and Bun print `error` and
+`warn` on stderr. Recommendation: flux prints `error` and `warn` on
+stderr (a visible behaviour change). Meanwhile the fix round takes the
+last stdout lines as the message.
+
+**asset-build-stage (review of ecc36667): a killed tool's own children.**
+A tool killed at its timeout leaves any process it started running. The
+fix round stops the hang (the stage no longer waits on the pipes after a
+kill), but the grandchild is not reaped. Reaping needs a process-group
+option on `flux:subprocess` (Node: `detached`), with ore doing the
+per-OS part (process group, job object on Windows). Recommendation: a
+separate small item in wave 2 (a new public option and per-OS code).
+
 ## Decisions for approval
 
 One approval covers these. Each line: what the plan chose; "not" is what
