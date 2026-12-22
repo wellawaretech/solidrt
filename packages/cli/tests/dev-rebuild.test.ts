@@ -13,6 +13,7 @@ import { expect, test } from "flux:test"
 import { file } from "flux:fs"
 import { join } from "flux:path"
 import { sha256Hex } from "@solidrt/core/convert"
+import { SHUTDOWN_DEADLINE_MS } from "../src/lib/shutdown-bounds.ts"
 import { assetOf, BUNDLED, get, lineCount, lineIndex, save, sleep, SLOW_MS, stateOf, until, withServer } from "./dev-harness.ts"
 
 const UPPER = "./scripts/upper.ts"
@@ -29,13 +30,13 @@ const PUSHES_SETTLE_MS = 3000
  * the conversion it must not wait for. */
 const RELOAD_TOOL_MS = 6000
 const SAVE_PUSH_MS = 3000
-/** How many reloads the shutdown case queues, how long it gives them to
- * reach the queue, and how long the server may take to end after the
- * shutdown: the bundle running then and the exit, not one bundle per
- * reload (each under a second). */
+/** How many reloads the shutdown case queues, and how long it gives them
+ * to reach the queue. The server ends within its stop's own deadline
+ * (SHUTDOWN_DEADLINE_MS, the drain of the open connections inside it);
+ * that no reload ran a bundle of its own is what the answers say. */
 const RELOADS = 6
 const QUEUE_MS = 300
-const SHUTDOWN_END_MS = 2000
+const SHUTDOWN_END_MS = SHUTDOWN_DEADLINE_MS
 // The flag file whose presence fails b.txt's conversion (the fixture tool's
 // `failWhile`), outside assets/ and outside the watch.
 const FLAG = "fail.flag"
