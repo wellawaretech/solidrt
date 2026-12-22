@@ -10,13 +10,13 @@ use flux::{FluxEngine, FluxEngineBuilder, LogLevel, ModuleCode, ProcessArgs, Pro
 
 // "log" and "debug" on stdout, "warn" and "error" on stderr, as Node, Deno
 // and Bun print them: a script whose stdout is its result keeps its
-// diagnostics off it. Through forge::tty so a line breaks correctly while
+// diagnostics off it. Through ore::tty so a line breaks correctly while
 // the terminal is in raw mode (flux:tty setRawMode), where a bare "\n"
 // would not return the carriage.
 fn log_fn(level: LogLevel, msg: &str) {
   match level {
-    LogLevel::Debug | LogLevel::Log => forge::tty::write_line(msg),
-    LogLevel::Warn | LogLevel::Error => forge::tty::write_error_line(msg),
+    LogLevel::Debug | LogLevel::Log => ore::tty::write_line(msg),
+    LogLevel::Warn | LogLevel::Error => ore::tty::write_error_line(msg),
   }
 }
 
@@ -87,7 +87,7 @@ async fn run() {
   // gone: put it back on every way out, the panic path included.
   let default_panic = std::panic::take_hook();
   std::panic::set_hook(Box::new(move |info| {
-    forge::tty::restore();
+    ore::tty::restore();
     default_panic(info);
   }));
   forge::process::report_crashes();
@@ -153,10 +153,9 @@ async fn run() {
       }
       engine_builder(None, &argv, false)
     };
-    let passed = flux::test::run_file(ModuleCode::Source(source), options, builder, |record| {
-      forge::tty::write_line(&record.line())
-    })
-    .await;
+    let passed =
+      flux::test::run_file(ModuleCode::Source(source), options, builder, |record| ore::tty::write_line(&record.line()))
+        .await;
     std::process::exit(if passed { 0 } else { 1 });
   }
 
@@ -168,7 +167,7 @@ async fn run() {
   let engine =
     engine_builder(Some(&base), &argv, true).on_uncaught(move |_| mark_failed.store(true, Ordering::Relaxed)).build();
   engine.eval_source(&source).await;
-  forge::tty::restore();
+  ore::tty::restore();
   if failed.load(Ordering::Relaxed) {
     std::process::exit(1);
   }

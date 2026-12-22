@@ -14,11 +14,12 @@
 //! shared byte-stream primitive, and the logging sink. What reaches the OS
 //! or SDL (anything per platform, any `cfg(target_os)`) is ore's, the OS
 //! layer; forge calls ore where a capability touches the OS (the content
-//! providers behind `fs` are `ore::content`). The OS code forge still holds
-//! (AMediaCodec in `video`, the terminal in `tty`, reaching the OS
-//! directly, on Android through the JavaVM and application context ore
-//! publishes in ndk-context at startup) moves to ore when a feature touches
-//! it; new OS code does not land here. See
+//! providers behind `fs` are `ore::content`, the terminal `process::exit`
+//! puts back out of raw mode is `ore::tty`). The OS code forge still holds
+//! (AMediaCodec in `video`, reaching the OS directly, on Android through
+//! the JavaVM and application context ore publishes in ndk-context at
+//! startup) moves to ore when a feature touches it; new OS code does not
+//! land here. See
 //! CLAUDE.md, Projects, and okf/design/platform-layering.md. Code here
 //! names no `rquickjs` / `'js` types; a pure-Rust host could use it
 //! directly. The scripting host (flux) depends on this crate and supplies
@@ -67,7 +68,6 @@ pub mod svg;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod trailer;
-pub mod tty;
 pub mod url;
 pub mod value;
 #[cfg(feature = "video")]

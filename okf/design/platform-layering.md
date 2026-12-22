@@ -329,7 +329,7 @@ OS integration is spread over three crates:
 - **alloy**: names no SDL type since okf/done/ore-pump-and-window.md.
   Nothing of the migration is left there: the mixer and `barcode.rs`
   moved to forge (okf/done/mixer-and-barcode-to-forge.md).
-- **forge**: process facts, subprocess, tty, the AMediaCodec decoder's
+- **forge**: process facts, subprocess, the AMediaCodec decoder's
   JNI side, the WAV decoder in place of
   `SDL_LoadWAV`. `process::home_dir` delegates to `ore::folders::home_dir`
   (still a slice of `SDL_GetUserFolder` rebuilt from
@@ -339,7 +339,9 @@ OS integration is spread over three crates:
   storage roots: the pref path is `ore::folders::pref_dir`.
 - **ore** took the content providers from forge with the windowless run
   mode (`ore::content`, on the application context); forge's `fs` maps
-  them to its types.
+  them to its types. It took the terminal from forge too (`ore::tty`:
+  the stdin check, lines and raw-mode keys, raw mode, the line writes),
+  marshalled by `flux:tty` in flux `ore_plugins/`.
 
 A headless `flux` script reads the locale (`navigator.languages`) and
 opens a link (`flux:link`), but has no per-app data directory and no

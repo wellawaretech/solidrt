@@ -1,7 +1,7 @@
 //! Engine-free terminal core: whether stdin is a terminal, input from it
 //! (cooked lines, or keys in raw mode), raw terminal mode, and writes to
 //! stdout and stderr that break lines correctly in either mode. The marshalling layer
-//! (`flux/src/forge_plugins/tty.rs`) owns the event-bus wiring and forwards
+//! (`flux/src/ore_plugins/tty.rs`) owns the event-bus wiring and forwards
 //! to the pieces here.
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
