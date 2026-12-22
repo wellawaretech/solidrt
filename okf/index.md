@@ -109,6 +109,11 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   it sorts, culls and picks like a sprite), posed by the spatial palette sink
   and the clip players with no JS per frame; the mixer and the skin GLSL move
   to core so 2d and 3d share them.
+- **[The core keeps a billboard's bound](plans/3d-billboard-bound-in-core.md)** [2026-12-22]
+  A 3d sprite's index bound is a JS-kept local box recomputed on the sprite's
+  own scale writes, which costs every setTransform scale write and misses a
+  non-uniformly scaled ancestor, a scale the core animates and a z scale of 0;
+  the core derives a billboard bound at flush from the world columns instead.
 - **[The glTF parse leaves the runtime](plans/3d-gltf-parse-out-of-runtime.md)** [2026-12-21]
   The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and
   parseSplat) and the models guide teaches a runtime parse for small models;
@@ -210,6 +215,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
+- **[A killed subprocess takes its own children with it](plans/subprocess-process-group.md)** [2026-12-22]
+  flux:subprocess kills only the process it started, so a tool or child that
+  started processes of its own leaves them running after a timeout or a stop
+  (the asset build stage's tools); add a process-group option (Node's
+  detached, with killing the group), with ore doing the per-OS part (a process
+  group on Unix, a job object on Windows).
 - **[Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames](plans/texture-anchor-and-frame-pivot.md)** [2026-12-21]
   A texture element is placed by its top-left corner and a 2d sprite by its
   center, so a cut-out part that must sit with one point on a joint needs

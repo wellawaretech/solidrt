@@ -19,6 +19,8 @@ wave landed.
 | gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md) | alloy | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (one session at its screen); the TV if free |
 | sprites | [2d-group-axis-scale](2d-group-axis-scale.md) | alloy, 2d | desktop; tablet and TV for the release measurements |
 | sprites | [2d-hull-mesh-bake](2d-hull-mesh-bake.md) | cli, 2d | desktop; the tablet, about 30 minutes before and after, unattended |
+| subprocess | [subprocess-process-group](subprocess-process-group.md) | ore, forge, flux, cli | desktop; a second desktop OS |
+| sprites | [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md) | alloy, flux, 3d | desktop |
 | skeletal | [2d-skeletal-sprites](2d-skeletal-sprites.md) | alloy, core, 2d, 3d | desktop; the tablet for about an hour |
 
 Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
@@ -26,6 +28,10 @@ Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
 first wave's anchor item and tool contract.
 
 ## State
+
+- 2026-12-22: two items added from wave 1's reviews (maintainer):
+  subprocess-process-group and 3d-billboard-bound-in-core. Both need a
+  plan before this wave's side-by-side review.
 
 - 2026-12-21: 2d-hull-mesh-bake moved here from wave-asset-conversion
   (planned there; it needs that wave's stage, frame table and atlas

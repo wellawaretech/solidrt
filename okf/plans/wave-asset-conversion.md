@@ -79,6 +79,16 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: the maintainer accepted every recommendation of the
+  questions raised during the lanes: flux prints error and warn on stderr
+  (done in the stage's next round); reaping a killed tool's children is
+  wave 2's subprocess-process-group; frozen frames from the slicers (the
+  anchor item's next round); the Mac mini runs only when no one else is
+  active on it; centered 3d sprites pick by their quad; the anchor item
+  splits: a small fix now, the core billboard bound is wave 2's
+  3d-billboard-bound-in-core; unsettled gets the rule failed has, with a
+  quiet wait before a rerun; dev latches a capped loop. The machine
+  crashed and rebooted once; the object store checked sound.
 - 2026-12-22: base commit dc4e0663 (reviewed, one fix round); lanes
   lane/assets and lane/sprites branched from it. Devices, maintainer:
   the Windows PC is not available; the Mac mini (ssh mikmac) is the
