@@ -49,6 +49,20 @@ where
   H: Fn(RequestParts) -> Fut + Clone + 'static,
   Fut: Future<Output = Reply> + 'static,
 {
+  https_server_logged(limits, config, handler, default_logger())
+}
+
+/// `https_server_with`, its connections logging to `logger`.
+fn https_server_logged<H, Fut>(
+  limits: ServeLimits,
+  config: Arc<ServerConfig>,
+  handler: H,
+  logger: Logger,
+) -> (u16, Arc<ServerShared>)
+where
+  H: Fn(RequestParts) -> Fut + Clone + 'static,
+  Fut: Future<Output = Reply> + 'static,
+{
   let listener = bind_listener("127.0.0.1", 0).expect("bind");
   let port = listener.local_addr().expect("bound address").port();
   let shared = ServerShared::new(limits);
@@ -57,12 +71,13 @@ where
     let exec = LocalExecutor::new(|fut| {
       spawn_local(fut);
     });
+    let conn_logger = logger.clone();
     let on_conn = move |remote, sock, life| {
       let conn =
-        serve_tls_connection(sock, config.clone(), remote, handler.clone(), default_logger(), life, exec.clone());
+        serve_tls_connection(sock, config.clone(), remote, handler.clone(), conn_logger.clone(), life, exec.clone());
       spawn_local(conn);
     };
-    accept_loop(listener, default_logger(), loop_shared, on_conn).await;
+    accept_loop(listener, logger, loop_shared, on_conn).await;
   });
   (port, shared)
 }
@@ -516,6 +531,35 @@ async fn a_stalled_pipelined_head_is_cut_at_the_header_bound_after_the_response(
       assert!(said.iter().any(|w| w.contains("did not arrive whole")), "{said:?}");
       stop(&shared);
     }
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn half_a_head_over_tls_is_cut_at_the_header_bound() {
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
+  local(async {
+    // HTTP/1.1 over TLS: the head is followed above TLS, where the request
+    // bytes are; the handshake itself opens no head.
+    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: None };
+    let (logger, kept) = warnings();
+    let (port, shared) = https_server_logged(limits, ca_server(ClientAuth::None), up, logger);
+    let opts = ClientOptions { alpn: vec!["http/1.1".to_string()], ..private_ca() };
+    let config = client_config(&opts).expect("client config");
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let name = crate::tls::server_name("localhost").expect("a server name");
+    let mut tls = tokio_rustls::TlsConnector::from(config).connect(name, tcp).await.expect("TLS");
+    // Idle after the handshake for longer than the bound: not cut.
+    tokio::time::sleep(SHORT_BOUND * SILENT_HANDLER_FACTOR).await;
+    let started = tokio::time::Instant::now();
+    tls.write_all(HALF_A_HEAD.as_bytes()).await.expect("half a head");
+    let mut bytes = Vec::new();
+    let read = tokio::time::timeout(SHORT_BOUND + BOUND_SLACK, tls.read_to_end(&mut bytes)).await;
+    assert!(read.is_ok(), "the server ended the connection");
+    assert!(started.elapsed() >= SHORT_BOUND, "not before the bound");
+    let said = warned(&kept);
+    assert!(said.iter().any(|w| w.contains("did not arrive whole")), "{said:?}");
+    stop(&shared);
   })
   .await;
 }
