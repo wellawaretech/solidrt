@@ -42,6 +42,8 @@ pub mod fs;
 pub mod header;
 #[cfg(feature = "http")]
 pub mod http;
+#[cfg(feature = "http")]
+mod http_head;
 pub mod image;
 pub mod isolate;
 #[cfg(feature = "ktx2")]

@@ -53,6 +53,7 @@ http = [
   "dep:reqwest",
   "dep:hyper",
   "dep:hyper-util",
+  "dep:httparse",
   "dep:http-body-util",
   "dep:fastwebsockets",
   "dep:blake3",
@@ -129,6 +130,10 @@ rustls-webpki = { version = "=0.103.17", default-features = false, features = ["
 # Already in the tree (rcgen depends on it).
 time = { version = "=0.3.55", default-features = false, features = ["std"], optional = true }
 hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
+# The request heads and chunk sizes the server follows on each HTTP/1
+# connection (src/http_head.rs), for the header bound: hyper's own parser,
+# already in the tree under hyper, at its version.
+httparse = { version = "=1.10.1", optional = true }
 http-body-util = { version = "=0.1.5", optional = true }
 # forge::compression (CompressionStream / DecompressionStream): deflate, the
 # zlib format and the gzip framing's CRC-32, on the pure-Rust backend. Already

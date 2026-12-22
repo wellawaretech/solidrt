@@ -39,6 +39,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 
+use crate::http_head::{HeadClock, HeadIo};
 use crate::logger::Logger;
 use crate::stream::{to_byte_stream, ByteStream};
 use crate::tls;
@@ -329,14 +330,6 @@ struct WireClock {
   base: tokio::time::Instant,
   /// Nanoseconds from `base` to the last write that took bytes.
   since: std::sync::atomic::AtomicU64,
-  /// Set while the connection waits for a request's first byte (at its
-  /// start, and when its last request in flight ended): the next read that
-  /// takes bytes starts a request head (`head_start`) and clears it.
-  head_armed: std::sync::atomic::AtomicBool,
-  /// Nanoseconds from `base` to the first byte of the latest request head.
-  head_start: std::sync::atomic::AtomicU64,
-  /// Notified when a request head starts.
-  head_read: tokio::sync::Notify,
 }
 
 impl WireProgress {
@@ -346,36 +339,7 @@ impl WireProgress {
       close_armed: crate::wire::CloseArmed::default(),
       base,
       since: std::sync::atomic::AtomicU64::new(0),
-      head_armed: std::sync::atomic::AtomicBool::new(true),
-      head_start: std::sync::atomic::AtomicU64::new(0),
-      head_read: tokio::sync::Notify::new(),
     }))
-  }
-
-  /// The connection waits for a request's first byte again.
-  fn arm_head(&self) {
-    self.0.head_armed.store(true, std::sync::atomic::Ordering::Release);
-  }
-
-  /// Whether the connection waits for a request's first byte.
-  fn head_armed(&self) -> bool {
-    self.0.head_armed.load(std::sync::atomic::Ordering::Acquire)
-  }
-
-  /// A read took bytes: when the connection waited for a request, a head
-  /// starts now.
-  fn read_bytes(&self) {
-    let armed = &self.0.head_armed;
-    if armed.load(std::sync::atomic::Ordering::Relaxed) && armed.swap(false, std::sync::atomic::Ordering::AcqRel) {
-      let at = u64::try_from(self.0.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
-      self.0.head_start.store(at, std::sync::atomic::Ordering::Release);
-      self.0.head_read.notify_one();
-    }
-  }
-
-  /// Nanoseconds from `base` to the first byte of the latest request head.
-  fn head_start(&self) -> u64 {
-    self.0.head_start.load(std::sync::atomic::Ordering::Acquire)
   }
 
   /// The socket's close is armed: its stall timer runs, so its writes take
@@ -397,9 +361,8 @@ impl WireProgress {
 
 /// A byte stream that records each write that takes bytes in its
 /// `WireProgress`, its writes bounded (`wire::BoundedWrite`, by the closing
-/// bound once the progress's close is armed), and the read that starts a
-/// request head; the rest passes through. It sits beneath TLS, so what it
-/// sees are the records.
+/// bound once the progress's close is armed); reads and the rest pass
+/// through. It sits beneath TLS, so what it sees are the records.
 pub(crate) struct ProgressIo<T> {
   inner: crate::wire::BoundedWrite<T>,
   progress: WireProgress,
@@ -424,12 +387,7 @@ impl<T: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for ProgressIo<T> {
     cx: &mut Context<'_>,
     buf: &mut tokio::io::ReadBuf<'_>,
   ) -> Poll<std::io::Result<()>> {
-    let before = buf.filled().len();
-    let read = Pin::new(&mut self.inner).poll_read(cx, buf);
-    if matches!(read, Poll::Ready(Ok(()))) && buf.filled().len() > before {
-      self.progress.read_bytes();
-    }
-    read
+    Pin::new(&mut self.inner).poll_read(cx, buf)
   }
 }
 
@@ -652,11 +610,10 @@ fn deadline_after(at: tokio::time::Instant, bound: Duration) -> Option<tokio::ti
 #[derive(Clone, Copy, Debug)]
 pub struct ServeLimits {
   /// How long an HTTP/1 request's head (its request line and headers) may
-  /// take, from its first byte: past it the connection is dropped, with a
-  /// warning. HTTP/2 frames its headers itself and is bounded by
-  /// `keep_alive_timeout` alone. A head whose first bytes came while the
-  /// previous request was still in flight (pipelined) is bounded by the
-  /// keep-alive bound instead.
+  /// take, from its first byte, a pipelined head's (read while the previous
+  /// request is in flight) too: past it the connection is dropped, with a
+  /// warning, once no request is in flight. HTTP/2 frames its headers
+  /// itself and is bounded by `keep_alive_timeout` alone.
   pub headers_timeout: Option<Duration>,
   /// How long a connection may go with no request in flight and no byte of
   /// a next one (none received yet, or every response sent) before it is
@@ -878,8 +835,7 @@ pub async fn next_phase(rx: &mut watch::Receiver<Phase>, seen: Phase) -> Phase {
 /// connection gone). Over HTTP/2, the open streams. It also keeps when the
 /// count last fell to zero, so the keep-alive wait arms one timer and
 /// re-arms it only when it fires, not per request. Over HTTP/1 it holds the
-/// connection's `WireProgress`, whose head watch it arms when the count
-/// falls to zero: the connection then waits for its next request.
+/// connection's `HeadClock`: a connection with a head open is not idle.
 #[derive(Clone)]
 struct InFlight(Arc<InFlightInner>);
 
@@ -891,8 +847,8 @@ struct InFlightInner {
   base: tokio::time::Instant,
   /// Notified when the count falls to zero.
   idle: tokio::sync::Notify,
-  /// The HTTP/1 connection's head watch.
-  head: Option<WireProgress>,
+  /// The HTTP/1 connection's request heads (`http_head`).
+  head: Option<HeadClock>,
 }
 
 /// One request in flight, ended on drop.
@@ -906,16 +862,13 @@ impl Drop for InFlightGuard {
     let since = u64::try_from(inner.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
     inner.idle_since.fetch_max(since, std::sync::atomic::Ordering::AcqRel);
     if inner.count.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
-      if let Some(head) = &inner.head {
-        head.arm_head();
-      }
       inner.idle.notify_waiters();
     }
   }
 }
 
 impl InFlight {
-  fn new(head: Option<WireProgress>) -> InFlight {
+  fn new(head: Option<HeadClock>) -> InFlight {
     InFlight(Arc::new(InFlightInner {
       count: std::sync::atomic::AtomicUsize::new(0),
       idle_since: std::sync::atomic::AtomicU64::new(0),
@@ -942,7 +895,7 @@ impl InFlight {
   /// Whether the connection is idle: no request in flight, and no byte of a
   /// next one read.
   fn idle(&self) -> bool {
-    self.count() == 0 && self.0.head.as_ref().is_none_or(WireProgress::head_armed)
+    self.count() == 0 && !self.0.head.as_ref().is_some_and(HeadClock::is_open)
   }
 
   /// Resolve once the connection has been idle for `bound` (`None`: never).
@@ -980,30 +933,39 @@ impl InFlight {
     }
   }
 
-  /// Resolve when a request head that started (its first byte read while
-  /// the connection waited for a request) has not become a request within
-  /// `bound` (`None`: never). HTTP/1 only: pending without a head watch.
+  /// Resolve when a request head, from its first byte (`http_head`, a
+  /// pipelined one too), has not arrived whole within `bound` (`None`:
+  /// never), once no request is in flight: a response under way is sent
+  /// first. HTTP/1 only: pending without a `HeadClock`.
   async fn head_overdue(&self, bound: Option<Duration>) {
     let (Some(bound), Some(head)) = (bound, self.0.head.as_ref()) else {
       return std::future::pending().await;
     };
     loop {
-      head.0.head_read.notified().await;
-      // Time the latest head; a newer one that starts meanwhile is timed
-      // from its own first byte.
+      head.opened().await;
+      // Time the latest head; a newer one that opens meanwhile is timed from
+      // its own first byte.
       loop {
-        let start = head.head_start();
-        let Some(deadline) = deadline_after(head.0.base + Duration::from_nanos(start), bound) else {
+        let (id, start) = head.start();
+        let Some(deadline) = deadline_after(start, bound) else {
           break;
         };
         tokio::time::sleep_until(deadline).await;
-        if head.head_armed() || self.count() > 0 {
-          // The head became a request (in flight, or done already).
+        if !head.is_open() {
           break;
         }
-        if head.head_start() == start {
-          return;
+        if head.start().0 != id {
+          continue;
         }
+        // Overdue: wait for the requests in flight to end, then look again.
+        let idle = self.0.idle.notified();
+        tokio::pin!(idle);
+        idle.as_mut().enable();
+        if self.count() > 0 {
+          idle.await;
+          continue;
+        }
+        return;
       }
     }
   }
@@ -1212,11 +1174,13 @@ where
   Fut: Future<Output = Reply>,
 {
   let wire = WireProgress::new();
-  let in_flight = InFlight::new(Some(wire.clone()));
+  let head = HeadClock::new();
+  let in_flight = InFlight::new(Some(head.clone()));
   let service = service(handler, remote, None, wire.clone(), life.hold.downgrade(), in_flight.clone());
   // with_upgrades keeps the connection alive past a 101 response so hyper can
   // hand the raw stream to the websocket tasks.
-  let conn = http1_builder().serve_connection(TokioIo::new(ProgressIo::new(io, wire)), service).with_upgrades();
+  let io = TokioIo::new(HeadIo::new(ProgressIo::new(io, wire), head));
+  let conn = http1_builder().serve_connection(io, service).with_upgrades();
   drive(conn, |conn| conn.graceful_shutdown(), logger, life, in_flight).await;
 }
 
@@ -1297,18 +1261,20 @@ pub async fn serve_tls_connection<'a, H, Fut>(
   };
   let (_, session) = stream.get_ref();
   let protocol = Protocol::from_alpn(tls::alpn_protocol(session).as_deref());
-  // The handshake's reads were no request: the connection waits for one now.
-  wire.arm_head();
-  let head = matches!(protocol, Protocol::Http1).then(|| wire.clone());
-  let in_flight = InFlight::new(head);
-  let service = service(handler, remote, tls::peer_key(session), wire, life.hold.downgrade(), in_flight.clone());
-  let io = TokioIo::new(stream);
+  let peer_key = tls::peer_key(session);
   match protocol {
     Protocol::Http2 => {
-      let conn = http2::Builder::new(exec).serve_connection(io, service);
+      let in_flight = InFlight::new(None);
+      let service = service(handler, remote, peer_key, wire, life.hold.downgrade(), in_flight.clone());
+      let conn = http2::Builder::new(exec).serve_connection(TokioIo::new(stream), service);
       drive(conn, |conn| conn.graceful_shutdown(), logger, life, in_flight).await;
     }
     Protocol::Http1 => {
+      // The heads are followed above TLS, where the request bytes are.
+      let head = HeadClock::new();
+      let in_flight = InFlight::new(Some(head.clone()));
+      let service = service(handler, remote, peer_key, wire, life.hold.downgrade(), in_flight.clone());
+      let io = TokioIo::new(HeadIo::new(stream, head));
       let conn = http1_builder().serve_connection(io, service).with_upgrades();
       drive(conn, |conn| conn.graceful_shutdown(), logger, life, in_flight).await;
     }

@@ -535,11 +535,16 @@ beside the plan:
   connection's start, or the end of the previous response), so it also cut
   idle keep-alive connections, with a warning each, and made
   `keepAliveTimeoutMs: Infinity` no bound in fact (the review's finding).
-  hyper's timer is off; `ProgressIo` notes the first byte read while the
-  connection waits for a request, and `drive` drops a head not whole within
-  the bound of it, with the `[flux] serve connection error` warning. A
-  head whose first bytes came while the previous request was in flight
-  (pipelined) is left to the keep-alive bound.
+  hyper's timer is off; the server notes the first byte of each request
+  head, and `drive` drops a head not whole within
+  the bound of it, with the `[flux] serve connection error` warning.
+  `http_head::HeadIo` sits on the stream hyper reads (above TLS) and
+  follows its HTTP/1 framing with httparse (hyper's own parser, already in
+  the tree): heads, bodies by length, chunked bodies with their trailers,
+  the empty lines between requests. So a pipelined head, read along with
+  the previous request, opens at its first byte too, and a stalled one is
+  cut once the response under way is sent, also with
+  `keepAliveTimeoutMs: Infinity`.
 - **A3's idle.** Idle is no request in flight and no byte of a next one; the
   keep-alive bound closes an idle connection gracefully, with no log line.
   The keep-alive wait arms one timer per idle period, not one per request.

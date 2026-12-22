@@ -497,6 +497,61 @@ async fn the_header_bound_counts_from_a_heads_first_byte_and_never_cuts_an_idle_
 }
 
 #[tokio::test]
+async fn a_stalled_pipelined_head_is_cut_at_the_header_bound_after_the_response() {
+  local(async {
+    // No keep-alive bound: only the header bound can end it.
+    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: None };
+    for (handler_is_late, reply) in [(false, "up"), (true, "late")] {
+      let (logger, kept) = warnings();
+      let (port, shared) = http_server_logged(limits, up_or_late(handler_is_late), logger);
+      let started = tokio::time::Instant::now();
+      // A whole request and half of the next one, in one write.
+      let head = format!("{WHOLE_REQUEST}{HALF_A_HEAD}");
+      let mut peer = raw_peer(port, &head).await;
+      let budget = SHORT_BOUND * SILENT_HANDLER_FACTOR + SHORT_BOUND + BOUND_SLACK;
+      let got = read_to_end(&mut peer, budget).await.expect("the server ends it");
+      assert!(got.ends_with(reply), "the response under way is sent first: {got}");
+      assert!(started.elapsed() >= SHORT_BOUND, "not before the bound");
+      let said = warned(&kept);
+      assert!(said.iter().any(|w| w.contains("did not arrive whole")), "{said:?}");
+      stop(&shared);
+    }
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn an_idle_connection_after_a_body_is_not_cut_by_the_header_bound() {
+  local(async {
+    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: None };
+    let (logger, kept) = warnings();
+    let (port, shared) = http_server_logged(limits, up, logger);
+    let idle_for = SHORT_BOUND * SILENT_HANDLER_FACTOR;
+    for request in [
+      "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello",
+      "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    ] {
+      let mut peer = raw_peer(port, request).await;
+      assert_eq!(read_to_end(&mut peer, idle_for).await, None, "kept after its answer: {request}");
+    }
+    assert_eq!(warned(&kept), Vec::<String>::new());
+    stop(&shared);
+  })
+  .await;
+}
+
+/// `late` or `up`, as one handler type.
+fn up_or_late(late: bool) -> impl Fn(RequestParts) -> std::pin::Pin<Box<dyn Future<Output = Reply>>> + Clone {
+  move |_| match late {
+    true => Box::pin(async {
+      tokio::time::sleep(SHORT_BOUND * SILENT_HANDLER_FACTOR).await;
+      Reply::text(200, "late")
+    }),
+    false => Box::pin(async { Reply::text(200, "up") }),
+  }
+}
+
+#[tokio::test]
 async fn a_bound_past_bound_max_is_no_bound() {
   local(async {
     // Past what a deadline holds: no bound, as `None`, not a panic.

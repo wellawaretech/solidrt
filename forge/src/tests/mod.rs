@@ -17,6 +17,8 @@ mod fs;
 mod header;
 #[cfg(feature = "http")]
 mod http;
+#[cfg(feature = "http")]
+mod http_head;
 mod image;
 mod isolate;
 #[cfg(feature = "ktx2")]
