@@ -37,8 +37,10 @@ declare module "flux:process" {
    *
    * @param pid  The OS process id.
    * @param startedAt  With it, only the process that started then is
-   *          terminated (a start time as {@link descendants} reports it): a
-   *          later process the OS gave the same pid is left alone. A
+   *          terminated (a start time as {@link descendants} reports it): the
+   *          start is checked in the same lookup as the kill, so a later
+   *          process the OS gave the same pid is left alone (a window of
+   *          microseconds remains between the check and the kill). A
    *          whole number of milliseconds (undefined or null: none given),
    *          else a `TypeError`.
    * @returns `true` when the process was terminated; `false` when it does not
