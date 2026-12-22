@@ -131,8 +131,9 @@ Files that both lanes edit, all text merges:
 Each with its recommendation; the plans go ahead with it.
 
 **asset-build-stage: the new public names.** The plan adds the command
-`sol assets`, the package.json key `solidrt.assets` (a list of rules
-`{ match, tool, options, timeoutMs }`), the declaration file
+`sol assets`, the package.json key `solidrt.assets` (`{ files:
+[rules], maxConversions, maxBatches }`, each rule `{ match, tool,
+options, timeoutMs }`; fix round 6), the declaration file
 `<name>.tool.json` beside a tool, the tool flag `--convert <request
 file>`, the core entry `@solidrt/core/convert` (its exports are listed
 under "Base commit"), the type reference `@solidrt/cli/tool-env`, the

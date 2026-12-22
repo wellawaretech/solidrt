@@ -659,11 +659,12 @@ jobs:
             chmod +x packages/$d/solidrt-go
           done
 
-      # The CLI package ships the dev server as one prebuilt bundle
-      # (dist/server.js, see packages/cli/Makefile), so an installed sol
-      # runs it on the platform package's flux without bundling per launch.
-      - name: Build the CLI dev server bundle
-        run: make -C packages/cli dist/server.js
+      # The CLI package ships the dev server and the asset stage as prebuilt
+      # bundles (dist/server.js, dist/stage.js, see packages/cli/Makefile),
+      # so an installed sol runs them on the platform package's flux without
+      # bundling per launch.
+      - name: Build the CLI dev server and asset stage bundles
+        run: make -C packages/cli dist/server.js dist/stage.js
 
       # The CLI package also ships the player and BSOD bundles (player/): the
       # two screens every runtime embeds (docs/runtime, "A custom runtime"),

@@ -1,5 +1,5 @@
 import { state } from "./state"
-import { rebuildAndBroadcast } from "./rebuild"
+import { rebuildAndBroadcast, SHUT_DOWN } from "./rebuild"
 import { remapPositions } from "./remap"
 import { ENTRY_EXTENSIONS, absolute, dirname } from "./mode"
 import { file, realpath } from "flux:fs"
@@ -18,6 +18,7 @@ import type {
   StatsResponse,
   WatchResponse,
 } from "../types/control"
+import type { AssetsResponse } from "../types/assets"
 
 // The control API under /__control__/: read-only introspection of connected
 // app clients, served next to the file routes. The MCP bridge (sol mcp) is the
@@ -395,7 +396,8 @@ function isUnder(path: string, root: string): boolean {
 // file, moving the file routes and the bundler's cwd along with the entry.
 // The key never moves: it names what the server was started for, and
 // /clients reports the entry next to it. `status` is the HTTP status the
-// error maps to (400 for a bad request, 502 for a failed build).
+// error maps to (400 for a bad request, 502 for a failed build, 503 once the
+// server shuts down).
 export async function loadEntry(
   requested: string,
 ): Promise<{ entry: string } | { error: string; status: number }> {
@@ -422,8 +424,8 @@ export async function loadEntry(
     config.cwd = config.sourceDir
   }
   console.log(`[cli] Loading ${entry}`)
-  let error = await rebuildAndBroadcast()
-  if (error) return { error, status: 502 }
+  let error = await rebuildAndBroadcast({ waitForAssets: true })
+  if (error) return { error, status: error === SHUT_DOWN ? 503 : 502 }
   return { entry }
 }
 
@@ -523,6 +525,7 @@ const CONTROL_ENDPOINTS = [
   "/__control__/mute",
   "/__control__/watch",
   "/__control__/shutdown",
+  "/__control__/assets",
 ]
 
 export async function handleControl(
@@ -964,11 +967,13 @@ export async function handleControl(
     case "/__control__/reload": {
       // Explicit rebuild-and-push, the way a coding agent applies its edits
       // (sol mcp's reload tool): a burst of edits collapses into one reload,
-      // with reload-on-save paused meanwhile (/watch).
+      // with reload-on-save paused meanwhile (/watch). It waits for the
+      // stale assets, so the push carries what /assets reports.
       if (req.method !== "POST")
         return Response.json({ error: "Reload requires POST" }, { status: 405 })
-      let error = await rebuildAndBroadcast()
-      if (error) return Response.json({ error }, { status: 502 })
+      let error = await rebuildAndBroadcast({ waitForAssets: true })
+      // A reload the shutdown overtook is answered with it.
+      if (error) return Response.json({ error }, { status: error === SHUT_DOWN ? 503 : 502 })
       let body: ReloadResponse = { ok: true, clients: state.clients.size }
       return Response.json(body)
     }
@@ -1062,6 +1067,19 @@ export async function handleControl(
       void hooks.finish(0)
       let body: ShutdownResponse = { ok: true }
       return Response.json(body)
+    }
+    case "/__control__/assets": {
+      // What each file under assets/ ships as and why: the asset stage's
+      // plan now (src/stage/), the files it would serve left out. Empty in
+      // file mode, which has no assets.
+      let stage = state.stage
+      if (!stage) return Response.json({ assets: [] } satisfies AssetsResponse)
+      try {
+        let body: AssetsResponse = { assets: (await stage.plan()).map(({ file: _file, ...asset }) => asset) }
+        return Response.json(body)
+      } catch (e) {
+        return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
+      }
     }
     default:
       return Response.json(

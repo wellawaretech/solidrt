@@ -30,8 +30,11 @@ Commands:
   client                 Start solidrt-go client only
   demo [<number>]        List the demos the CLI ships, or run one
   tool [<pkg>/<name>]    List the tools the installed packages ship, or run one
-                         (everything after the tool name is the tool's own arguments;
-                         a path ending in .ts runs the project's own script the same way)
+                         (installed: in node_modules here or in a folder above; everything
+                         after the tool name is the tool's own arguments; a path ending in
+                         .ts runs the project's own script the same way)
+  assets                 Convert the project's assets/ as the app receives them, and list what
+                         each file ships as (the dev server, test, render and pack run it themselves)
   console                Start the dev console: the dev servers on this machine and their clients
   android [file.apk]     Launch the client on a connected Android device, installing it where missing
                          (--apk: pack the app and install that instead; a packed APK: install and launch it)
@@ -75,6 +78,7 @@ run/server/demo options:
                          the default-route IPv4 only (every IPv4 without a default route); all, every
                          interface (when the default route is a VPN, or the client is on another of
                          this machine's networks)
+      --raw-assets       Serve assets/ as it is: no tool converts a file (sol demo passes it)
       -- <args...>       Everything after -- reaches the app on every client (flux:process argv)
 
 run options:
@@ -132,6 +136,14 @@ bundle options:
       --stdout           Write bundle to stdout
       --json             Write the bundle, its manifest and its isolates as one JSON object
                          to stdout (the dev server's rebuild; --server <host:port> names it)
+
+assets options:
+  -d, --dev              Convert for the dev profile: a production-only tool (cli/strip-glsl)
+                         does not run (default: production)
+  -o, --output <dir>     Also write the built tree to <dir>/assets/ (a missing or empty
+                         folder, or the output of an earlier run)
+      --json             Write the built tree as one JSON object to stdout (the listing goes
+                         to stderr)
 
 test options:
       --filter <text>    Run only the tests whose name contains this text

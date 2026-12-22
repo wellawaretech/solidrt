@@ -4,14 +4,15 @@ import { join, relative, resolve } from "node:path"
 import { source, toolArgs } from "../lib/args"
 import { buildFluxScript, fluxScriptEnv } from "../lib/flux-script"
 import { requireBinary } from "../lib/util"
-import { hostOf, isScriptPath, isToolFile, nameOf } from "./pick"
+import { hostOf, installedTools, isScriptPath } from "./pick"
 import type { Host } from "./pick"
 
 // sol tool: the tools the installed @solidrt packages ship - build-time
 // helpers that belong to an extension, not to core (a model converter in
 // @solidrt/3d, say) - and a project's own scripts. Discovery of the
-// installed ones is by convention, like demos: every
-// `<package>/tools/<name>.ts` is a tool named `<package>/<name>`, run in
+// installed ones is by convention: every `<package>/tools/<name>.ts` of an
+// @solidrt package the cwd resolves (its node_modules or the nearest one
+// above that has the package, pick.ts) is a tool named `<package>/<name>`, run in
 // the caller's cwd with the arguments after the tool name passed through
 // untouched. A project's script is named by its path (`sol tool
 // ./scripts/bake.flux.ts`): a source ending in `.ts` is a file, never an
@@ -31,19 +32,11 @@ type Tool = { name: string; script: string; host: Host }
 
 const SCOPE = join("node_modules", "@solidrt")
 
-/** Every tool installed here, sorted so the listing is stable. The cwd and
- * nothing above it - the same rule demos follow, so this lists what THIS
- * project installed. */
-function discover(): Tool[] {
-  let tools: Tool[] = []
-  for (let pkg of names(SCOPE)) {
-    let dir = join(SCOPE, pkg, "tools")
-    for (let file of names(dir)) {
-      if (!isToolFile(file)) continue
-      tools.push({ name: `${pkg}/${nameOf(file)}`, script: resolve(dir, file), host: hostOf(file) })
-    }
-  }
-  return tools
+/** Every tool the cwd resolves, sorted so the listing is stable: what an
+ * `import` here gets (pick.ts, installedTools), the rule the asset stage
+ * binds tools by. */
+async function discover(): Promise<Tool[]> {
+  return (await installedTools(process.cwd(), names)).map(({ name, script, host }) => ({ name, script, host }))
 }
 
 // A missing folder is the normal case (most packages ship no tools), so it
@@ -76,9 +69,9 @@ export async function main(): Promise<void> {
     process.exit(await run(tool))
   }
 
-  let tools = discover()
+  let tools = await discover()
   if (tools.length === 0) {
-    console.error(`No tools installed in ${process.cwd()} (looked in ${SCOPE}/*/tools/)`)
+    console.error(`No tools installed for ${process.cwd()} (looked in ${SCOPE}/*/tools/ here and in each folder above)`)
     console.error("A script of the project runs by its path: sol tool ./scripts/<name>.ts [arguments]")
     process.exit(1)
   }

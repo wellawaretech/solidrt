@@ -1,21 +1,13 @@
-// The environment bake's pure pieces (environment-bake.ts): the RGBE
-// decoder against a synthetic encoder, the cube direction table and its
-// inverse, the panorama-to-cube and GGX prefilter on maps whose answer is
-// known, and the .sol3e round trip. `sol test packages/3d`.
+// The environment bake's pure pieces (environment-bake.ts and its
+// container, environment-file.ts): the RGBE decoder against a synthetic
+// encoder, the cube direction table and its inverse, the panorama-to-cube
+// and GGX prefilter on maps whose answer is known, and the .sol3e round
+// trip. `sol test packages/3d`.
 import { expect, test } from "flux:test"
-import {
-  cubeDirection,
-  cubeLookup,
-  decodeEnvironment,
-  decodeHdr,
-  encodeEnvironment,
-  ENV_ROUGH_FACE,
-  levelRoughness,
-  mipLevels,
-  panoramaToCube,
-  prefilterCube,
-} from "../src/environment-bake.ts"
-import type { CubeFaces, Panorama } from "../src/environment-bake.ts"
+import { cubeDirection, cubeLookup, decodeHdr, panoramaToCube, prefilterCube } from "../src/environment-bake.ts"
+import type { Panorama } from "../src/environment-bake.ts"
+import { decodeEnvironment, encodeEnvironment, ENV_ROUGH_FACE, levelRoughness, mipLevels } from "../src/environment-file.ts"
+import type { CubeFaces } from "../src/environment-file.ts"
 
 // A float to RGBE (shared exponent, Ward's rule: the largest channel's
 // mantissa in 128..255 at the exponent frexp gives it).

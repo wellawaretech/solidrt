@@ -1,6 +1,6 @@
 //! Engine-free terminal core: whether stdin is a terminal, input from it
 //! (cooked lines, or keys in raw mode), raw terminal mode, and writes to
-//! stdout that break lines correctly in either mode. The marshalling layer
+//! stdout and stderr that break lines correctly in either mode. The marshalling layer
 //! (`flux/src/forge_plugins/tty.rs`) owns the event-bus wiring and forwards
 //! to the pieces here.
 
@@ -188,12 +188,22 @@ pub fn write(text: &str) -> std::io::Result<()> {
   out.flush()
 }
 
-/// Write `text` as a line. In raw mode the terminal does not return the
-/// carriage on "\n" any more, so every line break becomes "\r\n" there; this
-/// is what a process logger writes through so its lines stay readable while
-/// raw mode is on. Errors are dropped: a logger has nowhere to report them.
+/// Write `text` as a line to stdout. In raw mode the terminal does not
+/// return the carriage on "\n" any more, so every line break becomes "\r\n"
+/// there; this is what a process logger writes through so its lines stay
+/// readable while raw mode is on. Errors are dropped: a logger has nowhere
+/// to report them.
 pub fn write_line(text: &str) {
-  let mut out = std::io::stdout().lock();
+  line_to(&mut std::io::stdout().lock(), text);
+}
+
+/// Write `text` as a line to stderr, as `write_line` does to stdout: where a
+/// process logger writes its warnings and errors.
+pub fn write_error_line(text: &str) {
+  line_to(&mut std::io::stderr().lock(), text);
+}
+
+fn line_to(out: &mut impl Write, text: &str) {
   let _ = if RAW.load(Ordering::SeqCst) {
     out.write_all(text.replace('\n', "\r\n").as_bytes()).and_then(|_| out.write_all(b"\r\n"))
   } else {

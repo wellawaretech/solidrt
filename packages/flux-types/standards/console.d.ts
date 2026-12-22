@@ -15,10 +15,11 @@
 // integer), `%f` (a number), `%o` and `%O` (the printed form), `%c` (read
 // and ignored: there are no colors), `%%` (a percent sign).
 //
-// Levels: `log`, `info`, `trace`, `dir`, `dirxml`, `table`, `group`,
-// `count` and `timeLog` log at "log"; `debug` at "debug"; `warn` and the
-// warnings of `countReset`, `time` and `timeLog` at "warn"; `error` and a
-// failed `assert` at "error".
+// Levels: `log`, `info`, `dir`, `dirxml`, `table`, `group`, `count` and
+// `timeLog` log at "log"; `debug` at "debug"; `warn` and the warnings of
+// `countReset`, `time` and `timeLog` at "warn"; `error`, `trace` and a
+// failed `assert` at "error". The flux binary prints "log" and "debug" on
+// stdout, "warn" and "error" on stderr, as Node, Deno and Bun do.
 
 /**
  * The method a class prints itself with, under Node's custom inspect key
@@ -65,7 +66,7 @@ interface Console {
   debug(...data: any[]): void
   warn(...data: any[]): void
   error(...data: any[]): void
-  /** `Trace: <data>` and the stack of the call, at "log". */
+  /** `Trace: <data>` and the stack of the call, at "error". */
   trace(...data: any[]): void
   /** Nothing when `condition` holds; else `Assertion failed: <data>` at "error". */
   assert(condition?: boolean, ...data: any[]): void

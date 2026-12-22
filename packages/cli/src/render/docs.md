@@ -44,7 +44,8 @@ command runs from (the last segment of the appId, the local time it started),
 and prints its path; no render deletes or writes into another's.
 `-o <dir>` picks the folder instead, refused unless it is missing or empty.
 The bundle, isolates and assets the runtime runs from are staged in
-`.solidrt-data/render/`, tool state that every render wipes.
+`.solidrt-data/render/`, tool state that every render wipes; the assets
+as [sol assets](../assets/docs.md) builds them.
 A project's fonts (`solidrt.fonts` in package.json) register over the
 runtime's built-in defaults, so text renders with the same fonts as under
 the dev server. The app runs in the same sandbox as under a dev client

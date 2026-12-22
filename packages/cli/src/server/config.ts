@@ -17,8 +17,9 @@ export type ServerConfig = {
   entry: string
   /** Directory served by the file routes (the entry's directory). */
   sourceDir: string
-  /** Project root whose assets/ folder the /assets/ route serves; null in
-   * file mode (no assets). */
+  /** Project root whose assets/ folder the asset stage builds and the
+   * /assets/ route serves (state.assetFiles); null in file mode (no
+   * assets). */
   projectDir: string | null
   /** Where the bun-side commands run and the entry arguments they take
    * (`<entry> --project` in the project root, `<entry> --file` in the

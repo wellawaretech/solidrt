@@ -10,8 +10,9 @@
 
 import { test } from "flux:test"
 import { isKtx2 } from "@solidrt/core/textures"
-import { gltfExternalUris, isGlb, modelImageUses, parseGltf } from "../src/gltf.ts"
-import type { ModelData } from "../src/gltf.ts"
+import { gltfExternalUris, isGlb, parseGltf } from "../src/gltf.ts"
+import { modelImageUses } from "../src/model-types.ts"
+import type { ModelData } from "../src/model-types.ts"
 import { decodeModel, encodeModel } from "../src/model-file.ts"
 import { channelElements, sampleChannel } from "../src/clip.ts"
 import { box, geometryAttribute, geometryBounds, layoutKey, layoutStride, validateGeometry, vertexBytes, withAttribute, MORPH_ENTRY_TEXELS, MORPH_TEXEL_FLOATS, BASE_FLOATS, VERTEX_LAYOUTS } from "../src/geometry.ts"
@@ -689,7 +690,7 @@ test("the container round trip", () => {
   let ragged = new Uint8Array(encoded.byteLength + 1)
   ragged.set(encoded, 1)
   sameModel(model, decodeModel(ragged.subarray(1)), "round trip (unaligned)")
-  throws("decodeModel garbage", () => decodeModel(new Uint8Array(32)), "bad magic")
+  throws("decodeModel garbage", () => decodeModel(new Uint8Array(32)), "converted before it reaches the runtime")
   // The container writes one interleaved buffer per part: extra streams are
   // run-time data and refused.
   {

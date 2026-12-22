@@ -11,7 +11,7 @@ import type { Mode } from "../lib/mode"
 import { requireBinary, runQuiet } from "../lib/util"
 import { fail } from "../lib/fail"
 import type { BundleOutput } from "../types/bundle"
-import { buildManifest, manifestAssetFor, type ManifestAsset } from "../lib/project"
+import { manifestAssetFor, type ManifestAsset } from "../lib/project"
 import { stripGlslComments } from "./glsl-comments"
 
 // Babel plugin: rewrite `import data from "../x" with { type: "binary" }` into an
@@ -351,8 +351,11 @@ export async function prebuiltProjectModules(file: string): Promise<string[] | n
   return projectModulesOf(seen)
 }
 
-// The `sol bundle --json` stdout contract doubles as the in-process result.
-export type BundleResult = BundleOutput
+// The `sol bundle --json` stdout contract doubles as the in-process result,
+// less the manifest: that lists the built assets, which only the callers
+// that ship the bundle build (lib/assets.ts), so a check or a module probe
+// converts nothing.
+export type BundleResult = Omit<BundleOutput, "manifest">
 
 /**
  * The bundle's sourcemaps keyed by the module name stack frames cite ("main"
@@ -436,7 +439,8 @@ export async function bundleWith(opts: BundleOptions): Promise<BundleResult | nu
   }
 
   // The project files the manifest and the build read: package.json (app
-  // identity, icon, fonts) and tsconfig.json (resolution, JSX).
+  // identity, icon, fonts, the asset rules) and tsconfig.json (resolution,
+  // JSX).
   if (opts.project !== null) {
     for (let name of ["package.json", "tsconfig.json"]) {
       let abs = join(opts.project, name)
@@ -447,7 +451,6 @@ export async function bundleWith(opts: BundleOptions): Promise<BundleResult | nu
   return {
     code,
     map: await composeMap(main.outputs, babelMaps),
-    manifest: buildManifest(code, opts.entry, isolateManifestAssets(isolates), opts.project),
     isolates,
     inputs: [...inputs].sort(),
     projectModules: projectModulesOf(runtimeModules),

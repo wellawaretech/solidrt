@@ -7,6 +7,10 @@ standalone executable; `--folder` writes the flat runner + manifest +
 bundle + assets folder to `dist/pack/` instead. `--flux` packs a script for
 the bare [Flux runtime](/runtime/).
 
+Every form ships the assets as [sol assets](../assets/docs.md) builds them:
+a converted file under its source's path, and nothing a conversion
+consumed.
+
 One output rule: every deliverable defaults into the gitignored `dist/`
 build root - the executable, `.solapp` and `.apk` as `dist/<name>` files
 named by the appId's last segment (an APK also by its ABI), flow folders (`pack/`, `render/`,

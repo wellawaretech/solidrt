@@ -14,7 +14,8 @@ import {
 import { resolveMode } from "../lib/mode"
 import { buildManifest } from "../lib/project"
 import type { BundleOutput } from "../types/bundle"
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs"
+import type { BuiltAsset } from "../types/assets"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 // Write to stdout and resolve only once the whole payload is flushed.
@@ -119,26 +120,19 @@ export async function main() {
   // project root or the entry's directory with the entry and --project or
   // --file, so the mode resolves the same). One BundleOutput object on
   // stdout (types/bundle.d.ts), diagnostics on stderr, exit 1 with an empty
-  // stdout on a build failure. A prebuilt .sol.js is read as-is with its
+  // stdout on a build failure. The manifest lists the assets the server's
+  // asset stage built, which --assets-json hands over (a JSON list of
+  // BuiltAsset); none without it. A prebuilt .sol.js is read as-is with its
   // sibling isolate bundles.
   if (values.json) {
     let mode = resolveMode()
-    let result: BundleOutput | null
+    let built: BuiltAsset[] = values["assets-json"] === undefined ? [] : JSON.parse(readFileSync(values["assets-json"], "utf8"))
+    let result: Omit<BundleOutput, "manifest"> | null
     if (mode.entry.endsWith(".sol.js")) {
       let code = await Bun.file(mode.entry).text()
       let isolates = readPrebuiltIsolates(mode.entry).map((i) => ({ ...i, map: null }))
       let projectModules = await prebuiltProjectModules(mode.entry)
-      result =
-        projectModules === null
-          ? null
-          : {
-              code,
-              map: null,
-              manifest: buildManifest(code, mode.entry, isolateManifestAssets(isolates), mode.projectDir),
-              isolates,
-              inputs: [mode.entry],
-              projectModules,
-            }
+      result = projectModules === null ? null : { code, map: null, isolates, inputs: [mode.entry], projectModules }
     } else {
       result = await bundleWith({
         entry: mode.entry,
@@ -148,7 +142,8 @@ export async function main() {
       })
     }
     if (!result) process.exit(1)
-    await writeStdout(JSON.stringify(result))
+    let output: BundleOutput = { ...result, manifest: buildManifest(result.code, mode.entry, isolateManifestAssets(result.isolates), mode.projectDir, built) }
+    await writeStdout(JSON.stringify(output))
     process.exit()
   }
 

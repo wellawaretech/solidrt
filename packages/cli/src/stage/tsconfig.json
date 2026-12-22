@@ -1,0 +1,15 @@
+{
+  // Flux-targeted, like src/server/: the asset stage is a flux program (the
+  // dev server imports it, `sol assets` runs it as dist/stage.js), so it is
+  // no part of the cli's bun-typed program.
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["@solidrt/flux-types"]
+  },
+  "include": [".", "../types"]
+}

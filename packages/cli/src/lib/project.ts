@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import type { BuiltAsset } from "../types/assets"
 import { fail } from "./fail"
 import { checkFontsMap, fontAnnotations, STOCK_FONT_ROLES, type ManifestFont } from "./fonts"
 import { iconBackgroundRgb } from "./icon-background"
@@ -20,6 +21,12 @@ import { runIfThere } from "./spawn"
 //     "fonts": { ... },             // see fonts.ts
 //     "textures": { ... },          // how textures are compressed at bake
 //                                   // time (@solidrt/core/textures)
+//     "assets": { ... },            // the rules that bind files under
+//                                   // assets/ to the tools that convert
+//                                   // them (`files`), and the bounds of the
+//                                   // conversion loop (src/stage/rules.ts,
+//                                   // agents/assets.md); read and checked by
+//                                   // the asset stage
 //     "icon": "./assets/icon.svg",  // optional app icon (SVG, under assets/);
 //                                   // an undeclared assets/icon.svg is picked
 //                                   // up by convention. assets/icon.png beside
@@ -104,6 +111,9 @@ export type ProjectConfig = {
   /** How textures are compressed at bake time; read and checked by
    * textureSettings in @solidrt/core/textures, not here. */
   textures?: Record<string, unknown>
+  /** The asset rules (`files`) and the conversion loop's bounds; read and
+   * checked by the asset stage (src/stage/rules.ts), not here. */
+  assets?: Record<string, unknown>
   icon?: string
   /** The ground behind the icon's transparent foreground, "#rrggbb". */
   iconBackground?: string
@@ -174,7 +184,7 @@ function parseAndroidConfig(raw: unknown): AndroidConfig {
 export type Project = { dir: string; name: string | undefined; version: string | undefined; config: ProjectConfig }
 
 // Every key the `solidrt` object accepts (the ProjectConfig fields).
-const PROJECT_KEYS = ["entry", "appId", "org", "displayName", "windowSize", "icon", "iconBackground", "uses", "backup", "fonts", "textures", "android", "background", "runtime"]
+const PROJECT_KEYS = ["entry", "appId", "org", "displayName", "windowSize", "icon", "iconBackground", "uses", "backup", "fonts", "textures", "assets", "android", "background", "runtime"]
 
 /**
  * The font aliases a runtime binds, as its build listed them beside its
@@ -227,6 +237,11 @@ function parseProjectConfig(raw: unknown, dir: string): ProjectConfig {
   // @solidrt/core/textures, which every texture bake runs.
   if ("textures" in config && (typeof config.textures !== "object" || Array.isArray(config.textures))) {
     fail('"solidrt": "textures" must be an object')
+  }
+  // What is in the group is the asset stage's to check (assetConfig in
+  // src/stage/rules.ts), which every flow runs.
+  if ("assets" in config && (typeof config.assets !== "object" || Array.isArray(config.assets))) {
+    fail('"solidrt": "assets" must be an object { files, maxConversions, maxBatches }: the rules go in "files"')
   }
   if ("windowSize" in config) {
     let error = checkWindowSize(config.windowSize)
@@ -295,8 +310,8 @@ function checkField(value: string, what: string) {
 }
 
 // The version manifest for a bundle (okf/plans/client-storage-updates.md,
-// stages 2 + 3): appId + runtimeVersion + the bundle entry + the collected
-// assets/ tree + font annotations. The returned JSON string is canonical - it
+// stages 2 + 3): appId + runtimeVersion + the bundle entry + the built
+// assets/ tree (the asset stage's, lib/assets.ts) + font annotations. The returned JSON string is canonical - it
 // travels verbatim to clients and its sha256 is the version id, so it must
 // never be re-serialized along the way. runtimeVersion is the constant 1
 // until the derivation question is settled (see plan).
@@ -323,12 +338,13 @@ export const CLI_VERSION: string = cliVersion()
 // packed runner warns when it differs from its own (lattice/src/main.rs).
 export const SOLIDRT_VERSION: string = CLI_VERSION
 
-// `extra` are build outputs that ship as assets too (isolate bundles); they
-// follow the assets/ tree in the list, in the order given.
-export function buildManifest(code: string, entry: string, extra: ManifestAsset[], projectDir: string | null): string {
+// `built` is the assets/ tree as the asset stage built it (empty in file
+// mode); `extra` are build outputs that ship as assets too (isolate
+// bundles), which follow the tree in the list, in the order given.
+export function buildManifest(code: string, entry: string, extra: ManifestAsset[], projectDir: string | null, built: BuiltAsset[]): string {
   let identity = loadAppIdentity(entry, projectDir)
   let sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex")
-  let { assets, fonts, icon } = collectAssets(projectDir)
+  let { assets, fonts, icon } = collectAssets(projectDir, built)
   assets.push(...extra)
   return JSON.stringify({
     appId: identity.appId,
@@ -384,24 +400,11 @@ export function assetPathFor(projectDir: string, abs: string): string | null {
   return "assets/" + rel.split(sep).join("/")
 }
 
-function walkAssets(assetsDir: string, dir: string, out: ManifestAsset[]) {
-  for (let entry of readdirSync(dir, { withFileTypes: true })) {
-    // Dotfiles (.DS_Store and friends) are tooling noise, not app assets.
-    if (entry.name.startsWith(".")) continue
-    let abs = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      walkAssets(assetsDir, abs, out)
-    } else if (entry.isFile()) {
-      let bytes = readFileSync(abs)
-      let path = "assets/" + relative(assetsDir, abs).split(sep).join("/")
-      out.push({ path, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"), size: bytes.length })
-    }
-  }
-}
-
 // The convention-first asset set: everything under the project's assets/
-// folder (next to package.json), collected wholesale in sorted order so the
-// manifest bytes are deterministic. Fonts and the icon are annotations
+// folder (next to package.json) as the asset stage built it (`built`,
+// lib/assets.ts: a converted file under its source's path, what a
+// conversion consumed left out), in sorted order so the manifest bytes are
+// deterministic. Fonts and the icon are annotations
 // pointing into that set: `solidrt.fonts` path entries and `solidrt.icon`
 // must live under assets/ so they reach dev clients and the version store.
 // A `false` font entry is an annotation without a path: the alias is bound
@@ -412,7 +415,10 @@ function walkAssets(assetsDir: string, dir: string, out: ManifestAsset[]) {
 // and the raster surfaces (window icon, OS embedding) come with later stages
 // (okf/backlog/app-icons.md). An undeclared assets/icon.svg is picked up by
 // convention.
-export function collectAssets(dir: string | null): {
+export function collectAssets(
+  dir: string | null,
+  built: BuiltAsset[],
+): {
   assets: ManifestAsset[]
   fonts: ManifestFont[]
   icon: string | null
@@ -421,13 +427,9 @@ export function collectAssets(dir: string | null): {
   // No project (file mode): the entry stands alone, so no assets at all.
   if (!project) return { assets: [], fonts: [], icon: null }
   let projectDir = project.dir
-  let assetsDir = resolve(projectDir, "assets")
 
-  let assets: ManifestAsset[] = []
-  if (existsSync(assetsDir) && statSync(assetsDir).isDirectory()) {
-    walkAssets(assetsDir, assetsDir, assets)
-    assets.sort((a, b) => (a.path < b.path ? -1 : 1))
-  }
+  let assets: ManifestAsset[] = built.map(({ path, sha256, size }) => ({ path, sha256, size }))
+  assets.sort((a, b) => (a.path < b.path ? -1 : 1))
 
   let fonts = fontAnnotations(project.config.fonts ?? {}, (alias, file) => {
     let path = assetPathFor(projectDir, resolve(projectDir, file))

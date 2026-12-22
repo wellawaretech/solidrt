@@ -73,6 +73,9 @@ Three's getIBLIrradiance and Godot read it - added to the hemisphere
 for the diffuse) and every `phong({ reflectivity })` material mirrors,
 typically the skybox's own cube turned with it. The cube to use is a
 BAKED one: `bun run sol tool 3d/environment sky.hdr -o assets/sky.sol3e`
+(or `assets/sky.hdr` named as it is: the asset stage runs the same tool
+on every `.hdr` under `assets/`, with the option `size`, and the app
+loads the result under that path; the CLI's agents/assets.md)
 turns an equirectangular Radiance .hdr (Poly Haven's are CC0) into the
 six faces plus the GGX-prefiltered mip chain in linear float, and
 `await loadEnvironment("assets/sky.sol3e")` uploads it as an explicit
@@ -82,7 +85,7 @@ device; created after an await, so not auto-freed). Unity convolves at
 import the same way; Three's PMREMGenerator and Godot's radiance map do
 it at runtime. The roughness-to-level rule is `ENVIRONMENT`'s:
 roughness r samples level `r * (log2(size) - 2)`, so a roughness of 1
-lands on the 4x4 level (ENV_ROUGH_FACE in environment-bake.ts), the
+lands on the 4x4 level (ENV_ROUGH_FACE in environment-file.ts), the
 last one the bake convolves; a `mipmap: true` cube from six faces
 (equirectToCube, a JS-baked sky) merely box-filters that chain, so its
 rough reflections are sharper than they should be and its diffuse term
@@ -217,8 +220,9 @@ clamp (`repeat` also wraps vertically and bleeds the poles). An HDR
 panorama uploaded as rgba16f converts into a half-float cube (sharp:
 a skybox, or `mipmap: true` for the box chain); its PREFILTERED form is
 the bake tool above, whose CPU pipeline (`src/environment-bake.ts`:
-decodeHdr, panoramaToCube, prefilterCube, the .sol3e encode/decode) is
-pure TypeScript and bun-tested - there is no runtime .hdr decoder.
+decodeHdr, panoramaToCube, prefilterCube; the .sol3e encode/decode in
+`src/environment-file.ts`) is pure TypeScript and bun-tested - there is
+no runtime .hdr decoder.
 
 ## Fog
 

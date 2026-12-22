@@ -81,6 +81,9 @@ const OPTIONS = {
     settle: { type: "boolean", default: false },
     strict: { type: "boolean", default: false },
     runtime: { type: "boolean", default: false },
+    prepare: { type: "string" },
+    "raw-assets": { type: "boolean", default: false },
+    "assets-json": { type: "string" },
 } as const
 
 export let { values, positionals } = parse()
@@ -272,11 +275,25 @@ export function validateArgs() {
   if (values.server && command !== "client") {
     usage("sol client --server <host:port>  (--server is only valid with the client command)")
   }
-  // --json is the dev server's rebuild contract (bundle.ts), and the census
+  // --json is the dev server's rebuild contract (bundle.ts), the build
+  // flows' read of the built assets (assets/main.ts), and the census
   // summary's machine-readable form.
   let census = command === "android" && values.census
-  if (values.json && command !== "bundle" && !census) {
-    usage("sol <bundle|android --census> --json  (--json is only valid with the bundle command and android --census)")
+  if (values.json && command !== "bundle" && command !== "assets" && !census) {
+    usage("sol <bundle|assets|android --census> --json  (--json is only valid with the bundle and assets commands and android --census)")
+  }
+  // --assets-json hands the dev server's built assets to its rebuild
+  // (server/rebuild.ts), for the manifest.
+  if (values["assets-json"] !== undefined && !(command === "bundle" && values.json)) {
+    usage("sol bundle --json --assets-json <file>  (--assets-json is only valid with bundle --json)")
+  }
+  // --prepare is the asset stage's own call back into bun (assets/prepare.ts).
+  if (values.prepare !== undefined && command !== "assets") {
+    usage("sol assets --prepare <dir> <tool>...  (--prepare is only valid with the assets command)")
+  }
+  // --raw-assets serves assets/ as it is: no tool runs.
+  if (values["raw-assets"] && command !== "run" && command !== "server" && command !== "demo") {
+    usage("sol <run|server|demo> --raw-assets  (--raw-assets is only valid with the run, server and demo commands)")
   }
   // --census reads the compositor's record of the client's presents; its
   // options mean nothing without it.

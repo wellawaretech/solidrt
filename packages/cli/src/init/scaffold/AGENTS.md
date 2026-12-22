@@ -81,8 +81,12 @@ that matches the work; do not work from memory of what a web framework does.
 - write or repair a test (`bun run sol test`) ->
   node_modules/@solidrt/cli/agents/testing.md (the method) and
   node_modules/@solidrt/test/AGENTS.md (the API)
-- add an asset or font, set the app's identity, or build for distribution ->
-  node_modules/@solidrt/cli/agents/assets.md
+- add an asset or font, bind a file to the tool that converts it
+  (`solidrt.assets`), set the app's identity, or build for distribution ->
+  node_modules/@solidrt/cli/agents/assets.md. Name the source file under
+  `assets/`; the dev server and the build convert it, and the app receives
+  the runtime's format under that path (`assets/car.glb` arrives as the
+  converted model)
 - run, bundle, typecheck or render headlessly ->
   node_modules/@solidrt/cli/AGENTS.md
 - copy a working pattern -> node_modules/@solidrt/core/examples/ (see its

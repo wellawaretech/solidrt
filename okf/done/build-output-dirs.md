@@ -83,6 +83,12 @@ open. Generated files now split by who wants them:
 
 ## Why this shape also carries asset pre-processing
 
+Built since as the asset stage
+([asset-build-stage](../plans/asset-build-stage.md)): one cache per
+project (`.solidrt-data/assets/`) that every flow and the dev server's
+`/assets/` route read, rather than a manifest per staged directory. What
+follows is the sketch it started from.
+
 Once flows read assets from a staged `dist/<flow>/assets/` instead of the raw
 project tree, the copy step is a pipeline stage: image minimization, SVG
 minification, atlasing slot in there and the runtime never knows - the

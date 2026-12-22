@@ -55,10 +55,6 @@ declare module "*.weba" {
   const bytes: Uint8Array
   export default bytes
 }
-declare module "*.glb" {
-  const bytes: Uint8Array
-  export default bytes
-}
 declare module "*.sol3m" {
   const bytes: Uint8Array
   export default bytes

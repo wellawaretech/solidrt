@@ -24,6 +24,14 @@ test("the model entry loads without the runtime", async () => {
   expect(published.parseGltf).toBe(entry.parseGltf)
 })
 
+test("the source model parser is on the build entry", () => {
+  // The runtime entry holds no glTF parser (runtime-entry.test.tsx): a
+  // bake script and the model tool reach it here.
+  for (let name of ["parseGltf", "isGlb", "gltfExternalUris", "modelImageUses"]) {
+    expect(typeof (entry as Record<string, unknown>)[name]).toBe("function")
+  }
+})
+
 test("a bake of own geometry round-trips through the container", () => {
   let crate = entry.box({ width: 1, height: 1, depth: 1 })
   let slab = entry.box({ width: 4, height: 0.2, depth: 4 })

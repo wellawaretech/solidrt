@@ -25,6 +25,7 @@ android` (and `server`, `client`, `pack` for the rest).
 | [`sol check [file]`](src/check/docs.md) | build and typecheck, writing nothing |
 | [`sol test [file]`](src/test/docs.md) | run the tests (tests/*.test.ts) on the flux runtime |
 | [`sol bundle [file]`](src/bundle/docs.md) | transpile to JS or bytecode (dist/bundle/) |
+| [`sol assets`](src/assets/docs.md) | convert the project's assets/ as the app receives them, and list what each file ships as |
 | [`sol render [file]`](src/render/docs.md) | render frames offscreen, optionally replaying a script |
 | [`sol pack [file]`](src/pack/docs.md) | bundle + compile to a standalone executable (experimental) |
 | [`sol mcp`](src/mcp/docs.md) | MCP server (stdio) exposing the running dev server to agents |
@@ -92,7 +93,10 @@ instead of a SolidRT app, for scripts and servers with no UI.
 
 One folder per command under `src/`, named for what it does; the first line
 of each says its runtime. `src/server/` is the dev server, a flux script
-(`bun`-free at runtime, its own tsconfig); every other command runs on bun.
+(`bun`-free at runtime, its own tsconfig); `src/stage/` is the asset stage,
+a flux module the dev server and `sol assets` run (its own tsconfig);
+every other command runs on bun. `tools/` holds the CLI's own tools
+(`cli/strip-glsl`).
 `src/lib/` is what the bun commands share, `src/types/` the type-only
 contracts between the two runtimes. Each command folder carries its
 `docs.md` (this site); the depth agents need lives in `agents/` at the

@@ -1,0 +1,30 @@
+{
+  "name": "assets-app",
+  "type": "module",
+  "private": true,
+  "solidrt": {
+    "appId": "dev.solidrt.assets-app",
+    "textures": {
+      "compress": false
+    },
+    "assets": {
+      "files": [
+        {
+          "match": "assets/*.txt",
+          "tool": "./scripts/upper.ts"
+        },
+        {
+          "match": "assets/a.txt",
+          "tool": "./scripts/upper.ts",
+          "options": {
+            "include": "assets/part.inc"
+          }
+        },
+        {
+          "match": "assets/**/*.rev",
+          "tool": "./scripts/rev.flux.ts"
+        }
+      ]
+    }
+  }
+}

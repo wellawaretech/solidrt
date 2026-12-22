@@ -4,7 +4,7 @@
 
 import { quatNormalize, quatSlerp } from "./math.ts"
 import type { Quat } from "./math.ts"
-import type { ModelChannel } from "./gltf.ts"
+import type { ModelChannel } from "./model-types.ts"
 
 /**
  * Floats per key value of a channel: 3 for position and scale, 4 for a

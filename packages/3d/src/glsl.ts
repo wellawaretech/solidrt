@@ -864,7 +864,7 @@ export const ENVIRONMENT = glsl`
   // Schlick's approximation exponent.
   const float ENV_SCHLICK_POWER = 5.0;
   // log2 of the face edge (4 texels) a roughness of 1 samples: the chain
-  // is convolved down to it (environment-bake.ts ENV_ROUGH_FACE), and the
+  // is convolved down to it (environment-file.ts ENV_ROUGH_FACE), and the
   // levels below keep the sampler complete.
   const float ENV_ROUGH_FACE_LOG2 = 2.0;
   vec3 envRadiance(vec3 r, float roughness) {

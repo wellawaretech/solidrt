@@ -38,6 +38,13 @@ does not import never triggers a rebuild, while an edit to a workspace
 package it does import does. A coding agent pauses this while it edits
 (`pause_watch`) and pushes with the MCP `reload` tool instead.
 
+The server converts what is under `assets/` as every build does
+([sol assets](../assets/docs.md)): the app names the source and receives
+the converted file under that path. A source converted before is served
+in its earlier form while it converts again, and a second push follows; a
+source never converted holds the first push until it is. `--raw-assets`
+serves `assets/` as it is.
+
 `server` is the same without the local client, for clients on other devices
 (see [sol client](../client/docs.md)):
 

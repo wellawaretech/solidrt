@@ -23,9 +23,11 @@ the work before starting it:
   API without MCP (a shell, a CI step), and the debugging lessons that cost
   real time. Read before investigating a bug, verifying a change against the
   live app, or scripting against a server.
-- agents/assets.md - the assets/ folder, inlined imports and the bundle
-  output; fonts, the `solidrt` package.json identity key, and distribution
-  builds. Read before adding an asset or a font, or building to distribute.
+- agents/assets.md - the assets/ folder and the asset stage (which tool
+  converts which file, `solidrt.assets`, what dev serves meanwhile, `sol
+  assets`), inlined imports and the bundle output; fonts, the `solidrt`
+  package.json identity key, and distribution builds. Read before adding
+  an asset or a font, binding a file to a tool, or building to distribute.
 - agents/testing.md - writing tests for an app or a package with `sol
   test`: what to test at which layer, naming nodes, the time model, how to
   read a failure. Read before writing or repairing a test.
@@ -48,8 +50,16 @@ the work before starting it:
   window). Not usable headless. Reloads on save (the bundle's inputs and
   `assets/`); an agent pauses that with `pause_watch` and pushes its edits
   with the MCP `reload` tool.
+- `bun run sol assets` - convert the project's `assets/` as the app
+  receives them and list what each file ships as (its tool and format,
+  fresh, converted, consumed or failed); `--dev`, `--output <dir>` (write
+  the built tree), `--json`. Every flow runs the same stage on its own:
+  the app names the source (`assets/car.glb`) and receives the converted
+  file under that path (agents/assets.md).
 - `bun run sol tool` - list the build-time tools the installed `@solidrt/*`
-  packages ship (`<package>/tools/<name>.ts`, named `<package>/<name>`);
+  packages ship (`<package>/tools/<name>.ts`, named `<package>/<name>`,
+  from the project's `node_modules` or the nearest folder above that has
+  the package);
   `bun run sol tool <package>/<name> [arguments]` runs one in the project,
   everything after the name passed through as the tool's own arguments
   (each tool prints its own usage on `--help`). A tool runs under bun; one

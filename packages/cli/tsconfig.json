@@ -1,11 +1,12 @@
 {
   // Bun-targeted: the cli runs under Bun, so bun types belong here (and only
   // here - their global process/Bun declarations leak program-wide, so no
-  // flux-targeted package may share a program with them). Two subtrees are
-  // not part of this program: src/server/ is the flux dev server with its
-  // own flux-targeted tsconfig, and src/init/scaffold/ ships to scaffolded
-  // apps with its own. src/types/ (type-only contracts between the two
-  // runtimes) is in both.
+  // flux-targeted package may share a program with them). Three subtrees are
+  // not part of this program: src/server/ (the flux dev server) and
+  // src/stage/ (the flux asset stage) with their own flux-targeted
+  // tsconfigs, and src/init/scaffold/ ships to scaffolded apps with its
+  // own. src/types/ (type-only contracts between the two runtimes) is in
+  // both.
   "compilerOptions": {
     "lib": ["ESNext"],
     "target": "ESNext",
@@ -23,5 +24,5 @@
     "types": ["bun"]
   },
   "include": ["src"],
-  "exclude": ["src/server", "src/init/scaffold"]
+  "exclude": ["src/server", "src/stage", "src/init/scaffold"]
 }

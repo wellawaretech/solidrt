@@ -1,4 +1,4 @@
-import { dirname } from "node:path"
+import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // A flux script is one plain-JS file: the flux binary runs no TypeScript
@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url"
 // (the dev server, a package's flux tool) is bundled into one file first.
 // Bun is already the bundler; the browser target keeps node builtins out,
 // and the flux: capability modules stay external (the runtime provides
-// them).
-export async function buildFluxScript(entry: string, outfile: string, what: string): Promise<void> {
+// them). Resolves with the files the script was built from, absolute.
+export async function buildFluxScript(entry: string, outfile: string, what: string): Promise<string[]> {
   let result = await Bun.build({
     entrypoints: [entry],
     target: "browser",
     format: "esm",
     external: ["flux:*"],
+    metafile: true,
   })
   if (!result.success) {
     console.error(`[cli] Failed to bundle ${what}:`)
@@ -20,6 +21,13 @@ export async function buildFluxScript(entry: string, outfile: string, what: stri
     process.exit(1)
   }
   await Bun.write(outfile, result.outputs[0]!)
+  return buildInputs(result)
+}
+
+/** The files a build read, absolute: its metafile's inputs, which Bun
+ * writes from the cwd. */
+export function buildInputs(result: Bun.BuildOutput): string[] {
+  return Object.keys(result.metafile?.inputs ?? {}).map((input) => resolve(input))
 }
 
 /**

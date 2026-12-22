@@ -46,10 +46,11 @@ import {
 import { crashReason } from "./crash"
 import { printIdentity } from "./identity"
 import { createTunnelEndpoint, TUNNEL_PROTOCOL } from "./tunnel"
-import { pushed, rebuildAndBroadcast, showBuildFailure } from "./rebuild"
-import { stopWatcher } from "./watcher"
+import { pushed, rebuildAndBroadcast, showBuildFailure, stopRebuilds } from "./rebuild"
+import { queueRebuild, stopWatcher } from "./watcher"
 import { startRepl } from "./repl"
 import { devDir, pruneDeadRecords, rememberedPort, removeRecord, runningFor, serverDirFor, writeRecord } from "./registry"
+import { createStage } from "../stage/stage"
 
 let args = parseArgs()
 let mode = await resolveMode(args)
@@ -119,6 +120,11 @@ let config: ServerConfig = {
 }
 state.config = config
 state.stats = config.stats
+// A project's assets as the app receives them (src/stage/): converted where
+// a tool is bound, or with --raw-assets as they are. File mode has none.
+state.stage = config.projectDir
+  ? createStage({ project: config.projectDir, profile: "dev", log: (line) => console.log(`[cli] ${line}`), raw: args.rawAssets })
+  : null
 
 if (config.cache) {
   await cache.initCache({ dir: config.cacheDir })
@@ -151,14 +157,19 @@ function splitQuery(url: string): { path: string; query: Map<string, string> } {
 }
 
 // The file routes: GET file with single-range 206 support. All paths are
-// contained in `root` (the source directory, or the project dir for the
-// /assets/ convention route).
+// contained in `root` (the source directory, or the cache dir for the
+// isolate bundles).
 async function handleFiles(req: FluxRequest, path: string, root: string): Promise<Response> {
   let filePath = resolveWithin(root, "." + path)
   if (!filePath) {
     return new Response("Forbidden", { status: 403 })
   }
+  return serveFile(req, path, filePath)
+}
 
+// One file as the route `path` asked for it: whole, or the single byte
+// range the request names.
+async function serveFile(req: FluxRequest, path: string, filePath: string): Promise<Response> {
   console.log("[cli] get " + path)
 
   let stat
@@ -233,10 +244,32 @@ async function handleRequest(req: FluxRequest, server: Server): Promise<Response
   // The assets/ convention roots at the project dir (package.json), which is
   // not necessarily the entry's dir the file routes serve; clients fetch
   // manifest asset paths here (live proxy reads and store installs alike).
-  // File mode has no project and so no assets.
+  // A path is served from the file the latched manifest lists it with (the
+  // source, or its converted form: rebuild.ts), so a file a conversion
+  // consumed is not reachable here either. File mode has no assets. A
+  // listed file that is gone (a converted file deleted from the cache by
+  // hand, or by a process that did not see this server's pin) queues a
+  // rebuild, which converts it again. While reload-on-save is paused that
+  // rebuild waits for the next reload, as every change does (a push now
+  // would carry the agent's unfinished edits): the file answers 404 until
+  // then.
   if (path === "/assets" || path.startsWith("/assets/")) {
-    if (!config.projectDir) return new Response("Not found", { status: 404 })
-    return handleFiles(req, path, config.projectDir)
+    let served = state.assetFiles.get(path.slice(1))
+    if (served === undefined) return new Response("Not found", { status: 404 })
+    if (!(await file(served).exists())) {
+      // Unlisted until the rebuild lists it again: one rebuild, however
+      // often the app asks meanwhile.
+      console.error(
+        state.watchPaused
+          ? `[cli] ${path.slice(1)} is listed but its file is gone (${served}); reload on save is paused, so the next reload converts it again`
+          : `[cli] ${path.slice(1)} is listed but its file is gone (${served}); rebuilding`,
+      )
+
+      state.assetFiles.delete(path.slice(1))
+      queueRebuild(path.slice(1))
+      return new Response("Not found", { status: 404 })
+    }
+    return serveFile(req, path, served)
   }
   // Isolate bundles are build outputs, not project files: the rebuild writes
   // them under <cacheDir>/isolates/, and the manifest lists them as
@@ -494,6 +527,9 @@ let stop = orderlyStop({
     stopRepl()
     stopWatcher()
     endLongPolls()
+    // The rebuilds queued now answer the shutdown instead of a bundle each.
+    stopRebuilds()
+    await state.stage?.stop()
     await removeRecord(config.serverDir)
     // The killed trees are gone before the reap looks below the server.
     // One TREE_STOP_MS for every tree: a unix freeze runs before its first
@@ -559,7 +595,8 @@ async function pump(stream: AsyncIterable<Uint8Array>, print: (line: string) => 
 // rebuild arms reload-on-save from the bundle's inputs (watcher.ts).
 console.log("[cli] Bundling (development)")
 let buildError = await rebuildAndBroadcast()
-if (buildError) {
+// A shutdown during it is no build failure.
+if (buildError && !shuttingDown) {
   console.error(buildError)
   showBuildFailure()
 }
