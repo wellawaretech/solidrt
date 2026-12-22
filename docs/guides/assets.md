@@ -110,11 +110,21 @@ important:
 
 | Tool | Options |
 |---|---|
-| `3d/model` | `compress` (true or false: compress the textures), `maxBytes` (the model and each file that it refers to) |
+| `3d/model` | `compress` (true or false: compress the textures), `maxBytes` (the model and each file that it refers to), `maxTotalBytes` (the model and all the files that it refers to, together) |
 | `3d/splat` | `sh` (0, 1, 2 or 3: the bands of spherical harmonics), `shEncoding` (`"pq"` or `"u8"`), `keepOrientation`, `antialiased`, `maxBytes`, `maxInflatedBytes` (the maximum size of a `.spz` file after decompression) |
 | `3d/environment` | `size` (the edge of a cube face: 16, 32, 64, 128, 256, 512 or 1024), `maxBytes`, `maxPixels` (the maximum number of pixels of the panorama) |
 | `2d/atlas` | `spreadPivots` (true or false: copy the pivot of the first frame of a numbered sequence to the other frames), `maxBytes` |
 | `cli/strip-glsl` | `maxBytes` |
+
+These are the default limits:
+
+| Tool | `maxBytes` | Other limits |
+|---|---|---|
+| `3d/model` | 1 GiB | `maxTotalBytes`: 2 GiB |
+| `3d/splat` | 3 GiB | `maxInflatedBytes`: 1 GiB |
+| `3d/environment` | 1 GiB | `maxPixels`: 134217728 (a panorama of 16384 x 8192 pixels) |
+| `2d/atlas` | 16 MiB | |
+| `cli/strip-glsl` | 16 MiB | |
 
 For example:
 

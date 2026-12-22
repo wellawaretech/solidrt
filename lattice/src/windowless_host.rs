@@ -161,7 +161,7 @@ pub(crate) fn run_engine(
     .user_agent(format!("SolidRT/{}", crate::VERSION))
     .isolate_resolver(flux::resolve_isolate_from_assets)
     .interrupt_flag(interrupt.clone())
-    .logger(|level, msg| match level {
+    .logger(|level, _, msg| match level {
       flux::LogLevel::Debug => log::debug!("{msg}"),
       flux::LogLevel::Log => log::info!("{msg}"),
       flux::LogLevel::Warn => log::warn!("{msg}"),

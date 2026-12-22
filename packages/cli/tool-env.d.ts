@@ -16,7 +16,9 @@
 declare module "node:fs" {
   export function readFileSync(path: string): Uint8Array
   export function writeFileSync(path: string, data: Uint8Array | string): void
-  export function statSync(path: string): { size: number; isFile(): boolean }
+  /** Undefined for a path that does not exist: the stat a tool gives
+   * checkSourceSize (@solidrt/core/convert). */
+  export function statSync(path: string, options: { throwIfNoEntry: false }): { size: number; isFile(): boolean } | undefined
 }
 
 declare module "node:path" {

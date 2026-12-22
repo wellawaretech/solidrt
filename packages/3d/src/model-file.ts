@@ -44,8 +44,8 @@ const SOURCE_MODEL_HINT = "A source model (.glb, .gltf) is converted before it r
 // carry packed channels; a version-5 file's "vec3" words do not parse.
 // Version 7 changes the named "skinned" layout's joints from float32x4 to
 // uint8x4 (an integer shader input), so a version-6 skinned part would
-// decode at the wrong stride; it is rejected. Re-bake with `sol tool
-// 3d/model`.
+// decode at the wrong stride; it is rejected. Convert the source again
+// with `sol tool 3d/model`.
 // Version 8 carries morph targets: a part's packed targets block (names,
 // the sparse-by-vertex texels, the extent - see packMorphTargets), the
 // mesh weights on the node table, and clip channels on the "weights"
@@ -59,8 +59,8 @@ const SOURCE_MODEL_HINT = "A source model (.glb, .gltf) is converted before it r
 // geometry), and geometry as a table the parts index (shared entries and
 // shared blocks, see the header). A version-9 file has none of these and is rejected like
 // every earlier version rather than read as a file without them, so a
-// stale bake never silently drops the data an app relies on. Re-bake
-// with `sol tool 3d/model`.
+// stale bake never silently drops the data an app relies on. Convert the
+// source again with `sol tool 3d/model`.
 // Version 11 names the images: an image record is its block and the
 // image's name (ModelImage.name), which labels its texture. A
 // version-10 file has blocks alone and is rejected the same way.

@@ -545,4 +545,9 @@ entry of its own, `@solidrt/3d/environment` (`src/environment-data.ts`,
 `decodeHdr` caps the pixels a header claims before it allocates
 (`HDR_MAX_PIXELS`, the option `maxPixels`). The model tool bounds the
 model and each file it names by `maxBytes` (`--max-bytes`, 1 GiB by
-default), and its messages name no source.
+default) and all of them together by `maxTotalBytes`
+(`--max-total-bytes`, 2 GiB by default), and its messages name no
+source; a path decoded from the model is quoted with `cut` where a
+message prints it. The splat and environment tools read the source as
+bun gives it, without a copy: bun 1.4.5 reads a 3 GB file in one
+readFileSync, so the splat tool's 3 GiB default stays.

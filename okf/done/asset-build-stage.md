@@ -1364,19 +1364,32 @@ earlier round wrote on the same subject.
 
 The audit's decisions change four findings above. `console.trace` keeps
 its old level, "log", in every host; only the flux binaries print it on
-stderr, by its kind (`forge::logger::LogKind::Trace`, the sink of
-`FluxEngineBuilder::logger_with_kind`). flux:fs removes a tree now:
+stderr, by its kind (`forge::logger::LogKind::Trace`). The engine's log
+sink is one closure, `FluxEngineBuilder::logger(Fn(level, kind, msg))`,
+and `Logger::new` takes the same shape; a host that files by level
+alone (lattice) ignores the kind. flux:fs removes a tree now:
 `rm(path, { recursive: true, force: true })`, Node's `fs.rm` (forge
-`fs::rm`), and the tests use it in place of `rm -rf` and `rmdir`. The
-bound of the files one conversion may list, 4096 per list, is the knob
-`solidrt.assets.maxFilesPerConversion` (rules.ts
-`MAX_FILES_PER_CONVERSION`), and the result's and a record's byte bound
-follows it (`BYTES_PER_LISTED_FILE`, cache.ts). A failure message of the
-converting form names no source (the stage puts it in front) and names
-only another file; the fixture tools print so. The option readers,
-`show`/`cut`/`plural`/`isRecord` and `sha256Hex` are
-`@solidrt/core/convert`'s; `maxBytes` is the source file's size in every
-tool. Open question 2 is answered so: the splat tool's inflation bound
+`fs::rm`), and the tests use it in place of `rm -rf` and `rmdir`. A
+symlink goes by `remove_file`, else `remove_dir` (a link to a directory
+on Windows); a content document goes by its provider under the same
+rules (`ore::content::find` tells a missing one), and every error
+starts `rm <path>: `. The bound of the files one conversion may list,
+4096 per list, is the knob `solidrt.assets.maxFilesPerConversion`
+(rules.ts `MAX_FILES_PER_CONVERSION`), and the result's byte bound
+follows it (`resultMaxBytes`, `BYTES_PER_LISTED_FILE`, cache.ts). A
+record has a bound of its own, above the result's by a hash per input
+and a fixed part for the source's path and the tool's name
+(`recordMaxBytes`), so every record the stage writes reads back. A
+failure message of the converting form names no source (the stage puts
+it in front) and names only another file, a request file that is not
+one among them, in every tool; the fixture tools print so. The option
+readers, `countFlag` (a hand-run count flag), `checkSourceSize` (the
+bound on every file a tool reads, with one wording),
+`errorMessage`, `show`/`cut`/`plural`/`isRecord` and `sha256Hex` are
+`@solidrt/core/convert`'s, and stay there; `maxBytes` is the source
+file's size in every tool. A fixture app test fails on a missing dev
+client where the CI step sets `SOLIDRT_TEST_EXPECT_CLIENT=1`
+(assets-harness.ts, `appTestPassed`). Open question 2 is answered so: the splat tool's inflation bound
 is `maxInflatedBytes` (`--max-inflated-bytes`), and `maxBytes`
 (`--max-bytes`) bounds the source file, as in every tool.
 

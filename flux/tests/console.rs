@@ -102,14 +102,14 @@ async fn a_trace_carries_its_kind() {
   let lines: Arc<Mutex<Vec<(LogLevel, LogKind, String)>>> = Arc::default();
   let sink = lines.clone();
   let engine = FluxEngine::builder()
-    .logger_with_kind(move |level, kind, msg| sink.lock().expect("log lock").push((level, kind, msg.to_string())))
+    .logger(move |level, kind, msg| sink.lock().expect("log lock").push((level, kind, msg.to_string())))
     .build();
   engine.eval_source("console.log('l'); console.trace('t'); console.error('e')").await;
   let lines = lines.lock().expect("log lock");
   let kinds: Vec<(LogLevel, LogKind)> = lines.iter().map(|(level, kind, _)| (*level, *kind)).collect();
   assert_eq!(
     kinds,
-    [(LogLevel::Log, LogKind::Line), (LogLevel::Log, LogKind::Trace), (LogLevel::Error, LogKind::Line)]
+    [(LogLevel::Log, LogKind::Plain), (LogLevel::Log, LogKind::Trace), (LogLevel::Error, LogKind::Plain)]
   );
   assert!(lines[1].2.starts_with("Trace: t\n"), "the trace's text: {:?}", lines[1].2);
 }

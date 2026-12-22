@@ -19,36 +19,34 @@
 
 import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename } from "node:path"
-import { checkConvertOptions, convertRequest, convertRequestPath, positiveIntegerOption, show } from "@solidrt/core/convert"
-import type { ConvertResult } from "@solidrt/core/convert"
+import {
+  checkConvertOptions,
+  checkSourceSize,
+  convertRequest,
+  convertRequestPath,
+  countFlag,
+  errorMessage,
+  positiveIntegerOption,
+} from "@solidrt/core/convert"
+import type { ConvertRequest, ConvertResult } from "@solidrt/core/convert"
 import { stripGlslComments } from "../src/bundle/glsl-comments"
 
 // The largest shader this tool reads, the default of --max-bytes and
 // `maxBytes`: a source is outside input, and a shader is kilobytes.
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024
 
-// A count a developer writes on the command line: decimal digits only; no
-// sign, spacing, exponent or `0x`.
-const DIGITS = /^[0-9]+$/
-
 const USAGE = "Usage: sol tool cli/strip-glsl <in.glsl> [-o <out.glsl>] [--max-bytes <n>]"
 
 /** The shader at `path`, without its comments: a regular file of at most
  * `maxBytes`, its size checked before the read and again after it (the
- * file can grow between). */
-function strip(path: string, maxBytes: number): string {
-  let stat = statSync(path)
-  // A directory, a device or a pipe: its size says nothing, and a read can
-  // block or fail.
-  if (!stat.isFile()) throw new Error("The source is not a regular file")
-  if (stat.size > maxBytes) throw new RangeError(`The source is ${stat.size} bytes, over the limit of ${maxBytes}`)
+ * file can grow between). `option` is the bound as the running form
+ * spells it. */
+function strip(path: string, maxBytes: number, option: string): string {
+  let stat = statSync(path, { throwIfNoEntry: false })
+  checkSourceSize(stat && { isFile: stat.isFile(), size: stat.size }, maxBytes, option)
   let bytes = readFileSync(path)
-  if (bytes.length > maxBytes) throw new RangeError(`The source is ${bytes.length} bytes, over the limit of ${maxBytes}`)
+  checkSourceSize({ isFile: true, size: bytes.length }, maxBytes, option)
   return stripGlslComments([new TextDecoder().decode(bytes)])[0]!
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function fail(text: string): never {
@@ -60,21 +58,28 @@ let requestPath: string | undefined
 try {
   requestPath = convertRequestPath(process.argv)
 } catch (error) {
-  fail(`${message(error)}\n${USAGE}`)
+  fail(`${errorMessage(error)}\n${USAGE}`)
 }
 if (requestPath !== undefined) {
+  // A request file that is not one is named in front, as the other file
+  // it is.
+  let request: ConvertRequest
   try {
-    let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+    request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+  } catch (error) {
+    fail(`${requestPath}: ${errorMessage(error)}`)
+  }
+  try {
     checkConvertOptions(request.options, ["maxBytes"])
     let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_SOURCE_BYTES)
     // `source` is a path from the project root: the cwd is the project.
     // A failure is one sentence, which the asset stage puts the source's
     // path in front of.
-    writeFileSync(request.output, strip(request.source, maxBytes))
+    writeFileSync(request.output, strip(request.source, maxBytes, "maxBytes"))
     let result: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(result))
   } catch (error) {
-    fail(message(error))
+    fail(errorMessage(error))
   }
 } else {
   let args = process.argv.slice(2)
@@ -92,8 +97,11 @@ if (requestPath !== undefined) {
     } else if (arg === "--max-bytes") {
       let value = args[++i]
       if (value === undefined) fail(`Missing value for ${arg}\n${USAGE}`)
-      maxBytes = DIGITS.test(value) ? Number(value) : Number.NaN
-      if (!(Number.isSafeInteger(maxBytes) && maxBytes > 0)) fail(`--max-bytes takes a positive whole number in decimal digits, got ${show(value)}\n${USAGE}`)
+      try {
+        maxBytes = countFlag(arg, value)
+      } catch (error) {
+        fail(`${errorMessage(error)}\n${USAGE}`)
+      }
     } else if (arg.startsWith("-")) fail(`Unknown option ${arg}\n${USAGE}`)
     else if (input === undefined) input = arg
     else fail(`Unexpected argument ${arg}\n${USAGE}`)
@@ -102,9 +110,9 @@ if (requestPath !== undefined) {
   output ??= basename(input)
   if (output === input) fail(`${input} would be written over itself: pass -o <out.glsl>`)
   try {
-    writeFileSync(output, strip(input, maxBytes))
+    writeFileSync(output, strip(input, maxBytes, "--max-bytes"))
   } catch (error) {
-    fail(`${input}: ${message(error)}`)
+    fail(`${input}: ${errorMessage(error)}`)
   }
   console.log(`${output}: ${input} without comments`)
 }

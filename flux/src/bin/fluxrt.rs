@@ -64,7 +64,7 @@ async fn run() {
   let failed = Arc::new(AtomicBool::new(false));
   let mark_failed = failed.clone();
   let engine = FluxEngine::builder()
-    .logger_with_kind(terminal_log)
+    .logger(terminal_log)
     .userdata(ProcessArgs(argv))
     .userdata(ProcessExit)
     .on_uncaught(move |_| mark_failed.store(true, Ordering::Relaxed))

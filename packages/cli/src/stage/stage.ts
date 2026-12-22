@@ -66,6 +66,7 @@ import {
   PRUNE_GRACE_MS,
   readRecord,
   removePin,
+  resultMaxBytes,
   storeObject,
   writePin,
   writeRecord,
@@ -868,7 +869,7 @@ export function createStage(opts: StageOptions): Stage {
     let size = await fileSize(path)
     if (size === null) throw new Error(`The tool wrote no result (${path})`)
     let { maxFilesPerConversion } = limits
-    let maxBytes = maxFilesPerConversion * BYTES_PER_LISTED_FILE
+    let maxBytes = resultMaxBytes(maxFilesPerConversion)
     if (size > maxBytes) throw new Error(`The result is ${size} bytes, over the limit of ${maxBytes} (${BYTES_PER_LISTED_FILE} per file of solidrt.assets.maxFilesPerConversion)`)
     let json: unknown
     try {

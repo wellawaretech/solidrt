@@ -95,10 +95,17 @@ pub fn open(uri: &str, _mode: ContentMode) -> Result<std::fs::File, String> {
   unavailable(uri)
 }
 
-/// The document's metadata.
+/// The document's metadata, or none when the provider has no such
+/// document. The provider's helper answers alike when it cannot stat one
+/// (it logs why), so none is also "no document this app can see".
 #[cfg(not(target_os = "android"))]
-pub fn stat(uri: &str) -> Result<ContentStat, String> {
+pub fn find(uri: &str) -> Result<Option<ContentStat>, String> {
   unavailable(uri)
+}
+
+/// The document's metadata: `find`, with no such document an error.
+pub fn stat(uri: &str) -> Result<ContentStat, String> {
+  find(uri)?.ok_or_else(|| format!("stat {uri}: no such document"))
 }
 
 /// The provider's display name for the document.
@@ -120,7 +127,7 @@ pub fn remove(uri: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "android")]
-pub use android::{children, display_name, open, remove, stat};
+pub use android::{children, display_name, find, open, remove};
 
 #[cfg(target_os = "android")]
 mod android {
@@ -174,8 +181,9 @@ mod android {
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
   }
 
-  /// The document's metadata.
-  pub fn stat(uri: &str) -> Result<ContentStat, String> {
+  /// The document's metadata, or none when the provider has no such
+  /// document.
+  pub fn find(uri: &str) -> Result<Option<ContentStat>, String> {
     let record = with_context("content stat", |env, context, helpers| {
       let juri = env.new_string(uri)?;
       let value = env
@@ -188,7 +196,7 @@ mod android {
         .l()?;
       java_string(env, value)
     })?;
-    parse_stat(&record).ok_or_else(|| format!("stat {uri}: no such document"))
+    Ok(parse_stat(&record))
   }
 
   /// The provider's display name for the document.

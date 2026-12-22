@@ -304,7 +304,8 @@ jobs:
       # atlas-stage) run here a second time: with the client beside it,
       # each app test reads the converted assets on a real client and fails
       # when it does not (test-js has no client and checks the staged tree
-      # only; the one pass rule is appTestPassed in assets-harness.ts).
+      # only; the one pass rule is appTestPassed in assets-harness.ts, and
+      # SOLIDRT_TEST_EXPECT_CLIENT makes a client it cannot find a failure).
       - name: Build flux
         run: make -C flux flux fluxc PROFILE=ci
 
@@ -327,6 +328,7 @@ jobs:
       - name: Test the asset flows on the client
         env:
           SOLIDRT_HOME: ${{ github.workspace }}
+          SOLIDRT_TEST_EXPECT_CLIENT: "1"
         run: bun packages/cli/src/main.ts test packages/cli/tests/asset-flows.test.ts packages/cli/tests/atlas-stage.test.ts
 
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom

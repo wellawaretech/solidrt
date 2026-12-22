@@ -103,7 +103,7 @@ test("--help prints the usage, and a wrong argument prints the error and the usa
     let bound = await runTool([fixture("hero.xml"), "--max-bytes", value])
     expect(bound.code).toBe(1)
     expect(bound.stderr).toBe(
-      `--max-bytes takes a positive integer in decimal digits, got ${JSON.stringify(value)}\n`,
+      `--max-bytes takes a positive whole number in decimal digits, not ${JSON.stringify(value)}\n`,
     )
   }
 })
@@ -491,7 +491,7 @@ test("a map over --max-bytes, or a missing map, ends in exit 1 with the file nam
     let over = await runTool([fixture("hero.xml"), "-o", out!, "--max-bytes", String(size - 1)])
     expect(over.code).toBe(1)
     expect(over.stderr).toBe(
-      `${fixture("hero.xml")}: The map is ${size} bytes, over the limit of ${size - 1}\n`,
+      `${fixture("hero.xml")}: The map is ${size} bytes, over the limit of ${size - 1} (--max-bytes)\n`,
     )
     expect(await file(out!).exists()).toBe(false)
     // At the limit it converts.
@@ -502,7 +502,7 @@ test("a map over --max-bytes, or a missing map, ends in exit 1 with the file nam
     let gone = join(sandbox, "gone.xml")
     let missing = await runTool([gone, "-o", out!])
     expect(missing.code).toBe(1)
-    expect(missing.stderr).toBe(`${gone}: No such file\n`)
+    expect(missing.stderr).toBe(`${gone}: The map does not exist\n`)
     expect(await file(out!).exists()).toBe(false)
     // A folder is not a map.
     let folder = join(pkg, "tests", "fixtures", "atlas")
@@ -640,7 +640,13 @@ test("--convert applies spreadPivots and maxBytes, and rejects a wrong option in
       expect(long.stderr.length < 400).toBe(true)
       let small = await convert({ maxBytes: 10 })
       expect(small.code).toBe(1)
-      expect(small.stderr.startsWith("The map is ")).toBe(true)
+      let mapBytes = new TextEncoder().encode(ANIMATE_RUN).length
+      expect(small.stderr).toBe(`The map is ${mapBytes} bytes, over the limit of 10 (maxBytes)\n`)
+      // A missing source is one sentence, as in every tool.
+      await file(requestFile!).write(JSON.stringify(request(sandbox, "gone.xml", {})))
+      let gone = await runTool(["--convert", requestFile!])
+      expect(gone.code).toBe(1)
+      expect(gone.stderr).toBe("The map does not exist\n")
       for (let [bound, shown] of [
         [1.5, "1.5"],
         [0, "0"],

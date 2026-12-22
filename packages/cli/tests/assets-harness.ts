@@ -10,32 +10,14 @@
 
 import { command } from "flux:subprocess"
 import { dir, file, realpath, rm } from "flux:fs"
+import { env } from "flux:process"
 import { join } from "flux:path"
 import { MS_PER_SECOND } from "../src/lib/time"
 import { MTIME_CLOCK_SLACK_MS } from "../src/stage/stage"
 import type { AssetsOutput, BuiltAsset } from "../src/types/assets"
-import { runSol, type Run } from "./run-harness.ts"
+import { msLeft, runSol, type Run } from "./run-harness.ts"
 
-/** flux:test's cap on one test (DEFAULT_TIMEOUT in
- * flux/src/test_plugins/host.rs): a test still running then is stopped
- * with a bare "Timed out", none of its output, and its finally blocks never
- * run. */
-export const RUNNER_TEST_MS = 30000
-
-/** What a test keeps of that cap for its teardown (stopping a server,
- * removing its folder), so that its own bounds fail first, with what the
- * command printed. */
-export const TEARDOWN_MS = 5000
-
-// The end of this test's own time. Every test runs in an engine of its own,
-// which evaluates this module anew, as the runner's cap starts.
-let deadline = Date.now() + RUNNER_TEST_MS - TEARDOWN_MS
-
-/** How long this test may still wait before its teardown: the bound of
- * every command and wait of the harness. */
-export function msLeft(): number {
-  return Math.max(0, deadline - Date.now())
-}
+export { msLeft, RUNNER_TEST_MS, TEARDOWN_MS } from "./run-harness.ts"
 
 /** The CLI package: the test's working directory is its sandbox, three
  * levels below (packages/cli/.solidrt-data/test/data). */
@@ -81,18 +63,26 @@ export type { Run }
  * builds none, and checks the stage without it. */
 export const NO_CLIENT = "Could not find solidrt-go binary"
 
+/** The environment variable that says a dev client is there for the
+ * fixture app tests: the CI step that runs asset-flows.test.ts and
+ * atlas-stage.test.ts again beside the client it built sets it to "1", so
+ * a client that is not found there fails the test instead of passing it
+ * on the staged tree alone. */
+export const EXPECT_CLIENT_ENV = "SOLIDRT_TEST_EXPECT_CLIENT"
+
 /** The pass rule of a fixture app test run through `sol test` (a run of
  * the files that hold one, asset-flows.test.ts and atlas-stage.test.ts):
  * without a dev client the run ends at NO_CLIENT, after the stage, which
- * the caller checks first; with one, the run exits 0 and its summary
- * counts passed tests and no failed one. Throws with the output else.
- * Whether it ran on a client. The CI job of the app tests runs both files
- * again with a client. */
-export function appTestPassed(run: Run): boolean {
+ * the caller checks first, and passes unless EXPECT_CLIENT_ENV is "1";
+ * with one, the run exits 0 and its summary counts passed tests and no
+ * failed one. Throws with the output else. */
+export function appTestPassed(run: Run): void {
   let output = `${run.stdout}${run.stderr}`
-  if (output.includes(NO_CLIENT)) return false
+  if (output.includes(NO_CLIENT)) {
+    if (env[EXPECT_CLIENT_ENV] === "1") throw new Error(`No dev client ran the app test, and ${EXPECT_CLIENT_ENV} says one is there:\n${output}`)
+    return
+  }
   if (run.code !== 0 || !/^Tests: [0-9]+ passed /m.test(output)) throw new Error(`The app test failed:\n${output}`)
-  return true
 }
 
 /** `sol <args...>` in `cwd`, to its end, or killed when the test's time

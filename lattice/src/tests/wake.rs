@@ -257,7 +257,7 @@ fn a_wake_before_the_window_entry_ran_reaches_its_top_level_subscribers() {
     let lines = lines.clone();
     flux::FluxEngine::builder()
       .module("sol:events", crate::plugins::events::SolEventsModule)
-      .logger(move |_, message| {
+      .logger(move |_, _, message| {
         lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(message.to_string())
       })
       .build()
@@ -327,7 +327,7 @@ fn a_prefixed_fire_is_emitted_as_the_notify_event() {
     let lines = lines.clone();
     flux::FluxEngine::builder()
       .module("sol:events", crate::plugins::events::SolEventsModule)
-      .logger(move |_, message| {
+      .logger(move |_, _, message| {
         lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(message.to_string())
       })
       .build()
@@ -387,7 +387,7 @@ fn a_wake_held_for_a_starting_engine_says_so_in_its_log() {
     let lines = lines.clone();
     flux::FluxEngine::builder()
       .module("sol:events", crate::plugins::events::SolEventsModule)
-      .logger(move |level, message| {
+      .logger(move |level, _, message| {
         lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((level, message.to_string()))
       })
       .build()

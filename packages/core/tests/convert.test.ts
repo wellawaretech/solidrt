@@ -10,10 +10,13 @@ import {
   CONVERT_FLAG,
   CONVERT_VERSION,
   checkConvertOptions,
+  checkSourceSize,
   convertRequest,
   convertRequestPath,
   convertResult,
+  countFlag,
   cut,
+  errorMessage,
   finiteNumberOption,
   isRecord,
   plural,
@@ -218,6 +221,10 @@ test("show and cut quote any value on one line, cut short, and never throw", () 
   // C0, DEL, C1 (NEL) and the line separators, each escaped.
   expect(cut("a\u001b[31m\u007f\u0085\u2028\u2029\n")).toBe("a\\u001b[31m\\u007f\\u0085\\u2028\\u2029\\n")
   expect(cut("x".repeat(1000))).toBe(`${"x".repeat(200)}...`)
+  // A pair across the cut is left out whole, never cut in half: a lone
+  // surrogate is no character, and prints as U+FFFD or fails to encode.
+  expect(cut(`${"x".repeat(199)}\u{1f600}tail`)).toBe(`${"x".repeat(199)}...`)
+  expect(cut(`${"x".repeat(198)}\u{1f600}tail`)).toBe(`${"x".repeat(198)}\u{1f600}...`)
   // Too deep for JSON and for String: a fixed phrase, not a throw.
   let deep: unknown[] = []
   let at = deep
@@ -268,4 +275,34 @@ test("the option readers take their kind, give the fallback for absent or null, 
     expect(read).toThrow(TypeError)
     expect(read).toThrow(message)
   }
+})
+
+test("countFlag reads a hand-run count in decimal digits and nothing else", () => {
+  expect(countFlag("--max-bytes", "4096")).toBe(4096)
+  expect(countFlag("--max-bytes", "007")).toBe(7)
+  for (let value of ["0", "-1", "+1", "1e3", "0x10", "1.5", " 8", "8 ", "", "99999999999999999999"]) {
+    let read = () => countFlag("--max-bytes", value)
+    expect(read).toThrow(TypeError)
+    expect(read).toThrow(`--max-bytes takes a positive whole number in decimal digits, not ${show(value)}`)
+  }
+  // The value is outside text: quoted, its controls escaped.
+  expect(() => countFlag("--max-pixels", "1\n2")).toThrow('--max-pixels takes a positive whole number in decimal digits, not "1\\n2"')
+})
+
+test("checkSourceSize takes a regular file within its bound, and names the file and the option else", () => {
+  checkSourceSize({ isFile: true, size: 64 }, 64, "maxBytes")
+  let cases: [Parameters<typeof checkSourceSize>, string][] = [
+    [[undefined, 64, "maxBytes"], "The source does not exist"],
+    [[{ isFile: false, size: 0 }, 64, "maxBytes"], "The source is not a regular file"],
+    [[{ isFile: true, size: 65 }, 64, "maxBytes"], "The source is 65 bytes, over the limit of 64 (maxBytes)"],
+    [[{ isFile: true, size: 65 }, 64, "--max-bytes", "The map"], "The map is 65 bytes, over the limit of 64 (--max-bytes)"],
+  ]
+  for (let [args, message] of cases) expect(() => checkSourceSize(...args)).toThrow(message)
+  expect(() => checkSourceSize({ isFile: true, size: 65 }, 64, "maxBytes")).toThrow(RangeError)
+})
+
+test("errorMessage is an Error's message, and String of anything else", () => {
+  expect(errorMessage(new TypeError("bad"))).toBe("bad")
+  expect(errorMessage("thrown text")).toBe("thrown text")
+  expect(errorMessage(42)).toBe("42")
 })

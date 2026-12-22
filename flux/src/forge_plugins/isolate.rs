@@ -814,7 +814,7 @@ fn spawn_thread(
   // log line) are noise: the parent asked for silence.
   let parent_logger = config.logger.clone();
   let log_flag = kill.flag();
-  config.logger = Logger::with_kind(move |level, kind, msg| {
+  config.logger = Logger::new(move |level, kind, msg| {
     if !log_flag.load(Ordering::Relaxed) {
       parent_logger.line(level, kind, msg)
     }

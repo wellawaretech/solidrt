@@ -91,7 +91,8 @@ declare module "flux:fs" {
      * them, so a File of this file itself appends the file as it was.
      */
     append(data: string | Uint8Array | Blob): Promise<void>
-    /** Remove the file. A missing file is not an error. */
+    /** Remove the file. A missing file is not an error, and a missing
+     * `content://` document neither. */
     remove(): Promise<void>
     /**
      * Move the file to `to` (the OS rename: an existing target is replaced,
@@ -190,7 +191,10 @@ declare module "flux:fs" {
    * that cannot be removed rejects the call and leaves the rest; there is
    * no retry (Node's `maxRetries` and `retryDelay` are left out).
    * `file(path).remove()` is the one-file form, which takes a missing file
-   * as removed.
+   * as removed. A `content://` document (Android) is removed by its
+   * provider under the same rules: a missing one rejects unless `force`,
+   * and a folder needs `recursive` (the provider removes what it holds).
+   * Every rejection's message starts `rm <path>: `.
    *
    * @param path  Path of the file, link or directory to remove.
    *

@@ -6,16 +6,15 @@
 // lists; an unknown option and an option of the wrong type (no coercion:
 // "size": "128" fails) fail in one sentence without the source's path;
 // `maxBytes` bounds the source file and `maxPixels` the pixels its header
-// claims.
+// claims, and the hand-run form's --max-bytes and --max-pixels the same; a
+// source that is no regular file, or none, and a request file that is not
+// one each fail in one sentence.
 import { expect, test } from "flux:test"
-import { dir, file, realpath, rm } from "flux:fs"
+import { dir, file, realpath } from "flux:fs"
 import { join } from "flux:path"
 import { convertResult, toolDeclaration } from "@solidrt/core/convert"
 import { decodeEnvironment } from "../src/environment-data.ts"
-import { runSol } from "../../cli/tests/run-harness.ts"
-
-// How long one run of the tool may take: a bundle and a 16-texel cube.
-const RUN_TIMEOUT_MS = 60000
+import { msLeft, runSol, withToolProject } from "../../cli/tests/run-harness.ts"
 
 // The panorama's size, and the cube edge the conversion takes.
 const WIDTH = 16
@@ -32,30 +31,27 @@ function greyHdr(): Uint8Array {
   return bytes
 }
 
-// The tool on a request for assets/sky.hdr in `project` with `options`;
-// how it ended, and the paths it wrote to.
-async function convert(project: string, options: Record<string, unknown>) {
+// The tool on a request for `source` (assets/sky.hdr unless given) in
+// `project` with `options`; how it ended, and the paths it wrote to.
+async function convert(project: string, options: Record<string, unknown>, source = "assets/sky.hdr") {
   let output = join(project, "out.sol3e")
   let result = join(project, "result.json")
   let request = join(project, "request.json")
   let cache = join(project, "cache")
   await dir(cache).create()
-  await file(request).write(JSON.stringify({ version: 1, project, source: "assets/sky.hdr", output, result, options, cache, profile: "dev" }))
-  let run = await runSol(project, ["tool", "3d/environment", "--convert", request], RUN_TIMEOUT_MS)
-  return { run, output, result }
+  await file(request).write(JSON.stringify({ version: 1, project, source, output, result, options, cache, profile: "dev" }))
+  let run = await runSol(project, ["tool", "3d/environment", "--convert", request], msLeft())
+  return { run, output, result, request }
 }
 
+// The hand-run form in `project` with `args`.
+async function hand(project: string, args: string[]) {
+  return runSol(project, ["tool", "3d/environment", ...args], msLeft())
+}
+
+// A project of its own named `name` with assets/sky.hdr.
 async function withProject(name: string, body: (project: string) => Promise<void>) {
-  let project = join(await realpath("."), name)
-  await rm(project, { recursive: true, force: true })
-  try {
-    await dir(join(project, "assets")).create()
-    await file(join(project, "package.json")).write(JSON.stringify({ name }))
-    await file(join(project, "assets", "sky.hdr")).write(greyHdr())
-    await body(project)
-  } finally {
-    await rm(project, { recursive: true, force: true })
-  }
+  await withToolProject(name, { "assets/sky.hdr": greyHdr() }, body)
 }
 
 test("the declaration binds .hdr", async () => {
@@ -94,11 +90,51 @@ test("maxBytes bounds the source file, and maxPixels the pixels its header claim
     let size = greyHdr().length
     let over = await convert(project, { size: EDGE, maxBytes: size - 1 })
     expect(over.run.code).toBe(1)
-    expect(over.run.stderr).toBe(`The source is ${size} bytes, over the limit of ${size - 1}\n`)
+    expect(over.run.stderr).toBe(`The source is ${size} bytes, over the limit of ${size - 1} (maxBytes)\n`)
     let pixels = WIDTH * HEIGHT
     let wide = await convert(project, { size: EDGE, maxPixels: pixels - 1 })
     expect(wide.run.code).toBe(1)
     expect(wide.run.stderr).toBe(`decodeHdr: the panorama is ${WIDTH}x${HEIGHT}, over the limit of ${pixels - 1} pixels\n`)
     expect((await convert(project, { size: EDGE, maxBytes: size, maxPixels: pixels })).run.code).toBe(0)
+  })
+})
+
+test("a source that is no regular file, a missing source and a request file that is not one fail in one sentence", async () => {
+  await withProject("environment-sources", async (project) => {
+    let folder = await convert(project, { size: EDGE }, "assets")
+    expect(folder.run.code).toBe(1)
+    expect(folder.run.stderr).toBe("The source is not a regular file\n")
+    let gone = await convert(project, { size: EDGE }, "assets/gone.hdr")
+    expect(gone.run.code).toBe(1)
+    expect(gone.run.stderr).toBe("The source does not exist\n")
+    // The request names the other file it is, in front.
+    await file(gone.request).write(JSON.stringify({ version: 1 }))
+    let wrong = await runSol(project, ["tool", "3d/environment", "--convert", gone.request], msLeft())
+    expect(wrong.code).toBe(1)
+    expect(wrong.stderr.startsWith(`${gone.request}: Convert request: `)).toBe(true)
+  })
+})
+
+test("the hand-run form bounds the source by --max-bytes and its pixels by --max-pixels, each a count in digits", async () => {
+  await withProject("environment-flags", async (project) => {
+    let size = greyHdr().length
+    let pixels = WIDTH * HEIGHT
+    let sky = join("assets", "sky.hdr")
+    let over = await hand(project, [sky, "-o", "out.sol3e", "--size", String(EDGE), "--max-bytes", String(size - 1)])
+    expect(over.code).toBe(1)
+    expect(over.stderr).toBe(`${sky}: The source is ${size} bytes, over the limit of ${size - 1} (--max-bytes)\n`)
+    let wide = await hand(project, [sky, "-o", "out.sol3e", "--size", String(EDGE), "--max-pixels", String(pixels - 1)])
+    expect(wide.code).toBe(1)
+    expect(wide.stderr).toBe(`${sky}: decodeHdr: the panorama is ${WIDTH}x${HEIGHT}, over the limit of ${pixels - 1} pixels\n`)
+    for (let [flag, value] of [["--max-bytes", "1e9"], ["--max-pixels", "-1"]]) {
+      let bad = await hand(project, [sky, flag!, value!])
+      expect(bad.code).toBe(1)
+      expect(bad.stderr).toBe(`${flag} takes a positive whole number in decimal digits, not "${value}"\n`)
+    }
+    let folder = await hand(project, ["assets", "-o", "out.sol3e"])
+    expect(folder.stderr).toBe("assets: The source is not a regular file\n")
+    let ok = await hand(project, [sky, "-o", "out.sol3e", "--size", String(EDGE), "--max-bytes", String(size), "--max-pixels", String(pixels)])
+    if (ok.code !== 0) throw new Error(`The tool failed (${ok.code}):\n${ok.stdout}${ok.stderr}`)
+    expect(decodeEnvironment(await file(join(project, "out.sol3e")).bytes()).size).toBe(EDGE)
   })
 })

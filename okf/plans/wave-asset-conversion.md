@@ -79,6 +79,27 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: the consolidation's review follow-ups are done, staged for
+  the integrator, with the maintainer's three surface decisions: one
+  logger spelling (`FluxEngineBuilder::logger(Fn(level, kind, msg))`,
+  `LogKind::Plain`, one `Logger::new`); the hand-run count flags and the
+  file bounds of all five tools go through `countFlag` and
+  `checkSourceSize` of @solidrt/core/convert (one wording each, the
+  option named in the message; a missing source and a request file that
+  is not one are one rule in all five); sha256Hex, plural, cut and show
+  stay in @solidrt/core/convert. The review's findings: the model tool
+  quotes a path it decodes and bounds the sum of its files
+  (`maxTotalBytes`, `--max-total-bytes`, 2 GiB); a record has its own
+  bound (`recordMaxBytes`, cache.ts); rm removes a link to a file on
+  Windows by `remove_file` then `remove_dir` (the Windows run is owed)
+  and follows the rm rules on a content document; the bun tools read the
+  source without a copy (bun 1.4.5 reads a 3 GB file whole, so the
+  splat tool's 3 GiB default stays); the guide gives every bound's
+  default; a fixture app test fails without a client where CI sets
+  `SOLIDRT_TEST_EXPECT_CLIENT=1`; the tool tests run each command within
+  the test's time (`msLeft`, now in run-harness.ts beside
+  `withToolProject`); `cut` never splits a surrogate pair. Next: the
+  maintainer's surface review.
 - 2026-12-22: the consolidation (GUARDRAILS.md section 4 step 4) is
   done in one pass on wave/asset-conversion, staged for the integrator:
   the seven decisions (D1 to D7) and the audit's fixes (F1 to F7). The
@@ -400,6 +421,24 @@ dev (771 runs in 45 s): the capped loop's own push starts the next loop.
 Recommendation: the dev server latches capped sources (as unsettled,
 naming them) and does not restart them from its own push, only on a
 reload or a change that arrives while nothing converts.
+
+**Consolidation follow-ups: four names the decisions did not give.** The
+follow-up pass needed a name in four places, and took these. (1) The
+five tools' `message(error)` copies became one export of
+@solidrt/core/convert, `errorMessage(error)` (an Error's message, else
+String), beside the two helpers M2 named, `countFlag` and
+`checkSourceSize`. (2) The model tool's bound on the sum of its files
+is the option `maxTotalBytes` and the flag `--max-total-bytes`, default
+`MAX_TOTAL_BYTES` (2 GiB): a knob, as every bound on outside input
+has one, named as `maxInflatedBytes` is. (3) ore's content providers
+answer "no such document" apart from a failure through
+`ore::content::find(uri) -> Result<Option<ContentStat>, String>`;
+`stat` is `find` with none an error, and forge's `rm` and `remove`
+use it so `force` and a missing document agree with a path. (4) The CI
+step that runs the fixture app tests beside a client sets
+`SOLIDRT_TEST_EXPECT_CLIENT=1`, which makes a client `sol test` cannot
+find fail the test (an env var: the harness cannot tell a missing
+client from a machine without one). Recommendation: these four names.
 
 ## Decisions for approval
 

@@ -862,5 +862,8 @@ guard looks for that module. The tool reads its options with the
 contract's readers (`booleanOption`, `positiveIntegerOption`). Its
 converting form prints no source in front of a failure or of its
 report (the stage puts the source's path there); a request file that is
-not one is named, as the other file it is. An XML map needs bun 1.4 or
-later (2d AGENTS.md, docs/guides/assets.md).
+not one is named, as the other file it is, as in every tool. The
+hand-run form reads `--max-bytes` with `countFlag`, and the map's bound
+and a missing map print `checkSourceSize`'s wording (`The map does not
+exist`, `... over the limit of <n> (--max-bytes)`). An XML map needs bun
+1.4 or later (2d AGENTS.md, docs/guides/assets.md).

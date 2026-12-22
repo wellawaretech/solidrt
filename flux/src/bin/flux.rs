@@ -22,7 +22,7 @@ use terminal_log::terminal_log;
 // plain run; `None` for a test run, which resolves through the assets mount
 // (`--assets`) as the runtime does, since its cwd is the sandbox.
 fn engine_builder(base: Option<&Path>, argv: &[String], exit: bool) -> FluxEngineBuilder {
-  let builder = FluxEngine::builder().logger_with_kind(terminal_log).userdata(ProcessArgs(argv.to_vec()));
+  let builder = FluxEngine::builder().logger(terminal_log).userdata(ProcessArgs(argv.to_vec()));
   let builder = match base {
     None => builder.isolate_resolver(flux::resolve_isolate_from_assets),
     Some(base) => {

@@ -654,6 +654,26 @@ test("solidrt.assets.maxFilesPerConversion bounds each list of a result, and a r
   })
 })
 
+test("a record holds more than the result it is made of, and reads back under the bound that took the result", async () => {
+  await withProject("record-bound", async (project) => {
+    // One input of a long path (not there: an input that is gone hashes as
+    // null), under a bound of one file: the result is within its 1024
+    // bytes, and the record made of it, with the source's path, the tool,
+    // the key, the output's hash and the input's, is over them.
+    let long = `assets/${Array.from({ length: 8 }, (_, i) => `${i}`.repeat(96)).join("/")}/x.inc`
+    await editConfig(project, (solidrt) => {
+      solidrt.assets.files.splice(1, 1)
+      solidrt.assets.files[0].options = { report: [long] }
+      solidrt.assets.maxFilesPerConversion = 1
+    })
+    let first = await assets(project)
+    expect(first.runs).toEqual(["assets/a.txt", "assets/b.txt", "assets/sub/c.rev"])
+    let second = await assets(project)
+    expect(second.runs).toEqual([])
+    expect(second.run.stderr).toContain("assets/a.txt  ./scripts/upper.ts -> upper  fresh")
+  })
+})
+
 test("a successful tool's stderr shows in the listing, each line after its source", async () => {
   await withProject("warn", async (project) => {
     await editConfig(project, (solidrt) => {

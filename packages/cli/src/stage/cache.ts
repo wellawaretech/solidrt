@@ -37,12 +37,50 @@ import { MAX_FILES_PER_CONVERSION } from "./rules"
 // ours.
 const MAX_PIN_BYTES = 16 * 1024 * 1024
 
-/** How many bytes one listed file takes at most in a result or a record,
- * for its bound in bytes: the largest file the stage reads is this many
- * per file it may list (`maxFilesPerConversion`; 4 MiB at the default),
- * for three lists of paths of a few hundred bytes and a record's hashes.
- * A larger file is no record of ours, and a failed result. */
+/** How many bytes one listed file takes at most in a result, for its
+ * bound in bytes: the largest result the stage reads is this many per file
+ * it may list (`maxFilesPerConversion`; 4 MiB at the default), for three
+ * lists of paths of a few hundred bytes. A larger file is a failed
+ * result. */
 export const BYTES_PER_LISTED_FILE = 1024
+
+/** How many bytes a record adds per input to the result it is made of:
+ * the input's sha256 (64 hex digits, or null) and the JSON around it
+ * (`{"path":,"sha256":""}`, 22 bytes), with room. */
+export const RECORD_BYTES_PER_INPUT = 128
+
+// The longest path a record holds outside its lists, in UTF-16 units: the
+// source's, and a project script's as the tool's name. Windows' longest
+// path, the longest of the platforms'.
+const MAX_PATH_UNITS = 32767
+
+// The most bytes one UTF-16 unit of a path takes in a record's JSON: three
+// in UTF-8 (a pair is four for two units), and a `"` escaped is two. No
+// control character (six, escaped) is in a path a conversion took.
+const MAX_BYTES_PER_PATH_UNIT = 3
+
+// The rest of a record outside its lists: the key and the output's
+// sha256, the size, the key names and the JSON around them.
+const RECORD_SCAFFOLD_BYTES = 1024
+
+/** What a record holds besides its result's lists and their hashes: the
+ * source's path and the tool's name, each at its longest, and the rest. */
+export const RECORD_FIXED_BYTES = 2 * MAX_PATH_UNITS * MAX_BYTES_PER_PATH_UNIT + RECORD_SCAFFOLD_BYTES
+
+/** The largest result the stage reads under `maxFiles`
+ * (`maxFilesPerConversion`). */
+export function resultMaxBytes(maxFiles: number): number {
+  return maxFiles * BYTES_PER_LISTED_FILE
+}
+
+/** The largest record the stage reads under `maxFiles`: what the largest
+ * result it took can make, its lists as the result had them (JSON writes
+ * a path no longer than a tool can), a hash per input and the fixed part.
+ * So every record the stage writes reads back; a larger file is no record
+ * of ours. */
+export function recordMaxBytes(maxFiles: number): number {
+  return resultMaxBytes(maxFiles) + maxFiles * RECORD_BYTES_PER_INPUT + RECORD_FIXED_BYTES
+}
 
 const HEX = /^[0-9a-f]{64}$/
 
@@ -198,7 +236,7 @@ async function readJson(path: string, maxBytes: number): Promise<unknown> {
 /** The record of the asset at `path`, or null. `maxFiles` bounds each of
  * its lists (`maxFilesPerConversion`). */
 export async function readRecord(layout: CacheLayout, path: string, maxFiles = MAX_FILES_PER_CONVERSION): Promise<AssetRecord | null> {
-  return checkRecord(await readJson(await recordPath(layout, path), maxFiles * BYTES_PER_LISTED_FILE), path, maxFiles)
+  return checkRecord(await readJson(await recordPath(layout, path), recordMaxBytes(maxFiles)), path, maxFiles)
 }
 
 export async function writeRecord(layout: CacheLayout, record: AssetRecord): Promise<void> {
@@ -335,7 +373,7 @@ export async function prune(
     if (isWriteTemporary(name)) continue
     let path = join(layout.records, name)
 
-    let json = await readJson(path, maxFiles * BYTES_PER_LISTED_FILE)
+    let json = await readJson(path, recordMaxBytes(maxFiles))
     let assetPath = typeof json === "object" && json !== null ? (json as { path?: unknown }).path : undefined
     let record = typeof assetPath === "string" ? checkRecord(json, assetPath, maxFiles) : null
     if (record === null || !keep.has(record.path)) {

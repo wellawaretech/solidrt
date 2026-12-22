@@ -22,25 +22,22 @@ pub enum LogLevel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogKind {
   /// Any line but a trace.
-  Line,
+  Plain,
   /// `console.trace`'s: `Trace: <data>` and the stack of the call.
   Trace,
 }
 
-/// Shared log sink: a cloneable handle over a `(level, kind, message)`
-/// callback.
+/// A log callback: each line's level, its kind and its text. A sink that
+/// files a line by its level alone ignores the kind.
+pub type LogFn = dyn Fn(LogLevel, LogKind, &str) + Send + Sync;
+
+/// Shared log sink: a cloneable handle over a `LogFn`.
 #[derive(Clone)]
-pub struct Logger(Arc<dyn Fn(LogLevel, LogKind, &str) + Send + Sync>);
+pub struct Logger(Arc<LogFn>);
 
 impl Logger {
-  /// Build a logger from a log callback that files a line by its level
-  /// alone.
-  pub fn new(sink: LogFn) -> Self {
-    Logger(Arc::new(move |level, _, msg| sink(level, msg)))
-  }
-
-  /// Build a logger from a callback that is given each line's kind too.
-  pub fn with_kind(sink: impl Fn(LogLevel, LogKind, &str) + Send + Sync + 'static) -> Self {
+  /// Build a logger from a log callback.
+  pub fn new(sink: impl Fn(LogLevel, LogKind, &str) + Send + Sync + 'static) -> Self {
     Logger(Arc::new(sink))
   }
 
@@ -50,11 +47,11 @@ impl Logger {
   }
 
   pub fn debug(&self, msg: &str) {
-    (self.0)(LogLevel::Debug, LogKind::Line, msg);
+    (self.0)(LogLevel::Debug, LogKind::Plain, msg);
   }
 
   pub fn log(&self, msg: &str) {
-    (self.0)(LogLevel::Log, LogKind::Line, msg);
+    (self.0)(LogLevel::Log, LogKind::Plain, msg);
   }
 
   /// A trace, at the "log" level.
@@ -63,11 +60,11 @@ impl Logger {
   }
 
   pub fn warn(&self, msg: &str) {
-    (self.0)(LogLevel::Warn, LogKind::Line, msg);
+    (self.0)(LogLevel::Warn, LogKind::Plain, msg);
   }
 
   pub fn error(&self, msg: &str) {
-    (self.0)(LogLevel::Error, LogKind::Line, msg);
+    (self.0)(LogLevel::Error, LogKind::Plain, msg);
   }
 }
 
@@ -79,6 +76,3 @@ pub fn default_logger() -> Logger {
     LogLevel::Error => log::error!("{msg}"),
   }))
 }
-
-/// Logging function type: receives a log level and message string.
-pub type LogFn = Box<dyn Fn(LogLevel, &str) + Send + Sync>;

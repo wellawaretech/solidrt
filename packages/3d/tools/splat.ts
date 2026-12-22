@@ -45,19 +45,24 @@ import { basename, extname } from "node:path"
 import {
   booleanOption,
   checkConvertOptions,
+  checkSourceSize,
   choiceOption,
   convertRequest,
   convertRequestPath,
+  countFlag,
+  errorMessage,
   positiveIntegerOption,
   show,
 } from "@solidrt/core/convert"
-import type { ConvertResult } from "@solidrt/core/convert"
+import type { ConvertRequest, ConvertResult } from "@solidrt/core/convert"
 import { encodeSplat, parseSplat, SPLAT_SH_SUBSPACES, SPLAT_STEP_VISIBLE } from "../src/splat-data.ts"
 import type { SplatShEncoding } from "../src/splat-data.ts"
 
 // The largest source this tool reads, the default of --max-bytes and
 // `maxBytes`: a ten-million-splat .ply with all three SH bands (248 bytes
-// a splat) is 2.5 GB.
+// a splat) is 2.5 GB. Bun reads a file this large in one readFileSync
+// (bun 1.4.5 read a 3 GB file whole), and the tool holds it once: the
+// buffer as read, not a copy.
 const MAX_SOURCE_BYTES = 3 * 1024 * 1024 * 1024
 
 // The most bytes a .spz inflates to, the default of --max-inflated-bytes
@@ -72,10 +77,6 @@ const SH_ENCODINGS = ["pq", "u8"] as const
 // The options of the converting form.
 const CONVERT_OPTIONS = ["sh", "shEncoding", "keepOrientation", "antialiased", "maxBytes", "maxInflatedBytes"]
 
-// A count a developer writes on the command line: decimal digits only; no
-// sign, spacing, exponent or `0x`.
-const DIGITS = /^[0-9]+$/
-
 const USAGE =
   "Usage: sol tool 3d/splat <in.ply|in.splat|in.spz> [-o <out.sol3s>] [--sh <0..3>] [--sh-encoding <pq|u8>] [--keep-orientation] [--antialiased] [--max-bytes <n>] [--max-inflated-bytes <n>]"
 
@@ -86,10 +87,9 @@ type ConvertOptions = {
   shEncoding: SplatShEncoding
   maxBytes: number
   maxInflatedBytes: number
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  // The two bounds as the running form spells them, for the messages.
+  maxBytesOption: string
+  maxInflatedBytesOption: string
 }
 
 function usage(error?: string): never {
@@ -98,24 +98,23 @@ function usage(error?: string): never {
   process.exit(error ? 1 : 0)
 }
 
-// A whole number of a flag, in decimal digits, from `min`; a message that
-// names the flag for anything else.
-function flagInteger(flag: string, value: string, min: number): number {
-  let n = DIGITS.test(value) ? Number(value) : Number.NaN
-  if (!(Number.isSafeInteger(n) && n >= min)) usage(`${flag} takes a whole number of at least ${min} in decimal digits, got ${show(value)}`)
-  return n
+// A count flag's value; the message and the usage for anything else.
+function flagCount(flag: string, value: string): number {
+  try {
+    return countFlag(flag, value)
+  } catch (error) {
+    usage(errorMessage(error))
+  }
 }
 
-// The source's bytes: a regular file of at most `maxBytes`, its size
-// checked before the read and again after it (the file can grow between).
-function readSource(path: string, maxBytes: number): Uint8Array {
-  let stat = statSync(path)
-  // A directory, a device or a pipe: its size says nothing, and a read can
-  // block or fail.
-  if (!stat.isFile()) throw new Error("The source is not a regular file")
-  if (stat.size > maxBytes) throw new RangeError(`The source is ${stat.size} bytes, over the limit of ${maxBytes}`)
-  let bytes = new Uint8Array(readFileSync(path))
-  if (bytes.length > maxBytes) throw new RangeError(`The source is ${bytes.length} bytes, over the limit of ${maxBytes}`)
+// The source's bytes, as read (no copy: a source can be gigabytes): a
+// regular file of at most `maxBytes`, its size checked before the read and
+// again after it (the file can grow between).
+function readSource(path: string, maxBytes: number, option: string): Uint8Array {
+  let stat = statSync(path, { throwIfNoEntry: false })
+  checkSourceSize(stat && { isFile: stat.isFile(), size: stat.size }, maxBytes, option)
+  let bytes = readFileSync(path)
+  checkSourceSize({ isFile: true, size: bytes.length }, maxBytes, option)
   return bytes
 }
 
@@ -123,13 +122,14 @@ function readSource(path: string, maxBytes: number): Uint8Array {
 // in front: the output a hand run wrote, or nothing in a conversion, whose
 // lines the asset stage puts the source's path in front of.
 function convertSplat(input: string, output: string, options: ConvertOptions, shown: string | null) {
-  let bytes = readSource(input, options.maxBytes)
-  // .spz is gzip-compressed; the parser takes the inflated bytes.
+  let bytes = readSource(input, options.maxBytes, options.maxBytesOption)
+  // .spz is gzip-compressed; the parser takes the inflated bytes, as
+  // inflated (no copy).
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     try {
-      bytes = new Uint8Array(gunzipSync(bytes, { maxOutputLength: options.maxInflatedBytes }))
+      bytes = gunzipSync(bytes, { maxOutputLength: options.maxInflatedBytes })
     } catch (e) {
-      throw new Error(`The source does not inflate within ${options.maxInflatedBytes} bytes (${message(e)})`)
+      throw new Error(`The source does not inflate within ${options.maxInflatedBytes} bytes (${options.maxInflatedBytesOption}): ${errorMessage(e)}`)
     }
   }
   let { keepOrientation, shDegree, shEncoding, antialiased } = options
@@ -163,10 +163,17 @@ function convertSplat(input: string, output: string, options: ConvertOptions, sh
 }
 
 // The converting form: one sentence on failure, which the asset stage
-// puts the source's path in front of.
+// puts the source's path in front of; a request file that is not one is
+// named in front, as the other file it is.
 function convertForm(requestPath: string) {
+  let request: ConvertRequest
   try {
-    let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+    request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+  } catch (error) {
+    console.error(`${requestPath}: ${errorMessage(error)}`)
+    process.exit(1)
+  }
+  try {
     let o = request.options
     checkConvertOptions(o, CONVERT_OPTIONS)
     let options: ConvertOptions = {
@@ -176,13 +183,15 @@ function convertForm(requestPath: string) {
       shEncoding: choiceOption(o, "shEncoding", SH_ENCODINGS, "pq"),
       maxBytes: positiveIntegerOption(o, "maxBytes", MAX_SOURCE_BYTES),
       maxInflatedBytes: positiveIntegerOption(o, "maxInflatedBytes", MAX_INFLATED_BYTES),
+      maxBytesOption: "maxBytes",
+      maxInflatedBytesOption: "maxInflatedBytes",
     }
     // `source` is a path from the project root: the cwd is the project.
     convertSplat(request.source, request.output, options, null)
     let result: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(result))
   } catch (error) {
-    console.error(message(error))
+    console.error(errorMessage(error))
     process.exit(1)
   }
 }
@@ -198,6 +207,8 @@ function handRunForm(args: string[]) {
     shEncoding: "pq",
     maxBytes: MAX_SOURCE_BYTES,
     maxInflatedBytes: MAX_INFLATED_BYTES,
+    maxBytesOption: "--max-bytes",
+    maxInflatedBytesOption: "--max-inflated-bytes",
   }
   for (let i = 0; i < args.length; i++) {
     let arg = args[i]!
@@ -209,15 +220,17 @@ function handRunForm(args: string[]) {
     if (arg === "--help" || arg === "-h") usage()
     else if (arg === "-o" || arg === "--output") output = value()
     else if (arg === "--sh") {
-      let degree = flagInteger(arg, value(), 0)
-      if (!(SH_DEGREES as readonly number[]).includes(degree)) usage(`--sh takes a degree 0..3, got ${degree}`)
+      // A degree is one digit: a choice, as the option "sh" is.
+      let given = value()
+      let degree = SH_DEGREES.find((d) => String(d) === given)
+      if (degree === undefined) usage(`--sh takes a degree 0, 1, 2 or 3, not ${show(given)}`)
       options.shDegree = degree
     } else if (arg === "--sh-encoding") {
       let encoding = value()
-      if (encoding !== "pq" && encoding !== "u8") usage(`--sh-encoding takes pq or u8, got ${show(encoding)}`)
+      if (encoding !== "pq" && encoding !== "u8") usage(`--sh-encoding takes pq or u8, not ${show(encoding)}`)
       options.shEncoding = encoding
-    } else if (arg === "--max-bytes") options.maxBytes = flagInteger(arg, value(), 1)
-    else if (arg === "--max-inflated-bytes") options.maxInflatedBytes = flagInteger(arg, value(), 1)
+    } else if (arg === "--max-bytes") options.maxBytes = flagCount(arg, value())
+    else if (arg === "--max-inflated-bytes") options.maxInflatedBytes = flagCount(arg, value())
     else if (arg === "--keep-orientation") options.keepOrientation = true
     else if (arg === "--antialiased") options.antialiased = true
     else if (arg.startsWith("-")) usage("Unknown option " + arg)
@@ -229,7 +242,7 @@ function handRunForm(args: string[]) {
   try {
     convertSplat(input, out, options, out)
   } catch (error) {
-    console.error(`${input}: ${message(error)}`)
+    console.error(`${input}: ${errorMessage(error)}`)
     process.exit(1)
   }
 }
@@ -238,7 +251,7 @@ let requestPath: string | undefined
 try {
   requestPath = convertRequestPath(process.argv)
 } catch (error) {
-  usage(message(error))
+  usage(errorMessage(error))
 }
 if (requestPath !== undefined) convertForm(requestPath)
 else handRunForm(process.argv.slice(2))

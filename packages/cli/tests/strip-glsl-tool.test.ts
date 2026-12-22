@@ -65,7 +65,7 @@ test("the converting form bounds the source by maxBytes, read as a positive inte
     let over = await run({ maxBytes: SHADER.length - 1 })
     expect(over.code).toBe(1)
     // One sentence, without the source's path: the stage puts it in front.
-    expect(over.stderr).toBe(`The source is ${SHADER.length} bytes, over the limit of ${SHADER.length - 1}\n`)
+    expect(over.stderr).toBe(`The source is ${SHADER.length} bytes, over the limit of ${SHADER.length - 1} (maxBytes)\n`)
     let text = await run({ maxBytes: String(SHADER.length) })
     expect(text.code).toBe(1)
     expect(text.stderr).toBe(`Option "maxBytes" must be a positive integer, not "${SHADER.length}"\n`)
@@ -87,5 +87,46 @@ test("the hand-run form writes -o, and refuses to write over its input", async (
     let over = await sol(folder, ["tool", "cli/strip-glsl", "a.glsl", "-o", "a.glsl"])
     expect(over.code).toBe(1)
     expect(await file(join(folder, "a.glsl")).text()).toBe(SHADER)
+  })
+})
+
+test("a source that is no regular file, a missing source and a request file that is not one fail in one sentence", async () => {
+  await withFolder("strip-sources", async (project) => {
+    let request = join(project, "request.json")
+    let output = join(project, "out.frag")
+    let result = join(project, "result.json")
+    let cache = join(project, "cache")
+    await dir(cache).create()
+    let run = async (source: string) => {
+      await file(request).write(JSON.stringify({ version: 1, project, source, output, result, options: {}, cache, profile: "production" }))
+      return sol(project, ["tool", "cli/strip-glsl", "--convert", request])
+    }
+    let folder = await run("assets")
+    expect(folder.code).toBe(1)
+    expect(folder.stderr).toBe("The source is not a regular file\n")
+    let gone = await run("assets/gone.frag")
+    expect(gone.code).toBe(1)
+    expect(gone.stderr).toBe("The source does not exist\n")
+    // The request names the other file it is, in front.
+    await file(request).write(JSON.stringify({ version: 1 }))
+    let wrong = await sol(project, ["tool", "cli/strip-glsl", "--convert", request])
+    expect(wrong.code).toBe(1)
+    expect(wrong.stderr.startsWith(`${request}: Convert request: `)).toBe(true)
+  })
+})
+
+test("the hand-run form bounds the shader by --max-bytes, a count in digits", async () => {
+  await withFolder("strip-flags", async (folder) => {
+    await file(join(folder, "a.glsl")).write(SHADER)
+    let over = await sol(folder, ["tool", "cli/strip-glsl", "a.glsl", "-o", "b.glsl", "--max-bytes", String(SHADER.length - 1)])
+    expect(over.code).toBe(1)
+    expect(over.stderr).toBe(`a.glsl: The source is ${SHADER.length} bytes, over the limit of ${SHADER.length - 1} (--max-bytes)\n`)
+    let bad = await sol(folder, ["tool", "cli/strip-glsl", "a.glsl", "-o", "b.glsl", "--max-bytes", "64k"])
+    expect(bad.code).toBe(1)
+    expect(bad.stderr.startsWith('--max-bytes takes a positive whole number in decimal digits, not "64k"\nUsage: ')).toBe(true)
+    let folderRun = await sol(folder, ["tool", "cli/strip-glsl", "assets", "-o", "b.glsl"])
+    expect(folderRun.stderr).toBe("assets: The source is not a regular file\n")
+    let ok = await sol(folder, ["tool", "cli/strip-glsl", "a.glsl", "-o", "b.glsl", "--max-bytes", String(SHADER.length)])
+    expect(ok.code).toBe(0)
   })
 })

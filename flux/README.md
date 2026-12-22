@@ -15,7 +15,7 @@ FluxEngine::new().eval(bytecode).await;
 
 ```rs
 FluxEngine::builder()
-    .logger(|level, msg| eprintln!("[{level:?}] {msg}"))
+    .logger(|level, _kind, msg| eprintln!("[{level:?}] {msg}"))
     .plugin(|ctx| { /* register extra globals */ })
     .userdata(my_value)          // store Rust data accessible inside plugins
     .module_override("flux:fs", MyFsModule)

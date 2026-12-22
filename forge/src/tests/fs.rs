@@ -127,6 +127,36 @@ async fn rm_follows_no_symlink() {
   crate::fs::rm(&at("tree"), RmOptions { recursive: true, force: false }).await.expect("rm the tree");
   assert!(!crate::fs::dir_exists(&at("tree")).await);
   assert!(crate::fs::file_exists(&at("kept/file.txt")).await, "the link's target stays");
+
+  // A link to a file, and a link to nothing: each goes, with or without
+  // recursive, and the file it points to stays. (On Windows a link to a
+  // file is the case remove_dir_all refuses; its run there is owed.)
+  std::os::unix::fs::symlink(dir.join("kept/file.txt"), dir.join("file-link")).expect("link to a file");
+  crate::fs::rm(&at("file-link"), RmOptions::default()).await.expect("rm a link to a file");
+  assert!(std::fs::symlink_metadata(dir.join("file-link")).is_err(), "the link to a file is gone");
+  std::os::unix::fs::symlink(dir.join("kept/file.txt"), dir.join("file-link")).expect("link to a file again");
+  crate::fs::rm(&at("file-link"), RmOptions { recursive: true, force: false })
+    .await
+    .expect("rm a link to a file, recursive");
+  assert!(std::fs::symlink_metadata(dir.join("file-link")).is_err(), "the link is gone with recursive too");
+  assert!(crate::fs::file_exists(&at("kept/file.txt")).await, "the linked file stays");
+  std::os::unix::fs::symlink(dir.join("nothing"), dir.join("dangling")).expect("link to nothing");
+  crate::fs::rm(&at("dangling"), RmOptions::default()).await.expect("rm a dangling link");
+  assert!(std::fs::symlink_metadata(dir.join("dangling")).is_err(), "the dangling link is gone");
+}
+
+// A content document's rm says what failed as every rm does: `rm <path>: `
+// in front. Off Android there are no providers, and force does not take
+// that for a missing document.
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn rm_of_a_content_uri_names_the_call() {
+  use crate::fs::RmOptions;
+  let uri = "content://provider/document/1";
+  for options in [RmOptions::default(), RmOptions { recursive: true, force: true }] {
+    let error = crate::fs::rm(uri, options).await.expect_err("no content providers here");
+    assert!(error.starts_with(&format!("rm {uri}: ")), "{error}");
+  }
 }
 
 // Sequential appends land in call order and only resolve once the bytes are

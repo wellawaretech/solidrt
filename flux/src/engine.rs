@@ -271,14 +271,11 @@ impl FluxEngineBuilder {
     self
   }
 
-  pub fn logger<F: Fn(LogLevel, &str) + Send + Sync + 'static>(self, f: F) -> Self {
-    self.logger_sink(Logger::new(Box::new(f)))
-  }
-
-  /// A sink that is given each line's kind beside its level (`LogKind`):
-  /// a host that prints a trace apart.
-  pub fn logger_with_kind<F: Fn(LogLevel, LogKind, &str) + Send + Sync + 'static>(self, f: F) -> Self {
-    self.logger_sink(Logger::with_kind(f))
+  /// The log sink, as a closure given each line's level, its kind
+  /// (`LogKind`: a host that prints a trace apart reads it; one that files
+  /// a line by its level alone ignores it) and its text.
+  pub fn logger<F: Fn(LogLevel, LogKind, &str) + Send + Sync + 'static>(self, f: F) -> Self {
+    self.logger_sink(Logger::new(f))
   }
 
   /// An existing log sink (a parent's, a shared one) instead of a closure.

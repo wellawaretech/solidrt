@@ -28,9 +28,12 @@ import { basename, extname } from "node:path"
 import {
   booleanOption,
   checkConvertOptions,
+  checkSourceSize,
   convertRequest,
   convertRequestPath,
+  countFlag,
   cut,
+  errorMessage,
   plural,
   positiveIntegerOption,
   show,
@@ -83,10 +86,6 @@ type XmlInstruction = { target: string; data: string }
 type XmlNode = XmlElement | string | XmlComment | XmlInstruction
 declare let Bun:
   { XML?: { parse(input: string, options: { compact: false }): XmlElement } } | undefined
-
-// A byte count a developer writes (--max-bytes): decimal digits only, as
-// a map's numbers are decimals; no sign, spacing, exponent or `0x`.
-const DIGITS = /^[0-9]+$/
 
 const USAGE =
   "Usage: sol tool 2d/atlas <map> [-o <out.frames.json>] [--spread-pivots] [--max-bytes <n>]"
@@ -237,7 +236,7 @@ function readStarling(text: string, spreadPivots: boolean): AtlasMapResult {
     root = Bun.XML.parse(text, { compact: false })
   } catch (error) {
     // The parser's message quotes the map: cut it.
-    throw new Error(cut(message(error)))
+    throw new Error(cut(errorMessage(error)))
   }
   if (root.name !== "TextureAtlas")
     throw new Error(`Not an atlas map: the root element is <${cut(root.name)}>, not <TextureAtlas>`)
@@ -252,32 +251,29 @@ function parseJson(text: string): unknown {
     return JSON.parse(text)
   } catch (error) {
     // The parser's message can quote the map: cut it.
-    throw new Error(cut(message(error)))
+    throw new Error(cut(errorMessage(error)))
   }
 }
 
 // One map to its table, as the file's text: one frame per line, in the
 // map's order, with a final newline. Throws with the reason; the caller
-// puts the file in front.
-function convertMap(path: string, maxBytes: number, spreadPivots: boolean): Converted {
-  let stat: { size: number; isFile(): boolean }
-  try {
-    stat = statSync(path)
-  } catch (error) {
-    let code = (error as { code?: string }).code
-    throw new Error(
-      code === "ENOENT" ? "No such file" : error instanceof Error ? error.message : String(error),
-    )
-  }
-  // A directory, a device or a pipe: its size says nothing, and a read can
-  // block or fail.
-  if (!stat.isFile()) throw new Error("The map is not a regular file")
-  let size = stat.size
-  if (size > maxBytes) throw new Error(`The map is ${size} bytes, over the limit of ${maxBytes}`)
+// puts the file in front. `bound` is the size bound and how the running
+// form spells it.
+function convertMap(
+  path: string,
+  bound: { maxBytes: number; option: string },
+  spreadPivots: boolean,
+): Converted {
+  let stat = statSync(path, { throwIfNoEntry: false })
+  checkSourceSize(
+    stat && { isFile: stat.isFile(), size: stat.size },
+    bound.maxBytes,
+    bound.option,
+    "The map",
+  )
   let bytes = readFileSync(path)
   // The file can grow between the two calls.
-  if (bytes.length > maxBytes)
-    throw new Error(`The map is ${bytes.length} bytes, over the limit of ${maxBytes}`)
+  checkSourceSize({ isFile: true, size: bytes.length }, bound.maxBytes, bound.option, "The map")
   let text = decodeText(bytes)
   let first = stripSpacing(text)[0]
   let result: AtlasMapResult
@@ -323,10 +319,6 @@ function report(
   return lines
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 function usage(error?: string): never {
   if (error) console.error(error)
   console.log(USAGE)
@@ -341,7 +333,7 @@ function convertForm(requestPath: string): void {
   try {
     request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
   } catch (error) {
-    console.error(`${requestPath}: ${message(error)}`)
+    console.error(`${requestPath}: ${errorMessage(error)}`)
     process.exit(1)
   }
   try {
@@ -349,14 +341,14 @@ function convertForm(requestPath: string): void {
     let spread = booleanOption(request.options, "spreadPivots", false)
     let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_MAP_BYTES)
     // `source` is a path from the project root: the cwd is the project.
-    let converted = convertMap(request.source, maxBytes, spread)
+    let converted = convertMap(request.source, { maxBytes, option: "maxBytes" }, spread)
     writeFileSync(request.output, converted.table)
     let done: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(done))
     for (let line of report(null, converted, spread, `the option "spreadPivots"`))
       console.log(line)
   } catch (error) {
-    console.error(message(error))
+    console.error(errorMessage(error))
     process.exit(1)
   }
 }
@@ -376,9 +368,11 @@ function handRunForm(args: string[]): void {
     else if (arg === "--max-bytes") {
       let value = args[++i]
       if (value === undefined) usage("Missing value for " + arg)
-      maxBytes = DIGITS.test(value) ? Number(value) : Number.NaN
-      if (!(Number.isSafeInteger(maxBytes) && maxBytes > 0))
-        usage(`--max-bytes takes a positive integer in decimal digits, got ${show(value)}`)
+      try {
+        maxBytes = countFlag(arg, value)
+      } catch (error) {
+        usage(errorMessage(error))
+      }
     } else if (arg.startsWith("-")) usage("Unknown option " + arg)
     else if (input === undefined) input = arg
     else usage("Unexpected argument " + arg)
@@ -386,11 +380,11 @@ function handRunForm(args: string[]): void {
   if (input === undefined) usage("Missing map file")
   if (output === undefined) output = basename(input, extname(input)) + OUTPUT_SUFFIX
   try {
-    let converted = convertMap(input, maxBytes, spread)
+    let converted = convertMap(input, { maxBytes, option: "--max-bytes" }, spread)
     writeFileSync(output, converted.table)
     for (let line of report(output, converted, spread, "--spread-pivots")) console.log(line)
   } catch (error) {
-    console.error(`${input}: ${message(error)}`)
+    console.error(`${input}: ${errorMessage(error)}`)
     process.exit(1)
   }
 }
@@ -399,7 +393,7 @@ let requestPath: string | undefined
 try {
   requestPath = convertRequestPath(process.argv)
 } catch (error) {
-  usage(message(error))
+  usage(errorMessage(error))
 }
 if (requestPath !== undefined) convertForm(requestPath)
 else handRunForm(process.argv.slice(2))

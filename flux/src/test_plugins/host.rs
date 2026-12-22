@@ -293,7 +293,7 @@ impl Session {
     let uncaught_cut = self.interrupt.clone();
     let seed = self.seed;
     builder
-      .logger(move |_, msg| {
+      .logger(move |_, _, msg| {
         if !output_cut.load(Ordering::Relaxed) {
           locked(&output.output).push(msg.to_string())
         }

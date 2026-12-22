@@ -224,7 +224,9 @@ one run (a quick conversion while the model is still changing); what a
 kind or an entry says about itself still holds. `--max-bytes` (the
 rule's option `maxBytes`, a positive integer) bounds the model and each
 file it names, 1 GiB by default: each is read only when it is a regular
-file of at most that many bytes.
+file of at most that many bytes. `--max-total-bytes` (`maxTotalBytes`)
+bounds all of them together, 2 GiB by default: the tool holds them all
+at once through the parse.
 
 The kinds are core's and say what the texels are (`@solidrt/core/textures`).
 This package maps a material's slots onto them: base color and emissive

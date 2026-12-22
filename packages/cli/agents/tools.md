@@ -38,7 +38,8 @@ node surface a tool may use with one line at the top:
 /// <reference types="@solidrt/cli/tool-env" />
 ```
 
-It declares `readFileSync`, `writeFileSync` and `statSync` of `node:fs`,
+It declares `readFileSync`, `writeFileSync` and `statSync` (with
+`{ throwIfNoEntry: false }`: undefined for a missing path) of `node:fs`,
 `basename`, `dirname`, `extname` and `join` of `node:path`, `gunzipSync`
 of `node:zlib`, and `process.argv` and `process.exit`. A tool that needs
 more adds it to `packages/cli/tool-env.d.ts`, for every tool; do not
@@ -99,22 +100,42 @@ The process protocol:
   fallback for an absent or null option and throws `Option "<key>" must
   be ..., not <value>` for anything else; none coerces, so `"sh": "2"`
   and `"maxBytes": "64"` fail. Never `Number(..)` an option.
-- Bound the source: read it only when it is a regular file of at most
-  `maxBytes`, checked with a stat before the read and again on the bytes
-  read (the file can grow between). `maxBytes` is an option of every
-  tool, with a named default of the tool (`MAX_SOURCE_BYTES`), and the
-  hand-run form takes it as `--max-bytes`. A tool that reads more files
-  bounds each the same way; a bound on what the source expands to (an
-  inflated stream, the pixels a header claims) is an option of its own
-  (`maxInflatedBytes`, `maxPixels`), checked before the allocation.
+- Bound the source with `checkSourceSize(stat, maxBytes, option)` of
+  the same entry, twice: on the stat before the read (`undefined` for a
+  missing file), and on the bytes read (`{ isFile: true, size:
+  bytes.length }`: the file can grow between). It throws the one set of
+  messages every tool prints: `The source does not exist`, `The source
+  is not a regular file` (a directory, a device or a pipe), and `The
+  source is <n> bytes, over the limit of <maxBytes> (<option>)`.
+  `option` is the bound as the running form spells it: `"maxBytes"` in
+  the converting form, `"--max-bytes"` by hand. A fourth argument names
+  another file in place of "The source" (the tool's word for its source,
+  `"The map"`, or an input by its path, quoted with `cut`). `maxBytes`
+  is an option of every tool, with a named default of the tool
+  (`MAX_SOURCE_BYTES`), and the hand-run form takes it as
+  `--max-bytes`. A tool that reads more files bounds each the same way,
+  and all of them together with an option of its own (`maxTotalBytes`);
+  a bound on what the source expands to (an inflated stream, the pixels
+  a header claims) is an option of its own (`maxInflatedBytes`,
+  `maxPixels`), checked before the allocation. Read the bytes as the
+  host gives them: under bun a `readFileSync` result is a `Uint8Array`
+  already, and a copy doubles the memory of a large source.
+- The hand-run form reads each count flag (`--max-bytes`,
+  `--max-pixels`) with `countFlag(flag, value)`: decimal digits only, a
+  positive integer, else a TypeError `<flag> takes a positive whole
+  number in decimal digits, not <value>`. It prints that message and
+  the usage. Never `Number(..)` a flag.
 - Success is exit code 0 with `output` and `result` written. Write nothing
   else outside `cache`. Any other exit code is a failure: print one
   sentence that says what is wrong, not a stack, with `console.error`, as
-  the last thing before the exit. Do not name the source: the stage puts
-  its path in front of the message (and of each progress line). Name a
-  file only when it is another one, an input the fault is in
-  (`assets/tri.bin is ... bytes, over the limit of ...`). The hand-run
-  form names its input in front itself. Quote any outside value in a
+  the last thing before the exit (`errorMessage(error)` of the same
+  entry gives what a caught value says). Do not name the source: the
+  stage puts its path in front of the message (and of each progress
+  line). Name a file only when it is another one, an input the fault is
+  in (`assets/tri.bin is ... bytes, over the limit of ... (maxBytes)`).
+  A request file that does not read as a request is such a file: put
+  its path in front (`<request file>: Convert request: ...`). The
+  hand-run form names its input in front itself. Quote any outside value in a
   message with `show` (a value) or `cut` (text) of the same entry: cut
   short, its control characters escaped, so one bad name cannot flood the
   log or forge a line. stdout is progress. The message is the tool's
@@ -147,46 +168,63 @@ A bun tool with both forms:
 /// <reference types="@solidrt/cli/tool-env" />
 
 import { readFileSync, statSync, writeFileSync } from "node:fs"
-import { checkConvertOptions, convertRequest, convertRequestPath, finiteNumberOption, positiveIntegerOption } from "@solidrt/core/convert"
-import type { ConvertResult } from "@solidrt/core/convert"
+import {
+  checkConvertOptions,
+  checkSourceSize,
+  convertRequest,
+  convertRequestPath,
+  errorMessage,
+  finiteNumberOption,
+  positiveIntegerOption,
+} from "@solidrt/core/convert"
+import type { ConvertRequest, ConvertResult } from "@solidrt/core/convert"
 import { convertThing } from "../src/thing.ts"
 
 // The largest source this tool reads, the default of `maxBytes`: a source
 // is outside input.
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024
 
-// The source's bytes: a regular file of at most `maxBytes`, its size
-// checked before the read and again after it.
-function readSource(path: string, maxBytes: number): Uint8Array {
-  let stat = statSync(path)
-  if (!stat.isFile()) throw new Error("The source is not a regular file")
-  if (stat.size > maxBytes) throw new RangeError(`The source is ${stat.size} bytes, over the limit of ${maxBytes}`)
-  let bytes = new Uint8Array(readFileSync(path))
-  if (bytes.length > maxBytes) throw new RangeError(`The source is ${bytes.length} bytes, over the limit of ${maxBytes}`)
-  return bytes
+function fail(message: string): never {
+  console.error(message)
+  process.exit(1)
 }
 
+let requestPath: string | undefined
 try {
-  let requestPath = convertRequestPath(process.argv)
-  if (requestPath !== undefined) {
-    let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+  requestPath = convertRequestPath(process.argv)
+} catch (error) {
+  fail(errorMessage(error))
+}
+if (requestPath !== undefined) {
+  // A request file that is not one is named in front.
+  let request: ConvertRequest
+  try {
+    request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+  } catch (error) {
+    fail(`${requestPath}: ${errorMessage(error)}`)
+  }
+  try {
     checkConvertOptions(request.options, ["scale", "maxBytes"])
     let scale = finiteNumberOption(request.options, "scale", 1)
     let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_SOURCE_BYTES)
     // `source` is a path from the project root, so this read relies on the
     // cwd being `request.project`, as the protocol says it is.
-    writeFileSync(request.output, convertThing(readSource(request.source, maxBytes), scale))
+    let stat = statSync(request.source, { throwIfNoEntry: false })
+    checkSourceSize(stat && { isFile: stat.isFile(), size: stat.size }, maxBytes, "maxBytes")
+    let bytes = readFileSync(request.source)
+    checkSourceSize({ isFile: true, size: bytes.length }, maxBytes, "maxBytes")
+    writeFileSync(request.output, convertThing(bytes, scale))
     let result: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(result))
-  } else {
-    // The hand-run form: parse process.argv (`--max-bytes` among the
-    // flags), call convertThing, write -o, and put the input's path in
-    // front of a failure's message.
+  } catch (error) {
+    // One sentence; the stage puts the source's path in front.
+    fail(errorMessage(error))
   }
-} catch (error) {
-  // One sentence; the stage puts the source's path in front.
-  console.error(error instanceof Error ? error.message : String(error))
-  process.exit(1)
+} else {
+  // The hand-run form: parse process.argv (`--max-bytes` read with
+  // countFlag), bound the input the same way with the option spelled
+  // "--max-bytes", call convertThing, write -o, and put the input's path
+  // in front of a failure's message.
 }
 ```
 

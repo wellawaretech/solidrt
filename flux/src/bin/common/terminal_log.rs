@@ -11,6 +11,6 @@ use flux::{LogKind, LogLevel};
 pub fn terminal_log(level: LogLevel, kind: LogKind, msg: &str) {
   match (level, kind) {
     (_, LogKind::Trace) | (LogLevel::Warn | LogLevel::Error, _) => ore::tty::write_error_line(msg),
-    (LogLevel::Debug | LogLevel::Log, LogKind::Line) => ore::tty::write_line(msg),
+    (LogLevel::Debug | LogLevel::Log, LogKind::Plain) => ore::tty::write_line(msg),
   }
 }

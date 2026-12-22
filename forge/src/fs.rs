@@ -158,9 +158,17 @@ mod content {
     ore::content::open(uri, mode)
   }
 
+  fn stat_info(stat: ore::content::ContentStat) -> StatInfo {
+    StatInfo { size: stat.size, file_type: kind_name(stat.kind), mtime_ms: stat.mtime_ms }
+  }
+
   pub(super) fn stat(uri: &str) -> Result<StatInfo, String> {
-    let stat = ore::content::stat(uri)?;
-    Ok(StatInfo { size: stat.size, file_type: kind_name(stat.kind), mtime_ms: stat.mtime_ms })
+    ore::content::stat(uri).map(stat_info)
+  }
+
+  /// The document's metadata, or none when there is no such document.
+  pub(super) fn find(uri: &str) -> Result<Option<StatInfo>, String> {
+    Ok(ore::content::find(uri)?.map(stat_info))
   }
 
   pub(super) fn display_name(uri: &str) -> Result<String, String> {
@@ -569,11 +577,17 @@ async fn pour(
 }
 
 /// Remove a file. Missing is not an error: the caller wants it gone, and it
-/// is (a record dropped twice, a cleanup after a crash).
+/// is (a record dropped twice, a cleanup after a crash). A content
+/// document is removed by its provider, and a missing one is no error
+/// either.
 pub async fn remove(path: &str) -> Result<(), String> {
   if is_content_uri(path) {
     let path = path.to_string();
-    return with_content(move || content::remove(&path)).await;
+    return with_content(move || match content::find(&path)? {
+      None => Ok(()),
+      Some(_) => content::remove(&path),
+    })
+    .await;
   }
   check_writable(path, "remove")?;
   match tokio::fs::remove_file(path).await {
@@ -600,15 +614,24 @@ pub struct RmOptions {
 /// `remove_dir_all`, which follows no symlink below the root either and
 /// does not race a link swapped in during the walk; a file below that
 /// cannot be removed ends it with an error, never a retry, and leaves the
-/// rest. A content document is removed by its provider.
+/// rest. A content document is removed by its provider, under the same
+/// rules: a missing one is an error unless `force`, a folder needs
+/// `recursive` (the provider removes what it holds). Every error starts
+/// `rm <path>: `.
 pub async fn rm(path: &str, options: RmOptions) -> Result<(), String> {
   if is_content_uri(path) {
     let path = path.to_string();
     return with_content(move || {
-      if !options.recursive && content::stat(&path)?.file_type == "directory" {
-        return Err(format!("rm {path}: a directory (pass recursive: true to remove it)"));
-      }
-      content::remove(&path)
+      let removed = match content::find(&path) {
+        Err(e) => Err(e),
+        Ok(None) if options.force => return Ok(()),
+        Ok(None) => Err("no such document".to_string()),
+        Ok(Some(stat)) if !options.recursive && stat.file_type == "directory" => {
+          Err("a directory (pass recursive: true to remove it)".to_string())
+        }
+        Ok(Some(_)) => content::remove(&path),
+      };
+      removed.map_err(|e| format!("rm {path}: {e}"))
     })
     .await;
   }
@@ -617,9 +640,11 @@ pub async fn rm(path: &str, options: RmOptions) -> Result<(), String> {
   let removed = tokio::task::spawn_blocking(move || -> Result<(), std::io::Error> {
     let kind = std::fs::symlink_metadata(&target)?.file_type();
     if kind.is_symlink() {
-      // remove_dir_all removes a link itself, a link to a directory too
-      // (which remove_file refuses on Windows).
-      std::fs::remove_dir_all(&target)
+      // The link itself, whatever it points to: remove_file takes a link
+      // to a file (and every link off Windows); on Windows a link to a
+      // directory (or a junction) is a directory entry, which only
+      // remove_dir takes. The first error is the one reported.
+      std::fs::remove_file(&target).or_else(|first| std::fs::remove_dir(&target).map_err(|_| first))
     } else if kind.is_dir() {
       if !options.recursive {
         return Err(std::io::Error::new(

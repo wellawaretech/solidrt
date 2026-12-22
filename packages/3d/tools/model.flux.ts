@@ -31,9 +31,11 @@
 //
 // The model and every file it names are outside input: each is read when
 // it is a regular file of at most --max-bytes (`maxBytes`; default
-// MAX_SOURCE_BYTES).
+// MAX_SOURCE_BYTES), and all of them together are at most
+// --max-total-bytes (`maxTotalBytes`; default MAX_TOTAL_BYTES): the tool
+// holds them all at once.
 //
-//   sol tool 3d/model <in.gltf|in.glb> [-o <out.sol3m>] [--compress|--no-compress] [--max-bytes <n>]
+//   sol tool 3d/model <in.gltf|in.glb> [-o <out.sol3m>] [--compress|--no-compress] [--max-bytes <n>] [--max-total-bytes <n>]
 
 import { dir as folder, file, glob } from "flux:fs"
 import { decodeImage, encodeTexture } from "flux:image"
@@ -42,14 +44,18 @@ import { argv, exit } from "flux:process"
 import {
   booleanOption,
   checkConvertOptions,
+  checkSourceSize,
   convertRequest,
   convertRequestPath,
+  countFlag,
+  cut,
+  errorMessage,
   plural,
   positiveIntegerOption,
   sha256Hex,
   show,
 } from "@solidrt/core/convert"
-import type { ConvertResult } from "@solidrt/core/convert"
+import type { ConvertRequest, ConvertResult } from "@solidrt/core/convert"
 import { isKtx2, textureSettingFor, textureSettings, unmatchedTextureFiles, unmatchedTextureNames } from "@solidrt/core/textures"
 import type { TextureKind, TextureSetting, TextureSettings, TextureSource } from "@solidrt/core/textures"
 import { encodeModel, gltfExternalUris, layoutStride, modelImageUses, parseGltf } from "../src/model-data.ts"
@@ -66,16 +72,19 @@ const IMAGES_IN_FLIGHT = 4
 // of the texture settings are written from.
 const PROJECT_ROOT = "."
 
-const USAGE = "Usage: sol tool 3d/model <in.gltf|in.glb> [-o <out.sol3m>] [--compress|--no-compress] [--max-bytes <n>]"
+const USAGE = "Usage: sol tool 3d/model <in.gltf|in.glb> [-o <out.sol3m>] [--compress|--no-compress] [--max-bytes <n>] [--max-total-bytes <n>]"
 
 // The largest file this tool reads, the model or a file it names, the
 // default of --max-bytes and `maxBytes`: a model with a hundred 4K images
 // is a few hundred MiB.
 const MAX_SOURCE_BYTES = 1024 * 1024 * 1024
 
-// A count a developer writes on the command line: decimal digits only; no
-// sign, spacing, exponent or `0x`.
-const DIGITS = /^[0-9]+$/
+// The most bytes the model and the files it names hold together, the
+// default of --max-total-bytes and `maxTotalBytes`: the tool reads them
+// all before the parse and holds them through it, so this bounds what the
+// reads allocate. Twice one file's bound: a model at its bound beside
+// images about as large.
+const MAX_TOTAL_BYTES = 2 * MAX_SOURCE_BYTES
 
 // What an encoded image in the cache was made by besides its bytes and
 // its setting: a change to how this tool encodes bumps it, and every image
@@ -83,7 +92,7 @@ const DIGITS = /^[0-9]+$/
 const IMAGE_CACHE_VERSION = 1
 
 // The options of the converting form.
-const CONVERT_OPTIONS = ["compress", "maxBytes"]
+const CONVERT_OPTIONS = ["compress", "maxBytes", "maxTotalBytes"]
 
 function usage(error?: string): never {
   if (error) console.error(error)
@@ -223,38 +232,67 @@ function projectPath(from: string, uri: string): string {
   return parts.join("/")
 }
 
-// A file's bytes: a regular file of at most `maxBytes`, its size checked
-// before the read and again after it (the file can grow between). `what`
-// names it in a message: "The model", or the other file by its path.
-async function readBounded(path: string, maxBytes: number, what: string): Promise<Uint8Array> {
+// The bounds on what a conversion reads, each with how the running form
+// spells it, and what it has read so far.
+type Bounds = { maxBytes: number; maxBytesOption: string; maxTotalBytes: number; maxTotalBytesOption: string; read: number }
+
+// The bounds of a run with these values, spelled as options (the
+// converting form) or as flags (the hand-run form).
+function bounds(maxBytes: number, maxTotalBytes: number, flags: boolean): Bounds {
+  return flags
+    ? { maxBytes, maxBytesOption: "--max-bytes", maxTotalBytes, maxTotalBytesOption: "--max-total-bytes", read: 0 }
+    : { maxBytes, maxBytesOption: "maxBytes", maxTotalBytes, maxTotalBytesOption: "maxTotalBytes", read: 0 }
+}
+
+// A file's stat as checkSourceSize takes it, undefined when there is no
+// such file or folder (any other failure of the stat throws).
+async function statOf(path: string): Promise<{ isFile: boolean; size: number } | undefined> {
+  if (!(await file(path).exists()) && !(await folder(path).exists())) return undefined
   let stat = await file(path).stat()
-  // A directory, a device or a pipe: its size says nothing, and a read can
-  // block or fail.
-  if (stat.type !== "file") throw new Error(`${what} is not a regular file`)
-  if (stat.size > maxBytes) throw new RangeError(`${what} is ${stat.size} bytes, over the limit of ${maxBytes}`)
+  return { isFile: stat.type === "file", size: stat.size }
+}
+
+// A file's bytes: a regular file of at most `maxBytes`, and within what is
+// left of `maxTotalBytes`, its size checked before the read and again
+// after it (the file can grow between). `what` names it in a message: "The
+// model", or the other file by its path (outside text: quoted with cut).
+async function readBounded(path: string, bound: Bounds, what: string): Promise<Uint8Array> {
+  let total = (size: number) => {
+    let sum = bound.read + size
+    if (sum <= bound.maxTotalBytes) return
+    let over = `over the limit of ${bound.maxTotalBytes} (${bound.maxTotalBytesOption})`
+    if (bound.read === 0) throw new RangeError(`${what} is ${size} bytes, ${over}`)
+    throw new RangeError(`The model and the files it names, through ${what}, are ${sum} bytes, ${over}`)
+  }
+  let stat = await statOf(path)
+  checkSourceSize(stat, bound.maxBytes, bound.maxBytesOption, what)
+  total(stat.size)
   let bytes = await file(path).bytes()
-  if (bytes.length > maxBytes) throw new RangeError(`${what} is ${bytes.length} bytes, over the limit of ${maxBytes}`)
+  checkSourceSize({ isFile: true, size: bytes.length }, bound.maxBytes, bound.maxBytesOption, what)
+  total(bytes.length)
+  bound.read += bytes.length
   return bytes
 }
 
 type Converted = { encoded: Uint8Array; data: ModelData; images: Encoded; parsedMs: number; encodeMs: number; externals: string[] }
 
 // The one conversion both forms run: `input` and each external file it
-// names read through `locate` (a path from the cwd), each at most
-// `maxBytes`, the parse, the settings checked, the images encoded. A
-// message names another file where the fault is in it, never `input`: the
-// caller puts the model in front.
-async function convertModel(input: string, compress: boolean | undefined, maxBytes: number, locate: (uri: string) => string, cache: ImageCache | null): Promise<Converted> {
+// names read through `locate` (a path from the cwd) within `bound`, the
+// parse, the settings checked, the images encoded. A message names another
+// file where the fault is in it, never `input`: the caller puts the model
+// in front.
+async function convertModel(input: string, compress: boolean | undefined, bound: Bounds, locate: (uri: string) => string, cache: ImageCache | null): Promise<Converted> {
   // The parse is synchronous, so the external files it will open are read
   // ahead of it.
-  let bytes = await readBounded(input, maxBytes, "The model")
+  let bytes = await readBounded(input, bound, "The model")
   let files = new Map<string, Uint8Array>()
   let externals: string[] = []
   for (let uri of gltfExternalUris(bytes)) {
     if (files.has(uri)) continue
+    // Decoded from the model's uri: outside text, quoted wherever printed.
     let path = locate(uri)
-    if (!(await file(path).exists())) throw new Error(`The model names ${show(uri)}, and ${path} does not exist`)
-    files.set(uri, await readBounded(path, maxBytes, path))
+    if (!(await file(path).exists())) throw new Error(`The model names ${show(uri)}, and ${cut(path)} does not exist`)
+    files.set(uri, await readBounded(path, bound, cut(path)))
     if (!externals.includes(path)) externals.push(path)
   }
 
@@ -270,7 +308,7 @@ async function convertModel(input: string, compress: boolean | undefined, maxByt
     settings = await projectTextureSettings(compress)
     unmatched = await unmatchedPatterns(data, input, settings)
   } catch (e) {
-    throw new Error(`The texture settings in ${PROJECT_CONFIG} cannot be used: ${e instanceof Error ? e.message : String(e)}`)
+    throw new Error(`The texture settings in ${PROJECT_CONFIG} cannot be used: ${errorMessage(e)}`)
   }
   if (unmatched.length > 0) {
     let lines = [`The texture settings in ${PROJECT_CONFIG} (solidrt.textures.files) name nothing with:`]
@@ -310,15 +348,22 @@ function report(output: string | null, converted: Converted) {
 // The converting form: the request's source (a path from the project root,
 // which is the cwd), the external files as inputs it consumed, the images
 // through the cache. A failure is one sentence, which the asset stage puts
-// the source's path in front of.
+// the source's path in front of; a request file that is not one is named
+// in front, as the other file it is.
 async function convertForm(requestPath: string) {
-  let request = convertRequest(await file(requestPath).json())
+  let request: ConvertRequest
+  try {
+    request = convertRequest(await file(requestPath).json())
+  } catch (e) {
+    throw new Error(`${requestPath}: ${errorMessage(e)}`)
+  }
   checkConvertOptions(request.options, CONVERT_OPTIONS)
   let compress = booleanOption(request.options, "compress", undefined)
   let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_SOURCE_BYTES)
+  let maxTotalBytes = positiveIntegerOption(request.options, "maxTotalBytes", MAX_TOTAL_BYTES)
   await folder(request.cache).create()
   let cache = imageCache(request.cache)
-  let converted = await convertModel(request.source, compress, maxBytes, (uri) => projectPath(request.source, uri), cache)
+  let converted = await convertModel(request.source, compress, bounds(maxBytes, maxTotalBytes, false), (uri) => projectPath(request.source, uri), cache)
   await file(request.output).write(converted.encoded)
   report(null, converted)
   let result: ConvertResult = { inputs: converted.externals, consumed: converted.externals, cache: [...cache.used].sort() }
@@ -332,6 +377,15 @@ async function handForm() {
   let output: string | undefined
   let compress: boolean | undefined
   let maxBytes = MAX_SOURCE_BYTES
+  let maxTotalBytes = MAX_TOTAL_BYTES
+  let count = (flag: string, value: string | undefined): number => {
+    if (value === undefined) usage("Missing value for " + flag)
+    try {
+      return countFlag(flag, value)
+    } catch (e) {
+      usage(errorMessage(e))
+    }
+  }
   for (let i = 0; i < argv.length; i++) {
     let arg = argv[i]!
     if (arg === "--help" || arg === "-h") usage()
@@ -340,12 +394,9 @@ async function handForm() {
       if (output === undefined) usage("Missing value for " + arg)
     } else if (arg === "--compress") compress = true
     else if (arg === "--no-compress") compress = false
-    else if (arg === "--max-bytes") {
-      let value = argv[++i]
-      if (value === undefined) usage("Missing value for " + arg)
-      maxBytes = DIGITS.test(value) ? Number(value) : Number.NaN
-      if (!(Number.isSafeInteger(maxBytes) && maxBytes > 0)) usage(`--max-bytes takes a positive whole number in decimal digits, got ${show(value)}`)
-    } else if (arg.startsWith("-")) usage("Unknown option " + arg)
+    else if (arg === "--max-bytes") maxBytes = count(arg, argv[++i])
+    else if (arg === "--max-total-bytes") maxTotalBytes = count(arg, argv[++i])
+    else if (arg.startsWith("-")) usage("Unknown option " + arg)
     else if (input === undefined) input = arg
     else usage("Unexpected argument " + arg)
   }
@@ -353,11 +404,11 @@ async function handForm() {
   output ??= basename(input, extname(input)) + ".sol3m"
   let dir = dirname(input)
   try {
-    let converted = await convertModel(input, compress, maxBytes, (uri) => join(dir, decodeURIComponent(uri)), null)
+    let converted = await convertModel(input, compress, bounds(maxBytes, maxTotalBytes, true), (uri) => join(dir, decodeURIComponent(uri)), null)
     await file(output).write(converted.encoded)
     report(output, converted)
   } catch (e) {
-    throw new Error(`${input}: ${e instanceof Error ? e.message : String(e)}`)
+    throw new Error(`${input}: ${errorMessage(e)}`)
   }
 }
 
@@ -365,12 +416,12 @@ let requestPath: string | undefined
 try {
   requestPath = convertRequestPath(argv)
 } catch (e) {
-  usage(e instanceof Error ? e.message : String(e))
+  usage(errorMessage(e))
 }
 try {
   if (requestPath !== undefined) await convertForm(requestPath)
   else await handForm()
 } catch (e) {
-  console.error(e instanceof Error ? e.message : String(e))
+  console.error(errorMessage(e))
   exit(1)
 }

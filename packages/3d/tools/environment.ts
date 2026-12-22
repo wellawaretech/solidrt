@@ -30,8 +30,17 @@
 
 import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, extname } from "node:path"
-import { checkConvertOptions, choiceOption, convertRequest, convertRequestPath, positiveIntegerOption, show } from "@solidrt/core/convert"
-import type { ConvertResult } from "@solidrt/core/convert"
+import {
+  checkConvertOptions,
+  checkSourceSize,
+  choiceOption,
+  convertRequest,
+  convertRequestPath,
+  countFlag,
+  errorMessage,
+  positiveIntegerOption,
+} from "@solidrt/core/convert"
+import type { ConvertRequest, ConvertResult } from "@solidrt/core/convert"
 import { decodeHdr, encodeEnvironment, HDR_MAX_PIXELS, panoramaToCube, prefilterCube } from "../src/environment-data.ts"
 
 // The face edge default and the edges allowed: the powers of two from 16
@@ -46,17 +55,11 @@ const MAX_SOURCE_BYTES = 1024 * 1024 * 1024
 // The options of the converting form.
 const CONVERT_OPTIONS = ["size", "maxBytes", "maxPixels"]
 
-// A count a developer writes on the command line: decimal digits only; no
-// sign, spacing, exponent or `0x`.
-const DIGITS = /^[0-9]+$/
-
 const USAGE = "Usage: sol tool 3d/environment <in.hdr> [-o <out.sol3e>] [--size <edge>] [--max-bytes <n>] [--max-pixels <n>]"
 
-type ConvertOptions = { size: number; maxBytes: number; maxPixels: number }
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+// `maxBytesOption`: the bound as the running form spells it, for the
+// message.
+type ConvertOptions = { size: number; maxBytes: number; maxPixels: number; maxBytesOption: string }
 
 function usage(error?: string): never {
   if (error) console.error(error)
@@ -64,24 +67,23 @@ function usage(error?: string): never {
   process.exit(error ? 1 : 0)
 }
 
-// A whole number of a flag, in decimal digits, of at least 1; a message
-// that names the flag for anything else.
-function flagInteger(flag: string, value: string): number {
-  let n = DIGITS.test(value) ? Number(value) : Number.NaN
-  if (!(Number.isSafeInteger(n) && n >= 1)) usage(`${flag} takes a positive whole number in decimal digits, got ${show(value)}`)
-  return n
+// A count flag's value; the message and the usage for anything else.
+function flagCount(flag: string, value: string): number {
+  try {
+    return countFlag(flag, value)
+  } catch (error) {
+    usage(errorMessage(error))
+  }
 }
 
-// The source's bytes: a regular file of at most `maxBytes`, its size
-// checked before the read and again after it (the file can grow between).
-function readSource(path: string, maxBytes: number): Uint8Array {
-  let stat = statSync(path)
-  // A directory, a device or a pipe: its size says nothing, and a read can
-  // block or fail.
-  if (!stat.isFile()) throw new Error("The source is not a regular file")
-  if (stat.size > maxBytes) throw new RangeError(`The source is ${stat.size} bytes, over the limit of ${maxBytes}`)
-  let bytes = new Uint8Array(readFileSync(path))
-  if (bytes.length > maxBytes) throw new RangeError(`The source is ${bytes.length} bytes, over the limit of ${maxBytes}`)
+// The source's bytes, as read (no copy): a regular file of at most
+// `maxBytes`, its size checked before the read and again after it (the
+// file can grow between).
+function readSource(path: string, maxBytes: number, option: string): Uint8Array {
+  let stat = statSync(path, { throwIfNoEntry: false })
+  checkSourceSize(stat && { isFile: stat.isFile(), size: stat.size }, maxBytes, option)
+  let bytes = readFileSync(path)
+  checkSourceSize({ isFile: true, size: bytes.length }, maxBytes, option)
   return bytes
 }
 
@@ -91,7 +93,7 @@ function readSource(path: string, maxBytes: number): Uint8Array {
 function convertEnvironment(input: string, output: string, options: ConvertOptions, shown: string | null) {
   let { size } = options
   let started = performance.now()
-  let panorama = decodeHdr(readSource(input, options.maxBytes), { maxPixels: options.maxPixels })
+  let panorama = decodeHdr(readSource(input, options.maxBytes, options.maxBytesOption), { maxPixels: options.maxPixels })
   let decoded = performance.now()
   let levels = prefilterCube(panoramaToCube(panorama, size), size)
   let convolved = performance.now()
@@ -105,23 +107,31 @@ function convertEnvironment(input: string, output: string, options: ConvertOptio
 }
 
 // The converting form: one sentence on failure, which the asset stage
-// puts the source's path in front of.
+// puts the source's path in front of; a request file that is not one is
+// named in front, as the other file it is.
 function convertForm(requestPath: string) {
+  let request: ConvertRequest
   try {
-    let request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+    request = convertRequest(JSON.parse(new TextDecoder().decode(readFileSync(requestPath))))
+  } catch (error) {
+    console.error(`${requestPath}: ${errorMessage(error)}`)
+    process.exit(1)
+  }
+  try {
     let o = request.options
     checkConvertOptions(o, CONVERT_OPTIONS)
     let options: ConvertOptions = {
       size: choiceOption(o, "size", SIZES, DEFAULT_SIZE),
       maxBytes: positiveIntegerOption(o, "maxBytes", MAX_SOURCE_BYTES),
       maxPixels: positiveIntegerOption(o, "maxPixels", HDR_MAX_PIXELS),
+      maxBytesOption: "maxBytes",
     }
     // `source` is a path from the project root: the cwd is the project.
     convertEnvironment(request.source, request.output, options, null)
     let result: ConvertResult = { inputs: [], consumed: [], cache: [] }
     writeFileSync(request.result, JSON.stringify(result))
   } catch (error) {
-    console.error(message(error))
+    console.error(errorMessage(error))
     process.exit(1)
   }
 }
@@ -130,7 +140,7 @@ function convertForm(requestPath: string) {
 function handRunForm(args: string[]) {
   let input: string | undefined
   let output: string | undefined
-  let options: ConvertOptions = { size: DEFAULT_SIZE, maxBytes: MAX_SOURCE_BYTES, maxPixels: HDR_MAX_PIXELS }
+  let options: ConvertOptions = { size: DEFAULT_SIZE, maxBytes: MAX_SOURCE_BYTES, maxPixels: HDR_MAX_PIXELS, maxBytesOption: "--max-bytes" }
   for (let i = 0; i < args.length; i++) {
     let arg = args[i]!
     let value = () => {
@@ -141,11 +151,11 @@ function handRunForm(args: string[]) {
     if (arg === "--help" || arg === "-h") usage()
     else if (arg === "-o" || arg === "--output") output = value()
     else if (arg === "--size") {
-      let size = flagInteger(arg, value())
+      let size = flagCount(arg, value())
       if (!(SIZES as readonly number[]).includes(size)) usage(`--size must be a power of two from ${SIZES[0]} to ${SIZES.at(-1)}, got ${size}`)
       options.size = size
-    } else if (arg === "--max-bytes") options.maxBytes = flagInteger(arg, value())
-    else if (arg === "--max-pixels") options.maxPixels = flagInteger(arg, value())
+    } else if (arg === "--max-bytes") options.maxBytes = flagCount(arg, value())
+    else if (arg === "--max-pixels") options.maxPixels = flagCount(arg, value())
     else if (arg.startsWith("-")) usage("Unknown option " + arg)
     else if (input === undefined) input = arg
     else usage("Unexpected argument " + arg)
@@ -155,7 +165,7 @@ function handRunForm(args: string[]) {
   try {
     convertEnvironment(input, out, options, out)
   } catch (error) {
-    console.error(`${input}: ${message(error)}`)
+    console.error(`${input}: ${errorMessage(error)}`)
     process.exit(1)
   }
 }
@@ -164,7 +174,7 @@ let requestPath: string | undefined
 try {
   requestPath = convertRequestPath(process.argv)
 } catch (error) {
-  usage(message(error))
+  usage(errorMessage(error))
 }
 if (requestPath !== undefined) convertForm(requestPath)
 else handRunForm(process.argv.slice(2))

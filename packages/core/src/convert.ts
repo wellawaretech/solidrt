@@ -25,8 +25,10 @@
 // one that is wrong, and returns a new object that holds only the known
 // keys. A tool reads its options with the option readers below
 // (booleanOption, positiveIntegerOption, finiteNumberOption,
-// choiceOption), which throw one message shape and coerce nothing, and
-// quotes any outside value in a message with `show` or `cut`.
+// choiceOption), which throw one message shape and coerce nothing, reads
+// a hand-run count flag with `countFlag`, bounds each file it reads with
+// `checkSourceSize`, and quotes any outside value in a message with
+// `show` or `cut`.
 
 /** The protocol version a declaration and a request carry. */
 export const CONVERT_VERSION = 1
@@ -124,6 +126,10 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
 // The same set, tested without the global flag's lastIndex.
 const HOLDS_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 
+// The UTF-16 code units that start a surrogate pair.
+const HIGH_SURROGATE_FIRST = 0xd800
+const HIGH_SURROGATE_LAST = 0xdbff
+
 // The short escapes JSON writes; every other control is \uXXXX.
 const SHORT_ESCAPES = new Map([
   ["\n", "\\n"],
@@ -145,11 +151,17 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-/** Outside text as a message quotes it: cut at SHOWN_TEXT_MAX characters,
- * its control characters escaped (C0, DEL, C1, U+2028 and U+2029), so that
- * it prints as one line and cannot drive the terminal. */
+/** Outside text as a message quotes it: cut at SHOWN_TEXT_MAX characters
+ * (one fewer where the cut would split a surrogate pair), its control
+ * characters escaped (C0, DEL, C1, U+2028 and U+2029), so that it prints
+ * as one line and cannot drive the terminal. */
 export function cut(text: string): string {
-  return text.length > SHOWN_TEXT_MAX ? `${escapeControls(text.slice(0, SHOWN_TEXT_MAX))}...` : escapeControls(text)
+  if (text.length <= SHOWN_TEXT_MAX) return escapeControls(text)
+  let end = SHOWN_TEXT_MAX
+  let last = text.charCodeAt(end - 1)
+  // A high surrogate before the cut: its low half is past it.
+  if (last >= HIGH_SURROGATE_FIRST && last <= HIGH_SURROGATE_LAST) end--
+  return `${escapeControls(text.slice(0, end))}...`
 }
 
 /** An outside value as a message quotes it: a number as JS writes it, else
@@ -171,6 +183,12 @@ export function show(value: unknown): string {
   } catch {
     return UNQUOTABLE
   }
+}
+
+/** What a caught value says: an Error's message, else what String makes
+ * of it. What a tool prints for a failure. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** A count with its noun, plural unless the count is 1: "1 frame", "3
@@ -390,4 +408,41 @@ export function choiceOption<T extends string | number>(options: Record<string, 
     throw wrongOption(key, expected, value)
   }
   return value as T
+}
+
+// A count a developer writes on a command line: decimal digits only; no
+// sign, spacing, exponent, fraction or `0x`.
+const DIGITS = /^[0-9]+$/
+
+/** The value of the hand-run count flag `flag` (`--max-bytes 4096`) as a
+ * positive integer: decimal digits only, a safe integer of 1 or more.
+ * Throws a TypeError (`<flag> takes a positive whole number in decimal
+ * digits, not <value>`) on anything else, so "1e3", "0x10", "-1" and " 8"
+ * are wrong. The hand-run twin of positiveIntegerOption. */
+export function countFlag(flag: string, value: string): number {
+  let count = DIGITS.test(value) ? Number(value) : Number.NaN
+  if (!Number.isSafeInteger(count) || count < 1) throw new TypeError(`${flag} takes a positive whole number in decimal digits, not ${show(value)}`)
+  return count
+}
+
+/** Throws unless `stat` is of a regular file of at most `maxBytes`
+ * bytes: the bound on every file a tool reads, checked on its stat before
+ * the read and again on the bytes read (pass `{ isFile: true, size:
+ * bytes.length }`: the file can grow between). `stat` is undefined for a
+ * file that does not exist. `option` is the bound as the running form
+ * spells it (`--max-bytes`, `maxBytes`) and `what` names the file ("The
+ * source", "The map", another file by its path). The messages: `<what>
+ * does not exist`, `<what> is not a regular file` (a directory, a device
+ * or a pipe: its size says nothing, and a read can block), and a
+ * RangeError `<what> is <size> bytes, over the limit of <maxBytes>
+ * (<option>)`. */
+export function checkSourceSize(
+  stat: { isFile: boolean; size: number } | undefined,
+  maxBytes: number,
+  option: string,
+  what = "The source",
+): asserts stat is { isFile: boolean; size: number } {
+  if (stat === undefined) throw new Error(`${what} does not exist`)
+  if (!stat.isFile) throw new Error(`${what} is not a regular file`)
+  if (stat.size > maxBytes) throw new RangeError(`${what} is ${stat.size} bytes, over the limit of ${maxBytes} (${option})`)
 }
