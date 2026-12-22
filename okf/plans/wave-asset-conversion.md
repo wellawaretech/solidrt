@@ -79,6 +79,16 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: the wave audit is done; the maintainer approved its seven
+  recommendations (one quoting helper and option readers in
+  @solidrt/core/convert; maxBytes is the source size in every tool, the
+  splat inflation bound is maxInflatedBytes, the HDR decoder caps pixels
+  with maxPixels; a build-time entry @solidrt/3d/environment; flux:fs
+  rm(path, { recursive: true }); console.trace keeps its level and only the
+  flux binary routes it to stderr; a knob for the files one conversion may
+  list, named maxFilesPerConversion pending the maintainer's word). OS
+  code in forge moves to ore now: forge::tty in this consolidation, the
+  AMediaCodec side as wave 2's mediacodec-into-ore.
 - 2026-12-22: both lanes merged onto wave/asset-conversion, each as a
   merge commit that keeps the item commits: lane/assets (db8997bf), then
   lane/sprites (1aa19e6a), with no conflict. The four items are done

@@ -153,6 +153,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
+- **[The AMediaCodec decoder and encoder move from forge to ore](plans/mediacodec-into-ore.md)** [2026-12-22]
+  forge's video module reaches Android's AMediaCodec directly
+  (forge/src/video/mediacodec, about 650 lines over the ndk crate), which is
+  OS code and belongs in ore; move the codec side into ore behind a plain
+  interface that forge's portable video pipeline calls, so forge names no
+  Android API.
 - **["flux:notify: what the OS shows the user"](plans/notify.md)** [2026-12-07]
   "ore::notify (a pure notification store with a file, an Android arm over
   NotificationManager and the alarm-clock API, a Linux arm over

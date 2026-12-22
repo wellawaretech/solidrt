@@ -21,6 +21,7 @@ wave landed.
 | sprites | [2d-hull-mesh-bake](2d-hull-mesh-bake.md) | cli, 2d | desktop; the tablet, about 30 minutes before and after, unattended |
 | subprocess | [subprocess-process-group](subprocess-process-group.md) | ore, forge, flux, cli | desktop; a second desktop OS |
 | sprites | [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md) | alloy, flux, 3d | desktop |
+| platform | [mediacodec-into-ore](mediacodec-into-ore.md) | ore, forge | desktop; an Android device for decode and encode |
 | skeletal | [2d-skeletal-sprites](2d-skeletal-sprites.md) | alloy, core, 2d, 3d | desktop; the tablet for about an hour |
 
 Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
@@ -28,6 +29,9 @@ Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
 first wave's anchor item and tool contract.
 
 ## State
+
+- 2026-12-22: mediacodec-into-ore added (maintainer: OS code in forge moves
+  to ore now). Needs a plan before the side-by-side review.
 
 - 2026-12-22: two items added from wave 1's reviews (maintainer):
   subprocess-process-group and 3d-billboard-bound-in-core. Both need a
