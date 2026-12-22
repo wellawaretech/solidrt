@@ -17,7 +17,8 @@ import type { Child } from "flux:subprocess"
 export function stopTree(child: Child) {
   let below = child.pid === undefined ? [] : descendants(child.pid)
   child.kill()
-  for (let entry of below) kill(entry.pid)
+  // By pid and start time: a pid freed since the listing is not killed.
+  for (let entry of below) kill(entry.pid, entry.startedAt)
 }
 
 /** Kill every process still running below `root` (a bundle run through
@@ -25,7 +26,7 @@ export function stopTree(child: Child) {
  * many there were. */
 export function reap(root: number, log: (line: string) => void): number {
   let left = descendants(root)
-  for (let entry of left) kill(entry.pid)
+  for (let entry of left) kill(entry.pid, entry.startedAt)
   if (left.length > 0) {
     let names = left.map((entry) => `${entry.pid} ${entry.name}`).join(", ")
     log(`[cli] Shutdown: killed ${left.length} leftover process(es): ${names}`)

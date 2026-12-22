@@ -17,7 +17,9 @@ import {
   signal,
   stalledRequest,
   startServer,
+  stillAlive,
   stopsWhole,
+  tree,
   terminate,
   type DevServer,
   sleep,
@@ -38,6 +40,13 @@ const OK = 200
 /** The message of a launcher that killed a server past its grace. */
 const GRACE_KILL = `Dev server did not exit within ${LAUNCHER_EXIT_GRACE_MS} ms of SIGTERM; killed it`
 
+/** The line a server started with SIGHUP ignored logs. */
+const NOHUP = "[cli] SIGHUP was ignored at start (nohup): a hangup does not stop this server"
+
+/** How long a hangup that should stop nothing is given to stop something:
+ * past the launcher's grace, so a relay and its kill would show. */
+const HANGUP_WATCH_MS = LAUNCHER_EXIT_GRACE_MS + 1000
+
 /** The line a server logs for the connections its drain bound cut. */
 const DROPPED = "[cli] Shutdown: dropped 1 connection(s)"
 
@@ -47,9 +56,10 @@ async function withFileServer(
   name: string,
   extra: string[],
   body: (server: DevServer) => Promise<void>,
+  options: { ignoreHangup?: boolean } = {},
 ) {
   let { entry } = await fixture()
-  let server = await startServer(name, ["server", entry, "--file", ...extra], BUNDLED)
+  let server = await startServer(name, ["server", entry, "--file", ...extra], BUNDLED, options)
   try {
     await body(server)
   } finally {
@@ -122,6 +132,36 @@ if (platform !== "win32") {
       await signal(await serverPid(server), "STOP")
       await stopsWhole(server, () => terminate(server.launcher.pid!), 1)
       expect(server.output).toContain(GRACE_KILL)
+    })
+  })
+
+  test("a server started with SIGHUP ignored (nohup) survives a hangup", async () => {
+    await withFileServer(
+      "nohup",
+      [],
+      async (server) => {
+        expect(server.output).toContain(NOHUP)
+        // The launcher and the server; the startup typecheck below them
+        // ends by itself.
+        let serverAt = await serverPid(server)
+        let watched = tree(server).filter(
+          (proc) => proc.pid === server.launcher.pid || proc.pid === serverAt,
+        )
+        expect(watched.length).toBe(2)
+        await signal(server.launcher.pid!, "HUP")
+        await signal(serverAt, "HUP")
+        await sleep(HANGUP_WATCH_MS)
+        expect(stillAlive(watched)).toEqual(watched)
+        await stopsWhole(server, () => acked(server), 0)
+      },
+      { ignoreHangup: true },
+    )
+  })
+
+  test("SIGHUP to the launcher stops a server started without nohup", async () => {
+    await withFileServer("hangup", [], async (server) => {
+      expect(server.output).not.toContain(NOHUP)
+      await stopsWhole(server, () => signal(server.launcher.pid!, "HUP"), 0)
     })
   })
 

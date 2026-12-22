@@ -76,10 +76,15 @@ server runs without the prompt and stops on a signal.
 Every stop takes one path: `quit`, Ctrl-C, SIGINT, SIGTERM or SIGHUP (on
 Windows, Ctrl-C), or `POST /__control__/shutdown`. The server removes its
 registry record and stops its local client. It also stops each process
-below the client, the processes that the app started included. It gives its open connections
-1.5 seconds to end, and drops the connections that are still open after
-that, with a log line. Then it stops each process that still runs below
-it, with a log line, and exits. All of this ends within 4 seconds: a stop
-that takes longer is cut, and the server exits with code 1. `run` and
-`server` wait 6 seconds for the server after a signal. If the server
-still runs then, they kill it and every process below it.
+below the client, the processes that the app started included. It gives
+its open connections 1.5 seconds to end, and drops the connections that
+are still open after that, with a log line. Then it stops each process
+that still runs below it, with a log line, and exits. All of this ends
+within 4 seconds: a stop that takes longer is cut, and the server exits
+with code 1. `run` and `server` wait 6 seconds for the server after a
+signal. If the server still runs then, they kill it and every process
+below it.
+
+Started with `nohup` (SIGHUP ignored), `run` and `server` keep SIGHUP
+ignored: a hangup does not stop the server, and the server says so when it
+starts. Stop it with `quit`, a different signal, or the control API.

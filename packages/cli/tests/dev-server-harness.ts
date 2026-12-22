@@ -4,8 +4,9 @@
 // started through flux:subprocess, with HOME pointed at a folder of its own
 // in the OS's temp folder (unique per run, so neither the machine's
 // registry nor another run's is ever read), on a port given to it. Its
-// processes are recorded before the stop, and the test expects every one of
-// them gone within the stop's bounds.
+// processes are recorded before the stop as (pid, start time), so a pid the
+// OS reuses is never taken for one of them, and the test expects every one
+// of them gone within the stop's bounds.
 
 import { command, type Child } from "flux:subprocess"
 import { alive, descendants, env, kill, pid as ownPid, platform } from "flux:process"
@@ -62,6 +63,8 @@ export type DevServer = {
   ended: boolean
   /** Whether `stopsWhole` saw every process of it gone. */
   stopped: boolean
+  /** What `stopsWhole` recorded before its stop, for `cleanUp`. */
+  seen: Proc[]
 }
 
 /** A port nothing listens on now. Another process may take it before the
@@ -87,20 +90,28 @@ async function collect(stream: ReadableStream<Uint8Array>, output: string[]) {
   if (rest) output.push(rest)
 }
 
+/** A process as the tests remember it: its pid and its start, as
+ * `descendants` reports them. */
+export type Proc = { pid: number; startedAt: number }
+
 /** Start `sol <args...> --port <free>` with a temp HOME of its own (`name`
- * names it), in `options.cwd` (a project's folder for `--project`), and
- * wait until its output has `ready`. */
+ * names it), in `options.cwd` (a project's folder for `--project`), with
+ * SIGHUP ignored as `nohup` starts a command when `options.ignoreHangup`
+ * (unix: a shell's `trap '' HUP`, then the launcher in its place), and wait
+ * until its output has `ready`. */
 export async function startServer(
   name: string,
   args: string[],
   ready: string,
-  options: { cwd?: string; env?: Record<string, string> } = {},
+  options: { cwd?: string; env?: Record<string, string>; ignoreHangup?: boolean } = {},
 ): Promise<DevServer> {
   let home = join(tempDir(), `sol-shutdown-test-${ownPid}-${Date.now()}-${name}`)
   await dir(home).create()
   let port = await freePort()
   let sol = join(await cliDir(), "bin", "sol")
-  let launcher = command("bun", [sol, ...args, "--port", String(port)], {
+  let argv = ["bun", sol, ...args, "--port", String(port)]
+  if (options.ignoreHangup) argv = ["sh", "-c", `trap '' HUP; exec "$0" "$@"`, ...argv]
+  let launcher = command(argv[0]!, argv.slice(1), {
     cwd: options.cwd,
     env: { HOME: home, USERPROFILE: home, ...options.env },
   }).spawn()
@@ -109,7 +120,16 @@ export async function startServer(
   void collect(launcher.stdout, output)
   void collect(launcher.stderr, output)
   let exited = launcher.status()
-  let server: DevServer = { launcher, port, home, output, exited, ended: false, stopped: false }
+  let server: DevServer = {
+    launcher,
+    port,
+    home,
+    output,
+    exited,
+    ended: false,
+    stopped: false,
+    seen: [],
+  }
   void exited.then(() => {
     server.ended = true
   })
@@ -142,9 +162,10 @@ export function sleep(ms: number): Promise<void> {
 }
 
 /** The launcher and every process below it, now. */
-export function tree(server: DevServer): number[] {
+export function tree(server: DevServer): Proc[] {
   let root = server.launcher.pid!
-  return [root, ...descendants(root).map((d) => d.pid)]
+  let launcher = descendants(ownPid).filter((d) => d.pid === root)
+  return [...launcher, ...descendants(root)].map((d) => ({ pid: d.pid, startedAt: d.startedAt }))
 }
 
 /** The server's registry record (its own HOME holds this one only). */
@@ -160,16 +181,24 @@ export async function serverPid(server: DevServer): Promise<number> {
   return (await record(server)).pid
 }
 
-/** How long after the call every pid of `pids` is gone; throws when one is
- * still alive after `ms`. */
-export async function goneWithin(pids: number[], ms: number): Promise<number> {
+/** How long after the call every one of `procs` is gone (a pid the OS gave
+ * to a later process counts as gone); throws when one is still alive after
+ * `ms`. */
+export async function goneWithin(procs: Proc[], ms: number): Promise<number> {
   let started = Date.now()
   for (;;) {
-    let left = pids.filter((pid) => alive(pid))
+    let left = stillAlive(procs)
     if (left.length === 0) return Date.now() - started
-    if (Date.now() - started > ms) throw new Error(`Still alive after ${ms} ms: ${left.join(", ")}`)
+    if (Date.now() - started > ms) {
+      throw new Error(`Still alive after ${ms} ms: ${left.map((proc) => proc.pid).join(", ")}`)
+    }
     await sleep(POLL_MS)
   }
+}
+
+/** Every one of `procs` still alive (by pid and start). */
+export function stillAlive(procs: Proc[]): Proc[] {
+  return procs.filter((proc) => alive(proc.pid, proc.startedAt))
 }
 
 /** Stop `server` with `stop`, then expect every process it had gone within
@@ -181,11 +210,12 @@ export async function stopsWhole(
   stop: () => Promise<void>,
   code: number,
 ): Promise<number> {
-  let pids = tree(server)
+  let procs = tree(server)
+  server.seen = procs
   let started = Date.now()
   try {
     await stop()
-    let took = await goneWithin(pids, STOP_BOUND_MS)
+    let took = await goneWithin(procs, STOP_BOUND_MS)
     expect((await server.exited).code).toBe(code)
     server.stopped = true
     return took
@@ -242,18 +272,19 @@ function serverScriptOf(launcher: number): string {
 }
 
 /** Run on every outcome: remove the temp HOME. After a stop that ended
- * whole nothing is killed: a remembered pid may be another process's by
- * now. Otherwise what is still below this test process is killed (read
- * now, so every process in it is ours), and the server script of a
- * launcher killed here is removed. */
+ * whole nothing is killed. Otherwise what is still below this test process
+ * and what `stopsWhole` recorded are killed, each by pid and start (a pid
+ * the OS gave to a later process is left alone), and the server script of
+ * a launcher killed here is removed. */
 export async function cleanUp(server: DevServer) {
   if (!server.stopped) {
     let launcherAlive = !server.ended
-    for (let entry of descendants(ownPid)) kill(entry.pid)
-    if (launcherAlive)
+    for (let proc of [...descendants(ownPid), ...server.seen]) kill(proc.pid, proc.startedAt)
+    if (launcherAlive) {
       await file(serverScriptOf(server.launcher.pid!))
         .remove()
         .catch(() => {})
+    }
   }
   let remove =
     platform === "win32"

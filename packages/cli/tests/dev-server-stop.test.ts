@@ -20,19 +20,20 @@ const SHORT_DEADLINE_MS = 100
 async function twoLevels() {
   let parent = await sleeper(true)
   expect(await until(() => descendants(parent.pid!).length === 1)).toBe(true)
-  return { parent, grandchild: descendants(parent.pid!)[0]!.pid }
+  let below = descendants(parent.pid!)[0]!
+  return { parent, grandchild: below.pid, grandchildStart: below.startedAt }
 }
 
 /** Kill what is still below this test: read now, so all of it is ours. */
 function killOurs() {
-  for (let d of descendants(pid)) kill(d.pid)
+  for (let d of descendants(pid)) kill(d.pid, d.startedAt)
 }
 
 test("stopTree stops a child and what it started", async () => {
   try {
-    let { parent, grandchild } = await twoLevels()
+    let { parent, grandchild, grandchildStart } = await twoLevels()
     stopTree(parent)
-    expect(await until(() => !alive(parent.pid!) && !alive(grandchild))).toBe(true)
+    expect(await until(() => !alive(parent.pid!) && !alive(grandchild, grandchildStart))).toBe(true)
   } finally {
     killOurs()
   }
@@ -40,13 +41,13 @@ test("stopTree stops a child and what it started", async () => {
 
 test("reap kills what still runs below the root and names it", async () => {
   try {
-    let { parent, grandchild } = await twoLevels()
+    let { parent, grandchild, grandchildStart } = await twoLevels()
     let lines: string[] = []
     expect(reap(pid, (line) => lines.push(line))).toBe(2)
     expect(lines.length).toBe(1)
     expect(lines[0]).toContain("[cli] Shutdown: killed 2 leftover process(es): ")
     expect(lines[0]).toContain(`${grandchild} `)
-    expect(await until(() => !alive(parent.pid!) && !alive(grandchild))).toBe(true)
+    expect(await until(() => !alive(parent.pid!) && !alive(grandchild, grandchildStart))).toBe(true)
   } finally {
     killOurs()
   }
@@ -54,7 +55,7 @@ test("reap kills what still runs below the root and names it", async () => {
 
 test("a stop past its deadline reaps, says so and exits with 1", async () => {
   try {
-    let { parent, grandchild } = await twoLevels()
+    let { parent, grandchild, grandchildStart } = await twoLevels()
     let codes: number[] = []
     let lines: string[] = []
     let stop = orderlyStop({
@@ -74,7 +75,7 @@ test("a stop past its deadline reaps, says so and exits with 1", async () => {
       `[cli] Shutdown did not finish within ${SHORT_DEADLINE_MS} ms; ending now`,
     )
     expect(lines.some((line) => line.startsWith("[cli] Shutdown: killed 2 leftover"))).toBe(true)
-    expect(await until(() => !alive(parent.pid!) && !alive(grandchild))).toBe(true)
+    expect(await until(() => !alive(parent.pid!) && !alive(grandchild, grandchildStart))).toBe(true)
   } finally {
     killOurs()
   }

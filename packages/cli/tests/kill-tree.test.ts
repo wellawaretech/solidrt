@@ -13,15 +13,15 @@ test("killTree kills a process and the process below it, not one beside it", asy
   let beside = await sleeper(false)
   try {
     expect(await until(() => descendants(parent.pid!).length === 1)).toBe(true)
-    let below = descendants(parent.pid!)[0]!.pid
+    let below = descendants(parent.pid!)[0]!
     let killTree = join(await realpath("../../.."), "src", "lib", "kill-tree.ts")
     let run = `import { killTree } from ${JSON.stringify(killTree)}; killTree(${parent.pid})`
     let killed = await command("bun", ["-e", run]).output()
     expect(killed.success).toBe(true)
-    expect(await until(() => !alive(parent.pid!) && !alive(below))).toBe(true)
+    expect(await until(() => !alive(parent.pid!) && !alive(below.pid, below.startedAt))).toBe(true)
     expect(alive(beside.pid!)).toBe(true)
   } finally {
     // Read now: every process still below this test is one it started.
-    for (let d of descendants(pid)) kill(d.pid)
+    for (let d of descendants(pid)) kill(d.pid, d.startedAt)
   }
 })

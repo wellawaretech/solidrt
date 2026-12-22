@@ -732,7 +732,9 @@ when exactly one client is connected.
   logs `[cli] Shutdown did not finish within 4000 ms; ending now` and
   exits with 1. SIGINT, SIGTERM and SIGHUP to the server, or to `sol run`
   / `sol server` (which relay them and kill the server's whole tree if it
-  is still up 6 s later), take the same path.
+  is still up 6 s later), take the same path. Started under `nohup`, both
+  keep SIGHUP ignored (the server logs `[cli] SIGHUP was ignored at start
+  (nohup): ...`), so a hangup stops nothing.
 
 The loop is the same as over MCP: `/reload`, then `/logs?since=`, then
 `/tree` for coordinates and `/snapshot` of the smallest relevant node.

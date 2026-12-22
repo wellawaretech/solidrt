@@ -36,17 +36,25 @@ declare module "flux:process" {
    * there is no signal argument, unlike Node's `process.kill(pid, signal)`.
    *
    * @param pid  The OS process id.
+   * @param startedAt  With it, only the process that started then is
+   *          terminated (a start time as {@link descendants} reports it): a
+   *          later process the OS gave the same pid is left alone. A
+   *          whole number of milliseconds (undefined or null: none given),
+   *          else a `TypeError`.
    * @returns `true` when the process was terminated; `false` when it does not
-   *          exist or the OS refused.
+   *          exist (or started at another time) or the OS refused.
    */
-  export function kill(pid: number): boolean
+  export function kill(pid: number, startedAt?: number): boolean
   /**
    * Whether a process with `pid` exists. The `process.kill(pid, 0)` idiom
    * under its own name. A zombie (exited, not yet reaped) counts as gone.
    *
    * @param pid  The OS process id.
+   * @param startedAt  With it, the process counts only if it started then
+   *          (as for {@link kill}): a reused pid is not the process asked
+   *          for.
    */
-  export function alive(pid: number): boolean
+  export function alive(pid: number, startedAt?: number): boolean
   /**
    * Every live process below `pid`: its children, their children and so
    * on, parents before their children, `pid` itself left out. What a tool
@@ -57,10 +65,16 @@ declare module "flux:process" {
    * group is involved: the same on every desktop system.
    *
    * @param pid  The OS process id.
-   * @returns  Each process's id and name, the OS's short name for it (on
-   *           Linux the first 15 bytes of the executable's name).
+   * @returns  Each process's id, its name (the OS's short name for it, on
+   *           Linux the first 15 bytes of the executable's name), and
+   *           `startedAt`: when it started, in milliseconds since the Unix
+   *           epoch (comparable with `Date.now()`) but only as precise as
+   *           the OS reports, which is whole seconds (the value is a
+   *           multiple of 1000, at or before the true start). With the
+   *           pid it tells a process from a later one the OS gives the
+   *           same pid: pass it to {@link alive} and {@link kill}.
    */
-  export function descendants(pid: number): { pid: number; name: string }[]
+  export function descendants(pid: number): { pid: number; name: string; startedAt: number }[]
   /**
    * The process environment, snapshotted when the module is evaluated: a
    * plain object, not Node's live and writable `process.env`.
@@ -80,6 +94,18 @@ declare module "flux:process" {
    *              else throws.
    */
   export function exit(code?: number): never
+  /**
+   * Whether the process was started with `signal` ignored: `nohup` starts
+   * its command with SIGHUP ignored, so that a hangup does not end it. A
+   * listener ({@link on}) catches the signal regardless, so a tool that
+   * honours `nohup` reads this first and does not subscribe. `null` where
+   * the platform cannot say (Windows). The disposition the process
+   * inherited, read once before the runtime installs any handler.
+   *
+   * @param signal  One of the names {@link on} takes; another throws a
+   *                `TypeError`.
+   */
+  export function ignoredAtStart(signal: string): boolean | null
   /**
    * Listen for an OS signal. The callback receives the signal name. Returns an
    * unsubscribe function. While a signal has a listener, the signal is caught

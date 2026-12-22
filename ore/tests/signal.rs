@@ -25,6 +25,9 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How often the test looks whether the helper ended.
 const POLL: Duration = Duration::from_millis(10);
 
+/// The line a `hangup` helper prints before its reading of SIGHUP.
+const HANGUP_IGNORED: &str = "SIGHUP ignored at start: ";
+
 /// A helper's exit code when no signal came within `WAIT`.
 const NO_SIGNAL: i32 = 2;
 
@@ -49,6 +52,13 @@ fn helper() {
       "reopened" => {
         drop(SignalStream::open("SIGTERM").expect("opens"));
         Some(SignalStream::open("SIGTERM").expect("opens again"))
+      }
+      "hangup" => {
+        // A stream changes the disposition; the start's reading stays.
+        drop(SignalStream::open("SIGHUP").expect("opens"));
+        let ignored = ore::signal::ignored_at_start("SIGHUP").expect("a known signal");
+        println!("{HANGUP_IGNORED}{ignored:?}");
+        std::process::exit(0);
       }
       other => panic!("no helper role {other}"),
     };
@@ -122,4 +132,26 @@ fn a_kept_stream_receives_sigterm() {
 fn a_stream_opened_again_receives_sigterm() {
   let status = terminate(start("reopened"));
   assert_eq!(status.code(), Some(0), "{status}");
+}
+
+/// The `hangup` helper's reading, started with SIGHUP ignored (through a
+/// shell's `trap "" HUP`, as `nohup` does) or not.
+fn hangup_reading(ignored: bool) -> String {
+  let exe = std::env::current_exe().expect("the test binary");
+  let exe = exe.to_str().expect("a UTF-8 path");
+  let trap = if ignored { "trap '' HUP; " } else { "" };
+  let output = Command::new("sh")
+    .args(["-c", &format!("{trap}exec \"$0\" --exact helper --nocapture --test-threads=1"), exe])
+    .env(HELPER_ROLE, "hangup")
+    .output()
+    .expect("the helper runs");
+  let printed = String::from_utf8_lossy(&output.stdout);
+  let line = printed.lines().find_map(|line| line.split_once(HANGUP_IGNORED)).map(|(_, reading)| reading.trim());
+  line.expect("the helper's reading").to_string()
+}
+
+#[test]
+fn a_signal_ignored_at_start_is_read_as_such_and_stays_read() {
+  assert_eq!(hangup_reading(true), "Some(true)");
+  assert_eq!(hangup_reading(false), "Some(false)");
 }

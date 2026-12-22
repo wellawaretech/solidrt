@@ -607,13 +607,38 @@ beside the plan:
    Recommendation: approve as written.
 3. **Two looks at the Windows PC's console** for Ctrl+C (see the
    Windows run): about five minutes, someone at the keyboard.
-4. **A start time on `descendants` entries.** The tests record pids before a
-   stop and poll `alive()` on them; a pid reused within the bound (fast on
-   Windows) reads as a survivor, and killing a remembered pid could hit an
-   unrelated process. The cleanups no longer kill a remembered pid: after
-   a clean stop nothing, otherwise only what `descendants(own pid)` lists
-   now (parent links checked by start time). The survivor check still
-   reads bare pids. Recommendation: add `startedAt` (ms since the epoch,
-   sysinfo's start time) to each `descendants` entry, `{ pid, name,
-   startedAt }`, and match (pid, startedAt) in the tests. It changes the
-   approved shape, so it waits for the maintainer.
+4. **A start time on `descendants` entries.** Decided 2026-12-22: entries
+   are `{ pid, name, startedAt }`, `startedAt` in milliseconds since the
+   epoch at the OS's precision (whole seconds). Prior art: psutil's
+   `Process.children(recursive=True)`, `create_time()`, and `is_running()`,
+   which compares the create time to detect a reused pid; Node, Deno and
+   Bun have no such API (Node users parse `ps`/`wmic` through pidtree,
+   ps-tree, tree-kill). Implemented: the harness's survivor check and the
+   cleanups compare (pid, startedAt), and the dev server's `stopTree` and
+   reap kill by (pid, startedAt).
+5. **`alive(pid, startedAt?)` and `kill(pid, startedAt?)`: implemented, for
+   approval.** Comparing (pid, startedAt) for a remembered pid needs the
+   start time of a pid now; an optional second argument says "this
+   process, if it is still the one that started then" (psutil's
+   `is_running()`), and `kill` checks it in the same lookup as the kill,
+   so no reused pid is killed between a check and the kill. Rejected: a
+   separate `startedAt(pid)` reader (two calls, with a reuse window
+   between the read and the kill).
+6. **`ignoredAtStart(signal): boolean | null` in flux:process: implemented,
+   for approval.** The maintainer decided on 2026-12-22 to keep `nohup`
+   working. The fact is ore's (`ore::signal::ignored_at_start`: the
+   inherited disposition of every known signal, read once before ore
+   installs anything; `null` on Windows, which cannot say), and the
+   choice is the host's: the dev server reads it and does not subscribe to
+   SIGHUP when it was ignored, and says so in its log. `on()` keeps
+   meaning what it says (a listener catches the signal, as in Node).
+   Rejected: `on()` on an inherited-ignored signal staying ignored, as a
+   POSIX shell's `trap` does: a hidden policy inside a low-level call (the
+   app would have to learn from a return value or a property why its
+   listener never fires) and a break from Node's meaning of `on`. The
+   launcher (bun) reads its own start the same way (Linux
+   `/proc/self/status`, else `ps -o sigignore=`; `null` keeps the relay),
+   installs no SIGHUP relay when ignored, and starts the server through a
+   shell's `trap '' HUP`, because `Bun.spawn` starts a child with every
+   signal at its default. Not verified here: macOS `ps -o sigignore=`
+   (the macOS CI job runs the test).

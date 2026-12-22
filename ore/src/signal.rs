@@ -11,6 +11,11 @@
 //! open it runs the default action, else it does nothing and tokio
 //! delivers. Every signal of `KNOWN_SIGNALS` is supported.
 //!
+//! `ignored_at_start` says whether the process was started with a signal
+//! ignored (`nohup` starts its command with SIGHUP ignored), so a host that
+//! honours that can leave the signal alone: a stream overrides it. Unix
+//! reads it once, before ore installs anything for any signal.
+//!
 //! Windows: SIGINT (Ctrl+C, Ctrl+Break is not one) is the one signal.
 //! tokio's console handler answers an event only while a receiver of it is
 //! alive, else it hands the event to the next handler, the default one
@@ -20,6 +25,23 @@
 /// Signal names with an OS watcher. Unknown names install no watcher (their
 /// listeners simply never fire).
 pub const KNOWN_SIGNALS: &[&str] = &["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2"];
+
+/// Whether the process was started with `signal` ignored (a `nohup` SIGHUP):
+/// the disposition it inherited, read before ore installs anything (at the
+/// first open of a stream or the first ask, for every known signal at once;
+/// nothing else in the process installs signal handlers before, SDL's
+/// SIGINT and SIGTERM handlers aside, so ask before SDL starts for those).
+/// `Ok(None)` where the platform cannot say (Windows, whose one signal has
+/// no inherited ignore one can read). `Err` for an unknown name.
+pub fn ignored_at_start(signal: &str) -> Result<Option<bool>, String> {
+  if !KNOWN_SIGNALS.contains(&signal) {
+    return Err(format!("unrecognized signal: {signal}"));
+  }
+  #[cfg(unix)]
+  return Ok(unix::number(signal).map(unix::ignored_at_start));
+  #[cfg(not(unix))]
+  return Ok(None);
+}
 
 /// An async source of one OS signal's deliveries. `open` installs the
 /// watcher; each `recv().await` resolves on the next delivery and returns
@@ -61,6 +83,8 @@ impl SignalStream {
 #[cfg(unix)]
 fn platform_open(signal: &str) -> Result<SignalStream, String> {
   use tokio::signal::unix::SignalKind;
+  // The inherited dispositions, before tokio's handler changes this one.
+  unix::snapshot_start();
   let (kind, number) = match signal {
     "SIGINT" => (SignalKind::interrupt(), libc::SIGINT),
     "SIGTERM" => (SignalKind::terminate(), libc::SIGTERM),
@@ -142,6 +166,46 @@ mod unix {
         watch.no_stream.store(true, Ordering::SeqCst);
       }
     }
+  }
+
+  /// The number of a known signal's name.
+  pub(super) fn number(signal: &str) -> Option<libc::c_int> {
+    match signal {
+      "SIGINT" => Some(libc::SIGINT),
+      "SIGTERM" => Some(libc::SIGTERM),
+      "SIGHUP" => Some(libc::SIGHUP),
+      "SIGQUIT" => Some(libc::SIGQUIT),
+      "SIGUSR1" => Some(libc::SIGUSR1),
+      "SIGUSR2" => Some(libc::SIGUSR2),
+      _ => None,
+    }
+  }
+
+  /// The known signals the process was started with ignored, read once.
+  static IGNORED_AT_START: std::sync::OnceLock<Vec<libc::c_int>> = std::sync::OnceLock::new();
+
+  /// Read the inherited dispositions of every known signal, once; a later
+  /// call keeps the first reading.
+  pub(super) fn snapshot_start() {
+    IGNORED_AT_START
+      .get_or_init(|| super::KNOWN_SIGNALS.iter().filter_map(|s| number(s)).filter(|n| ignored_now(*n)).collect());
+  }
+
+  /// Whether `signal` was ignored when the process started.
+  pub(super) fn ignored_at_start(signal: libc::c_int) -> bool {
+    snapshot_start();
+    IGNORED_AT_START.get().is_some_and(|ignored| ignored.contains(&signal))
+  }
+
+  /// Whether `signal`'s disposition is to be ignored now.
+  fn ignored_now(signal: libc::c_int) -> bool {
+    // SAFETY: an all-zero `sigaction` is a valid value of the plain C
+    // struct, and `old` is a valid pointer to it for the call; a null new
+    // action makes the call read the current disposition only, changing
+    // nothing.
+    let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+    let read = unsafe { libc::sigaction(signal, std::ptr::null(), &mut old) };
+    read == 0 && old.sa_sigaction == libc::SIG_IGN
   }
 
   /// How many streams of `signal` are open, for the tests.

@@ -93,34 +93,52 @@ pub fn env_vars() -> Vec<(String, String)> {
   std::env::vars().collect()
 }
 
-/// Terminate the process with id `pid`. `false` when no such process exists or
-/// the OS refused (permissions). SIGKILL / TerminateProcess, like `Child::kill`.
-pub fn kill(pid: u32) -> bool {
-  let pid = sysinfo::Pid::from_u32(pid);
-  let Ok(mut system) = System::new_with_specifics(RefreshKind::nothing()) else {
-    return false;
-  };
-  system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-  system.process(pid).map(|proc| proc.kill()).unwrap_or(false)
+/// The milliseconds a second has: a start time is the OS's whole seconds.
+const MS_PER_SECOND: u64 = 1000;
+
+/// When `process` started, in milliseconds since the Unix epoch, at the
+/// precision the OS reports (sysinfo's start time: whole seconds).
+fn started_at(process: &sysinfo::Process) -> u64 {
+  process.start_time().saturating_mul(MS_PER_SECOND)
 }
 
-/// Whether a process with id `pid` exists. A zombie (exited, not yet reaped)
-/// counts as gone: it holds no port and serves nothing. What a registry reader
-/// asks before trusting a record.
-pub fn alive(pid: u32) -> bool {
+/// The process with id `pid` when it exists and, given `started_at` (as
+/// `descendants` reports it), started then: a pid the OS gave to a later
+/// process is not the one asked for. A zombie (exited, not yet reaped)
+/// counts as gone.
+fn with_process<T>(pid: u32, started: Option<u64>, then: impl FnOnce(&sysinfo::Process) -> T) -> Option<T> {
   let pid = sysinfo::Pid::from_u32(pid);
-  let Ok(mut system) = System::new_with_specifics(RefreshKind::nothing()) else {
-    return false;
-  };
+  let mut system = System::new_with_specifics(RefreshKind::nothing()).ok()?;
   system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-  system.process(pid).is_some_and(|proc| !matches!(proc.status(), sysinfo::ProcessStatus::Zombie))
+  let process = system.process(pid)?;
+  let same = started.is_none_or(|at| started_at(process) == at);
+  (same && !matches!(process.status(), sysinfo::ProcessStatus::Zombie)).then(|| then(process))
 }
 
-/// A process below another (`descendants`): its id and its name.
+/// Terminate the process with id `pid`, only if it started at `started_at`
+/// when one is given (the pid read with it from `descendants`, never a later
+/// process's). `false` when no such process exists or the OS refused
+/// (permissions). SIGKILL / TerminateProcess, like `Child::kill`.
+pub fn kill(pid: u32, started_at: Option<u64>) -> bool {
+  with_process(pid, started_at, |process| process.kill()).unwrap_or(false)
+}
+
+/// Whether a process with id `pid` exists and, given `started_at`, started
+/// then. A zombie (exited, not yet reaped) counts as gone: it holds no port
+/// and serves nothing. What a registry reader asks before trusting a record.
+pub fn alive(pid: u32, started_at: Option<u64>) -> bool {
+  with_process(pid, started_at, |_| ()).is_some()
+}
+
+/// A process below another (`descendants`): its id, its name, and when it
+/// started, in milliseconds since the Unix epoch at the OS's precision
+/// (whole seconds): with the pid, what tells it from a later process the OS
+/// gives the same pid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Descendant {
   pub pid: u32,
   pub name: String,
+  pub started_at: u64,
 }
 
 /// Every live process whose parent chain leads to `pid`, parents before
@@ -168,7 +186,11 @@ pub fn descendants(pid: u32) -> Vec<Descendant> {
       }
       let process = &processes[&child];
       if !matches!(process.status(), sysinfo::ProcessStatus::Zombie) {
-        found.push(Descendant { pid: child.as_u32(), name: process.name().to_string_lossy().into_owned() });
+        found.push(Descendant {
+          pid: child.as_u32(),
+          name: process.name().to_string_lossy().into_owned(),
+          started_at: started_at(process),
+        });
       }
       queue.push_back(child);
     }
@@ -179,8 +201,9 @@ pub fn descendants(pid: u32) -> Vec<Descendant> {
 /// OS signal sources, from ore (`ore::signal`): a `SignalStream` per signal
 /// delivers it while it is open, and once the last one is dropped the
 /// signal gets its default action back (SIGTERM ends the process).
-/// `KNOWN_SIGNALS` are the names with an OS watcher.
-pub use ore::signal::{SignalStream, KNOWN_SIGNALS};
+/// `KNOWN_SIGNALS` are the names with an OS watcher; `ignored_at_start` says
+/// whether the process was started with a signal ignored (`nohup`).
+pub use ore::signal::{ignored_at_start, SignalStream, KNOWN_SIGNALS};
 
 /// End the current process now with `code` as its exit status. Nothing
 /// pending runs: what is left is the terminal put back out of raw mode and

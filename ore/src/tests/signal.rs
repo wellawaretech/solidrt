@@ -9,6 +9,15 @@ fn runtime() -> tokio::runtime::Runtime {
 fn an_unknown_signal_is_refused() {
   let refused = SignalStream::open("SIGNOPE").err().expect("refused");
   assert!(refused.contains("unrecognized signal"), "{refused}");
+  let refused = crate::signal::ignored_at_start("SIGNOPE").expect_err("refused");
+  assert!(refused.contains("unrecognized signal"), "{refused}");
+}
+
+// Windows has no inherited ignore one can read: it says so.
+#[cfg(windows)]
+#[test]
+fn windows_cannot_say_what_was_ignored_at_start() {
+  assert_eq!(crate::signal::ignored_at_start("SIGINT"), Ok(None));
 }
 
 // The default action comes back with the last stream: the count of open

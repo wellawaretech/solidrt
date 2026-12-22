@@ -11,7 +11,7 @@
 import { serve } from "flux:http"
 import type { FluxRequest, Server, ServerWebSocket } from "flux:http"
 import { file, realpath } from "flux:fs"
-import { on as onSignal, pid, platform } from "flux:process"
+import { ignoredAtStart, on as onSignal, pid, platform } from "flux:process"
 import { join, resolveWithin } from "flux:path"
 import { command } from "flux:subprocess"
 import { interfaces, probe } from "flux:net"
@@ -518,10 +518,17 @@ onShutdownRequest(stop)
 // A signal stops the server as a quit does. The listeners stay for the
 // whole life of the process: a signal during a stop is a no-op (the stop's
 // deadline is running), not the default action that would skip the reap.
-// Windows has SIGINT (Ctrl+C) alone.
-for (let signal of platform === "win32" ? ["SIGINT"] : ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  onSignal(signal, () => void stop.finish(0))
+// Windows has SIGINT (Ctrl+C) alone. A server started with SIGHUP ignored
+// (nohup) keeps it so: a hangup does not stop it.
+let signals = platform === "win32" ? ["SIGINT"] : ["SIGINT", "SIGTERM"]
+if (platform !== "win32") {
+  if (ignoredAtStart("SIGHUP")) {
+    console.log("[cli] SIGHUP was ignored at start (nohup): a hangup does not stop this server")
+  } else {
+    signals.push("SIGHUP")
+  }
 }
+for (let signal of signals) onSignal(signal, () => void stop.finish(0))
 
 // Print a child's output line by line as it arrives.
 async function pump(stream: AsyncIterable<Uint8Array>, print: (line: string) => void) {

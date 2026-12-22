@@ -32,10 +32,10 @@ fn crash_line_cuts_at_its_buffer_instead_of_overrunning() {
 
 #[test]
 fn alive_reports_own_process_and_not_a_free_pid() {
-  assert!(alive(pid()), "the current process is alive");
+  assert!(alive(pid(), None), "the current process is alive");
   // A pid nobody is likely to hold: the highest pids are far past any test
   // runner, and a false positive would need that exact process to exist.
-  assert!(!alive(u32::MAX - 1), "a free pid is not alive");
+  assert!(!alive(u32::MAX - 1, None), "a free pid is not alive");
 }
 
 #[test]
@@ -75,16 +75,17 @@ fn start_helper(parent: bool) -> std::process::Child {
 }
 
 /// Kills the helpers it holds on every outcome of a test: its own children,
-/// waited for, and the processes below them by pid.
+/// waited for, and the processes below them by pid and start time (never a
+/// later process given the same pid).
 struct Helpers {
   children: Vec<std::process::Child>,
-  below: Vec<u32>,
+  below: Vec<(u32, u64)>,
 }
 
 impl Drop for Helpers {
   fn drop(&mut self) {
-    for pid in &self.below {
-      crate::process::kill(*pid);
+    for (pid, started_at) in &self.below {
+      crate::process::kill(*pid, Some(*started_at));
     }
     for child in &mut self.children {
       let _ = child.kill();
@@ -118,7 +119,7 @@ fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
   std::thread::sleep(THREAD_SETTLE);
   let below = descendants(child);
   assert_eq!(below.len(), 1, "the grandchild alone, no thread: {below:?}");
-  helpers.below.extend(below.iter().map(|d| d.pid));
+  helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
   let mine = descendants(pid());
   let pids: Vec<u32> = mine.iter().map(|d| d.pid).collect();
   // Parents first: the child comes before its own child.
@@ -132,4 +133,31 @@ fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
   let stem = exe.file_stem().and_then(|s| s.to_str()).expect("a name");
   assert!(stem.starts_with(name.trim_end_matches(".exe")) || name.starts_with(stem), "{name} for {stem}");
   assert!(descendants(u32::MAX - 1).is_empty(), "no such process, nothing below it");
+}
+
+#[test]
+fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
+  use crate::process::{alive, descendants, kill};
+  let mut helpers = Helpers { children: vec![start_helper(false)], below: Vec::new() };
+  let child = helpers.children[0].id();
+  let mine = descendants(pid());
+  let entry = mine.iter().find(|d| d.pid == child).expect("the child is listed");
+  let now_ms = u64::try_from(
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after the epoch").as_millis(),
+  )
+  .expect("a time in range");
+  // Whole seconds, at or before now, and not long before.
+  assert_eq!(entry.started_at % 1000, 0, "the OS's precision: whole seconds");
+  assert!(entry.started_at <= now_ms && now_ms - entry.started_at < HELPER_START.as_millis() as u64, "{entry:?}");
+  let again = descendants(pid()).into_iter().find(|d| d.pid == child).expect("still listed");
+  assert_eq!(again.started_at, entry.started_at, "the same start on every reading");
+  // Another start time is another process: neither alive nor killed.
+  let other = entry.started_at + 1000;
+  assert!(alive(child, Some(entry.started_at)));
+  assert!(!alive(child, Some(other)));
+  assert!(!kill(child, Some(other)));
+  assert!(alive(child, None), "not killed under another start time");
+  assert!(kill(child, Some(entry.started_at)));
+  let _ = helpers.children[0].wait();
+  assert!(!alive(child, None));
 }

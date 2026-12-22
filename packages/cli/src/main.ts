@@ -17,6 +17,7 @@ import { buildServerBundle } from "./lib/server-bundle"
 import { fluxScriptEnv } from "./lib/flux-script"
 import { UsageError } from "./lib/fail"
 import { killTree } from "./lib/kill-tree"
+import { hangupIgnored } from "./lib/hangup"
 import { LAUNCHER_EXIT_GRACE_MS } from "./lib/shutdown-bounds"
 
 // -- Help and version --
@@ -108,7 +109,14 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
   }
   if (appArgs.length) args.push("--", ...appArgs)
 
-  let proc = Bun.spawn([flux, script.path, ...args], {
+  // Read before any listener: started with SIGHUP ignored (nohup), the
+  // launcher and the server keep it so. Bun.spawn starts a child with every
+  // signal at its default, so the server gets the ignore back the way nohup
+  // gives it, through a shell's trap.
+  let hangupIgnoredAtStart = hangupIgnored() === true
+  let cmd = [flux, script.path, ...args]
+  if (hangupIgnoredAtStart) cmd = ["sh", "-c", `trap '' HUP; exec "$0" "$@"`, ...cmd]
+  let proc = Bun.spawn(cmd, {
     cwd: demo?.cwd,
     // stdin is passed through for the server's repl (flux:tty): with no
     // terminal there the server runs without one.
@@ -125,7 +133,9 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
   // within its own deadline); this process relays them and waits, for
   // LAUNCHER_EXIT_GRACE_MS. A server still up then is killed with all it
   // started. Windows gets no relay: Ctrl+C reaches every process of the
-  // console already, and a relayed signal there is a hard kill.
+  // console already, and a relayed signal there is a hard kill. Started with
+  // SIGHUP ignored (nohup), no SIGHUP relay is installed: a listener would
+  // override the ignore.
   let graceTimer: ReturnType<typeof setTimeout> | null = null
   let relay = (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => {
     if (process.platform !== "win32") proc.kill(signal)
@@ -138,8 +148,9 @@ async function launchServer(withClient: boolean, demo?: { cwd: string; entry: st
       process.exit(1)
     }, LAUNCHER_EXIT_GRACE_MS)
   }
-  for (let signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-    process.on(signal, () => relay(signal))
+  let signals: ("SIGINT" | "SIGTERM" | "SIGHUP")[] = ["SIGINT", "SIGTERM"]
+  if (!hangupIgnoredAtStart) signals.push("SIGHUP")
+  for (let signal of signals) process.on(signal, () => relay(signal))
   let code = await proc.exited
   removeScript()
   process.exit(code)

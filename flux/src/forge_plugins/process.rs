@@ -1,6 +1,6 @@
 use rquickjs::function::MutFn;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
-use rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Object};
+use rquickjs::{Array, Ctx, Exception, Function, JsLifetime, Object, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -9,9 +9,10 @@ use tokio::sync::Notify;
 
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, emit_event, has_listeners, remove_listener};
-use crate::plugins::marshal::{define_element, define_field, OptArg};
+use crate::plugins::marshal::{define_element, define_field, whole_number, OptArg};
 use forge::process::{
-  alive, arch, descendants, env_vars, exec_path, exit, home_dir, kill, pid, platform, rss, SignalStream,
+  alive, arch, descendants, env_vars, exec_path, exit, home_dir, ignored_at_start, kill, pid, platform, rss,
+  SignalStream,
 };
 
 // flux:process - process-level events. The first such surface flux owns on top
@@ -79,12 +80,34 @@ fn homedir_impl() -> Option<String> {
   home_dir()
 }
 
-fn kill_impl(pid: u32) -> bool {
-  kill(pid)
+/// An optional start time an app passes to `kill`/`alive` (`api`), as
+/// `descendants` reports it: a whole number of milliseconds, 0 or more.
+fn started_at_arg<'js>(ctx: &Ctx<'js>, value: OptArg<Value<'js>>, api: &str) -> rquickjs::Result<Option<u64>> {
+  let Some(value) = value.0.filter(|value| !value.is_undefined()) else {
+    return Ok(None);
+  };
+  match value.as_number().and_then(whole_number) {
+    Some(ms) if ms >= 0 => Ok(Some(ms as u64)),
+    _ => Err(Exception::throw_type(
+      ctx,
+      &format!("{api}: startedAt must be a start time as descendants() reports it (whole milliseconds)"),
+    )),
+  }
 }
 
-fn alive_impl(pid: u32) -> bool {
-  alive(pid)
+fn kill_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+  Ok(kill(pid, started_at_arg(&ctx, started_at, "kill")?))
+}
+
+fn alive_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> rquickjs::Result<bool> {
+  Ok(alive(pid, started_at_arg(&ctx, started_at, "alive")?))
+}
+
+// ignoredAtStart(signal) says whether the process was started with the
+// signal ignored (a `nohup` SIGHUP), or null where the platform cannot say:
+// what a tool reads before it subscribes, to honour that.
+fn ignored_at_start_impl<'js>(ctx: Ctx<'js>, signal: String) -> rquickjs::Result<Option<bool>> {
+  ignored_at_start(&signal).map_err(|message| Exception::throw_type(&ctx, &format!("ignoredAtStart: {message}")))
 }
 
 // descendants(pid) lists what a process started, and what those started, as
@@ -96,6 +119,7 @@ fn descendants_impl(ctx: Ctx<'_>, pid: u32) -> rquickjs::Result<Array<'_>> {
     let entry = Object::new(ctx.clone())?;
     define_field(&entry, "pid", descendant.pid)?;
     define_field(&entry, "name", descendant.name)?;
+    define_field(&entry, "startedAt", descendant.started_at as f64)?;
     define_element(&list, i, entry)?;
   }
   Ok(list)
@@ -174,6 +198,7 @@ impl ModuleDef for ProcessModule {
     decl.declare("kill")?;
     decl.declare("alive")?;
     decl.declare("descendants")?;
+    decl.declare("ignoredAtStart")?;
     decl.declare("env")?;
     decl.declare("exit")?;
     Ok(())
@@ -200,6 +225,7 @@ impl ModuleDef for ProcessModule {
     exports.export("kill", Function::new(ctx.clone(), kill_impl)?)?;
     exports.export("alive", Function::new(ctx.clone(), alive_impl)?)?;
     exports.export("descendants", Function::new(ctx.clone(), descendants_impl)?)?;
+    exports.export("ignoredAtStart", Function::new(ctx.clone(), ignored_at_start_impl)?)?;
     exports.export("env", env_object(ctx)?)?;
     exports.export("exit", Function::new(ctx.clone(), exit_impl)?)?;
     Ok(())

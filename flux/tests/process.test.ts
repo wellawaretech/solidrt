@@ -1,6 +1,16 @@
 // flux:process: liveness and signal listeners.
 import { expect, test } from "flux:test"
-import { alive, descendants, execPath, kill, on, once, pid, platform } from "flux:process"
+import {
+  alive,
+  descendants,
+  execPath,
+  ignoredAtStart,
+  kill,
+  on,
+  once,
+  pid,
+  platform,
+} from "flux:process"
 import { command } from "flux:subprocess"
 
 test("alive sees its own process and not a free pid", () => {
@@ -15,6 +25,8 @@ const START_MS = 10000
 const SLEEP_MS = 60000
 // How often the test looks for the child's child.
 const POLL_MS = 10
+// The milliseconds a second has: a start time is whole seconds.
+const MS_PER_SECOND = 1000
 
 test("descendants lists a child and its child, parents first", async () => {
   // A flux child that starts a flux child of its own, both waiting on a
@@ -30,7 +42,7 @@ test("descendants lists a child and its child, parents first", async () => {
   let child = command(execPath!, ["-"], { stdin: script }).spawn()
   await child.stdin.close()
   try {
-    let below: { pid: number; name: string }[] = []
+    let below: { pid: number; name: string; startedAt: number }[] = []
     let deadline = Date.now() + START_MS
     while (Date.now() < deadline) {
       below = descendants(pid)
@@ -43,11 +55,52 @@ test("descendants lists a child and its child, parents first", async () => {
     expect(pids).not.toContain(pid)
     expect(descendants(child.pid!).map((d) => d.pid)).toEqual([pids[1]])
     expect(below[0]!.name.length).toBeGreaterThan(0)
+    // The start: whole seconds since the epoch, at or before now, and the
+    // same on every reading.
+    let started = below[0]!.startedAt
+    expect(started % MS_PER_SECOND).toBe(0)
+    expect(started).toBeLessThanOrEqual(Date.now())
+    expect(Date.now() - started).toBeLessThan(START_MS + MS_PER_SECOND)
+    expect(descendants(pid)[0]!.startedAt).toBe(started)
+    // Another start is another process: neither alive nor killed.
+    expect(alive(child.pid!, started)).toBe(true)
+    expect(alive(child.pid!, started + MS_PER_SECOND)).toBe(false)
+    expect(kill(child.pid!, started + MS_PER_SECOND)).toBe(false)
+    expect(alive(child.pid!)).toBe(true)
+    // An argument of undefined or null is none given, as for every flux
+    // argument.
+    for (let bad of [-1, 1.5, "1"]) {
+      expect(() => alive(child.pid!, bad as any)).toThrow(TypeError)
+      expect(() => kill(child.pid!, bad as any)).toThrow(TypeError)
+    }
   } finally {
-    for (let d of descendants(pid)) kill(d.pid)
+    // Read now, so every one of them is ours.
+    for (let d of descendants(pid)) kill(d.pid, d.startedAt)
   }
   expect(descendants(4294967294)).toEqual([])
 })
+
+test("ignoredAtStart throws for an unknown signal", () => {
+  expect(() => ignoredAtStart("SIGNOPE")).toThrow(TypeError)
+  if (platform === "win32") expect(ignoredAtStart("SIGINT")).toBe(null)
+})
+
+if (platform !== "win32") {
+  test("ignoredAtStart reads what the process was started with, nohup's ignored SIGHUP", async () => {
+    // A flux child started by a shell that ignores SIGHUP first (as nohup
+    // does), and one that does not; each prints its reading.
+    let script = `import { ignoredAtStart, on } from "flux:process"
+      // A listener changes the disposition; the reading is the start's.
+      on("SIGHUP", () => {})()
+      console.log(ignoredAtStart("SIGHUP"))`
+    let reading = async (trap: string) => {
+      let run = command("sh", ["-c", `${trap}exec "$0" -`, execPath!], { stdin: script })
+      return (await run.output()).stdout.toString().trim()
+    }
+    expect(await reading("trap '' HUP; ")).toBe("true")
+    expect(await reading("")).toBe("false")
+  })
+}
 
 if (platform !== "win32") {
   test("a resubscribe in one tick keeps the watcher", async () => {
