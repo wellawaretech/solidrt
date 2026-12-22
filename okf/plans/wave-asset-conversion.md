@@ -79,6 +79,20 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: both lanes merged onto wave/asset-conversion, each as a
+  merge commit that keeps the item commits: lane/assets (db8997bf), then
+  lane/sprites (1aa19e6a), with no conflict. The four items are done
+  (okf/done/). Added after the merge: the rule examples of the atlas and
+  hull plans and of 2d's AGENTS.md take the `files` shape; the atlas
+  converter's test through the stage
+  (`packages/cli/tests/atlas-stage.test.ts`: `sol assets`, the dev
+  server's /assets/ route, an app test that draws through
+  `namedFrames`; it fails without the rule); the `2d/atlas` line in
+  docs/guides/assets.md; the splat notes name splat-file.ts and
+  splat-bake.ts. Still owed, as far as this file records: the Windows run of the stage (when that
+  machine is back) and the macOS confirmation run of the final
+  versions. Next: the wave audit (GUARDRAILS.md section 4 step 3), then
+  the consolidation and the maintainer's surface review.
 - 2026-12-22: maintainer accepted the shape `solidrt.assets: { files:
   [rules], maxConversions, maxBatches }` (as solidrt.textures), and that an
   explicit reload converts before it takes its queue slot. At merge, the
