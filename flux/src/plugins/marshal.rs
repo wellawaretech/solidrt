@@ -679,8 +679,9 @@ pub(crate) fn limit_option(value: &Value<'_>, max: u64, api: &str, name: &str) -
 /// A time bound in milliseconds an app passes (flux:http's
 /// `headersTimeoutMs`, `keepAliveTimeoutMs` and `close`'s `timeoutMs`): a
 /// positive number, `Some`, or `Infinity` for none, `None`; 0 too when `zero`
-/// allows it. Anything else is `Err` with the message of the `TypeError` it
-/// is, naming `api` and the option (`name`).
+/// allows it. A bound past `forge::http::BOUND_MAX` (about 136 years) is no
+/// bound, as `Infinity`. Anything else, `null` included, is `Err` with the
+/// message of the `TypeError` it is, naming `api` and the option (`name`).
 #[cfg(feature = "http")]
 pub(crate) fn timeout_ms(
   value: &Value<'_>,
@@ -693,8 +694,9 @@ pub(crate) fn timeout_ms(
     false => "a positive number of milliseconds, or Infinity",
   };
   let invalid = || format!("{api}: {name} must be {accepted}");
+  let longest_ms = forge::http::BOUND_MAX.as_secs_f64() * 1000.0;
   match value.as_number() {
-    Some(ms) if ms == f64::INFINITY => Ok(None),
+    Some(ms) if ms > longest_ms => Ok(None),
     Some(ms) if ms > 0.0 || (zero && ms == 0.0) => {
       std::time::Duration::try_from_secs_f64(ms / 1000.0).map(Some).map_err(|_| invalid())
     }
@@ -703,7 +705,8 @@ pub(crate) fn timeout_ms(
 }
 
 /// The bound `name` of the options object `opts`, or `default` when it is
-/// absent (`timeout_ms`; a bad one throws a `TypeError`).
+/// absent (undefined, as for every flux option; `null` is no bound value and
+/// throws, as `timeout_ms` says).
 #[cfg(feature = "http")]
 pub(crate) fn timeout_option<'js>(
   ctx: &Ctx<'js>,
@@ -713,7 +716,8 @@ pub(crate) fn timeout_option<'js>(
   name: &str,
   default: std::time::Duration,
 ) -> rquickjs::Result<Option<std::time::Duration>> {
-  match opts.map(|opts| present_field(opts, name)).transpose()?.flatten() {
+  let value: Option<Value<'js>> = opts.map(|opts| opts.get(name)).transpose()?;
+  match value.filter(|value| !value.is_undefined()) {
     Some(value) => timeout_ms(&value, zero, api, name).map_err(|message| Exception::throw_type(ctx, &message)),
     None => Ok(Some(default)),
   }

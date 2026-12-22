@@ -225,8 +225,11 @@ declare module "flux:http" {
      * A connection still open `timeoutMs` after the call is dropped: an
      * HTTP connection is cut where it stands, and a WebSocket gets `close`
      * with 1006. `timeoutMs` is 0 (drop at once), a positive number of
-     * milliseconds, or `Infinity` (wait without a bound); it defaults to
-     * 10 000. Anything else throws a `TypeError`.
+     * milliseconds, or `Infinity` (wait without a bound); one too long for
+     * any clock (past about 136 years) is no bound, as `Infinity`. Absent
+     * (undefined), it is 10 000; anything else, `null` included, throws a
+     * `TypeError`, as do options that are no object (undefined or null
+     * options are none given).
      *
      * The promise resolves once the listeners and every connection are
      * gone, with `dropped`: how many connections the bound cut (0 when all
@@ -320,23 +323,26 @@ declare module "flux:http" {
      */
     tls?: ServeTlsOptions
     /**
-     * How long, in milliseconds, an HTTP/1 connection may take to send a
-     * request's headers, counted from when it waits for a request (its
-     * start, or the end of the previous response). Past it the connection
-     * is closed and a `[flux] serve connection error` warning is logged. A
-     * positive number or `Infinity` (no bound), else `serve` throws a
-     * `TypeError`; defaults to 30 000. HTTP/2
-     * is bounded by {@link keepAliveTimeoutMs} alone.
+     * How long, in milliseconds, an HTTP/1 request's head (its request line
+     * and headers) may take from its first byte. Past it the connection is
+     * dropped and a `[flux] serve connection error` warning is logged. It
+     * never cuts an idle connection: that is {@link keepAliveTimeoutMs}. A
+     * positive number or `Infinity` (no bound; one too long for any clock is
+     * no bound too); absent (undefined) it is 30 000, and anything else,
+     * `null` included, makes `serve` throw a `TypeError`. HTTP/2 is bounded
+     * by {@link keepAliveTimeoutMs} alone.
      */
     headersTimeoutMs?: number
     /**
-     * How long, in milliseconds, a connection may stay open with no request
-     * in flight (none received yet, or every response sent) before the
-     * server closes it. A request in flight is never cut by it, however long
-     * its handler or its body takes: a long poll is safe. An upgraded
-     * WebSocket keeps its own bounds. A positive number or `Infinity` (no
-     * bound), else `serve` throws a `TypeError`; defaults to 10 000. No
-     * option bounds a request in flight:
+     * How long, in milliseconds, a connection may stay idle (no request in
+     * flight and no byte of a next one: none received yet, or every
+     * response sent) before the server closes it, with no log line. A
+     * request in flight is never cut by it, however long its handler or its
+     * body takes: a long poll is safe. An upgraded WebSocket keeps its own
+     * bounds. A positive number or `Infinity` (no bound: an idle connection
+     * stays, whatever {@link headersTimeoutMs} is); the rest as for
+     * {@link headersTimeoutMs}, the default 10 000. No option bounds a
+     * request in flight:
      * how long a handler takes is the app's to decide, and
      * {@link Server.close} cuts what is left at its own bound.
      */

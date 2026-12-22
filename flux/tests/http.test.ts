@@ -14,6 +14,9 @@ const BOUND_SLACK_MS = 1500
 // How much longer than the keep-alive bound a silent handler takes: well
 // past it, so a bound that cut a request in flight would show.
 const SILENT_HANDLER_FACTOR = 3
+// A bound past what any clock reaches (and past a Rust Duration's range of
+// milliseconds as seconds): no bound.
+const TOO_LONG_MS = 1e22
 
 // Open a raw connection to `server` and send `head` on it: half a request
 // (a stalled peer), or a whole one.
@@ -550,7 +553,8 @@ test("keepAliveTimeoutMs closes an idle connection but never a request in flight
 })
 
 test("a bad bound is a TypeError", async () => {
-  for (let bad of [0, -1, Number.NaN, "100"]) {
+  // null is no bound: only an absent (undefined) one takes the default.
+  for (let bad of [0, -1, Number.NaN, "100", null]) {
     expect(() => serve({ port: 0, headersTimeoutMs: bad as any, fetch: () => "" })).toThrow(
       TypeError,
     )
@@ -559,8 +563,44 @@ test("a bad bound is a TypeError", async () => {
     )
   }
   let server = serve({ host: "127.0.0.1", port: 0, fetch: () => "" })
-  for (let bad of [-1, Number.NaN, "100"]) {
+  for (let bad of [-1, Number.NaN, "100", null]) {
     expect(() => server.close({ timeoutMs: bad as any })).toThrow(TypeError)
   }
-  expect(await server.close()).toEqual({ dropped: 0 })
+  // Options that are no object: our own message, not a conversion error.
+  expect(() => server.close(5 as any)).toThrow("close: the options must be an object")
+  expect(await server.close(null as any)).toEqual({ dropped: 0 })
+})
+
+test("a bound too long for any clock is no bound, as Infinity", async () => {
+  let server = serve({
+    host: "127.0.0.1",
+    port: 0,
+    headersTimeoutMs: TOO_LONG_MS,
+    keepAliveTimeoutMs: TOO_LONG_MS,
+    fetch: () => "up",
+  })
+  expect(await (await fetch(server.url)).text()).toBe("up")
+  server.close()
+  let { server: stalledServer, peer } = await stalledRequest()
+  let closed = stalledServer.close({ timeoutMs: TOO_LONG_MS })
+  // No deadline: only the force ends the wait.
+  let early = await Promise.race([
+    closed.then(() => "closed"),
+    new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), SHORT_BOUND_MS)),
+  ])
+  expect(early).toBe("waiting")
+  stalledServer.close({ timeoutMs: 0 })
+  expect(await closed).toEqual({ dropped: 1 })
+  peer.close()
+})
+
+test("keepAliveTimeoutMs: Infinity keeps an idle connection, whatever the header bound", async () => {
+  await serving(
+    { headersTimeoutMs: SHORT_BOUND_MS, keepAliveTimeoutMs: Infinity, fetch: () => "up" },
+    async (_, server) => {
+      let peer = await rawPeer(server.port, "")
+      let { ended } = await readToEnd(peer, SHORT_BOUND_MS * SILENT_HANDLER_FACTOR)
+      expect(ended).toBe(false)
+    },
+  )
 })

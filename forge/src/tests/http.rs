@@ -352,17 +352,42 @@ where
   H: Fn(RequestParts) -> Fut + Clone + 'static,
   Fut: Future<Output = Reply> + 'static,
 {
+  http_server_logged(limits, handler, default_logger())
+}
+
+/// `http_server`, its connections logging to `logger`. The accept loop is
+/// called before it is spawned, as flux's `serve` does, so the listener
+/// counts as open at once.
+fn http_server_logged<H, Fut>(limits: ServeLimits, handler: H, logger: Logger) -> (u16, Arc<ServerShared>)
+where
+  H: Fn(RequestParts) -> Fut + Clone + 'static,
+  Fut: Future<Output = Reply> + 'static,
+{
   let listener = bind_listener("127.0.0.1", 0).expect("bind");
   let port = listener.local_addr().expect("bound address").port();
   let shared = ServerShared::new(limits);
-  let loop_shared = shared.clone();
-  spawn_local(async move {
-    let on_conn = move |remote, sock, life| {
-      spawn_local(serve_connection(sock, remote, handler.clone(), default_logger(), life));
-    };
-    accept_loop(listener, default_logger(), loop_shared, on_conn).await;
-  });
+  let conn_logger = logger.clone();
+  let on_conn = move |remote, sock, life| {
+    spawn_local(serve_connection(sock, remote, handler.clone(), conn_logger.clone(), life));
+  };
+  spawn_local(accept_loop(listener, logger, shared.clone(), on_conn));
   (port, shared)
+}
+
+/// A logger that keeps its warnings, and them.
+fn warnings() -> (Logger, Arc<Mutex<Vec<String>>>) {
+  let kept = Arc::new(Mutex::new(Vec::<String>::new()));
+  let sink = kept.clone();
+  let logger = Logger::new(Box::new(move |level, msg| {
+    if level == LogLevel::Warn {
+      sink.lock().unwrap_or_else(PoisonError::into_inner).push(msg.to_string());
+    }
+  }));
+  (logger, kept)
+}
+
+fn warned(kept: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+  kept.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// Answers "up" at once.
@@ -403,12 +428,15 @@ const WHOLE_REQUEST: &str = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
 async fn half_a_header_block_is_closed_at_the_header_bound() {
   local(async {
     let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: Some(NEVER) };
-    let (port, shared) = http_server(limits, up);
+    let (logger, kept) = warnings();
+    let (port, shared) = http_server_logged(limits, up, logger);
     let started = tokio::time::Instant::now();
     let mut stalled = raw_peer(port, HALF_A_HEAD).await;
     let got = read_to_end(&mut stalled, SHORT_BOUND + BOUND_SLACK).await;
     assert!(got.is_some(), "the server closed the stalled connection");
     assert!(started.elapsed() >= SHORT_BOUND, "not before the bound");
+    let said = warned(&kept);
+    assert!(said.iter().any(|w| w.contains("did not arrive whole within 200 ms")), "{said:?}");
     // A whole request inside the bound is served.
     let mut whole = raw_peer(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
     let answer = read_to_end(&mut whole, BOUND_SLACK).await.expect("an answer");
@@ -422,7 +450,8 @@ async fn half_a_header_block_is_closed_at_the_header_bound() {
 async fn an_idle_connection_is_closed_at_the_keep_alive_bound_but_a_request_in_flight_is_not() {
   local(async {
     let limits = ServeLimits { headers_timeout: Some(NEVER), keep_alive_timeout: Some(SHORT_BOUND) };
-    let (port, shared) = http_server(limits, late);
+    let (logger, kept) = warnings();
+    let (port, shared) = http_server_logged(limits, late, logger);
     let silent = SHORT_BOUND * SILENT_HANDLER_FACTOR;
     // The handler stays silent for three bounds, and is still answered; then
     // the connection idles out.
@@ -434,7 +463,61 @@ async fn an_idle_connection_is_closed_at_the_keep_alive_bound_but_a_request_in_f
     // A connection that never sends a request is idle from its start.
     let mut idle = raw_peer(port, "").await;
     assert_eq!(read_to_end(&mut idle, SHORT_BOUND + BOUND_SLACK).await.as_deref(), Some(""));
+    // An idle close is the normal end of a connection: nothing is logged.
+    assert_eq!(warned(&kept), Vec::<String>::new());
     stop(&shared);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn the_header_bound_counts_from_a_heads_first_byte_and_never_cuts_an_idle_connection() {
+  local(async {
+    // No keep-alive bound: an idle connection stays, however short the
+    // header bound.
+    let limits = ServeLimits { headers_timeout: Some(SHORT_BOUND), keep_alive_timeout: None };
+    let (logger, kept) = warnings();
+    let (port, shared) = http_server_logged(limits, up, logger);
+    let idle_for = SHORT_BOUND * SILENT_HANDLER_FACTOR;
+    let mut fresh = raw_peer(port, "").await;
+    let mut served = raw_peer(port, WHOLE_REQUEST).await;
+    assert_eq!(read_to_end(&mut fresh, idle_for).await, None, "a connection that sent nothing stays");
+    assert_eq!(read_to_end(&mut served, idle_for).await, None, "an idle kept-alive connection stays");
+    // Its next request, after the long idle, is served.
+    {
+      use tokio::io::AsyncWriteExt;
+      served.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await.expect("send");
+    }
+    let answer = read_to_end(&mut served, BOUND_SLACK).await.expect("answered");
+    assert!(answer.ends_with("up"), "{answer}");
+    assert_eq!(warned(&kept), Vec::<String>::new());
+    stop(&shared);
+  })
+  .await;
+}
+
+#[tokio::test]
+async fn a_bound_past_bound_max_is_no_bound() {
+  local(async {
+    // Past what a deadline holds: no bound, as `None`, not a panic.
+    let past = Duration::from_secs(u64::MAX / 2);
+    for huge in [Duration::MAX, past] {
+      let limits = ServeLimits { headers_timeout: Some(huge), keep_alive_timeout: Some(huge) };
+      let (port, shared) = http_server(limits, up);
+      assert_eq!(shared.limits().headers_timeout, None);
+      assert_eq!(shared.limits().keep_alive_timeout, None);
+      let mut whole = raw_peer(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+      let answer = read_to_end(&mut whole, BOUND_SLACK).await.expect("an answer");
+      assert!(answer.ends_with("up"), "{answer}");
+      let _stalled = raw_peer(port, HALF_A_HEAD).await;
+      tokio::time::sleep(SHORT_BOUND / 2).await;
+      let drain = spawn_local(shared.close(Some(huge)).expect("the first close drains"));
+      tokio::time::sleep(SHORT_BOUND).await;
+      assert!(!drain.is_finished(), "no deadline: the stalled peer is waited for");
+      assert!(shared.close(Some(Duration::ZERO)).is_none());
+      let dropped = tokio::time::timeout(BOUND_SLACK, drain).await.expect("dropped at zero").expect("drain task");
+      assert_eq!(dropped, 1);
+    }
   })
   .await;
 }
@@ -442,10 +525,15 @@ async fn an_idle_connection_is_closed_at_the_keep_alive_bound_but_a_request_in_f
 #[tokio::test]
 async fn close_with_nothing_open_resolves_at_once_with_none_dropped() {
   local(async {
-    let (_, shared) = http_server(ServeLimits::default(), up);
+    // Closed before the accept loop ever ran: the drain still waits for the
+    // listener, so once it resolves the port is closed.
+    let (port, shared) = http_server(ServeLimits::default(), up);
     let drain = shared.close(Some(NEVER)).expect("the first close drains");
     let dropped = tokio::time::timeout(BOUND_SLACK, drain).await.expect("at once");
     assert_eq!(dropped, 0);
+    // A blocking connect, with no yield to the accept loop in between: it
+    // reaches a listener only if one is still bound.
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err(), "the listener is gone");
   })
   .await;
 }

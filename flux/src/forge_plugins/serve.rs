@@ -542,8 +542,17 @@ impl<'js> Server<'js> {
   /// with `{ dropped }`, the connections the bound cut, once nothing is
   /// open. A later call returns the same promise and only pulls the
   /// deadline in.
-  pub fn close(&self, ctx: Ctx<'js>, opts: OptArg<Object<'js>>) -> rquickjs::Result<rquickjs::Promise<'js>> {
-    let timeout = timeout_option(&ctx, opts.0.as_ref(), true, "close", "timeoutMs", CLOSE_DRAIN_TIMEOUT)?;
+  pub fn close(&self, ctx: Ctx<'js>, opts: OptArg<Value<'js>>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+    // The options as Web IDL takes an options dictionary: undefined or null
+    // is none given.
+    let opts = match opts.0.filter(|value| !value.is_undefined() && !value.is_null()) {
+      None => None,
+      Some(value) => match value.into_object() {
+        Some(object) => Some(object),
+        None => return Err(Exception::throw_type(&ctx, "close: the options must be an object")),
+      },
+    };
+    let timeout = timeout_option(&ctx, opts.as_ref(), true, "close", "timeoutMs", CLOSE_DRAIN_TIMEOUT)?;
     let Some(drain) = self.shared.close(timeout) else {
       return Ok(self.closed.borrow().clone().expect("a closed server holds its close promise"));
     };
@@ -665,14 +674,8 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     None => None,
   };
 
-  let host: Option<String> = opts.get("host")?;
-  let host = host.unwrap_or_else(|| "0.0.0.0".to_string());
-  let listener = bind_listener(&host, port).map_err(|e| Exception::throw_message(&ctx, &e))?;
-  let port = listener
-    .local_addr()
-    .map_err(|e| Exception::throw_message(&ctx, &format!("serve: failed to read the bound address: {e}")))?
-    .port();
-
+  // The connection bounds, read before anything binds, so a bad one throws
+  // first.
   let limits = ServeLimits {
     headers_timeout: timeout_option(
       &ctx,
@@ -691,6 +694,14 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
       forge::http::KEEP_ALIVE_TIMEOUT,
     )?,
   };
+  let host: Option<String> = opts.get("host")?;
+  let host = host.unwrap_or_else(|| "0.0.0.0".to_string());
+  let listener = bind_listener(&host, port).map_err(|e| Exception::throw_message(&ctx, &e))?;
+  let port = listener
+    .local_addr()
+    .map_err(|e| Exception::throw_message(&ctx, &format!("serve: failed to read the bound address: {e}")))?
+    .port();
+
   let shared = ServerShared::new(limits);
 
   // Build the handle up front so the same `Server` is both returned to the
@@ -712,35 +723,36 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
   let loop_hold = pending.standing("server");
   let loop_ctx = ctx.clone();
   let loop_logger = logger.clone();
-  let loop_shared = shared.clone();
   let loop_handlers = handlers.clone();
+  // With `tls`, one executor per server spawns the HTTP/2 streams of its
+  // connections on the JS executor, as their request futures are not `Send`.
+  let tls = tls_server.map(|server| {
+    let exec_ctx = ctx.clone();
+    (server.config, LocalExecutor::new(move |fut| exec_ctx.spawn(fut)))
+  });
+  // Each accepted socket spawns its own connection task. Spawning stays here in
+  // the marshalling layer (the engine-free core hands sockets back through this
+  // closure) so the core never touches `ctx.spawn`.
+  let on_conn = move |remote, sock, life| {
+    let handler = request_handler(loop_handlers.clone(), loop_logger.clone());
+    match &tls {
+      Some((config, exec)) => loop_ctx.spawn(serve_tls_connection(
+        sock,
+        config.clone(),
+        remote,
+        handler,
+        loop_logger.clone(),
+        life,
+        exec.clone(),
+      )),
+      None => loop_ctx.spawn(serve_connection(sock, remote, handler, loop_logger.clone(), life)),
+    }
+  };
+  // Called here, not in the task: the listener counts as open from now on,
+  // so a `close()` right after `serve` waits for it.
+  let accepting = accept_loop(listener, logger.clone(), shared.clone(), on_conn);
   ctx.spawn(async move {
-    let accept_logger = loop_logger.clone();
-    // With `tls`, one executor per server spawns the HTTP/2 streams of its
-    // connections on the JS executor, as their request futures are not `Send`.
-    let tls = tls_server.map(|server| {
-      let exec_ctx = loop_ctx.clone();
-      (server.config, LocalExecutor::new(move |fut| exec_ctx.spawn(fut)))
-    });
-    // Each accepted socket spawns its own connection task. Spawning stays here in
-    // the marshalling layer (the engine-free core hands sockets back through this
-    // closure) so the core never touches `ctx.spawn`.
-    let on_conn = move |remote, sock, life| {
-      let handler = request_handler(loop_handlers.clone(), loop_logger.clone());
-      match &tls {
-        Some((config, exec)) => loop_ctx.spawn(serve_tls_connection(
-          sock,
-          config.clone(),
-          remote,
-          handler,
-          loop_logger.clone(),
-          life,
-          exec.clone(),
-        )),
-        None => loop_ctx.spawn(serve_connection(sock, remote, handler, loop_logger.clone(), life)),
-      }
-    };
-    accept_loop(listener, accept_logger, loop_shared.clone(), on_conn).await;
+    accepting.await;
     // Connection tasks end on the same close, within its bound, so the
     // runtime drains and the engine can exit.
     drop(loop_hold);
@@ -755,13 +767,13 @@ fn serve_impl<'js>(ctx: Ctx<'js>, opts: Object<'js>) -> rquickjs::Result<Class<'
     let loop_hold = pending.standing("server");
     let loop_ctx = ctx.clone();
     let loop_logger = logger.clone();
-    let loop_shared = shared.clone();
+    let on_conn = move |remote, io: forge::p2p::ConnIo, life| {
+      let handler = request_handler(handlers.clone(), loop_logger.clone());
+      loop_ctx.spawn(serve_p2p_connection(io, remote, handler, loop_logger.clone(), life));
+    };
+    let accepting = accept_loop_p2p(acceptor, shared.clone(), on_conn);
     ctx.spawn(async move {
-      let on_conn = move |remote, io: forge::p2p::ConnIo, life| {
-        let handler = request_handler(handlers.clone(), loop_logger.clone());
-        loop_ctx.spawn(serve_p2p_connection(io, remote, handler, loop_logger.clone(), life));
-      };
-      accept_loop_p2p(acceptor, loop_shared, on_conn).await;
+      accepting.await;
       drop(loop_hold);
     });
   }
