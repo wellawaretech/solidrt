@@ -10,12 +10,11 @@
 
 import { command } from "flux:subprocess"
 import { dir, file, realpath, rm } from "flux:fs"
-import { env } from "flux:process"
 import { join } from "flux:path"
 import { MS_PER_SECOND } from "../src/lib/time"
 import { MTIME_CLOCK_SLACK_MS } from "../src/stage/stage"
 import type { AssetsOutput, BuiltAsset } from "../src/types/assets"
-import { msLeft, runSol, type Run } from "./run-harness.ts"
+import { clientRequired, msLeft, REQUIRE_DEV_CLIENT_ENV, runSol, type Run } from "./run-harness.ts"
 
 export { msLeft, RUNNER_TEST_MS, TEARDOWN_MS } from "./run-harness.ts"
 
@@ -63,23 +62,17 @@ export type { Run }
  * builds none, and checks the stage without it. */
 export const NO_CLIENT = "Could not find solidrt-go binary"
 
-/** The environment variable that says a dev client is there for the
- * fixture app tests: the CI step that runs asset-flows.test.ts and
- * atlas-stage.test.ts again beside the client it built sets it to "1", so
- * a client that is not found there fails the test instead of passing it
- * on the staged tree alone. */
-export const EXPECT_CLIENT_ENV = "SOLIDRT_TEST_EXPECT_CLIENT"
-
 /** The pass rule of a fixture app test run through `sol test` (a run of
  * the files that hold one, asset-flows.test.ts and atlas-stage.test.ts):
  * without a dev client the run ends at NO_CLIENT, after the stage, which
- * the caller checks first, and passes unless EXPECT_CLIENT_ENV is "1";
+ * the caller checks first, and passes unless the run must have the client
+ * (clientRequired: CI sets SOLIDRT_REQUIRE_DEV_CLIENT=1 where it built one);
  * with one, the run exits 0 and its summary counts passed tests and no
  * failed one. Throws with the output else. */
 export function appTestPassed(run: Run): void {
   let output = `${run.stdout}${run.stderr}`
   if (output.includes(NO_CLIENT)) {
-    if (env[EXPECT_CLIENT_ENV] === "1") throw new Error(`No dev client ran the app test, and ${EXPECT_CLIENT_ENV} says one is there:\n${output}`)
+    if (clientRequired()) throw new Error(`No dev client ran the app test, and ${REQUIRE_DEV_CLIENT_ENV} says one is there:\n${output}`)
     return
   }
   if (run.code !== 0 || !/^Tests: [0-9]+ passed /m.test(output)) throw new Error(`The app test failed:\n${output}`)

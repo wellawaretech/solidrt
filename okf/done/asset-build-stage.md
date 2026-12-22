@@ -1388,7 +1388,7 @@ bound on every file a tool reads, with one wording),
 `errorMessage`, `show`/`cut`/`plural`/`isRecord` and `sha256Hex` are
 `@solidrt/core/convert`'s, and stay there; `maxBytes` is the source
 file's size in every tool. A fixture app test fails on a missing dev
-client where the CI step sets `SOLIDRT_TEST_EXPECT_CLIENT=1`
+client where the CI step sets `SOLIDRT_REQUIRE_DEV_CLIENT=1`
 (assets-harness.ts, `appTestPassed`). Open question 2 is answered so: the splat tool's inflation bound
 is `maxInflatedBytes` (`--max-inflated-bytes`), and `maxBytes`
 (`--max-bytes`) bounds the source file, as in every tool.

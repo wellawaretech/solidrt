@@ -10,6 +10,7 @@
 import { dir, file, realpath, rm } from "flux:fs"
 import { dirname, join } from "flux:path"
 import { command } from "flux:subprocess"
+import { env } from "flux:process"
 
 /** flux:test's cap on one test (DEFAULT_TIMEOUT in
  * flux/src/test_plugins/host.rs): a test still running then is stopped
@@ -60,6 +61,16 @@ export async function withToolProject(
 
 /** A command's end: its exit code (null when a signal ended it) and what it
  * printed. */
+/** The environment variable that says this run must have the dev client:
+ * CI's app job sets it to "1", so a test that cannot find the client fails
+ * there instead of saying it did not run. */
+export const REQUIRE_DEV_CLIENT_ENV = "SOLIDRT_REQUIRE_DEV_CLIENT"
+
+/** Whether this run must have the dev client (CI's app job). */
+export function clientRequired(): boolean {
+  return env[REQUIRE_DEV_CLIENT_ENV] === "1"
+}
+
 export type Run = { code: number | null; stdout: string; stderr: string }
 
 /** The package a test file belongs to: `sol test` runs the file in the

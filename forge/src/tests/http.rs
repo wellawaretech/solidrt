@@ -393,11 +393,11 @@ where
 fn warnings() -> (Logger, Arc<Mutex<Vec<String>>>) {
   let kept = Arc::new(Mutex::new(Vec::<String>::new()));
   let sink = kept.clone();
-  let logger = Logger::new(Box::new(move |level, msg| {
+  let logger = Logger::new(move |level, _, msg| {
     if level == LogLevel::Warn {
       sink.lock().unwrap_or_else(PoisonError::into_inner).push(msg.to_string());
     }
-  }));
+  });
   (logger, kept)
 }
 

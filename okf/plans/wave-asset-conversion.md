@@ -79,9 +79,13 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-23: rebased onto main (cc94fd52). Maintainer: one variable for
+  "this run must have the dev client": main's SOLIDRT_REQUIRE_DEV_CLIENT,
+  one helper (clientRequired in packages/cli/tests/run-harness.ts) for
+  both harnesses; the wave's SOLIDRT_TEST_EXPECT_CLIENT is gone.
 - 2026-12-22: the maintainer kept the four names of the last fix round
   (errorMessage, maxTotalBytes, ore::content::find,
-  SOLIDRT_TEST_EXPECT_CLIENT). Next: rebase onto main
+  SOLIDRT_REQUIRE_DEV_CLIENT). Next: rebase onto main
   (`git rebase --rebase-merges main`), rerun the checks, the maintainer
   reviews the branch and merges it with `git merge --no-ff`.
 - 2026-12-22: the consolidation's review follow-ups are done, staged for
@@ -101,7 +105,7 @@ Files that both lanes edit, all text merges:
   source without a copy (bun 1.4.5 reads a 3 GB file whole, so the
   splat tool's 3 GiB default stays); the guide gives every bound's
   default; a fixture app test fails without a client where CI sets
-  `SOLIDRT_TEST_EXPECT_CLIENT=1`; the tool tests run each command within
+  `SOLIDRT_REQUIRE_DEV_CLIENT=1`; the tool tests run each command within
   the test's time (`msLeft`, now in run-harness.ts beside
   `withToolProject`); `cut` never splits a surrogate pair. Next: the
   maintainer's surface review.
@@ -441,7 +445,7 @@ answer "no such document" apart from a failure through
 `stat` is `find` with none an error, and forge's `rm` and `remove`
 use it so `force` and a missing document agree with a path. (4) The CI
 step that runs the fixture app tests beside a client sets
-`SOLIDRT_TEST_EXPECT_CLIENT=1`, which makes a client `sol test` cannot
+`SOLIDRT_REQUIRE_DEV_CLIENT=1`, which makes a client `sol test` cannot
 find fail the test (an env var: the harness cannot tell a missing
 client from a machine without one). Recommendation: these four names.
 
