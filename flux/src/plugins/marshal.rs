@@ -723,6 +723,16 @@ pub(crate) fn timeout_option<'js>(
   }
 }
 
+/// `value` for a binding whose type says `T | null`: `None` is `null`.
+/// rquickjs turns an `Option` into `undefined` for `None`, which a caller
+/// comparing with `=== null` reads as a value.
+pub(crate) fn or_null<'js, T: IntoJs<'js>>(ctx: &Ctx<'js>, value: Option<T>) -> rquickjs::Result<Value<'js>> {
+  match value {
+    Some(value) => value.into_js(ctx),
+    None => Ok(Value::new_null(ctx.clone())),
+  }
+}
+
 /// `value` as Web IDL converts a `USVString`: `ToString`, then each lone
 /// surrogate as U+FFFD (the engine hands such a string out as WTF-8, which
 /// a Rust string cannot hold).

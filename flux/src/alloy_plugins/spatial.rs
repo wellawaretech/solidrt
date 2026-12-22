@@ -14,7 +14,7 @@ use crate::alloy_plugins::properties::transition::{
   decode_node_entry, decode_node_motion, decode_stagger, LaneRule, NodeEntryDecoded,
 };
 use crate::alloy_plugins::value::PropValue;
-use crate::plugins::marshal::{define_element, define_field, elements_mut_of, elements_of, JsArray, OptArg};
+use crate::plugins::marshal::{define_element, define_field, elements_mut_of, elements_of, or_null, JsArray, OptArg};
 use alloy::spatial::{
   vertex_normals, write_channel, AdditiveReference, ChainMethod, ChainSpec, ChannelInterpolation, ChannelPath,
   ClipChannel, ClipEvent, ClipMarker, Component, DrawOrder, DrawQueue, DrawSink, FeetSpec, GridSpec, IkLimit, IkPoint,
@@ -761,13 +761,14 @@ fn set_view(
 }
 
 /// The level a LOD group draws on a target, or null before it measured.
-fn lod_level(ctx: Ctx<'_>, id: u64, target: u64) -> rquickjs::Result<Option<u32>> {
-  super::gui(&ctx)
+fn lod_level(ctx: Ctx<'_>, id: u64, target: u64) -> rquickjs::Result<Value<'_>> {
+  let level = super::gui(&ctx)
     .alloy
     .spatial()
     .lod_level(id, target)
     .map(|l| l.map(|l| l as u32))
-    .map_err(|e| throw_str(&ctx, &format!("lodLevel: {e}")))
+    .map_err(|e| throw_str(&ctx, &format!("lodLevel: {e}")))?;
+  or_null(&ctx, level)
 }
 
 /// The bias every projected size measured on a target is multiplied by.
@@ -914,13 +915,14 @@ fn set_occlusion(ctx: Ctx<'_>, target: u64, enabled: bool) -> rquickjs::Result<(
 
 /// Why the node's draw sink on a target is off, or "on"; null without a
 /// sink there.
-fn cull_state(ctx: Ctx<'_>, id: u64, target: u64) -> rquickjs::Result<Option<String>> {
-  super::gui(&ctx)
+fn cull_state(ctx: Ctx<'_>, id: u64, target: u64) -> rquickjs::Result<Value<'_>> {
+  let state = super::gui(&ctx)
     .alloy
     .spatial()
     .cull_state(id, target)
     .map(|s| s.map(|s| s.name().to_string()))
-    .map_err(|e| throw_str(&ctx, &format!("cullState: {e}")))
+    .map_err(|e| throw_str(&ctx, &format!("cullState: {e}")))?;
+  or_null(&ctx, state)
 }
 
 /// Occlusion culling's figures over every target.
@@ -1030,18 +1032,18 @@ fn state_name(state: Option<RegionState>) -> Option<&'static str> {
 }
 
 /// Where a grid cell stands: "pending", "stalled", "resident", or null.
-fn cell_state(ctx: Ctx<'_>, grid: u64, cell: Vec<i32>) -> rquickjs::Result<Option<&'static str>> {
+fn cell_state(ctx: Ctx<'_>, grid: u64, cell: Vec<i32>) -> rquickjs::Result<Value<'_>> {
   let cell = cell_arg(&ctx, cell, "cellState")?;
   let state =
     super::gui(&ctx).alloy.spatial().cell_state(grid, cell).map_err(|e| throw_str(&ctx, &format!("cellState: {e}")))?;
-  Ok(state_name(state))
+  or_null(&ctx, state_name(state))
 }
 
 /// Where an explicit region stands (see `cell_state`).
-fn region_state(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Option<&'static str>> {
+fn region_state(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
   let state =
     super::gui(&ctx).alloy.spatial().region_state(id).map_err(|e| throw_str(&ctx, &format!("regionState: {e}")))?;
-  Ok(state_name(state))
+  or_null(&ctx, state_name(state))
 }
 
 /// A fixed-length numeric array field of a JS object, `None` when absent.

@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use taffy::prelude::*;
 
 use crate::alloy_plugins::value::PropValue;
-use crate::plugins::marshal::{bytes_of, define_field, elements, elements_of, OptArg};
+use crate::plugins::marshal::{bytes_of, define_field, elements, elements_of, or_null, OptArg};
 use alloy::rendertree::text::glyphs::Hint;
 use alloy::rendertree::text::layout::{Run, RunMetrics, Wrap};
 use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, PreparedRun, RunStyle};
@@ -1081,16 +1081,19 @@ fn break_lines<'js>(
   Ok(out)
 }
 
-fn get_bounding_box(ctx: Ctx<'_>, id: u64) -> Option<JsBoundingBox> {
-  state(&ctx).tree.borrow().bounding_box(id).map(JsBoundingBox)
+fn get_bounding_box(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
+  let found = state(&ctx).tree.borrow().bounding_box(id).map(JsBoundingBox);
+  or_null(&ctx, found)
 }
 
-fn get_bounding_box_viewport(ctx: Ctx<'_>, id: u64) -> Option<JsBoundingBox> {
-  state(&ctx).tree.borrow().bounding_box_viewport(id).map(JsBoundingBox)
+fn get_bounding_box_viewport(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
+  let found = state(&ctx).tree.borrow().bounding_box_viewport(id).map(JsBoundingBox);
+  or_null(&ctx, found)
 }
 
-fn get_layout_box(ctx: Ctx<'_>, id: u64) -> Option<JsBoundingBox> {
-  state(&ctx).tree.borrow().layout_box(id).map(JsBoundingBox)
+fn get_layout_box(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
+  let found = state(&ctx).tree.borrow().layout_box(id).map(JsBoundingBox);
+  or_null(&ctx, found)
 }
 
 fn snapshot_texture(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<u64> {

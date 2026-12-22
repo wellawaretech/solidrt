@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 use crate::logger::CtxLogger;
 use crate::plugins::events::{add_listener, emit_event, has_listeners, remove_listener};
-use crate::plugins::marshal::{define_element, define_field, whole_number, OptArg};
+use crate::plugins::marshal::{define_element, define_field, or_null, whole_number, OptArg};
 use forge::process::{
   alive, arch, descendants, env_vars, exec_path, exit, home_dir, ignored_at_start, kill, pid, platform, rss,
   SignalStream,
@@ -76,8 +76,8 @@ fn memory_usage(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
 // bare runtime. kill takes a pid only - no signal argument - matching the portable
 // contract of Child.kill in flux:subprocess. alive is the "signal 0" idiom
 // with its own name: a registry reader asks it before trusting a record.
-fn homedir_impl() -> Option<String> {
-  home_dir()
+fn homedir_impl(ctx: Ctx<'_>) -> rquickjs::Result<Value<'_>> {
+  or_null(&ctx, home_dir())
 }
 
 /// An optional start time an app passes to `kill`/`alive` (`api`), as
@@ -106,8 +106,10 @@ fn alive_impl<'js>(ctx: Ctx<'js>, pid: u32, started_at: OptArg<Value<'js>>) -> r
 // ignoredAtStart(signal) says whether the process was started with the
 // signal ignored (a `nohup` SIGHUP), or null where the platform cannot say:
 // what a tool reads before it subscribes, to honour that.
-fn ignored_at_start_impl<'js>(ctx: Ctx<'js>, signal: String) -> rquickjs::Result<Option<bool>> {
-  ignored_at_start(&signal).map_err(|message| Exception::throw_type(&ctx, &format!("ignoredAtStart: {message}")))
+fn ignored_at_start_impl<'js>(ctx: Ctx<'js>, signal: String) -> rquickjs::Result<Value<'js>> {
+  let ignored =
+    ignored_at_start(&signal).map_err(|message| Exception::throw_type(&ctx, &format!("ignoredAtStart: {message}")))?;
+  or_null(&ctx, ignored)
 }
 
 // descendants(pid) lists what a process started, and what those started, as
@@ -221,7 +223,7 @@ impl ModuleDef for ProcessModule {
     exports.export("memoryUsage", Function::new(ctx.clone(), memory_usage)?)?;
     exports.export("pid", pid())?;
     exports.export("homedir", Function::new(ctx.clone(), homedir_impl)?)?;
-    exports.export("execPath", exec_path())?;
+    exports.export("execPath", or_null(ctx, exec_path())?)?;
     exports.export("kill", Function::new(ctx.clone(), kill_impl)?)?;
     exports.export("alive", Function::new(ctx.clone(), alive_impl)?)?;
     exports.export("descendants", Function::new(ctx.clone(), descendants_impl)?)?;

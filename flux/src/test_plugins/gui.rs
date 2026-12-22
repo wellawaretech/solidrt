@@ -15,7 +15,7 @@ use rquickjs::{Ctx, Exception, Function, Object, Value};
 
 use crate::alloy_plugins::inspect::{gpu_force_full_renders, gpu_record, node_record, outline as outline_text};
 use crate::alloy_plugins::tree::with_tree;
-use crate::plugins::marshal::JsArray;
+use crate::plugins::marshal::{or_null, JsArray};
 
 pub const MODULE_NAME: &str = "flux:test/gui";
 
@@ -59,7 +59,7 @@ impl Field {
 /// `find(root, query, limit)`: the nodes under `root` (the tree root when
 /// null) that `query` (`{ kind?, text?, label? }`) matches, as a JSON array
 /// of childless records with their `path`. Null when `root` is no node.
-fn find<'js>(ctx: Ctx<'js>, root: Option<u64>, query: Object<'js>, limit: usize) -> rquickjs::Result<Option<String>> {
+fn find<'js>(ctx: Ctx<'js>, root: Option<u64>, query: Object<'js>, limit: usize) -> rquickjs::Result<Value<'js>> {
   let kind: Option<String> = query.get("kind")?;
   let text = Field::read(&ctx, &query, "text")?;
   let label = Field::read(&ctx, &query, "label")?;
@@ -78,22 +78,25 @@ fn find<'js>(ctx: Ctx<'js>, root: Option<u64>, query: Object<'js>, limit: usize)
     })
   })
   .ok_or_else(|| no_tree(&ctx, "find"))
+  .and_then(|found| or_null(&ctx, found))
 }
 
 /// `node(id, depth)`: the record of one node with `depth` levels of
 /// children (0: the node alone), as JSON; null when `id` is no node.
-fn node(ctx: Ctx<'_>, id: u64, depth: usize) -> rquickjs::Result<Option<String>> {
+fn node(ctx: Ctx<'_>, id: u64, depth: usize) -> rquickjs::Result<Value<'_>> {
   with_tree(&ctx, |tree| {
     tree.snapshot_from(Some(id), Some(depth)).map(|node| node_record(&node, Some(tree)).to_string())
   })
   .ok_or_else(|| no_tree(&ctx, "node"))
+  .and_then(|found| or_null(&ctx, found))
 }
 
 /// `outline(id, props)`: the node's subtree as an outline, one line per
 /// node (see `inspect::outline`); null when `id` is no node.
-fn outline(ctx: Ctx<'_>, id: u64, props: bool) -> rquickjs::Result<Option<String>> {
+fn outline(ctx: Ctx<'_>, id: u64, props: bool) -> rquickjs::Result<Value<'_>> {
   with_tree(&ctx, |tree| tree.snapshot_from(Some(id), None).map(|node| outline_text(&node, Some(tree), props)))
     .ok_or_else(|| no_tree(&ctx, "outline"))
+    .and_then(|found| or_null(&ctx, found))
 }
 
 /// `visible(id)`: whether the node is painted where a user could see it
@@ -104,8 +107,10 @@ fn visible(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<bool> {
 
 /// `path(id)`: the ids from the root of the node's tree down to it; null
 /// when `id` is no node.
-fn path(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Option<JsArray<u64>>> {
-  with_tree(&ctx, |tree| tree.path_to(id).map(JsArray)).ok_or_else(|| no_tree(&ctx, "path"))
+fn path(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
+  with_tree(&ctx, |tree| tree.path_to(id).map(JsArray))
+    .ok_or_else(|| no_tree(&ctx, "path"))
+    .and_then(|found| or_null(&ctx, found))
 }
 
 /// `hit(x, y)`: the ids of the nodes a pointer at that window point
