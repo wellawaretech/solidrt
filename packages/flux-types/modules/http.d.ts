@@ -333,7 +333,8 @@ declare module "flux:http" {
      * by {@link keepAliveTimeoutMs} alone. A pipelined head (its bytes sent
      * while the previous request is still in flight) is not bounded by this:
      * it is bounded by {@link keepAliveTimeoutMs} once that response is
-     * sent, and with `keepAliveTimeoutMs: Infinity` only by the drain bound
+     * queued (its last bytes handed to the connection, not yet all sent),
+     * and with `keepAliveTimeoutMs: Infinity` only by the drain bound
      * of {@link Server.close}. Browsers and most clients do not pipeline
      * HTTP/1.1.
      */

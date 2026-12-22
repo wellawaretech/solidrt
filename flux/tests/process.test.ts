@@ -119,9 +119,11 @@ test("a reader typed `T | null` answers null, not undefined", async () => {
   // A child with no home directory in its environment.
   // The child compares itself: JSON would print undefined as null.
   let script = `import { homedir, ignoredAtStart } from "flux:process"
+    import { which } from "flux:subprocess"
     let ignored = ignoredAtStart("SIGINT")
-    console.log(homedir() === null, ignored === null || typeof ignored === "boolean")`
+    console.log(homedir() === null, ignored === null || typeof ignored === "boolean", which("no-such-tool-of-the-test") === null)`
   let run = command(execPath!, ["-"], { stdin: script, env: { HOME: "", USERPROFILE: "" } })
-  // homedir() is null; ignoredAtStart a boolean, or null on Windows.
-  expect((await run.output()).stdout.toString().trim()).toBe("true true")
+  // homedir() is null; ignoredAtStart a boolean, or null on Windows; which
+  // of a tool that is not there null.
+  expect((await run.output()).stdout.toString().trim()).toBe("true true true")
 })

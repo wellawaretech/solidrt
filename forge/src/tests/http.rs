@@ -516,7 +516,7 @@ async fn a_stalled_pipelined_head_is_bounded_by_the_keep_alive_bound() {
   local(async {
     // A head whose first bytes came in with the previous request, which is
     // still in flight: hyper holds them unread, so the connection is idle
-    // once the response is sent, and the keep-alive bound closes it then,
+    // once the response is queued, and the keep-alive bound closes it then,
     // gracefully and with no log line. The header bound does not see it.
     let limits = ServeLimits { headers_timeout: Some(NEVER), keep_alive_timeout: Some(SHORT_BOUND) };
     let (logger, kept) = warnings();

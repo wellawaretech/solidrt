@@ -540,7 +540,7 @@ beside the plan:
   the bound of it, with the `[flux] serve connection error` warning.
 - **Pipelined heads: the keep-alive bound, decided 2026-12-22 (option A).**
   A head whose bytes come while the previous request is still in flight is
-  bounded by `keepAliveTimeoutMs` once that response is sent (hyper holds
+  bounded by `keepAliveTimeoutMs` once that response is queued (hyper holds
   the bytes unread, so the connection counts as idle), and with
   `keepAliveTimeoutMs: Infinity` only by the drain bound of `close()`.
   Browsers and most clients do not pipeline HTTP/1.1; the docs say so. A

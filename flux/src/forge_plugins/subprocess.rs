@@ -5,7 +5,7 @@ use rquickjs::{Ctx, Exception, Function, Object, TypedArray, Value};
 use std::rc::Rc;
 
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{define_field, with_in_flight, with_standing, CopyBytes, OptArg};
+use crate::plugins::marshal::{define_field, or_null, with_in_flight, with_standing, CopyBytes, OptArg};
 use crate::plugins::value::Neutral;
 use crate::standards_plugins::body::byte_stream_readable;
 use crate::standards_plugins::streams::writable_to;
@@ -287,6 +287,12 @@ fn child_handle<'js>(
   Ok(obj)
 }
 
+/// `which(cmd)`: the absolute path of `cmd` on PATH, or `null` when it is
+/// not there (`forge::subprocess::which`).
+fn which_impl(ctx: Ctx<'_>, cmd: String) -> rquickjs::Result<Value<'_>> {
+  or_null(&ctx, subprocess::which(cmd))
+}
+
 pub struct SubprocessModule;
 
 impl ModuleDef for SubprocessModule {
@@ -299,7 +305,7 @@ impl ModuleDef for SubprocessModule {
   fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
     let command_fn = Function::new(ctx.clone(), build_command)?;
     exports.export("command", command_fn)?;
-    exports.export("which", Function::new(ctx.clone(), subprocess::which)?)?;
+    exports.export("which", Function::new(ctx.clone(), which_impl)?)?;
     Ok(())
   }
 }

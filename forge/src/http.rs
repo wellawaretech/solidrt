@@ -656,8 +656,10 @@ pub struct ServeLimits {
   /// warning. HTTP/2 frames its headers itself and is bounded by
   /// `keep_alive_timeout` alone. A head whose first bytes came while the
   /// previous request was still in flight (pipelined) is not bounded by it:
-  /// hyper holds those bytes unread until the response is sent, so the
-  /// connection counts as idle then and `keep_alive_timeout` bounds it, and
+  /// hyper holds those bytes unread, the request stops counting as in
+  /// flight once its response is queued (hyper dropped the body: its last
+  /// frame handed on, not yet all sent), so the connection counts as idle
+  /// from then and `keep_alive_timeout` bounds it, and
   /// with no keep-alive bound only a close's drain does. Browsers and most
   /// clients do not pipeline HTTP/1.1.
   pub headers_timeout: Option<Duration>,
