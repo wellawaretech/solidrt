@@ -1,10 +1,14 @@
 // `sol run` ends whole, its local dev client included: after a shutdown over
 // the control API, or a SIGTERM to its launcher, the launcher, the server,
 // the client and what they started are gone within the stop's bounds. The
-// client runs without a display (SDL's offscreen driver). It needs a staged
-// dev client (`make client`) beside the flux binary: without one the tests
-// say they did not run, unless SOLIDRT_REQUIRE_DEV_CLIENT=1 (CI's app job)
-// makes a missing client a failure.
+// client runs without a display (SDL's offscreen driver) where that driver
+// works; on Windows it has no device to render with there (its EGL device
+// enumeration is missing), so the client opens a real window, which needs a
+// desktop session: a run from a service or an ssh session has none, and the
+// client cannot start. It needs a staged dev client (`make client`) beside
+// the flux binary. Without one, or on Windows without a desktop, the tests
+// say they did not run and why, unless SOLIDRT_REQUIRE_DEV_CLIENT=1 (CI's
+// app job) makes that a failure.
 import { expect, test } from "flux:test"
 import { descendants, execPath, platform } from "flux:process"
 import { file } from "flux:fs"
@@ -25,6 +29,10 @@ import {
 /** The line a server prints once a client connected. */
 const CONNECTED = "[cli] Client connected"
 
+/** The line a server prints when its local client ended (main.ts,
+ * watchLocalClient). */
+const CLIENT_ENDED = "[cli] Local client "
+
 /** How long the client may take to start and connect after the bundle. */
 const CONNECT_MS = 20000
 
@@ -43,21 +51,45 @@ async function haveClient(): Promise<boolean> {
   return false
 }
 
-/** `sol run <fixture> --project [extra]` with the client offscreen, ready
- * once the client connected, given to `body`; the client's pid is in the
- * server's tree. Cleaned up on every outcome. */
+/** Wait for the client to connect: `true` once it did. On Windows a
+ * client that ends first had no desktop to open its window in: the test did
+ * not run, and says why (a failure when the client is required). */
+async function clientConnected(server: DevServer): Promise<boolean> {
+  let deadline = Date.now() + CONNECT_MS
+  let ended = () => server.output.find((line) => line.includes(CLIENT_ENDED))
+  while (!server.output.some((line) => line.includes(CONNECTED))) {
+    let end = ended()
+    if (end && platform === "win32" && !clientRequired()) {
+      console.log(
+        `Not run: the dev client could not start (${end}); on Windows it opens a window, which needs a desktop session`,
+      )
+      return false
+    }
+    if (end || Date.now() > deadline) await waitFor(server, CONNECTED, 0)
+    await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
+  }
+  return true
+}
+
+/** How often the test looks for the client. */
+const POLL_MS = 20
+
+/** `sol run <fixture> --project [extra]`, the client offscreen where that
+ * works, ready once the client connected, given to `body`; the client's
+ * pid is in the server's tree. Cleaned up on every outcome. */
 async function withRunServer(
   name: string,
   extra: string[],
   body: (server: DevServer) => Promise<void>,
 ) {
   let { project, entry } = await fixture()
+  let env: Record<string, string> = platform === "win32" ? {} : { SDL_VIDEODRIVER: "offscreen" }
   let server = await startServer(name, ["run", entry, "--project", ...extra], BUNDLED, {
     cwd: project,
-    env: { SDL_VIDEODRIVER: "offscreen" },
+    env,
   })
   try {
-    await waitFor(server, CONNECTED, CONNECT_MS)
+    if (!(await clientConnected(server))) return
     let names = descendants(server.launcher.pid!).map((d) => d.name)
     expect(names.some((n) => n.startsWith("solidrt-go"))).toBe(true)
     await body(server)
