@@ -79,6 +79,11 @@ These tools have no default. Write a rule to use them:
 Read the frame table as JSON, and give it to `namedFrames`:
 
 ```tsx
+import { decodeImage } from "@solidrt/core"
+import { createAtlas, namedFrames } from "@solidrt/2d"
+import { file } from "flux:fs"
+
+let atlas = createAtlas(decodeImage(await file("assets/sprites/hero.png").bytes()))
 let frames = namedFrames(atlas, await file("assets/sprites/hero.xml").json())
 ```
 
