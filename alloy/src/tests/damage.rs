@@ -890,3 +890,61 @@ fn child_moved_under_an_unmoved_recording_damages_the_child_not_the_holder() {
   assert!(d.contains_rect(&Rect::new(Point::new(0.0, 0.0), Size::new(CHILD_X + CHILD.width, CHILD.height))), "{d:?}");
   assert!(d.size.width < 300.0 && d.size.height < 200.0, "not the holder: {d:?}");
 }
+
+// --- the anchor of a detached texture ------------------------------------
+//
+// root(1, 400x300) > holder(2, 200x100) > d-texture(3, 200x100) showing
+// TEX (100x50, 2x2 window pixels a texel) with its center on (200, 100):
+// the box is (100, 50)..(300, 150).
+fn anchored_texture() -> (RenderTree, PlatformContext, crate::Context) {
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.create_node(2, attached());
+  let mut texture = Texture::default();
+  texture.set_src(Some(TEX));
+  texture.set_x(Some(200.0));
+  texture.set_y(Some(100.0));
+  texture.set_w(Some(200.0));
+  texture.set_h(Some(100.0));
+  texture.set_anchor_x(Some(0.5));
+  texture.set_anchor_y(Some(0.5));
+  tree.create_node(3, texture.no_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  tree.insert_node(2, 3, None).expect("insert");
+  tree.root = Some(1);
+  size(&mut tree, 1, 400.0, 300.0);
+  size(&mut tree, 2, 200.0, 100.0);
+  let root = tree.node_mut(1).style_mut().expect("root");
+  root.align_items = AlignItems::FLEX_START;
+  let platform = PlatformContext::new(Vec::new());
+  let alloy = headless();
+  alloy.textures.insert(
+    TEX,
+    TextureEntry::volume(TextureShape::D2Array, 100, 50, 1, SamplerState::default(), TextureFormat::Rgba8),
+  );
+  platform.set_window_size(WINDOW.width, WINDOW.height);
+  assert_eq!(paint(&mut tree, &platform, &alloy), FrameDamage::Full);
+  (tree, platform, alloy)
+}
+
+#[test]
+fn content_rect_of_an_anchored_texture_lands_on_its_anchored_box() {
+  let (mut tree, _platform, _alloy) = anchored_texture();
+  // content_rect_maps_through_the_fill's 17..33, moved by the box origin.
+  assert_eq!(content_damage(&mut tree, &inside(10, 10, 5, 5)), FrameDamage::Rect(rect(117.0, 67.0, 16.0, 16.0)));
+}
+
+#[test]
+fn an_anchor_write_is_paint_damage_over_both_boxes() {
+  let (mut tree, platform, alloy) = anchored_texture();
+  let mut damage = Damage::None;
+  texture_of(&mut tree, |t| {
+    damage = t.set_anchor_x(Some(0.0));
+    t.set_anchor_y(Some(0.0))
+  });
+  assert_eq!(damage, Damage::Paint);
+  // The box moves from (100, 50) to (200, 100): the frame repaints both.
+  let frame = paint(&mut tree, &platform, &alloy);
+  assert!(covers(frame, rect(100.0, 50.0, 200.0, 100.0), WINDOW), "{frame:?}");
+  assert!(covers(frame, rect(200.0, 100.0, 200.0, 100.0), WINDOW), "{frame:?}");
+}

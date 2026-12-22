@@ -27,8 +27,8 @@ at the real scale; runs are for thousands, for in-layer draw order, and
 for a zoom animation that would re-rasterize every label per frame.
 
 Layout is `layoutText` (text-layout.ts, pure): `\n` breaks, `maxWidth`
-wraps with core's greedy rule, `align` per line, `anchor`
-(start/middle/end, as d-text) and `anchorY` (top/middle/baseline/bottom)
+wraps with core's greedy rule, `align` per line, `anchorX`
+(start/middle/end, as d-text's) and `anchorY` (top/middle/baseline/bottom)
 place the run's point, `lineHeight` as named; `letterSpacing` is shaped
 into the units by the engine. The run reports `width`, `height`, `ascent`
 and `lines`. A run's `fontSize` defaults to the face's; glyphs scale their
@@ -63,6 +63,7 @@ missing glyph instead. An unknown `fontFamily` throws.
 - A run is node-layer only (it is a group); `addText` on a layer that
   does not declare `font.atlas` throws. Dispose runs before the font
   (`font.dispose`, or the owner's cleanup).
-- The style record is 16 floats and the raw record 20: a raw record
-  writer (`records(layer)`) that assumed 16 is off by the outline field
-  per sprite.
+- The node layer's sprite record is 20 floats (`SPRITE_FLOATS`, the
+  outline and the composed box among them) and the raw record 20
+  (`INSTANCE_FLOATS`): a raw record writer (`records(layer)`) that
+  assumed 16 is off by those fields per sprite.

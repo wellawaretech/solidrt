@@ -37,7 +37,11 @@ mark and when to flush. The node layer speaks the same two verbs over
 its SPRITE records: `records(spriteLayer)` is the sprite mirror
 (`SPRITE_FLOATS` floats per slot: `[u0, v0, u1, v1, tint rgba,
 renderOrder, minScreenPx, maxScreenPx, atlas, outline rgb,
-outlineWidth]`, slot-indexed, poses stay the core's) and
+outlineWidth, box]`, slot-indexed, poses stay the core's; the box is the
+anchor, the frame's trim and the flips composed, zeros for a centered,
+untrimmed sprite, which the sprite verbs own - a raw writer that changes
+a frame's anchor or trim, or flips an off-center or trimmed sprite, goes
+through setSprite) and
 `updateRecords(spriteLayer, { first?, count? })` publishes the slot
 range, so a bulk restyle (a palette cycle over thousands of sprites) is
 one loop and one range write instead of a setSprite each - the 3d
@@ -53,7 +57,10 @@ usually the dominant cost, e.g. a 24k-particle sim measured ~25ms with
 a near-free publish) - the axis is
 WHERE MOTION IS COMPUTED, not retained-vs-dynamic. The sprite functions
 (addSprite/setSprite/getSprite/destroy) work on both layer kinds;
-record sprites have `node: null` and no groups. `tests/records.test.tsx`
+record sprites have `node: null`, no groups, no anchor and no trim: a
+record is placed by its center, so `anchorX`/`anchorY` and a trimmed
+frame (Frame.trim, from a packer's map) throw at the write, naming the
+node layer. `tests/records.test.tsx`
 pins the range, the dial, growth and the ordered publish on painted
 frames.
 

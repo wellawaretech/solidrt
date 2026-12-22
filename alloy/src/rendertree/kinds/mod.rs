@@ -1,5 +1,6 @@
 // mod audio;
 pub(crate) mod dash;
+mod detached;
 mod filter;
 pub(crate) mod line;
 mod oval;
@@ -13,6 +14,7 @@ mod view;
 mod window;
 
 // pub use audio::AudioNode;
+pub use detached::DetachedBox;
 #[cfg(test)]
 pub(crate) use filter::matrix_for_tests;
 pub use filter::FilterState;

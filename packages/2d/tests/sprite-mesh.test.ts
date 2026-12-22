@@ -215,7 +215,7 @@ test("the slicers fill the mesh over a mesh atlas, and writeMesh writes it or ze
   if (left!.mesh === undefined) fail("grid: the covered cell has no mesh")
   if (right!.mesh !== undefined) fail("grid: the empty cell has a mesh")
   if (grid(plain, 2, 1)[0]!.mesh !== undefined) fail("grid: a plain atlas's frame has a mesh")
-  if (namedFrames(meshed, { a: [2, 2, 10, 10] }).a.mesh === undefined) fail("namedFrames: no mesh")
+  if (namedFrames(meshed, { a: { x: 2, y: 2, w: 10, h: 10 } }).a.mesh === undefined) fail("namedFrames: no mesh")
   if (fullFrame(meshed).mesh === undefined) fail("fullFrame: no mesh")
   let record = new Float32Array(MESH_FLOATS + 2).fill(9)
   writeMesh(record, 1, left!)

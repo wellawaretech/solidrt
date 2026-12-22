@@ -450,7 +450,7 @@ fn a_recording_with_a_floored_stroke_re_records_for_a_static_scale_write() {
 fn a_recording_without_a_floored_stroke_does_not_re_record_for_scale() {
   let mut filled = zoomer_with(Rectangle::default().with_layout());
   assert_eq!(records_after_a_zoom(&mut filled), (1, 0));
-  let own = Rectangle { w: Some(30.0), ..stroked() };
+  let own = Rectangle { geometry: DetachedBox { w: Some(30.0), ..DetachedBox::default() }, ..stroked() };
   let mut detached = zoomer_with(own.no_layout());
   assert_eq!(records_after_a_zoom(&mut detached), (1, 0));
 }

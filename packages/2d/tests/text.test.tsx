@@ -126,7 +126,7 @@ test("a run's pose is its group's, and a run anchors, spaces and wraps as laid o
     let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "text-pose" })
     let layer = createSpriteLayer([font.atlas], { capacity: 32, label: "text-pose" })
     let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-pose" })
-    let run = addText(layer, { font, text: "a b", x: SIZE / 2, y: SIZE / 2, anchor: "middle", anchorY: "middle" })
+    let run = addText(layer, { font, text: "a b", x: SIZE / 2, y: SIZE / 2, anchorX: "middle", anchorY: "middle" })
     return { layer, view, run, font, texture: view.texture }
   })
   await app.settle()
@@ -138,7 +138,7 @@ test("a run's pose is its group's, and a run anchors, spaces and wraps as laid o
   expect(inkIn(view.texture, 0, 0, 16, 16)).toBe(0)
   // Moving the run moves its group; the sprites keep their local places.
   let local = run.sprites.map(s => [s._x, s._y])
-  setText(run, { x: 16, y: 16, anchor: "start", anchorY: "top" })
+  setText(run, { x: 16, y: 16, anchorX: "start", anchorY: "top" })
   expect(run.group._x).toBe(16)
   expect(run.sprites.map(s => [s._x, s._y])).not.toEqual(local)
   await app.frame()

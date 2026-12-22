@@ -63,9 +63,10 @@ import type { TextRun } from "./text.ts"
 import type { Atlas } from "./atlas.ts"
 import type { CameraState, CameraUpdate } from "./camera.ts"
 import type { Frame } from "./frames.ts"
-import { fullFrame, isFrame, writeFrame, writeMesh } from "./frames.ts"
+import { FRAME_ANCHORED, FRAME_TRIMMED, frameShape, fullFrame, NOT_A_FRAME, PLAIN_FRAME } from "./frames.ts"
+import { writeBox, writeFrame, writeMesh } from "./frames.ts"
 import type { RecordLayer } from "./records.ts"
-import { floorReach, pointInSprite } from "./pick.ts"
+import { floorReach, pointInPlacedBox } from "./pick.ts"
 import { atlasBindings, MESH_ATTRIBUTES, POSE_ATTRIBUTES, SPRITE_ATTRIBUTES } from "./glsl.ts"
 import { materialSamplers, unlit } from "./material.ts"
 import type { Material } from "./material.ts"
@@ -82,9 +83,12 @@ export const POSE_FLOATS = 5
 const POSE_Y_FIELD = 1
 /** Floats per sprite record (the node layer's slot 1, SPRITE_ATTRIBUTES):
  * [u0, v0, u1, v1, tintR, tintG, tintB, tintA, renderOrder, minScreenPx,
- * maxScreenPx, atlas, outlineR, outlineG, outlineB, outlineWidth]; a hull
- * layer's carries MESH_FLOATS more, the frame's mesh, after these. */
-export const SPRITE_FLOATS = 16
+ * maxScreenPx, atlas, outlineR, outlineG, outlineB, outlineWidth, box
+ * left, top, right, bottom]; a hull layer's carries MESH_FLOATS more, the
+ * frame's mesh, after these. The box is the anchor, the frame's trim and
+ * the flips composed (writeBox in frames.ts), zeros for a centered,
+ * untrimmed sprite. */
+export const SPRITE_FLOATS = 20
 
 // Float offset of renderOrder in a sprite record - what `orderBy: "renderOrder"`
 // keys on.
@@ -99,6 +103,9 @@ const SPRITE_OUTLINE_FIELD = 12
 // Float offset of the atlas sampler index (the frame's texture's position
 // in the layer's atlas list).
 const SPRITE_ATLAS_FIELD = 11
+// Float offset of the composed box (iBox): the drawn quad about the pose
+// position.
+const SPRITE_BOX_FIELD = 16
 
 const RESOLVED = Promise.resolve()
 
@@ -113,6 +120,14 @@ const TRANSFORM = new Float64Array(10)
 // larger than any volume's reach, so the end faces never take part.
 const SPRITE_DEPTH = 1e4
 const COLUMN_BOUNDS = new Float32Array([-0.5, -0.5, -SPRITE_DEPTH, 0.5, 0.5, SPRITE_DEPTH])
+// The bit a node layer write adds to its frame's frameShape when it
+// carries an own anchor key (anchorX or anchorY, a number or null): above
+// frameShape's FRAME_ANCHORED and FRAME_TRIMMED, so one number tells
+// writeSprite whether the box can move.
+const OWN_ANCHOR = 4
+// An anchored sprite's index box, refilled per write: its untrimmed box
+// about the anchor, [left, top] to [left + 1, top + 1], as a column.
+const PLACED_BOUNDS = new Float32Array([0, 0, -SPRITE_DEPTH, 1, 1, SPRITE_DEPTH])
 const RAY_ORIGIN = new Float64Array(3)
 const RAY_DIR = new Float64Array(3)
 // Volume scratch: a "capsule" is a, b, radius (7 floats), a "box" is
@@ -269,6 +284,26 @@ export type Sprite = {
    * The cheap way to read flip state. */
   readonly _flipX: boolean
   readonly _flipY: boolean
+  /** The sprite's own anchor (node layer; always null on a record
+   * layer's sprites): null follows the frame's. Writes go through
+   * setSprite. */
+  readonly _anchorX: number | null
+  readonly _anchorY: number | null
+  /** The anchor of the frame the sprite shows (node layer), undefined
+   * for a frame without one: what a null own anchor follows. */
+  readonly _frameAnchorX: number | undefined
+  readonly _frameAnchorY: number | undefined
+  /** The trim of the frame the sprite shows (node layer), undefined for
+   * an untrimmed frame: what the composed box crops to. The handle's own
+   * copy, compared by value at each write, so a frame whose trim object
+   * changed in place draws the change. */
+  readonly _trim: Frame["trim"]
+  /** Whether the sprite's composed box is not the default one (node
+   * layer; always false on a record layer's sprites): an own anchor, a
+   * frame anchor or a trim. A write of a frame
+   * with none of them (frameShape's PLAIN_FRAME) to a sprite without it
+   * leaves the box as it is, with this one read. */
+  readonly _placedBox: boolean
   /** Visibility mirror (node layer; always true on a record layer's
    * sprites). The cheap read; writes go through setSprite. */
   readonly _visible: boolean
@@ -311,23 +346,37 @@ export type TransitionEndEvent = {
 
 /** Sprite fields, all optional at every call site: absent keys keep values. */
 export type SpriteOptions = {
-  /** Center position in layer pixels (in the parent group's frame when the
-   * sprite is grouped). */
+  /** Position of the sprite's anchor point (the center unless the sprite
+   * or its frame names another) in layer pixels (in the parent group's
+   * frame when the sprite is grouped). */
   x?: number
   y?: number
-  /** Drawn size in layer pixels. */
+  /** Size of the sprite's untrimmed box in layer pixels: the picture as
+   * drawn, a trimmed frame's crop drawn inside it where the packer cut
+   * it. Picking, the queries and culling use this box. */
   w?: number
   h?: number
   /** Atlas frame (a texture plus normalized UVs, from grid/namedFrames/
    * fullFrame); default the whole first atlas of the layer. Its texture
-   * must be one of the layer's `atlases`, else the write throws. */
+   * must be one of the layer's `atlases`, else the write throws. Its
+   * anchor (Frame.anchorX/anchorY) is the sprite's unless the sprite has
+   * its own, and its trim draws the crop where it sits in the box. */
   frame?: Frame
-  /** Mirror the frame horizontally / vertically about the sprite's center.
-   * A UV-side mirror: w/h stay the drawn size, a scale transition never
-   * sees it, picking is unchanged. Default false. */
+  /** Mirror the frame horizontally / vertically about the sprite's
+   * anchor. A UV-side mirror with the drawn box mirrored about the anchor:
+   * w/h stay the box's size and a scale transition never sees it; picking
+   * follows the box (unchanged for a centered sprite). Default false. */
   flipX?: boolean
   flipY?: boolean
-  /** Rotation about the center, radians, clockwise (y-down space). */
+  /** Which point of the sprite's box sits on x/y and turns under
+   * `rotation`: a fraction of the box from its left and top edge (any
+   * finite number, a point outside the box included). null (the default)
+   * takes the frame's anchor, else the center (0.5). The screen-size
+   * clamp scales about it; flipX/flipY mirror about it. Node layer only:
+   * setting it on a record layer throws. */
+  anchorX?: number | null
+  anchorY?: number | null
+  /** Rotation about the anchor, radians, clockwise (y-down space). */
   rotation?: number
   /** RGBA multiplier 0..1 each; default opaque white (the texture as-is). */
   tint?: [number, number, number, number]
@@ -349,7 +398,9 @@ export type SpriteOptions = {
    * at most this big on its smaller axis however far the camera zooms in
    * - a label marker that must not balloon. Equal to `minScreenPx` it is
    * a constant screen size, Three's `sizeAttenuation: false`, and `w`/`h`
-   * then carry the aspect alone. Never below a floor that is on.
+   * then carry the aspect alone. Never below a floor that is on. The box
+   * shrinks toward the anchor, so for an anchor outside the box the
+   * queries and culling use the hull of the box and the anchor point.
    */
   maxScreenPx?: number
   /**
@@ -1007,6 +1058,55 @@ function writeTransform(sprite: Sprite): void {
   spatial.writeTransform(sprite.node!, TRANSFORM)
 }
 
+/** A sprite's anchor on one axis: its own, else its frame's, else the
+ * center. */
+function anchorOf(own: number | null, frame: number | undefined): number {
+  return own ?? frame ?? 0.5
+}
+
+/** The near edge (left or top) of a sprite's untrimmed box about its
+ * anchor on one axis, box units: the box mirrors about the anchor under a
+ * flip. */
+function boxEdge(anchor: number, flip: boolean): number {
+  return flip ? anchor - 1 : -anchor
+}
+
+/** A clamped sprite's floor reach from its anchor, view pixels
+ * (floorReach over its box about the anchor). */
+function reachOf(sprite: Sprite, minScreenPx: number): number {
+  let left = boxEdge(anchorOf(sprite._anchorX, sprite._frameAnchorX), sprite._flipX)
+  let top = boxEdge(anchorOf(sprite._anchorY, sprite._frameAnchorY), sprite._flipY)
+  return floorReach(sprite._w, sprite._h, minScreenPx, left, top)
+}
+
+/** Validate a node layer sprite's own anchor (throws - the dev
+ * validation policy): a finite number or null on each axis. The record
+ * layer refuses the keys outright (records.ts). */
+function checkAnchor(verb: string, ownX: number | null | undefined, ownY: number | null | undefined): void {
+  // Number.isFinite is false for a non-number as well.
+  if (ownX != null && !Number.isFinite(ownX)) throw new Error(`${verb}: anchorX must be a finite number or null, got ${ownX}`)
+  if (ownY != null && !Number.isFinite(ownY)) throw new Error(`${verb}: anchorY must be a finite number or null, got ${ownY}`)
+}
+
+/** Point a sprite node's index box at its untrimmed box about the anchor
+ * (`left`/`top` its near edges, box units): the column picking, the
+ * queries and view culling read. Under a ceiling (`capped`, maxScreenPx
+ * on) the drawn quad shrinks toward the anchor, so the index box is the
+ * hull of the box and the anchor point: the same box for an anchor inside
+ * the box, a larger one for an anchor outside it. */
+function setBoxBounds(node: NodeId, left: number, top: number, capped: boolean): void {
+  if (left === -0.5 && top === -0.5) {
+    spatial.setBounds(node, COLUMN_BOUNDS)
+    return
+  }
+  // The anchor is the origin of these box units.
+  PLACED_BOUNDS[0] = capped ? Math.min(left, 0) : left
+  PLACED_BOUNDS[1] = capped ? Math.min(top, 0) : top
+  PLACED_BOUNDS[3] = capped ? Math.max(left + 1, 0) : left + 1
+  PLACED_BOUNDS[4] = capped ? Math.max(top + 1, 0) : top + 1
+  spatial.setBounds(node, PLACED_BOUNDS)
+}
+
 /**
  * Create a sprite layer over its atlases: the list of sheets (createAtlas
  * records, or `{ texture, width, height }` literals) every frame written
@@ -1169,32 +1269,94 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     gpuCapacity = next
   }
 
-  // A frame's atlas index, or a throw: run before ANY field of a write
-  // lands (pose included), so a frame from an undeclared sheet leaves the
-  // sprite as it was.
-  let frameAtlas = (verb: string, opts: SpriteOptions): number => {
-    if (opts.frame === undefined) return -1
-    if (!isFrame(opts.frame)) throw new Error(`${verb}: not a frame, got ${JSON.stringify(opts.frame)}`)
-    return frameIndex(verb, atlasIndex, opts.frame)
+  // The index box from the handle's anchor, flips and ceiling (the box
+  // block below and a ceiling turning on or off).
+  let placeBounds = (sprite: SpriteState) => {
+    let left = boxEdge(anchorOf(sprite._anchorX, sprite._frameAnchorX), sprite._flipX)
+    let top = boxEdge(anchorOf(sprite._anchorY, sprite._frameAnchorY), sprite._flipY)
+    setBoxBounds(sprite.node!, left, top, spriteData[sprite._slot * stride + SPRITE_MAX_PX_FIELD]! > 0)
   }
 
-  let writeSprite = (sprite: SpriteState, opts: SpriteOptions, atlas: number) => {
+  // `shape`: the written frame's frameShape (PLAIN_FRAME without a
+  // frame), checked by the caller, with OWN_ANCHOR set when the write
+  // carries an own anchor key (checked by the caller too). A sprite's
+  // first write (addSprite) finds the box zeroed and the index box the
+  // centered column, the default box's state.
+  let writeSprite = (sprite: SpriteState, opts: SpriteOptions, atlas: number, shape: number) => {
     let at = sprite._slot * stride
     let changed = false
+    // Whether the index box moves: set below by a moved anchor, a flip of
+    // an off-center one, or a ceiling coming on or off.
+    let bounds = false
     let flipX = opts.flipX !== undefined && opts.flipX !== sprite._flipX
     let flipY = opts.flipY !== undefined && opts.flipY !== sprite._flipY
     if (flipX) sprite._flipX = !sprite._flipX
     if (flipY) sprite._flipY = !sprite._flipY
-    if (opts.frame !== undefined) {
-      let f = opts.frame
-      writeFrame(spriteData, at, f.u0, f.v0, f.u1, f.v1, sprite._flipX, sprite._flipY)
+    let frame = opts.frame
+    if (frame !== undefined) {
+      writeFrame(spriteData, at, frame.u0, frame.v0, frame.u1, frame.v1, sprite._flipX, sprite._flipY)
       spriteData[at + SPRITE_ATLAS_FIELD] = atlas
-      if (hull) writeMesh(spriteData, at + SPRITE_FLOATS, f)
+      if (hull) writeMesh(spriteData, at + SPRITE_FLOATS, frame)
       changed = true
     } else if (flipX || flipY) {
       // No new frame: toggle the changed axes on the stored UVs.
       writeFrame(spriteData, at, spriteData[at]!, spriteData[at + 1]!, spriteData[at + 2]!, spriteData[at + 3]!, flipX, flipY)
       changed = true
+    }
+    // The box: the anchor, the trim and the flips composed. The
+    // flipbook path (a plain frame per write on a sprite with the default
+    // box) leaves at the first test, with one read of the handle: a
+    // centered, untrimmed box is zeros under any flip. The anchor rule
+    // (own ?? frame ?? center, anchorOf) and the edge rule (boxEdge) are
+    // spelled inline.
+    if ((sprite._placedBox || shape !== PLAIN_FRAME) && (frame !== undefined || shape !== PLAIN_FRAME || flipX || flipY)) {
+      // What the write brings: a new frame its own anchor and trim, read
+      // again only from a frame that has them, and its own anchor keys.
+      let placed = frame !== undefined && (shape & (FRAME_ANCHORED | FRAME_TRIMMED)) !== 0
+      let frameAx = frame === undefined ? sprite._frameAnchorX : placed ? frame.anchorX : undefined
+      let frameAy = frame === undefined ? sprite._frameAnchorY : placed ? frame.anchorY : undefined
+      let trim = frame === undefined ? sprite._trim : placed ? frame.trim : undefined
+      let ownX = (shape & OWN_ANCHOR) === 0 ? undefined : opts.anchorX
+      let ownY = (shape & OWN_ANCHOR) === 0 ? undefined : opts.anchorY
+      // The trim by value against the handle's own copy.
+      let kept = sprite._trim
+      let sameTrim =
+        trim === kept ||
+        (trim !== undefined &&
+          kept !== undefined &&
+          trim.x0 === kept.x0 &&
+          trim.y0 === kept.y0 &&
+          trim.x1 === kept.x1 &&
+          trim.y1 === kept.y1)
+      let anchorMoves = ownX !== undefined || ownY !== undefined || frameAx !== sprite._frameAnchorX || frameAy !== sprite._frameAnchorY
+      if (flipX || flipY || anchorMoves || !sameTrim) {
+        // The box as it stood: the anchor and the flips it was composed
+        // with (the flips above already toggled the handle's).
+        let oldFlipX = sprite._flipX !== flipX
+        let oldFlipY = sprite._flipY !== flipY
+        let oldAx = sprite._anchorX ?? sprite._frameAnchorX ?? 0.5
+        let oldAy = sprite._anchorY ?? sprite._frameAnchorY ?? 0.5
+        sprite._frameAnchorX = frameAx
+        sprite._frameAnchorY = frameAy
+        if (!sameTrim) {
+          if (trim === undefined) sprite._trim = undefined
+          else if (kept === undefined) sprite._trim = { x0: trim.x0, y0: trim.y0, x1: trim.x1, y1: trim.y1 }
+          else (kept.x0 = trim.x0), (kept.y0 = trim.y0), (kept.x1 = trim.x1), (kept.y1 = trim.y1)
+        }
+        if (ownX !== undefined) sprite._anchorX = ownX
+        if (ownY !== undefined) sprite._anchorY = ownY
+        sprite._placedBox =
+          sprite._anchorX !== null || sprite._anchorY !== null || frameAx !== undefined || frameAy !== undefined || trim !== undefined
+        let ax = sprite._anchorX ?? frameAx ?? 0.5
+        let ay = sprite._anchorY ?? frameAy ?? 0.5
+        writeBox(spriteData, at + SPRITE_BOX_FIELD, ax, ay, sprite._trim, sprite._flipX, sprite._flipY)
+        changed = true
+        // The index box follows the untrimmed box about the anchor: only
+        // a moved anchor or a flip of an off-center one moves it.
+        let left = sprite._flipX ? ax - 1 : -ax
+        let top = sprite._flipY ? ay - 1 : -ay
+        if (left !== (oldFlipX ? oldAx - 1 : -oldAx) || top !== (oldFlipY ? oldAy - 1 : -oldAy)) bounds = true
+      }
     }
     if (opts.tint !== undefined) {
       spriteData[at + 4] = opts.tint[0]
@@ -1212,16 +1374,20 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       changed = true
     }
     if (opts.maxScreenPx !== undefined) {
+      // A ceiling coming on or off grows or shrinks the index box of an
+      // anchor outside the box (setBoxBounds).
+      if (opts.maxScreenPx > 0 !== (spriteData[at + SPRITE_MAX_PX_FIELD]! > 0)) bounds = true
       spriteData[at + SPRITE_MAX_PX_FIELD] = opts.maxScreenPx
       changed = true
     }
     if (changed) sprites.mark(sprite._slot, sprite._slot + 1)
+    if (bounds) placeBounds(sprite)
     let min = spriteData[at + SPRITE_MIN_PX_FIELD]!
     let wasClamped = clamped.has(sprite)
     let r = 0
     if (min > 0 || spriteData[at + SPRITE_MAX_PX_FIELD]! > 0) {
       clamped.add(sprite)
-      r = floorReach(sprite._w, sprite._h, min)
+      r = reachOf(sprite, min)
       if (r >= reach) reach = r
       else reachDirty = true
     } else {
@@ -1312,7 +1478,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         // the vertex stage draws.
         if (reachDirty) {
           reach = 0
-          for (let s of clamped) reach = Math.max(reach, floorReach(s._w, s._h, spriteData[s._slot * stride + SPRITE_MIN_PX_FIELD]!))
+          for (let s of clamped) reach = Math.max(reach, reachOf(s, spriteData[s._slot * stride + SPRITE_MIN_PX_FIELD]!))
           reachDirty = false
         }
         let candidates = new Set<NodeId>()
@@ -1330,7 +1496,9 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
           let h = Math.hypot(WORLD[4]!, WORLD[5]!)
           let at = sprite._slot * stride
           let scale = screenSizeScale(w, h, zoom, spriteData[at + SPRITE_MIN_PX_FIELD]!, spriteData[at + SPRITE_MAX_PX_FIELD]!)
-          if (pointInSprite(x, y, WORLD[12]!, WORLD[13]!, w * scale, h * scale, Math.atan2(WORLD[1]!, WORLD[0]!))) out.push(sprite)
+          let left = boxEdge(anchorOf(sprite._anchorX, sprite._frameAnchorX), sprite._flipX)
+          let top = boxEdge(anchorOf(sprite._anchorY, sprite._frameAnchorY), sprite._flipY)
+          if (pointInPlacedBox(x, y, WORLD, left, top, scale)) out.push(sprite)
         }
       }
       // Topmost first: higher slot = drawn later = on top, and under
@@ -1471,7 +1639,14 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         minScreenPx: opts?.minScreenPx ?? 0,
         maxScreenPx: opts?.maxScreenPx ?? 0,
       }
-      let atlas = frameAtlas("addSprite", fields)
+      checkAnchor("addSprite", fields.anchorX, fields.anchorY)
+      // The frame's check runs before a slot or node is taken (frameIndex
+      // throws for a frame from an undeclared sheet); its shape goes to
+      // writeSprite.
+      let shape = frameShape(fields.frame)
+      if (shape === NOT_A_FRAME) throw new Error(`addSprite: not a frame, got ${JSON.stringify(fields.frame)}`)
+      if (fields.anchorX !== undefined || fields.anchorY !== undefined) shape |= OWN_ANCHOR
+      let atlas = frameIndex("addSprite", atlasIndex, fields.frame!)
       if (opts?.parent && opts.parent.layer !== layer) throw new Error("addSprite: parent group belongs to another layer")
       let slot = freeSlots.pop() ?? highWater++
       if (slot >= gpuCapacity) grow(gpuCapacity * 2)
@@ -1486,6 +1661,12 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         _rot: opts?.rotation ?? 0,
         _flipX: false,
         _flipY: false,
+        _anchorX: null,
+        _anchorY: null,
+        _frameAnchorX: undefined,
+        _frameAnchorY: undefined,
+        _trim: undefined,
+        _placedBox: false,
         _visible: opts?.visible ?? true,
         _parent: opts?.parent ?? null,
         _transition: null,
@@ -1502,7 +1683,10 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       spatial.setBounds(node, COLUMN_BOUNDS)
       spatial.bindPoseRecord(node, pose, slot)
       byNode.set(node, sprite)
-      writeSprite(sprite, fields, atlas)
+      // The default box's state (a recycled slot holds the previous
+      // occupant's box); the first write moves it as for any write.
+      spriteData.fill(0, slot * stride + SPRITE_BOX_FIELD, slot * stride + SPRITE_BOX_FIELD + 4)
+      writeSprite(sprite, fields, atlas, shape)
       // No outline until a text run sets one: a recycled slot would
       // otherwise leak the previous occupant's. The material's sprites
       // slots start over for the same reason.
@@ -1524,7 +1708,23 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     },
     _write(sprite, opts) {
       checkClamp("setSprite", sprite, opts)
-      let atlas = frameAtlas("setSprite", opts)
+      // The frame's check, before ANY field lands (pose included), so a
+      // bad frame (or one from an undeclared sheet, frameIndex) leaves the
+      // sprite as it was. Inline: the flipbook path runs it per sprite.
+      let frame = opts.frame
+      let shape = PLAIN_FRAME
+      let atlas = -1
+      if (frame !== undefined) {
+        shape = frameShape(frame)
+        if (shape === NOT_A_FRAME) throw new Error(`setSprite: not a frame, got ${JSON.stringify(frame)}`)
+        atlas = frameIndex("setSprite", atlasIndex, frame)
+      }
+      let ownX = opts.anchorX
+      let ownY = opts.anchorY
+      if (ownX !== undefined || ownY !== undefined) {
+        checkAnchor("setSprite", ownX, ownY)
+        shape |= OWN_ANCHOR
+      }
       let moved = false
       if (opts.x !== undefined && opts.x !== sprite._x) (sprite._x = opts.x), (moved = true)
       if (opts.y !== undefined && opts.y !== sprite._y) (sprite._y = opts.y), (moved = true)
@@ -1538,29 +1738,39 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         moved = true
       }
       if (
-        opts.frame !== undefined ||
+        frame !== undefined ||
         opts.tint !== undefined ||
         opts.flipX !== undefined ||
         opts.flipY !== undefined ||
         opts.renderOrder !== undefined ||
         opts.minScreenPx !== undefined ||
         opts.maxScreenPx !== undefined ||
+        shape !== PLAIN_FRAME ||
         (moved && clamped.has(sprite))
       ) {
-        writeSprite(sprite, opts, atlas)
+        writeSprite(sprite, opts, atlas, shape)
       }
       if (moved || sprites.dirty) layer._schedule()
     },
     _read(sprite) {
       let at = sprite._slot * stride
+      // The frame as it was written: its anchor and a fresh copy of its
+      // trim from the handle.
+      let frame = readFrame(spriteData, at, sprite, atlases[spriteData[at + SPRITE_ATLAS_FIELD]!]!.texture, hull ? at + SPRITE_FLOATS : -1)
+      if (sprite._frameAnchorX !== undefined) frame.anchorX = sprite._frameAnchorX
+      if (sprite._frameAnchorY !== undefined) frame.anchorY = sprite._frameAnchorY
+      let trim = sprite._trim
+      if (trim !== undefined) frame.trim = { x0: trim.x0, y0: trim.y0, x1: trim.x1, y1: trim.y1 }
       return {
         x: sprite._x,
         y: sprite._y,
         w: sprite._w,
         h: sprite._h,
-        frame: readFrame(spriteData, at, sprite, atlases[spriteData[at + SPRITE_ATLAS_FIELD]!]!.texture, hull ? at + SPRITE_FLOATS : -1),
+        frame,
         flipX: sprite._flipX,
         flipY: sprite._flipY,
+        anchorX: sprite._anchorX,
+        anchorY: sprite._anchorY,
         rotation: sprite._rot,
         tint: [spriteData[at + 4]!, spriteData[at + 5]!, spriteData[at + 6]!, spriteData[at + 7]!],
         minScreenPx: spriteData[at + SPRITE_MIN_PX_FIELD]!,

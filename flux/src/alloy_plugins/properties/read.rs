@@ -11,8 +11,8 @@
 
 use alloy::renderer::{BlendMode, Color, DrawStyle, FillType, StrokeCap, StrokeJoin};
 use alloy::rendertree::{
-  BoundaryMode, Element, ElementKind, FontStyle, FontWeight, Gradient, Line, OriginCoord, PaintState, TextAlignment,
-  TextAnchor, TextureFit, View, DEFAULT_STROKE_WIDTH,
+  BoundaryMode, DetachedBox, Element, ElementKind, FontStyle, FontWeight, Gradient, Line, OriginCoord, PaintState,
+  TextAlignment, TextAnchor, TextureFit, View, DEFAULT_STROKE_WIDTH,
 };
 
 /// A read-back property value, kept engine- and serializer-free: the caller
@@ -36,6 +36,15 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       o.push((name, ReadValue::Num(v as f64)));
     }
   };
+  // The detached box of the four box kinds: x/y/w/h and the anchor.
+  let geometry = |o: &mut Vec<(&'static str, ReadValue)>, g: &DetachedBox| {
+    num(o, "x", g.x);
+    num(o, "y", g.y);
+    num(o, "w", g.w);
+    num(o, "h", g.h);
+    num(o, "anchorX", g.anchor_x);
+    num(o, "anchorY", g.anchor_y);
+  };
   match &element.kind {
     ElementKind::Window(win) => {
       if win.title != "SolidRT" {
@@ -55,19 +64,13 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
     }
     ElementKind::View(view) => read_view(view, &mut out),
     ElementKind::Rectangle(rect) => {
-      num(&mut out, "x", rect.x);
-      num(&mut out, "y", rect.y);
-      num(&mut out, "w", rect.w);
-      num(&mut out, "h", rect.h);
+      geometry(&mut out, &rect.geometry);
       if let Some(r) = rect.radius {
         out.push(("radius", ReadValue::Nums(r.iter().map(|v| *v as f64).collect())));
       }
     }
     ElementKind::Oval(oval) => {
-      num(&mut out, "x", oval.x);
-      num(&mut out, "y", oval.y);
-      num(&mut out, "w", oval.w);
-      num(&mut out, "h", oval.h);
+      geometry(&mut out, &oval.geometry);
     }
     ElementKind::Line(line) => {
       num(&mut out, "x", line.x);
@@ -109,7 +112,7 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       num(&mut out, "h", text.h);
       if let Some(anchor) = text.anchor {
         out.push((
-          "anchor",
+          "anchorX",
           ReadValue::Str(
             match anchor {
               TextAnchor::Start => "start",
@@ -181,10 +184,7 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
           .collect();
         out.push(("params", ReadValue::Map(params)));
       }
-      num(&mut out, "x", sh.x);
-      num(&mut out, "y", sh.y);
-      num(&mut out, "w", sh.w);
-      num(&mut out, "h", sh.h);
+      geometry(&mut out, &sh.geometry);
       if let Some(r) = sh.radius {
         out.push(("radius", ReadValue::Nums(r.iter().map(|v| *v as f64).collect())));
       }
@@ -212,10 +212,7 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       num(&mut out, "srcY", tex.src_y);
       num(&mut out, "srcW", tex.src_w);
       num(&mut out, "srcH", tex.src_h);
-      num(&mut out, "x", tex.x);
-      num(&mut out, "y", tex.y);
-      num(&mut out, "w", tex.w);
-      num(&mut out, "h", tex.h);
+      geometry(&mut out, &tex.geometry);
       if let Some(r) = tex.radius {
         out.push(("radius", ReadValue::Nums(r.iter().map(|v| *v as f64).collect())));
       }

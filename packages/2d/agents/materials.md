@@ -62,7 +62,14 @@ order, so nothing sorts.
   buffers in order; a Float32Array over an all-float layout, bytes
   otherwise), `<Sprite style>` in the component face, `setTile(...,
   { style })` on a tile layer. A recycled slot (and a records layer's
-  shifted one) starts blank again.
+  shifted one) starts blank again. ATTRIBUTE BUDGET: each declared
+  attribute takes one of the 16 vertex attribute slots GLES 3.0
+  guarantees, beside the layer's own: a node layer uses 11 (the corner,
+  3 pose, 7 sprite attributes with the box `iBox`), a hull node layer
+  13, a record or tile layer 9, a hull record layer 11. So a material
+  meant for every layer kind declares at most 3 attributes in all its
+  `instanceBuffers`; pack more values into the components of fewer
+  attributes (a `float32x4` holds four).
 - LAYER PARAMS: `layer.setParams({ uFlash: 0.5 })` writes a prelude's
   uniforms to every view (and every resident chunk of a tile layer,
   which RE-BAKES on each write like its tint) over the material's own
@@ -78,7 +85,8 @@ order, so nothing sorts.
   a vertex stage of your own with `unlitFragment(options)` from
   `@solidrt/2d/glsl` - compose `SPRITE_VARYINGS`, core's
   `SCREEN_SIZE_GLSL`, your placement into `unit`/`corner`/`center`/
-  `rot`/`clampScale` (`unit` from `spriteCorner`, see Traps), then
+  `rot`/`clampScale` (`unit` from `spriteCorner`, `corner` through
+  `spritePlace`, see Traps), then
   `SPRITE_VERTEX_BODY`; `SPRITE_VERTEX` is the
   stock stage, `unlitVertex(forwards)` the stock stage forwarding
   attributes - and TIER 3 writes a `main` of its own over the layer's
@@ -114,12 +122,21 @@ order, so nothing sorts.
   `shaderMaterialClass`): the layer prepends the corner input and
   `vec2 spriteCorner(vec2 size, float zoom, float outlinePx, vec4 uv)`,
   the vertex in unit-quad space (-0.5..0.5 over the frame). Call it with
-  the drawn world size (`iScale * clampScale`), `uCamera.z`, the outline
-  in screen pixels (`iOutline.a * uCamera.z * clampScale`, 0 without
-  one) and `iUv`, then place `corner = unit * size` and map the uv
-  through `unit` (SPRITE_VERTEX_BODY reads it): on a quad layer it is
-  the quad's corner, on a hull layer (an atlas with `mesh: "hull"`) the
-  frame's mesh point pushed out and mirrored, so one stage serves both.
+  `spriteQuadSize(size)` of the drawn world size (`iScale *
+  clampScale`), `uCamera.z`, the outline in screen pixels (`iOutline.a *
+  uCamera.z * clampScale`, 0 without one) and `iUv`, then place
+  `corner = spritePlace(unit) * size` and map the uv through `unit`
+  (SPRITE_VERTEX_BODY reads it): on a quad layer it is the quad's
+  corner, on a hull layer (an atlas with `mesh: "hull"`) the frame's
+  mesh point pushed out and mirrored, so one stage serves both.
+- Every vertex stage places its corner through `spritePlace` (a stage
+  without a call to it throws at `shaderMaterialClass`): it puts the
+  unit-quad point where the sprite's anchor, its frame's trim and its
+  flips put it (the node layer's `iBox` record field), and is the
+  identity on a record layer and a tile layer. `spriteQuadSize` is the
+  size of that quad, the crop a trim keeps; a stage that skips them
+  draws an anchored sprite centered and a trimmed frame stretched over
+  the whole box.
 - A custom vertex stage tests the size first, as the stock one does:
   right after `vec2 size = iScale * clampScale;`, write
   `if (spriteDrawsNothing(size)) { gl_Position = SPRITE_NOWHERE;

@@ -1,4 +1,4 @@
-use super::PaintState;
+use super::{DetachedBox, PaintState};
 use crate::gpu::PxRect;
 use crate::renderer::prelude::*;
 use crate::renderer::{
@@ -144,11 +144,9 @@ pub struct Texture {
   pub src_w: Option<f32>,
   pub src_h: Option<f32>,
   // Paint-only geometry for the detached (`d-texture`) form, which has no
-  // layout Style to draw width/height/position from. See Rectangle's x/y/w/h.
-  pub x: Option<f32>,
-  pub y: Option<f32>,
-  pub w: Option<f32>,
-  pub h: Option<f32>,
+  // layout Style to draw width/height/position from: x/y/w/h and the anchor
+  // (DetachedBox). `fit` maps the pixels into this box once it is placed.
+  pub geometry: DetachedBox,
   // Corner radii [top-left, top-right, bottom-right, bottom-left], CSS
   // border-radius order, like Rectangle's. Set, the image is drawn as a
   // rounded rect filled with the texture (an image color source) instead of
@@ -190,12 +188,7 @@ impl Buildable for Texture {
       return;
     };
     let src_rect = self.source_rect(entry.width(), entry.height());
-    let x = self.x.unwrap_or(0.0);
-    let y = self.y.unwrap_or(0.0);
-    let w = self.w.unwrap_or(ctx.size.width);
-    let h = self.h.unwrap_or(ctx.size.height);
-    let dst_rect = Rect::new(Point::new(x, y), Size::new(w, h));
-    let (src_rect, dst_rect) = fit_rects(self.fit, src_rect, dst_rect);
+    let (src_rect, dst_rect) = fit_rects(self.fit, src_rect, self.geometry.rect(ctx.size));
     // A texture has no matrix of its own, so the frame the walk is in is
     // its box frame. Kept ahead of the handle check: the placement needs
     // only the entry's size, and a node that draws nothing damages nothing
@@ -262,20 +255,15 @@ impl Buildable for Texture {
 
 impl Hittable for Texture {
   fn is_in_bounds(&self, point: Point, ctx: &HitContext) -> bool {
-    let x = self.x.unwrap_or(0.0);
-    let y = self.y.unwrap_or(0.0);
-    let w = self.w.unwrap_or(ctx.size.width);
-    let h = self.h.unwrap_or(ctx.size.height);
+    let rect = self.geometry.rect(ctx.size);
+    let (x, y, w, h) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     point.x >= x && point.x < x + w && point.y >= y && point.y < y + h
   }
 }
 
 impl Bounded for Texture {
   fn local_bounds(&self, fallback: Size) -> Rect {
-    Rect::new(
-      Point::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
-      Size::new(self.w.unwrap_or(fallback.width), self.h.unwrap_or(fallback.height)),
-    )
+    self.geometry.rect(fallback)
   }
 }
 
@@ -326,21 +314,30 @@ impl Texture {
   }
 
   // Detached-form geometry: painted within the parent's box (or the
-  // explicit x/y/w/h given), never affects the taffy layout tree.
+  // explicit x/y/w/h given, placed by the anchor), never affects the taffy
+  // layout tree.
   pub fn set_x(&mut self, v: Option<f32>) -> Damage {
-    self.x = v;
+    self.geometry.x = v;
     Damage::Paint
   }
   pub fn set_y(&mut self, v: Option<f32>) -> Damage {
-    self.y = v;
+    self.geometry.y = v;
     Damage::Paint
   }
   pub fn set_w(&mut self, v: Option<f32>) -> Damage {
-    self.w = v;
+    self.geometry.w = v;
     Damage::Paint
   }
   pub fn set_h(&mut self, v: Option<f32>) -> Damage {
-    self.h = v;
+    self.geometry.h = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_x(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_x = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_y(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_y = v;
     Damage::Paint
   }
   // Paint-only: the rounding changes which pixels the draw covers, never

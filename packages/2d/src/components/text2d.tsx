@@ -50,9 +50,9 @@ export let Text2d: VoidComponent<Text2dProps> = props => {
   )
   createEffect(
     () =>
-      [props.text, props.fontSize, props.lineHeight, props.letterSpacing, props.maxWidth, props.align, props.anchor, props.anchorY, props.tint, props.outline, props.renderOrder] as const,
-    ([text, fontSize, lineHeight, letterSpacing, maxWidth, align, anchor, anchorY, tint, outline, renderOrder]) =>
-      setText(run, { text, fontSize, lineHeight, letterSpacing, maxWidth, align, anchor, anchorY, tint, outline, renderOrder }),
+      [props.text, props.fontSize, props.lineHeight, props.letterSpacing, props.maxWidth, props.align, props.anchorX, props.anchorY, props.tint, props.outline, props.renderOrder] as const,
+    ([text, fontSize, lineHeight, letterSpacing, maxWidth, align, anchorX, anchorY, tint, outline, renderOrder]) =>
+      setText(run, { text, fontSize, lineHeight, letterSpacing, maxWidth, align, anchorX, anchorY, tint, outline, renderOrder }),
   )
   // After the pose effect, so the mount pose snaps before writes animate.
   createEffect(

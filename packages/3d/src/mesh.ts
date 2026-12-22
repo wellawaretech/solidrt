@@ -81,9 +81,39 @@ export type Mesh = SceneNode & HoverHandlers & {
   /** Instance state when the mesh was made by createInstancedMesh; null on
    * an ordinary mesh. */
   _instances: MeshInstances | null
-  /** True for a createSprite mesh: its quad faces the camera in the
-   * vertex stage, so it picks by a unit box instead of its flat triangles. */
-  _sprite: boolean
+  /** A createSprite mesh's quad facts (SpriteFacts); null on every other
+   * mesh. Its quad faces the camera in the vertex stage, so it is indexed
+   * by a box that holds the quad at any facing instead of its flat
+   * triangles, and `pick` tests the quad it draws. */
+  _sprite: SpriteFacts | null
+}
+
+/**
+ * What a sprite mesh draws its quad with, resolved once from its own
+ * params over its material's (refreshSprite: at creation, a material
+ * swap, a params write of `uAnchor` or `uScreenPx`), so the pick and the
+ * index box read fields instead of looking the params up.
+ */
+export type SpriteFacts = {
+  /** The anchor: fractions of the quad from the picture's left and top. */
+  anchorX: number
+  anchorY: number
+  /** The quad's farthest reach from the anchor along each axis, as a
+   * fraction of its size: `max(|anchorX|, |1 - anchorX|)` (my likewise),
+   * the index box's radius factors (spriteBox). */
+  mx: number
+  my: number
+  /** The screen-size clamp, pixels (0 = off; always 0 under a material
+   * with no `billboard`, which turns no quad to clamp). */
+  minPx: number
+  maxPx: number
+  /** The scale ratios y / x and z / x the box was last made for (NaN:
+   * not yet, or an axis of scale 0): the box is a function of these and
+   * mx, my alone, so a scale write that keeps them skips the box. */
+  ratioY: number
+  ratioZ: number
+  /** The local index box (spriteBox), rewritten in place. */
+  box: Float32Array
 }
 
 /** The per-mesh half of instancing: the population's bookkeeping, the
@@ -268,68 +298,157 @@ export function createMesh(geometry: Geometry, material: Material): Mesh {
   mesh._textures = null
   mesh._morphOwner = geometry.morphs === undefined ? null : mesh
   mesh._instances = null
-  mesh._sprite = false
+  mesh._sprite = null
   return mesh
 }
 
 // Every sprite draws the same unit quad, built once: geometry is data
 // and its GPU buffers are acquired per mesh, so one shared value is the
-// normal sharing story. The box is the quad's reach at any facing: the
-// unit quad's corners lie on a sphere of radius sqrt(0.5), so the box of
-// that sphere holds it however the camera turns it - what the frustum
-// test needs, and close enough for a pick.
+// normal sharing story.
 let spriteQuad: Geometry | undefined
-const SPRITE_REACH = Math.SQRT1_2
-const SPRITE_BOUNDS = new Float32Array([-SPRITE_REACH, -SPRITE_REACH, -SPRITE_REACH, SPRITE_REACH, SPRITE_REACH, SPRITE_REACH])
+// The anchor of a sprite whose material and params name none: the quad's
+// center.
+const CENTER = 0.5
 
 /**
  * A camera-facing quad, Three's `Sprite`: a unit plane drawn with a
  * `sprite()` material (any material works, but only a sprite material
  * turns the quad; there is no `geometry` argument). Size it with `scale` -
  * a scale of [2, 1, 1] is a 2 x 1 world-unit quad - and place it like any
- * mesh; its rotation is ignored, the camera decides the facing. Picking
- * is by a unit box around the center (the quad's reach at any facing, an
- * approximation), so hits carry no normal/face/uv.
+ * mesh; its rotation is ignored, the camera decides the facing.
+ * `scene.pick` and a view's pick test the quad it draws (its anchor and
+ * screen-size clamp included), so their hits carry the quad's normal
+ * facing the ray and no face/uv. The scene index holds it as a box with
+ * no facing (spriteBox): the camera-free raycast, the volume queries,
+ * collisions and frustum culling see that box, and so does the pick of a
+ * sprite whose material turns no quad (no `billboard`, any material but
+ * `sprite()`): its plane stays in its node's plane, which no quad test
+ * at the camera's facing describes, and a `uScreenPx` in its params is
+ * no floor (its culling stays on).
  */
 export function createSprite(material: Material): Mesh {
   if (spriteQuad === undefined) spriteQuad = plane({ label: "sprite" })
   let mesh = createMesh(spriteQuad, material)
-  mesh._sprite = true
+  mesh._sprite = { anchorX: CENTER, anchorY: CENTER, mx: CENTER, my: CENTER, minPx: 0, maxPx: 0, ratioY: Number.NaN, ratioZ: Number.NaN, box: new Float32Array(6) }
+  refreshSprite(mesh)
   uncullFlooredSprite(mesh)
   return mesh
 }
 
-/**
- * The screen-size clamp a sprite mesh draws with, `[minPx, maxPx]` (0 =
- * off): the mesh's own `uScreenPx` param over its material's (a sprite
- * material always carries one). null when neither bound is on, or the
- * material is not a sprite material.
- */
-export function spriteScreenPx(mesh: Mesh): [number, number] | null {
+// Resolve a sprite's anchor and clamp from its own params over its
+// material's (a sprite material carries both; another material neither:
+// centered, unclamped). The clamp is resolved only under a material that
+// turns the quad (`billboard`): another material draws the unit plane in
+// its node's plane at its own size, so a `uScreenPx` in its params is no
+// clamp, and a floor there would turn its culling off and put it in the
+// floored pick for a quad it never draws.
+function refreshSprite(mesh: Mesh): void {
+  let facts = mesh._sprite
+  if (facts === null) return
+  let anchor = mesh._params?.uAnchor ?? mesh.material.params.uAnchor
   let px = mesh._params?.uScreenPx ?? mesh.material.params.uScreenPx
-  if (px === undefined || typeof px === "number") return null
-  let min = px[0] ?? 0
-  let max = px[1] ?? 0
-  return min > 0 || max > 0 ? [min, max] : null
+  facts.anchorX = CENTER
+  facts.anchorY = CENTER
+  if (anchor !== undefined && typeof anchor !== "number") {
+    facts.anchorX = anchor[0] ?? CENTER
+    facts.anchorY = anchor[1] ?? CENTER
+  }
+  facts.mx = Math.max(Math.abs(facts.anchorX), Math.abs(1 - facts.anchorX))
+  facts.my = Math.max(Math.abs(facts.anchorY), Math.abs(1 - facts.anchorY))
+  // The reach may have moved: the next spriteBox makes the box afresh.
+  facts.ratioY = Number.NaN
+  facts.ratioZ = Number.NaN
+  facts.minPx = 0
+  facts.maxPx = 0
+  if (mesh.material.billboard !== undefined && px !== undefined && typeof px !== "number") {
+    facts.minPx = px[0] ?? 0
+    facts.maxPx = px[1] ?? 0
+  }
 }
 
-// A floored sprite draws larger than its unit box far from the camera,
-// so the frustum test would hide it while its quad is on screen: a floor
-// coming on (at creation, a material swap, a params override) switches
-// the mesh's culling off. Only ever off - an app that wants it back says
-// so with setCulling.
+/**
+ * Write a sprite's local index box into its facts; true when it changed.
+ * The drawn quad (before a floor) lies within the sphere about the
+ * position through its farthest corner from the anchor: radius
+ * `r = hypot(mx * w, my * h)` (SpriteFacts.mx, my) with w, h the quad's
+ * size. The local box holds that sphere at any facing: half extent `r / s`
+ * on each axis of scale `s`, so the node's matrix carries it back to a
+ * world reach of `r` along each of its axes. A ceiling shrinks the quad
+ * about the anchor, inside the sphere; a floor grows it past any box (a
+ * floored sprite turns its culling off and the pick tests it wherever it
+ * is). w, h and s are the sprite's own scale: exact under any rotation
+ * and any uniform scale above it. With every axis scaled, `r / sx` is
+ * `hypot(mx, my * sy / sx)`: the box depends on the ratios sy / sx and
+ * sz / sx alone, so a write that keeps them (a uniform pulse) leaves it
+ * at a compare. An axis of scale 0 has no world reach; its extent is
+ * `r`, any finite one.
+ */
+function spriteBox(mesh: Mesh): boolean {
+  let facts = mesh._sprite!
+  let sx = Math.abs(mesh.scale[0])
+  let sy = Math.abs(mesh.scale[1])
+  let sz = Math.abs(mesh.scale[2])
+  let ex: number, ey: number, ez: number
+  if (sx > 0 && sy > 0 && sz > 0) {
+    let ratioY = sy / sx
+    let ratioZ = sz / sx
+    if (ratioY === facts.ratioY && ratioZ === facts.ratioZ) return false
+    facts.ratioY = ratioY
+    facts.ratioZ = ratioZ
+    let e = Math.hypot(facts.mx, facts.my * ratioY)
+    ex = Math.fround(e)
+    ey = Math.fround(e / ratioY)
+    ez = Math.fround(e / ratioZ)
+  } else {
+    facts.ratioY = Number.NaN
+    facts.ratioZ = Number.NaN
+    let r = Math.hypot(facts.mx * sx, facts.my * sy)
+    ex = Math.fround(sx > 0 ? r / sx : r)
+    ey = Math.fround(sy > 0 ? r / sy : r)
+    ez = Math.fround(sz > 0 ? r / sz : r)
+  }
+  let box = facts.box
+  if (box[3] === ex && box[4] === ey && box[5] === ez) return false
+  box[0] = -ex
+  box[1] = -ey
+  box[2] = -ez
+  box[3] = ex
+  box[4] = ey
+  box[5] = ez
+  return true
+}
+
+/**
+ * Bring a sprite's index box in line with its anchor and scale: after a
+ * params write of `uAnchor` and a write of its scale (the scene's
+ * `_rescaled`). A no-op for any other mesh, an unchanged box, or a sprite
+ * outside a scene (its attach sets the box).
+ */
+export function reboundSprite(mesh: Mesh): void {
+  if (mesh._sprite === null || !spriteBox(mesh) || mesh._node === null || mesh._buffers === null) return
+  spatial.setBounds(mesh._node, mesh._sprite.box)
+  mesh._scene?._schedule()
+}
+
+// A floored sprite draws larger than its box far from the camera, so the
+// frustum test would hide it while its quad is on screen: a floor coming
+// on (at creation, a material swap, a params override) switches the
+// mesh's culling off. Only ever off - an app that wants it back says so
+// with setCulling.
 function uncullFlooredSprite(mesh: Mesh): void {
-  if (!mesh._sprite || !mesh.frustumCulled) return
-  let px = spriteScreenPx(mesh)
-  if (px !== null && px[0] > 0) setCulling(mesh, { frustumCulled: false })
+  if (mesh._sprite === null || !mesh.frustumCulled) return
+  if (mesh._sprite.minPx > 0) setCulling(mesh, { frustumCulled: false })
 }
 
 /** The local box picking and sorting work from: explicit instance bounds
  * when the mesh is instanced (null without them - no leaf, no hits), the
- * unit box for a sprite, the geometry's own bounds otherwise. */
+ * box that holds the quad at any facing for a sprite (spriteBox), the
+ * geometry's own bounds otherwise. */
 export function localBounds(mesh: Mesh): Float32Array | null {
   if (mesh._instances !== null) return mesh._instances.bounds
-  return mesh._sprite ? SPRITE_BOUNDS : geometryBounds(mesh.geometry)
+  if (mesh._sprite === null) return geometryBounds(mesh.geometry)
+  spriteBox(mesh)
+  return mesh._sprite.box
 }
 
 /** Floats per instance record on an instanced mesh: one column-major
@@ -1365,6 +1484,7 @@ export function setDrawRange(mesh: Mesh, first: number, count?: number): void {
 export function setMaterial(mesh: Mesh, material: Material): void {
   if (mesh.material === material) return
   mesh.material = material
+  refreshSprite(mesh)
   uncullFlooredSprite(mesh)
   rebuildEntry(mesh)
 }
@@ -1389,6 +1509,10 @@ function rebuildEntry(mesh: Mesh): void {
 export function setMeshParams(mesh: Mesh, params: ShaderParams): void {
   if (mesh._params === null) mesh._params = {}
   Object.assign(mesh._params, params)
-  if (params.uScreenPx !== undefined) uncullFlooredSprite(mesh)
+  if (mesh._sprite !== null && (params.uScreenPx !== undefined || params.uAnchor !== undefined)) {
+    refreshSprite(mesh)
+    uncullFlooredSprite(mesh)
+    reboundSprite(mesh)
+  }
   mesh._scene?._setParams(mesh, params)
 }

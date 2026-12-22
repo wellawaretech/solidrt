@@ -101,8 +101,8 @@ export type Material = {
    * cannot early-z. */
   cutout?: boolean
   /** How a `sprite()` material's quad faces the camera (set by sprite()):
-   * what the scene's pick rebuilds to test a screen-size-clamped sprite
-   * at its drawn size. Absent on every other material. */
+   * what the scene's pick rebuilds to test a sprite against the quad it
+   * draws. Absent on every other material. */
   billboard?: "full" | "fixed-y"
   /** The instance buffers, when the material's pipeline declares them
    * (shaderMaterialClass's `instanceBuffers`; the stock materials'
@@ -1007,7 +1007,7 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   /**
    * The screen-size clamp's floor, pixels (default 0: off): however far
    * the camera is, the quad draws at least this big on its smaller axis,
-   * scaled uniformly about its center so its aspect holds - a marker or
+   * scaled uniformly about its anchor so its aspect holds - a marker or
    * handle that stays findable at distance. The vertex stage scales by
    * the pixels one world unit covers at the quad's depth (the depth
    * alone, no foreshortening), so it is right under perspective and
@@ -1025,19 +1025,50 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
    * The per-entry `uScreenPx.y`. Never below a floor that is on.
    */
   maxScreenPx?: number
+  /**
+   * Which point of the quad sits on the mesh's position: a fraction of the
+   * quad from the picture's left and top edge (default 0.5, 0.5, the
+   * center; any finite number), the same unit as a 2d sprite's and a core
+   * detached box's anchor - `anchorY` counts from the top of the picture,
+   * so `anchorY: 1` stands the sprite on its position. The screen-size
+   * clamp scales about it, and `pick` (which has a camera) tests the quad
+   * it places. The scene index holds the sprite as a box that has no
+   * facing: the box that holds, at any facing, the sphere about the
+   * position through the quad's farthest corner from the anchor (radius
+   * `hypot(mx * w, my * h)`, with `mx = max(|anchorX|, |1 - anchorX|)`,
+   * `my` likewise, and w, h the sprite's x and y scale). It follows the
+   * sprite's own scale as last written with setTransform, so it holds the
+   * quad under any rotation and any uniform scale above the sprite. Three
+   * cases leave a part of the quad outside it (frustum culling can hide
+   * that part, a pick ray through it misses): a non-uniformly scaled
+   * ancestor; a scale the core animates (a transition, a clip, a spring)
+   * between two aspects, which the box does not follow in flight; and a
+   * z scale of 0, which makes the box flat while the quad still draws. A
+   * bound the spatial core keeps removes all three
+   * (okf/plans/3d-billboard-bound-in-core.md). The camera-free raycast,
+   * the volume queries, collisions and frustum culling see that box, so
+   * for them a sprite is larger than it draws. The per-entry `uAnchor`; a
+   * per-mesh `params: { uAnchor: [x, y] }` may override it, as
+   * `uScreenPx` is overridden.
+   */
+  anchorX?: number
+  anchorY?: number
 }
 
 // The billboard vertex stages: the unit quad's corners placed along the
 // camera axes at the mesh's world position, with the quad's size read
 // off uModel's column lengths so `scale` sizes the sprite like any mesh,
 // then clamped on screen (core's screenSizeScale over uScreenPx, the
-// material's minScreenPx/maxScreenPx; identity at [0, 0]). The rotation
+// material's minScreenPx/maxScreenPx; identity at [0, 0]), and placed so
+// the anchor (uAnchor, fractions of the quad from the picture's left and
+// top; the unit quad's y points up, the picture's down) sits on the
+// center, so the clamp scales about the anchor. The rotation
 // part of uModel is otherwise ignored (the camera decides the facing).
 // Fixed-y takes the yaw from the camera-to-center direction flattened
 // onto XZ; straight above or below there is no yaw to take, so the quad
 // falls back to facing +z rather than dividing by zero. The scene's pick
-// rebuilds exactly this quad for a clamped sprite (scene.ts
-// clampedSpriteHit); the two must agree.
+// rebuilds exactly this quad (scene.ts spriteQuadHit); the two must
+// agree.
 //
 // The pixels one world unit covers at the quad's depth: the center and
 // the center one camera-up unit away, projected, are half a viewport
@@ -1063,6 +1094,7 @@ const SPRITE_VERTEX_SRC = glsl`
   uniform vec3 uCamUp;
   uniform vec2 uViewport;
   uniform vec2 uScreenPx;
+  uniform vec2 uAnchor;
   ${SCREEN_SIZE_GLSL}
   ${SPRITE_PX_PER_UNIT}
 
@@ -1070,7 +1102,8 @@ const SPRITE_VERTEX_SRC = glsl`
     vec3 center = uModel[3].xyz;
     vec2 size = vec2(length(uModel[0].xyz), length(uModel[1].xyz));
     size *= screenSizeScale(size, spritePxPerUnit(center), uScreenPx);
-    vec3 world = center + uCamRight * (aPos.x * size.x) + uCamUp * (aPos.y * size.y);
+    vec2 corner = vec2(aPos.x - (uAnchor.x - 0.5), aPos.y - (0.5 - uAnchor.y)) * size;
+    vec3 world = center + uCamRight * corner.x + uCamUp * corner.y;
     vWorldPos = world;
     gl_Position = uViewProj * vec4(world, 1.0);
     vUv = aUV;
@@ -1088,6 +1121,7 @@ const SPRITE_FIXED_Y_VERTEX_SRC = glsl`
   uniform vec3 uCamUp;
   uniform vec2 uViewport;
   uniform vec2 uScreenPx;
+  uniform vec2 uAnchor;
   ${SCREEN_SIZE_GLSL}
   ${SPRITE_PX_PER_UNIT}
 
@@ -1099,7 +1133,8 @@ const SPRITE_FIXED_Y_VERTEX_SRC = glsl`
     toCam.y = 0.0;
     float len = length(toCam);
     vec3 right = len > 1e-6 ? vec3(toCam.z, 0.0, -toCam.x) / len : vec3(1.0, 0.0, 0.0);
-    vec3 world = center + right * (aPos.x * size.x) + vec3(0.0, aPos.y * size.y, 0.0);
+    vec2 corner = vec2(aPos.x - (uAnchor.x - 0.5), aPos.y - (0.5 - uAnchor.y)) * size;
+    vec3 world = center + right * corner.x + vec3(0.0, corner.y, 0.0);
     vWorldPos = world;
     gl_Position = uViewProj * vec4(world, 1.0);
     vUv = aUV;
@@ -1121,7 +1156,8 @@ let spriteClasses = new Map<string, ShaderMaterialClass>()
  * per-entry uScreenPx, so sprites sharing the material share the clamp
  * and one draw; a per-mesh `params` override takes a mesh its own); the
  * scene's pick tests the drawn quad, and a floored sprite's mesh is never
- * frustum-culled.
+ * frustum-culled. `anchorX`/`anchorY` place the quad by a point of it
+ * (the per-entry uAnchor, shared and overridden the same way).
  */
 export function sprite(opts: SpriteMaterialOptions = {}): Material {
   // Excluded by the type and checked for a JS caller: the billboard stage
@@ -1143,6 +1179,12 @@ export function sprite(opts: SpriteMaterialOptions = {}): Material {
   let minScreenPx = opts.minScreenPx ?? 0
   let maxScreenPx = opts.maxScreenPx ?? 0
   checkScreenSize("sprite", minScreenPx, maxScreenPx)
+  // The default anchor: the quad's center.
+  let anchorX = opts.anchorX ?? 0.5
+  let anchorY = opts.anchorY ?? 0.5
+  if (!(Number.isFinite(anchorX) && Number.isFinite(anchorY))) {
+    throw new Error(`sprite: anchorX and anchorY must be finite numbers, got ${opts.anchorX}, ${opts.anchorY}`)
+  }
   let prelude = opts.prelude ?? ""
   let surface = opts.surface ?? ""
   let key = [map, transparent, blend, fixedY, fog, radial, prelude, surface].join("|")
@@ -1158,7 +1200,7 @@ export function sprite(opts: SpriteMaterialOptions = {}): Material {
     })
     spriteClasses.set(key, cls)
   }
-  let params: ShaderParams = { uColor, uScreenPx: [minScreenPx, maxScreenPx] }
+  let params: ShaderParams = { uColor, uScreenPx: [minScreenPx, maxScreenPx], uAnchor: [anchorX, anchorY] }
   if (radial) params.uFalloff = opts.falloff ?? 1
   let material = cls.instance({ params, textures: map ? { uMap: opts.map! } : undefined })
   material.billboard = fixedY ? "fixed-y" : "full"

@@ -68,10 +68,51 @@ ancestor, so a `d-rect` with only `x`/`y` still has something to draw:
 
 {{ decl packages/core/src/types.d.ts OvalGeometryProps }}
 
+### The anchor
+
+`d-rect`, `d-oval`, `d-texture` and `d-shader` place their box by its
+top-left corner unless told otherwise. `anchorX`/`anchorY` name another
+point of the box, as a fraction of it, to sit on `x`/`y`: the box's origin
+is `(x - anchorX * w, y - anchorY * h)`. Paint, hit testing and bounds all
+use the placed box, and a texture's `fit` maps its pixels inside it.
+
+{{ decl packages/core/src/types.d.ts AnchorProps }}
+
+The anchor is a fact about the drawing: the shoulder of an arm part, the
+feet of a character. A cut-out figure is a tree of joints, one `d-view`
+per joint, each part at `0, 0` with its anchor, so the part sits on the
+joint and turns about it with no offset arithmetic (a `d-view`'s origin is
+its own `0, 0`):
+
+```tsx
+// Each part: its rect in the sheet, its size, and where its joint is.
+const PARTS = {
+  upper: { srcX: 0, srcY: 0, srcW: 60, srcH: 20, w: 60, h: 20, anchorX: 0.1, anchorY: 0.5 },
+  lower: { srcX: 0, srcY: 20, srcW: 50, srcH: 16, w: 50, h: 16, anchorX: 0.1, anchorY: 0.5 },
+}
+const ELBOW = 48
+
+<d-view x={shoulderX} y={shoulderY} rotate={shoulder()}>
+  <d-texture src={sheet} {...PARTS.upper} />
+  <d-view x={ELBOW} rotate={elbow()}>
+    <d-texture src={sheet} {...PARTS.lower} />
+  </d-view>
+</d-view>
+```
+
+A frame a sheet packer cropped (trimmed) is drawn from its crop: pass the
+crop as `srcX`/`srcY`/`srcW`/`srcH` and `w`/`h`, and an anchor relative to
+the crop. With the frame's anchor `frameAnchorX` over its untrimmed
+`sourceW`, and the crop `cropW` wide at `offsetX` inside it:
+`anchorX = (frameAnchorX * sourceW - offsetX) / cropW`, and the same on y.
+Core knows no frames; `@solidrt/2d` applies trims itself.
+
 `d-text` is boxed or anchored. Boxed, it wraps at `w` or at the inherited
-box, and `textAlign` aligns lines inside that width. Anchored, `x` is a point
-on the line (SVG's `text-anchor`) and the text does not wrap unless given a
-`w`; that is the form for labels. Its reported bounds are the laid-out
+box, and `textAlign` aligns lines inside that width. Anchored (`anchorX`
+set to `"start"`, `"middle"` or `"end"`), `x` is a point on the line (SVG's
+`text-anchor`) and the text does not wrap unless given a `w`; that is the
+form for labels. Text's anchor takes keywords, not fractions: its
+references are its lines, not a box. Its reported bounds are the laid-out
 paragraph, with `w`/`h` overriding a side each:
 
 {{ decl packages/core/src/types.d.ts TextGeometryProps }}

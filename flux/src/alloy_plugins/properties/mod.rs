@@ -383,9 +383,9 @@ fn is_web_background_prop(name: &str) -> bool {
 fn detached_only_geometry(kind: &ElementKind, name: &str) -> bool {
   match kind {
     ElementKind::Rectangle(_) | ElementKind::Oval(_) | ElementKind::Texture(_) | ElementKind::Shader(_) => {
-      matches!(name, "x" | "y" | "w" | "h")
+      matches!(name, "x" | "y" | "w" | "h" | "anchorX" | "anchorY")
     }
-    ElementKind::Text(_) => matches!(name, "x" | "y" | "w" | "h" | "anchor"),
+    ElementKind::Text(_) => matches!(name, "x" | "y" | "w" | "h" | "anchorX"),
     ElementKind::Path(_) => matches!(name, "x" | "y"),
     ElementKind::Line(_) => matches!(name, "x" | "y" | "x1" | "y1" | "x2" | "y2"),
     _ => false,
@@ -425,6 +425,15 @@ pub(super) fn opt_f32(value: &PropValue, what: &str) -> Result<Option<f32>, Stri
 // integer, Infinity).
 pub(super) fn opt_f64(value: &PropValue, what: &str) -> Result<Option<f64>, String> {
   opt(value, |v| v.as_f64().ok_or_else(|| format!("{what} must be a number, got {}", describe(v))))
+}
+
+// A value whose every finite number is valid (a fraction that may lie
+// outside 0..1): null resets, NaN and the infinities are refused.
+pub(super) fn opt_finite_f32(value: &PropValue, what: &str) -> Result<Option<f32>, String> {
+  match opt_f32(value, what)? {
+    Some(v) if !v.is_finite() => Err(format!("{what} must be a finite number, got {v}")),
+    v => Ok(v),
+  }
 }
 
 // A declared length or scale: null resets, anything else must be positive.

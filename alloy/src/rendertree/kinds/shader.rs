@@ -1,3 +1,4 @@
+use super::DetachedBox;
 use crate::gpu::{ParamValue, SamplerFilter, SamplerWrap, TextureBinding};
 use crate::renderer::prelude::*;
 use crate::renderer::{
@@ -34,24 +35,15 @@ pub struct Shader {
   /// border-radius order, like Rectangle's: a rounded clip around the draw.
   pub radius: Option<[f32; 4]>,
   // Paint-only geometry for the detached (`d-shader`) form, which has no
-  // layout Style to draw width/height/position from. See Rectangle's x/y/w/h.
-  pub x: Option<f32>,
-  pub y: Option<f32>,
-  pub w: Option<f32>,
-  pub h: Option<f32>,
+  // layout Style to draw width/height/position from: x/y/w/h and the anchor
+  // (DetachedBox).
+  pub geometry: DetachedBox,
   // The last shader id the build found missing from the registry and
   // warned about, so a missing id warns once, not once per build.
   warned: Cell<Option<u64>>,
 }
 
 impl Shader {
-  fn rect(&self, fallback: Size) -> Rect {
-    Rect::new(
-      Point::new(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
-      Size::new(self.w.unwrap_or(fallback.width), self.h.unwrap_or(fallback.height)),
-    )
-  }
-
   /// The texture ids the inputs sample.
   pub fn input_ids(&self) -> impl Iterator<Item = u64> + '_ {
     self.textures.iter().map(|b| b.id)
@@ -101,7 +93,7 @@ impl Buildable for Shader {
         Some(ShaderInput { name: binding.name.clone(), texture: handle.clone(), sampling, wrap })
       })
       .collect();
-    let rect = self.rect(ctx.size);
+    let rect = self.geometry.rect(ctx.size);
     crate::rendertree::counters::note_draw();
     match self.radius {
       Some(radii) => {
@@ -119,7 +111,7 @@ impl Buildable for Shader {
 
 impl Hittable for Shader {
   fn is_in_bounds(&self, point: Point, ctx: &HitContext) -> bool {
-    let rect = self.rect(ctx.size);
+    let rect = self.geometry.rect(ctx.size);
     let (x, y, w, h) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     point.x >= x && point.x < x + w && point.y >= y && point.y < y + h
   }
@@ -127,7 +119,7 @@ impl Hittable for Shader {
 
 impl Bounded for Shader {
   fn local_bounds(&self, fallback: Size) -> Rect {
-    self.rect(fallback)
+    self.geometry.rect(fallback)
   }
 }
 
@@ -164,21 +156,30 @@ impl Shader {
   }
 
   // Detached-form geometry: painted within the parent's box (or the
-  // explicit x/y/w/h given), never affects the taffy layout tree.
+  // explicit x/y/w/h given, placed by the anchor), never affects the taffy
+  // layout tree.
   pub fn set_x(&mut self, v: Option<f32>) -> Damage {
-    self.x = v;
+    self.geometry.x = v;
     Damage::Paint
   }
   pub fn set_y(&mut self, v: Option<f32>) -> Damage {
-    self.y = v;
+    self.geometry.y = v;
     Damage::Paint
   }
   pub fn set_w(&mut self, v: Option<f32>) -> Damage {
-    self.w = v;
+    self.geometry.w = v;
     Damage::Paint
   }
   pub fn set_h(&mut self, v: Option<f32>) -> Damage {
-    self.h = v;
+    self.geometry.h = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_x(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_x = v;
+    Damage::Paint
+  }
+  pub fn set_anchor_y(&mut self, v: Option<f32>) -> Damage {
+    self.geometry.anchor_y = v;
     Damage::Paint
   }
 

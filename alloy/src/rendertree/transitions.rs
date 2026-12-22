@@ -780,12 +780,12 @@ impl Element {
       (ElementKind::View(v), ScaleX) => Some(v.scale_x.unwrap_or(1.0)),
       (ElementKind::View(v), ScaleY) => Some(v.scale_y.unwrap_or(1.0)),
 
-      (ElementKind::Rectangle(r), X) if detached => Some(r.x.unwrap_or(0.0)),
-      (ElementKind::Rectangle(r), Y) if detached => Some(r.y.unwrap_or(0.0)),
+      (ElementKind::Rectangle(r), X) if detached => Some(r.geometry.x.unwrap_or(0.0)),
+      (ElementKind::Rectangle(r), Y) if detached => Some(r.geometry.y.unwrap_or(0.0)),
       // W/H default to the inherited box, unknowable here: animate only from
       // an explicit value.
-      (ElementKind::Rectangle(r), W) if detached => r.w,
-      (ElementKind::Rectangle(r), H) if detached => r.h,
+      (ElementKind::Rectangle(r), W) if detached => r.geometry.w,
+      (ElementKind::Rectangle(r), H) if detached => r.geometry.h,
       // Radius animates in its single-number form only: from an unset radius
       // (0) or four equal corners.
       (ElementKind::Rectangle(r), Radius) => match r.radius {
@@ -804,23 +804,23 @@ impl Element {
         Some(_) => None,
       },
 
-      (ElementKind::Oval(o), X) if detached => Some(o.x.unwrap_or(0.0)),
-      (ElementKind::Oval(o), Y) if detached => Some(o.y.unwrap_or(0.0)),
-      (ElementKind::Oval(o), W) if detached => o.w,
-      (ElementKind::Oval(o), H) if detached => o.h,
+      (ElementKind::Oval(o), X) if detached => Some(o.geometry.x.unwrap_or(0.0)),
+      (ElementKind::Oval(o), Y) if detached => Some(o.geometry.y.unwrap_or(0.0)),
+      (ElementKind::Oval(o), W) if detached => o.geometry.w,
+      (ElementKind::Oval(o), H) if detached => o.geometry.h,
 
       (ElementKind::Text(t), X) if detached => Some(t.x.unwrap_or(0.0)),
       (ElementKind::Text(t), Y) if detached => Some(t.y.unwrap_or(0.0)),
 
-      (ElementKind::Texture(t), X) if detached => Some(t.x.unwrap_or(0.0)),
-      (ElementKind::Texture(t), Y) if detached => Some(t.y.unwrap_or(0.0)),
-      (ElementKind::Texture(t), W) if detached => t.w,
-      (ElementKind::Texture(t), H) if detached => t.h,
+      (ElementKind::Texture(t), X) if detached => Some(t.geometry.x.unwrap_or(0.0)),
+      (ElementKind::Texture(t), Y) if detached => Some(t.geometry.y.unwrap_or(0.0)),
+      (ElementKind::Texture(t), W) if detached => t.geometry.w,
+      (ElementKind::Texture(t), H) if detached => t.geometry.h,
 
-      (ElementKind::Shader(sh), X) if detached => Some(sh.x.unwrap_or(0.0)),
-      (ElementKind::Shader(sh), Y) if detached => Some(sh.y.unwrap_or(0.0)),
-      (ElementKind::Shader(sh), W) if detached => sh.w,
-      (ElementKind::Shader(sh), H) if detached => sh.h,
+      (ElementKind::Shader(sh), X) if detached => Some(sh.geometry.x.unwrap_or(0.0)),
+      (ElementKind::Shader(sh), Y) if detached => Some(sh.geometry.y.unwrap_or(0.0)),
+      (ElementKind::Shader(sh), W) if detached => sh.geometry.w,
+      (ElementKind::Shader(sh), H) if detached => sh.geometry.h,
 
       (ElementKind::Path(p), X) if detached => Some(p.x.unwrap_or(0.0)),
       (ElementKind::Path(p), Y) if detached => Some(p.y.unwrap_or(0.0)),

@@ -262,7 +262,7 @@ fn the_rect_build_floors_its_stroke_and_counts_it() {
   let (width, count) = built(&stroked(), 1.5, 2.0, false);
   assert!(close(width, 1.0) && count == 1, "{width} {count}");
   // Geometry of its own: as declared, not counted.
-  let own = Rectangle { w: Some(30.0), ..stroked() };
+  let own = Rectangle { geometry: DetachedBox { w: Some(30.0), ..DetachedBox::default() }, ..stroked() };
   let (width, count) = built(&own, 1.5, 1.0, false);
   assert!(close(width, 1.0) && count == 0, "{width} {count}");
   // A plain fill strokes nothing and is not counted.

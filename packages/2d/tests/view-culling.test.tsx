@@ -432,8 +432,8 @@ test("a material's cullMargin keeps a sprite its vertex stage moves into view dr
     void main() {
       float clampScale = screenSizeScale(iScale, uCamera.z, iScreenPx);
       vec2 size = iScale * clampScale;
-      vec2 unit = spriteCorner(size, uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
-      vec2 corner = unit * size;
+      vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+      vec2 corner = spritePlace(unit) * size;
       vec2 center = iPos - vec2(${SHIFT.toFixed(1)}, 0.0);
       float rot = iRot;
       ${SPRITE_VERTEX_BODY}
