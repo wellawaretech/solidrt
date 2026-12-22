@@ -292,6 +292,18 @@ option on `flux:subprocess` (Node: `detached`), with ore doing the
 per-OS part (process group, job object on Windows). Recommendation: a
 separate small item in wave 2 (a new public option and per-OS code).
 
+**texture-anchor-and-frame-pivot (review of ea0678d9): frozen frames.**
+`setSprite({ frame })` over 30,000 node sprites costs about +29% JS
+against the base (record layers about +10 to +18%). The fix round removes
+the part that needs no decision (about half). Cutting the rest to about
++5% needs frames validated once, at slicing, which is sound only if a
+frame cannot change afterwards: `grid`, `namedFrames` and `fullFrame`
+would return frozen frames, so `frames[3].anchorX = 1` throws and a
+derived frame is `{ ...frame, anchorX: 1 }`. It also fixes the trim
+object being shared by reference. Recommendation: frozen frames. If no,
+the item ends near +15% and the docs point mass flipbooks at the raw
+record path.
+
 ## Decisions for approval
 
 One approval covers these. Each line: what the plan chose; "not" is what
