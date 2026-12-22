@@ -18,6 +18,23 @@ shutdown, leaves any process the tool started running. The stage no longer
 hangs on such a grandchild (it stops waiting on the pipes after a kill),
 but the grandchild is not reaped: it keeps running, holding files and CPU.
 
+2026-12-22, after the dev-server-shutdown work on main: part of this
+exists now, in the CLI and not as a subprocess option. flux:process has
+`descendants(pid, startedAt)` (a tree by pid and start, a dead parent's
+orphans found by its start on Windows) and `kill(pid, { startedAt,
+signal })`, and `stopTree` in `packages/cli/src/server/stop.ts` stops a
+child with its tree: frozen with SIGSTOP then killed on Unix, listed and
+killed parents first on Windows. The dev server's stop reaps what is
+left below it. Not covered: the stage's `supervise`
+(`packages/cli/src/stage/process.ts`) and `stop()` kill only the tool
+(`child.kill()`), at its bound and on a shutdown, so on Unix its
+grandchildren go to init before the reap looks and stay. The first step
+of this item is now that `supervise` stops a tool through `stopTree`
+(moved to `packages/cli/src/lib/` for the stage and the server to share)
+with the grandchild test; the ore process group or job object is then
+hardening for what a walk misses (a process that left the tree before
+the freeze), to decide on its merits.
+
 ## Prior art
 
 Node: `spawn(..., { detached: true })` puts the child in a new process
