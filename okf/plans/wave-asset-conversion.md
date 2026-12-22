@@ -15,8 +15,8 @@ first half of a wave split on 2026-12-21; the second half is
 
 | Lane | Items, in order | Area | Devices |
 |---|---|---|---|
-| assets | [asset-build-stage](asset-build-stage.md), [3d-gltf-parse-out-of-runtime](3d-gltf-parse-out-of-runtime.md) | cli, core, 3d | desktop; a second desktop OS for the stage's file and process code; one packed run on an Android device (the glTF item's) |
-| sprites | [texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md), [2d-atlas-map-import](2d-atlas-map-import.md) | core, alloy, flux, 2d, 3d | desktop |
+| assets | [asset-build-stage](../done/asset-build-stage.md), [3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md) | cli, core, 3d | desktop; a second desktop OS for the stage's file and process code; one packed run on an Android device (the glTF item's) |
+| sprites | [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md), [2d-atlas-map-import](../done/2d-atlas-map-import.md) | core, alloy, flux, 2d, 3d | desktop |
 
 Why now: the build stage is what makes "Keep the runtime small: convert
 outside it" (GUARDRAILS.md section 2) free for an app; the glTF removal
@@ -29,7 +29,7 @@ it.
 
 ## Base commit
 
-Step 1 of [asset-build-stage](asset-build-stage.md), alone, before any
+Step 1 of [asset-build-stage](../done/asset-build-stage.md), alone, before any
 lane branches. Confirmed by the plan review as complete for the tools of
 this wave (`2d/atlas`, and the `--convert` form of the three 3d tools)
 and as placed right: the tool packages depend on core and not on the

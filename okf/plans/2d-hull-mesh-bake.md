@@ -282,7 +282,7 @@ change, no change to a record layout. Placement: the table and the mesh
 are 2d's, and a tool ships with the package that owns its output (as
 `3d/model` and `2d/atlas` do); not core, because no second package reads
 a frame table. The chain (`then`) is stage code in `packages/cli` and is
-built by [asset-build-stage](asset-build-stage.md).
+built by [asset-build-stage](../done/asset-build-stage.md).
 
 No GPU work: no pass, target, extension, attribute or GLSL changes. No
 entry of `okf/notes/gpu-driver-faults.md` applies.

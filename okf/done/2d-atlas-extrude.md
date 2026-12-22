@@ -55,7 +55,7 @@ where the plain sheet's chain mixes the green neighbour in):
 
 The copy is one bulk row copy per output row plus the side gutters pixel
 by pixel; a 1024-square sheet is a few milliseconds at load. A build-stage
-bake (okf/backlog/asset-build-stage.md) would call the same pure function.
+bake (okf/done/asset-build-stage.md) would call the same pure function.
 
 ## Non-goals
 

@@ -2,6 +2,7 @@
 title: Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas
 description: Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and nothing turns one into the record namedFrames takes, so every app writes its own parser; add a build-time sol tool that converts a map, pivots and trim included, into that record as an asset file. The runtime reads no packer format.
 created: 2026-12-21
+completed: 2026-12-22
 ---
 
 # Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas

@@ -2,6 +2,7 @@
 title: The glTF parse leaves the runtime
 description: The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and parseSplat) and the models guide teaches a runtime parse for small models; once the asset build stage serves a named .glb as its baked .sol3m, the outside-format parsers stay in the build-time entries (@solidrt/3d/model, @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only, the examples name assets/model.glb, and fetched content is baked by its producer.
 created: 2026-12-21
+completed: 2026-12-22
 ---
 
 # The glTF parse leaves the runtime

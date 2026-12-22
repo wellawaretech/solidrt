@@ -428,7 +428,7 @@ built, tested and written up above. Nothing is committed; the user
 commits.
 
 **The next step** is compressed textures outside a model, on the build
-stage ([asset-build-stage](../plans/asset-build-stage.md), built
+stage ([asset-build-stage](../done/asset-build-stage.md), built
 2026-12-22): the app names `assets/<name>.png`, a rule binds it to a
 texture tool that declares the `textures` settings group, and the loaders
 that take a KTX2 tell it by content (`isKtx2`). The stage's contract
@@ -480,7 +480,7 @@ is.
 
 ### The build stage (decided 2026-09-30: its own item)
 
-[asset-build-stage](../plans/asset-build-stage.md). It is designed
+[asset-build-stage](../done/asset-build-stage.md). It is designed
 before "compressed textures outside a model" is built, because it
 decides how an app names a baked file, and built after tool discovery.
 
@@ -507,7 +507,7 @@ answered yet; ask before building.
 The order is a suggestion put to the user, not yet confirmed.
 
 1. **Compressed textures outside a model**, after the build stage is
-   designed ([asset-build-stage](../plans/asset-build-stage.md)),
+   designed ([asset-build-stage](../done/asset-build-stage.md)),
    which decides how an app names a baked file. Only the model bake
    exists. A 2d tile set or a standalone image under `assets/` has the
    primitives (`encodeTexture`, `transcodeTexture`, `createTexture`)
@@ -708,7 +708,7 @@ weight live in [runtime-optimization](../horizon/runtime-optimization.md).
   (UASTC to ETC2 on a slow CPU). Measure on the tablet and the TV first.
   Never a hidden default cache.
 - **Context loss** drops compressed textures like every other: alloy
-  keeps no bytes. [gpu-context-loss](../backlog/gpu-context-loss.md).
+  keeps no bytes. [gpu-context-loss](../done/gpu-context-loss.md).
 - Mutable or resizable compressed textures, compressed cube maps, a
   `.flux.ts` port of the environment and splat tools (needs gzip in
   flux).

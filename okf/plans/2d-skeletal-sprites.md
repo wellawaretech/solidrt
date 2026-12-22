@@ -457,7 +457,7 @@ ref .../>` is the component face, with the pointer props of `<Group>`.
    `bindWeightsSlot`.
 3. Adds the place sprite under the group at its origin, sized to the
    bound, anchored at the origin's place in the bound (the anchor of
-   [texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md)),
+   [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md)),
    with the tint and the render order. It is an ordinary slot of the
    layer.
 4. Uploads the vertex buffer once per `SkeletonData` per layer (shared
@@ -512,11 +512,11 @@ group's node.
 It tells the source by content: our JSON (a `format` field), DragonBones
 JSON (an `armature` list), a Spine export when question 4 allows. It
 reads the atlas map that belongs to the source: the frame record of
-[texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md) for
+[texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md) for
 our format, DragonBones' texture JSON for its own. A rotated or trimmed
 atlas region is resolved here, into the vertices, at no runtime cost.
 It declares its inputs (the source, and the files the source names) and
-its one output in the contract [asset-build-stage](asset-build-stage.md)
+its one output in the contract [asset-build-stage](../done/asset-build-stage.md)
 defines, so the app names `assets/hero.skeleton.json` and receives the
 `.sol2s` bytes.
 
@@ -559,7 +559,7 @@ and stops with an error by decision 18.
 
 ## Overlap with the wave
 
-- [texture-anchor-and-frame-pivot](texture-anchor-and-frame-pivot.md):
+- [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md):
   the place sprite uses the sprite anchor; a rigid part with no offset
   uses the frame pivot; the bake reads the frame record with pivot and
   trim. That item owns the anchor, the pivot and the record shape; this
@@ -571,16 +571,16 @@ and stops with an error by decision 18.
   groups. A skeleton and its bones are groups, so they take that form;
   a mirrored group mirrors a skeleton with no code here. This item lands
   after it and adds a mirror case to its tests.
-- [asset-build-stage](asset-build-stage.md): owns the tool contract.
+- [asset-build-stage](../done/asset-build-stage.md): owns the tool contract.
   This tool needs the contract to carry inputs the tool discovers (the
   atlas map and pages the source names), as the model tool needs for a
   `.gltf` with external files. The skeleton tool registers under it.
-- [2d-atlas-map-import](2d-atlas-map-import.md): owns packer maps. Its
+- [2d-atlas-map-import](../done/2d-atlas-map-import.md): owns packer maps. Its
   decision 1 (the tool is the surface, the mapping module is not
   exported) is taken here for the readers too, so the 2d package has one
   rule. If the plan review wants a build-time library entry for content
   servers, both tools get it together.
-- [3d-gltf-parse-out-of-runtime](3d-gltf-parse-out-of-runtime.md): its
+- [3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md): its
   decision 4 moves the `Model*` types to `src/model-types.ts`. The clip
   types among them move to core here. Proposal: this item owns the clip
   types and the mixer move, as the base commit both lanes branch from;

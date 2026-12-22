@@ -2,6 +2,7 @@
 title: Assets are baked by hand, one tool run per file
 description: A compressed texture or a baked model exists only after the developer runs `sol tool` on its source by hand, so sources and outputs drift; the plan is a stage under flux that binds each file under assets/ to a tool (project rules in solidrt.assets, then the tool's declared patterns), converts it through one process contract (a .tool.json declaration, --convert with a request file), keeps one cache per project that dev, test, render and pack share, and in dev serves the last result while a changed source converts.
 created: 2026-09-30
+completed: 2026-12-22
 ---
 
 # Assets are baked by hand, one tool run per file
@@ -265,7 +266,7 @@ converts, where the two editors block.
     group). Discovery of tools outside `@solidrt/*` by name stays with
     the same backlog item; a rule already reaches any tool by its path.
 17. **The hull mesh bake is not built in this wave; it is its own item,
-    [2d-hull-mesh-bake](2d-hull-mesh-bake.md), in the next wave**
+    [2d-hull-mesh-bake](../plans/2d-hull-mesh-bake.md), in the next wave**
     (maintainer, 2026-12-21). It needs the sheet's decoded pixels, which
     only flux has at build time, while the map converter (`2d/atlas`) is
     a bun tool; that item plans a flux tool `2d/hull` and asks this stage

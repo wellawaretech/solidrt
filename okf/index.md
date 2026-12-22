@@ -80,12 +80,6 @@ The architecture of an area and the decisions behind it, kept current. Read befo
 
 Decided and being worked on now. A plan nobody is working on goes back to backlog/ - see okf/README.md.
 
-- **[Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas](plans/2d-atlas-map-import.md)** [2026-12-21]
-  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
-  nothing turns one into the record namedFrames takes, so every app writes its
-  own parser; add a build-time sol tool that converts a map, pivots and trim
-  included, into that record as an asset file. The runtime reads no packer
-  format.
 - **[2d groups scale per axis, negative included, to mirror a subtree](plans/2d-group-axis-scale.md)** [2026-12-21]
   A 2d group takes one uniform scale, so a character whose left half is its
   right half mirrored cannot be one mirrored group; take scale as number or
@@ -114,14 +108,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   own scale writes, which costs every setTransform scale write and misses a
   non-uniformly scaled ancestor, a scale the core animates and a z scale of 0;
   the core derives a billboard bound at flush from the world columns instead.
-- **[The glTF parse leaves the runtime](plans/3d-gltf-parse-out-of-runtime.md)** [2026-12-21]
-  The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and
-  parseSplat) and the models guide teaches a runtime parse for small models;
-  once the asset build stage serves a named .glb as its baked .sol3m, the
-  outside-format parsers stay in the build-time entries (@solidrt/3d/model,
-  @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only,
-  the examples name assets/model.glb, and fetched content is baked by its
-  producer.
 - **[Spring bones - secondary motion solved in the spatial core](plans/3d-spring-bones.md)** [2026-10-19]
   A native chain solver for hair, skirts, tails and cables (Unity's
   SpringBone, Godot's SpringBoneSimulator3D, three-vrm's VRMSpringBoneJoint),
@@ -137,14 +123,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   unloaded (HLOD), streaming sources beyond cameras, and the handler lifecycle
   (load, abort, sliced build, unload, retain, state) in core so a 2d
   population handler is the same machinery one dimension down.
-- **[Assets are baked by hand, one tool run per file](plans/asset-build-stage.md)** [2026-09-30]
-  A compressed texture or a baked model exists only after the developer runs
-  `sol tool` on its source by hand, so sources and outputs drift; the plan is
-  a stage under flux that binds each file under assets/ to a tool (project
-  rules in solidrt.assets, then the tool's declared patterns), converts it
-  through one process contract (a .tool.json declaration, --convert with a
-  request file), keeps one cache per project that dev, test, render and pack
-  share, and in dev serves the last result while a changed source converts.
 - **[Report what an app can use as states, not as one yes/no list](plans/capability-states.md)** [2026-11-13]
   Flux.capabilities is a flat list of names fixed for the process, so it
   cannot say "not known yet", "only a call can tell", "the user has not
@@ -221,14 +199,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   (the asset build stage's tools); add a process-group option (Node's
   detached, with killing the group), with ore doing the per-OS part (a process
   group on Unix, a job object on Windows).
-- **[Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames](plans/texture-anchor-and-frame-pivot.md)** [2026-12-21]
-  A texture element is placed by its top-left corner and a 2d sprite by its
-  center, so a cut-out part that must sit with one point on a joint needs
-  offset arithmetic in every part; add anchorX/anchorY (a fraction of the box)
-  on core's detached box elements, 2d sprites, 2d frames (the sprite's
-  default) and 3d sprite materials, rename the text anchor to anchorX, and
-  give 2d frames the trim of packed sheets through one frame table that
-  namedFrames and extrudeRects take.
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
@@ -1322,6 +1292,12 @@ Finished, kept for the reasoning.
   createAtlas only decodes an already-packed sheet, so a second sheet costs a
   second full-size render target and runtime-supplied images have no way in at
   all.
+- **[Convert TexturePacker and Starling atlas maps with sol tool 2d/atlas](done/2d-atlas-map-import.md)** [2026-12-22]
+  Most sprite packs ship a TexturePacker JSON or Starling/Sparrow XML map, and
+  nothing turns one into the record namedFrames takes, so every app writes its
+  own parser; add a build-time sol tool that converts a map, pivots and trim
+  included, into that record as an asset file. The runtime reads no packer
+  format.
 - **[Baked layers and tilemaps for @solidrt/2d](done/2d-baked-layers.md)** [2026-08-19]
   Static 2D bulk (tile worlds, backgrounds) rendered once into a texture and
   drawn as ONE quad, with incremental re-bake - the primitive-count answer for
@@ -1589,6 +1565,14 @@ Finished, kept for the reasoning.
   SHADOW_LOOKUP (shadowAt + lightShadow) joined SHADOW_SLOTS and SHADOW in
   @solidrt/3d/glsl on 2026-08-27; lit and the one custom receiver compose it,
   so the sampler if-chain has one generator.
+- **[The glTF parse leaves the runtime](done/3d-gltf-parse-out-of-runtime.md)** [2026-12-22]
+  The runtime entry of @solidrt/3d exports parseGltf and loadGltf (and
+  parseSplat) and the models guide teaches a runtime parse for small models;
+  once the asset build stage serves a named .glb as its baked .sol3m, the
+  outside-format parsers stay in the build-time entries (@solidrt/3d/model,
+  @solidrt/3d/splat) only, loadGltf is deleted, loadModel reads .sol3m only,
+  the examples name assets/model.glb, and fetched content is baked by its
+  producer.
 - **[HDR scene buffer - tone map in a resolve pass](done/3d-hdr-scene-buffer.md)** [2026-09-11]
   "Done 2026-09-11: every scene and view target is a linear buffer (half float
   where renderable) plus one resolve pass that exposes, tone maps, dithers and
@@ -1872,6 +1856,14 @@ Finished, kept for the reasoning.
   runtime waits for, plus a launch fact saying whether the system killed the
   previous session. Includes making Android exit() finish the activity instead
   of backgrounding it."
+- **[Assets are baked by hand, one tool run per file](done/asset-build-stage.md)** [2026-12-22]
+  A compressed texture or a baked model exists only after the developer runs
+  `sol tool` on its source by hand, so sources and outputs drift; the plan is
+  a stage under flux that binds each file under assets/ to a tool (project
+  rules in solidrt.assets, then the tool's declared patterns), converts it
+  through one process contract (a .tool.json declaration, --convert with a
+  request file), keeps one cache per project that dev, test, render and pack
+  share, and in dev serves the last result while a changed source converts.
 - **[JS cannot stream PCM to the audio output](done/audio-pcm-sink-js.md)** [2026-10-15]
   flux:audio plays whole clips only (load, loadPcm, stream), so speech
   synthesis and live processing have no way to play samples as they are
@@ -3757,6 +3749,14 @@ Finished, kept for the reasoning.
   every space; draw it ourselves per line from the fonts' own post-table
   metrics (ttf-parser), with CSS names and overrides, and mirror it on the
   Impeller paragraph path.
+- **[Place an image by a point inside it - anchorX/anchorY on detached boxes, sprites and frames, and the trim of packed frames](done/texture-anchor-and-frame-pivot.md)** [2026-12-22]
+  A texture element is placed by its top-left corner and a 2d sprite by its
+  center, so a cut-out part that must sit with one point on a joint needs
+  offset arithmetic in every part; add anchorX/anchorY (a fraction of the box)
+  on core's detached box elements, 2d sprites, 2d frames (the sprite's
+  default) and 3d sprite materials, rename the text anchor to anchorX, and
+  give 2d frames the trim of packed sheets through one frame table that
+  namedFrames and extrudeRects take.
 - **[Paint properties on the texture element](done/texture-element-compositing.md)** [2026-07-27]
   texture/d-texture carried no PaintProps, so two GPU layers could not be
   composited additively in the tree; fixed by giving the texture kind the same

@@ -24,7 +24,7 @@ parse as a `.sol3m` container whose payload is the GPU layout. The parse
 runs at build time only: the asset build stage runs the bake on a source
 named under `assets/`, and the parser is on the build-time entry
 `@solidrt/3d/model`, not the runtime's
-([3d-gltf-parse-out-of-runtime](../plans/3d-gltf-parse-out-of-runtime.md)).
+([3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md)).
 
 The measurement that shaped the two-layer split, a vehicle model (32k vertices, 21
 parts, 6 PNGs), release client on Linux: `parseGltf` on flux 124 ms
@@ -74,4 +74,4 @@ with its decoder plugins) and Unity (glTFast) take every one of them.
   targets, sparse accessors and the `weights` channel since 2026-09-11.
 - **No glTF parse in the runtime**, and fetched content baked by its
   producer, moved to their own item on 2026-12-21:
-  [3d-gltf-parse-out-of-runtime](../plans/3d-gltf-parse-out-of-runtime.md).
+  [3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md).
