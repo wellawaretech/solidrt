@@ -1,7 +1,8 @@
-//! OS signal deliveries, with Node's contract: while a stream for a signal
-//! is open the signal is delivered to it, and once the last one is dropped
-//! the signal does what it did before any listener (its default action:
-//! SIGTERM ends the process).
+//! OS signal deliveries: while a stream for a signal is open the signal is
+//! delivered to it, and once the last one is dropped the signal gets its
+//! default action (SIGTERM, SIGINT and SIGHUP end the process). The default
+//! action, not whatever disposition the process inherited: a SIGHUP ignored
+//! by `nohup` is caught once a stream opens and ends the process after.
 //!
 //! Unix: tokio's signal source (`tokio::signal::unix`) catches the signal,
 //! and tokio never puts the default disposition back. So beside tokio's,
@@ -24,7 +25,7 @@ pub const KNOWN_SIGNALS: &[&str] = &["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "
 /// watcher; each `recv().await` resolves on the next delivery and returns
 /// `false` once the source ends. While any stream of a signal is open the
 /// signal is caught; when the last one is dropped it gets its default
-/// action back.
+/// action.
 pub struct SignalStream {
   #[cfg(unix)]
   stream: tokio::signal::unix::Signal,

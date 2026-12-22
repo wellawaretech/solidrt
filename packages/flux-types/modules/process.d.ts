@@ -85,7 +85,9 @@ declare module "flux:process" {
    * unsubscribe function. While a signal has a listener, the signal is caught
    * and its default action does not run (SIGINT and SIGTERM end the
    * process). Once its last listener is gone (unsubscribed, or a fired
-   * {@link once}), the default action comes back, as in Node. On Windows
+   * {@link once}), the signal gets its default action. That is the default
+   * action, not a disposition the process inherited: a SIGHUP ignored
+   * under `nohup` ends the process once a listener came and went. On Windows
    * only "SIGINT" (Ctrl+C) exists: another name logs an error and its
    * listener never fires.
    *

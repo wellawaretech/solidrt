@@ -124,8 +124,8 @@ async fn exit_throws_where_the_host_did_not_allow_it() {
   assert_eq!(out.lines_at(flux::LogLevel::Log), vec!["true", "still here"]);
 }
 
-// Once the last listener of a signal is removed, the signal does what it did
-// before any listener (Node's contract): SIGTERM ends the process. The
+// Once the last listener of a signal is removed, the signal gets its default
+// action: SIGTERM ends the process. The
 // script subscribes, unsubscribes and then waits on a timer it would
 // outlive the test with; the test signals it once it says so.
 #[cfg(unix)]
