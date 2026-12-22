@@ -79,6 +79,16 @@ Files that both lanes edit, all text merges:
 
 ## State
 
+- 2026-12-22: texture-anchor-and-frame-pivot passed review (lane/sprites
+  dac411ff). Maintainer: the stage's cap counts per source (a source
+  converted N times in one loop and stale again becomes unsettled; a
+  source not yet converted in the loop is always taken) and every loop
+  starts from a plan it makes itself; the atlas converter gets one more
+  round written as rules (every XML number finite, every flag true/false
+  or an error, every root child a SubTexture or an error, a typed XML
+  node walk, own-property lookups). The macOS run of both lanes (at
+  c3ff7261 and 31cb90cc) passed; the final versions get a confirmation
+  run.
 - 2026-12-22: the maintainer accepted every recommendation of the
   questions raised during the lanes: flux prints error and warn on stderr
   (done in the stage's next round); reaping a killed tool's children is
