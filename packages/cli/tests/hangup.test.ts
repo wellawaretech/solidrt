@@ -10,7 +10,14 @@ import { command } from "flux:subprocess"
 import { join } from "flux:path"
 import { realpath } from "flux:fs"
 
-if (platform !== "win32") {
+if (platform === "win32") {
+  test("hangupIgnored cannot say on Windows", async () => {
+    let hangup = JSON.stringify(join(await realpath("../../.."), "src", "lib", "hangup.ts"))
+    let script = `import { hangupIgnored } from ${hangup}; console.log(hangupIgnored())`
+    let run = await command("bun", ["-e", script]).output()
+    expect(run.stdout.toString().trim()).toBe("null")
+  })
+} else {
   test("hangupIgnored reads what the launcher was started with", async () => {
     let hangup = JSON.stringify(join(await realpath("../../.."), "src", "lib", "hangup.ts"))
     let script = `import { hangupIgnored } from ${hangup}; console.log(hangupIgnored())`
