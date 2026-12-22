@@ -1,4 +1,13 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { collectAssets, loadAppIdentity, manifestUses, manifestWindowSize, RUNTIME_VERSION, SOLIDRT_VERSION, type ManifestFont } from "../lib/project"
 import type { Mode } from "../lib/mode"
@@ -97,9 +106,7 @@ export function writePackFolder(outDir: string, runnerPath: string, bytecode: Bu
   // Dereference: the runner path may itself be a symlink (contributor dist
   // layouts); the folder must carry the real binary.
   cpSync(runnerPath, join(outDir, runnerName), { dereference: true })
-  if (process.platform !== "win32") {
-    Bun.spawnSync(["chmod", "+x", join(outDir, runnerName)])
-  }
+  if (process.platform !== "win32") makeExecutable(join(outDir, runnerName))
   // The runner loads its GL libraries from next to itself; a folder pack must
   // carry them like the platform package does.
   for (let lib of glLibs) {
@@ -127,4 +134,12 @@ export function writePackFiles(outDir: string, bytecode: Buffer, folder: PackFol
     mkdirSync(dirname(dest), { recursive: true })
     writeFileSync(dest, bytes)
   }
+}
+
+/** The execute bits `chmod +x` adds: owner, group and others. */
+const EXECUTE_BITS = 0o111
+
+/** Make `path` runnable, as `chmod +x` does, without a spawn. */
+export function makeExecutable(path: string) {
+  chmodSync(path, statSync(path).mode | EXECUTE_BITS)
 }

@@ -7,7 +7,7 @@ import { ANDROID_APP_ID, ANDROID_APP_ID_HINT, loadAppIdentity, loadProject, type
 import { resolveMode, type Mode } from "../lib/mode"
 import { resolveUses, type Use } from "../lib/uses"
 import { packApp, packFlux, packSolid } from "./trailer"
-import { buildPackFolder, writePackFiles, writePackFolder } from "./layout"
+import { buildPackFolder, makeExecutable, writePackFiles, writePackFolder } from "./layout"
 import { patchApk } from "./android/apk"
 import { isPng } from "./android/icon"
 import { requireBinary } from "../lib/util"
@@ -73,9 +73,7 @@ function exeName(outfile: string): string {
 // Write the packed executable, mark it runnable, and report its size.
 async function writeExecutable(packed: Buffer, outfile: string) {
   await Bun.write(outfile, packed)
-  if (process.platform !== "win32") {
-    Bun.spawnSync(["chmod", "+x", outfile])
-  }
+  if (process.platform !== "win32") makeExecutable(outfile)
   console.log(`>> wrote ${packed.length} bytes to ${outfile}`)
 }
 

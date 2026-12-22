@@ -5,6 +5,7 @@ import { checkFontsMap, fontAnnotations, STOCK_FONT_ROLES, type ManifestFont } f
 import { iconBackgroundRgb } from "./icon-background"
 import { checkUses, usesEntry, type Use, type UsesMap } from "./uses"
 import { checkWindowSize, type WindowSize } from "./window-size"
+import { runIfThere } from "./spawn"
 
 // Project configuration lives in the `solidrt` key of the project's
 // package.json (okf/plans/client-storage-updates.md):
@@ -312,13 +313,8 @@ export const RUNTIME_VERSION = 1
 function cliVersion(): string {
   let pkgVersion = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8")).version
   if (pkgVersion !== "0.0.0") return pkgVersion
-  let git = Bun.spawnSync({
-    cmd: ["git", "describe", "--tags", "--always", "--dirty"],
-    cwd: import.meta.dir,
-    stdout: "pipe",
-    stderr: "ignore",
-  })
-  return git.success ? git.stdout.toString().trim().replace(/^v/, "") : pkgVersion
+  let git = runIfThere(["git", "describe", "--tags", "--always", "--dirty"], { cwd: import.meta.dir })
+  return git?.success ? git.stdout.trim().replace(/^v/, "") : pkgVersion
 }
 export const CLI_VERSION: string = cliVersion()
 

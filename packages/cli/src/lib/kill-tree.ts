@@ -5,14 +5,17 @@
 // server kills its own leftovers through flux:process `descendants`; this
 // is the launcher's last resort for a server that could not.
 
+import { runIfThere } from "./spawn"
+
 /** Kill `pid` and every process below it. Best effort: a process that is
  * already gone, or one the OS refuses, is skipped. */
 export function killTree(pid: number): void {
   if (process.platform === "win32") {
-    Bun.spawnSync(["taskkill", "/pid", String(pid), "/T", "/F"], {
-      stdout: "ignore",
-      stderr: "ignore",
-    })
+    // Without taskkill, the process itself at least.
+    if (runIfThere(["taskkill", "/pid", String(pid), "/T", "/F"])?.success) return
+    try {
+      process.kill(pid)
+    } catch {}
     return
   }
   for (let below of treeOf(pid)) {
@@ -23,12 +26,12 @@ export function killTree(pid: number): void {
 }
 
 /** `pid` and the processes below it, parents first, from one reading of the
- * process table; `pid` alone when the table cannot be read. */
+ * process table; `pid` alone when the table cannot be read (no `ps`). */
 function treeOf(pid: number): number[] {
   let children = new Map<number, number[]>()
-  let table = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid="], { stdout: "pipe", stderr: "ignore" })
-  if (table.success) {
-    for (let line of table.stdout.toString().split("\n")) {
+  let table = runIfThere(["ps", "-A", "-o", "pid=,ppid="])
+  if (table?.success) {
+    for (let line of table.stdout.split("\n")) {
       let [child, parent] = line.trim().split(/\s+/).map(Number)
       if (
         child === undefined ||

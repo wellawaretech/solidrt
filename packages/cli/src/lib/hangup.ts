@@ -8,6 +8,7 @@
 // flux:process `ignoredAtStart`.
 
 import { readFileSync } from "node:fs"
+import { runIfThere } from "./spawn"
 
 /** SIGHUP is signal 1: bit 0 of a signal mask. */
 const SIGHUP_BIT = 1n
@@ -31,11 +32,8 @@ function ignoredMask(): bigint | null {
       if (line) return BigInt(`0x${line[1]}`)
     } catch {}
   }
-  let ps = Bun.spawnSync(["ps", "-o", "sigignore=", "-p", String(process.pid)], {
-    stdout: "pipe",
-    stderr: "ignore",
-  })
-  if (!ps.success) return null
-  let text = ps.stdout.toString().trim().replace(/^0x/i, "")
+  let ps = runIfThere(["ps", "-o", "sigignore=", "-p", String(process.pid)])
+  if (!ps?.success) return null
+  let text = ps.stdout.trim().replace(/^0x/i, "")
   return /^[0-9a-fA-F]+$/.test(text) ? BigInt(`0x${text}`) : null
 }
