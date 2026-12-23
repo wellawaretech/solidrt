@@ -266,7 +266,7 @@ converts, where the two editors block.
     group). Discovery of tools outside `@solidrt/*` by name stays with
     the same backlog item; a rule already reaches any tool by its path.
 17. **The hull mesh bake is not built in this wave; it is its own item,
-    [2d-hull-mesh-bake](../plans/2d-hull-mesh-bake.md), in the next wave**
+    [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md), in the next wave**
     (maintainer, 2026-12-21). It needs the sheet's decoded pixels, which
     only flux has at build time, while the map converter (`2d/atlas`) is
     a bun tool; that item plans a flux tool `2d/hull` and asks this stage

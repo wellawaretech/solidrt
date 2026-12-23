@@ -37,7 +37,7 @@ What makes it hard to fix in place:
 
 A device without the codec at all is already one kind on both sides:
 "unsupported" (a player since the maintainer decision of 2026-12-23 in
-okf/plans/mediacodec-into-ore.md, `record` before it).
+okf/done/mediacodec-into-ore.md, `record` before it).
 
 ## Done looks like
 

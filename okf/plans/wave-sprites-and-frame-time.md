@@ -20,10 +20,10 @@ end of this file.
 | Lane | Items, in order | Area | Devices |
 |---|---|---|---|
 | gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md) | alloy, cli (two texts) | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (headless by ssh, then one session at its screen); the TV if free |
-| sprites | [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md), [2d-group-axis-scale](2d-group-axis-scale.md), [2d-hull-mesh-bake](2d-hull-mesh-bake.md) | alloy, flux, 3d, 2d, cli (the stage's chain) | desktop; the tablet and the TV for axis-scale's release reads; the tablet twice for the hull item; the Windows PC for the hull item's tool and stage tests |
-| subprocess | [subprocess-process-group](subprocess-process-group.md) | ore, forge, flux, cli | desktop; the Windows PC; the Mac mini by ssh; five minutes of an Android shell |
-| platform | [mediacodec-into-ore](mediacodec-into-ore.md) | ore, forge, flux | desktop; the tablet twice; the Pixel 7 and the TV if free; five minutes of the Windows PC |
-| skeletal | [2d-skeletal-sprites](2d-skeletal-sprites.md) | alloy, flux, core, 2d, 3d | desktop; the tablet for about an hour; the TV for one picture if free |
+| sprites | [3d-billboard-bound-in-core](../done/3d-billboard-bound-in-core.md), [2d-group-axis-scale](../done/2d-group-axis-scale.md), [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md) | alloy, flux, 3d, 2d, cli (the stage's chain) | desktop; the tablet and the TV for axis-scale's release reads; the tablet twice for the hull item; the Windows PC for the hull item's tool and stage tests |
+| subprocess | [subprocess-process-group](../done/subprocess-process-group.md) | ore, forge, flux, cli | desktop; the Windows PC; the Mac mini by ssh; five minutes of an Android shell |
+| platform | [mediacodec-into-ore](../done/mediacodec-into-ore.md) | ore, forge, flux | desktop; the tablet twice; the Pixel 7 and the TV if free; five minutes of the Windows PC |
+| skeletal | [2d-skeletal-sprites](../done/2d-skeletal-sprites.md) | alloy, flux, core, 2d, 3d | desktop; the tablet for about an hour; the TV for one picture if free |
 
 Dependencies: in the sprites lane the billboard item lands first (it
 makes the node's bound one type that the axis-scale item's floor reach

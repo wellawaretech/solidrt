@@ -2,13 +2,14 @@
 title: The AMediaCodec decoder and encoder move from forge to ore
 description: Moves forge's Android codec code into a new ore facility, `ore::video_codec` (a decoder that lends its output buffers or releases them to the video plane, an encoder that takes I420 and hands out packets, one contract on every target and `Unsupported` where there is no codec), leaves forge the portable half (the feed step, the presenters, the pixel packing) behind a crate-private port with a host test double, moves the release clock to ore, and removes every Android name and every `cfg(target_os)` from forge's video module and from the flux video plugin.
 created: 2026-12-22
+completed: 2026-12-23
 ---
 
 # The AMediaCodec decoder and encoder move from forge to ore
 
 Maintainer decision of 2026-12-22: OS code still in forge moves to ore now
 (the same decision moved `forge::tty` to `ore::tty`, commit 3afc8d49).
-Planned for [wave-sprites-and-frame-time](wave-sprites-and-frame-time.md),
+Planned for [wave-sprites-and-frame-time](../plans/wave-sprites-and-frame-time.md),
 lane `platform`.
 
 ## Symptom
@@ -388,7 +389,7 @@ The other platforms, for the fit (direction in
    plane," add "the video codecs (the platform's decoders and encoders:
    MediaCodec on Android),". In the forge entry, replace "Its remaining OS
    code (the AMediaCodec decoder and encoder) moves to ore next
-   (okf/plans/mediacodec-into-ore.md)" with "The conditionals it keeps are
+   (okf/done/mediacodec-into-ore.md)" with "The conditionals it keeps are
    the named exceptions of okf/design/platform-layering.md"
    (subprocess-process-group merges before this item and leaves the
    sentence to it). In the placement text, "a NativeWindow" in "a location

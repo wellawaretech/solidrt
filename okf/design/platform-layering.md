@@ -522,8 +522,8 @@ the terminal and the video codecs moved so.
    from forge (`ore::tty`), the OS half of its subprocess and process
    modules with the time zone fact (`ore::child`, `ore::heap`,
    `ore::crash`, `ore::timezone::offset_follows_date`;
-   okf/plans/subprocess-process-group.md), and its video codecs with their
-   release clock (okf/plans/mediacodec-into-ore.md). Nothing is left in
+   okf/done/subprocess-process-group.md), and its video codecs with their
+   release clock (okf/done/mediacodec-into-ore.md). Nothing is left in
    forge but its named exceptions (see "Exceptions"). The remainder is in
    alloy and lattice: 68 platform cfg sites, the count
    `bun scripts/audit.ts --all` reads on 2026-12-23 ("the migration

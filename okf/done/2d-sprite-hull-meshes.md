@@ -188,7 +188,7 @@ reading a real `aPos`, both come back below as additions.
   rect); whether a mesh atlas should also pick by the mesh is a separate
   decision.
 
-Related: [2d-skeletal-sprites](../plans/2d-skeletal-sprites.md) is the other path
+Related: [2d-skeletal-sprites](2d-skeletal-sprites.md) is the other path
 where a sprite draws geometry other than its quad. It needs per-vertex
 weights and its own pipeline; it shares the idea, not this path, and
 nothing here forecloses it.

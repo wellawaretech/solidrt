@@ -57,6 +57,7 @@ The `sol` CLI, the dev server, MCP, debug commands, examples and probes.
 
 ## Runtime
 
+- ore child on Windows (`resume` in ore/src/child.rs): call `ResumeThread` until the count it answers is 1 or less (bounded by the system's 127), so a child a third party suspended again is not left suspended in its job; compile and run it on the Windows PC (written once on 2026-12-23, taken out unbuilt).
 alloy, forge, flux, lattice.
 
 - The pref org "SolidRT" is a literal in lattice/src/storage.rs and lattice/src/gl_libs.rs: one constant (lib.rs uses the same word as a window title, a different meaning).

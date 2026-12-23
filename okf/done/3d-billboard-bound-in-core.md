@@ -2,13 +2,14 @@
 title: The core keeps a billboard's bound
 description: The spatial core derives a billboard node's bound at the flush from its world position and the lengths of its world x and y columns (a cube for a full billboard, an upright column for a fixed-y one), flux:spatial binds it as setBillboardBounds, and @solidrt/3d's sprites use it in place of the JS box and the _rescaled hook.
 created: 2026-12-22
+completed: 2026-12-23
 ---
 
 # The core keeps a billboard's bound
 
 From the review of texture-anchor-and-frame-pivot (wave-asset-conversion,
 maintainer decision of 2026-12-22, "split"): planned for
-[wave-sprites-and-frame-time](wave-sprites-and-frame-time.md), beside
+[wave-sprites-and-frame-time](../plans/wave-sprites-and-frame-time.md), beside
 [2d-group-axis-scale](2d-group-axis-scale.md), which changes the same core
 pose path.
 
@@ -529,9 +530,9 @@ billboard bound does".
   this item touches `mesh.ts`, `node.ts`, `scene.ts`, `material.ts`
   there: no shared file (that item's 3d files are `mixer.ts`, `clip.ts`,
   `glsl.ts`, `model-types.ts` and the importers of the clip types).
-- [2d-hull-mesh-bake](2d-hull-mesh-bake.md), subprocess-process-group,
+- [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md), subprocess-process-group,
   mediacodec-into-ore: no shared file.
-- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
+- [desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
   this item reads CPU times only, so it does not wait for that item.
 
 ## Tests

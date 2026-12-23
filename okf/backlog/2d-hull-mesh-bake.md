@@ -8,7 +8,7 @@ created: 2026-12-21
 
 Added to wave 1 (wave-asset-conversion) on 2026-12-21, by the
 maintainer's call on the wave's question 7, and moved the same day to
-[wave-sprites-and-frame-time](wave-sprites-and-frame-time.md), lane
+[wave-sprites-and-frame-time](../plans/wave-sprites-and-frame-time.md), lane
 `sprites`. The stage, the frame table and the atlas converter it builds
 on landed in wave 1; the stage has no chain, so this item builds it.
 
@@ -651,18 +651,18 @@ does not change. What this item asked of them is settled so:
 
 Within this wave:
 
-- [subprocess-process-group](subprocess-process-group.md) edits the same
+- [subprocess-process-group](../done/subprocess-process-group.md) edits the same
   functions of `packages/cli/src/stage/stage.ts` (`runTool`, `stop`)
   and `process.ts`. Fixed order: it is on the integration branch before
   this item starts its stage step (step 8), and the sprites lane
   rebases there. Every step of a chain goes through the one `runTool`
   and the one `supervise`, so a later step is grouped, bounded and
   stopped as the first.
-- [2d-group-axis-scale](2d-group-axis-scale.md) (same lane, before this
+- [2d-group-axis-scale](../done/2d-group-axis-scale.md) (same lane, before this
   item) rewrites parts of `packages/2d/src/layer.ts`; this item changes
-  two comments there. [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md)
+  two comments there. [3d-billboard-bound-in-core](../done/3d-billboard-bound-in-core.md)
   (same lane, first) shares no file.
-- [2d-skeletal-sprites](2d-skeletal-sprites.md) (its own lane, after the
+- [2d-skeletal-sprites](../done/2d-skeletal-sprites.md) (its own lane, after the
   sprites lane) reads `sprite-mesh.ts` and the layers; this item changes
   no record and no shader. Both add a line to `exports` in
   `packages/2d/package.json`, a tool under `packages/2d/tools/`, and

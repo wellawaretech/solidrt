@@ -18,7 +18,7 @@ standard name should keep the standard's behaviour.
 
 This is not the bend of a limb: interpolating a curved outline with its
 mirror collapses it to a straight line halfway. A bending textured part is
-a 2d skeleton's bend part (okf/plans/2d-skeletal-sprites.md, decisions 20
+a 2d skeleton's bend part (okf/done/2d-skeletal-sprites.md, decisions 20
 and 21), which decided this item is worth building and keeps it apart.
 
 ## What done looks like

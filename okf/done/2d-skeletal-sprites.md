@@ -2,6 +2,7 @@
 title: 2d skeletal sprites - skinned deformation over the spatial palette sink
 description: The 2d package has flipbook animation only; a bone hierarchy that deforms a textured mesh (the Spine and DragonBones class) has no path. Plan - a skeleton is baked outside the runtime into one file, drawn by one skinned pipeline per skeleton that stands in for one record of the sprite layer (so it sorts, culls and picks like a sprite), posed by the spatial palette sink and the clip players with no JS per frame; the mixer and the skin GLSL move to core so 2d and 3d share them.
 created: 2026-09-02
+completed: 2026-12-23
 ---
 
 # 2d skeletal sprites
@@ -693,7 +694,7 @@ and the clip types in `packages/3d/src/model-types.ts`
   the sprites lane after that item and adds a mirror case and a shear
   case to its tests. Both edit `packages/2d/src/layer.ts`, `glsl.ts`
   and `material.ts`.
-- [2d-hull-mesh-bake](2d-hull-mesh-bake.md): no shared code. Both add a
+- [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md): no shared code. Both add a
   line to `exports` in `packages/2d/package.json`, a tool, and text in
   `packages/2d/AGENTS.md` and `docs/guides/assets.md`; that item first.
   Its chain (`then`) is not used here (decision 22).
@@ -704,7 +705,7 @@ and the clip types in `packages/3d/src/model-types.ts`
   a box (`setBounds`).
 - The mixer move is this lane's first commit. No other item of the wave
   reads the mixer or the clip types, so it is not a base commit.
-- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
+- [desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
   the stand-in draws inside the layer's existing pass and adds no timer
   span; this item does not touch `gl/timing.rs`, the window route of
   `gl/draw.rs` or `raster/frame.rs`. The desktop numbers below read the
@@ -902,17 +903,4 @@ check if it is free.
 
 ## Findings
 
-- The packer map readers refuse a rotated region (`texturePackerFrames`,
-  `starlingFrames` and now `dragonBonesFrames` in
-  `packages/2d/src/atlas-map.ts`: "is rotated. Export the sheet without
-  rotation"), and a frame table has no rotation field. So no rotated
-  region reaches the skeleton bake: the bake resolves trims into the
-  vertices, and a rotated region ends in the map reader's error, which
-  the tool test pins.
-- A frame table (FrameEntry) holds no page size, and the tool reads no
-  page image, so the bake cannot write normalized UVs: the vertices hold
-  page pixels and the skinned stage scales them by the page's size
-  (`uPages`, from the Atlas at addSkeleton).
-- bun records a workspace package's `peerDependencies` (and
-  `optionalPeers`) in `bun.lock`'s workspaces block, so an optional peer
-  of `@solidrt/2d` changes the lock file.
+Moved to [2d-skeletal-sprites-findings](../notes/2d-skeletal-sprites-findings.md).

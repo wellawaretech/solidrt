@@ -2,6 +2,7 @@
 title: 2d groups scale per axis, negative included, to mirror a subtree
 description: A 2d group takes one uniform scale, so a character whose left half is its right half mirrored cannot be one mirrored group; take scale as number or [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale gives a turned child through the pose record, the pick and the screen-size floor.
 created: 2026-12-21
+completed: 2026-12-23
 ---
 
 # 2d groups scale per axis, negative included
@@ -427,9 +428,9 @@ Agreed in the wave's plan review (2026-12-23).
   draws sheared. The skinned mesh takes full matrices from the palette
   sink and does not read `Pose2D`. It adds no authored `skew`
   (maintainer question 3).
-- [2d-hull-mesh-bake](2d-hull-mesh-bake.md) (same lane, after this
+- [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md) (same lane, after this
   item): it changes comments in `layer.ts` and no record or shader.
-- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
+- [desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
   the desktop before and after numbers below read the GPU frame time
   that item corrects; take them on one build of that code, both sides.
 
@@ -564,34 +565,4 @@ report.
 
 ## Findings
 
-Found while implementing (2026-12-23), true of the code whatever the plan.
-
-- A pose record "collapsed" was a zero axis length (`sx == 0 || sy ==
-  0` in `stage_pose`). A turned child under a group of scale `[0, 1]`
-  keeps both axis lengths and has a zero 2x2 determinant, so it staged a
-  cull box and drew a zero-area quad. The rule is now the 2x2
-  determinant (`plane_det` in `alloy/src/spatial/mod.rs`), which covers
-  both.
-- The singular-matrix rule of 3d-billboard-bound-in-core makes a node
-  with no inverse a miss only where a query carries its input into the
-  node's frame (rays, the solid contact, a shaped node). A box's faces
-  still answer the overlap, sweep and mover surface tests as triangles,
-  exact for a flat box. So a 2d sprite under a group of scale `[0, 1]`
-  is a flat wall in the index: `pick` and `raycast` miss it, and an
-  `overlap` whose volume crosses the collapsed line touches it. The
-  plan's test line "`overlap` answers nothing" holds for a volume off
-  that line; `group-scale.test.tsx` asserts that, and says why.
-- (Review round 1.) "Covers no area" was an exact `== 0` on a
-  determinant made of float products, at three sites (`inverse_affine`,
-  `stage_pose`'s collapse, `pointInPlacedBox`). Under a turned frame
-  above a scale of 0 the determinant is float noise (about 1e-16 of the
-  product of the axis lengths), so the sprite drew nothing yet answered
-  `pick`. The rule is now relative: `math::SINGULAR_RATIO` (1e-10) of the
-  product of the axis lengths, the same value in `@solidrt/2d`'s
-  `planeSingular`; measured margin: noise at most 1.1e-16, a scale of
-  1e-6 at least 2e-6.
-- (Decision 16's mechanism.) The clamp's measure needs the sprite's own
-  width and height beside the pose, which no stage had: the pose record
-  carried only the products (own size times the frames' scale), and 3d's
-  billboard stage read the same product from `uModel`. Built as decision
-  16 says: the core, which knows the node's local scale, stages the side.
+Moved to [2d-group-axis-scale-findings](../notes/2d-group-axis-scale-findings.md).

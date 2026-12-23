@@ -255,7 +255,7 @@ ahead so.
 
 **asset-build-stage: the hull mesh bake.** Settled 2026-12-21 by the
 maintainer: the bake is its own item,
-[2d-hull-mesh-bake](2d-hull-mesh-bake.md), in
+[2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md), in
 [wave-sprites-and-frame-time](wave-sprites-and-frame-time.md). Its plan
 needs no change to this wave's tool contract; it adds a chain (`then`)
 to the stage, which that wave decides. This wave's plans stand as

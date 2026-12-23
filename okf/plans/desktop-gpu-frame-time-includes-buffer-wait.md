@@ -418,14 +418,14 @@ Agreed in the wave's plan review (2026-12-23); the alloy and CLI files
 this plan names were checked against main (b8d6fb2a) and wave 1 changed
 none of the alloy ones.
 
-- [2d-skeletal-sprites](2d-skeletal-sprites.md) works in alloy (a
+- [2d-skeletal-sprites](../done/2d-skeletal-sprites.md) works in alloy (a
   stand-in draw inside a layer's existing pass, `gl/pass.rs`,
   `raster/cmd.rs`, `raster/targets.rs`). Its plan keeps out of
   `gl/timing.rs`, the window route of `gl/draw.rs` and `raster/frame.rs`,
   and adds no pass; this item owns the frame spans. Both may touch
   `raster/mod.rs` (here `pending_pass_micros` becomes the `FrameFold`):
   a text merge.
-- [2d-group-axis-scale](2d-group-axis-scale.md) and 2d-skeletal-sprites
+- [2d-group-axis-scale](../done/2d-group-axis-scale.md) and 2d-skeletal-sprites
   read `gpuFrameExecMsPerFrame` on the desktop for their before and
   after numbers. They take both sides on one build of this code, so
   this lane need not land first; if it has, their numbers are the

@@ -80,35 +80,6 @@ The architecture of an area and the decisions behind it, kept current. Read befo
 
 Decided and being worked on now. A plan nobody is working on goes back to backlog/ - see okf/README.md.
 
-- **[2d groups scale per axis, negative included, to mirror a subtree](plans/2d-group-axis-scale.md)** [2026-12-21]
-  A 2d group takes one uniform scale, so a character whose left half is its
-  right half mirrored cannot be one mirrored group; take scale as number or
-  [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
-  gives a turned child through the pose record, the pick and the screen-size
-  floor.
-- **[Bake 2d hull meshes at build time](plans/2d-hull-mesh-bake.md)** [2026-12-21]
-  A hull atlas builds each frame's convex mesh on the device when frames are
-  cut (about two seconds for a 2048 sheet on an Adreno 610), and a sheet
-  shipped as KTX2 has no RGBA pixels on the device to build it from; the plan
-  is a flux tool, 2d/hull, that reads the sheet and writes each frame's mesh
-  into the frame table or the grid table (bound by a rule, or chained after
-  2d/atlas with `then`), and an atlas created with mesh "table" that takes
-  those meshes and builds no coverage. The build from pixels stays for sheets
-  made on the device.
-- **[2d skeletal sprites - skinned deformation over the spatial palette sink](plans/2d-skeletal-sprites.md)** [2026-09-02]
-  The 2d package has flipbook animation only; a bone hierarchy that deforms a
-  textured mesh (the Spine and DragonBones class) has no path. Plan - a
-  skeleton is baked outside the runtime into one file, drawn by one skinned
-  pipeline per skeleton that stands in for one record of the sprite layer (so
-  it sorts, culls and picks like a sprite), posed by the spatial palette sink
-  and the clip players with no JS per frame; the mixer and the skin GLSL move
-  to core so 2d and 3d share them.
-- **[The core keeps a billboard's bound](plans/3d-billboard-bound-in-core.md)** [2026-12-22]
-  The spatial core derives a billboard node's bound at the flush from its
-  world position and the lengths of its world x and y columns (a cube for a
-  full billboard, an upright column for a fixed-y one), flux:spatial binds it
-  as setBillboardBounds, and @solidrt/3d's sprites use it in place of the JS
-  box and the _rescaled hook.
 - **[Spring bones - secondary motion solved in the spatial core](plans/3d-spring-bones.md)** [2026-10-19]
   A native chain solver for hair, skirts, tails and cables (Unity's
   SpringBone, Godot's SpringBoneSimulator3D, three-vrm's VRMSpringBoneJoint),
@@ -155,15 +126,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
-- **[The AMediaCodec decoder and encoder move from forge to ore](plans/mediacodec-into-ore.md)** [2026-12-22]
-  Moves forge's Android codec code into a new ore facility, `ore::video_codec`
-  (a decoder that lends its output buffers or releases them to the video
-  plane, an encoder that takes I420 and hands out packets, one contract on
-  every target and `Unsupported` where there is no codec), leaves forge the
-  portable half (the feed step, the presenters, the pixel packing) behind a
-  crate-private port with a host test double, moves the release clock to ore,
-  and removes every Android name and every `cfg(target_os)` from forge's video
-  module and from the flux video plugin.
 - **["flux:notify: what the OS shows the user"](plans/notify.md)** [2026-12-07]
   "ore::notify (a pure notification store with a file, an Android arm over
   NotificationManager and the alarm-clock API, a Linux arm over
@@ -204,13 +166,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
-- **[A killed subprocess takes its own children with it](plans/subprocess-process-group.md)** [2026-12-22]
-  flux:subprocess gets a `group` option (a process group with a lifeline guard
-  on Unix, a job object on Windows, both in a new ore::child) whose kill,
-  timeout, drop and exit end every process the child started; the stage and
-  the dev server start their children with it and stop them through one shared
-  stopTree, and the OS code of forge's subprocess and process modules moves to
-  ore.
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
@@ -239,6 +194,15 @@ Shaped, not started.
   runtime cannot become a frame without its own atlas, and sixteen atlases is
   the layer's whole budget; a packer that allocates runtime images into a few
   pages needs a sub-rect texture upload in core first.
+- **[Bake 2d hull meshes at build time](backlog/2d-hull-mesh-bake.md)** [2026-12-21]
+  A hull atlas builds each frame's convex mesh on the device when frames are
+  cut (about two seconds for a 2048 sheet on an Adreno 610), and a sheet
+  shipped as KTX2 has no RGBA pixels on the device to build it from; the plan
+  is a flux tool, 2d/hull, that reads the sheet and writes each frame's mesh
+  into the frame table or the grid table (bound by a rule, or chained after
+  2d/atlas with `then`), and an atlas created with mesh "table" that takes
+  those meshes and builds no coverage. The build from pixels stays for sheets
+  made on the device.
 - **[2D layer views, the additive half - tile-layer views, the layers bitmask, into tiling, per-view tint](backlog/2d-layer-views-additive.md)** [2026-09-07]
   A view of every layer kind exists (2d-layer-views, 2d-tile-views), but a
   minimap cannot admit marker sprites only, several views cannot share one
@@ -1500,6 +1464,12 @@ Finished, kept for the reasoning.
   An instanced sprite layer as the third extension, built on a new zero-copy
   GPU buffer write lease in core; tiers, measurements, and the design
   decisions
+- **[2d groups scale per axis, negative included, to mirror a subtree](done/2d-group-axis-scale.md)** [2026-12-23]
+  A 2d group takes one uniform scale, so a character whose left half is its
+  right half mirrored cannot be one mirrored group; take scale as number or
+  [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
+  gives a turned child through the pose record, the pick and the screen-size
+  floor.
 - **[The sprite layer is the root of its pointer walk](done/2d-layer-background-events.md)** [2026-09-06]
   SpriteLayer's dispatch delivered only to sprites, so any app combining
   per-sprite interaction with pan/zoom on empty space re-implemented pick,
@@ -1555,6 +1525,14 @@ Finished, kept for the reasoning.
   traffic dots) have no shader-side answer, so apps rewrite w/h from JS on
   every camera change - per frame for record sprites - even though the camera
   is already a uniform in the vertex stage.
+- **[2d skeletal sprites - skinned deformation over the spatial palette sink](done/2d-skeletal-sprites.md)** [2026-12-23]
+  The 2d package has flipbook animation only; a bone hierarchy that deforms a
+  textured mesh (the Spine and DragonBones class) has no path. Plan - a
+  skeleton is baked outside the runtime into one file, drawn by one skinned
+  pipeline per skeleton that stands in for one record of the sprite layer (so
+  it sorts, culls and picks like a sprite), posed by the spatial palette sink
+  and the clip players with no JS per frame; the mixer and the skin GLSL move
+  to core so 2d and 3d share them.
 - **[Sprites as spatial-core citizens](done/2d-spatial-citizenship.md)** [2026-08-31]
   Sprite poses are JS-owned floats, so no core producer (native transitions,
   animation clips, physics) can ever move a sprite and picking is an O(n) JS
@@ -1670,6 +1648,12 @@ Finished, kept for the reasoning.
   markers, windows and curves, all evaluated in the spatial core so "aim while
   running", a flinch over a walk, a walk-to-run blend space, a trimmed clip
   and a footstep on frame 12 cost zero per-frame JS.
+- **[The core keeps a billboard's bound](done/3d-billboard-bound-in-core.md)** [2026-12-23]
+  The spatial core derives a billboard node's bound at the flush from its
+  world position and the lengths of its world x and y columns (a cube for a
+  full billboard, an upright column for a fixed-y one), flux:spatial binds it
+  as setBillboardBounds, and @solidrt/3d's sprites use it in place of the JS
+  box and the _rescaled hook.
 - **[A 3d camera cannot be told to go somewhere, or to frame something](done/3d-camera-glide-and-fit.md)** [2026-09-11]
   createOrbitCamera and createFirstPersonCamera move only by input deltas and
   snapping set(), so "show me this object" and "return to the default view"
@@ -3070,6 +3054,15 @@ Finished, kept for the reasoning.
   it. Gaps 2-4 implemented 2026-08-06 (crop/scale, clock control incl. virtual
   timers, props/quad, plus server app identity); gap 1 (input injection) stays
   with its own item.
+- **[The AMediaCodec decoder and encoder move from forge to ore](done/mediacodec-into-ore.md)** [2026-12-23]
+  Moves forge's Android codec code into a new ore facility, `ore::video_codec`
+  (a decoder that lends its output buffers or releases them to the video
+  plane, an encoder that takes I420 and hands out packets, one contract on
+  every target and `Unsupported` where there is no codec), leaves forge the
+  portable half (the feed step, the presenters, the pixel packing) behind a
+  crate-private port with a host test double, moves the release clock to ore,
+  and removes every Android name and every `cfg(target_os)` from forge's video
+  module and from the flux video plugin.
 - **[The microphone open freezes the UI behind the Android prompt](done/microphone-permission-state.md)** [2026-10-12]
   SDL requests RECORD_AUDIO with a blocking callback inside the recording
   open, so the synchronous flux:microphone open() holds the UI thread while
@@ -3791,6 +3784,13 @@ Finished, kept for the reasoning.
   SolidRT's glsl (imported from @solidrt) and from every .glsl/.vert/.frag
   text import, keeping every line where it was; a light obfuscation, since no
   real shader protection exists on GLES, and not a size measure.
+- **[A killed subprocess takes its own children with it](done/subprocess-process-group.md)** [2026-12-23]
+  flux:subprocess gets a `group` option (a process group with a lifeline guard
+  on Unix, a job object on Windows, both in a new ore::child) whose kill,
+  timeout, drop and exit end every process the child started; the stage and
+  the dev server start their children with it and stop them through one shared
+  stopTree, and the OS code of forge's subprocess and process modules moves to
+  ore.
 - **[Stop buffer probes from leaving a pending exception that breaks the next dynamic import](done/subtle-breaks-dynamic-import.md)** [2026-12-22]
   A native call that asks "is this an ArrayBuffer" of another object, or reads
   a detached buffer, leaves a QuickJS exception pending on the context; the
@@ -4173,6 +4173,16 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   The decisions behind createCamera2d, each against Godot's Camera2D, Unity's
   Cinemachine and Three's MapControls (plus the map/whiteboard libraries for
   the canvas half), and the traps met building and verifying it.
+- **[Findings of the 2d group axis scale item](notes/2d-group-axis-scale-findings.md)** [2026-12-23]
+  What building per-axis group scale showed and would hold without the item:
+  the pose decomposition and its sign rule, the relative test for a frame that
+  covers no area, why the screen floor needs the sprite's own size beside its
+  pose.
+- **[Findings of the 2d skeletal sprites item](notes/2d-skeletal-sprites-findings.md)** [2026-12-23]
+  What building skeletal sprites showed: the shared map readers refuse rotated
+  regions, a real DragonBones export needs bones that do not inherit rotation
+  and IK, the layer's own pipeline bounds the attribute budget before a
+  skeleton can.
 - **[What the animation rig found](notes/3d-animation-layers-findings.md)** [2026-10-20]
   Facts that hold without the animation-layers plan - the Gears of War
   inertialization quintic front-loads its decay and needs the overshoot cap, a
@@ -4602,6 +4612,11 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   stylesheet question asks, and the constraint on anything more is fixed - no
   cascade, no selectors, or the reactive seam and repaint-boundary model stop
   holding.
+- **[Findings of the subprocess process group item](notes/subprocess-process-group-findings.md)** [2026-12-23]
+  What the process-group work found on each OS: tokio buffers a child's stdin
+  write on Windows, the job lists an exited console host for a moment, macOS
+  answers EPERM for a group of zombies, std makes Apple pipes without an
+  atomic close-on-exec, nested jobs work.
 - **[Target damage measurements on the Adreno 610](notes/target-damage-measurements.md)** [2026-11-11]
   What a partial render of a draw target costs against a full one on the
   SM-T500, measured with a tiled rig before the damage mechanism was built and
