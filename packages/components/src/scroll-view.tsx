@@ -200,6 +200,7 @@ export function ScrollView(props: ScrollViewProps) {
       onPointerMove={props.onPointerMove}
       onWheel={props.onWheel}
       pointerEvents={props.pointerEvents}
+      pixelSnap={props.pixelSnap}
     >
       {hasBackground() ? (
         <d-rect

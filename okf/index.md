@@ -998,9 +998,9 @@ Shaped, not started.
   a frame-by-frame read that needs no runtime code (`pixelSnap={false}` stands
   in for the unrounded mode), scroll staying rounded as every platform does
   unless the read and a look on real displays say otherwise, a `"follow"`
-  transition kind (additive) for a pinched scale's half-pixel wobble,
-  `ScrollView` forwarding `pixelSnap`, and an `unrounded` field on the tree
-  record; nothing in it breaks an API before the freeze.
+  transition kind (additive) for a pinched scale's half-pixel wobble, and an
+  `unrounded` field on the tree record (`ScrollView` already forwards
+  `pixelSnap`, step 2 is done); nothing in it breaks an API before the freeze.
 - **[Make the fence wait over a video plane adaptive](backlog/plane-adaptive-fence-wait.md)** [2026-09-12]
   An app animating over a playing video plane runs at 16 fps because every
   window present waits for its GPU work while a plane exists; wait only for
