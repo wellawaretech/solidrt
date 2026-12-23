@@ -216,7 +216,7 @@ brotli-decompressor = { version = "=6.4.2", optional = true }
 # with padding; and the base64url of a JSON Web Key (forge::crypto), in
 # every build. The version lattice pins; already in the tree.
 base64 = "=0.23.1"
-rusqlite = { version = "=0.40.2", features = ["bundled", "hooks"] }
+rusqlite = { version = "=0.44.0", features = ["bundled", "hooks"] }
 path-clean = "=1.0.1"
 # Glob patterns for forge::path::matches_glob and the forge::fs::glob scan
 # (flux:path matchesGlob, flux:fs glob): the rust-lang crate, no dependencies.
