@@ -9,7 +9,8 @@
 
 import { test, expect } from "@solidrt/test"
 import { add, createIk, createMixer, createModel, createScene, getTransform, remove } from "../src/index.ts"
-import type { MarkerEvent, Model, ModelChannel, ModelClip, ModelData } from "../src/index.ts"
+import type { Clip, ClipChannel, ClipMarkerEvent } from "@solidrt/core"
+import type { Model, ModelData } from "../src/index.ts"
 import type { Scene } from "../src/scene.ts"
 import type { TestApp } from "@solidrt/test"
 
@@ -26,18 +27,18 @@ async function mounted(app: TestApp): Promise<Scene> {
 }
 
 /** A constant position channel on `node`. */
-function at(node: number, x: number): ModelChannel {
+function at(node: number, x: number): ClipChannel {
   return { node, path: "position", interpolation: "linear", times: new Float32Array([0]), values: new Float32Array([x, 0, 0]) }
 }
 
 /** A position channel on `node` sliding from `from` to `to` over `seconds`. */
-function slide(node: number, from: number, to: number, seconds: number): ModelChannel {
+function slide(node: number, from: number, to: number, seconds: number): ClipChannel {
   return { node, path: "position", interpolation: "linear", times: new Float32Array([0, seconds]), values: new Float32Array([from, 0, 0, to, 0, 0]) }
 }
 
 /** A meshless model: a root with two joints (1 and 2) at rest x = 0, and
  * the given clips. */
-function rig(scene: Scene, clips: ModelClip[]): Model {
+function rig(scene: Scene, clips: Clip[]): Model {
   let data: ModelData = {
     nodes: [
       { name: "root", parent: null, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
@@ -121,7 +122,7 @@ test("markers fire with their data, a window ends on a stop, a curve reads back,
     },
   ])
   let mixer = createMixer(model)
-  let events: MarkerEvent[] = []
+  let events: ClipMarkerEvent[] = []
   mixer.onMarker = e => events.push(e)
   mixer.play("swing", { loop: false })
   await app.settle({ maxMs: SETTLE_MS })

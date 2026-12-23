@@ -1,0 +1,8 @@
+{
+  "frames": {
+    "torso": {"frame":{"x":0,"y":0,"w":8,"h":8},"rotated":false,"trimmed":false,"spriteSourceSize":{"x":0,"y":0,"w":8,"h":8},"sourceSize":{"w":8,"h":8}},
+    "hand": {"frame":{"x":8,"y":0,"w":4,"h":4},"rotated":false,"trimmed":true,"spriteSourceSize":{"x":1,"y":1,"w":4,"h":4},"sourceSize":{"w":6,"h":6}},
+    "limb": {"frame":{"x":12,"y":0,"w":4,"h":16},"rotated":false,"trimmed":false,"spriteSourceSize":{"x":0,"y":0,"w":4,"h":16},"sourceSize":{"w":4,"h":16},"anchor":{"x":0.5,"y":0}}
+  },
+  "meta": {"image":"rig.png","size":{"w":16,"h":16},"scale":"1"}
+}

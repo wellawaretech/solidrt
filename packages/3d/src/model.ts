@@ -20,7 +20,6 @@
 // asynchronous step between the two.
 
 import { file } from "flux:fs"
-import * as spatial from "flux:spatial"
 import { createEffect, createRoot, decodeImage, getOwner, isDisposed, isKtx2, onCleanup, quality as appQuality, runWithOwner, transcodeTexture, untrack } from "@solidrt/core"
 import type { Owner } from "@solidrt/core"
 import { createMutableTexture, createTexture, destroyTexture, setTextureSampling, uploadTexture } from "@solidrt/core/gpu"
@@ -29,7 +28,9 @@ import { resourcePool, textureClass } from "./resource-pool.ts"
 import { mipLevels } from "./environment-file.ts"
 import { QUALITY_TIERS, textureSampling } from "./quality.ts"
 import { modelImageUses } from "./model-types.ts"
-import type { ModelClip, ModelData, ModelExtras, ModelMaterial } from "./model-types.ts"
+import type { Clip } from "@solidrt/core"
+import { freeClips } from "@solidrt/core/internal"
+import type { ModelData, ModelExtras, ModelMaterial } from "./model-types.ts"
 import { decodeModel } from "./model-file.ts"
 import { disposeGeometry } from "./geometry-gpu.ts"
 import { layoutSlot } from "./geometry.ts"
@@ -143,7 +144,7 @@ export type Model = SceneNode & {
   blobs?: Record<string, Uint8Array>
   /** The file's animation clips (empty when it has none); createMixer
    * plays them. Channel node indices resolve through `nodes`. */
-  clips: ModelClip[]
+  clips: Clip[]
   /** Local rest-pose [minX, minY, minZ, maxX, maxY, maxZ] over every part
    * (conservative for parts under rotated nodes). */
   bounds: Float32Array
@@ -521,16 +522,7 @@ export function* modelSteps(data: ModelData, opts: ModelOptions = {}): Generator
       freeModel(model)
       // Core clips a mixer registered; their players drop at the next
       // advance (the leave above already killed the target nodes).
-      for (let clip of model.clips) {
-        if (clip._core !== undefined) {
-          spatial.destroyClip(clip._core)
-          clip._core = undefined
-        }
-        if (clip._coreVariants !== undefined) {
-          for (let id of clip._coreVariants.values()) spatial.destroyClip(id)
-          clip._coreVariants = undefined
-        }
-      }
+      freeClips(model.clips)
     }
     if (opts.autoFree !== false && getOwner()) onCleanup(() => model.dispose())
     complete = true

@@ -351,6 +351,41 @@ reveal is a few hundred writes around the view whose collapsed
 rectangle covers over half the target, so full anyway, and
 four merged rectangles cover a sparse write.
 
+### D9. A stand-in draws in place of one record
+
+A draw entry of another pipeline can take the place of one record of a
+population in its order: a stand-in (`standIn: { draw, record }` on
+`addDraw`; a 2d skeleton is a stand-in for its place sprite). Unity sorts
+a skinned sprite as one renderer among the others, Godot sorts a
+Polygon2D as one canvas item; here the population is one instanced draw,
+so the core cuts that draw at the record. The UI side keeps the
+stand-ins per host and, at every change of their positions (a stand-in
+added or removed, the host's list rebuilt, its instance count changed),
+sends the host the sorted breaks: each stand-in record's position in the
+host's drawn order (its list position, or the record itself on a host
+drawn directly), kept while the host draws it (`stand_in_breaks`). The
+raster thread draws the host as runs between the breaks and each
+stand-in at its break (`stand_in_segments`), both by attribute offsets
+on the instance-step buffers (the stand-in's on the host's buffers, at
+the record), from vertex 0 with no base instance (okf/notes/gpu-driver-faults.md:
+angle disableBaseInstanceVertex, skia fDrawArraysBaseVertexIsBroken). A
+host with no stand-in draws as before, one draw, and pays nothing per
+call for the stand-in machinery (a count per list). A stand-in is not in
+the entry order. A write to a stand-in (its params, its range, its own
+buffers, a texture it samples, the palette and slot uploads included) and
+a change of its break damage what a write to its host record damages:
+the record's box (D8's projection) in each list that draws the record,
+nothing in a list that culls it, and the full target only for a host
+drawn without a list. So a skeleton animating outside a view leaves that
+view's frames untouched, and one inside gives boxed frames. The box is
+the record's: a stand-in that draws outside its record's rect (a pose
+outside a skeleton's `bounds`) leaves stale pixels there, as a vertex
+stage that moves past its `cullMargin` does. A stand-in mirror holds its
+own buffer ids, never the host's; the host's instance-step buffers are
+filled in at each refresh. A host refuses a stand-in when its vertex
+stage reads `gl_InstanceID` (the runs restart it at 0) or it draws
+through an index stream (an indexed or packed instance order).
+
 ## Known limits and open items
 
 - A cull box is the record's rect, grown by its screen-size reach and
@@ -362,8 +397,9 @@ four merged rectangles cover a sparse write.
 - Damage (D8) redraws the target's whole entry list once per rectangle,
   so its vertex work multiplies by the rectangle count (at most 4). A
   per-rectangle sub-list of the records that meet it, queried from the
-  cells and drawn at an instance offset, is the better form; alloy has
-  no instance-offset draw. A layer drawn directly stays full; damage
+  cells and drawn at an instance offset, is the better form; alloy's
+  instance-offset draw (the attribute offsets of D9's runs) is what it
+  would use. A layer drawn directly stays full; damage
   declared by an app is shaped and has no consumer:
   [gpu-target-damage](../done/gpu-target-damage.md).
 - [2d-sprite-layer-view-relative-records](../backlog/2d-sprite-layer-view-relative-records.md):

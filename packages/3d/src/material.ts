@@ -56,8 +56,6 @@ import {
   litShadowFragment,
   litVertex,
   BLEND_SPACE,
-  SKIN_DECLS,
-  SKIN_MATRIX,
   standardFragment,
   SURFACE_DEFAULTS,
   UNLIT_VERTEX,
@@ -68,6 +66,7 @@ import {
   MORPH_APPLY_POSITION,
   MORPH_DECLS,
 } from "./glsl.ts"
+import { SKIN_DECLS, SKIN_MATRIX } from "@solidrt/core/shaders"
 
 export type Material = {
   /** The pipeline this material draws with for geometry of `layout` and

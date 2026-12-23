@@ -10,3 +10,10 @@
 export { checkTimeScale } from "./time-scale"
 export { setPlatformTouch } from "./touch"
 export { setPointsPerMm } from "./window"
+// The clip registry the mixer faces share: a face that derives a clip
+// variant (3d's root corrections) registers it here, and an owner frees
+// its clips' core ids with freeClips.
+export { clipVariant, coreClip, freeClips, registerClip } from "./mixer"
+// The size bound on a file read from outside, the one the tools apply
+// (@solidrt/core/convert re-exports it too).
+export { checkSourceSize } from "./file-size"

@@ -1,0 +1,38 @@
+{
+  "frameRate": 10,
+  "name": "rig",
+  "version": "5.5",
+  "armature": [
+    {
+      "type": "Armature",
+      "frameRate": 10,
+      "name": "rig",
+      "bone": [
+        {"name": "root"},
+        {"name": "arm", "parent": "root", "transform": {"y": 4}},
+        {"name": "forearm", "parent": "arm", "transform": {"y": 8, "skX": 90, "skY": 90}}
+      ],
+      "slot": [
+        {"name": "body", "parent": "root"},
+        {"name": "hand", "parent": "forearm", "displayIndex": 0, "color": {"aM": 50}}
+      ],
+      "skin": [
+        {"slot": [
+          {"name": "body", "display": [{"name": "torso"}]},
+          {"name": "hand", "display": [
+            {"name": "hand"},
+            {"name": "palm", "path": "hand", "type": "mesh", "vertices": [-2, -2, 2, -2, 2, 2, -2, 2], "uvs": [0, 0, 1, 0, 1, 1, 0, 1], "triangles": [0, 1, 2, 0, 2, 3],
+             "weights": [1, 2, 1, 2, 1, 0.5, 2, 0.5, 1, 2, 1, 2, 1, 0.75, 2, 0.25]}
+          ]}
+        ]}
+      ],
+      "animation": [
+        {"name": "flex", "duration": 10, "playTimes": 0,
+         "bone": [{"name": "forearm", "rotateFrame": [{"duration": 10, "tweenEasing": 0, "rotate": 0}, {"duration": 0, "rotate": 45}]},
+                  {"name": "arm", "translateFrame": [{"duration": 5, "x": 0, "y": 0}, {"duration": 5, "tweenEasing": 0, "x": 2, "y": 0}, {"duration": 0, "x": 4}]}],
+         "slot": [{"name": "hand", "displayFrame": [{"duration": 5, "value": 0}, {"duration": 5, "value": 1}]}],
+         "zOrder": {"frame": [{"duration": 5}, {"duration": 5, "zOrder": [1, -1]}]}}
+      ]
+    }
+  ]
+}

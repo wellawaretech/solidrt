@@ -162,7 +162,7 @@ fn pingpong_via_barriers_is_legal() {
 fn closure(s: &HashMap<u64, HashMap<(u64, String), u64>>, manual: &[u64], root: u64) -> HashSet<u64> {
   let mut changes = crate::gpu::DirtySet::new();
   changes.insert(root);
-  content_closure(s, &barriers(manual), root, &mut changes);
+  content_closure(s, &barriers(manual), root, &mut changes, &|_, _| false);
   changes.ids()
 }
 
@@ -203,7 +203,7 @@ fn content_widens_a_sampler_noted_inside_rectangles() {
   let mut changes = crate::gpu::DirtySet::new();
   changes.damage(2, &[crate::gpu::PxRect { x: 0, y: 0, w: 4, h: 4 }]);
   changes.insert(1);
-  content_closure(&s, &barriers(&[]), 1, &mut changes);
+  content_closure(&s, &barriers(&[]), 1, &mut changes, &|_, _| false);
   assert!(changes.is_full(&2) && changes.is_full(&3));
 }
 

@@ -20,7 +20,8 @@
 // one time track share theirs. decodeModel restores the same identities
 // (one view per block), so the runtime uploads shared bytes once.
 
-import type { ModelChannel, ModelClip, ModelData, ModelExtras, ModelImage, ModelMarker, ModelMaterial, ModelNode, ModelSkin } from "./model-types.ts"
+import type { Clip, ClipChannel, ClipMarker } from "@solidrt/core"
+import type { ModelData, ModelExtras, ModelImage, ModelMaterial, ModelNode, ModelSkin } from "./model-types.ts"
 import { layoutStride, vertexView, VERTEX_FORMATS } from "./geometry.ts"
 import type { VertexAttribute } from "@solidrt/core/gpu"
 import type { Geometry, MorphTargets, VertexLayout } from "./geometry.ts"
@@ -122,15 +123,15 @@ type SkinHeader = { joints: number[]; inverseBind: Block; jointBounds: Block }
 
 type ChannelHeader = {
   node: number
-  path: ModelChannel["path"]
-  interpolation: ModelChannel["interpolation"]
+  path: ClipChannel["path"]
+  interpolation: ClipChannel["interpolation"]
   times: Block
   values: Block
 }
 
-type CurveHeader = { name: string; interpolation: ModelChannel["interpolation"]; times: Block; values: Block }
+type CurveHeader = { name: string; interpolation: ClipChannel["interpolation"]; times: Block; values: Block }
 
-type ClipHeader = { name: string; duration: number; channels: ChannelHeader[]; markers?: ModelMarker[]; curves?: CurveHeader[] }
+type ClipHeader = { name: string; duration: number; channels: ChannelHeader[]; markers?: ClipMarker[]; curves?: CurveHeader[] }
 
 type Header = {
   nodes: ModelNode[]
@@ -328,7 +329,7 @@ export function decodeModel(bytes: Uint8Array): ModelData {
   let floats = (block: Block): Float32Array => viewAt(block, () => new Float32Array(buffer, payload + block.offset, block.bytes / 4))
   let skins: ModelSkin[] = header.skins.map((skin) => ({ joints: skin.joints, inverseBind: floats(skin.inverseBind), jointBounds: floats(skin.jointBounds) }))
   let clips = header.clips.map((clip) => {
-    let out: ModelClip = {
+    let out: Clip = {
       name: clip.name,
       duration: clip.duration,
       channels: clip.channels.map((c) => ({

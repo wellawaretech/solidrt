@@ -192,7 +192,7 @@ export type IkOptions = {
 export type IkSolverUpdate = IkSolverSpec extends infer S ? (S extends IkSolverSpec ? Partial<Omit<S, "kind" | "weight">> : never) : never
 
 /** A solver weight that follows one of the mixer's curves (a clip's
- * float track, `ModelClip.curves`): the authored foot-plant or grip
+ * float track, `Clip.curves`): the authored foot-plant or grip
  * weight, read in core every frame. */
 export type IkCurveWeight = { mixer: Mixer; curve: string }
 

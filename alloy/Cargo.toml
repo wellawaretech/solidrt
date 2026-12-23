@@ -95,6 +95,9 @@ harness = false
 name = "window_fragment_program"
 harness = false
 [[test]]
+name = "stand_in"
+harness = false
+[[test]]
 name = "sub_target"
 harness = false
 [[test]]

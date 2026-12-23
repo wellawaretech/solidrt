@@ -92,6 +92,10 @@ pub struct Context {
   // active sampler2D is rejected against the right uniform table before it
   // is recorded or sent.
   shader_sources: content::ShaderSources,
+  // Every stand-in entry (`StandIn`), (target, draw) -> (host, record):
+  // what a stand-in's writes and the textures it samples damage (its host
+  // record's box, `damage_stand_in`), looked up without a target borrow.
+  stand_ins: RefCell<HashMap<(u64, u64), (u64, u32)>>,
   // UI-side mirror of which shader targets are manual (TargetSpec::manual):
   // validates render_target synchronously, and relaxes the sampling-cycle
   // test - the flush never renders a manual target, so a cycle is only a
@@ -136,6 +140,11 @@ pub struct Context {
   // UI-side mirror of the raster thread's raw stage registry: id -> stage,
   // for validating link_program's arguments without an RPC.
   stage_kinds: RefCell<HashMap<u64, ShaderStage>>,
+  // The vertex stages and the programs over them whose vertex stage reads
+  // `gl_InstanceID` (`gl::reads_instance_id`): a draw over one takes no
+  // stand-in, whose runs restart the id at 0.
+  instance_id_stages: RefCell<HashSet<u64>>,
+  instance_id_programs: RefCell<HashSet<u64>>,
   next_stage_id: Cell<u64>,
   // UI-side mirror of the raster thread's buffer sizes, for bounds validation
   // and gpu_buffer_len.
@@ -242,6 +251,7 @@ impl Context {
       next_paint_shader_id: Cell::new(1),
       targets: RefCell::new(HashMap::new()),
       shader_sources: content::ShaderSources::new(),
+      stand_ins: RefCell::new(HashMap::new()),
       manual_targets: RefCell::new(HashSet::new()),
       sub_targets: RefCell::new(HashMap::new()),
       depth_ids: RefCell::new(HashMap::new()),
@@ -252,6 +262,8 @@ impl Context {
       pipeline_mirrors: RefCell::new(HashMap::new()),
       next_pipeline_id: Cell::new(1),
       stage_kinds: RefCell::new(HashMap::new()),
+      instance_id_stages: RefCell::new(HashSet::new()),
+      instance_id_programs: RefCell::new(HashSet::new()),
       next_stage_id: Cell::new(1),
       buffer_sizes: RefCell::new(HashMap::new()),
       next_buffer_id: Cell::new(1),
@@ -348,6 +360,13 @@ impl Context {
   pub fn set_force_full_renders(&self, on: bool) {
     self.force_full_renders.set(on);
     self.send(RasterCmd::SetForceFullRenders { on });
+  }
+
+  /// The stand-in entries the context routes content notes and damage
+  /// for, over every live target: 0 is the content notes' fast path. The
+  /// resource inventory reports it (`standIns`).
+  pub fn stand_in_count(&self) -> usize {
+    self.stand_ins.borrow().len()
   }
 
   /// The damage debug switch as this context last sent it

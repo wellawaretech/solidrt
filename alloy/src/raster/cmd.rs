@@ -585,8 +585,29 @@ pub(crate) enum RasterCmd {
     draw: Option<u64>,
     ids: BufferIds,
   },
+  /// Where a host entry's stand-ins draw: `breaks` are (position in the
+  /// host's drawn order, stand-in id), sorted (`gpu::stand_in_breaks`).
+  /// Sent by the UI side whenever they change (a stand-in added or
+  /// removed, the host's list rebuilt, its range changed). Marks dirty.
+  SetStandIns {
+    target: u64,
+    host: u64,
+    breaks: Vec<(u32, u64)>,
+    /// What the change leaves on the target: the boxes of the records a
+    /// stand-in came to or left (a list's own rebuild carries the rest).
+    dirt: TargetDirt,
+  },
+  /// Re-render `target` inside `dirt` at the next flush: a stand-in's own
+  /// write (its params, range, buffers, a texture it samples), whose dirt
+  /// is its host record's box in the list that draws it (none when the
+  /// list culls the record; full on a host drawn without a list).
+  DamageTarget {
+    target: u64,
+    dirt: TargetDirt,
+  },
   /// Reorder a draw target's list to `order`: a full permutation of the
-  /// current entry ids (validated UI-side), list order being draw order.
+  /// current entry ids that are not stand-ins (validated UI-side), list
+  /// order being draw order.
   /// The sorting verb - opaque front-to-back, transparent back-to-front.
   SetDrawOrder {
     target: u64,

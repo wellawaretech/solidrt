@@ -1075,3 +1075,37 @@ test("the Phaser 3 form's sheet takes its frames as a list or as a hash", () => 
   expect(one([{ filename: "a", ...tp() }]).frames).toEqual({ a: { x: 0, y: 0, w: 4, h: 4 } })
   expect(one({ a: tp() }).frames).toEqual({ a: { x: 0, y: 0, w: 4, h: 4 } })
 })
+
+test("a DragonBones texture map gives its table: Starling's trim rule, no anchors, an error per bad frame", async () => {
+  let { dragonBonesFrames } = await import("@solidrt/2d/atlas-map")
+  let map = (await import("./fixtures/skeleton/rig_tex.json")).default
+  let result = dragonBonesFrames(map)
+  expect(result.frames).toEqual({
+    torso: { x: 0, y: 0, w: 8, h: 8 },
+    hand: { x: 8, y: 0, w: 4, h: 4, trim: { x: 1, y: 1, w: 6, h: 6 } },
+    limb: { x: 12, y: 0, w: 4, h: 16 },
+  })
+  expect(result.trimmed).toBe(1)
+  expect(result.anchors).toBe(0)
+  expect(result.dropped).toEqual([])
+  let failing = (edit: (m: any) => void, needle: string) => {
+    let copy = JSON.parse(JSON.stringify(map))
+    edit(copy)
+    let message = ""
+    try {
+      dragonBonesFrames(copy)
+    } catch (e) {
+      message = (e as Error).message
+    }
+    expect(message).toContain(needle)
+  }
+  failing(m => (m.SubTexture[0].rotated = true), "Frame 'torso' is rotated")
+  failing(m => (m.SubTexture[1].frameWidth = undefined), `Frame 'hand' states "frameHeight" without "frameWidth"`)
+  failing(m => (m.SubTexture[2].x = "12"), `Frame 'limb': "SubTexture" must be { x, y, width, height }`)
+  failing(m => (m.SubTexture[2].width = 99), "is not inside the 16 x 16 sheet")
+  failing(m => (m.SubTexture = []), "The map has no frames")
+  failing(m => (m.SubTexture[0].Rotated = false), `the field "Rotated" is not "rotated"`)
+  let unknown = JSON.parse(JSON.stringify(map))
+  unknown.SubTexture[0].tag = "x"
+  expect(dragonBonesFrames(unknown).dropped).toEqual(['1 frame field ("tag")'])
+})

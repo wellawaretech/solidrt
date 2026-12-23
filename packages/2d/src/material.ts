@@ -29,7 +29,8 @@
 // order, so nothing sorts.
 import { compileShader, createBuffer, createRenderPipeline, destroyBuffer, destroyProgram, destroyRenderPipeline, destroyShader, encodeRecord, checkLayout, layoutComponents, layoutKey, linkProgram } from "@solidrt/core/gpu"
 import type { BlendMode, BufferId, ProgramId, RenderPipelineId, ShaderParams, TextureBindings, VertexAttribute, VertexBufferLayout } from "@solidrt/core/gpu"
-import { forwardedName, LAYER_ATTRIBUTE_NAMES, spriteCornerSource, spritePoseSource, spriteSource, unlitFragment, unlitVertex, VERTEX_UNIFORMS } from "./glsl.ts"
+import { forwardedName, LAYER_ATTRIBUTE_NAMES, POSE_ATTRIBUTES, SKINNED_SPRITE_ATTRIBUTES, skinnedVertex, spriteCornerSource, spritePoseSource, spriteSource, unlitFragment, unlitVertex, VERTEX_UNIFORMS } from "./glsl.ts"
+import { SKELETON_VERTEX_BYTES, SKELETON_VERTEX_LAYOUT } from "./skeleton-file.ts"
 import type { AtlasShading, UnlitSourceOptions } from "./glsl.ts"
 import { MESH_STRIP } from "./sprite-mesh.ts"
 
@@ -54,6 +55,17 @@ export type Material = {
    * creation.
    */
   pipeline(atlases: readonly AtlasShading[], layouts: readonly VertexAttribute[][], label: string, hull?: boolean): SpritePipeline
+  /**
+   * The pipeline a skeleton (addSkeleton) draws its parts with on a layer
+   * of these atlases: the class's skinned vertex stage (its `skinVertex`,
+   * else the stock skinnedVertex forwarding the instance buffers'
+   * attributes) under the same fragment stage, over the skeleton vertex
+   * layout, the host's pose record and the sprite record of
+   * `spriteFloats` floats (its tint and clamp read, its stride the
+   * host's), then the material's instance buffers. Lazily created, one per
+   * atlas list and record size met; addSkeleton calls it.
+   */
+  skinnedPipeline(atlases: readonly AtlasShading[], spriteFloats: number, label: string, hull?: boolean): RenderPipelineId
   /** The uniform values this material seeds on every target of its
    * layer (a view, a tile chunk); the layer's own params apply over them. */
   params: ShaderParams
@@ -106,6 +118,16 @@ export type ShaderMaterialClassOptions = {
    * hand calls it as well. SPRITE_VERTEX is the stock stage.
    */
   vertex: string
+  /**
+   * The vertex stage a skeleton's parts draw with (addSkeleton), under
+   * the same fragment: default the stock skinnedVertex from
+   * `@solidrt/2d/glsl`, forwarding the instance buffers' attributes as
+   * unlitVertex does. The layer prepends the same pose and corner sources
+   * (the corner source's `aPos` is the skeleton vertex position); see
+   * skinnedVertex for the inputs and uniforms a skinned stage reads. The
+   * material's sprite `vertex` stage does not run for a skeleton.
+   */
+  skinVertex?: string
   /**
    * Fragment stage GLSL over the layer's SET, which the layer prepends:
    * the varyings, the atlas samplers, `uTint`, the `Sprite` struct,
@@ -305,6 +327,40 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     }
     return program
   }
+  // The skinned stage's programs and pipelines, keyed like the sprite
+  // stage's: the atlas list, the fragment's hull variant and (pipelines)
+  // the sprite record's size.
+  let skinPrograms = new Map<string, ProgramId>()
+  let skinPipelines = new Map<string, RenderPipelineId>()
+  let skinnedFor = (atlases: readonly AtlasShading[], spriteFloats: number, layerLabel: string, hull = false): RenderPipelineId => {
+    let key = atlasKey(atlases) + hullKey(atlases, hull) + "|" + spriteFloats
+    let pipeline = skinPipelines.get(key)
+    if (pipeline !== undefined) return pipeline
+    let programKey = atlasKey(atlases) + hullKey(atlases, hull)
+    let program = skinPrograms.get(programKey)
+    if (program === undefined) {
+      let stage = opts.skinVertex ?? skinnedVertex(instanceBuffers?.flatMap(b => b.attributes) ?? [])
+      let vs = compileShader("vertex", spritePoseSource(true) + spriteCornerSource(atlases, false, false) + stage, { header: true })
+      let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
+      program = linkProgram(vs, fs, { label: `${label}-skinned` })
+      destroyShader(vs)
+      destroyShader(fs)
+      skinPrograms.set(programKey, program)
+    }
+    pipeline = createRenderPipeline(program, {
+      label: `${label}-${layerLabel}-skinned`,
+      topology: "triangles",
+      buffers: [
+        { stepMode: "vertex", arrayStride: SKELETON_VERTEX_BYTES, attributes: SKELETON_VERTEX_LAYOUT.map(a => ({ ...a })) },
+        { stepMode: "instance", attributes: POSE_ATTRIBUTES },
+        { stepMode: "instance", arrayStride: spriteFloats * Float32Array.BYTES_PER_ELEMENT, attributes: SKINNED_SPRITE_ATTRIBUTES },
+        ...(instanceBuffers ?? []),
+      ],
+      blend,
+    })
+    skinPipelines.set(key, pipeline)
+    return pipeline
+  }
   let pipelineFor = (atlases: readonly AtlasShading[], layouts: readonly VertexAttribute[][], layerLabel: string, hull = false): SpritePipeline => {
     let key = atlasKey(atlases) + hullKey(atlases, hull) + "|" + layouts.map(l => layoutKey(l)).join("|")
     let pipeline = pipelines.get(key)
@@ -325,6 +381,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
       checkTextures("shaderMaterial instance", inst.textures)
       return {
         pipeline: pipelineFor,
+        skinnedPipeline: skinnedFor,
         params: inst.params ?? {},
         textures: inst.textures,
         blend,
@@ -338,6 +395,10 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
       pipelines.clear()
       for (let program of programs.values()) destroyProgram(program)
       programs.clear()
+      for (let pipeline of skinPipelines.values()) destroyRenderPipeline(pipeline)
+      skinPipelines.clear()
+      for (let program of skinPrograms.values()) destroyProgram(program)
+      skinPrograms.clear()
       if (quad !== undefined) {
         destroyBuffer(quad)
         quad = undefined

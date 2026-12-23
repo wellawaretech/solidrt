@@ -29,6 +29,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::order::{contains, quantize, record_key, CellBox, OrderKey, OrderScratch, OrderView, VIEW_W_FLOOR};
+use super::vocab::{BufferStride, StepMode, MAX_BUFFERS};
 use crate::spatial::Lattice;
 
 // The cell of a slot that is no cell's member (its box is empty).
@@ -411,6 +412,16 @@ impl DrawList {
     }
   }
 
+  /// Slot `slot`'s position in the list of the last build, or None when
+  /// the build did not list it.
+  pub fn position_of(&self, slot: u32) -> Option<usize> {
+    let slot = slot as usize;
+    if !self.was_visible(slot) {
+      return None;
+    }
+    self.position.get(slot).map(|&at| at as usize)
+  }
+
   // Whether slot `slot` was visible in the last build.
   fn was_visible(&self, slot: usize) -> bool {
     self.visible.get(slot / WORD_BITS).is_some_and(|w| w & (1 << (slot % WORD_BITS)) != 0)
@@ -499,4 +510,86 @@ pub fn gather_list(list: &[u32], stride: usize, src: &[u8], dst: &mut [u8]) {
       None => out.fill(0),
     }
   }
+}
+
+/// One step of a host entry drawn with stand-ins (`stand_in_segments`): a
+/// run of the host's own records, or one stand-in in place of a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandInStep {
+  /// The host's records at positions [first, first + count) of its drawn
+  /// order.
+  Host { first: u32, count: u32 },
+  /// Stand-in entry `draw`, drawn with the host's instance records bound
+  /// at position `at`.
+  StandIn { draw: u64, at: u32 },
+}
+
+/// Where a host entry's stand-ins draw: for each (record, stand-in) in
+/// `records`, the record's position in the host's drawn order - its list
+/// position when the host draws a draw list (`list`; a record the list
+/// did not take is culled and draws no stand-in), the record itself
+/// otherwise - kept when it is below `drawn` (the records the host draws),
+/// sorted by position. The breaks the raster thread cuts the host's draw
+/// at (`stand_in_segments`).
+pub fn stand_in_breaks(records: &[(u32, u64)], list: Option<&DrawList>, drawn: usize) -> Vec<(u32, u64)> {
+  let mut breaks: Vec<(u32, u64)> = records
+    .iter()
+    .filter_map(|&(record, draw)| {
+      let at = match list {
+        Some(list) => list.position_of(record)?,
+        None => record as usize,
+      };
+      (at < drawn).then_some((at as u32, draw))
+    })
+    .collect();
+  breaks.sort_unstable();
+  breaks
+}
+
+/// The layout contract of a stand-in (`StandIn`): its pipeline declares
+/// exactly the host pipeline's instance-step layouts, at the same buffer
+/// indices with the same strides (the records it reads are the host's, at
+/// the host's offsets); every other index is its own, vertex-step or
+/// none. The host must draw instance records at all.
+pub fn check_stand_in_layouts(
+  host: &[BufferStride; MAX_BUFFERS],
+  stand_in: &[BufferStride; MAX_BUFFERS],
+) -> Result<(), String> {
+  let instance = |s: &BufferStride| s.stride > 0 && s.step == StepMode::Instance;
+  if !host.iter().any(instance) {
+    return Err("the host draws no instance records".to_string());
+  }
+  for (i, (h, s)) in host.iter().zip(stand_in.iter()).enumerate() {
+    if instance(h) != instance(s) || (instance(h) && h.stride != s.stride) {
+      return Err(format!(
+        "the stand-in's buffer layout {i} does not match the host's (a stand-in declares the host's instance-step layouts at the same indices with the same strides, and vertex-step layouts of its own)"
+      ));
+    }
+  }
+  Ok(())
+}
+
+/// The steps a host entry of `instances` drawn records takes with its
+/// stand-ins at `breaks` (sorted positions, from `stand_in_breaks`): its
+/// own records in runs between the breaks, each stand-in at its break, in
+/// the host's order. An empty run is left out; a break at or past
+/// `instances` draws nothing (the host does not draw that record). With
+/// no break the host is one run, its whole range.
+pub fn stand_in_segments(instances: u32, breaks: &[(u32, u64)]) -> Vec<StandInStep> {
+  let mut steps = Vec::with_capacity(breaks.len() * 2 + 1);
+  let mut first = 0u32;
+  for &(at, draw) in breaks {
+    if at >= instances {
+      break;
+    }
+    if at > first {
+      steps.push(StandInStep::Host { first, count: at - first });
+    }
+    steps.push(StandInStep::StandIn { draw, at });
+    first = at + 1;
+  }
+  if instances > first {
+    steps.push(StandInStep::Host { first, count: instances - first });
+  }
+  steps
 }

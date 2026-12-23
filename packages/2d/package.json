@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./atlas-map": "./src/atlas-map.ts",
+    "./skeleton-source": "./src/skeleton-source.ts",
     "./glsl": "./src/glsl.ts"
   },
   "files": [

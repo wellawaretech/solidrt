@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TextureAtlas imagePath="rig.png">
+  <SubTexture name="torso" x="0" y="0" width="8" height="8"/>
+  <SubTexture name="hand" x="8" y="0" width="4" height="4" frameX="-1" frameY="-1" frameWidth="6" frameHeight="6"/>
+  <SubTexture name="limb" x="12" y="0" width="4" height="16" pivotX="2" pivotY="0"/>
+</TextureAtlas>

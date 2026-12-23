@@ -73,7 +73,8 @@ import type { Material } from "./material.ts"
 import { blankStyle, createStyleStreams, growStyle } from "./style.ts"
 import type { StyleStream } from "./style.ts"
 import { createViews } from "./views.ts"
-import type { ViewHandle, ViewOptions } from "./views.ts"
+import type { ViewHandle, ViewOptions, Views } from "./views.ts"
+import type { Skeleton } from "./skeleton.ts"
 import { MESH_FLOATS, readMesh } from "./sprite-mesh.ts"
 
 /** Floats per pose record (the core's Pose2D projection, [x, y, angle,
@@ -973,6 +974,9 @@ export type SpriteLayer = LayerBase & {
    */
   moveAndSlide(volume: Volume, dx: number, dy: number, opts?: MoveOptions): MoveResult
   _groups: Set<GroupState>
+  /** The layer's views, for what draws in place of one of its sprites in
+   * every view (a skeleton's stand-in, skeleton.ts). Internal. */
+  _views: Views
   /** Set (or with null clear) the stagger on the layer's root: the
    * spacing, in ms, of the enters and exits of the sprites and groups
    * straight under the layer that begin in one frame (SpriteLayerOptions
@@ -1840,6 +1844,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       RESOLVED.then(flush)
     },
     _groups: new Set(),
+    _views: views,
     _root: root,
     _stream: sprites,
     get _records() {
@@ -1908,13 +1913,14 @@ export function getSprite(sprite: Sprite): Required<SpriteOptions> | null {
  * recursion.
  *
  * A text run goes with its group and its glyph sprites, and leaves its
- * font.
+ * font. A skeleton goes with its group (its bones and its place sprite),
+ * and its stand-ins, textures and buffers go with it.
  *
  * The one removal verb: a handle cannot exist outside its layer, so there
  * is no detach; one that should come back is hidden (`visible: false`),
  * Unity's SetActive.
  */
-export function destroy(target: Sprite | SpriteGroup | TextRun, opts?: DestroyOptions): void {
+export function destroy(target: Sprite | SpriteGroup | TextRun | Skeleton, opts?: DestroyOptions): void {
   if ("_release" in target) {
     target._release()
     target = target.group
@@ -1935,10 +1941,12 @@ export function destroy(target: Sprite | SpriteGroup | TextRun, opts?: DestroyOp
     spatial.setTransition(g.node, null)
     g._transition = null
   }
-  // Children first, over a snapshot (each removal edits _children).
+  // The owner's teardown first, while the subtree is whole (a skeleton
+  // unbinds its bones' palette rows from live nodes), then the children,
+  // over a snapshot (each removal edits _children).
+  g._onDestroy?.()
   for (let child of [...g._children]) destroy(child, opts)
   g.layer = null
-  g._onDestroy?.()
   if (g._parent) {
     g._parent._children.delete(g)
     g._parent = null

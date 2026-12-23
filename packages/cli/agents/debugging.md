@@ -316,6 +316,9 @@ when exactly one client is connected.
   `verticesPerFrame` stays what a full pass submits, times the rectangle
   count. The reply's top-level `forceFullRenders` is the switch below:
   true means every changed target renders in full, whatever its damage.
+  The top-level `standIns` counts the stand-in entries alive over every
+  target (a 2d skeleton is one per view): it falls with a removed entry
+  and with a destroyed target.
   `groups` sums the textures and buffers by
   exact label (`textures`, `textureBytes`, `buffers`, `bufferBytes`,
   `bytes`): a consumer that labels every resource it creates (a tile

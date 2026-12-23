@@ -17,6 +17,10 @@
 // bound is off. The GLSL and the JS below are the same function twice,
 // and every picker applies the JS one to the rect it tests, so a hit is
 // where the pixel is (tests/shaders.test.ts pins the pair).
+//
+// The skin GLSL, shared by every renderer that draws a skinned mesh over a
+// palette the spatial core writes: @solidrt/3d's skinned materials and
+// @solidrt/2d's skeletons (SKIN_DECLS, SKIN_MATRIX).
 
 /**
  * Tags an inline GLSL source, returning it unchanged. Shaders small enough to
@@ -94,3 +98,34 @@ export function checkScreenSize(site: string, minPx: number, maxPx: number): voi
   if (!(Number.isFinite(maxPx) && maxPx >= 0)) throw new Error(`${site}: maxScreenPx must be a finite number >= 0, got ${maxPx}`)
   if (minPx > 0 && maxPx > 0 && maxPx < minPx) throw new Error(`${site}: maxScreenPx ${maxPx} is below minScreenPx ${minPx}`)
 }
+
+/** The skinned-layout declarations a vertex stage splices in: the
+ * aJoints (integer input, fed by the layout's uint8x4 or uint16x4 joint
+ * channel) and aWeights channels, the `uBones` palette and `mat4
+ * boneAt(uint)`.
+ * The palette is a float texture, not a uniform array, so rig size is
+ * bounded only by texture height (>= 2048 everywhere), never by the
+ * vertex uniform budget: an rgba32f texture 4 texels wide, one row per
+ * joint, each row the four columns of that joint's mat4 (the spatial
+ * flush writes it from the bound joint nodes; @solidrt/3d's createModel
+ * binds it per skinned mesh, @solidrt/2d's addSkeleton per skeleton).
+ * Pair with SKIN_MATRIX in main(). Shared by the 3d skinned materials and
+ * the 2d skinned stage. */
+export const SKIN_DECLS = glsl`
+  in uvec4 aJoints;
+  in vec4 aWeights;
+  uniform sampler2D uBones;
+  mat4 boneAt(uint j) {
+    int row = int(j);
+    return mat4(texelFetch(uBones, ivec2(0, row), 0), texelFetch(uBones, ivec2(1, row), 0),
+      texelFetch(uBones, ivec2(2, row), 0), texelFetch(uBones, ivec2(3, row), 0));
+  }
+`
+/** The linear-blend skin matrix, spliced into main() after SKIN_DECLS:
+ * apply as `skin * vec4(aPos, 1.0)` before uModel. Bone-space normals go
+ * through `mat3(skin)` - exact for rigid bones, the standard
+ * approximation under bone scale. */
+export const SKIN_MATRIX = glsl`
+    mat4 skin = aWeights.x * boneAt(aJoints.x) + aWeights.y * boneAt(aJoints.y) +
+      aWeights.z * boneAt(aJoints.z) + aWeights.w * boneAt(aJoints.w);
+`

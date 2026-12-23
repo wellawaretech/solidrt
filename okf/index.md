@@ -551,6 +551,13 @@ Shaped, not started.
   Hand-copied prop lists are how core.md drifted (fill/background/imageWidth);
   jsx-runtime.d.ts and types.d.ts are clean enough to generate the per-element
   props reference from, killing that drift class. Prose stays hand-written.
+- **[A transition on a path's d interpolates as CSS does](backlog/core-path-d-transition.md)** [2026-12-23]
+  In core, `d` on a `<d-path>` is a plain string that `transition` cannot
+  target, so an app that animates an outline rebuilds the string in JS every
+  frame and the runtime parses and tessellates it again; CSS interpolates `d:
+  path()` between paths of the same command structure and swaps discretely
+  otherwise. The first step is the measurement of what a native interpolation
+  saves.
 - **[Small fixes from the crate reviews - socket path, sleep and resume, atlas repack, per-pass glGet, surface rounding, oval stroke](backlog/crate-review-small-fixes.md)** [2026-12-19]
   Six bounded fixes the 2026-12-10 crate reviews found that fit no larger item
   - ore's single-instance socket fails silently on a deep directory, ore's
