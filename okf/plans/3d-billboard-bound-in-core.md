@@ -550,9 +550,10 @@ Rust, `alloy/src/tests/spatial.rs` (`cargo test -p alloy --lib spatial`):
 - fixed-y with `rect [-0.5, 0.5, 0.5, 1.5]` (the anchor under the quad):
   the column reaches down to the position's height;
 - a singular world: a boxed node and a shaped node with a scale of 0 on
-  one axis answer no ray and no solid contact, and their faces still
-  answer `overlap` as triangles; `inverse_affine` is None for a zero and
-  for a NaN determinant;
+  one axis answer no ray; the boxed node gives no solid contact and its
+  faces still answer `overlap` as triangles, while the shaped node
+  touches no volume (decision 14: its shape arm needs the inverse);
+  `inverse_affine` is None for a zero and for a NaN determinant;
 - fixed-y with `rect [-0.5, 0, 0.5, 1]`: the column; `overlap` with a
   capsule beside the column misses where the cube would hit; `sweep`
   stops at the column's face;

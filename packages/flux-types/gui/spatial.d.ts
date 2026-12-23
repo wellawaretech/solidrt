@@ -320,8 +320,10 @@ declare module "flux:spatial" {
 
   /** One hit of raycast(), nearest first. `face`/`uv` are present for
    * nodes with a shape (uv only when the shape has UVs); a node with
-   * bounds but no shape is its local box's twelve triangles, so its hit
-   * carries the struck face's normal and no face/uv. */
+   * bounds but no shape is its box's twelve triangles, so its hit
+   * carries the struck face's normal and no face/uv. A node whose world
+   * matrix has no inverse (a scale of 0 on an axis) answers no ray; a
+   * billboard bound does. */
   export type Hit = {
     node: NodeId
     /** World units along the normalized ray. */
@@ -337,8 +339,35 @@ declare module "flux:spatial" {
   /** Set (null clears) the LOCAL tight box [minX, minY, minZ, maxX, maxY,
    * maxZ] of a node without a shape (a shaped node's box is its shape's:
    * throws). With one the node is in the picking index: its world box
-   * follows the flush; hidden nodes stay in and are skipped at query time. */
+   * follows the flush; hidden nodes stay in and are skipped at query time.
+   * null clears the node's bound, a billboard's included. */
   export function setBounds(node: NodeId, bounds: Float32Array | null): void
+  /** How a billboard's quad turns to the camera: "full" follows the view
+   * on both axes, "fixed-y" follows it in yaw and stays upright on
+   * world y. */
+  export type BillboardMode = "full" | "fixed-y"
+  /**
+   * Bound the node as a BILLBOARD: a quad that a vertex stage turns to
+   * the camera about the node's world position, sized by the lengths of
+   * the node's world x and y columns. `rect` is the quad about that
+   * position, [x0, y0, x1, y1] in fractions of those lengths, x to the
+   * quad's right and y up: [-0.5, -0.5, 0.5, 0.5] is a centered quad,
+   * [-0.5, 0, 0.5, 1] one that stands on the position. The core derives
+   * the node's box from its world matrix at every flush that moves it,
+   * so the box follows a scaled ancestor, a native transition, a clip
+   * and a spring with no call: for "full" the cube about the position
+   * through the quad's farthest corner, for "fixed-y" the upright column
+   * the quad sweeps as it yaws, down or up to the position's height. The
+   * box does not turn with the node and holds for a scale of 0 on any
+   * axis. The node is in the picking index with that box, a solid to the
+   * volume queries (setCollide). One bound
+   * per node: this replaces a box set with setBounds and setBounds
+   * replaces it; null clears the node's bound. Throws on a shaped node,
+   * on a rect that is not four finite numbers with x0 <= x1 and
+   * y0 <= y1, and on an unknown mode.
+   */
+  export function setBillboardBounds(node: NodeId, rect: Float32Array, mode: BillboardMode): void
+  export function setBillboardBounds(node: NodeId, rect: null): void
   /**
    * What `target` sees: its view (world to camera) and projection
    * (camera to clip), two Float64Arrays of 16, column-major - or null to
@@ -409,8 +438,9 @@ declare module "flux:spatial" {
    * Make the node a residency region, or with null end it. The gate
    * beside culling and LOD that gates MEMORY: which regions of a world
    * should exist right now, per viewer, reported only on change. The
-   * node's box (setCullBounds, else setBounds: a boxless node throws),
-   * carried through its world matrix as the cull box is, is wanted by a
+   * node's box (setCullBounds, else its bound from setBounds or
+   * setBillboardBounds: a boxless node throws), carried through its
+   * world matrix as the cull box is, is wanted by a
    * viewer while within `enter` of the viewer's view volume (every plane
    * pushed out by `enter`, the way a cull margin widens the test; a far
    * region in view is wanted) and stays wanted until beyond `leave`; it is

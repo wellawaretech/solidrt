@@ -39,9 +39,12 @@ box's twelve triangles, so its hits carry the struck face's `normal` and
 no `face`/`uv` - and a ray from inside it meets the far side, the
 surface contract overlap/sweep share. Both methods
 flush pending writes first (the lookAt/project immediacy contract), and
-both skip invisible meshes. A sprite draws a quad that fills only a
-part of its index box (the box that holds the quad at any facing about
-its anchor, materials.md), and under a screen-size clamp (`sprite({
+both skip invisible meshes. A node whose world matrix has no inverse (a
+scale of 0 on an axis) answers no ray, as in Three, and a mesh with one
+touches no volume; a billboard sprite still answers both. A sprite draws a quad that fills only a
+part of its index box (the box the spatial core derives from its pose,
+which holds the quad at any facing: a cube for a full billboard, the
+upright column it sweeps for a fixed-y one, materials.md), and under a screen-size clamp (`sprite({
 minScreenPx, maxScreenPx })`) at a size the index does not know - the
 vertex stage scales it by the pixels per unit at its depth under the
 camera drawing it. So `pick` (which has a camera; a view's pick its
@@ -53,10 +56,12 @@ only shrinks the quad, so the ray's hits are the candidates; a floor
 grows it past any box, so `pick` tests every floored sprite in the
 scene (a cost that grows with their number). A sprite drawn with a
 material that turns no quad (any material but `sprite()`: no
-`billboard`) draws its plane in its node's plane, and `pick` keeps its
-box hit; a `uScreenPx` in its params is no floor (its culling stays on,
-and `pick` does not test it as a floored sprite). `raycast` is a world query
-and keeps the index's box answer, as the collision queries below do.
+`billboard`) draws its plane in its node's plane and is indexed by that
+plane's triangles like any mesh: `pick` and `raycast` answer with `face`
+and `uv`, and it collides as a surface; a `uScreenPx` in its params is
+no floor (its culling stays on, and `pick` does not test it as a floored
+sprite). `raycast` is a world query and keeps the index's box answer on
+a billboard sprite, as the collision queries below do.
 
 ## Collision
 
@@ -77,7 +82,9 @@ ComputePenetration, per hit; unordered) - and sweep `Impact[]` -
 the fraction of the motion, earliest first. Both take raycast's `opts`
 (`{ layers, meshes }`) and test per triangle in WORLD space against the
 same shapes, so any transform holds, an instanced mesh or sprite counts
-by its box, and the physics-collider pattern is one `{ layers }` away.
+by its box (a fixed-y sprite by its upright column: a body walks up to
+a tree's trunk, not to a cube around it), and the physics-collider
+pattern is one `{ layers }` away.
 Two contracts to know: a mesh is a SURFACE (a volume wholly inside a
 closed mesh with no triangle in reach touches nothing - the trimesh rule
 in every engine) where a box - a sprite, a bounded group - is a SOLID (a
@@ -216,8 +223,8 @@ and tap rules headless; examples/pick.tsx is the live guard.
 - overlap()/sweep() test a mesh as a SURFACE, the trimesh contract: a
   volume wholly inside a closed mesh with no triangle in reach touches
   nothing, and a body whose center has passed through a wall reports
-  the push-out on the side its center is on (a box - a sprite, a bounded
-  group - is a solid and pushes out of its nearest face; a record mesh's
+  the push-out on the side its center is on (a box - a billboard sprite,
+  a bounded group - is a solid and pushes out of its nearest face; a record mesh's
   population box is out of the volume queries). Keep a skin (moveAndSlide
   does) and never teleport a body into geometry expecting it to come
   out the far side.

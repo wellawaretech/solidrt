@@ -79,8 +79,40 @@ pub fn normal_matrix(m: &Mat4) -> Mat4 {
 
 /// Invert an AFFINE matrix (bottom row 0,0,0,1): the upper 3x3 by
 /// cofactors, the translation pulled back through it. A degenerate input
-/// yields the raw cofactors instead of NaNs, like `normal_matrix`.
+/// yields the raw cofactors instead of NaNs, like `normal_matrix`: for a
+/// caller that must always have a matrix and tests nothing by it (an
+/// instance or palette anchor's frame, the IK and spring solvers), where a
+/// collapsed axis gives finite values, not NaNs that would spread through
+/// every record and pose. A query that carries its input into a node's
+/// frame uses `inverse_affine`.
 pub fn invert_affine(m: &Mat4) -> Mat4 {
+  let det = affine_det(m);
+  affine_inverse_scaled(m, 1.0 / if det == 0.0 { 1.0 } else { det })
+}
+
+/// The inverse of an affine matrix; None when its determinant is zero
+/// or not finite (a collapsed axis): what a query uses, so a node with
+/// no inverse is a miss. `invert_affine` is for a caller that must always
+/// have a matrix and tests nothing by it.
+pub fn inverse_affine(m: &Mat4) -> Option<Mat4> {
+  let det = affine_det(m);
+  if det == 0.0 || !det.is_finite() {
+    return None;
+  }
+  Some(affine_inverse_scaled(m, 1.0 / det))
+}
+
+/// The determinant of an affine matrix's upper 3x3.
+fn affine_det(m: &Mat4) -> f64 {
+  let (a, b, c) = (m[0], m[4], m[8]);
+  let (d, e, f) = (m[1], m[5], m[9]);
+  let (g, h, i) = (m[2], m[6], m[10]);
+  a * (e * i - f * h) + b * (f * g - d * i) + c * (d * h - e * g)
+}
+
+/// The cofactor inverse of an affine matrix with the cofactors scaled by
+/// `s` (1 / det for the true inverse).
+fn affine_inverse_scaled(m: &Mat4, s: f64) -> Mat4 {
   let (a, b, c) = (m[0], m[4], m[8]);
   let (d, e, f) = (m[1], m[5], m[9]);
   let (g, h, i) = (m[2], m[6], m[10]);
@@ -88,8 +120,6 @@ pub fn invert_affine(m: &Mat4) -> Mat4 {
   let c00 = e * i - f * h;
   let c01 = f * g - d * i;
   let c02 = d * h - e * g;
-  let det = a * c00 + b * c01 + c * c02;
-  let s = 1.0 / if det == 0.0 { 1.0 } else { det };
   let (r00, r01, r02) = (c00 * s, (c * h - b * i) * s, (b * f - c * e) * s);
   let (r10, r11, r12) = (c01 * s, (a * i - c * g) * s, (c * d - a * f) * s);
   let (r20, r21, r22) = (c02 * s, (b * g - a * h) * s, (a * e - b * d) * s);

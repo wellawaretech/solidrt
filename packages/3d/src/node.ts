@@ -183,10 +183,6 @@ export type SceneHooks = {
   _reorder(mesh: Mesh): void
   /** The node's transform changed (for the sort and light bookkeeping). */
   _moved(node: SceneNode): void
-  /** A sprite's own scale changed (setTransform): its index box, which
-   * holds its quad at any facing, follows its size. Called for sprites
-   * only. */
-  _rescaled(mesh: Mesh): void
   /** Push the node's LOD declaration (`_lod`) to the core: at scene enter
    * once its level children are in, and on every setLod. */
   _bindLod(node: SceneNode): void
@@ -915,7 +911,6 @@ export function setTransform(node: SceneNode, update: TransformUpdate): void {
   // equal write may well be a real move (a character teleported back to
   // where it started) and always goes through.
   let changed = node._native
-  let rescaled = false
   let p = update.position
   if (p && (p[0] !== node.position[0] || p[1] !== node.position[1] || p[2] !== node.position[2])) {
     node.position[0] = p[0]
@@ -940,14 +935,10 @@ export function setTransform(node: SceneNode, update: TransformUpdate): void {
       node.scale[1] = scaleScratch[1]
       node.scale[2] = scaleScratch[2]
       changed = true
-      rescaled = true
     }
   }
   if (!changed) return
   pushTransform(node)
-  // Only a sprite's index box follows its scale: any other node pays a
-  // field read or two here, not the hook's call.
-  if (rescaled && node.kind === "mesh" && (node as Mesh)._sprite !== null) node._scene?._rescaled(node as Mesh)
 }
 
 /**

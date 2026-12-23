@@ -16,14 +16,14 @@ use crate::alloy_plugins::properties::transition::{
 use crate::alloy_plugins::value::PropValue;
 use crate::plugins::marshal::{define_element, define_field, elements_mut_of, elements_of, or_null, JsArray, OptArg};
 use alloy::spatial::{
-  vertex_normals, write_channel, AdditiveReference, ChainMethod, ChainSpec, ChannelInterpolation, ChannelPath,
-  ClipChannel, ClipEvent, ClipMarker, Component, DrawOrder, DrawQueue, DrawSink, FeetSpec, GridSpec, IkLimit, IkPoint,
-  IkSolverSpec, IkTarget, IkUp, InstanceProjection, InstanceRecordSink, LayerMode, LayerSpec, LayerUpdate, LegSpec,
-  LodLevel, LookAtBone, LookAtLimit, LookAtSpec, MarkerPhase, MoveOptions, NodeEndpoint, NodeMotion,
-  NodeTransitionConfig, NodeTransitionEntry, Occluder, OccluderAudio, PlayerSpec, PlayerUpdate, Projection,
-  QueryFilter, RegionEvent, RegionMargins, RegionRef, RegionSpec, RegionState, RestPose, RootMotion, Shape,
-  SharedSlotSink, SpringCollider, SpringJoint, SpringJointUpdate, SpringShape, SyncMode, TextureSlotSink, TwoBoneSpec,
-  ViewFeed, Volume,
+  vertex_normals, write_channel, AdditiveReference, Billboard, BillboardMode, ChainMethod, ChainSpec,
+  ChannelInterpolation, ChannelPath, ClipChannel, ClipEvent, ClipMarker, Component, DrawOrder, DrawQueue, DrawSink,
+  FeetSpec, GridSpec, IkLimit, IkPoint, IkSolverSpec, IkTarget, IkUp, InstanceProjection, InstanceRecordSink,
+  LayerMode, LayerSpec, LayerUpdate, LegSpec, LodLevel, LookAtBone, LookAtLimit, LookAtSpec, MarkerPhase, MoveOptions,
+  NodeEndpoint, NodeMotion, NodeTransitionConfig, NodeTransitionEntry, Occluder, OccluderAudio, PlayerSpec,
+  PlayerUpdate, Projection, QueryFilter, RegionEvent, RegionMargins, RegionRef, RegionSpec, RegionState, RestPose,
+  RootMotion, Shape, SharedSlotSink, SpringCollider, SpringJoint, SpringJointUpdate, SpringShape, SyncMode,
+  TextureSlotSink, TwoBoneSpec, ViewFeed, Volume,
 };
 use forge::audio::mixer::SpatialParams;
 
@@ -139,6 +139,7 @@ impl ModuleDef for SpatialModule {
     decl.declare("flush")?;
     decl.declare("startTransitions")?;
     decl.declare("setBounds")?;
+    decl.declare("setBillboardBounds")?;
     decl.declare("setView")?;
     decl.declare("setLodBias")?;
     decl.declare("setLodFade")?;
@@ -256,6 +257,7 @@ impl ModuleDef for SpatialModule {
     exports.export("flush", Function::new(ctx.clone(), flush)?)?;
     exports.export("startTransitions", Function::new(ctx.clone(), start_transitions)?)?;
     exports.export("setBounds", Function::new(ctx.clone(), set_bounds)?)?;
+    exports.export("setBillboardBounds", Function::new(ctx.clone(), set_billboard_bounds)?)?;
     exports.export("setView", Function::new(ctx.clone(), set_view)?)?;
     exports.export("setLodBias", Function::new(ctx.clone(), set_lod_bias)?)?;
     exports.export("setLodFade", Function::new(ctx.clone(), set_lod_fade)?)?;
@@ -695,6 +697,42 @@ fn set_bounds(ctx: Ctx<'_>, id: u64, bounds: OptArg<TypedArray<'_, f32>>) -> rqu
     None => None,
   };
   super::gui(&ctx).alloy.spatial().set_bounds(id, b).map_err(|e| throw_str(&ctx, &format!("setBounds: {e}")))
+}
+
+/// Bound the node as a billboard: `rect` a Float32Array of 4 ([x0, y0,
+/// x1, y1], the quad about the node's world position in fractions of its
+/// world column lengths) with the mode, or null to clear the node's
+/// bound. The rect's numeric rule is the core's.
+fn set_billboard_bounds<'js>(
+  ctx: Ctx<'js>,
+  id: u64,
+  rect: OptArg<TypedArray<'js, f32>>,
+  mode: OptArg<Value<'js>>,
+) -> rquickjs::Result<()> {
+  let billboard = match &rect.0 {
+    Some(data) => {
+      let f = elements_of(&ctx, data, "setBillboardBounds")?;
+      if f.len() != 4 {
+        return Err(throw_str(&ctx, "setBillboardBounds: rect must be a Float32Array of 4 (x0, y0, x1, y1)"));
+      }
+      let name = mode.0.as_ref().and_then(|v| v.as_string()).map(|s| s.to_string()).transpose()?;
+      let Some(mode) = name.as_deref().and_then(BillboardMode::from_name) else {
+        let got = match (&name, &mode.0) {
+          (Some(n), _) => format!("\"{n}\""),
+          (None, Some(v)) => v.type_name().to_string(),
+          (None, None) => "nothing".to_string(),
+        };
+        return Err(throw_str(&ctx, &format!("setBillboardBounds: mode must be \"full\" or \"fixed-y\", got {got}")));
+      };
+      Some(Billboard { rect: [f[0] as f64, f[1] as f64, f[2] as f64, f[3] as f64], mode })
+    }
+    None => None,
+  };
+  super::gui(&ctx)
+    .alloy
+    .spatial()
+    .set_billboard_bounds(id, billboard)
+    .map_err(|e| throw_str(&ctx, &format!("setBillboardBounds: {e}")))
 }
 
 /// A six-float box argument (min xyz, max xyz), or None.

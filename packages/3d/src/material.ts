@@ -1028,32 +1028,39 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   /**
    * Which point of the quad sits on the mesh's position: a fraction of the
    * quad from the picture's left and top edge (default 0.5, 0.5, the
-   * center; any finite number), the same unit as a 2d sprite's and a core
+   * center; any number finite as a 32-bit float), the same unit as a 2d sprite's and a core
    * detached box's anchor - `anchorY` counts from the top of the picture,
    * so `anchorY: 1` stands the sprite on its position. The screen-size
    * clamp scales about it, and `pick` (which has a camera) tests the quad
-   * it places. The scene index holds the sprite as a box that has no
-   * facing: the box that holds, at any facing, the sphere about the
-   * position through the quad's farthest corner from the anchor (radius
-   * `hypot(mx * w, my * h)`, with `mx = max(|anchorX|, |1 - anchorX|)`,
-   * `my` likewise, and w, h the sprite's x and y scale). It follows the
-   * sprite's own scale as last written with setTransform, so it holds the
-   * quad under any rotation and any uniform scale above the sprite. Three
-   * cases leave a part of the quad outside it (frustum culling can hide
-   * that part, a pick ray through it misses): a non-uniformly scaled
-   * ancestor; a scale the core animates (a transition, a clip, a spring)
-   * between two aspects, which the box does not follow in flight; and a
-   * z scale of 0, which makes the box flat while the quad still draws. A
-   * bound the spatial core keeps removes all three
-   * (okf/plans/3d-billboard-bound-in-core.md). The camera-free raycast,
-   * the volume queries, collisions and frustum culling see that box, so
-   * for them a sprite is larger than it draws. The per-entry `uAnchor`; a
+   * it places. The scene index holds the sprite as a box in world axes
+   * that does not turn with the node, which the spatial core derives
+   * from the sprite's world matrix at every flush that moves it, with w,
+   * h the lengths of its world x and y columns (its size, any ancestor's
+   * scale included) and `mx = max(|anchorX|, |1 - anchorX|)`, `my`
+   * likewise: for `billboard: "full"` the cube about the position of
+   * half extent `hypot(mx * w, my * h)`, through the quad's farthest
+   * corner at any facing; for `"fixed-y"` the upright column the quad
+   * sweeps as it yaws, `mx * w` about the position on x and z and the
+   * quad's own height range, widened down or up to the position's
+   * height (a ceiling shrinks the quad toward it). It follows a scaled
+   * ancestor and a scale the core animates (a transition, a clip, a
+   * spring) with no JS call, and holds for a scale of 0 on any axis. The
+   * camera-free raycast, the volume queries, collisions and frustum
+   * culling see that box, so for them a sprite is larger than it draws,
+   * a fixed-y one by its column. The per-entry `uAnchor`; a
    * per-mesh `params: { uAnchor: [x, y] }` (two finite numbers, checked
    * as these are) may override it, as `uScreenPx` is overridden. null
    * (the default) is the center, 0.5, as in core and 2d.
    */
   anchorX?: number | null
   anchorY?: number | null
+}
+
+/** Whether `v` is finite as the 32-bit float a uniform and the core's
+ * billboard rect hold it in: a finite number past that range (1e39) is
+ * not. A sprite's anchor is checked with it before anything takes it. */
+export function finiteF32(v: number): boolean {
+  return Number.isFinite(Math.fround(v))
 }
 
 // The billboard vertex stages: the unit quad's corners placed along the
@@ -1183,8 +1190,8 @@ export function sprite(opts: SpriteMaterialOptions = {}): Material {
   // The default anchor: the quad's center.
   let anchorX = opts.anchorX ?? 0.5
   let anchorY = opts.anchorY ?? 0.5
-  if (!(Number.isFinite(anchorX) && Number.isFinite(anchorY))) {
-    throw new Error(`sprite: anchorX and anchorY must be finite numbers, got ${opts.anchorX}, ${opts.anchorY}`)
+  if (!(finiteF32(anchorX) && finiteF32(anchorY))) {
+    throw new Error(`sprite: anchorX and anchorY must be finite numbers (as 32-bit floats), got ${opts.anchorX}, ${opts.anchorY}`)
   }
   let prelude = opts.prelude ?? ""
   let surface = opts.surface ?? ""

@@ -2534,3 +2534,411 @@ fn a_cull_feed_writes_on_every_view_change() {
   assert_eq!(views(&flush(&mut s)).len(), 1);
   assert!(views(&flush(&mut s)).is_empty(), "parked: nothing re-feeds");
 }
+
+// --- billboard bounds: the box the core derives from the pose ---
+
+use crate::spatial::{inverse_affine, Billboard, BillboardMode, Bound};
+
+/// A centered quad, the default sprite anchor.
+const CENTERED: [f64; 4] = [-0.5, -0.5, 0.5, 0.5];
+/// A quad that stands on its position (a sprite anchored at its feet).
+const STANDING: [f64; 4] = [-0.5, 0.0, 0.5, 1.0];
+/// A quad whose anchor lies under it (an anchor y outside the quad).
+const FLOATING: [f64; 4] = [-0.5, 0.5, 0.5, 1.5];
+/// Slack for box comparisons after f64 matrix products.
+const BOX_EPS: f64 = 1e-9;
+/// Slack for a query's contact (time, depth, normal) against its closed
+/// form: f64 arithmetic over a few products.
+const CONTACT_EPS: f64 = 1e-9;
+/// Slack for a staged cell box, which the record frame narrows to f32.
+const CELL_EPS: f64 = 1e-4;
+/// Slack for a sampled quad corner against its derived box.
+const CORNER_EPS: f64 = 1e-9;
+
+fn billboard(rect: [f64; 4], mode: BillboardMode) -> Option<Billboard> {
+  Some(Billboard { rect, mode })
+}
+
+fn box_close(a: [f64; 6], b: [f64; 6]) -> bool {
+  a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < BOX_EPS)
+}
+
+fn world_box_of(s: &Spatial, n: NodeId) -> [f64; 6] {
+  s.world_box_of(n).expect("alive").expect("the node has a box")
+}
+
+/// The world box `posed` gives for a billboard bound under the node's
+/// world now: the box about the position, shifted there.
+fn posed_now(s: &Spatial, n: NodeId, b: Billboard) -> [f64; 6] {
+  let w = s.world(n).expect("world");
+  let (bx, frame) = Bound::Billboard(b).posed(&w);
+  [bx[0] + frame[12], bx[1] + frame[13], bx[2] + frame[14], bx[3] + frame[12], bx[4] + frame[13], bx[5] + frame[14]]
+}
+
+fn ray_hits(s: &mut Spatial, origin: [f64; 3], direction: [f64; 3]) -> Vec<NodeId> {
+  s.raycast(origin, direction, &QueryFilter::default()).expect("raycast").into_iter().map(|h| h.node).collect()
+}
+
+fn sphere(center: [f64; 3], radius: f64) -> Volume {
+  Volume::Capsule { a: center, b: center, radius }
+}
+
+#[test]
+fn a_full_billboard_is_the_cube_of_its_world_column_lengths() {
+  let mut s = Spatial::new();
+  let parent = s.create([1.0, 2.0, 3.0], Q, [4.0, 1.0, 1.0], true);
+  let child = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(child, Some(parent)).expect("parent");
+  s.set_billboard_bounds(child, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  // w = 4, h = 1: the cube of hypot(0.5 * 4, 0.5 * 1) about the position.
+  let r = 2.0f64.hypot(0.5);
+  assert!(box_close(world_box_of(&s, child), [1.0 - r, 2.0 - r, 3.0 - r, 1.0 + r, 2.0 + r, 3.0 + r]));
+  // The old rule, a local box of the sprite's OWN scale carried by the
+  // parent, is narrower on y and z, where a rolled camera turns the quad's
+  // 4-wide axis.
+  let old = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(old, Some(parent)).expect("parent");
+  let k = 0.5f64.hypot(0.5);
+  s.set_bounds(old, Some([-k, -k, -k, k, k, k])).expect("bounds");
+  flush(&mut s);
+  let o = world_box_of(&s, old);
+  assert!(o[4] - o[1] < 2.0 * r && o[5] - o[2] < 2.0 * r, "old {o:?} against r {r}");
+}
+
+#[test]
+fn a_collapsed_axis_keeps_a_billboard_box_and_its_ray() {
+  for scale in [[1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0]] {
+    let mut s = Spatial::new();
+    let n = s.create([0.0, 0.0, -5.0], Q, scale, true);
+    s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+    flush(&mut s);
+    let b = world_box_of(&s, n);
+    assert!(b.iter().all(|v| v.is_finite()), "{scale:?}: {b:?}");
+    let r = (0.5 * scale[0]).hypot(0.5 * scale[1]);
+    assert!(box_close(b, [-r, -r, -5.0 - r, r, r, -5.0 + r]), "{scale:?}: {b:?}");
+    assert_eq!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]), vec![n], "{scale:?}: through the cube");
+    assert!(ray_hits(&mut s, [r + 0.1, 0.0, 0.0], [0.0, 0.0, -1.0]).is_empty(), "{scale:?}: beside it");
+  }
+}
+
+#[test]
+fn a_billboard_box_follows_a_scale_the_core_animates() {
+  use crate::motion::{Curve, TransitionSpec};
+  use crate::spatial::NodeTransitionConfig;
+  const STEP_MS: f64 = 16.0;
+  const DURATION_MS: f64 = 100.0;
+  let spec = TransitionSpec::Tween { duration_ms: DURATION_MS as f32, curve: Curve::Linear };
+  let mut s = Spatial::new();
+  let group = s.create([0.0; 3], Q, ONE, true);
+  let sprite = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(sprite, Some(group)).expect("parent");
+  let bb = Billboard { rect: STANDING, mode: BillboardMode::FixedY };
+  s.set_billboard_bounds(sprite, Some(bb)).expect("bounds");
+  s.set_node_transition(group, Some(NodeTransitionConfig { all: Some(spec.into()), ..Default::default() }))
+    .expect("config");
+  s.set_transition_now(0.0);
+  flush(&mut s);
+  s.write_transform(group, [0.0; 3], Q, [1.0, 2.0, 1.0]).expect("write");
+  s.advance_transitions();
+  s.start_transitions();
+  flush(&mut s);
+  let mut heights = Vec::new();
+  let mut t = 0.0;
+  while t < DURATION_MS + STEP_MS {
+    t += STEP_MS;
+    s.set_transition_now(t);
+    s.advance_transitions();
+    flush(&mut s);
+    let b = world_box_of(&s, sprite);
+    assert!(box_close(b, posed_now(&s, sprite, bb)), "at {t}: {b:?}");
+    heights.push(b[4]);
+  }
+  assert!(heights.first().is_some_and(|h| *h > 1.0 && *h < 2.0), "in flight: {heights:?}");
+  assert_eq!(heights.last().copied(), Some(2.0), "settled: {heights:?}");
+}
+
+#[test]
+fn a_fixed_y_column_reaches_the_position_height() {
+  let mut s = Spatial::new();
+  let n = s.create([0.0, 10.0, 0.0], Q, [1.0, 2.0, 1.0], true);
+  s.set_billboard_bounds(n, billboard(FLOATING, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  // The quad spans 1 to 3 above the position; a ceiling shrinks it toward
+  // the position, so the column starts at the position's height.
+  assert!(box_close(world_box_of(&s, n), [-0.5, 10.0, -0.5, 0.5, 13.0, 0.5]));
+  // Hanging under the position the column reaches up to it.
+  s.set_billboard_bounds(n, billboard([-0.5, -1.5, 0.5, -0.5], BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, n), [-0.5, 7.0, -0.5, 0.5, 10.0, 0.5]));
+}
+
+#[test]
+fn a_singular_world_is_a_miss_for_the_queries_that_need_its_inverse() {
+  assert!(inverse_affine(&compose([1.0, 2.0, 3.0], Q, [1.0, 1.0, 0.0])).is_none(), "a zero determinant");
+  let mut nan = IDENTITY;
+  nan[0] = f64::NAN;
+  assert!(inverse_affine(&nan).is_none(), "a NaN determinant");
+  let m = compose([1.0, 2.0, 3.0], Q, [2.0, 4.0, 8.0]);
+  let inv = inverse_affine(&m).expect("invertible");
+  assert!(box_close(
+    [multiply(inv, m)[0], multiply(inv, m)[5], multiply(inv, m)[10], multiply(inv, m)[12], 0.0, 0.0],
+    [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+  ));
+  assert_eq!(inv, math::invert_affine(&m), "the same answer as the solvers' inverse where one exists");
+
+  let mut s = Spatial::new();
+  let boxed = s.create([0.0, 0.0, -5.0], Q, [1.0, 1.0, 0.0], true);
+  s.set_bounds(boxed, Some([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5])).expect("bounds");
+  let shaped = s.create([10.0, 0.0, -5.0], Q, [1.0, 1.0, 0.0], true);
+  let shape = s.create_shape(quad_shape(false)).expect("shape");
+  s.set_shape(shaped, Some(shape)).expect("shape");
+  flush(&mut s);
+  assert!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]).is_empty(), "a flat box answers no ray");
+  assert!(ray_hits(&mut s, [10.0, 0.0, 0.0], [0.0, 0.0, -1.0]).is_empty(), "a flat shape answers no ray");
+  // No solid contact: a sphere at the flat box's center is not pushed out
+  // of an inside it has not got, and its faces still answer as
+  // triangles, the push out of the plane.
+  let hits = s.overlap(&sphere([0.0, 0.0, -5.0], 0.25), &QueryFilter::default()).expect("overlap");
+  assert_eq!(hits.len(), 1);
+  assert_eq!(hits[0].node, boxed);
+  assert!(
+    (hits[0].normal[2].abs() - 1.0).abs() < CONTACT_EPS && (hits[0].depth - 0.25).abs() < CONTACT_EPS,
+    "{:?}",
+    hits[0]
+  );
+  let hits = s.sweep(&sphere([0.0, 0.0, -3.0], 0.25), [0.0, 0.0, -4.0], &QueryFilter::default()).expect("sweep");
+  assert_eq!(hits.iter().map(|h| h.node).collect::<Vec<_>>(), vec![boxed]);
+  assert!((hits[0].time - 1.75 / 4.0).abs() < CONTACT_EPS, "the plane stops it: {:?}", hits[0]);
+  // A shaped node carries the volume into its frame: no inverse, a miss.
+  assert!(s.overlap(&sphere([10.0, 0.0, -5.0], 0.25), &QueryFilter::default()).expect("overlap").is_empty());
+}
+
+#[test]
+fn a_fixed_y_billboard_collides_as_its_column() {
+  let mut s = Spatial::new();
+  let tree = s.create([0.0; 3], Q, [1.0, 3.0, 1.0], true);
+  s.set_billboard_bounds(tree, billboard(STANDING, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, tree), [-0.5, 0.0, -0.5, 0.5, 3.0, 0.5]));
+  // Beside the column, inside the cube a full billboard would be.
+  let beside = Volume::Capsule { a: [1.5, 0.5, 0.0], b: [1.5, 2.5, 0.0], radius: 0.25 };
+  assert!(s.overlap(&beside, &QueryFilter::default()).expect("overlap").is_empty());
+  assert!(ray_hits(&mut s, [1.5, 1.0, 5.0], [0.0, 0.0, -1.0]).is_empty(), "a ray beside the column");
+  assert!(ray_hits(&mut s, [0.0, -0.5, 5.0], [0.0, 0.0, -1.0]).is_empty(), "a ray under its feet");
+  s.set_billboard_bounds(tree, billboard(STANDING, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  assert_eq!(s.overlap(&beside, &QueryFilter::default()).expect("overlap").len(), 1, "the cube reaches it");
+  s.set_billboard_bounds(tree, billboard(STANDING, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  // A body walking at the trunk stops at the column's face: x = -0.5.
+  let hits = s.sweep(&sphere([-3.0, 1.5, 0.0], 0.25), [5.0, 0.0, 0.0], &QueryFilter::default()).expect("sweep");
+  assert_eq!(hits.iter().map(|h| h.node).collect::<Vec<_>>(), vec![tree]);
+  assert!((hits[0].time - 2.25 / 5.0).abs() < CONTACT_EPS, "{:?}", hits[0]);
+  assert!((hits[0].normal[0] + 1.0).abs() < CONTACT_EPS, "{:?}", hits[0]);
+}
+
+#[test]
+fn a_billboard_box_does_not_turn_and_reads_absolute_lengths() {
+  let half = std::f64::consts::FRAC_PI_4 / 2.0;
+  let q45 = [0.0, 0.0, half.sin(), half.cos()];
+  let mut s = Spatial::new();
+  let still = s.create([0.0; 3], Q, [2.0, 1.0, 1.0], true);
+  let turned = s.create([0.0; 3], q45, [2.0, 1.0, 1.0], true);
+  for n in [still, turned] {
+    s.set_billboard_bounds(n, billboard(STANDING, BillboardMode::FixedY)).expect("bounds");
+  }
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, still), world_box_of(&s, turned)), "a turn changes no column length");
+  assert_eq!(ray_hits(&mut s, [0.0, 0.5, 5.0], [0.0, 0.0, -1.0]).len(), 2);
+  // An off-center rect under a mirrored scale: the reach is the larger
+  // edge times the absolute length.
+  let mirrored = s.create([0.0; 3], Q, [-2.0, -1.0, 1.0], true);
+  let rect = [-0.2, -1.0, 0.8, 0.0];
+  s.set_billboard_bounds(mirrored, billboard(rect, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, mirrored), [-1.6, -1.0, -1.6, 1.6, 0.0, 1.6]));
+  s.set_billboard_bounds(mirrored, billboard(rect, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  let r = 1.6f64.hypot(1.0);
+  assert!(box_close(world_box_of(&s, mirrored), [-r, -r, -r, r, r, r]));
+}
+
+#[test]
+fn a_sheared_world_bounds_a_billboard_by_its_column_lengths() {
+  let half = std::f64::consts::FRAC_PI_4 / 2.0;
+  let q45 = [0.0, 0.0, half.sin(), half.cos()];
+  let mut s = Spatial::new();
+  let parent = s.create([0.0; 3], Q, [2.0, 1.0, 1.0], true);
+  let child = s.create([0.0; 3], q45, ONE, true);
+  s.set_parent(child, Some(parent)).expect("parent");
+  s.set_billboard_bounds(child, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  let w = s.world(child).expect("world");
+  // The columns are no longer at right angles; each is sqrt(2.5) long.
+  let (lx, ly) = ((w[0] * w[0] + w[1] * w[1]).sqrt(), (w[4] * w[4] + w[5] * w[5]).sqrt());
+  assert!((lx - 2.5f64.sqrt()).abs() < BOX_EPS && (ly - 2.5f64.sqrt()).abs() < BOX_EPS);
+  let r = (0.5 * lx).hypot(0.5 * ly);
+  assert!(box_close(world_box_of(&s, child), [-r, -r, -r, r, r, r]));
+}
+
+#[test]
+fn one_bound_per_node_and_the_rect_is_checked() {
+  let mut s = Spatial::new();
+  let n = s.create([0.0, 0.0, -5.0], Q, ONE, true);
+  s.set_bounds(n, Some([-0.1, -0.1, -0.1, 0.1, 0.1, 0.1])).expect("bounds");
+  s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("billboard");
+  flush(&mut s);
+  let r = 0.5f64.hypot(0.5);
+  assert!(box_close(world_box_of(&s, n), [-r, -r, -5.0 - r, r, r, -5.0 + r]), "the billboard replaced the box");
+  s.set_bounds(n, Some([-0.1, -0.1, -0.1, 0.1, 0.1, 0.1])).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, n), [-0.1, -0.1, -5.1, 0.1, 0.1, -4.9]), "the box replaced the billboard");
+  assert!(ray_hits(&mut s, [0.3, 0.0, 0.0], [0.0, 0.0, -1.0]).is_empty());
+  s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("billboard");
+  flush(&mut s);
+  assert_eq!(ray_hits(&mut s, [0.3, 0.0, 0.0], [0.0, 0.0, -1.0]), vec![n]);
+  // None in either clears the bound and takes the node out of the index.
+  s.set_bounds(n, None).expect("clear");
+  flush(&mut s);
+  assert_eq!(s.world_box_of(n).expect("alive"), None);
+  assert!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]).is_empty());
+  s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("billboard");
+  flush(&mut s);
+  s.set_billboard_bounds(n, None).expect("clear");
+  flush(&mut s);
+  assert!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]).is_empty());
+  // The rect: four finite numbers, x0 <= x1 and y0 <= y1.
+  for rect in [[f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, f64::INFINITY, 1.0], [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 1.0, 0.0]] {
+    assert!(s.set_billboard_bounds(n, billboard(rect, BillboardMode::Full)).is_err(), "{rect:?}");
+  }
+  // A shaped node's box is its shape's.
+  let shape = s.create_shape(quad_shape(false)).expect("shape");
+  s.set_shape(n, Some(shape)).expect("shape");
+  assert!(s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).is_err());
+  assert!(s.set_billboard_bounds(n, None).is_err());
+  assert_eq!(BillboardMode::from_name("fixed-y"), Some(BillboardMode::FixedY));
+  assert_eq!(BillboardMode::from_name(BillboardMode::Full.name()), Some(BillboardMode::Full));
+  assert_eq!(BillboardMode::from_name("y"), None);
+}
+
+#[test]
+fn a_billboard_on_a_record_buffer_stages_its_world_box() {
+  use crate::gpu::CellBox;
+  let mut s = Spatial::new();
+  let bb = Billboard { rect: STANDING, mode: BillboardMode::FixedY };
+  // Records relative to an origin.
+  s.set_instance_origin(4, [10.0, 0.0, 0.0]);
+  s.set_instance_boxes(4, true);
+  let free = s.create([12.0, 1.0, 0.0], Q, [1.0, 3.0, 1.0], true);
+  s.set_billboard_bounds(free, Some(bb)).expect("bounds");
+  s.set_instance_record(free, matrix(4, 0), None).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  let w = posed_now(&s, free, bb);
+  let want = [w[0] - 10.0, w[1], w[2], w[3] - 10.0, w[4], w[5]].map(|v| v as f32);
+  assert_eq!(CellBox::read(&boxes[0], 0).bounds, want);
+  // Records relative to a scaled, turned anchor: the world box carried by
+  // the anchor's inverse holds the world box's corners.
+  let half = std::f64::consts::FRAC_PI_4 / 2.0;
+  let anchor = s.create([5.0, 0.0, 0.0], [0.0, half.sin(), 0.0, half.cos()], [2.0, 2.0, 2.0], true);
+  let inst = s.create([1.0, 0.0, 0.0], Q, [1.0, 1.5, 1.0], true);
+  s.set_parent(inst, Some(anchor)).expect("parent");
+  s.set_instance_boxes(6, true);
+  s.set_billboard_bounds(inst, Some(bb)).expect("bounds");
+  s.set_instance_record(inst, matrix(6, 0), Some(anchor)).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  let got = CellBox::read(&boxes[0], 0).bounds;
+  let world = posed_now(&s, inst, bb);
+  let inv = math::invert_affine(&s.world(anchor).expect("world"));
+  for k in 0..8 {
+    let corner = [
+      if k & 1 != 0 { world[3] } else { world[0] },
+      if k & 2 != 0 { world[4] } else { world[1] },
+      if k & 4 != 0 { world[5] } else { world[2] },
+    ];
+    let p = crate::spatial::transform_point(&inv, corner);
+    for a in 0..3 {
+      assert!(got[a] as f64 - CELL_EPS <= p[a] && p[a] <= got[a + 3] as f64 + CELL_EPS, "corner {k} {p:?} in {got:?}");
+    }
+  }
+}
+
+/// A deterministic stream of numbers in [0, 1) (xorshift64*), so the
+/// sampled cameras are the same on every run.
+struct Samples(u64);
+
+impl Samples {
+  fn next(&mut self) -> f64 {
+    self.0 ^= self.0 >> 12;
+    self.0 ^= self.0 << 25;
+    self.0 ^= self.0 >> 27;
+    (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64
+  }
+  fn range(&mut self, lo: f64, hi: f64) -> f64 {
+    lo + self.next() * (hi - lo)
+  }
+  fn unit(&mut self) -> [f64; 3] {
+    loop {
+      let v = [self.range(-1.0, 1.0), self.range(-1.0, 1.0), self.range(-1.0, 1.0)];
+      let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+      if l > 0.1 && l <= 1.0 {
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+    }
+  }
+}
+
+#[test]
+fn the_drawn_quad_lies_in_the_box_for_every_sampled_camera() {
+  // The sprite vertex stages (packages/3d/src/material.ts): a corner is
+  // center + right * x * w + up * y * h, times a ceiling's shrink in
+  // (0, 1]; "full" takes any orthonormal right and up (a rolled camera),
+  // "fixed-y" a horizontal right and world up.
+  const CASES: usize = 20_000;
+  let mut rng = Samples(0x9e37_79b9_7f4a_7c15);
+  for _ in 0..CASES {
+    // Any affine world: three random columns and a position.
+    let mut m = IDENTITY;
+    for c in 0..3 {
+      let len = rng.range(0.0, 5.0);
+      let d = rng.unit();
+      m[c * 4] = d[0] * len;
+      m[c * 4 + 1] = d[1] * len;
+      m[c * 4 + 2] = d[2] * len;
+    }
+    let pos = [rng.range(-10.0, 10.0), rng.range(-10.0, 10.0), rng.range(-10.0, 10.0)];
+    m[12..15].copy_from_slice(&pos);
+    let (ax, ay) = (rng.range(-1.0, 2.0), rng.range(-1.0, 2.0));
+    let rect = [-ax, ay - 1.0, 1.0 - ax, ay];
+    let shrink = if rng.next() < 0.3 { rng.next() } else { 1.0 };
+    let w = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+    let h = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
+    let right = rng.unit();
+    let other = rng.unit();
+    let up = {
+      let c = [
+        right[1] * other[2] - right[2] * other[1],
+        right[2] * other[0] - right[0] * other[2],
+        right[0] * other[1] - right[1] * other[0],
+      ];
+      let u = [c[1] * right[2] - c[2] * right[1], c[2] * right[0] - c[0] * right[2], c[0] * right[1] - c[1] * right[0]];
+      let l = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+      [u[0] / l, u[1] / l, u[2] / l]
+    };
+    let yaw = rng.range(0.0, std::f64::consts::TAU);
+    let flat = [yaw.cos(), 0.0, yaw.sin()];
+    for (mode, r, u) in [(BillboardMode::Full, right, up), (BillboardMode::FixedY, flat, [0.0, 1.0, 0.0])] {
+      let (b, frame) = Bound::Billboard(Billboard { rect, mode }).posed(&m);
+      assert_eq!(frame[12..15], pos);
+      for x in [rect[0], rect[2]] {
+        for y in [rect[1], rect[3]] {
+          let (px, py) = (x * w * shrink, y * h * shrink);
+          let p = [r[0] * px + u[0] * py, r[1] * px + u[1] * py, r[2] * px + u[2] * py];
+          for a in 0..3 {
+            assert!(b[a] - CORNER_EPS <= p[a] && p[a] <= b[a + 3] + CORNER_EPS, "{mode:?} corner {p:?} outside {b:?}");
+          }
+        }
+      }
+    }
+  }
+}

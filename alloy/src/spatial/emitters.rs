@@ -54,7 +54,7 @@
 use std::collections::HashMap;
 
 use super::cull::world_box;
-use super::math::{invert_affine, transform_point, transform_vector};
+use super::math::{inverse_affine, transform_point, transform_vector};
 use super::{math, Mat4, NodeId, SinkWriter, Spatial};
 
 /// The cutoff (Hz) an unoccluded emitter reports: at or above it a mixer
@@ -723,7 +723,11 @@ impl Spatial {
       if !matches!(super::bvh::ray_box_distance(from, d, &boxed), Some(t) if t <= 1.0) {
         continue;
       }
-      let inv = invert_affine(&n.world);
+      // An occluder whose world matrix has no inverse (a scale of 0 on an
+      // axis) is a miss, as in every query.
+      let Some(inv) = inverse_affine(&n.world) else {
+        continue;
+      };
       if o.crossed(transform_point(&inv, from), transform_vector(&inv, d)) {
         gain *= audio.gain;
         cutoff = cutoff.min(audio.cutoff);

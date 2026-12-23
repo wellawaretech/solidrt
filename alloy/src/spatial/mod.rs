@@ -12,6 +12,7 @@
 // moved node costs its own subtree and nothing else, however big the tree.
 // Node ids carry a generation and are never reused.
 
+mod bound;
 mod bvh;
 mod clips;
 mod collide;
@@ -30,6 +31,7 @@ mod transitions;
 
 use std::collections::{HashMap, HashSet};
 
+pub use bound::{Billboard, BillboardMode, Bound};
 pub use bvh::{ray_box_distance, Box3};
 pub use collide::{Impact, Overlap, Volume};
 pub use emitters::{
@@ -41,8 +43,8 @@ pub use ik::{
   LookAtLimit, LookAtSpec, TwoBoneSpec,
 };
 pub use math::{
-  compose, invert_affine, multiply, narrow, normal_matrix, relative, relative_view, shifted, transform_point,
-  transform_vector, IDENTITY,
+  compose, inverse_affine, invert_affine, multiply, narrow, normal_matrix, relative, relative_view, shifted,
+  transform_point, transform_vector, IDENTITY,
 };
 pub use mover::{MoveOptions, MoveResult};
 pub use normals::{vertex_normals, write_channel};
@@ -885,7 +887,9 @@ fn pose2d(m: &Mat4) -> [f64; 5] {
 
 /// Hand `visit` every world-space triangle of a node that can touch the
 /// world box `aabb`: its shape's, through the shape BVH walked with the
-/// box in the node's frame, or the twelve of its local box without one.
+/// box in the node's frame (none when `world` has no inverse: a
+/// collapsed node is a miss), or the twelve of its posed box carried by
+/// `world` without one (exact for a flat box too: no inverse needed).
 fn node_triangles(
   shapes: &mut pick::Shapes,
   shape: Option<ShapeId>,
@@ -899,7 +903,10 @@ fn node_triangles(
   };
   match shape {
     Some(sid) => {
-      let local = world_box(aabb, &invert_affine(world));
+      let Some(inv) = inverse_affine(world) else {
+        return;
+      };
+      let local = world_box(aabb, &inv);
       shapes.visit_box(sid, &local, &mut |tri| visit(carry(tri)));
     }
     None => {
@@ -908,6 +915,13 @@ fn node_triangles(
       }
     }
   }
+}
+
+/// A bound's world-axis box under the world matrix `m`: the posed box
+/// carried through its frame.
+fn posed_world_box(bound: &Bound, m: &Mat4) -> Box3 {
+  let (b, frame) = bound.posed(m);
+  world_box(&b, &frame)
 }
 
 /// The top ancestor of node `i`: the root its world is named by.
@@ -998,14 +1012,16 @@ struct Node {
   rate: f64,
   /// One per target.
   sinks: Vec<BoundSink>,
-  /// Local-space tight box; with one the node has a leaf in the index.
-  bounds: Option<Box3>,
+  /// What the node is in the index (a local tight box, or a billboard
+  /// whose box the pose derives, `Bound::posed`); with one the node has a
+  /// leaf in the index.
+  bound: Option<Bound>,
   leaf: Option<u32>,
   /// A local box for culling ONLY (a skeleton joint's influence region):
   /// keeps the node out of the picking index while its world box still
-  /// follows the flush. Culling reads this, else `bounds`.
+  /// follows the flush. Culling reads this, else `bound`.
   cull_bounds: Option<Box3>,
-  /// The world-axis box of `cull_bounds`/`bounds` as of the last
+  /// The world-axis box of `cull_bounds`/`bound` as of the last
   /// recompute; None without either.
   world_box: Option<Box3>,
   /// Whether frustums gate this node's draw sinks at all (the per-object
@@ -1029,8 +1045,8 @@ struct Node {
   /// Nodes whose cull group this node is in: a move here re-tests them.
   cull_owners: Vec<NodeId>,
   /// The geometry the node stands for: its local box, and the picking
-  /// narrowphase when the shape names triangles. None = the box set by
-  /// set_bounds only.
+  /// narrowphase when the shape names triangles. None = the bound set by
+  /// set_bounds or set_billboard_bounds only.
   shape: Option<ShapeId>,
   /// Layer membership bitmask the queries test against their mask
   /// (default 1, Three's Object3D.layers).
@@ -1260,7 +1276,7 @@ impl Spatial {
       time_scale: None,
       rate: 1.0,
       sinks: Vec::new(),
-      bounds: None,
+      bound: None,
       leaf: None,
       cull_bounds: None,
       world_box: None,
@@ -1384,7 +1400,7 @@ impl Spatial {
         sort.dirty = true;
       }
     }
-    n.bounds = None;
+    n.bound = None;
     n.cull_bounds = None;
     n.world_box = None;
     n.cull_group.clear();
@@ -1621,22 +1637,42 @@ impl Spatial {
   /// node is in the index: its leaf follows the world matrix through the
   /// flush, and hidden nodes stay in (skipped at query time, so unhiding
   /// never queries a stale box).
+  /// One bound per node: this replaces a billboard set with
+  /// `set_billboard_bounds`, and None clears either.
   pub fn set_bounds(&mut self, id: NodeId, bounds: Option<Box3>) -> Result<(), String> {
     let i = self.resolve(id)?;
     if self.nodes[i as usize].shape.is_some() {
       return Err("the node's box comes from its shape".to_string());
     }
-    self.put_bounds(i, bounds);
+    self.put_bounds(i, bounds.map(Bound::Box));
     Ok(())
   }
 
-  fn put_bounds(&mut self, i: u32, bounds: Option<Box3>) {
-    if bounds.is_none() {
+  /// Bound the node as a billboard (None clears the node's bound, as
+  /// `set_bounds(id, None)` does). Refused on a shaped node, and for a
+  /// rect that is not four finite numbers with x0 <= x1 and y0 <= y1.
+  /// The node's box is derived from its world matrix at every flush that
+  /// moves it (`Bound::posed`), so it follows a scaled ancestor and the
+  /// core's own motion with no call; one bound per node, as `set_bounds`.
+  pub fn set_billboard_bounds(&mut self, id: NodeId, billboard: Option<Billboard>) -> Result<(), String> {
+    let i = self.resolve(id)?;
+    if self.nodes[i as usize].shape.is_some() {
+      return Err("the node's box comes from its shape".to_string());
+    }
+    if let Some(b) = &billboard {
+      b.check()?;
+    }
+    self.put_bounds(i, billboard.map(Bound::Billboard));
+    Ok(())
+  }
+
+  fn put_bounds(&mut self, i: u32, bound: Option<Bound>) {
+    if bound.is_none() {
       if let Some(leaf) = self.nodes[i as usize].leaf.take() {
         self.bvh.remove(leaf);
       }
     }
-    self.nodes[i as usize].bounds = bounds;
+    self.nodes[i as usize].bound = bound;
     self.enqueue(i);
   }
 
@@ -1895,8 +1931,8 @@ impl Spatial {
   }
 
   /// Make the node a residency region (None ends it): its world box (the
-  /// box culling carries, `set_cull_bounds` else `set_bounds`, so a boxless
-  /// node is refused) is wanted by a viewer while within `enter` of the
+  /// box culling carries, `set_cull_bounds` else the bound of `set_bounds`
+  /// or `set_billboard_bounds`, so a boxless node is refused) is wanted by a viewer while within `enter` of the
   /// viewer's view volume (every plane pushed out by `enter`, as a cull
   /// margin widens the test) and stays wanted until beyond `leave`
   /// (`leave >= enter`, the hysteresis that keeps a camera on a border from
@@ -1910,8 +1946,8 @@ impl Spatial {
   pub fn set_region(&mut self, id: NodeId, spec: Option<RegionSpec>) -> Result<(), String> {
     let i = self.resolve(id)?;
     let node = &mut self.nodes[i as usize];
-    if spec.is_some() && node.bounds.or(node.cull_bounds).is_none() {
-      return Err("a region needs a box (set_bounds or set_cull_bounds)".to_string());
+    if spec.is_some() && node.bound.is_none() && node.cull_bounds.is_none() {
+      return Err("a region needs a box (set_bounds, set_billboard_bounds or set_cull_bounds)".to_string());
     }
     let declared = self.residency.set_region(i, node, spec)?;
     if declared {
@@ -2909,7 +2945,7 @@ impl Spatial {
       None => None,
     };
     self.nodes[i as usize].shape = shape;
-    self.put_bounds(i, bounds);
+    self.put_bounds(i, bounds.map(Bound::Box));
     Ok(())
   }
 
@@ -3456,8 +3492,9 @@ impl Spatial {
   }
 
   /// Whether the record slots on `buffer` stage a cull box beside the
-  /// record (`CellBox`): the node's local box (its cull box, else its
-  /// bounds; unbounded without either or with culling off) in the
+  /// record (`CellBox`): the node's box (its local cull box, else its
+  /// bound, a billboard's posed in the world; unbounded without either or
+  /// with culling off) in the
   /// buffer's record frame, grown by its cull margin, with its screen
   /// reach (`set_cull_px`), and the empty box for a hidden or unbound
   /// slot. The boxes publish whole with every write of the buffer: what a
@@ -3563,15 +3600,29 @@ impl Spatial {
       return;
     }
     let n = &self.nodes[i as usize];
-    let bounds = match n.cull_bounds.or(n.bounds) {
-      Some(local) if n.cull => {
-        let b = world_box(&local, m);
-        let g = n.cull_margin;
+    let (cull_bounds, bound, cull, margin, px, world) =
+      (n.cull_bounds, n.bound, n.cull, n.cull_margin, n.cull_px, n.world);
+    // A local box rides the record-frame pose `m`; a billboard is posed in
+    // the world and its frame carried into the record frame (`anchored`:
+    // the anchor's inverse, or the origin shift), so the cell box holds
+    // under any anchor.
+    let posed = match (cull_bounds, bound) {
+      _ if !cull => None,
+      (Some(b), _) | (None, Some(Bound::Box(b))) => Some(world_box(&b, m)),
+      (None, Some(billboard)) => {
+        let (b, frame) = billboard.posed(&world);
+        Some(world_box(&b, &self.anchored(rec.buffer, &frame)))
+      }
+      (None, None) => None,
+    };
+    let bounds = match posed {
+      Some(b) => {
+        let g = margin;
         [b[0] - g, b[1] - g, b[2] - g, b[3] + g, b[4] + g, b[5] + g].map(|v| v as f32)
       }
-      _ => [-CULL_UNBOUNDED, -CULL_UNBOUNDED, -CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED],
+      None => [-CULL_UNBOUNDED, -CULL_UNBOUNDED, -CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED],
     };
-    let cell = CellBox { bounds, px: n.cull_px as f32 };
+    let cell = CellBox { bounds, px: px as f32 };
     if let Some(group) = self.instances.get_mut(&rec.buffer) {
       group.stage_box(rec.index as usize, cell);
     }
@@ -3676,19 +3727,19 @@ impl Spatial {
       let Some(bounds) = n.shape.and_then(|sid| self.shapes.dirty_bounds(sid)) else {
         continue;
       };
-      self.put_bounds(i, bounds);
+      self.put_bounds(i, bounds.map(Bound::Box));
     }
     self.shapes.clear_dirty();
   }
 
-  /// The leaf's tight world box from the local box carried through the
-  /// world matrix (the standard AABB-of-a-transformed-AABB construction).
+  /// The leaf's tight world box from the posed bound carried through its
+  /// frame (the standard AABB-of-a-transformed-AABB construction).
   fn refit_leaf(&mut self, i: u32) {
     let n = &self.nodes[i as usize];
-    let Some(b) = n.bounds else {
+    let Some(b) = n.bound else {
       return;
     };
-    let tight = world_box(&b, &n.world);
+    let tight = posed_world_box(&b, &n.world);
     match n.leaf {
       Some(leaf) => self.bvh.update(leaf, &tight),
       None => {
@@ -3704,12 +3755,20 @@ impl Spatial {
     self.bvh.depth()
   }
 
+  /// The node's world-axis box as of the last flush (tests only).
+  #[cfg(test)]
+  pub(crate) fn world_box_of(&self, id: NodeId) -> Result<Option<Box3>, String> {
+    Ok(self.nodes[self.resolve(id)? as usize].world_box)
+  }
+
   /// Every shown node with bounds the ray strikes, nearest first. A node
   /// with a shape is tested per triangle (hit carries `face`, `uv` when the
   /// shape has UVs, and the world-space geometric `normal`); without one
-  /// its local box's twelve triangles are (a `normal` from the face, no
+  /// its box's twelve triangles are (a `normal` from the face, no
   /// `face`/`uv`), so a ray from inside meets the far side - the surface
-  /// contract of `overlap`/`sweep`. The first ray reaching a large shape
+  /// contract of `overlap`/`sweep`. A node whose world matrix has no
+  /// inverse (a scale of 0 on an axis) answers no ray; a billboard bound
+  /// does, its frame being a translation. The first ray reaching a large shape
   /// builds its triangle BVH (see pick.rs), so repeated rays against a
   /// merged scene stay log-cost. `direction` need not be normalized;
   /// distances are world units.
@@ -3729,8 +3788,11 @@ impl Spatial {
       };
       // The ray in the node's local frame: an affine map preserves the
       // ray parameter, so with the local direction left unnormalized t
-      // stays in world units.
-      let inv = invert_affine(&world);
+      // stays in world units. A frame with no inverse (a scale of 0 on an
+      // axis) is a miss.
+      let Some(inv) = inverse_affine(&world) else {
+        continue;
+      };
       let lo = transform_point(&inv, origin);
       let ld = transform_vector(&inv, d);
       let found = match shape {
@@ -3765,8 +3827,9 @@ impl Spatial {
   /// it, the depth along that direction). A node with a shape is tested
   /// per triangle in world space, so it holds under any transform - a
   /// SURFACE: a volume wholly inside a closed mesh with no triangle in
-  /// reach touches nothing, the trimesh contract everywhere. A node
-  /// without a shape is its local box as a SOLID: tested by the box's
+  /// reach touches nothing, the trimesh contract everywhere (and a shaped
+  /// node whose world matrix has no inverse touches nothing). A node
+  /// without a shape is its posed box as a SOLID: tested by the box's
   /// twelve triangles from outside, and from inside (the volume's center
   /// within the box, a sprite's column or a bounded group) by the
   /// shortest push that carries the volume clear of it (`Query::
@@ -3857,8 +3920,10 @@ impl Spatial {
     filter.root.map(|id| self.resolve(id)).transpose()
   }
 
-  /// What the queries test a node by: its local box, world matrix and
-  /// (resolvable) shape; None for a node the queries skip - not shown,
+  /// What the queries test a node by: its posed bound (the box and the
+  /// frame that carries it, `Bound::posed`: the local box and the world
+  /// matrix, or a billboard's world-axis box and the translation to its
+  /// position) and (resolvable) shape; None for a node the queries skip - not shown,
   /// leaving (a node animating out is a ghost: painted and nothing else),
   /// no bounds, outside the filter, or (for a `volume` query: overlap,
   /// sweep, the mover) a box with `collide` off, which rays alone test.
@@ -3873,7 +3938,7 @@ impl Spatial {
     if !n.alive || !n.shown || n.leaving || (volume && !n.collide) {
       return None;
     }
-    let bounds = n.bounds?;
+    let bound = n.bound?;
     if filter.layers.is_some_and(|mask| n.layers & mask == 0) {
       return None;
     }
@@ -3889,7 +3954,8 @@ impl Spatial {
     // A shape id that no longer resolves (destroyed), or one naming no
     // triangles, falls back to the box, like a node that never had one.
     let shape = n.shape.filter(|&sid| self.shapes.has_triangles(sid));
-    Some((bounds, n.world, shape))
+    let (bounds, frame) = bound.posed(&n.world);
+    Some((bounds, frame, shape))
   }
 
   /// Whether `i` is `root` or lies under it (the tree is shallow: a walk
@@ -4777,9 +4843,13 @@ impl Spatial {
       n.lod_check = true;
       self.lod_moved.push(i);
     }
-    let refit = n.bounds.is_some() && (changed || n.leaf.is_none());
+    let refit = n.bound.is_some() && (changed || n.leaf.is_none());
     if changed || n.world_box.is_none() {
-      n.world_box = n.cull_bounds.or(n.bounds).map(|b| world_box(&b, &n.world));
+      n.world_box = match (n.cull_bounds, n.bound) {
+        (Some(b), _) => Some(world_box(&b, &n.world)),
+        (None, Some(b)) => Some(posed_world_box(&b, &n.world)),
+        (None, None) => None,
+      };
     }
 
     if changed {
