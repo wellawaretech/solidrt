@@ -465,6 +465,28 @@ maintainer reads them with the surface review and can overturn any.
     which the runtime does not hold. The reader is out of the tool; the
     tool reads our own format, and refuses an export of another tool by
     name. Where DragonBones import goes next is an open question below.
+21. **sprites: what the release measurement found is fixed before the
+    merge (cdb23382 on this branch).** Read against 93efc13b, release,
+    headless, medians of three alternated rounds: `layer.pick` over
+    3,000 floored sprites 0.150 to 0.372 ms a pick; the 2d flush of
+    5,000 sprites under 250 groups 1.29 to 1.49 ms; 10,000 3d sprites
+    under a native group scale transition 11.3 to 17.4 ms; 10,000 plain
+    meshes with no sprite 18.75 to 19.24 ms. Decided: `screenReach(root)`
+    keeps its answer until what feeds it changes and answers from the
+    poses staged at the last flush (`layer.pick` flushes first, as
+    before); only a node that clamps pays for the clamp:
+    `setScreenFloor(node, px, ceiling?)` takes the ceiling too, a node
+    without a floor or a ceiling stages a side of 0 and gets no side
+    write, and the 3d sprite's side rides its params write. After the
+    fix: the pick 0.152 ms (before 0.150); the transition case 10.65
+    against 10.27 ms and the plain meshes 17.96 against 17.76 ms, both
+    inside the spread; sprite scale writes 24% and 40% faster than
+    before. What remains, as the price of the result: the 2d flush at
+    250 groups is 5% above before (about 12 ns a sprite a frame), from
+    the pose record's two more floats (the shear of decision 4 and the
+    clamp side of decision 13); a pick pays one `screenReach` call (2 to
+    5 microseconds). This commit has had no review of its own: the wave
+    audit reads it as new code.
 
 ## Open questions for the maintainer
 
