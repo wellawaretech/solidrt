@@ -34,7 +34,16 @@ Before the read, check the GPU against
 - The stage 6 bench routes (fade, glass, shadow) at 12 cards and the mover
   probe in a window, three windows of 10 s, against the display's rate.
 - The maintainer's look at the fade and glass routes.
+- The frame time's windowed read, which the Linux and Windows reads took
+  and macOS still owes: `gpuFrameExecMsPerFrame` of a GPU-bound frame at
+  vsync with the flush before the present, and the product phase of
+  `frame_time_probe`
+  ([desktop-gpu-frame-time-probe](../notes/desktop-gpu-frame-time-probe.md)).
 - What the read finds goes into the register.
+
+Every windowed step here needs a Mac whose screen session the login can
+draw in. The Mac mini is reached over ssh only, and a window opened from
+there fails, so this read waits for such a Mac.
 
 The CI matrix already builds the client on macOS (`ci.yml`), so a build
 failure shows there before the read.

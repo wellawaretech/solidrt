@@ -298,7 +298,7 @@ impl RasterState {
     // right after the window draw read the same (phases OP and OF). A
     // single-sample window only: a multisampled window was not read, and
     // decision 5 of the plan keeps the flush off it
-    // (okf/plans/desktop-gpu-frame-time-includes-buffer-wait.md).
+    // (okf/done/desktop-gpu-frame-time-includes-buffer-wait.md).
     if span_flush {
       unsafe { glow::HasContext::flush(&self.gl) };
     }

@@ -19,7 +19,7 @@ end of this file.
 
 | Lane | Items, in order | Area | Devices |
 |---|---|---|---|
-| gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md) | alloy, cli (two texts) | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (headless by ssh, then one session at its screen); the TV if free |
+| gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](../done/desktop-gpu-frame-time-includes-buffer-wait.md) | alloy, cli (two texts) | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (headless by ssh, then one session at its screen); the TV if free |
 | sprites | [3d-billboard-bound-in-core](../done/3d-billboard-bound-in-core.md), [2d-group-axis-scale](../done/2d-group-axis-scale.md), [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md) | alloy, flux, 3d, 2d, cli (the stage's chain) | desktop; the tablet and the TV for axis-scale's release reads; the tablet twice for the hull item; the Windows PC for the hull item's tool and stage tests |
 | subprocess | [subprocess-process-group](../done/subprocess-process-group.md) | ore, forge, flux, cli | desktop; the Windows PC; the Mac mini by ssh; five minutes of an Android shell |
 | platform | [mediacodec-into-ore](../done/mediacodec-into-ore.md) | ore, forge, flux | desktop; the tablet twice; the Pixel 7 and the TV if free; five minutes of the Windows PC |
@@ -90,6 +90,47 @@ Files that several items edit:
 | `okf/index.md` | generated | the integrator, after each merge |
 
 ## State
+
+- 2026-12-23, the merge: six items are done, the hull item is back in the
+  backlog.
+  - **Windows read of frame time** (GTX 1650, ANGLE over D3D11, release
+    clients, the display held on): `gpuFrameExecMsPerFrame` before and
+    after the change: light 15.91 and 1.53 ms, fade 15.92 and 1.84, glass
+    16.23 and 3.81, shadow 1.44 and 1.47, each at 60 presents per second
+    with 0 missed presents and hold 1; the raster's draw and present times
+    are the same before and after; the client's snapshot is pixel-equal;
+    `cargo test -p ore --lib time` passes there. The maintainer's look at
+    the PC: the glass, shadow and sprite scenes move smoothly. The probe
+    on that stack does not need the flush (its span without one reads its
+    reference) and cannot read the A3 against DS question (no
+    `TIMESTAMP`); its light row reads 1.5 to 2.2 ms against 0.5, with and
+    without the flush, not traced. The tables are in
+    [desktop-gpu-frame-time-probe](../notes/desktop-gpu-frame-time-probe.md).
+    A display that is off halves the present rate on that PC; the first
+    six probe runs were read that way and decide nothing.
+  - **The macOS windowed read** was not taken and is a line of
+    [macos-renderer-read](../backlog/macos-renderer-read.md).
+  - **The rebase onto main** (fa96519c) stopped three times: main's new
+    `engine_thread(name, size, closure)` in the two flux binaries and the
+    isolate thread (the wave adds `end_runtime` after `block_on`), ore's
+    test module list and the video plane's doc (both sides), and the
+    generated index. The checks on the rebased tree: fmt clean; ore 186
+    and 5; alloy 1315 and the GL tests stand_in, frame_spans,
+    target_damage, draw_list, gpu_pause, clear_fold; flux 143 (and with
+    the `test` feature); forge's subprocess, process and video subsets;
+    the debug client, flux and fluxc built; typecheck 374 entries; the
+    audit against main clean; `sol test` 2313 passed, 0 failed, 253
+    files.
+  - **The backlog count:** 7 items taken, 6 closed, 1 held; 7 new backlog
+    items and 2 lines in tiny.md written, 2 more proposed (complete
+    exports tree-wide; DragonBones and Spine import). Three of the new
+    ones are leftovers of the wave's own items (the error kind of a codec
+    that does not open, the Windows resume loop, the skeleton import).
+  - **Filed from the tablet session:**
+    [video-texture-paused-open-shows-black](../backlog/video-texture-paused-open-shows-black.md)
+    and a tiny line (a refused recording codec leaves an empty file).
+  - This file stays in `okf/plans/` until the maintainer has read the
+    surface review and answered the open questions below.
 
 - 2026-12-23, night: the wave audit and its consolidation are done and
   merged (058fde3d). The audit (three must-fix, eleven small; its report

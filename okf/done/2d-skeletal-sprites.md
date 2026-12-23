@@ -705,7 +705,7 @@ and the clip types in `packages/3d/src/model-types.ts`
   a box (`setBounds`).
 - The mixer move is this lane's first commit. No other item of the wave
   reads the mixer or the clip types, so it is not a base commit.
-- [desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
+- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
   the stand-in draws inside the layer's existing pass and adds no timer
   span; this item does not touch `gl/timing.rs`, the window route of
   `gl/draw.rs` or `raster/frame.rs`. The desktop numbers below read the

@@ -2,6 +2,7 @@
 title: Desktop GPU frame time reads the refresh period on a light scene
 description: On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame reads 15-16 ms for a light scene that misses no present, and the same figure feeds the cadence hold; the plan probes three causes on every desktop GL stack (the thread blocks in the span, the span's tail is submitted at the swap, the GPU waits for the back buffer), and times the frame as one span with its tail flushed before the present; the planned split into a content span and a window span was reversed when the probe showed the time it moved belongs to the first command into any other target after a saturated draw.
 created: 2026-12-21
+completed: 2026-12-23
 ---
 
 # Desktop GPU frame time reads the refresh period on a light scene
@@ -531,21 +532,7 @@ No shared helper, so nothing for a base commit.
 
 ## Findings
 
-- Before this item a pass's `end` closed whatever span was open: a pass
-  inside the frame's span (its `begin` declined) ended the frame's query
-  and booked it as the pass, and under `hold` its `end` released the
-  hold, so the passes after it in the frame were timed. With `Span`
-  (`alloy/src/gl/timing.rs`) a pass's end closes nothing while a frame
-  span is open or held, and a frame's end closes nothing while a pass is
-  open. A pass inside a pass still ends the outer one (`pass_ends` from
-  `Pass`); no site nests passes.
-- SDL's x11 driver opens no window here: a backlog item of its own,
-  [x11-driver-window-fails-nvidia-egl](../backlog/x11-driver-window-fails-nvidia-egl.md).
-- A `TIME_ELAPSED` query object cannot be reused as a `TIMESTAMP` one (a
-  query keeps the target of its first use; the begin is
-  `GL_INVALID_OPERATION`): the probe keeps two pools. The product issues
-  no `TIMESTAMP` query (decision 2).
-- `slowFrames` counts frames whose JS-thread critical path ran over the
-  period, so it does not agree with a GPU-bound frame; the tool
-  description and the guide name `missedPresents` with
-  `fenceTimeoutsPerSec` as the figures that do.
+Moved to [desktop-gpu-frame-time-includes-buffer-wait-findings](../notes/desktop-gpu-frame-time-includes-buffer-wait-findings.md).
+The macOS windowed read of step 9 was not taken: no Mac whose screen a
+login can draw in is at hand. It waits in
+[macos-renderer-read](../backlog/macos-renderer-read.md).

@@ -532,7 +532,7 @@ billboard bound does".
   `glsl.ts`, `model-types.ts` and the importers of the clip types).
 - [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md), subprocess-process-group,
   mediacodec-into-ore: no shared file.
-- [desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
+- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
   this item reads CPU times only, so it does not wait for that item.
 
 ## Tests

@@ -430,7 +430,7 @@ Agreed in the wave's plan review (2026-12-23).
   (maintainer question 3).
 - [2d-hull-mesh-bake](../backlog/2d-hull-mesh-bake.md) (same lane, after this
   item): it changes comments in `layer.ts` and no record or shader.
-- [desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
+- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
   the desktop before and after numbers below read the GPU frame time
   that item corrects; take them on one build of that code, both sides.
 

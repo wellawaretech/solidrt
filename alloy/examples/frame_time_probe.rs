@@ -1,6 +1,6 @@
 //! Desktop frame-time probe: what does a `TIME_ELAPSED` span around the
 //! window draw read, and where does a light frame's span pick up the
-//! refresh period? (okf/plans/desktop-gpu-frame-time-includes-buffer-wait.md)
+//! refresh period? (okf/done/desktop-gpu-frame-time-includes-buffer-wait.md)
 //!
 //! The probe draws each frame as the raster thread does on a single-sample
 //! window: the back buffer's age asked (where EGL lists the extension), a

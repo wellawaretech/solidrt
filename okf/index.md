@@ -110,15 +110,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
-- **[Desktop GPU frame time reads the refresh period on a light scene](plans/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-21]
-  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
-  reads 15-16 ms for a light scene that misses no present, and the same figure
-  feeds the cadence hold; the plan probes three causes on every desktop GL
-  stack (the thread blocks in the span, the span's tail is submitted at the
-  swap, the GPU waits for the back buffer), and times the frame as one span
-  with its tail flushed before the present; the planned split into a content
-  span and a window span was reversed when the probe showed the time it moved
-  belongs to the first command into any other target after a saturated draw.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -1295,6 +1286,10 @@ Shaped, not started.
   flux:audio's shape (loop and setLoop, rate and setRate) and the YUV planes
   exposed to app shaders; the settled design moves to okf/design/video.md, and
   native decoders and real planes off Android are a horizon direction.
+- **[A video texture opened paused shows black until the first seek or play](backlog/video-texture-paused-open-shows-black.md)** [2026-12-23]
+  A texture player that was opened and never played holds an all-zero texture,
+  although the clip's frame 0 is not black; a paused HTML video shows its
+  first frame once it has data, so decode and latch frame 0 at open.
 - **[An asset-generating script reloads the app on every write](backlog/watch-settle-asset-write-bursts.md)** [2026-09-08]
   The dev server watches the assets/ tree with a 100 ms debounce, so a
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
@@ -2274,6 +2269,15 @@ Finished, kept for the reasoning.
   outside the view sizes like a replaced element (the texture's rules, but
   compressible) with the design size as its intrinsic size. Decided 2026-08-27
   as one rule, no opt-in.
+- **[Desktop GPU frame time reads the refresh period on a light scene](done/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-23]
+  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
+  reads 15-16 ms for a light scene that misses no present, and the same figure
+  feeds the cadence hold; the plan probes three causes on every desktop GL
+  stack (the thread blocks in the span, the span's tail is submitted at the
+  swap, the GPU waits for the back buffer), and times the frame as one span
+  with its tail flushed before the present; the planned split into a content
+  span and a window span was reversed when the probe showed the time it moved
+  belongs to the first command into any other target after a saturated draw.
 - **[Replace the d-* tags with a set-once detached attribute](done/detached-attribute.md)** [2026-11-10]
   The seven d-* intrinsics (d-view, d-rect, d-oval, d-line, d-path, d-texture,
   d-text) double the tag set for one bit that never changes after creation; a
@@ -4362,6 +4366,12 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   What is true about sampleable depth, per-target sinks, scene views and the
   shadow set regardless of how they were built - cut from the shadow-maps
   plan's Findings on close.
+- **[Findings of the desktop GPU frame time item](notes/desktop-gpu-frame-time-includes-buffer-wait-findings.md)** [2026-12-23]
+  What timing the frame as one span found - a pass's end closed whatever span
+  was open, a TIME_ELAPSED query cannot be reused as a TIMESTAMP one,
+  slowFrames does not agree with a GPU-bound frame, SDL's x11 driver opens no
+  window on the NVIDIA desktop, and on Windows a display that is off halves
+  the present rate.
 - **[Desktop GPU frame time probe - the tables per stack](notes/desktop-gpu-frame-time-probe.md)** [2026-12-23]
   What alloy/examples/frame_time_probe.rs read on each desktop GL stack - one
   TIME_ELAPSED span over the frame reads the refresh period on a light frame

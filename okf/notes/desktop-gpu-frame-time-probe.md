@@ -7,7 +7,7 @@ created: 2026-12-23
 # Desktop GPU frame time probe
 
 The probe of
-[desktop-gpu-frame-time-includes-buffer-wait](../plans/desktop-gpu-frame-time-includes-buffer-wait.md):
+[desktop-gpu-frame-time-includes-buffer-wait](../done/desktop-gpu-frame-time-includes-buffer-wait.md):
 `alloy/examples/frame_time_probe.rs`, release only:
 
 ```
@@ -253,19 +253,104 @@ SDL's x11 driver opens no window on this desktop
 ([x11-driver-window-fails-nvidia-egl](../backlog/x11-driver-window-fails-nvidia-egl.md)),
 so the XWayland read is not possible here.
 
+## Windows, ANGLE over D3D11: GTX 1650, 60 Hz
+
+Read on 2026-12-23: ANGLE 2.1.1 over Direct3D11 (`D3D11-30.0.15.1252`),
+OpenGL ES 3.0, 1920x1080 at 60 Hz. `GL_EXT_disjoint_timer_query` is
+listed, but `TIMESTAMP` answers no, so no row has an S2-S1 and the A3
+against DS reading cannot be taken on this stack.
+
+**The display must be on.** The PC's display turns off after 10 minutes
+without input, and with it off every window presents at 32.9 per second:
+the rows are marked unpaced and decide nothing. The first six runs were
+read that way. The rows below were read with the display held on (a
+process holding `ES_DISPLAY_REQUIRED`), at 60.0 presents per second.
+
+The product phase P against its reference, median in ms:
+
+| Load | Windowed: reference | P | Full screen: reference | P |
+|---|---|---|---|---|
+| light | 0.500 | 2.150 (p10 0.408) | 0.503 | 1.762 (p10 0.586) |
+| half | 6.444 | 6.451 | 8.332 | 8.354 |
+| near | 11.652 | 11.671 | 15.007 | 15.089 |
+| over | 16.832 | 18.753, 53.9/s | 21.666 | 22.364, 44.2/s |
+
+The same span without the flush (A) against P, one windowed run:
+
+| Load | Reference | A (no flush) | P |
+|---|---|---|---|
+| light | 0.500 | 2.165 | 2.164 |
+| half | 6.746 | 6.488 | 6.438 |
+| over | 16.689 | 16.970, 56.2/s | 18.878, 52.8/s |
+
+What this stack shows:
+
+- **In the probe, the span's end is not held to the swap here.** A reads
+  its reference at half without a flush, and the flush moves nothing: at
+  the over load C and CF read 18.939 and 18.937 ms, D1 and DF 18.937 and
+  18.989 (three rounds each, spread 0.155). The real client says
+  otherwise (the in-situ table below): before the change its span read
+  the period on this stack too. So the probe's frame (a rig drawn and
+  resolved into the window) does not reproduce the client's reading here,
+  and which of the client's commands held its span was not traced. The
+  flush stays.
+- **The bind of FBO 0 moves no time** (C against D1, above).
+- **The over load reads about 1.9 ms above the rig's reference whenever
+  the frame draws into the window after the rig** (P, C, D1, CF, DF: 18.7
+  to 18.9 ms; A, which stops at the resolve: 16.97). The present rate
+  falls with it (52.8 to 54.3 against 56.2 per second), so the time is
+  the frame's, as on Linux, where about 1 ms passes at the first command
+  into another target after a saturated draw.
+- **The light load reads about 1.5 to 2.2 ms against a reference of
+  0.5,** with and without the flush, windowed and full screen, and the
+  extra is inside the rig draw (DS's content span alone reads 1.788). Its
+  p10 sits at the reference. Not traced; a GPU clock that steps down on
+  light paced frames, while the reference is taken in a tight loop, would
+  read so. The light reference also drifted by about 20% within the runs,
+  so the probe marks them NOT CLEAN there. The figure is under a quarter
+  of the period, and it is not the buffer wait.
+- **Windowed against full screen:** the same verdicts. The windowed
+  references undershoot their targets (the 640x360 calibration gave 6.4,
+  11.6 and 16.8 ms for 0.5, 0.9 and 1.3 periods); full screen hit 8.3,
+  15.0 and 21.7.
+- G is INVALID in every run (its window is hidden on this stack), so P
+  against G at the over load was not read.
+
+In situ, release clients, the tree before against the tree after, display
+held on, one run per scene (60 presents per second, 0 missed presents, 0
+fence timeouts, cadence hold 1 in every row):
+
+| Scene | `gpuFrameExecMsPerFrame` before | after | raster draw / present ms before | after |
+|---|---|---|---|---|
+| light | 15.91 | 1.53 | 0.6 / 16.0 | 0.6 / 15.9 |
+| effects, fade | 15.92 | 1.84 | 0.9 / 15.7 | 0.8 / 15.6 |
+| effects, glass | 16.23 | 3.81 | 1.9 / 14.7 | 1.9 / 14.6 |
+| effects, shadow | 1.44 | 1.47 | 0.6 / 16.0 | 0.6 / 15.8 |
+
+The before figure reads the period on this stack too, in the client.
+The GPU-bound scene (after tree) reads as on Linux: the
+window frame 0.18 to 0.36 ms while the shader target's own pass reads 15
+to 192 ms and the present rate falls from 60 to 5.4 per second; the shader
+target is a pass of its own, outside the window frame's span. Under
+`SOLIDRT_CADENCE_HOLD=auto` the light scene stays at hold 1. The client's
+snapshot of the window node is pixel-equal before and after. On the glass
+the fade, glass and shadow routes and 5,000 moving sprites moved smoothly
+(the maintainer's look).
+
 ## Not read yet
 
-Windows (ANGLE over D3D11, GTX 1650) and macOS (ANGLE over Metal) are
-probe runs: the default run (P, A, A3, DS, G) and C and D1 by name. What
-they decide: if a stack reads right with a flush and wrong without, the
-flush stays. The reading that would reopen the split of decisions 3 and 4
-on a stack: A3's S2-S1 large at the clear of FBO 0 while DS's stays near
-zero (the time tied to the window, not to the switch). If a stack reads
-wrong with every placement, that is the plan's stop at step 3. On a stack
-whose swap does not block (ANGLE over Metal without the display link's
-wait) every light, half and near row is marked unpaced: its verdicts still
-print, the span's end is not held by such a swap, so the flush comparison
-decides nothing there, and the over load still reads.
+macOS (ANGLE over Metal) is a probe run: the default run (P, A, A3, DS, G)
+and C and D1 by name. No Mac whose screen a login can draw in is at hand,
+so the read waits in
+[macos-renderer-read](../backlog/macos-renderer-read.md). What it decides:
+if the stack reads right with a flush and wrong without, the flush stays.
+The reading that would reopen the split of decisions 3 and 4 on a stack:
+A3's S2-S1 large at the clear of FBO 0 while DS's stays near zero (the
+time tied to the window, not to the switch). On a stack whose swap does
+not block (ANGLE over Metal without the display link's wait) every light,
+half and near row is marked unpaced: its verdicts still print, the span's
+end is not held by such a swap, so the flush comparison decides nothing
+there, and the over load still reads.
 
 The TV (Mali-T860) is not a probe run: no way to run an alloy example on
 it is known. Its read is the real client's stats (`gpuFrameExecMsPerFrame`
