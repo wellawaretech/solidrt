@@ -7,7 +7,7 @@ created: 2026-11-14
 # Android VP9 encoders
 
 On Android `record` (okf/done/video-encode.md) encodes through
-MediaCodec (`forge/src/video/mediacodec/encode.rs`); libvpx's encoder is
+MediaCodec (`ore/src/video_codec/android.rs`); libvpx's encoder is
 built off Android only.
 
 ## A device without one: `unsupported`, by decision

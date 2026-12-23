@@ -3,10 +3,11 @@
 // forge/vendor/libvpx, built by build.rs and bound by hand in ffi.rs.
 // BSD-3 with Google's VP8/VP9 patent grant, so unlike H.264 a bundled
 // decoder carries no licensing, and it is the decoder on every platform
-// without a hardware rung (Android decodes through MediaCodec instead). One frame out per coded frame, in
-// decode order, which for both codecs is presentation order. VP9 only: a
-// superframe (a hidden ALT-REF packed with its shown frame) yields only the
-// shown frame.
+// without a platform decoder (Android decodes through ore::video_codec
+// instead, and build.rs links libvpx only where it sets the `vpx` cfg).
+// One frame out per coded frame, in decode order, which for both codecs is
+// presentation order. VP9 only: a superframe (a hidden ALT-REF packed with
+// its shown frame) yields only the shown frame.
 //
 // `unsafe` stays inside this file; the rest of forge sees `VpxDecoder`.
 

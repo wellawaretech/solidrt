@@ -1297,6 +1297,16 @@ Shaped, not started.
   flux:tty raw mode and the sol repl are crossterm-backed and compile for
   Windows and Android, but neither has been run there - the Windows console
   ANSI path and Android termios from a terminal emulator are unverified.
+- **[A codec that does not open is "decode" when playing and "unsupported" when recording](backlog/video-open-error-kinds.md)** [2026-12-23]
+  The same fact reaches the app under two error kinds. A decoder that exists
+  and does not open fails a player with "decode"; an encoder that exists and
+  does not open (a hardware encoder whose instances are taken, a configure
+  error) rejects `record` with "unsupported", because the recorder maps every
+  encoder open error to that kind. The same split holds for libvpx on desktop.
+  `open_encoder` loses the kind as a string, the `record` docs list no
+  rejection for it, and decoding has no availability fact where encoding has
+  "video-encode". Give each fact one kind on both sides and state it in the
+  .d.ts.
 - **[Video playback](backlog/video-playback.md)** [2026-08-12]
   The texture video path plays VP9 and Opus in WebM on every platform, in
   sync, with seek; open are loop, rate and frame step on both players in

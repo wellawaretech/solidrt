@@ -336,6 +336,22 @@ The other platforms, for the fit (direction in
 18. **The moved clock is tested on Windows before the final review**
     (`cargo test -p ore --lib time` on the Windows PC), not left to CI,
     which runs only at the wave's push.
+19. **The handover retry stops on `Unsupported`.** Maintainer decision of
+    2026-12-23 (raised by the review): `open_with_retry` returns at once
+    when ore answers `CodecErrorKind::Unsupported` (no decoder of the
+    kind: no handover will free one), with ore's message and no attempts
+    suffix. Every other failure retries as before (10 attempts, 50 ms
+    apart, "(after 10 attempts)").
+20. **A missing decoder is `unsupported`.** Maintainer decision of
+    2026-12-23: when ore answers `CodecErrorKind::Unsupported` (no decoder
+    for the stream's codec), the texture and the plane decoder opens fail
+    the stream with kind `unsupported`, as a build with no decoder at all
+    does; `open_with_retry` returns the stream error with its kind. A
+    `Failed` after the retries stays `decode`, with the attempts suffix.
+    The failure arrives on the worker after `open` resolved, through
+    `error()` and `failed`, and video.d.ts says so. The rest of the error
+    surface (an encoder that exists and does not open is `unsupported`
+    on the record side) is okf/backlog/video-open-error-kinds.md.
 
 ## Decisions that need the maintainer
 
@@ -378,12 +394,22 @@ The other platforms, for the fit (direction in
    sentence to it). In the placement text, "a NativeWindow" in "a location
    string, a NativeWindow, decoded PCM" becomes "a borrowed plane of
    pixels". Recommendation: these.
-5. **Two texts change.** The line `[forge::video] vp9 encoder opened: WxH,
+5. **Three texts change.** The line `[forge::video] vp9 encoder opened: WxH,
    input colour format 19` is logged by ore and reads `[ore] video/x-vnd.
-   on2.vp9 encoder opened: ...`; and the stall error "the encoder stalled:
-   no input buffer freed in a second" reads "... freed in 1000 ms" because
-   the bound is now a knob. No other message changes. Recommendation:
-   accept.
+   on2.vp9 encoder opened: ...`; the flush warning `[forge::video] vp9
+   encoder did not finish its stream in time; ...` is logged by ore too and
+   reads `[ore] video/x-vnd.on2.vp9 encoder did not finish its stream in
+   time; ...` (found in the implementation: the warning moved with the
+   flush); and the stall error "the encoder stalled: no input buffer freed
+   in a second" reads "... freed in 1000 ms" because the bound is now a
+   knob. No other message changes. Recommendation: accept.
+   On the plane, an output with the CODEC_CONFIG flag now counts as empty
+   (it was size 0 alone; decoders emit none, so no stream changes).
+   With decisions 19 and 20, a device with no decoder for the stream's
+   codec fails the player with kind "unsupported" and "no
+   video/x-vnd.on2.vp9 decoder on this device" at once, where it gave kind
+   "decode" and "... on this device (after 10 attempts)" after nine waits
+   of 50 ms.
 6. **Devices.** See "Device runs". Recommendation: the tablet (SM-T500) for
    about 45 minutes before and 45 minutes after, unattended but for one look
    at the plane; the Pixel 7 for 15 minutes after, if it is free, for the
@@ -797,6 +823,17 @@ and a padded slice height, and the two-instance limit the retry exists for.
 The geometry case is a host test here; the rest is not covered without it.
 If the TV is free: the plane page and the texture probe, 20 minutes.
 
+Added by the reviews:
+
+17. A seek on the plane while a picture is held, ten times: no "voided by
+    a flush" line in logcat, and no stall after it.
+18. The `Unsupported` path (decision 20) is host-tested only: every Android
+    device has the platform's VP8 and VP9 software decoders, so no device
+    answers `Unsupported`. The record says so.
+19. Decision 19 (no retry on `Unsupported`) cannot be seen on a device for
+    the same reason; the ten close-then-open switches on the plane still
+    cover the `Failed` retry. The record says so.
+
 Leave the device clean: both clients uninstalled or the maintainer's
 restored, `adb reverse` removed, the pulled clips and the worktree gone.
 
@@ -804,22 +841,34 @@ restored, `adb reverse` removed, the pulled clips and the worktree gone.
 
 - `grep -rn "ndk\|NativeWindow\|MediaCodec" forge/src forge/Cargo.toml`
   finds only prose that says where the codec lives; forge's video module
-  and the flux video plugin have no `cfg(target_os)`.
+  and the flux video plugin have no `cfg(target_os)`. Done.
 - `ore::video_codec` is the one place that names AMediaCodec; ore depends on
-  nothing of ours.
+  nothing of ours. Done.
 - Video playback (texture and plane) and recording on the tablet give the
-  same pictures and counters after as before, in the item's record.
-- The portable half has host tests that run in CI.
-- CLAUDE.md, platform-layering.md and the two crate docs say what is true;
-  the item is in `okf/done/` with the index regenerated.
+  same pictures and counters after as before, in the item's record. Owed:
+  the device runs (step 8, with step 0's "before" block).
+- The portable half has host tests that run in CI. Done
+  (`forge/src/tests/platform_codec.rs`, `ore/src/tests/video_codec.rs`,
+  `ore/src/tests/time.rs`). Owed: the Windows run of the clock test
+  (decision 18, `cargo test -p ore --lib time` on the Windows PC).
+- CLAUDE.md, platform-layering.md and the two crate docs say what is true
+  (done, with the final texts after subprocess-process-group's merge); the
+  item is in `okf/done/` with the index regenerated (owed: after the device
+  runs).
 
 ## Steps
 
 Each step builds on the host and is one reviewable diff; the Android build
 is checked where named.
 
+State on 2026-12-23: steps 1 to 7 are done (the lane's commit, rebased
+onto the integration branch after subprocess-process-group, with the final
+texts and the audit's allow list). Owed: steps 0 and 8 (the device-run
+step) and the Windows run of the clock test (decision 18).
+
 0. Device, before: build the wave-start client in a worktree and take the
    "before" block when the tablet is free. Independent of the steps below.
+   Owed (the device-run step).
 1. `ore::time::monotonic_ns`; forge's `Clock::monotonic` and tests use it;
    forge drops `rustix`, ore adds the `time` feature.
 2. forge: `build.rs` emits `cfg(vpx)`; every `cfg(not(target_os =
@@ -841,7 +890,10 @@ is checked where named.
    Android build.
 7. Docs: the crate docs, the manifests' comments, platform-layering.md, the
    two okf path references, the audit script's comment; the CLAUDE.md text
-   as the maintainer decided.
+   as the maintainer decided. Done; the audit script's allow list of the
+   named exceptions goes to the main checkout's untracked
+   scripts/audit.ts (the coordinator copies it).
 8. Device, after: the tablet block, the Pixel 7 and the TV if given; the
    record written into the item; `git mv` to `okf/done/`, index
-   regenerated.
+   regenerated. Owed. At the move, the citation of this plan in
+   platform-layering.md's Migration step 3 becomes okf/done/.

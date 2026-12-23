@@ -1,10 +1,11 @@
-//! The Android video plane: a SurfaceView beneath SDL's surface that a
-//! hardware decoder renders straight into, composited by SurfaceFlinger
-//! under the (translucent) UI. ore owns it as the JNI seam to the activity;
-//! the decoder is forge's and takes the plane's `NativeWindow` as a plain
-//! platform handle. One plane at a time. Only Android has a plane: on every
-//! other platform `active` is the whole module, and it is false.
-//! See okf/done/android-video-punch-through.md.
+//! The video plane: a platform surface beneath the window that a decoder
+//! renders straight into, composited by the system under the (translucent)
+//! UI. On Android it is a SurfaceView beneath SDL's surface, composited by
+//! SurfaceFlinger; ore owns it as the JNI seam to the activity and hands it
+//! to a `video_codec::Decoder` as its target. One plane at a time. The
+//! contract is the same on every target; only Android has a plane today, so
+//! elsewhere `supported` is false, `create` errs, `lost` is false and
+//! `vsync_ns` is None. See okf/done/android-video-punch-through.md.
 
 #[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -33,6 +34,11 @@ static PLANE_VSYNC_NS: AtomicI64 = AtomicI64::new(0);
 #[cfg(target_os = "android")]
 static PLANE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// Whether this platform has a video plane.
+pub fn supported() -> bool {
+  cfg!(target_os = "android")
+}
+
 /// Report that the platform destroyed the video plane's surface. Called
 /// from the activity (Android JNI); thread-safe.
 #[cfg(target_os = "android")]
@@ -42,9 +48,16 @@ pub fn set_lost() {
 
 /// Whether the platform destroyed the current plane's surface (see
 /// `VideoPlane::lost`). Any thread: the decoder's worker samples it.
-#[cfg(target_os = "android")]
+/// False on every platform that has no plane.
 pub fn lost() -> bool {
-  PLANE_LOST.load(Ordering::Relaxed)
+  #[cfg(target_os = "android")]
+  {
+    PLANE_LOST.load(Ordering::Relaxed)
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    false
+  }
 }
 
 /// Whether a video plane is presenting beneath the window. The compositor
@@ -72,19 +85,24 @@ pub fn set_vsync_ns(ns: i64) {
 }
 
 /// The most recent vsync time reported for the plane, on the decoder's
-/// release clock (CLOCK_MONOTONIC ns); None before the first sample. Any
-/// thread.
-#[cfg(target_os = "android")]
+/// release clock (`time::monotonic_ns`); None before the first sample, and
+/// on every platform that has no plane. Any thread.
 pub fn vsync_ns() -> Option<i64> {
-  match PLANE_VSYNC_NS.load(Ordering::Relaxed) {
-    0 => None,
-    ns => Some(ns),
+  #[cfg(target_os = "android")]
+  {
+    match PLANE_VSYNC_NS.load(Ordering::Relaxed) {
+      0 => None,
+      ns => Some(ns),
+    }
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    None
   }
 }
 
 /// How the video's picture fits the window on the plane (the compositor's
 /// scale, free): letterboxed inside it, or cropped to fill it.
-#[cfg(target_os = "android")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaneFit {
   Contain,
@@ -97,13 +115,14 @@ const FIT_CONTAIN: i32 = 0;
 #[cfg(target_os = "android")]
 const FIT_COVER: i32 = 1;
 
-/// A live video plane. Dropping it removes the view from the activity;
-/// drop the decoder rendering into it first, so the codec has released
-/// the surface by then. Usable from any thread, creation and drop included
-/// (both go through `android::with_activity`, then `with_context`, which
-/// attaches the calling thread under its name once a context is published,
-/// and Java's `destroyVideoPlane` posts to its UI thread), so a
-/// decoder's worker may own it and drop it after its codec.
+/// A live video plane. Dropping it removes the view from the activity; a
+/// `video_codec::Decoder` rendering into it holds it until its codec has
+/// released the surface. Usable from any thread, creation and drop
+/// included (both go through `android::with_activity`, then `with_context`,
+/// which attaches the calling thread under its name once a context is
+/// published, and Java's `destroyVideoPlane` posts to its UI thread), so a
+/// decoder's worker may own it and drop it after its codec. On a platform
+/// without a plane no value exists: `create` errs.
 #[cfg(target_os = "android")]
 pub struct VideoPlane {
   window: NativeWindow,
@@ -162,8 +181,8 @@ impl VideoPlane {
     Ok(VideoPlane { window, view, refresh_period_ns })
   }
 
-  /// The surface a decoder is configured with.
-  pub fn native_window(&self) -> &NativeWindow {
+  /// The surface a decoder is configured with (`video_codec`'s backend).
+  pub(crate) fn native_window(&self) -> &NativeWindow {
     &self.window
   }
 
@@ -178,6 +197,25 @@ impl VideoPlane {
   /// and the plane is finished.
   pub fn lost(&self) -> bool {
     PLANE_LOST.load(Ordering::Relaxed)
+  }
+}
+
+#[cfg(not(target_os = "android"))]
+pub struct VideoPlane(std::convert::Infallible);
+
+#[cfg(not(target_os = "android"))]
+impl VideoPlane {
+  /// No plane on this platform: errs.
+  pub fn create(_video_width: u32, _video_height: u32, _fit: PlaneFit) -> Result<VideoPlane, String> {
+    Err("video plane: not on this platform".to_string())
+  }
+
+  pub fn refresh_period_ns(&self) -> Option<i64> {
+    match self.0 {}
+  }
+
+  pub fn lost(&self) -> bool {
+    match self.0 {}
   }
 }
 

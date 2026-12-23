@@ -92,7 +92,9 @@ declare module "flux:video" {
     buffering(): boolean
     /**
      * The failure that stopped playback, if one did: the reader could not
-     * read on, or the decoder gave up. Playback stops where it was
+     * read on, the decoder could not be opened ("unsupported" when the
+     * device has none for the codec, "decode" when it does not open), or
+     * the decoder gave up. Playback stops where it was
      * (`playing()` goes false, the last frame stays up); a `seek` retries
      * the source. The same object `failed` resolves with.
      */
@@ -217,11 +219,15 @@ declare module "flux:video" {
    * container names the codec, so the app passes nothing. Playback starts paused;
    * call `play()`. Rejects with a VideoError: "network" when the source
    * cannot be opened (or does not answer within the open timeout),
-   * "unsupported" when its codec is not played, "no-plane" for
-   * `present: "plane"` on a platform without a video plane (Android only)
-   * or while another plane is open or opening. The header is read off the
-   * JS thread; the promise resolves once the player (and, for a plane, the
-   * plane) exists.
+   * "unsupported" when the header names a container, codec or profile this
+   * player does not play, "no-plane" for `present: "plane"` on a platform
+   * without a video plane (Android only) or while another plane is open or
+   * opening. The header is read off the JS thread; the promise resolves
+   * once the player (and, for a plane, the plane) exists. The decoder is
+   * opened after that, on the player's own thread: a device with no decoder
+   * for the codec fails the player with "unsupported", and a decoder that
+   * does not open with "decode", through `error()` and `failed`, not as a
+   * rejection of `open`.
    *
    * Encode with `ffmpeg -c:v libvpx-vp9 -c:a libopus out.webm` (or
    * `-c:v libvpx` for VP8); VP9, VP8 and Opus are royalty-free, so the

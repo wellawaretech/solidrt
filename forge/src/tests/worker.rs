@@ -22,11 +22,10 @@ use super::video::{FakeSink, FakeSinkState};
 use crate::source::Source;
 use crate::video::audio::{AudioOutput, AudioTrack, AUDIO_OUTPUT_LATENCY_US};
 use crate::video::reader::{Next, Reader};
-use crate::video::transport::{
-  monotonic_ns, Anchor, AudioSink, Clock, Command, DROP_LATE_NS, RELEASE_LEAD_NS, STALL_REANCHOR_NS,
-};
+use crate::video::transport::{Anchor, AudioSink, Clock, Command, DROP_LATE_NS, RELEASE_LEAD_NS, STALL_REANCHOR_NS};
 use crate::video::worker::{start_audio, Feed, LostSampler, Picture, Player, Presenter, PresenterHost};
-use crate::video::StreamError;
+use crate::video::{ErrorKind, StreamError};
+use ore::time::monotonic_ns;
 
 /// How long to wait for the worker to reach a state.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -716,16 +715,29 @@ fn the_exit_follows_close_from_the_ended_failed_and_lost_states_and_a_drop() {
 
 #[test]
 fn a_presenter_that_cannot_be_built_ends_the_stream_and_exits() {
-  let make = Box::new(|| Err("no decoder on this box".to_string()));
+  let make = Box::new(|| Err(StreamError::decode("no decoder on this box")));
   let player = Player::open("sol-video-test", open_reader(&kf_path()), make, Clock::monotonic(), None, never_lost())
     .expect("open player");
   wait_until("the failure", || player.finished());
   let error = player.error().expect("the reason is published");
   assert!(error.message.contains("no decoder"), "{error}");
+  assert_eq!(error.kind, ErrorKind::Decode);
   let shared = player.shared();
   let deadline = Instant::now() + PROMPT;
   while !shared.has_exited() {
     assert!(Instant::now() < deadline, "the worker did not exit");
     thread::sleep(Duration::from_millis(1));
   }
+}
+
+// A platform with no decoder for the stream: the factory's kind reaches
+// the app as it is, not as a decode failure.
+#[test]
+fn a_presenter_factory_failure_is_published_with_its_kind() {
+  let make = Box::new(|| Err(StreamError::unsupported("no vp9 decoder on this platform")));
+  let player = Player::open("sol-video-test", open_reader(&kf_path()), make, Clock::monotonic(), None, never_lost())
+    .expect("open player");
+  wait_until("the failure", || player.finished());
+  let error = player.error().expect("the reason is published");
+  assert_eq!((error.kind, error.message.as_str()), (ErrorKind::Unsupported, "no vp9 decoder on this platform"));
 }

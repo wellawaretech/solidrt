@@ -60,9 +60,9 @@ fn a_video_encoder_report_sets_the_fact() {
   availability::set(Facility::VideoEncode, Availability::Unknown);
   availability::drain();
 
-  crate::video_encode::report(true);
-  assert_eq!(crate::video_encode::availability(), Availability::Available);
-  crate::video_encode::report(false);
+  crate::video_codec::report_encoder(true);
+  assert_eq!(crate::video_codec::encoder_availability(), Availability::Available);
+  crate::video_codec::report_encoder(false);
   assert_eq!(availability::of(Facility::VideoEncode), Availability::Unavailable);
 
   availability::set(Facility::VideoEncode, Availability::Unknown);

@@ -1,6 +1,9 @@
-//! The platform's tick timeline: SDL's nanosecond tick count, the instant
-//! it counts from, and the instant an event timestamp on it stands for.
-//! `SDL_GetTicksNS` needs no SDL_Init and is thread safe.
+//! The platform's two clocks. SDL's tick timeline (`ticks_ns`, the instant
+//! it counts from, and the instant an event timestamp on it stands for) is
+//! what events and camera frames are stamped on; `SDL_GetTicksNS` needs no
+//! SDL_Init and is thread safe. The system's monotonic clock
+//! (`monotonic_ns`, CLOCK_MONOTONIC on unix) is what the video codecs
+//! release pictures on and what the video plane's vsync times are read on.
 
 use sdl3::sys::timer::SDL_GetTicksNS;
 
@@ -33,4 +36,24 @@ pub fn ticks_epoch() -> std::time::Instant {
   let now = std::time::Instant::now();
   let ticks = ticks_ns();
   now.checked_sub(std::time::Duration::from_nanos(ticks)).unwrap_or(now)
+}
+
+/// Now on the system's monotonic clock in nanoseconds: CLOCK_MONOTONIC on
+/// unix (Android's `System.nanoTime`, which a decoder's
+/// `Output::release_at` and the video plane's `vsync_ns` are on), a
+/// process-relative monotonic reading elsewhere (only the differences
+/// matter there). Any thread.
+pub fn monotonic_ns() -> i64 {
+  #[cfg(unix)]
+  {
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64
+  }
+  #[cfg(not(unix))]
+  {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos() as i64
+  }
 }

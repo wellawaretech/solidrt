@@ -596,7 +596,7 @@ fn an_unplayed_track_is_dropped_at_the_source() {
   assert_eq!(video.len(), 50);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_vp8_track_opens_with_its_codec_and_decodes() {
   use crate::video::{VideoDecoder, VpxDecoder};

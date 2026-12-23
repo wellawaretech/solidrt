@@ -35,8 +35,9 @@ crate; no other crate names it.
 - **OS layer** (crate `ore`: the raw material everything else is refined
   from): every OS facility, one
   contract each. The window and its events, input devices, the GL surface,
-  the display's vsync source, the audio device, the camera, sensors,
-  gamepads, clipboard, dialogs, opening a link, locale, power, user
+  the display's vsync source, the video plane and the video codecs, the
+  audio device, the camera, sensors, gamepads, clipboard, dialogs,
+  opening a link, locale, power, user
   folders, notifications, scheduled wakes, secure storage, content providers, the
   main-thread bridge, the Android entry points and JNI glue. The window
   part sits behind a `window` feature, so headless `flux` leaves it out.
@@ -49,8 +50,8 @@ crate; no other crate names it.
   surface and vsync source; names no SDL type.
 - **forge**: portable capabilities. Codecs, sqlite, http, p2p, compression,
   crypto, image, svg, wasm, the audio mixer. Calls the OS layer where a
-  capability touches the OS (a `content://` document, a hardware decoder's
-  JNI side).
+  capability touches the OS (a `content://` document, the platform's video
+  decoder and encoder behind `ore::video_codec`).
 - **lattice**: the hosts (GUI, test, render, windowless) and their
   policy.
 - **flux**: JS marshalling, one plugin layer per crate it marshals.
@@ -80,8 +81,8 @@ crate; no other crate names it.
 - ore: SDL and the OS libraries only. Its `window` feature is enabled
   through alloy.
 - alloy: ore with the window part.
-- forge: ore without the window part (content providers, a hardware
-  decoder's JNI side, process facts).
+- forge: ore without the window part (content providers, the video
+  codecs and the video plane, process facts).
 - flux: forge and ore; alloy only with `gui`. Plugin layers
   `forge_plugins/`, `alloy_plugins/` and `ore_plugins/`.
 - lattice: all four directly. runtime: lattice.
@@ -329,11 +330,11 @@ OS integration is spread over three crates:
 - **alloy**: names no SDL type since okf/done/ore-pump-and-window.md.
   Nothing of the migration is left there: the mixer and `barcode.rs`
   moved to forge (okf/done/mixer-and-barcode-to-forge.md).
-- **forge**: the AMediaCodec decoder's
-  JNI side, the WAV decoder in place of
-  `SDL_LoadWAV`. `process::home_dir` delegates to `ore::folders::home_dir`
-  (still a slice of `SDL_GetUserFolder` rebuilt from
-  `HOME`/`USERPROFILE`).
+- **forge**: the WAV decoder in place of `SDL_LoadWAV`.
+  `process::home_dir` delegates to `ore::folders::home_dir` (still a slice
+  of `SDL_GetUserFolder` rebuilt from `HOME`/`USERPROFILE`). It holds no
+  OS code: the conditionals it keeps are its named exceptions (see
+  "Exceptions").
 - **lattice**: builds `ore::Platform` on the main thread before alloy or
   forge start, and reaches ore for host concerns only. Nothing of the
   storage roots: the pref path is `ore::folders::pref_dir`.
@@ -347,11 +348,44 @@ OS integration is spread over three crates:
   object on Windows, beside the detached spawn's flags and the exit
   signal's name), the allocator's return threshold (`ore::heap`) and the
   crash line (`ore::crash`), with the time zone fact forge's `intl` read
-  as a `cfg` (`ore::timezone::offset_follows_date`).
+  as a `cfg` (`ore::timezone::offset_follows_date`). It took forge's video
+  codecs too (`ore::video_codec`: the AMediaCodec decoder and encoder,
+  behind one contract on every target), with the video plane on every
+  target and the codecs' release clock (`ore::time::monotonic_ns`).
 
 A headless `flux` script reads the locale (`navigator.languages`) and
 opens a link (`flux:link`), but has no per-app data directory and no
 power info.
+
+## Exceptions
+
+A platform `cfg` outside the OS layer is a smell (CLAUDE.md's placement
+question 2, "Does it reach the OS or SDL"). forge has five named
+exceptions, listed here. None calls the OS: each configures a
+portable crate around a fact of the build or of a dependency. The
+platform cfg sites in alloy and lattice are not exceptions: they are
+the migration remainder (see "Migration"), which moves to ore.
+
+- `p2p/endpoint.rs`, no GSO on Android (`cfg(target_os = "android")`):
+  the workaround for a dependency's defect
+  (okf/upstream/noq-udp-android-gso-eio-first-call-stall.md). It goes
+  when the upstream fix is released; an ore fact for it would be an
+  API made to be deleted.
+- `net.rs`, `set_reuse_port` under `cfg(unix)`: socket2 has the call
+  only on unix, so the gate is the crate's own.
+- `path.rs`, `cfg!(windows)` in `is_separator`: path syntax, the rule
+  of `std::path::is_separator`.
+- `video/vpx/ffi.rs`, the struct size asserts under
+  `target_pointer_width`: an ABI check of the binding.
+- `cfg(vpx)` and `cfg(wasm_native)`: build facts that `forge/build.rs`
+  emits (where libvpx links, which wasm engine links).
+
+Build scripts and tests are not OS code either. `scripts/audit.ts`
+allows them, and allows the first three above each as one line of
+its file, by the line's text, while it is the only line of that text
+in the file (the other two are no platform cfg to it). A second site
+of the same spelling, or any other platform cfg in those files,
+fails it.
 
 ## Test set
 
@@ -463,8 +497,9 @@ What the set says:
 
 ## Migration
 
-New work lands right first; existing code moves when a feature touches
-it, not as a big-bang refactor.
+New work lands right first. Existing OS code outside the OS layer moves
+now, not when a feature touches it (maintainer decision of 2026-12-22):
+the terminal and the video codecs moved so.
 
 1. **Landing zone.** Create the OS crate with the main-thread bridge and
    its first facilities, opening a link and locale. SDL init stayed in
@@ -477,14 +512,22 @@ it, not as a big-bang refactor.
    okf/done/ore-landing-zone.md, work step 6): new
    work that reaches SDL or the OS goes into the OS crate; nothing new of
    that kind lands in alloy, forge or lattice.
-3. **Moves, as features touch them.** Landed: the pump and window
+3. **Moves.** Landed: the pump and window
    interface, the audio device, the camera and the microphone, the Android
    glue and the pref-path calls moved (okf/done/ore-first-moves.md,
    okf/done/ore-pump-and-window.md). The scheme registration and the
    single-instance hand-off (`links.rs`) moved with the link facility
    (okf/done/ore-landing-zone.md). The mixer and `barcode.rs` moved to
-   forge (okf/done/mixer-and-barcode-to-forge.md). Remaining: forge's OS
-   modules.
+   forge (okf/done/mixer-and-barcode-to-forge.md). The terminal moved
+   from forge (`ore::tty`), the OS half of its subprocess and process
+   modules with the time zone fact (`ore::child`, `ore::heap`,
+   `ore::crash`, `ore::timezone::offset_follows_date`;
+   okf/plans/subprocess-process-group.md), and its video codecs with their
+   release clock (okf/plans/mediacodec-into-ore.md). Nothing is left in
+   forge but its named exceptions (see "Exceptions"). The remainder is in
+   alloy and lattice: 68 platform cfg sites, the count
+   `bun scripts/audit.ts --all` reads on 2026-12-23 ("the migration
+   remainder").
 4. **Windowless run mode** (okf/done/windowless-run-mode.md), before
    push, scheduled wakes or background sync.
 

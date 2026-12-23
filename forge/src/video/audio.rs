@@ -134,13 +134,11 @@ impl AudioTrack {
   /// Pause or resume the sink with the picture: paused, the queue holds
   /// and the position freezes. (The plane player's; the texture player
   /// pauses its sink from the frame loop.)
-  #[cfg_attr(not(target_os = "android"), allow(dead_code))]
   pub fn set_playing(&mut self, playing: bool) {
     self.sink.set_paused(!playing);
   }
 
   /// Microseconds of decoded audio the sink holds ahead of the device.
-  #[cfg_attr(not(target_os = "android"), allow(dead_code))]
   pub fn queued_us(&self) -> i64 {
     self.sink.queued_us()
   }
@@ -153,7 +151,6 @@ impl AudioTrack {
 
   /// Microseconds of audio the sink has consumed: it moves once the device
   /// pulls, which the plane player waits for before anchoring the picture.
-  #[cfg_attr(not(target_os = "android"), allow(dead_code))]
   pub fn sink_position_us(&self) -> i64 {
     self.sink.position_us()
   }

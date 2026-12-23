@@ -36,7 +36,9 @@
 // (solidrt-go 92794 KiB before, 93268 KiB after; the encoder archive
 // libvpx.a 2623 KiB before, 3440 KiB after; measured x86_64 2026-12-04).
 // The examples, tools and docs are not built. Android needs none of this:
-// its VP8 and VP9 codecs are MediaCodec (forge/src/video/mediacodec/).
+// its VP8 and VP9 codecs are the platform's, MediaCodec behind
+// ore::video_codec. Where libvpx is built, the `vpx` cfg is set
+// (emit_vpx_cfg), and forge's libvpx code keys on it.
 //
 // On MSVC, libvpx's make only generates a Visual Studio solution (configure
 // --target=x86_64-win64-vs<N>, N matching the installed Visual Studio) and
@@ -143,9 +145,7 @@ fn main() {
   let video = std::env::var_os("CARGO_FEATURE_VIDEO").is_some();
   let video_encode = std::env::var_os("CARGO_FEATURE_VIDEO_ENCODE").is_some();
   let audio = std::env::var_os("CARGO_FEATURE_AUDIO").is_some();
-  if target_os != "android" && video {
-    build_libvpx(&target_os, video_encode);
-  }
+  emit_vpx_cfg(&target_os, video, video_encode);
   if audio {
     let opus = build_libopus();
     let ogg = build_libogg();
@@ -160,6 +160,18 @@ fn main() {
     build_basis();
   }
   emit_wasm_native_cfg(&target_os);
+}
+
+/// The `vpx` cfg: libvpx is built and linked here, with the `video` feature
+/// on every target but Android, whose codecs are the platform's
+/// (`ore::video_codec`). The one place that decides where libvpx links;
+/// forge's libvpx code and its tests key on the cfg.
+fn emit_vpx_cfg(target_os: &str, video: bool, video_encode: bool) {
+  println!("cargo:rustc-check-cfg=cfg(vpx)");
+  if target_os != "android" && video {
+    build_libvpx(target_os, video_encode);
+    println!("cargo:rustc-cfg=vpx");
+  }
 }
 
 /// The `wasm_native` cfg: the `wasm-native` feature on a target that has

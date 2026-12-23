@@ -1,15 +1,16 @@
 //! JS bindings for video playback: a thin marshaling layer over
 //! forge::video (the reader, the decoders, the playback worker) and alloy
-//! (the YUV texture's frame latch, the PCM sink, the Android video plane).
+//! (the YUV texture's frame latch, the PCM sink) and ore (the video plane).
 //! There is NO video primitive: `open()` resolves to a player handle whose
 //! `texture` id is displayed with `<texture>`/`<d-texture>`, and a richer
 //! Video component composes in a higher layer.
 //!
 //! Two players, chosen at open (`present`): the TEXTURE player, whose
 //! decoded frames the worker pushes into alloy's YUV texture latch with the
-//! time each is due on alloy's clock, and on Android the PLANE player -
-//! decoder output on its own surface beneath a translucent UI, composited
-//! by the platform (okf/done/android-video-punch-through.md). Neither runs
+//! time each is due on alloy's clock, and where the platform has a video
+//! plane (`ore::video_plane`, Android's) the PLANE player - decoder output
+//! on its own surface beneath a translucent UI, composited by the platform
+//! (okf/done/android-video-punch-through.md). Neither runs
 //! anything on the JS thread or in the frame loop: demux, decode, the
 //! clock, frame selection and audio are the worker's, and the raster thread
 //! latches the texture player's due frame at each frame's presentation
@@ -86,7 +87,6 @@ enum Kind {
   /// `play` wakes.
   Texture { texture: u64, frames: alloy::YuvFrameSink },
   /// The platform's plane; owned by the worker from open to its exit.
-  #[cfg(target_os = "android")]
   Plane,
 }
 
@@ -184,7 +184,6 @@ struct Inner {
   players: RefCell<HashMap<u64, Entry>>,
   // A plane open in flight holds the platform's one plane slot too, so two
   // concurrent opens cannot both pass.
-  #[cfg(target_os = "android")]
   plane_pending: Cell<bool>,
   // Closed players whose workers are still releasing what they held (the
   // codec; a plane's surface), pruned as they exit. A plane open awaits
@@ -222,7 +221,6 @@ fn close_entry(gui: &super::Gui, entry: Entry) -> Arc<Shared> {
   drop(player);
   match kind {
     Kind::Texture { texture, .. } => gui.alloy.release_borrowed(texture),
-    #[cfg(target_os = "android")]
     Kind::Plane => {}
   }
   if let Some(sink) = sink {
@@ -241,7 +239,6 @@ pub(crate) fn store_state(ctx: &Ctx<'_>) {
     .store_userdata(VideoPluginState(Rc::new(Inner {
       gui: super::gui(ctx),
       players: RefCell::new(HashMap::new()),
-      #[cfg(target_os = "android")]
       plane_pending: Cell::new(false),
       closing: RefCell::new(Vec::new()),
       next_id: Cell::new(0),
@@ -288,7 +285,6 @@ enum Present {
   Plane { fit: PlaneFit },
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 enum PlaneFit {
   Contain,
   Cover,
@@ -505,7 +501,6 @@ fn open_impl<'js>(ctx: Ctx<'js>, source: Value<'js>, options: OptArg<Object<'js>
       return Ok(promise);
     }
   }
-  #[cfg(target_os = "android")]
   if plane {
     state.0.plane_pending.set(true);
   }
@@ -532,7 +527,6 @@ fn open_impl<'js>(ctx: Ctx<'js>, source: Value<'js>, options: OptArg<Object<'js>
     // worker has dropped the view; its removal must be posted before this
     // open's creation is. The list is read, not taken: the entries stay
     // the teardown's to hand over should the engine end mid-wait.
-    #[cfg(target_os = "android")]
     if plane {
       let closing: Vec<Arc<Shared>> = state.0.closing.borrow().clone();
       for shared in closing {
@@ -540,8 +534,6 @@ fn open_impl<'js>(ctx: Ctx<'js>, source: Value<'js>, options: OptArg<Object<'js>
       }
       state.0.plane_pending.set(false);
     }
-    #[cfg(not(target_os = "android"))]
-    let _ = plane;
     drop(hold);
     let ctx = task_ctx;
     let settled = match outcome {
@@ -575,16 +567,16 @@ fn open_impl<'js>(ctx: Ctx<'js>, source: Value<'js>, options: OptArg<Object<'js>
 // Why a plane cannot be opened now, if it cannot: no plane on this
 // platform, or one is open or opening (one at a time; the platform side
 // refuses a second as well).
-#[cfg(target_os = "android")]
 fn plane_unavailable(state: &VideoPluginState) -> Option<StreamError> {
+  if !ore::video_plane::supported() {
+    return Some(StreamError::new(
+      ErrorKind::NoPlane,
+      "no video plane on this platform (present: \"plane\" is Android only)",
+    ));
+  }
   let open = state.0.players.borrow().values().any(|e| matches!(e.kind, Kind::Plane));
   (open || state.0.plane_pending.get())
     .then(|| StreamError::new(ErrorKind::NoPlane, "a video plane is already open (one at a time; close it first)"))
-}
-
-#[cfg(not(target_os = "android"))]
-fn plane_unavailable(_state: &VideoPluginState) -> Option<StreamError> {
-  Some(StreamError::new(ErrorKind::NoPlane, "no video plane on this platform (present: \"plane\" is Android only)"))
 }
 
 /// The player over the opened stream: its audio sink, its presenter
@@ -620,7 +612,6 @@ fn build_player<'js>(
   };
   let texture = match &kind {
     Kind::Texture { texture, .. } => Some(*texture),
-    #[cfg(target_os = "android")]
     Kind::Plane => None,
   };
   let shared = player.shared();
@@ -679,7 +670,6 @@ fn open_texture_player(
 // The plane player: the platform's plane for the picture's size, its vsync
 // grid for the release snap, and the worker over the codec on its surface,
 // which owns the plane from here.
-#[cfg(target_os = "android")]
 fn open_plane_player(
   _gui: &super::Gui,
   reader: Reader,
@@ -700,22 +690,8 @@ fn open_plane_player(
   let vsync =
     plane.refresh_period_ns().map(|period_ns| VsyncGrid { period_ns, sample_ns: Box::new(ore::video_plane::vsync_ns) });
   let lost = Box::new(ore::video_plane::lost);
-  let window = plane.native_window().clone();
-  let player =
-    forge::video::open_plane(reader, window, Box::new(plane), vsync, audio, lost).map_err(StreamError::decode)?;
+  let player = forge::video::open_plane(reader, plane, vsync, audio, lost).map_err(StreamError::decode)?;
   Ok((player, Kind::Plane))
-}
-
-#[cfg(not(target_os = "android"))]
-fn open_plane_player(
-  _gui: &super::Gui,
-  _reader: Reader,
-  _info: &MediaInfo,
-  _audio: Option<AudioOutput>,
-  _fit: PlaneFit,
-) -> Result<(Player, Kind), StreamError> {
-  // Refused at the call (see `plane_unavailable`); never reached.
-  Err(StreamError::new(ErrorKind::NoPlane, "no video plane on this platform"))
 }
 
 // The bound object both players share; `texture` is the texture player's
@@ -827,7 +803,6 @@ fn play_impl(ctx: Ctx<'_>, id: u64) {
     // worker's first pass: the frame after play is built at once, and a
     // stepped consumer waits for the first frame instead of capturing
     // without it.
-    #[allow(irrefutable_let_patterns)]
     if let Kind::Texture { frames, .. } = &e.kind {
       frames.set_playing(true);
     }
@@ -851,7 +826,6 @@ fn playing_impl(ctx: Ctx<'_>, id: u64) -> bool {
 fn current_time_impl(ctx: Ctx<'_>, id: u64) -> f64 {
   let position_us = with_entry(&ctx, id, |e| match &e.kind {
     Kind::Texture { frames, .. } => frames.shown_pts_us().unwrap_or(0),
-    #[cfg(target_os = "android")]
     Kind::Plane => e.player.position_us(),
   });
   position_us.unwrap_or(0) as f64 / 1_000_000.0
@@ -863,14 +837,8 @@ fn finished_impl(ctx: Ctx<'_>, id: u64) -> bool {
   with_entry(&ctx, id, |e| e.player.finished() || plane_lost(&e.kind)).unwrap_or(true)
 }
 
-#[cfg(target_os = "android")]
 fn plane_lost(kind: &Kind) -> bool {
   matches!(kind, Kind::Plane) && ore::video_plane::lost()
-}
-
-#[cfg(not(target_os = "android"))]
-fn plane_lost(_kind: &Kind) -> bool {
-  false
 }
 
 fn buffering_impl(ctx: Ctx<'_>, id: u64) -> bool {

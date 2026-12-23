@@ -8,7 +8,7 @@ mod cache;
 mod compression;
 mod console;
 mod crypto;
-#[cfg(all(feature = "video-encode", not(target_os = "android")))]
+#[cfg(all(feature = "video-encode", vpx))]
 mod encode;
 mod encoding;
 #[cfg(feature = "http")]
@@ -23,7 +23,7 @@ mod intl;
 mod isolate;
 #[cfg(feature = "ktx2")]
 mod ktx2;
-#[cfg(all(feature = "video-encode", not(target_os = "android")))]
+#[cfg(all(feature = "video-encode", vpx))]
 mod live;
 mod mdns;
 mod mime;
@@ -41,14 +41,17 @@ mod p2p_ticket;
 #[cfg(all(feature = "p2p", feature = "p2p-relay"))]
 mod p2p_relay;
 mod path;
+// The platform decoder's portable half over a fake codec.
+#[cfg(feature = "video")]
+mod platform_codec;
 mod process;
 mod share;
 // Most of its cases feed the reader from the HTTP test server (`source`).
 #[cfg(all(feature = "video", feature = "http"))]
 mod reader;
-#[cfg(all(feature = "video-encode", not(target_os = "android")))]
+#[cfg(all(feature = "video-encode", vpx))]
 mod record;
-#[cfg(all(feature = "video-encode", not(target_os = "android")))]
+#[cfg(all(feature = "video-encode", vpx))]
 mod sink;
 // Serves its clips over HTTP to the http producer.
 #[cfg(feature = "http")]
@@ -70,7 +73,7 @@ mod video;
 mod wasm;
 #[cfg(feature = "video")]
 mod webm;
-#[cfg(all(feature = "video-encode", not(target_os = "android")))]
+#[cfg(all(feature = "video-encode", vpx))]
 mod webm_writer;
 #[cfg(feature = "http")]
 mod websocket;

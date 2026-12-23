@@ -9,13 +9,15 @@
 //   consumer's frame sink (alloy's YUV texture latch, via the flux binding),
 //   which uploads the planes as textures and converts YUV to RGB on the
 //   GPU when the frame is due. Decoders are swappable producers of the same
-//   frames: MediaCodec buffer mode on Android (mediacodec.rs), libvpx
-//   everywhere else (Google's reference decoder, vendored; VP9 and VP8
-//   are royalty-free, so a bundled software decoder carries no codec
+//   frames: the platform's decoder in buffer mode where ore has one
+//   (`ore::video_codec`, MediaCodec on Android; its portable half is
+//   platform_codec.rs), libvpx elsewhere (Google's reference decoder,
+//   vendored, linked where build.rs sets the `vpx` cfg; VP9 and VP8 are
+//   royalty-free, so a bundled software decoder carries no codec
 //   licensing).
-// - the PLANE player (plane.rs, Android): MediaCodec decodes straight into
-//   a platform surface and the compositor presents it. No frames ever
-//   cross into Rust.
+// - the PLANE player (plane.rs): the platform's decoder renders straight
+//   into the platform's video plane (`ore::video_plane`, Android's) and the
+//   compositor presents it. No frames ever cross into Rust.
 //
 // Neither runs anything on the caller's thread: both are the one worker
 // (worker.rs) over their presenter, off the frame loop entirely.
@@ -27,21 +29,20 @@
 // feeder (audio.rs) and the playback worker (worker.rs: one thread over a
 // `Presenter`, the piece that differs per player).
 //
-// No GL, SDL, or scripting-engine types anywhere in this module.
+// No GL, SDL, OS or scripting-engine types anywhere in this module: the
+// codecs and the plane are ore's.
 
 pub(crate) mod audio;
 #[cfg(feature = "video-encode")]
 pub mod encode;
-#[cfg(target_os = "android")]
-mod mediacodec;
-#[cfg(target_os = "android")]
-mod plane;
+pub(crate) mod plane;
+pub(crate) mod platform_codec;
 pub mod reader;
 #[cfg(feature = "video-encode")]
 pub mod record;
 mod texture;
 pub mod transport;
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 mod vpx;
 mod webm;
 pub mod worker;
@@ -56,9 +57,6 @@ pub use audio::{AudioOutput, AUDIO_OUTPUT_LATENCY_US};
 pub use encode::{
   default_codec, open_encoder, probe_availability, rgba_to_i420, EncodeMode, EncodedFrame, EncoderConfig, VideoEncoder,
 };
-#[cfg(all(feature = "video-encode", target_os = "android"))]
-pub use mediacodec::encode::MediaCodecEncoder;
-#[cfg(target_os = "android")]
 pub use plane::open as open_plane;
 #[cfg(feature = "video-encode")]
 pub use record::{
@@ -67,9 +65,9 @@ pub use record::{
 };
 pub use texture::open as open_texture;
 pub use transport::{AudioSink, Clock, FrameSink};
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 pub use vpx::VpxDecoder;
-#[cfg(all(feature = "video-encode", not(target_os = "android")))]
+#[cfg(all(feature = "video-encode", vpx))]
 pub use vpx::VpxEncoder;
 pub use webm::WebmDemuxer;
 #[cfg(feature = "video-encode")]
@@ -245,21 +243,24 @@ pub trait Demuxer: Send {
   fn seek(&mut self, target_us: i64) -> Result<i64, StreamError>;
 }
 
-/// The layout the platform's decoder emits. Fixed per platform so consumers
-/// can size textures before the first decoded frame exists: NV12 from
-/// MediaCodec (its buffer-mode output, copied out row by row), I420 from
-/// libvpx (its native planar output). alloy converts either on the GPU, so
-/// neither path pays for a repack into the other's layout.
+/// The layout the texture player's decoder emits. Fixed per platform so
+/// consumers can size textures before the first decoded frame exists: NV12
+/// from the platform's decoder (its buffer-mode output, packed row by row
+/// in platform_codec.rs), I420 from libvpx (its native planar output). The
+/// choice is the texture player's own (`ore::video_codec::
+/// decoder_supported`), so the two agree by construction. alloy converts
+/// either on the GPU, so neither path pays for a repack into the other's
+/// layout.
 pub fn decoded_layout() -> PixelLayout {
-  if cfg!(target_os = "android") {
+  if ore::video_codec::decoder_supported() {
     PixelLayout::Nv12
   } else {
     PixelLayout::I420
   }
 }
 
-/// The video codec of a stream or a recording: the two libvpx and
-/// MediaCodec both carry, both royalty-free, both in WebM.
+/// The video codec of a stream or a recording: the two libvpx and the
+/// platform's codecs both carry, both royalty-free, both in WebM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VideoCodec {
   Vp8,
@@ -296,8 +297,8 @@ impl VideoCodec {
 /// the decoder's buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelLayout {
-  /// Y plane, then one interleaved UV plane at half resolution (MediaCodec
-  /// buffer-mode output).
+  /// Y plane, then one interleaved UV plane at half resolution (the
+  /// platform decoder's buffer-mode output).
   Nv12,
   /// Y plane, then U, then V, each at half resolution (libvpx output).
   I420,
@@ -327,7 +328,7 @@ pub struct YuvFrame {
 /// decoder may hold pictures back), then `flush` at end of stream for the
 /// remainder. Errors are per-frame and recoverable - the caller may skip
 /// the frame and continue (fail-soft playback policy). An asynchronous
-/// codec (MediaCodec) is a presenter of its own instead.
+/// codec (the platform's) is a presenter of its own instead.
 pub trait VideoDecoder {
   fn decode(&mut self, au: &VideoAu) -> Result<Vec<YuvFrame>, String>;
   fn flush(&mut self) -> Result<Vec<YuvFrame>, String>;
