@@ -27,6 +27,13 @@ The same fault next to it, found while reading:
 - `output()` waits for the pipes to end, so a child that exits and leaves
   a process holding its stdout never returns without `timeoutMs`
   (`forge/src/subprocess.rs:128-133`, `wait_with_output`).
+- `output()` writes all of its stdin before it reads stdout and stderr,
+  and its `timeoutMs` covers only the read: a child that writes more than
+  a pipe holds before it read all of its stdin blocks, the parent blocks
+  in its write, and the call never returns (finding 1 of
+  [no-blocking-on-foreign-threads](../backlog/no-blocking-on-foreign-threads.md),
+  okf/review/forge.md defect 1). Added to the item by the coordinator on
+  2026-12-23: it is in the function this item changes.
 - Two bun-side kills end one process: the test runner at a file's timeout
   (`packages/cli/src/test/main.ts:316`) and a bun flow's last resort for
   a stage that did not stop (`packages/cli/src/lib/assets.ts:44`).
@@ -206,10 +213,22 @@ table, which only narrows the race (`stop.ts:34-40` says so itself).
    and no breakaway flag, resume. Rejected assigning without the suspend
    (the child can start a process first). Rejected libuv's
    `SILENT_BREAKAWAY_OK` (it leaves grandchildren out) and
-   `BREAKAWAY_OK` (a descendant could leave). Resume by the documented
-   route: a thread snapshot (`CreateToolhelp32Snapshot`), `OpenThread`,
-   `ResumeThread`. Rejected `NtResumeProcess` (not documented, not in
-   windows-sys) and the job list attribute (unstable in std). A job that
+   `BREAKAWAY_OK` (a descendant could leave). Resume by a documented route
+   that reads the child alone: a capture of its threads through the
+   Process Snapshotting API (`PssCaptureSnapshot` with
+   `PSS_CAPTURE_THREADS`, `PssWalkSnapshot` with `PSS_WALK_THREADS`, the
+   capture and the walk marker freed by guards), then `OpenThread` and
+   `ResumeThread`. The child is opened with `PROCESS_SET_QUOTA |
+   PROCESS_TERMINATE` for the assign and `PROCESS_QUERY_INFORMATION` for
+   the capture (with `PROCESS_QUERY_LIMITED_INFORMATION` the capture fails
+   with access denied, 200 of 200). Rejected (third Windows run, decided by
+   the coordinator on the measurement) the system-wide thread snapshot
+   (`CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)`): it walks every thread
+   of the system, about 4100 on the PC, and made a grouped spawn cost about
+   25 ms against 2.2 ms plain; the capture takes 0.075 to 0.078 ms.
+   Rejected `NtResumeProcess` (not documented, not in windows-sys), the
+   job list attribute (unstable in std), and a spawn through std for its
+   `main_thread_handle` (unstable, and the spawn is tokio's). A job that
    cannot be made (the host sits in a job that forbids nesting) fails the
    spawn; no silent fallback. ore also sets `CREATE_NEW_PROCESS_GROUP`,
    so a console Ctrl+C does not reach the group on Windows either, and the
@@ -218,21 +237,44 @@ table, which only narrows the race (`stop.ts:34-40` says so itself).
    handle closes and the group dies. On Unix nothing does that, and a
    child in its own group no longer gets the terminal's Ctrl+C or hangup,
    so without more this item would make such orphans last longer. Chose a
-   lifeline guard per group on Unix: a `/bin/sh` process, orphaned at
-   once so nobody reaps it, in its own group, that reads one line from a
-   pipe whose write end only we hold; end of file kills the group, the
-   line `done` ends the guard. The script copies the pipe to descriptor
-   3 before it backgrounds the reader (`exec 3<&0; ( read line <&3 ...
-   ) &`): POSIX gives a background command of a shell without job
-   control `/dev/null` as its stdin before any redirection, so a reader
-   that uses the subshell's own stdin sees end of file at once under a
-   strict shell and would kill the group it guards. The kill is
-   `kill -s KILL -- -<pgid>`, the spelling POSIX gives. Rejected
-   `PR_SET_PDEATHSIG` (Linux only,
-   tied to the spawning thread, and it ends the leader only). Rejected a
-   forked helper without exec (it keeps a copy of the host's memory and
-   every open descriptor for the child's whole life). See maintainer
-   question 3.
+   lifeline guard per group on Unix: a `/bin/sh` process, a direct child
+   of the host in a group of its own, that reads a line from its stdin, a
+   pipe whose write end only the host holds, and then kills the group
+   (`read line; kill -s KILL -- "-$1"`, one line, the spelling POSIX
+   gives). The
+   host writes nothing to the pipe, so the read ends only at end of file,
+   when the host died; the guard, an orphan then by necessity, ends the
+   group. While the host lives it ends the guard itself, after the group:
+   it kills and reaps it, its own unreaped child whose pid cannot be
+   given out, and only then closes the pipe, so the guard never signals
+   the group's id after the leader was reaped. The host's reap leaves no
+   process entry behind, also where pid 1 reaps nothing (a container
+   without an init). Nothing runs in the background, so the POSIX rule
+   that gives a background command `/dev/null` as its stdin does not
+   apply. The spawn does not wait for the guard. Rejected (review round
+   1, coordinator's decision of 2026-12-23) the first form, an orphaned
+   background reader told `done` over the pipe: one zombie per grouped
+   spawn where pid 1 does not reap, a handoff wait of up to 1 s on the
+   spawning thread, and a `done` write exposed to SIGPIPE. Rejected
+   `PR_SET_PDEATHSIG` (Linux only, tied to the spawning thread, and it
+   ends the leader only). Rejected a forked helper without exec (it keeps
+   a copy of the host's memory and every open descriptor for the child's
+   whole life). See maintainer question 3. The guard is in the host's
+   tree, so a kill of that tree must leave it (review round 2): killed
+   with the rest, it could not end a group whose member left the tree.
+   Every tree kill of ours skips it: the reap and `stopTree`'s freeze
+   (flux side, `descendants()` marks it `guard`, and reads a command
+   line only for a process with one of the guard shell's short names,
+   `ore::child::may_be_guard`, so a large tree pays nothing new), bun's `killTree` (the
+   same exact command line read from `ps -ww -o args=`); the guard then
+   ends its group once its host is gone. A guard is recognised by its
+   whole command line (the shell, `-c`, the script, its name, a group id
+   above 1), `ore::child::is_guard`: nothing else matches by chance, and a
+   process that copies it only escapes a kill, it is never handed a group
+   to end. Rejected that a tree kill ends the groups itself: it would act
+   on what a process's own command line says, which a process can forge
+   into a foreign group's id. Rejected the guard outside the tree again
+   (round 1's orphan, one zombie per spawn where pid 1 does not reap).
 7. A process that leaves the group by its own call (`setsid`, `setpgid`)
    is not ended by the group kill on Unix. The CLI covers the part that
    is still below the child (decision 8). One that also left the tree (a
@@ -248,13 +290,19 @@ table, which only narrows the race (`stop.ts:34-40` says so itself).
    moving the walk into forge's kill: a bounded heuristic is the caller's
    policy, and the low-level call does what it says. `reap` stays for
    what the server did not start through a handle.
-9. Every flux-side spawner of the CLI passes `group: true`, all eight:
-   the stage's tools and prepare run, the dev server's local client,
-   typecheck and `simctl`, and the three `output()` calls
-   (`simctl terminate`, and the two `sol` runs in `rebuild.ts` and
-   `control.ts`, which have no timeout and today wait for the last
-   holder of their pipes). The stage's `supervise` kills through
-   `stopTree`.
+9. Every flux-side spawner of the CLI passes `group: true` but one, seven
+   of eight: the stage's tools and prepare run, the dev server's local
+   client, typecheck and `simctl`, and the `output()` calls of `simctl
+   terminate` and of the `sol build` run in `rebuild.ts` (no timeout; it
+   waited for the last holder of its pipes). The stage's `supervise`
+   kills through `stopTree`. Not grouped (review round 1): `control.ts`'s
+   `sol android --restart`, which may start the adb server, a daemon
+   meant to outlive it; a group would end it at the command's exit on
+   Windows (on Unix adb leaves the group itself). What the seven start:
+   a converter and what it runs; `bun` preparing the tools; `tsc`; the
+   app (its own detached children are the open question of the Windows
+   run, Findings); `simctl` (the simulator app runs under launchd, not
+   below it); the bundler. None of them is meant to outlive its command.
 10. The bun side keeps `killTree` (bun has no job or group kill to use),
     and the two bun kills named in the symptom call it.
 11. Placement: `ore::child` holds the per-OS part, `forge::subprocess`
@@ -283,10 +331,39 @@ table, which only narrows the race (`stop.ts:34-40` says so itself).
     and this lane merges before mediacodec-into-ore's. Rejected
     `ore::process` (that plan's first proposal): ore names a module for
     its facility, and a module of unrelated settings has none.
-15. Before the final review the Windows PC runs every test and the Mac
+15. One body for `output()` with and without the group: stdin is written
+    while both pipes are read, and one deadline covers the write, the run
+    and the read. Without the group the pipes are read to their end, as
+    `wait_with_output` read them. Rejected a second copy of the rule for
+    the plain path (one way to say a thing).
+16. Before the final review the Windows PC runs every test and the Mac
     mini the ore and forge ones; the flux and CLI tests on macOS are
     CI's `macos` job at the wave's push. Rejected a full run on the Mac
     mini: its free disk (6.6 GiB) does not hold the builds.
+17. `leftover` counts the processes the child started and left; the
+    console host Windows attaches to the child is not one (decided by the
+    coordinator on the second Windows run's evidence, 2026-12-23). From a
+    host without a console every grouped console child gets a
+    `conhost.exe` of its own, inside the child's job and still there at
+    `end`: `cmd`, `whoami` and `ping` each reported `leftover: true` 5 of
+    5 times, from a host with a console 0 of 5, so a dev server or stage
+    without a console would log "the tool left processes ..." for every
+    tool. In `end` on Windows an id of the job's pid list (besides the
+    leader) counts only when one process snapshot still shows it and it
+    is not the leader's own console host (`conhost.exe` whose parent is
+    the exited leader); an id the job still lists but the snapshot does
+    not show has exited (the console host ends with the leader, and the
+    job lists it for a moment after: with the first form, which looked at
+    console hosts alone, 9 of 15 runs from a host without a console still
+    gave `leftover: true`). The snapshot is taken only when the pid list
+    holds something besides the leader; when it cannot be made,
+    everything counts; a left grandchild's console host counts with it.
+    Everything is ended with the job. Third Windows run: 60 of 60 right;
+    with and without a console `cmd`, `whoami` and `ping` give `leftover:
+    false` 5 of 5, and a child that leaves a `ping` behind gives `true` 5
+    of 5 with the grandchild gone after. Rejected:
+    starting console children `DETACHED_PROCESS` or without a console (it
+    changes what the child gets).
 
 ## Decisions that need the maintainer
 
@@ -301,14 +378,15 @@ The plan goes ahead with each recommendation.
    helper in the background and exits 0. Today the helper lives on and
    `asset-stage.test.ts:343-361` asserts that. With decision 4 it is
    killed, the conversion still succeeds, and the stage logs
-   `<path>: the tool left processes running; they were ended`.
+   `<path>: the tool left processes in its group; the group was ended`.
    Recommendation: do it; that test is inverted.
 3. **The lifeline guard on Unix.** Scenario: `sol run` is killed with
    SIGKILL, or the stage crashes, while a tool or the local client runs.
    On Windows the job ends them. On Unix they stay, and since they are in
    their own group, closing the terminal no longer ends them either. The
-   guard costs one short `sh` per grouped child (about 1.5 ms here) and
-   puts a shell one-liner into `ore/src/child.rs`. The other choice
+   guard costs one short `sh` per grouped child (decision 6: a child of
+   the host, not waited for at the spawn, killed and reaped at the end)
+   and puts a shell one-liner into `ore/src/child.rs`. The other choice
    documents the difference and reports it (`endsWithHost: false`).
    Recommendation: build the guard.
 4. **A daemon stays.** A descendant that double-forks and calls `setsid`
@@ -343,8 +421,8 @@ The plan goes ahead with each recommendation.
 8. **The guard's shell on Android.** `"subprocess"` is a base capability
    there, so `group: true` starts `/system/bin/sh` (mksh), and CI builds
    no Android. Recommendation: the script alone is run once under mksh
-   with `adb shell` (end of file kills a `sleep` in its own group, the
-   line `done` does not), in the tablet session mediacodec-into-ore
+   with `adb shell` (end of file kills a `sleep` in its own group, a
+   guard killed first does not), in the tablet session mediacodec-into-ore
    already has; five minutes, nobody there. Whether a process may be
    started at all on iOS was not checked; `adopt` is reached only after
    a spawn that worked.
@@ -356,50 +434,64 @@ The plan goes ahead with each recommendation.
 ```rust
 /// What `group` makes here: "process-group" on Unix, "job" on Windows.
 pub const GROUP_KIND: &str;
-/// How long `adopt` waits for the guard's shell to hand off (Unix).
-pub const GUARD_START: Duration; // 1 s
 /// Before spawn: its own group, no console Ctrl+C (was forge's cfg lines).
 pub fn detach(command: &mut std::process::Command);
 /// Before spawn: the child will lead a group (`adopt` after the spawn).
 pub fn group(command: &mut std::process::Command);
 pub struct Group { .. } // Send, not Clone
 impl Group {
-  /// After spawn, with the child's pid. Err: the caller kills the child.
+  /// After spawn, with the child's pid (refused below 2). Err: the group
+  /// is already ended; the caller drops the child.
   pub fn adopt(pid: u32) -> std::io::Result<Group>;
   /// End every process in it. Only while the leader is not reaped.
   pub fn kill(&self);
-  /// The leader exited and was reaped just now: end what is left;
-  /// whether anything was.
-  pub fn end(self) -> bool;
+  /// The leader exited and was reaped just now (its status the proof):
+  /// end what is left; whether anything was.
+  pub fn end(self, reaped: &std::process::ExitStatus) -> bool;
 }
 impl Drop for Group // kill, unless ended
 /// The name of the signal that ended a process (Unix), else None.
 pub fn exit_signal(status: &std::process::ExitStatus) -> Option<String>;
 ```
 
-- Unix: `group` is `process_group(0)`. `adopt` starts the guard:
-  `sh -c '<script>' guard <pgid>`, stdin a pipe, in its own group; the
-  script copies stdin to descriptor 3, backgrounds a subshell that reads
-  from 3, and exits (decision 6), and `adopt` waits for that exit
-  within `GUARD_START` (a poll of `try_wait` every `GUARD_POLL`, a named
-  constant), else kills it and fails. The wait is on the caller's
-  thread, the one that spawns: about 1.5 ms when the shell is healthy,
-  `GUARD_START` at worst, and the `.d.ts` says so.
-  The shell is `/system/bin/sh` on Android, `/bin/sh` elsewhere. `kill`
-  is `killpg(pgid, SIGKILL)`, ESRCH ignored. `end` is the same call, true
-  when it found the group; then the line `done` to the guard. The pid
-  reuse rule is the type's: `kill` and `Drop` run while the leader is not
+- Unix: `group` is `process_group(0)`. `adopt` spawns the guard as its
+  own child (decision 6): `sh -c 'read line; kill -s KILL -- "-$1"'
+  ore-child-guard <pgid>` (`is_guard` recognises exactly that), stdin a pipe, stdout and stderr null, cwd `/`,
+  in its own group; it does not wait for it. A spawn that fails kills the
+  group (`killpg`, the leader still unreaped) before the error. The
+  shell is `/system/bin/sh` on Android, `/bin/sh` elsewhere. `kill` is
+  `killpg(pgid, SIGKILL)`, ESRCH ignored. `end` is the same call, true
+  when it found the group (on Linux a zombie member counts); then the
+  guard is killed and reaped within `GUARD_REAP` (2 ms, on the engine's
+  thread; a SIGKILLed shell in a pipe read is gone within microseconds),
+  polled every `GUARD_POLL`; one not reaped by then is kept in
+  `UNREAPED`, its pipe open, and reaped by a later `adopt`, `end` or drop;
+  past `UNREAPED_MAX` (64) one is let go unreaped with a warning (killed,
+  it cannot act; its entry stays until the host ends). A guard found dead
+  at `adopt` or at the end is said in ore's log (the group had no
+  lifeline). The drop does the same while the group is not ended.
+  The pid reuse rule: `kill` and the drop run while the leader is not
   reaped (its pid is then the group's id and cannot be given out); `end`
-  runs in the same poll as the reap, and the comment states the bound
-  (the pid counter would have to wrap in that time).
+  runs in the same poll as the reap and takes the leader's exit status,
+  which only a reap gives, so the types carry that half; the other half
+  (no drop after the reap) stays the owner's rule, as the owner, not the
+  group, holds the leader. The per-spawn cost path: one more
+  `posix_spawn` of `sh` at the adopt, and at the end one `kill` and one
+  `waitpid` of the guard.
 - Windows: `group` sets `CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP`.
-  `adopt` opens the process, creates the job, sets the limit, assigns,
-  resumes. `kill` is `TerminateJobObject`. `end` reads the job's pid list,
-  ignores the leader's pid, terminates, closes. `Drop` terminates and
-  closes. Features added to ore's windows-sys pin:
-  `Win32_System_JobObjects`, `Win32_System_Diagnostics_ToolHelp`,
+  `adopt` opens the process (`PROCESS_SET_QUOTA | PROCESS_TERMINATE |
+  PROCESS_QUERY_INFORMATION`), creates the job, sets the limit, assigns,
+  and resumes the child's threads from a capture of them (decision 5).
+  `kill` is `TerminateJobObject`. `end` reads the job's pid list and
+  counts an id besides the leader that a process snapshot still shows and
+  that is not the leader's own console host (decision 17), terminates,
+  closes. `Drop` terminates and closes. Features added to ore's
+  windows-sys pin: `Win32_System_JobObjects`,
+  `Win32_System_Diagnostics_ProcessSnapshotting`,
+  `Win32_System_Diagnostics_ToolHelp` (the process snapshot),
   `Win32_Security`.
-- Other targets: `adopt` answers `Unsupported`.
+- There is no third half: every target ore builds for (Linux, macOS,
+  Android, iOS, Windows) is `unix` or `windows`.
 - `ore/src/heap.rs` and `ore/src/crash.rs`: the moved code, unchanged;
   the crash test moves to `ore/src/tests/crash.rs`, and forge's
   windows-sys features that only it used move to ore's manifest. After
@@ -415,22 +507,38 @@ pub fn exit_signal(status: &std::process::ExitStatus) -> Option<String>;
 - `CommandSpec.group: bool`; `StatusData.leftover: Option<bool>` and
   `CommandOutput.leftover: Option<bool>`; `Child::group_kind() ->
   Option<&'static str>`.
+- `CommandSpec::check()` refuses `group` with `detached`
+  (`DETACHED_GROUP`, `A detached child cannot be a group; drop one of
+  the two`) and `detached` with `stdin` (`DETACHED_STDIN`), and
+  `run_output`, `spawn` and the plugin call it; one predicate,
+  `grouped()`, decides the group at every site.
 - `spawn`: `ore::child::group(command.as_std_mut())` or `detach`, spawn,
-  `Group::adopt(pid)`; on Err the child is dropped (kill on drop) and the
-  message is `failed to spawn <cmd>: no process group: <e>`.
+  `Group::adopt(pid)`; on Err the group is ended (ore), the child is
+  dropped (kill on drop) and the message is `failed to spawn <cmd>: no
+  process group: <e>`.
 - `Supervisor` holds `group: Option<Group>` declared before `child`, so a
   drop kills the group before the leader. A kill request calls
-  `group.kill()` or `start_kill`. At exit: `leftover = group.end()`.
-- `run_output` with `group`: reads both pipes while it waits for the
-  exit, ends the group at the exit, and on the timeout kills the group
-  before it drops the child. Without `group` it is unchanged.
+  `group.kill()` or `start_kill`. At exit: `group.end(&status)`, and
+  `leftover` is its answer, or `None` after a kill request (the members
+  are dying with the leader then, so the answer would be a race).
+- `run_output`, one body for both: writes stdin while it reads both
+  pipes and watches the exit, under one deadline (`timeoutMs`) over the
+  write, the exit and the read. With `group` the exit ends the group
+  (`leftover`), also while the write is pending (a process the child
+  left holds its stdin): the exit is looked at first (a biased select),
+  and a broken pipe on stdin ends the write, not the run, so a grouped
+  child that exits without reading its stdin has the one result of its
+  exit. The pipes are then read for at most
+  `GROUP_OUTPUT_DRAIN` after; on the timeout it kills the group before
+  it drops the child. Without `group` the write and then the read run to
+  their end under the deadline, and the child is killed on the timeout.
 - No `cfg` is left in `subprocess.rs` and `process.rs`; `exit_signal` is
   ore's.
 
 ### flux: `flux/src/forge_plugins/subprocess.rs` (question 1: marshalling)
 
-`parse_spec` reads `group`; `group` with `detached` throws
-`A detached child cannot be a group; drop one of the two`. `child_handle`
+`parse_spec` reads `group`; `group` with `detached` throws forge's
+`check` text, `A detached child cannot be a group; drop one of the two`. `child_handle`
 defines `group`. The header comment lists the option.
 
 ### `packages/flux-types/modules/subprocess.d.ts`
@@ -441,8 +549,10 @@ defines `group`. The header comment lists the option.
  * starts: a process group on Unix, a job object on Windows. `kill()`,
  * `timeoutMs` and an engine teardown then end the whole group, also a
  * process forked at that moment. The group ends when the child exits:
- * what is left in it is killed, and the status says so (`leftover`). It
- * also ends when this process dies. A console Ctrl+C does not reach the
+ * what is left in it is killed, and the status says so (`leftover`);
+ * `output()` returns at the exit, and stops writing `stdin` there. It
+ * also ends when this process dies (on Unix through a small `sh` guard,
+ * a child of this process). A console Ctrl+C does not reach the
  * group; the owner ends it. A grouped child that reads the terminal is
  * stopped by the system (Unix). Not ended on Unix: a process that left
  * the group itself (`setsid`, `setpgid`). Cannot combine with
@@ -456,15 +566,18 @@ On `Child`: `/** What holds the child's processes: "process-group"
 group: "process-group" | "job" | null`, and `kill()` reads "Request
 termination (SIGKILL / TerminateProcess); of the whole group for a
 grouped child". On `CommandStatus` and `CommandOutput`: `/** Whether the
-group still held a process when the child exited (one that exited and was
-not yet reaped counts); they were killed. null without the group option.
-*/ leftover: boolean | null`.
+group still held a process when the child exited by itself; they were
+killed. On Linux and macOS a process that exited and whose parent has not
+reaped it yet counts too; on Windows neither a process in a job of libuv's
+own nor the child's console host does. null without the group option (and,
+on the status, after kill()). */ leftover: boolean | null`.
 
 ### CLI (`packages/cli`)
 
 - `src/lib/stop-tree.ts`: `Proc`, `stopTree`, `gone`, the freeze and
   `killAll` move here from `server/stop.ts`; the Windows branch loses its
-  poll. `server/stop.ts` keeps `reap` and `orderlyStop` and imports them.
+  poll and throws for a child that is not grouped; its freeze, and the
+  reap, leave the lifeline guards (decision 6). `server/stop.ts` keeps `reap` and `orderlyStop` and imports them.
 - `src/stage/process.ts`: `Supervised.kill(reason): Promise<void>` calls
   `stopTree(child, TREE_STOP_MS)`; after a kill `done` also waits
   `gone(stopped, CHILD_EXIT_WAIT_MS)`. The header comment's "Such a
@@ -474,8 +587,10 @@ not yet reaped counts); they were killed. null without the group option.
   kill under one `TREE_STOP_MS`; a `leftover` status logs the line of
   question 2.
 - `src/server/main.ts`: `group: true` at `:612`, `:640`, `:668`, `:693`;
-  `src/server/rebuild.ts:444` and `src/server/control.ts:993` the same.
-- `src/test/main.ts:316` and `src/lib/assets.ts:44`: `killTree(proc.pid)`.
+  `src/server/rebuild.ts:444` the same; `src/server/control.ts:993`
+  stays plain (decision 9: it may start the adb server).
+- `src/test/main.ts:316` and `src/lib/assets.ts:44`: `killTree(proc.pid)`;
+  `killTree` leaves the lifeline guards (decision 6, `isGuardArgs`).
 - Bounds: `TREE_STOP_MS` and `CHILD_EXIT_WAIT_MS`
   (`src/lib/shutdown-bounds.ts`) serve the stage too; their comments say
   so. No new wait without a bound.
@@ -539,21 +654,48 @@ on every system.
   keep starting processes leaves none; `end` answers true with a
   grandchild left and false with none; a drop kills; a host process that
   adopted a group and is killed hard takes the group with it within a
-  bound; after `end` no guard is left (Unix); a `setsid` child survives
-  the group kill (Unix, the stated limit); a breakaway spawn inside the
-  job fails (Windows); `exit_signal`.
+  bound; when `end` or the drop returns the guard is gone, reaped (Unix:
+  no process entry is left, and it cannot signal after); a guard that
+  cannot start fails the adopt and the group is ended; a pid below 2 is
+  refused; the guard's script under every POSIX shell at hand (end of
+  file kills, a killed guard does not); a `setsid` child survives the
+  group kill (Unix, the stated limit); a breakaway spawn inside the job
+  fails (Windows); `exit_signal`. Every test ends its group by the reap
+  rule. `is_guard` takes the exact command line and nothing near it, and
+  `may_be_guard` the guard's short names only; a group whose guard died
+  still ends; the list of unreaped guards stops at its cap (driven with a
+  small cap through `keep_unreaped`).
 - forge, `forge/src/tests/subprocess.rs` (new): `run_output` with `group`
   and a timeout ends the grandchild; a grouped child that exits and
   leaves a pipe holder returns at once with `leftover`; a dropped
-  supervisor ends the group.
+  supervisor ends the group; a kill's status has no `leftover`; a grouped
+  child that exits while a process it started holds its stdin returns at
+  the exit with `leftover` (a plain one ends in the timeout, as before);
+  forge refuses `group` with `detached` and `detached` with `stdin`; a
+  grouped child that exits without reading its stdin gives its exit's
+  result on every run (a plain one the write error); `descendants()`
+  marks the guard; a `write_stdin` to a child that closed its stdin fails
+  at that write. With and without `group`: a child that
+  echoes 1 MiB of stdin as it reads gets it all back; a child that fills
+  its output and never reads its stdin ends in the timeout error and
+  leaves no process.
 - flux, `flux/tests/subprocess.test.ts`: `group` by platform; `kill()`
   ends the grandchild; `leftover` true and false; defaults are `null`;
-  `group` with `detached` throws.
+  `group` with `detached` throws; `output({ stdin })` of a child that
+  writes more than a pipe holds before it reads its stdin gets all of it;
+  `output()` of a grouped child that exits while a process it started
+  holds its stdin returns at the exit (Unix: `sh`); `descendants()`
+  marks the guard and not the child.
 - CLI: `asset-stage.test.ts` asserts the grandchild is gone after the
-  bound kill and after SIGTERM, and that a tool's leftover child is ended
-  and logged; `dev-server-stop.test.ts` runs against the moved module,
+  bound kill, after SIGTERM and after the stage was killed hard (the
+  guard or the job), and that a tool's leftover child is ended and
+  logged; `dev-server-stop.test.ts` runs against the moved module,
   plus a `setsid` grandchild ended by `stopTree` (Unix);
-  `tests/process-tree.ts` takes a `group` flag.
+  `tests/process-tree.ts` takes a `group` flag. A member of a grouped
+  `output()` in flight that left the tree is ended at a host's reap and
+  exit (`dev-server-stop`, the real `reap` bundled into a host) and under
+  `killTree` (`kill-tree`), whose guard matcher is held to a real
+  guard's `ps` line.
 
 CI runs all of them on linux, linux-arm, windows and macOS (ore on Linux
 in the workspace run, the rest of macOS in the `macos` job), at the
@@ -577,8 +719,43 @@ and the Mac mini the ore and forge ones (see "Device runs").
   check `df` first, build in one target directory, remove it after; the
   flux and CLI tests on macOS are left to CI's `macos` job at the wave's
   push, and the report says so.
-- Android: the guard's script alone under mksh (maintainer question 8).
-  No iOS run.
+- Android: the guard's script alone under mksh (maintainer question 8),
+  and that an app process may exec `/system/bin/sh` with cwd `/`. No
+  iOS run.
+- What the Mac run checks besides the tests: `leftover` when only a
+  zombie is left in the group (`killpg` on macOS may skip zombies), the
+  guard under the system `/bin/sh`, and the lifeline's close-on-exec
+  window (Findings).
+
+Release spawn numbers, as read (a release `flux` runs
+`spawn-timing.js`: 200 runs of `cmd /c exit 0` on Windows, `true` on
+macOS; the time `spawn()` takes to return and the time to the exit
+status, median to worst in ms over three rounds, shown as the range of
+the three; the machines idle but for desktop background apps):
+
+| Machine | Case | `spawn()` | Exit status |
+|---|---|---|---|
+| Windows PC | before, plain | 2.21 to 2.41 | 10.3 to 11.3 |
+| Windows PC | after, plain | 2.17 to 2.35 | 10.2 to 11.5 |
+| Windows PC | after, `group` | 2.26 to 2.28 | 10.5 to 11.1 |
+| Mac mini | before, plain | 0.20 to 0.21 | 0.99 to 1.06 |
+| Mac mini | after, plain | 0.20 to 0.21 | 0.99 to 1.01 |
+| Mac mini | after, `group` | 0.37 | 1.40 |
+| Linux desktop | before, plain | 0.183 to 0.184 | 0.393 to 0.400 |
+| Linux desktop | after, plain | 0.181 to 0.184 | 0.392 to 0.398 |
+| Linux desktop | after, `group` | 0.323 to 0.330 | 0.523 to 0.536 |
+
+The Linux rows are medians only: other lanes were building during the
+read (load average 7.5), so the worst values (7 to 19 ms in every case,
+plain and grouped alike) say nothing about the change.
+
+On Linux the guard costs about 0.14 ms per grouped spawn and 0.13 ms to
+the exit status; on macOS about 0.16 ms per grouped spawn and 0.4 ms to
+the exit status (its kill and reap at the end). On Windows a grouped
+spawn is within the spread of a plain one since the resume reads the
+child's own threads (0.075 to 0.078 ms; 25.0 to 26.5 ms with the
+system-wide thread snapshot it replaced). The plain path reads the same
+before and after on all three.
 
 ## Done looks like
 
@@ -606,6 +783,76 @@ and the Mac mini the ore and forge ones (see "Device runs").
    `leftover`; tests.
 5. flux: the option, `Child.group`, `leftover`, the `.d.ts`; tests.
 6. CLI: `lib/stop-tree.ts`, `supervise` and `stop()`, `group: true` at
-   all eight spawners, the two bun kills; tests.
+   seven of the eight spawners (decision 9), the two bun kills; tests.
 7. Docs and the layering note.
 8. The runs on the Windows PC and the Mac mini, the release numbers.
+
+## Findings
+
+- macOS: `leftover` from a group that holds only a zombie could not be
+  made observable end to end there: the leader's unreaped child goes to
+  launchd at the leader's exit and is reaped before `end` runs. The
+  EPERM rule of `signal()` stays: EPERM is what `killpg` answers there
+  for a zombie-only group.
+- Windows, third run: `adopt` works inside a plain and a kill-on-close
+  host job, and the dev client's shutdown tests (dev-server-shutdown,
+  dev-server-run-shutdown) pass with `SOLIDRT_REQUIRE_DEV_CLIENT=1`.
+
+- On Windows tokio 1.54.1 writes a child's pipes through its `Blocking`
+  wrapper, whose `poll_write` copies up to 2 MiB into a buffer and answers
+  Ok at once: a write's error comes only at the next write or at a flush.
+  `output()` and `Child::write_stdin` never flushed, so on Windows a stdin
+  write error was lost (before this item too). Both flush now; with it the
+  error is `BrokenPipe` (OS error 109) and a grouped child that exits
+  without reading its stdin gives its exit 20 of 20 times, a plain one the
+  write error 20 of 20 (second Windows run). On Unix the flush does
+  nothing.
+- macOS: `killpg` of a group that holds only zombies answers EPERM, and
+  ore counts every answer but ESRCH as "the group was there", so a zombie
+  counts as left on macOS as on Linux (first Mac run).
+- Windows, second run: `adopt` works when the host sits in a plain job or
+  a kill-on-close job (nested jobs; a job that refuses nesting was not
+  tried); an in-group member outside the tree is gone when the host's job
+  closes under `taskkill /T /F` and under the CLI's reap; Ctrl+C in a
+  console during `sol assets` ends the stage with 130 and its tools within
+  about a second (scripted with `GenerateConsoleCtrlEvent`).
+- macOS, first run: the guard's `ps -ww -o args=` line is exactly what
+  `isGuardArgs` expects, and `/bin/sh` there is bash 3.2 in sh mode.
+
+- On Apple targets std makes a pipe with `pipe()` and then sets
+  close-on-exec on each end (`std/src/sys/pipe/unix.rs`, rust 1.100.1:
+  `pipe2` with `O_CLOEXEC` only on Android, Linux and the BSDs), and its
+  `posix_spawn` sets no `POSIX_SPAWN_CLOEXEC_DEFAULT`; the only lock it
+  takes is its private environment lock. A spawn on another thread in
+  that moment inherits both ends of any pipe std is making, the child
+  stdio pipes as much as the lifeline. For the lifeline that delays the
+  guard's end of file after a host death until the inheriting process
+  exits; it never makes a wrong kill. The public API holds no way to
+  close the window (no atomic flag on macOS, no access to std's lock);
+  the fix belongs in std. To check on the Mac.
+- On Windows tokio 1.54.1 reads a child's stdio pipes on its blocking
+  pool, and a child inherits every inheritable handle of its parent, so a
+  surviving descendant of a plain child holds that child's pipes. After a
+  plain `output()` timed out (or a plain `spawn()` was killed) such a read
+  stays parked until the descendant exits: one blocking thread per such
+  call. `Runtime::drop` waits for the blocking pool without a bound, so a
+  host that ended by dropping its runtime waited for that descendant
+  (the flux binaries, an isolate's thread, lattice's windowless host);
+  they end it through `flux::end_runtime` now, bounded by
+  `RUNTIME_END_WAIT`. The desktop and iOS GUI hosts end with
+  `process::exit` and never waited; a grouped child is free of it, as
+  its job ends every holder.
+- On Windows bun (libuv) puts a child it starts without `detached` in a
+  kill-on-close job of its own, so it ends at that tool's exit and a
+  grouped tool's `leftover` stays false for it; only a child outside such
+  a job shows as left. The stage test's fixture spawns its child
+  `detached` there.
+- An app run by the dev client may start a `detached` child meant to
+  outlive it. On Unix that child leads a group of its own and outlives
+  the client's group; on Windows it stays in the client's job (no
+  breakaway is allowed), so it ends when the client exits or is stopped.
+  Open for the maintainer (see the report of review round 1).
+- flux:tty's line reader drains stdin on a thread of its own, so a flux
+  child that echoes the lines it reads never fills its stdout before it
+  read its stdin; the flux test of the `output()` stdin case prints a
+  block larger than a pipe before it reads.

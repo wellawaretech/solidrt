@@ -1,10 +1,13 @@
 // ore::timezone: the name a `TZ` value gives, and the host's own offset and
 // name. Every test compiles on every OS; the `TZ` forms are Unix's.
 
-use crate::timezone::{local_offset_at, local_zone_name};
+use crate::timezone::{local_offset_at, local_zone_name, offset_follows_date};
 
 /// 2026-01-02T12:00:00Z, in epoch seconds.
 const WINTER_SECONDS: i64 = 1_767_355_200;
+/// Half a year after WINTER_SECONDS, in seconds: the other side of a
+/// daylight saving change.
+const SUMMER_SECONDS: i64 = WINTER_SECONDS + 182 * 86_400;
 /// The largest offset a zone has had: 26 hours either side bounds it.
 const OFFSET_BOUND_SECONDS: i32 = 26 * 3600;
 
@@ -64,5 +67,15 @@ fn the_host_offset_is_bounded_and_the_name_is_a_name() {
   assert!(offset.abs() <= OFFSET_BOUND_SECONDS, "{offset}");
   if let Some(name) = local_zone_name() {
     assert!(!name.is_empty(), "{name:?}");
+  }
+}
+
+// Windows reads the present offset for every date, and says so; Unix reads
+// the offset at the date asked for.
+#[test]
+fn the_offset_follows_the_date_except_on_windows() {
+  assert_eq!(offset_follows_date(), !cfg!(windows));
+  if !offset_follows_date() {
+    assert_eq!(local_offset_at(WINTER_SECONDS), local_offset_at(SUMMER_SECONDS));
   }
 }

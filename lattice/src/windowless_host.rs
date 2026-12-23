@@ -272,6 +272,8 @@ pub(crate) fn run_engine(
       }
     }
   }));
+  drop(local);
+  flux::end_runtime(runtime, flux::RUNTIME_END_WAIT);
   if run.own_platform {
     wake::clear_windowless_engine();
   }

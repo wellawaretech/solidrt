@@ -47,25 +47,18 @@ const MS_PER_SECOND: i64 = 1000;
 /// zone with daylight saving time shows both of its offsets.
 const HALF_YEAR_MS: i64 = 182 * 86_400_000;
 /// The instants the default zone's name is checked at: now and half a
-/// year either side. On Windows now alone: there the C library's offset,
-/// as the engine's `Date` reads it (`GetTimeZoneInformation`), is the
-/// present one for every date
-/// (okf/upstream/quickjs-ng-windows-date-offset-ignores-the-date.md), so
+/// year either side. Now alone (in every slot) where the C library's
+/// offset, as the engine's `Date` reads it, is the present one for every
+/// date (`ore::timezone::offset_follows_date`, false on Windows): there
 /// half a year away a zone with daylight saving time never matches its
 /// rules, and the present instant is the one where `Date` is right.
-#[cfg(not(windows))]
 const SAMPLES: usize = 3;
-#[cfg(windows)]
-const SAMPLES: usize = 1;
 
 fn samples(now_ms: i64) -> [i64; SAMPLES] {
-  #[cfg(not(windows))]
-  {
+  if ore::timezone::offset_follows_date() {
     [now_ms, now_ms - HALF_YEAR_MS, now_ms + HALF_YEAR_MS]
-  }
-  #[cfg(windows)]
-  {
-    [now_ms]
+  } else {
+    [now_ms; SAMPLES]
   }
 }
 

@@ -20,7 +20,8 @@
 // encoder is parallel inside), bun tools BUN_CONVERSIONS_IN_FLIGHT at a
 // time. A result lists `maxFilesPerConversion` files per list at most
 // (solidrt.assets), and so does the record made of it. The stage holds a handle
-// for every process it starts, and stop() kills them (process.ts).
+// for every process it starts, each the head of its group, and stop() ends
+// them with what they started (process.ts).
 //
 // What a conversion depends on, and when it is stale: its source, its
 // tool's bundle, package.json when the tool declares a settings group,
@@ -56,6 +57,7 @@ import { command } from "flux:subprocess"
 import { CONVERT_FLAG, CONVERT_VERSION, convertResult, show, type ConvertRequest, type ConvertResult, sha256Hex } from "@solidrt/core/convert"
 import type { AssetState, BuiltAsset, PlannedAsset, Profile } from "../types/assets"
 import { NO_SOL_COMMAND, solCommandOf } from "../lib/sol-command"
+import { CHILD_EXIT_WAIT_MS, TREE_STOP_MS } from "../lib/shutdown-bounds"
 import { declarationOf, isScriptPath } from "../tool/pick"
 import {
   cacheLayout,
@@ -218,9 +220,11 @@ export type Stage = {
    * declarations the rules name): what a watcher adds to its own, after a
    * failed plan too. */
   watched(): string[]
-  /** Kill the running conversions and refuse new ones; resolves once this
-   * process's pin is gone. */
-  stop(): Promise<void>
+  /** Kill the running conversions (their trees frozen by `treesBy`, a time
+   * in ms, TREE_STOP_MS from now by default) and refuse new ones; waits for
+   * their runs to end by `exitBy` (CHILD_EXIT_WAIT_MS after `treesBy`);
+   * resolves once this process's pin is gone. */
+  stop(treesBy?: number, exitBy?: number): Promise<void>
 }
 
 /** The built tree of a plan: every file that ships, under its path. A
@@ -840,7 +844,7 @@ export function createStage(opts: StageOptions): Stage {
   async function runTool(info: Bound, request: string): Promise<void> {
     let program = info.prepared.host === "flux" ? execPath : (env.SOLIDRT_BUN ?? "bun")
     if (program === null) throw new Error("The flux binary that runs the stage has no path to start a flux tool with")
-    let child = command(program, [info.prepared.script, CONVERT_FLAG, request], { cwd: project }).spawn()
+    let child = command(program, [info.prepared.script, CONVERT_FLAG, request], { cwd: project, group: true }).spawn()
     let stderr = ""
     let out = lineSplitter((line) => log(`${info.binding.path}: ${line}`))
     let err = lineSplitter((line) => {
@@ -858,6 +862,7 @@ export function createStage(opts: StageOptions): Stage {
         let how = status.code === null ? `was ended by ${status.signal ?? "a signal"}` : `exited with ${status.code}`
         throw new Error(stderr.trim() || `the tool ${how} and printed no message`)
       }
+      if (status.leftover === true) log(`${info.binding.path}: the tool left processes in its group; the group was ended`)
       for (let line of stderr.trimEnd().split("\n")) if (line !== "") log(`${info.binding.path}: ${line}`)
       if (stderr.length >= MAX_ERROR_LENGTH) log(`${info.binding.path}: (its stderr is cut at ${MAX_ERROR_LENGTH} characters)`)
     } finally {
@@ -903,9 +908,20 @@ export function createStage(opts: StageOptions): Stage {
       if (!stopped) await writePin(layout, pid, files)
     },
     watched: () => [...new Set([...recordedOutside, ...tools.inputs(), ...ruleScripts])].sort(),
-    async stop() {
+    async stop(treesBy = Date.now() + TREE_STOP_MS, exitBy = treesBy + CHILD_EXIT_WAIT_MS) {
       stopped = true
-      for (let child of children) child.kill("stop")
+      // One deadline for every tool's tree: a Unix freeze runs before its
+      // first await, so the next tree gets what the one before left.
+      let runs = [...children]
+      await Promise.all(runs.map((child) => child.kill("stop", Math.max(0, treesBy - Date.now()))))
+      // Each run done (its status in: the group ended, its lifeline guard
+      // reaped) by `exitBy`, so a host's reap after the stop meets neither.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        Promise.all(runs.map((run) => run.done.catch(() => {}))),
+        new Promise<void>((resolve) => (timer = setTimeout(resolve, Math.max(0, exitBy - Date.now())))),
+      ])
+      clearTimeout(timer)
       await removePin(layout, pid)
     },
   }

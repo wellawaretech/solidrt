@@ -352,18 +352,6 @@ wasmtime = { version = "=49.0.3", default-features = false, features = ["runtime
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.6", features = ["time"] }
 
-# glibc's allocator settings (forge::process::return_large_allocations).
-# Already in the tree (alloy, flux).
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-libc = "=0.2.191"
-
-# The crash line (forge::process::report_crashes): the last-chance exception
-# filter, the faulting module's name, and a raw stderr write. The same pin
-# as alloy's, already in the client's graph, so the unified build compiles
-# no extra crate.
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader"] }
-
 [build-dependencies]
 # Compiles the vendored opusfile and Basis Universal sources, supplies
 # libvpx's CC, and finds MSBuild on Windows (build.rs).

@@ -1,5 +1,7 @@
-// The dev server's orderly stop (src/server/stop.ts) on real processes: a
-// child with a handle goes with what it started, what is left below the
+// The dev server's orderly stop (src/server/stop.ts) and the tree stop it
+// shares with the asset stage (src/lib/stop-tree.ts) on real processes: a
+// child with a handle goes with what it started (a process that left its
+// group included), what is left below the
 // server is killed and named, a stop past its deadline ends with 1 and says
 // so, and a stop ends the process once. The end-to-end stops are
 // dev-server-shutdown.test.ts; these hold the parts a real server never
@@ -7,25 +9,30 @@
 // tree, so only an `output()` bundle is ever left, and its bounded steps
 // fit the deadline).
 import { expect, test } from "flux:test"
-import { alive, descendants, kill, pid, platform } from "flux:process"
+import { alive, descendants, execPath, kill, pid, platform } from "flux:process"
 import { command, type Child } from "flux:subprocess"
 import { collect } from "./dev-server-harness.ts"
-import { gone, orderlyStop, reap, stopTree } from "../src/server/stop.ts"
+import { orderlyStop, reap } from "../src/server/stop.ts"
+import { exited, gone, stopTree } from "../src/lib/stop-tree.ts"
 import {
   CHILD_EXIT_WAIT_MS,
   SHUTDOWN_DEADLINE_MS,
   STOP_STEPS_MS,
   TREE_STOP_MS,
 } from "../src/lib/shutdown-bounds.ts"
-import { sleeper, until } from "./process-tree.ts"
+import { orphanPid, orphanShell, sleeper, until, withScratch } from "./process-tree.ts"
+import { file, realpath } from "flux:fs"
+import { join } from "flux:path"
 
 /** The deadline the stop tests give: short, so the test that waits for it
  * stays quick. */
 const SHORT_DEADLINE_MS = 100
 
-/** The parent and the grandchild of a two-level sleeper tree, once both run. */
-async function twoLevels() {
-  let parent = await sleeper(true)
+/** The parent and the grandchild of a two-level sleeper tree, once both
+ * run; with `group`, the parent heads its group, as the server's children
+ * do. */
+async function twoLevels(group = false) {
+  let parent = await sleeper(true, group)
   expect(await until(() => descendants(parent.pid!).length === 1)).toBe(true)
   let below = descendants(parent.pid!)[0]!
   return { parent, grandchild: below.pid, grandchildStart: below.startedAt }
@@ -38,10 +45,12 @@ function killOurs() {
 
 test("stopTree stops a child and what it started, and the reap after finds nothing", async () => {
   try {
-    let { parent, grandchild, grandchildStart } = await twoLevels()
+    let { parent, grandchild, grandchildStart } = await twoLevels(true)
     let stopped = await stopTree(parent, TREE_STOP_MS)
     expect(stopped.map((proc) => proc.pid)).toEqual([parent.pid!, grandchild])
     await gone(stopped, CHILD_EXIT_WAIT_MS)
+    // The status: the group ended, its lifeline guard reaped.
+    await exited([parent], CHILD_EXIT_WAIT_MS)
     // Gone already: nothing left for the reap to kill and name.
     let lines: string[] = []
     expect(reap(pid, (line) => lines.push(line), TREE_STOP_MS)).toBe(0)
@@ -253,5 +262,100 @@ if (platform !== "win32") {
       for (let d of descendants(other)) kill(d.pid, { startedAt: d.startedAt })
       kill(other)
     }
+  })
+}
+
+/** How long the process that leaves the group sleeps, in seconds: past the
+ * test, which ends it. */
+const LEFT_SLEEP_S = 30
+
+if (platform !== "win32") {
+  test("stopTree stops a grandchild that left the child's group, which the group kill does not", async () => {
+    // A grouped flux parent that starts a detached sleeper: the sleeper
+    // leads a group of its own (setpgid) and is below the parent until the
+    // parent ends. Unix only: a Windows job holds every process.
+    let script = `import { command } from "flux:subprocess"
+      command("sleep", ["${LEFT_SLEEP_S}"], { detached: true }).spawn()
+      setTimeout(() => {}, ${LEFT_SLEEP_S * 1000})`
+    let held: { pid: number; startedAt: number }[] = []
+    let start = async () => {
+      let parent = command(execPath!, ["-"], { stdin: script, group: true }).spawn()
+      await parent.stdin.close()
+      expect(await until(() => descendants(parent.pid!).length === 1)).toBe(true)
+      let below = descendants(parent.pid!)[0]!
+      held.push({ pid: below.pid, startedAt: below.startedAt })
+      return { parent, left: below }
+    }
+    try {
+      // The group kill alone: the sleeper lives on.
+      let first = await start()
+      first.parent.kill()
+      await first.parent.status()
+      expect(alive(first.left.pid, first.left.startedAt)).toBe(true)
+      // stopTree: frozen as part of the tree, then killed.
+      let second = await start()
+      let stopped = await stopTree(second.parent, TREE_STOP_MS)
+      expect(stopped.some((proc) => proc.pid === second.left.pid)).toBe(true)
+      await gone(stopped, CHILD_EXIT_WAIT_MS)
+      expect(await until(() => !alive(second.left.pid, second.left.startedAt))).toBe(true)
+    } finally {
+      for (let proc of held) kill(proc.pid, { startedAt: proc.startedAt })
+    }
+  })
+}
+
+if (platform !== "win32") {
+  test("the reap leaves a lifeline guard, uncounted and unnamed, and the host's exit ends its group", async () => {
+    // A host with a grouped output() in flight whose group holds a member
+    // outside the tree, that reaps below itself and exits, as a stopping
+    // server does. Bundled by bun, as flux resolves no file imports.
+    await withScratch("reap", async (scratch) => {
+      let pidFile = join(scratch, "orphan")
+      let stop = join(await realpath("../../.."), "src", "server", "stop.ts")
+      let source = `import { command } from "flux:subprocess"
+        import { descendants, exit, pid } from "flux:process"
+        import { file } from "flux:fs"
+        import { reap } from ${JSON.stringify(stop)}
+        let running = command("/bin/sh", ["-c", ${JSON.stringify(orphanShell(pidFile))}], { group: true }).output()
+        while (!(await file(${JSON.stringify(pidFile)}).exists())) await new Promise((resolve) => setTimeout(resolve, 10))
+        let guards = descendants(pid).filter((entry) => entry.guard).map((entry) => entry.pid)
+        let others = descendants(pid).filter((entry) => !entry.guard).length
+        let lines = []
+        let count = reap(pid, (line) => lines.push(line), ${TREE_STOP_MS})
+        console.log(JSON.stringify({ guards, others, count, lines }))
+        exit(0)`
+      await file(join(scratch, "host.ts")).write(source)
+      let host = join(scratch, "host.js")
+      let built = await command("bun", [
+        "build",
+        join(scratch, "host.ts"),
+        "--external",
+        "flux:*",
+        "--outfile",
+        host,
+      ]).output()
+      expect(built.success).toBe(true)
+      let orphan: number | null = null
+      try {
+        let ran = await command(execPath!, [host], { timeoutMs: SHUTDOWN_DEADLINE_MS }).output()
+        orphan = await orphanPid(pidFile)
+        let said = JSON.parse(String(ran.stdout).trim().split("\n").pop()!) as {
+          guards: number[]
+          others: number
+          count: number
+          lines: string[]
+        }
+        expect(said.guards.length).toBe(1)
+        // What the child's tree holds (the shell, or the sleep it became);
+        // not the guard.
+        expect(said.count).toBe(said.others)
+        expect(said.count).toBeGreaterThan(0)
+        expect(said.lines.join("\n")).not.toContain(`${said.guards[0]} `)
+        let member = orphan
+        expect(await until(() => !alive(member))).toBe(true)
+      } finally {
+        if (orphan !== null && alive(orphan)) kill(orphan)
+      }
+    })
   })
 }

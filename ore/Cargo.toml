@@ -135,11 +135,17 @@ windows-registry = "=0.6.1"
 # tokio/rustix/socket2, and socket2 and forge already enable these features,
 # so the unified build compiles no extra crate.
 # GetTimeZoneInformation for the local zone's offset (src/timezone.rs), as
-# QuickJS-ng's Date reads it.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Time"] }
+# QuickJS-ng's Date reads it. A child's job object (src/child.rs): the job
+# calls, the capture of the suspended child's threads that resumes it
+# (Process Snapshotting), the process snapshot that knows a console host, and the
+# security attributes CreateJobObjectW takes. The crash line (src/crash.rs):
+# the last-chance exception filter, the faulting module's name, and a raw
+# stderr write.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
 
 # localtime_r for the local zone's offset (src/timezone.rs), the call
-# QuickJS-ng's Date makes; setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
+# QuickJS-ng's Date makes; killpg for a child's process group
+# (src/child.rs); mallopt for glibc's allocator (src/heap.rs); setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
 # and QoS classes (macOS) for thread placement (src/threads.rs), and
 # clock_gettime(CLOCK_MONOTONIC) on Android for the touch and vsync frame-time
 # clocks (src/touch.rs, src/display_vsync.rs); alloy's and forge's pin.

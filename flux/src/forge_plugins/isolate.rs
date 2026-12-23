@@ -860,6 +860,8 @@ fn spawn_thread(
         _ = engine.eval_module(id, code, move |ctx, ns| serve(ctx, ns, link)) => {}
       }
     }));
+    drop(local);
+    crate::end_runtime(runtime, crate::RUNTIME_END_WAIT);
   })
   .map(|_| ())
   .map_err(|e| format!("isolate: failed to start thread: {e}"))

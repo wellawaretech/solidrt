@@ -8,6 +8,7 @@ import type { BuiltAsset } from "../types/assets"
 import { fail } from "../lib/fail"
 import { projectEntry } from "../lib/mode"
 import { requireBinary } from "../lib/util"
+import { killTree } from "../lib/kill-tree"
 import { remapPositions } from "../server/remap"
 import { discover, TEST_FILE, TESTS_DIR, type Tree } from "./discover"
 
@@ -313,7 +314,9 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
   let timedOut = false
   let timer = setTimeout(() => {
     timedOut = true
-    proc.kill()
+    // With what the test started: a file past its time takes its processes
+    // with it.
+    killTree(proc.pid)
   }, FILE_TIMEOUT_MS)
 
   // What a test logged arrives inside its record; a line that is no record

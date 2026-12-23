@@ -22,6 +22,7 @@ fn main() {
       std::process::exit(1);
     });
     runtime.block_on(run());
+    flux::end_runtime(runtime, flux::RUNTIME_END_WAIT);
   })
   .unwrap_or_else(|e| {
     eprintln!("fluxrt: failed to start the engine thread: {e}");
@@ -33,7 +34,7 @@ fn main() {
 }
 
 async fn run() {
-  forge::process::return_large_allocations();
+  ore::heap::return_large_allocations();
   // The same section trailer the solidrt runner uses (forge::trailer; written
   // by packages/cli/src/packer.ts). A fluxrt payload carries only kind-2 file
   // sections: "bundle.fluxbc" is the program, "isolates/<id>.fluxbc" its isolate

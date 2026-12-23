@@ -9,10 +9,9 @@
 // converts its last bytes once it ends, and one that keeps changing fails
 // the command as unsettled, naming it; a source saved while it waited
 // for its lane and restored after it converted is converted again, not
-// recorded fresh; a consumed file stops shipping; a failing or slow tool
-// fails the command with its message, within its bound even when a child
-// of it holds its output, and a tool that exits leaving such a child
-// converts; the prune keeps what is young or in work and removes what
+// recorded fresh; a consumed file stops shipping; a failing flux tool's
+// message is its stderr; the prune keeps what is young or in work and
+// removes what
 // nothing names, and a work file older than any conversion does not stop
 // it; a production-only tool does not run in dev; --output writes the
 // tree; a file that is there and cannot be read is not "gone".
@@ -26,37 +25,27 @@
 // shows; failing sources hash the other files once per batch, not
 // once each; the prune leaves another process's atomic writes alone; the
 // stage pins the built tree for the process it names, and a bun flow has it
-// pin its tree while it runs; a SIGTERM to `sol assets` ends its stage and
-// its tool.
+// pin its tree while it runs. What a tool's processes do (a failing or
+// slow tool, a child it leaves, a SIGTERM, a stage killed hard) is
+// asset-stage-processes.test.ts.
 import { expect, test } from "flux:test"
 import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
-import { alive, execPath, kill, pid, platform } from "flux:process"
+import { execPath, pid } from "flux:process"
 import { command } from "flux:subprocess"
 import { sha256Hex } from "@solidrt/core/convert"
 import { stripGlslComments } from "../src/bundle/glsl-comments.ts"
 import { cacheLayout, filesBelow, hashFile, prune, PRUNE_GRACE_MS } from "../src/stage/cache.ts"
 import { lineSplitter, MAX_LINE_LENGTH } from "../src/stage/process.ts"
 import { toolFileName } from "../src/stage/names.ts"
-import { signalExitCode } from "../src/lib/signals.ts"
 import { CONVERT_ATTEMPTS, CONVERT_QUIET_MS } from "../src/stage/stage.ts"
 import { MAX_SETTLE_BATCHES, MAX_SETTLE_CONVERSIONS } from "../src/stage/rules.ts"
 import type { AssetsOutput } from "../src/types/assets"
-import { age, assets, cliDir, editConfig, lineOf, msLeft, sol, startSol, textOf, withProject } from "./assets-harness.ts"
+import { age, assets, cliDir, editConfig, lineOf, msLeft, sol, startSol, textOf, UPPER, withProject } from "./assets-harness.ts"
 
-const UPPER = "./scripts/upper.ts"
-// The bound of the timeout case, and how long its tool waits: far past it.
-const SHORT_TIMEOUT_MS = 300
-const LONG_WAIT_MS = 30000
 // How long the tool of the changed-input case waits after it read: time
 // for the test to change the input.
 const READ_WAIT_MS = 1500
-// How long after a tool's bound its stage may take to end: the kill, the
-// listing and the exit of two processes.
-const KILL_GRACE_MS = 3000
-// The bound of the case whose tool exits and leaves a child holding its
-// output: far past the output's drain, well inside the test's time.
-const CHILD_BOUND_MS = 15000
 // The age a prune takes as the longest a work file of a running conversion
 // can live, when a test means "older than any conversion" and when not.
 const NO_WORK_AGE_MS = 0
@@ -82,9 +71,9 @@ const FAILING_SOURCES = 25
 const LARGE_FILES = 4
 const LARGE_FILE_BYTES = 64 * 1024 * 1024
 const LARGE_HASHES_ALLOWED = 10
-// How long a tool may outlive the stage that a signal stopped.
-const STOP_GRACE_MS = 3000
+// How often the pin case looks for the pin again.
 const POLL_MS = 25
+
 // The plain files of the pin case: their entries in the JSON on stdout fill
 // a pipe's buffer (64 KiB at most, on the systems the tests run on) many
 // times over, so the command is held in its write while the test reads
@@ -287,26 +276,6 @@ test("a consumed input stops shipping, a rule brings it back, and a read input s
   })
 })
 
-test("a failing tool fails the command with its message, and a slow one is stopped at its bound", async () => {
-  await withProject("failing", async (project) => {
-    await editConfig(project, (solidrt) => {
-      solidrt.assets.files.push({ match: "assets/b.txt", tool: UPPER, options: { fail: true } })
-    })
-    let failed = await sol(project, ["assets", "--json"])
-    expect(failed.code).toBe(1)
-    expect(failed.stdout).toBe("")
-    expect(failed.stderr).toContain("assets/b.txt: ./scripts/upper.ts: upper: fails on purpose\n")
-    await editConfig(project, (solidrt) => {
-      solidrt.assets.files[solidrt.assets.files.length - 1] = { match: "assets/b.txt", tool: UPPER, options: { waitMs: LONG_WAIT_MS }, timeoutMs: SHORT_TIMEOUT_MS }
-    })
-    let started = Date.now()
-    let slow = await sol(project, ["assets"])
-    expect(slow.code).toBe(1)
-    expect(slow.stderr).toContain(`still running after ${SHORT_TIMEOUT_MS} ms, so it was stopped`)
-    expect(Date.now() - started < LONG_WAIT_MS).toBe(true)
-  })
-})
-
 test("a failing flux tool's message is its stderr, where flux prints console.error", async () => {
   await withProject("failing-flux", async (project) => {
     await file(join(project, "assets/sub/c.rev")).write("fail\n")
@@ -315,48 +284,6 @@ test("a failing flux tool's message is its stderr, where flux prints console.err
     expect(failed.stdout).toBe("")
     expect(failed.stderr).toContain("assets/sub/c.rev: ./scripts/rev.flux.ts: rev: fails on purpose\n")
     expect(failed.stderr).not.toContain("printed no message")
-  })
-})
-
-test("a tool killed at its bound ends the stage then, though a child of it holds its output", async () => {
-  await withProject("child", async (project) => {
-    await editConfig(project, (solidrt) => {
-      solidrt.assets.files.push({ match: "assets/b.txt", tool: UPPER, options: { childMs: LONG_WAIT_MS, waitMs: LONG_WAIT_MS }, timeoutMs: SHORT_TIMEOUT_MS })
-    })
-    let run = await startSol(project, ["assets"])
-    let child: number | null = null
-    try {
-      let line = await lineOf(run, "assets/b.txt: child pid ")
-      child = Number(line.text.slice(line.text.lastIndexOf(" ") + 1))
-      let ended = await run.done
-      expect(ended.code).toBe(1)
-      expect(ended.at - line.at < SHORT_TIMEOUT_MS + KILL_GRACE_MS).toBe(true)
-      await lineOf(run, `still running after ${SHORT_TIMEOUT_MS} ms, so it was stopped`)
-    } finally {
-      // The stage kills the tool it started, not a process the tool
-      // started (an open question of the plan): the test ends it.
-      if (child !== null && alive(child)) kill(child)
-    }
-  })
-})
-
-test("a tool that exits and leaves a child holding its output converts, without waiting for the child", async () => {
-  await withProject("child-exit", async (project) => {
-    await editConfig(project, (solidrt) => {
-      solidrt.assets.files.push({ match: "assets/b.txt", tool: UPPER, options: { childMs: LONG_WAIT_MS }, timeoutMs: CHILD_BOUND_MS })
-    })
-    let run = await startSol(project, ["assets"])
-    let child: number | null = null
-    try {
-      let line = await lineOf(run, "assets/b.txt: child pid ")
-      child = Number(line.text.slice(line.text.lastIndexOf(" ") + 1))
-      let ended = await run.done
-      expect(ended.code).toBe(0)
-      expect(ended.at - line.at < CHILD_BOUND_MS).toBe(true)
-      expect(alive(child)).toBe(true)
-    } finally {
-      if (child !== null && alive(child)) kill(child)
-    }
   })
 })
 
@@ -800,29 +727,3 @@ test("a bun flow has the stage pin its built tree for it while it runs", async (
   })
 })
 
-test("a SIGTERM to sol assets ends its stage and its tool, and leaves no pin", async () => {
-  // flux:process signals are Unix only, and bun's kill() on Windows ends
-  // the stage without its tools (open question 3 of the plan).
-  if (platform === "win32") return
-  await withProject("sigterm", async (project) => {
-    await editConfig(project, (solidrt) => {
-      solidrt.assets.files[2].options = { waitMs: LONG_WAIT_MS }
-    })
-    let run = await startSol(project, ["assets"])
-    let tool: number | null = null
-    try {
-      let line = await lineOf(run, "assets/sub/c.rev: pid ")
-      tool = Number(line.text.slice(line.text.lastIndexOf(" ") + 1))
-      await lineOf(run, "assets/sub/c.rev: read")
-      let signalled = await command("kill", ["-TERM", String(run.pid)]).output()
-      expect(signalled.success).toBe(true)
-      expect((await run.done).code).toBe(signalExitCode("SIGTERM"))
-      let end = Date.now() + STOP_GRACE_MS
-      while (alive(tool) && Date.now() < end) await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
-      expect(alive(tool)).toBe(false)
-      expect(await filesBelow(join(project, ".solidrt-data", "assets", "pins"))).toEqual([])
-    } finally {
-      if (tool !== null && alive(tool)) kill(tool)
-    }
-  })
-})

@@ -1,6 +1,6 @@
-//! The Windows crash line (`process::report_crashes`): a last-chance
-//! exception filter that names what killed the process before Windows ends
-//! it. A crashed child's status is the only trace its spawner gets, and the
+//! The crash line on Windows (`report_crashes`): a last-chance exception
+//! filter that names what killed the process before Windows ends it. A
+//! crashed child's status is the only trace its spawner gets, and the
 //! usual spawner (bun) keeps one byte of it, so an access violation read as
 //! "exit 5" with nothing in the log: a bisection for what one line names.
 //! Unix needs none of this: the signal reaches every spawner by name.
@@ -15,6 +15,10 @@
 //!
 //! The wording lives outside the `cfg(windows)` half so a test reads it on
 //! every host.
+
+// The wording half compiles everywhere for its test; only Windows installs
+// the filter that calls it.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::fmt::{self, Write};
 
@@ -121,8 +125,16 @@ pub(crate) fn describe(
   let _ = line.write_char('\n');
 }
 
-#[cfg(windows)]
-pub(super) use win::install;
+/// Name a crash on stderr before the process dies, on Windows: one line
+/// with the exception (an access violation, say), the address it touched
+/// and the faulting module with the offset in it, written by a last-chance
+/// exception filter that then lets the crash proceed. A program installs it
+/// once at startup, beside its panic hook. Elsewhere the signal tells every
+/// spawner what happened, and this does nothing.
+pub fn report_crashes() {
+  #[cfg(windows)]
+  win::install();
+}
 
 #[cfg(windows)]
 mod win {

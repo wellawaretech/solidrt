@@ -56,6 +56,7 @@ mod source;
 mod sqlite;
 mod status;
 mod stream;
+mod subprocess;
 mod svg;
 #[cfg(feature = "video")]
 mod texture;

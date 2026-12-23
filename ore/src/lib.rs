@@ -25,9 +25,12 @@
 //! a rename (`file_replace`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
-//! placement, the clock (`time`), the system time zone (`timezone`), the
-//! log sink, the terminal (`tty`: whether stdin is one, its lines or
-//! raw-mode keys, raw mode, and line writes that break correctly in it),
+//! placement, the clock (`time`), the system time zone (`timezone`, with
+//! whether its offset follows the date), the log sink, the terminal (`tty`:
+//! whether stdin is one, its lines or raw-mode keys, raw mode, and line
+//! writes that break correctly in it), a child's process group (`child`: a
+//! process group with a lifeline guard on Unix, a job object on Windows),
+//! the allocator's return threshold (`heap`), the crash line (`crash`),
 //! each facility's
 //! availability (`availability`: available, unavailable or unknown, and its
 //! changes through the pump), and the platform vocabulary of input,
@@ -51,8 +54,10 @@ pub mod app_entry;
 pub mod audio;
 pub mod availability;
 pub mod camera;
+pub mod child;
 pub mod clipboard;
 pub mod content;
+pub mod crash;
 #[cfg(feature = "window")]
 pub mod cursor;
 #[cfg(feature = "window")]
@@ -67,6 +72,7 @@ pub mod gamepad;
 #[cfg(feature = "window")]
 pub mod gl_surface;
 pub mod haptics;
+pub mod heap;
 pub mod input;
 pub mod lifecycle;
 pub mod link;
