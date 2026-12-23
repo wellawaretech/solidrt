@@ -33,7 +33,7 @@ export { createRecordLayer, instanceAttribute, records, setInstanceStyle, setRec
 export type { RecordLayer as RecordLayerHandle, RecordLayerOptions, UpdateRecordsOptions } from "./records.ts"
 export { shaderMaterial, shaderMaterialClass, unlit } from "./material.ts"
 export type { Material, ShaderMaterialClass, ShaderMaterialClassOptions, ShaderMaterialInstanceOptions, ShaderMaterialOptions, UnlitOptions } from "./material.ts"
-export { floorReach, pointInPlacedBox, pointInSprite } from "./pick.ts"
+export { pointInPlacedBox, pointInSprite } from "./pick.ts"
 export { projectCamera, unprojectCamera } from "./camera.ts"
 export type { CameraState, CameraUpdate } from "./camera.ts"
 export { createCamera2d } from "./camera2d.ts"

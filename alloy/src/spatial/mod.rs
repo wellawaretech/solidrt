@@ -12,6 +12,7 @@
 // moved node costs its own subtree and nothing else, however big the tree.
 // Node ids carry a generation and are never reused.
 
+mod bound;
 mod bvh;
 mod clips;
 mod collide;
@@ -30,6 +31,7 @@ mod transitions;
 
 use std::collections::{HashMap, HashSet};
 
+pub use bound::{clamp_side, Billboard, BillboardMode, Bound};
 pub use bvh::{ray_box_distance, Box3};
 pub use collide::{Impact, Overlap, Volume};
 pub use emitters::{
@@ -41,8 +43,8 @@ pub use ik::{
   LookAtLimit, LookAtSpec, TwoBoneSpec,
 };
 pub use math::{
-  compose, invert_affine, multiply, narrow, normal_matrix, relative, relative_view, shifted, transform_point,
-  transform_vector, IDENTITY,
+  compose, inverse_affine, invert_affine, multiply, narrow, normal_matrix, relative, relative_view, shifted,
+  transform_point, transform_vector, IDENTITY,
 };
 pub use mover::{MoveOptions, MoveResult};
 pub use normals::{vertex_normals, write_channel};
@@ -88,7 +90,7 @@ pub use transitions::{
   Component, Lanes, MotionState, NodeEndpoint, NodeMotion, NodeTransitionConfig, NodeTransitionEntry,
 };
 
-use crate::gpu::{CellBox, CELL_BOX_FLOATS};
+use crate::gpu::{CellBox, DrawPlacement, CELL_BOX_FLOATS};
 use crate::motion::TrackStart;
 use bvh::Bvh;
 use cull::{shift_box, union, world_box, Frustum};
@@ -136,6 +138,11 @@ pub struct DrawSink {
   /// cross-fade band position there (see `write_fade`). Without it the
   /// entry switches hard at the band's midpoint.
   pub fade: bool,
+  /// The entry's program takes `uClampSide`: the flush writes the node's
+  /// clamp side (`clamp_side`, world units) there with its `uModel`, what
+  /// a billboard stage's screen-size clamp measures. Needs `params`
+  /// (`bind_sink` refuses it without): the side rides the matrix write.
+  pub side: bool,
   /// The entry's program takes `uModel`: the flush writes the node's
   /// world matrix there (and `uNormal` under `normal`). False binds an
   /// entry for its visibility switch and its place in the draw sort
@@ -687,10 +694,22 @@ fn dominant_level(state: &LodState) -> u32 {
 }
 
 /// How an instance-record sink projects the node's transform into its
-/// slot's floats. `Pose2D` is `[x, y, angle, sx, sy]`: xy translation,
-/// the rotation of the local x axis in the xy plane (`atan2(m[1], m[0])`),
-/// and the xy scale, `sy` negated when the matrix mirrors (negative 2x2
-/// determinant) so handedness survives the round trip. `Matrix` is the
+/// slot's floats. `Pose2D` is `[x, y, angle, sx, sy, skew, side]`: xy
+/// translation, the rotation of the local x axis in the xy plane
+/// (`atan2(m[1], m[0])`; the y axis' turn less a quarter when the x axis
+/// has length 0), the xy axis lengths, `sy` negated when the
+/// matrix mirrors (negative 2x2 determinant) so handedness survives the
+/// round trip, and the turn of the y axis away from a right angle (0
+/// without shear; a per-axis scale over a turned child gives one): the
+/// plane's 2x2 is rebuilt exactly as column 0 `sx * (cos angle, sin
+/// angle)` and column 1 `sy * (-sin(angle + skew), cos(angle + skew))`,
+/// Godot's rotation, scale, skew decomposition, a collapsed axis
+/// included. `side` is the node's clamp side (`clamp_side`, in the
+/// record's frame): what a screen-size floor or ceiling measures the
+/// sprite by, which the pose alone cannot give (a 20 x 10 sprite under a
+/// frame of `[0.1, 1]` and a 2 x 10 one under `[1, 1]` have the same
+/// axes). A pose that covers no area (`math::plane_singular`) draws
+/// nothing and stages the empty cull box. `Matrix` is the
 /// whole matrix, 16 floats column-major: the per-instance model matrix a
 /// vertex stage reads as four vec4 columns. Both project the WORLD
 /// matrix, or, when the buffer's group carries an anchor (see
@@ -701,19 +720,30 @@ pub enum InstanceProjection {
   Matrix,
 }
 
+/// How deep a node's ancestor chain `world_of` keeps on the stack: deeper
+/// than any scene graph a frame recomposes in practice (a sprite under a
+/// few groups, a long bone chain), so a pending world costs no allocation.
+const WORLD_CHAIN_INLINE: usize = 64;
+
 /// A hidden `Matrix` slot: zero scale with the translation's w kept at 1,
 /// so the instance's vertices collapse to one point and its zero-area
 /// triangles draw nothing. An all-zero matrix would leave w = 0, a
 /// homogeneous point the clipper need not reject.
 const HIDDEN_MATRIX: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+/// Floats per `Pose2D` record slot: the decomposition (`pose2d`) and the
+/// clamp side.
+const POSE2D_FLOATS: usize = 7;
+/// The decomposition's share of a `Pose2D` record: [x, y, angle, sx, sy,
+/// skew].
+const POSE2D_SHAPE_FLOATS: usize = 6;
 /// A hidden `Pose2D` slot: zero scale collapses the quad.
-const HIDDEN_POSE2D: [f32; 5] = [0.0; 5];
+const HIDDEN_POSE2D: [f32; POSE2D_FLOATS] = [0.0; POSE2D_FLOATS];
 
 impl InstanceProjection {
   /// Floats per record slot.
   pub fn floats(&self) -> u32 {
     match self {
-      InstanceProjection::Pose2D => 5,
+      InstanceProjection::Pose2D => POSE2D_FLOATS as u32,
       InstanceProjection::Matrix => 16,
     }
   }
@@ -876,16 +906,43 @@ impl InstanceGroup {
 const CULL_UNBOUNDED: f32 = 1e30;
 
 /// The `Pose2D` decomposition of a world matrix (see `InstanceProjection`).
-fn pose2d(m: &Mat4) -> [f64; 5] {
+/// The skew is the y column's direction (with the mirror's sign taken
+/// out) less the angle, wrapped to (-pi, pi]; the sign rule puts the sign
+/// of the determinant on `sy`, so the skew's cosine is not negative and
+/// the wrapped value lies in [-pi/2, pi/2]. A zero x axis takes its angle
+/// from the y axis (skew 0), and a zero y axis has no skew, so the record
+/// rebuilds the 2x2 for a collapsed axis as well.
+fn pose2d(m: &Mat4) -> [f64; POSE2D_SHAPE_FLOATS] {
+  use std::f64::consts::{PI, TAU};
   let sx = (m[0] * m[0] + m[1] * m[1]).sqrt();
   let sy = (m[4] * m[4] + m[5] * m[5]).sqrt();
-  let mirrored = m[0] * m[5] - m[1] * m[4] < 0.0;
-  [m[12], m[13], m[1].atan2(m[0]), sx, if mirrored { -sy } else { sy }]
+  if sx == 0.0 {
+    // Column 0 is zero, so the determinant is too and the sign is +1:
+    // column 1 is sy * (-sin angle, cos angle).
+    return [m[12], m[13], (-m[4]).atan2(m[5]), 0.0, sy, 0.0];
+  }
+  let sign = if m[0] * m[5] - m[1] * m[4] < 0.0 { -1.0 } else { 1.0 };
+  let angle = m[1].atan2(m[0]);
+  let skew = if sy == 0.0 {
+    0.0
+  } else {
+    let k = (-m[4] * sign).atan2(m[5] * sign) - angle;
+    if k > PI {
+      k - TAU
+    } else if k <= -PI {
+      k + TAU
+    } else {
+      k
+    }
+  };
+  [m[12], m[13], angle, sx, sign * sy, skew]
 }
 
 /// Hand `visit` every world-space triangle of a node that can touch the
 /// world box `aabb`: its shape's, through the shape BVH walked with the
-/// box in the node's frame, or the twelve of its local box without one.
+/// box in the node's frame (none when `world` has no inverse: a
+/// collapsed node is a miss), or the twelve of its posed box carried by
+/// `world` without one (exact for a flat box too: no inverse needed).
 fn node_triangles(
   shapes: &mut pick::Shapes,
   shape: Option<ShapeId>,
@@ -899,7 +956,10 @@ fn node_triangles(
   };
   match shape {
     Some(sid) => {
-      let local = world_box(aabb, &invert_affine(world));
+      let Some(inv) = inverse_affine(world) else {
+        return;
+      };
+      let local = world_box(aabb, &inv);
       shapes.visit_box(sid, &local, &mut |tri| visit(carry(tri)));
     }
     None => {
@@ -908,6 +968,70 @@ fn node_triangles(
       }
     }
   }
+}
+
+/// A bound's world-axis box under the world matrix `m`: the posed box
+/// carried through its frame.
+fn posed_world_box(bound: &Bound, m: &Mat4) -> Box3 {
+  let (b, frame) = bound.posed(m);
+  world_box(&b, &frame)
+}
+
+/// The largest screen reach `floor_reach` answers, view pixels: far past
+/// any display, so it never cuts a reach a quad on screen has, and finite,
+/// so a reach over a denormal axis length (a quotient that overflows)
+/// stays a number in a cell box and in a picker's candidate box.
+const SCREEN_REACH_LIMIT: f64 = 1e7;
+
+/// How far, in view pixels, a node with screen floor `floor` draws from
+/// its pose position while the floor is in force: the furthest plane
+/// corner of its posed box `b` from the origin of `frame`, the frame that
+/// carries the box (the pose itself for a local box, the translation to
+/// the position for a billboard), through the frame's 2x2, at the clamp
+/// scale that puts the clamp side `side` (`clamp_side`, what the vertex
+/// stage's clamp measures) on the floor: `floor / side`. The clamp scales
+/// the quad about the pose position, the frame's origin, so an off-center
+/// box needs no second rule, and the 2x2 carries any per-axis scale,
+/// mirror or shear. 0 for a side of 0; at most `SCREEN_REACH_LIMIT`, which
+/// only a node's own size going to 0 can reach.
+fn floor_reach(floor: f64, b: &Box3, frame: &Mat4, side: f64) -> f64 {
+  if side.is_nan() || side <= 0.0 {
+    return 0.0;
+  }
+  let mut far = 0.0f64;
+  for x in [b[0], b[3]] {
+    for y in [b[1], b[4]] {
+      far = far.max((frame[0] * x + frame[4] * y).hypot(frame[1] * x + frame[5] * y));
+    }
+  }
+  (far * floor / side).min(SCREEN_REACH_LIMIT)
+}
+
+/// A floored node's screen reach (`floor_reach`) in its record frame:
+/// `m` is its pose there, `own` its own scale, and `to_record` carries a
+/// world matrix into the frame. A local box rides `m`; a billboard is
+/// posed in the world and its frame carried into the record frame, as
+/// `stage_pose` poses its cull box. The side is measured on `m`, the
+/// matrix the record carries. 0 without a floor.
+fn bound_reach(
+  floor: f64,
+  bound: &Bound,
+  world: &Mat4,
+  m: &Mat4,
+  own: [f64; 3],
+  mut to_record: impl FnMut(&Mat4) -> Mat4,
+) -> f64 {
+  if floor == 0.0 {
+    return 0.0;
+  }
+  let (b, frame) = match bound {
+    Bound::Box(b) => (*b, *m),
+    Bound::Billboard(_) => {
+      let (b, frame) = bound.posed(world);
+      (b, to_record(&frame))
+    }
+  };
+  floor_reach(floor, &b, &frame, clamp_side(m, own))
 }
 
 /// The top ancestor of node `i`: the root its world is named by.
@@ -998,14 +1122,16 @@ struct Node {
   rate: f64,
   /// One per target.
   sinks: Vec<BoundSink>,
-  /// Local-space tight box; with one the node has a leaf in the index.
-  bounds: Option<Box3>,
+  /// What the node is in the index (a local tight box, or a billboard
+  /// whose box the pose derives, `Bound::posed`); with one the node has a
+  /// leaf in the index.
+  bound: Option<Bound>,
   leaf: Option<u32>,
   /// A local box for culling ONLY (a skeleton joint's influence region):
   /// keeps the node out of the picking index while its world box still
-  /// follows the flush. Culling reads this, else `bounds`.
+  /// follows the flush. Culling reads this, else `bound`.
   cull_bounds: Option<Box3>,
-  /// The world-axis box of `cull_bounds`/`bounds` as of the last
+  /// The world-axis box of `cull_bounds`/`bound` as of the last
   /// recompute; None without either.
   world_box: Option<Box3>,
   /// Whether frustums gate this node's draw sinks at all (the per-object
@@ -1018,10 +1144,10 @@ struct Node {
   collide: bool,
   /// World units the frustum test widens the box by on every side.
   cull_margin: f64,
-  /// Screen pixels the node's drawing may reach beyond its box at any
-  /// zoom (a screen-size floor, `set_cull_px`): carried by its record
-  /// slot's cull box, which a cell selection grows per view.
-  cull_px: f64,
+  /// The floor of the node's screen-size clamp, view pixels, 0 = off
+  /// (`set_screen_floor`): the reach its record slot's cull box carries
+  /// is derived from it and the pose at each staging.
+  screen_floor: f64,
   /// Nodes whose world boxes, united, stand in for this node's own in the
   /// frustum test (a skinned part culled by its joints' boxes, so the box
   /// follows the pose). Empty = the node's own box.
@@ -1029,8 +1155,8 @@ struct Node {
   /// Nodes whose cull group this node is in: a move here re-tests them.
   cull_owners: Vec<NodeId>,
   /// The geometry the node stands for: its local box, and the picking
-  /// narrowphase when the shape names triangles. None = the box set by
-  /// set_bounds only.
+  /// narrowphase when the shape names triangles. None = the bound set by
+  /// set_bounds or set_billboard_bounds only.
   shape: Option<ShapeId>,
   /// Layer membership bitmask the queries test against their mask
   /// (default 1, Three's Object3D.layers).
@@ -1118,6 +1244,10 @@ pub struct Spatial {
   /// The buffers whose record slots stage a cull box beside the record
   /// (`set_instance_boxes`), kept apart from the group like the origins.
   instance_boxes: HashSet<u64>,
+  /// The nodes holding a screen floor (`set_screen_floor`): what
+  /// `screen_reach` walks, so its cost is their count. A freed node
+  /// leaves it.
+  screen_floors: HashSet<u32>,
   /// Per target, the clip volume its draw sinks are gated by, derived
   /// from its view (`set_view`; a target without one never culls).
   frustums: HashMap<u64, Frustum>,
@@ -1260,14 +1390,14 @@ impl Spatial {
       time_scale: None,
       rate: 1.0,
       sinks: Vec::new(),
-      bounds: None,
+      bound: None,
       leaf: None,
       cull_bounds: None,
       world_box: None,
       cull: true,
       collide: true,
       cull_margin: 0.0,
-      cull_px: 0.0,
+      screen_floor: 0.0,
       cull_group: Vec::new(),
       cull_owners: Vec::new(),
       shape: None,
@@ -1352,6 +1482,7 @@ impl Spatial {
     if let Some(leaf) = self.nodes[i as usize].leaf.take() {
       self.bvh.remove(leaf);
     }
+    self.screen_floors.remove(&i);
     for slot in std::mem::take(&mut self.nodes[i as usize].slots) {
       self.release_slot(&slot);
     }
@@ -1384,7 +1515,7 @@ impl Spatial {
         sort.dirty = true;
       }
     }
-    n.bounds = None;
+    n.bound = None;
     n.cull_bounds = None;
     n.world_box = None;
     n.cull_group.clear();
@@ -1621,22 +1752,42 @@ impl Spatial {
   /// node is in the index: its leaf follows the world matrix through the
   /// flush, and hidden nodes stay in (skipped at query time, so unhiding
   /// never queries a stale box).
+  /// One bound per node: this replaces a billboard set with
+  /// `set_billboard_bounds`, and None clears either.
   pub fn set_bounds(&mut self, id: NodeId, bounds: Option<Box3>) -> Result<(), String> {
     let i = self.resolve(id)?;
     if self.nodes[i as usize].shape.is_some() {
       return Err("the node's box comes from its shape".to_string());
     }
-    self.put_bounds(i, bounds);
+    self.put_bounds(i, bounds.map(Bound::Box));
     Ok(())
   }
 
-  fn put_bounds(&mut self, i: u32, bounds: Option<Box3>) {
-    if bounds.is_none() {
+  /// Bound the node as a billboard (None clears the node's bound, as
+  /// `set_bounds(id, None)` does). Refused on a shaped node, and for a
+  /// rect that is not four finite numbers with x0 <= x1 and y0 <= y1.
+  /// The node's box is derived from its world matrix at every flush that
+  /// moves it (`Bound::posed`), so it follows a scaled ancestor and the
+  /// core's own motion with no call; one bound per node, as `set_bounds`.
+  pub fn set_billboard_bounds(&mut self, id: NodeId, billboard: Option<Billboard>) -> Result<(), String> {
+    let i = self.resolve(id)?;
+    if self.nodes[i as usize].shape.is_some() {
+      return Err("the node's box comes from its shape".to_string());
+    }
+    if let Some(b) = &billboard {
+      b.check()?;
+    }
+    self.put_bounds(i, billboard.map(Bound::Billboard));
+    Ok(())
+  }
+
+  fn put_bounds(&mut self, i: u32, bound: Option<Bound>) {
+    if bound.is_none() {
       if let Some(leaf) = self.nodes[i as usize].leaf.take() {
         self.bvh.remove(leaf);
       }
     }
-    self.nodes[i as usize].bounds = bounds;
+    self.nodes[i as usize].bound = bound;
     self.enqueue(i);
   }
 
@@ -1895,8 +2046,8 @@ impl Spatial {
   }
 
   /// Make the node a residency region (None ends it): its world box (the
-  /// box culling carries, `set_cull_bounds` else `set_bounds`, so a boxless
-  /// node is refused) is wanted by a viewer while within `enter` of the
+  /// box culling carries, `set_cull_bounds` else the bound of `set_bounds`
+  /// or `set_billboard_bounds`, so a boxless node is refused) is wanted by a viewer while within `enter` of the
   /// viewer's view volume (every plane pushed out by `enter`, as a cull
   /// margin widens the test) and stays wanted until beyond `leave`
   /// (`leave >= enter`, the hysteresis that keeps a camera on a border from
@@ -1910,8 +2061,8 @@ impl Spatial {
   pub fn set_region(&mut self, id: NodeId, spec: Option<RegionSpec>) -> Result<(), String> {
     let i = self.resolve(id)?;
     let node = &mut self.nodes[i as usize];
-    if spec.is_some() && node.bounds.or(node.cull_bounds).is_none() {
-      return Err("a region needs a box (set_bounds or set_cull_bounds)".to_string());
+    if spec.is_some() && node.bound.is_none() && node.cull_bounds.is_none() {
+      return Err("a region needs a box (set_bounds, set_billboard_bounds or set_cull_bounds)".to_string());
     }
     let declared = self.residency.set_region(i, node, spec)?;
     if declared {
@@ -2336,6 +2487,10 @@ impl Spatial {
       }
       let shown = n.shown;
       let world = n.world;
+      let own = n.scale;
+      // Like the normal matrix: one clamp side however many sinks ask,
+      // and none when no sink does.
+      let mut side: Option<f32> = None;
       let every = n.queued_touch;
       let mut sinks = std::mem::take(&mut self.nodes[i as usize].sinks);
       if every {
@@ -2375,6 +2530,12 @@ impl Spatial {
             let model = relative(&world, self.origin_of(sink.target));
             if !out.write_params(sink.target, sink.draw, &model, if sink.normal { normal.as_ref() } else { None }) {
               return false;
+            }
+            if sink.side {
+              let side = *side.get_or_insert_with(|| clamp_side(&world, own) as f32);
+              if !out.write_param(sink.target, Some(sink.draw), DrawPlacement::CLAMP_SIDE, side) {
+                return false;
+              }
             }
           }
         }
@@ -2909,7 +3070,7 @@ impl Spatial {
       None => None,
     };
     self.nodes[i as usize].shape = shape;
-    self.put_bounds(i, bounds);
+    self.put_bounds(i, bounds.map(Bound::Box));
     Ok(())
   }
 
@@ -3456,11 +3617,12 @@ impl Spatial {
   }
 
   /// Whether the record slots on `buffer` stage a cull box beside the
-  /// record (`CellBox`): the node's local box (its cull box, else its
-  /// bounds; unbounded without either or with culling off) in the
-  /// buffer's record frame, grown by its cull margin, with its screen
-  /// reach (`set_cull_px`), and the empty box for a hidden or unbound
-  /// slot. The boxes publish whole with every write of the buffer: what a
+  /// record (`CellBox`): the node's box (its local cull box, else its
+  /// bound, a billboard's posed in the world; unbounded without either or
+  /// with culling off) in the
+  /// buffer's record frame, grown by its cull margin, with the screen
+  /// reach its floor gives the pose (`set_screen_floor`), and the empty
+  /// box for a hidden, unbound or collapsed slot. The boxes publish whole with every write of the buffer: what a
   /// draw list culling the population keyed on it culls by. Declared before the
   /// first bind it holds for the group that bind creates; a retarget
   /// carries it.
@@ -3503,21 +3665,29 @@ impl Spatial {
     self.instance_boxes.remove(&buffer);
   }
 
-  /// Screen pixels the node's drawing may reach beyond its box at any
-  /// zoom (a screen-size floor's reach from its center; 0 = none): carried
-  /// by its record slot's cull box (`set_instance_boxes`), which a cell
-  /// selection grows by it at each view's pixel scale. Restages a shown
-  /// slot's box at once.
-  pub fn set_cull_px(&mut self, id: NodeId, px: f64) -> Result<(), String> {
+  /// The floor of the node's screen-size clamp, view pixels (0 = off): a
+  /// vertex stage scales the node's drawn quad up about its pose position
+  /// until the smaller of its world axes covers `px` pixels. The core
+  /// derives from it, per staged pose, how far the drawing then reaches
+  /// (`floor_reach`): the screen reach its record slot's cull box carries
+  /// (`set_instance_boxes`, which a cell selection grows by it at each
+  /// view's pixel scale), and what `screen_reach` answers. Restages a
+  /// shown slot's box at once.
+  pub fn set_screen_floor(&mut self, id: NodeId, px: f64) -> Result<(), String> {
     if !(px.is_finite() && px >= 0.0) {
-      return Err(format!("cull px must be a finite non-negative number of pixels, got {px}"));
+      return Err(format!("a screen floor must be a finite non-negative number of pixels, got {px}"));
     }
     let i = self.resolve(id)?;
+    if px > 0.0 {
+      self.screen_floors.insert(i);
+    } else {
+      self.screen_floors.remove(&i);
+    }
     let n = &mut self.nodes[i as usize];
-    if n.cull_px == px {
+    if n.screen_floor == px {
       return Ok(());
     }
-    n.cull_px = px;
+    n.screen_floor = px;
     if !n.record_on {
       return Ok(());
     }
@@ -3527,6 +3697,83 @@ impl Spatial {
       self.stage_pose(i, &rec, Some(&m));
     }
     Ok(())
+  }
+
+  /// The largest screen reach (`set_screen_floor`) over the nodes under
+  /// `root` (itself included) that hold a floor and are shown, view
+  /// pixels: each from its world matrix as the tree stands now, pending
+  /// writes and this frame's native motion included (as `world`), taken
+  /// into its record's frame as `stage_pose` takes it, so the two answer
+  /// the same reach for one pose under any instance anchor. The radius a
+  /// picker searches around a point for a floored node drawn larger than
+  /// its box, divided by the view's pixels per world unit. 0 when none
+  /// reaches. A leaving node is invisible to every query and a collapsed
+  /// pose record draws nothing (`stage_pose`), so neither counts. The cost
+  /// is the count of floored nodes (each walks its ancestors, with no
+  /// allocation), not the size of the tree.
+  pub fn screen_reach(&self, root: NodeId) -> Result<f64, String> {
+    let r = self.resolve(root)?;
+    let mut best = 0.0f64;
+    for &i in &self.screen_floors {
+      let n = &self.nodes[i as usize];
+      let Some(bound) = n.bound.filter(|_| n.alive && !n.leaving) else {
+        continue;
+      };
+      let mut under = false;
+      let mut shown = true;
+      let mut cursor = Some(i);
+      while let Some(c) = cursor {
+        let cn = &self.nodes[c as usize];
+        shown &= cn.visible;
+        under |= c == r;
+        cursor = cn.parent;
+      }
+      if !(under && shown) {
+        continue;
+      }
+      let world = self.world_of(i);
+      let rec = n.records.get(n.record_level as usize).copied();
+      let to_record = |w: &Mat4| match rec {
+        Some(rec) => self.record_frame(rec.buffer, w),
+        None => *w,
+      };
+      let m = to_record(&world);
+      if rec.is_some_and(|r| r.projection == InstanceProjection::Pose2D) && math::plane_singular(&m) {
+        continue;
+      }
+      best = best.max(bound_reach(n.screen_floor, &bound, &world, &m, n.scale, to_record));
+    }
+    Ok(best)
+  }
+
+  /// The node's clamp side now (`clamp_side`: its own smaller side times
+  /// the most its frame stretches it), in the WORLD frame (a pose record
+  /// stages it in its record's frame: the same value under no anchor or a
+  /// translation-only origin), world units: what a screen-size
+  /// floor or ceiling measures it by, from its world matrix and its own
+  /// scale as the tree stands now, pending writes and this frame's native
+  /// motion included (as `world`). What a picker scales a clamped node's
+  /// box by, so it copies no formula.
+  pub fn clamp_side(&self, id: NodeId) -> Result<f64, String> {
+    let i = self.resolve(id)?;
+    Ok(clamp_side(&self.world_of(i), self.nodes[i as usize].scale))
+  }
+
+  /// `world` in the record frame of `buffer`, as `anchored` gives it but
+  /// with no per-flush cache, so a reader without `&mut` takes the same
+  /// frame: the anchor's inverse as of the last flush, else the origin
+  /// shift, else `world` itself.
+  fn record_frame(&self, buffer: u64, world: &Mat4) -> Mat4 {
+    let Some(group) = self.instances.get(&buffer) else {
+      return *world;
+    };
+    match group.anchor {
+      None => shifted(world, group.origin),
+      Some(anchor) => match self.resolve(anchor) {
+        Ok(a) => multiply(invert_affine(&self.nodes[a as usize].world), *world),
+        Err(_) => *world,
+      },
+    }
   }
 
   /// Stage node `i`'s record slot `rec`: its pose `m` in the buffer's
@@ -3540,13 +3787,19 @@ impl Spatial {
       }
       return;
     };
-    // A pose record with a zero axis draws nothing (a 2d sprite collapsed
-    // to a line): no box, so no view submits it.
+    // A pose record that covers no area draws nothing (a 2d sprite
+    // collapsed to a line by a zero axis of its own or of a group above
+    // it): no box, so no view submits it.
     let collapsed = match rec.projection {
       InstanceProjection::Pose2D => {
         let pose = pose2d(m);
-        self.stage_record(rec, &pose.map(|v| v as f32));
-        pose[3] == 0.0 || pose[4] == 0.0
+        let mut record = [0.0f32; POSE2D_FLOATS];
+        for (k, v) in pose.iter().enumerate() {
+          record[k] = *v as f32;
+        }
+        record[POSE2D_SHAPE_FLOATS] = clamp_side(m, self.nodes[i as usize].scale) as f32;
+        self.stage_record(rec, &record);
+        math::plane_singular(m)
       }
       InstanceProjection::Matrix => {
         self.stage_record(rec, &narrow(m));
@@ -3563,15 +3816,35 @@ impl Spatial {
       return;
     }
     let n = &self.nodes[i as usize];
-    let bounds = match n.cull_bounds.or(n.bounds) {
-      Some(local) if n.cull => {
-        let b = world_box(&local, m);
-        let g = n.cull_margin;
+    let (cull_bounds, bound, cull, margin, floor, world, own) =
+      (n.cull_bounds, n.bound, n.cull, n.cull_margin, n.screen_floor, n.world, n.scale);
+    // A local box rides the record-frame pose `m`; a billboard is posed in
+    // the world and its frame carried into the record frame (`anchored`:
+    // the anchor's inverse, or the origin shift), so the cell box holds
+    // under any anchor.
+    let posed = match (cull_bounds, bound) {
+      _ if !cull => None,
+      (Some(b), _) | (None, Some(Bound::Box(b))) => Some(world_box(&b, m)),
+      (None, Some(billboard)) => {
+        let (b, frame) = billboard.posed(&world);
+        Some(world_box(&b, &self.anchored(rec.buffer, &frame)))
+      }
+      (None, None) => None,
+    };
+    // The floor's reach is of what the node draws: its bound, posed as the
+    // arms above pose it (never the cull box).
+    let px = match bound {
+      Some(bound) => bound_reach(floor, &bound, &world, m, own, |w| self.anchored(rec.buffer, w)),
+      None => 0.0,
+    };
+    let bounds = match posed {
+      Some(b) => {
+        let g = margin;
         [b[0] - g, b[1] - g, b[2] - g, b[3] + g, b[4] + g, b[5] + g].map(|v| v as f32)
       }
-      _ => [-CULL_UNBOUNDED, -CULL_UNBOUNDED, -CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED],
+      None => [-CULL_UNBOUNDED, -CULL_UNBOUNDED, -CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED],
     };
-    let cell = CellBox { bounds, px: n.cull_px as f32 };
+    let cell = CellBox { bounds, px: px as f32 };
     if let Some(group) = self.instances.get_mut(&rec.buffer) {
       group.stage_box(rec.index as usize, cell);
     }
@@ -3676,19 +3949,19 @@ impl Spatial {
       let Some(bounds) = n.shape.and_then(|sid| self.shapes.dirty_bounds(sid)) else {
         continue;
       };
-      self.put_bounds(i, bounds);
+      self.put_bounds(i, bounds.map(Bound::Box));
     }
     self.shapes.clear_dirty();
   }
 
-  /// The leaf's tight world box from the local box carried through the
-  /// world matrix (the standard AABB-of-a-transformed-AABB construction).
+  /// The leaf's tight world box from the posed bound carried through its
+  /// frame (the standard AABB-of-a-transformed-AABB construction).
   fn refit_leaf(&mut self, i: u32) {
     let n = &self.nodes[i as usize];
-    let Some(b) = n.bounds else {
+    let Some(b) = n.bound else {
       return;
     };
-    let tight = world_box(&b, &n.world);
+    let tight = posed_world_box(&b, &n.world);
     match n.leaf {
       Some(leaf) => self.bvh.update(leaf, &tight),
       None => {
@@ -3704,12 +3977,21 @@ impl Spatial {
     self.bvh.depth()
   }
 
+  /// The node's world-axis box as of the last flush (tests only).
+  #[cfg(test)]
+  pub(crate) fn world_box_of(&self, id: NodeId) -> Result<Option<Box3>, String> {
+    Ok(self.nodes[self.resolve(id)? as usize].world_box)
+  }
+
   /// Every shown node with bounds the ray strikes, nearest first. A node
   /// with a shape is tested per triangle (hit carries `face`, `uv` when the
   /// shape has UVs, and the world-space geometric `normal`); without one
-  /// its local box's twelve triangles are (a `normal` from the face, no
+  /// its box's twelve triangles are (a `normal` from the face, no
   /// `face`/`uv`), so a ray from inside meets the far side - the surface
-  /// contract of `overlap`/`sweep`. The first ray reaching a large shape
+  /// contract of `overlap`/`sweep`. A node whose world matrix has no
+  /// inverse (`math::inverse_affine`: a scale of 0 on an axis, through
+  /// any turn) answers no ray; a billboard bound
+  /// does, its frame being a translation. The first ray reaching a large shape
   /// builds its triangle BVH (see pick.rs), so repeated rays against a
   /// merged scene stay log-cost. `direction` need not be normalized;
   /// distances are world units.
@@ -3729,8 +4011,11 @@ impl Spatial {
       };
       // The ray in the node's local frame: an affine map preserves the
       // ray parameter, so with the local direction left unnormalized t
-      // stays in world units.
-      let inv = invert_affine(&world);
+      // stays in world units. A frame with no inverse (a scale of 0 on an
+      // axis) is a miss.
+      let Some(inv) = inverse_affine(&world) else {
+        continue;
+      };
       let lo = transform_point(&inv, origin);
       let ld = transform_vector(&inv, d);
       let found = match shape {
@@ -3765,8 +4050,9 @@ impl Spatial {
   /// it, the depth along that direction). A node with a shape is tested
   /// per triangle in world space, so it holds under any transform - a
   /// SURFACE: a volume wholly inside a closed mesh with no triangle in
-  /// reach touches nothing, the trimesh contract everywhere. A node
-  /// without a shape is its local box as a SOLID: tested by the box's
+  /// reach touches nothing, the trimesh contract everywhere (and a shaped
+  /// node whose world matrix has no inverse touches nothing). A node
+  /// without a shape is its posed box as a SOLID: tested by the box's
   /// twelve triangles from outside, and from inside (the volume's center
   /// within the box, a sprite's column or a bounded group) by the
   /// shortest push that carries the volume clear of it (`Query::
@@ -3857,8 +4143,10 @@ impl Spatial {
     filter.root.map(|id| self.resolve(id)).transpose()
   }
 
-  /// What the queries test a node by: its local box, world matrix and
-  /// (resolvable) shape; None for a node the queries skip - not shown,
+  /// What the queries test a node by: its posed bound (the box and the
+  /// frame that carries it, `Bound::posed`: the local box and the world
+  /// matrix, or a billboard's world-axis box and the translation to its
+  /// position) and (resolvable) shape; None for a node the queries skip - not shown,
   /// leaving (a node animating out is a ghost: painted and nothing else),
   /// no bounds, outside the filter, or (for a `volume` query: overlap,
   /// sweep, the mover) a box with `collide` off, which rays alone test.
@@ -3873,7 +4161,7 @@ impl Spatial {
     if !n.alive || !n.shown || n.leaving || (volume && !n.collide) {
       return None;
     }
-    let bounds = n.bounds?;
+    let bound = n.bound?;
     if filter.layers.is_some_and(|mask| n.layers & mask == 0) {
       return None;
     }
@@ -3889,7 +4177,8 @@ impl Spatial {
     // A shape id that no longer resolves (destroyed), or one naming no
     // triangles, falls back to the box, like a node that never had one.
     let shape = n.shape.filter(|&sid| self.shapes.has_triangles(sid));
-    Some((bounds, n.world, shape))
+    let (bounds, frame) = bound.posed(&n.world);
+    Some((bounds, frame, shape))
   }
 
   /// Whether `i` is `root` or lies under it (the tree is shallow: a walk
@@ -4488,6 +4777,11 @@ impl Spatial {
   /// share one sort key: a bind keys every sink of the node with its
   /// order, and `set_sink_order` changes them all.
   pub fn bind_sink(&mut self, id: NodeId, sink: DrawSink) -> Result<(), String> {
+    // The side is written with the matrix: an entry the core writes no
+    // matrix to would keep its seed side (0, no clamp) for good.
+    if sink.side && !sink.params {
+      return Err("a sink that takes uClampSide (side) needs uModel (params)".to_string());
+    }
     let i = self.resolve(id)?;
     self.bind_seq += 1;
     let seq = self.bind_seq;
@@ -4591,31 +4885,47 @@ impl Spatial {
   /// flag, so the next flush still sees it. O(depth) when something above
   /// is dirty, a copy otherwise.
   pub fn world(&self, id: NodeId) -> Result<Mat4, String> {
-    let i = self.resolve(id)?;
-    let mut chain = Vec::new();
-    let mut cursor = Some(i);
+    Ok(self.world_of(self.resolve(id)?))
+  }
+
+  /// `world` for a live node index: its stored world when nothing on its
+  /// chain is pending, else the chain recomposed from the highest pending
+  /// node down, in the flush's order (so the same values). The chain is
+  /// kept on the stack up to `WORLD_CHAIN_INLINE` deep, which no allocation
+  /// costs; a deeper chain continues on the heap.
+  fn world_of(&self, i: u32) -> Mat4 {
+    let mut inline = [0u32; WORLD_CHAIN_INLINE];
+    let mut deep: Vec<u32> = Vec::new();
+    let mut len = 0usize;
     let mut top_dirty = None;
+    let mut cursor = Some(i);
     while let Some(c) = cursor {
       let n = &self.nodes[c as usize];
       if n.queued || n.local_dirty {
-        top_dirty = Some(chain.len());
+        top_dirty = Some(len);
       }
-      chain.push(c);
+      if len < WORLD_CHAIN_INLINE {
+        inline[len] = c;
+      } else {
+        deep.push(c);
+      }
+      len += 1;
       cursor = n.parent;
     }
     let Some(top) = top_dirty else {
-      return Ok(self.nodes[i as usize].world);
+      return self.nodes[i as usize].world;
     };
-    let mut world = match self.nodes[chain[top] as usize].parent {
+    let at = |k: usize| if k < WORLD_CHAIN_INLINE { inline[k] } else { deep[k - WORLD_CHAIN_INLINE] };
+    let mut world = match self.nodes[at(top) as usize].parent {
       Some(p) => self.nodes[p as usize].world,
       None => IDENTITY,
     };
-    for &c in chain[..=top].iter().rev() {
-      let n = &self.nodes[c as usize];
+    for k in (0..=top).rev() {
+      let n = &self.nodes[at(k) as usize];
       let local = if n.local_dirty { compose(n.position, n.rotation, n.scale) } else { n.local };
       world = multiply(world, local);
     }
-    Ok(world)
+    world
   }
 
   /// Recompute every queued subtree and hand the sink writes to `out`. A
@@ -4777,9 +5087,13 @@ impl Spatial {
       n.lod_check = true;
       self.lod_moved.push(i);
     }
-    let refit = n.bounds.is_some() && (changed || n.leaf.is_none());
+    let refit = n.bound.is_some() && (changed || n.leaf.is_none());
     if changed || n.world_box.is_none() {
-      n.world_box = n.cull_bounds.or(n.bounds).map(|b| world_box(&b, &n.world));
+      n.world_box = match (n.cull_bounds, n.bound) {
+        (Some(b), _) => Some(world_box(&b, &n.world)),
+        (None, Some(b)) => Some(posed_world_box(&b, &n.world)),
+        (None, None) => None,
+      };
     }
 
     if changed {
@@ -4854,6 +5168,10 @@ impl Spatial {
     }
     // The inverse-transpose is one matrix however many sinks ask for it.
     let mut normal: Option<Mat4f> = None;
+    // The clamp side likewise: computed once, and only for a sink that
+    // takes it.
+    let own = self.nodes[i as usize].scale;
+    let mut side: Option<f32> = None;
     // Entries that are on AND staying on get their fresh matrix here; the
     // switch itself (visibility and the frustum) is the cull pass's, after
     // the walk, so a group's boxes are all current when it is decided. An
@@ -4884,7 +5202,10 @@ impl Spatial {
         }
         sinks[k].fresh = false;
         let model = relative(&world, origin);
-        if !out.write_params(b.sink.target, b.sink.draw, &model, if b.sink.normal { normal.as_ref() } else { None }) {
+        let side = if b.sink.side { Some(*side.get_or_insert_with(|| clamp_side(&world, own) as f32)) } else { None };
+        if !out.write_params(b.sink.target, b.sink.draw, &model, if b.sink.normal { normal.as_ref() } else { None })
+          || side.is_some_and(|v| !out.write_param(b.sink.target, Some(b.sink.draw), DrawPlacement::CLAMP_SIDE, v))
+        {
           sinks.remove(k);
           continue;
         }

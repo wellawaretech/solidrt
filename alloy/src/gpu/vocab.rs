@@ -1089,6 +1089,9 @@ impl DrawPlacement {
   pub const MODEL: &'static str = "uModel";
   pub const NORMAL: &'static str = "uNormal";
   pub const FADE: &'static str = "uLodFade";
+  /// The node's clamp side (`spatial::clamp_side`), a scalar the core
+  /// writes beside `uModel` for an entry bound with `side`.
+  pub const CLAMP_SIDE: &'static str = "uClampSide";
 }
 
 /// The registry ids of one draw entry's buffers: one per declared layout

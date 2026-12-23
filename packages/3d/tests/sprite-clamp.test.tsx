@@ -5,13 +5,14 @@
 // `scene.pick` tests the drawn quad (hits and misses move with the
 // clamp, the hit carries the ray distance and a facing normal), a
 // fixed-y sprite picks the same way, a floored sprite turns its frustum
-// culling off, and the pair is validated. GPU state throughout, so this
+// culling off, the floor answers the zoom (a parent's squash never grows
+// the quad), and the pair is validated. GPU state throughout, so this
 // is an app test; pixels are read after a frame, picks flush on their own.
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import { readTexture } from "@solidrt/core/gpu"
-import { add, createScene, createSprite, setCulling, setMaterial, setTransform, sprite } from "../src/index.ts"
+import { add, createGroup, createScene, createSprite, setCulling, setMaterial, setTransform, sprite } from "../src/index.ts"
 import type { Material, SceneHandle, Vec3 } from "../src/index.ts"
 
 const SIZE = 128
@@ -163,4 +164,41 @@ test("the clamp pair is validated", async app => {
   expect(() => sprite({ minScreenPx: PX, maxScreenPx: PX / 2 })).toThrow()
   expect(() => sprite({ minScreenPx: -1 })).toThrow()
   expect(() => sprite({ maxScreenPx: Number.NaN })).toThrow()
+})
+
+/** The lit span of the column through the target's center, in pixels. */
+function paintedHeight(scene: SceneHandle): number {
+  let { width, data } = readTexture(scene.texture)
+  let column = SIZE / 2
+  let lit = 0
+  for (let y = 0; y < SIZE; y++) if (data[(y * width + column) * 4]! > LIT) lit++
+  return lit
+}
+
+// The camera distance at which one world unit covers half a pixel (the
+// view spans 2 x distance units over SIZE pixels under the 90 degree fov).
+const HALF_PX_DEPTH = SIZE
+
+test("a floor answers the zoom, not a parent's squash: a unit sprite under [4, 1, 1] is held by its larger stretch", async app => {
+  let scene!: SceneHandle
+  let mesh!: ReturnType<typeof createSprite>
+  await app.mount(() => {
+    scene = createScene(SIZE, SIZE, { clearColor: [0.07, 0.07, 0.1, 1], label: "sprite-clamp-stretch" })
+    scene.setCamera({ fov: FOV, position: [0, 0, HALF_PX_DEPTH], target: [0, 0, 0], far: 4 * HALF_PX_DEPTH })
+    let parent = createGroup()
+    setTransform(parent, { scale: [4, 1, 1] })
+    add(scene.root, parent)
+    mesh = createSprite(sprite({ color: [1, 1, 1], transparent: false, minScreenPx: PX }))
+    add(parent, mesh)
+    return <texture src={scene.texture} width={SIZE} height={SIZE} />
+  })
+  await app.frame()
+  // The clamp side is the own smaller side 1 times the stretch 4: 2 px,
+  // lifted to 16, so the 4 x 1 quad draws 16 x 4 (it drew 64 x 16 when
+  // the clamp measured the smaller drawn side).
+  expectWidth(paintedWidth(scene), PX)
+  expectWidth(paintedHeight(scene), PX / 4)
+  let mid = SIZE / 2
+  expect(scene.pick(mid + 6, mid).map(h => h.mesh)).toEqual([mesh])
+  expect(scene.pick(mid, mid + 4)).toEqual([])
 })

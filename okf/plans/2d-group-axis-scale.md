@@ -168,6 +168,45 @@ decision 9.
     miss). Rejected refusing a zero scale: a scale transition through a
     mirror passes it.
 
+16. (Maintainer, 2026-12-23, after review round 1: option A; the
+    mechanism decided by the coordinator on the round-2 review's
+    evidence.) The screen floor answers the frame's ZOOM, taken as its
+    largest stretch, not a squash. The clamp measures the CLAMP SIDE `M`
+    (world units) = the node's own smaller side, `min(|own.x|,
+    |own.y|)` with `own` its local scale (a sprite's w/h, in flight too),
+    times `stretch`, the largest singular value of its world x and y
+    columns with the own scale divided out (`alloy::spatial::clamp_side`).
+    A uniform zoom-out holds a sprite at its floor as before; a per-axis
+    frame counts as zoom on its larger axis, so under a squash or a flip
+    the sprite thins to a line and reopens and is never grown, and under
+    a stretch `[4, 1]` its thin side can sit below the floor (a 10 x 10
+    sprite under `[4, 1]` at zoom 0.05 with a floor of 8 draws 8 x 2 px
+    where it drew 32 x 8). A sprite's own size going to 0 still grows it.
+    The ceiling uses the same side. Mechanism: the core stages `M` per
+    pose; the pose record is 7 floats `[x, y, angle, sx, sy, skew, side]`
+    with the last two one `float32x2` attribute `iSkewSide` (12 and 14 of
+    16 declared, unchanged); the pose source gives `spriteClampSide(size)`
+    (the staged side on node layers, `min(|size|)` on record and tile
+    layers), which the stock stage and every composed stage pass to
+    core's `screenSizeScale(side, ...)`, its one form in GLSL and in JS
+    (`screenSizeScale(side, pxPerUnit, minPx, maxPx)`; the `vec2 size`
+    and `w, h` forms went in review round 3: one way to say it); the reach is `floor / M` times the far corner, in staging and
+    in `screenReach`; the pick reads the side through one new core call,
+    `spatial.clampSide(node)`, so JS copies no formula. 3d takes the same
+    rule in this item (`minScreenPx` means one thing): the core writes
+    `M` into a billboard entry's `uClampSide` with `uModel` (`bindDraw`'s
+    `side`), and `spriteQuadHit` reads `spatial.clampSide`; visible
+    change: a 1 x 1 sprite under a parent `[4, 1, 1]`, floor 16, at 0.5
+    px per unit draws 16 x 4 px where it drew 64 x 16. Rejected: a
+    measure from the pose alone (impossible: a 20 x 10 sprite under `[0.1,
+    1]` and a 2 x 10 one under `[1, 1]` stage the same record); the own
+    size written from JS into the sprite record (stale during a native
+    size transition, and unseen by the core's reach); the two ancestor
+    axis scales staged (8 floats, and turn-dependent); the literal larger
+    of the two axis scales (it depends on a child's turn by up to
+    sqrt(2), so a floored sprite spinning under a squashed group would
+    pulse).
+
 ## Decisions that need the maintainer
 
 The plan goes ahead with each recommendation.
@@ -250,6 +289,11 @@ write). `addGroup`, `setGroup` and `<Group>` run
 "a group's scale never is" comment.
 
 ### Pose record (`alloy`, placement question 3: the scene)
+
+(Superseded in part by decision 16: the record is 7 floats, the skew
+shares the `float32x2` attribute `iSkewSide` with the clamp side, and the
+pose source also gives `spriteClampSide`. The text below is the round-0
+design the shear part still follows.)
 
 - `InstanceProjection::Pose2D` becomes six floats
   `[x, y, angle, sx, sy, skew]`. `angle` and the sign rule of `sy` do not
@@ -424,14 +468,29 @@ sol check`):
     view's edge where the old reach culled it; the same for a floored
     sprite with an off-center anchor (`anchorX: 0, anchorY: 1`), whose
     reach is from the anchor to its far corner;
-  - a group with `scale: [0, 1]`: nothing draws, `layer.pick` with and
-    without a floor answers nothing, `overlap` answers nothing, and
-    nothing throws;
+  - a group with `scale: [0, 1]`, unturned, turned, and under a turned
+    group: nothing draws, `layer.pick` with and without a floor and
+    `raycast` answer nothing, `pickRect`, `overlap` and `moveAndSlide`
+    meet each sprite as a flat wall on the collapsed line and nothing
+    off it, a tiny honest scale (1e-6) still picks, and nothing throws
+    (corrected in review round 1: the core's one rule misses a node
+    only where a query needs its inverse);
   - collision: `overlap` and `moveAndSlide` against a sprite under a
     mirrored group push out along the mirrored normal;
   - `keepWorld` out of a mirrored group keeps the world matrix; out of
     a sheared frame keeps position, x turn and axis lengths;
   - validation: `scale: [1]`, `NaN` and a string throw.
+- Decision 16 (review round 2): the round-2 review's table as tests in
+  `group-scale.test.tsx` (each row's drawn size and reach), the flip
+  `[1, 1]` to `[-1, 1]` sampled through the middle (never taller than at
+  rest, nothing at 0, reopens), a floored sprite turning under a
+  squashed group (its size does not pulse), a native transition of the
+  sprite's own size (the side follows every frame), the pick at the same
+  poses, the edge-culling and transition-reach tests rewritten to the
+  rule; in 3d (`sprite-clamp.test.tsx`) a 1 x 1 sprite under `[4, 1, 1]`;
+  in Rust `clamp_side` (uniform, per-axis, turned under per-axis,
+  sheared, mirrored, a zero own axis, a 3d column) and the draw sink's
+  `uClampSide` write.
 - `native-motion.test.tsx`: a group scale transition `from: [-1, 1]` to
   `[1, 1]` runs with no JS between frames (the clock stepped), passes
   through the collapsed pose, and fires `onTransitionEnd` with
@@ -500,3 +559,37 @@ report.
 7. Docs: AGENTS.md, `agents/motion.md`, `agents/materials.md`, `docs/`.
 8. Release measurements on the desktop; device runs when the devices
    are free.
+
+## Findings
+
+Found while implementing (2026-12-23), true of the code whatever the plan.
+
+- A pose record "collapsed" was a zero axis length (`sx == 0 || sy ==
+  0` in `stage_pose`). A turned child under a group of scale `[0, 1]`
+  keeps both axis lengths and has a zero 2x2 determinant, so it staged a
+  cull box and drew a zero-area quad. The rule is now the 2x2
+  determinant (`plane_det` in `alloy/src/spatial/mod.rs`), which covers
+  both.
+- The singular-matrix rule of 3d-billboard-bound-in-core makes a node
+  with no inverse a miss only where a query carries its input into the
+  node's frame (rays, the solid contact, a shaped node). A box's faces
+  still answer the overlap, sweep and mover surface tests as triangles,
+  exact for a flat box. So a 2d sprite under a group of scale `[0, 1]`
+  is a flat wall in the index: `pick` and `raycast` miss it, and an
+  `overlap` whose volume crosses the collapsed line touches it. The
+  plan's test line "`overlap` answers nothing" holds for a volume off
+  that line; `group-scale.test.tsx` asserts that, and says why.
+- (Review round 1.) "Covers no area" was an exact `== 0` on a
+  determinant made of float products, at three sites (`inverse_affine`,
+  `stage_pose`'s collapse, `pointInPlacedBox`). Under a turned frame
+  above a scale of 0 the determinant is float noise (about 1e-16 of the
+  product of the axis lengths), so the sprite drew nothing yet answered
+  `pick`. The rule is now relative: `math::SINGULAR_RATIO` (1e-10) of the
+  product of the axis lengths, the same value in `@solidrt/2d`'s
+  `planeSingular`; measured margin: noise at most 1.1e-16, a scale of
+  1e-6 at least 2e-6.
+- (Decision 16's mechanism.) The clamp's measure needs the sprite's own
+  width and height beside the pose, which no stage had: the pose record
+  carried only the products (own size times the frames' scale), and 3d's
+  billboard stage read the same product from `uModel`. Built as decision
+  16 says: the core, which knows the node's local scale, stages the side.

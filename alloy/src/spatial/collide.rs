@@ -9,7 +9,7 @@
 // axis test with the box's interval moving in time. No iteration, no
 // tolerance to tune.
 
-use super::math::{invert_affine, normal_matrix, rotate_vector, transform_point, transform_vector};
+use super::math::{inverse_affine, normal_matrix, rotate_vector, transform_point, transform_vector};
 use super::pick::{cross, dot};
 use super::{Box3, Mat4, NodeId};
 
@@ -112,7 +112,9 @@ impl Query {
   /// shortest push that carries the whole volume clear, as (the point on
   /// the box's boundary the push aims at, the unit push direction, the
   /// depth). None for a center outside, where the box's faces answer as
-  /// triangles (overlap_triangle), the exact test for any affine box.
+  /// triangles (overlap_triangle), the exact test for any affine box, and
+  /// None for a `world` with no inverse (a collapsed axis: no inside to
+  /// push out of; its faces still answer as triangles).
   /// The candidate pushes are the six faces' outward normals (the
   /// inverse-transpose carries them, so a sheared face keeps its true
   /// normal) and, for a box volume, its own three axes: the separating
@@ -120,7 +122,7 @@ impl Query {
   /// shortest push while one box's center lies inside the other.
   pub fn solid_box_contact(&self, bounds: &Box3, world: &Mat4) -> Option<Contact> {
     let center = self.center();
-    let local = transform_point(&invert_affine(world), center);
+    let local = transform_point(&inverse_affine(world)?, center);
     for k in 0..3 {
       if !(bounds[k] <= local[k] && local[k] <= bounds[k + 3]) {
         return None;

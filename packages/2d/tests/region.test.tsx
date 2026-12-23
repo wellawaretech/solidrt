@@ -203,11 +203,13 @@ test("keepWorld composes the pose through a rotated, scaled group; the default k
   setParent(inner, null, { keepWorld: true })
   expect(worldPosition(inner)![0]).toBeCloseTo(groupBefore[0], DIGITS)
   expect(worldPosition(inner)![1]).toBeCloseTo(groupBefore[1], DIGITS)
-  expect(inner._scale).toBeCloseTo(2, DIGITS)
+  expect(inner._scaleX).toBeCloseTo(2, DIGITS)
+  expect(inner._scaleY).toBeCloseTo(2, DIGITS)
   expect(inner._rot).toBeCloseTo(0.4, DIGITS)
   setParent(inner, frame)
   expect(worldPosition(inner)![0]).not.toBeCloseTo(groupBefore[0], DIGITS)
-  expect(inner._scale).toBeCloseTo(2, DIGITS)
+  expect(inner._scaleX).toBeCloseTo(2, DIGITS)
+  expect(inner._scaleY).toBeCloseTo(2, DIGITS)
 })
 
 test("a leave aborts a load in flight, and a failed load is fail-soft: the next enter retries", async app => {

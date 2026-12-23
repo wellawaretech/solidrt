@@ -36,7 +36,7 @@ the screen). No per-frame JS however many sprites. `transparent`
 defaults to TRUE here (cutouts; Three's SpriteMaterial default), cull is
 off. Draw with `createSprite(material)` / `<Sprite>`: a Mesh over a
 shared unit plane, no geometry argument, `scale` = world size, rotation
-ignored. `anchorX`/`anchorY` (any finite number; null or none is 0.5,
+ignored. `anchorX`/`anchorY` (any number finite as a 32-bit float; null or none is 0.5,
 0.5, as in core and 2d) name the point of the
 quad that sits on the mesh's position, as fractions of the quad from the
 picture's left and TOP edge - the unit of @solidrt/2d's sprite anchor and
@@ -45,38 +45,54 @@ position (Three's `Sprite.center` counts y from the bottom; this one
 does not). The per-entry `uAnchor`; a per-mesh `params: { uAnchor: [x,
 y] }` overrides it, as `uScreenPx` is overridden, and is checked the
 same way: two finite numbers, else setMeshParams throws. The scene index holds
-a sprite as a box with no facing: the box that holds, at any facing, the
-sphere about its position through the quad's farthest corner from the
-anchor (radius `hypot(mx * w, my * h)`, `mx = max(|anchorX|, |1 -
-anchorX|)`, `my` likewise, w and h the x and y scale). It follows the
-sprite's own scale as last written with `setTransform`: it holds the
-quad under any rotation and any uniform scale above the sprite. Three
-cases leave a part of the quad outside it, where frustum culling can
-hide that part and a `pick` ray through it misses: a non-uniformly
-scaled ancestor; a scale the core animates (a transition, a clip, a
-spring) between two aspects, which the box does not follow in flight;
-and a z scale of 0, which makes the box flat while the quad still
-draws. A bound the spatial core keeps removes all three
-(okf/plans/3d-billboard-bound-in-core.md). The camera-free `raycast`, the volume
-queries, collisions and frustum culling see that box - so frustum
-culling keeps a sprite whose quad is in view while its position is not,
-and a sprite collides larger than it draws. `pick` tests every sprite
-against the quad it draws (the camera gives the facing), so its hits
-carry the quad's normal facing the ray and no face/uv; a `createSprite`
-mesh with another material turns no quad, keeps its box hit, and takes
-no floor from a `uScreenPx` in its params (interaction.md). `shape: "radial"` is a
+a sprite as a box in world axes that does not turn with the node: the
+spatial core derives it from the sprite's world matrix at every flush
+that moves it (`flux:spatial`'s `setBillboardBounds`), with w and h the
+lengths of the world x and y columns (the size the vertex stage draws,
+any ancestor's scale included) and `mx = max(|anchorX|, |1 - anchorX|)`,
+`my` likewise. For `billboard: "full"` it is the cube about the position
+of half extent `hypot(mx * w, my * h)`, through the quad's farthest
+corner at any facing; for `"fixed-y"` the upright column the quad sweeps
+as it yaws: `mx * w` about the position on x and z, and the quad's own
+height range widened down or up to the position's height (a ceiling
+shrinks the quad toward it). It follows a non-uniformly scaled
+ancestor and a scale the core animates (a transition, a clip, a spring)
+with no JS call, and holds for a scale of 0 on any axis. The
+camera-free `raycast`, the volume queries, collisions and frustum
+culling see that box - so frustum culling keeps a sprite whose quad is
+in view while its position is not, a full sprite collides larger than
+it draws, and a fixed-y one (a tree, a standing character) collides as
+its upright column. `pick` tests every sprite against the quad it draws
+(the camera gives the facing), so its hits carry the quad's normal
+facing the ray and no face/uv; a `createSprite` mesh with another
+material turns no quad: it draws the unit plane in its node's plane and
+picks, collides and culls by that plane's triangles like any mesh (its
+hits carry `face` and `uv`), and takes no floor from a `uScreenPx` in
+its params (interaction.md). `shape: "radial"` is a
 procedural falloff over the quad's inscribed disc, `(1 - 2|uv -
 0.5|)^falloff` (default 1; 2 a soft puff) multiplying color and alpha,
 so a glow, flare or puff needs no texture; it composes with a `map`
 and with `blend: "add"`. `minScreenPx`/`maxScreenPx` clamp the quad's
-smaller axis on SCREEN (pixels; 0 = off), scaled uniformly about its
+clamp side on SCREEN (pixels; 0 = off), scaled uniformly about its
 anchor in the vertex stage by the pixels one world unit covers at the
 quad's depth (depth alone, from the shared uniforms, so perspective
 and orthographic alike): a floor is the marker that stays findable at
 distance, a ceiling the label that must not balloon, equal bounds a
 constant screen size (Three's `sizeAttenuation: false`, `scale` then
-the aspect alone). The clamp is core's `screenSizeScale`, shared with
-@solidrt/2d's sprites; the per-entry `uScreenPx`, so a per-mesh
+the aspect alone). The clamp side is the mesh's own smaller scale (x
+or y) times the most its parents stretch it (the core writes it into
+`uClampSide` with `uModel`; `spatial.clampSide` reads it): the floor
+answers the zoom, not a squash. Under uniform parents that is the
+smaller drawn side, as before; a parent that scales per axis counts as
+zoom on its larger axis, so a squash never grows a floored sprite and
+a stretch can leave its thin side below the floor (a 1 x 1 sprite under
+a parent of scale `[4, 1, 1]`, floor 16, at 0.5 px per unit draws 16 x
+4 px; it drew 64 x 16 before this rule). The mesh's own scale going
+to 0 under a floor still grows the quad, as before. A custom stage that clamps
+declares `uniform float uClampSide` and passes it to
+`screenSizeScale` (which takes the side): the side the pick uses too.
+The clamp is core's `screenSizeScale`, the
+same rule as @solidrt/2d's sprites; the per-entry `uScreenPx`, so a per-mesh
 `params` can override it. `scene.pick`/`view.pick` test the drawn
 quad (Picking in interaction.md), and a floored sprite's mesh turns its frustum culling
 off (one way; `setCulling` turns it back on). `examples/sprites.tsx`.

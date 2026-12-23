@@ -301,6 +301,11 @@ Shaped, not started.
   copies the whole lit vertex stage to add vLocalPos/vLocalNormal, which
   drifts from every later litVertex change; a localVaryings option on the lit
   sources and the stock materials.
+- **[Removing many meshes from a 3d scene at once is slow enough to be interrupted](backlog/3d-mesh-removal-cost.md)** [2026-12-23]
+  Destroying a group of 10,000 meshes in one call was interrupted on a debug
+  client; the scene's detach does a linear splice of its mesh list per mesh
+  and tears down each mesh's view and scene draw entries one by one, and which
+  of these costs the time is not measured yet.
 - **[Model loader follow-ups](backlog/3d-model-loader.md)** [2026-08-26]
   The glTF subset loader (roadmap item 7, shipped 2026-08-26 as
   parseGltf/createModel at runtime plus the sol tool 3d/model bake; v3

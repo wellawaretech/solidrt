@@ -482,7 +482,8 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
         let at = i * stride
         let w = r[at + 2]!
         let h = r[at + 3]!
-        let scale = screenSizeScale(w, h, zoom, r[at + MIN_PX_FIELD_OFFSET]!, r[at + MAX_PX_FIELD_OFFSET]!)
+        // A record has no frame: its clamp side is its smaller side.
+        let scale = screenSizeScale(Math.min(Math.abs(w), Math.abs(h)), zoom, r[at + MIN_PX_FIELD_OFFSET]!, r[at + MAX_PX_FIELD_OFFSET]!)
         if (pointInSprite(x, y, r[at]!, r[at + 1]!, w * scale, h * scale, r[at + 8]!)) {
           hits.push(i)
         }

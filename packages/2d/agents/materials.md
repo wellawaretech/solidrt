@@ -64,11 +64,12 @@ order, so nothing sorts.
   { style })` on a tile layer. A recycled slot (and a records layer's
   shifted one) starts blank again. ATTRIBUTE BUDGET: each declared
   attribute takes one of the 16 vertex attribute slots GLES 3.0
-  guarantees, beside the layer's own: a node layer uses 11 (the corner,
-  3 pose, 7 sprite attributes with the box `iBox`), a hull node layer
-  13, a record or tile layer 9, a hull record layer 11. So a material
-  meant for every layer kind declares at most 3 attributes in all its
-  `instanceBuffers`; pack more values into the components of fewer
+  guarantees, beside the layer's own: a node layer uses 12 (the corner,
+  4 pose attributes with the skew and clamp side `iSkewSide`, 7 sprite
+  attributes with the
+  box `iBox`), a hull node layer 14, a record or tile layer 9, a hull
+  record layer 11. So a material meant for every layer kind declares at
+  most 2 attributes in all its `instanceBuffers`; pack more values into the components of fewer
   attributes (a `float32x4` holds four).
 - LAYER PARAMS: `layer.setParams({ uFlash: 0.5 })` writes a prelude's
   uniforms to every view (and every resident chunk of a tile layer,
@@ -99,7 +100,17 @@ order, so nothing sorts.
   layers bind one record buffer, the node layer a pose and a sprite
   buffer, with the same attribute NAMES on both (iPos, iRot, iScale,
   iUv, iTint, iScreenPx, iAtlas, iOutline), so one vertex stage
-  serves every layer kind. A vertex stage must declare and use
+  serves every layer kind. The node layer's pose record also carries
+  the skew (the shear a per-axis group scale gives a turned sprite) and
+  the clamp side, one attribute `iSkewSide`, which the layer's
+  prepended pose source reads, never a stage: `spriteAxes(rot, axisX,
+  axisY)` gives the world directions the corner runs along (sheared on
+  a node layer, at a right angle on the record and tile layers), and
+  `SPRITE_VERTEX_BODY` places along them; `spriteClampSide(iScale)`
+  gives the side the screen-size clamp measures (the core's staged side
+  on a node layer, the smaller of the size on the record and tile
+  layers), what a stage hands `screenSizeScale(side, uCamera.z,
+  iScreenPx)`. A vertex stage must declare and use
   `uCamera`, `uCameraRot` and `uViewport` (checked at creation), an
   instance attribute may not reuse a layer name
   (`LAYER_ATTRIBUTE_NAMES`), a texture may not take an atlas sampler's
@@ -129,6 +140,19 @@ order, so nothing sorts.
   (SPRITE_VERTEX_BODY reads it): on a quad layer it is the quad's
   corner, on a hull layer (an atlas with `mesh: "hull"`) the frame's
   mesh point pushed out and mirrored, so one stage serves both.
+- A stage that maps its corner to the world by hand, instead of
+  ending in `SPRITE_VERTEX_BODY`, calls `spriteAxes(rot, axisX,
+  axisY)` and places `center + corner.x * axisX + corner.y * axisY`; a
+  stage that turns the corner by `rot` with its own `cos`/`sin` draws a
+  sprite under a per-axis group scale as a rectangle, while picking and
+  the queries use the sheared parallelogram. `SPRITE_VERTEX_BODY`
+  declares the locals `axisX` and `axisY`, so a stage composing it
+  declares neither.
+- A stage that clamps computes `float clampScale =
+  screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);`, as
+  the stock one does: core's `screenSizeScale` takes the side, and
+  `spriteClampSide` is the side the pick and the culling use (the
+  core's staged one on a node layer).
 - Every vertex stage places its corner through `spritePlace` (a stage
   without a call to it throws at `shaderMaterialClass`): it puts the
   unit-quad point where the sprite's anchor, its frame's trim and its

@@ -5,7 +5,8 @@
 // frame's; a sprite added with `from` starts its enter after the frame's
 // callbacks, so the late pass and the paint see from, never its added
 // pose; and a settle handler runs in the frame's turn ahead of its
-// onFrame callbacks. The same contract one dimension up is
+// onFrame callbacks; a group's per-axis scale transition runs native
+// through a mirror and its collapsed pose. The same contract one dimension up is
 // packages/3d/tests/native-motion.test.tsx. GPU state, so this is an app
 // test, and frames are stepped so each read is at a known app time.
 
@@ -13,7 +14,9 @@ import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import type { TextureId } from "@solidrt/core/gpu"
 import { onBeforeRender, onFrame } from "@solidrt/core"
-import { addSprite, createAtlas, createSpriteLayer, setSprite, setTransition, worldPosition } from "../src/index.ts"
+import * as spatial from "flux:spatial"
+import { addGroup, addSprite, createAtlas, createSpriteLayer, setGroup, setSprite, setTransition, worldPosition } from "../src/index.ts"
+import type { TransitionEndEvent } from "../src/index.ts"
 import type { Sprite, SpriteLayer } from "../src/layer.ts"
 
 const SIZE = 64
@@ -125,4 +128,35 @@ test("a settle handler runs in the frame's turn, ahead of its onFrame callbacks"
   // handler run after the previous frame's callbacks would be a frame of
   // progress behind them.
   expect(atFrame).toBe(atSettle)
+})
+
+test("a group's scale transition from [-1, 1] to [1, 1] runs native, through the collapsed pose, and settles on scale", async app => {
+  let { layer } = await mounted(app, world)
+  await app.frame()
+  const WIDTH = 20
+  let group = addGroup(layer, { x: 32, y: 32, scale: [-1, 1] })
+  let sprite = addSprite(layer, { x: 10, y: 0, w: WIDTH, h: 10, parent: group })
+  let ends: TransitionEndEvent["component"][] = []
+  group.onTransitionEnd = e => ends.push(e.component)
+  setTransition(group, { scale: { duration: DURATION, curve: "linear" } })
+  await app.frame()
+  setGroup(group, { scale: [1, 1] })
+  let since = app.time
+  let m = new Float64Array(16)
+  let seen: [tick: number, x: number][] = []
+  let stop = onFrame(tick => {
+    spatial.worldMatrix(sprite.node!, m)
+    seen.push([tick, m[0]!])
+  })
+  await app.advance(DURATION / 2 + DURATION / 4)
+  stop()
+  // No JS wrote between frames: the handle holds the target, the core the
+  // flight, on the line from -WIDTH to WIDTH.
+  expect([group._scaleX, group._scaleY]).toEqual([1, 1])
+  for (let [tick, sx] of seen) expect(Math.abs(sx - WIDTH * (-1 + (2 * (tick - since)) / DURATION))).toBeLessThan(EPSILON * WIDTH)
+  expect(seen.some(([, sx]) => sx < 0)).toBe(true)
+  expect(seen.some(([, sx]) => sx > 0)).toBe(true)
+  expect(ends).toEqual([])
+  await app.advance(DURATION / 2)
+  expect(ends).toEqual(["scale"])
 })

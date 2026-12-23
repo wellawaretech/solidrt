@@ -271,7 +271,7 @@ impl Context {
   /// Bind a node's draw sink on the sink's target (replacing the one it
   /// had there). Validated like the entry path: the target/draw must
   /// exist and the entry's program must take `uModel` (and `uNormal` when
-  /// `normal`, `uLodFade` when `fade`), so a bad binding throws at its
+  /// `normal`, `uLodFade` when `fade`, `uClampSide` when `side`), so a bad binding throws at its
   /// call site instead of failing silently at every flush.
   pub fn spatial_bind(&self, node: NodeId, sink: DrawSink) -> Result<(), String> {
     {
@@ -287,6 +287,9 @@ impl Context {
       }
       if sink.fade {
         probe.push((DrawPlacement::FADE.to_string(), ParamValue::Array(vec![1.0, 1.0])));
+      }
+      if sink.side {
+        probe.push((DrawPlacement::CLAMP_SIDE.to_string(), ParamValue::Scalar(0.0)));
       }
       validate_params(&entry.uniforms, &probe)?;
     }

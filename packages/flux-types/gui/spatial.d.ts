@@ -225,6 +225,11 @@ declare module "flux:spatial" {
     normal?: boolean
     /** Write the LOD cross-fade band into `uLodFade` (see setLod). */
     fade?: boolean
+    /** Write the node's clamp side (see clampSide) into `uClampSide`, a
+     * float, beside `uModel`: what a billboard stage's screen-size clamp
+     * measures. Written with the matrix, so it needs `params` (a bind
+     * with `side` and `params: false` throws). */
+    side?: boolean
     /** The instanceCount the entry is switched on with; default 1. */
     count?: number
     /** The sort queue on a sorted target (setDrawSort): 0 background,
@@ -320,8 +325,12 @@ declare module "flux:spatial" {
 
   /** One hit of raycast(), nearest first. `face`/`uv` are present for
    * nodes with a shape (uv only when the shape has UVs); a node with
-   * bounds but no shape is its local box's twelve triangles, so its hit
-   * carries the struck face's normal and no face/uv. */
+   * bounds but no shape is its box's twelve triangles, so its hit
+   * carries the struck face's normal and no face/uv. A node whose world
+   * matrix has no inverse (a scale of 0 on an axis, its own or an
+   * ancestor's, through any turn: its determinant within 1e-10 of the
+   * product of its column lengths) answers no ray; a billboard bound
+   * does. */
   export type Hit = {
     node: NodeId
     /** World units along the normalized ray. */
@@ -337,8 +346,35 @@ declare module "flux:spatial" {
   /** Set (null clears) the LOCAL tight box [minX, minY, minZ, maxX, maxY,
    * maxZ] of a node without a shape (a shaped node's box is its shape's:
    * throws). With one the node is in the picking index: its world box
-   * follows the flush; hidden nodes stay in and are skipped at query time. */
+   * follows the flush; hidden nodes stay in and are skipped at query time.
+   * null clears the node's bound, a billboard's included. */
   export function setBounds(node: NodeId, bounds: Float32Array | null): void
+  /** How a billboard's quad turns to the camera: "full" follows the view
+   * on both axes, "fixed-y" follows it in yaw and stays upright on
+   * world y. */
+  export type BillboardMode = "full" | "fixed-y"
+  /**
+   * Bound the node as a BILLBOARD: a quad that a vertex stage turns to
+   * the camera about the node's world position, sized by the lengths of
+   * the node's world x and y columns. `rect` is the quad about that
+   * position, [x0, y0, x1, y1] in fractions of those lengths, x to the
+   * quad's right and y up: [-0.5, -0.5, 0.5, 0.5] is a centered quad,
+   * [-0.5, 0, 0.5, 1] one that stands on the position. The core derives
+   * the node's box from its world matrix at every flush that moves it,
+   * so the box follows a scaled ancestor, a native transition, a clip
+   * and a spring with no call: for "full" the cube about the position
+   * through the quad's farthest corner, for "fixed-y" the upright column
+   * the quad sweeps as it yaws, down or up to the position's height. The
+   * box does not turn with the node and holds for a scale of 0 on any
+   * axis. The node is in the picking index with that box, a solid to the
+   * volume queries (setCollide). One bound
+   * per node: this replaces a box set with setBounds and setBounds
+   * replaces it; null clears the node's bound. Throws on a shaped node,
+   * on a rect that is not four finite numbers with x0 <= x1 and
+   * y0 <= y1, and on an unknown mode.
+   */
+  export function setBillboardBounds(node: NodeId, rect: Float32Array, mode: BillboardMode): void
+  export function setBillboardBounds(node: NodeId, rect: null): void
   /**
    * What `target` sees: its view (world to camera) and projection
    * (camera to clip), two Float64Arrays of 16, column-major - or null to
@@ -409,8 +445,9 @@ declare module "flux:spatial" {
    * Make the node a residency region, or with null end it. The gate
    * beside culling and LOD that gates MEMORY: which regions of a world
    * should exist right now, per viewer, reported only on change. The
-   * node's box (setCullBounds, else setBounds: a boxless node throws),
-   * carried through its world matrix as the cull box is, is wanted by a
+   * node's box (setCullBounds, else its bound from setBounds or
+   * setBillboardBounds: a boxless node throws), carried through its
+   * world matrix as the cull box is, is wanted by a
    * viewer while within `enter` of the viewer's view volume (every plane
    * pushed out by `enter`, the way a cull margin widens the test; a far
    * region in view is wanted) and stays wanted until beyond `leave`; it is
@@ -543,12 +580,57 @@ declare module "flux:spatial" {
   /** Whether frustums gate the node's draw sinks (default true), and the
    * world-unit margin the test grows its box by (default 0). */
   export function setCull(node: NodeId, enabled: boolean, margin: number): void
-  /** Screen pixels the node's drawing may reach beyond its box at any
-   * zoom (a screen-size floor's reach from its center; default 0), which
-   * its record slot's cull box carries (setInstanceBoxes): a cell
-   * selection grows the box by it at each view's pixel scale. Restages a
-   * shown slot at once. Throws on a negative or non-finite value. */
-  export function setCullPx(node: NodeId, px: number): void
+  /**
+   * The floor of the node's screen-size clamp, view pixels (default 0,
+   * off): the vertex stage scales the node's drawn quad up about its pose
+   * position until its clamp side (see clampSide) covers `px` pixels. The
+   * floor answers the frame's zoom, taken as its largest stretch, not a
+   * squash: a per-axis frame never grows the quad. The core derives from
+   * it, at each pose it stages, how far the drawing then reaches: from
+   * the pose position to the furthest corner of the node's bound
+   * (setBounds or setBillboardBounds, never setCullBounds) through the
+   * world 2x2, a per-axis scale, mirror or shear of a group above it
+   * included, at the scale that puts the clamp side on the floor. Its
+   * record slot's cull box carries that reach (setInstanceBoxes: a cell
+   * selection grows the box by it at each view's pixel scale), also while
+   * a native transition changes the pose, and screenReach answers it. 0
+   * for a node without a bound or with a clamp side of 0; at most 1e7
+   * view pixels, so a node whose own size is a denormal length still
+   * gives a number. Restages a shown
+   * slot at once. Throws on a negative or non-finite value.
+   */
+  export function setScreenFloor(node: NodeId, px: number): void
+  /**
+   * The largest screen reach (see setScreenFloor), view pixels, over the
+   * shown nodes under `root` (itself included) that hold a floor, from
+   * their world matrices as the tree stands now (pending writes and this
+   * frame's native motion included, as worldMatrix): the radius a picker
+   * searches around a point for a floored node drawn larger than its box,
+   * divided by the view's pixels per world unit. 0 when none reaches. A
+   * leaving node and a collapsed pose record do not count; each reach is
+   * taken in its record's frame, as the cull box's is. Costs the count of floored nodes, not
+   * the size of the tree.
+   */
+  export function screenReach(root: NodeId): number
+  /**
+   * The node's clamp side now, world units: what a screen-size floor or
+   * ceiling measures it by. It is the node's own smaller side (its local
+   * scale's x or y, a sprite's own width or height) times how far its
+   * frame stretches it at most (the largest singular value of its world x
+   * and y columns with the own scale divided out). A uniform zoom or group
+   * scale stretches it by that scale, so a sprite is held at its floor as
+   * before; a frame that scales per axis counts as zoom on its larger
+   * axis, so a squash or a flip through 0 thins the sprite and never grows
+   * it, and a stretch can leave its thin side below the floor. The node's
+   * own size going to 0 takes the side to 0 (and grows a floored quad, as
+   * a floor always has). From the world matrix and the local scale as the
+   * tree stands now, pending writes and native motion included, measured
+   * in the WORLD frame: what a `side` draw sink (bindDraw) carries, and
+   * what the pose record (bindPoseRecord) carries in its record's frame,
+   * the same value while the record takes no anchor (bindPoseRecord binds
+   * none). For a picker that scales a clamped quad.
+   */
+  export function clampSide(node: NodeId): number
   /** Whether the node's box is a SOLID to overlap, sweep and moveAndSlide
    * (default true); false keeps the box in the picking index for rays
    * alone - a record population's box, which stands for instances a ray
@@ -902,10 +984,22 @@ declare module "flux:spatial" {
 
   /**
    * Route the node's world pose to record slot `index` of vertex buffer
-   * `buffer` used as an instance buffer: the flush writes the 5 floats
-   * [x, y, angle, sx, sy] (world xy translation, rotation of the local x
-   * axis in the world xy plane, xy scale with sy negated when the matrix
-   * mirrors) at float offset index * 5. Writes batch: however many bound
+   * `buffer` used as an instance buffer: the flush writes the 7 floats
+   * [x, y, angle, sx, sy, skew, side] (world xy translation, rotation of
+   * the local x axis in the world xy plane - the y axis' turn less a
+   * quarter when the x axis has length 0 - the xy axis lengths with sy
+   * negated when the matrix mirrors, the turn of the y axis away from a
+   * right angle, 0 without shear, and the node's clamp side, see
+   * clampSide) at float offset index * 7. The
+   * plane's 2x2 is exactly column 0 `sx * (cos angle, sin angle)` and
+   * column 1 `sy * (-sin(angle + skew), cos(angle + skew))` (Godot's
+   * rotation, scale, skew), so a per-axis scale over a turned child draws
+   * the true parallelogram, a collapsed axis included; the skew lies in
+   * [-pi/2, pi/2]. A pose that covers no area (a scale of 0 on an axis,
+   * its own or an ancestor's, through any turn: the 2x2 determinant within
+   * 1e-10 of the product of the two axis lengths, the rule the queries'
+   * inverse and `@solidrt/2d`'s point test use) draws nothing and stages
+   * the empty cull box. Writes batch: however many bound
    * nodes moved, each flush issues at most one coalesced write per
    * buffer, so producer-driven populations cost one buffer write per
    * frame. A hidden node's slot zeroes (zero scale collapses the
@@ -967,8 +1061,9 @@ declare module "flux:spatial" {
    * Whether the record slots on `buffer` stage a cull box beside the
    * record: the node's box (its cull bounds, else its bounds; unbounded
    * without either or with culling off) in the buffer's record frame,
-   * grown by its cull margin, with its screen reach (setCullPx), and an
-   * empty box for a hidden or unbound slot. The boxes publish with every
+   * grown by its cull margin, with the screen reach its floor gives the
+   * pose (setScreenFloor), and an empty box for a hidden or unbound slot
+   * or a pose record that covers no area. The boxes publish with every
    * write of the buffer and are what a cell-culled instanceOrder keyed on
    * it culls by (flux:gpu InstanceOrder `cells` without an `extent`).
    * Declared before the first bind it holds for that bind; a retarget

@@ -69,7 +69,7 @@ export type { EnvironmentOptions } from "./environment.ts"
 import type { Material } from "./material.ts"
 import { activateMorph, fillTransform, freeLeaving, leaveScene, makeNode, setTimeScale, setTransition, timeRate, worldInto } from "./node.ts"
 import type { SceneHooks, SceneNode, ScenePointerListener, CurveBinding, SubtreeBinding } from "./node.ts"
-import { checkInstancePairing, checkMask, checkOrderPairing, drawCount, instanceBinding, localBounds, publishRecords, reboundSprite } from "./mesh.ts"
+import { boundSprite, checkInstancePairing, checkMask, checkOrderPairing, drawCount, instanceBinding, localBounds, publishRecords } from "./mesh.ts"
 import type { InstancedMesh, InstanceNode, Mesh, MeshInstances, ResolvedInstanceOrder } from "./mesh.ts"
 import type { CullState } from "./occluder.ts"
 import { createListener } from "flux:audio"
@@ -406,6 +406,7 @@ let drawQueue = (m: Material): number =>
 // view, which steers its record order.
 let drawBinding = (material: Material, mesh: Mesh, inst: MeshInstances | null, ordered = false): BindDrawOptions => ({
   normal: material.normalMatrix === true,
+  side: material.clampSide === true,
   count: inst !== null ? drawCount(inst) : 1,
   fade: material.lodFade === true,
   queue: drawQueue(material),
@@ -1220,6 +1221,9 @@ const LOD_SOLID = [1, 1]
 function entrySeed(material: Material, params: ShaderParams | null, layers: number): ShaderParams {
   let seed: ShaderParams = { uModel: IDENTITY }
   if (material.normalMatrix) seed.uNormal = IDENTITY
+  // The clamp side reads 0 until the core writes it, which the clamp
+  // takes as no clamp; the flush writes it before the first draw.
+  if (material.clampSide) seed.uClampSide = 0
   if (material.lodFade) seed.uLodFade = LOD_SOLID
   // The mesh's layer membership, which lightVector masks lights against;
   // `| 0` because GLSL ES ints are signed 32-bit (all bits = -1). An
@@ -2433,21 +2437,28 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       if (inst !== null && inst.streams.some(s => s.stream !== null && s.stream.dirty)) recordsDirty.add(mesh)
       // Picking: an ordinary mesh's node carries its geometry's shape,
       // which is its box in the core index (following every
-      // updateVertices) and its triangle narrowphase. An instanced mesh's
-      // instances are the leaves that pick, each with the shape, so its
-      // own node stays OUT of the index: explicit population bounds are
-      // its cull box only (else the cull group of its instances). A
-      // record mesh's records are opaque, so its explicit bounds are its
-      // box in the index (without them it is not picked at all) for RAYS
-      // alone - a population's box is no solid to a body, which would be
-      // walled by or pushed out of the whole population - as is a
-      // sprite's box (its triangles lie wherever the camera is, not where
-      // the geometry says; mesh.ts spriteBox), which IS a solid.
-      if (inst === null && !mesh._sprite) spatial.setShape(mesh._node!, bufs.shape)
-      else if (inst !== null && inst.nodes !== null) spatial.setCullBounds(mesh._node!, inst.bounds)
+      // updateVertices) and its triangle narrowphase; so does a sprite
+      // whose material turns no quad (no `billboard`: it draws the unit
+      // plane in its node's plane). A billboard sprite's triangles lie
+      // wherever the camera is, not where the geometry says, so its node
+      // is a billboard bound (mesh.ts boundSprite): a box the core derives
+      // from the pose at every flush that moves it, which holds the quad
+      // at any facing and IS a solid. An instanced mesh's instances are
+      // the leaves that pick, each with the shape, so its own node stays
+      // OUT of the index: explicit population bounds are its cull box
+      // only (else the cull group of its instances). A record mesh's
+      // records are opaque, so its explicit bounds are its box in the
+      // index (without them it is not picked at all) for RAYS alone - a
+      // population's box is no solid to a body, which would be walled by
+      // or pushed out of the whole population.
+      if (inst === null && (mesh._sprite === null || mesh.material.billboard === undefined)) spatial.setShape(mesh._node!, bufs.shape)
+      else if (inst === null) {
+        boundSprite(mesh)
+        spatial.setCollide(mesh._node!, true)
+      } else if (inst.nodes !== null) spatial.setCullBounds(mesh._node!, inst.bounds)
       else {
         spatial.setBounds(mesh._node!, localBounds(mesh))
-        spatial.setCollide(mesh._node!, inst === null)
+        spatial.setCollide(mesh._node!, false)
       }
       // A rebuilt entry (setGeometry) re-shapes the live instances to the
       // new geometry; their record bindings are untouched. On a first
@@ -2649,7 +2660,6 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       }
       this._schedule()
     },
-    _rescaled: reboundSprite,
     _bindLod(node) {
       if (disposed || node._node === null) return
       let config = node._lod
@@ -2747,7 +2757,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   }
 
   // A sprite's index box holds its quad at any facing (mesh.ts
-  // spriteBox), so it is far larger than the quad the camera sees; and a
+  // boundSprite: the core's cube or column, derived from the pose), so it
+  // is larger than the quad the camera sees; and a
   // sprite under a screen-size clamp (the sprite material's
   // minScreenPx/maxScreenPx) draws at a size the index does not know: the
   // vertex stage scales the quad about its anchor by the pixels one unit
@@ -2756,7 +2767,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   // ray-quad test at the drawn size and place: the quad's basis as the
   // stage builds it (camera right and up, or a fixed-y sprite's yaw
   // basis), the quad about its anchor, the scale from core's
-  // screenSizeScale over the stage's own pixels-per-unit derivation. A
+  // screenSizeScale over the stage's own pixels-per-unit derivation and
+  // the core's clamp side (spatial.clampSide, the stage's uClampSide). A
   // ceiling only shrinks the quad inside its box, so the ray's index hits
   // are the candidates; a floor grows it past any box, so every floored
   // sprite is tested (flooredSprites). The world-space raycast keeps the
@@ -2791,7 +2803,9 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       spriteProbe[2] = cz + upZ
       transformPoint(spriteClip, cam.viewProj, spriteProbe)
       let pxPerUnit = Math.abs(spriteClip[1] / spriteClip[3] - centerNdcY) * 0.5 * th
-      s = screenSizeScale(w, h, pxPerUnit, facts.minPx, facts.maxPx)
+      // The side the stage's clamp measures (uClampSide), the core's now.
+      let side = mesh._node !== null ? spatial.clampSide(mesh._node) : Math.min(w, h)
+      s = screenSizeScale(side, pxPerUnit, facts.minPx, facts.maxPx)
     }
     // The drawn quad about the center, scaled about the anchor: x from
     // -anchorX to 1 - anchorX of its width, y (up) from anchorY - 1 to
@@ -2845,8 +2859,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   // `hits` is raycastAs's own array. A scene without sprites pays one
   // field read per hit. A sprite drawn with a material that turns no quad
   // (no billboard: the unit plane stays in its node's plane) keeps its
-  // box hit: the camera-facing quad test would test a quad it does not
-  // draw.
+  // plane's triangle hit: the camera-facing quad test would test a quad
+  // it does not draw.
   let spriteHits = (hits: Hit[], cam: Camera, th: number): Hit[] => {
     let replaced = false
     let n = 0

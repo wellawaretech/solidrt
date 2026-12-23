@@ -12,10 +12,14 @@ export type GroupProps = BubblingSpritePointerProps & {
   /** Position in the parent frame (layer pixels at the root). */
   x?: number
   y?: number
-  /** Rotation, radians, clockwise. */
+  /** Rotation, radians, clockwise, applied after `scale`. */
   rotation?: number
-  /** Uniform scale on the whole subtree (child sprites scale with it). */
-  scale?: number
+  /** Scale on the whole subtree (child sprites scale with it): a number
+   * scales both axes, a pair `[x, y]` each one; negative mirrors
+   * (`[-1, 1]` left to right), zero collapses (it draws nothing and
+   * `pick` misses it; the body queries still meet it as a flat wall).
+   * See GroupOptions.scale. */
+  scale?: number | [number, number]
   /** Show or hide the whole subtree (default true); see
    * GroupOptions.visible. */
   visible?: boolean

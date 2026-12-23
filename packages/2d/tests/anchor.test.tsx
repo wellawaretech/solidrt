@@ -600,7 +600,7 @@ test("a custom vertex stage that does not place through spritePlace throws at th
     ${SPRITE_VARYINGS}
     ${SCREEN_SIZE_GLSL}
     void main() {
-      float clampScale = screenSizeScale(iScale, uCamera.z, iScreenPx);
+      float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);
       vec2 size = iScale * clampScale;
       vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, 0.0, iUv);
       vec2 corner = ${place} * size;
