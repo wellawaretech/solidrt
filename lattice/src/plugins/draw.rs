@@ -357,6 +357,7 @@ impl RenderInner {
             // handler as its whole critical path, or the frame window reads
             // `frames: 0` for exactly the apps that animate every frame.
             if content_changed {
+              let (region_enters, region_leaves) = atx.spatial().region_traffic();
               self.history.lock().expect("frame history lock poisoned").push(FrameRecord {
                 at_ms: crate::frame_history::now_ms(),
                 frame: render_frame.frame,
@@ -366,7 +367,8 @@ impl RenderInner {
                 damage_px,
                 raster: atx.raster_counters(),
                 targets: atx.target_counters(),
-                residency: atx.spatial().residency_stats(),
+                region_enters,
+                region_leaves,
                 ..FrameRecord::default()
               });
             }
@@ -407,11 +409,12 @@ impl RenderInner {
           // Taken after paint so the counters cover the whole rebuild (paint
           // shapes paragraphs too), plus the writes that led into it.
           let counters = rendertree::counters::take();
-          let nodes = flux::gui::tree::node_counts(qtx).map_or(0, |(_, total)| total);
+          let nodes = flux::gui::tree::node_total(qtx).unwrap_or(0);
           let nodes_added = nodes.saturating_sub(self.last_node_count.replace(nodes));
           s.record_layout_activity(nodes, counters);
           s.record_paint(paint_stats);
           let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
+          let (region_enters, region_leaves) = atx.spatial().region_traffic();
           let record = FrameRecord {
             at_ms: crate::frame_history::now_ms(),
             frame: render_frame.frame,
@@ -429,7 +432,8 @@ impl RenderInner {
             damage_px: paint_stats.damage_px,
             raster: atx.raster_counters(),
             targets: atx.target_counters(),
-            residency: atx.spatial().residency_stats(),
+            region_enters,
+            region_leaves,
             captures: paint_stats.captures,
           };
           // A frame over its refresh period is jank a human feels; say so through

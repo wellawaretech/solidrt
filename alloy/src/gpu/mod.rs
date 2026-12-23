@@ -45,6 +45,7 @@ pub use order_worker::{OrderCounters, OrderWorker, PackedJob, SortJob};
 pub use resources::{
   DrawListFacts, GpuBufferInfo, GpuBufferLayoutInfo, GpuPaintShaderInfo, GpuPipelineInfo, GpuProgramInfo,
   GpuRegionInfo, GpuRenderPipelineInfo, GpuResources, GpuTextureInfo, GpuWindowShaderInfo, LostContent,
+  SnapshotTextureInfo, SNAPSHOT_LABEL,
 };
 pub use spec::{DepthStorage, DrawSpec, NodeShader, PipelineSpec, TargetSpec, WindowShader};
 pub use texture::{

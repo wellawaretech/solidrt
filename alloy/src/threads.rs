@@ -119,6 +119,9 @@ pub(crate) fn run_context(
   // created on. Everything GL arrives over the command channel (raster.rs).
   let spawn_raster = std::thread::Builder::new().name("sol-raster".into()).spawn(move || {
     IS_RASTER_THREAD.with(|flag| flag.set(true));
+    // The name per-thread reads find it by, whatever attaches it to the
+    // JavaVM later; see ore::threads::keep_name.
+    ore::threads::keep_name();
     // Display priority so background processes cannot preempt a frame
     // mid-flight; see ore::threads::raise.
     ore::threads::raise(ore::threads::Tier::Deadline);
@@ -158,6 +161,7 @@ pub(crate) fn run_context(
   // The UI thread: QuickJS, layout, hit-testing, DisplayList building. No GL
   // at all; the Context it gets marshals GPU work over the command channel.
   let spawn_ui = std::thread::Builder::new().name("sol-ui".into()).stack_size(UI_THREAD_STACK_SIZE).spawn(move || {
+    ore::threads::keep_name();
     // Same display-priority rationale as the raster thread, one tier lower
     // (the raster thread owns the present deadline).
     ore::threads::raise(ore::threads::Tier::Interactive);

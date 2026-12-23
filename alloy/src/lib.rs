@@ -49,8 +49,8 @@ pub use event::{AlloyCommand, AlloyEvent, Arrival, DisplayFacts, EventSender, Wi
 pub use gl::TapRect;
 pub use gpu::{
   check_cube_faces, mip_levels, mip_size, DrawListFacts, GpuBufferLayoutInfo, GpuResources, LostContent, SamplerFilter,
-  SamplerOptions, SamplerOverride, SamplerState, SamplerUpdate, SamplerWrap, TextureBox, TextureEntry, TextureFormat,
-  TextureRect, TextureRegistry, TextureShape, CUBE_FACES, MIN_ANISOTROPY,
+  SamplerOptions, SamplerOverride, SamplerState, SamplerUpdate, SamplerWrap, SnapshotTextureInfo, TextureBox,
+  TextureEntry, TextureFormat, TextureRect, TextureRegistry, TextureShape, CUBE_FACES, MIN_ANISOTROPY, SNAPSHOT_LABEL,
 };
 pub use gpu::{
   parse_blend, parse_cull, AttrFormat, BlendMode, BufferIds, BufferLayout, BufferUpdate, CellOptions, CellSize,

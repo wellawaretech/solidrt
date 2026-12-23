@@ -37,6 +37,11 @@ pub(crate) struct StatsQuery<'a> {
   pub(crate) ask: crate::frame_history::Window,
   pub(crate) window: Option<&'a crate::frame_history::WindowSummary>,
   pub(crate) counts: Option<(usize, usize)>,
+  /// The textures snapshot boundaries hold that no registry counts (flux
+  /// `tree::snapshot_textures`, the entries without an id), read from the
+  /// live tree when the query could run on the JS thread: `textures`
+  /// counts them beside the registry's.
+  pub(crate) snapshot_textures: Option<usize>,
   pub(crate) raster: Option<alloy::RasterCounters>,
   /// The instance-order sort thread's counters (alloy `Context::order_counters`).
   pub(crate) order: Option<alloy::OrderCounters>,
@@ -77,7 +82,7 @@ pub(crate) fn stats_data(r: StatsQuery<'_>) -> serde_json::Map<String, serde_jso
   put("hoverMs", round2(s.hover_ms).into());
   put("reusedPerSec", s.reused.into());
   put("skippedPerSec", s.skipped.into());
-  put("textures", s.textures.into());
+  put("textures", (s.textures + r.snapshot_textures.unwrap_or(0)).into());
   put("textAtlasWidth", s.text_atlas.0.into());
   put("textAtlasHeight", s.text_atlas.1.into());
   put("nodes", s.node_count.into());

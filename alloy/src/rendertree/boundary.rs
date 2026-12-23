@@ -361,6 +361,9 @@ pub(crate) struct RasterBudget {
   /// No candidate rastered yet in a walk with no grants: the next one does,
   /// whatever its cost.
   owed: bool,
+  /// The candidate that took the walk's owed raster (`owed` went false at
+  /// its visit), until a later visit: what `rastered_nothing` gives back.
+  owed_to: Option<u64>,
 }
 
 impl RasterBudget {
@@ -380,6 +383,7 @@ impl RasterBudget {
       waiting: rest.iter().map(|&(id, _)| id).collect(),
       reserved,
       spent: Duration::ZERO,
+      owed_to: None,
     }
   }
 
@@ -389,6 +393,7 @@ impl RasterBudget {
   /// its one raster. A visit gives back the node's grant either way, so a
   /// grant whose raster is no longer due reserves nothing past it.
   pub(crate) fn defers(&mut self, node_id: u64, candidate: bool) -> bool {
+    self.owed_to = None;
     let grant = self.granted.remove(&node_id);
     if let Some(cost) = grant {
       self.reserved = self.reserved.saturating_sub(cost);
@@ -398,10 +403,23 @@ impl RasterBudget {
     }
     let rasters = grant.is_some()
       || (!self.waiting.contains(&node_id) && (self.owed || within(self.spent + self.reserved, self.budget)));
+    if rasters && self.owed {
+      self.owed_to = Some(node_id);
+    }
     if rasters {
       self.owed = false;
     }
     !rasters
+  }
+
+  /// The candidate `node_id`, which the last `defers` let raster, rasters
+  /// nothing after all (its texture passes the GPU's texture limit): the
+  /// walk's owed raster, if it took that, goes to the next candidate. Its
+  /// grant stays given back, and it spent no time.
+  pub(crate) fn rastered_nothing(&mut self, node_id: u64) {
+    if self.owed_to.take() == Some(node_id) {
+      self.owed = true;
+    }
   }
 
   /// The time the walk's snapshot rasters took so far.
@@ -704,8 +722,14 @@ pub(super) fn snapshot_node<'a>(
   // The texture outlives this frame's viewport (an ancestor scroll does not
   // invalidate it), so the raster must hold the whole subtree.
   let cull = ctx.cull.take();
-  snapshot_node_unculled(scene, node_id, ctx, builder, aa);
+  let painted = snapshot_node_unculled(scene, node_id, ctx, builder, aa);
   ctx.cull = cull;
+  // A texture over the GPU's limit: the node paints as a node with no
+  // boundary does, its content walked under the cull in force.
+  if let SnapshotPaint::OverLimit = painted {
+    record_node(scene, node_id, ctx, builder, Hoist::None);
+    return;
+  }
   // The picture is taken: the valid snapshot this paint drew is what the
   // node holds. A paint that drew it inline (a failed raster, which may
   // leave an older snapshot behind, a box with no texels) holds nothing and
@@ -795,13 +819,61 @@ fn draw_held<'a>(
   true
 }
 
+// How the snapshot arm painted a node (snapshot_node_unculled).
+#[must_use]
+enum SnapshotPaint {
+  /// Drawn: from its texture, or inline where a raster failed or its box
+  /// has no texels.
+  Drawn,
+  /// Not drawn: its texture would pass the GPU's texture limit
+  /// (`over_limit`), and the caller paints it as if it had no boundary.
+  OverLimit,
+}
+
+// A snapshot boundary whose texture, `asked` texels, passes the GPU's
+// texture limit `limit` on an axis: no raster is attempted, the node paints
+// as if it had no boundary (snapshot_node), holding no texture
+// (Element::snapshot_inline) and no cache (a smaller raster's pixels go).
+// Warned once while the condition lasts (Element::snapshot_over_limit).
+fn over_limit(
+  scene: &RenderTree,
+  ctx: &BuildContext<'_>,
+  node_id: u64,
+  asked: (u32, u32),
+  limit: u32,
+) -> SnapshotPaint {
+  let element = scene.node(node_id);
+  if !element.snapshot_over_limit.replace(true) {
+    log::warn!(
+      "Node {node_id} is a snapshot boundary of {}x{} texels, over the GPU's texture limit of {limit}: it paints as if it had no boundary",
+      asked.0,
+      asked.1
+    );
+    over_limit_changed(scene, ctx, node_id);
+  }
+  element.snapshot_inline.set(true);
+  element.paint_cache.borrow_mut().take();
+  SnapshotPaint::OverLimit
+}
+
+// `node_id`'s over-limit decision changed at this paint. What reads it
+// (Element::snapshot_raster_root) answered by the last one where the walk
+// asked before it reached the node: the fading groups above it, and the
+// `backdrop_below` answers cached up the chain (cull::backdrop_below). The
+// next frame gives the node a Compose damage (RenderTree::note_scale_wait),
+// whose walk clears those caches and brings the paint back to them.
+fn over_limit_changed(scene: &RenderTree, ctx: &BuildContext<'_>, node_id: u64) {
+  scene.note_scale_wait(node_id);
+  ctx.platform.request_frame();
+}
+
 fn snapshot_node_unculled<'a>(
   scene: &'a RenderTree,
   node_id: u64,
   ctx: &mut BuildContext<'a>,
   builder: &mut DisplayListBuilder,
   aa: bool,
-) {
+) -> SnapshotPaint {
   let element = scene.node(node_id);
   // The inherited frame, copied out for the BoundaryComposite's backdrop
   // emission (ctx cannot be re-borrowed at draw time).
@@ -833,7 +905,7 @@ fn snapshot_node_unculled<'a>(
   // arm, and what the last paint drew does not change what this one owes.
   let freezing = element.freeze;
   if freezing && draw_held(scene, node_id, ctx, builder, own, frame, offset, painted) {
-    return;
+    return SnapshotPaint::Drawn;
   }
   let at_rest = seen.at_rest() || ctx.scale_at_rest;
   let factor = ctx.scale_target * scene.scale_transition_factor(node_id);
@@ -944,12 +1016,27 @@ fn snapshot_node_unculled<'a>(
   let box_key = SnapshotKey { width, height, scale, outset: 0.0 };
   let (tex_w, tex_h) = box_key.texture_dims();
 
+  // The texture the key asks for, a boundary shader's outset included,
+  // within the GPU's texture limit on both axes, or no snapshot at all.
+  let outset = shader_decl.map_or(0.0, |decl| shader_outset(decl, scale));
+  let asked = SnapshotKey { outset, ..box_key }.texture_dims();
+  let limit = ctx.alloy.gpu_limits().max_texture_size;
+  if asked.0 > limit || asked.1 > limit {
+    // The budget was asked above (the key's density follows its answer);
+    // a raster it let through is not made, so the walk still owes one.
+    ctx.raster_budget.rastered_nothing(node_id);
+    return over_limit(scene, ctx, node_id, asked, limit);
+  }
+  if element.snapshot_over_limit.replace(false) {
+    over_limit_changed(scene, ctx, node_id);
+  }
+
   // Without a positive painted box there is nothing to rasterize into; paint
   // inline so overflowing content still shows up.
   if tex_w == 0 || tex_h == 0 {
     element.snapshot_inline.set(true);
     record_node(scene, node_id, ctx, builder, Hoist::None);
-    return;
+    return SnapshotPaint::Drawn;
   }
 
   let hoist = match own {
@@ -1027,7 +1114,7 @@ fn snapshot_node_unculled<'a>(
       }
       ctx.snapshots_reused += 1;
       quad.draw_texture(builder, &output);
-      return;
+      return SnapshotPaint::Drawn;
     }
 
     // Content changed (or the declaration needs different storage): record,
@@ -1049,7 +1136,7 @@ fn snapshot_node_unculled<'a>(
     let Some(dl) = sub.build() else {
       element.snapshot_inline.set(true);
       timer.stop(&mut ctx.raster_budget);
-      return;
+      return SnapshotPaint::Drawn;
     };
 
     // Reusable storage: the source (plain or shaded), plus output and
@@ -1123,7 +1210,7 @@ fn snapshot_node_unculled<'a>(
         quad.draw_inline(builder, &dl);
       }
     }
-    return;
+    return SnapshotPaint::Drawn;
   }
 
   let quad = BoundaryComposite::new(element, own, frame, offset, painted, &box_key);
@@ -1145,7 +1232,7 @@ fn snapshot_node_unculled<'a>(
     ctx.rest_pending += u32::from(pending);
     ctx.snapshots_reused += 1;
     quad.draw_texture(builder, &texture);
-    return;
+    return SnapshotPaint::Drawn;
   }
 
   // The record walk and the raster call are timed together (RasterTimer).
@@ -1160,7 +1247,7 @@ fn snapshot_node_unculled<'a>(
   let Some(dl) = sub.build() else {
     element.snapshot_inline.set(true);
     timer.stop(&mut ctx.raster_budget);
-    return;
+    return SnapshotPaint::Drawn;
   };
 
   // Stale storage at unchanged dimensions is re-rendered in place: the
@@ -1194,7 +1281,7 @@ fn snapshot_node_unculled<'a>(
           held: false,
           shaded: None,
         }));
-        return;
+        return SnapshotPaint::Drawn;
       }
       Err(e) => {
         log::warn!("snapshot re-render failed for node {node_id}: {e}; reallocating");
@@ -1229,6 +1316,7 @@ fn snapshot_node_unculled<'a>(
       quad.draw_inline(builder, &dl);
     }
   }
+  SnapshotPaint::Drawn
 }
 
 // Record a snapshot boundary's subtree as a raster root: inside it the grid

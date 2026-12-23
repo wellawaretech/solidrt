@@ -918,3 +918,42 @@ fn destroying_a_placed_grid_first_leaves_its_node_alone() {
   s.destroy(node).expect("destroy");
   assert_eq!(cells(&s.take_region_events(), h, false), vec![[-1, 0, 0]]);
 }
+
+// The per-frame record's counters (`Spatial::region_traffic`, two counters
+// read without a walk) are the enters and leaves `residency_stats` reports
+// (the stats query's walk of every grid's cells), after grids gained cells
+// and lost them, and after a grid with resident cells was destroyed.
+#[test]
+fn region_traffic_is_the_enters_and_leaves_the_stats_report() {
+  let mut s = Spatial::new();
+  let agree = |s: &Spatial, what: &str| {
+    let stats = s.residency_stats();
+    assert_eq!(s.region_traffic(), (stats.enters, stats.leaves), "{what}");
+    stats
+  };
+  let empty = agree(&s, "an empty world");
+  assert_eq!((empty.enters, empty.leaves), (0, 0));
+  let g = s.create_grid(plane_grid(0.0, 0.0)).expect("grid");
+  let other = s.create_grid(plane_grid(0.0, 0.0)).expect("a second grid");
+  let key = s.alloc_view_key();
+  s.set_view(key, camera_2d(0.0, 0.0, 20.0, 20.0));
+  let events = step(&mut s);
+  assert_eq!(cells(&events, g, true).len() + cells(&events, other, true).len(), 8);
+  let entered = agree(&s, "both grids gained cells");
+  assert_eq!((entered.enters, entered.leaves), (8, 0));
+  // Pan one cell right: each grid loses a column and gains one.
+  s.set_view(key, camera_2d(10.0, 0.0, 20.0, 20.0));
+  step(&mut s);
+  let panned = agree(&s, "a pan swapped a column of each grid");
+  assert_eq!((panned.enters, panned.leaves), (12, 4));
+  // A destroyed grid leaves its resident cells.
+  s.destroy_grid(other).expect("destroy the second grid");
+  step(&mut s);
+  let destroyed = agree(&s, "a grid was destroyed");
+  assert_eq!(destroyed.leaves, 8);
+  // The viewer stops: everything left leaves.
+  s.set_view(key, None);
+  step(&mut s);
+  let stopped = agree(&s, "the viewer stopped");
+  assert_eq!((stopped.enters, stopped.leaves), (12, 12));
+}

@@ -15,9 +15,7 @@
 use std::cell::Cell;
 
 use crate::renderer::{Matrix, Point, Rect, Size};
-use crate::rendertree::{
-  BoundaryMode, Bounded, Element, ElementKind, PlatformContext, RenderTree, ShadowState, Vector,
-};
+use crate::rendertree::{Bounded, Element, ElementKind, PlatformContext, RenderTree, ShadowState, Vector};
 use taffy::style::Overflow;
 
 // Half-extent standing in for "no bound on this axis": large enough to cover
@@ -245,11 +243,12 @@ pub fn backdrop_below(scene: &RenderTree, node_id: u64) -> bool {
 }
 
 /// A node whose subtree's backdrop panels read an offscreen of its own
-/// rather than the window: a snapshot boundary (its raster). Its own
-/// backdrop is still live - emitted before the raster - so a root is looked
-/// at, never into.
+/// rather than the window: a snapshot boundary (its raster), unless its
+/// last paint found it over the texture limit and painted it as if it had
+/// no boundary (Element::snapshot_raster_root). Its own backdrop is still
+/// live - emitted before the raster - so a root is looked at, never into.
 pub(crate) fn is_backdrop_root(element: &Element) -> bool {
-  element.repaint_boundary == BoundaryMode::Snapshot
+  element.snapshot_raster_root()
 }
 
 // The frame a node's detached children inherit, given the node's own box

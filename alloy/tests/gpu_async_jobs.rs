@@ -473,7 +473,7 @@ fn main() {
     let destroyed = jobs.wait(&fused_out, "held shader texture").expect_err("a destroyed texture does not resolve");
     assert_eq!(destroyed, format!("texture {fused} was destroyed before its compile finished"));
     let textures = ctx.gpu_resources().textures;
-    assert!(!textures.iter().any(|t| t.id == fused), "a texture destroyed while held is destroyed on arrival");
+    assert!(!textures.iter().any(|t| t.id == Some(fused)), "a texture destroyed while held is destroyed on arrival");
     assert!(ctx.textures.get(fused).is_none(), "and never registered UI-side");
     let destroyed = jobs.wait(&paint_out, "held paint shader").expect_err("a destroyed paint shader does not resolve");
     assert_eq!(destroyed, format!("paint shader {paint} was destroyed before its compile finished"));

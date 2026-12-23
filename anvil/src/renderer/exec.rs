@@ -1545,6 +1545,9 @@ pub(super) struct Executor {
   /// The resolve scratch a shader-mode composite reads the destination
   /// from, kept across draws.
   scratch: ResolveScratch,
+  /// The walk each draw fills (`walk::walk_into`), kept across draws so its
+  /// vectors keep their capacity; empty between draws (`Walked::recycle`).
+  walked: Walked,
 }
 
 /// Where a draw's batches currently render: the target, or a layer's
@@ -1597,8 +1600,9 @@ impl Frame {
 /// in it and its place in it.
 type Image = (LayerTarget, (i32, i32), Place);
 
-/// Clear the bound frame for a pass that starts: its color to transparent
-/// (unless `color` is false, a backdrop layer filled already), its depth,
+/// Clear the bound frame for a pass that starts: its color to `color`
+/// (premultiplied; transparent for a layer, the walk's clear color for the
+/// target, `Walked::clear`), its depth,
 /// and its stencil to 0 with every bit writable, the color writes on. The
 /// stencil clips count up from 0; a list that ended with stencil clips in
 /// effect left them in the target's stencil, and this clear of the next
@@ -1606,14 +1610,17 @@ type Image = (LayerTarget, (i32, i32), Place);
 /// none is a no-op; every target alloy draws into has DEPTH24_STENCIL8
 /// (gl/rig.rs, the window's stencil size 8), which the stencil clips need.
 /// A root frame's clear honours its scissor.
-unsafe fn clear_frame(gl: &glow::Context, color: bool) {
+unsafe fn clear_frame(gl: &glow::Context, color: [f32; 4]) {
   gl.color_mask(true, true, true, true);
-  gl.clear_color(0.0, 0.0, 0.0, 0.0);
+  gl.clear_color(color[0], color[1], color[2], color[3]);
   gl.stencil_mask(STENCIL_ALL_BITS);
   gl.clear_stencil(0);
-  let color = if color { glow::COLOR_BUFFER_BIT } else { 0 };
-  gl.clear(color | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
+  gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
 }
+
+// What a layer's storage and a target the walk folded no rect into start
+// from (`clear_frame`).
+const TRANSPARENT: [f32; 4] = [0.0; 4];
 
 /// The read rect of a shader-mode layer's destination copy: the layer's
 /// device `rect` in `parent`'s GL window coordinates, (x, y, width, height),
@@ -2435,6 +2442,7 @@ impl Executor {
       ramps: RampTable::new(),
       layers,
       scratch: ResolveScratch::default(),
+      walked: Walked::default(),
     })
   }
 
@@ -2509,7 +2517,11 @@ impl Executor {
   }
 
   /// Draw `list` into `target`, cleared first, both inside the scissor the
-  /// walk reports; the scissor test is off again on return. Sets every
+  /// walk reports; the scissor test is off again on return. The clear is to
+  /// transparent black, or to the color of the opaque rect the walk folded
+  /// into it (`Walked::clear`), which then draws no instance; that clear is
+  /// scissored to the target, so a framebuffer whose storage is larger than
+  /// the target keeps its pixels outside it. Sets every
   /// piece of state it uses on each draw and caches none across draws: the
   /// other passes on this context save and restore around their own work,
   /// and the contract lets a draw leave state changed. The texture units and the
@@ -2531,8 +2543,19 @@ impl Executor {
     queue: &Arc<DeletionQueue>,
   ) -> Result<DrawReport, String> {
     self.ramps.begin_frame();
-    let walked = walk::walk(list, target.size, &mut self.ramps);
-    unsafe { self.create_samplers(&walked) }?;
+    let mut walked = std::mem::take(&mut self.walked);
+    walk::walk_into(list, target.size, &mut self.ramps, &mut walked);
+    let report = self.draw_walked(target, &walked, queue);
+    // The frame's meshes, gradients and paint shaders go with its draw; the
+    // vectors keep their room for the next one.
+    walked.recycle();
+    self.walked = walked;
+    report
+  }
+
+  // `draw`'s body over the list's walk.
+  fn draw_walked(&mut self, target: Target, walked: &Walked, queue: &Arc<DeletionQueue>) -> Result<DrawReport, String> {
+    unsafe { self.create_samplers(walked) }?;
     // The rows the walk assigned, before any batch samples them. A row a
     // gradient keeps across draws is not uploaded again; a row is
     // re-assigned only when a draw holds more distinct gradients than the
@@ -2547,9 +2570,18 @@ impl Executor {
     // inside the patch. The clear is scissored too: every caller in
     // gl/draw.rs cleared the full target before the draw, so the pixels
     // outside are already clear. An empty list (no scissor) clears the
-    // full target, as the contract says a draw does.
+    // full target, as the contract says a draw does. A scissor that covers
+    // the whole target is off, except under a folded clear color
+    // (`Walked::clear`): `glClear` ignores the viewport and writes the
+    // framebuffer's whole storage, which can be larger than the target (a
+    // window surface wider than the size it was given, the rig's aligned
+    // storage, a patch layer beyond its corner). The caller's transparent
+    // clear stays there, so the color clear is bounded by the target.
     let full = Box2D::new(Point2D::new(0, 0), Point2D::new(width, height));
-    let scissor = walked.scissor.filter(|s| *s != full);
+    let scissor = match walked.clear {
+      Some(_) => Some(full),
+      None => walked.scissor.filter(|s| *s != full),
+    };
     let root = Frame {
       fbo: target.framebuffer,
       origin: (0, 0),
@@ -2579,7 +2611,8 @@ impl Executor {
       // Either would silently kill every draw while the clear still lands.
       gl.disable(glow::RASTERIZER_DISCARD);
       gl.disable(glow::SAMPLE_COVERAGE);
-      // Nothing emitted means no scissor: the test is already off here. The
+      // Nothing emitted means no scissor: the test is off here, except under
+      // a folded clear color, whose clear the target bounds. The
       // report still counts a mesh tessellated and then rejected, but no
       // draw call and no clip draw: a list whose every draw was culled
       // leaves its clip batches undrawn. A drawn layer always has content
@@ -2587,9 +2620,10 @@ impl Executor {
       // which draws with none.
       let drawn = |l: &walk::Layer| !l.folded && !l.rect.is_empty();
       if instances.is_empty() && walked.mesh_draws.is_empty() && !walked.layers.iter().any(drawn) {
-        clear_frame(gl, true);
+        clear_frame(gl, walked.clear.unwrap_or(TRANSPARENT));
+        gl.disable(glow::SCISSOR_TEST);
         gl.use_program(None);
-        return Ok(DrawReport { draw_calls: 0, clips: 0, ..super::report(&walked) });
+        return Ok(DrawReport { draw_calls: 0, clips: 0, ..super::report(walked) });
       }
       for program in self.programs() {
         gl.use_program(Some(program.program));
@@ -2756,7 +2790,7 @@ impl Executor {
               gl.flush();
             }
             in_use = Some(self.set_frame(&root, (width, height), scissor));
-            clear_frame(gl, true);
+            clear_frame(gl, walked.clear.unwrap_or(TRANSPARENT));
             dirty = false;
             continue;
           }
@@ -2778,7 +2812,7 @@ impl Executor {
                 region: false,
               };
               in_use = Some(self.set_frame(&whole, storage.size, None));
-              clear_frame(gl, true);
+              clear_frame(gl, TRANSPARENT);
               dirty = true;
             }
             if atlases.len() <= number {
@@ -2945,7 +2979,7 @@ impl Executor {
             // itself and was cleared with its atlas.
             in_use = Some(self.set_frame(&frame, (width, height), scissor));
             if !frame.region {
-              clear_frame(gl, true);
+              clear_frame(gl, TRANSPARENT);
             }
             dirty = false;
             continue;
@@ -3250,7 +3284,7 @@ impl Executor {
     }
     // The framebuffer stays bound as the target: the callers in
     // gl/draw.rs restore their own.
-    Ok(DrawReport { layer_passes: passes, blur_passes: blur_passes_run, captures, ..super::report(&walked) })
+    Ok(DrawReport { layer_passes: passes, blur_passes: blur_passes_run, captures, ..super::report(walked) })
   }
 
   // Render into `frame` from here on: its framebuffer bound, the viewport

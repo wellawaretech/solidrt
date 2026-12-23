@@ -2013,9 +2013,17 @@ impl Spatial {
     Ok(residency::Residency::region_state(&self.nodes[i as usize]))
   }
 
-  /// The gate's figures for the stats query (`ResidencyStats`).
+  /// The gate's figures for the stats query (`ResidencyStats`). It walks
+  /// every grid's cells, so a per-frame reader takes `region_traffic`.
   pub fn residency_stats(&self) -> ResidencyStats {
     self.residency.stats(&self.nodes, &self.region_nodes)
+  }
+
+  /// The region enters and leaves the gate delivered so far, as
+  /// `(enters, leaves)`: cumulative, so two reads give the traffic between
+  /// them. A read of two counters, for the per-frame record.
+  pub fn region_traffic(&self) -> (u64, u64) {
+    self.residency.traffic()
   }
 
   /// The residency changes since the last take, the leaves of a pass

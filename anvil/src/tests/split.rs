@@ -417,6 +417,17 @@ fn background() -> Rect {
   rect(0.0, 0.0, TARGET, TARGET)
 }
 
+// The background's alpha: below 1, so the fill over the whole target
+// stays a fill batch for the joins here; an opaque one as the first draw
+// would be the target's clear color (walk.rs `clear_color`).
+const UNDERLAY_ALPHA: f32 = 0.5;
+
+fn underlay() -> Paint {
+  let mut paint = Paint::default();
+  paint.set_color(Color::new_srgba(1.0, 0.0, 0.0, UNDERLAY_ALPHA));
+  paint
+}
+
 #[test]
 fn two_split_panels_draw_in_two_batches() {
   let mut b = DisplayListBuilder::new(None);
@@ -443,7 +454,7 @@ fn a_plain_piece_joins_the_fill_batch_before_the_rims() {
   // The panel's plain pieces share their edges with its rim pieces, which
   // counts as disjoint.
   let mut b = DisplayListBuilder::new(None);
-  b.draw_rect(&background(), &opaque()).draw_rounded_rect(&panel(), &panel_radii(), &opaque());
+  b.draw_rect(&background(), &underlay()).draw_rounded_rect(&panel(), &panel_radii(), &opaque());
   let out = walked(b);
   assert_eq!(
     out.batches,
@@ -460,7 +471,7 @@ fn an_overlapping_fill_does_not_reorder() {
   // Over the panel's bottom-right corner, one of its rim pieces.
   let corner = rect(PANEL_W - PANEL_GAP, PANEL_H - PANEL_GAP, 2.0 * PANEL_GAP, 2.0 * PANEL_GAP);
   let mut b = DisplayListBuilder::new(None);
-  b.draw_rect(&background(), &opaque())
+  b.draw_rect(&background(), &underlay())
     .draw_rounded_rect(&panel(), &panel_radii(), &opaque())
     .draw_rect(&corner, &opaque());
   let out = walked(b);
@@ -486,7 +497,7 @@ fn a_fill_inside_a_stencil_clip_does_not_join_the_batch_before_the_clip() {
   let inside = panel().translate(euclid::vec2(PANEL_GAP, PANEL_GAP));
   let beside = rect(PANEL_W + 2.0 * PANEL_GAP, PANEL_GAP, PANEL_GAP, PANEL_GAP);
   let mut b = DisplayListBuilder::new(None);
-  b.draw_rect(&background(), &opaque())
+  b.draw_rect(&background(), &underlay())
     .save()
     .clip_oval(&background(), ClipOperation::Intersect)
     .draw_rounded_rect(&inside, &panel_radii(), &opaque())
@@ -518,7 +529,7 @@ fn rounded_grid(n: usize) -> Walked {
   let columns = 40;
   assert!(area(&padded(rect(0.0, 0.0, side, side))) < ROUNDED_SPLIT_AREA);
   let mut b = DisplayListBuilder::new(None);
-  b.draw_rect(&background(), &opaque());
+  b.draw_rect(&background(), &underlay());
   for k in 0..n {
     let (x, y) = ((k % columns) as f32 * cell, (k / columns) as f32 * cell);
     b.draw_rounded_rect(&rect(x, y, side, side), &RoundingRadii::circular([2.0; 4]), &opaque());
@@ -562,7 +573,7 @@ fn pieces_outside_the_target_are_not_pushed() {
   let (rims, plains) =
     (kept.iter().filter(|(_, plain)| !plain).count(), kept.iter().filter(|(_, plain)| *plain).count());
   let mut b = DisplayListBuilder::new(None);
-  b.draw_rect(&background(), &opaque())
+  b.draw_rect(&background(), &underlay())
     .save()
     .translate(shift.x, shift.y)
     .draw_rounded_rect(&panel(), &panel_radii(), &opaque())
@@ -597,7 +608,7 @@ const GRID_TARGET_H: i64 = 1080;
 const GRID_VEIL_ALPHA: f32 = 0.5;
 
 #[test]
-fn a_gradient_panel_grid_draws_in_four_batches() {
+fn a_gradient_panel_grid_draws_in_three_batches_over_its_clear() {
   let full = rect(0.0, 0.0, GRID_TARGET_W as f32, GRID_TARGET_H as f32);
   let mut graded = opaque();
   graded.set_color_source(&ColorSource::linear_gradient(
@@ -624,19 +635,13 @@ fn a_gradient_panel_grid_draws_in_four_batches() {
     ISize::new(GRID_TARGET_W, GRID_TARGET_H),
     &mut RampTable::new(),
   );
+  // The opaque window fill is the target's clear color, no batch.
+  assert_eq!(out.clear, Some([1.0, 0.0, 0.0, 1.0]));
   let programs: Vec<(BatchProgram, bool)> = out.batches.iter().map(|b| (b.program, b.gradient.is_some())).collect();
-  assert_eq!(
-    programs,
-    vec![
-      (BatchProgram::Fill, false),
-      (BatchProgram::Rounded, true),
-      (BatchProgram::Fill, true),
-      (BatchProgram::Fill, false)
-    ]
-  );
-  let (rims, plains) = (&out.batches[1], &out.batches[2]);
-  assert_eq!((out.batches[0].count, out.batches[3].count), (1, 1));
-  assert_eq!(rims.count + plains.count, out.instances.len() - 2);
+  assert_eq!(programs, vec![(BatchProgram::Rounded, true), (BatchProgram::Fill, true), (BatchProgram::Fill, false)]);
+  let (rims, plains) = (&out.batches[0], &out.batches[1]);
+  assert_eq!(out.batches[2].count, 1);
+  assert_eq!(rims.count + plains.count, out.instances.len() - 1);
   let run = |b: &Batch| &out.instances[b.start..b.start + b.count];
   assert!(run(rims).iter().all(|i| i.offset_kind_stroke[2] == KIND_ROUNDED_RECT));
   assert!(run(plains).iter().all(|i| i.offset_kind_stroke[2] == KIND_RECT && i.rclip_radii == [0.0; 4]));

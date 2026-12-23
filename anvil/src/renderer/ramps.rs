@@ -2,7 +2,7 @@
 //! one RAMP_WIDTH x RAMP_ROWS ramp texture, kept across frames, so a frame
 //! that draws the gradients of the frame before uploads nothing and a
 //! gradient batch never rewrites a texture another batch samples. Pure, no
-//! GL: the walk assigns the rows (`walk::walk`), the executor uploads the
+//! GL: the walk assigns the rows (`walk::walk_into`), the executor uploads the
 //! rows assigned since its last upload (`take_dirty`), the tests read the
 //! table with no context (`tests/ramps.rs`).
 

@@ -823,47 +823,46 @@ fn spawn_thread(
   let error_flag = kill.flag();
   // The child inherits the parent's JS stack limit, so its thread is sized
   // for it.
-  crate::engine_thread(format!("isolate:{id}"), config.stack_size)
-    .spawn(move || {
-      let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => {
-          let _ = link.send(Msg::Error(format!("isolate: failed to start runtime: {e}")));
-          return;
-        }
-      };
-      let local = tokio::task::LocalSet::new();
-      runtime.block_on(local.run_until(async move {
-        let mut builder = FluxEngineBuilder::from_config(config)
-          .interrupt_flag(kill.flag())
-          .on_uncaught(move |msg| {
-            if !error_flag.load(Ordering::Relaxed) {
-              let _ = error_link.send(Msg::Error(msg.to_string()));
-            }
-          })
-          .userdata(crate::ProcessArgs(args));
-        if let Some(limit) = memory_limit {
-          builder = builder.memory_limit(limit);
-        }
-        if let Some(seed) = random_seed {
-          builder = builder.plugin(move |ctx| {
-            if let Err(e) = crate::seed_random(&ctx, seed) {
-              ctx.logger().error(&format!("isolate: failed to seed Math.random: {e}"));
-            }
-          });
-        }
-        let engine = builder.build();
-        // The kill is checked first, so a child killed before its first poll
-        // never runs its engine's startup.
-        tokio::select! {
-          biased;
-          _ = kill.fired() => {}
-          _ = engine.eval_module(id, code, move |ctx, ns| serve(ctx, ns, link)) => {}
-        }
-      }));
-    })
-    .map(|_| ())
-    .map_err(|e| format!("isolate: failed to start thread: {e}"))
+  crate::engine_thread(format!("isolate:{id}"), config.stack_size, move || {
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+      Ok(rt) => rt,
+      Err(e) => {
+        let _ = link.send(Msg::Error(format!("isolate: failed to start runtime: {e}")));
+        return;
+      }
+    };
+    let local = tokio::task::LocalSet::new();
+    runtime.block_on(local.run_until(async move {
+      let mut builder = FluxEngineBuilder::from_config(config)
+        .interrupt_flag(kill.flag())
+        .on_uncaught(move |msg| {
+          if !error_flag.load(Ordering::Relaxed) {
+            let _ = error_link.send(Msg::Error(msg.to_string()));
+          }
+        })
+        .userdata(crate::ProcessArgs(args));
+      if let Some(limit) = memory_limit {
+        builder = builder.memory_limit(limit);
+      }
+      if let Some(seed) = random_seed {
+        builder = builder.plugin(move |ctx| {
+          if let Err(e) = crate::seed_random(&ctx, seed) {
+            ctx.logger().error(&format!("isolate: failed to seed Math.random: {e}"));
+          }
+        });
+      }
+      let engine = builder.build();
+      // The kill is checked first, so a child killed before its first poll
+      // never runs its engine's startup.
+      tokio::select! {
+        biased;
+        _ = kill.fired() => {}
+        _ = engine.eval_module(id, code, move |ctx, ns| serve(ctx, ns, link)) => {}
+      }
+    }));
+  })
+  .map(|_| ())
+  .map_err(|e| format!("isolate: failed to start thread: {e}"))
 }
 
 /// The child's dispatcher. Each message from the link is served without the

@@ -6,8 +6,10 @@ edition = "2021"
 [features]
 # The plain-data log of what a display list recorded (`oplog`,
 # `DisplayList::ops`, `test_texture`, the pure `walk`), for tests that read
-# back what was drawn. A shipped build leaves it off: no log, no field and
-# no branch for it. alloy enables it for its tests only (dev-dependencies).
+# back what was drawn, and the clear fold's switch (`walk::set_clear_fold`)
+# a pixel test draws its unfolded reference with. A shipped build leaves it
+# off: no log, no field and no branch for it. alloy enables it for its
+# tests only (dev-dependencies).
 oplog = []
 
 [dependencies]

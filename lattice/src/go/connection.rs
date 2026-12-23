@@ -947,6 +947,8 @@ async fn try_serve(
                     let reply_tx = queries.outbound_tx.clone();
                     eh.exec(move |ctx| {
                       let counts = flux::gui::tree::node_counts(&ctx);
+                      let snapshot_textures = flux::gui::tree::snapshot_textures(&ctx)
+                        .map(|snapshots| snapshots.iter().filter(|s| s.id.is_none()).count());
                       // Read live, not from the frame-latched snapshot: a
                       // backlogged raster thread produces no frames, so the
                       // latch goes stale exactly when these matter.
@@ -965,6 +967,7 @@ async fn try_serve(
                         ask,
                         window: window.as_ref(),
                         counts,
+                        snapshot_textures,
                         raster,
                         order,
                         submitted_frames,
@@ -984,6 +987,7 @@ async fn try_serve(
                       ask,
                       window: window.as_ref(),
                       counts: None,
+                      snapshot_textures: None,
                       raster: None,
                       order: None,
                       submitted_frames: None,

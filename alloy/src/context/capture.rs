@@ -203,6 +203,24 @@ impl Context {
     self.rpc(|reply| RasterCmd::RasterizeReadback { dl: dl.clone(), width, height, reply })?
   }
 
+  /// The GL tests' seam onto a target smaller than its framebuffer
+  /// (tests/clear_fold.rs): draw `dl` with a target of `target` pixels into
+  /// fresh storage of `storage` pixels (4x multisampled when `aa`), cleared
+  /// whole to `base` (premultiplied) first, and read the whole storage
+  /// back, RGBA8 rows bottom-up, the target at its bottom-left. What lies
+  /// outside the target is what the draw left of `base`. Not API.
+  #[doc(hidden)]
+  pub fn test_draw_in_storage(
+    &self,
+    dl: &DisplayList,
+    target: (u32, u32),
+    storage: (u32, u32),
+    base: [f32; 4],
+    aa: bool,
+  ) -> Result<Vec<u8>, String> {
+    self.rpc(|reply| RasterCmd::TestDrawInStorage { dl: dl.clone(), target, storage, base, aa, reply })?
+  }
+
   /// Read back a registered texture's RGBA8 pixels by id, using the entry's
   /// own dimensions. Errors if the id is not in the registry.
   pub fn read_texture_by_id(&self, id: u64) -> Result<(u32, u32, Vec<u8>), String> {

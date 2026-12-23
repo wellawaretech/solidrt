@@ -35,6 +35,9 @@ harness = false
 name = "capture_detached"
 harness = false
 [[test]]
+name = "clear_fold"
+harness = false
+[[test]]
 name = "clip_cases"
 harness = false
 [[test]]

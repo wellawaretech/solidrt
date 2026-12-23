@@ -46,7 +46,12 @@ pub struct GpuWindowShaderInfo {
 }
 
 pub struct GpuTextureInfo {
-  pub id: u64,
+  /// The registry id; None for a snapshot boundary's texture no id was
+  /// vended for (`node` names whose it is).
+  pub id: Option<u64>,
+  /// For a snapshot boundary's texture (labelled SNAPSHOT_LABEL), the
+  /// boundary's node id; None for every other texture.
+  pub node: Option<u64>,
   pub width: u32,
   pub height: u32,
   /// The slices of a 3D texture or the layers of an array; 1 otherwise.
@@ -71,6 +76,56 @@ pub struct GpuTextureInfo {
   pub byte_length: usize,
   /// The create's debug label, when one was given.
   pub label: Option<String>,
+}
+
+/// The label the GPU inventory gives a snapshot boundary's textures
+/// (`GpuResources::add_snapshot_textures`).
+pub const SNAPSHOT_LABEL: &str = "snapshot";
+
+/// A texture a snapshot boundary holds (`RenderTree::snapshot_textures`):
+/// its raster, or with a boundary shader the pass output and its history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapshotTextureInfo {
+  /// The boundary's node id.
+  pub node: u64,
+  /// The registry id the raster is vended under (`snapshotTexture`), when
+  /// the registry holds it: the inventory and the registry's count already
+  /// list it. None for a texture no registry holds.
+  pub id: Option<u64>,
+  pub width: u32,
+  pub height: u32,
+}
+
+impl GpuResources {
+  /// Join the snapshot boundaries' textures to the inventory, labelled
+  /// SNAPSHOT_LABEL with their node: one vended under an id marks that
+  /// entry (adopted unlabelled), every other one is an entry of its own
+  /// with no id, an rgba8 2D texture of its size.
+  pub fn add_snapshot_textures(&mut self, snapshots: &[SnapshotTextureInfo]) {
+    for snapshot in snapshots {
+      if let Some(id) = snapshot.id {
+        if let Some(entry) = self.textures.iter_mut().find(|t| t.id == Some(id)) {
+          entry.node = Some(snapshot.node);
+          entry.label.get_or_insert_with(|| SNAPSHOT_LABEL.to_string());
+        }
+        continue;
+      }
+      let (width, height) = (snapshot.width, snapshot.height);
+      self.textures.push(GpuTextureInfo {
+        id: None,
+        node: Some(snapshot.node),
+        width,
+        height,
+        depth: 1,
+        target: false,
+        format: super::TextureFormat::Rgba8.name(),
+        shape: super::TextureShape::D2.name(),
+        sampler: SamplerState::default(),
+        byte_length: super::TextureShape::D2.storage_byte_len(super::TextureFormat::Rgba8, width, height, 1, false),
+        label: Some(SNAPSHOT_LABEL.to_string()),
+      });
+    }
+  }
 }
 
 pub struct GpuBufferInfo {

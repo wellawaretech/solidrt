@@ -1305,6 +1305,12 @@ Shaped, not started.
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
   removal until the next manual rebuild.
+- **[The last pixel column of the window is not drawn where the surface is not a whole number of points wide](backlog/window-edge-column-undrawn.md)** [2026-12-23]
+  On the SM-T500 (2000 px wide at display scale 1.5) the rightmost column of
+  the glass is black under every app - alloy derives the surface size by
+  truncating the integer logical size times the scale (1333 x 1.5 = 1999), so
+  the renderer's target and viewport are one column short of the surface, and
+  the logical width itself (1333 pt) is half a device pixel short of it.
 - **[Give a new engine every window fact before its entry runs](backlog/window-facts-at-first-render.md)** [2026-12-14]
   On a display the window's size reaches a new engine before its entry
   evaluates (a replay queued at the build), but the other init facts (refresh
@@ -3467,6 +3473,14 @@ Finished, kept for the reasoning.
 - **[Extend Scene/SpriteLayer fill mode with a resolution multiplier and output support](done/scene-fill-extensions.md)** [2026-10-13]
   Two additive follow-ups to fill-by-default - a dpr/resolution prop for
   supersampling on top of fill, and fill composed with a custom output leaf.
+- **[A scrolled column of rich text misses presents on the SM-T500](done/scroll-content-gpu-cost.md)** [2026-12-23]
+  Done 2026-12-23 - the misses came from the stats bookkeeping walking the
+  whole mounted tree on every rebuilt frame (2 ms of UI thread at 2800 nodes),
+  not from the GPU redrawing glyphs; without that walk the column misses no
+  present on the tablet; no tile cache; an opaque full-target first rect
+  became the frame's clear color (a fifth off the GPU time), a snapshot
+  boundary over the texture limit paints as if it had none, snapshot textures
+  are in the inventory, and engine threads keep their names on Android.
 - **[A headless render is not reproducible when the app draws random numbers](done/seeded-random-headless-render.md)** [2026-10-01]
   sol render stepped time deterministically but left Math.random on the
   engine's clock-seeded generator, so an app with particles, a shake or a
@@ -4487,6 +4501,16 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   component face. The structural gap it named (ordered draw lists) landed
   2026-08-04 with index buffers, cull and per-instance attributes, so library
   v1 is unblocked; remaining tiers tracked in the backlog.
+- **[What a scrolled column of rich text costs on the SM-T500, read](notes/scroll-content-read.md)** [2026-12-23]
+  Measured 2026-12-23 on the SM-T500 (Adreno 610) with a frame-loop-driven
+  scroll of a 30-message rich text column - the missed presents came from the
+  stats bookkeeping walking the whole mounted tree on every rebuilt frame (2
+  ms of UI thread at 2783 nodes; without it the column misses what an empty
+  scroller misses); the GPU time per frame is the governor's operating point,
+  11 to 13 ms whatever is drawn, so a cache of the content does not lower it;
+  frame pacing is not the cause; an opaque window rect costs 4 to 5.6 ms of
+  GPU over a clear; the kgsl busy counter and what it is; a snapshot boundary
+  over the texture limit.
 - **[Signal-to-setProperty path, hop by hop](notes/signal-to-setproperty-path.md)** [2026-08-19]
   What runs between a Solid signal setter in app code and the Rust property
   setter it feeds - compiled effect shape, Solid 2 write/flush/recompute, the

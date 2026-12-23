@@ -32,4 +32,10 @@ The range changes whenever the content or the viewport changes size. The first f
 
 A `scrollX`/`scrollY` entry in `transition` replaces the default spring: `transition={{ scrollY: { duration: 400, bounce: 0.2 } }}` (keep it a spring rather than a tween, because the wheel retargets mid-flight). The other entries animate the box itself and its background/border as on any component.
 
+Long content needs no cache to scroll. Paint and the renderer visit only what the viewport shows, so a mounted list costs per frame what its visible part costs: thirty messages of rich text (2800 nodes: a view per block, spans for the styles) scroll at the display's rate on a mid-range 2020 tablet with nothing but the `ScrollView` around them. What a `repaintBoundary` adds there, measured on that tablet:
+
+- `repaintBoundary` (a recording) on each finished item takes the item's own paint walk out of a scroll frame (the UI thread at 14 percent of a core against 18) and holds no memory beyond its drawing commands. The rate was held without it.
+- `repaintBoundary="snapshot"` on each item keeps the item's pixels: width x height x display scale squared x 4 bytes, for as long as the item is mounted (thirty 760 pt wide messages at scale 1.5 held 108 MiB), and it does not lower the GPU time of text on a card, which is fill. Keep it for an item that is expensive to draw (a blurred shadow, a gradient, a large vector drawing); `get_gpu_resources` lists every snapshot texture under the label `snapshot` with its node and bytes.
+- Never put `repaintBoundary="snapshot"` on the content of a long scroller. A snapshot holds its whole subtree as one texture, and over the GPU's texture limit (`limits.maxTextureSize`: 16384 px on that tablet, 10922 pt at its scale 1.5) the view paints as if it had no boundary; its tree record then reads `snapshotInline: true`.
+
 The underlying geometry primitive `createScroll` is available from `@solidrt/core` for building custom scrollers.

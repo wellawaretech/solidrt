@@ -1725,6 +1725,17 @@ impl RasterState {
             });
             reply(tx, result);
           }
+          RasterCmd::TestDrawInStorage { dl, target, storage, base, aa, reply: tx } => {
+            self.flush_dirty();
+            let target = ISize::new(target.0 as i64, target.1 as i64);
+            let storage = (storage.0 as i32, storage.1 as i32);
+            let result = gl::draw_in_storage(&self.gl, &mut self.renderer, &dl, target, storage, base, aa);
+            let result = result.map(|(pixels, report)| {
+              self.stats.note_draw(report);
+              pixels
+            });
+            reply(tx, result);
+          }
           RasterCmd::ReadTexture { texture, width, height, reply: tx } => {
             // A read of an unshown video output takes its parked frame, its
             // current one: upload it first. Anything sampling the output is

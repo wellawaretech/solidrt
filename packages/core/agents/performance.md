@@ -221,9 +221,19 @@ Rules, in order of leverage:
    window - box it tighter when the content is small).
    Confirm a boundary actually engaged rather than trusting the prop:
    get_render_tree props reads repaintBoundary back (with `antialias:
-   false` when antialiasing is off, `freeze: true` when set, and
+   false` when antialiasing is off, `freeze: true` when set,
    `snapshotStale: true` while a frozen snapshot's subtree has changed
-   since its picture), get_stats' nodesPainted drops when the fenced
+   since its picture, and `snapshotInline: true` when a snapshot's last
+   paint drew it with no texture of its own: a failed raster, a box with
+   no texels, or a texture over the GPU's limit (`limits.maxTextureSize`
+   of `flux:gpu`, `clients[].gpu.limits` in the control API's `/clients`;
+   a long scroller's content under one snapshot passes it). Over the
+   limit a snapshot boundary paints as if it had none: no texture, its
+   content walked and culled like any subtree, a `shader` not applied,
+   `freeze` holding nothing; the log warns once with the size and the
+   limit; a vended snapshot texture id of the node keeps the last picture
+   it published, and `snapshotInline` is the signal that it no longer
+   follows), get_stats' nodesPainted drops when the fenced
    subtree stops being walked, its snapshotsReused, snapshotsRerendered,
    snapshotsRasterized and snapshotsDeferred count the latest walk's
    snapshots drawn from their texture, re-rendered into it, rasterized

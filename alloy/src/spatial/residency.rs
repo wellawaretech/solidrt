@@ -678,8 +678,14 @@ impl Residency {
     }
   }
 
+  /// The cumulative enters and leaves delivered so far, with no walk of
+  /// the resident set (`Spatial::region_traffic`).
+  pub(super) fn traffic(&self) -> (u64, u64) {
+    (self.enters_total, self.leaves_total)
+  }
+
   /// The gate's figures (`ResidencyStats`); the explicit regions are
-  /// counted off their nodes.
+  /// counted off their nodes, and every grid's cells are walked.
   pub(super) fn stats(&self, nodes: &[Node], region_nodes: &[u32]) -> ResidencyStats {
     let mut resident = 0;
     let mut weight = 0.0;

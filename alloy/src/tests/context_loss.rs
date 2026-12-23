@@ -203,7 +203,7 @@ fn recovery_rebuilds_every_object_behind_its_id() {
   // Every registry is back behind the same ids, as new GL objects (the old
   // names stay alive on this context, so a rebuilt one cannot reuse them).
   let after = state.resources();
-  let ids = |infos: &[crate::gpu::GpuTextureInfo]| infos.iter().map(|t| t.id).collect::<Vec<u64>>();
+  let ids = |infos: &[crate::gpu::GpuTextureInfo]| infos.iter().map(|t| t.id).collect::<Vec<Option<u64>>>();
   assert_eq!(ids(&after.textures), ids(&before.textures));
   assert_eq!(after.buffers.len(), before.buffers.len());
   assert_eq!(after.programs.len(), before.programs.len());

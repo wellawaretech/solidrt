@@ -243,6 +243,13 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
   if element.frozen_stale() {
     out.push(("snapshotStale", ReadValue::Bool(true)));
   }
+  // A snapshot boundary whose last paint drew it with no texture of its
+  // own (Element::snapshot_drawn_inline): over the GPU's texture limit, a
+  // failed raster, a box with no texels. A fact of the node like the stale
+  // mark, shown only while true.
+  if element.snapshot_drawn_inline() {
+    out.push(("snapshotInline", ReadValue::Bool(true)));
+  }
   // Element-level, on every kind: only the off-default value reads back.
   if element.pixel_snap_off {
     out.push(("pixelSnap", ReadValue::Bool(false)));
