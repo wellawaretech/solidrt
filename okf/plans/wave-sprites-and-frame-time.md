@@ -29,7 +29,7 @@ Dependencies: in the sprites lane the billboard item lands first (it
 makes the node's bound one type that the axis-scale item's floor reach
 reads), then the axis-scale item, then the hull item. The skeletal lane
 rebases onto the sprites lane after the axis-scale item (bones are
-groups; the six-float pose record) and merges after the hull item (text
+groups; the pose record, seven floats since the floor rule) and merges after the hull item (text
 merges in `packages/2d`). The subprocess lane merges before the platform
 lane (both move OS code out of forge) and before the hull item starts
 its stage step (both edit the stage's `runTool`).
@@ -73,7 +73,7 @@ Files that several items edit:
 | `alloy/src/spatial/math.rs`, `collide.rs`, `emitters.rs` | billboard only (`inverse_affine` at the four query sites) | - |
 | `flux/src/alloy_plugins/spatial.rs`, `packages/flux-types/gui/spatial.d.ts` | billboard (`setBillboardBounds`, the `setBounds` and `Hit` docs), axis-scale (`setScreenFloor`, `screenReach`, the pose record) | billboard first |
 | `packages/2d/src/layer.ts` | axis-scale (scale form, floor, pick), hull (two comments), skeletal (`destroy`) | in that order; skeletal rebases |
-| `packages/2d/src/glsl.ts`, `material.ts` | axis-scale (`iSkew`, `spritePoseSource`, the program key), skeletal (the skinned stage, `skinVertex`) | axis-scale first |
+| `packages/2d/src/glsl.ts`, `material.ts` | axis-scale (`iSkewSide`, `spritePoseSource` with `spriteClampSide`, the program key), skeletal (the skinned stage, `skinVertex`) | axis-scale first |
 | `packages/2d/package.json` (`exports`), `packages/2d/AGENTS.md`, `docs/guides/assets.md` | hull (`./hull`, `2d/hull`, `then`), skeletal (`./skeleton-source`, `2d/skeleton`) | hull first; text merges |
 | `packages/2d/tools/atlas.ts`, `src/atlas-map.ts` | skeletal only (the shared map reader, `dragonBonesFrames`) | - |
 | `packages/3d/src/` | billboard (`mesh.ts`, `node.ts`, `scene.ts`, `material.ts`), skeletal (`mixer.ts`, `clip.ts`, `glsl.ts`, `model-types.ts`, the importers of the clip types, `index.ts`) | disjoint files |
@@ -350,6 +350,61 @@ maintainer reads them with the surface review and can overturn any.
     same frame, so no rule can treat them apart. In 3d a 1 x 1 sprite
     under a parent `[4, 1, 1]` with a floor of 16 at 0.5 px per unit
     draws 16 x 4 px where it drew 64 x 16.
+14. **axis-scale: the clamp has one form in each language, taking the
+    side.** `screenSizeScale(float side, ...)` in GLSL and
+    `screenSizeScale(side, pxPerUnit, minPx, maxPx)` in JS; the forms
+    that took a width and a height are gone. Evidence: after the floor
+    rule nothing in the tree called the old GLSL form, and its only
+    effect was to let a custom stage draw by the old measure and
+    disagree with the pick and the culling. A public signature change.
+15. **subprocess: on Windows the console host of the child is not a
+    leftover.** A console child of a host without a console gets a
+    conhost.exe inside its job; from such a host every grouped console
+    child reported `leftover: true` (5 of 5 for three commands on the
+    Windows PC; 0 of 5 from a host with a console). A conhost.exe whose
+    parent is the exited leader is not counted. Rejected: starting
+    console children without a console (it changes what the child gets).
+16. **skeletal: a write to a stand-in damages what a write to its host
+    record damages.** Evidence: with the implementation as first built,
+    one skeleton with a playing clip made every view of its layer render
+    in full every frame, also when the skeleton was far outside the view
+    (full +10, damage +0 over 10 frames in both cases; a moved sprite:
+    full +0, damage +4). Rejected: the whole-target redraw recorded as a
+    design point to measure later.
+17. **skeletal: the public names.** Core's clip mixer types all carry
+    `Clip`: `ClipMixer`, `ClipMixerOptions`, `ClipPlayOptions`,
+    `ClipLayerOptions`, `ClipMaskSpec`, `ClipMaskEntry`, `ClipBlendKind`,
+    `ClipMarkerEvent`, `ClipAdditiveReferenceSpec`; `@solidrt/3d` keeps
+    `Mixer`, `MixerOptions`, `MixerPlayOptions` as core's types extended
+    with root motion and the curve routes. Evidence: the first build
+    exported `Mixer`, `MixerOptions` and `MixerPlayOptions` from core AND
+    from 3d as different types, and bare `LayerOptions` and `BlendKind`
+    from core's root. An app can no longer import the six engine types
+    and the four clip types from `@solidrt/3d`. In 2d: `SkeletonHandle`
+    (the component is `Skeleton`), `SkeletonData` as records with
+    `SkeletonBone`, `SkeletonSlot`, `SkeletonSkin`, `SkeletonPart`,
+    `skinnedVertex`, `SKINNED_SPRITE_ATTRIBUTES`, `MAX_SKELETON_PAGES`,
+    `skinnedPipeline`, and in `@solidrt/2d/skeleton-source`
+    `bakeSkeleton`, `skeletonSourceKind`, `skeletonAtlasPath`,
+    `SKELETON_FORMAT`, `DEFAULT_KEY_RATE`.
+18. **skeletal: a stand-in is refused on a host whose vertex stage reads
+    `gl_InstanceID` and on a host with an indexed or packed order.** The
+    instance id restarts at 0 in every run after a break, and a host
+    drawn through an id buffer has no "position = record". Stated as
+    left out.
+19. **skeletal: the stage keeps core's shared bone read (4 texels a
+    bone);** decision 6's three-texel read is superseded by decision 15
+    (one skin GLSL in core). The device run reads the vertex cost.
+20. **skeletal: the DragonBones reader stays only if a real export
+    verifies it.** Evidence: against the DragonBones runtime's own
+    parser the first reader placed weighted meshes wrongly (no
+    `slotPose`, no `bonePose`), dropped fields that change the pose
+    without an error, and was tested only against a fixture written to
+    its own reading. The fix round verifies it against sample exports of
+    the DragonBones project, kept outside the repository, by two
+    independent derivations of each vertex's rest position. If that
+    cannot be done, DragonBones moves to the horizon and the tool reads
+    our own format only.
 
 ## Open questions for the maintainer
 
@@ -417,7 +472,10 @@ five to six floats (`skew`), and `POSE_ATTRIBUTES` in
 layers: 12 declared on a quad node layer and 14 on a hull node layer, of
 16, which leaves a material 2 declared slots on a hull node layer.
 Recommendation: do it; the other choice is a mirror-only scale that
-refuses most `[x, y]` values. The plan goes ahead with the skew.
+refuses most `[x, y]` values. The plan goes ahead with the skew. As
+built (decision 13 under "Decided during the wave"): the record is seven
+floats, and the skew shares one attribute, `iSkewSide`, with the clamp
+side of the floor rule; the counts are still 12 and 14.
 
 **The floor's reach moves into the core.** `spatial.setCullPx(node, px)`
 takes a reach that JS computes from the sprite's local aspect. Under a
@@ -697,6 +755,23 @@ derivation risk an agent-written reader cannot rule out. The plan goes
 ahead with our own plain format and DragonBones JSON, and adds the Spine
 reader as one module after the answer. A reading of the texts, not legal
 advice.
+
+**(new, open; a dependency, so it waits for the maintainer) The Spine
+reader needs spine-core in this repository, not only at the developer.**
+The approved way (a) makes `@esotericsoftware/spine-core` an optional
+peer of the bake tool, installed by the developer. Building and testing
+the reader here needs more: bun writes the optional peer into `bun.lock`
+(the `packages/2d` block), and a test of the reader needs the package
+installed as a devDependency of `@solidrt/2d` (pinned exactly, 4.3.15).
+That puts the Spine runtime on every developer's and CI's disk for this
+repository, under the Spine Runtimes License (each user of the result
+needs a Spine Editor licence). Recommendation: do not add the
+devDependency. The reader is built as its own module against the peer's
+types, its test runs only where the peer is installed (skipped with a
+message otherwise), and CI does not install it; the lock file then gains
+the optional peer entry only. If the maintainer holds a Spine licence
+and wants the reader tested in CI, the devDependency is the other
+choice. Everything else of the item is built; the reader waits.
 
 **A `d` transition becomes a backlog item of its own.** The item asks
 whether a CSS-style `d` transition is worth it. It is (an app that
