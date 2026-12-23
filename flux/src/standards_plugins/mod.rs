@@ -6,7 +6,10 @@
 // WebSocket client, Event / EventTarget and the event classes with
 // `reportError` and the global object as a target,
 // AbortController/AbortSignal, navigator (its languages and share), and
-// crypto with Crypto / SubtleCrypto / CryptoKey (Web Crypto).
+// crypto with Crypto / SubtleCrypto / CryptoKey (Web Crypto), and, behind
+// the `intl` feature, ECMA-402's Intl (en-US: getCanonicalLocales and
+// DateTimeFormat; intl.js and intl_datetime.js, not built on webidl.js:
+// ECMAScript built-ins, not Web IDL interfaces).
 // Installed as globals. The surfaces that are short in JS are per-engine
 // sources (plugins/js_source.rs) beside their Rust file, each built over
 // webidl.js (Web IDL's binding: the shaping of an interface, the brand
@@ -34,6 +37,13 @@ pub mod fetch;
 pub mod headers;
 pub mod http;
 pub mod inspect;
+// The intrinsics the standards sources call, captured at context setup.
+pub mod intrinsics;
+// ECMA-402's Intl (en-US: getCanonicalLocales and DateTimeFormat),
+// forge-backed and feature-gated: without `intl` there is no Intl global.
+// The toLocale* methods are the engine's either way.
+#[cfg(feature = "intl")]
+pub mod intl;
 pub mod navigator;
 pub mod random;
 pub mod request;

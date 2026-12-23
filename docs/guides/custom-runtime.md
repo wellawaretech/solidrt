@@ -105,6 +105,11 @@ These are the features:
   machine code. Some targets do not support wasmtime (armeabi-v7a, x86
   Android, iOS). On these targets, the build uses wasmi. `wasm` alone is
   wasmi, the interpreter, on all targets.
+- `intl`: the `Intl` global for the locale en-US, with
+  `Intl.DateTimeFormat` and `Intl.getCanonicalLocales`. It adds
+  approximately 1 MB. Without it, `Intl` is not there. The
+  `toLocaleString` methods do not use their arguments, with or without
+  `intl`.
 
 The player that you use during development has all features, whatever the
 runtime lists. Thus, `bun run dev` does not find an import of a feature

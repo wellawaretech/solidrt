@@ -44,12 +44,40 @@ you know from the web:
   the share sheet of the platform. Only Android has a share sheet for
   now. `Flux.availability("share")` tells if this platform has it.
 
-An API is not there, on purpose: `Intl`. Flux has no locale data, so it
-has no `Intl`. An app that needs `Intl` bundles a polyfill and loads it
-before the code that uses it. The `toLocaleString` methods and
-`localeCompare` do not use their `locales` and `options` arguments.
-Their output does not change with the locale of the device: it is the
-same on all devices.
+`Intl` has one locale: en-US. The locale `en` uses the same data. A
+request for a different locale gives en-US. `Intl` has two parts:
+
+- `Intl.DateTimeFormat`: dates and times in the Gregorian calendar. It
+  knows all time zones of the IANA database. It uses the time zone
+  database of the device. If the device has no time zone database, it
+  uses the copy in the runtime. It has `format`, `formatToParts`,
+  `resolvedOptions` and `supportedLocalesOf`.
+- `Intl.getCanonicalLocales`.
+
+All other parts of `Intl` are not there, on purpose. These include
+`Intl.NumberFormat`, `Intl.PluralRules`, `Intl.ListFormat`,
+`Intl.Locale`, `Intl.Collator`, `Intl.supportedValuesOf` and
+`formatRange`. An app that needs one of them bundles a polyfill. It loads
+the polyfill before the code that uses it. These parts are not there in
+the player either, so an app shows the error on its first run. An option
+that flux does not have (for example `hourCycle: "h24"`) causes a
+`RangeError`.
+
+The `toLocaleString` methods of `Date`, `Number`, `BigInt` and the
+arrays do not use `Intl`. Also `toLocaleDateString` and
+`toLocaleTimeString` do not use it. These methods do not use their
+`locales` and `options` arguments. Thus they do not use a `timeZone`
+option. To show a time in a different time zone, use
+`Intl.DateTimeFormat` with the `timeZone` option. `localeCompare` does
+not use its `locales` and `options` arguments.
+
+`Intl` and `Date` use the same time zone. `Intl` gets the offsets of
+this zone from the same function that `Date` uses. On Linux, macOS, iOS
+and Android, the `TZ` variable comes first. If the system zone changes
+while the app runs, `Intl` and `Date` stay together. On Linux, both keep
+the zone that they read first, and `Intl` keeps its name. `packages/flux-types/README.md` has
+the full list of the parts that are there and the parts that are not
+there.
 
 `fetch` follows a redirect, up to 20 redirects. The `redirect` option
 changes this: `"error"` rejects the fetch, and `"manual"` gives the
@@ -552,6 +580,9 @@ stock runtime:
   machine code. Some targets do not support wasmtime (armeabi-v7a, x86
   Android, iOS). On these targets, the build uses wasmi. `wasm` alone is
   wasmi, the interpreter, on all targets.
+- `intl`: the `Intl` global for en-US. Without it, `Intl` is not there.
+  The `toLocaleString` methods never use their arguments, with or
+  without `intl`.
 
 A runtime that needs fewer capabilities changes the line. The line must
 then name all the features that the runtime keeps:

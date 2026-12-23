@@ -302,6 +302,8 @@ async function runFile(file: string, filter: string | undefined, seed: number | 
     // "-": the bundle on stdin.
     proc = Bun.spawn([await testHost("flux"), ...hostArgs, "--data-root", sandbox, "--assets", workingDir(file), "-", ...appArgs], {
       cwd: workingDir(file),
+      // One zone on every machine, as for an app test: Date and Intl read it.
+      env: { ...process.env, TZ: "UTC" },
       stdin: new Blob([bundled.code]),
       stdout: "pipe",
       stderr: "pipe",

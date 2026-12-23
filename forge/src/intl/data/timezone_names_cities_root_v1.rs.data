@@ -1,0 +1,80 @@
+// @generated
+/// Implement `DataProvider<TimezoneNamesCitiesRootV1>` on the given struct using the data
+/// hardcoded in this file. This allows the struct to be used with
+/// `icu`'s `_unstable` constructors.
+///
+/// Using this implementation will embed the following data in the binary's data segment:
+/// * 45B for the lookup data structure (3 data identifiers)
+/// * 3153B[^1] for the actual data (1 unique structs)
+///
+/// [^1]: these numbers can be smaller in practice due to linker deduplication
+///
+/// This macro requires the following crates:
+/// * `icu_datetime`
+/// * `icu_provider`
+/// * `icu_provider/baked`
+/// * `zerovec`
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_timezone_names_cities_root_v1 {
+  ($ provider : ty) => {
+    #[clippy::msrv = "1.88"]
+    const _: () = <$provider>::MUST_USE_MAKE_PROVIDER_MACRO;
+    #[clippy::msrv = "1.88"]
+    impl $provider {
+      const DATA_TIMEZONE_NAMES_CITIES_ROOT_V1: icu_provider::baked::zerotrie::Data<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1> = {
+        const TRIE: icu_provider::baked::zerotrie::ZeroTrieSimpleAscii<&'static [u8]> = icu_provider::baked::zerotrie::ZeroTrieSimpleAscii { store: b"\xC2eu\x06n\x80-US\x80nd\x80" };
+        const VALUES: &'static [<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1 as icu_provider::baked::zerotrie::DynamicDataMarker>::DataStruct] = &[icu_datetime::provider::time_zones::ExemplarCities {
+          exemplars: unsafe {
+            #[allow(unused_unsafe)]
+            zerovec::ZeroMap::from_parts_unchecked(unsafe { zerovec::ZeroVec::from_bytes_unchecked(b"aedxb\0\0\0afkbl\0\0\0aganu\0\0\0altia\0\0\0amevn\0\0\0aolad\0\0\0asppg\0\0\0atvie\0\0\0azbak\0\0\0basjj\0\0\0bddac\0\0\0bebru\0\0\0bfoua\0\0\0bgsof\0\0\0bibjm\0\0\0bjptn\0\0\0bolpb\0\0\0bqkra\0\0\0bsnas\0\0\0btthi\0\0\0bwgbe\0\0\0bymsq\0\0\0cfbgf\0\0\0cgbzv\0\0\0chzrh\0\0\0ciabj\0\0\0ckrar\0\0\0clscl\0\0\0cmdla\0\0\0cnsha\0\0\0cobog\0\0\0cuhav\0\0\0czprg\0\0\0deber\0\0\0dkcph\0\0\0dosdq\0\0\0dzalg\0\0\0ecgye\0\0\0eetll\0\0\0egcai\0\0\0eheai\0\0\0erasm\0\0\0esmad\0\0\0etadd\0\0\0fihel\0\0\0fimhq\0\0\0fkpsy\0\0\0fotho\0\0\0frpar\0\0\0galbv\0\0\0gblon\0\0\0getbs\0\0\0gfcay\0\0\0ghacc\0\0\0gmbjl\0\0\0gncky\0\0\0gpmsb\0\0\0gqssg\0\0\0grath\0\0\0gsgrv\0\0\0gwoxb\0\0\0hntgu\0\0\0hrzag\0\0\0htpap\0\0\0hubud\0\0\0iedub\0\0\0inccu\0\0\0iodga\0\0\0iqbgw\0\0\0irthr\0\0\0isrey\0\0\0itrom\0\0\0jeruslm\0joamm\0\0\0jptyo\0\0\0kenbo\0\0\0kgfru\0\0\0khpnh\0\0\0knbas\0\0\0kpfnj\0\0\0krsel\0\0\0kygec\0\0\0lavte\0\0\0lbbey\0\0\0livdz\0\0\0lkcmb\0\0\0lrmlw\0\0\0lsmsu\0\0\0ltvno\0\0\0lvrix\0\0\0lytip\0\0\0macas\0\0\0mdkiv\0\0\0metgd\0\0\0mgtnr\0\0\0mhmaj\0\0\0mkskp\0\0\0mlbko\0\0\0mmrgn\0\0\0mpspn\0\0\0mrnkc\0\0\0mwblz\0\0\0mykul\0\0\0mzmpm\0\0\0nawdh\0\0\0ncnou\0\0\0nenim\0\0\0nglos\0\0\0nimga\0\0\0nlams\0\0\0noosl\0\0\0npktm\0\0\0nzakl\0\0\0ommct\0\0\0pelim\0\0\0phmnl\0\0\0pkkhi\0\0\0plwaw\0\0\0pmmqc\0\0\0pnpcn\0\0\0ptlis\0\0\0pyasu\0\0\0robuh\0\0\0rsbeg\0\0\0rwkgl\0\0\0saruh\0\0\0sbhir\0\0\0scmaw\0\0\0sdkrt\0\0\0sesto\0\0\0silju\0\0\0sjlyr\0\0\0skbts\0\0\0slfna\0\0\0sndkr\0\0\0somgq\0\0\0srpbm\0\0\0ssjub\0\0\0sttms\0\0\0sxphi\0\0\0sydam\0\0\0szqmn\0\0\0tcgdt\0\0\0tdndj\0\0\0tfpfr\0\0\0tglfw\0\0\0thbkk\0\0\0tjdyu\0\0\0tkfko\0\0\0tldil\0\0\0tmasb\0\0\0tntun\0\0\0totbu\0\0\0trist\0\0\0ttpos\0\0\0tvfun\0\0\0twtpe\0\0\0tzdar\0\0\0ugkla\0\0\0unk\0\0\0\0\0uymvd\0\0\0uztas\0\0\0vavat\0\0\0vcsvd\0\0\0veccs\0\0\0vgtov\0\0\0vistt\0\0\0vnsgn\0\0\0vuvli\0\0\0wsapw\0\0\0yeade\0\0\0zajnb\0\0\0zmlun\0\0\0zwhre\0\0\0") }, unsafe { zerovec::vecs::VarZeroVec16::from_bytes_unchecked(b"\xAE\0\x05\0\n\0\x11\0\x17\0\x1E\0$\0-\x003\x007\0?\0D\0L\0W\0\\\0e\0o\0u\0\x7F\0\x85\0\x8C\0\x94\0\x99\0\x9F\0\xAA\0\xB0\0\xB7\0\xC0\0\xC8\0\xCE\0\xD6\0\xDD\0\xE3\0\xE9\0\xEF\0\xF9\0\x06\x01\r\x01\x16\x01\x1D\x01\"\x01+\x011\x017\x01B\x01J\x01S\x01Z\x01`\x01e\x01o\x01u\x01|\x01\x83\x01\x88\x01\x8E\x01\x95\x01\x9C\x01\xA2\x01\xA8\x01\xB5\x01\xBB\x01\xC6\x01\xCC\x01\xDA\x01\xE2\x01\xE8\x01\xEF\x01\x01\x02\x08\x02\x0E\x02\x17\x02\x1B\x02$\x02)\x02.\x025\x02<\x02F\x02O\x02X\x02]\x02c\x02l\x02r\x02w\x02~\x02\x86\x02\x8C\x02\x93\x02\x97\x02\x9E\x02\xA8\x02\xB2\x02\xBB\x02\xC7\x02\xCD\x02\xD3\x02\xD9\x02\xDF\x02\xE5\x02\xEF\x02\xF7\x02\x03\x03\t\x03\x11\x03\x18\x03\x1E\x03#\x03*\x033\x037\x03@\x03H\x03N\x03R\x03X\x03_\x03e\x03q\x03\x81\x03\x87\x03\x90\x03\x99\x03\xA1\x03\xA7\x03\xAD\x03\xB8\x03\xBD\x03\xC5\x03\xCE\x03\xD7\x03\xE3\x03\xED\x03\xF5\x03\xFA\x03\x03\x04\r\x04\x11\x04\x1B\x043\x04;\x04B\x04L\x04W\x04h\x04m\x04t\x04|\x04\x83\x04\x87\x04\x8F\x04\x94\x04\x9D\x04\xA5\x04\xB2\x04\xBA\x04\xC0\x04\xCD\x04\xD4\x04\xE4\x04\xEE\x04\xF6\x04\xFD\x04\x08\x05\x0F\x05\x16\x05 \x050\x055\x059\x05=\x05I\x05O\x05DubaiKabulAntiguaTiranaYerevanLuandaPago PagoViennaBakuSarajevoDhakaBrusselsOuagadougouSofiaBujumburaPorto-NovoLa PazKralendijkNassauThimphuGaboroneMinskBanguiBrazzavilleZurichAbidjanRarotongaSantiagoDoualaShanghaiBogot\xC3\xA1HavanaPragueBerlinCopenhagenSanto DomingoAlgiersGuayaquilTallinnCairoEl Aai\xC3\xBAnAsmaraMadridAddis AbabaHelsinkiMariehamnStanleyFaroesParisLibrevilleLondonTbilisiCayenneAccraBanjulConakryMarigotMalaboAthensSouth GeorgiaBissauTegucigalpaZagrebPort-au-PrinceBudapestDublinKolkataChagos ArchipelagoBaghdadTehranReykjavikRomeJerusalemAmmanTokyoNairobiBishkekPhnom PenhSt. KittsPyongyangSeoulCaymanVientianeBeirutVaduzColomboMonroviaMaseruVilniusRigaTripoliCasablancaChi\xC8\x99in\xC4\x83uPodgoricaAntananarivoMajuroSkopjeBamakoYangonSaipanNouakchottBlantyreKuala LumpurMaputoWindhoekNoum\xC3\xA9aNiameyLagosManaguaAmsterdamOsloKathmanduAucklandMuscatLimaManilaKarachiWarsawSaint-PierrePitcairn IslandsLisbonAsunci\xC3\xB3nBucharestBelgradeKigaliRiyadhGuadalcanalMah\xC3\xA9KhartoumStockholmLjubljanaLongyearbyenBratislavaFreetownDakarMogadishuParamariboJubaS\xC3\xA3o Tom\xC3\xA9Lower Prince\xE2\x80\x99s QuarterDamascusMbabaneGrand TurkN\xE2\x80\x99DjamenaKerguelen IslandsLom\xC3\xA9BangkokDushanbeFakaofoDiliAshgabatTunisTongatapuIstanbulPort of SpainFunafutiTaipeiDar es SalaamKampalaUnknown LocationMontevideoTashkentVaticanSt. VincentCaracasTortolaSt. ThomasHo Chi Minh CityEfateApiaAdenJohannesburgLusakaHarare") })
+          },
+        }];
+        unsafe { icu_provider::baked::zerotrie::Data::from_trie_and_values_unchecked(TRIE, VALUES) }
+      };
+    }
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::DataProvider<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1> for $provider {
+      fn load(&self, req: icu_provider::DataRequest) -> Result<icu_provider::DataResponse<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1>, icu_provider::DataError> {
+        let metadata = icu_provider::DataResponseMetadata::default();
+        let Some(payload) = icu_provider::baked::DataStore::get(&Self::DATA_TIMEZONE_NAMES_CITIES_ROOT_V1, req.id, req.metadata.attributes_prefix_match) else { return Err(icu_provider::DataErrorKind::IdentifierNotFound.with_req(<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1 as icu_provider::DataMarker>::INFO, req)) };
+        Ok(icu_provider::DataResponse { payload, metadata })
+      }
+    }
+  };
+  ($ provider : ty , ITER) => {
+    __impl_timezone_names_cities_root_v1!($provider);
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::IterableDataProvider<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1> for $provider {
+      fn iter_ids(&self) -> Result<std::collections::BTreeSet<icu_provider::DataIdentifierCow<'static>>, icu_provider::DataError> {
+        Ok(icu_provider::baked::DataStore::iter(&Self::DATA_TIMEZONE_NAMES_CITIES_ROOT_V1).collect())
+      }
+    }
+  };
+  ($ provider : ty , DRY) => {
+    __impl_timezone_names_cities_root_v1!($provider);
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::DryDataProvider<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1> for $provider {
+      fn dry_load(&self, req: icu_provider::DataRequest) -> Result<icu_provider::DataResponseMetadata, icu_provider::DataError> {
+        icu_provider::DataProvider::<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1>::load(self, req).map(|r| r.metadata)
+      }
+    }
+  };
+  ($ provider : ty , DRY , ITER) => {
+    __impl_timezone_names_cities_root_v1!($provider);
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::DryDataProvider<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1> for $provider {
+      fn dry_load(&self, req: icu_provider::DataRequest) -> Result<icu_provider::DataResponseMetadata, icu_provider::DataError> {
+        icu_provider::DataProvider::<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1>::load(self, req).map(|r| r.metadata)
+      }
+    }
+    #[clippy::msrv = "1.88"]
+    impl icu_provider::IterableDataProvider<icu_datetime::provider::time_zones::TimezoneNamesCitiesRootV1> for $provider {
+      fn iter_ids(&self) -> Result<std::collections::BTreeSet<icu_provider::DataIdentifierCow<'static>>, icu_provider::DataError> {
+        Ok(icu_provider::baked::DataStore::iter(&Self::DATA_TIMEZONE_NAMES_CITIES_ROOT_V1).collect())
+      }
+    }
+  };
+}
+#[doc(inline)]
+pub use __impl_timezone_names_cities_root_v1 as impl_timezone_names_cities_root_v1;

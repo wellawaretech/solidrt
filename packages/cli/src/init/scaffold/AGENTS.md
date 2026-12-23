@@ -121,12 +121,17 @@ platform-wide and bite in every app:
    work and memory held until that scope disposes. Read such props exactly
    once, where they mount; inspect them through the `children()` helper.
 
-One platform gap that type-checks: there is no `Intl` (flux ships no locale
-data). TypeScript's ESNext library still declares it, so `sol check` passes
-and the code throws a `ReferenceError` at run time; the `toLocale*` methods
-and `localeCompare` ignore their locale and options arguments and give the
-same output whatever the device's locale. An app that
-needs `Intl` bundles a polyfill and imports it before the code that uses it.
+`Intl` is en-US only (`en` too; any other locale resolves to en-US) and
+holds only `Intl.DateTimeFormat` (every IANA zone; no `formatRange`) and
+`Intl.getCanonicalLocales`. Every other constructor (`NumberFormat`,
+`PluralRules`, `ListFormat`, `Locale`, `Collator`, ...) and
+`supportedValuesOf` are absent although TypeScript declares them, so
+`sol check` passes and a use throws a `TypeError` on the first run (the
+player has the same Intl); an app that needs one bundles a polyfill. The
+`toLocale*` methods are the engine's: they ignore their locales and
+options, `timeZone` too, so convert zones with `Intl.DateTimeFormat`
+and `formatToParts`. A left-out option value (`hourCycle: "h24"`) throws
+a `RangeError`. `localeCompare` ignores its locale arguments.
 
 ## Run / verify
 

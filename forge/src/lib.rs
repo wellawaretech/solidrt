@@ -25,6 +25,10 @@
 //! directly. The scripting host (flux) depends on this crate and supplies
 //! all the marshalling.
 
+// The baked locale data of `intl` names `alloc::`.
+#[cfg(feature = "intl")]
+extern crate alloc;
+
 #[cfg(feature = "audio")]
 pub mod audio;
 #[cfg(feature = "barcode")]
@@ -44,6 +48,8 @@ pub mod header;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod image;
+#[cfg(feature = "intl")]
+pub mod intl;
 pub mod isolate;
 #[cfg(feature = "ktx2")]
 pub mod ktx2;

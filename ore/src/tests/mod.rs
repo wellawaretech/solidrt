@@ -26,6 +26,7 @@ mod portal;
 mod power;
 mod share;
 mod signal;
+mod timezone;
 mod wake;
 #[cfg(feature = "window")]
 mod window;

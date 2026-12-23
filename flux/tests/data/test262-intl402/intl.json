@@ -1,0 +1,850 @@
+[
+ {
+  "path": "Intl/builtin.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: intl-object\ndescription: >\n    Tests that Intl meets the requirements for built-in objects\n    defined by the introduction of chapter 17 of the ECMAScript\n    Language Specification.\nauthor: Norbert Lindenberg\n---*/\n\nassert(Object.isExtensible(Intl), \"Built-in objects must be extensible.\");\n\nassert.sameValue(Object.getPrototypeOf(Intl), Object.prototype,\n                 \"The [[Prototype]] of Intl is %ObjectPrototype%.\");\n\nassert.sameValue(this.Intl, Intl,\n                 \"%Intl% is accessible as a property of the global object.\");\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/Locale-object.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Intl.Locale"
+  ],
+  "flags": [],
+  "source": "// Copyright 2018 Igalia, S.L. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests for Locale objects in the argument to getCanonicalLocales\ninfo: |\n    CanonicalizeLocaleList ( locales )\n    7. c. iii. If Type(kValue) is Object and kValue has an [[InitializedLocale]] internal slot, then\n                1. Let tag be kValue.[[Locale]].\nincludes: [compareArray.js]\nfeatures: [Intl.Locale]\n---*/\n\nassert.compareArray(Intl.getCanonicalLocales([\n  \"fr-CA\",\n  new Intl.Locale(\"en-gb-oxendict\"),\n  \"de\",\n  new Intl.Locale(\"jp\", { \"calendar\": \"gregory\" }),\n  \"zh\",\n  new Intl.Locale(\"fr-CA\"),\n]), [\n  \"fr-CA\",\n  \"en-GB-oxendict\",\n  \"de\",\n  \"jp-u-ca-gregory\",\n  \"zh\",\n]);\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/canonicalized-tags.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Call Intl.getCanonicalLocales function with valid language tags.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      a. Let Pk be ToString(k).\n      b. Let kPresent be ? HasProperty(O, Pk).\n      c. If kPresent is true, then\n        i. Let kValue be ? Get(O, Pk).\n        ...\n        iii. Let tag be ? ToString(kValue).\n        ...\n        v. Let canonicalizedTag be CanonicalizeLanguageTag(tag).\n        vi. If canonicalizedTag is not an element of seen, append canonicalizedTag as the last element of seen.\n      ...\nincludes: [testIntl.js]\n---*/\n\nvar canonicalizedTags = {\n  \"de\": \"de\",\n  \"DE-de\": \"de-DE\",\n  \"de-DE\": \"de-DE\",\n  \"cmn\": \"zh\",\n  \"CMN-hANS\": \"zh-Hans\",\n  \"cmn-hans-cn\": \"zh-Hans-CN\",\n  \"es-419\": \"es-419\",\n  \"es-419-u-nu-latn\": \"es-419-u-nu-latn\",\n  \"cmn-hans-cn-u-ca-t-ca-x-t-u\": \"zh-Hans-CN-t-ca-u-ca-x-t-u\",\n  \"de-gregory-u-ca-gregory\": \"de-gregory-u-ca-gregory\",\n  \"sgn-GR\": \"gss\",\n  \"ji\": \"yi\",\n  \"de-DD\": \"de-DE\",\n  \"in\": \"id\",\n  \"sr-cyrl-ekavsk\": \"sr-Cyrl-ekavsk\",\n  \"en-ca-newfound\": \"en-CA-newfound\",\n  \"sl-rozaj-biske-1994\": \"sl-1994-biske-rozaj\",\n  \"da-u-attr\": \"da-u-attr\",\n  \"da-u-attr-co-search\": \"da-u-attr-co-search\",\n};\n\n// make sure the data above is correct\nObject.getOwnPropertyNames(canonicalizedTags).forEach(function (tag) {\n  var canonicalizedTag = canonicalizedTags[tag];\n  assert(\n    isCanonicalizedStructurallyValidLanguageTag(canonicalizedTag),\n    \"Test data \\\"\" + canonicalizedTag + \"\\\" is not canonicalized and structurally valid language tag.\"\n  );\n});\n\nObject.getOwnPropertyNames(canonicalizedTags).forEach(function (tag) {\n  var canonicalLocales = Intl.getCanonicalLocales(tag);\n  assert.sameValue(canonicalLocales.length, 1);\n  assert.sameValue(canonicalLocales[0], canonicalizedTags[tag]);\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/canonicalized-unicode-ext-seq.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Implementations are allowed to canonicalize extension subtag sequences.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. Let canonicalizedTag be CanonicalizeLanguageTag(tag).\n        ...\n\n  6.2.3 CanonicalizeLanguageTag (locale)\n    The specifications for extensions to BCP 47 language tags, such as\n    RFC 6067, may include canonicalization rules for the extension subtag\n    sequences they define that go beyond the canonicalization rules of\n    RFC 5646 section 4.5. Implementations are allowed, but not required,\n    to apply these additional rules.\n---*/\n\nvar locale = \"it-u-nu-latn-ca-gregory\";\n\n// RFC 6067: The canonical order of keywords is in US-ASCII order by key.\nvar sorted = \"it-u-ca-gregory-nu-latn\";\n\nvar canonicalLocales = Intl.getCanonicalLocales(locale);\nassert.sameValue(canonicalLocales.length, 1);\n\nvar canonicalLocale = canonicalLocales[0];\nassert((canonicalLocale === locale) || (canonicalLocale === sorted));\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/complex-language-subtag-replacement.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Assert non-simple language subtag replacements work as expected.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n\n  - Replace aliases in the unicode_language_id and tlang (if any) using the following process:\n    - If the language subtag matches the type attribute of a languageAlias element in\n      Supplemental Data, replace the language subtag with the replacement value.\n      1. If there are additional subtags in the replacement value, add them to the result,\n         but only if there is no corresponding subtag already in the tag.\n\nincludes: [testIntl.js]\n---*/\n\n// CLDR contains language mappings where in addition to the language subtag also\n// the script or region subtag is modified, unless they're already present.\n\nconst testData = {\n  // \"sh\" adds \"Latn\", unless a script subtag is already present.\n  // <languageAlias type=\"sh\" replacement=\"sr_Latn\" reason=\"legacy\"/>\n  \"sh\": \"sr-Latn\",\n  \"sh-Cyrl\": \"sr-Cyrl\",\n\n  // \"cnr\" adds \"ME\", unless a region subtag is already present.\n  // <languageAlias type=\"cnr\" replacement=\"sr_ME\" reason=\"legacy\"/>\n  \"cnr\": \"sr-ME\",\n  \"cnr-BA\": \"sr-BA\",\n};\n\nfor (let [tag, canonical] of Object.entries(testData)) {\n  // Make sure the test data is correct.\n  assert(\n    isCanonicalizedStructurallyValidLanguageTag(canonical),\n    \"\\\"\" + canonical + \"\\\" is a canonicalized and structurally valid language tag.\"\n  );\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/complex-region-subtag-replacement.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Assert non-simple region subtag replacements work as expected.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n\n  - Replace aliases in the unicode_language_id and tlang (if any) using the following process:\n    - If the region subtag matches the type attribute of a territoryAlias element in\n      Supplemental Data, replace the language subtag with the replacement value, as follows:\n      1. If there is a single territory in the replacement, use it.\n      2. If there are multiple territories:\n        1. Look up the most likely territory for the base language code (and script, if there is one).\n        2. If that likely territory is in the list, use it.\n        3. Otherwise, use the first territory in the list.\n\nincludes: [testIntl.js]\n---*/\n\n// CLDR contains region mappings where the replacement region depends on the\n// likely subtags from the language and script subtags.\n\nconst testData = {\n  // For example, the breakup of the Soviet Union (\"SU\") means that the region of\n  // the Soviet Union (\"SU\") is replaced by Russia (\"RU\"), Armenia (\"AM\"), or\n  // many others -- depending on the specified (or merely likely) language and\n  // script subtags:\n  //\n  // <territoryAlias type=\"SU\" replacement=\"RU AM AZ BY EE GE KZ KG LV LT MD TJ TM UA UZ\" reason=\"deprecated\"/>\n  // <territoryAlias type=\"810\" replacement=\"RU AM AZ BY EE GE KZ KG LV LT MD TJ TM UA UZ\" reason=\"overlong\"/>\n  \"ru-SU\": \"ru-RU\",\n  \"ru-810\": \"ru-RU\",\n  \"en-SU\": \"en-RU\",\n  \"en-810\": \"en-RU\",\n  \"und-SU\": \"und-RU\",\n  \"und-810\": \"und-RU\",\n  \"und-Latn-SU\": \"und-Latn-RU\",\n  \"und-Latn-810\": \"und-Latn-RU\",\n\n  // Armenia can be the preferred region when the language is \"hy\" (Armenian) or\n  // the script is \"Armn\" (Armenian).\n  //\n  // <likelySubtag from=\"hy\" to=\"hy_Armn_AM\"/>\n  // <likelySubtag from=\"und_Armn\" to=\"hy_Armn_AM\"/>\n  \"hy-SU\": \"hy-AM\",\n  \"hy-810\": \"hy-AM\",\n  \"und-Armn-SU\": \"und-Armn-AM\",\n  \"und-Armn-810\": \"und-Armn-AM\",\n\n  // <territoryAlias type=\"CS\" replacement=\"RS ME\" reason=\"deprecated\"/>\n  //\n  // The following likely-subtags entries contain \"RS\" and \"ME\":\n  //\n  // <likelySubtag from=\"sr\" to=\"sr_Cyrl_RS\"/>\n  // <likelySubtag from=\"sr_ME\" to=\"sr_Latn_ME\"/>\n  // <likelySubtag from=\"und_RS\" to=\"sr_Cyrl_RS\"/>\n  // <likelySubtag from=\"und_ME\" to=\"sr_Latn_ME\"/>\n  //\n  // In this case there is no language/script combination (without a region\n  // subtag) where \"ME\" is ever chosen, so the replacement is always \"RS\".\n  \"sr-CS\": \"sr-RS\",\n  \"sr-Latn-CS\": \"sr-Latn-RS\",\n  \"sr-Cyrl-CS\": \"sr-Cyrl-RS\",\n\n  // The existing region in the source locale identifier is ignored when selecting\n  // the likely replacement region. For example take \"az-NT\", which is Azerbaijani\n  // spoken in the Neutral Zone. The replacement region for \"NT\" is either\n  // \"SA\" (Saudi-Arabia) or \"IQ\" (Iraq), and there is also a likely subtags entry\n  // for \"az-IQ\". But when only looking at the language subtag in \"az-NT\", \"az\" is\n  // always resolved to \"az-Latn-AZ\", and because \"AZ\" is not in the list [\"SA\",\n  // \"IQ\"], the final replacement region is the default for \"NT\", namely \"SA\".\n  // That means \"az-NT\" will be canonicalised to \"az-SA\" and not \"az-IQ\", even\n  // though the latter may be a more sensible candidate based on the actual usage\n  // of the target locales.\n  //\n  // <territoryAlias type=\"NT\" replacement=\"SA IQ\" reason=\"deprecated\"/>\n  // <likelySubtag from=\"az_IQ\" to=\"az_Arab_IQ\"/>\n  // <likelySubtag from=\"az\" to=\"az_Latn_AZ\"/>\n  \"az-NT\": \"az-SA\",\n};\n\nfor (let [tag, canonical] of Object.entries(testData)) {\n  // Make sure the test data is correct.\n  assert(\n    isCanonicalizedStructurallyValidLanguageTag(canonical),\n    \"\\\"\" + canonical + \"\\\" is a canonicalized and structurally valid language tag.\"\n  );\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/descriptor.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Intl.getCanonicalLocales property attributes.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n\n  17 ECMAScript Standard Built-in Objects:\n    Every other data property described in clauses 18 through 26 and in\n    Annex B.2 has the attributes { [[Writable]]: true, [[Enumerable]]: false,\n    [[Configurable]]: true } unless otherwise specified.\nincludes: [propertyHelper.js]\n---*/\n\nverifyProperty(Intl, 'getCanonicalLocales', {\n  writable: true,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/duplicates.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests the getCanonicalLocales function for duplicate locales scenario.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [compareArray.js]\n---*/\n\nassert.compareArray(Intl.getCanonicalLocales(\n  ['ab-cd', 'ff', 'de-rt', 'ab-Cd']), ['ab-CD', 'ff', 'de-RT']);\n\nvar locales = Intl.getCanonicalLocales(['en-US', 'en-US']);\nassert.compareArray(locales, ['en-US'], 'en-US');\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/elements-not-reordered.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Language tags are not reordered.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        vi. If canonicalizedTag is not an element of seen, append canonicalizedTag as the last element of seen.\n        ...\n---*/\n\nvar canonicalLocales = Intl.getCanonicalLocales([\"zu\", \"af\"]);\n\nassert.sameValue(canonicalLocales.length, 2);\nassert.sameValue(canonicalLocales[0], \"zu\");\nassert.sameValue(canonicalLocales[1], \"af\");\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/error-cases.js",
+  "includes": [],
+  "features": [
+   "Symbol"
+  ],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests the getCanonicalLocales function for error tags.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nfeatures: [Symbol]\n---*/\n\nvar rangeErrorCases =\n  [\n   \"en-us-\",\n   \"-en-us\",\n   \"en-us-en-us\",\n   \"--\",\n   \"-\",\n   \"\",\n   \"-e-\"\n  ];\n\nrangeErrorCases.forEach(function(re) {\n  assert.throws(RangeError, function() {\n    Intl.getCanonicalLocales(re);\n  });\n});\n\nvar typeErrorCases =\n  [\n    null,\n    [null],\n    [undefined],\n    [true],\n    [NaN],\n    [2],\n    [Symbol('foo')]\n  ];\n\ntypeErrorCases.forEach(function(te) {\n  assert.throws(TypeError, function() {\n    Intl.getCanonicalLocales(te);\n  });\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/get-locale.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Test Intl.getCanonicalLocales for step 7.c.i. \ninfo: |\n  9.2.1 CanonicalizeLocaleList (locales)\n    7. Repeat, while k < len.\n      c. If kPresent is true, then\n        i. Let kValue be ? Get(O, Pk).\n---*/\n\nvar locales = {\n  '0': 'en-US',\n  length: 2\n};\n\nObject.defineProperty(locales, \"1\", {\n  get: function() { throw new Test262Error() }\n});\n\nassert.throws(Test262Error, function() {\n  Intl.getCanonicalLocales(locales);\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/getCanonicalLocales.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Property type and descriptor. \ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [propertyHelper.js]\n---*/\n\nassert.sameValue(\n  typeof Intl.getCanonicalLocales,\n  'function',\n  '`typeof Intl.getCanonicalLocales` is `function`'\n);\n\nverifyProperty(Intl, \"getCanonicalLocales\", {\n  writable: true,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/grandfathered.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2018 Andr\u00e9 Bargull; Igalia, S.L. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n// Split from intl402/Locale/likely-subtags-grandfathered.js\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n    Verifies canonicalization of specific tags.\n---*/\n\n\nconst regularGrandfathered = [\n    {\n        tag: \"art-lojban\",\n        canonical: \"jbo\",\n    },\n    {\n        tag: \"zh-guoyu\",\n        canonical: \"zh\",\n    },\n    {\n        tag: \"zh-hakka\",\n        canonical: \"hak\",\n    },\n    {\n        tag: \"zh-xiang\",\n        canonical: \"hsn\",\n    },\n];\n\nfor (const {tag, canonical} of regularGrandfathered) {\n    assert.sameValue(Intl.getCanonicalLocales(tag)[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/has-property.js",
+  "includes": [],
+  "features": [
+   "Proxy"
+  ],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Test Intl.getCanonicalLocales.name for step 7.b. \ninfo: |\n  9.2.1 CanonicalizeLocaleList (locales)\n    7. Repeat, while k < len.\n      b. Let kPresent be HasProperty(O, Pk).\nfeatures: [Proxy]\n---*/\n\nvar locales = {\n  '0': 'en-US',\n  '1': 'pt-BR',\n  length: 2\n};\n\nvar p = new Proxy(locales, {\n  has: function(_, prop) {\n    if (prop === '0') {\n      throw new Test262Error();\n    }\n  }\n});\n\nassert.throws(Test262Error, function() {\n  Intl.getCanonicalLocales(p);\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/invalid-tags.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Throws a RangeError if the language tag is invalid.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    ...\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        iv. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        ...\nincludes: [testIntl.js]\n---*/\n\nvar invalidLanguageTags = getInvalidLanguageTags();\nfor (var i = 0; i < invalidLanguageTags.length; ++i) {\n  var invalidTag = invalidLanguageTags[i];\n  assert.throws(RangeError, function() {\n    Intl.getCanonicalLocales(invalidTag)\n  }, \"Language tag: \" + invalidTag);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/length.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Intl.getCanonicalLocales.length. \ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [propertyHelper.js]\n---*/\n\nverifyProperty(Intl.getCanonicalLocales, \"length\", {\n  value: 1,\n  writable: false,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/locales-is-not-a-string.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Symbol"
+  ],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests for scenario where locales is not a string\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [compareArray.js]\nfeatures: [Symbol]\n---*/\n\nvar gCL = Intl.getCanonicalLocales;\n\nfunction assertArray(l, r) {\n  assert.compareArray(l, r, r);\n}\n\nassertArray(gCL(), []);\nassertArray(gCL(undefined), []);\nassertArray(gCL(false), []);\nassertArray(gCL(true), []);\nassertArray(gCL(Symbol(\"foo\")), []);\nassertArray(gCL(NaN), []);\nassertArray(gCL(1), []);\n\nNumber.prototype[0] = \"en-US\";\nNumber.prototype.length = 1;\nassertArray(gCL(NaN), [\"en-US\"]);\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/main.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests for existance and behavior of Intl.getCanonicalLocales\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [compareArray.js]\n---*/\n\nvar gCL = Intl.getCanonicalLocales;\n\nfunction assertArray(l, r) {\n  assert.compareArray(l, r, r);\n}\n\nassertArray(gCL(), []);\n\nassertArray(gCL('ab-cd'), ['ab-CD']);\n\nassertArray(gCL(['ab-cd']), ['ab-CD']);\n\nassertArray(gCL(['ab-cd', 'FF']), ['ab-CD', 'ff']);\n\nassertArray(gCL({'a': 0}), []);\n\nassertArray(gCL({}), []);\n\nassertArray(gCL(['th-th-u-nu-thai']), ['th-TH-u-nu-thai']);\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/name.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Intl.getCanonicalLocales.name value and descriptor. \ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [propertyHelper.js]\n---*/\n\nverifyProperty(Intl.getCanonicalLocales, \"name\", {\n  value: \"getCanonicalLocales\",\n  writable: false,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/non-iana-canon.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2018 Andr\u00e9 Bargull; Igalia, S.L. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n// Slip from intl402/Locale/constructor-non-iana-canon.js\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n    Verifies canonicalization, of specific tags.\ninfo: |\n    ApplyOptionsToTag( tag, options )\n    10. Return CanonicalizeLanguageTag(tag).\n---*/\n\n// Test some language tags where we know that either CLDR or ICU produce\n// different results compared to the canonicalization specified in RFC 5646.\nvar testData = [\n    {\n        tag: \"mo\",\n        canonical: \"ro\",\n    },\n    {\n        tag: \"es-ES-preeuro\",\n    },\n    {\n        tag: \"uz-UZ-cyrillic\",\n    },\n    {\n        tag: \"posix\",\n    },\n    {\n        tag: \"hi-direct\",\n    },\n    {\n        tag: \"zh-pinyin\",\n    },\n    {\n        tag: \"zh-stroke\",\n    },\n    {\n        tag: \"aar-x-private\",\n        // \"aar\" should be canonicalized into \"aa\" because \"aar\" matches the type attribute of\n        // a languageAlias element in \n        // https://www.unicode.org/repos/cldr/trunk/common/supplemental/supplementalMetadata.xml\n        canonical: \"aa-x-private\", \n    },\n    {\n        tag: \"heb-x-private\",\n        // \"heb\" should be canonicalized into \"he\" because \"heb\" matches the type attribute of\n        // a languageAlias element in \n        // https://www.unicode.org/repos/cldr/trunk/common/supplemental/supplementalMetadata.xml\n        canonical: \"he-x-private\",\n    },\n    {\n        tag: \"de-u-kf\",\n    },\n    {\n        tag: \"ces\",\n        // \"ces\" should be canonicalized into \"cs\" because \"ces\" matches the type attribute of\n        // a languageAlias element in \n        // https://www.unicode.org/repos/cldr/trunk/common/supplemental/supplementalMetadata.xml\n        canonical: \"cs\",\n    },\n    {\n        tag: \"hy-arevela\",\n        canonical: \"hy\",\n    },\n    {\n        tag: \"hy-arevmda\",\n        canonical: \"hyw\",\n    },\n];\n\nfor (const {tag, canonical = tag} of testData) {\n    assert.sameValue(\n      Intl.getCanonicalLocales(tag)[0],\n      canonical,\n      'The value of Intl.getCanonicalLocales(tag)[0] equals the value of `canonical`'\n    );\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/overriden-arg-length.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Symbol"
+  ],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Test Intl.getCanonicalLocales for step 5. \ninfo: |\n  9.2.1 CanonicalizeLocaleList (locales)\n    5. Let len be ? ToLength(? Get(O, \"length\")).\nincludes: [compareArray.js]\nfeatures: [Symbol]\n---*/\n\nvar locales = {\n  '0': 'en-US',\n};\n\nObject.defineProperty(locales, \"length\", {\n  get: function() { throw new Test262Error() }\n});\n\nassert.throws(Test262Error, function() {\n  Intl.getCanonicalLocales(locales);\n}, \"should throw if locales.length throws\");\n\nvar locales = {\n  '0': 'en-US',\n  '1': 'pt-BR',\n};\n\nObject.defineProperty(locales, \"length\", {\n  get: function() { return \"1\" }\n});\n\nassert.compareArray(\n  Intl.getCanonicalLocales(locales),\n  ['en-US'],\n  \"should return one element if locales.length is '1'\"\n);\n\nvar locales = {\n  '0': 'en-US',\n  '1': 'pt-BR',\n};\n\nObject.defineProperty(locales, \"length\", {\n  get: function() { return 1.3 }\n});\n\nassert.compareArray(\n  Intl.getCanonicalLocales(locales),\n  ['en-US'],\n  \"should return one element if locales.length is 1.3\"\n);\n\nvar locales = {\n  '0': 'en-US',\n  '1': 'pt-BR',\n};\n\nObject.defineProperty(locales, \"length\", {\n  get: function() { return Symbol(\"1.8\") }\n});\n\nassert.throws(TypeError, function() {\n  Intl.getCanonicalLocales(locales);\n}, \"should throw if locales.length is a Symbol\");\n\nvar locales = {\n  '0': 'en-US',\n  '1': 'pt-BR',\n};\n\nObject.defineProperty(locales, \"length\", {\n  get: function() { return -Infinity }\n});\n\nassert.compareArray(\n  Intl.getCanonicalLocales(locales),\n  [],\n  \"should return empty array if locales.length is -Infinity\"\n);\n\nvar locales = {\n  length: -Math.pow(2, 32) + 1\n};\n\nObject.defineProperty(locales, \"0\", {\n  get: function() { throw new Error(\"must not be gotten!\"); }\n})\n\nassert.compareArray(\n  Intl.getCanonicalLocales(locales),\n  [],\n  \"should return empty array if locales.length is a negative value\"\n);\n\nvar count = 0;\nvar locs = { get length() { if (count++ > 0) throw 42; return 0; } };\nvar locales = Intl.getCanonicalLocales(locs); // shouldn't throw 42\nassert.sameValue(locales.length, 0);\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/overriden-push.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests the getCanonicalLocales function for overridden Array.push().\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [compareArray.js]\n---*/\n\nArray.prototype.push = function() { throw 42; };\n\n// must not throw 42, might if push is used\nvar arr = Intl.getCanonicalLocales([\"en-US\"]);\n\nassert.compareArray(arr, [\"en-US\"]);\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/preferred-grandfathered.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Call Intl.getCanonicalLocales function with grandfathered language tags.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. Let canonicalizedTag be CanonicalizeLanguageTag(tag).\n      ...\n\n  6.2.3 CanonicalizeLanguageTag ( locale )\n    The CanonicalizeLanguageTag abstract operation returns the canonical and case-regularized form\n    of the locale argument (which must be a String value that is a structurally valid Unicode\n    BCP 47 Locale Identifier as verified by the IsStructurallyValidLanguageTag abstract operation).\n    A conforming implementation shall take the steps specified in the \u201cBCP 47 Language Tag to\n    Unicode BCP 47 Locale Identifier\u201d algorithm, from Unicode Technical Standard #35 LDML\n    \u00a7 3.3.1 BCP 47 Language Tag Conversion.\n\nincludes: [testIntl.js]\n---*/\n\n// Generated from http://www.iana.org/assignments/language-subtag-registry/language-subtag-registry\n// File-Date: 2017-08-15\n\nvar irregularGrandfathered = [\n  \"en-gb-oed\",\n  \"i-ami\",\n  \"i-bnn\",\n  \"i-default\",\n  \"i-enochian\",\n  \"i-hak\",\n  \"i-klingon\",\n  \"i-lux\",\n  \"i-mingo\",\n  \"i-navajo\",\n  \"i-pwn\",\n  \"i-tao\",\n  \"i-tay\",\n  \"i-tsu\",\n  \"sgn-be-fr\",\n  \"sgn-be-nl\",\n  \"sgn-ch-de\",\n];\n\nvar regularGrandfatheredNonUTS35 = [\n  \"no-bok\",\n  \"no-nyn\",\n  \"zh-min\",\n  \"zh-min-nan\",\n];\n\nvar regularGrandfatheredUTS35 = {\n  \"art-lojban\": \"jbo\",\n  \"cel-gaulish\": \"xtg\",\n  \"zh-guoyu\": \"zh\",\n  \"zh-hakka\": \"hak\",\n  \"zh-xiang\": \"hsn\",\n};\n\n// make sure the data above is correct\nirregularGrandfathered.forEach(function (tag) {\n  assert.sameValue(\n    isCanonicalizedStructurallyValidLanguageTag(tag), false,\n    \"Test data \\\"\" + tag + \"\\\" is not a structurally valid language tag.\"\n  );\n});\nregularGrandfatheredNonUTS35.forEach(function (tag) {\n  assert.sameValue(\n    isCanonicalizedStructurallyValidLanguageTag(tag), false,\n    \"Test data \\\"\" + tag + \"\\\" is not a structurally valid language tag.\"\n  );\n});\nObject.getOwnPropertyNames(regularGrandfatheredUTS35).forEach(function (tag) {\n  var canonicalizedTag = regularGrandfatheredUTS35[tag];\n  assert(\n    isCanonicalizedStructurallyValidLanguageTag(canonicalizedTag),\n    \"Test data \\\"\" + canonicalizedTag + \"\\\" is a canonicalized and structurally valid language tag.\"\n  );\n});\n\nObject.getOwnPropertyNames(regularGrandfatheredUTS35).forEach(function (tag) {\n  var canonicalLocales = Intl.getCanonicalLocales(tag);\n  assert.sameValue(canonicalLocales.length, 1);\n  assert.sameValue(canonicalLocales[0], regularGrandfatheredUTS35[tag]);\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/preferred-variant.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2017 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Call Intl.getCanonicalLocales function with grandfathered language tags.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. Let canonicalizedTag be CanonicalizeLanguageTag(tag).\n      ...\n\n  6.2.3 CanonicalizeLanguageTag ( locale )\n    The CanonicalizeLanguageTag abstract operation returns the canonical and case-regularized\n    form of the locale argument (which must be a String value that is a structurally valid\n    BCP 47 language tag as verified by the IsStructurallyValidLanguageTag abstract operation).\n    A conforming implementation shall take the steps specified in RFC 5646 section 4.5, or\n    successor, to bring the language tag into canonical form, and to regularize the case of\n    the subtags. Furthermore, a conforming implementation shall not take the steps to bring\n    a language tag into \"extlang form\", nor shall it reorder variant subtags.\n\n    The specifications for extensions to BCP 47 language tags, such as RFC 6067, may include\n    canonicalization rules for the extension subtag sequences they define that go beyond the\n    canonicalization rules of RFC 5646 section 4.5. Implementations are allowed, but not\n    required, to apply these additional rules.\n\nincludes: [testIntl.js]\n---*/\n\n// https://github.com/unicode-org/cldr/blame/master/common/supplemental/supplementalMetadata.xml#L531\n// http://unicode.org/reports/tr35/#LocaleId_Canonicalization\nvar canonicalizedTags = {\n  \"ja-latn-hepburn-heploc\": \"ja-Latn-alalc97\",\n};\n\n// make sure the data above is correct\nObject.getOwnPropertyNames(canonicalizedTags).forEach(function (tag) {\n  var canonicalizedTag = canonicalizedTags[tag];\n  assert(\n    isCanonicalizedStructurallyValidLanguageTag(canonicalizedTag),\n    \"Test data \\\"\" + canonicalizedTag + \"\\\" is not canonicalized and structurally valid language tag.\"\n  );\n});\n\nObject.getOwnPropertyNames(canonicalizedTags).forEach(function (tag) {\n  var canonicalLocales = Intl.getCanonicalLocales(tag);\n  assert.sameValue(canonicalLocales.length, 1);\n  assert.sameValue(canonicalLocales[0], canonicalizedTags[tag]);\n});\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/returned-object-is-an-array.js",
+  "includes": [],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests that the value returned by getCanonicalLocales is an Array.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\n---*/\n\nvar locales = ['en-US'];\nvar result = Intl.getCanonicalLocales(['en-US']);\n\nassert.sameValue(Object.getPrototypeOf(result), Array.prototype, 'prototype is Array.prototype');\nassert.sameValue(result.constructor, Array);\n\nassert.notSameValue(result, locales, \"result is a new array instance\");\nassert.sameValue(result.length, 1, \"result.length\");\nassert(result.hasOwnProperty(\"0\"), \"result an own property `0`\");\nassert.sameValue(result[0], \"en-US\", \"result[0]\");\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/returned-object-is-mutable.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2016 the V8 project authors. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Tests that the value returned by getCanonicalLocales is a mutable array.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [propertyHelper.js]\n---*/\n\nvar locales = ['en-US', 'fr'];\nvar result = Intl.getCanonicalLocales(locales);\n\nverifyProperty(result, 0, {\n  value: 'en-US',\n  writable: true,\n  enumerable: true,\n  configurable: true,\n});\n\nresult = Intl.getCanonicalLocales(locales);\n\nverifyProperty(result, 1, {\n  value: 'fr',\n  writable: true,\n  enumerable: true,\n  configurable: true,\n});\n\nresult = Intl.getCanonicalLocales(locales);\n\nverifyProperty(result, \"length\", {\n  value: 2,\n  writable: true,\n  enumerable: false,\n  configurable: false,\n});\n\nresult.length = 42;\nassert.sameValue(result.length, 42);\n\nassert.throws(RangeError, function() {\n  result.length = \"Leo\";\n}, \"a non-numeric value can't be set to result.length\");\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/to-string.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Test Intl.getCanonicalLocales.name for step 7.c.iii \ninfo: |\n  9.2.1 CanonicalizeLocaleList (locales)\n    7. Repeat, while k < len.\n      c. If kPresent is true, then\n        iii. Let tag be ? ToString(kValue).\nincludes: [compareArray.js]\n---*/\n\nvar locales = {\n  '0': { toString: function() { locales[1] = 'pt-BR'; return 'en-US'; }},\n  length: 2\n};\n\nassert.compareArray(Intl.getCanonicalLocales(locales), [ \"en-US\", \"pt-BR\" ]);\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/transformed-ext-canonical.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test canonicalisation within transformed extension subtags.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\nincludes: [testIntl.js]\n---*/\n\nconst testData = {\n  // Variant subtags are alphabetically ordered.\n  \"sl-t-sl-rozaj-biske-1994\": \"sl-t-sl-1994-biske-rozaj\",\n\n  // tfield subtags are alphabetically ordered.\n  // (Also tests subtag case normalisation.)\n  \"DE-T-M0-DIN-K0-QWERTZ\": \"de-t-k0-qwertz-m0-din\",\n\n  // \"true\" tvalue subtags aren't removed.\n  // (UTS 35 version 36, \u00a73.2.1 claims otherwise, but tkey must be followed by\n  // tvalue, so that's likely a spec bug in UTS 35.)\n  \"en-t-m0-true\": \"en-t-m0-true\",\n\n  // tlang subtags are canonicalised.\n  \"en-t-iw\": \"en-t-he\",\n\n  // Deprecated tvalue subtags are replaced by their preferred value.\n  \"und-Latn-t-und-hani-m0-names\": \"und-Latn-t-und-hani-m0-prprname\",\n};\n\nfor (let [tag, canonical] of Object.entries(testData)) {\n  // Make sure the test data is correct.\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/transformed-ext-invalid.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  A RangeError is thrown when a language tag includes an invalid transformed extension subtag.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        ...\n\nincludes: [testIntl.js]\n---*/\n\nconst invalid = [\n  // empty\n  \"en-t\",\n  \"en-t-a\",\n  \"en-t-x\",\n  \"en-t-0\",\n\n  // incomplete\n  \"en-t-\",\n  \"en-t-en-\",\n  \"en-t-0x-\",\n\n  // tlang: unicode_language_subtag must be 2-3 or 5-8 characters and mustn't\n  // contain extlang subtags.\n  \"en-t-root\",\n  \"en-t-abcdefghi\",\n  \"en-t-ar-aao\",\n\n  // tlang: unicode_script_subtag must be 4 alphabetical characters, can't\n  // be repeated.\n  \"en-t-en-lat0\",\n  \"en-t-en-latn-latn\",\n\n  // tlang: unicode_region_subtag must either be 2 alpha characters or a three\n  // digit code.\n  \"en-t-en-0\",\n  \"en-t-en-00\",\n  \"en-t-en-0x\",\n  \"en-t-en-x0\",\n  \"en-t-en-latn-0\",\n  \"en-t-en-latn-00\",\n  \"en-t-en-latn-xyz\",\n\n  // tlang: unicode_variant_subtag is either 5-8 alphanum characters or 4\n  // characters starting with a digit.\n  \"en-t-en-abcdefghi\",\n  \"en-t-en-latn-gb-ab\",\n  \"en-t-en-latn-gb-abc\",\n  \"en-t-en-latn-gb-abcd\",\n  \"en-t-en-latn-gb-abcdefghi\",\n\n  // tkey must be followed by tvalue.\n  \"en-t-d0\",\n  \"en-t-d0-m0\",\n  \"en-t-d0-x-private\",\n];\n\nfor (let tag of invalid) {\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a structurally valid language tag.\");\n\n  assert.throws(RangeError, () => Intl.getCanonicalLocales(tag), `${tag}`);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/transformed-ext-valid.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  No RangeError is thrown when a language tag includes a valid transformed extension subtag.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\nincludes: [testIntl.js]\n---*/\n\nconst valid = [\n  // tlang with unicode_language_subtag.\n  \"en-t-en\",\n\n  // tlang with unicode_script_subtag.\n  \"en-t-en-latn\",\n\n  // tlang with unicode_region_subtag.\n  \"en-t-en-ca\",\n\n  // tlang with unicode_script_subtag and unicode_region_subtag.\n  \"en-t-en-latn-ca\",\n\n  // tlang with unicode_variant_subtag.\n  \"en-t-en-emodeng\",\n\n  // tlang with unicode_script_subtag and unicode_variant_subtag.\n  \"en-t-en-latn-emodeng\",\n\n  // tlang with unicode_script_subtag and unicode_variant_subtag.\n  \"en-t-en-ca-emodeng\",\n\n  // tlang with unicode_script_subtag, unicode_region_subtag, and unicode_variant_subtag.\n  \"en-t-en-latn-ca-emodeng\",\n\n  // No tlang. (Must contain at least one tfield.)\n  \"en-t-d0-ascii\",\n];\n\nconst extraFields = [\n  // No extra tfield\n  \"\",\n\n  // tfield with a tvalue consisting of a single subtag.\n  \"-i0-handwrit\",\n\n  // tfield with a tvalue consisting of two subtags.\n  \"-s0-accents-publish\",\n];\n\nfor (let tag of valid) {\n  for (let extra of extraFields) {\n    let actualTag = tag + extra;\n\n    // Make sure the test data is correct.\n    assert(isCanonicalizedStructurallyValidLanguageTag(actualTag),\n           \"\\\"\" + actualTag + \"\\\" is a canonical and structurally valid language tag.\");\n\n    let result = Intl.getCanonicalLocales(actualTag);\n    assert.sameValue(result.length, 1);\n    assert.sameValue(result[0], actualTag);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-calendar.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtag canonicalisation for the \"ca\" extension key.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\nincludes: [testIntl.js]\n---*/\n\n// <key name=\"ca\" [...] alias=\"calendar\">\nconst testData = {\n  // <type name=\"ethioaa\" [...] alias=\"ethiopic-amete-alem\"/>\n  \"ethiopic-amete-alem\": \"ethioaa\",\n\n  // <type name=\"islamic-civil\" [...] />\n  // <type name=\"islamicc\" [...] deprecated=\"true\" preferred=\"islamic-civil\" alias=\"islamic-civil\"/>\n  //\n  // \"name\" and \"alias\" for \"islamic-civil\" don't quite match of what's spec'ed in UTS 35, \u00a73.2.1.\n  // Specifically following \u00a73.2.1 to the letter means \"islamicc\" is the canonical value whereas\n  // \"islamic-civil\" is an alias value. Assume the definitions in\n  // https://unicode.org/reports/tr35/#Unicode_Locale_Extension_Data_Files overrule UTS 35, \u00a73.2.1.\n  \"islamicc\": \"islamic-civil\",\n};\n\nfor (let [alias, name] of Object.entries(testData)) {\n  let tag = \"und-u-ca-\" + alias;\n  let canonical = \"und-u-ca-\" + name;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-col-strength.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtag canonicalisation for the \"ks\" extension key.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\nincludes: [testIntl.js]\n---*/\n\n// <key name=\"ks\" [...] alias=\"colStrength\">/\nconst testData = {\n  // <type name=\"level1\" [...] alias=\"primary\"/>\n  \"primary\": \"level1\",\n\n  // \"secondary\" doesn't match |uvalue|, so we can skip it.\n  // <type name=\"level2\" [...] alias=\"secondary\"/>\n  // \"secondary\": \"level2\",\n\n  // <type name=\"level3\" [...] alias=\"tertiary\"/>\n  \"tertiary\": \"level3\",\n\n  // Neither \"quaternary\" nor \"quarternary\" match |uvalue|, so we can skip them.\n  // <type name=\"level4\" [...] alias=\"quaternary quarternary\"/>\n  // \"quaternary\": \"level4\",\n  // \"quarternary\": \"level4\",\n\n  // \"identical\" doesn't match |uvalue|, so we can skip it.\n  // <type name=\"identic\" [...] alias=\"identical\"/>\n  // \"identical\": \"identic\",\n};\n\nfor (let [alias, name] of Object.entries(testData)) {\n  let tag = \"und-u-ks-\" + alias;\n  let canonical = \"und-u-ks-\" + name;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-measurement-system.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtag canonicalisation for the \"ms\" extension key.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\nincludes: [testIntl.js]\n---*/\n\n// <key name=\"ms\" [...] alias=\"measure\" since=\"28\">\nconst testData = {\n  // <type name=\"uksystem\" [...] alias=\"imperial\" since=\"28\" />\n  \"imperial\": \"uksystem\",\n};\n\nfor (let [alias, name] of Object.entries(testData)) {\n  let tag = \"und-u-ms-\" + alias;\n  let canonical = \"und-u-ms-\" + name;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-region.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtag canonicalisation for the \"rg\" extension key.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\n\n    Replace aliases in special key values:\n      If there is an 'sd' or 'rg' key, replace any subdivision alias in its value in the same way,\n      using subdivisionAlias data.\nincludes: [testIntl.js]\n---*/\n\nconst testData = {\n  // <subdivisionAlias type=\"no23\" replacement=\"no50\" reason=\"deprecated\"/>\n  \"no23\": \"no50\",\n\n  // <subdivisionAlias type=\"cn11\" replacement=\"cnbj\" reason=\"deprecated\"/>\n  \"cn11\": \"cnbj\",\n\n  // <subdivisionAlias type=\"cz10a\" replacement=\"cz110\" reason=\"deprecated\"/>\n  \"cz10a\": \"cz110\",\n\n  // <subdivisionAlias type=\"fra\" replacement=\"frges\" reason=\"deprecated\"/>\n  \"fra\": \"frges\",\n\n  // <subdivisionAlias type=\"frg\" replacement=\"frges\" reason=\"deprecated\"/>\n  \"frg\": \"frges\",\n\n  // <subdivisionAlias type=\"lud\" replacement=\"lucl ludi lurd luvd luwi\" reason=\"deprecated\"/>\n  \"lud\": \"lucl\",\n};\n\nfor (let [alias, name] of Object.entries(testData)) {\n  let tag = \"und-u-rg-\" + alias;\n  let canonical = \"und-u-rg-\" + name;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-subdivision.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtag canonicalisation for the \"sd\" extension key.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\n\n    Replace aliases in special key values:\n      If there is an 'sd' or 'rg' key, replace any subdivision alias in its value in the same way,\n      using subdivisionAlias data.\nincludes: [testIntl.js]\n---*/\n\nconst testData = {\n  // <subdivisionAlias type=\"no23\" replacement=\"no50\" reason=\"deprecated\"/>\n  \"no23\": \"no50\",\n\n  // <subdivisionAlias type=\"cn11\" replacement=\"cnbj\" reason=\"deprecated\"/>\n  \"cn11\": \"cnbj\",\n\n  // <subdivisionAlias type=\"cz10a\" replacement=\"cz110\" reason=\"deprecated\"/>\n  \"cz10a\": \"cz110\",\n\n  // <subdivisionAlias type=\"fra\" replacement=\"frges\" reason=\"deprecated\"/>\n  \"fra\": \"frges\",\n\n  // <subdivisionAlias type=\"frg\" replacement=\"frges\" reason=\"deprecated\"/>\n  \"frg\": \"frges\",\n\n  // <subdivisionAlias type=\"lud\" replacement=\"lucl ludi lurd luvd luwi\" reason=\"deprecated\"/>\n  \"lud\": \"lucl\",\n};\n\nfor (let [alias, name] of Object.entries(testData)) {\n  // Subdivision codes should always have a matching region subtag. This\n  // shouldn't actually matter for canonicalisation, but let's not push our\n  // luck and instead keep the language tag 'valid' per UTS 35, \u00a73.6.5.\n  let region = name.substring(0, 2).toUpperCase();\n\n  let tag = `und-${region}-u-sd-${alias}`;\n  let canonical = `und-${region}-u-sd-${name}`;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-timezone.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtag canonicalisation for the \"tz\" extension key.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\nincludes: [testIntl.js]\n---*/\n\n// <key name=\"tz\" [...] alias=\"timezone\">\nconst testData = {\n  // Similar to the \"ca\" extension key, assume \"preferred\" holds the canonical\n  // value and \"name\" the alias value.\n\n  // <type name=\"cnckg\" [...] deprecated=\"true\" preferred=\"cnsha\"/>\n  \"cnckg\": \"cnsha\",\n\n  // NB: \"Eire\" matches the |uvalue| production.\n  // <type name=\"iedub\" [...] alias=\"Europe/Dublin Eire\"/>\n  \"eire\": \"iedub\",\n\n  // NB: \"EST\" matches the |uvalue| production.\n  // <type name=\"papty\" [...] alias=\"America/Panama EST\"/>\n  \"est\": \"papty\",\n\n  // NB: \"GMT0\" matches the |uvalue| production.\n  // <type name=\"gmt\" [...] alias=\"Etc/GMT Etc/GMT+0 Etc/GMT-0 Etc/GMT0 Etc/Greenwich GMT GMT+0 GMT-0 GMT0 Greenwich\"/>\n  \"gmt0\": \"gmt\",\n\n  // NB: \"UCT\" matches the |uvalue| production.\n  // <type name=\"utc\" [...] alias=\"Etc/UTC Etc/UCT Etc/Universal Etc/Zulu UCT UTC Universal Zulu\"/>\n  \"uct\": \"utc\",\n\n  // NB: \"Zulu\" matches the |uvalue| production.\n  // <type name=\"utc\" [...] alias=\"Etc/UTC Etc/UCT Etc/Universal Etc/Zulu UCT UTC Universal Zulu\"/>\n  \"zulu\": \"utc\",\n};\n\nfor (let [alias, name] of Object.entries(testData)) {\n  let tag = \"und-u-tz-\" + alias;\n  let canonical = \"und-u-tz-\" + name;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-canonicalize-yes-to-true.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  \"kb\", \"kc\", \"kh\", \"kk\", and \"kn\" Unicode extension keys canonicalise \"yes\" to \"true\".\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Use the bcp47 data to replace keys, types, tfields, and tvalues by their canonical forms.\n    See Section 3.6.4 U Extension Data Files) and Section 3.7.1 T Extension Data Files. The\n    aliases are in the alias attribute value, while the canonical is in the name attribute value.\n\n  UTS 35, \u00a73.2.1 Canonical Unicode Locale Identifiers\n    Any type or tfield value \"true\" is removed.\nincludes: [testIntl.js]\n---*/\n\nconst unicodeKeys = [\n  // <key name=\"kb\" [...] alias=\"colBackwards\">\n  //   <type name=\"true\" [...] alias=\"yes\"/>\n  \"kb\",\n\n  // <key name=\"kc\" [...] alias=\"colCaseLevel\">\n  //   <type name=\"true\" [...] alias=\"yes\"/>\n  \"kc\",\n\n  // <key name=\"kh\" [...] alias=\"colBackwards\">\n  //   <type name=\"true\" [...] alias=\"yes\"/>\n  \"kh\",\n\n  // <key name=\"kh\" [...] alias=\"colHiraganaQuaternary\">\n  //   <type name=\"true\" [...] alias=\"yes\"/>\n  \"kk\",\n\n  // <key name=\"kn\" [...] alias=\"colNumeric\">\n  //   <type name=\"true\" [...] alias=\"yes\"/>\n  \"kn\",\n];\n\nfor (let key of unicodeKeys) {\n  let tag = `und-u-${key}-yes`;\n  let canonical = `und-u-${key}`;\n\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(tag), false,\n                   \"\\\"\" + tag + \"\\\" isn't a canonical language tag.\");\n  assert(isCanonicalizedStructurallyValidLanguageTag(canonical),\n         \"\\\"\" + canonical + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], canonical);\n}\n\n// Test some other Unicode extension keys which don't contain an alias entry to\n// canonicalise \"yes\" to \"true\".\nconst otherUnicodeKeys = [\n  \"ka\", \"kf\", \"kr\", \"ks\", \"kv\",\n];\n\nfor (let key of otherUnicodeKeys) {\n  let tag = `und-u-${key}-yes`;\n\n  // Make sure the test data is correct.\n  assert(isCanonicalizedStructurallyValidLanguageTag(tag),\n         \"\\\"\" + tag + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(tag);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], tag);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/unicode-ext-key-with-digit.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: >\n  Test Unicode extension subtags where the ukey subtag contains a digit.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n    1. Let ll be ? CanonicalizeLocaleList(locales).\n    2. Return CreateArrayFromList(ll).\n\n  9.2.1 CanonicalizeLocaleList (locales)\n    ...\n    7. Repeat, while k < len\n      ...\n      c. If kPresent is true, then\n        ...\n        v. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError exception.\n        vi. Let canonicalizedTag be CanonicalizeUnicodeLocaleId(tag).\n        ...\n\nincludes: [testIntl.js]\n---*/\n\n// Unicode locale extension sequences don't allow keys with a digit as their\n// second character.\nconst invalidCases = [\n  \"en-u-c0\",\n  \"en-u-00\",\n];\n\n// The first character is allowed to be a digit.\nconst validCases = [\n  \"en-u-0c\",\n];\n\nfor (let invalid of invalidCases) {\n  // Make sure the test data is correct.\n  assert.sameValue(isCanonicalizedStructurallyValidLanguageTag(invalid), false,\n                   \"\\\"\" + invalid + \"\\\" isn't a structurally valid language tag.\");\n\n  assert.throws(RangeError, () => Intl.getCanonicalLocales(invalid));\n}\n\nfor (let valid of validCases) {\n  // Make sure the test data is correct.\n  assert(isCanonicalizedStructurallyValidLanguageTag(valid),\n         \"\\\"\" + valid + \"\\\" is a canonical and structurally valid language tag.\");\n\n  let result = Intl.getCanonicalLocales(valid);\n  assert.sameValue(result.length, 1);\n  assert.sameValue(result[0], valid);\n}\n"
+ },
+ {
+  "path": "Intl/getCanonicalLocales/weird-cases.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2016 Mozilla Corporation. All rights reserved.\n// This code is governed by the license found in the LICENSE file.\n\n/*---\nesid: sec-intl.getcanonicallocales\ndescription: Tests the getCanonicalLocales function for weird tags.\ninfo: |\n  8.2.1 Intl.getCanonicalLocales (locales)\n  1. Let ll be ? CanonicalizeLocaleList(locales).\n  2. Return CreateArrayFromList(ll).\nincludes: [compareArray.js]\n---*/\n\nvar weirdCases =\n  [\n   \"en-x-u-foo\",\n   \"en-a-bar-x-u-foo\",\n   \"en-x-u-foo-a-bar\",\n   \"en-a-bar-u-baz-x-u-foo\",\n  ];\n\nweirdCases.forEach(function (weird) {\n  assert.compareArray(Intl.getCanonicalLocales(weird), [weird]);\n});\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/builtin.js",
+  "includes": [
+   "isConstructor.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Reflect.construct"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Intl.supportedValuesOf is a built-in function object..\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  18 ECMAScript Standard Built-in Objects:\n    Unless specified otherwise, a built-in object that is callable as a function\n    is a built-in function object with the characteristics described in 10.3.\n    Unless specified otherwise, the [[Extensible]] internal slot of a built-in\n    object initially has the value true.\n\n    Unless otherwise specified every built-in function and every built-in\n    constructor has the Function prototype object, which is the initial value\n    of the expression Function.prototype (20.2.3), as the value of its\n    [[Prototype]] internal slot.\n\n    Built-in function objects that are not identified as constructors do not\n    implement the [[Construct]] internal method unless otherwise specified in\n    the description of a particular function.\nincludes: [isConstructor.js]\nfeatures: [Intl-enumeration, Reflect.construct]\n---*/\n\nassert.sameValue(typeof Intl.supportedValuesOf, \"function\",\n                 \"Intl.supportedValuesOf is a function\");\n\nassert(!Object.prototype.hasOwnProperty.call(Intl.supportedValuesOf, \"prototype\"),\n       \"Intl.supportedValuesOf doesn't have an own 'prototype' property\");\n\nassert(Object.isExtensible(Intl.supportedValuesOf),\n       \"Built-in objects must be extensible\");\n\nassert.sameValue(Object.getPrototypeOf(Intl.supportedValuesOf), Function.prototype,\n                 \"[[Prototype]] of Intl.supportedValuesOf is Function.prototype\");\n\nassert(!isConstructor(Intl.supportedValuesOf),\n       \"Intl.supportedValuesOf not a constructor function\");\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/calendars-accepted-by-DateTimeFormat.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"calendar\" values can be used with DateTimeFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  2. If key is \"calendar\", then\n    a. Let list be ! AvailableCalendars( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCalendars ( )\n    The AvailableCalendars abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique calendar types identifying the\n    calendars for which the implementation provides the functionality of\n    Intl.DateTimeFormat objects. The list must include \"gregory\".\nincludes: [testIntl.js]\nlocale: [en]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst calendars = Intl.supportedValuesOf(\"calendar\");\n\nfor (let calendar of calendars) {\n  let obj = new Intl.DateTimeFormat(\"en\", {calendar});\n  assert.sameValue(obj.resolvedOptions().calendar, calendar,\n                   `${calendar} is supported by DateTimeFormat`);\n}\n\nfor (let calendar of allCalendars()) {\n  let obj = new Intl.DateTimeFormat(\"en\", {calendar});\n  if (obj.resolvedOptions().calendar === calendar) {\n    assert(calendars.includes(calendar),\n           `${calendar} supported but not returned by supportedValuesOf`);\n  } else {\n    assert(!calendars.includes(calendar),\n           `${calendar} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/calendars-accepted-by-DisplayNames.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Intl.DisplayNames-v2",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"calendar\" values can be used with DisplayNames.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  2. If key is \"calendar\", then\n    a. Let list be ! AvailableCalendars( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCalendars ( )\n    The AvailableCalendars abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique calendar types identifying the\n    calendars for which the implementation provides the functionality of\n    Intl.DateTimeFormat objects. The list must include \"gregory\".\nincludes: [testIntl.js]\nlocale: [en]\nfeatures: [Intl-enumeration, Intl.DisplayNames-v2, Array.prototype.includes]\n---*/\n\nconst calendars = Intl.supportedValuesOf(\"calendar\");\n\nconst obj = new Intl.DisplayNames(\"en\", {type: \"calendar\", fallback: \"none\"});\n\nfor (let calendar of calendars) {\n  assert.sameValue(typeof obj.of(calendar), \"string\",\n                   `${calendar} is supported by DisplayNames`);\n}\n\nfor (let calendar of allCalendars()) {\n  if (typeof obj.of(calendar) !== \"string\") {\n    assert(!calendars.includes(calendar),\n           `${calendar} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/calendars-required-by-intl-era-monthcode.js",
+  "includes": [],
+  "features": [
+   "Intl-enumeration",
+   "Intl.Era-monthcode"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2025 Igalia S.L. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Verifies that all calendars required by Intl.Era-monthcode are supported. See:\n  https://tc39.es/proposal-intl-era-monthcode/#table-calendar-types\ninfo: |\n  Intl.supportedValuesOf ( key )\n    1  Let key be ? ToString(key).\n    2. If key is \"calendar\", then\n     a. Let list be a new empty List.\n     b. For each element identifier of AvailableCalendars(), do\n        i. Let canonical be CanonicalizeUValue(\"ca\", identifier).\n        ii. If identifier is canonical, then\n          1. Append identifier to list.\n          ...\n    9. Return CreateArrayFromList( list ).\n\n  AvailableCalendars ( )\n    The implementation-defined abstract operation AvailableCalendars takes no arguments and returns\n    a List of calendar types. The returned List is sorted according to lexicographic code unit order,\n    and contains unique calendar types in canonical form (6.9) identifying the calendars for which\n    the implementation provides the functionality of Intl.DateTimeFormat objects, including their\n    aliases (e.g., both \"islamicc\" and \"islamic-civil\"). The List must consist\n    of the Calendar Type value of every row of Table 1, except the header row.\nfeatures: [Intl-enumeration, Intl.Era-monthcode]\n---*/\n\nconst requiredCalendars = [\n  \"buddhist\",\n  \"chinese\",\n  \"coptic\",\n  \"dangi\",\n  \"ethioaa\",\n  \"ethiopic\",\n  // \"ethiopic-amete-alem\", // Alias for \"ethioaa\".\n  \"gregory\",\n  \"hebrew\",\n  \"indian\",\n  \"islamic-civil\",\n  \"islamic-tbla\",\n  \"islamic-umalqura\",\n  // \"islamicc\", // Alias for \"islamic-civil\".\n  \"iso8601\",\n  \"japanese\",\n  \"persian\",\n  \"roc\"\n];\n\nassert.compareArray(\n  requiredCalendars,\n  requiredCalendars.slice(0).sort(),\n  \"requiredCalendars is sorted\"\n);\n\nconst supportedCalendars = Intl.supportedValuesOf(\"calendar\");\n\nassert.compareArray(\n  supportedCalendars,\n  requiredCalendars,\n  \"only the required calendars are supported\"\n);\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/calendars.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Intl.Locale",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"calendar\" values are sorted, unique, and match the type production.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  2. If key is \"calendar\", then\n    a. Let list be ! AvailableCalendars( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCalendars ( )\n    The AvailableCalendars abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique calendar types identifying the\n    calendars for which the implementation provides the functionality of\n    Intl.DateTimeFormat objects. The list must include \"gregory\".\nincludes: [compareArray.js]\nfeatures: [Intl-enumeration, Intl.Locale, Array.prototype.includes]\n---*/\n\nconst calendars = Intl.supportedValuesOf(\"calendar\");\n\nassert(Array.isArray(calendars), \"Returns an Array object.\");\nassert.sameValue(Object.getPrototypeOf(calendars), Array.prototype,\n                 \"The array prototype is Array.prototype\");\n\nconst otherCalendars = Intl.supportedValuesOf(\"calendar\");\nassert.notSameValue(otherCalendars, calendars,\n                    \"Returns a new array object for each call.\");\n\nassert.compareArray(calendars, otherCalendars.sort(),\n                    \"The array is sorted.\");\n\nassert.sameValue(new Set(calendars).size, calendars.length,\n                 \"The array doesn't contain duplicates.\");\n\n// https://unicode.org/reports/tr35/tr35.html#Unicode_locale_identifier\nconst typeRE = /^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/;\nfor (let calendar of calendars) {\n  assert(typeRE.test(calendar), `${calendar} matches the 'type' production`);\n}\n\nfor (let calendar of calendars) {\n  assert.sameValue(new Intl.Locale(\"und\", {calendar}).calendar, calendar,\n                   `${calendar} is canonicalised`);\n}\n\nassert(calendars.includes(\"gregory\"), \"Includes the Gregorian calendar.\");\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/coerced-to-string.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Input key is coerced with ToString.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  2. If key is \"calendar\", then\n    a. Let list be ! AvailableCalendars( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\nincludes: [compareArray.js]\nfeatures: [Intl-enumeration]\n---*/\n\nconst calendars = Intl.supportedValuesOf(\"calendar\");\n\n// ToString on a String object.\nassert.compareArray(Intl.supportedValuesOf(new String(\"calendar\")), calendars);\n\n// ToString on a plain object.\nlet obj = {\n  toString() {\n    return \"calendar\";\n  }\n};\nassert.compareArray(Intl.supportedValuesOf(obj), calendars);\n\n// ToString() of a symbol throws a TypeError.\nassert.throws(TypeError, function() {\n  Intl.supportedValuesOf(Symbol());\n});\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/collations-accepted-by-Collator.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"collation\" values can be used with Collator.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  3. Else if key is \"collation\", then\n    a. Let list be ! AvailableCollations( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCollations ( )\n    The AvailableCollations abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique collation types identifying the\n    collations for which the implementation provides the functionality of\n    Intl.Collator objects.\nincludes: [testIntl.js]\nlocale: [en, ar, de, es, ko, ln, si, sv, zh]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst collations = Intl.supportedValuesOf(\"collation\");\n\n// Not all locales support all possible collations, so test the minimal set to\n// cover all supported collations.\n//\n// The list of all collations can be derived from\n// <https://github.com/unicode-org/cldr/blob/master/common/bcp47/collation.xml>.\n//\n// Note: \"standard\" and \"search\" are explicitly disallowed by Intl.Collator.\nconst locales = [\n  \"en\", // ducet, emoji, eor\n  \"ar\", // compat\n  \"de\", // phonebk\n  \"es\", // trad\n  \"hi\", // direct\n  \"ko\", // searchjl\n  \"ln\", // phonetic\n  \"si\", // dict\n  \"sv\", // reformed\n  \"zh\", // big5han, gb2312, pinyin, stroke, unihan, zhuyin\n];\n\nfor (let collation of collations) {\n  let supported = false;\n  for (let locale of locales) {\n    let obj = new Intl.Collator(locale, {collation});\n    if (obj.resolvedOptions().collation === collation) {\n      supported = true;\n      break;\n    }\n  }\n\n  assert(supported, `${collation} is supported by Collator`);\n}\n\nfor (let collation of allCollations()) {\n  let supported = false;\n  for (let locale of locales) {\n    let obj = new Intl.Collator(locale, {collation});\n    if (obj.resolvedOptions().collation === collation) {\n      supported = true;\n      break;\n    }\n  }\n\n  if (supported) {\n    assert(collations.includes(collation),\n           `${collation} supported but not returned by supportedValuesOf`);\n  } else {\n    assert(!collations.includes(collation),\n           `${collation} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/collations.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Intl.Locale",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"collation\" values are sorted, unique, and match the type production.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  3. Else if key is \"collation\", then\n    a. Let list be ! AvailableCollations( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCollations ( )\n    The AvailableCollations abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique collation types identifying the\n    collations for which the implementation provides the functionality of\n    Intl.Collator objects.\nincludes: [compareArray.js]\nfeatures: [Intl-enumeration, Intl.Locale, Array.prototype.includes]\n---*/\n\nconst collations = Intl.supportedValuesOf(\"collation\");\n\nassert(Array.isArray(collations), \"Returns an Array object.\");\nassert.sameValue(Object.getPrototypeOf(collations), Array.prototype,\n                 \"The array prototype is Array.prototype\");\n\nconst otherCollations = Intl.supportedValuesOf(\"collation\");\nassert.notSameValue(otherCollations, collations,\n                    \"Returns a new array object for each call.\");\n\nassert.compareArray(collations, otherCollations.sort(),\n                    \"The array is sorted.\");\n\nassert.sameValue(new Set(collations).size, collations.length,\n                 \"The array doesn't contain duplicates.\");\n\n// https://unicode.org/reports/tr35/tr35.html#Unicode_locale_identifier\nconst typeRE = /^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/;\nfor (let collation of collations) {\n  assert(typeRE.test(collation), `${collation} matches the 'type' production`);\n}\n\nfor (let collation of collations) {\n  assert.sameValue(new Intl.Locale(\"und\", {collation}).collation, collation,\n                   `${collation} is canonicalised`);\n}\n\nassert(!collations.includes(\"standard\"), \"Mustn't include the 'standard' collation type.\");\nassert(!collations.includes(\"search\"), \"Mustn't include the 'search' collation type.\");\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js",
+  "includes": [],
+  "features": [
+   "Intl-enumeration",
+   "Intl.DisplayNames",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"currency\" values can be used with DisplayNames.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  4. Else if key is \"currency\", then\n    a. Let list be ! AvailableCurrencies( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCurrencies ( )\n    The AvailableCurrencies abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique, well-formed, and upper case\n    canonicalized 3-letter ISO 4217 currency codes, identifying the currencies\n    for which the implementation provides the functionality of Intl.DisplayNames\n    and Intl.NumberFormat objects.\nlocale: [en]\nfeatures: [Intl-enumeration, Intl.DisplayNames, Array.prototype.includes]\n---*/\n\nconst currencies = Intl.supportedValuesOf(\"currency\");\n\nconst obj = new Intl.DisplayNames(\"en\", {type: \"currency\", fallback: \"none\"});\n\nfor (let currency of currencies) {\n  assert.sameValue(typeof obj.of(currency), \"string\",\n                   `${currency} is supported by DisplayNames`);\n}\n\nfor (let i = 0x41; i <= 0x5A; ++i) {\n  for (let j = 0x41; j <= 0x5A; ++j) {\n    for (let k = 0x41; k <= 0x5A; ++k) {\n      let currency = String.fromCharCode(i, j, k);\n      if (typeof obj.of(currency) === \"string\") {\n        assert(currencies.includes(currency),\n               `${currency} supported but not returned by supportedValuesOf`);\n      } else {\n        assert(!currencies.includes(currency),\n               `${currency} not supported but returned by supportedValuesOf`);\n      }\n    }\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/currencies-accepted-by-NumberFormat.js",
+  "includes": [],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"currency\" values can be used with NumberFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  4. Else if key is \"currency\", then\n    a. Let list be ! AvailableCurrencies( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCurrencies ( )\n    The AvailableCurrencies abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique, well-formed, and upper case\n    canonicalized 3-letter ISO 4217 currency codes, identifying the currencies\n    for which the implementation provides the functionality of Intl.DisplayNames\n    and Intl.NumberFormat objects.\nlocale: [en]\nfeatures: [Intl-enumeration]\n---*/\n\nconst currencies = Intl.supportedValuesOf(\"currency\");\n\nfor (let currency of currencies) {\n  let obj = new Intl.NumberFormat(\"en\", {style: \"currency\", currency});\n  assert.sameValue(obj.resolvedOptions().currency, currency,\n                   `${currency} is supported by NumberFormat`);\n}\n\n// Note: We can't test that additional currency values not present in |currencies|\n// aren't supported by Intl.NumberFormat, because PartitionNumberPattern defaults\n// to using the currency code itself when the currency is unsupported:\n//\n// PartitionNumberPattern, step 8.k.iii:\n// Let cd be an ILD String value representing currency after x in currencyDisplay form,\n// which may depend on x in languages having different plural forms. If the\n// implementation does not have such a representation of currency, use currency itself.\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/currencies.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"currency\" values are sorted, unique, and upper-case canonicalised.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  4. Else if key is \"currency\", then\n    a. Let list be ! AvailableCurrencies( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableCurrencies ( )\n    The AvailableCurrencies abstract operation returns a List, ordered as if an\n    Array of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains unique, well-formed, and upper case\n    canonicalized 3-letter ISO 4217 currency codes, identifying the currencies\n    for which the implementation provides the functionality of Intl.DisplayNames\n    and Intl.NumberFormat objects.\nincludes: [compareArray.js]\nfeatures: [Intl-enumeration]\n---*/\n\nconst currencies = Intl.supportedValuesOf(\"currency\");\n\nassert(Array.isArray(currencies), \"Returns an Array object.\");\nassert.sameValue(Object.getPrototypeOf(currencies), Array.prototype,\n                 \"The array prototype is Array.prototype\");\n\nconst otherCurrencies = Intl.supportedValuesOf(\"currency\");\nassert.notSameValue(otherCurrencies, currencies,\n                    \"Returns a new array object for each call.\");\n\nassert.compareArray(currencies, otherCurrencies.sort(),\n                    \"The array is sorted.\");\n\nassert.sameValue(new Set(currencies).size, currencies.length,\n                 \"The array doesn't contain duplicates.\");\n\nconst codeRE = /^[A-Z]{3}$/;\nfor (let currency of currencies) {\n  assert(codeRE.test(currency), `${currency} is a 3-letter ISO 4217 currency code`);\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/invalid-key.js",
+  "includes": [],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Intl.supportedValuesOf throws a RangeError if the key is invalid.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  8. Else,\n    a. Throw a RangeError exception.\n  ...\nfeatures: [Intl-enumeration]\n---*/\n\nconst invalidKeys = [\n  // Empty string is invalid.\n  \"\",\n\n  // Various unsupported keys.\n  \"hourCycle\", \"locale\", \"language\", \"script\", \"region\",\n\n  // Plural form of supported keys not valid.\n  \"calendars\", \"collations\", \"currencies\", \"numberingSystems\", \"timeZones\", \"units\",\n\n  // Wrong case for supported keys.\n  \"CALENDAR\", \"Collation\", \"Currency\", \"numberingsystem\", \"timezone\", \"UNIT\",\n\n  // NUL character must be handled correctly.\n  \"calendar\\0\",\n\n  // Non-string cases.\n  undefined, null, false, true, NaN, 0, Math.PI, 123n, {}, [],\n];\n\nfor (let key of invalidKeys) {\n  assert.throws(RangeError, function() {\n    Intl.supportedValuesOf(key);\n  }, \"key: \" + key);\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/length.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Intl.supportedValuesOf.length value and descriptor.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  18 ECMAScript Standard Built-in Objects:\n    Every built-in function object, including constructors, has a \"length\"\n    property whose value is a non-negative integral Number. Unless otherwise\n    specified, this value is equal to the number of required parameters shown in\n    the subclause heading for the function description. Optional parameters and\n    rest parameters are not included in the parameter count.\n\n    Unless otherwise specified, the \"length\" property of a built-in function\n    object has the attributes { [[Writable]]: false, [[Enumerable]]: false,\n    [[Configurable]]: true }.\nincludes: [propertyHelper.js]\nfeatures: [Intl-enumeration]\n---*/\n\nverifyProperty(Intl.supportedValuesOf, \"length\", {\n  value: 1,\n  writable: false,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/name.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Intl.supportedValuesOf.name value and descriptor.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  18 ECMAScript Standard Built-in Objects:\n    Every built-in function object, including constructors, has a \"name\"\n    property whose value is a String. Unless otherwise specified, this value is\n    the name that is given to the function in this specification. Functions that\n    are identified as anonymous functions use the empty String as the value of\n    the \"name\" property. For functions that are specified as properties of\n    objects, the name value is the property name string used to access the\n    function.\n\n    Unless otherwise specified, the \"name\" property of a built-in function object\n    has the attributes { [[Writable]]: false, [[Enumerable]]: false,\n    [[Configurable]]: true }.\nincludes: [propertyHelper.js]\nfeatures: [Intl-enumeration]\n---*/\n\nverifyProperty(Intl.supportedValuesOf, \"name\", {\n  value: \"supportedValuesOf\",\n  writable: false,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/numberingSystems-accepted-by-DateTimeFormat.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"numberingSystem\" values can be used with DateTimeFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  5. Else if key is \"numberingSystem\", then\n    a. Let list be ! AvailableNumberingSystems( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableNumberingSystems ( )\n    The AvailableNumberingSystems abstract operation returns a List, ordered as\n    if an Array of the same values had been sorted using %Array.prototype.sort%\n    using undefined as comparefn, that contains unique numbering systems\n    identifiers identifying the numbering systems for which the implementation\n    provides the functionality of Intl.DateTimeFormat, Intl.NumberFormat, and\n    Intl.RelativeTimeFormat objects. The list must include the Numbering System\n    value of every row of Table 4, except the header row.\nincludes: [testIntl.js]\nlocale: [en]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst numberingSystems = Intl.supportedValuesOf(\"numberingSystem\");\n\nfor (let numberingSystem of numberingSystems) {\n  let obj = new Intl.DateTimeFormat(\"en\", {numberingSystem});\n  assert.sameValue(obj.resolvedOptions().numberingSystem, numberingSystem,\n                   `${numberingSystem} is supported by DateTimeFormat`);\n}\n\nfor (let numberingSystem of allNumberingSystems()) {\n  let obj = new Intl.DateTimeFormat(\"en\", {numberingSystem});\n  if (obj.resolvedOptions().numberingSystem === numberingSystem) {\n    assert(numberingSystems.includes(numberingSystem),\n           `${numberingSystem} supported but not returned by supportedValuesOf`);\n  } else {\n    assert(!numberingSystems.includes(numberingSystem),\n           `${numberingSystem} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/numberingSystems-accepted-by-NumberFormat.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"numberingSystem\" values can be used with NumberFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  5. Else if key is \"numberingSystem\", then\n    a. Let list be ! AvailableNumberingSystems( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableNumberingSystems ( )\n    The AvailableNumberingSystems abstract operation returns a List, ordered as\n    if an Array of the same values had been sorted using %Array.prototype.sort%\n    using undefined as comparefn, that contains unique numbering systems\n    identifiers identifying the numbering systems for which the implementation\n    provides the functionality of Intl.DateTimeFormat, Intl.NumberFormat, and\n    Intl.RelativeTimeFormat objects. The list must include the Numbering System\n    value of every row of Table 4, except the header row.\nincludes: [testIntl.js]\nlocale: [en]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst numberingSystems = Intl.supportedValuesOf(\"numberingSystem\");\n\nfor (let numberingSystem of numberingSystems) {\n  let obj = new Intl.NumberFormat(\"en\", {numberingSystem});\n  assert.sameValue(obj.resolvedOptions().numberingSystem, numberingSystem,\n                   `${numberingSystem} is supported by NumberFormat`);\n}\n\nfor (let numberingSystem of allNumberingSystems()) {\n  let obj = new Intl.NumberFormat(\"en\", {numberingSystem});\n  if (obj.resolvedOptions().numberingSystem === numberingSystem) {\n    assert(numberingSystems.includes(numberingSystem),\n           `${numberingSystem} supported but not returned by supportedValuesOf`);\n  } else {\n    assert(!numberingSystems.includes(numberingSystem),\n           `${numberingSystem} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/numberingSystems-accepted-by-RelativeTimeFormat.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Intl.RelativeTimeFormat",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"numberingSystem\" values can be used with RelativeTimeFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  5. Else if key is \"numberingSystem\", then\n    a. Let list be ! AvailableNumberingSystems( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableNumberingSystems ( )\n    The AvailableNumberingSystems abstract operation returns a List, ordered as\n    if an Array of the same values had been sorted using %Array.prototype.sort%\n    using undefined as comparefn, that contains unique numbering systems\n    identifiers identifying the numbering systems for which the implementation\n    provides the functionality of Intl.DateTimeFormat, Intl.NumberFormat, and\n    Intl.RelativeTimeFormat objects. The list must include the Numbering System\n    value of every row of Table 4, except the header row.\nincludes: [testIntl.js]\nlocale: [en]\nfeatures: [Intl-enumeration, Intl.RelativeTimeFormat, Array.prototype.includes]\n---*/\n\nconst numberingSystems = Intl.supportedValuesOf(\"numberingSystem\");\n\nfor (let numberingSystem of numberingSystems) {\n  let obj = new Intl.RelativeTimeFormat(\"en\", {numberingSystem});\n  assert.sameValue(obj.resolvedOptions().numberingSystem, numberingSystem,\n                   `${numberingSystem} is supported by RelativeTimeFormat`);\n}\n\nfor (let numberingSystem of allNumberingSystems()) {\n  let obj = new Intl.RelativeTimeFormat(\"en\", {numberingSystem});\n  if (obj.resolvedOptions().numberingSystem === numberingSystem) {\n    assert(numberingSystems.includes(numberingSystem),\n           `${numberingSystem} supported but not returned by supportedValuesOf`);\n  } else {\n    assert(!numberingSystems.includes(numberingSystem),\n           `${numberingSystem} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"numberingSystem\" values contain all numbering systems with simple digit mappings.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  5. Else if key is \"numberingSystem\", then\n    a. Let list be ! AvailableNumberingSystems( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableNumberingSystems ( )\n    The AvailableNumberingSystems abstract operation returns a List, ordered as\n    if an Array of the same values had been sorted using %Array.prototype.sort%\n    using undefined as comparefn, that contains unique numbering systems\n    identifiers identifying the numbering systems for which the implementation\n    provides the functionality of Intl.DateTimeFormat, Intl.NumberFormat, and\n    Intl.RelativeTimeFormat objects. The list must include the Numbering System\n    value of every row of Table 4, except the header row.\nincludes: [testIntl.js]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst numberingSystems = Intl.supportedValuesOf(\"numberingSystem\");\n\n// Table 10: Numbering systems with simple digit mappings\nfor (let numberingSystem of Object.keys(numberingSystemDigits)) {\n  assert(numberingSystems.includes(numberingSystem),\n         `${numberingSystem} with simple digit mappings is supported`);\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/numberingSystems.js",
+  "includes": [
+   "compareArray.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Intl.Locale"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"numberingSystem\" values are sorted, unique, and match the type production.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  5. Else if key is \"numberingSystem\", then\n    a. Let list be ! AvailableNumberingSystems( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableNumberingSystems ( )\n    The AvailableNumberingSystems abstract operation returns a List, ordered as\n    if an Array of the same values had been sorted using %Array.prototype.sort%\n    using undefined as comparefn, that contains unique numbering systems\n    identifiers identifying the numbering systems for which the implementation\n    provides the functionality of Intl.DateTimeFormat, Intl.NumberFormat, and\n    Intl.RelativeTimeFormat objects. The list must include the Numbering System\n    value of every row of Table 4, except the header row.\nincludes: [compareArray.js]\nfeatures: [Intl-enumeration, Intl.Locale]\n---*/\n\nconst numberingSystems = Intl.supportedValuesOf(\"numberingSystem\");\n\nassert(Array.isArray(numberingSystems), \"Returns an Array object.\");\nassert.sameValue(Object.getPrototypeOf(numberingSystems), Array.prototype,\n                 \"The array prototype is Array.prototype\");\n\nconst otherNumberingSystems = Intl.supportedValuesOf(\"numberingSystem\");\nassert.notSameValue(otherNumberingSystems, numberingSystems,\n                    \"Returns a new array object for each call.\");\n\nassert.compareArray(numberingSystems, otherNumberingSystems.sort(),\n                    \"The array is sorted.\");\n\nassert.sameValue(new Set(numberingSystems).size, numberingSystems.length,\n                 \"The array doesn't contain duplicates.\");\n\n// https://unicode.org/reports/tr35/tr35.html#Unicode_locale_identifier\nconst typeRE = /^[a-z0-9]{3,8}(-[a-z0-9]{3,8})*$/;\nfor (let numberingSystem of numberingSystems) {\n  assert(typeRE.test(numberingSystem), `${numberingSystem} matches the 'type' production`);\n}\n\nfor (let numberingSystem of numberingSystems) {\n  assert.sameValue(new Intl.Locale(\"und\", {numberingSystem}).numberingSystem, numberingSystem,\n                   `${numberingSystem} is canonicalised`);\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/prop-desc.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  Intl.supportedValuesOf property attributes.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  18 ECMAScript Standard Built-in Objects:\n    Every other data property described in clauses 19 through 28 and in Annex B.2\n    has the attributes { [[Writable]]: true, [[Enumerable]]: false,\n    [[Configurable]]: true } unless otherwise specified.\nincludes: [propertyHelper.js]\nfeatures: [Intl-enumeration]\n---*/\n\nverifyProperty(Intl, \"supportedValuesOf\", {\n  writable: true,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/timeZones-accepted-by-DateTimeFormat.js",
+  "includes": [],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"timeZone\" values can be used with DateTimeFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  6. Else if key is \"timeZone\", then\n    a. Let list be ! AvailableTimeZones( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableTimeZones ()\n    The AvailableTimeZones abstract operation returns a sorted List of supported\n    Zone and Link names in the IANA Time Zone Database. The following steps are\n    taken:\n\n    1. Let names be a List of all supported Zone and Link names in the IANA Time\n       Zone Database.\n    2. Let result be a new empty List.\n    3. For each element name of names, do\n        a. Assert: ! IsValidTimeZoneName( name ) is true.\n        b. Let canonical be ! CanonicalizeTimeZoneName( name ).\n        c. If result does not contain an element equal to canonical, then\n            i. Append canonical to the end of result.\n    4. Sort result in order as if an Array of the same values had been sorted using\n       %Array.prototype.sort% using undefined as comparefn.\n    5. Return result.\nlocale: [en]\nfeatures: [Intl-enumeration]\n---*/\n\nconst timeZones = Intl.supportedValuesOf(\"timeZone\");\n\nfor (let timeZone of timeZones) {\n  let obj = new Intl.DateTimeFormat(\"en\", {timeZone});\n  assert.sameValue(obj.resolvedOptions().timeZone, timeZone,\n                   `${timeZone} is supported by DateTimeFormat`);\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/timeZones-include-non-continental.js",
+  "includes": [],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright 2025 Igalia, S.L. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n/*---\nesid: sec-availableprimarytimezoneidentifiers\ndescription: >\n  AvailablePrimaryTimeZoneIdentifiers doesn't perform any kind of filtering on\n  the time zone IDs returned therefore time zone IDs for time zones that don't\n  correspond to any continent like the Etc/* timezones as well as UTC should be\n  included in this list.\ninfo: |\n  6.5.3 AvailablePrimaryTimeZoneIdentifiers ( )\n\n  1. Let records be AvailableNamedTimeZoneIdentifiers().\n  2. Let result be a new empty List.\n  3. For each element timeZoneIdentifierRecord of records, do\n    a. If timeZoneIdentifierRecord.[[Identifier]] is timeZoneIdentifierRecord.[[PrimaryIdentifier]], then\n      i. Append timeZoneIdentifierRecord.[[Identifier]] to result.\n  4. Return result.\nfeatures: [Intl-enumeration]\n---*/\n\nconst nonContinentalTimeZones = [\n  \"Etc/GMT+1\",\n  \"Etc/GMT+2\",\n  \"Etc/GMT+3\",\n  \"Etc/GMT+4\",\n  \"Etc/GMT+5\",\n  \"Etc/GMT+6\",\n  \"Etc/GMT+7\",\n  \"Etc/GMT+8\",\n  \"Etc/GMT+9\",\n  \"Etc/GMT+10\",\n  \"Etc/GMT+11\",\n  \"Etc/GMT+12\",\n  \"Etc/GMT-1\",\n  \"Etc/GMT-2\",\n  \"Etc/GMT-3\",\n  \"Etc/GMT-4\",\n  \"Etc/GMT-5\",\n  \"Etc/GMT-6\",\n  \"Etc/GMT-7\",\n  \"Etc/GMT-8\",\n  \"Etc/GMT-9\",\n  \"Etc/GMT-10\",\n  \"Etc/GMT-11\",\n  \"Etc/GMT-12\",\n  \"Etc/GMT-13\",\n  \"Etc/GMT-14\",\n  \"UTC\",\n];\n\nconst supportedTimeZones = Intl.supportedValuesOf(\"timeZone\");\n\nfor (const tz of nonContinentalTimeZones) {\n  assert(\n    supportedTimeZones.includes(tz),\n    `non-continental timezone ${tz} is not supported`,\n  );\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/timeZones.js",
+  "includes": [
+   "compareArray.js",
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"timeZone\" values are sorted, unique, and canonicalised.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  6. Else if key is \"timeZone\", then\n    a. Let list be ! AvailableTimeZones( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableTimeZones ()\n    The AvailableTimeZones abstract operation returns a sorted List of supported\n    Zone and Link names in the IANA Time Zone Database. The following steps are\n    taken:\n\n    1. Let names be a List of all supported Zone and Link names in the IANA Time\n       Zone Database.\n    2. Let result be a new empty List.\n    3. For each element name of names, do\n        a. Assert: ! IsValidTimeZoneName( name ) is true.\n        b. Let canonical be ! CanonicalizeTimeZoneName( name ).\n        c. If result does not contain an element equal to canonical, then\n            i. Append canonical to the end of result.\n    4. Sort result in order as if an Array of the same values had been sorted using\n       %Array.prototype.sort% using undefined as comparefn.\n    5. Return result.\nincludes: [compareArray.js, testIntl.js]\nfeatures: [Intl-enumeration]\n---*/\n\nconst timeZones = Intl.supportedValuesOf(\"timeZone\");\n\nassert(Array.isArray(timeZones), \"Returns an Array object.\");\nassert.sameValue(Object.getPrototypeOf(timeZones), Array.prototype,\n                 \"The array prototype is Array.prototype\");\n\nconst otherTimeZones = Intl.supportedValuesOf(\"timeZone\");\nassert.notSameValue(otherTimeZones, timeZones,\n                    \"Returns a new array object for each call.\");\n\nassert.compareArray(timeZones, otherTimeZones.sort(),\n                    \"The array is sorted.\");\n\nassert.sameValue(new Set(timeZones).size, timeZones.length,\n                 \"The array doesn't contain duplicates.\");\n\nfor (let timeZone of timeZones) {\n  assert(isCanonicalizedStructurallyValidTimeZoneName(timeZone),\n         `${timeZone} is a canonicalised and structurally valid time zone name`);\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/units-accepted-by-NumberFormat.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"unit\" values can be used with NumberFormat.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  7. Else if key is \"unit\", then\n    a. Let list be ! AvailableUnits( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableUnits ( )\n    The AvailableUnits abstract operation returns a List, ordered as if an Array\n    of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains the unique values of simple unit\n    identifiers listed in every row of Table 1, except the header row.\nincludes: [testIntl.js]\nlocale: [en]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst units = Intl.supportedValuesOf(\"unit\");\n\nfor (let unit of units) {\n  let obj = new Intl.NumberFormat(\"en\", {style: \"unit\", unit});\n  assert.sameValue(obj.resolvedOptions().unit, unit,\n                   `${unit} is supported by NumberFormat`);\n}\n\nfor (let unit of allSimpleSanctionedUnits()) {\n  let obj = new Intl.NumberFormat(\"en\", {style: \"unit\", unit});\n  if (obj.resolvedOptions().unit === unit) {\n    assert(units.includes(unit),\n           `${unit} supported but not returned by supportedValuesOf`);\n  } else {\n    assert(!units.includes(unit),\n           `${unit} not supported but returned by supportedValuesOf`);\n  }\n}\n"
+ },
+ {
+  "path": "Intl/supportedValuesOf/units.js",
+  "includes": [
+   "compareArray.js",
+   "testIntl.js"
+  ],
+  "features": [
+   "Intl-enumeration",
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2021 Andr\u00e9 Bargull. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-intl.supportedvaluesof\ndescription: >\n  The returned \"unit\" values are sorted, unique, and well-formed.\ninfo: |\n  Intl.supportedValuesOf ( key )\n\n  1. Let key be ? ToString(key).\n  ...\n  7. Else if key is \"unit\", then\n    a. Let list be ! AvailableUnits( ).\n  ...\n  9. Return ! CreateArrayFromList( list ).\n\n  AvailableUnits ( )\n    The AvailableUnits abstract operation returns a List, ordered as if an Array\n    of the same values had been sorted using %Array.prototype.sort% using\n    undefined as comparefn, that contains the unique values of simple unit\n    identifiers listed in every row of Table 1, except the header row.\nincludes: [compareArray.js, testIntl.js]\nfeatures: [Intl-enumeration, Array.prototype.includes]\n---*/\n\nconst units = Intl.supportedValuesOf(\"unit\");\n\nassert(Array.isArray(units), \"Returns an Array object.\");\nassert.sameValue(Object.getPrototypeOf(units), Array.prototype,\n                 \"The array prototype is Array.prototype\");\n\nconst otherUnits = Intl.supportedValuesOf(\"unit\");\nassert.notSameValue(otherUnits, units,\n                    \"Returns a new array object for each call.\");\n\nassert.compareArray(units, otherUnits.sort(),\n                    \"The array is sorted.\");\n\nassert.sameValue(new Set(units).size, units.length,\n                 \"The array doesn't contain duplicates.\");\n\nconst simpleSanctioned = allSimpleSanctionedUnits();\n\nfor (let unit of units) {\n  assert(simpleSanctioned.includes(unit), `${unit} is a simple, sanctioned unit`);\n  assert(!unit.includes(\"-per-\"), `${unit} isn't a compound unit`);\n}\n"
+ },
+ {
+  "path": "Intl/toStringTag/toString.js",
+  "includes": [],
+  "features": [
+   "Symbol.toStringTag"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Alexey Shvayka. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-Intl-toStringTag\ndescription: >\n  Object.prototype.toString utilizes Intl[@@toStringTag] and doesn't special-case Intl namespace object.\ninfo: |\n  Object.prototype.toString ( )\n\n  [...]\n  14. Else, let builtinTag be \"Object\".\n  15. Let tag be ? Get(O, @@toStringTag).\n  16. If Type(tag) is not String, set tag to builtinTag.\n  17. Return the string-concatenation of \"[object \", tag, and \"]\".\n\n  Intl [ @@toStringTag ]\n\n  The initial value of the @@toStringTag property is the String value \"Intl\".\nfeatures: [Symbol.toStringTag]\n---*/\n\nassert.sameValue(Intl.toString(), \"[object Intl]\");\nassert.sameValue(Object.prototype.toString.call(Intl), \"[object Intl]\");\n\nObject.defineProperty(Intl, Symbol.toStringTag, { value: \"test262\" });\nassert.sameValue(Intl.toString(), \"[object test262]\");\nassert.sameValue(Object.prototype.toString.call(Intl), \"[object test262]\");\n\nassert(delete Intl[Symbol.toStringTag]);\nassert.sameValue(Intl.toString(), \"[object Object]\");\nassert.sameValue(Object.prototype.toString.call(Intl), \"[object Object]\");\n"
+ },
+ {
+  "path": "Intl/toStringTag/toStringTag.js",
+  "includes": [
+   "propertyHelper.js"
+  ],
+  "features": [
+   "Symbol.toStringTag"
+  ],
+  "flags": [],
+  "source": "// Copyright (C) 2020 Alexey Shvayka. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nesid: sec-Intl-toStringTag\ndescription: >\n  Property descriptor of Intl[@@toStringTag].\ninfo: |\n  Intl [ @@toStringTag ]\n\n  The initial value of the @@toStringTag property is the String value \"Intl\".\n\n  This property has the attributes { [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: true }.\nfeatures: [Symbol.toStringTag]\nincludes: [propertyHelper.js]\n---*/\n\nverifyProperty(Intl, Symbol.toStringTag, {\n  value: \"Intl\",\n  writable: false,\n  enumerable: false,\n  configurable: true,\n});\n"
+ },
+ {
+  "path": "constructors-string-and-single-element-array.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.1_3\ndescription: >\n    Tests that a single string instead of a locale list is treated  as\n    the locale list containing that string.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nvar validAndInvalidLanguageTags = [\n    \"de\", // ISO 639 language code\n    \"de-DE\", // + ISO 3166-1 country code\n    \"DE-de\", // tags are case-insensitive\n    \"cmn\", // ISO 639 language code\n    \"cmn-Hans\", // + script code\n    \"CMN-hANS\", // tags are case-insensitive\n    \"cmn-hans-cn\", // + ISO 3166-1 country code\n    \"es-419\", // + UN M.49 region code\n    \"es-419-u-nu-latn-cu-bob\", // + Unicode locale extension sequence\n    \"i-klingon\", // grandfathered tag\n    \"cmn-hans-cn-t-ca-u-ca-x-t-u\", // singleton subtags can also be used as private use subtags\n    \"de-gregory-u-ca-gregory\", // variant and extension subtags may be the same\n    \"de_DE\",\n    \"DE_de\",\n    \"cmn_Hans\",\n    \"cmn-hans_cn\",\n    \"es_419\",\n    \"es-419-u-nu-latn-cu_bob\",\n    \"i_klingon\",\n    \"cmn-hans-cn-t-ca-u-ca-x_t-u\",\n    \"enochian_enochian\",\n    \"de-gregory_u-ca-gregory\",\n    \"i\", // singleton alone\n    \"x\", // private use without subtag\n    \"u\", // extension singleton in first place\n    \"419\", // region code in first place\n    \"u-nu-latn-cu-bob\", // extension sequence without language\n    \"hans-cmn-cn\", // \"hans\" could theoretically be a 4-letter language code,\n                   // but those can't be followed by extlang codes.\n    \"cmn-hans-cn-u-u\", // duplicate singleton\n    \"cmn-hans-cn-t-u-ca-u\", // duplicate singleton\n    \"de-gregory-gregory\" // duplicate variant\n];\n\ntestWithIntlConstructors(function (Constructor) {\n    validAndInvalidLanguageTags.forEach(function (locale) {\n        var obj1, obj2, locale1, locale2, error1, error2;\n        try {\n            obj1 = new Constructor(locale);\n            locale1 = obj1.resolvedOptions().locale;\n        } catch (e) {\n            error1 = e;\n        }\n        try {\n            obj2 = new Constructor([locale]);\n            locale2 = obj2.resolvedOptions().locale;\n        } catch (e) {\n            error2 = e;\n        }\n\n        assert.sameValue((error1 === undefined), (error2 === undefined), \"Single locale string \" + locale + \" was \" + (error1 === undefined ? \"accepted\" : \"rejected\") + \", but locale list containing that string wasn't.\");\n        if (error1 === undefined) {\n            assert.sameValue(locale1, locale2, \"Single locale string \" + locale + \" results in \" + locale1 + \", but locale list [\" + locale + \"] results in \" + locale2 + \".\");\n        } else {\n            assert.sameValue(error1.name, error2.name, \"Single locale string \" + locale + \" results in error \" + error1.name + \", but locale list [\" + locale + \"] results in error \" + error2.name + \".\");\n        }\n    });\n});\n"
+ },
+ {
+  "path": "constructors-taint-Object-prototype-2.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.5_6\ndescription: >\n    Tests that the behavior of a Record is not affected by\n    adversarial  changes to Object.prototype.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntaintProperties([\"dataLocale\", \"nu\", \"ca\", \"co\", \"locale\"]);\n\ntestWithIntlConstructors(function (Constructor) {\n    var locale = new Constructor(undefined, {localeMatcher: \"lookup\"}).resolvedOptions().locale;\n    assert(isCanonicalizedStructurallyValidLanguageTag(locale), \"Constructor returns invalid locale \" + locale + \".\");\n});\n"
+ },
+ {
+  "path": "constructors-taint-Object-prototype.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.3_5\ndescription: >\n    Tests that the behavior of a Record is not affected by\n    adversarial  changes to Object.prototype.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntaintProperties([\"locale\", \"extension\", \"extensionIndex\"]);\n\ntestWithIntlConstructors(function (Constructor) {\n    var locale = new Constructor(undefined, {localeMatcher: \"lookup\"}).resolvedOptions().locale;\n    assert(isCanonicalizedStructurallyValidLanguageTag(locale), \"Constructor returns invalid locale \" + locale + \".\");\n});\n"
+ },
+ {
+  "path": "default-locale-is-canonicalized.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 6.2.4\nesid: sec-defaultlocale\ndescription: >\n    Tests that the default locale is a String value representing the\n    structurally valid and canonicalized BCP 47 language tag, and that\n    it does not contain a Unicode locale extension sequence.\ninfo: |\n    DefaultLocale ( )\n\n    The returned String value represents the well-formed and canonicalized\n    language tag for the host environment's current locale. It must not contain\n    a Unicode locale extension sequence.\n\n    ResolveLocale ( availableLocales, requestedLocales, options,\n                    relevantExtensionKeys, localeData )\n\n    ...\n    4. If match is undefined, set match to the Record { [[locale]]:\n       DefaultLocale(), [[extension]]: empty }.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    assert(isCanonicalizedStructurallyValidLanguageTag(defaultLocale), \"Default locale \\\"\" + defaultLocale + \"\\\" is not canonicalized and structurally valid language tag.\");\n    assert.sameValue(defaultLocale.indexOf(\"-u-\"), -1, \"Default locale \\\"\" + defaultLocale + \"\\\" contains a Unicode locale extension sequence.\");\n});\n"
+ },
+ {
+  "path": "default-locale-is-supported.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.1_a\ndescription: Tests that default locale is available.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    var supportedLocales = Constructor.supportedLocalesOf([defaultLocale]);\n    assert.notSameValue(supportedLocales.indexOf(defaultLocale), -1, \"Default locale is not reported as available.\");\n});\n"
+ },
+ {
+  "path": "fallback-locales-are-supported.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [
+   "Array.prototype.includes"
+  ],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.1_b\ndescription: >\n    Tests that appropriate fallback locales are provided for\n    supported locales.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\nfeatures: [Array.prototype.includes]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    // The test is only valid under \"lookup\" localeMatcher\n    var info = getLocaleSupportInfo(Constructor, {localeMatcher: \"lookup\"});\n    for (var locale of info.supported) {\n        var match = /^([a-z]{2,3})(-[A-Z][a-z]{3})?(-(?:[A-Z]{2}|[0-9]{3}))?$/.exec(locale);\n        assert.notSameValue(match, null, \"Locale \" + locale + \" is supported, but can't be parsed.\")\n\n        var [language, script, region] = match.slice(1);\n\n        if (script !== undefined) {\n            var fallback = language + script;\n            assert(info.supported.includes(fallback) || info.byFallback.includes(fallback),\n                   \"Locale \" + locale + \" is supported, but fallback \" + fallback + \" isn't.\");\n        }\n\n        if (region !== undefined) {\n            var fallback = language + region;\n            assert(info.supported.includes(fallback) || info.byFallback.includes(fallback),\n                   \"Locale \" + locale + \" is supported, but fallback \" + fallback + \" isn't.\");\n        }\n    }\n});\n"
+ },
+ {
+  "path": "language-tags-canonicalized.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2011-2012 Norbert Lindenberg. All rights reserved.\n// Copyright 2012  Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 6.2.3\ndescription: Tests that language tags are canonicalized in return values.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nvar canonicalizedTags = {\n    \"de\": [\"de\"],\n    \"de-DE\": [\"de-DE\", \"de\"],\n    \"DE-de\": [\"de-DE\", \"de\"],\n    \"cmn\": [\"zh\"],\n    \"CMN-hANS\": [\"zh-Hans\", \"zh\"],\n    \"cmn-hans-cn\": [\"zh-Hans-CN\", \"zh-Hans\", \"zh\"],\n    \"es-419\": [\"es-419\", \"es\"],\n    \"es-419-u-nu-latn\": [\"es-419-u-nu-latn\", \"es-419\", \"es\", \"es-u-nu-latn\"],\n    // -u-ca is incomplete, so it will not show up in resolvedOptions().locale\n    \"cmn-hans-cn-u-ca-t-ca-x-t-u\": [\"zh-Hans-CN-t-ca-u-ca-x-t-u\", \"zh-Hans-CN-t-ca-x-t-u\", \"zh-Hans-CN-t-ca-x-t\", \"zh-Hans-CN-t-ca\", \"zh-Hans-CN\", \"zh-Hans\", \"zh\"],\n    \"de-gregory-u-ca-gregory\": [\"de-gregory-u-ca-gregory\", \"de-gregory\", \"de-u-ca-gregory\", \"de\"],\n    \"sgn-GR\": [\"gss\"],\n    \"ji\": [\"yi\"],\n    \"de-DD\": [\"de-DE\", \"de\"],\n    \"in\": [\"id\"],\n};\n\n// make sure the data above is correct\nObject.getOwnPropertyNames(canonicalizedTags).forEach(function (tag) {\n    canonicalizedTags[tag].forEach(function (canonicalTag) {\n        assert(isCanonicalizedStructurallyValidLanguageTag(canonicalTag), \"Test data \\\"\" + canonicalTag + \"\\\" is not canonicalized and structurally valid language tag.\");\n    });\n});\n\n// now the actual test\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    Object.getOwnPropertyNames(canonicalizedTags).forEach(function (tag) {\n        // use lookup locale matcher to keep the set of possible return values predictable\n\n        // Variant 1: construct an object and see whether its locale is canonicalized.\n        // In this variant, shortened forms or the default locale may be returned\n        var object = new Constructor([tag], { localeMatcher: \"lookup\" });\n        var locale = object.resolvedOptions().locale;\n        assert(canonicalizedTags[tag].indexOf(locale) !== -1 || locale === defaultLocale, \"For \" + tag + \" got \" + locale + \"; expected one of \" + canonicalizedTags[tag].join(\", \") + \".\");\n        \n        // Variant 2: get the supported locales. If the tag is supported, it should be returned canonicalized but unshortened\n        var supported = Constructor.supportedLocalesOf([tag]);\n        assert(supported.length === 0 || supported[0] === canonicalizedTags[tag][0], \"For \" + tag + \" got \" + supported[0] + \"; expected \" + canonicalizedTags[tag][0] + \".\");\n    });\n});\n"
+ },
+ {
+  "path": "language-tags-invalid.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 6.2.2_c\ndescription: >\n    Tests that language tags with invalid subtag sequences are not\n    accepted.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nvar invalidLanguageTags = getInvalidLanguageTags();\n\ntestWithIntlConstructors(function (Constructor) {\n    invalidLanguageTags.forEach(function (tag) {\n        // this must throw an exception for an invalid language tag\n        assert.throws(RangeError, function() {\n            var obj = new Constructor([tag]);\n        }, \"Invalid language tag \" + tag + \" was not rejected.\");\n    });\n});\n"
+ },
+ {
+  "path": "language-tags-valid.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 6.2.2_a\ndescription: Tests that structurally valid language tags are accepted.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nvar validLanguageTags = [\n    \"de\", // ISO 639 language code\n    \"de-DE\", // + ISO 3166-1 country code\n    \"DE-de\", // tags are case-insensitive\n    \"cmn\", // ISO 639 language code\n    \"cmn-Hans\", // + script code\n    \"CMN-hANS\", // tags are case-insensitive\n    \"cmn-hans-cn\", // + ISO 3166-1 country code\n    \"es-419\", // + UN M.49 region code\n    \"es-419-u-nu-latn-cu-bob\", // + Unicode locale extension sequence\n    \"cmn-hans-cn-t-ca-u-ca-x-t-u\", // singleton subtags can also be used as private use subtags\n    \"de-gregory-u-ca-gregory\", // variant and extension subtags may be the same\n    \"aa-a-foo-x-a-foo-bar\", // variant subtags can also be used as private use subtags\n];\n\ntestWithIntlConstructors(function (Constructor) {\n    validLanguageTags.forEach(function (tag) {\n        // this must not throw an exception for a valid language tag\n        var obj = new Constructor([tag]);\n    });\n});\n"
+ },
+ {
+  "path": "language-tags-with-underscore.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 6.2.2_b\ndescription: Tests that language tags with \"_\" are not accepted.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nvar invalidLanguageTags = [\n    \"de_DE\",\n    \"DE_de\",\n    \"cmn_Hans\",\n    \"cmn-hans_cn\",\n    \"es_419\",\n    \"es-419-u-nu-latn-cu_bob\",\n    \"i_klingon\",\n    \"cmn-hans-cn-t-ca-u-ca-x_t-u\",\n    \"enochian_enochian\",\n    \"de-gregory_u-ca-gregory\",\n    \"de-tester-Tester\",  // Case-insensitive duplicate variant subtag\n    \"de-DE-u-kn-true-U-kn-true\",  // Case-insensitive duplicate singleton subtag\n];\n\ntestWithIntlConstructors(function (Constructor) {\n    invalidLanguageTags.forEach(function (tag) {\n        // this must throw an exception for an invalid language tag\n        assert.throws(RangeError, function() {\n            var obj = new Constructor([tag]);\n        }, \"Invalid language tag \" + tag + \" was not rejected.\");\n    });\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-consistent-with-resolvedOptions.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.2\ndescription: >\n    Tests that locales that are reported by resolvedOptions  are also\n    reported by supportedLocalesOf.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    // this test should work equally for both matching algorithms\n    [\"lookup\", \"best fit\"].forEach(function (matcher) {\n        var info = getLocaleSupportInfo(Constructor, {localeMatcher: matcher});\n        var supportedByConstructor = info.supported.concat(info.byFallback);\n        var supported = Constructor.supportedLocalesOf(supportedByConstructor,\n            {localeMatcher: matcher});\n        // we could check the length first, but it's probably more interesting which locales are missing\n        var i = 0;\n        var limit = Math.min(supportedByConstructor.length, supported.length);\n        while (i < limit && supportedByConstructor[i] === supported[i]) {\n            i++;\n        }\n        assert.sameValue(i < supportedByConstructor.length, false, \"Locale \" + supportedByConstructor[i] + \" is returned by resolvedOptions but not by supportedLocalesOf.\");\n        assert.sameValue(i < supported.length, false, \"Locale \" + supported[i] + \" is returned by supportedLocalesOf but not by resolvedOptions.\");\n    });\n    \n    // this test is only valid for lookup - best fit may find additional locales supported\n    var info = getLocaleSupportInfo(Constructor, {localeMatcher: \"lookup\"});\n    var unsupportedByConstructor = info.unsupported;\n    var supported = Constructor.supportedLocalesOf(unsupportedByConstructor,\n            {localeMatcher: \"lookup\"});\n    assert.sameValue(supported.length > 0, false, \"Locale \" + supported[0] + \" is returned by supportedLocalesOf but not by resolvedOptions.\");\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-default-locale-and-zxx-locale.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.6_4_c\ndescription: >\n    Tests that LookupSupportedLocales includes the default locale  and\n    doesn't include the \"no linguistic content\" locale.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    // this test should work equally for both matching algorithms\n    [\"lookup\", \"best fit\"].forEach(function (matcher) {\n        var defaultLocale = new Constructor().resolvedOptions().locale;\n        var noLinguisticContent = \"zxx\";\n        var supported = Constructor.supportedLocalesOf([defaultLocale, noLinguisticContent],\n            {localeMatcher: matcher});\n        assert.notSameValue(supported.indexOf(defaultLocale), -1, \"SupportedLocales didn't return default locale with matcher \" + matcher + \".\");\n        assert.sameValue(supported.indexOf(noLinguisticContent), -1, \"SupportedLocales returned the \\\"no linguistic content\\\" locale with matcher \" + matcher + \".\");\n        assert.sameValue(supported.length > 1, false, \"SupportedLocales returned stray locales: \" + supported.join(\", \") + \" with matcher \" + matcher + \".\");\n    });\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-duplicate-elements-removed.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.1_8_c_vi\ndescription: >\n    Tests that canonicalization of locale lists removes duplicate\n    language tags.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    var canonicalized = Constructor.supportedLocalesOf([defaultLocale, defaultLocale]);\n    assert.sameValue(canonicalized.length > 1, false, \"Canonicalization didn't remove duplicate language tags from locale list.\");\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-empty-and-undefined.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.1_1\ndescription: >\n    Tests that canonicalization of locale lists treats undefined and\n    empty lists the same.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    var supportedForUndefined = Constructor.supportedLocalesOf(undefined);\n    var supportedForEmptyList = Constructor.supportedLocalesOf([]);\n    assert.sameValue(supportedForUndefined.length, supportedForEmptyList.length, \"Supported locales differ between undefined and empty list input.\");\n    // we don't compare the elements because length should be 0 - let's just verify that\n    assert.sameValue(supportedForUndefined.length, 0, \"Internal test error: Assumption about length being 0 is invalid.\");\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-locales-arg-coered-to-object.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.1_4\ndescription: >\n    Tests that non-objects are converted to objects before\n    canonicalization.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    // undefined is handled separately\n    \n    // null should result in a TypeError\n    assert.throws(TypeError, function() {\n        var supportedForNull = Constructor.supportedLocalesOf(null);\n    }, \"Null as locale list was not rejected.\");\n    \n    // let's use an empty list for comparison\n    var supportedForEmptyList = Constructor.supportedLocalesOf([]);\n    // we don't compare the elements because length should be 0 - let's just verify that\n    assert.sameValue(supportedForEmptyList.length, 0, \"Internal test error: Assumption about length being 0 is invalid.\");\n\n    // most non-objects will be interpreted as empty lists because a missing length property is interpreted as 0\n    var supportedForNumber = Constructor.supportedLocalesOf(5);\n    assert.sameValue(supportedForNumber.length, supportedForEmptyList.length, \"Supported locales differ between numeric and empty list input.\");\n    var supportedForBoolean = Constructor.supportedLocalesOf(true);\n    assert.sameValue(supportedForBoolean.length, supportedForEmptyList.length, \"Supported locales differ between boolean and empty list input.\");\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-locales-arg-empty-array.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.6_4\ndescription: >\n    Tests that LookupSupportedLocales returns an empty list when\n    given an empty list.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    // this test should work equally for both matching algorithms\n    [\"lookup\", \"best fit\"].forEach(function (matcher) {\n        var supported = Constructor.supportedLocalesOf([], {localeMatcher: matcher});\n        assert.sameValue(supported.length, 0, \"SupportedLocales with matcher \" + matcher + \" returned a non-empty list for an empty list.\");\n    });\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-returned-array-elements-are-not-frozen.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.8_4\ndescription: >\n    Tests that the array returned by SupportedLocales is extensible,\n    writable and configurable.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nfunction testNormalProperty(obj, property) {\n    var desc = Object.getOwnPropertyDescriptor(obj, property);\n    assert.sameValue(desc.writable, true, \"Property \" + property + \" of object returned by SupportedLocales is not writable.\");\n    assert.sameValue(desc.configurable, true, \"Property \" + property + \" of object returned by SupportedLocales is not configurable.\");\n}\n\nfunction testLengthProperty(obj, property) {\n    var desc = Object.getOwnPropertyDescriptor(obj, property);\n    assert.sameValue(desc.writable, true, \"Property \" + property + \" of object returned by SupportedLocales is not writable.\");\n    assert.sameValue(desc.configurable, false, \"Property \" + property + \" of object returned by SupportedLocales is configurable.\");\n}\n\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    var supported = Constructor.supportedLocalesOf([defaultLocale]);\n    assert(Object.isExtensible(supported), \"Object returned by SupportedLocales is not extensible.\");\n    for (var i = 0; i < supported.length; i++) {\n        testNormalProperty(supported, i);\n    }\n    testLengthProperty(supported, \"length\");\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-taint-Array-2.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.6_2\ndescription: >\n    Tests that the behavior of a List is not affected by adversarial\n    changes to Array.prototype.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntaintArray();\n\ntestWithIntlConstructors(function (Constructor) {\n    // this test should work equally for both matching algorithms\n    [\"lookup\", \"best fit\"].forEach(function (matcher) {\n        var defaultLocale = new Constructor().resolvedOptions().locale;\n        var canonicalized = Constructor.supportedLocalesOf([defaultLocale, defaultLocale],\n            {localeMatcher: matcher});\n        assert.sameValue(canonicalized.length > 1, false, \"Canonicalization with matcher \" + matcher + \" didn't remove duplicate language tags from locale list.\");\n    });\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-taint-Array.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.1_2\ndescription: >\n    Tests that the behavior of a List is not affected by adversarial\n    changes to Array.prototype.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntaintArray();\n\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    var canonicalized = Constructor.supportedLocalesOf([defaultLocale, defaultLocale]);\n    assert.sameValue(canonicalized.length > 1, false, \"Canonicalization didn't remove duplicate language tags from locale list.\");\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-test-option-localeMatcher.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.8_1_c\ndescription: Tests that the option localeMatcher is processed correctly.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n    var defaultLocale = new Constructor().resolvedOptions().locale;\n    \n    var validValues = [undefined, \"lookup\", \"best fit\", {toString: function () { return \"lookup\"; }}];\n    validValues.forEach(function (value) {\n        var supported = Constructor.supportedLocalesOf([defaultLocale], {localeMatcher: value});\n    });\n    \n    var invalidValues = [null, 0, 5, NaN, true, false, \"invalid\"];\n    invalidValues.forEach(function (value) {\n        assert.throws(RangeError, function() {\n            var supported = Constructor.supportedLocalesOf([defaultLocale], {localeMatcher: value});\n        }, \"Invalid localeMatcher value \" + value + \" was not rejected.\");\n    });\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-throws-if-element-not-string-or-object.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.1_8_c_ii\ndescription: Tests that values other than strings are not accepted as locales.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\nvar notStringOrObject = [undefined, null, true, false, 0, 5, -5, NaN];\n\ntestWithIntlConstructors(function (Constructor) {\n    notStringOrObject.forEach(function (value) {\n        assert.throws(TypeError, function() {\n            var supported = Constructor.supportedLocalesOf([value]);\n        }, \"\" + value + \" as locale was not rejected.\");\n    });\n});\n"
+ },
+ {
+  "path": "supportedLocalesOf-unicode-extensions-ignored.js",
+  "includes": [
+   "testIntl.js"
+  ],
+  "features": [],
+  "flags": [],
+  "source": "// Copyright 2012 Mozilla Corporation. All rights reserved.\n// This code is governed by the BSD license found in the LICENSE file.\n\n/*---\nes5id: 9.2.6_4_b\ndescription: >\n    Tests that Unicode locale extension sequences do not affect\n    whether a locale is considered supported, but are reported back.\nauthor: Norbert Lindenberg\nincludes: [testIntl.js]\n---*/\n\ntestWithIntlConstructors(function (Constructor) {\n\n    // this test should work equally for both matching algorithms\n    [\"lookup\", \"best fit\"].forEach(function (matcher) {\n        var opt = {localeMatcher: matcher};\n        var info = getLocaleSupportInfo(Constructor, opt);\n        var allLocales = info.supported.concat(info.byFallback, info.unsupported);\n        allLocales.forEach(function (locale) {\n            var validExtension = \"-u-co-phonebk-nu-latn\";\n            var invalidExtension = \"-u-nu-invalid\";\n            var supported1 = Constructor.supportedLocalesOf([locale], opt);\n            var supported2 = Constructor.supportedLocalesOf([locale + validExtension], opt);\n            var supported3 = Constructor.supportedLocalesOf([locale + invalidExtension], opt);\n            if (supported1.length === 1) {\n                assert.sameValue(supported2.length, 1, \"#1.1: Presence of Unicode locale extension sequence affects whether locale \" + locale + \" is considered supported with matcher \" + matcher + \".\");\n                assert.sameValue(supported3.length, 1, \"#1.2: Presence of Unicode locale extension sequence affects whether locale \" + locale + \" is considered supported with matcher \" + matcher + \".\");\n                assert.sameValue(supported2[0], locale + validExtension, \"#2.1: Unicode locale extension sequence is not correctly returned for locale \" + locale + \" with matcher \" + matcher + \".\");\n                assert.sameValue(supported3[0], locale + invalidExtension, \"#2.2: Unicode locale extension sequence is not correctly returned for locale \" + locale + \" with matcher \" + matcher + \".\");\n            } else {\n                assert.sameValue(supported2.length, 0, \"#3.1: Presence of Unicode locale extension sequence affects whether locale \" + locale + \" is considered supported with matcher \" + matcher + \".\");\n                assert.sameValue(supported3.length, 0, \"#3.2: Presence of Unicode locale extension sequence affects whether locale \" + locale + \" is considered supported with matcher \" + matcher + \".\");\n            }\n        });\n    });\n});\n"
+ }
+]
