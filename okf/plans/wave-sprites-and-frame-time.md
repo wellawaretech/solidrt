@@ -91,6 +91,137 @@ Files that several items edit:
 
 ## State
 
+- 2026-12-23, later still. Reviews passed: the subprocess item in its
+  third round (lane/w2-subprocess 18c4bbd6: our own tree kills leave a
+  lifeline guard, which is recognised by its whole command line; a
+  grouped child that exits without reading its stdin returns its exit),
+  and the mediacodec item in its second (lane/w2-platform 9df82e0c).
+  Owed before either is done: the Windows and macOS runs of the
+  subprocess item (running on 18c4bbd6), its release numbers, the
+  mediacodec item's device runs and its last step (the final texts,
+  after the subprocess lane's merge). For the surface review, names the
+  plans did not give: `guard` on the entries of `flux:process`
+  `descendants()`, `flux::end_runtime(runtime, wait)` and
+  `RUNTIME_END_WAIT`, forge's `CommandSpec::check`. Maintainer decisions
+  of the day: the floor answers the frame's zoom, not a squash (option
+  A, in the axis-scale item's fix round); a missing decoder is
+  `unsupported`; the retry stops on `Unsupported`. The frame time
+  item's third slot (two clean runs): the 1 ms at the GPU-bound load
+  lands at the first switch of render target after the draw, whatever
+  the target (a 1 px clear of a scratch target carries 0.965 and 1.054
+  ms; the layer route's resolve 1.026 and 1.017 ms); the bind only moves
+  it between the spans on the rig route. Open with the maintainer: drop
+  the bind and time the frame as one span with the flush before the
+  present (it reverses decisions 3 and 4).
+
+- 2026-12-23, later: second reviews. Decided by the coordinator inside
+  the approved decisions:
+  - axis-scale, decision 15 (one rule for a collapsed subtree): "covers
+    no area" is a determinant that is zero relative to the axis lengths,
+    against one named constant, at the rule's source (`inverse_affine`
+    of the billboard item), in `stage_pose` and in `pointInPlacedBox`;
+    the exact `== 0` missed a collapsed sprite under a turned frame (26
+    of 40 cases in the review's probe). A collapsed subtree draws
+    nothing, `pick` and `raycast` miss it, and `pickRect`, `overlap`,
+    `sweep` and the mover still meet it as a flat wall; the docs say so.
+  - subprocess: the breakaway question stays as approved (the job stays
+    closed; the review found that a breakaway spawn fails with access
+    denied when the host sits in a foreign job that forbids it, so
+    `detach` would need a hidden fallback); the `.d.ts` says what a
+    detached child does inside a grouped parent. Runtime shutdown at a
+    host's end is bounded (`flux::end_runtime(runtime, wait)`, 1 s by
+    default), under "bound every wait": a parked pipe read could delay a
+    host's exit on Windows without end.
+  - subprocess, second review: one new must-fix from the guard being a
+    child of the host (our own tree kills also kill the guard, which
+    leaves an in-group orphan alive); in its second fix round.
+  - frame time: second fix round committed (lane/w2-gpu 6fcb4b20); the
+    flush sits directly before the present. The implementer infers that
+    the 0.6 to 1.3 ms at the GPU-bound load lands at the first switch of
+    render target after the draw, whatever the target; a third slot
+    reads it (marks on the layer route, a clear of a scratch target).
+  - skeletal lane started from the axis-scale commit (8eccbe9a); it is
+    rebased if that commit is amended.
+
+- 2026-12-23: the frame time item's second slot (10:02 to 10:11, the
+  probe alone on an empty workspace, the fix round's phases). Read: the
+  bind as shipped (with the flush) removes 0.68 to 0.92 ms at the
+  GPU-bound load in every round, so it ships on the rig route; the flush
+  directly before the present reads the same as the flush after the
+  window span (differences of 0.000 to 0.001 ms), so the product takes
+  the later one, which does not split the window pass on a tiler. Open:
+  on the window shader and patch routes a GPU-bound frame still reads
+  0.6 to 1.3 ms above the reference, in the content span, with or
+  without the layer kept bound; the light and half loads read right
+  there. The item's second fix round analyses it and prepares one more
+  read. The Windows run of the subprocess lane's first commit: its
+  Windows half compiled as written, every test passed after three fixes
+  in tests and fixtures, and the plan's Windows decisions held as
+  observed. The mediacodec item's first fix round is committed
+  (lane/w2-platform d641a67c) and in its second review.
+
+- 2026-12-23: reviews of the first four items. The billboard item
+  passed after one fix round (lane/w2-sprites 32761028; two tests rebuilt
+  so that the old bound fails them, an anchor past float32 refused
+  before any mutation); the axis-scale item is being implemented on it.
+  The frame time, mediacodec and subprocess items are in their first fix
+  round. Decided by the coordinator inside the approved decisions, and
+  reported here:
+  - subprocess, decision 6: the lifeline guard stays, but as a direct
+    child that the host reaps, not as an orphan left to pid 1 (the
+    review reproduced one zombie per grouped spawn under a pid 1 that
+    does not reap, as in a container without an init).
+  - frame time: the maintainer gave a quiet slot (09:34 to 09:49); four
+    clean probe runs read the bind's effect at the GPU-bound load as
+    0.64 to 1.11 ms in every run (no overlap of the p10 to p90 ranges)
+    and the flush's as 16.5 to 0.51 ms on the light load. Still owed in
+    a second slot, with the probe's new phases: the pair the product
+    ships (with the flush, with and without the bind), the flush placed
+    directly before the present, and the window shader and patch routes.
+  - Release measurements of every lane on this desktop are taken in one
+    quiet batch after the implementation rounds, not while other lanes
+    build.
+  Reported changes the plans did not list (mediacodec, all kept by the
+  review as no defect): a third log line moves to ore (`[ore] ...
+  encoder did not finish its stream in time`), and on the plane an
+  output with the CODEC_CONFIG flag counts as empty (was size 0 alone;
+  decoders emit none).
+
+- 2026-12-23: the frame time probe's reads on this desktop are not
+  final. The maintainer was working at the desktop: the probe's window
+  pushed his tiled windows aside and he moved it while a run was going.
+  No agent opens a window on this desktop again without a slot the
+  maintainer names. Owed in that slot (about 10 minutes, the desktop
+  left alone): one clean read of the probe for decision 7 (the bind and
+  the flush), and later the before and after release numbers of the
+  item.
+
+- 2026-12-23: the audit's platform check was widened on main by another
+  session (on the maintainer's go there): `platformCfg` in
+  `scripts/audit.ts` reports `target_os`, `target_family`,
+  `target_vendor`, `target_env` and a bare `windows` or `unix` in a
+  `cfg`. That is the pattern half of the mediacodec item's audit step;
+  what is left for the platform lane is the allow list of the five named
+  exceptions, built on `platformCfg`. `scripts/audit.ts` and
+  `GUARDRAILS.md` are untracked files of the main checkout: every lane
+  worktree holds an untracked copy, and the allow list is applied to the
+  main checkout's file by the coordinator at the lane's last step, not
+  by a lane commit. `--all` reads 135 remainder sites now, not 101.
+
+- 2026-12-23: subprocess-process-group also fixes the stdin deadlock of
+  the plain path of `run_output` (finding 1 of
+  [no-blocking-on-foreign-threads](../backlog/no-blocking-on-foreign-threads.md):
+  stdin is written while the pipes are read, and the timeout covers the
+  write), in one body with the grouped path. Decided by the coordinator
+  under GUARDRAILS section 1 (the same fault in the function the lane
+  edits); asked for by another session, which reports the maintainer's
+  agreement there. No public name changes.
+
+- 2026-12-23: the lanes started from 93efc13b: implementers on the first
+  item of `lane/w2-gpu`, `lane/w2-sprites` (the billboard item),
+  `lane/w2-subprocess` and `lane/w2-platform`. `lane/w2-skeletal` starts
+  when the axis-scale item has landed in the sprites lane.
+
 - 2026-12-23: the maintainer approved the wave: every decision at the end
   of this file and every open question as recommended (the Spine reader
   by way (a), the CLAUDE.md texts and the audit's wider pattern
@@ -122,6 +253,62 @@ Files that several items edit:
   converter).
 
 - 2026-12-21: plans written; waits for wave-asset-conversion.
+
+## Decided during the wave
+
+By GUARDRAILS.md section 6 (as changed on 2026-12-23): decisions the
+coordinator took after the approval, each on a review's evidence. The
+maintainer reads them with the surface review and can overturn any.
+
+1. **subprocess: the stdin deadlock of the plain `output()` is fixed in
+   the item.** Evidence: the plain path wrote all of stdin before it read,
+   and the timeout did not cover the write (finding 1 of
+   no-blocking-on-foreign-threads). Rejected: leaving the plain path
+   "unchanged" as the plan said.
+2. **subprocess: the lifeline guard is a direct child that the host
+   reaps.** Evidence: the review reproduced one zombie per grouped spawn
+   under a pid 1 that does not reap. Rejected: the orphaned reader of the
+   plan.
+3. **subprocess: our own tree kills leave a guard, recognised by its
+   whole command line; `descendants()` entries carry `guard`.** Evidence:
+   with the guard a child, `reap` and `killTree` killed it and an in-group
+   process outside the tree survived the host (reproduced). Rejected: a
+   tree kill that ends the groups itself (it would act on a forgeable
+   command line); a `descendants()` that hides the guard (a listing that
+   disagrees with the system).
+4. **subprocess: a grouped child that exits without reading its stdin
+   returns its exit; the plain child keeps the write error.** Evidence:
+   the two outcomes depended on the kernel's ordering (40 of 40 each way
+   in the probe). Rejected: an unbiased select.
+5. **subprocess: runtime shutdown at a host's end is bounded,
+   `flux::end_runtime(runtime, wait)`, 1 s by default.** Evidence: on
+   Windows a pipe read parked on a surviving descendant held
+   `Runtime::drop` without end; forge's writes flush before they resolve,
+   so the bound cuts nothing a script relies on. Rejected: the unbounded
+   drop.
+6. **subprocess: seven of the eight CLI spawners are grouped.** `sol
+   android --restart` may start the adb server, which must outlive it.
+7. **subprocess: the job stays closed (no breakaway), as approved.**
+   Evidence: a breakaway spawn inside a closed job is refused with access
+   denied (seen on the Windows PC), so `detach` would fail inside a
+   foreign job or need a hidden fallback. The `.d.ts` says what a
+   detached child does inside a grouped parent. Rejected: breakaway for
+   `detach`.
+8. **billboard and axis-scale: "covers no area" is a determinant that is
+   zero relative to the axis lengths, one named constant, at the rule's
+   source.** Evidence: the exact `== 0` picked an invisible sprite in 26
+   of 40 cases under a turned zero-scale group. A collapsed subtree draws
+   nothing; `pick` and `raycast` miss it; `pickRect`, `overlap`, `sweep`
+   and the mover meet it as a flat wall. Rejected: a second rule in 2d.
+9. **frame time: the flush sits directly before the present.** Evidence:
+   the two placements read the same (0.000 to 0.001 ms apart at every
+   load); the later one does not split the window pass on a tiler.
+10. **mediacodec: the error surface's other splits (a codec that exists
+    and does not open; no availability fact for decode) are a backlog
+    item,** okf/backlog/video-open-error-kinds.md: the item is a move.
+11. **Release measurements of every lane on this desktop, and every read
+    that needs a window, are taken in one batch after the implementation
+    rounds.**
 
 ## Open questions for the maintainer
 
@@ -207,6 +394,25 @@ node; Unity, Three.js and `@solidrt/3d` do not. Without it,
 position, turn and axis lengths and drops the shear. Recommendation:
 leave `skew` out and document the loss. Settled across the wave: the
 skeletal item adds none either (its bake refuses shear).
+
+**(new, open) A floored sprite under an axis that nears zero.** The
+screen floor (`minScreenPx`) scales the whole quad by `floor / (the
+smaller axis length)`. A group axis that goes to 0 takes one sprite
+axis toward 0 while the other stays, so the scale grows without limit
+until the exact zero. Read by the review: a 20 x 10 sprite with
+`minScreenPx: 8` under a group `[0.02, 1]` covers the whole height of
+the view. Scenario: the item's own headline case, a group scale
+transition `[1, 1]` to `[-1, 1]` (a flip) over a subtree that holds a
+floored sprite: in the frames nearest the middle that sprite flashes as
+a full-height line, and every sprite becomes a pick candidate.
+Recommendation: the floor answers the frame's zoom, not a squash: it
+measures the sprite by its own smaller side times the LARGER of the
+pose's two axis scales, so a uniform zoom-out still holds the sprite at
+its floor, and a squash or a flip thins it to a line and reopens it
+without growing it. The other choices: stop the growth below a named
+threshold (the flash becomes a bounded jump), or keep it and document
+it. The lane bounds the reach to a finite number in every case and
+waits for the maintainer on the rule.
 
 ### 2d-hull-mesh-bake
 
@@ -314,6 +520,21 @@ process group (a process group with a lifeline guard on Unix, a job
 object on Windows), the allocator's return threshold and the crash
 line,". Recommendation: these. The plan goes ahead so.
 
+**(new, open) A detached child of an app that runs inside a group, on
+Windows.** `flux:subprocess` `detached` means the child outlives the
+engine. Under `sol run` the dev client is a grouped child of the dev
+server. On Unix a detached child of the app leads its own process group
+and survives the server's stop. On Windows it stays in the client's job
+(decision 5 allows no breakaway) and dies with it. Scenario: an app
+starts a background sync helper with `detached: true`; it survives a
+server stop on Linux and macOS and is killed on Windows, and only in
+development. Recommendation: `JOB_OBJECT_LIMIT_BREAKAWAY_OK` on the job
+and `CREATE_BREAKAWAY_FROM_JOB` in `ore::child::detach`, so a process
+leaves a group only by its own explicit call, as with `setsid` on Unix.
+It reverses part of approved decision 5 (which rejected breakaway
+because a descendant could leave), so the lane keeps the job closed
+until the maintainer says.
+
 ### mediacodec-into-ore
 
 **(new) The scope is wider than the title.** To reach "forge names no
@@ -351,6 +572,23 @@ are checked by grep alone.
 **(new) Two texts change.** The encoder's open line is logged by ore
 (`[ore] video/x-vnd.on2.vp9 encoder opened: ...`), and the stall error
 reads "... freed in 1000 ms". Recommendation: accept.
+
+**(new, decided 2026-12-23) The handover retry when ore answers
+`Unsupported`.** `open_with_retry` (forge/src/video/platform_codec.rs)
+made 10 attempts 50 ms apart for every open error, as the old code
+did. The seam now carries the kind, and a retry cannot turn
+`Unsupported` into a codec: on a device without the decoder the error
+came 500 ms late. The maintainer: stop the retries in that case. The
+open returns at once on `Unsupported`, and its error text has no
+"(after 10 attempts)" suffix there; every other kind retries as before.
+
+**(new, decided 2026-12-23) The kind of "no decoder of this kind on
+this device".** A build with no platform decoder and no libvpx fails a
+stream with kind `unsupported`. On Android, a device without the
+decoder for the stream's codec (ore answers `Unsupported`: "no
+video/x-vnd.on2.vp9 decoder on this device") failed with kind `decode`,
+as before the move. The maintainer: `unsupported` for both. An app that
+falls back to another codec reads the kind.
 
 ### 2d-skeletal-sprites
 
