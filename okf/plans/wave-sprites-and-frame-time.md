@@ -91,6 +91,18 @@ Files that several items edit:
 
 ## State
 
+- 2026-12-23, afternoon: the maintainer holds 2d-hull-mesh-bake (usage
+  is limited; the wave finishes the six items in flight first). It was
+  not started: no code, no lane work. The sprites lane ends with the
+  axis-scale item; the skeletal lane no longer waits for the hull item;
+  nothing else in the wave depends on it (the stage's `then` chain is
+  that item's own). If it is still held when the wave merges, its plan
+  goes back to `okf/backlog/` with the review's corrections in it, by
+  `git mv` on the integration branch. Order of finishing with what usage
+  is left: the subprocess item (its last run), its merge, the mediacodec
+  item's texts and device runs; the axis-scale item; the frame time
+  item's reads; the skeletal item last, as the largest.
+
 - 2026-12-23, later still. Reviews passed: the subprocess item in its
   third round (lane/w2-subprocess 18c4bbd6: our own tree kills leave a
   lifeline guard, which is recognised by its whole command line; a
