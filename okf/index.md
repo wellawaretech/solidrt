@@ -406,6 +406,17 @@ Shaped, not started.
   and the slicing wait busy-spins; one bounded fence-wait helper (the blocking
   wait, then a status poll up to the deadline) used at all four fence sites
   fixes them, with the macOS answer recorded.
+- **[anvil's drawing gaps - a hard clip box edge, miter-only rect strokes, no hairline, no sweep or conical gradient, banding](backlog/anvil-edges-strokes-gradients.md)** [2026-12-23]
+  anvil tests the axis-aligned clip box per fragment at pixel centers so a
+  clip edge steps pixel by pixel under an animated scale, draws round and
+  bevel joins on rect strokes as miter with a warn, draws nothing for a
+  zero-width stroke, has linear and radial gradients only, and bands on a long
+  dark gradient; close each against what Skia draws.
+- **[anvil checks its own shaders - shared constants generated into the GLSL, and a compile of every program in the crate's tests](backlog/anvil-shader-source-checks.md)** [2026-12-23]
+  The constants anvil's Rust and GLSL share are kept equal by comment (only
+  BLUR_TAPS_MAX is formatted in), and the crate's tests are pure, so a GLSL
+  typo or a drifted constant shows first in alloy's tests or at the first
+  Renderer::new on a device.
 - **[Read the texture-fill and prescaled mask-blur changes on every device](backlog/anvil-texture-and-mask-blur-reads.md)** [2026-12-09]
   Two anvil changes of 2026-12-09 (5b6629a9, 15eaa3b0) run on every platform
   but were read on the Adreno 610 tablet only. Diff the reference set on the
@@ -446,6 +457,15 @@ Shaped, not started.
   Browser-style whole-UI zoom (pinch, ctrl+wheel) as a root-level runtime
   affordance that re-lays out at scale instead of magnifying raster output,
   needing no app cooperation.
+- **[Read zip and tar archives, and zstd streams](backlog/archive-formats.md)** [2026-12-23]
+  forge compresses and decompresses gzip, deflate and brotli streams but
+  cannot open a zip or a tar or decode zstd, so an app that downloads a
+  content pack has to ship its own reader in JavaScript.
+- **[The mixer has one effect and no meters - a per-bus effect chain, levels out, a tap on the mix](backlog/audio-mixer-effects-and-metering.md)** [2026-12-23]
+  The mixer has clips, streams, sinks, buses, fades, pan, rate, spatial
+  parameters and a low-pass for occlusion, but no other effect (reverb, EQ,
+  compressor), no level meter per voice or bus, and no tap on the mix for
+  recording or analysis; the recorder's taps live in alloy.
 - **[Audio unification follow-ups - what the mixer work surfaced](backlog/audio-unification-followups.md)** [2026-10-15]
   Loose ends and improvements met while replacing SDL_mixer with the own mixer
   (okf/done/audio-unification.md, 2026-10-15), kept in one file at the user's
@@ -462,6 +482,11 @@ Shaped, not started.
   server watching, bundling and pushing the background entry into the running
   client's second engine, and the Player starting windowless for a named
   installed app."
+- **[Barcodes beyond QR - the retail and 2D symbologies, and generating a code](backlog/barcode-symbologies.md)** [2026-12-23]
+  forge's barcode module asks its decoder for QR codes only and has no
+  encoder, so an app cannot scan a product's EAN, a ticket's PDF417 or Aztec
+  code or a DataMatrix label, and cannot show a QR code of its own without
+  shipping an encoder in JavaScript.
 - **[Bound everything that comes from outside - timeouts, size caps and queue bounds](backlog/bound-external-input.md)** [2026-12-19]
   forge has no timeouts on fetch, WebSocket or the HTTP server (whose header
   timeout is silently off), allocates what a WAV header declares, decodes
@@ -624,6 +649,18 @@ Shaped, not started.
   Make `with { type: "binary" | "text" }` a runtime feature of flux, so bare
   flux runs asset imports and the bundler's inlining becomes ahead-of-time
   evaluation of the same contract.
+- **[Six flux plugins hold logic that belongs to the crate they marshal](backlog/flux-plugin-logic-to-owning-crates.md)** [2026-12-23]
+  The camera plugin runs the scanner thread and two poll loops, the spatial
+  plugin decides to unbind an emitter on a failed write, the font plugin
+  chunks requests and orders their landing, the standards layer implements a
+  PRNG, the serve plugin decides routing and the 405 answer, and the isolate
+  plugin holds the call pump's state machine; move each rule to forge or alloy
+  and leave the plugin the marshalling.
+- **[Check the flux type declarations against what the runtime exports](backlog/flux-types-parity-check.md)** [2026-12-23]
+  Nothing verifies packages/flux-types against the modules and globals flux
+  registers (flux/CLAUDE.md says so itself), so a renamed export or a new one
+  ships with declarations that are wrong or missing and the first to notice is
+  an app's typecheck or a runtime "is not a function".
 - **[Let several font styles share one flux:font atlas](backlog/font-styles-share-one-atlas.md)** [2026-12-06]
   A grid app that draws regular, bold, italic and bold italic needs four
   flux:font handles, so four atlas textures and four texture bindings or
@@ -637,6 +674,16 @@ Shaped, not started.
   Vary, so with ForceCache a response fetched with one user's Authorization is
   served to another request; sync before the rename and key the cache on what
   made the response.
+- **[Networking gaps in forge - IPv4-only UDP and ICMP, no cookie jar, no proxy setting, no DNS lookup, no WebSocket compression](backlog/forge-network-gaps.md)** [2026-12-23]
+  UDP sockets bind 0.0.0.0 and ICMP echo is IPv4 only, fetch keeps no cookies
+  between requests, a proxy can only come from reqwest's environment defaults,
+  an app cannot resolve a host name, and WebSocket has no permessage-deflate;
+  fill each, and record HTTP/3 as not built.
+- **[Storage gaps in forge - sqlite rows in one buffer with no interrupt or backup, no file copy, temp file or lock, a fetch cache with no revalidation](backlog/forge-storage-gaps.md)** [2026-12-23]
+  flux:sqlite buffers every result set in memory and cannot interrupt a query
+  or back a database up, flux:fs has no copy, temporary file or lock, and the
+  fetch disk cache has no freshness model and never revalidates with an ETag;
+  fill each against what Node, Deno and Bun offer.
 - **[Frame driver pacing contract](backlog/frame-driver-pacing-contract.md)** [2026-08-14]
   Pacing verdicts cost 90 s on-device censuses because the frame driver cannot
   run against a synthetic vsync grid; stage 1, the harness in alloy's tests,
@@ -764,6 +811,12 @@ Shaped, not started.
   transfer() was parked on the rquickjs quickjs-ng bump, and the workspace is
   on rquickjs 0.14.0 since, so check whether the steal is now the safe
   from_source over a slot-holding source and build stages 1+2 together.
+- **[Large images - upload at the size drawn, with a priority and a cancel, and a filter for minified draws](backlog/large-image-upload-and-minification.md)** [2026-12-23]
+  A 2D image uploads whole and at full resolution through the UI thread's
+  command channel, with no downscale, no priority and no cancel, and anvil
+  samples level 0 bilinear only, so a photo drawn at a third of its size
+  shimmers under motion; give the upload a target size, an order and a way
+  out, and drawn textures a minification filter.
 - **[Run the live player timing tests on a virtual clock](backlog/live-player-tests-virtual-clock.md)** [2026-10-21]
   Two live floor tests in forge/src/tests/live.rs feed and play frames on the
   wall clock with ~15 ms of slack for thread wakeups, so the macOS CI runner
@@ -803,6 +856,13 @@ Shaped, not started.
   2026-09-28 (one PROFILE for every dist binary, release by default,
   release-opt for publishing, Android alike) and verified on linux-x64 and
   Windows; open is verifying the darwin and Android publish builds.
+- **[Masks and forward filters - an alpha mask on a subtree, a filter on a subtree, and the filter cases anvil drops with a warning](backlog/mask-and-subtree-filters.md)** [2026-12-23]
+  Clips are rects, rounded rects and ovals and the only subtree filter is the
+  backdrop's, so an app cannot fade a list's edge through a gradient mask or
+  blur a card rather than what is behind it; anvil also warns and drops an
+  image filter on a draw's paint and a mask filter on a texture draw, has no
+  inner shadow, clamps mirror and repeat blur edges and uses the x radius for
+  elliptical corners.
 - **[Jank an agent cannot see or measure](backlog/mcp-interaction-perf-visibility.md)** [2026-07-27]
   Most of this landed 2026-08-18 (the 600-frame history, get_stats' window
   with p50/p95/max, the worst frame and rates, the throttled slow-frame
@@ -820,12 +880,24 @@ Shaped, not started.
   dropped, so Discover searches forever; restoring it means a forge::mdns
   responder (advertise) exposed as a flux capability, and its feasibility next
   to system responders is unproven.
+- **[Media a user brings does not open - no MP3 or FLAC, no EXIF orientation, only the first frame of an animated image](backlog/media-format-gaps.md)** [2026-12-23]
+  Audio clips are WAV and Opus only, so a user's own music does not play;
+  image decode ignores EXIF orientation, so a phone photo shows on its side,
+  and reads only the first frame of a GIF or animated WebP; add the
+  royalty-free audio formats, apply orientation and expose frames.
 - **[The Pixel's hardware VP9 encoder gives a soft picture](backlog/mediacodec-vp9-bitrate-undershoot.md)** [2026-11-14]
   On the Pixel 7 `c2.exynos.vp9.encoder` produces about 240 kbit/s at 324x720
   against a 700 kbit/s budget, in a file (VBR) and live (CBR) alike, so a
   screencast or a call from the phone looks soft; find out whether the codec
   takes the bitrate mode and the bitrate at all, and raise the budget or the
   quality setting until it does.
+- **[Memory pressure in, memory use out - one observable of what the engine holds and a trim on the OS's warning](backlog/memory-pressure-and-budget.md)** [2026-12-23]
+  The engine grows caches for the app (word cache, glyph atlas, snapshot
+  rasters, recordings, GPU targets), each under its own ceiling, but an app
+  cannot read what they hold together and nothing delivers the platform's
+  low-memory warning, so on a low-end Android device the OS kill arrives with
+  no chance to shed; add the observable, the signal and a trim the app can
+  also call.
 - **[Put every optional flux module behind a cargo feature](backlog/module-feature-flags.md)** [2026-10-06]
   A custom runtime can only leave out what is a cargo feature all the way
   down, and today sqlite, subprocess, mdns and QR scanning are unconditional
@@ -933,6 +1005,12 @@ Shaped, not started.
   An app animating over a playing video plane runs at 16 fps because every
   window present waits for its GPU work while a plane exists; wait only for
   isolated presents, and not while the plane is paused.
+- **[The platform cfg sites still outside ore - alloy's and lattice's, after the wave that takes forge's and flux's](backlog/platform-cfg-remainder-outside-ore.md)** [2026-12-23]
+  135 lines outside ore choose by platform (cfg target_os, windows, unix,
+  cfg_attr and cfg! forms), in forge and lattice 51 each, alloy 17 and flux
+  16; the wave in flight takes forge's and flux's and names forge's
+  exceptions, and alloy's 17 and lattice's 51 have no item, though CLAUDE.md
+  says existing OS code moves to ore now.
 - **[Play Store publishing with sol pack --aab](backlog/play-store-aab.md)** [2026-09-21]
   A packed app can be sideloaded as an APK but not uploaded to Google Play,
   which only accepts an Android App Bundle signed with an app-specific upload
@@ -980,12 +1058,12 @@ Shaped, not started.
 - **[Production diagnostics surface](backlog/production-diagnostics-surface.md)** [2026-07-17]
   Layout counters are latched into Stats but only dev-client queries read
   them; wanted a production consumer so field bug reports carry the numbers.
-- **[Reachable input never panics - zero intervals, long arrays, unknown ids, one poison policy](backlog/reachable-input-never-panics.md)** [2026-12-19]
-  setInterval(fn, 0) aborts every headless flux engine, Array::len aborts at
-  six plugin sites despite the crate's own helper, alloy's public edit panics
-  on an unknown id and a text with no runs panics by design, sqlite's hooks
-  panic after the open answered, and lock poisoning is handled two ways;
-  validate and throw or return, and recover from poisoning everywhere.
+- **[Reachable input never panics - long arrays, unknown ids, one poison policy](backlog/reachable-input-never-panics.md)** [2026-12-19]
+  Array::len aborts at plugin sites despite the crate's own helper, alloy's
+  public edit panics on an unknown id and a text with no runs panics by
+  design, sqlite's hooks panic after the open answered, and lock poisoning is
+  handled two ways; validate and throw or return, and recover from poisoning
+  everywhere.
 - **[OS reduce-motion preference is ignored](backlog/reduce-motion-preference.md)** [2026-09-02]
   The components' built-in motion is gated on policy.motion, but nothing reads
   the OS "reduce motion" accessibility setting, so users who asked their
@@ -1058,6 +1136,11 @@ Shaped, not started.
   the advertised video and camera filter path costs a re-record per frame; a
   content change that keeps the input's handle takes the <texture> path
   instead: area damage, no re-record.
+- **[Three forge dependencies sit uneasily with the dependency rule - name each one's fallback](backlog/single-publisher-dependencies.md)** [2026-12-23]
+  rxing (a one-maintainer port of ZXing, justified by a decode-tolerance
+  probe), netdev and path-clean are single-publisher crates, which the
+  dependency rule excludes however safe their API; record for each why it
+  stays and what replaces it if it goes quiet, or replace it now.
 - **[Snapshot diff helper](backlog/snapshot-diff-helper.md)** [2026-08-07]
   A numeric pixel-delta mode on get_snapshot against the previous capture of
   the same node, so "does it still render the same" is one call with a number
@@ -1131,10 +1214,15 @@ Shaped, not started.
   DataCloneError for the rest.
 - **[Style and CI baseline - ASCII, named literals, no bare unwraps, clippy clean, ktx2 tests in CI](backlog/style-and-ci-baseline.md)** [2026-12-19]
   forge and flux carry em-dashes, alloy, forge and flux carry unnamed tuning
-  literals, flux has 40 bare unwraps, alloy runs with 232 clippy warnings and
-  forge with 17 so a real warning is invisible, and CI never runs forge's
+  literals, flux has 8 bare unwraps left, alloy runs with 232 clippy warnings
+  and forge with 17 so a real warning is invisible, and CI never runs forge's
   compressed-texture tests; bring the crates to the written rules and make CI
   hold them there.
+- **[Control over children and queued jobs - a graceful stop, a clean environment, no console window, a terminal, a cancel](backlog/subprocess-and-worker-control.md)** [2026-12-23]
+  A spawned child can only be hard-killed through its handle, always inherits
+  the parent's environment, opens a console window when a GUI host on Windows
+  starts a console program, cannot be given a terminal, and a job queued on
+  the worker pool cannot be cancelled.
 - **[Make a test's window size land reliably](backlog/test-window-size-flaky.md)** [2026-11-04]
   An app test with { size } sometimes mounts at the run's window (1280x720)
   instead of the size it set; seen twice in CI on "a size alone keeps scale
@@ -1208,6 +1296,11 @@ Shaped, not started.
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
   the app on every file, and the client thrashes reloading half-written data;
   the watch should settle a burst instead of chasing it.
+- **[Web standard surface still left out - performance marks, navigator facts, a Temporal probe](backlog/web-standards-next-surface.md)** [2026-12-23]
+  After the web standards wave three small parts of the flux review's Missing
+  list stay left out with no item - performance.mark and measure,
+  navigator.userAgent, onLine and hardwareConcurrency, and a pinned answer to
+  whether the engine has Temporal; decide each and build what is in.
 - **[Nothing builds the website in CI](backlog/website-build-in-ci.md)** [2026-08-19]
   A broken site build goes unnoticed until someone runs make build locally;
   the components theme.ts headless-import break sat undetected from the colord
@@ -1237,12 +1330,23 @@ Shaped, not started.
 
 Directions the size of a project, where whether we want them is still open. Only the maintainer moves one out.
 
+- **[Accessibility - a semantics tree and the platform bridges](horizon/accessibility.md)** [2026-12-23]
+  The runtime has no semantics tree, no role, label, value or focus-order
+  surface and no bridge to a platform accessibility API, so a screen reader
+  sees one opaque window; the alloy review calls it the largest gap and a
+  store-review and enterprise-audit blocker. A project the size of a subsystem
+  across core, alloy and ore.
 - **[Android Auto parked games](horizon/android-auto-parked-games.md)** [2026-09-27]
   Since Android 15, Android Auto runs a parked game as an ordinary activity on
   the car display, drawing its own UI, so a solidrt game can reach car screens
   on the renderer it already has; what is missing is a per-app manifest opt-in
   through sol pack, a Play upload path, and a verification pass on the Desktop
   Head Unit for the second display, the density change and the driving block.
+- **[Color management and HDR output](horizon/color-management-and-hdr.md)** [2026-12-23]
+  Output is sRGB 8-bit, blending is in sRGB with no linear step by decision,
+  and nothing reports or selects the display's color space or an HDR swap
+  chain, so wide-gamut displays show sRGB content only and a game cannot
+  output HDR; a direction that reopens a recorded renderer decision.
 - **[Add the Intl global](horizon/intl.md)** [2026-12-19]
   The rest of ECMA-402 beyond the time-zone DateTimeFormat of the intl-en-us
   item - more locales, PluralRules, NumberFormat, ListFormat, Locale,
@@ -1251,6 +1355,11 @@ Directions the size of a project, where whether we want them is still open. Only
   taught on 2026-12-22 (measured needs, ICU4X 2.4 range defects, number and
   plural rules, robustness, test262) and its sizes; which parts ship, for
   which locales, is open.
+- **[A JavaScript debugger and heap inspection](horizon/js-debugger.md)** [2026-12-23]
+  flux has no debugger protocol, no breakpoints and no heap snapshot; the
+  control API inspects the render tree, not JavaScript, so an app developer
+  debugs with logs. QuickJS has no debugger interface of its own, which makes
+  this a project, not an item.
 - **[Runtime optimization - what the binary weighs and how to shrink it](horizon/runtime-optimization.md)** [2026-09-29]
   The runtime is 61 MB at release (about 40 MB at release-opt) and size
   already decides what ships - speech recognition is compiled out of every

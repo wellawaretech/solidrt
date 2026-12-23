@@ -38,6 +38,11 @@ on 2026-12-19.
    GL name and bind it unchecked. After a context loss a retained list
    binds a name that is invalid on the new context, or that names an
    unrelated texture: a black quad or the wrong image.
+   `PendingPaintShader`, added after the review (64794951,
+   `anvil/src/renderer.rs`), is the same class: plain GL names with no
+   renderer identity, never deleted on drop, correct only by its doc
+   comment ("every one is finished, or dropped with the context it was
+   issued on"). alloy keeps that rule today; the type does not.
 
 ## Done looks like
 
@@ -52,6 +57,8 @@ on 2026-12-19.
 - `Playback::drop` reclaims the closure after the stream is destroyed.
 - anvil compares a texture's and a paint shader's queue with the drawing
   renderer's, as `gpu_slot` does, and skips the draw with one warning on a
-  mismatch.
+  mismatch. A pending paint shader carries the same identity: a finish on
+  another renderer is refused, and a drop on a live context deletes its
+  names.
 - Tests: a stale surface after a recreate, a stale texture after a
   simulated context loss, and repeated audio opens with no growth.

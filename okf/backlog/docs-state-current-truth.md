@@ -36,6 +36,20 @@ now". Findings from the crate reviews of 2026-12-10 in
 7. **Broken links in okf.** 116 relative links in okf point at files that
    moved (counted 2026-12-19): items went from backlog/ to done/ or plans/
    and the links to them were not updated.
+8. **A stale comment and a doubled `#[cfg(test)]` in alloy's spatial
+   module** (alloy "Layering and style", filed 2026-12-23).
+   `alloy/src/spatial/mod.rs` carries a comment about the linear
+   narrowphase above a `clips` re-export it does not describe, and two
+   `#[cfg(test)]` lines on the `pick` re-export below it.
+9. **forge has no index of its modules** (forge "Style", filed
+   2026-12-23). The crate has no README, and the crate doc in
+   `forge/src/lib.rs` does not list `intl` and `share`, both added after
+   the review. A newcomer reads the manifest comments to learn which
+   feature brings which module.
+10. **ore's CLAUDE.md states the old migration rule** (found 2026-12-23).
+    `ore/CLAUDE.md` says OS code in the other crates "moves here when a
+    feature touches it, not as a sweep"; the root CLAUDE.md says it moves
+    now (c5e0ee68).
 
 ## Done looks like
 
@@ -50,6 +64,9 @@ now". Findings from the crate reviews of 2026-12-10 in
   what Windows does.
 - The flux README matches the API.
 - CLAUDE.md names anvil's dependencies.
+- alloy's spatial re-exports carry the comment that describes them, once.
+- forge's crate doc lists every module with its feature.
+- ore's CLAUDE.md states the migration rule as the root CLAUDE.md does.
 - Every relative link in okf resolves, and `scripts/build-okf-index.ts
   --check` fails on a broken one, so a move that forgets its links fails the
   pre-commit hook and CI.

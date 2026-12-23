@@ -28,6 +28,9 @@ bounded and stands alone, done in one pass.
    with two `format!("{:?}")` calls per comparison
    (`rendertree/text/glyphs/atlas.rs`): tens of thousands of allocations
    in the frame that grows the atlas. Fix: an `Ord` bound on `CellKey`.
+   The eviction added after the review (053e6a0b) builds the same
+   `format!("{key:?}")` once per candidate as its tie-break, in the same
+   file; the `Ord` bound serves both.
 4. **`MAX_TEXTURE_IMAGE_UNITS` queried on every pass** (alloy 7,
    `gl/pass.rs`), although `GpuLimits` holds it. Fix: read the cached
    limit.
@@ -49,9 +52,17 @@ bounded and stands alone, done in one pass.
    valid (no invalidate) for a target that renders partially.
 8. **The wipe and the clear bytes on ANGLE** (moved from the same item):
    not verified there. Read them on the Windows box.
+9. **A pointer event carries the modifiers of the drain, not of the
+   event** (ore review, noted beside the defects; filed 2026-12-23).
+   `ore/src/platform/translate.rs` reads `mod_state()` when it translates
+   a pointer event, so a modifier released between the event and the drain
+   is lost: a shift-click at the end of a busy frame arrives as a plain
+   click. Browsers report the state at the event. Fix: the pump translates
+   a drain in order, so keep a running modifier state that the key events
+   of the same drain update, and stamp pointer events from it.
 
 ## Done looks like
 
 Each fix in, with a test where the behaviour is testable (the socket
 fallback, the resume re-evaluation, the repack order, the surface size, the
-partial MSAA render), the ANGLE wipe read on Windows, and the oval stroke compared before and after on the reference set.
+partial MSAA render, a modifier released before the drain), the ANGLE wipe read on Windows, and the oval stroke compared before and after on the reference set.

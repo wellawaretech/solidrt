@@ -13,27 +13,30 @@ on 2026-12-19.
 
 ## Findings
 
-1. **HTTP server** (forge 3). `forge/src/http.rs` builds the http1 and
-   http2 servers without a timer, so hyper disables its 30 s header read
-   timeout with only a warn. There is no idle keep-alive timeout and no
-   cap on accepted connections. A client that connects and sends nothing
-   holds a task and a socket forever; enough of them exhaust the fds.
+1. **HTTP server** (forge 3). Partly landed (238be224 and its follow-ups,
+   2026-12-21): `HEADERS_TIMEOUT` (30 s) and `KEEP_ALIVE_TIMEOUT` (10 s)
+   are `ServeLimits` in `forge/src/http.rs`, the second a `serve` option.
+   Left: no cap on accepted connections, so enough clients that connect
+   and wait out the header timeout still exhaust the fds.
 2. **WAV header** (forge 4). `forge/src/audio/wav.rs` allocates the `fmt `
    chunk's declared size (`vec![0u8; size as usize]`). A corrupt file that
    declares 4 GiB aborts the process. Only the `data` chunk is clamped.
-3. **fetch and WebSocket clients** (forge 6). The reqwest client and
-   `do_fetch` set no connect, read or overall timeout
-   (`forge/src/fetch.rs`), and the WebSocket client's connect and TLS
-   handshake have none (`forge/src/websocket.rs`). A black-holed address
-   waits the kernel's SYN timeout; a server that never answers holds the
-   request for good.
+3. **fetch and WebSocket clients** (forge 6). Partly landed (5e0d6ea2,
+   2026-12-21): the WebSocket client's connect, TLS handshake and upgrade
+   run under `CONNECT_TIMEOUT` (10 s, `forge/src/websocket.rs`). Left: the
+   reqwest client and `do_fetch` set no connect, read or overall timeout
+   (`forge/src/fetch.rs`); only the app's own `AbortSignal` ends a request.
+   A black-holed address waits the kernel's SYN timeout; a server that
+   never answers holds the request for good.
 4. **Image decode** (forge 7). `forge/src/image.rs` calls
    `image::load_from_memory` with the crate's default limits: no width or
    height cap, a 512 MiB allocation cap, then copies twice more. A
    16384 x 16384 PNG costs about 1 GiB.
-5. **WebSocket limits** (forge 8). The default 64 MiB message cap stays,
-   the server never pings and has no idle timeout, and the outgoing queues
-   are unbounded: the backpressure value is reported but never enforced.
+5. **WebSocket limits** (forge 8). Partly landed (5e0d6ea2):
+   `MESSAGE_MAX_BYTES` bounds a message in, and `SEND_BUFFER_MAX_BYTES`
+   fails a connection whose queue passes it. Left: the server never pings
+   and has no idle timeout, and neither cap is an option at the API: both
+   flux plugins pass the defaults.
 6. **wasm guests** (forge 11). Neither engine sets fuel, an epoch deadline
    or a memory limiter (`forge/src/wasm/native.rs`, `interp.rs`). A guest
    `loop {}` hangs the host thread; `memory.grow` can take 4 GiB.
@@ -46,6 +49,11 @@ on 2026-12-19.
 9. **ore's pump wait** (ore 6). `timeout.as_millis() as u32`
    (`ore/src/platform.rs`, `wait_ms`) wraps above `u32::MAX` ms, so
    `Duration::MAX` waits almost nothing and the loop spins.
+10. **The terminal's input queue** (found 2026-12-23).
+    `ore::tty::open_input` reads stdin on its own thread into an unbounded
+    channel (`ore/src/tty.rs`, moved from forge in 3afc8d49): "input
+    arriving while nobody receives queues in the channel", so a pipe that
+    feeds a process which never reads grows it without limit.
 
 The same rule for alloy's raster command queue, which app calls fill
 directly, is [reload-drain-raster-queue](reload-drain-raster-queue.md). Plan

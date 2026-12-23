@@ -42,7 +42,16 @@ The sites were spot-checked on 2026-12-19 and still stand.
    review of the parked items, 2026-12-19). `SOLIDRT_WINDOW_PATCH`
    (`alloy/src/raster/buffer_age.rs`) switches the window's partial repaint
    off, and okf/backlog/live-texture-content-damage.md documents it as the
-   app's switch.
+   app's switch. `alloy/src/logging.rs` reads `SOLIDRT_LOG` for the log
+   level the same way (found 2026-12-23);
+   [app-runtime-config](app-runtime-config.md) plans the app's key for it.
+7. **ore's cadences and deadlines have no knob, and thread placement no
+   observable** (ore Missing 13, filed 2026-12-23). The power poll and the
+   refresh safety net (`ore/src/platform/watch.rs`), the wheel step
+   (`platform/translate.rs`), the portal and notification deadlines
+   (`portal.rs`, `notify/linux.rs`) and the thread tiers (`threads.rs`)
+   are constants an embedder cannot set. `threads::raise` returns nothing,
+   so a host cannot tell what the OS granted: it is a debug log line.
 
 ## Done looks like
 
@@ -56,7 +65,10 @@ The sites were spot-checked on 2026-12-19 and still stand.
 - `SOLIDRT_RESIZE_VIA_LIMITS` is a `WindowConfig` field, and
   `SOLIDRT_WINDOW_PATCH` an alloy setting the embedder passes, with the docs
   that name it updated. The `Platform::init` hints are `PlatformConfig`
-  fields with today's values as defaults.
+  fields with today's values as defaults. alloy takes its log level from
+  the embedder, and no library crate reads the environment for behaviour.
+- ore's cadences and deadlines are `PlatformConfig` fields with today's
+  values as defaults, and `threads::raise` returns what the OS granted.
 - A process exit through forge runs a shutdown hook first, so registered
   teardowns (mixer, recorder, sqlite) run.
 - `serve()` binds loopback unless `host` says otherwise. The docs and the
