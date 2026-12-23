@@ -106,8 +106,9 @@ pub fn invert_affine(m: &Mat4) -> Mat4 {
 pub const SINGULAR_RATIO: f64 = 1e-10;
 
 /// Whether `det`, made of axes whose lengths multiply to `lengths`,
-/// counts as zero (`SINGULAR_RATIO`); a non-finite one does too.
-fn singular(det: f64, lengths: f64) -> bool {
+/// counts as zero (`SINGULAR_RATIO`); a non-finite one does too. For a
+/// caller that has the lengths at hand.
+pub fn singular_by(det: f64, lengths: f64) -> bool {
   !det.is_finite() || det.abs() <= SINGULAR_RATIO * lengths
 }
 
@@ -115,15 +116,18 @@ fn singular(det: f64, lengths: f64) -> bool {
 /// against its three column lengths): what `inverse_affine` refuses.
 pub fn affine_singular(m: &Mat4) -> bool {
   let len = |k: usize| (m[k] * m[k] + m[k + 1] * m[k + 1] + m[k + 2] * m[k + 2]).sqrt();
-  singular(affine_det(m), len(0) * len(4) * len(8))
+  singular_by(affine_det(m), len(0) * len(4) * len(8))
 }
 
 /// Whether a matrix's plane 2x2 (the x and y columns' x and y) covers no
 /// area (`SINGULAR_RATIO` against the two columns' plane lengths): a 2d
-/// pose that draws nothing, the rule of a Pose2D record's collapse.
+/// pose that draws nothing, the rule of a Pose2D record's collapse, which
+/// the staging applies through `singular_by` with the lengths it already
+/// has (tests check this form).
+#[cfg(test)]
 pub fn plane_singular(m: &Mat4) -> bool {
   let len = |k: usize| (m[k] * m[k] + m[k + 1] * m[k + 1]).sqrt();
-  singular(m[0] * m[5] - m[1] * m[4], len(0) * len(4))
+  singular_by(m[0] * m[5] - m[1] * m[4], len(0) * len(4))
 }
 
 /// The inverse of an affine matrix; None when it covers no volume

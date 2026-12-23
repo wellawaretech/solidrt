@@ -53,8 +53,13 @@ impl SinkWriter for Recorder {
   ) -> bool {
     true
   }
-  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>) -> bool {
+  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>, side: Option<f32>) -> bool {
     self.writes.push(Write::Params { target, draw, model: *model, normal: normal.copied() });
+    // The clamp side rides the params write; recorded as its own scalar
+    // param, the name the entry takes it by.
+    if let Some(value) = side {
+      self.writes.push(Write::Param { target, draw: Some(draw), name: "uClampSide".to_string(), value });
+    }
     self.landed(target)
   }
   fn write_count(&mut self, target: u64, draw: u64, count: u32) -> bool {
@@ -794,6 +799,8 @@ fn pose_records_decompose_world_and_preserve_mirroring() {
   let root = s.create([10.0, 20.0, 0.0], Q, ONE, true);
   let child = s.create([0.0; 3], [0.0, 0.0, (0.5f64).sqrt(), (0.5f64).sqrt()], [2.0, 3.0, 1.0], true);
   s.set_parent(child, Some(root)).expect("parent");
+  // A ceiling makes the node clamp, so its record carries the side.
+  s.set_screen_floor(child, 0.0, 100.0).expect("ceiling");
   s.set_instance_record(child, record(4, 0), None).expect("bind");
   let writes = flush(&mut s);
   assert_eq!(writes.len(), 1);
@@ -879,13 +886,13 @@ fn pose_records_batch_into_one_coalesced_write() {
   assert_eq!(writes.len(), 1);
   let Write::Instances { buffer: 4, first: 0, values } = &writes[0] else { panic!("expected instances") };
   assert_eq!(values.len(), 28);
-  assert_eq!(values[0..7], [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0]);
+  assert_eq!(values[0..7], [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
   assert_eq!(values[7..21], [0.0; 14]);
-  assert_eq!(values[21..28], [2.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0]);
+  assert_eq!(values[21..28], [2.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
   // Only b moves: the write shrinks to its slot.
   s.set_transform(b, [5.0, 6.0, 0.0], Q, ONE).expect("move");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 21, values: vec![5.0, 6.0, 0.0, 1.0, 1.0, 0.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 21, values: vec![5.0, 6.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   // A write landing on the identical pose publishes nothing.
   s.set_transform(b, [5.0, 6.0, 0.0], Q, ONE).expect("rewrite");
   assert!(flush(&mut s).is_empty());
@@ -904,7 +911,7 @@ fn hidden_record_slots_zero_and_the_group_drops_with_its_last_sink() {
   // Unhiding rewrites the pose even though the matrix never changed.
   s.set_visible(a, true).expect("show");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   // Unbinding zeroes and drops the group with the final write: a later
   // move of the node publishes nothing.
   s.set_instance_record(a, None, None).expect("unbind");
@@ -934,18 +941,18 @@ fn retargeting_records_republishes_whole_to_the_new_buffer() {
     vec![Write::Instances {
       buffer: 9,
       first: 0,
-      values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 1.0, 3.0, 4.0, 0.0, 1.0, 1.0, 0.0, 1.0]
+      values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 0.0, 3.0, 4.0, 0.0, 1.0, 1.0, 0.0, 0.0]
     }]
   );
   // Later writes follow the sinks to the new buffer; the old id is inert
   // and free for an unrelated fresh group.
   s.set_transform(b, [5.0, 6.0, 0.0], Q, ONE).expect("move");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 9, first: 7, values: vec![5.0, 6.0, 0.0, 1.0, 1.0, 0.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 9, first: 7, values: vec![5.0, 6.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   let c = s.create([7.0, 0.0, 0.0], Q, ONE, true);
   s.set_instance_record(c, record(4, 0), None).expect("rebind old id");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![7.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![7.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   // Errors: no records on the source; a destination already carrying some.
   let err = s.retarget_records(77, 9).expect_err("empty source must error");
   assert!(err.contains("no instance records"), "{err}");
@@ -1036,7 +1043,7 @@ fn destroying_a_bound_node_zeroes_its_slot() {
   // The surviving sink keeps the group alive.
   s.set_transform(b, [7.0, 8.0, 0.0], Q, ONE).expect("move");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 7, values: vec![7.0, 8.0, 0.0, 1.0, 1.0, 0.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 7, values: vec![7.0, 8.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
 }
 
 // --- Texture slots (matrix palettes) ---
@@ -2556,7 +2563,7 @@ fn record_slots_stage_their_cull_boxes_in_the_record_frame() {
   // A screen floor alone republishes the box, with the reach it gives
   // the pose: the far corner (2, 1) at the scale that puts the 2-unit
   // axis on 6 px.
-  s.set_screen_floor(n, 6.0).expect("floor");
+  s.set_screen_floor(n, 6.0, 0.0).expect("floor");
   let boxes = boxes_written(&flush(&mut s));
   let want = 6.0 * 5f64.sqrt() / 2.0;
   assert!((CellBox::read(&boxes[0], 1).px as f64 - want).abs() < 1e-4, "{:?}", CellBox::read(&boxes[0], 1));
@@ -2637,7 +2644,7 @@ fn a_screen_floor_reaches_by_the_posed_bound_under_any_frame() {
     let n = s.create([1.0, 2.0, 0.0], *rotation, OWN, true);
     s.set_parent(n, Some(*parent)).expect("parent");
     s.set_bounds(n, Some(*bounds)).expect("bounds");
-    s.set_screen_floor(n, FLOOR).expect("floor");
+    s.set_screen_floor(n, FLOOR, 0.0).expect("floor");
     s.set_instance_record(n, record(4, slot as u32), None).expect("bind");
     nodes.push(n);
   }
@@ -2660,32 +2667,33 @@ fn a_screen_floor_reaches_by_the_posed_bound_under_any_frame() {
   let far = s.create([0.0; 3], Q, [100.0, 1.0, 1.0], true);
   s.set_parent(far, Some(other)).expect("parent");
   s.set_bounds(far, Some(CENTERED)).expect("bounds");
-  s.set_screen_floor(far, FLOOR).expect("floor");
+  s.set_screen_floor(far, FLOOR, 0.0).expect("floor");
   s.set_visible(wide, false).expect("hide");
   let want = [0usize, 1, 2, 5, 6].map(|k| reach_of(&s, k, OWN)).into_iter().fold(0.0, f64::max);
   assert!(close_reach(s.screen_reach(root).expect("reach"), want));
   assert!(s.screen_reach(other).expect("reach") > want, "the other root sees its own node");
-  // The reach is of the pose now: a write not yet flushed counts. The
-  // sprite's own height thinned 8 times takes the side down with it.
+  // The reach is of the staged pose: after the flush that stages a write,
+  // the sprite's own height thinned 8 times takes the side down with it.
   const THIN: [f64; 3] = [4.0, 0.25, 1.0];
   s.set_transform(nodes[6], [1.0, 2.0, 0.0], turn, THIN).expect("thin");
+  flush(&mut s);
   let thinned = reach_of(&s, 6, THIN);
   assert!(thinned > want && close_reach(s.screen_reach(root).expect("reach"), thinned));
   // A floor without a bound reaches nothing; a floor of 0 leaves the set.
   let bare = s.create([0.0; 3], Q, OWN, true);
   s.set_parent(bare, Some(other)).expect("parent");
-  s.set_screen_floor(bare, FLOOR).expect("floor");
+  s.set_screen_floor(bare, FLOOR, 0.0).expect("floor");
   s.set_instance_record(bare, record(4, cases.len() as u32), None).expect("bind");
   let boxes = boxes_written(&flush(&mut s));
   assert_eq!(CellBox::read(boxes.last().expect("boxes"), cases.len()).px, 0.0);
-  s.set_screen_floor(far, 0.0).expect("off");
+  s.set_screen_floor(far, 0.0, 0.0).expect("off");
   assert_eq!(s.screen_reach(other).expect("reach"), 0.0);
   // A destroyed node leaves the set.
   s.set_visible(wide, true).expect("show");
   s.destroy(nodes[4]).expect("destroy");
   let left = [0usize, 1, 2, 3, 5].map(|k| reach_of(&s, k, OWN)).into_iter().fold(thinned, f64::max);
   assert!(close_reach(s.screen_reach(root).expect("reach"), left));
-  assert!(s.set_screen_floor(nodes[0], -1.0).is_err() && s.set_screen_floor(nodes[0], f64::NAN).is_err());
+  assert!(s.set_screen_floor(nodes[0], -1.0, 0.0).is_err() && s.set_screen_floor(nodes[0], f64::NAN, 0.0).is_err());
 }
 
 #[test]
@@ -3267,7 +3275,7 @@ fn a_floored_billboard_reaches_by_its_column_lengths_and_both_readers_agree_unde
   let tree = s.create([5.0, 0.0, 0.0], [0.0, half.sin(), 0.0, half.cos()], [2.0, 4.0, 1.0], true);
   s.set_parent(tree, Some(root)).expect("parent");
   s.set_billboard_bounds(tree, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
-  s.set_screen_floor(tree, FLOOR).expect("floor");
+  s.set_screen_floor(tree, FLOOR, 0.0).expect("floor");
   s.set_instance_record(tree, matrix(4, 0), None).expect("bind");
   // A boxed node under an anchor that scales per axis.
   let anchor = s.create([1.0, 1.0, 0.0], about_z(0.3), [3.0, 1.0, 1.0], true);
@@ -3275,7 +3283,7 @@ fn a_floored_billboard_reaches_by_its_column_lengths_and_both_readers_agree_unde
   s.set_parent(anchor, Some(root)).expect("parent");
   s.set_parent(leaf, Some(anchor)).expect("parent");
   s.set_bounds(leaf, Some([0.0, -1.0, -0.5, 1.0, 0.0, 0.5])).expect("bounds");
-  s.set_screen_floor(leaf, FLOOR).expect("floor");
+  s.set_screen_floor(leaf, FLOOR, 0.0).expect("floor");
   s.set_instance_record(
     leaf,
     Some(InstanceRecordSink { buffer: 5, index: 0, projection: InstanceProjection::Pose2D }),
@@ -3322,7 +3330,7 @@ fn a_screen_reach_over_a_denormal_axis_is_bounded() {
   s.set_parent(group, Some(root)).expect("parent");
   s.set_parent(sprite, Some(group)).expect("parent");
   s.set_bounds(sprite, Some(COLUMN)).expect("bounds");
-  s.set_screen_floor(sprite, 8.0).expect("floor");
+  s.set_screen_floor(sprite, 8.0, 0.0).expect("floor");
   s.set_instance_record(sprite, record(4, 0), None).expect("bind");
   let boxes = boxes_written(&flush(&mut s));
   let px = CellBox::read(&boxes[0], 0).px;
@@ -3387,6 +3395,10 @@ fn a_draw_sink_with_side_writes_the_clamp_side_beside_its_model() {
   let n = s.create([0.0; 3], Q, [4.0, 8.0, 1.0], true);
   s.set_parent(n, Some(p)).expect("parent");
   s.bind_sink(n, DrawSink { side: true, ..sink(7) }).expect("bind");
+  // A node that does not clamp gets no side.
+  assert!(flush(&mut s).iter().all(|w| !matches!(w, Write::Param { .. })));
+  // A floor makes it clamp: the side comes with a params write at once.
+  s.set_screen_floor(n, 8.0, 0.0).expect("floor");
   let side_writes = |writes: &[Write]| -> Vec<f32> {
     writes
       .iter()
@@ -3411,4 +3423,86 @@ fn a_draw_sink_with_side_writes_the_clamp_side_beside_its_model() {
   // The side rides the matrix write: a params-free sink cannot take it.
   let err = s.bind_sink(m, DrawSink { side: true, params: false, ..sink(9) }).expect_err("side needs params");
   assert!(err.contains("params"), "{err}");
+}
+
+#[test]
+fn the_screen_reach_is_kept_until_what_feeds_it_changes() {
+  const FLOOR: f64 = 10.0;
+  const BOX: [f64; 6] = [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
+  let mut s = Spatial::new();
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let group = s.create([0.0; 3], Q, [2.0, 2.0, 1.0], true);
+  s.set_parent(group, Some(root)).expect("parent");
+  // A wide sprite (4 x 1: the larger reach) and a square one (1 x 1).
+  let wide = s.create([0.0; 3], Q, [4.0, 1.0, 1.0], true);
+  let square = s.create([5.0, 0.0, 0.0], Q, ONE, true);
+  for (k, n) in [wide, square].into_iter().enumerate() {
+    s.set_parent(n, Some(group)).expect("parent");
+    s.set_bounds(n, Some(BOX)).expect("bounds");
+    s.set_screen_floor(n, FLOOR, 0.0).expect("floor");
+    s.set_instance_record(n, record(4, k as u32), None).expect("bind");
+  }
+  flush(&mut s);
+  let wide_reach = FLOOR * 17f64.sqrt() / 2.0;
+  let square_reach = FLOOR * 2f64.sqrt() / 2.0;
+  let read = |s: &mut Spatial, root: NodeId| s.screen_reach(root).expect("reach");
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  assert_eq!(s.screen_reach_kept(root), Some(read(&mut s, root)), "a second read is the kept answer");
+  // A uniform scale moves every pose and changes no reach: kept.
+  s.set_transform(group, [3.0, 1.0, 0.0], Q, [5.0, 5.0, 1.0]).expect("zoom");
+  flush(&mut s);
+  assert!(s.screen_reach_kept(root).is_some(), "a uniform scale keeps the answer");
+  // The largest shrinks (the wide sprite squared up): the next read walks
+  // and finds the new largest.
+  s.set_transform(wide, [0.0; 3], Q, ONE).expect("square up");
+  flush(&mut s);
+  assert_eq!(s.screen_reach_kept(root), None);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  s.set_transform(wide, [0.0; 3], Q, [4.0, 1.0, 1.0]).expect("widen");
+  flush(&mut s);
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  // Hidden: the largest goes, the other stays.
+  s.set_visible(wide, false).expect("hide");
+  assert_eq!(s.screen_reach_kept(root), None);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  s.set_visible(wide, true).expect("show");
+  flush(&mut s);
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  // Its floor removed.
+  s.set_screen_floor(wide, 0.0, 0.0).expect("off");
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  s.set_screen_floor(wide, FLOOR, 0.0).expect("on");
+  flush(&mut s);
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  // Another root: its own answer, and a move into it changes both.
+  let other = s.create([0.0; 3], Q, ONE, true);
+  assert_eq!(read(&mut s, other), 0.0);
+  s.set_parent(wide, Some(other)).expect("move over");
+  flush(&mut s);
+  assert!((read(&mut s, other) - wide_reach).abs() < 1e-9);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  // Destroyed.
+  s.destroy(wide).expect("destroy");
+  assert_eq!(read(&mut s, other), 0.0);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+}
+
+#[test]
+fn a_pose_that_does_not_clamp_stages_no_side() {
+  let mut s = Spatial::new();
+  let group = s.create([0.0; 3], Q, [3.0, 1.0, 1.0], true);
+  let n = s.create([0.0; 3], Q, [4.0, 2.0, 1.0], true);
+  s.set_parent(n, Some(group)).expect("parent");
+  s.set_instance_record(n, record(4, 0), None).expect("bind");
+  let side = |writes: &[Write]| match &writes[0] {
+    Write::Instances { values, .. } => values[6],
+    other => panic!("expected instances, got {other:?}"),
+  };
+  assert_eq!(side(&flush(&mut s)), 0.0, "no floor, no ceiling: no side");
+  // A ceiling alone makes it clamp: the side is staged at once.
+  s.set_screen_floor(n, 0.0, 50.0).expect("ceiling");
+  assert_eq!(side(&flush(&mut s)), 6.0);
+  s.set_screen_floor(n, 0.0, 0.0).expect("off");
+  assert_eq!(side(&flush(&mut s)), 0.0);
+  assert!(s.set_screen_floor(n, 0.0, -1.0).is_err() && s.set_screen_floor(n, 0.0, f64::INFINITY).is_err());
 }

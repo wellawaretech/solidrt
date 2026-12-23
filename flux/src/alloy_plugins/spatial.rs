@@ -842,13 +842,15 @@ fn set_cull(ctx: Ctx<'_>, id: u64, enabled: bool, margin: f64) -> rquickjs::Resu
     .map_err(|e| throw_str(&ctx, &format!("setCull: {e}")))
 }
 
-/// The floor of the node's screen-size clamp, view pixels (0 = off): the
-/// core derives the reach its record slot's cull box carries from it.
-fn set_screen_floor(ctx: Ctx<'_>, id: u64, px: f64) -> rquickjs::Result<()> {
+/// The node's screen-size clamp, view pixels (0 = off): its floor and,
+/// optionally, its ceiling (absent = none). The core derives the reach
+/// its record slot's cull box carries from the floor, and computes the
+/// clamp side only for a node with either.
+fn set_screen_floor(ctx: Ctx<'_>, id: u64, px: f64, ceiling: OptArg<f64>) -> rquickjs::Result<()> {
   super::gui(&ctx)
     .alloy
     .spatial()
-    .set_screen_floor(id, px)
+    .set_screen_floor(id, px, ceiling.0.unwrap_or(0.0))
     .map_err(|e| throw_str(&ctx, &format!("setScreenFloor: {e}")))
 }
 

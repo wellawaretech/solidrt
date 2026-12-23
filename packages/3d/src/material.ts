@@ -83,9 +83,12 @@ export type Material = {
   normalMatrix?: boolean
   /** True when the vertex stage declares `uClampSide` (read from the
    * source, like normalMatrix): the scene then has the core write the
-   * mesh's clamp side there with its uModel (`spatial.clampSide`: its own
+   * mesh's clamp side there with its uModel while the mesh clamps (a
+   * floor or a ceiling in its uScreenPx; `spatial.clampSide`: its own
    * smaller side times the most its frame stretches it, what a sprite's
-   * screen-size clamp measures). */
+   * screen-size clamp measures). An unclamped sprite's entry gets no
+   * write: the unset uniform reads 0, which the clamp reads as "no
+   * clamp", and the entry uploads no extra param per draw. */
   clampSide?: boolean
   /** The vertex attributes the linked program reads from the geometry
    * (name and format, per the engine's reflection of the compiled program,
@@ -1083,9 +1086,10 @@ export function finiteF32(v: number): boolean {
 // off uModel's column lengths so `scale` sizes the sprite like any mesh,
 // then clamped on screen (core's screenSizeScale over uScreenPx, the
 // material's minScreenPx/maxScreenPx; identity at [0, 0]) by its clamp
-// side, uClampSide, which the core writes with uModel (spatial.clampSide:
-// the mesh's own smaller scale times the most its parents stretch it, so
-// a parent's squash never grows a floored sprite), and placed so
+// side, uClampSide, which the core writes with uModel for a sprite that
+// clamps (spatial.clampSide: the mesh's own smaller scale times the most
+// its parents stretch it, so a parent's squash never grows a floored
+// sprite; an unclamped sprite's uniform stays unset, 0, no clamp), and placed so
 // the anchor (uAnchor, fractions of the quad from the picture's left and
 // top; the unit quad's y points up, the picture's down) sits on the
 // center, so the clamp scales about the anchor. The rotation

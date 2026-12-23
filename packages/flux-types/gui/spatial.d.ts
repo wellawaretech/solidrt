@@ -226,7 +226,8 @@ declare module "flux:spatial" {
     /** Write the LOD cross-fade band into `uLodFade` (see setLod). */
     fade?: boolean
     /** Write the node's clamp side (see clampSide) into `uClampSide`, a
-     * float, beside `uModel`: what a billboard stage's screen-size clamp
+     * float, beside `uModel`, while the node clamps (setScreenFloor with a
+     * floor or a ceiling): what a billboard stage's screen-size clamp
      * measures. Written with the matrix, so it needs `params` (a bind
      * with `side` and `params: false` throws). */
     side?: boolean
@@ -581,35 +582,46 @@ declare module "flux:spatial" {
    * world-unit margin the test grows its box by (default 0). */
   export function setCull(node: NodeId, enabled: boolean, margin: number): void
   /**
-   * The floor of the node's screen-size clamp, view pixels (default 0,
-   * off): the vertex stage scales the node's drawn quad up about its pose
-   * position until its clamp side (see clampSide) covers `px` pixels. The
+   * The node's screen-size clamp, view pixels (each default 0, off): `px`
+   * its floor and `ceiling` its ceiling. The vertex stage scales the
+   * node's drawn quad about its pose position until its clamp side (see
+   * clampSide) covers at least the floor and at most the ceiling. The
    * floor answers the frame's zoom, taken as its largest stretch, not a
-   * squash: a per-axis frame never grows the quad. The core derives from
-   * it, at each pose it stages, how far the drawing then reaches: from
-   * the pose position to the furthest corner of the node's bound
+   * squash: a per-axis frame never grows the quad. The core computes the
+   * clamp side only for a node with a floor or a ceiling: the pose record
+   * (bindPoseRecord) of another node carries a side of 0, which the clamp
+   * reads as "no clamp" before it divides, and a `side` draw sink
+   * (bindDraw) of another node gets no side write. From the floor the core
+   * derives, at each pose it stages, how far the drawing then reaches:
+   * from the pose position to the furthest corner of the node's bound
    * (setBounds or setBillboardBounds, never setCullBounds) through the
    * world 2x2, a per-axis scale, mirror or shear of a group above it
    * included, at the scale that puts the clamp side on the floor. Its
    * record slot's cull box carries that reach (setInstanceBoxes: a cell
    * selection grows the box by it at each view's pixel scale), also while
-   * a native transition changes the pose, and screenReach answers it. 0
-   * for a node without a bound or with a clamp side of 0; at most 1e7
-   * view pixels, so a node whose own size is a denormal length still
-   * gives a number. Restages a shown
-   * slot at once. Throws on a negative or non-finite value.
+   * a native transition changes the pose, and screenReach answers it. A
+   * ceiling only shrinks the quad and reaches nothing. 0 for a node
+   * without a bound or with a clamp side of 0; at most 1e7 view pixels, so
+   * a node whose own size is a denormal length still gives a number.
+   * Restages a shown slot at once. Throws on a negative or non-finite
+   * value.
    */
-  export function setScreenFloor(node: NodeId, px: number): void
+  export function setScreenFloor(node: NodeId, px: number, ceiling?: number): void
   /**
    * The largest screen reach (see setScreenFloor), view pixels, over the
-   * shown nodes under `root` (itself included) that hold a floor, from
-   * their world matrices as the tree stands now (pending writes and this
-   * frame's native motion included, as worldMatrix): the radius a picker
-   * searches around a point for a floored node drawn larger than its box,
-   * divided by the view's pixels per world unit. 0 when none reaches. A
-   * leaving node and a collapsed pose record do not count; each reach is
-   * taken in its record's frame, as the cull box's is. Costs the count of floored nodes, not
-   * the size of the tree.
+   * shown nodes under `root` (itself included) that hold a floor: each
+   * node's reach as its pose record staged it at the last flush (the pose
+   * the queries index, taken in its record's frame as its cull box is; a
+   * node without a record from its world matrix now), its visibility now.
+   * The radius a picker searches around a point for a floored node drawn
+   * larger than its box, divided by the view's pixels per world unit. 0
+   * when none reaches. A leaving node and a collapsed pose record do not
+   * count. The answer is kept per root and costs nothing to read again
+   * until a floored node's staged reach, its floor or its membership
+   * changes, or (while floored nodes exist) a visibility, parent or
+   * destroy; then one read walks the floored nodes and their ancestors. A
+   * uniform scale (a zoom, a group's scale transition) changes no reach,
+   * so it keeps the answer.
    */
   export function screenReach(root: NodeId): number
   /**

@@ -10,6 +10,7 @@
 // translation to the position, so a matrix with a collapsed axis still
 // poses it exactly.
 
+use super::cull::world_box;
 use super::{Box3, Mat4};
 
 /// How a billboard's quad turns to the camera.
@@ -75,6 +76,26 @@ pub enum Bound {
 }
 
 impl Bound {
+  /// A billboard's box about its position under pose `m` (the translation
+  /// to the position carries it): sized by the lengths of `m`'s x and y
+  /// columns, what the billboard stage reads.
+  fn billboard_box(bb: &Billboard, m: &Mat4) -> Box3 {
+    let [x0, y0, x1, y1] = bb.rect;
+    let w = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+    let h = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
+    let rx = x0.abs().max(x1.abs()) * w;
+    let ry = y0.abs().max(y1.abs()) * h;
+    match bb.mode {
+      BillboardMode::Full => {
+        let r = rx.hypot(ry);
+        [-r, -r, -r, r, r, r]
+      }
+      // A screen-size ceiling shrinks the quad toward the position, so
+      // the column reaches the position's height too.
+      BillboardMode::FixedY => [-rx, y0.min(0.0) * h, -rx, rx, y1.max(0.0) * h, rx],
+    }
+  }
+
   /// The bound under pose `m` as a box and the frame that carries it:
   /// a local box with `m` itself; a billboard's box about the origin
   /// with the translation to `m`'s position.
@@ -82,25 +103,27 @@ impl Bound {
     match self {
       Bound::Box(b) => (*b, *m),
       Bound::Billboard(bb) => {
-        let [x0, y0, x1, y1] = bb.rect;
-        let w = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
-        let h = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
-        let rx = x0.abs().max(x1.abs()) * w;
-        let ry = y0.abs().max(y1.abs()) * h;
-        let b = match bb.mode {
-          BillboardMode::Full => {
-            let r = rx.hypot(ry);
-            [-r, -r, -r, r, r, r]
-          }
-          // A screen-size ceiling shrinks the quad toward the position, so
-          // the column reaches the position's height too.
-          BillboardMode::FixedY => [-rx, y0.min(0.0) * h, -rx, rx, y1.max(0.0) * h, rx],
-        };
         let mut frame = super::math::IDENTITY;
         frame[12] = m[12];
         frame[13] = m[13];
         frame[14] = m[14];
-        (b, frame)
+        (Self::billboard_box(bb, m), frame)
+      }
+    }
+  }
+
+  /// The world-axis box of the bound under pose `m`, what `posed` carried
+  /// through its frame gives, without the frame: a local box through `m`,
+  /// a billboard's box shifted to `m`'s position (its frame is a
+  /// translation, so no matrix product). The per-flush form, for the
+  /// walk's box and the index leaf.
+  #[inline]
+  pub fn posed_world_box(&self, m: &Mat4) -> Box3 {
+    match self {
+      Bound::Box(b) => world_box(b, m),
+      Bound::Billboard(bb) => {
+        let b = Self::billboard_box(bb, m);
+        [b[0] + m[12], b[1] + m[13], b[2] + m[14], b[3] + m[12], b[4] + m[13], b[5] + m[14]]
       }
     }
   }

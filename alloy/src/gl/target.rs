@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use super::buffer::GpuBuffer;
 use super::entry::{
-  build_vao, check_entry_buffers, merge_record, release_entry_buffers, set_record_array, DrawEntry, DrawList,
-  EntryBuffers, MeshState,
+  build_vao, check_entry_buffers, merge_record, release_entry_buffers, set_record_array, set_record_scalar, DrawEntry,
+  DrawList, EntryBuffers, MeshState,
 };
 use super::pass::{run_pass, DrawGroup, PassDraw, PassInput, ResolvedDraw};
 use super::prev_framebuffer;
@@ -820,6 +820,9 @@ impl ShaderTexture {
       }
       if let Some(f) = &p.fade {
         set_record_array(&mut entry.params, DrawPlacement::FADE, f);
+      }
+      if let Some(side) = p.side {
+        set_record_scalar(&mut entry.params, DrawPlacement::CLAMP_SIDE, side);
       }
     }
     Ok(())

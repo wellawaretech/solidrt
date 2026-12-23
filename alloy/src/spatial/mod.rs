@@ -90,7 +90,7 @@ pub use transitions::{
   Component, Lanes, MotionState, NodeEndpoint, NodeMotion, NodeTransitionConfig, NodeTransitionEntry,
 };
 
-use crate::gpu::{CellBox, DrawPlacement, CELL_BOX_FLOATS};
+use crate::gpu::{CellBox, CELL_BOX_FLOATS};
 use crate::motion::TrackStart;
 use bvh::Bvh;
 use cull::{shift_box, union, world_box, Frustum};
@@ -138,9 +138,12 @@ pub struct DrawSink {
   /// cross-fade band position there (see `write_fade`). Without it the
   /// entry switches hard at the band's midpoint.
   pub fade: bool,
-  /// The entry's program takes `uClampSide`: the flush writes the node's
+  /// The entry's program takes `uClampSide`: while the node clamps (a
+  /// screen floor or ceiling, `set_screen_floor`), the flush writes its
   /// clamp side (`clamp_side`, world units) there with its `uModel`, what
-  /// a billboard stage's screen-size clamp measures. Needs `params`
+  /// a billboard stage's screen-size clamp measures. A node that does not
+  /// clamp gets no write: its entry keeps its last side, which a clamp
+  /// with both bounds off ignores. Needs `params`
   /// (`bind_sink` refuses it without): the side rides the matrix write.
   pub side: bool,
   /// The entry's program takes `uModel`: the flush writes the node's
@@ -309,8 +312,9 @@ struct OcclusionTarget {
 /// thus costs one write, not one per frame.
 pub trait SinkWriter {
   /// A shown entry's fresh world transform: `uModel`, plus `uNormal` when
-  /// the sink asked for it.
-  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>) -> bool;
+  /// the sink asked for it, plus `uClampSide` when the sink takes it and
+  /// its node clamps (`DrawSink::side`).
+  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>, side: Option<f32>) -> bool;
   /// An entry's instance count - the visibility switch (0 = hidden, the
   /// sink's count = shown).
   fn write_count(&mut self, target: u64, draw: u64, count: u32) -> bool;
@@ -905,37 +909,40 @@ impl InstanceGroup {
 /// plane arithmetic stays exact.
 const CULL_UNBOUNDED: f32 = 1e30;
 
-/// The `Pose2D` decomposition of a world matrix (see `InstanceProjection`).
+/// The cosine of the angle between a pose's columns below which the pose
+/// counts as unsheared (skew 0): a skew of 1e-12 radians moves no drawn
+/// point by any amount a float vertex holds, and float noise in a turned,
+/// uniformly scaled frame sits near 1e-16.
+const SKEW_FREE: f64 = 1e-12;
+
+/// The `Pose2D` decomposition of a world matrix (see `InstanceProjection`),
+/// and whether it covers no area.
 /// The skew is the y column's direction (with the mirror's sign taken
 /// out) less the angle, wrapped to (-pi, pi]; the sign rule puts the sign
 /// of the determinant on `sy`, so the skew's cosine is not negative and
 /// the wrapped value lies in [-pi/2, pi/2]. A zero x axis takes its angle
 /// from the y axis (skew 0), and a zero y axis has no skew, so the record
 /// rebuilds the 2x2 for a collapsed axis as well.
-fn pose2d(m: &Mat4) -> [f64; POSE2D_SHAPE_FLOATS] {
-  use std::f64::consts::{PI, TAU};
+fn pose2d(m: &Mat4) -> ([f64; POSE2D_SHAPE_FLOATS], bool) {
   let sx = (m[0] * m[0] + m[1] * m[1]).sqrt();
   let sy = (m[4] * m[4] + m[5] * m[5]).sqrt();
+  let det = m[0] * m[5] - m[1] * m[4];
+  // The collapse rule from the lengths at hand (`math::plane_singular`).
+  let singular = math::singular_by(det, sx * sy);
   if sx == 0.0 {
     // Column 0 is zero, so the determinant is too and the sign is +1:
     // column 1 is sy * (-sin angle, cos angle).
-    return [m[12], m[13], (-m[4]).atan2(m[5]), 0.0, sy, 0.0];
+    return ([m[12], m[13], (-m[4]).atan2(m[5]), 0.0, sy, 0.0], singular);
   }
-  let sign = if m[0] * m[5] - m[1] * m[4] < 0.0 { -1.0 } else { 1.0 };
+  let sign = if det < 0.0 { -1.0 } else { 1.0 };
   let angle = m[1].atan2(m[0]);
-  let skew = if sy == 0.0 {
-    0.0
-  } else {
-    let k = (-m[4] * sign).atan2(m[5] * sign) - angle;
-    if k > PI {
-      k - TAU
-    } else if k <= -PI {
-      k + TAU
-    } else {
-      k
-    }
-  };
-  [m[12], m[13], angle, sx, sign * sy, skew]
+  // Column 1 against column 0's direction and its perpendicular: its turn
+  // away from the right angle is atan2(-sign * (c0 . c1), |det|), in
+  // [-pi/2, pi/2] with no wrap. Columns at a right angle (no shear, the
+  // common pose) skip the arc tangent.
+  let dot = m[0] * m[4] + m[1] * m[5];
+  let skew = if sy == 0.0 || dot.abs() <= SKEW_FREE * sx * sy { 0.0 } else { (-sign * dot).atan2(det.abs()) };
+  ([m[12], m[13], angle, sx, sign * sy, skew], singular)
 }
 
 /// Hand `visit` every world-space triangle of a node that can touch the
@@ -968,13 +975,6 @@ fn node_triangles(
       }
     }
   }
-}
-
-/// A bound's world-axis box under the world matrix `m`: the posed box
-/// carried through its frame.
-fn posed_world_box(bound: &Bound, m: &Mat4) -> Box3 {
-  let (b, frame) = bound.posed(m);
-  world_box(&b, &frame)
 }
 
 /// The largest screen reach `floor_reach` answers, view pixels: far past
@@ -1144,10 +1144,11 @@ struct Node {
   collide: bool,
   /// World units the frustum test widens the box by on every side.
   cull_margin: f64,
-  /// The floor of the node's screen-size clamp, view pixels, 0 = off
-  /// (`set_screen_floor`): the reach its record slot's cull box carries
-  /// is derived from it and the pose at each staging.
-  screen_floor: f64,
+  /// The node has a screen-size floor or ceiling (`set_screen_floor`; its
+  /// floor and staged reach are in `Spatial::screen_clamps`, off this hot
+  /// struct): only then does the core compute its clamp side, for its pose
+  /// record and for a draw sink that takes `uClampSide`.
+  clamps: bool,
   /// Nodes whose world boxes, united, stand in for this node's own in the
   /// frustum test (a skinned part culled by its joints' boxes, so the box
   /// follows the pose). Empty = the node's own box.
@@ -1208,6 +1209,18 @@ struct Node {
   audio_moved: bool,
 }
 
+/// A clamping node's screen floor and the reach its record staged last
+/// (`Spatial::screen_clamps`).
+#[derive(Clone, Copy, Debug, Default)]
+struct ScreenClamp {
+  /// The floor, view pixels; 0 for a node with a ceiling alone.
+  floor: f64,
+  /// The reach (`floor_reach`) its floor gives the pose its record staged
+  /// last, view pixels; 0 without a floor, a record or an area. What
+  /// `screen_reach` answers from, so a pick walks no pose.
+  staged_reach: f64,
+}
+
 #[derive(Default)]
 pub struct Spatial {
   nodes: Vec<Node>,
@@ -1244,10 +1257,18 @@ pub struct Spatial {
   /// The buffers whose record slots stage a cull box beside the record
   /// (`set_instance_boxes`), kept apart from the group like the origins.
   instance_boxes: HashSet<u64>,
-  /// The nodes holding a screen floor (`set_screen_floor`): what
-  /// `screen_reach` walks, so its cost is their count. A freed node
-  /// leaves it.
-  screen_floors: HashSet<u32>,
+  /// The nodes that clamp (`set_screen_floor`: a floor or a ceiling), by
+  /// index: their floor and staged reach. What `screen_reach` walks (the
+  /// floored ones), so its cost is their count; empty, it costs the flush
+  /// nothing. A freed node leaves it.
+  screen_clamps: HashMap<u32, ScreenClamp>,
+  /// `screen_reach`'s answers per root, kept until something that feeds
+  /// them changes (`reach_dirty`).
+  reach_cache: HashMap<NodeId, f64>,
+  /// A floored node's staged reach, its floor, its visibility, its place
+  /// in the tree or its membership changed since `reach_cache` was filled:
+  /// the next `screen_reach` refills it.
+  reach_dirty: bool,
   /// Per target, the clip volume its draw sinks are gated by, derived
   /// from its view (`set_view`; a target without one never culls).
   frustums: HashMap<u64, Frustum>,
@@ -1397,7 +1418,7 @@ impl Spatial {
       cull: true,
       collide: true,
       cull_margin: 0.0,
-      screen_floor: 0.0,
+      clamps: false,
       cull_group: Vec::new(),
       cull_owners: Vec::new(),
       shape: None,
@@ -1482,7 +1503,12 @@ impl Spatial {
     if let Some(leaf) = self.nodes[i as usize].leaf.take() {
       self.bvh.remove(leaf);
     }
-    self.screen_floors.remove(&i);
+    // A floored node going, or any node whose floored descendants become
+    // roots of their own: the cached reaches may name another tree now.
+    if !self.screen_clamps.is_empty() {
+      self.reach_dirty = true;
+    }
+    self.screen_clamps.remove(&i);
     for slot in std::mem::take(&mut self.nodes[i as usize].slots) {
       self.release_slot(&slot);
     }
@@ -2487,9 +2513,8 @@ impl Spatial {
       }
       let shown = n.shown;
       let world = n.world;
-      let own = n.scale;
-      // Like the normal matrix: one clamp side however many sinks ask,
-      // and none when no sink does.
+      // Like the normal matrix: one clamp side however many sinks ask, and
+      // none unless a sink takes it and the node clamps (read only then).
       let mut side: Option<f32> = None;
       let every = n.queued_touch;
       let mut sinks = std::mem::take(&mut self.nodes[i as usize].sinks);
@@ -2528,14 +2553,12 @@ impl Spatial {
             }
             b.fresh = false;
             let model = relative(&world, self.origin_of(sink.target));
-            if !out.write_params(sink.target, sink.draw, &model, if sink.normal { normal.as_ref() } else { None }) {
+            let node = &self.nodes[i as usize];
+            let side =
+              (sink.side && node.clamps).then(|| *side.get_or_insert_with(|| clamp_side(&world, node.scale) as f32));
+            if !out.write_params(sink.target, sink.draw, &model, if sink.normal { normal.as_ref() } else { None }, side)
+            {
               return false;
-            }
-            if sink.side {
-              let side = *side.get_or_insert_with(|| clamp_side(&world, own) as f32);
-              if !out.write_param(sink.target, Some(sink.draw), DrawPlacement::CLAMP_SIDE, side) {
-                return false;
-              }
             }
           }
         }
@@ -3665,29 +3688,50 @@ impl Spatial {
     self.instance_boxes.remove(&buffer);
   }
 
-  /// The floor of the node's screen-size clamp, view pixels (0 = off): a
-  /// vertex stage scales the node's drawn quad up about its pose position
-  /// until the smaller of its world axes covers `px` pixels. The core
-  /// derives from it, per staged pose, how far the drawing then reaches
+  /// The node's screen-size clamp, view pixels (0 = off): `px` its floor,
+  /// `ceiling` its ceiling. A vertex stage scales the node's drawn quad
+  /// about its pose position until its clamp side (`clamp_side`) covers at
+  /// least the floor and at most the ceiling. The core computes the clamp
+  /// side only for a node with either (its pose record and a draw sink
+  /// taking `uClampSide`; another node's record stages a side of 0, which
+  /// the clamp reads as "no clamp" before any division). From the floor it
+  /// derives, per staged pose, how far the drawing reaches
   /// (`floor_reach`): the screen reach its record slot's cull box carries
   /// (`set_instance_boxes`, which a cell selection grows by it at each
-  /// view's pixel scale), and what `screen_reach` answers. Restages a
-  /// shown slot's box at once.
-  pub fn set_screen_floor(&mut self, id: NodeId, px: f64) -> Result<(), String> {
+  /// view's pixel scale), and what `screen_reach` answers. A ceiling only
+  /// shrinks the quad, so it reaches nothing. Restages a shown slot at
+  /// once.
+  pub fn set_screen_floor(&mut self, id: NodeId, px: f64, ceiling: f64) -> Result<(), String> {
     if !(px.is_finite() && px >= 0.0) {
       return Err(format!("a screen floor must be a finite non-negative number of pixels, got {px}"));
     }
-    let i = self.resolve(id)?;
-    if px > 0.0 {
-      self.screen_floors.insert(i);
-    } else {
-      self.screen_floors.remove(&i);
+    if !(ceiling.is_finite() && ceiling >= 0.0) {
+      return Err(format!("a screen ceiling must be a finite non-negative number of pixels, got {ceiling}"));
     }
+    let i = self.resolve(id)?;
+    let clamps = px > 0.0 || ceiling > 0.0;
+    let floor = self.screen_clamps.get(&i).map_or(0.0, |c| c.floor);
     let n = &mut self.nodes[i as usize];
-    if n.screen_floor == px {
+    if floor == px && n.clamps == clamps {
       return Ok(());
     }
-    n.screen_floor = px;
+    let flipped = n.clamps != clamps;
+    n.clamps = clamps;
+    if clamps {
+      self.screen_clamps.entry(i).or_default().floor = px;
+    } else {
+      self.screen_clamps.remove(&i);
+    }
+    self.reach_dirty = true;
+    // A clamp coming on or off: the walk rewrites the draw sinks' params,
+    // the clamp side among them.
+    if flipped {
+      for b in self.nodes[i as usize].sinks.iter_mut() {
+        b.fresh = b.sink.params;
+      }
+      self.enqueue(i);
+    }
+    let n = &self.nodes[i as usize];
     if !n.record_on {
       return Ok(());
     }
@@ -3701,20 +3745,43 @@ impl Spatial {
 
   /// The largest screen reach (`set_screen_floor`) over the nodes under
   /// `root` (itself included) that hold a floor and are shown, view
-  /// pixels: each from its world matrix as the tree stands now, pending
-  /// writes and this frame's native motion included (as `world`), taken
-  /// into its record's frame as `stage_pose` takes it, so the two answer
-  /// the same reach for one pose under any instance anchor. The radius a
-  /// picker searches around a point for a floored node drawn larger than
-  /// its box, divided by the view's pixels per world unit. 0 when none
-  /// reaches. A leaving node is invisible to every query and a collapsed
-  /// pose record draws nothing (`stage_pose`), so neither counts. The cost
-  /// is the count of floored nodes (each walks its ancestors, with no
-  /// allocation), not the size of the tree.
-  pub fn screen_reach(&self, root: NodeId) -> Result<f64, String> {
+  /// pixels: each node's reach as its pose record staged it at the last
+  /// flush (the pose the queries index; in its record's frame, as its cell
+  /// box carries it), a node without a record from its world matrix now.
+  /// The radius a picker searches around a point for a floored node drawn
+  /// larger than its box, divided by the view's pixels per world unit. 0
+  /// when none reaches. A leaving node is invisible to every query and a
+  /// collapsed pose record draws nothing, so neither counts.
+  ///
+  /// The answer is kept per root and costs nothing to read again until
+  /// something that feeds it changes: a floored node's staged reach (it
+  /// moved and its reach is another, it was hidden or collapsed, its bound
+  /// or record changed), its floor, a floored node joining or leaving, or
+  /// any visibility or parent change, or a destroy, while floored nodes
+  /// exist (each may move a floored node into or out of a root or a hidden
+  /// subtree). Then the next read walks the floored nodes and their
+  /// ancestors once. A uniform zoom or group scale leaves every reach
+  /// where it was (the reach is the drawn size over the clamp side, a
+  /// ratio), so a uniform scale transition in flight keeps the answer.
+  pub fn screen_reach(&mut self, root: NodeId) -> Result<f64, String> {
     let r = self.resolve(root)?;
+    if self.reach_dirty {
+      self.reach_cache.clear();
+      self.reach_dirty = false;
+    }
+    if let Some(&best) = self.reach_cache.get(&root) {
+      return Ok(best);
+    }
     let mut best = 0.0f64;
-    for &i in &self.screen_floors {
+    // A floored node without a pose record has no staged reach: it is
+    // measured from its world matrix now, so an answer that reads one is
+    // not kept (its moves mark nothing; the 2d layer's sprites all have
+    // records).
+    let mut keep = true;
+    for (&i, clamp) in &self.screen_clamps {
+      if clamp.floor == 0.0 {
+        continue;
+      }
       let n = &self.nodes[i as usize];
       let Some(bound) = n.bound.filter(|_| n.alive && !n.leaving) else {
         continue;
@@ -3731,19 +3798,40 @@ impl Spatial {
       if !(under && shown) {
         continue;
       }
-      let world = self.world_of(i);
-      let rec = n.records.get(n.record_level as usize).copied();
-      let to_record = |w: &Mat4| match rec {
-        Some(rec) => self.record_frame(rec.buffer, w),
-        None => *w,
+      let reach = if n.records.is_empty() {
+        keep = false;
+        let world = self.world_of(i);
+        bound_reach(clamp.floor, &bound, &world, &world, n.scale, |w| *w)
+      } else {
+        clamp.staged_reach
       };
-      let m = to_record(&world);
-      if rec.is_some_and(|r| r.projection == InstanceProjection::Pose2D) && math::plane_singular(&m) {
-        continue;
-      }
-      best = best.max(bound_reach(n.screen_floor, &bound, &world, &m, n.scale, to_record));
+      best = best.max(reach);
+    }
+    if keep {
+      self.reach_cache.insert(root, best);
     }
     Ok(best)
+  }
+
+  /// `screen_reach`'s kept answer for `root`, None when the next read
+  /// walks (tests only).
+  #[cfg(test)]
+  pub(crate) fn screen_reach_kept(&self, root: NodeId) -> Option<f64> {
+    if self.reach_dirty {
+      return None;
+    }
+    self.reach_cache.get(&root).copied()
+  }
+
+  /// Record node `i`'s freshly staged reach; a change marks the cached
+  /// `screen_reach` answers stale.
+  fn set_staged_reach(&mut self, i: u32, reach: f64) {
+    if let Some(c) = self.screen_clamps.get_mut(&i) {
+      if c.staged_reach != reach {
+        c.staged_reach = reach;
+        self.reach_dirty = true;
+      }
+    }
   }
 
   /// The node's clamp side now (`clamp_side`: its own smaller side times
@@ -3759,23 +3847,6 @@ impl Spatial {
     Ok(clamp_side(&self.world_of(i), self.nodes[i as usize].scale))
   }
 
-  /// `world` in the record frame of `buffer`, as `anchored` gives it but
-  /// with no per-flush cache, so a reader without `&mut` takes the same
-  /// frame: the anchor's inverse as of the last flush, else the origin
-  /// shift, else `world` itself.
-  fn record_frame(&self, buffer: u64, world: &Mat4) -> Mat4 {
-    let Some(group) = self.instances.get(&buffer) else {
-      return *world;
-    };
-    match group.anchor {
-      None => shifted(world, group.origin),
-      Some(anchor) => match self.resolve(anchor) {
-        Ok(a) => multiply(invert_affine(&self.nodes[a as usize].world), *world),
-        Err(_) => *world,
-      },
-    }
-  }
-
   /// Stage node `i`'s record slot `rec`: its pose `m` in the buffer's
   /// record frame (`anchored`), projected, and its cull box on a buffer
   /// that keeps them; None stages the hidden record and the empty box.
@@ -3785,57 +3856,79 @@ impl Spatial {
       if let Some(group) = self.instances.get_mut(&rec.buffer) {
         group.stage_box(rec.index as usize, CellBox::EMPTY);
       }
+      if self.nodes[i as usize].clamps {
+        self.set_staged_reach(i, 0.0);
+      }
       return;
     };
+    let n = &self.nodes[i as usize];
+    let (cull_bounds, bound, cull, margin, clamps, world, own, walk_box) =
+      (n.cull_bounds, n.bound, n.cull, n.cull_margin, n.clamps, n.world, n.scale, n.world_box);
+    // The floor lives off the node, looked up only for one that clamps.
+    let floor = if clamps { self.screen_clamps.get(&i).map_or(0.0, |c| c.floor) } else { 0.0 };
     // A pose record that covers no area draws nothing (a 2d sprite
     // collapsed to a line by a zero axis of its own or of a group above
     // it): no box, so no view submits it.
     let collapsed = match rec.projection {
       InstanceProjection::Pose2D => {
-        let pose = pose2d(m);
+        let (pose, singular) = pose2d(m);
         let mut record = [0.0f32; POSE2D_FLOATS];
         for (k, v) in pose.iter().enumerate() {
           record[k] = *v as f32;
         }
-        record[POSE2D_SHAPE_FLOATS] = clamp_side(m, self.nodes[i as usize].scale) as f32;
+        // The clamp side for a node that clamps; another stages 0, which
+        // the stage's clamp reads as "no clamp" before it divides.
+        if clamps && !singular {
+          record[POSE2D_SHAPE_FLOATS] = clamp_side(m, own) as f32;
+        }
         self.stage_record(rec, &record);
-        math::plane_singular(m)
+        singular
       }
       InstanceProjection::Matrix => {
         self.stage_record(rec, &narrow(m));
         false
       }
     };
-    if !self.instances.get(&rec.buffer).is_some_and(|g| g.boxes.is_some()) {
-      return;
+    // The floor's reach is of what the node draws: its bound (never the
+    // cull box), posed as the cull box below poses it. Kept on the node
+    // for `screen_reach`.
+    let reach = match bound {
+      Some(bound) if floor > 0.0 && !collapsed => {
+        bound_reach(floor, &bound, &world, m, own, |w| self.anchored(rec.buffer, w))
+      }
+      _ => 0.0,
+    };
+    if clamps {
+      self.set_staged_reach(i, reach);
     }
+    let Some(group) = self.instances.get(&rec.buffer).filter(|g| g.boxes.is_some()) else {
+      return;
+    };
     if collapsed {
       if let Some(group) = self.instances.get_mut(&rec.buffer) {
         group.stage_box(rec.index as usize, CellBox::EMPTY);
       }
       return;
     }
-    let n = &self.nodes[i as usize];
-    let (cull_bounds, bound, cull, margin, floor, world, own) =
-      (n.cull_bounds, n.bound, n.cull, n.cull_margin, n.screen_floor, n.world, n.scale);
-    // A local box rides the record-frame pose `m`; a billboard is posed in
-    // the world and its frame carried into the record frame (`anchored`:
-    // the anchor's inverse, or the origin shift), so the cell box holds
-    // under any anchor.
+    // Without an anchor the record frame is the world shifted by the
+    // buffer's origin, so the bound's box is the walk's world box shifted
+    // (no second box product). Under an anchor a local box rides the
+    // record-frame pose `m`; a billboard is posed in the world and its
+    // frame carried into the record frame (`anchored`), so the cell box
+    // holds under any anchor.
+    let shift = group.anchor.is_none().then_some(group.origin);
     let posed = match (cull_bounds, bound) {
       _ if !cull => None,
+      (None, Some(_)) if shift.is_some() && walk_box.is_some() => {
+        let (w, o) = (walk_box.expect("checked above"), shift.expect("checked above"));
+        Some([w[0] - o[0], w[1] - o[1], w[2] - o[2], w[3] - o[0], w[4] - o[1], w[5] - o[2]])
+      }
       (Some(b), _) | (None, Some(Bound::Box(b))) => Some(world_box(&b, m)),
       (None, Some(billboard)) => {
         let (b, frame) = billboard.posed(&world);
         Some(world_box(&b, &self.anchored(rec.buffer, &frame)))
       }
       (None, None) => None,
-    };
-    // The floor's reach is of what the node draws: its bound, posed as the
-    // arms above pose it (never the cull box).
-    let px = match bound {
-      Some(bound) => bound_reach(floor, &bound, &world, m, own, |w| self.anchored(rec.buffer, w)),
-      None => 0.0,
     };
     let bounds = match posed {
       Some(b) => {
@@ -3844,7 +3937,7 @@ impl Spatial {
       }
       None => [-CULL_UNBOUNDED, -CULL_UNBOUNDED, -CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED],
     };
-    let cell = CellBox { bounds, px: px as f32 };
+    let cell = CellBox { bounds, px: reach as f32 };
     if let Some(group) = self.instances.get_mut(&rec.buffer) {
       group.stage_box(rec.index as usize, cell);
     }
@@ -3961,7 +4054,10 @@ impl Spatial {
     let Some(b) = n.bound else {
       return;
     };
-    let tight = posed_world_box(&b, &n.world);
+    // Without a cull box the walk's world box is this very box, computed
+    // in the same recompute: reused, not computed twice.
+    let reuse = if n.cull_bounds.is_none() { n.world_box } else { None };
+    let tight = reuse.unwrap_or_else(|| b.posed_world_box(&n.world));
     match n.leaf {
       Some(leaf) => self.bvh.update(leaf, &tight),
       None => {
@@ -4198,6 +4294,10 @@ impl Spatial {
   /// Re-parent a node (None = make it a root). Errs on a cycle.
   pub fn set_parent(&mut self, id: NodeId, parent: Option<NodeId>) -> Result<(), String> {
     let i = self.resolve(id)?;
+    // A floored node's root (or an ancestor's) may change.
+    if !self.screen_clamps.is_empty() {
+      self.reach_dirty = true;
+    }
     let p = match parent {
       Some(pid) => Some(self.resolve(pid)?),
       None => None,
@@ -4760,6 +4860,10 @@ impl Spatial {
       return Ok(());
     }
     self.nodes[i as usize].visible = visible;
+    // A floored node shown or hidden, itself or under this node.
+    if !self.screen_clamps.is_empty() {
+      self.reach_dirty = true;
+    }
     self.enqueue(i);
     Ok(())
   }
@@ -4778,7 +4882,7 @@ impl Spatial {
   /// order, and `set_sink_order` changes them all.
   pub fn bind_sink(&mut self, id: NodeId, sink: DrawSink) -> Result<(), String> {
     // The side is written with the matrix: an entry the core writes no
-    // matrix to would keep its seed side (0, no clamp) for good.
+    // matrix to would never get the side (its uniform unset, 0: no clamp).
     if sink.side && !sink.params {
       return Err("a sink that takes uClampSide (side) needs uModel (params)".to_string());
     }
@@ -5091,7 +5195,7 @@ impl Spatial {
     if changed || n.world_box.is_none() {
       n.world_box = match (n.cull_bounds, n.bound) {
         (Some(b), _) => Some(world_box(&b, &n.world)),
-        (None, Some(b)) => Some(posed_world_box(&b, &n.world)),
+        (None, Some(b)) => Some(b.posed_world_box(&n.world)),
         (None, None) => None,
       };
     }
@@ -5169,8 +5273,8 @@ impl Spatial {
     // The inverse-transpose is one matrix however many sinks ask for it.
     let mut normal: Option<Mat4f> = None;
     // The clamp side likewise: computed once, and only for a sink that
-    // takes it.
-    let own = self.nodes[i as usize].scale;
+    // takes it on a node that clamps (the node's clamp flag and own scale
+    // are read only then: a node without such a sink touches neither).
     let mut side: Option<f32> = None;
     // Entries that are on AND staying on get their fresh matrix here; the
     // switch itself (visibility and the frustum) is the cull pass's, after
@@ -5191,21 +5295,31 @@ impl Spatial {
         && self.view_gate(i, b.sink.target).is_none()
         && self.lod_allows(i, b.sink.target, b.sink.fade);
       let origin = self.origin_of(b.sink.target);
+      let writes = staying_on && (changed || b.fresh);
+      if writes && b.sink.side && side.is_none() {
+        let node = &self.nodes[i as usize];
+        if node.clamps {
+          side = Some(clamp_side(&world, node.scale) as f32);
+        }
+      }
       let sinks = &mut self.nodes[i as usize].sinks;
       if !b.sink.params {
         k += 1;
         continue;
       }
-      if staying_on && (changed || b.fresh) {
+      if writes {
         if b.sink.normal && normal.is_none() {
           normal = Some(narrow(&normal_matrix(&world)));
         }
         sinks[k].fresh = false;
         let model = relative(&world, origin);
-        let side = if b.sink.side { Some(*side.get_or_insert_with(|| clamp_side(&world, own) as f32)) } else { None };
-        if !out.write_params(b.sink.target, b.sink.draw, &model, if b.sink.normal { normal.as_ref() } else { None })
-          || side.is_some_and(|v| !out.write_param(b.sink.target, Some(b.sink.draw), DrawPlacement::CLAMP_SIDE, v))
-        {
+        if !out.write_params(
+          b.sink.target,
+          b.sink.draw,
+          &model,
+          if b.sink.normal { normal.as_ref() } else { None },
+          if b.sink.side { side } else { None },
+        ) {
           sinks.remove(k);
           continue;
         }

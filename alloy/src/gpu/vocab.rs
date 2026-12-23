@@ -1081,6 +1081,8 @@ pub struct DrawPlacement {
   pub model: Option<[f32; 16]>,
   pub normal: Option<[f32; 16]>,
   pub fade: Option<[f32; 2]>,
+  /// The node's clamp side, into `uClampSide` (`CLAMP_SIDE`).
+  pub side: Option<f32>,
 }
 
 impl DrawPlacement {

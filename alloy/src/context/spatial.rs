@@ -115,8 +115,8 @@ impl<'a> Writer<'a> {
 }
 
 impl SinkWriter for Writer<'_> {
-  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>) -> bool {
-    self.place(target, DrawPlacement { draw, model: Some(*model), normal: normal.copied(), fade: None })
+  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>, side: Option<f32>) -> bool {
+    self.place(target, DrawPlacement { draw, model: Some(*model), normal: normal.copied(), fade: None, side })
   }
 
   fn write_count(&mut self, target: u64, draw: u64, count: u32) -> bool {
@@ -125,7 +125,7 @@ impl SinkWriter for Writer<'_> {
   }
 
   fn write_fade(&mut self, target: u64, draw: u64, fade: [f32; 2]) -> bool {
-    self.place(target, DrawPlacement { draw, model: None, normal: None, fade: Some(fade) })
+    self.place(target, DrawPlacement { draw, model: None, normal: None, fade: Some(fade), side: None })
   }
 
   // A render-origin shift of a target's core-bound entries: one command,

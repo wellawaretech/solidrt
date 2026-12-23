@@ -383,6 +383,7 @@ let spriteRect = new Float32Array(4)
  * sprite outside a scene (its attach sets the bound).
  */
 export function boundSprite(mesh: Mesh): void {
+  clampSprite(mesh)
   let facts = mesh._sprite
   let mode = mesh.material.billboard
   if (facts === null || mode === undefined || mesh._node === null || mesh._buffers === null) return
@@ -392,6 +393,15 @@ export function boundSprite(mesh: Mesh): void {
   spriteRect[3] = facts.anchorY
   spatial.setBillboardBounds(mesh._node, spriteRect, mode)
   mesh._scene?._schedule()
+}
+
+// Tell the core whether an attached sprite clamps (a floor or a ceiling,
+// resolved by refreshSprite): only then does it compute the sprite's
+// clamp side and write it into the entry's uClampSide, so a sprite
+// without a clamp pays nothing for one.
+function clampSprite(mesh: Mesh): void {
+  if (mesh._sprite === null || mesh._node === null) return
+  spatial.setScreenFloor(mesh._node, mesh._sprite.minPx, mesh._sprite.maxPx)
 }
 
 // A floored sprite draws larger than its box far from the camera, so the
@@ -1447,6 +1457,7 @@ export function setMaterial(mesh: Mesh, material: Material): void {
   mesh.material = material
   refreshSprite(mesh)
   uncullFlooredSprite(mesh)
+  clampSprite(mesh)
   rebuildEntry(mesh)
 }
 
@@ -1478,6 +1489,7 @@ export function setMeshParams(mesh: Mesh, params: ShaderParams): void {
     refreshSprite(mesh)
     uncullFlooredSprite(mesh)
     if (params.uAnchor !== undefined) boundSprite(mesh)
+    else clampSprite(mesh)
   }
   mesh._scene?._setParams(mesh, params)
 }

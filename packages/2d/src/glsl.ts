@@ -158,7 +158,8 @@ const SKEW_GRIP_FLOOR = 1e-4
  * sprite, the shape picking and the queries use, and the clamp side is
  * the one the core staged: the sprite's own smaller side times the most
  * its groups stretch it, so a group's squash or flip never grows a
- * floored sprite. Record and tile layers have no skew and no groups: the
+ * floored sprite (0 for a sprite without a floor or a ceiling, which the
+ * clamp leaves unscaled before it divides). Record and tile layers have no skew and no groups: the
  * axes are one cos/sin pair at a right angle, the grip is 1 and the side
  * is the smaller of `size`. The
  * basis is written by components, never through a matrix constructor

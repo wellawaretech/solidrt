@@ -1016,7 +1016,14 @@ impl SinkWriter for ParamRecorder {
   ) -> bool {
     true
   }
-  fn write_params(&mut self, _: u64, _: u64, _: &crate::spatial::Mat4f, _: Option<&crate::spatial::Mat4f>) -> bool {
+  fn write_params(
+    &mut self,
+    _: u64,
+    _: u64,
+    _: &crate::spatial::Mat4f,
+    _: Option<&crate::spatial::Mat4f>,
+    _: Option<f32>,
+  ) -> bool {
     true
   }
   fn write_count(&mut self, _: u64, _: u64, _: u32) -> bool {

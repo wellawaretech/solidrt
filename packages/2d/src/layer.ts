@@ -1384,11 +1384,15 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       spriteData[at + SPRITE_KEY_FIELD] = opts.renderOrder
       changed = true
     }
+    // The clamp the core knows: a floored sprite draws beyond its box when
+    // zoomed out, so the core holds the floor and derives the reach its
+    // cell carries (no view culls it early) and the pick's radius
+    // (screenReach); a sprite with a floor or a ceiling is the one the
+    // core computes a clamp side for, every other pays nothing for it.
+    let clampMoved =
+      (opts.minScreenPx !== undefined && opts.minScreenPx !== spriteData[at + SPRITE_MIN_PX_FIELD]) ||
+      (opts.maxScreenPx !== undefined && opts.maxScreenPx !== spriteData[at + SPRITE_MAX_PX_FIELD])
     if (opts.minScreenPx !== undefined) {
-      // A floored sprite draws beyond its box when zoomed out: the core
-      // holds the floor and derives the reach its cell carries (so no
-      // view culls it early) and the pick's radius (screenReach).
-      if (opts.minScreenPx !== spriteData[at + SPRITE_MIN_PX_FIELD]) spatial.setScreenFloor(sprite.node!, opts.minScreenPx)
       spriteData[at + SPRITE_MIN_PX_FIELD] = opts.minScreenPx
       changed = true
     }
@@ -1401,6 +1405,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     }
     if (changed) sprites.mark(sprite._slot, sprite._slot + 1)
     if (bounds) placeBounds(sprite)
+    if (clampMoved) spatial.setScreenFloor(sprite.node!, spriteData[at + SPRITE_MIN_PX_FIELD]!, spriteData[at + SPRITE_MAX_PX_FIELD]!)
     if (spriteData[at + SPRITE_MIN_PX_FIELD]! > 0 || spriteData[at + SPRITE_MAX_PX_FIELD]! > 0) clamped.add(sprite)
     else clamped.delete(sprite)
   }
@@ -1497,11 +1502,12 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
           let sprite = byNode.get(node)
           if (!sprite) continue
           spatial.worldMatrix(sprite.node!, WORLD)
-          // The side the clamp measures, the core's (the one the stage
-          // reads off the pose record), now.
-          let side = spatial.clampSide(sprite.node!)
           let at = sprite._slot * stride
-          let scale = screenSizeScale(side, zoom, spriteData[at + SPRITE_MIN_PX_FIELD]!, spriteData[at + SPRITE_MAX_PX_FIELD]!)
+          let min = spriteData[at + SPRITE_MIN_PX_FIELD]!
+          let max = spriteData[at + SPRITE_MAX_PX_FIELD]!
+          // The side the clamp measures, the core's (the one the stage
+          // reads off the pose record), read for a clamped candidate only.
+          let scale = min > 0 || max > 0 ? screenSizeScale(spatial.clampSide(sprite.node!), zoom, min, max) : 1
           let left = boxEdge(anchorOf(sprite._anchorX, sprite._frameAnchorX), sprite._flipX)
           let top = boxEdge(anchorOf(sprite._anchorY, sprite._frameAnchorY), sprite._flipY)
           if (pointInPlacedBox(x, y, WORLD, left, top, scale)) out.push(sprite)
@@ -1691,10 +1697,11 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       byNode.set(node, sprite)
       // The default box's state (a recycled slot holds the previous
       // occupant's box); the first write moves it as for any write. The
-      // floor likewise: the fresh node holds none, and the write sets the
-      // node's when the field changes.
+      // floor and the ceiling likewise: the fresh node holds neither, and
+      // the write sets the node's when a field changes.
       spriteData.fill(0, slot * stride + SPRITE_BOX_FIELD, slot * stride + SPRITE_BOX_FIELD + 4)
       spriteData[slot * stride + SPRITE_MIN_PX_FIELD] = 0
+      spriteData[slot * stride + SPRITE_MAX_PX_FIELD] = 0
       writeSprite(sprite, fields, atlas, shape)
       // No outline until a text run sets one: a recycled slot would
       // otherwise leak the previous occupant's. The material's sprites

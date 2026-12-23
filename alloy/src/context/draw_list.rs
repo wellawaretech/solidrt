@@ -499,8 +499,14 @@ impl Mirror {
   // floats [lo, hi) of `values` (the sink's staging, whole, in slot order)
   // as records, then with `boxes` the cull boxes of the slots they cover.
   pub(crate) fn write_instances(&mut self, lo: usize, hi: usize, values: &[f32], boxes: Option<&[f32]>) {
-    let bytes: Vec<u8> = values[lo..hi].iter().flat_map(|v| v.to_ne_bytes()).collect();
+    let mut bytes = std::mem::take(&mut self.scratch);
+    bytes.clear();
+    bytes.reserve((hi - lo) * 4);
+    for v in &values[lo..hi] {
+      bytes.extend_from_slice(&v.to_ne_bytes());
+    }
     self.write_bytes(lo * 4, &bytes);
+    self.scratch = bytes;
     if let Some(boxes) = boxes {
       self.write_boxes(lo, hi, boxes);
     }

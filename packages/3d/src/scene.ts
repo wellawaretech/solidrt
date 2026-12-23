@@ -1221,9 +1221,10 @@ const LOD_SOLID = [1, 1]
 function entrySeed(material: Material, params: ShaderParams | null, layers: number): ShaderParams {
   let seed: ShaderParams = { uModel: IDENTITY }
   if (material.normalMatrix) seed.uNormal = IDENTITY
-  // The clamp side reads 0 until the core writes it, which the clamp
-  // takes as no clamp; the flush writes it before the first draw.
-  if (material.clampSide) seed.uClampSide = 0
+  // No uClampSide seed: an unset uniform reads 0, which the clamp takes as
+  // no clamp, and an entry that never clamps then carries no extra param
+  // to upload per draw; the core writes the side of a sprite that clamps
+  // with its first uModel.
   if (material.lodFade) seed.uLodFade = LOD_SOLID
   // The mesh's layer membership, which lightVector masks lights against;
   // `| 0` because GLSL ES ints are signed 32-bit (all bits = -1). An
