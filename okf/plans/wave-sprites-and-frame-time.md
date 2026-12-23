@@ -91,6 +91,47 @@ Files that several items edit:
 
 ## State
 
+- 2026-12-23, evening: all six items in flight passed their code
+  reviews (billboard 1 round, mediacodec 2, subprocess 4, frame time 4,
+  axis-scale 3, skeletal 2) and all five lanes are merged onto this
+  branch, each as a merge commit, with no conflict at a merge (the
+  platform lane's rebase onto the subprocess lane had the three expected
+  ones in CLAUDE.md, forge/Cargo.toml and ore/src/lib.rs). The whole
+  wave together: formatting clean; ore 176, alloy 1303 (and its GL tests
+  stand_in, frame_spans, target_damage, draw_list), flux 143, forge's
+  subprocess, process and video tests 52; the typecheck (372 entries);
+  the audit against 93efc13b clean; the JS suite 2304 passed after one
+  integration fix (the readers test's list of inventory keys gains
+  `standIns`, 86200980). The audit's allow list is applied to the main
+  checkout's script and every worktree's: the remainder reads 68 here
+  (alloy 17, lattice 51) and 132 on main.
+  Release numbers taken: the subprocess item's spawn path on Windows,
+  macOS and Linux (in its plan).
+  Owed, none of it code unless a read finds something:
+  - one release measurement pass on this desktop, a build of 93efc13b
+    against this branch, covering each item's probe (billboard:
+    `sprite-writes`; axis-scale: `mirror` and `pick-bench`, the flush
+    with many node sprites, a 3d scene with no sprite; skeletal: the
+    sprite bench with no skeleton, the crowd; the UI-thread cost of
+    `update_draw` and `set_draw_order` on a large 3d scene);
+  - one quiet desktop slot for the reads that need a window (frame
+    time: four probe runs windowed and full screen, the in-situ figures
+    in a release client, the raster line before and after, the
+    pixel-equal snapshot; the examples that were never run on glass);
+  - the tablet: mediacodec before and after (two blocks of about 45
+    minutes), the Android shell check of the subprocess guard (5
+    minutes), axis-scale's programs and read-backs, the skeletal crowd
+    with its looks; the TV and the Pixel 7 if free;
+  - the Windows PC: the frame time probe and in-situ reads (one look for
+    flicker), the clock test, a compile of the consolidation's two small
+    Windows edits; the Mac mini: the probe headless and 15 minutes at
+    its screen;
+  - then the wave audit, the consolidation, the surface review, the
+    merge. Held for the consolidation from the subprocess item's last
+    review: resume until the suspend count is 0, one `.d.ts` sentence on
+    a process named conhost.exe, and a backlog item for the asset-stage
+    test file's time on Windows.
+
 - 2026-12-23, afternoon: the maintainer holds 2d-hull-mesh-bake (usage
   is limited; the wave finishes the six items in flight first). It was
   not started: no code, no lane work. The sprites lane ends with the
