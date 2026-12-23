@@ -144,9 +144,10 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   reads 15-16 ms for a light scene that misses no present, and the same figure
   feeds the cadence hold; the plan probes three causes on every desktop GL
   stack (the thread blocks in the span, the span's tail is submitted at the
-  swap, the GPU waits for the back buffer), then times the frame as a content
-  span plus a window span that opens after the first window command, with the
-  tail flushed.
+  swap, the GPU waits for the back buffer), and times the frame as one span
+  with its tail flushed before the present; the planned split into a content
+  span and a window span was reversed when the probe showed the time it moved
+  belongs to the first command into any other target after a saturated draw.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -1342,6 +1343,11 @@ Shaped, not started.
   (a test, a render) has no replay at all. Several core readers of sticky
   facts still write the replay into a fresh signal, so their first read
   outside a flush reads the default even when the fact is there.
+- **[No window under SDL's x11 driver on an NVIDIA Wayland desktop](backlog/x11-driver-window-fails-nvidia-egl.md)** [2026-12-23]
+  With SDL_VIDEO_DRIVER=x11 (XWayland) on a Hyprland desktop with an NVIDIA
+  RTX 3070 and driver 620.85.02, the runtime's window open fails with "Could
+  not create GLES window surface", although NVIDIA's egl-x11 platform is
+  installed; not traced.
 - **[Dev-tooling storage in XDG base directories instead of one home dotdir](backlog/xdg-storage-layout.md)** [2026-08-13]
   Dev state lives in ~/.solidrt/ (servers/<port>/, clients/client<M>/), chosen
   2026-08-13 for one rule on every platform. XDG splits by purpose instead -
@@ -4329,6 +4335,13 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   What is true about sampleable depth, per-target sinks, scene views and the
   shadow set regardless of how they were built - cut from the shadow-maps
   plan's Findings on close.
+- **[Desktop GPU frame time probe - the tables per stack](notes/desktop-gpu-frame-time-probe.md)** [2026-12-23]
+  What alloy/examples/frame_time_probe.rs read on each desktop GL stack - one
+  TIME_ELAPSED span over the frame reads the refresh period on a light frame
+  until a flush follows it; when the GPU is saturated about 1 ms passes at the
+  first command into another target after the rig draw, whatever the target,
+  which reversed the plan's split into two spans; the tables of the three
+  slots, and what is still to read.
 - **[Devtools introspection survey](notes/devtools-introspection-survey.md)** [2026-09-02]
   What browser devtools have that the control API lacks, and candidate
   extensions (pick mode, highlight, live prop edit, node-to-source, composer

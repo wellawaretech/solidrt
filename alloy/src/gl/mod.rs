@@ -69,7 +69,9 @@ pub(crate) use tap::TapReadback;
 pub use tap::TapRect;
 pub(crate) use target::{GroupDraw, RebuildRegistries, ShaderTexture};
 pub(crate) use texture::{warm_compare_sampler, GpuTexture, SamplerCache};
-pub(crate) use timing::{PassTimer, Timed};
+#[cfg(test)]
+pub(crate) use timing::{FrameExec, Span, SpanQueue};
+pub(crate) use timing::{FrameFold, PassTimer, Timed};
 
 use std::num::NonZeroU32;
 

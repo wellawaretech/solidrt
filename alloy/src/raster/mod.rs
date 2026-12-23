@@ -137,11 +137,14 @@ pub struct RasterStats {
   /// the pass by a frame or two (results are harvested non-blocking) and
   /// stays at zero with `timer_queries` false.
   pub(crate) pass_exec_micros: AtomicU64,
-  /// GPU-side execution time of the window draw of each presented frame
-  /// (the renderer's display list plus the window shader composite, not the
-  /// pass flush before it and not the present), microseconds, from the same
-  /// timer queries. Per frame this is the number to hold against the
-  /// refresh period; it is what explains `fence_timeouts`.
+  /// GPU time elapsed for each presented frame, microseconds: from the
+  /// same timer queries, one span from the frame's first command to the
+  /// end of its window draw, not the pass flush before it and not the
+  /// present; a frame with its span dropped adds nothing (gl/timing.rs,
+  /// which says what a saturated GPU adds to it).
+  /// Where the frame timestamps are armed, their span instead
+  /// (frame_timestamps.rs). Per frame this is the number to hold against
+  /// the refresh period.
   pub(crate) frame_exec_micros: AtomicU64,
   /// Quads the renderer wrote across every draw: the window frame,
   /// patches, offscreen rasters (snapshots, the overlay), all renderer work
@@ -639,13 +642,13 @@ pub(crate) struct RasterState {
   present_failures: u32,
   // Instant of the last slow-frame warning, for the 1/s rate limit.
   slow_frame_log: Option<std::time::Instant>,
-  // GPU execution time of the most recently retired frame - its window
-  // draw plus the passes issued ahead of it - sent with each present
-  // notification for the frame work time the cadence hold reads; None
-  // without timer queries. `pending_pass_micros` accumulates the retired
-  // passes since the last retired window draw.
+  // GPU execution time of the most recently retired frame - its span plus
+  // the passes issued ahead of it - sent with each present notification
+  // for the frame work time the cadence hold reads; None without timer
+  // queries. `frame_fold` gathers the retired passes until the frame's
+  // span retires.
   last_frame_gpu_micros: Option<u64>,
-  pending_pass_micros: u64,
+  frame_fold: gl::FrameFold,
   // The frame's GPU time from the window surface's frame timestamps where
   // the platform records them (Android); armed, it replaces the frame's
   // timer query as the source of `last_frame_gpu_micros` and
@@ -1017,7 +1020,7 @@ impl RasterState {
       present_failures: 0,
       slow_frame_log: None,
       last_frame_gpu_micros: None,
-      pending_pass_micros: 0,
+      frame_fold: gl::FrameFold::default(),
       frame_timestamps: crate::frame_timestamps::FrameTimestamps::new(),
       fence_wait_log: None,
       gl_error_log: None,
