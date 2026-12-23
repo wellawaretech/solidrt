@@ -91,6 +91,60 @@ Files that several items edit:
 
 ## State
 
+- 2026-12-23, night: the wave audit and its consolidation are done and
+  merged (058fde3d). The audit (three must-fix, eleven small; its report
+  is in the wave's scratch folder) found the unreviewed fix of decision
+  21 wrong in two places: a custom vertex stage that clamps no longer
+  got a clamp side, and a bad `uScreenPx` pair threw after the mesh had
+  changed. The consolidation fixed those, bounds every runtime loader
+  (`loadModel`, `loadSplat`, `loadEnvironment` beside `loadSkeleton`),
+  renames `setScreenFloor` to `setScreenClamp(node, minPx, maxPx)`
+  (coordinator, the audit's small 8), keeps `dragonBonesFrames` (the
+  texture map reader: 28 frames of two real exports agree), removes the
+  duplicated test helpers, and gives the skeleton example a walk clip.
+  The whole wave after it: the JS suite 2311 passed, alloy 1306, ore
+  176, flux 143; the typecheck 373 entries; the audit clean. Release,
+  against 93efc13b: the pick 0.156 against 0.151 ms (3%, spreads apart;
+  nothing that runs per pick changed in the consolidation), the flush,
+  the transition case and the plain meshes as after decision 21.
+  The maintainer, 2026-12-23: the package roots re-export the core types
+  their API names (AUDIT "Complete exports"); done for the wave's clip
+  and mixer types; the rest of the tree is a backlog item to file. The
+  maintainer: nobody can sit at the Mac mini: the frame time item's
+  windowed macOS read is not taken on this setup and goes to
+  [macos-renderer-read](../backlog/macos-renderer-read.md); CI's macos
+  job covers the tests there.
+  The tablet session (the build of 2b4637d4 against 93efc13b):
+  mediacodec: 20 decoded read-backs byte-equal, the plane on the glass
+  through ten seeks and ten reopens, the encoder's frame counts as
+  ffprobe reads them, the video thread's cost per frame the same or
+  lower; subprocess: the guard under Android's shell (its name `sh`, its
+  command line as `is_guard` expects), a grouped child from the app
+  reports its leftover and it is ended; axis-scale and billboard: eight
+  programs link on the Adreno 610, twelve read-backs within one level of
+  the desktop; skeletal: 300 stepped frames without a flicker, 50
+  skeletons at 60 fps with a 1.79 ms view pass. A trap for every number
+  from that tablet: its UI thread sits on the little or on the big
+  cores, and the same build then reads about 18 or 60 fps: read the
+  thread's core beside the number. The maintainer looked at the glass:
+  the skeleton walks and waves fluently, the mirrored figure turns over
+  like a card. Seen on both builds, so not this wave's: a just-opened
+  paused player shows black until the first seek or play; a rejected
+  `codec: "vp9"` recording leaves an empty file; 50 skeletons out of
+  view cost about a third of a core (the animation core's, as the plan
+  says).
+  The window slot on this desktop (release clients): the light scene's
+  `gpuFrameExecMsPerFrame` 16.58 ms at 93efc13b and 0.23 ms now, at 59.9
+  presents a second both; the window snapshot pixel-equal; the probe's
+  product phase right windowed and full screen.
+  A trial of the final rebase onto main (fa96519c): two stops, five
+  files (three flux files where main changed how the engine thread
+  starts; ore/src/tests/mod.rs and ore/src/video_plane.rs).
+  Owed: the Windows PC (the frame time probe and in-situ reads with the
+  maintainer's one look, the clock test, the compile of the resume
+  loop); then the six items move to `okf/done/`, the maintainer's
+  surface review, the rebase and the merge.
+
 - 2026-12-23, evening: all six items in flight passed their code
   reviews (billboard 1 round, mediacodec 2, subprocess 4, frame time 4,
   axis-scale 3, skeletal 2) and all five lanes are merged onto this
