@@ -927,6 +927,17 @@ moves core's peerDependencies and the scaffold's pins
   A texture embedded in another file (an image inside a .glb) is
   `{ file, name }`, and a pattern picks it as `<file>#<name>`;
   `unmatchedTextureNames` reports the names a file does not have.
+- Clips and the mixer are core's, one shape for every package that
+  animates spatial nodes: `Clip`, `ClipChannel`, `ClipMarker`,
+  `ClipCurve`, the pure `sampleChannel` and `channelElements`, and the
+  engine `createClipMixer` (play, stop, crossfade, layers, masks, sync
+  groups, markers, curves) with its `ClipMixer` type and the `Clip*`
+  types of its options (`ClipMixerOptions`, `ClipPlayOptions`,
+  `ClipLayerOptions`, `ClipMaskSpec`, `ClipMarkerEvent`). An app does not call
+  `createClipMixer`: it calls the face of its package, @solidrt/3d's
+  `createMixer(model)` (which adds root motion and curve routes) or
+  @solidrt/2d's `createMixer(skeleton)`, and reads their agents files
+  (3d's agents/animation.md, 2d's agents/skeletons.md).
 
 ## Minimal app, core primitives only (verified to render)
 

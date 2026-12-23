@@ -1507,6 +1507,11 @@ impl RasterState {
               log::warn!("[alloy] add draw failed: {e}");
             }
           }
+          RasterCmd::SetStandIns { target, host, breaks, dirt } => {
+            self.stand_in_write(target, "stand-in breaks", |_, shader| shader.set_entry_breaks(host, breaks));
+            self.damage_target(target, dirt);
+          }
+          RasterCmd::DamageTarget { target, dirt } => self.damage_target(target, dirt),
           RasterCmd::SetDrawOrder { target, order } => {
             self.entry_write(target, "draw reorder", |_, shader| shader.set_entry_order(&order));
           }
@@ -1514,7 +1519,7 @@ impl RasterState {
             self.entry_write(target, "draw removal", |gl, shader| shader.remove_entry(gl, draw));
           }
           RasterCmd::UpdateDrawParams { target, draw, params } => {
-            self.entry_write(target, "draw params update", |_, shader| shader.merge_entry_params(draw, &params));
+            self.draw_write(target, draw, "draw params update", |_, shader| shader.merge_entry_params(draw, &params));
           }
           RasterCmd::PlaceDraws { target, placements } => {
             self.entry_write(target, "draw placement", |_, shader| shader.place_entries(&placements));
@@ -1529,14 +1534,21 @@ impl RasterState {
             self.entry_write(target, "target texture rebind", |_, shader| shader.merge_shared_bindings(&textures));
           }
           RasterCmd::UpdateDrawTextures { target, draw, textures } => {
-            self.entry_write(target, "draw texture rebind", |_, shader| shader.set_entry_bindings(draw, &textures));
+            self
+              .draw_write(target, draw, "draw texture rebind", |_, shader| shader.set_entry_bindings(draw, &textures));
           }
           RasterCmd::SetDrawRange { target, draw, range } => {
-            self.entry_write(target, "draw range update", |_, shader| shader.set_entry_draw(draw, range));
+            self.draw_write(target, draw, "draw range update", |_, shader| shader.set_entry_draw(draw, range));
           }
           RasterCmd::SetDrawBuffers { target, draw, ids } => {
             let buffers = resolve_entry_buffers(&self.buffers, ids);
-            self.entry_write(target, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?));
+            match draw {
+              Some(d) => self
+                .draw_write(target, d, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?)),
+              None => {
+                self.entry_write(target, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?))
+              }
+            }
           }
           RasterCmd::DestroyProgram { id } => match self.programs.remove(&id) {
             Some(program) => release_program(&self.gl, program),

@@ -4,6 +4,7 @@
 // images. Pure, with no parser in it, so the runtime entry reaches these
 // names without reaching the glTF parser.
 
+import type { Clip } from "@solidrt/core"
 import type { TextureKind } from "@solidrt/core/textures"
 
 import type { Quat, Vec3 } from "./math.ts"
@@ -138,69 +139,6 @@ export type ModelSkin = {
   jointBounds: Float32Array
 }
 
-/** One animated property of one node: baked key times and values. */
-export type ModelChannel = {
-  /** Index into ModelData.nodes. */
-  node: number
-  /** The node's local TRS, or "weights": the morph target weights of the
-   * node's mesh (glTF's weights path). */
-  path: "position" | "rotation" | "scale" | "weights"
-  /** glTF's three: "step" holds each key, "linear" lerps (a rotation
-   * slerps), "cubic" is CUBICSPLINE - a Hermite with per-key tangents. */
-  interpolation: "step" | "linear" | "cubic"
-  /** Key times in seconds, ascending. */
-  times: Float32Array
-  /** One element per key: 3 floats for position/scale, 4 (a quaternion)
-   * for rotation, one per morph target for weights (`channelElements`
-   * reads it off the data). "cubic" stores THREE elements per key -
-   * in-tangent, value, out-tangent, in that order. */
-  values: Float32Array
-}
-
-/** One named animation: baked channels over the model's nodes - what the
- * mixer plays and what animation-core will consume. */
-/** A time marker on a clip (Unity's AnimationEvent, Unreal's notify,
- * Godot's marker), fired by the mixer as the player crosses `time`; with
- * a `duration` above 0 a window (Unreal's notify state) with a begin and
- * an end. `data` rides along to the event. A glTF carries them in the
- * animation's `extras.markers`. */
-export type ModelMarker = {
-  time: number
-  name: string
-  duration?: number
-  data?: unknown
-}
-
-/** A named float track on a clip (Unreal's animation curves): sampled
- * and blended like the pose into the mixer's curves (`mixer.curve`),
- * bindable to an IK solver's weight. One value per key (three for
- * "cubic", the channel layout). A glTF carries them in the animation's
- * `extras.curves`. */
-export type ModelCurve = {
-  name: string
-  interpolation?: ModelChannel["interpolation"]
-  times: Float32Array
-  values: Float32Array
-}
-
-export type ModelClip = {
-  name: string
-  /** Seconds: the largest key time over the channels. */
-  duration: number
-  channels: ModelChannel[]
-  /** The clip's markers (none when absent). */
-  markers?: ModelMarker[]
-  /** The clip's float curves (none when absent). */
-  curves?: ModelCurve[]
-  /** @internal The core clip id once a mixer registered it; freed by
-   * model.dispose. */
-  _core?: number
-  /** @internal Root-corrected core clips (travel pinned and/or height
-   * rebased) by variant key, registered on first such play; freed by
-   * model.dispose. */
-  _coreVariants?: Map<string, number>
-}
-
 /** A model as plain data, no GPU resources. What the bake's parse
  * (parseGltf) and decodeModel produce and createModel consumes. */
 export type ModelData = {
@@ -211,8 +149,9 @@ export type ModelData = {
   parts: ModelPart[]
   /** The skins the parts reference (empty for an unrigged model). */
   skins: ModelSkin[]
-  /** The file's animations (empty when it has none). */
-  clips: ModelClip[]
+  /** The file's animations (empty when it has none), in core's clip
+   * shape (`Clip` of @solidrt/core, the one a 2d skeleton's clips take). */
+  clips: Clip[]
   materials: ModelMaterial[]
   /** The images the materials' maps index. */
   images: ModelImage[]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::gpu::{
-  buffer_strides, resolve_draw_range, validate_buffers, validate_draw_range, validate_order,
+  buffer_strides, resolve_draw_range, stand_in_breaks, validate_buffers, validate_draw_range, validate_order,
   validate_param_if_declared, validate_params, validate_texture_bindings, BufferBound, BufferIds, BufferStride,
   DepthStorage, DrawBounds, DrawSpec, DrawUpdate, ParamValue, PipelineSpec, SamplerState, TargetSpec, TextureBinding,
   TextureEntry, TextureFormat, TextureShape, UniformKind, UniformTable, WindowShader, COVERING_TRIANGLE_RANGE,
@@ -449,6 +449,7 @@ impl Context {
         bounds: DrawBounds::default(),
         buffers: BufferIds::default(),
         entries: Some(DrawListMirror {
+          stand_ins: 0,
           depth: depth.is_some(),
           depth_texture: depth_id,
           next_draw: 1,
@@ -517,6 +518,7 @@ impl Context {
         bounds: DrawBounds::default(),
         buffers: BufferIds::default(),
         entries: Some(DrawListMirror {
+          stand_ins: 0,
           depth: depth.is_some(),
           depth_texture: None,
           next_draw: 1,
@@ -576,6 +578,7 @@ impl Context {
         bounds: DrawBounds::default(),
         buffers: BufferIds::default(),
         entries: Some(DrawListMirror {
+          stand_ins: 0,
           depth,
           depth_texture: None,
           next_draw: 1,
@@ -666,8 +669,8 @@ impl Context {
         return Err(format!("draw {before_id} (before) not found on target {target}"));
       }
     }
-    let (uniforms, strides, depth) = match self.pipeline_mirrors.borrow().get(&entry.pipeline) {
-      Some(pm) => (pm.uniforms.clone(), pm.strides, pm.depth),
+    let (uniforms, strides, depth, instance_id) = match self.pipeline_mirrors.borrow().get(&entry.pipeline) {
+      Some(pm) => (pm.uniforms.clone(), pm.strides, pm.depth, pm.instance_id),
       None => return Err(format!("pipeline {} not found", entry.pipeline)),
     };
     if depth && !list.depth {
@@ -675,6 +678,40 @@ impl Context {
         "pipeline {} tests depth but target {target} has no depth buffer (create the draw target with depth: true)",
         entry.pipeline
       ));
+    }
+    // A stand-in binds its host's instance records at the record: the
+    // host's buffers (its draw list's own when it has one) fill its
+    // instance-step indices in what the raster thread binds, and it draws
+    // one instance. Its mirror keeps its own ids alone (`own`): the host's
+    // change under it, and the raster side follows them.
+    let mut own: Option<crate::gpu::BufferIds> = None;
+    if let Some(stand_in) = entry.stand_in {
+      if before.is_some() {
+        return Err("standIn: a stand-in takes no 'before'; it draws at its host record's place".to_string());
+      }
+      if entry.order.is_some() {
+        return Err("standIn: a stand-in has no instance order; it draws one record of its host".to_string());
+      }
+      // A host drawn through an index stream (an indexed or packed
+      // instance order) has no list positions to cut at: its record's
+      // place is not the record.
+      if self.orders.borrow().entries.contains_key(&(target, stand_in.draw)) {
+        return Err(format!(
+          "standIn: draw {} draws through an index stream (an indexed or packed instance order); such a host takes no stand-in",
+          stand_in.draw
+        ));
+      }
+      let host = self.listed_ids(target, stand_in.draw, list.check_stand_in(stand_in, &strides)?);
+      own = Some(entry.buffer_ids());
+      for (i, s) in strides.iter().enumerate() {
+        if s.stride > 0 && s.step == crate::gpu::StepMode::Instance {
+          if entry.buffers[i] != 0 {
+            return Err(format!("standIn: buffer index {i} reads the host's instance records; leave it unbound"));
+          }
+          entry.buffers[i] = host.buffers[i];
+        }
+      }
+      entry.draw.instance_count = 1;
     }
     let bounds = self.resolve_entry_range(&mut entry, strides)?;
     validate_params(&uniforms, &entry.params)?;
@@ -706,10 +743,26 @@ impl Context {
     let (declared, draw) = (entry.buffer_ids(), entry.draw);
     let order = self.begin_entry_order(strides, &mut entry, declared)?;
     list.next_draw += 1;
-    list.entries.insert(draw_id, EntryMirror { uniforms, draw, bounds, buffers: declared });
-    match before.and_then(|b| list.order.iter().position(|&d| d == b)) {
-      Some(at) => list.order.insert(at, draw_id),
-      None => list.order.push(draw_id),
+    let stand_in = entry.stand_in;
+    list.stand_ins += usize::from(stand_in.is_some());
+    list.entries.insert(
+      draw_id,
+      EntryMirror {
+        uniforms,
+        draw,
+        bounds,
+        buffers: own.unwrap_or(declared),
+        strides,
+        stand_in,
+        instance_id,
+        breaks: Vec::new(),
+      },
+    );
+    if stand_in.is_none() {
+      match before.and_then(|b| list.order.iter().position(|&d| d == b)) {
+        Some(at) => list.order.insert(at, draw_id),
+        None => list.order.push(draw_id),
+      }
     }
     drop(targets);
     if let Some(order) = order {
@@ -725,8 +778,110 @@ impl Context {
     drop(sources);
     self.send(RasterCmd::AddDraw { target, draw: draw_id, entry, before });
     self.note_entry_buffers();
-    self.note_target_content(target);
+    match stand_in {
+      // The stand-in comes to its host record's place: that box changes.
+      Some(stand_in) => {
+        self.stand_ins.borrow_mut().insert((target, draw_id), (stand_in.draw, stand_in.record));
+        self.refresh_stand_ins(target, stand_in.draw);
+        self.damage_record(target, stand_in.draw, stand_in.record);
+      }
+      None => self.note_target_content(target),
+    }
     Ok(draw_id)
+  }
+
+  /// The ids the raster thread binds for a stand-in of host (`target`,
+  /// `host`) whose own ids are `own`: its own at its vertex-step indices,
+  /// the host's current ones (its draw list's own) at the rest.
+  fn stand_in_ids(&self, target: u64, host: u64, own: crate::gpu::BufferIds) -> crate::gpu::BufferIds {
+    let host_ids = {
+      let targets = self.targets.borrow();
+      targets
+        .get(&target)
+        .and_then(|m| m.entries.as_ref())
+        .and_then(|l| l.entries.get(&host))
+        .map(|e| e.buffers)
+        .unwrap_or_default()
+    };
+    let listed = self.listed_ids(target, host, host_ids);
+    let mut ids = own;
+    for (i, id) in ids.buffers.iter_mut().enumerate() {
+      if *id == 0 {
+        *id = listed.buffers[i];
+      }
+    }
+    ids
+  }
+
+  /// Damage what a write to stand-in (`target`, `draw`) changes: its host
+  /// record's box (`damage_record`). False for an entry that is no
+  /// stand-in, whose caller dirties the target as before.
+  pub(super) fn damage_stand_in(&self, target: u64, draw: u64) -> bool {
+    let Some((host, record)) = self.stand_ins.borrow().get(&(target, draw)).copied() else {
+      return false;
+    };
+    self.damage_record(target, host, record);
+    true
+  }
+
+  /// Damage record `record` of host (`target`, `host`) as a write to the
+  /// record would: its box in the host's culling draw list when the list
+  /// draws it, nothing when the list culls it, the whole target on a host
+  /// drawn without a culling list (no boxes). Noted as the target's
+  /// content (window damage) and sent to the raster thread.
+  pub(super) fn damage_record(&self, target: u64, host: u64, record: u32) {
+    let dirt = self.record_dirt(target, host, record);
+    if matches!(&dirt, crate::gpu::TargetDirt::Rects(r) if r.is_empty()) {
+      return;
+    }
+    self.note_target_content_dirt(target, &dirt);
+    self.send(RasterCmd::DamageTarget { target, dirt });
+  }
+
+  /// Send host (`target`, `host`)'s stand-in breaks when they changed: each
+  /// stand-in's record at its position in the host's drawn order - its
+  /// draw list's position, or the record itself on a host without one -
+  /// kept while the host draws it (`stand_in_breaks`). Called where those
+  /// positions can move: a stand-in added or removed, the host's list
+  /// rebuilt, its range changed. On a target without stand-ins (and none
+  /// left to take back) this is three lookups and a count; a host on a
+  /// target with some scans the target's entries once.
+  pub(super) fn refresh_stand_ins(&self, target: u64, host: u64) {
+    let (records, range, held) = {
+      let targets = self.targets.borrow();
+      let Some(list) = targets.get(&target).and_then(|m| m.entries.as_ref()) else { return };
+      let Some(entry) = list.entries.get(&host) else { return };
+      // No stand-in on the target and none left to take back: nothing.
+      if list.stand_ins == 0 && entry.breaks.is_empty() {
+        return;
+      }
+      let records = if list.stand_ins == 0 { Vec::new() } else { list.stand_ins_of(host) };
+      if records.is_empty() && entry.breaks.is_empty() {
+        return;
+      }
+      (records, entry.draw, entry.breaks.clone())
+    };
+    let breaks = match self.list_stand_in_breaks(target, host, &records) {
+      Some(breaks) => breaks,
+      None => {
+        let drawn = self.drawn_range(target, host, range).instance_count.max(0) as usize;
+        stand_in_breaks(&records, None, drawn)
+      }
+    };
+    if breaks == held {
+      return;
+    }
+    {
+      let mut targets = self.targets.borrow_mut();
+      if let Some(entry) =
+        targets.get_mut(&target).and_then(|m| m.entries.as_mut()).and_then(|l| l.entries.get_mut(&host))
+      {
+        entry.breaks = breaks.clone();
+      }
+    }
+    // A break that moved with a list rebuild is that rebuild's dirt; a
+    // stand-in added or removed damages its record itself.
+    self.send(RasterCmd::SetStandIns { target, host, breaks, dirt: crate::gpu::TargetDirt::Rects(Vec::new()) });
   }
 
   /// Reorder a draw target's list: `order` must name every current entry
@@ -742,7 +897,11 @@ impl Context {
       let Some(list) = mirror.entries.as_mut() else {
         return Err(format!("target {target} is not a draw target (create it with createDrawTarget)"));
       };
-      validate_order(order, list.entries.keys().copied())?;
+      if list.stand_ins == 0 {
+        validate_order(order, list.entries.keys().copied())?;
+      } else {
+        validate_order(order, list.ordered_ids().into_iter())?;
+      }
       list.order = order.to_vec();
     }
     self.send(RasterCmd::SetDrawOrder { target, order: order.to_vec() });
@@ -775,17 +934,46 @@ impl Context {
     let Some(list) = mirror.entries.as_mut() else {
       return Err(format!("target {target} is not a draw target (create it with createDrawTarget)"));
     };
-    if list.entries.remove(&draw).is_none() {
+    let Some(removed) = list.entries.remove(&draw) else {
       return Err(format!("draw {draw} not found on target {target}"));
-    }
+    };
     list.order.retain(|&d| d != draw);
+    list.stand_ins -= usize::from(removed.stand_in.is_some());
+    // A host takes its stand-ins with it.
+    let stand_ins: Vec<u64> =
+      if list.stand_ins == 0 { Vec::new() } else { list.stand_ins_of(draw).into_iter().map(|(_, id)| id).collect() };
+    for id in &stand_ins {
+      list.entries.remove(id);
+    }
+    list.stand_ins -= stand_ins.len();
     drop(targets);
+    {
+      let mut registry = self.stand_ins.borrow_mut();
+      registry.remove(&(target, draw));
+      for id in &stand_ins {
+        registry.remove(&(target, *id));
+      }
+    }
+    for id in stand_ins {
+      self.unregister_instance_order(target, id);
+      if let Some(record) = self.shader_sources.borrow_mut().get_mut(&target) {
+        record.retain(|(d, _), _| *d != id);
+      }
+      self.send(RasterCmd::RemoveDraw { target, draw: id });
+    }
     self.unregister_instance_order(target, draw);
     if let Some(record) = self.shader_sources.borrow_mut().get_mut(&target) {
       record.retain(|(d, _), _| *d != draw);
     }
     self.send(RasterCmd::RemoveDraw { target, draw });
-    self.note_target_content(target);
+    // A stand-in gives its record back to the host: that box changes.
+    match removed.stand_in {
+      Some(stand_in) => {
+        self.refresh_stand_ins(target, stand_in.draw);
+        self.damage_record(target, stand_in.draw, stand_in.record);
+      }
+      None => self.note_target_content(target),
+    }
     Ok(())
   }
 
@@ -799,7 +987,9 @@ impl Context {
       validate_params(&entry.uniforms, params)?;
     }
     self.send(RasterCmd::UpdateDrawParams { target, draw, params: params.to_vec() });
-    self.note_target_content(target);
+    if !self.damage_stand_in(target, draw) {
+      self.note_target_content(target);
+    }
     Ok(())
   }
 
@@ -990,7 +1180,9 @@ impl Context {
     }
     drop(sources);
     self.send(RasterCmd::UpdateDrawTextures { target, draw, textures: textures.to_vec() });
-    self.note_target_content(target);
+    if !self.damage_stand_in(target, draw) {
+      self.note_target_content(target);
+    }
     Ok(())
   }
 
@@ -1074,8 +1266,14 @@ impl Context {
     if instance_swap {
       self.commit_order_swap(target, entry_key, next_ids);
     }
+    let stand_in = draw.and_then(|d| self.stand_ins.borrow().get(&(target, d)).copied());
     if swapped {
-      let ids = self.listed_ids(target, entry_key, next_ids);
+      // A stand-in names its own vertex-step buffers; what the raster
+      // thread binds at its instance-step indices is its host's, current.
+      let ids = match stand_in {
+        Some((host, _)) => self.stand_in_ids(target, host, next_ids),
+        None => self.listed_ids(target, entry_key, next_ids),
+      };
       self.send(RasterCmd::SetDrawBuffers { target, draw, ids });
       self.note_entry_buffers();
     }
@@ -1101,7 +1299,7 @@ impl Context {
           Some(draw) => self.send(RasterCmd::SetDrawRange { target, draw, range: sent }),
         }
       }
-      if swapped || !held {
+      if (swapped || !held) && !draw.is_some_and(|d| self.damage_stand_in(target, d)) {
         self.note_target_content(target);
       }
     }
@@ -1121,6 +1319,11 @@ impl Context {
     {
       self.rematerialize_retained_order(target, entry_key);
     }
+    // A host's records past its new count draw no stand-in; one back in
+    // range draws its stand-in again.
+    if let Some(draw) = draw {
+      self.refresh_stand_ins(target, draw);
+    }
     Ok(())
   }
 
@@ -1137,7 +1340,9 @@ impl Context {
     };
     let mut buffers = bounds.buffers;
     for (i, bound) in buffers.iter_mut().enumerate() {
-      if bound.stride > 0 {
+      // A stand-in's instance-step indices are its host's (unbound in its
+      // own ids): their bound stays the one taken at its add.
+      if bound.stride > 0 && ids.buffers[i] != 0 {
         bound.size = size_of(ids.buffers[i], "buffer")?;
       }
     }
@@ -1261,6 +1466,9 @@ impl Context {
   /// subsets they record genuinely differ.)
   pub(super) fn remove_target_records(&self, id: u64) {
     self.targets.borrow_mut().remove(&id);
+    // The stand-ins of the target's entries go with it: the registry is
+    // the content notes' fast-path test (empty: no stand-in to route).
+    self.stand_ins.borrow_mut().retain(|&(target, _), _| target != id);
     self.unregister_target_orders(id);
     self.note_entry_buffers();
     self.shader_sources.borrow_mut().remove(&id);

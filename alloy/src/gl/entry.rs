@@ -14,6 +14,7 @@ use super::slicing::SliceGauge;
 use super::storage::{DepthAttachment, Msaa};
 use super::{prev_buffer, prev_vertex_array};
 use crate::gpu::vocab::{AttrKind, BufferLayout, DrawRange, IndexFormat, ParamValue, PipelineDesc, TextureBinding};
+use crate::gpu::{stand_in_segments, StandInStep};
 
 /// The buffers one draw entry fetches through, resolved from registry ids to
 /// live Rc clones (the raster-side counterpart of `DrawSpec`'s id fields).
@@ -77,6 +78,13 @@ pub(super) struct DrawEntry {
   /// measured rate its renders are sliced by, and the pending bound fence
   /// of a one-slice render. Fresh with the entry, so a rebuilt entry probes.
   pub(super) gauge: SliceGauge,
+  /// Some(host) = a stand-in (`StandIn`): the entry draws only at a break
+  /// of entry `host`, never in its own place in the list.
+  pub(super) stand_in: Option<u64>,
+  /// On a host: where its stand-ins draw, as (position in its drawn
+  /// order, stand-in id), sorted (`stand_in_breaks`, sent by the UI side
+  /// at every change).
+  pub(super) breaks: Vec<(u32, u64)>,
 }
 
 /// A mesh target's ordered draw list, indexed by entry id. List order is
@@ -89,19 +97,28 @@ pub(super) struct DrawEntry {
 pub(super) struct DrawList {
   entries: Vec<DrawEntry>,
   index: HashMap<u64, usize>,
+  // How many of the entries are stand-ins: a list with none pays nothing
+  // for them on the reorder and buffer-swap paths.
+  stand_ins: usize,
 }
 
 impl DrawList {
   pub(super) fn new() -> Self {
-    DrawList { entries: Vec::new(), index: HashMap::new() }
+    DrawList { entries: Vec::new(), index: HashMap::new(), stand_ins: 0 }
   }
 
   /// A list over `entries` in their order (the fixed single-entry creates,
   /// and a rebuild's fresh entries).
   pub(super) fn from_entries(entries: Vec<DrawEntry>) -> Self {
-    let mut list = DrawList { entries, index: HashMap::new() };
+    let stand_ins = entries.iter().filter(|e| e.stand_in.is_some()).count();
+    let mut list = DrawList { entries, index: HashMap::new(), stand_ins };
     list.reindex_from(0);
     list
+  }
+
+  /// Whether any entry is a stand-in.
+  pub(super) fn has_stand_ins(&self) -> bool {
+    self.stand_ins > 0
   }
 
   pub(super) fn len(&self) -> usize {
@@ -110,11 +127,6 @@ impl DrawList {
 
   pub(super) fn iter(&self) -> std::slice::Iter<'_, DrawEntry> {
     self.entries.iter()
-  }
-
-  /// The entry ids in draw order.
-  pub(super) fn ids(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
-    self.entries.iter().map(|e| e.id)
   }
 
   /// The first entry: the one entry of the fixed single-draw kinds.
@@ -144,6 +156,7 @@ impl DrawList {
 
   /// Append `entry`: it draws last.
   pub(super) fn push(&mut self, entry: DrawEntry) {
+    self.stand_ins += usize::from(entry.stand_in.is_some());
     self.index.insert(entry.id, self.entries.len());
     self.entries.push(entry);
   }
@@ -151,6 +164,7 @@ impl DrawList {
   /// Insert `entry` at `pos` in draw order; the entries behind it move
   /// back one place.
   pub(super) fn insert(&mut self, pos: usize, entry: DrawEntry) {
+    self.stand_ins += usize::from(entry.stand_in.is_some());
     self.entries.insert(pos, entry);
     self.reindex_from(pos);
   }
@@ -160,16 +174,28 @@ impl DrawList {
   pub(super) fn remove(&mut self, id: u64) -> Option<DrawEntry> {
     let pos = self.index.remove(&id)?;
     let entry = self.entries.remove(pos);
+    self.stand_ins -= usize::from(entry.stand_in.is_some());
     self.reindex_from(pos);
     Some(entry)
   }
 
-  /// Reorder to `order`, a full permutation of the list's ids (the caller
-  /// validated it, see `validate_order`).
+  /// Reorder to `order`, a full permutation of the list's ids that are not
+  /// stand-ins (the caller validated it, see `validate_order`); the
+  /// stand-ins, which draw at their host's breaks and never in their own
+  /// place, go after the rest.
   pub(super) fn reorder(&mut self, order: &[u64]) {
     let rank: HashMap<u64, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-    self.entries.sort_by_key(|e| rank[&e.id]);
+    self.entries.sort_by_key(|e| rank.get(&e.id).copied().unwrap_or(usize::MAX));
     self.reindex_from(0);
+  }
+
+  /// The ids of the entries that draw in their own place (every entry but
+  /// the stand-ins), in draw order: what `set_draw_order` permutes. No
+  /// allocation and no filter on a list without stand-ins.
+  pub(super) fn ordered_ids(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
+    let skip = self.stand_ins > 0;
+    let count = self.entries.len() - self.stand_ins;
+    OrderedIds { entries: self.entries.iter(), skip, left: count }
   }
 
   /// The entries, in draw order, for a target's teardown.
@@ -183,6 +209,28 @@ impl DrawList {
     }
   }
 }
+
+// The ids `DrawList::ordered_ids` yields: every entry's, the stand-ins'
+// skipped when the list holds any.
+struct OrderedIds<'a> {
+  entries: std::slice::Iter<'a, DrawEntry>,
+  skip: bool,
+  left: usize,
+}
+
+impl Iterator for OrderedIds<'_> {
+  type Item = u64;
+  fn next(&mut self) -> Option<u64> {
+    let entry = self.entries.find(|e| !self.skip || e.stand_in.is_none())?;
+    self.left -= 1;
+    Some(entry.id)
+  }
+  fn size_hint(&self) -> (usize, Option<usize>) {
+    (self.left, Some(self.left))
+  }
+}
+
+impl ExactSizeIterator for OrderedIds<'_> {}
 
 /// The mesh half of a target: the ordered draw list sharing this target's
 /// color (and optional depth) storage, rendered as one pass - clear once,
@@ -234,39 +282,89 @@ impl MeshState {
   /// entry's program so a comparison-sampler uniform (sampler2DShadow) picks
   /// the comparison sampler per ENTRY - one shared depth binding serves a
   /// comparing receiver and a raw-reading one in the same pass.
+  ///
+  /// A host with stand-ins draws as the steps of `stand_in_segments`: its
+  /// own records in runs between the breaks, each at its first position by
+  /// attribute offset, and each stand-in at its break, its instance-step
+  /// attributes on the host's records there. A stand-in draws nowhere else.
+  /// A host without a break resolves as it always has, one draw.
   pub(super) fn resolved_draws(
     &self,
     resolve: &dyn Fn(&[TextureBinding], &ShaderProgram) -> Vec<PassInput>,
   ) -> Vec<ResolvedDraw<'_>> {
-    self
-      .entries
-      .iter()
-      .map(|e| {
-        let inputs = if self.shared_bindings.is_empty() {
-          resolve(&e.bindings, &e.pipeline.program)
-        } else {
-          let mut combined = e.bindings.clone();
-          for b in &self.shared_bindings {
-            if e.pipeline.program.is_active(&b.name) && !combined.iter().any(|c| c.name == b.name) {
-              combined.push(b.clone());
-            }
+    let mut draws = Vec::with_capacity(self.entries.len());
+    for e in self.entries.iter() {
+      if e.stand_in.is_some() {
+        continue;
+      }
+      if e.breaks.is_empty() {
+        draws.push(self.resolved_entry(e, resolve));
+        continue;
+      }
+      let instances = e.draw.instance_count.max(0) as u32;
+      let steps = stand_in_segments(instances, &e.breaks);
+      // The host's last run past its first record points its VAO back.
+      let last_run = steps.iter().rposition(|s| matches!(s, StandInStep::Host { first, .. } if *first > 0));
+      // The host's inputs resolve once, every run sharing them.
+      let host = self.resolved_entry(e, resolve);
+      for (k, step) in steps.into_iter().enumerate() {
+        match step {
+          StandInStep::Host { first, count } => {
+            let mut d = host.cloned();
+            d.range.instance_count = count as i32;
+            d.first_instance = first;
+            d.restore_instances = Some(k) == last_run;
+            draws.push(d);
           }
-          resolve(&combined, &e.pipeline.program)
-        };
-        ResolvedDraw {
-          program: &e.pipeline.program,
-          desc: &e.pipeline.desc,
-          vao: e.vao,
-          buffers: &e.buffers,
-          range: e.draw,
-          index: e.buffers.index.as_ref().map(|(_, _, fmt)| *fmt),
-          params: &e.params,
-          inputs,
-          gauge: &e.gauge,
-          label: e.label.as_deref().or(e.pipeline.label()),
+          StandInStep::StandIn { draw, at } => {
+            // A break naming a stand-in this thread does not hold (its add
+            // failed, already warned) draws nothing.
+            let Some(stand_in) = self.entries.get(draw).filter(|s| s.stand_in == Some(e.id)) else { continue };
+            let mut d = self.resolved_entry(stand_in, resolve);
+            d.range.instance_count = 1;
+            d.first_instance = at;
+            d.instance_buffers = Some(&e.buffers);
+            draws.push(d);
+          }
         }
-      })
-      .collect()
+      }
+    }
+    draws
+  }
+
+  // One entry resolved for a pass, at its own place (no instance offset).
+  fn resolved_entry<'a>(
+    &'a self,
+    e: &'a DrawEntry,
+    resolve: &dyn Fn(&[TextureBinding], &ShaderProgram) -> Vec<PassInput>,
+  ) -> ResolvedDraw<'a> {
+    let inputs = if self.shared_bindings.is_empty() {
+      resolve(&e.bindings, &e.pipeline.program)
+    } else {
+      let mut combined = e.bindings.clone();
+      for b in &self.shared_bindings {
+        if e.pipeline.program.is_active(&b.name) && !combined.iter().any(|c| c.name == b.name) {
+          combined.push(b.clone());
+        }
+      }
+      resolve(&combined, &e.pipeline.program)
+    };
+    ResolvedDraw {
+      program: &e.pipeline.program,
+      desc: &e.pipeline.desc,
+      vao: e.vao,
+      buffers: &e.buffers,
+      range: e.draw,
+      index: e.buffers.index.as_ref().map(|(_, _, fmt)| *fmt),
+      params: &e.params,
+      inputs,
+      gauge: &e.gauge,
+      label: e.label.as_deref().or(e.pipeline.label()),
+      first_instance: 0,
+      instance_buffers: None,
+      restore_instances: false,
+      pipeline: &e.pipeline,
+    }
   }
 }
 

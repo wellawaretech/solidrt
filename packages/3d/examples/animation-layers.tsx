@@ -15,7 +15,8 @@
 //     turns to the ball through the middle of each cycle
 import { pct, render } from "@solidrt/core"
 import { add, capsule, createBlendSpace, createGroup, createIk, createMesh, createMixer, createModel, DirectionalLight, HemisphereLight, PerspectiveCamera, Scene, setTransform, sphere, standard } from "@solidrt/3d"
-import type { ClipBlendSpace, Mixer, Model, ModelChannel, ModelClip, ModelData, ModelNode, SceneNode } from "@solidrt/3d"
+import type { Clip, ClipChannel } from "@solidrt/core"
+import type { ClipBlendSpace, Mixer, Model, ModelData, ModelNode, SceneNode } from "@solidrt/3d"
 
 const SIZE = 720
 /** Keys per second the clips are baked at. */
@@ -63,7 +64,7 @@ function zRotation(a: number): [number, number, number, number] {
 }
 
 /** A baked channel over `seconds`: `f(t)` per key. */
-function baked(node: number, path: ModelChannel["path"], seconds: number, f: (t: number) => ArrayLike<number>): ModelChannel {
+function baked(node: number, path: ClipChannel["path"], seconds: number, f: (t: number) => ArrayLike<number>): ClipChannel {
   let keys = Math.round(seconds * KEYS_PER_SECOND) + 1
   let elements = path === "rotation" ? 4 : 3
   let times = new Float32Array(keys)
@@ -104,7 +105,7 @@ function rigData(): ModelData {
 /** A gait cycle: legs swinging in opposition, the hips bobbing twice per
  * cycle, the arm counter-swinging; the plants marked where each leg
  * swings furthest back; the head's turn curve peaking mid-cycle. */
-function gait(i: Record<string, number>, name: string, seconds: number, swing: number, bob: number): ModelClip {
+function gait(i: Record<string, number>, name: string, seconds: number, swing: number, bob: number): Clip {
   let phase = (t: number) => (t / seconds) * 2 * Math.PI
   return {
     name,
@@ -127,8 +128,8 @@ function gait(i: Record<string, number>, name: string, seconds: number, swing: n
   }
 }
 
-function clips(i: Record<string, number>): ModelClip[] {
-  let crouch: ModelClip = {
+function clips(i: Record<string, number>): Clip[] {
+  let crouch: Clip = {
     name: "crouch",
     duration: CROUCH_SECONDS,
     channels: [
@@ -144,7 +145,7 @@ function clips(i: Record<string, number>): ModelClip[] {
   }
   // The aim keys the legs too: the layer's mask is what keeps them
   // walking.
-  let aim: ModelClip = {
+  let aim: Clip = {
     name: "aim",
     duration: AIM_SECONDS,
     channels: [
@@ -157,7 +158,7 @@ function clips(i: Record<string, number>): ModelClip[] {
     ],
   }
   // The flinch, authored from rest: the spine snaps back and recovers.
-  let flinch: ModelClip = {
+  let flinch: Clip = {
     name: "flinch",
     duration: FLINCH_SECONDS,
     channels: [

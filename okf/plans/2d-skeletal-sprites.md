@@ -175,7 +175,8 @@ bones.
 14. Chose to move the mixer's engine (play, stop, crossfade, layers,
     masks, sync groups, markers, curves) from `packages/3d/src/mixer.ts`
     to core, with the clip types, and to keep `createMixer` in 3d and add
-    `createMixer` in 2d as thin faces over it with one `Mixer` type;
+    `createMixer` in 2d as thin faces over it with one mixer type (core's
+    `ClipMixer`; 3d's `Mixer` extends it);
     rejected a second mixer in 2d (guardrail "Shared logic lives in
     core"). Root motion delivery and `bindCurve` to a mesh stay in 3d's
     face. The clip types have one name each, core's (`Clip`,
@@ -197,10 +198,10 @@ bones.
     tool contract of `@solidrt/core/convert`, which checks its input by
     content: a plain
     skeleton JSON of our own (documented, with a generated bend strip
-    between two bones) and DragonBones JSON (format and runtime are MIT).
-    The stage binds by path: `skeleton.tool.json` declares the default
-    `"sources": ["**/*.skeleton.json"]` for our format, and a
-    DragonBones export (a plain `.json`) takes a project rule.
+    between two bones); an export of another tool is refused
+    (DragonBones: "Decided during the wave"). The stage binds by path:
+    `skeleton.tool.json` declares the default
+    `"sources": ["**/*.skeleton.json"]`.
     Rejected glTF skins as a source, because the glTF parser lives in
     `@solidrt/3d` and a 2d tool must not need the 3d package. Spine
     exports: maintainer question 4.
@@ -266,10 +267,10 @@ bones.
     per-axis scale) needs no option: the palette rows are full matrices,
     and a plain sprite on such a bone draws by the pose record's skew.
 24. Chose that the skinned vertex stage is a node-layer stage: it reads
-    the six-float pose record and takes its axes from the pose source
+    the seven-float pose record and takes its axes from the pose source
     of 2d-group-axis-scale, so a skeleton under a sheared ancestor draws
     sheared; 12 active vertex attributes of the 16 GLES 3.0 guarantees
-    before a material's own, and `addSkeleton` throws past 16. Rejected
+    before a material's own; past 16 the layer refuses the material. Rejected
     a stage of its own with a rotation and two scales: it would draw a
     rectangle where the sprites beside it draw a parallelogram.
 25. Chose to test the stand-in's pixels in a GL test
@@ -459,16 +460,21 @@ allocation sized by an unchecked count.
 
 ```ts
 export type SkeletonData = { /* decoded, plain data; no GPU resources */
-  readonly pages: readonly string[]
-  readonly bones: readonly string[]
-  readonly slots: readonly string[]
-  readonly skins: readonly string[]
-  readonly clips: readonly Clip[]            // core's clip type
-  readonly bounds: [number, number, number, number]
+  pages: string[]
+  bones: SkeletonBone[]                      // { name, parent, x, y, rotation, scaleX, scaleY }
+  inverseBinds: Float32Array                 // a view onto the file
+  slots: SkeletonSlot[]                      // { name, bone, attachments, rest, tint, blend }
+  skins: SkeletonSkin[]                      // { name, parts: SkeletonPart[] }
+  vertices: Uint8Array                       // SKELETON_VERTEX_LAYOUT, a view onto the file
+  indices: Uint16Array
+  order: number[]
+  clips: Clip[]                              // core's clip type
+  bounds: [number, number, number, number]
 }
 export function decodeSkeleton(bytes: Uint8Array): SkeletonData
 export function encodeSkeleton(data: SkeletonData): Uint8Array
-export function loadSkeleton(path: string): Promise<SkeletonData>
+export type LoadSkeletonOptions = { maxBytes?: number }   // default MAX_SKELETON_FILE_BYTES
+export function loadSkeleton(path: string, opts?: LoadSkeletonOptions): Promise<SkeletonData>
 
 export type SkeletonOptions = GroupOptions & {
   /** A skin of the data; default its first. */
@@ -484,7 +490,7 @@ export type AddSkeletonOptions = SkeletonOptions & {
   pages: Atlas[]
   parent?: SpriteGroup | null
 }
-export type Skeleton = {
+export type SkeletonHandle = {
   readonly layer: SpriteLayer | null
   readonly data: SkeletonData
   /** The placement: setGroup, setTransition, setParent, destroy and the
@@ -494,11 +500,11 @@ export type Skeleton = {
   readonly bones: Readonly<Record<string, SpriteGroup>>
   readonly skin: string
 }
-export function addSkeleton(layer: SpriteLayer, data: SkeletonData, opts: AddSkeletonOptions): Skeleton
-export function setSkeleton(skeleton: Skeleton, opts: SkeletonOptions): void
-export function setSlot(skeleton: Skeleton, slot: string, opts: { attachment?: string | null; tint?: [number, number, number, number] }): void
-export function createMixer(skeleton: Skeleton, opts?: MixerOptions): Mixer
-// destroy(target) takes a Skeleton too.
+export function addSkeleton(layer: SpriteLayer, data: SkeletonData, opts: AddSkeletonOptions): SkeletonHandle
+export function setSkeleton(skeleton: SkeletonHandle, opts: SkeletonOptions): void
+export function setSlot(skeleton: SkeletonHandle, slot: string, opts: { attachment?: string | null; tint?: [number, number, number, number] }): void
+export function createMixer(skeleton: SkeletonHandle, opts?: ClipMixerOptions): ClipMixer  // core's types
+// destroy(target) takes a SkeletonHandle too.
 ```
 
 `<Skeleton data pages skin tint renderOrder x y rotation scale visible
@@ -535,15 +541,15 @@ ref .../>` is the component face, with the pointer props of `<Group>`.
 
 The skinned vertex stage is a node-layer stage: it prepends
 `spritePoseSource(true)` of [2d-group-axis-scale](2d-group-axis-scale.md)
-and reads the host's records (the six-float pose record `iPos`, `iRot`,
-`iScale`, `iSkew`; of the 20-float sprite record `iTint` and
+and reads the host's records (the seven-float pose record `iPos`, `iRot`,
+`iScale`, `iSkewSide`; of the 20-float sprite record `iTint` and
 `iScreenPx`; the material's forwarded attributes) and its own vertex.
 It does not read `iBox`: the origin's place in the bound is in the
 vertices. Its active attributes are 6 of the host's and 6 of its own
 (`aPos`, `aUv`, `aFrame`, `aJoints`, `aWeights`, `aPart`): 12 of the 16
-GLES 3.0 guarantees, before a material's own instance attributes, and
-`addSkeleton` throws with the count when a material's attributes pass
-16. It leaves early at `SPRITE_NOWHERE` for a zero size (a
+GLES 3.0 guarantees, before a material's own instance attributes; the
+layer's own sprite stage reads no fewer, so a material past 16 is
+refused when the layer is made (Decided during the wave). It leaves early at `SPRITE_NOWHERE` for a zero size (a
 hidden skeleton on a layer that does not cull) and for a part whose
 visibility is under `PART_VISIBLE_MIN` (0.5). Else: the blend of the
 bone rows gives the position in the group's frame; divided by
@@ -591,14 +597,15 @@ group's node.
 of 2d's own). `skeleton.tool.json` is `{ "convert": 1, "writes":
 "sol2s", "sources": ["**/*.skeleton.json"] }`.
 
-It checks the source by content: our JSON (a `format` field),
-DragonBones JSON (an `armature` list), a Spine export when question 4
-allows; anything else is an error that names the three. It reads the
-atlas map the source names, by decision 22: a `FrameTable` file (the
-entries with flat `anchorX`, `anchorY` and `trim`), or a packer map
-through `atlas-map-read.ts` and the mapping functions. A rotated or
-trimmed atlas region is resolved here, into the vertices, at no runtime
-cost.
+It checks the source by content: our JSON (a `format` field), a Spine
+export when question 4 allows; anything else, a DragonBones export
+included, is an error that says the tool reads our format (see "Decided
+during the wave"). It reads the atlas map the source names, by decision
+22: a `FrameTable` file (the entries with flat `anchorX`, `anchorY` and
+`trim`, each checked), or a packer map through `atlas-map-read.ts` and
+the mapping functions. A trimmed atlas region is resolved here, into the
+vertices, at no runtime cost; a rotated region is refused by the map
+readers, as `2d/atlas` refuses it (Findings).
 
 In the `--convert` form its options are `rate`, `spreadPivots`,
 `maxBytes` (the source, `MAX_SKELETON_BYTES`) and `maxMapBytes` (each
@@ -676,7 +683,7 @@ and the clip types in `packages/3d/src/model-types.ts`
 ([3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md)).
 
 - [2d-group-axis-scale](2d-group-axis-scale.md): owns the scale form of
-  groups, the six-float pose record, `iSkew` and `spritePoseSource`. A
+  groups, the seven-float pose record, `iSkewSide` and `spritePoseSource`. A
   skeleton and its bones are groups, so they take that form; a mirrored
   group mirrors a skeleton with no code here. This lane rebases onto
   the sprites lane after that item and adds a mirror case and a shear
@@ -720,9 +727,9 @@ and the clip types in `packages/3d/src/model-types.ts`
 - 2d, `bun run sol test` on `packages/2d/tests/`:
   - `skeleton-file.test.ts` (flux binary): a round trip, and each
     malformed header and each limit ends in its error.
-  - `skeleton-source.test.ts` (flux binary): our format and a
-    DragonBones fixture convert to the expected bones, parts, weights
-    and keys; each rejected feature gives its error; the bend strip's
+  - `skeleton-source.test.ts` (flux binary): our format converts to
+    the expected bones, parts, weights and keys, and a DragonBones
+    export is refused (Decided during the wave); each rejected feature gives its error; the bend strip's
     weights; a rotated and a trimmed region; a source with shear ends
     in its error.
   - `skeleton-tool.test.ts` (flux, through `flux:subprocess`, the shape
@@ -783,9 +790,9 @@ check if it is free.
 
 ## Done looks like
 
-- A `.sol2s` baked by `sol tool 2d/skeleton` from our format and from a
-  DragonBones export draws in a sprite layer through `addSkeleton` and
-  `<Skeleton>`.
+- A `.sol2s` baked by `sol tool 2d/skeleton` from our format draws in a
+  sprite layer through `addSkeleton` and `<Skeleton>` (DragonBones:
+  Decided during the wave).
 - Bones are posed by a clip and by `setGroup` on a bone, and both show
   in the same frame. A clip plays with no frame subscription and `jsMs`
   near zero.
@@ -793,8 +800,10 @@ check if it is free.
   slot order, `"y"` and `"renderOrder"`, in every view.
 - A limb made with a `bend` part deforms smoothly between two bones with
   no per-frame JS.
-- `createMixer` in 2d and 3d return one `Mixer` type from one engine in
-  core, and a clip has one type name; the 3d mixer tests pass.
+- `createMixer` in 2d returns core's `ClipMixer` and in 3d its `Mixer`,
+  which extends `ClipMixer` with root motion and the curve routes, both
+  from one engine in core, and a clip has one type name; the 3d mixer
+  tests pass.
 - A skeleton whose source names a packer map bakes from the map itself,
   and the map keeps shipping as the table `2d/atlas` makes of it.
 - The runtime entry of `@solidrt/2d` holds no reader of an outside
@@ -821,12 +830,85 @@ check if it is free.
 6. 2d: slot state, `setSlot`, skins, draw-order markers, `createMixer`;
    their tests.
 7. 2d: `atlas-map-read.ts` with `2d/atlas` over it and
-   `dragonBonesFrames`; `skeleton-source.ts` and the tool for our
-   format, the bend part, then DragonBones; `skeleton.tool.json`; the
-   reader for Spine exports if question 4 says so.
+   `dragonBonesFrames` (the texture atlas map form); `skeleton-source.ts`
+   and the tool for our format and the bend part; `skeleton.tool.json`;
+   the reader for Spine exports if question 4 says so.
 8. 2d: `<Skeleton>`, the example, `agents/skeletons.md`, AGENTS.md, the
    docs pages.
 9. The device run and its record; entries in gpu-driver-faults.md for
    what it finds.
 10. The backlog item for the `d` transition; this item to `okf/done/`,
     the index regenerated.
+
+## Decided during the wave
+
+- DragonBones is out of the bake tool, which reads our format only (fix
+  round 1, M4). The reader placed a weighted mesh's vertices as if they
+  were in the armature frame and bound them to the setup pose; the
+  DragonBones runtime (`ObjectDataParser._parseGeometry`, MIT) places
+  them through the mesh's `slotPose` and binds each influence through
+  its `bonePose`. The public sample exports of the DragonBones project
+  (DragonBonesJS demos: `mecha_1002_101d_show`, `mecha_1406`,
+  `mecha_1502b`, `mecha_2903`, Egret `Dragon`, Hilo `dragon_boy`,
+  `animation_base_test`, Cocos `test` and `you_xin/body`) hold one export
+  with weighted meshes (`you_xin/body`), and its `bonePose` differs from
+  the setup pose by 14 to 27 px per bone; it also has
+  `inheritRotation: false` bones and IK constraints, which the runtime
+  does not hold. So no real export the runtime takes verifies the
+  weighted path, and the reader goes; the coordinator moves DragonBones
+  to the horizon. The DragonBones texture atlas map stays a map form of
+  `2d/atlas` and of this tool's map reader.
+- Decision 6's "3 texels per bone row" is superseded: the skinned stage
+  reads core's shared 4-texel bone row (`SKIN_DECLS`, decision 15), one
+  read for 2d and 3d. The device run reads the vertex cost of 16 fetches
+  against 12; a planar variant goes in core's shaders.ts only if the
+  number asks.
+- `uPages` (the layer's atlas index and one over the page's size, per
+  page) replaces `uPageAtlas`. The sizes are captured once, at
+  `addSkeleton`, from the `pages` atlases.
+- A write to a stand-in (its params, its range, its own buffers, a
+  texture it samples) damages what a write to its host record damages:
+  the record's box in each list that draws it, nothing in a list that
+  culls it, the full target only for a host drawn without a list. A pose
+  outside the skeleton's `bounds` leaves stale pixels outside that box
+  (agents/skeletons.md).
+- A stand-in host refuses a vertex stage that reads `gl_InstanceID` and
+  an index stream (an indexed or packed instance order): a run restarts
+  the instance id at 0, and a stand-in has no place in an index order.
+- `destroy` runs a group's owner teardown before its children, so every
+  path that ends a skeleton's group (the skeleton, its group, an
+  ancestor, the layer; snapped or not; with an exit declared) frees it
+  once. With an exit on the group, the parts vanish at once, as a plain
+  group's sprites that declare no exit of their own do.
+- The names: core's mixer types are `ClipMixer`, `ClipMixerOptions`,
+  `ClipPlayOptions`, `ClipLayerOptions`, `ClipMaskSpec`, `ClipMaskEntry`,
+  `ClipBlendKind`, `ClipMarkerEvent` and `ClipAdditiveReferenceSpec`;
+  3d's `Mixer`, `MixerOptions` and `MixerPlayOptions` are core's with
+  root motion and the curve routes; 2d's `createMixer` returns
+  `ClipMixer`. `SKINNED_SPRITE_ATTRIBUTES` is derived from
+  `SPRITE_ATTRIBUTES`, `MAX_SKELETON_PAGES` sizes `uPages`,
+  `Material.skinnedPipeline` makes the skinned pipeline, and
+  `DEFAULT_KEY_RATE` is the bake's resample rate.
+- addSkeleton has no attribute budget check of its own: the layer's own
+  sprite pipeline reads no fewer attributes than the skinned stage, so a
+  material the layer takes fits the stage, and one past 16 is refused
+  when the layer is made (`createRenderPipeline`'s device limit). A
+  stage that read more than its layer would meet that same refusal when
+  `addSkeleton` makes its pipeline; a second check would only repeat it.
+
+## Findings
+
+- The packer map readers refuse a rotated region (`texturePackerFrames`,
+  `starlingFrames` and now `dragonBonesFrames` in
+  `packages/2d/src/atlas-map.ts`: "is rotated. Export the sheet without
+  rotation"), and a frame table has no rotation field. So no rotated
+  region reaches the skeleton bake: the bake resolves trims into the
+  vertices, and a rotated region ends in the map reader's error, which
+  the tool test pins.
+- A frame table (FrameEntry) holds no page size, and the tool reads no
+  page image, so the bake cannot write normalized UVs: the vertices hold
+  page pixels and the skinned stage scales them by the page's size
+  (`uPages`, from the Atlas at addSkeleton).
+- bun records a workspace package's `peerDependencies` (and
+  `optionalPeers`) in `bun.lock`'s workspaces block, so an optional peer
+  of `@solidrt/2d` changes the lock file.

@@ -56,7 +56,8 @@ import { attributeAccess, layoutKey, layoutStride, packIndices, packMorphTargets
 import type { AttributeAccess, MorphTarget, MorphTargets, VertexLayout } from "./geometry.ts"
 import type { Geometry } from "./geometry.ts"
 import type { Topology, VertexAttribute, VertexFormat } from "@solidrt/core/gpu"
-import type { ModelChannel, ModelClip, ModelCurve, ModelData, ModelExtras, ModelImage, ModelMarker, ModelMaterial, ModelNode, ModelPart, ModelSkin } from "./model-types.ts"
+import type { Clip, ClipChannel, ClipCurve, ClipMarker } from "@solidrt/core"
+import type { ModelData, ModelExtras, ModelImage, ModelMaterial, ModelNode, ModelPart, ModelSkin } from "./model-types.ts"
 
 /** Resolves a relative uri of a .gltf (its .bin buffers, image files) to
  * bytes. Not needed for .glb or data: uris. */
@@ -1006,10 +1007,10 @@ export function parseGltf(bytes: Uint8Array, resolve?: UriResolver): ModelData {
 
   // Animations, after the walk so channels can materialize their target
   // nodes (a channel may target a meshless node - a joint, a rig pivot).
-  const CHANNEL_PATHS: Record<string, ModelChannel["path"]> = { translation: "position", rotation: "rotation", scale: "scale", weights: "weights" }
-  let clips: ModelClip[] = (gltf.animations ?? []).map((anim: any, ai: number): ModelClip => {
+  const CHANNEL_PATHS: Record<string, ClipChannel["path"]> = { translation: "position", rotation: "rotation", scale: "scale", weights: "weights" }
+  let clips: Clip[] = (gltf.animations ?? []).map((anim: any, ai: number): Clip => {
     let clipName = anim.name ?? "clip" + ai
-    let channels: ModelChannel[] = []
+    let channels: ClipChannel[] = []
     let duration = 0
     for (let ch of anim.channels ?? []) {
       // Extension paths (KHR_animation_pointer) are outside the subset.
@@ -1026,7 +1027,7 @@ export function parseGltf(bytes: Uint8Array, resolve?: UriResolver): ModelData {
       let what = "animation " + clipName
       let input = accessorFloats(sampler.input, what + " input")
       let output = accessorFloats(sampler.output, what + " output")
-      let interpolation: ModelChannel["interpolation"] =
+      let interpolation: ClipChannel["interpolation"] =
         sampler.interpolation === "STEP" ? "step" : sampler.interpolation === "CUBICSPLINE" ? "cubic" : "linear"
       let perKey = interpolation === "cubic" ? 3 : 1
       if (path === "weights") {
@@ -1046,7 +1047,7 @@ export function parseGltf(bytes: Uint8Array, resolve?: UriResolver): ModelData {
       if (input.count > 0) duration = Math.max(duration, input.data[input.count - 1]!)
       channels.push({ node: materialize(pending), path, interpolation, times: input.data, values: output.data })
     }
-    let clip: ModelClip = { name: clipName, duration, channels }
+    let clip: Clip = { name: clipName, duration, channels }
     let markers = clipMarkers(anim.extras, clipName)
     if (markers !== undefined) clip.markers = markers
     let curves = clipCurves(anim.extras, clipName)
@@ -1072,12 +1073,12 @@ export function parseGltf(bytes: Uint8Array, resolve?: UriResolver): ModelData {
  * data. */
 /** An animation's `extras.markers`: `[{ time, name, duration?, data? }]`
  * (seconds), authored by an exporter or a script. */
-function clipMarkers(extras: any, clip: string): ModelMarker[] | undefined {
+function clipMarkers(extras: any, clip: string): ClipMarker[] | undefined {
   let list = extras?.markers
   if (!Array.isArray(list)) return undefined
-  return list.map((m: any, i: number): ModelMarker => {
+  return list.map((m: any, i: number): ClipMarker => {
     if (typeof m?.time !== "number" || typeof m?.name !== "string") throw new Error("parseGltf: animation " + clip + " extras.markers[" + i + "] needs a numeric time and a name")
-    let out: ModelMarker = { time: m.time, name: m.name }
+    let out: ClipMarker = { time: m.time, name: m.name }
     if (typeof m.duration === "number") out.duration = m.duration
     if (m.data !== undefined) out.data = m.data
     return out
@@ -1086,13 +1087,13 @@ function clipMarkers(extras: any, clip: string): ModelMarker[] | undefined {
 
 /** An animation's `extras.curves`: `[{ name, times, values,
  * interpolation? }]` (seconds and one value per key, plain arrays). */
-function clipCurves(extras: any, clip: string): ModelCurve[] | undefined {
+function clipCurves(extras: any, clip: string): ClipCurve[] | undefined {
   let list = extras?.curves
   if (!Array.isArray(list)) return undefined
-  return list.map((c: any, i: number): ModelCurve => {
+  return list.map((c: any, i: number): ClipCurve => {
     let where = "parseGltf: animation " + clip + " extras.curves[" + i + "]"
     if (typeof c?.name !== "string" || !Array.isArray(c.times) || !Array.isArray(c.values)) throw new Error(where + " needs a name, times and values")
-    let interpolation: ModelChannel["interpolation"] = c.interpolation === "step" ? "step" : c.interpolation === "cubic" ? "cubic" : "linear"
+    let interpolation: ClipChannel["interpolation"] = c.interpolation === "step" ? "step" : c.interpolation === "cubic" ? "cubic" : "linear"
     let perKey = interpolation === "cubic" ? 3 : 1
     if (c.values.length !== c.times.length * perKey) throw new Error(where + " has " + c.values.length + " values for " + c.times.length + " keys")
     return { name: c.name, interpolation, times: Float32Array.from(c.times), values: Float32Array.from(c.values) }

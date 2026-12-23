@@ -29,6 +29,10 @@ its own traps; read the one that matches the work before starting it:
 - agents/tiles.md - The baked tile layer (tiles.ts): chunks, residency,
   cells, views, wrap-around worlds, bulk writes and tinting. Read before
   building a tile map.
+- agents/skeletons.md - Skeletal sprites: bones as groups, slots, skins,
+  clips through core's mixer, the bake from our format,
+  and the one place a skeleton takes in its layer's order. Read before
+  drawing a character whose parts bend with its bones.
 
 Contents:
 

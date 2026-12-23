@@ -700,11 +700,59 @@ impl RasterState {
       entry.textures,
       entry.label,
       before,
+      entry.stand_in.map(|s| s.draw),
     )?;
     if !shader.manual() {
       self.dirty.insert(target);
     }
     Ok(())
+  }
+
+  /// `entry_write` for a write to one entry: a stand-in's write marks
+  /// nothing (its dirt arrives as `RasterCmd::DamageTarget`), any other
+  /// entry's marks the target dirty in full.
+  pub(super) fn draw_write(
+    &mut self,
+    target: u64,
+    draw: u64,
+    what: &str,
+    write: impl FnOnce(&glow::Context, &mut ShaderTexture) -> Result<(), String>,
+  ) {
+    if self.shaders.get(&target).is_some_and(|s| s.is_stand_in(draw)) {
+      self.stand_in_write(target, what, write);
+    } else {
+      self.entry_write(target, what, write);
+    }
+  }
+
+  /// A write to a shader target that marks nothing dirty: its dirt is
+  /// declared beside it (`damage_target`).
+  pub(super) fn stand_in_write(
+    &mut self,
+    target: u64,
+    what: &str,
+    write: impl FnOnce(&glow::Context, &mut ShaderTexture) -> Result<(), String>,
+  ) {
+    let result = self
+      .shaders
+      .get_mut(&target)
+      .ok_or_else(|| format!("shader texture {target} not found"))
+      .and_then(|shader| write(&self.gl, shader));
+    if let Err(e) = result {
+      log::warn!("[alloy] {what} failed: {e}");
+    }
+  }
+
+  /// Mark `target` dirty by `dirt` (a manual target only folds).
+  pub(super) fn damage_target(&mut self, target: u64, dirt: TargetDirt) {
+    if self.shaders.get(&target).is_none_or(|s| s.manual()) {
+      return;
+    }
+    match dirt {
+      TargetDirt::Full => self.dirty.insert(target),
+      TargetDirt::Rects(rects) if rects.is_empty() => {}
+      TargetDirt::Rects(rects) => self.dirty.damage(target, &rects),
+    }
   }
 
   /// Apply a write to a shader target's record and mark it dirty (a manual

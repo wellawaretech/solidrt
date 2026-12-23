@@ -1,0 +1,31 @@
+{
+  "format": "solidrt-skeleton",
+  "version": 1,
+  "atlas": "packages/2d/examples/skeleton-rig.frames.json",
+  "bones": [
+    {"name": "root"},
+    {"name": "hip", "parent": "root", "y": -14},
+    {"name": "shoulder", "parent": "hip", "x": 5, "y": -12},
+    {"name": "elbow", "parent": "shoulder", "y": 7}
+  ],
+  "slots": [
+    {"name": "leg", "bone": "hip", "parts": {"leg": {"frame": "leg", "y": 7}}},
+    {"name": "torso", "bone": "hip", "parts": {"torso": {"frame": "torso", "y": -8}}},
+    {"name": "arm", "bone": "shoulder", "parts": {"arm": {"frame": "limb", "bend": {"from": "shoulder", "to": "elbow", "segments": 6, "blend": 0.5}}}},
+    {"name": "head", "bone": "hip", "parts": {"head": {"frame": "head", "y": -21}}},
+    {"name": "hand", "bone": "elbow", "attachment": "open", "parts": {"open": {"frame": "hand", "y": 10}, "fist": {"frame": "hand", "y": 9, "scale": 0.7}}}
+  ],
+  "clips": {
+    "idle": {
+      "bones": {"hip": {"y": [[0, -14, [0.4, 0, 0.6, 1]], [0.5, -13, [0.4, 0, 0.6, 1]], [1, -14]]}}
+    },
+    "wave": {
+      "bones": {
+        "shoulder": {"rotation": [[0, 0, [0.4, 0, 0.6, 1]], [0.5, -2.2, [0.4, 0, 0.6, 1]], [1, 0]]},
+        "elbow": {"rotation": [[0, 0], [0.5, -0.8], [1, 0]]}
+      },
+      "slots": {"hand": {"attachment": [[0, "open"], [0.4, "fist"], [0.7, "open"]]}},
+      "markers": [{"time": 0.5, "name": "top"}]
+    }
+  }
+}

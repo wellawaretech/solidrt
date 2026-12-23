@@ -108,6 +108,13 @@ reference to its sheet.
 Pixel art uses a "nearest" atlas and `oversampleStep={1}`. Then each
 texel of the sheet stays a square block at any display scale.
 
+A character can bend with its bones. Write it in the skeleton format of
+SolidRT. Put the file in `assets/`. The asset
+build converts it to a `.sol2s` skeleton. Show it with `<Skeleton>` in a
+`<SpriteLayer>`, and play its clips with `createMixer`. The GPU bends the
+parts. A playing clip uses no JavaScript in each frame. A skeleton has one
+place in the order of its layer, the same as a sprite.
+
 To use it, select it in the scaffolder, or use `bun add @solidrt/2d`. For an
 overview and the export surface, see [@solidrt/2d](/extensions/2d/).
 

@@ -1,5 +1,7 @@
 mod abort;
 mod availability;
+#[cfg(feature = "gui")]
+mod gpu_stand_in;
 mod intrinsics;
 mod js_error;
 mod js_source;

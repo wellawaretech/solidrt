@@ -1639,6 +1639,38 @@ declare module "flux:gpu" {
        * {@link InstanceCells}). */
       cells?: InstanceCells
       before?: DrawId
+      /** Make the entry a STAND-IN: it draws in place of record `record`
+       * of entry `draw` (its host, on the same target), at that record's
+       * place in the host's instance order (slot order, the
+       * `instanceOrder` key, a culled list), once, with the host's
+       * instance-step buffers bound at that record and one instance. The
+       * host skips its own vertices for that record; a record the host
+       * does not draw (culled, past its instance count) draws no
+       * stand-in. The pipeline declares the host pipeline's instance-step
+       * layouts at the same buffer indices with the same strides (leave
+       * those indices of `buffers` unbound: they read the host's records)
+       * and vertex-step layouts of its own. The entry keeps its own
+       * params, textures and range, set by the update verbs; a buffer
+       * update names its own vertex-step indices only (the instance-step
+       * ones stay the host's, followed when the host swaps them). It is
+       * not part of {@link setDrawOrder}'s permutation and takes no
+       * `before`. A write to it damages what a write to its host record
+       * damages: the record's box in each list that draws it, nothing in
+       * a list that culls it, the full target for a host drawn without a
+       * list. Removing it gives the record back to the host; removing the
+       * host removes its stand-ins. A host that is itself a stand-in, a
+       * record that already has one, a negative record and a layout
+       * mismatch throw, and so do a host whose vertex stage names
+       * `gl_InstanceID` (each run of the cut host restarts it at 0; told
+       * by the token in the stage's source outside comments, so a stage
+       * that names it only in dead code or in an unused helper of a
+       * prepended library is refused too) and a
+       * host drawn through an index stream (an indexed or packed instance
+       * order): neither takes a stand-in. The draw is cut by attribute
+       * offsets, never by a base instance or a first vertex: one more
+       * draw call per stand-in, two for one inside the host's drawn
+       * order. */
+      standIn?: { draw: DrawId; record: number }
       /** Debug name reported beside the entry in the resource inventory
        * (`/gpu`, `get_gpu_resources`), so a draw is found by what it draws
        * (a mesh's geometry label, a model part's name) rather than by

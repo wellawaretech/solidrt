@@ -24,9 +24,9 @@ use std::ops::Range;
 use std::time::Instant;
 
 use crate::gpu::{
-  check_direction, gather_list, BufferIds, CellBox, CellIndex, DrawList, DrawListFacts, DrawRange, DrawSpec,
-  InstanceOrder, ListChange, ListDamage, ListOrder, OrderKey, OrderScratch, OrderView, RecordExtent, TargetDirt,
-  CELL_BOX_FLOATS, MAX_BUFFERS,
+  check_direction, gather_list, project_box, stand_in_breaks, BoxDamage, BufferIds, CellBox, CellIndex, DrawList,
+  DrawListFacts, DrawRange, DrawSpec, InstanceOrder, ListChange, ListDamage, ListOrder, OrderKey, OrderScratch,
+  OrderView, RecordExtent, TargetDirt, CELL_BOX_FLOATS, MAX_BUFFERS,
 };
 use crate::raster::{ListWrite, RasterCmd};
 
@@ -241,6 +241,34 @@ impl ListEntry {
       target,
     }
     .dirt()
+  }
+
+  // The dirt a stand-in on record `record` leaves when it changes: the
+  // record's cull box through the list's view while the list draws it,
+  // nothing while it culls it, full where no box can be trusted (a list
+  // that does not cull, a view not fed yet, a box with no bound).
+  fn record_dirt(
+    &self,
+    mirrors: &HashMap<u64, Mirror>,
+    record: u32,
+    viewport: [f32; 2],
+    target: Option<[f32; 2]>,
+  ) -> TargetDirt {
+    let (Some(index), Some(view), Some(target)) = (self.cells.as_ref(), self.view.as_ref(), target) else {
+      return TargetDirt::Full;
+    };
+    match self.list.position_of(record) {
+      Some(at) if at < self.drawn() => {}
+      _ => return TargetDirt::Rects(Vec::new()),
+    }
+    let Some(mirror) = mirrors.get(&self.sources[self.box_slot]) else {
+      return TargetDirt::Full;
+    };
+    match project_box(view, &index.read(&mirror.boxes, record as usize), viewport, target) {
+      BoxDamage::Outside => TargetDirt::Rects(Vec::new()),
+      BoxDamage::Rect(r) => TargetDirt::Rects(vec![r]),
+      BoxDamage::Unbounded => TargetDirt::Full,
+    }
   }
 
   // Whether the list's own buffers hold fewer records than it lists.
@@ -771,6 +799,31 @@ impl Context {
     self.orders.borrow_mut().lists.get_mut(&(target, draw)).is_some_and(|list| list.hold_range(range))
   }
 
+  /// The dirt a change of a stand-in on record `record` of host (`target`,
+  /// `host`) leaves: its box in the host's culling draw list while the
+  /// list draws it, nothing while the list culls it, full on a host drawn
+  /// without a list or with one that does not cull.
+  pub(super) fn record_dirt(&self, target: u64, host: u64, record: u32) -> TargetDirt {
+    let size = self.target_viewport(target);
+    let orders = self.orders.borrow();
+    match orders.lists.get(&(target, host)) {
+      Some(list) => {
+        let viewport = list.viewport.or(size).unwrap_or([1.0, 1.0]);
+        list.record_dirt(&orders.mirrors, record, viewport, size)
+      }
+      None => TargetDirt::Full,
+    }
+  }
+
+  /// Host (`target`, `draw`)'s stand-in breaks over its draw list
+  /// (`stand_in_breaks` at the list's positions of `records`), or None
+  /// when the host draws no list.
+  pub(super) fn list_stand_in_breaks(&self, target: u64, draw: u64, records: &[(u32, u64)]) -> Option<Vec<(u32, u64)>> {
+    let orders = self.orders.borrow();
+    let list = orders.lists.get(&(target, draw))?;
+    Some(stand_in_breaks(records, Some(&list.list), list.drawn()))
+  }
+
   /// What entry (`target`, `draw`)'s draw list did, for the inventory.
   pub(super) fn list_facts(&self, target: u64, draw: u64) -> Option<DrawListFacts> {
     self.orders.borrow().lists.get(&(target, draw)).map(ListEntry::facts)
@@ -865,6 +918,8 @@ impl Context {
     for ((target, draw), dirt) in rebuilt {
       self.fit_list(target, draw);
       self.upload_list(target, draw, dirt);
+      // A rebuild moves list positions: a host's stand-ins follow.
+      self.refresh_stand_ins(target, draw);
     }
     for ((target, draw), span, dirt) in patched {
       self.patch_list(target, draw, span, dirt);

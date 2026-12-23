@@ -59,6 +59,10 @@ declare module "*.sol3m" {
   const bytes: Uint8Array
   export default bytes
 }
+declare module "*.sol2s" {
+  const bytes: Uint8Array
+  export default bytes
+}
 declare module "*.wasm" {
   const bytes: Uint8Array
   export default bytes

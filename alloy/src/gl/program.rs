@@ -785,6 +785,11 @@ pub struct RenderPipeline {
   /// Free-form debug name from the create (WebGPU's label), for the resource
   /// inventory. None on the fused path.
   label: Option<String>,
+  /// The attribute location of each attribute of each layout (None: the
+  /// program does not read it), looked up once at the first draw that
+  /// points the instance-step attributes by offset (a stand-in, a run of
+  /// its host, an instance slice), never by name per draw.
+  locations: std::cell::OnceCell<Vec<Vec<Option<u32>>>>,
 }
 
 impl RenderPipeline {
@@ -814,7 +819,21 @@ impl RenderPipeline {
     if let Some(message) = uncovered {
       return Err((program, message));
     }
-    Ok(RenderPipeline { program, program_id, desc, label: None })
+    Ok(RenderPipeline { program, program_id, desc, label: None, locations: std::cell::OnceCell::new() })
+  }
+
+  /// The attribute locations of the layouts (see `locations`).
+  pub(super) fn locations(&self, gl: &glow::Context) -> &[Vec<Option<u32>>] {
+    self.locations.get_or_init(|| {
+      self
+        .desc
+        .buffers
+        .iter()
+        .map(|layout| {
+          layout.attributes.iter().map(|a| unsafe { gl.get_attrib_location(self.program.program, &a.name) }).collect()
+        })
+        .collect()
+    })
   }
 
   /// Set the debug label (builder-style, right after construction).

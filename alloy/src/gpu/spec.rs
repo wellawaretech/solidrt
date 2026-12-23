@@ -108,6 +108,26 @@ pub struct DrawSpec {
   /// (a model part's name) rather than by matching counts. Free-form; the
   /// GPU never sees it.
   pub label: Option<String>,
+  /// Present = the entry is a stand-in (see `StandIn`): it draws in place
+  /// of one record of another entry of the same target.
+  pub stand_in: Option<StandIn>,
+}
+
+/// A stand-in entry's host: the entry draws in place of record `record`
+/// of entry `draw` on the same target, at that record's place in the
+/// host's instance order (slot order, key order, a culled list), once,
+/// with the host's instance-step buffers bound at that record and an
+/// instance count of 1. The host skips its own vertices for that record,
+/// and a record the host does not draw (culled, past its instance count)
+/// draws no stand-in. The stand-in's pipeline declares the host
+/// pipeline's instance-step layouts at the same buffer indices with the
+/// same strides; its own buffers hold the vertex-step ones. It is not
+/// part of `set_draw_order`'s permutation; removing it gives the record
+/// back to the host, and removing the host removes its stand-ins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StandIn {
+  pub draw: u64,
+  pub record: u32,
 }
 
 impl DrawSpec {

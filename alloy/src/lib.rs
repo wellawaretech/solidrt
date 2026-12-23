@@ -56,7 +56,7 @@ pub use gpu::{
   parse_blend, parse_cull, AttrFormat, BlendMode, BufferIds, BufferLayout, BufferUpdate, CellOptions, CellSize,
   CullMode, DepthState, DepthStorage, DrawBounds, DrawRange, DrawSpec, DrawUpdate, GpuLimits, IndexFormat,
   InstanceOrder, KeyColumn, KeyOptions, NodeShader, OrderCounters, OrderKey, OrderOptions, OrderView, PackedFormat,
-  PackedKey, ParamValue, PipelineDesc, PipelineSpec, RecordExtent, RunTable, Selection, ShaderStage, StepMode,
+  PackedKey, ParamValue, PipelineDesc, PipelineSpec, RecordExtent, RunTable, Selection, ShaderStage, StandIn, StepMode,
   TargetSpec, TextureBinding, Topology, UniformKind, UniformSlot, UniformTable, VertexAttr, WindowShader,
   CELL_BOX_FLOATS, COVERING_TRIANGLE_VERTICES, INDEX_NONE, MAX_BUFFERS, RUN_RAMP_SAMPLES,
 };

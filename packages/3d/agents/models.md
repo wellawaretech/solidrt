@@ -411,7 +411,7 @@ float texture, 4 texels wide, one row per joint, sampled in the vertex
 stage via texelFetch, so there is no joint cap) is composed by the
 spatial core at the frame's flush from the joint nodes themselves, in
 any write order, and identical skins (a body/legs split, LODs) share one
-computed-once texture. `sampleChannel` (pure, from the root) stays the
+computed-once texture. `sampleChannel` (pure, from `@solidrt/core`) stays the
 JS sampling core for checks and custom drivers;
 okf/done/animation-core.md records the design.
 
