@@ -631,6 +631,9 @@ pub fn gpu_record(
     // The damage debug switch: true while every changed target renders in
     // full (it outlives a reload).
     "forceFullRenders": atx.force_full_renders(),
+    // The stand-in entries alive over every target (0: the content
+    // notes take their fast path).
+    "standIns": atx.stand_in_count(),
   });
   if let (Some(ws), None) = (&res.window_shader, label) {
     data["windowShader"] = serde_json::json!({

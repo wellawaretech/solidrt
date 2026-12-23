@@ -368,36 +368,46 @@ impl RasterState {
 
   /// Drain retired timer queries into the cumulative GPU-side counters
   /// (see gpu::PassTimer). A target destroyed before its result retired is
-  /// simply not credited; the total still is.
+  /// simply not credited; the total still is. A frame's figure is its one
+  /// span (`FrameFold`); a frame with a span dropped reports none.
   pub(super) fn harvest_pass_timings(&mut self) {
-    for exec in self.pass_timer.poll(&self.gl) {
-      match exec.what {
-        Timed::Pass { target } => {
-          self.stats.pass_exec_micros.fetch_add(exec.micros, Ordering::Relaxed);
+    let harvest = self.pass_timer.poll(&self.gl);
+    // With the frame timestamps armed the frame's GPU time comes from
+    // them: no frame span is issued, and the fold has no frame to close.
+    let armed = self.frame_timestamps.armed();
+    self.frame_fold.harvest_begins(armed, harvest.disjoint);
+    for exec in harvest.spans {
+      match (exec.what, exec.micros) {
+        (Timed::Pass { target }, Some(micros)) => {
+          self.stats.pass_exec_micros.fetch_add(micros, Ordering::Relaxed);
           if let Some(shader) = self.shaders.get(&target) {
-            shader.record_exec(exec.micros);
+            shader.record_exec(micros);
           } else if target == 0 {
             // Node shader passes time under the id no target holds.
-            self.node_shader_exec_micros += exec.micros;
+            self.node_shader_exec_micros += micros;
           }
           // Passes retire in issue order ahead of the window draw they
           // precede (one GL queue), so what has accumulated when a frame's
-          // query retires is that frame's pass work: a 3d scene renders as
-          // a pass and is most of such a frame's GPU time. With the frame
-          // timestamps armed the frame's span already covers its passes, and
-          // no frame query will come to drain the accumulator.
-          if !self.frame_timestamps.armed() {
-            self.pending_pass_micros += exec.micros;
+          // span retires is that frame's pass work: a 3d scene
+          // renders as a pass and is most of such a frame's GPU time.
+          if !armed {
+            self.frame_fold.pass(micros);
           }
         }
-        // A frame query issued before the timestamps armed (the first frame
+        (Timed::Pass { .. }, None) if !armed => self.frame_fold.spoil(),
+        (Timed::Pass { .. }, None) => {}
+        // A frame span issued before the timestamps armed (the first frame
         // after a bind) retires into nothing: its reading is the one the
         // timestamps replace.
-        Timed::Frame if self.frame_timestamps.armed() => {}
-        Timed::Frame => {
-          self.stats.frame_exec_micros.fetch_add(exec.micros, Ordering::Relaxed);
-          self.last_frame_gpu_micros = Some(self.pending_pass_micros + exec.micros);
-          self.pending_pass_micros = 0;
+        (Timed::Frame, _) if armed => {}
+        (Timed::Frame, micros) => {
+          if micros.is_none() {
+            self.frame_fold.spoil();
+          }
+          if let Some(frame) = self.frame_fold.frame(micros.unwrap_or(0)) {
+            self.stats.frame_exec_micros.fetch_add(frame.frame_micros, Ordering::Relaxed);
+            self.last_frame_gpu_micros = Some(frame.with_passes_micros);
+          }
         }
       }
     }

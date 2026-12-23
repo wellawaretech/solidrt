@@ -30,6 +30,7 @@ These files have a conversion by default:
 | `.ply`, `.splat`, `.spz` | `3d/splat` | a `.sol3s` splat cloud |
 | `.hdr` | `3d/environment` | a `.sol3e` environment |
 | `.glsl`, `.vert`, `.frag` | `cli/strip-glsl` | the shader without comments (in a production build only) |
+| `.skeleton.json` | `2d/skeleton` | a `.sol2s` skeleton |
 
 A `.gltf` file can refer to a `.bin` file and to image files. These files
 are in the converted model. They do not ship as separate files.
@@ -74,11 +75,23 @@ These tools have no default. Write a rule to use them:
 
 | Tool | Files | The app gets |
 |---|---|---|
-| `2d/atlas` | a sprite sheet map from TexturePacker (JSON) or Starling (XML) | the frame table of the sheet, at the path of the map |
+| `2d/atlas` | a sprite sheet map from TexturePacker (JSON), DragonBones (JSON) or Starling (XML) | the frame table of the sheet, at the path of the map |
 
 The `2d/atlas` tool reads an XML map with the XML parser of bun. For an
 XML map, use bun 1.4 or a later version. A JSON map has no minimum
 version.
+
+A skeleton source names its sprite sheet map. The `2d/skeleton` tool
+reads that map itself. The map ships as before: write a `2d/atlas` rule
+for it to give the app its frame table. When the map changes, the tool
+converts the skeleton again. Load the skeleton with `loadSkeleton`:
+
+```tsx
+import { addSkeleton, createMixer, loadSkeleton } from "@solidrt/2d"
+
+let hero = addSkeleton(layer, await loadSkeleton("assets/hero.skeleton.json"), { pages: [atlas] })
+createMixer(hero).play("walk")
+```
 
 Read the frame table as JSON, and give it to `namedFrames`:
 
@@ -114,6 +127,7 @@ important:
 | `3d/splat` | `sh` (0, 1, 2 or 3: the bands of spherical harmonics), `shEncoding` (`"pq"` or `"u8"`), `keepOrientation`, `antialiased`, `maxBytes`, `maxInflatedBytes` (the maximum size of a `.spz` file after decompression) |
 | `3d/environment` | `size` (the edge of a cube face: 16, 32, 64, 128, 256, 512 or 1024), `maxBytes`, `maxPixels` (the maximum number of pixels of the panorama) |
 | `2d/atlas` | `spreadPivots` (true or false: copy the pivot of the first frame of a numbered sequence to the other frames), `maxBytes` |
+| `2d/skeleton` | `rate` (the keys per second of a curved animation after the conversion; default 30), `spreadPivots` (as for `2d/atlas`), `maxBytes`, `maxMapBytes` (the maximum size of the map) |
 | `cli/strip-glsl` | `maxBytes` |
 
 These are the default limits:
@@ -124,6 +138,7 @@ These are the default limits:
 | `3d/splat` | 3 GiB | `maxInflatedBytes`: 1 GiB |
 | `3d/environment` | 1 GiB | `maxPixels`: 134217728 (a panorama of 16384 x 8192 pixels) |
 | `2d/atlas` | 16 MiB | |
+| `2d/skeleton` | 16 MiB | `maxMapBytes`: 16 MiB |
 | `cli/strip-glsl` | 16 MiB | |
 
 For example:
@@ -131,6 +146,18 @@ For example:
 ```json
 { "match": "assets/sky.hdr", "tool": "3d/environment", "options": { "size": 256 } }
 ```
+
+The functions that load a converted file in the app also have the
+option `maxBytes`. It is the maximum size of the file, in bytes. A
+larger file is an error, before the app reads it. These are the default
+limits:
+
+| Function | Default `maxBytes` |
+|---|---|
+| `loadModel` | `MAX_MODEL_FILE_BYTES`: 1 GiB |
+| `loadSplat` | `MAX_SPLAT_FILE_BYTES`: 1 GiB |
+| `loadEnvironment` | `MAX_ENVIRONMENT_FILE_BYTES`: 256 MiB |
+| `loadSkeleton` | `MAX_SKELETON_FILE_BYTES`: 64 MiB |
 
 ## Set the limits of a conversion loop
 

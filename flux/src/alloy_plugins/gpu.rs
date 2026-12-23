@@ -504,7 +504,39 @@ fn collect_entry_half(
   };
   let order = collect_instance_order(ctx, opts, api)?;
   let label = collect_label(opts)?;
-  Ok(alloy::DrawSpec { pipeline, buffers, index, draw, params, textures, order, label })
+  let stand_in = collect_stand_in(ctx, opts, api)?;
+  Ok(alloy::DrawSpec { pipeline, buffers, index, draw, params, textures, order, label, stand_in })
+}
+
+// An entry's `standIn: { draw, record }` (addDraw only): the host entry and
+// the record of it the entry draws in place of. The shape is checked here;
+// alloy checks the host and the layouts.
+pub(crate) fn collect_stand_in(
+  ctx: &Ctx<'_>,
+  opts: &Option<Object<'_>>,
+  api: &str,
+) -> rquickjs::Result<Option<alloy::StandIn>> {
+  let Some(o) = opts else { return Ok(None) };
+  let value: rquickjs::Value = o.get("standIn")?;
+  if value.is_undefined() || value.is_null() {
+    return Ok(None);
+  }
+  if api != "addDraw" {
+    return Err(throw_str(ctx, &format!("{api}: 'standIn' is an addDraw option")));
+  }
+  let Some(spec) = value.as_object() else {
+    return Err(throw_str(ctx, &format!("{api}: standIn must be {{ draw, record }}")));
+  };
+  let whole = |key: &str, min: f64| -> rquickjs::Result<u64> {
+    let v: rquickjs::Value = spec.get(key)?;
+    match v.as_number() {
+      Some(n) if n.fract() == 0.0 && n >= min && n <= u32::MAX as f64 => Ok(n as u64),
+      _ => Err(throw_str(ctx, &format!("{api}: standIn.{key} must be an integer >= {min}"))),
+    }
+  };
+  let draw = whole("draw", 0.0)?;
+  let record = whole("record", 0.0)? as u32;
+  Ok(Some(alloy::StandIn { draw, record }))
 }
 
 // An entry's order options: `instanceOrder`, the key - a field key

@@ -59,6 +59,7 @@ fn main() {
       std::process::exit(1);
     });
     runtime.block_on(run());
+    flux::end_runtime(runtime, flux::RUNTIME_END_WAIT);
   })
   .unwrap_or_else(|e| {
     eprintln!("flux: failed to start the engine thread: {e}");
@@ -70,7 +71,7 @@ fn main() {
 }
 
 async fn run() {
-  forge::process::return_large_allocations();
+  ore::heap::return_large_allocations();
   // The first argument is the script path ("-" or absent: stdin); everything
   // after it is the program's argument vector, forwarded to JS through
   // flux:process (which exposes app arguments only, no executable/script).
@@ -81,7 +82,7 @@ async fn run() {
     ore::tty::restore();
     default_panic(info);
   }));
-  forge::process::report_crashes();
+  ore::crash::report_crashes();
 
   let mut args = std::env::args().skip(1).peekable();
   #[cfg(feature = "test")]

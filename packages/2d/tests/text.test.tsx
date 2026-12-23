@@ -155,6 +155,45 @@ test("a run's pose is its group's, and a run anchors, spaces and wraps as laid o
   expect(run.lines).toBe(2)
 })
 
+// Pixels a mirrored run may differ by from the mirror of the plain one:
+// a glyph edge within float rounding of a pixel center rasterizes either
+// way.
+const MIRROR_EDGE_PIXELS = 8
+
+test("a run under a mirroring group reads back as the mirror of the same run", async app => {
+  let { plain, mirrored } = await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "text-mirror" })
+    let views = [1, [-1, 1] as [number, number]].map((scale, i) => {
+      let layer = createSpriteLayer([font.atlas], { capacity: 32, label: `text-mirror-${i}` })
+      let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: `text-mirror-${i}` })
+      let parent = addGroup(layer, { x: SIZE / 2, y: SIZE / 2, scale })
+      addText(layer, { font, text: "Fb", parent, x: 0, y: 0, anchorX: "middle", anchorY: "middle" })
+      return view
+    })
+    return { plain: views[0]!, mirrored: views[1]!, texture: views[0]!.texture }
+  })
+  await app.settle()
+  await app.frame()
+  let a = readTexture(plain.texture).data
+  let b = readTexture(mirrored.texture).data
+  let inked = 0
+  let differ = 0
+  let symmetric = 0
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      let at = (y * SIZE + x) * 4 + 3
+      let mirror = (y * SIZE + (SIZE - 1 - x)) * 4 + 3
+      if (a[at]! > INK) inked++
+      if (Math.abs(a[at]! - b[mirror]!) > CHANNEL_SLACK) differ++
+      if (Math.abs(a[at]! - a[mirror]!) > CHANNEL_SLACK) symmetric++
+    }
+  }
+  expect(inked).toBeGreaterThan(0)
+  expect(differ).toBeLessThanOrEqual(MIRROR_EDGE_PIXELS)
+  // "Fb" is no mirror of itself, so the check has teeth.
+  expect(symmetric).toBeGreaterThan(inked / 4)
+})
+
 test("a paint-only setText re-writes the sprites without shaping", async app => {
   let { run, font } = await mounted(app, () => {
     let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "text-paint" })

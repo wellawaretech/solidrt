@@ -7,15 +7,18 @@
 // world-matrix path) and on the record layer (the JS walk) alike, with
 // `view.pick` passing its camera's zoom; the clamp pair is validated
 // against the stored bounds before any write; and a material's "add"
-// accumulates overlapping sprites where "alpha" composites them. GPU
-// state throughout, so this is an app test.
+// accumulates overlapping sprites where "alpha" composites them; a
+// custom stage that clamps by a floor of its own (a material uniform)
+// draws clamped on a node layer as on a record layer. GPU state
+// throughout, so this is an app test.
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
-import { readTexture } from "@solidrt/core/gpu"
+import { glsl, readTexture, SCREEN_SIZE_GLSL } from "@solidrt/core/gpu"
 import type { BlendMode, TextureId } from "@solidrt/core/gpu"
+import { SPRITE_VARYINGS, SPRITE_VERTEX_BODY, unlitFragment } from "../src/glsl.ts"
 import type { TileLayerHandle } from "../src/index.ts"
-import { addGroup, addSprite, createAtlas, createRecordLayer, createSpriteLayer, createTileLayer, destroy, fullFrame, getSprite, setSprite, unlit } from "../src/index.ts"
+import { addGroup, addSprite, createAtlas, createRecordLayer, createSpriteLayer, createTileLayer, destroy, fullFrame, getSprite, setSprite, shaderMaterial, unlit } from "../src/index.ts"
 
 const SIZE = 64
 // The atlas: one opaque white texel, tinted per sprite.
@@ -271,4 +274,74 @@ test("the clamp pair is validated against the stored bounds before any write, on
     expect(getSprite(s)!.minScreenPx).toBe(0)
     expect(getSprite(s)!.maxScreenPx).toBe(8)
   }
+})
+
+test("a bound past 32-bit floats is refused before the record moves, on both layers", async app => {
+  let { nodes, records } = await mounted(app, () => {
+    let atlas = createAtlas(ATLAS, { label: "clamp-f32-atlas" })
+    let nodes = createSpriteLayer([atlas], { capacity: 8, label: "clamp-f32" })
+    let records = createRecordLayer([atlas], { capacity: 8, label: "clamp-f32-records" })
+    let view = nodes.createView({ width: SIZE, height: SIZE, label: "clamp-f32" })
+    return { nodes, records, texture: view.texture }
+  })
+  for (let layer of [nodes, records]) {
+    let count = layer.count
+    expect(() => addSprite(layer, { minScreenPx: 1e39 })).toThrow("as a 32-bit float")
+    expect(layer.count).toBe(count)
+    let s = addSprite(layer, { x: 10, y: 10, w: 4, h: 4, minScreenPx: FLOOR })
+    expect(() => setSprite(s, { x: 20, minScreenPx: 1e39 })).toThrow("setSprite")
+    expect(() => setSprite(s, { maxScreenPx: 1e39 })).toThrow("setSprite")
+    expect(getSprite(s)!.x).toBe(10)
+    expect(getSprite(s)!.minScreenPx).toBe(FLOOR)
+    expect(getSprite(s)!.maxScreenPx).toBe(0)
+  }
+})
+
+// A custom stage that clamps by a floor of its own, the material's
+// uFloor, not by the sprite's minScreenPx: the stock placement under it.
+const OWN_FLOOR_STAGE = glsl`
+  in vec2 iPos;
+  in float iRot;
+  in vec2 iScale;
+  in vec4 iUv;
+  in vec4 iTint;
+  in float iAtlas;
+  in vec4 iOutline;
+  uniform float uFloor;
+  ${SPRITE_VARYINGS}
+  ${SCREEN_SIZE_GLSL}
+  void main() {
+    float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, vec2(uFloor, 0.0));
+    vec2 size = iScale * clampScale;
+    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+    vec2 corner = spritePlace(unit) * size;
+    vec2 center = iPos;
+    float rot = iRot;
+    ${SPRITE_VERTEX_BODY}
+  }
+`
+
+test("a custom stage with a floor of its own draws clamped on a node layer and on a record layer", async app => {
+  let material = shaderMaterial({ vertex: OWN_FLOOR_STAGE, fragment: unlitFragment(), params: { uFloor: FLOOR }, label: "own-floor" })
+  expect(material.clampSide).toBe(true)
+  expect(unlit().clampSide).toBe(undefined)
+  let { nodes, records } = await mounted(app, () => {
+    let atlas = createAtlas(ATLAS, { label: "own-floor-atlas" })
+    let nodes = createSpriteLayer([atlas], { capacity: 8, material, label: "own-floor" })
+    let records = createRecordLayer([atlas], { capacity: 8, material, label: "own-floor-records" })
+    let nodeView = nodes.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "own-floor" })
+    let recordView = records.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "own-floor-records" })
+    // No minScreenPx: the stage's own floor alone holds the sprite.
+    addSprite(nodes, { x: 32, y: 32, w: SPRITE, h: SPRITE })
+    addSprite(records, { x: 32, y: 32, w: SPRITE, h: SPRITE })
+    return { nodes: nodeView, records: recordView, texture: nodeView.texture }
+  })
+  await app.frame()
+  expect(paintedWidth(nodes.texture, 32)).toBe(FLOOR)
+  expect(paintedWidth(records.texture, 32)).toBe(FLOOR)
+  // Up close the floor lets go on both.
+  for (let view of [nodes, records]) view.setCamera({ zoom: 8, x: 32, y: 32, pivotX: 32, pivotY: 32 })
+  await app.frame()
+  expect(paintedWidth(nodes.texture, 32)).toBe(SPRITE * 8)
+  expect(paintedWidth(records.texture, 32)).toBe(SPRITE * 8)
 })

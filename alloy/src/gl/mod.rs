@@ -39,13 +39,12 @@ pub(crate) use pass::{
 };
 #[cfg(test)]
 pub(crate) use program::{
-  apply_header, first_directive_is_version, reads_instance_id, FLIP_Y_UNIFORM, HAS_VERSION_MESSAGE,
-  NEEDS_VERSION_MESSAGE, VERTEX_SRC,
+  apply_header, first_directive_is_version, FLIP_Y_UNIFORM, HAS_VERSION_MESSAGE, NEEDS_VERSION_MESSAGE, VERTEX_SRC,
 };
 pub(crate) use program::{
   begin_compile_stage, check_header, compile_stage, declared_uniform_names, delete_stage, finish_compile_stage,
-  release_pipeline, release_program, stage_ready, CompiledStage, PendingProgram, PendingStage, RenderPipeline,
-  ShaderProgram,
+  reads_instance_id, release_pipeline, release_program, stage_ready, CompiledStage, PendingProgram, PendingStage,
+  RenderPipeline, ShaderProgram,
 };
 pub(crate) use readback::{
   begin_read_texture, finish_read, flip_rows, pack_readback_works, read_ready, read_texture_pixels, read_window_pixels,
@@ -69,7 +68,9 @@ pub(crate) use tap::TapReadback;
 pub use tap::TapRect;
 pub(crate) use target::{GroupDraw, RebuildRegistries, ShaderTexture};
 pub(crate) use texture::{warm_compare_sampler, GpuTexture, SamplerCache};
-pub(crate) use timing::{PassTimer, Timed};
+#[cfg(test)]
+pub(crate) use timing::{FrameExec, Span, SpanQueue};
+pub(crate) use timing::{FrameFold, PassTimer, Timed};
 
 use std::num::NonZeroU32;
 

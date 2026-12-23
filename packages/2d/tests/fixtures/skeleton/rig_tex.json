@@ -1,0 +1,11 @@
+{
+  "name": "rig",
+  "imagePath": "rig_tex.png",
+  "width": 16,
+  "height": 16,
+  "SubTexture": [
+    {"name":"torso","x":0,"y":0,"width":8,"height":8},
+    {"name":"hand","x":8,"y":0,"width":4,"height":4,"frameX":-1,"frameY":-1,"frameWidth":6,"frameHeight":6},
+    {"name":"limb","x":12,"y":0,"width":4,"height":16}
+  ]
+}

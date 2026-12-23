@@ -796,3 +796,155 @@ fn an_extent_reads_a_rotated_box_and_the_screen_floor_reach() {
   // Past the column's end, the empty box.
   assert!(CellBox::read(&boxes, 3).is_empty());
 }
+
+// Stand-ins (`StandIn`): where each draws in its host's order, and the
+// runs the host is cut into around them.
+
+mod stand_in {
+  use crate::gpu::{
+    check_stand_in_layouts, stand_in_breaks, stand_in_segments, BufferStride, CellBox, CellIndex, DrawList, ListOrder,
+    OrderKey, OrderScratch, OrderView, StandInStep, StepMode, MAX_BUFFERS,
+  };
+  use crate::spatial::Lattice;
+
+  // The target size a screen reach is measured in.
+  const VIEWPORT: [f32; 2] = [1000.0, 1000.0];
+  // A record: its sort key (float 0) and a marker (float 1).
+  const STRIDE: usize = 8;
+  // Stand-in entry ids, apart from any record index.
+  const A: u64 = 101;
+  const B: u64 = 102;
+  const C: u64 = 103;
+
+  fn records(keys: &[f32]) -> Vec<u8> {
+    keys.iter().enumerate().flat_map(|(slot, k)| [*k, slot as f32]).flat_map(|f| f.to_ne_bytes()).collect()
+  }
+
+  fn rect(cx: f32, cy: f32, size: f32) -> CellBox {
+    let h = size * 0.5;
+    CellBox { bounds: [cx - h, cy - h, 0.0, cx + h, cy + h, 0.0], px: 0.0 }
+  }
+
+  // The y-down orthographic view over a `w` x `h` world rectangle at the
+  // origin.
+  fn view(w: f32, h: f32) -> OrderView {
+    let mut m = [0.0f32; 16];
+    m[0] = 2.0 / w;
+    m[5] = -2.0 / h;
+    m[10] = -1.0;
+    m[12] = -1.0;
+    m[13] = 1.0;
+    m[15] = 1.0;
+    OrderView { clip: m }
+  }
+
+  #[test]
+  fn breaks_follow_slot_order_without_a_list() {
+    // No list: the position is the record, sorted, and a record past the
+    // drawn count draws no stand-in.
+    let breaks = stand_in_breaks(&[(5, A), (1, B), (9, C)], None, 8);
+    assert_eq!(breaks, vec![(1, B), (5, A)]);
+  }
+
+  #[test]
+  fn breaks_follow_a_field_key() {
+    // Keys 3, 1, 2, 0: drawn order 3, 1, 2, 0.
+    let recs = records(&[3.0, 1.0, 2.0, 0.0]);
+    let order = ListOrder { key: OrderKey::Field { offset: 0 }, descending: false, stride: STRIDE, records: &recs };
+    let mut list = DrawList::default();
+    list.build_all(4, Some(&order), &mut OrderScratch::default());
+    assert_eq!(list.list(), &[3, 1, 2, 0]);
+    let breaks = stand_in_breaks(&[(0, A), (2, B)], Some(&list), list.len());
+    assert_eq!(breaks, vec![(2, B), (3, A)]);
+    // The key moves record 0 to the front: its stand-in moves with it.
+    let moved = records(&[-1.0, 1.0, 2.0, 0.0]);
+    let order = ListOrder { key: OrderKey::Field { offset: 0 }, descending: false, stride: STRIDE, records: &moved };
+    list.build_all(4, Some(&order), &mut OrderScratch::default());
+    assert_eq!(stand_in_breaks(&[(0, A), (2, B)], Some(&list), list.len()), vec![(0, A), (3, B)]);
+  }
+
+  #[test]
+  fn a_culled_record_draws_no_stand_in() {
+    // Records 0 and 2 in a 100 x 100 view, record 1 far outside it.
+    let boxes: Vec<f32> = [rect(10.0, 10.0, 4.0), rect(5000.0, 5000.0, 4.0), rect(50.0, 50.0, 4.0)]
+      .iter()
+      .flat_map(|b| b.floats())
+      .collect();
+    let mut index = CellIndex::new(Lattice { origin: [0.0, 0.0, 0.0], cell: [100.0, 100.0, 0.0] });
+    index.update(&boxes, 0..3);
+    let mut list = DrawList::default();
+    list.build(&index, &boxes, Some(&view(100.0, 100.0)), VIEWPORT, None, &mut OrderScratch::default());
+    assert_eq!(list.list(), &[0, 2]);
+    // Record 2 sits at list position 1; record 1 is culled.
+    assert_eq!(stand_in_breaks(&[(1, A), (2, B)], Some(&list), list.len()), vec![(1, B)]);
+    // A list capped below its visible set draws no stand-in past the cut.
+    assert_eq!(stand_in_breaks(&[(2, B)], Some(&list), 1), vec![]);
+  }
+
+  #[test]
+  fn a_rebuild_that_moves_a_record_moves_its_break() {
+    // Under the view, then the record's box moves out: the rebuilt list
+    // drops it, and its stand-in with it.
+    let place = |x: f32| -> Vec<f32> {
+      [rect(10.0, 10.0, 4.0), rect(x, 20.0, 4.0), rect(30.0, 30.0, 4.0)].iter().flat_map(|b| b.floats()).collect()
+    };
+    let mut index = CellIndex::new(Lattice { origin: [0.0, 0.0, 0.0], cell: [100.0, 100.0, 0.0] });
+    let boxes = place(20.0);
+    index.update(&boxes, 0..3);
+    let mut list = DrawList::default();
+    let v = view(100.0, 100.0);
+    list.build(&index, &boxes, Some(&v), VIEWPORT, None, &mut OrderScratch::default());
+    assert_eq!(stand_in_breaks(&[(1, A)], Some(&list), list.len()), vec![(1, A)]);
+    let boxes = place(5000.0);
+    index.update(&boxes, 1..2);
+    list.build(&index, &boxes, Some(&v), VIEWPORT, None, &mut OrderScratch::default());
+    assert_eq!(stand_in_breaks(&[(1, A)], Some(&list), list.len()), vec![]);
+  }
+
+  #[test]
+  fn segments_cut_the_host_around_its_stand_ins() {
+    // No break: the host's whole range, as before.
+    assert_eq!(stand_in_segments(5, &[]), vec![StandInStep::Host { first: 0, count: 5 }]);
+    // Breaks at 0, 2 and 3 of 5: no empty run, each stand-in in place.
+    assert_eq!(
+      stand_in_segments(5, &[(0, A), (2, B), (3, C)]),
+      vec![
+        StandInStep::StandIn { draw: A, at: 0 },
+        StandInStep::Host { first: 1, count: 1 },
+        StandInStep::StandIn { draw: B, at: 2 },
+        StandInStep::StandIn { draw: C, at: 3 },
+        StandInStep::Host { first: 4, count: 1 },
+      ]
+    );
+    // The last record stood in for; a break past the count draws nothing.
+    assert_eq!(
+      stand_in_segments(3, &[(2, A), (7, B)]),
+      vec![StandInStep::Host { first: 0, count: 2 }, StandInStep::StandIn { draw: A, at: 2 }]
+    );
+    // A host drawing nothing draws no stand-in.
+    assert_eq!(stand_in_segments(0, &[(0, A)]), vec![]);
+  }
+
+  fn strides(list: &[(StepMode, usize)]) -> [BufferStride; MAX_BUFFERS] {
+    let mut out = [BufferStride::default(); MAX_BUFFERS];
+    for (i, &(step, stride)) in list.iter().enumerate() {
+      out[i] = BufferStride { step, stride };
+    }
+    out
+  }
+
+  #[test]
+  fn a_stand_in_declares_the_hosts_instance_layouts() {
+    let host = strides(&[(StepMode::Instance, 80), (StepMode::Instance, 24)]);
+    let ok = strides(&[(StepMode::Instance, 80), (StepMode::Instance, 24), (StepMode::Vertex, 60)]);
+    assert_eq!(check_stand_in_layouts(&host, &ok), Ok(()));
+    let missing = strides(&[(StepMode::Instance, 80), (StepMode::Vertex, 60)]);
+    assert!(check_stand_in_layouts(&host, &missing).expect_err("a missing layout").contains("layout 1"));
+    let stride = strides(&[(StepMode::Instance, 64), (StepMode::Instance, 24)]);
+    assert!(check_stand_in_layouts(&host, &stride).expect_err("another stride").contains("layout 0"));
+    let extra = strides(&[(StepMode::Instance, 80), (StepMode::Instance, 24), (StepMode::Instance, 16)]);
+    assert!(check_stand_in_layouts(&host, &extra).expect_err("an extra instance layout").contains("layout 2"));
+    let vertex_host = strides(&[(StepMode::Vertex, 8)]);
+    assert!(check_stand_in_layouts(&vertex_host, &ok).expect_err("no host records").contains("no instance records"));
+  }
+}

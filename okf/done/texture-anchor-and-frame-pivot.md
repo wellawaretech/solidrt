@@ -483,7 +483,7 @@ export type SpriteMaterialOptions = /* ... */ & {
   scaled ancestor, a scale the core animates (a transition, a clip, a
   spring) between two aspects, and a z scale of 0 (the box goes flat
   while the quad draws). A bound the spatial core keeps removes them:
-  [3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md), planned
+  [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md), planned
   for the next wave (Open question 2, decided).
 - `scene.ts`: `spriteQuadHit` (the pick's exact quad test) tests the
   quad about the anchor, for every sprite among the ray's index hits and
@@ -666,7 +666,7 @@ Desktop only (the lane's table). Release builds for every timing.
 2. **Decided (maintainer, 2026-12-22): a sprite bound the spatial core
    keeps is its own item.** The JS-kept box stays in this item with its
    three limits documented (Design, 3d) and its scale-write cost cut;
-   [3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md), planned
+   [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md), planned
    for the next wave, moves the bound into the core and removes the
    limits and the `_rescaled` hook.
 
@@ -775,7 +775,7 @@ Desktop only (the lane's table). Release builds for every timing.
   where the quad reaches 1.12), and a z scale of 0 (the box goes flat
   while the quad draws). Frustum culling can then hide a part of the
   quad and a pick ray through it misses. The docs state the three;
-  [3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md) removes
+  [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md) removes
   them (Open question 2).
 - In 3d `pick` tests every sprite with a billboard material against the
   quad it draws, not only the clamped and off-center ones: the box that holds the quad at any
@@ -812,7 +812,7 @@ Desktop only (the lane's table). Release builds for every timing.
   earlier review's +19% (pulse) and +78 to 97% (aspect) did not
   reproduce under mirrored instances. A sprite's aspect write rewrites its box in the core until
   the core keeps the bound
-  ([3d-billboard-bound-in-core](../plans/3d-billboard-bound-in-core.md)).
+  ([3d-billboard-bound-in-core](3d-billboard-bound-in-core.md)).
 - Frozen, stamped frames, `setSprite(s, { frame })` over 30,000 sprites
   from a 64-frame `grid`, one app per round (copies of f16cf0ed and the
   fix round), the same three rounds; the median JS time per frame. Node

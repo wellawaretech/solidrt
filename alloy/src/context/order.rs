@@ -212,6 +212,9 @@ pub(crate) struct Mirror {
   // Where a list buffer's boxes are read from its own records (a record
   // layer); None when a sink stages them, or nothing culls.
   pub(super) extent: Option<RecordExtent>,
+  // The byte form of a spatial record write (`write_instances`), kept
+  // between writes so a frame's publish allocates nothing.
+  pub(super) scratch: Vec<u8>,
 }
 
 impl Mirror {

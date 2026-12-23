@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -19,17 +19,14 @@ use super::reader::stalling;
 #[cfg(feature = "http")]
 use super::source::serve;
 use super::video::{FakeSink, FakeSinkState};
-use crate::source::Source;
+use super::video_fixture::{kf_path, lock, open_reader, wait_until, FRAME_US, PATIENCE};
 use crate::video::audio::{AudioOutput, AudioTrack, AUDIO_OUTPUT_LATENCY_US};
 use crate::video::reader::{Next, Reader};
-use crate::video::transport::{
-  monotonic_ns, Anchor, AudioSink, Clock, Command, DROP_LATE_NS, RELEASE_LEAD_NS, STALL_REANCHOR_NS,
-};
+use crate::video::transport::{Anchor, AudioSink, Clock, Command, DROP_LATE_NS, RELEASE_LEAD_NS, STALL_REANCHOR_NS};
 use crate::video::worker::{start_audio, Feed, LostSampler, Picture, Player, Presenter, PresenterHost};
-use crate::video::StreamError;
+use crate::video::{ErrorKind, StreamError};
+use ore::time::monotonic_ns;
 
-/// How long to wait for the worker to reach a state.
-const PATIENCE: Duration = Duration::from_secs(10);
 /// How long a close may take to return, and the worker to exit after it.
 const PROMPT: Duration = Duration::from_millis(500);
 /// Scheduling noise allowed on a timed release, in nanoseconds: how far
@@ -50,8 +47,6 @@ const STUB_QUEUE: usize = 2;
 /// of it the way a reader stays ahead of a real decoder (an instant decoder
 /// would catch the demuxer up mid-file and trip the buffering rule).
 const STUB_DECODE: Duration = Duration::from_millis(1);
-/// The fixtures' frame interval (25 fps).
-const FRAME_US: i64 = 40_000;
 /// The fixtures' audio rate, and what the stand-in device consumes per
 /// millisecond.
 const AUDIO_RATE: usize = 48_000;
@@ -62,12 +57,6 @@ const PACKET_HOLD: Duration = Duration::from_millis(50);
 /// hold is seen to follow the output's delay and not the constant.
 const APP_AUDIO_DELAY_US: i64 = 150_000;
 
-// 4 s of ffmpeg testsrc2 160x120 at 25 fps, no audio, a keyframe every
-// second: 100 frames, seekable.
-fn kf_path() -> String {
-  concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_kf.webm").to_string()
-}
-
 // 2 s of the same with a 440 Hz mono Opus track: 50 frames, one keyframe.
 fn av_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_av.webm").to_string()
@@ -77,17 +66,6 @@ fn av_path() -> String {
 #[cfg(feature = "http")]
 fn gop_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_gop.webm").to_string()
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-  m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn open_reader(spec: &str) -> Reader {
-  let source = Source::parse(spec).expect("a path or URL");
-  let (reader, opened) = Reader::open(Box::new(move || source.open("forge-test", None)));
-  opened.blocking_recv().expect("the reader answers the open").expect("open");
-  reader
 }
 
 /// What the stub saw: every release (pts, the release time asked for, the
@@ -240,14 +218,6 @@ fn open_stub(
   let make = Box::new(move || Ok(Box::new(stub) as Box<dyn PresenterHost>));
   let player = Player::open("sol-video-test", reader, make, clock, audio, lost).expect("open player");
   Rig { player, log }
-}
-
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-  let deadline = Instant::now() + PATIENCE;
-  while !done() {
-    assert!(Instant::now() < deadline, "timed out waiting for {what}");
-    thread::sleep(Duration::from_millis(1));
-  }
 }
 
 /// `wait_until` with the rig's log in the failure, for the timing tests.
@@ -716,16 +686,29 @@ fn the_exit_follows_close_from_the_ended_failed_and_lost_states_and_a_drop() {
 
 #[test]
 fn a_presenter_that_cannot_be_built_ends_the_stream_and_exits() {
-  let make = Box::new(|| Err("no decoder on this box".to_string()));
+  let make = Box::new(|| Err(StreamError::decode("no decoder on this box")));
   let player = Player::open("sol-video-test", open_reader(&kf_path()), make, Clock::monotonic(), None, never_lost())
     .expect("open player");
   wait_until("the failure", || player.finished());
   let error = player.error().expect("the reason is published");
   assert!(error.message.contains("no decoder"), "{error}");
+  assert_eq!(error.kind, ErrorKind::Decode);
   let shared = player.shared();
   let deadline = Instant::now() + PROMPT;
   while !shared.has_exited() {
     assert!(Instant::now() < deadline, "the worker did not exit");
     thread::sleep(Duration::from_millis(1));
   }
+}
+
+// A platform with no decoder for the stream: the factory's kind reaches
+// the app as it is, not as a decode failure.
+#[test]
+fn a_presenter_factory_failure_is_published_with_its_kind() {
+  let make = Box::new(|| Err(StreamError::unsupported("no vp9 decoder on this platform")));
+  let player = Player::open("sol-video-test", open_reader(&kf_path()), make, Clock::monotonic(), None, never_lost())
+    .expect("open player");
+  wait_until("the failure", || player.finished());
+  let error = player.error().expect("the reason is published");
+  assert_eq!((error.kind, error.message.as_str()), (ErrorKind::Unsupported, "no vp9 decoder on this platform"));
 }

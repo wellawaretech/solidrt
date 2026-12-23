@@ -56,8 +56,6 @@ import {
   litShadowFragment,
   litVertex,
   BLEND_SPACE,
-  SKIN_DECLS,
-  SKIN_MATRIX,
   standardFragment,
   SURFACE_DEFAULTS,
   UNLIT_VERTEX,
@@ -68,6 +66,7 @@ import {
   MORPH_APPLY_POSITION,
   MORPH_DECLS,
 } from "./glsl.ts"
+import { SKIN_DECLS, SKIN_MATRIX } from "@solidrt/core/shaders"
 
 export type Material = {
   /** The pipeline this material draws with for geometry of `layout` and
@@ -82,6 +81,18 @@ export type Material = {
    * the world matrix's inverse-transpose alongside uModel for meshes using
    * this material (set automatically by shaderMaterial). */
   normalMatrix?: boolean
+  /** True when the vertex stage declares `uClampSide` (read from the
+   * source, like normalMatrix): the scene then has the core write the
+   * mesh's clamp side there with its uModel while the mesh clamps
+   * (`spatial.clampSide`: its own smaller side times the most its frame
+   * stretches it, what a sprite's screen-size clamp measures). A mesh
+   * under such a material that is not the stock sprite() stage always
+   * clamps: its stage clamps by bounds of its own, which the scene does
+   * not know. A stock sprite clamps while its uScreenPx holds a floor or
+   * a ceiling; an unclamped one's entry gets no write and uploads no extra
+   * param per draw, and its uniform keeps whatever side its program last
+   * held, which the clamp ignores with both bounds off. */
+  clampSide?: boolean
   /** The vertex attributes the linked program reads from the geometry
    * (name and format, per the engine's reflection of the compiled program,
    * instance attributes excluded). Links the program on first call. A mesh
@@ -1006,9 +1017,18 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   falloff?: number
   /**
    * The screen-size clamp's floor, pixels (default 0: off): however far
-   * the camera is, the quad draws at least this big on its smaller axis,
+   * the camera is, the quad draws at least this big on its clamp side,
    * scaled uniformly about its anchor so its aspect holds - a marker or
-   * handle that stays findable at distance. The vertex stage scales by
+   * handle that stays findable at distance. The floor answers the zoom,
+   * not a squash: the clamp side is the mesh's own smaller scale (x or y)
+   * times the most its parents stretch it (`spatial.clampSide`), which
+   * under uniform parents is the smaller drawn side. A parent that scales
+   * per axis counts as zoom on its larger axis, so its squash never grows
+   * the quad and its stretch can leave the thin side below the floor: a
+   * 1 x 1 sprite under a parent of scale [4, 1, 1] with a floor of 16 at
+   * 0.5 px per unit draws 16 x 4 px. The mesh's own scale going to 0
+   * under a floor still grows the quad, as it always has. The vertex
+   * stage scales by
    * the pixels one world unit covers at the quad's depth (the depth
    * alone, no foreshortening), so it is right under perspective and
    * orthographic cameras alike, and `pick` tests the drawn quad. The
@@ -1019,7 +1039,8 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   minScreenPx?: number
   /**
    * The clamp's ceiling, pixels (default 0: off): the quad draws at most
-   * this big on its smaller axis however close the camera comes. Equal
+   * this big on its clamp side (the floor's measure) however close the
+   * camera comes. Equal
    * to `minScreenPx` it is a constant screen size, Three's
    * `sizeAttenuation: false`, and `scale` then carries the aspect alone.
    * The per-entry `uScreenPx.y`. Never below a floor that is on.
@@ -1028,26 +1049,26 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   /**
    * Which point of the quad sits on the mesh's position: a fraction of the
    * quad from the picture's left and top edge (default 0.5, 0.5, the
-   * center; any finite number), the same unit as a 2d sprite's and a core
+   * center; any number finite as a 32-bit float), the same unit as a 2d sprite's and a core
    * detached box's anchor - `anchorY` counts from the top of the picture,
    * so `anchorY: 1` stands the sprite on its position. The screen-size
    * clamp scales about it, and `pick` (which has a camera) tests the quad
-   * it places. The scene index holds the sprite as a box that has no
-   * facing: the box that holds, at any facing, the sphere about the
-   * position through the quad's farthest corner from the anchor (radius
-   * `hypot(mx * w, my * h)`, with `mx = max(|anchorX|, |1 - anchorX|)`,
-   * `my` likewise, and w, h the sprite's x and y scale). It follows the
-   * sprite's own scale as last written with setTransform, so it holds the
-   * quad under any rotation and any uniform scale above the sprite. Three
-   * cases leave a part of the quad outside it (frustum culling can hide
-   * that part, a pick ray through it misses): a non-uniformly scaled
-   * ancestor; a scale the core animates (a transition, a clip, a spring)
-   * between two aspects, which the box does not follow in flight; and a
-   * z scale of 0, which makes the box flat while the quad still draws. A
-   * bound the spatial core keeps removes all three
-   * (okf/plans/3d-billboard-bound-in-core.md). The camera-free raycast,
-   * the volume queries, collisions and frustum culling see that box, so
-   * for them a sprite is larger than it draws. The per-entry `uAnchor`; a
+   * it places. The scene index holds the sprite as a box in world axes
+   * that does not turn with the node, which the spatial core derives
+   * from the sprite's world matrix at every flush that moves it, with w,
+   * h the lengths of its world x and y columns (its size, any ancestor's
+   * scale included) and `mx = max(|anchorX|, |1 - anchorX|)`, `my`
+   * likewise: for `billboard: "full"` the cube about the position of
+   * half extent `hypot(mx * w, my * h)`, through the quad's farthest
+   * corner at any facing; for `"fixed-y"` the upright column the quad
+   * sweeps as it yaws, `mx * w` about the position on x and z and the
+   * quad's own height range, widened down or up to the position's
+   * height (a ceiling shrinks the quad toward it). It follows a scaled
+   * ancestor and a scale the core animates (a transition, a clip, a
+   * spring) with no JS call, and holds for a scale of 0 on any axis. The
+   * camera-free raycast, the volume queries, collisions and frustum
+   * culling see that box, so for them a sprite is larger than it draws,
+   * a fixed-y one by its column. The per-entry `uAnchor`; a
    * per-mesh `params: { uAnchor: [x, y] }` (two finite numbers, checked
    * as these are) may override it, as `uScreenPx` is overridden. null
    * (the default) is the center, 0.5, as in core and 2d.
@@ -1056,11 +1077,23 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   anchorY?: number | null
 }
 
+/** Whether `v` is finite as the 32-bit float a uniform and the core's
+ * billboard rect hold it in: a finite number past that range (1e39) is
+ * not. A sprite's anchor is checked with it before anything takes it. */
+export function finiteF32(v: number): boolean {
+  return Number.isFinite(Math.fround(v))
+}
+
 // The billboard vertex stages: the unit quad's corners placed along the
 // camera axes at the mesh's world position, with the quad's size read
 // off uModel's column lengths so `scale` sizes the sprite like any mesh,
 // then clamped on screen (core's screenSizeScale over uScreenPx, the
-// material's minScreenPx/maxScreenPx; identity at [0, 0]), and placed so
+// material's minScreenPx/maxScreenPx; identity at [0, 0]) by its clamp
+// side, uClampSide, which the core writes with uModel for a sprite that
+// clamps (spatial.clampSide: the mesh's own smaller scale times the most
+// its parents stretch it, so a parent's squash never grows a floored
+// sprite; an unclamped sprite's side goes unwritten, and the clamp ignores
+// it with both bounds off), and placed so
 // the anchor (uAnchor, fractions of the quad from the picture's left and
 // top; the unit quad's y points up, the picture's down) sits on the
 // center, so the clamp scales about the anchor. The rotation
@@ -1096,13 +1129,14 @@ const SPRITE_VERTEX_SRC = glsl`
   uniform vec2 uViewport;
   uniform vec2 uScreenPx;
   uniform vec2 uAnchor;
+  uniform float uClampSide;
   ${SCREEN_SIZE_GLSL}
   ${SPRITE_PX_PER_UNIT}
 
   void main() {
     vec3 center = uModel[3].xyz;
     vec2 size = vec2(length(uModel[0].xyz), length(uModel[1].xyz));
-    size *= screenSizeScale(size, spritePxPerUnit(center), uScreenPx);
+    size *= screenSizeScale(uClampSide, spritePxPerUnit(center), uScreenPx);
     vec2 corner = vec2(aPos.x - (uAnchor.x - 0.5), aPos.y - (0.5 - uAnchor.y)) * size;
     vec3 world = center + uCamRight * corner.x + uCamUp * corner.y;
     vWorldPos = world;
@@ -1123,13 +1157,14 @@ const SPRITE_FIXED_Y_VERTEX_SRC = glsl`
   uniform vec2 uViewport;
   uniform vec2 uScreenPx;
   uniform vec2 uAnchor;
+  uniform float uClampSide;
   ${SCREEN_SIZE_GLSL}
   ${SPRITE_PX_PER_UNIT}
 
   void main() {
     vec3 center = uModel[3].xyz;
     vec2 size = vec2(length(uModel[0].xyz), length(uModel[1].xyz));
-    size *= screenSizeScale(size, spritePxPerUnit(center), uScreenPx);
+    size *= screenSizeScale(uClampSide, spritePxPerUnit(center), uScreenPx);
     vec3 toCam = uCamPos - center;
     toCam.y = 0.0;
     float len = length(toCam);
@@ -1183,8 +1218,8 @@ export function sprite(opts: SpriteMaterialOptions = {}): Material {
   // The default anchor: the quad's center.
   let anchorX = opts.anchorX ?? 0.5
   let anchorY = opts.anchorY ?? 0.5
-  if (!(Number.isFinite(anchorX) && Number.isFinite(anchorY))) {
-    throw new Error(`sprite: anchorX and anchorY must be finite numbers, got ${opts.anchorX}, ${opts.anchorY}`)
+  if (!(finiteF32(anchorX) && finiteF32(anchorY))) {
+    throw new Error(`sprite: anchorX and anchorY must be finite numbers (as 32-bit floats), got ${opts.anchorX}, ${opts.anchorY}`)
   }
   let prelude = opts.prelude ?? ""
   let surface = opts.surface ?? ""
@@ -1472,6 +1507,8 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   // Attributes live in the vertex stage only, so unlike the uNormal scan
   // there is nothing to look for in the fragment source.
   let normalMatrix = /\buNormal\b/.test(opts.vertex) || /\buNormal\b/.test(opts.fragment)
+  // The clamp side is the vertex stage's (Material.clampSide).
+  let clampSide = /\buClampSide\b/.test(opts.vertex)
   // Skinning is a vertex-stage affair like the attributes; a source that
   // mentions uBones skins by the mesh's palette texture (Material.skinned).
   let skinned = /\buBones\b/.test(opts.vertex)
@@ -1596,6 +1633,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     instance(inst = {}) {
       return {
         normalMatrix,
+        clampSide,
         skinned,
         morphed,
         lodFade,

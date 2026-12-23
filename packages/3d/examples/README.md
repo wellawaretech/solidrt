@@ -138,6 +138,12 @@ and the asset build stage converts it to a `.sol3m`.
   flat to the screen and `"fixed-y"` cutout trees that only yaw toward
   the camera and stay upright as it climbs, both turned in the vertex
   stage while the camera circles - no per-sprite JS per frame.
+- `sprite-writes.tsx` - a measurement probe, not a pattern to copy: the
+  cost of scale writes on 10,000 meshes and sprites (uniform and aspect
+  pulses), of the core's billboard bounds moving under a native group
+  transition and at rest, and of 100 picks per frame over 2,000 sprites
+  under an orbiting camera; a phase per `phase` debug command, the write
+  loop's JS time from `stats`.
 - `instanced.tsx` - record meshes, the JS-written population: one
   material class declaring `instanceAttributes`, two `<RecordMesh>`
   fleets (400 scattered rocks, a ring of pines) each ONE draw entry and

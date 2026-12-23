@@ -84,8 +84,15 @@ your step by `timeRate(node)` / `scene.timeRate()`, the effective rate
 
 ## Animation
 
-Animation: `createMixer(model)` plays `model.clips` by name through
-the spatial core's RIG - the core's animation state for one model
+Animation: `createMixer(model)` plays `model.clips` (core's `Clip`
+type; `Clip`, `ClipChannel`, `ClipMarker` and `ClipCurve` are core's,
+and @solidrt/3d re-exports them under the same names) by name through
+the clip mixer of @solidrt/core (`createClipMixer`, the engine
+@solidrt/2d's skeleton mixer runs on too; `ClipMixer`,
+`ClipPlayOptions`, `ClipLayerOptions`, `ClipMaskSpec` and
+`ClipMarkerEvent` are core's, re-exported by @solidrt/3d too, and 3d's
+`Mixer`, `MixerOptions` and `MixerPlayOptions` are them with root
+motion and curve routes) over the spatial core's RIG - the core's animation state for one model
 (Unity's Animator, Godot's AnimationMixer, Unreal's AnimInstance): the
 joint table, the rest pose, ordered layers, the players on them and
 the sync groups. `mixer.play(name, { loop?, speed?, fadeMs?, blend?,
@@ -163,7 +170,7 @@ seconds (Three's subclip, Godot's play_section) - the time stays
 within the window, loops within it, finishes at `end`; `time(name)`
 reads a playing clip's time, `seek(name, t)` scrubs (clamped),
 `setSpeed(name, s)` retimes. MARKERS (Unity's AnimationEvent, Unreal's
-notifies and notify states, Godot's markers): `ModelClip.markers`
+notifies and notify states, Godot's markers): `Clip.markers`
 from the file (a glTF animation's `extras.markers: [{ time, name,
 duration?, data? }]`, kept by the `sol tool 3d/model` bake) or
 `mixer.markers(clip, list)`; the core fires `mixer.onMarker({ clip,
@@ -175,7 +182,7 @@ footstep at 0.01 yourself; a marker with `duration` is a WINDOW
 finish inside it; `mixer.inside(clip, name)` reads it), a seek fires
 none of the instants it jumps over but ends the windows it leaves and
 begins those it lands in. CURVES (Unreal's animation curves): a clip's
-named float tracks (`ModelClip.curves`, a glTF animation's
+named float tracks (`Clip.curves`, a glTF animation's
 `extras.curves: [{ name, times, values, interpolation? }]`) blend like
 the pose into `mixer.curve(name)`, drive an IK solver's weight in
 core (`ik.setWeight(i, { mixer, curve: "footPlant" })`) and drive a

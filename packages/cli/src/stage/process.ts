@@ -2,13 +2,16 @@
 // that prepares the tools): each under a bound, its output read as it comes
 // and kept within limits, and a kill that ends the wait for it.
 //
-// A process the stage started may start one of its own, which inherits its
-// pipes and holds them open past its exit: their end may never come. So
-// the stage waits for the exit status, and then for the output to end at
-// most OUTPUT_DRAIN_MS (after a kill, not at all), and stops reading. Such
-// a process is not killed here; only the one the stage started is.
+// Each is spawned with `group: true`: a kill stops it with every process it
+// started (`stopTree`), and its exit ends what it left in its group. A
+// process that left the group (`setsid`) may still hold its pipes open
+// past its exit: so the stage waits for the exit status, and then for the
+// output to end at most OUTPUT_DRAIN_MS (after a kill, not at all), and
+// stops reading.
 
 import type { Child, CommandStatus } from "flux:subprocess"
+import { gone, stopTree, type Proc } from "../lib/stop-tree"
+import { CHILD_EXIT_WAIT_MS, TREE_STOP_MS } from "../lib/shutdown-bounds"
 
 /** Why the stage ended a process: its bound passed, the stage stopped, or
  * the caller ended it (too much output). */
@@ -16,7 +19,7 @@ export type KillReason = "timeout" | "stop" | "over"
 
 /** How long the stage reads a process's output after it exited: what it
  * wrote before its exit is in the pipe already, so this only ends the wait
- * for a child of it that holds the pipe open. */
+ * for a process that left its group and holds the pipe open. */
 export const OUTPUT_DRAIN_MS = 500
 
 /** The longest line the stage keeps whole, in UTF-16 code units: a longer
@@ -25,9 +28,11 @@ export const OUTPUT_DRAIN_MS = 500
 export const MAX_LINE_LENGTH = 16 * 1024
 
 export type Supervised = {
-  /** Kill the process; its run ends with `reason` once it exited. The first
-   * reason wins. */
-  kill(reason: KillReason): void
+  /** Stop the process and every process below it (`stopTree`, its tree
+   * frozen within `boundMs`, TREE_STOP_MS by default); its run ends with
+   * `reason` once it exited and what was stopped is gone. The first reason
+   * wins, and a later call gives the first one's stop. */
+  kill(reason: KillReason, boundMs?: number): Promise<void>
   /** The exit status, and why the stage killed it (null: it ended on its
    * own; its output was read until it ended or OUTPUT_DRAIN_MS passed). */
   done: Promise<{ status: CommandStatus; killed: KillReason | null }>
@@ -62,15 +67,18 @@ export function supervise(
   output: { stdout: (bytes: Uint8Array) => void; stderr: (bytes: Uint8Array) => void },
 ): Supervised {
   let killed: KillReason | null = null
+  let stopping: Promise<Proc[]> | null = null
   let onKilled = () => {}
   let killedNow = new Promise<void>((resolve) => (onKilled = resolve))
-  let kill = (reason: KillReason) => {
-    if (killed !== null) return
-    killed = reason
-    child.kill()
-    onKilled()
+  let kill = (reason: KillReason, boundMs = TREE_STOP_MS) => {
+    if (stopping === null) {
+      killed = reason
+      stopping = stopTree(child, boundMs)
+      onKilled()
+    }
+    return stopping.then(() => {})
   }
-  let timer = setTimeout(() => kill("timeout"), timeoutMs)
+  let timer = setTimeout(() => void kill("timeout"), timeoutMs)
   let drainTimer: ReturnType<typeof setTimeout> | null = null
   let streams = [drain(child.stdout, output.stdout), drain(child.stderr, output.stderr)]
   let done = (async () => {
@@ -84,6 +92,8 @@ export function supervise(
       // short while.
       let drained = new Promise<void>((resolve) => (drainTimer = setTimeout(resolve, OUTPUT_DRAIN_MS)))
       await Promise.race([Promise.all(streams.map((stream) => stream.done)), killedNow, drained])
+      // After a kill: what it stopped is gone, or CHILD_EXIT_WAIT_MS passed.
+      if (stopping !== null) await gone(await stopping, CHILD_EXIT_WAIT_MS)
       return { status, killed }
     } finally {
       clearTimeout(timer)

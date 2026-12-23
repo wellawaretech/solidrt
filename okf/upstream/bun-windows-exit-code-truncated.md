@@ -38,7 +38,7 @@ dev server runs on flux, whose `flux:subprocess` keeps the full status
 
 ## Our workaround
 
-The runtime names its own crash (`forge::process::report_crashes`): a
+The runtime names its own crash (`ore::crash::report_crashes`): a
 last-chance exception filter writes `[sol] Crashed: access violation
 (0xC0000005) reading 0x20 in libGLESv2.dll+0x2E2F16` to stderr before the
 process dies, which every spawner's log shows. The CLI's `crashReason`

@@ -1,0 +1,25 @@
+{
+  "format": "solidrt-skeleton",
+  "version": 1,
+  "atlas": "assets/rig.frames.json",
+  "bones": [
+    {"name": "root"},
+    {"name": "arm", "parent": "root", "y": 4},
+    {"name": "forearm", "parent": "arm", "y": 8}
+  ],
+  "slots": [
+    {"name": "body", "bone": "root", "parts": {"torso": {"frame": "torso"}}},
+    {"name": "limb", "bone": "arm", "parts": {"limb": {"frame": "limb", "bend": {"from": "arm", "to": "forearm", "segments": 4, "blend": 0.5}}}},
+    {"name": "hand", "bone": "forearm", "blend": "additive", "tint": [1, 0.5, 0.5, 1],
+     "parts": {"fist": {"frame": "hand", "y": 8}, "open": {"frame": "hand", "y": 8, "scale": 2}}}
+  ],
+  "skins": {"small": {"body": {"torso": {"frame": "torso", "scale": 0.5}}}},
+  "clips": {
+    "wave": {
+      "bones": {"forearm": {"rotation": [[0, 0, [0.25, 0, 0.75, 1]], [1, 1.5]]}, "arm": {"x": [[0, 0], [1, 2]]}},
+      "slots": {"hand": {"attachment": [[0, "fist"], [0.5, "open"]]}},
+      "order": [[0.5, ["hand", "body", "limb"]]],
+      "markers": [{"time": 0.25, "name": "step"}]
+    }
+  }
+}

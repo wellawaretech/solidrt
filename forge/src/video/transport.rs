@@ -121,30 +121,11 @@ impl Thresholds {
   }
 }
 
-/// The system clock frames are scheduled on: CLOCK_MONOTONIC in nanoseconds
-/// on unix (Android's `System.nanoTime`, which
-/// `releaseOutputBufferAtTime` takes), a process-relative monotonic reading
-/// elsewhere (only the differences matter off Android).
-pub fn monotonic_ns() -> i64 {
-  #[cfg(unix)]
-  {
-    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64
-  }
-  #[cfg(not(unix))]
-  {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_nanos() as i64
-  }
-}
-
 /// The clock frames are scheduled on, injected at open: the plane's is
-/// `monotonic_ns` (what Android's `releaseOutputBufferAtTime` takes), the
-/// texture player's is the compositor's own reading, so the due times the
-/// worker pushes and the deadlines the compositor's latch compares them
-/// against are one clock by construction. `stepped` marks a clock that
+/// `ore::time::monotonic_ns` (what a platform decoder releases a picture
+/// to the plane on), the texture player's is the compositor's own reading,
+/// so the due times the worker pushes and the deadlines the compositor's
+/// latch compares them against are one clock by construction. `stepped` marks a clock that
 /// advances only when its consumer steps it (headless playback): the worker
 /// never sleeps against it, never lets audio correct it, and pushes every
 /// frame as soon as it is decoded.
@@ -156,9 +137,9 @@ pub struct Clock {
 }
 
 impl Clock {
-  /// The system clock (`monotonic_ns`), free-running.
+  /// The system clock (`ore::time::monotonic_ns`), free-running.
   pub fn monotonic() -> Clock {
-    Clock { now_ns: Box::new(monotonic_ns), stepped: false }
+    Clock { now_ns: Box::new(ore::time::monotonic_ns), stepped: false }
   }
 
   pub fn now(&self) -> i64 {

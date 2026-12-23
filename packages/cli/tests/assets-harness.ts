@@ -28,6 +28,10 @@ export async function cliDir(): Promise<string> {
  * which a copy of the fixture never takes. */
 export const DATA_DIR = ".solidrt-data"
 
+/** The fixture's bun tool (fixtures/assets-app/scripts/upper.ts), as a
+ * rule names it. */
+export const UPPER = "./scripts/upper.ts"
+
 /** Copy the project at `from` to `to`, without its build state. */
 export async function copyProject(from: string, to: string): Promise<void> {
   await dir(to).create()

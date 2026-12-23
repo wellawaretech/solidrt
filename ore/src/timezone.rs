@@ -51,6 +51,14 @@ pub fn local_offset_at(epoch_seconds: i64) -> i32 {
   }
 }
 
+/// Whether `local_offset_at` follows its instant: true where the C library
+/// gives the offset at the date asked for; false on Windows, where it is
+/// the present offset for every date, as the engine's `Date` reads it
+/// (okf/upstream/quickjs-ng-windows-date-offset-ignores-the-date.md).
+pub fn offset_follows_date() -> bool {
+  cfg!(unix)
+}
+
 #[cfg(unix)]
 fn unix_offset(epoch_seconds: i64) -> i32 {
   // QuickJS-ng clamps the instant to the range of a 32-bit time_t where

@@ -1,34 +1,5 @@
-use crate::process::crash::{describe, Access, Line};
+use super::Below;
 use crate::process::{alive, exec_path, pid};
-
-fn crash_line(status: u32, module: Option<(&str, usize)>, access: Option<(Access, usize)>) -> String {
-  let mut line = Line::new();
-  describe(&mut line, status, module.map(|(name, offset)| (name.chars(), offset)), access);
-  String::from_utf8(line.as_bytes().to_vec()).expect("the line is ASCII")
-}
-
-#[test]
-fn crash_line_names_the_fault_its_address_and_module() {
-  let line = crash_line(0xC0000005, Some(("libGLESv2.dll", 0x2e2f16)), Some((Access::Read, 0x20)));
-  assert_eq!(line, "[sol] Crashed: access violation (0xC0000005) reading 0x20 in libGLESv2.dll+0x2E2F16\n");
-}
-
-#[test]
-fn crash_line_reads_an_unnamed_status_as_hex_with_what_it_knows() {
-  assert_eq!(crash_line(0xC0000420, None, None), "[sol] Crashed: exception 0xC0000420\n");
-  assert_eq!(
-    crash_line(0xC0000374, Some(("solidrt-go.exe", 0x10)), None),
-    "[sol] Crashed: heap corruption (0xC0000374) in solidrt-go.exe+0x10\n"
-  );
-}
-
-#[test]
-fn crash_line_cuts_at_its_buffer_instead_of_overrunning() {
-  let long = "x".repeat(2000);
-  let line = crash_line(0xC0000005, Some((&long, 1)), None);
-  assert_eq!(line.len(), 512, "the line fills its buffer and stops");
-  assert!(line.starts_with("[sol] Crashed: access violation (0xC0000005) in xxx"));
-}
 
 #[test]
 fn alive_reports_own_process_and_not_a_free_pid() {
@@ -74,26 +45,6 @@ fn start_helper(parent: bool) -> std::process::Child {
     .expect("the helper starts")
 }
 
-/// Kills the helpers it holds on every outcome of a test: its own children,
-/// waited for, and the processes below them by pid and start time (never a
-/// later process given the same pid).
-struct Helpers {
-  children: Vec<std::process::Child>,
-  below: Vec<(u32, u64)>,
-}
-
-impl Drop for Helpers {
-  fn drop(&mut self) {
-    for (pid, started_at) in &self.below {
-      crate::process::kill(*pid, Some(*started_at), crate::process::sigkill());
-    }
-    for child in &mut self.children {
-      let _ = child.kill();
-      let _ = child.wait();
-    }
-  }
-}
-
 #[test]
 fn descendants_helper() {
   let Ok(role) = std::env::var(DESCENDANTS_HELPER) else {
@@ -109,7 +60,7 @@ fn descendants_helper() {
 #[test]
 fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
   use crate::process::descendants;
-  let mut helpers = Helpers { children: vec![start_helper(true), start_helper(false)], below: Vec::new() };
+  let mut helpers = Below { children: vec![start_helper(true), start_helper(false)], procs: Vec::new() };
   let (child, sibling) = (helpers.children[0].id(), helpers.children[1].id());
   let deadline = std::time::Instant::now() + HELPER_START;
   while descendants(child, None).is_empty() && std::time::Instant::now() < deadline {
@@ -119,7 +70,7 @@ fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
   std::thread::sleep(THREAD_SETTLE);
   let below = descendants(child, None);
   assert_eq!(below.len(), 1, "the grandchild alone, no thread: {below:?}");
-  helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
+  helpers.procs.extend(below.iter().map(|d| (d.pid, d.started_at)));
   let mine = descendants(pid(), None);
   let pids: Vec<u32> = mine.iter().map(|d| d.pid).collect();
   // Parents first: the child comes before its own child.
@@ -138,7 +89,7 @@ fn descendants_finds_a_child_and_a_grandchild_but_not_a_sibling_or_itself() {
 #[test]
 fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
   use crate::process::{alive, descendants, kill};
-  let mut helpers = Helpers { children: vec![start_helper(false)], below: Vec::new() };
+  let mut helpers = Below { children: vec![start_helper(false)], procs: Vec::new() };
   let child = helpers.children[0].id();
   let mine = descendants(pid(), None);
   let entry = mine.iter().find(|d| d.pid == child).expect("the child is listed");
@@ -165,7 +116,7 @@ fn a_start_time_tells_a_process_from_a_later_one_with_its_pid() {
 #[test]
 fn a_start_time_names_the_process_whose_tree_is_asked_for() {
   use crate::process::descendants;
-  let mut helpers = Helpers { children: vec![start_helper(true)], below: Vec::new() };
+  let mut helpers = Below { children: vec![start_helper(true)], procs: Vec::new() };
   let child = helpers.children[0].id();
   let deadline = std::time::Instant::now() + HELPER_START;
   while descendants(child, None).is_empty() && std::time::Instant::now() < deadline {
@@ -173,7 +124,7 @@ fn a_start_time_names_the_process_whose_tree_is_asked_for() {
   }
   let started = descendants(pid(), None).into_iter().find(|d| d.pid == child).expect("the child").started_at;
   let below = descendants(child, None);
-  helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
+  helpers.procs.extend(below.iter().map(|d| (d.pid, d.started_at)));
   assert_eq!(below.len(), 1, "{below:?}");
   // The process that started then: the same tree.
   assert_eq!(descendants(child, Some(started)), below);
@@ -188,7 +139,7 @@ fn a_start_time_names_the_process_whose_tree_is_asked_for() {
 #[test]
 fn a_gone_process_with_its_start_names_its_orphans() {
   use crate::process::{descendants, kill};
-  let mut helpers = Helpers { children: vec![start_helper(true)], below: Vec::new() };
+  let mut helpers = Below { children: vec![start_helper(true)], procs: Vec::new() };
   let child = helpers.children[0].id();
   let deadline = std::time::Instant::now() + HELPER_START;
   while descendants(child, None).is_empty() && std::time::Instant::now() < deadline {
@@ -196,7 +147,7 @@ fn a_gone_process_with_its_start_names_its_orphans() {
   }
   let started = descendants(pid(), None).into_iter().find(|d| d.pid == child).expect("the child").started_at;
   let below = descendants(child, None);
-  helpers.below.extend(below.iter().map(|d| (d.pid, d.started_at)));
+  helpers.procs.extend(below.iter().map(|d| (d.pid, d.started_at)));
   assert!(kill(child, Some(started), crate::process::sigkill()));
   let _ = helpers.children[0].wait();
   assert!(descendants(child, None).is_empty(), "gone: without its start, nothing");

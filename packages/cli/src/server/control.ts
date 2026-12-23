@@ -990,6 +990,9 @@ export async function handleControl(
       let device = query.get("device")
       if (device !== undefined) args.push("--device", device)
       let before = new Set(clientList().map((c) => c.id))
+      // Not grouped: `sol android --restart` may start the adb server, a
+      // daemon meant to outlive it, which a group would end at its exit
+      // (on Windows; on Unix adb leaves the group itself).
       let result = await command(config.sol[0]!, args, { cwd: config.cwd }).output()
       if (!result.success) {
         let output = [result.stdout, result.stderr]

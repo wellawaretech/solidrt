@@ -40,7 +40,8 @@ export type { BackgroundOptions, BlendSpace, BloomOptions, Capsule, EnvironmentO
 export { moveAndSlide } from "./collision.ts"
 export type { MoveScene } from "./collision.ts"
 export { bufferFormat, equirectToCube, loadEnvironment } from "./environment.ts"
-export type { BufferFormat } from "./environment.ts"
+export type { BufferFormat, LoadEnvironmentOptions } from "./environment.ts"
+export { MAX_ENVIRONMENT_FILE_BYTES } from "./environment-file.ts"
 export { linearColor, linearToSrgb, premultipliedColor, srgbToLinear } from "./color.ts"
 export type { CameraState, CameraUpdate, OrthoExtent } from "./camera.ts"
 export type { NodeMotionSpec, NodeTransition, NodeTransitionSpec } from "flux:spatial"
@@ -86,10 +87,10 @@ export type {
   ShotProps,
   ShotsProps,
 } from "./components/index.ts"
-export type { ModelChannel, ModelClip, ModelCurve, ModelData, ModelExtras, ModelImage, ModelImageUse, ModelMarker, ModelMaterial, ModelNode, ModelPart, ModelSkin, ModelTexture } from "./model-types.ts"
-export { decodeModel, encodeModel } from "./model-file.ts"
+export type { ModelData, ModelExtras, ModelImage, ModelImageUse, ModelMaterial, ModelNode, ModelPart, ModelSkin, ModelTexture } from "./model-types.ts"
+export { decodeModel, encodeModel, MAX_MODEL_FILE_BYTES } from "./model-file.ts"
 export { createModel, loadModel, transcodeModelImages } from "./model.ts"
-export type { Model, ModelMaps, ModelOptions } from "./model.ts"
+export type { LoadModelOptions, Model, ModelMaps, ModelOptions } from "./model.ts"
 export {
   decodeRecord,
   decodeSh,
@@ -105,6 +106,7 @@ export {
   SPLAT_RAMP_BYTES,
   SPLAT_RAMP_SAMPLES,
   SPLAT_RUN_BYTES,
+  MAX_SPLAT_FILE_BYTES,
   SPLAT_CHUNK_TEXELS,
   SPLAT_COLOR_BYTES,
   SPLAT_POSITION_BITS,
@@ -125,11 +127,15 @@ export {
 } from "./splat-file.ts"
 export type { BakeReport, SplatData, SplatFormat, SplatRecord, SplatShEncoding, SplatShSubspace } from "./splat-file.ts"
 export { createSplatMesh, loadSplat, splatMaterialClass, splatVertexSource, SPLAT_FRAGMENT, SPLAT_GROUP, SPLAT_ID_ATTRIBUTES, SPLAT_LOD_THRESHOLD } from "./splat.ts"
-export type { SplatMaterialOptions, SplatMesh as SplatMeshNode, SplatMeshOptions } from "./splat.ts"
+export type { LoadSplatOptions, SplatMaterialOptions, SplatMesh as SplatMeshNode, SplatMeshOptions } from "./splat.ts"
 export { bindSkeleton } from "./skeleton.ts"
 export type { BindSkeletonOptions } from "./skeleton.ts"
 export { createMixer } from "./mixer.ts"
-export type { AdditiveReferenceSpec, BlendKind, LayerOptions, Marker, MarkerEvent, MaskEntry, MaskSpec, Mixer, MixerOptions, MixerPlayOptions, RigSpec, RootMotionMode } from "./mixer.ts"
+export type { Mixer, MixerOptions, MixerPlayOptions, RigSpec, RootMotionMode } from "./mixer.ts"
+// The core types this package's API names (ModelData.clips, RigSpec.clips,
+// and the core mixer types Mixer, MixerOptions and MixerPlayOptions extend
+// and name), under core's names: defined once, in @solidrt/core.
+export type { Clip, ClipAdditiveReferenceSpec, ClipBlendKind, ClipChannel, ClipCurve, ClipLayerOptions, ClipMarker, ClipMarkerEvent, ClipMaskEntry, ClipMaskSpec, ClipMixer, ClipMixerOptions, ClipPlayOptions } from "@solidrt/core"
 export { createBlendSpace } from "./blend-space.ts"
 export type { ClipBlendSample, ClipBlendSpace, ClipBlendSpaceOptions } from "./blend-space.ts"
 export { createSpringBones } from "./springs.ts"
@@ -140,7 +146,6 @@ export { attachSound } from "./sound.ts"
 export type { PositionalSoundOptions } from "./sound.ts"
 export type { CullState, OccluderSpec } from "./occluder.ts"
 export type { Ik, IkChainSpec, IkCurveWeight, IkFeetSpec, IkLimitSpec, IkLookAtSpec, IkOptions, IkPointSpec, IkSolverSpec, IkSolverUpdate, IkTargetSpec, IkTwoBoneSpec, IkUpSpec } from "./ik.ts"
-export { channelElements, sampleChannel } from "./clip.ts"
 export { createOrbitCamera } from "./orbit.ts"
 export type { OrbitAxes, OrbitCamera as OrbitCameraHandle, OrbitCameraOptions, OrbitPose, OrbitPoseState, OrbitTarget } from "./orbit.ts"
 export { createFirstPersonCamera } from "./first-person.ts"

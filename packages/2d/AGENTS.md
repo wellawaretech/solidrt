@@ -29,6 +29,10 @@ its own traps; read the one that matches the work before starting it:
 - agents/tiles.md - The baked tile layer (tiles.ts): chunks, residency,
   cells, views, wrap-around worlds, bulk writes and tinting. Read before
   building a tile map.
+- agents/skeletons.md - Skeletal sprites: bones as groups, slots, skins,
+  clips through core's mixer, the bake from our format,
+  and the one place a skeleton takes in its layer's order. Read before
+  drawing a character whose parts bend with its bones.
 
 Contents:
 
@@ -138,7 +142,9 @@ a tile layer bakes quads either way; picking stays the frame rect.
 
 Node layer ownership split, instance-buffer slots on one pipeline (the
 material's; two materials are two layers): slot 0 is the POSE buffer
-`[x, y, angle, sx, sy]` written ONLY by the core (each sprite node's
+`[x, y, angle, sx, sy, skew, side]` (`POSE_FLOATS`, 7; the skew is the
+shear a per-axis group scale gives a turned sprite, the side what the
+screen-size clamp measures) written ONLY by the core (each sprite node's
 Pose2D record sink; one coalesced buffer write per flush however many
 nodes moved), slot 1 the SPRITE record `[u0, v0, u1, v1, tint rgba,
 renderOrder, minScreenPx, maxScreenPx, atlas, outline rgb,
@@ -175,24 +181,40 @@ node (sprites and groups without a parent hang off it), so the arena
 being shared with e.g. a 3d scene costs nothing in JS.
 
 The screen-size clamp bends this one way. A sprite with `minScreenPx`
-and/or `maxScreenPx` draws its smaller axis within those VIEW pixels
+and/or `maxScreenPx` draws its CLAMP SIDE within those VIEW pixels
 (scaled uniformly, in the vertex stage over the core-written pose, so
 after group scale and mid-transition; core's `screenSizeScale`, the
-same function @solidrt/3d's sprite material uses), which differs from
+same function and the same rule as @solidrt/3d's sprite material). The
+clamp side is the sprite's own smaller side (`w` or `h`) times the most
+its groups stretch it (`spatial.clampSide`, staged in the pose record):
+the floor answers the ZOOM, taken as the frame's largest stretch, not a
+squash. Under a uniform zoom or group scale that is the smaller drawn
+side, so a sprite is held at its floor as you would expect. A group
+that scales per axis counts as zoom on its larger axis: under a squash
+or a flip (`[1, 1]` to `[-1, 1]`) a floored sprite thins to a line and
+reopens and is never grown, and under a stretch its thin side can sit
+below the floor (a 10 x 10 sprite under `[4, 1]` at zoom 0.05 with a
+floor of 8 draws 8 x 2 px). The sprite's own `w` or `h` going to 0
+under a floor still grows it, as it always has. The ceiling measures the
+same side. The clamped size differs from
 its index column once the zoom carries it past a bound - larger under
 a floor, smaller under a ceiling; equal bounds hold a constant screen
 size. So `pick(x, y, zoom)` takes the camera zoom the clamps are
 measured at (default 1): while no sprite on the layer is clamped it is
 the raycast above; once one is, the candidates are the columns
 containing the point (the ray) plus, when a floor is on, those within
-the widest floor's reach of it (`floorReach` in pick.ts over the
-clamped sprites, recomputed on the next pick after one leaves or
-shrinks; the box overlap is a SURFACE contact in the core, so a box
-inside a big column finds nothing, which is why the ray stays in the
-union), and each is tested exactly against its drawn box from the
-node's world matrix (`screenSizeScale` + `pointInPlacedBox`: the box
-about the anchor, scaled about it, through the matrix's inverse, so a
-mirroring group holds). The pointer
+the widest floor's reach of it (the core's: each floored sprite's node
+holds its floor, `spatial.setScreenClamp`, and `spatial.screenReach`
+answers the reach from the poses staged at the last flush (the pick
+flushes first), through every group's per-axis
+scale, mirror and shear and mid-transition, with no JS per sprite; the
+box overlap is a SURFACE contact in the core, so a box inside a big
+column finds nothing, which is why the ray stays in the union), and
+each is tested exactly against its drawn box from the node's world
+matrix (`screenSizeScale` over the core's `spatial.clampSide` +
+`pointInPlacedBox`: the box about the anchor, scaled about it, through
+the matrix's inverse, so any group scale holds). The same reach widens a floored sprite's cull box, so a
+view never culls it early. The pointer
 walk and `view.pick(x, y)` pass the view camera's zoom; a bare
 `layer.pick(x, y)` is the unzoomed world. `pickRect`, overlap, sweep and
 the mover stay world-space body queries and never see a clamp. The
@@ -230,9 +252,30 @@ the mover stay in the plane with no 2d narrowphase of their own.
 ### Groups
 
 Groups (`addGroup`/`<Group>`) are plain arena nodes (x, y, rotation,
-UNIFORM scale - a group is a frame, never a sprite size; sprite w/h
-lives in the sprite node's scale, which is why sprites cannot parent
-sprites). Child sprite pose fields are local to the group. `destroy` on
+scale - a group is a frame, never a sprite size; sprite w/h lives in
+the sprite node's scale, which is why sprites cannot parent sprites).
+`scale` is a number (both axes) or a pair `[x, y]`, any finite value,
+`@solidrt/3d`'s spelling; anything else throws. The group's own
+`rotation` applies after its scale. Child sprite pose fields are local
+to the group.
+
+Mirror a subtree with `scale: [-1, 1]` (`<Group scale={[-1, 1]}>`): a
+character's left half is its right half under one mirrored group. It
+draws, picks, collides and culls as the mirror of the same subtree,
+and a child's `rotation` runs the other way on screen (it is in the
+mirrored frame, as in every engine), which is what the mirrored half of
+a rig wants. Text runs under it read backward. A zero on an axis
+collapses the subtree (a group scale transition through a mirror passes
+it), through any turn of the groups above it: it draws nothing, and
+`pick` and `raycast` miss it, but `pickRect`, `overlap`, `sweep` and
+`moveAndSlide` still meet each of its sprites as a flat wall along the
+collapsed line (the spatial core's one rule: a query that needs a
+node's inverse misses a collapsed one, a box's faces still answer the
+surface tests). Sprite `flipX`/`flipY` is
+something else: a mirror of that one sprite's frame about its anchor,
+not of a subtree. A per-axis scale (a squash, `[1.3, 0.8]`) over a
+turned child SHEARS it: the core's pose record carries the skew, so it
+draws the parallelogram that pick, the queries and culling use. `destroy` on
 a group destroys the SUBTREE: child sprites and groups die with it
 (re-parent a child out first to keep it), children first so each plays
 its own `exit` and the group stays their frame until the last has
@@ -257,7 +300,11 @@ fields by default, so the handle moves with the frame change;
 SetParent with worldPositionStays), rewriting x, y, rotation and w/h
 (a group's scale) in the new frame from the core's world matrices as
 the tree stands now - a passenger stepping off a moving platform, a
-sprite re-homed out of a leaving region. The kept pose is this frame's:
+sprite re-homed out of a leaving region. A handle holds no shear, so
+out of a sheared frame it keeps its position, the turn of its x axis
+and both axis lengths and drops the shear (Unity's and Three's rule);
+a mirror is kept on the y axis, so a group of scale `[-1, 1]` reads
+back as `[1, -1]` with half a turn more, the same transform. The kept pose is this frame's:
 under a transition in flight the mid-flight pose is kept and the rest
 of the motion dropped (its target was spelled in the old frame; the
 declaration stays), so write the target again if it still applies.
@@ -487,8 +534,8 @@ under bun, and tests/atlas-map.test.ts loads it on the bare flux binary.
 | Component | Props |
 |---|---|
 | `SpriteLayer` | atlases (Atlas[], the sheets bound as one draw; mount-fixed) or layer (an existing createSpriteLayer handle to adopt: the component shows and populates it, keeps only the view and the leaf as its own and leaves the layer's lifetime to its maker, so `<Sprite>`/`<Text2d>` sit over an imperative layer; the creation props atlases/capacity/material/orderBy/cull then throw), capacity?, material? (the layer's material, `unlit()` default, `unlit({ blend: "add" })` for glows; mount-fixed), cull? (view culling, on by default; { cellSize } sets the cell edge, false turns it off; mount-fixed; View culling in agents/views.md), params? (layer.setParams as a prop, over the material's own; live, merge semantics), tint? ([r,g,b,a] 0..1, over the whole layer in every view), orderBy?, stagger? (ms, the layer root's enter/exit spacing), label?, ref?(layer) - the layer; plus its OWN VIEW, unless `output={false}`: width?, height? (view pixels - both, or neither = FILL: the leaf lays out at 100% of its sized parent and the view follows its box, so view pixels are the leaf's own coordinates; mount-fixed, matching `<Scene>` in @solidrt/3d), clearColor?, camera?, oversample?, oversampleStep? (the auto pick's rounding, default 1/8; 1 for pixel art), maxOversample?, maxPixels? (a cap on the view target's texel count under the auto pick, the budget form of maxOversample: one cost on every display; it can only lower the window's own device pixel count, which always bounds the pick; the same name on `<TileLayer>` and the 3d `<Scene>`), viewRef?(view), output? (a function `(texture, leaf)` composes the leaf from the texture id: `ref={leaf.ref}` makes a fill view follow your leaf, `{...leaf.handlers}` routes sprite events through it scaled to its layout, `leaf.size()` (the target's texels, view pixels times oversample) and `leaf.deviceSize()` are reactive reads a post chain sizes from, applied before the paint - the same contract as the 3d `<Scene>`'s; `events` then throws; `false` = no own view, the layer shows only through `<View2d>` children and the view props throw), events?, pointer? (a createPointerFeed fed from the view's root, what a map over this view binds; `useSpriteLayer().pointer` inside), onPointer{Down,Move,Up}?, onWheel?, onTap? (the view's root: `event.sprite` is the hit sprite or null over empty space) |
-| `Sprite` | x, y (the anchor point, the center by default; local to the enclosing `<Group>`), w, h (the untrimmed box), frame?, anchorX?, anchorY? (the anchor, fractions of the box; null follows the frame's; node layer only), flipX?, flipY?, rotation? (radians, clockwise, about the anchor), tint? ([r,g,b,a] 0..1), minScreenPx?, maxScreenPx? (the screen-size clamp on the smaller axis, view pixels; 0 = off; equal = constant size), style? (the sprite's style record under the layer's material, one value per component of its first instance buffer; live), visible?, transition?, onPointer{Down,Move,Up,Enter,Leave}?, onWheel?, onTap?, ref? |
-| `Group` | x?, y?, rotation?, scale? (uniform, scales the subtree), visible? (the whole subtree), transition?, onPointer{Down,Move,Up}?, onWheel?, onTap? (bubbled from hit child sprites), ref? |
+| `Sprite` | x, y (the anchor point, the center by default; local to the enclosing `<Group>`), w, h (the untrimmed box), frame?, anchorX?, anchorY? (the anchor, fractions of the box; null follows the frame's; node layer only), flipX?, flipY?, rotation? (radians, clockwise, about the anchor), tint? ([r,g,b,a] 0..1), minScreenPx?, maxScreenPx? (the screen-size clamp on the clamp side - the own smaller side times the most the groups stretch it, so it answers zoom, not a squash - view pixels; 0 = off; equal = constant size), style? (the sprite's style record under the layer's material, one value per component of its first instance buffer; live), visible?, transition?, onPointer{Down,Move,Up,Enter,Leave}?, onWheel?, onTap?, ref? |
+| `Group` | x?, y?, rotation? (after scale), scale? (a number or `[x, y]`, scales the subtree; negative mirrors, `[-1, 1]` left to right), visible? (the whole subtree), transition?, onPointer{Down,Move,Up}?, onWheel?, onTap? (bubbled from hit child sprites), ref? |
 | `Camera2d` | createCamera2d's options (world?, min/maxZoom?, pivot?, follow?, offset?, panSpeed?, zoomSpeed?, rollSpeed?, damping?, inertia?, x?, y?, zoom?, rotation?), input? (the input map driving its `pan`/`zoom`/`roll` axes; live), actions? (action names per axis when the map's differ), ref? - a `<SpriteLayer>` child driving the nearest view's camera (the `<SpriteLayer>`'s own, or inside a `<View2d>` that view; its `size()` the viewport) from the map, nothing else; read at mount; throws under `output={false}` outside a `<View2d>` |
 | `View2d` | a `<SpriteLayer>` child: one more view of the layer from a camera of its own (layer.createView as a component): width?, height? (view pixels, live - both, or neither = FILL exactly as SpriteLayer's own view: the leaf fills its sized parent and the view sizes to that box), camera? (partial CameraUpdate on the view's camera, live; the same state a `<Camera2d>` child writes), oversample?, oversampleStep?, maxOversample?, maxPixels? (the auto-pick, as SpriteLayer's), clearColor?, label? (createView's, fixed), ref?(view), output?(texture, leaf) (as SpriteLayer's; else a built-in `<texture>` leaf at the view size carrying the view's handlers), events?, pointer? (this view's feed, fed from its root), onPointer{Down,Move,Up}?, onWheel?, onTap? (the view's root: `event.sprite` null over empty space); a `<Camera2d>` child drives the VIEW from its map (inside, `useSpriteLayer()` reports the view as `viewport` and the feed as `pointer`); `<Sprite>`/`<Group>` children mount to the layer as outside |
 | `Region` | x, y, width, height (the box, in the enclosing `<Group>`'s frame), enter, leave, weight?, priority?, retain?, label? (createRegion's, mount-fixed), load?, build (the content JSX, mounted under the region's content group with the loaded data), unload?, proxy? (JSX under the region's group while not shown), onStateChange?, onError?, ref?(region) - an explicit region (Regions in agents/views.md); move it through `ref` with setGroup on `region.group` |

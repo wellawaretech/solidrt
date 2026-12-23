@@ -17,7 +17,8 @@ on 2026-12-19.
    all of stdin before it reads stdout and stderr
    (`forge/src/subprocess.rs`). A child that echoes as it reads fills the
    stdout pipe and blocks; the parent is still in `write_all`. The timeout
-   wraps only `wait_with_output`, so the call never returns.
+   wraps only `wait_with_output`, so the call never returns. Done by
+   [subprocess-process-group](../done/subprocess-process-group.md).
 2. **One decode thread for every streaming clip** (forge 5).
    `forge/src/audio/mixer/stream.rs` fills each clip in turn with blocking
    `read` and `seek`. A clip streamed over HTTP can block for 8 s per stall
@@ -54,7 +55,8 @@ on 2026-12-19.
 ## Done looks like
 
 - `output()` writes stdin concurrently with reading, and the timeout covers
-  both.
+  both (done by
+  [subprocess-process-group](../done/subprocess-process-group.md)).
 - A stalled network clip cannot delay another clip's fill: a thread per
   network-backed clip, or a non-blocking fill.
 - The mixer's counters are atomics; no control-thread read takes the

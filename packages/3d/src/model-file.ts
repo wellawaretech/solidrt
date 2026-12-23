@@ -20,13 +20,20 @@
 // one time track share theirs. decodeModel restores the same identities
 // (one view per block), so the runtime uploads shared bytes once.
 
-import type { ModelChannel, ModelClip, ModelData, ModelExtras, ModelImage, ModelMarker, ModelMaterial, ModelNode, ModelSkin } from "./model-types.ts"
+import type { Clip, ClipChannel, ClipMarker } from "@solidrt/core"
+import type { ModelData, ModelExtras, ModelImage, ModelMaterial, ModelNode, ModelSkin } from "./model-types.ts"
 import { layoutStride, vertexView, VERTEX_FORMATS } from "./geometry.ts"
 import type { VertexAttribute } from "@solidrt/core/gpu"
 import type { Geometry, MorphTargets, VertexLayout } from "./geometry.ts"
 
 /** "SOLM" read as a little-endian u32. */
 const MAGIC = 0x4d4c4f53
+
+/** The largest `.sol3m` file loadModel reads by default (its `maxBytes`):
+ * a file is outside input. The 3d/model tool's bound on one source file:
+ * a .sol3m holds what its .glb held, and a model with a hundred 4K images
+ * is a few hundred MiB. */
+export const MAX_MODEL_FILE_BYTES = 1024 * 1024 * 1024
 /** What a read of bytes that are not a .sol3m says to do: the runtime
  * holds no parser for a source model. */
 const SOURCE_MODEL_HINT = "A source model (.glb, .gltf) is converted before it reaches the runtime: name it under assets/, or run sol tool 3d/model"
@@ -122,15 +129,15 @@ type SkinHeader = { joints: number[]; inverseBind: Block; jointBounds: Block }
 
 type ChannelHeader = {
   node: number
-  path: ModelChannel["path"]
-  interpolation: ModelChannel["interpolation"]
+  path: ClipChannel["path"]
+  interpolation: ClipChannel["interpolation"]
   times: Block
   values: Block
 }
 
-type CurveHeader = { name: string; interpolation: ModelChannel["interpolation"]; times: Block; values: Block }
+type CurveHeader = { name: string; interpolation: ClipChannel["interpolation"]; times: Block; values: Block }
 
-type ClipHeader = { name: string; duration: number; channels: ChannelHeader[]; markers?: ModelMarker[]; curves?: CurveHeader[] }
+type ClipHeader = { name: string; duration: number; channels: ChannelHeader[]; markers?: ClipMarker[]; curves?: CurveHeader[] }
 
 type Header = {
   nodes: ModelNode[]
@@ -328,7 +335,7 @@ export function decodeModel(bytes: Uint8Array): ModelData {
   let floats = (block: Block): Float32Array => viewAt(block, () => new Float32Array(buffer, payload + block.offset, block.bytes / 4))
   let skins: ModelSkin[] = header.skins.map((skin) => ({ joints: skin.joints, inverseBind: floats(skin.inverseBind), jointBounds: floats(skin.jointBounds) }))
   let clips = header.clips.map((clip) => {
-    let out: ModelClip = {
+    let out: Clip = {
       name: clip.name,
       duration: clip.duration,
       channels: clip.channels.map((c) => ({

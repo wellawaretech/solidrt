@@ -66,7 +66,7 @@ fn memory_usage(ctx: Ctx<'_>) -> rquickjs::Result<Object<'_>> {
 //   execPath   // "/opt/solidrt/solidrt-go", or null when the OS cannot say
 //   kill(pid)  // true when the process was terminated (SIGKILL / TerminateProcess)
 //   alive(pid) // true while a process with that id exists
-//   descendants(pid, startedAt?) // [{ pid, name, startedAt }]: what pid started, theirs included
+//   descendants(pid, startedAt?) // [{ pid, name, startedAt, guard }]: what pid started, theirs included
 //
 // homedir names the one path a tool needs first (the machine-wide ~/.solidrt
 // state) without spelling the HOME/USERPROFILE split. execPath is what a dev
@@ -146,7 +146,7 @@ fn ignored_at_start_impl<'js>(ctx: Ctx<'js>, signal: String) -> rquickjs::Result
 }
 
 // descendants(pid) lists what a process started, and what those started, as
-// `{ pid, name }` objects, parents first (forge::process::descendants): what a
+// `{ pid, name, startedAt, guard }` objects, parents first (forge::process::descendants): what a
 // tool that ends stops beside its own children, a child's children included.
 fn descendants_impl<'js>(
   ctx: Ctx<'js>,
@@ -161,6 +161,7 @@ fn descendants_impl<'js>(
     define_field(&entry, "pid", descendant.pid)?;
     define_field(&entry, "name", descendant.name)?;
     define_field(&entry, "startedAt", descendant.started_at as f64)?;
+    define_field(&entry, "guard", descendant.guard)?;
     define_element(&list, i, entry)?;
   }
   Ok(list)

@@ -20,7 +20,7 @@ import type { CullMode, VertexAttribute } from "@solidrt/core/gpu"
 // The glsl tag from core's GPU-free shaders module, so this module stays
 // runtime-pure (no flux:gpu import: the tests and any bake-time tool run it
 // headless on bare flux) and a production build strips its comments.
-import { glsl } from "@solidrt/core/shaders"
+import { glsl, SKIN_DECLS, SKIN_MATRIX } from "@solidrt/core/shaders"
 
 /** The cap of the scene's light list (directional, spot and point nodes
  * alike; the hemisphere ambient is not in it) and of the stock lit fragments;
@@ -124,36 +124,6 @@ export const INSTANCE_MATRIX = glsl`
  * Pair it with your own fragment; the view vector there is
  * `normalize(uCamPos - vWorldPos)`.
  */
-/** The skinned-layout declarations a vertex stage splices in: the
- * aJoints (integer input, fed by the layout's uint8x4 or uint16x4 joint
- * channel) and aWeights channels, the `uBones` palette and `mat4
- * boneAt(uint)`.
- * The palette is a float texture, not a uniform array, so rig size is
- * bounded only by texture height (>= 2048 everywhere), never by the
- * vertex uniform budget: an rgba32f texture 4 texels wide, one row per
- * joint, each row the four columns of that joint's mat4 (the spatial
- * flush writes it from the bound joint nodes; createModel binds it per
- * skinned mesh). Pair with
- * SKIN_MATRIX in main(). */
-export const SKIN_DECLS = glsl`
-  in uvec4 aJoints;
-  in vec4 aWeights;
-  uniform sampler2D uBones;
-  mat4 boneAt(uint j) {
-    int row = int(j);
-    return mat4(texelFetch(uBones, ivec2(0, row), 0), texelFetch(uBones, ivec2(1, row), 0),
-      texelFetch(uBones, ivec2(2, row), 0), texelFetch(uBones, ivec2(3, row), 0));
-  }
-`
-/** The linear-blend skin matrix, spliced into main() after SKIN_DECLS:
- * apply as `skin * vec4(aPos, 1.0)` before uModel. Bone-space normals go
- * through `mat3(skin)` - exact for rigid bones, the standard
- * approximation under bone scale. */
-export const SKIN_MATRIX = glsl`
-    mat4 skin = aWeights.x * boneAt(aJoints.x) + aWeights.y * boneAt(aJoints.y) +
-      aWeights.z * boneAt(aJoints.z) + aWeights.w * boneAt(aJoints.w);
-`
-
 /** The morph-target declarations a vertex stage splices in: `uMorphs`,
  * the geometry's targets packed sparse by vertex (see MorphTargets in
  * geometry.ts: a header texel per vertex, then two-texel entries), laid

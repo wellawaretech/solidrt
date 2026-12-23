@@ -137,11 +137,14 @@ pub struct RasterStats {
   /// the pass by a frame or two (results are harvested non-blocking) and
   /// stays at zero with `timer_queries` false.
   pub(crate) pass_exec_micros: AtomicU64,
-  /// GPU-side execution time of the window draw of each presented frame
-  /// (the renderer's display list plus the window shader composite, not the
-  /// pass flush before it and not the present), microseconds, from the same
-  /// timer queries. Per frame this is the number to hold against the
-  /// refresh period; it is what explains `fence_timeouts`.
+  /// GPU time elapsed for each presented frame, microseconds: from the
+  /// same timer queries, one span from the frame's first command to the
+  /// end of its window draw, not the pass flush before it and not the
+  /// present; a frame with its span dropped adds nothing (gl/timing.rs,
+  /// which says what a saturated GPU adds to it).
+  /// Where the frame timestamps are armed, their span instead
+  /// (frame_timestamps.rs). Per frame this is the number to hold against
+  /// the refresh period.
   pub(crate) frame_exec_micros: AtomicU64,
   /// Quads the renderer wrote across every draw: the window frame,
   /// patches, offscreen rasters (snapshots, the overlay), all renderer work
@@ -639,13 +642,13 @@ pub(crate) struct RasterState {
   present_failures: u32,
   // Instant of the last slow-frame warning, for the 1/s rate limit.
   slow_frame_log: Option<std::time::Instant>,
-  // GPU execution time of the most recently retired frame - its window
-  // draw plus the passes issued ahead of it - sent with each present
-  // notification for the frame work time the cadence hold reads; None
-  // without timer queries. `pending_pass_micros` accumulates the retired
-  // passes since the last retired window draw.
+  // GPU execution time of the most recently retired frame - its span plus
+  // the passes issued ahead of it - sent with each present notification
+  // for the frame work time the cadence hold reads; None without timer
+  // queries. `frame_fold` gathers the retired passes until the frame's
+  // span retires.
   last_frame_gpu_micros: Option<u64>,
-  pending_pass_micros: u64,
+  frame_fold: gl::FrameFold,
   // The frame's GPU time from the window surface's frame timestamps where
   // the platform records them (Android); armed, it replaces the frame's
   // timer query as the source of `last_frame_gpu_micros` and
@@ -1017,7 +1020,7 @@ impl RasterState {
       present_failures: 0,
       slow_frame_log: None,
       last_frame_gpu_micros: None,
-      pending_pass_micros: 0,
+      frame_fold: gl::FrameFold::default(),
       frame_timestamps: crate::frame_timestamps::FrameTimestamps::new(),
       fence_wait_log: None,
       gl_error_log: None,
@@ -1504,6 +1507,11 @@ impl RasterState {
               log::warn!("[alloy] add draw failed: {e}");
             }
           }
+          RasterCmd::SetStandIns { target, host, breaks, dirt } => {
+            self.stand_in_write(target, "stand-in breaks", |_, shader| shader.set_entry_breaks(host, breaks));
+            self.damage_target(target, dirt);
+          }
+          RasterCmd::DamageTarget { target, dirt } => self.damage_target(target, dirt),
           RasterCmd::SetDrawOrder { target, order } => {
             self.entry_write(target, "draw reorder", |_, shader| shader.set_entry_order(&order));
           }
@@ -1511,7 +1519,7 @@ impl RasterState {
             self.entry_write(target, "draw removal", |gl, shader| shader.remove_entry(gl, draw));
           }
           RasterCmd::UpdateDrawParams { target, draw, params } => {
-            self.entry_write(target, "draw params update", |_, shader| shader.merge_entry_params(draw, &params));
+            self.draw_write(target, draw, "draw params update", |_, shader| shader.merge_entry_params(draw, &params));
           }
           RasterCmd::PlaceDraws { target, placements } => {
             self.entry_write(target, "draw placement", |_, shader| shader.place_entries(&placements));
@@ -1526,14 +1534,21 @@ impl RasterState {
             self.entry_write(target, "target texture rebind", |_, shader| shader.merge_shared_bindings(&textures));
           }
           RasterCmd::UpdateDrawTextures { target, draw, textures } => {
-            self.entry_write(target, "draw texture rebind", |_, shader| shader.set_entry_bindings(draw, &textures));
+            self
+              .draw_write(target, draw, "draw texture rebind", |_, shader| shader.set_entry_bindings(draw, &textures));
           }
           RasterCmd::SetDrawRange { target, draw, range } => {
-            self.entry_write(target, "draw range update", |_, shader| shader.set_entry_draw(draw, range));
+            self.draw_write(target, draw, "draw range update", |_, shader| shader.set_entry_draw(draw, range));
           }
           RasterCmd::SetDrawBuffers { target, draw, ids } => {
             let buffers = resolve_entry_buffers(&self.buffers, ids);
-            self.entry_write(target, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?));
+            match draw {
+              Some(d) => self
+                .draw_write(target, d, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?)),
+              None => {
+                self.entry_write(target, "draw buffer swap", |gl, shader| shader.set_entry_buffers(gl, draw, buffers?))
+              }
+            }
           }
           RasterCmd::DestroyProgram { id } => match self.programs.remove(&id) {
             Some(program) => release_program(&self.gl, program),

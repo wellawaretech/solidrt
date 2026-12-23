@@ -21,6 +21,15 @@
 //   frame is `{ frame: {x,y,w,h}, rotated, trimmed, spriteSourceSize:
 //   {x,y,w,h}, sourceSize: {w,h}, anchor?|pivot?: {x,y} }`; the pivot is a
 //   fraction of the untrimmed box.
+// - DragonBones texture JSON: `{ name, imagePath, width, height,
+//   SubTexture: [...] }`, each entry the Starling attributes below as JSON
+//   numbers (dragonBonesFrames); no pivots, which DragonBones keeps in the
+//   skeleton. Read against the texture maps of the DragonBones project's
+//   sample exports (two maps, 28 frames, 11 of them trimmed; kept outside
+//   the repository): every frame's rect and trim equal an independent
+//   reading of the format (the rect at x, y, width, height; the packed
+//   rect at -frameX, -frameY in a frameWidth x frameHeight box). None of
+//   those maps has a rotated frame, so the rotated case is only refused.
 // - Starling/Sparrow XML: `<TextureAtlas>` with `<SubTexture name x y width
 //   height [frameX frameY frameWidth frameHeight] [pivotX pivotY]
 //   [rotated]/>`; the crop offset is stored negated in frameX/frameY, the
@@ -731,4 +740,88 @@ export function starlingFrames(
   ])
     if (phrase !== undefined) dropped.push(phrase)
   return { frames, trimmed, anchors, dropped, spreadable: spread ? 0 : reached }
+}
+
+// The keys DragonBones writes in a texture atlas JSON: the sheet's root
+// (its name, file and size; `scale` when the export scaled it) and each
+// <SubTexture> entry, Starling's attributes as JSON numbers.
+const DRAGONBONES_SHEET = vocabulary(["name", "imagePath", "width", "height", "scale", "SubTexture"])
+const DRAGONBONES_FRAME = vocabulary(["name", "x", "y", "width", "height", "frameX", "frameY", "frameWidth", "frameHeight", "rotated"])
+
+// A DragonBones number: absent (undefined), or a finite number; `+ 0` so a
+// -0 reads as 0.
+function dbNumber(label: string, f: Record<string, unknown>, key: string): number | undefined {
+  let value = f[key]
+  if (value === undefined) return undefined
+  if (!finite(value)) throw new Error(`${label}: "${key}" must be a finite number, got ${show(value)}`)
+  return value + 0
+}
+
+// Two DragonBones keys that come together: both numbers, or neither.
+function dbPair(label: string, f: Record<string, unknown>, a: string, b: string): [number, number] | undefined {
+  let first = dbNumber(label, f, a)
+  let second = dbNumber(label, f, b)
+  if (first === undefined && second === undefined) return undefined
+  if (first === undefined || second === undefined) throw new Error(`${label} states "${first === undefined ? b : a}" without "${first === undefined ? a : b}"`)
+  return [first, second]
+}
+
+/** A DragonBones texture atlas JSON map (`{ name, imagePath, width,
+ * height, SubTexture: [...] }`, its entries Starling's attributes as JSON
+ * numbers), already parsed. The trim follows Starling's rule (the crop
+ * offset stored negated in frameX/frameY, a frameWidth or frameHeight of 0
+ * states no box); DragonBones keeps pivots in the skeleton, so the table
+ * has no anchors. Throws an Error naming the frame that is wrong. */
+export function dragonBonesFrames(map: unknown, opts?: AtlasMapOptions): AtlasMapResult {
+  // `opts` holds no rule for DragonBones: the pivot spread is Starling's,
+  // and a DragonBones sheet states no pivots.
+  void opts
+  if (!isRecord(map)) throw new Error("Not an atlas map: the root is not a JSON object")
+  let sheetUnknown = new Set<string>()
+  let frameUnknown = new Set<string>()
+  sortNames("The sheet", Object.keys(map), DRAGONBONES_SHEET, false, sheetUnknown)
+  let list = map.SubTexture
+  if (!Array.isArray(list)) throw new Error(`Not an atlas map: no "SubTexture" list`)
+  if (list.length === 0) throw new Error("The map has no frames")
+  let sheet: Size | undefined
+  if (map.width !== undefined || map.height !== undefined) {
+    let size = readFields("The sheet", "the root", { w: map.width, h: map.height }, ["w", "h"])
+    if (!(size.w > 0 && size.h > 0)) throw new Error(`The sheet size must be above zero, got ${show(size)}`)
+    sheet = size
+  }
+  let frames: FrameTable = {}
+  let seen = new Set<string>()
+  let trimmed = 0
+  list.forEach((f: unknown, index: number) => {
+    let label = frameLabel(isRecord(f) ? f.name : undefined, index)
+    if (!isRecord(f)) throw new Error(`${label} is not an object`)
+    let name = checkName(f.name, index, seen)
+    sortNames(label, Object.keys(f), DRAGONBONES_FRAME, false, frameUnknown)
+    let rotated = readFlag(label, f, "rotated")
+    if (rotated === true) throw new Error(`${label} is rotated. Export the sheet without rotation`)
+    let r = readFields(label, "SubTexture", f, ["x", "y", "width", "height"])
+    let rect = { x: r.x, y: r.y, w: r.width, h: r.height }
+    checkRect(label, rect, sheet)
+    let trim: Rect | undefined
+    let box = dbPair(label, f, "frameWidth", "frameHeight")
+    let offset = dbPair(label, f, "frameX", "frameY")
+    if (box === undefined) {
+      if (offset !== undefined) throw new Error(`${label} states "frameX" and "frameY" without "frameWidth" and "frameHeight"`)
+    } else {
+      let [bw, bh] = box
+      if (bw < 0 || bh < 0) throw new Error(`${label} has the source box size ${bw} x ${bh}, which is below zero`)
+      let [fx, fy] = offset ?? [0, 0]
+      if (bw > 0 && bh > 0) {
+        trim = { x: 0 - fx, y: 0 - fy, w: bw, h: bh }
+        checkTrim(label, rect, trim)
+      }
+    }
+    let entry = entryOf(rect, trim, undefined)
+    if (entry.trim !== undefined) trimmed++
+    put(frames, name, entry)
+  })
+  let dropped: string[] = []
+  if (map.scale !== undefined && readScale("the root", map.scale) !== 1) dropped.push(`the scale ${show(map.scale)}`)
+  for (let phrase of [unknownNames("frame field", frameUnknown), unknownNames("sheet field", sheetUnknown)]) if (phrase !== undefined) dropped.push(phrase)
+  return { frames, trimmed, anchors: 0, dropped, spreadable: 0 }
 }

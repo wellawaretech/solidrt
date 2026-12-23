@@ -53,8 +53,13 @@ impl SinkWriter for Recorder {
   ) -> bool {
     true
   }
-  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>) -> bool {
+  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>, side: Option<f32>) -> bool {
     self.writes.push(Write::Params { target, draw, model: *model, normal: normal.copied() });
+    // The clamp side rides the params write; recorded as its own scalar
+    // param, the name the entry takes it by.
+    if let Some(value) = side {
+      self.writes.push(Write::Param { target, draw: Some(draw), name: "uClampSide".to_string(), value });
+    }
     self.landed(target)
   }
   fn write_count(&mut self, target: u64, draw: u64, count: u32) -> bool {
@@ -108,6 +113,7 @@ fn sink(draw: u64) -> DrawSink {
     normal: false,
     count: 1,
     fade: false,
+    side: false,
     params: true,
     order: DrawOrder::default(),
     view_feed: None,
@@ -194,6 +200,7 @@ fn hiding_flips_counts_and_unhide_rewrites_params() {
       normal: false,
       count: 4,
       fade: false,
+      side: false,
       params: true,
       order: DrawOrder::default(),
       view_feed: None,
@@ -225,6 +232,7 @@ fn sinks_are_per_target_and_one_move_feeds_them_all() {
       normal: false,
       count: 1,
       fade: false,
+      side: false,
       params: true,
       order: DrawOrder::default(),
       view_feed: None,
@@ -239,6 +247,7 @@ fn sinks_are_per_target_and_one_move_feeds_them_all() {
       normal: true,
       count: 1,
       fade: false,
+      side: false,
       params: true,
       order: DrawOrder::default(),
       view_feed: None,
@@ -259,6 +268,7 @@ fn sinks_are_per_target_and_one_move_feeds_them_all() {
       normal: false,
       count: 1,
       fade: false,
+      side: false,
       params: true,
       order: DrawOrder::default(),
       view_feed: None,
@@ -789,6 +799,8 @@ fn pose_records_decompose_world_and_preserve_mirroring() {
   let root = s.create([10.0, 20.0, 0.0], Q, ONE, true);
   let child = s.create([0.0; 3], [0.0, 0.0, (0.5f64).sqrt(), (0.5f64).sqrt()], [2.0, 3.0, 1.0], true);
   s.set_parent(child, Some(root)).expect("parent");
+  // A ceiling makes the node clamp, so its record carries the side.
+  s.set_screen_clamp(child, 0.0, 100.0).expect("ceiling");
   s.set_instance_record(child, record(4, 0), None).expect("bind");
   let writes = flush(&mut s);
   assert_eq!(writes.len(), 1);
@@ -796,12 +808,70 @@ fn pose_records_decompose_world_and_preserve_mirroring() {
   assert!((values[0] - 10.0).abs() < 1e-5 && (values[1] - 20.0).abs() < 1e-5, "translation {values:?}");
   assert!((values[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "angle {values:?}");
   assert!((values[3] - 2.0).abs() < 1e-5 && (values[4] - 3.0).abs() < 1e-5, "scale {values:?}");
+  assert_eq!(values.len(), 7);
+  assert!(values[5].abs() < 1e-6, "no shear, no skew {values:?}");
+  assert!((values[6] - 2.0).abs() < 1e-5, "the clamp side, its own smaller side {values:?}");
   // A mirroring matrix keeps positive sx and carries the flip in sy.
   s.set_transform(child, [0.0; 3], Q, [-2.0, 3.0, 1.0]).expect("mirror");
   let writes = flush(&mut s);
   let Write::Instances { values, .. } = &writes[0] else { panic!("expected instances") };
   assert!((values[2] - std::f32::consts::PI).abs() < 1e-5, "mirror angle {values:?}");
   assert!((values[3] - 2.0).abs() < 1e-5 && (values[4] + 3.0).abs() < 1e-5, "mirror scale {values:?}");
+  assert!(values[5].abs() < 1e-6, "a mirror is no shear {values:?}");
+  assert!((values[6] - 2.0).abs() < 1e-5, "a mirror keeps the side {values:?}");
+}
+
+/// The plane 2x2 a Pose2D record rebuilds: [m0, m1, m4, m5].
+fn pose_columns(r: &[f32]) -> [f64; 4] {
+  let (angle, sx, sy, skew) = (r[2] as f64, r[3] as f64, r[4] as f64, r[5] as f64);
+  [sx * angle.cos(), sx * angle.sin(), -sy * (angle + skew).sin(), sy * (angle + skew).cos()]
+}
+
+#[test]
+fn pose_records_carry_the_shear_of_a_per_axis_parent() {
+  // A child turned 30 degrees under a parent scaled [2, 1], then [-2, 1]:
+  // its world 2x2 is a parallelogram the record rebuilds exactly.
+  let half = std::f64::consts::PI / 12.0;
+  let turn = [0.0, 0.0, half.sin(), half.cos()];
+  for parent_scale in [[2.0, 1.0, 1.0], [-2.0, 1.0, 1.0]] {
+    let mut s = Spatial::new();
+    let parent = s.create([5.0, 7.0, 0.0], Q, parent_scale, true);
+    let child = s.create([1.0, 2.0, 0.0], turn, [3.0, 4.0, 1.0], true);
+    s.set_parent(child, Some(parent)).expect("parent");
+    s.set_instance_record(child, record(4, 0), None).expect("bind");
+    let writes = flush(&mut s);
+    let Write::Instances { values, .. } = &writes[0] else { panic!("expected instances") };
+    let world = s.world(child).expect("world");
+    let rebuilt = pose_columns(values);
+    for (k, want) in [world[0], world[1], world[4], world[5]].into_iter().enumerate() {
+      assert!((rebuilt[k] - want).abs() < 1e-4, "{parent_scale:?}: column float {k}: {} vs {want}", rebuilt[k]);
+    }
+    let skew = values[5] as f64;
+    assert!(skew.abs() > 1e-3, "{parent_scale:?}: a sheared frame has a skew {values:?}");
+    assert!(skew.abs() < std::f64::consts::FRAC_PI_2, "{parent_scale:?}: the skew lies in (-pi/2, pi/2) {values:?}");
+    assert!((values[0] - world[12] as f32).abs() < 1e-4 && (values[1] - world[13] as f32).abs() < 1e-4);
+    // The mirror's sign sits on sy.
+    let mirrored = world[0] * world[5] - world[1] * world[4] < 0.0;
+    assert_eq!(values[4] < 0.0, mirrored, "{parent_scale:?}: {values:?}");
+  }
+}
+
+#[test]
+fn a_pose_with_no_area_stages_the_empty_box() {
+  use crate::gpu::CellBox;
+  // A turned child under a parent scaled [0, 1]: both of its axes keep a
+  // length, yet its 2x2 is singular, so the slot draws nothing and no
+  // view submits it.
+  let mut s = Spatial::new();
+  s.set_instance_boxes(4, true);
+  let parent = s.create([0.0; 3], Q, [0.0, 1.0, 1.0], true);
+  let half = std::f64::consts::PI / 12.0;
+  let child = s.create([0.0; 3], [0.0, 0.0, half.sin(), half.cos()], [4.0, 2.0, 1.0], true);
+  s.set_parent(child, Some(parent)).expect("parent");
+  s.set_bounds(child, Some([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5])).expect("bounds");
+  s.set_instance_record(child, record(4, 0), None).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  assert!(CellBox::read(&boxes[0], 0).is_empty());
 }
 
 #[test]
@@ -815,14 +885,14 @@ fn pose_records_batch_into_one_coalesced_write() {
   let writes = flush(&mut s);
   assert_eq!(writes.len(), 1);
   let Write::Instances { buffer: 4, first: 0, values } = &writes[0] else { panic!("expected instances") };
-  assert_eq!(values.len(), 20);
-  assert_eq!(values[0..5], [1.0, 0.0, 0.0, 1.0, 1.0]);
-  assert_eq!(values[5..15], [0.0; 10]);
-  assert_eq!(values[15..20], [2.0, 0.0, 0.0, 1.0, 1.0]);
+  assert_eq!(values.len(), 28);
+  assert_eq!(values[0..7], [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
+  assert_eq!(values[7..21], [0.0; 14]);
+  assert_eq!(values[21..28], [2.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
   // Only b moves: the write shrinks to its slot.
   s.set_transform(b, [5.0, 6.0, 0.0], Q, ONE).expect("move");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 15, values: vec![5.0, 6.0, 0.0, 1.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 21, values: vec![5.0, 6.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   // A write landing on the identical pose publishes nothing.
   s.set_transform(b, [5.0, 6.0, 0.0], Q, ONE).expect("rewrite");
   assert!(flush(&mut s).is_empty());
@@ -837,16 +907,16 @@ fn hidden_record_slots_zero_and_the_group_drops_with_its_last_sink() {
   // Hiding zeroes the slot (zero scale collapses the instance).
   s.set_visible(a, false).expect("hide");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![0.0; 5] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![0.0; 7] }]);
   // Unhiding rewrites the pose even though the matrix never changed.
   s.set_visible(a, true).expect("show");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![1.0, 2.0, 0.0, 1.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   // Unbinding zeroes and drops the group with the final write: a later
   // move of the node publishes nothing.
   s.set_instance_record(a, None, None).expect("unbind");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![0.0; 5] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![0.0; 7] }]);
   s.set_transform(a, [9.0, 9.0, 0.0], Q, ONE).expect("move");
   assert!(flush(&mut s).is_empty());
 }
@@ -859,26 +929,30 @@ fn retargeting_records_republishes_whole_to_the_new_buffer() {
   s.set_instance_record(a, record(4, 0), None).expect("bind");
   s.set_instance_record(b, record(4, 1), None).expect("bind");
   flush(&mut s);
-  assert_eq!(s.records_extent(4), Some(10));
+  assert_eq!(s.records_extent(4), Some(14));
   assert_eq!(s.records_extent(9), None);
   // The growth swap: everything republishes into the new buffer at the
   // next flush, slots unchanged, even though no node moved.
   s.retarget_records(4, 9).expect("retarget");
-  assert_eq!(s.records_extent(9), Some(10));
+  assert_eq!(s.records_extent(9), Some(14));
   let writes = flush(&mut s);
   assert_eq!(
     writes,
-    vec![Write::Instances { buffer: 9, first: 0, values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 3.0, 4.0, 0.0, 1.0, 1.0] }]
+    vec![Write::Instances {
+      buffer: 9,
+      first: 0,
+      values: vec![1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 0.0, 3.0, 4.0, 0.0, 1.0, 1.0, 0.0, 0.0]
+    }]
   );
   // Later writes follow the sinks to the new buffer; the old id is inert
   // and free for an unrelated fresh group.
   s.set_transform(b, [5.0, 6.0, 0.0], Q, ONE).expect("move");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 9, first: 5, values: vec![5.0, 6.0, 0.0, 1.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 9, first: 7, values: vec![5.0, 6.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   let c = s.create([7.0, 0.0, 0.0], Q, ONE, true);
   s.set_instance_record(c, record(4, 0), None).expect("rebind old id");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![7.0, 0.0, 0.0, 1.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![7.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
   // Errors: no records on the source; a destination already carrying some.
   let err = s.retarget_records(77, 9).expect_err("empty source must error");
   assert!(err.contains("no instance records"), "{err}");
@@ -965,11 +1039,11 @@ fn destroying_a_bound_node_zeroes_its_slot() {
   flush(&mut s);
   s.destroy(a).expect("destroy");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![0.0; 5] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 0, values: vec![0.0; 7] }]);
   // The surviving sink keeps the group alive.
   s.set_transform(b, [7.0, 8.0, 0.0], Q, ONE).expect("move");
   let writes = flush(&mut s);
-  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 5, values: vec![7.0, 8.0, 0.0, 1.0, 1.0] }]);
+  assert_eq!(writes, vec![Write::Instances { buffer: 4, first: 7, values: vec![7.0, 8.0, 0.0, 1.0, 1.0, 0.0, 0.0] }]);
 }
 
 // --- Texture slots (matrix palettes) ---
@@ -1243,6 +1317,7 @@ fn culling_is_per_target_and_respects_the_opt_out_and_margin() {
       normal: false,
       count: 1,
       fade: false,
+      side: false,
       params: true,
       order: DrawOrder::default(),
       view_feed: None,
@@ -1257,6 +1332,7 @@ fn culling_is_per_target_and_respects_the_opt_out_and_margin() {
       normal: false,
       count: 1,
       fade: false,
+      side: false,
       params: true,
       order: DrawOrder::default(),
       view_feed: None,
@@ -1485,6 +1561,7 @@ fn lod_group(s: &mut Spatial, target: u64, fade: bool) -> (u64, [u64; 3]) {
         normal: false,
         count: 1,
         fade,
+        side: false,
         params: true,
         order: DrawOrder::default(),
         view_feed: None,
@@ -1628,6 +1705,7 @@ fn levels_are_picked_per_target_and_shadow_targets_follow_the_view_they_are_give
         normal: false,
         count: 1,
         fade: false,
+        side: false,
         params: true,
         order: DrawOrder::default(),
         view_feed: None,
@@ -1651,6 +1729,7 @@ fn levels_are_picked_per_target_and_shadow_targets_follow_the_view_they_are_give
         normal: false,
         count: 1,
         fade: false,
+        side: false,
         params: true,
         order: DrawOrder::default(),
         view_feed: None,
@@ -1702,6 +1781,7 @@ fn a_lod_reference_measures_by_the_other_targets_view() {
         normal: false,
         count: 1,
         fade: false,
+        side: false,
         params: true,
         order: DrawOrder::default(),
         view_feed: None,
@@ -1776,6 +1856,7 @@ fn nested_groups_chain_and_clearing_a_group_draws_everything_again() {
         normal: false,
         count: 1,
         fade: false,
+        side: false,
         params: true,
         order: DrawOrder::default(),
         view_feed: None,
@@ -1908,6 +1989,7 @@ fn keyed(draw: u64, queue: DrawQueue, render_order: i32) -> DrawSink {
     normal: false,
     count: 1,
     fade: false,
+    side: false,
     params: true,
     order: DrawOrder { queue, render_order },
     view_feed: None,
@@ -2189,6 +2271,7 @@ fn feed_sink(target: u64, draw: u64) -> DrawSink {
     normal: false,
     count: 1,
     fade: false,
+    side: false,
     params: true,
     order: DrawOrder::default(),
     view_feed: Some(ViewFeed::Order),
@@ -2477,10 +2560,13 @@ fn record_slots_stage_their_cull_boxes_in_the_record_frame() {
   // Slot 0 is bound by nobody: empty. Slot 1 is the sprite's box.
   assert!(CellBox::read(&boxes[0], 0).is_empty());
   assert_eq!(CellBox::read(&boxes[0], 1), CellBox { bounds: [0.0, 19.0, -0.5, 4.0, 21.0, 0.5], px: 0.0 });
-  // A screen reach alone republishes the box.
-  s.set_cull_px(n, 6.0).expect("px");
+  // A screen floor alone republishes the box, with the reach it gives
+  // the pose: the far corner (2, 1) at the scale that puts the 2-unit
+  // axis on 6 px.
+  s.set_screen_clamp(n, 6.0, 0.0).expect("floor");
   let boxes = boxes_written(&flush(&mut s));
-  assert_eq!(CellBox::read(&boxes[0], 1).px, 6.0);
+  let want = 6.0 * 5f64.sqrt() / 2.0;
+  assert!((CellBox::read(&boxes[0], 1).px as f64 - want).abs() < 1e-4, "{:?}", CellBox::read(&boxes[0], 1));
   // Hidden: the empty box.
   s.set_visible(n, false).expect("hide");
   let boxes = boxes_written(&flush(&mut s));
@@ -2489,6 +2575,125 @@ fn record_slots_stage_their_cull_boxes_in_the_record_frame() {
   let m = s.create([0.0; 3], Q, ONE, true);
   s.set_instance_record(m, record(5, 0), None).expect("bind");
   assert!(boxes_written(&flush(&mut s)).is_empty());
+}
+
+/// The clamp side by sampling, the oracle of `clamp_side`: the node's own
+/// smaller side times the longest the unit circle of its own units maps to
+/// through the 2x2 with the own scale divided out.
+fn sampled_side(world: &Mat4, own: [f64; 3]) -> f64 {
+  const SAMPLES: usize = 20000;
+  let (u, v) = ([world[0] / own[0].abs(), world[1] / own[0].abs()], [world[4] / own[1].abs(), world[5] / own[1].abs()]);
+  let mut stretch = 0.0f64;
+  for k in 0..SAMPLES {
+    let t = std::f64::consts::PI * k as f64 / SAMPLES as f64;
+    stretch = stretch.max((u[0] * t.cos() + v[0] * t.sin()).hypot(u[1] * t.cos() + v[1] * t.sin()));
+  }
+  own[0].abs().min(own[1].abs()) * stretch
+}
+
+/// The reach a floor of `floor` px gives a box under a world matrix, by
+/// the drawn quad itself: each plane corner through the 2x2 at the scale
+/// that puts the sampled clamp side on the floor.
+fn drawn_reach(floor: f64, b: [f64; 6], world: &Mat4, own: [f64; 3]) -> f64 {
+  let mut far = 0.0f64;
+  for (x, y) in [(b[0], b[1]), (b[3], b[1]), (b[0], b[4]), (b[3], b[4])] {
+    far = far.max((world[0] * x + world[4] * y).hypot(world[1] * x + world[5] * y));
+  }
+  far * floor / sampled_side(world, own)
+}
+
+/// Equal within the sampled oracle's slack (relative).
+fn close_reach(got: f64, want: f64) -> bool {
+  (got - want).abs() <= 1e-6 * want.abs().max(1.0)
+}
+
+#[test]
+fn a_screen_floor_reaches_by_the_posed_bound_under_any_frame() {
+  use crate::gpu::CellBox;
+  const FLOOR: f64 = 10.0;
+  const CENTERED: [f64; 6] = [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
+  // An anchor at the left bottom corner: the box about it.
+  const ANCHORED: [f64; 6] = [0.0, -1.0, -0.5, 1.0, 0.0, 0.5];
+  // Every sprite's own size.
+  const OWN: [f64; 3] = [4.0, 2.0, 1.0];
+  let half = std::f64::consts::PI / 12.0;
+  let turn = [0.0, 0.0, half.sin(), half.cos()];
+  let mut s = Spatial::new();
+  s.set_instance_boxes(4, true);
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let uniform = s.create([0.0; 3], Q, [3.0, 3.0, 1.0], true);
+  let wide = s.create([0.0; 3], Q, [4.0, 1.0, 1.0], true);
+  let shear = s.create([0.0; 3], Q, [2.0, 1.0, 1.0], true);
+  for g in [uniform, wide, shear] {
+    s.set_parent(g, Some(root)).expect("parent");
+  }
+  // (parent, turn, box, the reach by hand or None for the oracle alone).
+  // The side is the own smaller side 2 times the frame's largest stretch:
+  // 1 at the root, 3 under the uniform frame, 4 under the wide one.
+  let cases = [
+    (root, Q, CENTERED, Some(FLOOR * 5f64.sqrt() / 2.0)),
+    (root, Q, ANCHORED, Some(FLOOR * 20f64.sqrt() / 2.0)),
+    (uniform, Q, CENTERED, Some(FLOOR * 5f64.sqrt() / 2.0)),
+    (wide, Q, CENTERED, Some(FLOOR * 65f64.sqrt() / 8.0)),
+    (wide, Q, ANCHORED, Some(FLOOR * 260f64.sqrt() / 8.0)),
+    (shear, turn, CENTERED, None),
+    (shear, turn, ANCHORED, None),
+  ];
+  let mut nodes = Vec::new();
+  for (slot, (parent, rotation, bounds, _)) in cases.iter().enumerate() {
+    let n = s.create([1.0, 2.0, 0.0], *rotation, OWN, true);
+    s.set_parent(n, Some(*parent)).expect("parent");
+    s.set_bounds(n, Some(*bounds)).expect("bounds");
+    s.set_screen_clamp(n, FLOOR, 0.0).expect("floor");
+    s.set_instance_record(n, record(4, slot as u32), None).expect("bind");
+    nodes.push(n);
+  }
+  let reach_of =
+    |s: &Spatial, k: usize, own: [f64; 3]| drawn_reach(FLOOR, cases[k].2, &s.world(nodes[k]).expect("world"), own);
+  let boxes = boxes_written(&flush(&mut s));
+  for (slot, (_, _, _, by_hand)) in cases.iter().enumerate() {
+    let want = reach_of(&s, slot, OWN);
+    if let Some(h) = by_hand {
+      assert!(close_reach(want, *h), "case {slot}: the oracle {want} vs by hand {h}");
+    }
+    let got = CellBox::read(&boxes[0], slot).px as f64;
+    assert!((got - want).abs() < 1e-3, "case {slot}: staged reach {got} vs {want}");
+  }
+  // The pick's radius is the largest.
+  let widest = (0..cases.len()).map(|k| reach_of(&s, k, OWN)).fold(0.0, f64::max);
+  assert!(close_reach(s.screen_reach(root).expect("reach"), widest));
+  // A hidden frame's nodes do not count; nor do another root's.
+  let other = s.create([0.0; 3], Q, ONE, true);
+  let far = s.create([0.0; 3], Q, [100.0, 1.0, 1.0], true);
+  s.set_parent(far, Some(other)).expect("parent");
+  s.set_bounds(far, Some(CENTERED)).expect("bounds");
+  s.set_screen_clamp(far, FLOOR, 0.0).expect("floor");
+  s.set_visible(wide, false).expect("hide");
+  let want = [0usize, 1, 2, 5, 6].map(|k| reach_of(&s, k, OWN)).into_iter().fold(0.0, f64::max);
+  assert!(close_reach(s.screen_reach(root).expect("reach"), want));
+  assert!(s.screen_reach(other).expect("reach") > want, "the other root sees its own node");
+  // The reach is of the staged pose: after the flush that stages a write,
+  // the sprite's own height thinned 8 times takes the side down with it.
+  const THIN: [f64; 3] = [4.0, 0.25, 1.0];
+  s.set_transform(nodes[6], [1.0, 2.0, 0.0], turn, THIN).expect("thin");
+  flush(&mut s);
+  let thinned = reach_of(&s, 6, THIN);
+  assert!(thinned > want && close_reach(s.screen_reach(root).expect("reach"), thinned));
+  // A floor without a bound reaches nothing; a floor of 0 leaves the set.
+  let bare = s.create([0.0; 3], Q, OWN, true);
+  s.set_parent(bare, Some(other)).expect("parent");
+  s.set_screen_clamp(bare, FLOOR, 0.0).expect("floor");
+  s.set_instance_record(bare, record(4, cases.len() as u32), None).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  assert_eq!(CellBox::read(boxes.last().expect("boxes"), cases.len()).px, 0.0);
+  s.set_screen_clamp(far, 0.0, 0.0).expect("off");
+  assert_eq!(s.screen_reach(other).expect("reach"), 0.0);
+  // A destroyed node leaves the set.
+  s.set_visible(wide, true).expect("show");
+  s.destroy(nodes[4]).expect("destroy");
+  let left = [0usize, 1, 2, 3, 5].map(|k| reach_of(&s, k, OWN)).into_iter().fold(thinned, f64::max);
+  assert!(close_reach(s.screen_reach(root).expect("reach"), left));
+  assert!(s.set_screen_clamp(nodes[0], -1.0, 0.0).is_err() && s.set_screen_clamp(nodes[0], f64::NAN, 0.0).is_err());
 }
 
 #[test]
@@ -2533,4 +2738,805 @@ fn a_cull_feed_writes_on_every_view_change() {
   s.set_view(1, sort_view([0.01, 0.0, 10.0], [0.0, 0.0, -1.0]));
   assert_eq!(views(&flush(&mut s)).len(), 1);
   assert!(views(&flush(&mut s)).is_empty(), "parked: nothing re-feeds");
+}
+
+// --- billboard bounds: the box the core derives from the pose ---
+
+use crate::spatial::{inverse_affine, Billboard, BillboardMode, Bound};
+
+/// A centered quad, the default sprite anchor.
+const CENTERED: [f64; 4] = [-0.5, -0.5, 0.5, 0.5];
+/// A quad that stands on its position (a sprite anchored at its feet).
+const STANDING: [f64; 4] = [-0.5, 0.0, 0.5, 1.0];
+/// A quad whose anchor lies under it (an anchor y outside the quad).
+const FLOATING: [f64; 4] = [-0.5, 0.5, 0.5, 1.5];
+/// Slack for box comparisons after f64 matrix products.
+const BOX_EPS: f64 = 1e-9;
+/// Slack for a query's contact (time, depth, normal) against its closed
+/// form: f64 arithmetic over a few products.
+const CONTACT_EPS: f64 = 1e-9;
+/// Slack for a staged cell box, which the record frame narrows to f32.
+const CELL_EPS: f64 = 1e-4;
+/// Slack for a sampled quad corner against its derived box.
+const CORNER_EPS: f64 = 1e-9;
+
+fn billboard(rect: [f64; 4], mode: BillboardMode) -> Option<Billboard> {
+  Some(Billboard { rect, mode })
+}
+
+fn box_close(a: [f64; 6], b: [f64; 6]) -> bool {
+  a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < BOX_EPS)
+}
+
+fn world_box_of(s: &Spatial, n: NodeId) -> [f64; 6] {
+  s.world_box_of(n).expect("alive").expect("the node has a box")
+}
+
+/// The world box `posed` gives for a billboard bound under the node's
+/// world now: the box about the position, shifted there.
+fn posed_now(s: &Spatial, n: NodeId, b: Billboard) -> [f64; 6] {
+  let w = s.world(n).expect("world");
+  let (bx, frame) = Bound::Billboard(b).posed(&w);
+  [bx[0] + frame[12], bx[1] + frame[13], bx[2] + frame[14], bx[3] + frame[12], bx[4] + frame[13], bx[5] + frame[14]]
+}
+
+fn ray_hits(s: &mut Spatial, origin: [f64; 3], direction: [f64; 3]) -> Vec<NodeId> {
+  s.raycast(origin, direction, &QueryFilter::default()).expect("raycast").into_iter().map(|h| h.node).collect()
+}
+
+fn sphere(center: [f64; 3], radius: f64) -> Volume {
+  Volume::Capsule { a: center, b: center, radius }
+}
+
+#[test]
+fn a_full_billboard_is_the_cube_of_its_world_column_lengths() {
+  let mut s = Spatial::new();
+  let parent = s.create([1.0, 2.0, 3.0], Q, [4.0, 1.0, 1.0], true);
+  let child = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(child, Some(parent)).expect("parent");
+  s.set_billboard_bounds(child, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  // w = 4, h = 1: the cube of hypot(0.5 * 4, 0.5 * 1) about the position.
+  let r = 2.0f64.hypot(0.5);
+  assert!(box_close(world_box_of(&s, child), [1.0 - r, 2.0 - r, 3.0 - r, 1.0 + r, 2.0 + r, 3.0 + r]));
+  // The old rule, a local box of the sprite's OWN scale carried by the
+  // parent, is narrower on y and z, where a rolled camera turns the quad's
+  // 4-wide axis.
+  let old = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(old, Some(parent)).expect("parent");
+  let k = 0.5f64.hypot(0.5);
+  s.set_bounds(old, Some([-k, -k, -k, k, k, k])).expect("bounds");
+  flush(&mut s);
+  let o = world_box_of(&s, old);
+  assert!(o[4] - o[1] < 2.0 * r && o[5] - o[2] < 2.0 * r, "old {o:?} against r {r}");
+}
+
+#[test]
+fn a_collapsed_axis_keeps_a_billboard_box_and_its_ray() {
+  for scale in [[1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0]] {
+    let mut s = Spatial::new();
+    let n = s.create([0.0, 0.0, -5.0], Q, scale, true);
+    s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+    flush(&mut s);
+    let b = world_box_of(&s, n);
+    assert!(b.iter().all(|v| v.is_finite()), "{scale:?}: {b:?}");
+    let r = (0.5 * scale[0]).hypot(0.5 * scale[1]);
+    assert!(box_close(b, [-r, -r, -5.0 - r, r, r, -5.0 + r]), "{scale:?}: {b:?}");
+    assert_eq!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]), vec![n], "{scale:?}: through the cube");
+    assert!(ray_hits(&mut s, [r + 0.1, 0.0, 0.0], [0.0, 0.0, -1.0]).is_empty(), "{scale:?}: beside it");
+  }
+}
+
+#[test]
+fn a_billboard_box_follows_a_scale_the_core_animates() {
+  use crate::motion::{Curve, TransitionSpec};
+  use crate::spatial::NodeTransitionConfig;
+  const STEP_MS: f64 = 16.0;
+  const DURATION_MS: f64 = 100.0;
+  let spec = TransitionSpec::Tween { duration_ms: DURATION_MS as f32, curve: Curve::Linear };
+  let mut s = Spatial::new();
+  let group = s.create([0.0; 3], Q, ONE, true);
+  let sprite = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(sprite, Some(group)).expect("parent");
+  let bb = Billboard { rect: STANDING, mode: BillboardMode::FixedY };
+  s.set_billboard_bounds(sprite, Some(bb)).expect("bounds");
+  s.set_node_transition(group, Some(NodeTransitionConfig { all: Some(spec.into()), ..Default::default() }))
+    .expect("config");
+  s.set_transition_now(0.0);
+  flush(&mut s);
+  s.write_transform(group, [0.0; 3], Q, [1.0, 2.0, 1.0]).expect("write");
+  s.advance_transitions();
+  s.start_transitions();
+  flush(&mut s);
+  let mut heights = Vec::new();
+  let mut t = 0.0;
+  while t < DURATION_MS + STEP_MS {
+    t += STEP_MS;
+    s.set_transition_now(t);
+    s.advance_transitions();
+    flush(&mut s);
+    let b = world_box_of(&s, sprite);
+    assert!(box_close(b, posed_now(&s, sprite, bb)), "at {t}: {b:?}");
+    heights.push(b[4]);
+  }
+  assert!(heights.first().is_some_and(|h| *h > 1.0 && *h < 2.0), "in flight: {heights:?}");
+  assert_eq!(heights.last().copied(), Some(2.0), "settled: {heights:?}");
+}
+
+#[test]
+fn a_fixed_y_column_reaches_the_position_height() {
+  let mut s = Spatial::new();
+  let n = s.create([0.0, 10.0, 0.0], Q, [1.0, 2.0, 1.0], true);
+  s.set_billboard_bounds(n, billboard(FLOATING, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  // The quad spans 1 to 3 above the position; a ceiling shrinks it toward
+  // the position, so the column starts at the position's height.
+  assert!(box_close(world_box_of(&s, n), [-0.5, 10.0, -0.5, 0.5, 13.0, 0.5]));
+  // Hanging under the position the column reaches up to it.
+  s.set_billboard_bounds(n, billboard([-0.5, -1.5, 0.5, -0.5], BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, n), [-0.5, 7.0, -0.5, 0.5, 10.0, 0.5]));
+}
+
+#[test]
+fn a_singular_world_is_a_miss_for_the_queries_that_need_its_inverse() {
+  assert!(inverse_affine(&compose([1.0, 2.0, 3.0], Q, [1.0, 1.0, 0.0])).is_none(), "a zero determinant");
+  let mut nan = IDENTITY;
+  nan[0] = f64::NAN;
+  assert!(inverse_affine(&nan).is_none(), "a NaN determinant");
+  let m = compose([1.0, 2.0, 3.0], Q, [2.0, 4.0, 8.0]);
+  let inv = inverse_affine(&m).expect("invertible");
+  assert!(box_close(
+    [multiply(inv, m)[0], multiply(inv, m)[5], multiply(inv, m)[10], multiply(inv, m)[12], 0.0, 0.0],
+    [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+  ));
+  assert_eq!(inv, math::invert_affine(&m), "the same answer as the solvers' inverse where one exists");
+
+  let mut s = Spatial::new();
+  let boxed = s.create([0.0, 0.0, -5.0], Q, [1.0, 1.0, 0.0], true);
+  s.set_bounds(boxed, Some([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5])).expect("bounds");
+  let shaped = s.create([10.0, 0.0, -5.0], Q, [1.0, 1.0, 0.0], true);
+  let shape = s.create_shape(quad_shape(false)).expect("shape");
+  s.set_shape(shaped, Some(shape)).expect("shape");
+  flush(&mut s);
+  assert!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]).is_empty(), "a flat box answers no ray");
+  assert!(ray_hits(&mut s, [10.0, 0.0, 0.0], [0.0, 0.0, -1.0]).is_empty(), "a flat shape answers no ray");
+  // No solid contact: a sphere at the flat box's center is not pushed out
+  // of an inside it has not got, and its faces still answer as
+  // triangles, the push out of the plane.
+  let hits = s.overlap(&sphere([0.0, 0.0, -5.0], 0.25), &QueryFilter::default()).expect("overlap");
+  assert_eq!(hits.len(), 1);
+  assert_eq!(hits[0].node, boxed);
+  assert!(
+    (hits[0].normal[2].abs() - 1.0).abs() < CONTACT_EPS && (hits[0].depth - 0.25).abs() < CONTACT_EPS,
+    "{:?}",
+    hits[0]
+  );
+  let hits = s.sweep(&sphere([0.0, 0.0, -3.0], 0.25), [0.0, 0.0, -4.0], &QueryFilter::default()).expect("sweep");
+  assert_eq!(hits.iter().map(|h| h.node).collect::<Vec<_>>(), vec![boxed]);
+  assert!((hits[0].time - 1.75 / 4.0).abs() < CONTACT_EPS, "the plane stops it: {:?}", hits[0]);
+  // A shaped node carries the volume into its frame: no inverse, a miss.
+  assert!(s.overlap(&sphere([10.0, 0.0, -5.0], 0.25), &QueryFilter::default()).expect("overlap").is_empty());
+}
+
+#[test]
+fn a_fixed_y_billboard_collides_as_its_column() {
+  let mut s = Spatial::new();
+  let tree = s.create([0.0; 3], Q, [1.0, 3.0, 1.0], true);
+  s.set_billboard_bounds(tree, billboard(STANDING, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, tree), [-0.5, 0.0, -0.5, 0.5, 3.0, 0.5]));
+  // Beside the column, inside the cube a full billboard would be.
+  let beside = Volume::Capsule { a: [1.5, 0.5, 0.0], b: [1.5, 2.5, 0.0], radius: 0.25 };
+  assert!(s.overlap(&beside, &QueryFilter::default()).expect("overlap").is_empty());
+  assert!(ray_hits(&mut s, [1.5, 1.0, 5.0], [0.0, 0.0, -1.0]).is_empty(), "a ray beside the column");
+  assert!(ray_hits(&mut s, [0.0, -0.5, 5.0], [0.0, 0.0, -1.0]).is_empty(), "a ray under its feet");
+  s.set_billboard_bounds(tree, billboard(STANDING, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  assert_eq!(s.overlap(&beside, &QueryFilter::default()).expect("overlap").len(), 1, "the cube reaches it");
+  s.set_billboard_bounds(tree, billboard(STANDING, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  // A body walking at the trunk stops at the column's face: x = -0.5.
+  let hits = s.sweep(&sphere([-3.0, 1.5, 0.0], 0.25), [5.0, 0.0, 0.0], &QueryFilter::default()).expect("sweep");
+  assert_eq!(hits.iter().map(|h| h.node).collect::<Vec<_>>(), vec![tree]);
+  assert!((hits[0].time - 2.25 / 5.0).abs() < CONTACT_EPS, "{:?}", hits[0]);
+  assert!((hits[0].normal[0] + 1.0).abs() < CONTACT_EPS, "{:?}", hits[0]);
+}
+
+#[test]
+fn a_billboard_box_does_not_turn_and_reads_absolute_lengths() {
+  let half = std::f64::consts::FRAC_PI_4 / 2.0;
+  let q45 = [0.0, 0.0, half.sin(), half.cos()];
+  let mut s = Spatial::new();
+  let still = s.create([0.0; 3], Q, [2.0, 1.0, 1.0], true);
+  let turned = s.create([0.0; 3], q45, [2.0, 1.0, 1.0], true);
+  for n in [still, turned] {
+    s.set_billboard_bounds(n, billboard(STANDING, BillboardMode::FixedY)).expect("bounds");
+  }
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, still), world_box_of(&s, turned)), "a turn changes no column length");
+  assert_eq!(ray_hits(&mut s, [0.0, 0.5, 5.0], [0.0, 0.0, -1.0]).len(), 2);
+  // An off-center rect under a mirrored scale: the reach is the larger
+  // edge times the absolute length.
+  let mirrored = s.create([0.0; 3], Q, [-2.0, -1.0, 1.0], true);
+  let rect = [-0.2, -1.0, 0.8, 0.0];
+  s.set_billboard_bounds(mirrored, billboard(rect, BillboardMode::FixedY)).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, mirrored), [-1.6, -1.0, -1.6, 1.6, 0.0, 1.6]));
+  s.set_billboard_bounds(mirrored, billboard(rect, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  let r = 1.6f64.hypot(1.0);
+  assert!(box_close(world_box_of(&s, mirrored), [-r, -r, -r, r, r, r]));
+}
+
+#[test]
+fn a_sheared_world_bounds_a_billboard_by_its_column_lengths() {
+  let half = std::f64::consts::FRAC_PI_4 / 2.0;
+  let q45 = [0.0, 0.0, half.sin(), half.cos()];
+  let mut s = Spatial::new();
+  let parent = s.create([0.0; 3], Q, [2.0, 1.0, 1.0], true);
+  let child = s.create([0.0; 3], q45, ONE, true);
+  s.set_parent(child, Some(parent)).expect("parent");
+  s.set_billboard_bounds(child, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+  flush(&mut s);
+  let w = s.world(child).expect("world");
+  // The columns are no longer at right angles; each is sqrt(2.5) long.
+  let (lx, ly) = ((w[0] * w[0] + w[1] * w[1]).sqrt(), (w[4] * w[4] + w[5] * w[5]).sqrt());
+  assert!((lx - 2.5f64.sqrt()).abs() < BOX_EPS && (ly - 2.5f64.sqrt()).abs() < BOX_EPS);
+  let r = (0.5 * lx).hypot(0.5 * ly);
+  assert!(box_close(world_box_of(&s, child), [-r, -r, -r, r, r, r]));
+}
+
+#[test]
+fn one_bound_per_node_and_the_rect_is_checked() {
+  let mut s = Spatial::new();
+  let n = s.create([0.0, 0.0, -5.0], Q, ONE, true);
+  s.set_bounds(n, Some([-0.1, -0.1, -0.1, 0.1, 0.1, 0.1])).expect("bounds");
+  s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("billboard");
+  flush(&mut s);
+  let r = 0.5f64.hypot(0.5);
+  assert!(box_close(world_box_of(&s, n), [-r, -r, -5.0 - r, r, r, -5.0 + r]), "the billboard replaced the box");
+  s.set_bounds(n, Some([-0.1, -0.1, -0.1, 0.1, 0.1, 0.1])).expect("bounds");
+  flush(&mut s);
+  assert!(box_close(world_box_of(&s, n), [-0.1, -0.1, -5.1, 0.1, 0.1, -4.9]), "the box replaced the billboard");
+  assert!(ray_hits(&mut s, [0.3, 0.0, 0.0], [0.0, 0.0, -1.0]).is_empty());
+  s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("billboard");
+  flush(&mut s);
+  assert_eq!(ray_hits(&mut s, [0.3, 0.0, 0.0], [0.0, 0.0, -1.0]), vec![n]);
+  // None in either clears the bound and takes the node out of the index.
+  s.set_bounds(n, None).expect("clear");
+  flush(&mut s);
+  assert_eq!(s.world_box_of(n).expect("alive"), None);
+  assert!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]).is_empty());
+  s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).expect("billboard");
+  flush(&mut s);
+  s.set_billboard_bounds(n, None).expect("clear");
+  flush(&mut s);
+  assert!(ray_hits(&mut s, [0.0; 3], [0.0, 0.0, -1.0]).is_empty());
+  // The rect: four finite numbers, x0 <= x1 and y0 <= y1.
+  for rect in [[f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, f64::INFINITY, 1.0], [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 1.0, 0.0]] {
+    assert!(s.set_billboard_bounds(n, billboard(rect, BillboardMode::Full)).is_err(), "{rect:?}");
+  }
+  // A shaped node's box is its shape's.
+  let shape = s.create_shape(quad_shape(false)).expect("shape");
+  s.set_shape(n, Some(shape)).expect("shape");
+  assert!(s.set_billboard_bounds(n, billboard(CENTERED, BillboardMode::Full)).is_err());
+  assert!(s.set_billboard_bounds(n, None).is_err());
+  assert_eq!(BillboardMode::from_name("fixed-y"), Some(BillboardMode::FixedY));
+  assert_eq!(BillboardMode::from_name(BillboardMode::Full.name()), Some(BillboardMode::Full));
+  assert_eq!(BillboardMode::from_name("y"), None);
+}
+
+#[test]
+fn a_billboard_on_a_record_buffer_stages_its_world_box() {
+  use crate::gpu::CellBox;
+  let mut s = Spatial::new();
+  let bb = Billboard { rect: STANDING, mode: BillboardMode::FixedY };
+  // Records relative to an origin.
+  s.set_instance_origin(4, [10.0, 0.0, 0.0]);
+  s.set_instance_boxes(4, true);
+  let free = s.create([12.0, 1.0, 0.0], Q, [1.0, 3.0, 1.0], true);
+  s.set_billboard_bounds(free, Some(bb)).expect("bounds");
+  s.set_instance_record(free, matrix(4, 0), None).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  let w = posed_now(&s, free, bb);
+  let want = [w[0] - 10.0, w[1], w[2], w[3] - 10.0, w[4], w[5]].map(|v| v as f32);
+  assert_eq!(CellBox::read(&boxes[0], 0).bounds, want);
+  // Records relative to a scaled, turned anchor: the world box carried by
+  // the anchor's inverse holds the world box's corners.
+  let half = std::f64::consts::FRAC_PI_4 / 2.0;
+  let anchor = s.create([5.0, 0.0, 0.0], [0.0, half.sin(), 0.0, half.cos()], [2.0, 2.0, 2.0], true);
+  let inst = s.create([1.0, 0.0, 0.0], Q, [1.0, 1.5, 1.0], true);
+  s.set_parent(inst, Some(anchor)).expect("parent");
+  s.set_instance_boxes(6, true);
+  s.set_billboard_bounds(inst, Some(bb)).expect("bounds");
+  s.set_instance_record(inst, matrix(6, 0), Some(anchor)).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  let got = CellBox::read(&boxes[0], 0).bounds;
+  let world = posed_now(&s, inst, bb);
+  let inv = math::invert_affine(&s.world(anchor).expect("world"));
+  for k in 0..8 {
+    let corner = [
+      if k & 1 != 0 { world[3] } else { world[0] },
+      if k & 2 != 0 { world[4] } else { world[1] },
+      if k & 4 != 0 { world[5] } else { world[2] },
+    ];
+    let p = crate::spatial::transform_point(&inv, corner);
+    for a in 0..3 {
+      assert!(got[a] as f64 - CELL_EPS <= p[a] && p[a] <= got[a + 3] as f64 + CELL_EPS, "corner {k} {p:?} in {got:?}");
+    }
+  }
+}
+
+/// A deterministic stream of numbers in [0, 1) (xorshift64*), so the
+/// sampled cameras are the same on every run.
+struct Samples(u64);
+
+impl Samples {
+  fn next(&mut self) -> f64 {
+    self.0 ^= self.0 >> 12;
+    self.0 ^= self.0 << 25;
+    self.0 ^= self.0 >> 27;
+    (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64
+  }
+  fn range(&mut self, lo: f64, hi: f64) -> f64 {
+    lo + self.next() * (hi - lo)
+  }
+  fn unit(&mut self) -> [f64; 3] {
+    loop {
+      let v = [self.range(-1.0, 1.0), self.range(-1.0, 1.0), self.range(-1.0, 1.0)];
+      let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+      if l > 0.1 && l <= 1.0 {
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+    }
+  }
+}
+
+#[test]
+fn the_drawn_quad_lies_in_the_box_for_every_sampled_camera() {
+  // The sprite vertex stages (packages/3d/src/material.ts): a corner is
+  // center + right * x * w + up * y * h, times a ceiling's shrink in
+  // (0, 1]; "full" takes any orthonormal right and up (a rolled camera),
+  // "fixed-y" a horizontal right and world up.
+  const CASES: usize = 20_000;
+  let mut rng = Samples(0x9e37_79b9_7f4a_7c15);
+  for _ in 0..CASES {
+    // Any affine world: three random columns and a position.
+    let mut m = IDENTITY;
+    for c in 0..3 {
+      let len = rng.range(0.0, 5.0);
+      let d = rng.unit();
+      m[c * 4] = d[0] * len;
+      m[c * 4 + 1] = d[1] * len;
+      m[c * 4 + 2] = d[2] * len;
+    }
+    let pos = [rng.range(-10.0, 10.0), rng.range(-10.0, 10.0), rng.range(-10.0, 10.0)];
+    m[12..15].copy_from_slice(&pos);
+    let (ax, ay) = (rng.range(-1.0, 2.0), rng.range(-1.0, 2.0));
+    let rect = [-ax, ay - 1.0, 1.0 - ax, ay];
+    let shrink = if rng.next() < 0.3 { rng.next() } else { 1.0 };
+    let w = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+    let h = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
+    let right = rng.unit();
+    let other = rng.unit();
+    let up = {
+      let c = [
+        right[1] * other[2] - right[2] * other[1],
+        right[2] * other[0] - right[0] * other[2],
+        right[0] * other[1] - right[1] * other[0],
+      ];
+      let u = [c[1] * right[2] - c[2] * right[1], c[2] * right[0] - c[0] * right[2], c[0] * right[1] - c[1] * right[0]];
+      let l = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+      [u[0] / l, u[1] / l, u[2] / l]
+    };
+    let yaw = rng.range(0.0, std::f64::consts::TAU);
+    let flat = [yaw.cos(), 0.0, yaw.sin()];
+    for (mode, r, u) in [(BillboardMode::Full, right, up), (BillboardMode::FixedY, flat, [0.0, 1.0, 0.0])] {
+      let (b, frame) = Bound::Billboard(Billboard { rect, mode }).posed(&m);
+      assert_eq!(frame[12..15], pos);
+      for x in [rect[0], rect[2]] {
+        for y in [rect[1], rect[3]] {
+          let (px, py) = (x * w * shrink, y * h * shrink);
+          let p = [r[0] * px + u[0] * py, r[1] * px + u[1] * py, r[2] * px + u[2] * py];
+          for a in 0..3 {
+            assert!(b[a] - CORNER_EPS <= p[a] && p[a] <= b[a + 3] + CORNER_EPS, "{mode:?} corner {p:?} outside {b:?}");
+          }
+        }
+      }
+    }
+  }
+}
+
+// --- Singularity relative to the axis lengths ---
+
+/// A 2d sprite's index column, as `@solidrt/2d` sets it.
+const COLUMN: [f64; 6] = [-0.5, -0.5, -1e4, 0.5, 0.5, 1e4];
+/// The collapsed frames: a turn for the group and one for the child per
+/// case, as a probe of the review swept them.
+const TURNED_CASES: usize = 40;
+
+fn about_z(angle: f64) -> [f64; 4] {
+  [0.0, 0.0, (angle / 2.0).sin(), (angle / 2.0).cos()]
+}
+
+/// The plane determinant over the product of the plane column lengths.
+fn plane_ratio(m: &Mat4) -> f64 {
+  (m[0] * m[5] - m[1] * m[4]).abs() / (m[0].hypot(m[1]) * m[4].hypot(m[5]))
+}
+
+/// A sprite turned under a group `{ rotation, scale: [sx, 1] }`, itself
+/// under a turned group when `above` (the case where the collapse sits
+/// below a turn): the world, the record's staged box and the ray at the
+/// sprite's position.
+fn turned_case(k: usize, sx: f64, above: bool) -> (Mat4, bool, bool) {
+  use crate::gpu::CellBox;
+  let mut s = Spatial::new();
+  s.set_instance_boxes(4, true);
+  let top = s.create([10.0, 20.0, 0.0], about_z(0.3 + k as f64 * 0.05), ONE, true);
+  let (group_turn, group_at) = if above { (0.0, [3.0, 1.0, 0.0]) } else { (0.1 + k as f64 * 0.07, [0.0; 3]) };
+  let group = s.create(group_at, about_z(group_turn), [sx, 1.0, 1.0], true);
+  if above {
+    s.set_parent(group, Some(top)).expect("parent");
+  }
+  let sprite = s.create([0.0; 3], about_z(0.4 + k as f64 * 0.03), [16.0, 16.0, 1.0], true);
+  s.set_parent(sprite, Some(group)).expect("parent");
+  s.set_bounds(sprite, Some(COLUMN)).expect("bounds");
+  s.set_instance_record(sprite, record(4, 0), None).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  let world = s.world(sprite).expect("world");
+  let empty = CellBox::read(&boxes[0], 0).is_empty();
+  let hit = !ray_hits(&mut s, [world[12], world[13], -1e5], [0.0, 0.0, 1.0]).is_empty();
+  (world, empty, hit)
+}
+
+#[test]
+fn a_collapsed_frame_is_singular_through_any_turn() {
+  // An honest small scale: what an app may reach on purpose.
+  const HONEST: f64 = 1e-6;
+  let mut noise = 0.0f64;
+  let mut honest = f64::INFINITY;
+  for above in [false, true] {
+    for k in 0..TURNED_CASES {
+      let (world, empty, hit) = turned_case(k, 0.0, above);
+      noise = noise.max(plane_ratio(&world));
+      assert!(math::plane_singular(&world) && math::affine_singular(&world), "case {k} above {above}: {world:?}");
+      assert!(inverse_affine(&world).is_none());
+      assert!(empty, "case {k} above {above}: a collapsed record stages the empty box");
+      assert!(!hit, "case {k} above {above}: a collapsed sprite answers no ray");
+      let (world, empty, hit) = turned_case(k, HONEST, above);
+      honest = honest.min(plane_ratio(&world));
+      assert!(!math::plane_singular(&world) && inverse_affine(&world).is_some(), "case {k} above {above}");
+      assert!(!empty && hit, "case {k} above {above}: a scale of {HONEST} still stages and picks");
+    }
+  }
+  // The margin the constant keeps on both sides.
+  assert!(noise < math::SINGULAR_RATIO * 1e-4, "rounding noise {noise}");
+  assert!(honest > math::SINGULAR_RATIO * 1e3, "an honest scale's ratio {honest}");
+  println!("singular ratio: noise at most {noise:e}, a scale of {HONEST} at least {honest:e}");
+}
+
+#[test]
+fn a_turned_3d_node_with_a_zero_axis_has_no_inverse() {
+  // A node turned about a skew axis under a turned parent with a zero y
+  // scale: the 3x3 determinant is float noise, not zero.
+  let axis = [0.3f64, 0.8, 0.52];
+  let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+  let turn = |a: f64| {
+    let h = (a / 2.0).sin() / len;
+    [axis[0] * h, axis[1] * h, axis[2] * h, (a / 2.0).cos()]
+  };
+  for k in 0..TURNED_CASES {
+    for (scale, singular) in [(0.0, true), (1e-6, false)] {
+      let mut s = Spatial::new();
+      let parent = s.create([1.0, 2.0, 3.0], turn(0.2 + k as f64 * 0.09), [2.0, scale, 3.0], true);
+      let node = s.create([0.5, 0.0, 0.0], turn(0.7 + k as f64 * 0.05), [1.5, 2.5, 0.5], true);
+      s.set_parent(node, Some(parent)).expect("parent");
+      s.set_bounds(node, Some([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5])).expect("bounds");
+      flush(&mut s);
+      let world = s.world(node).expect("world");
+      assert_eq!(inverse_affine(&world).is_none(), singular, "case {k} scale {scale}: {world:?}");
+      let origin = [world[12], world[13], world[14] + 50.0];
+      assert_eq!(ray_hits(&mut s, origin, [0.0, 0.0, -1.0]).is_empty(), singular, "case {k} scale {scale}");
+    }
+  }
+}
+
+#[test]
+fn a_pose_record_with_a_zero_x_axis_rebuilds_its_y_axis() {
+  // A sprite collapsed on x under a turned group: the y column survives,
+  // and the record rebuilds it.
+  let mut s = Spatial::new();
+  let group = s.create([0.0; 3], about_z(0.6), [1.0, 2.0, 1.0], true);
+  let sprite = s.create([0.0; 3], Q, [0.0, 3.0, 1.0], true);
+  s.set_parent(sprite, Some(group)).expect("parent");
+  s.set_instance_record(sprite, record(4, 0), None).expect("bind");
+  let writes = flush(&mut s);
+  let Write::Instances { values, .. } = &writes[0] else { panic!("expected instances") };
+  let world = s.world(sprite).expect("world");
+  let rebuilt = pose_columns(values);
+  for (k, want) in [world[0], world[1], world[4], world[5]].into_iter().enumerate() {
+    assert!((rebuilt[k] - want).abs() < 1e-5, "column float {k}: {} vs {want}", rebuilt[k]);
+  }
+  assert!((values[4] as f64 - 6.0).abs() < 1e-5 && values[5] == 0.0, "{values:?}");
+}
+
+#[test]
+fn a_floored_billboard_reaches_by_its_column_lengths_and_both_readers_agree_under_an_anchor() {
+  use crate::gpu::CellBox;
+  const FLOOR: f64 = 10.0;
+  let mut s = Spatial::new();
+  s.set_instance_boxes(4, true);
+  s.set_instance_boxes(5, true);
+  // A billboard whose x column points along z: its plane length is 0, its
+  // full length 2, which is what its stage clamps by.
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let half = std::f64::consts::FRAC_PI_4;
+  let tree = s.create([5.0, 0.0, 0.0], [0.0, half.sin(), 0.0, half.cos()], [2.0, 4.0, 1.0], true);
+  s.set_parent(tree, Some(root)).expect("parent");
+  s.set_billboard_bounds(tree, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
+  s.set_screen_clamp(tree, FLOOR, 0.0).expect("floor");
+  s.set_instance_record(tree, matrix(4, 0), None).expect("bind");
+  // A boxed node under an anchor that scales per axis.
+  let anchor = s.create([1.0, 1.0, 0.0], about_z(0.3), [3.0, 1.0, 1.0], true);
+  let leaf = s.create([2.0, 0.0, 0.0], about_z(0.5), [4.0, 2.0, 1.0], true);
+  s.set_parent(anchor, Some(root)).expect("parent");
+  s.set_parent(leaf, Some(anchor)).expect("parent");
+  s.set_bounds(leaf, Some([0.0, -1.0, -0.5, 1.0, 0.0, 0.5])).expect("bounds");
+  s.set_screen_clamp(leaf, FLOOR, 0.0).expect("floor");
+  s.set_instance_record(
+    leaf,
+    Some(InstanceRecordSink { buffer: 5, index: 0, projection: InstanceProjection::Pose2D }),
+    Some(anchor),
+  )
+  .expect("bind");
+  let writes = flush(&mut s);
+  let px_of = |buffer: u64| {
+    writes
+      .iter()
+      .find_map(|w| match w {
+        Write::Boxes { buffer: b, boxes } if *b == buffer => Some(CellBox::read(boxes, 0).px as f64),
+        _ => None,
+      })
+      .expect("boxes")
+  };
+  // The billboard: the cube of r = hypot(1, 2) about its position, its
+  // plane corner sqrt(2) r away, at the floor over the smaller length 2.
+  let r = 5f64.sqrt();
+  let want = r * 2f64.sqrt() * FLOOR / 2.0;
+  assert!((px_of(4) - want).abs() < CELL_EPS * want, "billboard reach {} vs {want}", px_of(4));
+  let leaf_px = px_of(5);
+  assert!(leaf_px > 0.0);
+  // screen_reach answers each in its record's frame: the same numbers.
+  s.set_visible(leaf, false).expect("hide");
+  assert!((s.screen_reach(root).expect("reach") - want).abs() < CELL_EPS * want);
+  s.set_visible(leaf, true).expect("show");
+  s.set_visible(tree, false).expect("hide");
+  assert!((s.screen_reach(root).expect("reach") - leaf_px).abs() < CELL_EPS * leaf_px);
+}
+
+#[test]
+fn a_screen_reach_over_a_denormal_axis_is_bounded() {
+  use crate::gpu::CellBox;
+  // A sprite whose own width is a denormal length beside a whole height:
+  // its side is denormal, the quotient overflows, and the reach is the
+  // bound, a number. (A frame's squash cannot do this: the side takes the
+  // frame's larger stretch.)
+  let mut s = Spatial::new();
+  s.set_instance_boxes(4, true);
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let group = s.create([0.0; 3], Q, ONE, true);
+  let sprite = s.create([0.0; 3], Q, [1e-320, 10.0, 1.0], true);
+  s.set_parent(group, Some(root)).expect("parent");
+  s.set_parent(sprite, Some(group)).expect("parent");
+  s.set_bounds(sprite, Some(COLUMN)).expect("bounds");
+  s.set_screen_clamp(sprite, 8.0, 0.0).expect("floor");
+  s.set_instance_record(sprite, record(4, 0), None).expect("bind");
+  let boxes = boxes_written(&flush(&mut s));
+  let px = CellBox::read(&boxes[0], 0).px;
+  let reach = s.screen_reach(root).expect("reach");
+  assert!(px.is_finite() && reach.is_finite() && reach > 0.0, "{px} {reach}");
+  assert!(reach == 1e7 && (px as f64) == 1e7, "{px} {reach}");
+}
+
+// --- The clamp side ---
+
+use crate::spatial::clamp_side;
+
+#[test]
+fn the_clamp_side_is_the_own_smaller_side_times_the_frames_largest_stretch() {
+  let side_of = |parent: [f64; 3], parent_turn: f64, turn: f64, own: [f64; 3]| {
+    let mut s = Spatial::new();
+    let p = s.create([3.0, 4.0, 0.0], about_z(parent_turn), parent, true);
+    let n = s.create([1.0, 0.0, 0.0], about_z(turn), own, true);
+    s.set_parent(n, Some(p)).expect("parent");
+    flush(&mut s);
+    let world = s.world(n).expect("world");
+    let side = clamp_side(&world, own);
+    assert!((s.clamp_side(n).expect("side") - side).abs() < 1e-12, "the read is the staged rule");
+    assert!(close_reach(side, sampled_side(&world, own)), "{parent:?} {turn}: {side} vs the sampled oracle");
+    side
+  };
+  const OWN: [f64; 3] = [20.0, 10.0, 1.0];
+  // No frame, a uniform one: the smaller drawn side, as before.
+  assert!((side_of(ONE, 0.0, 0.0, OWN) - 10.0).abs() < 1e-12);
+  assert!((side_of([0.1, 0.1, 1.0], 0.4, 0.7, OWN) - 1.0).abs() < 1e-12);
+  // A per-axis frame counts as its larger axis: a squash never grows it,
+  // a stretch takes the thin side past the smaller drawn side.
+  assert!((side_of([0.1, 1.0, 1.0], 0.0, 0.0, OWN) - 10.0).abs() < 1e-12);
+  assert!((side_of([0.02, 1.0, 1.0], 0.0, 0.0, OWN) - 10.0).abs() < 1e-12);
+  assert!((side_of([4.0, 1.0, 1.0], 0.0, 0.0, OWN) - 40.0).abs() < 1e-12);
+  // A mirror is a stretch of 1.
+  assert!((side_of([-1.0, 1.0, 1.0], 0.3, 0.2, OWN) - 10.0).abs() < 1e-12);
+  // A turned child under a per-axis frame (sheared): the side does not
+  // depend on the turn; the literal larger axis scale would.
+  let turned: Vec<f64> = (0..12).map(|k| side_of([2.0, 1.0, 1.0], 0.1, k as f64 * 0.3, OWN)).collect();
+  for t in &turned {
+    assert!((t - 20.0).abs() < 1e-9, "a turn changed the side: {turned:?}");
+  }
+  // A zero own axis is collapsed by its own size: no side, no division.
+  assert_eq!(side_of([2.0, 1.0, 1.0], 0.0, 0.0, [0.0, 10.0, 1.0]), 0.0);
+  assert_eq!(clamp_side(&IDENTITY, [20.0, 0.0, 1.0]), 0.0);
+  // 3d columns: a billboard's x column along z under a frame stretching z
+  // by 3 is stretched by 3, which the plane lengths alone would miss.
+  let mut s = Spatial::new();
+  let p = s.create([0.0; 3], Q, [1.0, 1.0, 3.0], true);
+  let half = std::f64::consts::FRAC_PI_4;
+  let n = s.create([0.0; 3], [0.0, half.sin(), 0.0, half.cos()], [2.0, 4.0, 1.0], true);
+  s.set_parent(n, Some(p)).expect("parent");
+  flush(&mut s);
+  assert!((s.clamp_side(n).expect("side") - 6.0).abs() < 1e-9, "{}", s.clamp_side(n).expect("side"));
+}
+
+#[test]
+fn a_draw_sink_with_side_writes_the_clamp_side_beside_its_model() {
+  let mut s = Spatial::new();
+  let p = s.create([0.0; 3], Q, [1.0, 0.25, 1.0], true);
+  let n = s.create([0.0; 3], Q, [4.0, 8.0, 1.0], true);
+  s.set_parent(n, Some(p)).expect("parent");
+  s.bind_sink(n, DrawSink { side: true, ..sink(7) }).expect("bind");
+  // A node that does not clamp gets no side.
+  assert!(flush(&mut s).iter().all(|w| !matches!(w, Write::Param { .. })));
+  // A floor makes it clamp: the side comes with a params write at once.
+  s.set_screen_clamp(n, 8.0, 0.0).expect("floor");
+  let side_writes = |writes: &[Write]| -> Vec<f32> {
+    writes
+      .iter()
+      .filter_map(|w| match w {
+        Write::Param { draw: Some(7), name, value, .. } if name == "uClampSide" => Some(*value),
+        _ => None,
+      })
+      .collect()
+  };
+  // Own smaller side 4 times the frame's larger stretch 1.
+  assert_eq!(side_writes(&flush(&mut s)), vec![4.0]);
+  // The parent's squash on y does not change it; its stretch on x does.
+  s.set_transform(p, [0.0; 3], Q, [3.0, 0.25, 1.0]).expect("stretch");
+  assert_eq!(side_writes(&flush(&mut s)), vec![12.0]);
+  // A sink without the flag writes none, and moving its node computes
+  // nothing for it.
+  let m = s.create([0.0; 3], Q, ONE, true);
+  s.bind_sink(m, sink(8)).expect("bind");
+  assert!(flush(&mut s).iter().all(|w| !matches!(w, Write::Param { draw: Some(8), .. })));
+  s.set_transform(m, [1.0, 0.0, 0.0], Q, [2.0, 1.0, 1.0]).expect("move");
+  assert!(flush(&mut s).iter().all(|w| !matches!(w, Write::Param { .. })));
+  // The side rides the matrix write: a params-free sink cannot take it.
+  let err = s.bind_sink(m, DrawSink { side: true, params: false, ..sink(9) }).expect_err("side needs params");
+  assert!(err.contains("params"), "{err}");
+}
+
+#[test]
+fn the_screen_reach_is_kept_until_what_feeds_it_changes() {
+  const FLOOR: f64 = 10.0;
+  const BOX: [f64; 6] = [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
+  let mut s = Spatial::new();
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let group = s.create([0.0; 3], Q, [2.0, 2.0, 1.0], true);
+  s.set_parent(group, Some(root)).expect("parent");
+  // A wide sprite (4 x 1: the larger reach) and a square one (1 x 1).
+  let wide = s.create([0.0; 3], Q, [4.0, 1.0, 1.0], true);
+  let square = s.create([5.0, 0.0, 0.0], Q, ONE, true);
+  for (k, n) in [wide, square].into_iter().enumerate() {
+    s.set_parent(n, Some(group)).expect("parent");
+    s.set_bounds(n, Some(BOX)).expect("bounds");
+    s.set_screen_clamp(n, FLOOR, 0.0).expect("floor");
+    s.set_instance_record(n, record(4, k as u32), None).expect("bind");
+  }
+  flush(&mut s);
+  let wide_reach = FLOOR * 17f64.sqrt() / 2.0;
+  let square_reach = FLOOR * 2f64.sqrt() / 2.0;
+  let read = |s: &mut Spatial, root: NodeId| s.screen_reach(root).expect("reach");
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  assert_eq!(s.screen_reach_kept(root), Some(read(&mut s, root)), "a second read is the kept answer");
+  // A uniform scale moves every pose and changes no reach: kept.
+  s.set_transform(group, [3.0, 1.0, 0.0], Q, [5.0, 5.0, 1.0]).expect("zoom");
+  flush(&mut s);
+  assert!(s.screen_reach_kept(root).is_some(), "a uniform scale keeps the answer");
+  // The largest shrinks (the wide sprite squared up): the next read walks
+  // and finds the new largest.
+  s.set_transform(wide, [0.0; 3], Q, ONE).expect("square up");
+  flush(&mut s);
+  assert_eq!(s.screen_reach_kept(root), None);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  s.set_transform(wide, [0.0; 3], Q, [4.0, 1.0, 1.0]).expect("widen");
+  flush(&mut s);
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  // Hidden: the largest goes, the other stays.
+  s.set_visible(wide, false).expect("hide");
+  assert_eq!(s.screen_reach_kept(root), None);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  s.set_visible(wide, true).expect("show");
+  flush(&mut s);
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  // Its floor removed.
+  s.set_screen_clamp(wide, 0.0, 0.0).expect("off");
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  s.set_screen_clamp(wide, FLOOR, 0.0).expect("on");
+  flush(&mut s);
+  assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
+  // Another root: its own answer, and a move into it changes both.
+  let other = s.create([0.0; 3], Q, ONE, true);
+  assert_eq!(read(&mut s, other), 0.0);
+  s.set_parent(wide, Some(other)).expect("move over");
+  flush(&mut s);
+  assert!((read(&mut s, other) - wide_reach).abs() < 1e-9);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+  // Destroyed.
+  s.destroy(wide).expect("destroy");
+  assert_eq!(read(&mut s, other), 0.0);
+  assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
+}
+
+#[test]
+fn a_floored_node_that_starts_leaving_drops_out_of_the_kept_screen_reach() {
+  use crate::motion::{Curve, TransitionSpec};
+  use crate::spatial::{NodeEndpoint, NodeTransitionConfig, NodeTransitionEntry};
+  const FLOOR: f64 = 10.0;
+  const BOX: [f64; 6] = [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
+  const EXIT: TransitionSpec = TransitionSpec::Tween { duration_ms: 100.0, curve: Curve::Linear };
+  let mut s = Spatial::new();
+  s.set_transition_now(0.0);
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let n = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(n, Some(root)).expect("parent");
+  s.set_bounds(n, Some(BOX)).expect("bounds");
+  s.set_screen_clamp(n, FLOOR, 0.0).expect("floor");
+  s.set_instance_record(n, record(4, 0), None).expect("bind");
+  flush(&mut s);
+  assert!(s.screen_reach(root).expect("reach") > 0.0);
+  assert!(s.screen_reach_kept(root).is_some());
+  // An exit to play: the node stays drawn while it leaves, and no query
+  // sees it, so the kept answer goes stale at once.
+  let config = NodeTransitionConfig {
+    scale: Some(NodeTransitionEntry {
+      motion: EXIT.into(),
+      from: None,
+      exit: Some(NodeEndpoint { value: [0.0; 3], motion: EXIT.into() }),
+    }),
+    ..Default::default()
+  };
+  s.set_node_transition(n, Some(config)).expect("config");
+  assert!(s.exit(n).expect("exit"), "leaving, not freed");
+  assert_eq!(s.screen_reach_kept(root), None);
+  assert_eq!(s.screen_reach(root).expect("reach"), 0.0);
+}
+
+#[test]
+fn a_pose_that_does_not_clamp_stages_no_side() {
+  let mut s = Spatial::new();
+  let group = s.create([0.0; 3], Q, [3.0, 1.0, 1.0], true);
+  let n = s.create([0.0; 3], Q, [4.0, 2.0, 1.0], true);
+  s.set_parent(n, Some(group)).expect("parent");
+  s.set_instance_record(n, record(4, 0), None).expect("bind");
+  let side = |writes: &[Write]| match &writes[0] {
+    Write::Instances { values, .. } => values[6],
+    other => panic!("expected instances, got {other:?}"),
+  };
+  assert_eq!(side(&flush(&mut s)), 0.0, "no floor, no ceiling: no side");
+  // A ceiling alone makes it clamp: the side is staged at once.
+  s.set_screen_clamp(n, 0.0, 50.0).expect("ceiling");
+  assert_eq!(side(&flush(&mut s)), 6.0);
+  s.set_screen_clamp(n, 0.0, 0.0).expect("off");
+  assert_eq!(side(&flush(&mut s)), 0.0);
+  assert!(s.set_screen_clamp(n, 0.0, -1.0).is_err() && s.set_screen_clamp(n, 0.0, f64::INFINITY).is_err());
 }

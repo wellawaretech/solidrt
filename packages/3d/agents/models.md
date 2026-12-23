@@ -75,7 +75,11 @@ scope (`dispose()` at its cleanup; `autoFree: false` opts out): for
 await, so a model loaded inside a memo goes with the memo's rerun and
 one loaded in a component with its unmount. A load that settles after
 its scope is gone (unmounted mid-load) is freed on arrival and resolves
-already disposed - nothing owns it any more.
+already disposed - nothing owns it any more. A file is outside input:
+`loadModel(path, { maxBytes })` refuses a file larger than `maxBytes`
+(default `MAX_MODEL_FILE_BYTES`, 1 GiB, the `3d/model` tool's bound on
+one source file) by its stat, before it is read, as `loadSplat`,
+`loadEnvironment` and @solidrt/2d's `loadSkeleton` do.
 
 ### What the conversion reads
 
@@ -411,7 +415,7 @@ float texture, 4 texels wide, one row per joint, sampled in the vertex
 stage via texelFetch, so there is no joint cap) is composed by the
 spatial core at the frame's flush from the joint nodes themselves, in
 any write order, and identical skins (a body/legs split, LODs) share one
-computed-once texture. `sampleChannel` (pure, from the root) stays the
+computed-once texture. `sampleChannel` (pure, from `@solidrt/core`) stays the
 JS sampling core for checks and custom drivers;
 okf/done/animation-core.md records the design.
 

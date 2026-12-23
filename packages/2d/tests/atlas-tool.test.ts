@@ -8,7 +8,7 @@
 // reads a request file, writes the table and the result, applies its
 // options and rejects an unknown one. The tool's declaration passes the
 // contract's check, and no runtime entry of the package bundles the
-// mapping module. Files are written in the test host's sandbox (the cwd,
+// mapping module or the skeleton readers. Files are written in the test host's sandbox (the cwd,
 // emptied before every engine) and removed again at the end of each test.
 import { expect, test } from "flux:test"
 import { file, realpath } from "flux:fs"
@@ -469,7 +469,7 @@ const BAD_MAPS: [string, string, string][] = [
   ],
   ["empty.json", `{"frames": {}, "meta": {"size": {"w": 4, "h": 4}}}`, "The map has no frames"],
   ["package.json", `{"name": "an-app"}`, `Not an atlas map: no "frames" object or list`],
-  ["plain.txt", `frames: 3`, "Not an atlas map: a TexturePacker JSON map starts with {"],
+  ["plain.txt", `frames: 3`, "Not an atlas map: a TexturePacker or DragonBones JSON map starts with {"],
 ]
 
 for (let [name, content, message] of BAD_MAPS) {
@@ -542,8 +542,9 @@ test("no runtime entry of the package bundles the mapping module", async () => {
     expect(holds(code, "map-text.ts")).toBe(true)
   })
   let manifest = await file(join(pkg, "package.json")).json()
+  // The build-time entries: the map mapping and the skeleton readers.
   let runtime = Object.entries(manifest.exports as Record<string, string>).filter(
-    ([name]) => name !== "./atlas-map",
+    ([name]) => name !== "./atlas-map" && name !== "./skeleton-source",
   )
   expect(runtime.map(([name]) => name).sort()).toEqual([".", "./glsl"])
   for (let [, path] of runtime) {
@@ -552,6 +553,8 @@ test("no runtime entry of the package bundles the mapping module", async () => {
     expect(holds(code, path.replace("./src/", ""))).toBe(true)
     expect(holds(code, "atlas-map.ts")).toBe(false)
     expect(holds(code, "map-text.ts")).toBe(false)
+    expect(holds(code, "skeleton-source.ts")).toBe(false)
+    expect(holds(code, "atlas-map-read.ts")).toBe(false)
     // A self-import would stay outside the bundle: there is none.
     expect(code.includes(`"@solidrt/2d`)).toBe(false)
   }
@@ -736,5 +739,19 @@ test("spacing around a value is XML's four characters only", async () => {
       if (code === 1) expect(run.stderr.startsWith(`${map}: Frame 'a': "`)).toBe(true)
       await file(out!).remove()
     }
+  })
+})
+
+test("a DragonBones texture map converts through the one map reader", async () => {
+  await withFiles(["rig.frames.json"], async ([out]) => {
+    let run = await runTool([join(pkg, "tests", "fixtures", "skeleton", "rig_tex.json"), "-o", out!])
+    expect(run.stderr).toBe("")
+    expect(run.code).toBe(0)
+    expect(await file(out!).json()).toEqual({
+      torso: { x: 0, y: 0, w: 8, h: 8 },
+      hand: { x: 8, y: 0, w: 4, h: 4, trim: { x: 1, y: 1, w: 6, h: 6 } },
+      limb: { x: 12, y: 0, w: 4, h: 16 },
+    })
+    expect(run.stdout).toBe(`${out}: 3 frames, 1 trimmed, 0 with an anchor\n`)
   })
 })

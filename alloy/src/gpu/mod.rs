@@ -26,10 +26,14 @@ pub(crate) mod texture;
 pub(crate) mod vocab;
 
 #[cfg(test)]
-pub use damage::{project_box, BoxDamage, MAX_DAMAGE_RECTS};
+pub use damage::MAX_DAMAGE_RECTS;
+pub use damage::{project_box, BoxDamage};
 pub use damage::{DamageRects, ListDamage, PxRect, TargetDirt, DAMAGE_EDGE_PX};
 pub use dirt::{Dirt, DirtySet};
-pub use draw_list::{gather_list, CellIndex, DrawList, ListChange, ListOrder};
+pub use draw_list::{
+  check_stand_in_layouts, gather_list, stand_in_breaks, stand_in_segments, CellIndex, DrawList, ListChange, ListOrder,
+  StandInStep,
+};
 // The glyph vocabulary is anvil's, re-exported under its former path.
 pub use anvil::{CoverageMode, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, RAMP_WIDTH};
 pub use jobs::{GpuJobDone, GpuJobLanded, GpuJobMode};
@@ -47,7 +51,7 @@ pub use resources::{
   GpuRegionInfo, GpuRenderPipelineInfo, GpuResources, GpuTextureInfo, GpuWindowShaderInfo, LostContent,
   SnapshotTextureInfo, SNAPSHOT_LABEL,
 };
-pub use spec::{DepthStorage, DrawSpec, NodeShader, PipelineSpec, TargetSpec, WindowShader};
+pub use spec::{DepthStorage, DrawSpec, NodeShader, PipelineSpec, StandIn, TargetSpec, WindowShader};
 pub use texture::{
   check_cube_faces, mip_levels, mip_size, SamplerFilter, SamplerOptions, SamplerOverride, SamplerState, SamplerUpdate,
   SamplerWrap, TextureBox, TextureEntry, TextureFormat, TextureRect, TextureRegistry, TextureShape, CUBE_FACES,

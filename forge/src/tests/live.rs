@@ -343,7 +343,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
   }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_live_recording_plays_as_it_is_made_and_ends_with_the_stop() {
   let (recorder, reader) = open_live();
@@ -367,7 +367,7 @@ fn a_live_recording_plays_as_it_is_made_and_ends_with_the_stop() {
   assert_eq!(lock(&log).ended, 1);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_stream_cut_at_transport_boundaries_decodes_every_frame() {
   let (recorder, reader) = open_live_with(true, LATENCY_US);
@@ -383,7 +383,7 @@ fn a_stream_cut_at_transport_boundaries_decodes_every_frame() {
   assert_eq!(pushed.len(), ROUND_TRIP_FRAMES, "every frame decoded across the chunk boundaries");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_paused_player_has_its_backlog_cut_to_the_latency_through_the_keyframe_before_it() {
   let (recorder, reader) = open_live();
@@ -426,7 +426,7 @@ fn a_paused_player_has_its_backlog_cut_to_the_latency_through_the_keyframe_befor
   recorder.stop().expect("stop");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_release_from_before_the_cut_does_not_move_the_head_back() {
   let (recorder, reader) = open_live();
@@ -452,7 +452,7 @@ fn a_release_from_before_the_cut_does_not_move_the_head_back() {
   recorder.stop().expect("stop");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn play_after_a_pause_resumes_at_the_moved_target() {
   let (recorder, reader) = open_live();
@@ -483,7 +483,7 @@ fn play_after_a_pause_resumes_at_the_moved_target() {
   assert!(!pushed.contains(&pts_us(THIRD_KEYFRAME_INDEX)), "the keyframe before the moved target was decoded unshown");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_source_paced_at_the_floor_plays_without_buffering() {
   let (recorder, reader) = open_live_with(false, LIVE_MIN_LATENCY_US);
@@ -507,7 +507,7 @@ fn a_source_paced_at_the_floor_plays_without_buffering() {
   assert!(episodes <= 1, "{episodes} buffering episodes: only the start may be one");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_stall_is_recovered_at_the_latency_through_the_keyframe_before_it() {
   let (recorder, reader, gate) = open_live_gated(LIVE_MIN_LATENCY_US);
@@ -568,7 +568,7 @@ fn pixel_live_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/pixel_live.webm").to_string()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_pixel_live_stream_decodes_frame_by_frame() {
   use crate::source::Facts;

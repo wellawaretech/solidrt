@@ -32,7 +32,7 @@ use forge::subprocess::{self, Child, CommandSpec, Spawned};
 // Arguments are always passed as an array and never through a shell, so there is
 // no per-platform shell or quoting to reason about (and no shell injection).
 //
-// opts: { cwd, env, stdin, timeoutMs, encoding, detached }
+// opts: { cwd, env, stdin, timeoutMs, encoding, detached, group }
 //   cwd       working directory for the child
 //   env       object of extra env vars, added to / overriding the inherited env
 //   stdin     string | Uint8Array written to the child's stdin, then closed
@@ -43,6 +43,10 @@ use forge::subprocess::{self, Child, CommandSpec, Spawned};
 //             runs on the process runtime so it is still reaped. stdin and
 //             detached together is an error: there is no pipe to write, and
 //             the first write to the spawned child's stdin stream errors.
+//   group     the child heads a group of every process it starts (a process
+//             group on Unix, a job object on Windows): kill(), timeoutMs and
+//             the drop at a teardown end the group, and the exit ends what is
+//             left (`leftover` on the status). Not with detached.
 
 fn parse_spec<'js>(
   ctx: &Ctx<'js>,
@@ -59,6 +63,7 @@ fn parse_spec<'js>(
     timeout_ms: None,
     as_bytes: false,
     detached: false,
+    group: false,
   };
   if let Some(opts) = opts {
     if let Some(cwd) = opts.get::<_, Option<String>>("cwd")? {
@@ -82,10 +87,11 @@ fn parse_spec<'js>(
     if let Some(detached) = opts.get::<_, Option<bool>>("detached")? {
       spec.detached = detached;
     }
+    if let Some(group) = opts.get::<_, Option<bool>>("group")? {
+      spec.group = group;
+    }
   }
-  if spec.detached && spec.stdin.is_some() {
-    return Err(Exception::throw_message(ctx, "A detached child has no stdin pipe; drop the stdin option"));
-  }
+  spec.check().map_err(|message| Exception::throw_message(ctx, message))?;
   Ok(spec)
 }
 
@@ -214,6 +220,7 @@ fn child_handle<'js>(
   // they iterate to nothing.
   let obj = Object::new(ctx.clone())?;
   define_field(&obj, "pid", child.pid())?;
+  define_field(&obj, "group", or_null(ctx, child.group_kind())?)?;
   define_field(&obj, "stdout", byte_stream_readable(ctx, stdout, output_hold(pending))?)?;
   define_field(&obj, "stderr", byte_stream_readable(ctx, stderr, output_hold(pending))?)?;
 
@@ -258,7 +265,8 @@ fn child_handle<'js>(
     )?,
   )?;
 
-  // kill(): request termination (portable; SIGKILL / TerminateProcess).
+  // kill(): request termination (portable; SIGKILL / TerminateProcess), of
+  // the whole group for a grouped child.
   let kill_fn = Function::new(ctx.clone(), {
     let child = child.clone();
     move || {
@@ -267,7 +275,8 @@ fn child_handle<'js>(
   })?;
   define_field(&obj, "kill", kill_fn)?;
 
-  // status() -> Promise<{ code, signal, success }>, resolves when the child exits.
+  // status() -> Promise<{ code, signal, success, leftover }>, resolves when
+  // the child exits.
   let status_fn = Function::new(
     ctx.clone(),
     MutFn::from({

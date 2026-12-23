@@ -80,34 +80,6 @@ The architecture of an area and the decisions behind it, kept current. Read befo
 
 Decided and being worked on now. A plan nobody is working on goes back to backlog/ - see okf/README.md.
 
-- **[2d groups scale per axis, negative included, to mirror a subtree](plans/2d-group-axis-scale.md)** [2026-12-21]
-  A 2d group takes one uniform scale, so a character whose left half is its
-  right half mirrored cannot be one mirrored group; take scale as number or
-  [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
-  gives a turned child through the pose record, the pick and the screen-size
-  floor.
-- **[Bake 2d hull meshes at build time](plans/2d-hull-mesh-bake.md)** [2026-12-21]
-  A hull atlas builds each frame's convex mesh on the device when frames are
-  cut (about two seconds for a 2048 sheet on an Adreno 610), and a sheet
-  shipped as KTX2 has no RGBA pixels on the device to build it from; the plan
-  is a flux tool, 2d/hull, that reads the sheet and writes each frame's mesh
-  into the frame table or the grid table (bound by a rule, or chained after
-  2d/atlas with `then`), and an atlas created with mesh "table" that takes
-  those meshes and builds no coverage. The build from pixels stays for sheets
-  made on the device.
-- **[2d skeletal sprites - skinned deformation over the spatial palette sink](plans/2d-skeletal-sprites.md)** [2026-09-02]
-  The 2d package has flipbook animation only; a bone hierarchy that deforms a
-  textured mesh (the Spine and DragonBones class) has no path. Plan - a
-  skeleton is baked outside the runtime into one file, drawn by one skinned
-  pipeline per skeleton that stands in for one record of the sprite layer (so
-  it sorts, culls and picks like a sprite), posed by the spatial palette sink
-  and the clip players with no JS per frame; the mixer and the skin GLSL move
-  to core so 2d and 3d share them.
-- **[The core keeps a billboard's bound](plans/3d-billboard-bound-in-core.md)** [2026-12-22]
-  A 3d sprite's index bound is a JS-kept local box recomputed on the sprite's
-  own scale writes, which costs every setTransform scale write and misses a
-  non-uniformly scaled ancestor, a scale the core animates and a z scale of 0;
-  the core derives a billboard bound at flush from the world columns instead.
 - **[Spring bones - secondary motion solved in the spatial core](plans/3d-spring-bones.md)** [2026-10-19]
   A native chain solver for hair, skirts, tails and cables (Unity's
   SpringBone, Godot's SpringBoneSimulator3D, three-vrm's VRMSpringBoneJoint),
@@ -138,14 +110,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
-- **[Desktop GPU frame time reads the refresh period on a light scene](plans/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-21]
-  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
-  reads 15-16 ms for a light scene that misses no present, and the same figure
-  feeds the cadence hold; the plan probes three causes on every desktop GL
-  stack (the thread blocks in the span, the span's tail is submitted at the
-  swap, the GPU waits for the back buffer), then times the frame as a content
-  span plus a window span that opens after the first window command, with the
-  tail flushed.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -153,12 +117,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   could not build; the embed moves to a program crate (runtime/, the stock
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
-- **[The AMediaCodec decoder and encoder move from forge to ore](plans/mediacodec-into-ore.md)** [2026-12-22]
-  forge's video module reaches Android's AMediaCodec directly
-  (forge/src/video/mediacodec, about 650 lines over the ndk crate), which is
-  OS code and belongs in ore; move the codec side into ore behind a plain
-  interface that forge's portable video pipeline calls, so forge names no
-  Android API.
 - **["flux:notify: what the OS shows the user"](plans/notify.md)** [2026-12-07]
   "ore::notify (a pure notification store with a file, an Android arm over
   NotificationManager and the alarm-clock API, a Linux arm over
@@ -199,12 +157,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   bytes per splat; a product-quantized encoding behind the SH block's
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
-- **[A killed subprocess takes its own children with it](plans/subprocess-process-group.md)** [2026-12-22]
-  flux:subprocess kills only the process it started, so a tool or child that
-  started processes of its own leaves them running after a timeout or a stop
-  (the asset build stage's tools); add a process-group option (Node's
-  detached, with killing the group), with ore doing the per-OS part (a process
-  group on Unix, a job object on Windows).
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
@@ -212,10 +164,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   frame pivots and trim, and the atlas map converter; holds the lanes, the
   order, the devices and every open question with its recommendation.
 - **[Wave - sprites posed natively, and the desktop GPU frame time](plans/wave-sprites-and-frame-time.md)** [2026-12-21]
-  Three items planned 2026-12-21 as the second half of a wave split in two, to
-  run after wave-asset-conversion - the desktop GPU frame time, 2d group axis
-  scale and 2d skeletal sprites; holds the lanes, the devices and every open
-  question with its recommendation.
+  Seven items, the second half of a wave split in two, after
+  wave-asset-conversion - the desktop GPU frame time, the core's billboard
+  bound, 2d group axis scale, the 2d hull mesh conversion, a killed
+  subprocess's process group, the AMediaCodec move to ore and 2d skeletal
+  sprites; holds the lanes, the order, the devices, every open question with
+  its recommendation and the decisions for approval.
 - **[Documentation website](plans/website.md)** [2026-07-16]
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from
@@ -231,6 +185,15 @@ Shaped, not started.
   runtime cannot become a frame without its own atlas, and sixteen atlases is
   the layer's whole budget; a packer that allocates runtime images into a few
   pages needs a sub-rect texture upload in core first.
+- **[Bake 2d hull meshes at build time](backlog/2d-hull-mesh-bake.md)** [2026-12-21]
+  A hull atlas builds each frame's convex mesh on the device when frames are
+  cut (about two seconds for a 2048 sheet on an Adreno 610), and a sheet
+  shipped as KTX2 has no RGBA pixels on the device to build it from; the plan
+  is a flux tool, 2d/hull, that reads the sheet and writes each frame's mesh
+  into the frame table or the grid table (bound by a rule, or chained after
+  2d/atlas with `then`), and an atlas created with mesh "table" that takes
+  those meshes and builds no coverage. The build from pixels stays for sheets
+  made on the device.
 - **[2D layer views, the additive half - tile-layer views, the layers bitmask, into tiling, per-view tint](backlog/2d-layer-views-additive.md)** [2026-09-07]
   A view of every layer kind exists (2d-layer-views, 2d-tile-views), but a
   minimap cannot admit marker sprites only, several views cannot share one
@@ -293,6 +256,11 @@ Shaped, not started.
   copies the whole lit vertex stage to add vLocalPos/vLocalNormal, which
   drifts from every later litVertex change; a localVaryings option on the lit
   sources and the stock materials.
+- **[Removing many meshes from a 3d scene at once is slow enough to be interrupted](backlog/3d-mesh-removal-cost.md)** [2026-12-23]
+  Destroying a group of 10,000 meshes in one call was interrupted on a debug
+  client; the scene's detach does a linear splice of its mesh list per mesh
+  and tears down each mesh's view and scene draw entries one by one, and which
+  of these costs the time is not measured yet.
 - **[Model loader follow-ups](backlog/3d-model-loader.md)** [2026-08-26]
   The glTF subset loader (roadmap item 7, shipped 2026-08-26 as
   parseGltf/createModel at runtime plus the sol tool 3d/model bake; v3
@@ -461,6 +429,11 @@ Shaped, not started.
   forge compresses and decompresses gzip, deflate and brotli streams but
   cannot open a zip or a tar or decode zstd, so an app that downloads a
   content pack has to ship its own reader in JavaScript.
+- **[Find why the asset stage test file runs near its bound on Windows](backlog/asset-stage-test-near-its-bound-on-windows.md)** [2026-12-23]
+  packages/cli/tests/asset-stage.test.ts did not finish inside sol test's 120
+  s file bound on the Windows PC on 2026-12-23, while each of its tests passes
+  alone and the whole file takes about 30 s on Linux; time each test there and
+  find what is slow on Windows.
 - **[The mixer has one effect and no meters - a per-bus effect chain, levels out, a tap on the mix](backlog/audio-mixer-effects-and-metering.md)** [2026-12-23]
   The mixer has clips, streams, sinks, buses, fades, pan, rate, spatial
   parameters and a low-pass for occlusion, but no other effect (reverb, EQ,
@@ -539,6 +512,13 @@ Shaped, not started.
   Hand-copied prop lists are how core.md drifted (fill/background/imageWidth);
   jsx-runtime.d.ts and types.d.ts are clean enough to generate the per-element
   props reference from, killing that drift class. Prose stays hand-written.
+- **[A transition on a path's d interpolates as CSS does](backlog/core-path-d-transition.md)** [2026-12-23]
+  In core, `d` on a `<d-path>` is a plain string that `transition` cannot
+  target, so an app that animates an outline rebuilds the string in JS every
+  frame and the runtime parses and tessellates it again; CSS interpolates `d:
+  path()` between paths of the same command structure and swaps discretely
+  otherwise. The first step is the measurement of what a native interpolation
+  saves.
 - **[Small fixes from the crate reviews - socket path, sleep and resume, atlas repack, per-pass glGet, surface rounding, oval stroke](backlog/crate-review-small-fixes.md)** [2026-12-19]
   Six bounded fixes the 2026-12-10 crate reviews found that fit no larger item
   - ore's single-instance socket fails silently on a deep directory, ore's
@@ -592,6 +572,11 @@ Shaped, not started.
   manifest (release packs default to warn), read as Flux.validation, applied
   by one helper in flux and one in core to the inputs that have a defined
   ignore; contract errors keep throwing everywhere.
+- **[Three dev-rebuild tests fail on Windows, waiting for a change the server never reports](backlog/dev-rebuild-tests-fail-on-windows.md)** [2026-12-23]
+  On the Windows PC three tests of packages/cli/tests/dev-rebuild.test.ts fail
+  with "No a change detected within ~19 s", already on the wave's start
+  commit; find whether the dev server's watcher misses the test's save there
+  or the test's wait is too short on that machine.
 - **[Dev-state KV across reloads](backlog/dev-state-across-reloads.md)** [2026-07-15]
   A host-owned per-client store (flux:dev devState) so apps can restore pose
   and UI state after a hot reload instead of resetting to start.
@@ -1285,12 +1270,26 @@ Shaped, not started.
   flux:tty raw mode and the sol repl are crossterm-backed and compile for
   Windows and Android, but neither has been run there - the Windows console
   ANSI path and Android termios from a terminal emulator are unverified.
+- **[A codec that does not open is "decode" when playing and "unsupported" when recording](backlog/video-open-error-kinds.md)** [2026-12-23]
+  The same fact reaches the app under two error kinds. A decoder that exists
+  and does not open fails a player with "decode"; an encoder that exists and
+  does not open (a hardware encoder whose instances are taken, a configure
+  error) rejects `record` with "unsupported", because the recorder maps every
+  encoder open error to that kind. The same split holds for libvpx on desktop.
+  `open_encoder` loses the kind as a string, the `record` docs list no
+  rejection for it, and decoding has no availability fact where encoding has
+  "video-encode". Give each fact one kind on both sides and state it in the
+  .d.ts.
 - **[Video playback](backlog/video-playback.md)** [2026-08-12]
   The texture video path plays VP9 and Opus in WebM on every platform, in
   sync, with seek; open are loop, rate and frame step on both players in
   flux:audio's shape (loop and setLoop, rate and setRate) and the YUV planes
   exposed to app shaders; the settled design moves to okf/design/video.md, and
   native decoders and real planes off Android are a horizon direction.
+- **[A video texture opened paused shows black until the first seek or play](backlog/video-texture-paused-open-shows-black.md)** [2026-12-23]
+  A texture player that was opened and never played holds an all-zero texture,
+  although the clip's frame 0 is not black; a paused HTML video shows its
+  first frame once it has data, so decode and latch frame 0 at open.
 - **[An asset-generating script reloads the app on every write](backlog/watch-settle-asset-write-bursts.md)** [2026-09-08]
   The dev server watches the assets/ tree with a 100 ms debounce, so a
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
@@ -1320,6 +1319,11 @@ Shaped, not started.
   (a test, a render) has no replay at all. Several core readers of sticky
   facts still write the replay into a fresh signal, so their first read
   outside a flush reads the default even when the fact is there.
+- **[No window under SDL's x11 driver on an NVIDIA Wayland desktop](backlog/x11-driver-window-fails-nvidia-egl.md)** [2026-12-23]
+  With SDL_VIDEO_DRIVER=x11 (XWayland) on a Hyprland desktop with an NVIDIA
+  RTX 3070 and driver 620.85.02, the runtime's window open fails with "Could
+  not create GLES window surface", although NVIDIA's egl-x11 platform is
+  installed; not traced.
 - **[Dev-tooling storage in XDG base directories instead of one home dotdir](backlog/xdg-storage-layout.md)** [2026-08-13]
   Dev state lives in ~/.solidrt/ (servers/<port>/, clients/client<M>/), chosen
   2026-08-13 for one rule on every platform. XDG splits by purpose instead -
@@ -1455,6 +1459,12 @@ Finished, kept for the reasoning.
   An instanced sprite layer as the third extension, built on a new zero-copy
   GPU buffer write lease in core; tiers, measurements, and the design
   decisions
+- **[2d groups scale per axis, negative included, to mirror a subtree](done/2d-group-axis-scale.md)** [2026-12-23]
+  A 2d group takes one uniform scale, so a character whose left half is its
+  right half mirrored cannot be one mirrored group; take scale as number or
+  [x, y] as 3d does, negative allowed, and carry the shear a per-axis scale
+  gives a turned child through the pose record, the pick and the screen-size
+  floor.
 - **[The sprite layer is the root of its pointer walk](done/2d-layer-background-events.md)** [2026-09-06]
   SpriteLayer's dispatch delivered only to sprites, so any app combining
   per-sprite interaction with pan/zoom on empty space re-implemented pick,
@@ -1510,6 +1520,14 @@ Finished, kept for the reasoning.
   traffic dots) have no shader-side answer, so apps rewrite w/h from JS on
   every camera change - per frame for record sprites - even though the camera
   is already a uniform in the vertex stage.
+- **[2d skeletal sprites - skinned deformation over the spatial palette sink](done/2d-skeletal-sprites.md)** [2026-12-23]
+  The 2d package has flipbook animation only; a bone hierarchy that deforms a
+  textured mesh (the Spine and DragonBones class) has no path. Plan - a
+  skeleton is baked outside the runtime into one file, drawn by one skinned
+  pipeline per skeleton that stands in for one record of the sprite layer (so
+  it sorts, culls and picks like a sprite), posed by the spatial palette sink
+  and the clip players with no JS per frame; the mixer and the skin GLSL move
+  to core so 2d and 3d share them.
 - **[Sprites as spatial-core citizens](done/2d-spatial-citizenship.md)** [2026-08-31]
   Sprite poses are JS-owned floats, so no core producer (native transitions,
   animation clips, physics) can ever move a sprite and picking is an O(n) JS
@@ -1625,6 +1643,12 @@ Finished, kept for the reasoning.
   markers, windows and curves, all evaluated in the spatial core so "aim while
   running", a flinch over a walk, a walk-to-run blend space, a trimmed clip
   and a footstep on frame 12 cost zero per-frame JS.
+- **[The core keeps a billboard's bound](done/3d-billboard-bound-in-core.md)** [2026-12-23]
+  The spatial core derives a billboard node's bound at the flush from its
+  world position and the lengths of its world x and y columns (a cube for a
+  full billboard, an upright column for a fixed-y one), flux:spatial binds it
+  as setBillboardBounds, and @solidrt/3d's sprites use it in place of the JS
+  box and the _rescaled hook.
 - **[A 3d camera cannot be told to go somewhere, or to frame something](done/3d-camera-glide-and-fit.md)** [2026-09-11]
   createOrbitCamera and createFirstPersonCamera move only by input deltas and
   snapping set(), so "show me this object" and "return to the default view"
@@ -2245,6 +2269,15 @@ Finished, kept for the reasoning.
   outside the view sizes like a replaced element (the texture's rules, but
   compressible) with the design size as its intrinsic size. Decided 2026-08-27
   as one rule, no opt-in.
+- **[Desktop GPU frame time reads the refresh period on a light scene](done/desktop-gpu-frame-time-includes-buffer-wait.md)** [2026-12-23]
+  On a discrete desktop GPU under Wayland at 60 Hz, gpuFrameExecMsPerFrame
+  reads 15-16 ms for a light scene that misses no present, and the same figure
+  feeds the cadence hold; the plan probes three causes on every desktop GL
+  stack (the thread blocks in the span, the span's tail is submitted at the
+  swap, the GPU waits for the back buffer), and times the frame as one span
+  with its tail flushed before the present; the planned split into a content
+  span and a window span was reversed when the probe showed the time it moved
+  belongs to the first command into any other target after a saturated draw.
 - **[Replace the d-* tags with a set-once detached attribute](done/detached-attribute.md)** [2026-11-10]
   The seven d-* intrinsics (d-view, d-rect, d-oval, d-line, d-path, d-texture,
   d-text) double the tag set for one bit that never changes after creation; a
@@ -3025,6 +3058,15 @@ Finished, kept for the reasoning.
   it. Gaps 2-4 implemented 2026-08-06 (crop/scale, clock control incl. virtual
   timers, props/quad, plus server app identity); gap 1 (input injection) stays
   with its own item.
+- **[The AMediaCodec decoder and encoder move from forge to ore](done/mediacodec-into-ore.md)** [2026-12-23]
+  Moves forge's Android codec code into a new ore facility, `ore::video_codec`
+  (a decoder that lends its output buffers or releases them to the video
+  plane, an encoder that takes I420 and hands out packets, one contract on
+  every target and `Unsupported` where there is no codec), leaves forge the
+  portable half (the feed step, the presenters, the pixel packing) behind a
+  crate-private port with a host test double, moves the release clock to ore,
+  and removes every Android name and every `cfg(target_os)` from forge's video
+  module and from the flux video plugin.
 - **[The microphone open freezes the UI behind the Android prompt](done/microphone-permission-state.md)** [2026-10-12]
   SDL requests RECORD_AUDIO with a blocking callback inside the recording
   open, so the synchronous flux:microphone open() holds the UI thread while
@@ -3746,6 +3788,13 @@ Finished, kept for the reasoning.
   SolidRT's glsl (imported from @solidrt) and from every .glsl/.vert/.frag
   text import, keeping every line where it was; a light obfuscation, since no
   real shader protection exists on GLES, and not a size measure.
+- **[A killed subprocess takes its own children with it](done/subprocess-process-group.md)** [2026-12-23]
+  flux:subprocess gets a `group` option (a process group with a lifeline guard
+  on Unix, a job object on Windows, both in a new ore::child) whose kill,
+  timeout, drop and exit end every process the child started; the stage and
+  the dev server start their children with it and stop them through one shared
+  stopTree, and the OS code of forge's subprocess and process modules moves to
+  ore.
 - **[Stop buffer probes from leaving a pending exception that breaks the next dynamic import](done/subtle-breaks-dynamic-import.md)** [2026-12-22]
   A native call that asks "is this an ArrayBuffer" of another object, or reads
   a detached buffer, leaves a QuickJS exception pending on the context; the
@@ -4128,6 +4177,16 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   The decisions behind createCamera2d, each against Godot's Camera2D, Unity's
   Cinemachine and Three's MapControls (plus the map/whiteboard libraries for
   the canvas half), and the traps met building and verifying it.
+- **[Findings of the 2d group axis scale item](notes/2d-group-axis-scale-findings.md)** [2026-12-23]
+  What building per-axis group scale showed and would hold without the item:
+  the pose decomposition and its sign rule, the relative test for a frame that
+  covers no area, why the screen floor needs the sprite's own size beside its
+  pose.
+- **[Findings of the 2d skeletal sprites item](notes/2d-skeletal-sprites-findings.md)** [2026-12-23]
+  What building skeletal sprites showed: the shared map readers refuse rotated
+  regions, a real DragonBones export needs bones that do not inherit rotation
+  and IK, the layer's own pipeline bounds the attribute budget before a
+  skeleton can.
 - **[What the animation rig found](notes/3d-animation-layers-findings.md)** [2026-10-20]
   Facts that hold without the animation-layers plan - the Gears of War
   inertialization quintic front-loads its decay and needs the overshoot cap, a
@@ -4307,6 +4366,19 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   What is true about sampleable depth, per-target sinks, scene views and the
   shadow set regardless of how they were built - cut from the shadow-maps
   plan's Findings on close.
+- **[Findings of the desktop GPU frame time item](notes/desktop-gpu-frame-time-includes-buffer-wait-findings.md)** [2026-12-23]
+  What timing the frame as one span found - a pass's end closed whatever span
+  was open, a TIME_ELAPSED query cannot be reused as a TIMESTAMP one,
+  slowFrames does not agree with a GPU-bound frame, SDL's x11 driver opens no
+  window on the NVIDIA desktop, and on Windows a display that is off halves
+  the present rate.
+- **[Desktop GPU frame time probe - the tables per stack](notes/desktop-gpu-frame-time-probe.md)** [2026-12-23]
+  What alloy/examples/frame_time_probe.rs read on each desktop GL stack - one
+  TIME_ELAPSED span over the frame reads the refresh period on a light frame
+  until a flush follows it; when the GPU is saturated about 1 ms passes at the
+  first command into another target after the rig draw, whatever the target,
+  which reversed the plan's split into two spans; the tables of the three
+  slots, and what is still to read.
 - **[Devtools introspection survey](notes/devtools-introspection-survey.md)** [2026-09-02]
   What browser devtools have that the control API lacks, and candidate
   extensions (pick mode, highlight, live prop edit, node-to-source, composer
@@ -4550,6 +4622,11 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   stylesheet question asks, and the constraint on anything more is fixed - no
   cascade, no selectors, or the reactive seam and repaint-boundary model stop
   holding.
+- **[Findings of the subprocess process group item](notes/subprocess-process-group-findings.md)** [2026-12-23]
+  What the process-group work found on each OS: tokio buffers a child's stdin
+  write on Windows, the job lists an exited console host for a moment, macOS
+  answers EPERM for a group of zombies, std makes Apple pipes without an
+  atomic close-on-exec, nested jobs work.
 - **[Target damage measurements on the Adreno 610](notes/target-damage-measurements.md)** [2026-11-11]
   What a partial render of a draw target costs against a full one on the
   SM-T500, measured with a tiled rig before the damage mechanism was built and

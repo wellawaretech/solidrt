@@ -28,8 +28,12 @@ ndk-context = "=0.1.1"
 # display vsync source (src/display_vsync.rs): ndk the thread's looper,
 # ndk-sys the raw AChoreographer_* calls the safe crate does not cover; both
 # drop there if SDL ships its own choreographer API (libsdl-org/SDL#15013).
-# The video plane's NativeWindow (src/video_plane.rs), ndk's. forge's pins.
-ndk = { version = "=0.9.0", default-features = false }
+# The video plane's NativeWindow (src/video_plane.rs), ndk's; and the video
+# codecs (src/video_codec/android.rs): AMediaCodec through ndk's `media`
+# (which links libmediandk, a system library since API 21), ndk-sys for
+# the AMEDIACODEC_BUFFER_FLAG_* constants. api-level-26 matches the oldest
+# target (the Philips TV), so no 28+ gated calls.
+ndk = { version = "=0.9.0", default-features = false, features = ["media", "api-level-26"] }
 ndk-sys = "=0.6.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -135,11 +139,17 @@ windows-registry = "=0.6.1"
 # tokio/rustix/socket2, and socket2 and forge already enable these features,
 # so the unified build compiles no extra crate.
 # GetTimeZoneInformation for the local zone's offset (src/timezone.rs), as
-# QuickJS-ng's Date reads it.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Time"] }
+# QuickJS-ng's Date reads it. A child's job object (src/child.rs): the job
+# calls, the capture of the suspended child's threads that resumes it
+# (Process Snapshotting), the process snapshot that knows a console host, and the
+# security attributes CreateJobObjectW takes. The crash line (src/crash.rs):
+# the last-chance exception filter, the faulting module's name, and a raw
+# stderr write.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
 
 # localtime_r for the local zone's offset (src/timezone.rs), the call
-# QuickJS-ng's Date makes; setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
+# QuickJS-ng's Date makes; killpg for a child's process group
+# (src/child.rs); mallopt for glibc's allocator (src/heap.rs); setpriority/gettid, sched_setattr and sched_setaffinity (Android/Linux)
 # and QoS classes (macOS) for thread placement (src/threads.rs), and
 # clock_gettime(CLOCK_MONOTONIC) on Android for the touch and vsync frame-time
 # clocks (src/touch.rs, src/display_vsync.rs); alloy's and forge's pin.
@@ -152,8 +162,9 @@ libc = "=0.2.191"
 # (crossterm's, for the terminal).
 signal-hook = { version = "=0.3.18", default-features = false }
 # The foreground-job check behind the terminal's is_terminal (src/tty.rs:
-# tcgetpgrp / getpgrp, safe wrappers). forge's pin, already in the tree.
-rustix = { version = "=1.1.6", features = ["termios", "process"] }
+# tcgetpgrp / getpgrp, safe wrappers), and CLOCK_MONOTONIC for the video
+# codecs' release clock (src/time.rs, `monotonic_ns`). Already in the tree.
+rustix = { version = "=1.1.6", features = ["termios", "process", "time"] }
 
 # The portal introspection on Linux and the BSDs (src/portal.rs): one
 # Introspect call on the session bus, settling the dialog and link

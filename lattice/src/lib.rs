@@ -2033,10 +2033,10 @@ fn ui_thread(
 fn prelude() {
   static ONCE: std::sync::Once = std::sync::Once::new();
   ONCE.call_once(|| {
-    forge::process::return_large_allocations();
+    ore::heap::return_large_allocations();
     alloy::install_logger();
     install_panic_hook();
-    forge::process::report_crashes();
+    ore::crash::report_crashes();
     ore::wake::on_fire(wake::scheduled_fired);
   });
   log::info!("[sol] SolidRT version {VERSION}");

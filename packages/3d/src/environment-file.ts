@@ -33,6 +33,13 @@ const MAGIC = 0x454c4f53
 const VERSION = 1
 const HEADER_BYTES = 16
 
+/** The largest `.sol3e` file loadEnvironment reads by default (its
+ * `maxBytes`): a file is outside input. The largest the 3d/environment
+ * tool writes, a 1024 edge cube in float32 rgba with its whole chain, is
+ * just under 128 MiB; this is twice that. (The tool's 1 GiB bound is on
+ * its source panorama, a file of another size class.) */
+export const MAX_ENVIRONMENT_FILE_BYTES = 256 * 1024 * 1024
+
 /** Serialize a prefiltered chain (prefilterCube's result) into the .sol3e container. */
 export function encodeEnvironment(levels: CubeFaces[], size: number): Uint8Array {
   if (levels.length !== mipLevels(size)) {

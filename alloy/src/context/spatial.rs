@@ -115,8 +115,8 @@ impl<'a> Writer<'a> {
 }
 
 impl SinkWriter for Writer<'_> {
-  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>) -> bool {
-    self.place(target, DrawPlacement { draw, model: Some(*model), normal: normal.copied(), fade: None })
+  fn write_params(&mut self, target: u64, draw: u64, model: &Mat4f, normal: Option<&Mat4f>, side: Option<f32>) -> bool {
+    self.place(target, DrawPlacement { draw, model: Some(*model), normal: normal.copied(), fade: None, side })
   }
 
   fn write_count(&mut self, target: u64, draw: u64, count: u32) -> bool {
@@ -125,7 +125,7 @@ impl SinkWriter for Writer<'_> {
   }
 
   fn write_fade(&mut self, target: u64, draw: u64, fade: [f32; 2]) -> bool {
-    self.place(target, DrawPlacement { draw, model: None, normal: None, fade: Some(fade) })
+    self.place(target, DrawPlacement { draw, model: None, normal: None, fade: Some(fade), side: None })
   }
 
   // A render-origin shift of a target's core-bound entries: one command,
@@ -271,7 +271,7 @@ impl Context {
   /// Bind a node's draw sink on the sink's target (replacing the one it
   /// had there). Validated like the entry path: the target/draw must
   /// exist and the entry's program must take `uModel` (and `uNormal` when
-  /// `normal`, `uLodFade` when `fade`), so a bad binding throws at its
+  /// `normal`, `uLodFade` when `fade`, `uClampSide` when `side`), so a bad binding throws at its
   /// call site instead of failing silently at every flush.
   pub fn spatial_bind(&self, node: NodeId, sink: DrawSink) -> Result<(), String> {
     {
@@ -287,6 +287,9 @@ impl Context {
       }
       if sink.fade {
         probe.push((DrawPlacement::FADE.to_string(), ParamValue::Array(vec![1.0, 1.0])));
+      }
+      if sink.side {
+        probe.push((DrawPlacement::CLAMP_SIDE.to_string(), ParamValue::Scalar(0.0)));
       }
       validate_params(&entry.uniforms, &probe)?;
     }

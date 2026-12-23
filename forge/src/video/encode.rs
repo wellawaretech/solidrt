@@ -1,10 +1,11 @@
 // Encoding: the configuration, the packet, the contract every video encoder
-// backend meets (libvpx off Android, AMediaCodec on it: see
+// backend meets (the platform's encoder where ore has one, `ore::
+// video_codec`, AMediaCodec on Android; libvpx where build.rs links it: see
 // okf/done/video-encode.md), the codec choice and the "video-encode"
 // availability fact it settles, and the RGBA to I420 conversion a source's
 // frames take on the way in. The recorder (record.rs) drives one encoder
-// per clip; nothing here knows a container. The one thread here is the
-// Android availability probe's.
+// per clip, on its own thread; nothing here knows a container. The one
+// thread here is the platform encoder's availability probe.
 
 use super::{PixelLayout, VideoCodec};
 
@@ -46,25 +47,23 @@ pub struct EncodedFrame {
 
 /// A synchronous video encoder: one tightly packed I420 frame in (the
 /// `PixelLayout::I420` contract), zero or more packets out, `flush` at the
-/// end for the remainder. The bitrate may change between frames.
-pub trait VideoEncoder: Send {
+/// end for the remainder. The bitrate may change between frames. Used on
+/// the thread that opened it (a platform codec is not `Send`).
+pub trait VideoEncoder {
   fn encode(&mut self, i420: &[u8], pts_us: i64, force_keyframe: bool) -> Result<Vec<EncodedFrame>, String>;
   fn flush(&mut self) -> Result<Vec<EncodedFrame>, String>;
   fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), String>;
 }
 
-/// Whether this platform has an encoder for `codec`: always off Android
-/// (libvpx carries both); on Android, whether MediaCodec creates one by
-/// type (create only, no configure).
+/// Whether this platform has an encoder for `codec`: where ore has
+/// platform encoders, whether one for `codec` is created by type (create
+/// only, no configure); elsewhere whether libvpx is linked (it carries
+/// both).
 pub fn has_encoder(codec: VideoCodec) -> bool {
-  #[cfg(not(target_os = "android"))]
-  {
-    let _ = codec;
-    true
-  }
-  #[cfg(target_os = "android")]
-  {
-    ndk::media::media_codec::MediaCodec::from_encoder_type(super::mediacodec::mime(codec)).is_some()
+  if ore::video_codec::encoder_supported() {
+    ore::video_codec::has_encoder(codec.into())
+  } else {
+    cfg!(vpx)
   }
 }
 
@@ -80,67 +79,121 @@ pub fn default_codec() -> Result<VideoCodec, String> {
 }
 
 /// The platform's encoder for `config`, and the codec it encodes: the one
-/// asked, or `default_codec()`. Libvpx off Android; AMediaCodec on it,
-/// hardware where the device has one. Corrects the "video-encode" fact:
-/// an encoder that opens reports it available; a platform with no encoder
-/// for any codec reports it unavailable. An asked codec the platform lacks
-/// errs without touching the fact when another codec exists.
+/// asked, or `default_codec()`. The platform's encoder where ore has them
+/// (hardware where the device has one), libvpx otherwise. Corrects the
+/// "video-encode" fact: an encoder that opens reports it available; a
+/// platform with no encoder for any codec reports it unavailable. An asked
+/// codec the platform lacks errs without touching the fact when another
+/// codec exists.
 pub fn open_encoder(config: &EncoderConfig) -> Result<(Box<dyn VideoEncoder>, VideoCodec), String> {
   let codec = match config.codec {
     Some(codec) => codec,
     None => match default_codec() {
       Ok(codec) => codec,
       Err(e) => {
-        ore::video_encode::report(false);
+        ore::video_codec::report_encoder(false);
         return Err(e);
       }
     },
   };
   match create_encoder(config, codec) {
     Ok(encoder) => {
-      ore::video_encode::report(true);
+      ore::video_codec::report_encoder(true);
       Ok((encoder, codec))
     }
     Err(e) => {
       if !VideoCodec::PREFERRED.iter().any(|c| has_encoder(*c)) {
-        ore::video_encode::report(false);
+        ore::video_codec::report_encoder(false);
       }
       Err(e)
     }
   }
 }
 
-#[cfg(not(target_os = "android"))]
 fn create_encoder(config: &EncoderConfig, codec: VideoCodec) -> Result<Box<dyn VideoEncoder>, String> {
+  if ore::video_codec::encoder_supported() {
+    return Ok(Box::new(PlatformEncoder::open(config, codec)?));
+  }
+  software_encoder(config, codec)
+}
+
+#[cfg(vpx)]
+fn software_encoder(config: &EncoderConfig, codec: VideoCodec) -> Result<Box<dyn VideoEncoder>, String> {
   Ok(Box::new(super::vpx::VpxEncoder::new(config, codec)?))
 }
 
-#[cfg(target_os = "android")]
-fn create_encoder(config: &EncoderConfig, codec: VideoCodec) -> Result<Box<dyn VideoEncoder>, String> {
-  Ok(Box::new(super::mediacodec::encode::MediaCodecEncoder::new(config, codec)?))
+#[cfg(not(vpx))]
+fn software_encoder(_config: &EncoderConfig, codec: VideoCodec) -> Result<Box<dyn VideoEncoder>, String> {
+  Err(format!("no {} encoder on this platform (no platform encoder, no libvpx)", codec.name()))
 }
 
-/// Settle the "video-encode" fact without recording: off Android at once
-/// (available: libvpx is linked under this feature); on Android on a
-/// short thread of its own, once per process, that creates an encoder by
-/// type (VP9, then VP8; create only) and reports what it found. Called
-/// when `flux:video` loads, never at engine init, so an app that does not
-/// record pays nothing.
-pub fn probe_availability() {
-  #[cfg(not(target_os = "android"))]
-  ore::video_encode::report(true);
-  #[cfg(target_os = "android")]
-  {
-    static PROBED: std::sync::Once = std::sync::Once::new();
-    PROBED.call_once(|| {
-      let spawned = std::thread::Builder::new()
-        .name("sol-video-encode-probe".to_string())
-        .spawn(|| ore::video_encode::report(default_codec().is_ok()));
-      if let Err(e) = spawned {
-        log::warn!("[forge::video] video-encode probe did not start: {e}");
-      }
-    });
+/// The platform's encoder (`ore::video_codec::Encoder`) under the
+/// `VideoEncoder` contract: the mode as ore's rate control, ore's default
+/// stall and flush bounds, and each lent packet copied into an
+/// `EncodedFrame`.
+struct PlatformEncoder(ore::video_codec::Encoder);
+
+impl PlatformEncoder {
+  fn open(config: &EncoderConfig, codec: VideoCodec) -> Result<PlatformEncoder, String> {
+    let config = ore::video_codec::EncoderConfig {
+      width: config.width,
+      height: config.height,
+      frame_rate: config.frame_rate,
+      bitrate_bps: config.bitrate_bps,
+      keyframe_interval_us: config.keyframe_interval_us,
+      rate_control: match config.mode {
+        EncodeMode::Recording => ore::video_codec::RateControl::Variable,
+        EncodeMode::Live => ore::video_codec::RateControl::Constant,
+      },
+      stall_timeout: ore::video_codec::ENCODER_STALL_TIMEOUT,
+      flush_timeout: ore::video_codec::ENCODER_FLUSH_TIMEOUT,
+    };
+    ore::video_codec::Encoder::open(codec.into(), &config).map(PlatformEncoder).map_err(|e| e.message)
   }
+}
+
+fn encoded(packet: ore::video_codec::Packet<'_>) -> EncodedFrame {
+  EncodedFrame { pts_us: packet.pts_us, keyframe: packet.keyframe, data: packet.data.to_vec() }
+}
+
+impl VideoEncoder for PlatformEncoder {
+  fn encode(&mut self, i420: &[u8], pts_us: i64, force_keyframe: bool) -> Result<Vec<EncodedFrame>, String> {
+    let mut out = Vec::new();
+    self.0.encode(i420, pts_us, force_keyframe, |packet| out.push(encoded(packet))).map_err(|e| e.message)?;
+    Ok(out)
+  }
+
+  fn flush(&mut self) -> Result<Vec<EncodedFrame>, String> {
+    let mut out = Vec::new();
+    self.0.flush(|packet| out.push(encoded(packet))).map_err(|e| e.message)?;
+    Ok(out)
+  }
+
+  fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), String> {
+    self.0.set_bitrate(bitrate_bps).map_err(|e| e.message)
+  }
+}
+
+/// Settle the "video-encode" fact without recording: where ore has no
+/// platform encoders, at once (available when libvpx is linked); where it
+/// has, on a short thread of its own, once per process, that creates an
+/// encoder by type (VP9, then VP8; create only) and reports what it found.
+/// Called when `flux:video` loads, never at engine init, so an app that
+/// does not record pays nothing.
+pub fn probe_availability() {
+  if !ore::video_codec::encoder_supported() {
+    ore::video_codec::report_encoder(cfg!(vpx));
+    return;
+  }
+  static PROBED: std::sync::Once = std::sync::Once::new();
+  PROBED.call_once(|| {
+    let spawned = std::thread::Builder::new()
+      .name("sol-video-encode-probe".to_string())
+      .spawn(|| ore::video_codec::report_encoder(default_codec().is_ok()));
+    if let Err(e) = spawned {
+      log::warn!("[forge::video] video-encode probe did not start: {e}");
+    }
+  });
 }
 
 // BT.601 studio-range RGB to YCbCr, fixed point with eight fractional bits

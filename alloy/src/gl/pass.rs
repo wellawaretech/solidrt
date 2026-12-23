@@ -8,6 +8,7 @@ use glow::HasContext;
 use std::time::Instant;
 
 use super::entry::EntryBuffers;
+use super::program::RenderPipeline;
 use super::program::{ShaderProgram, FLIP_Y_UNIFORM};
 use super::slicing::{
   note_bound, note_slices, Bound, Issue, RateMeter, SliceAxis, SliceGauge, SlicePlan, SLICE_WAIT_LIMIT_SECS,
@@ -96,6 +97,62 @@ pub(super) struct ResolvedDraw<'a> {
   pub(super) gauge: &'a SliceGauge,
   /// The entry's label, or its pipeline's, for the slicing log line.
   pub(super) label: Option<&'a str>,
+  /// The instance record the instance-step attributes start at, by
+  /// attribute offset (ES 3.0 has no base instance; a nonzero first vertex
+  /// is avoided too, see okf/notes/gpu-driver-faults.md, angle
+  /// disableBaseInstanceVertex and skia fDrawArraysBaseVertexIsBroken): a
+  /// run of a host's records between its stand-ins, or a stand-in's host
+  /// record. 0 is the VAO as `build_vao` made it. Also angle
+  /// shiftInstancedArrayDataWithOffset (Apple, Intel): no first-instance
+  /// offset reaches the driver, only the pointers move. A stand-in heavy
+  /// enough to be sliced (gl::slicing) is cut on the vertex axis (it draws
+  /// one instance): an indexed one (a skeleton) offsets its index range,
+  /// an element offset and no base vertex; an unindexed one draws from a
+  /// nonzero first vertex, as every sliced unindexed draw does (the open
+  /// check "A draw from a nonzero first vertex, on Adreno").
+  pub(super) first_instance: u32,
+  /// A stand-in's host buffers: its instance-step attributes read the
+  /// host's records (at `first_instance`), not buffers of its own.
+  pub(super) instance_buffers: Option<&'a EntryBuffers>,
+  /// The last run of a host cut by stand-ins: its VAO is pointed back at
+  /// record 0 after it, once per host, as `build_vao` made it.
+  pub(super) restore_instances: bool,
+  /// The pipeline, whose attribute locations the pointing reads.
+  pub(super) pipeline: &'a RenderPipeline,
+}
+
+impl ResolvedDraw<'_> {
+  /// Whether the draw points its instance attributes away from where its
+  /// VAO keeps them (a host run past its first record, a stand-in on its
+  /// host's record, or the run that puts the host's pointers back).
+  pub(super) fn points_instances(&self) -> bool {
+    self.first_instance != 0 || self.instance_buffers.is_some() || self.restore_instances
+  }
+
+  /// A copy of the draw, its inputs cloned: a host's runs between its
+  /// stand-ins share one resolve.
+  pub(super) fn cloned(&self) -> Self {
+    ResolvedDraw {
+      program: self.program,
+      desc: self.desc,
+      vao: self.vao,
+      buffers: self.buffers,
+      range: self.range,
+      index: self.index,
+      params: self.params,
+      inputs: self
+        .inputs
+        .iter()
+        .map(|i| PassInput { name: i.name.clone(), texture: i.texture, sampler: i.sampler, shape: i.shape })
+        .collect(),
+      gauge: self.gauge,
+      label: self.label,
+      first_instance: self.first_instance,
+      instance_buffers: self.instance_buffers,
+      restore_instances: self.restore_instances,
+      pipeline: self.pipeline,
+    }
+  }
 }
 
 /// One group of a mesh pass: an ordered run of draws sharing a viewport, a
@@ -555,6 +612,12 @@ pub(super) fn run_pass(
         // wipes its own rectangle with a covering draw and the rest of the
         // storage keeps its pixels.
         let prev_vao = gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING);
+        // The array-buffer binding is renderer-cached state the instance
+        // pointing rebinds (`point_instances_at`): read once per pass and
+        // restored at its end, and only in a pass that points instances (a
+        // host cut by a stand-in), so any other pass issues no extra call.
+        let points = groups.iter().any(|g| g.draws.iter().any(ResolvedDraw::points_instances));
+        let prev_ab = if points { Some(gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING)) } else { None };
         let mut prev_clear = [0f32; 4];
         gl.get_parameter_f32_slice(glow::COLOR_CLEAR_VALUE, &mut prev_clear);
         let prev_depth_mask = gl.get_parameter_i32(glow::DEPTH_WRITEMASK) != 0;
@@ -690,7 +753,17 @@ pub(super) fn run_pass(
             gl.bind_vertex_array(Some(d.vao));
             let instances = d.range.instance_count.max(0) as u64;
             vertices += d.range.vertex_count.max(0) as u64 * instances;
+            // A run of a host's records past its first, or a stand-in on
+            // its host's record: the instance pointers start there. A
+            // host's run puts its VAO back after; a stand-in's VAO is
+            // pointed again at every draw.
+            if d.points_instances() {
+              point_instances(gl, d, 0);
+            }
             issue_draw(gl, d, group.measure);
+            if d.restore_instances {
+              point_instances_at(gl, d, d.buffers, 0);
+            }
           }
         }
 
@@ -705,6 +778,9 @@ pub(super) fn run_pass(
         gl.cull_face(prev_cull_face);
         gl.front_face(prev_front_face);
         gl.bind_vertex_array(prev_vertex_array(prev_vao));
+        if let Some(ab) = prev_ab {
+          gl.bind_buffer(glow::ARRAY_BUFFER, prev_buffer(ab));
+        }
         gl.clear_color(prev_clear[0], prev_clear[1], prev_clear[2], prev_clear[3]);
         gl.depth_mask(prev_depth_mask);
         gl.depth_func(prev_depth_func);
@@ -929,21 +1005,29 @@ unsafe fn submit_and_wait(gl: &glow::Context, hung: &mut bool, label: &str) -> u
   started.elapsed().as_micros() as u64
 }
 
-/// Point the entry's instance-step attribute pointers at instance record
-/// `first`: ES 3.0 has no base instance, so an instance slice starts where
-/// the pointers say. Pointer state lives in the bound VAO (the entry's);
-/// `first` 0 is the VAO as build_vao made it. The array-buffer binding is
-/// restored (renderer-cached state).
+/// Point the draw's instance-step attribute pointers at instance record
+/// `first` past its own start (`ResolvedDraw::first_instance`), in its
+/// instance buffers (a stand-in's are its host's): ES 3.0 has no base
+/// instance, so an instance slice starts where the pointers say.
 unsafe fn point_instances(gl: &glow::Context, d: &ResolvedDraw, first: u64) {
-  let prev_ab = gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING);
-  for (layout, (buffer, _)) in d.desc.buffers.iter().zip(d.buffers.buffers.iter()) {
+  point_instances_at(gl, d, d.instance_buffers.unwrap_or(d.buffers), d.first_instance as u64 + first);
+}
+
+/// Point the draw's instance-step attribute pointers at instance record
+/// `first` of `buffers`. Pointer state lives in the bound VAO (the
+/// entry's); `first` 0 over the entry's own buffers is the VAO as
+/// build_vao made it. The locations are the pipeline's, looked up once;
+/// the array-buffer binding is left for the pass to restore (`run_pass`).
+unsafe fn point_instances_at(gl: &glow::Context, d: &ResolvedDraw, buffers: &EntryBuffers, first: u64) {
+  let locations = d.pipeline.locations(gl);
+  for ((layout, (buffer, _)), locs) in d.desc.buffers.iter().zip(buffers.buffers.iter()).zip(locations) {
     if layout.step != StepMode::Instance {
       continue;
     }
     gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer.vbo));
     let base = first as i32 * layout.stride;
-    for attr in &layout.attributes {
-      let Some(loc) = gl.get_attrib_location(d.program.program, &attr.name) else { continue };
+    for (attr, loc) in layout.attributes.iter().zip(locs) {
+      let Some(loc) = *loc else { continue };
       let fmt = attr.format;
       if fmt.kind() == AttrKind::Float {
         gl.vertex_attrib_pointer_f32(
@@ -959,5 +1043,4 @@ unsafe fn point_instances(gl: &glow::Context, d: &ResolvedDraw, first: u64) {
       }
     }
   }
-  gl.bind_buffer(glow::ARRAY_BUFFER, prev_buffer(prev_ab));
 }

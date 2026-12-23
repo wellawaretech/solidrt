@@ -12,8 +12,9 @@
 //! the gamepads), the events the pump hands upward (`event`), on Android
 //! the touch side channel (`touch`), the display's vsync source
 //! (`display_vsync`, Android's Choreographer), the video plane beneath the
-//! window (`video_plane`, Android's), the video encoder fact forge reports
-//! (`video_encode`), the held redraw and its answer
+//! window (`video_plane`, Android's), the video codecs (`video_codec`: the
+//! platform's decoders and encoders, MediaCodec on Android, and the
+//! video encoder fact), the held redraw and its answer
 //! (`redraw`, Android's surface asks), and the window-free facilities: the
 //! main-thread bridge, the links (opening one, the app's own scheme
 //! registration and its single-instance hand-off), the locale, the share
@@ -25,9 +26,13 @@
 //! a rename (`file_replace`), the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
-//! placement, the clock (`time`), the system time zone (`timezone`), the
-//! log sink, the terminal (`tty`: whether stdin is one, its lines or
-//! raw-mode keys, raw mode, and line writes that break correctly in it),
+//! placement, the clocks (`time`: SDL's ticks and the monotonic clock the
+//! video codecs release on), the system time zone (`timezone`, with
+//! whether its offset follows the date), the log sink, the terminal (`tty`:
+//! whether stdin is one, its lines or raw-mode keys, raw mode, and line
+//! writes that break correctly in it), a child's process group (`child`: a
+//! process group with a lifeline guard on Unix, a job object on Windows),
+//! the allocator's return threshold (`heap`), the crash line (`crash`),
 //! each facility's
 //! availability (`availability`: available, unavailable or unknown, and its
 //! changes through the pump), and the platform vocabulary of input,
@@ -41,9 +46,7 @@
 //! dialogs with their session (`dialog`), and the cursor and text input
 //! vocabulary. On Android it publishes the JavaVM and the application
 //! context (from the activity, or from the windowless entry) and is the JNI
-//! way into the context and the activity (`android`). forge's and lattice's OS code
-//! moves in as features touch it, not before
-//! (okf/design/platform-layering.md, Migration).
+//! way into the context and the activity (`android`).
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -51,8 +54,10 @@ pub mod app_entry;
 pub mod audio;
 pub mod availability;
 pub mod camera;
+pub mod child;
 pub mod clipboard;
 pub mod content;
+pub mod crash;
 #[cfg(feature = "window")]
 pub mod cursor;
 #[cfg(feature = "window")]
@@ -67,6 +72,7 @@ pub mod gamepad;
 #[cfg(feature = "window")]
 pub mod gl_surface;
 pub mod haptics;
+pub mod heap;
 pub mod input;
 pub mod lifecycle;
 pub mod link;
@@ -95,7 +101,7 @@ pub mod timezone;
 #[cfg(target_os = "android")]
 pub mod touch;
 pub mod tty;
-pub mod video_encode;
+pub mod video_codec;
 pub mod video_plane;
 #[cfg(feature = "window")]
 pub mod window;

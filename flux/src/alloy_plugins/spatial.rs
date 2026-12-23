@@ -16,14 +16,14 @@ use crate::alloy_plugins::properties::transition::{
 use crate::alloy_plugins::value::PropValue;
 use crate::plugins::marshal::{define_element, define_field, elements_mut_of, elements_of, or_null, JsArray, OptArg};
 use alloy::spatial::{
-  vertex_normals, write_channel, AdditiveReference, ChainMethod, ChainSpec, ChannelInterpolation, ChannelPath,
-  ClipChannel, ClipEvent, ClipMarker, Component, DrawOrder, DrawQueue, DrawSink, FeetSpec, GridSpec, IkLimit, IkPoint,
-  IkSolverSpec, IkTarget, IkUp, InstanceProjection, InstanceRecordSink, LayerMode, LayerSpec, LayerUpdate, LegSpec,
-  LodLevel, LookAtBone, LookAtLimit, LookAtSpec, MarkerPhase, MoveOptions, NodeEndpoint, NodeMotion,
-  NodeTransitionConfig, NodeTransitionEntry, Occluder, OccluderAudio, PlayerSpec, PlayerUpdate, Projection,
-  QueryFilter, RegionEvent, RegionMargins, RegionRef, RegionSpec, RegionState, RestPose, RootMotion, Shape,
-  SharedSlotSink, SpringCollider, SpringJoint, SpringJointUpdate, SpringShape, SyncMode, TextureSlotSink, TwoBoneSpec,
-  ViewFeed, Volume,
+  vertex_normals, write_channel, AdditiveReference, Billboard, BillboardMode, ChainMethod, ChainSpec,
+  ChannelInterpolation, ChannelPath, ClipChannel, ClipEvent, ClipMarker, Component, DrawOrder, DrawQueue, DrawSink,
+  FeetSpec, GridSpec, IkLimit, IkPoint, IkSolverSpec, IkTarget, IkUp, InstanceProjection, InstanceRecordSink,
+  LayerMode, LayerSpec, LayerUpdate, LegSpec, LodLevel, LookAtBone, LookAtLimit, LookAtSpec, MarkerPhase, MoveOptions,
+  NodeEndpoint, NodeMotion, NodeTransitionConfig, NodeTransitionEntry, Occluder, OccluderAudio, PlayerSpec,
+  PlayerUpdate, Projection, QueryFilter, RegionEvent, RegionMargins, RegionRef, RegionSpec, RegionState, RestPose,
+  RootMotion, Shape, SharedSlotSink, SpringCollider, SpringJoint, SpringJointUpdate, SpringShape, SyncMode,
+  TextureSlotSink, TwoBoneSpec, ViewFeed, Volume,
 };
 use forge::audio::mixer::SpatialParams;
 
@@ -139,13 +139,16 @@ impl ModuleDef for SpatialModule {
     decl.declare("flush")?;
     decl.declare("startTransitions")?;
     decl.declare("setBounds")?;
+    decl.declare("setBillboardBounds")?;
     decl.declare("setView")?;
     decl.declare("setLodBias")?;
     decl.declare("setLodFade")?;
     decl.declare("lodLevel")?;
     decl.declare("setLodReference")?;
     decl.declare("setCull")?;
-    decl.declare("setCullPx")?;
+    decl.declare("setScreenClamp")?;
+    decl.declare("screenReach")?;
+    decl.declare("clampSide")?;
     decl.declare("setCollide")?;
     decl.declare("setCullBounds")?;
     decl.declare("setCullGroup")?;
@@ -256,13 +259,16 @@ impl ModuleDef for SpatialModule {
     exports.export("flush", Function::new(ctx.clone(), flush)?)?;
     exports.export("startTransitions", Function::new(ctx.clone(), start_transitions)?)?;
     exports.export("setBounds", Function::new(ctx.clone(), set_bounds)?)?;
+    exports.export("setBillboardBounds", Function::new(ctx.clone(), set_billboard_bounds)?)?;
     exports.export("setView", Function::new(ctx.clone(), set_view)?)?;
     exports.export("setLodBias", Function::new(ctx.clone(), set_lod_bias)?)?;
     exports.export("setLodFade", Function::new(ctx.clone(), set_lod_fade)?)?;
     exports.export("lodLevel", Function::new(ctx.clone(), lod_level)?)?;
     exports.export("setLodReference", Function::new(ctx.clone(), set_lod_reference)?)?;
     exports.export("setCull", Function::new(ctx.clone(), set_cull)?)?;
-    exports.export("setCullPx", Function::new(ctx.clone(), set_cull_px)?)?;
+    exports.export("setScreenClamp", Function::new(ctx.clone(), set_screen_clamp)?)?;
+    exports.export("screenReach", Function::new(ctx.clone(), screen_reach)?)?;
+    exports.export("clampSide", Function::new(ctx.clone(), clamp_side)?)?;
     exports.export("setCollide", Function::new(ctx.clone(), set_collide)?)?;
     exports.export("setCullBounds", Function::new(ctx.clone(), set_cull_bounds)?)?;
     exports.export("setCullGroup", Function::new(ctx.clone(), set_cull_group)?)?;
@@ -534,7 +540,7 @@ fn set_visible(ctx: Ctx<'_>, id: u64, visible: bool) -> rquickjs::Result<()> {
 }
 
 /// Route the node's world matrix to one draw entry; the options object
-/// carries the entry's uniforms (normal, fade, params), its shown count
+/// carries the entry's uniforms (normal, fade, side, params), its shown count
 /// and its sort key (queue, renderOrder).
 fn bind_draw(ctx: Ctx<'_>, id: u64, target: u64, draw: u64, opts: OptArg<Object<'_>>) -> rquickjs::Result<()> {
   let opts = opts.0;
@@ -562,6 +568,7 @@ fn bind_draw(ctx: Ctx<'_>, id: u64, target: u64, draw: u64, opts: OptArg<Object<
   };
   let normal = flag("normal", false)?;
   let fade = flag("fade", false)?;
+  let side = flag("side", false)?;
   let params = flag("params", true)?;
   // viewFeed: "order" (the gated feed of a depth order) or "cull" (every
   // view change, for an entry culling its records).
@@ -580,7 +587,7 @@ fn bind_draw(ctx: Ctx<'_>, id: u64, target: u64, draw: u64, opts: OptArg<Object<
     .alloy
     .spatial_bind(
       id,
-      DrawSink { target, draw, normal, count, fade, params, order: DrawOrder { queue, render_order }, view_feed },
+      DrawSink { target, draw, normal, count, fade, side, params, order: DrawOrder { queue, render_order }, view_feed },
     )
     .map_err(|e| throw_str(&ctx, &format!("bindDraw: {e}")))
 }
@@ -697,6 +704,42 @@ fn set_bounds(ctx: Ctx<'_>, id: u64, bounds: OptArg<TypedArray<'_, f32>>) -> rqu
   super::gui(&ctx).alloy.spatial().set_bounds(id, b).map_err(|e| throw_str(&ctx, &format!("setBounds: {e}")))
 }
 
+/// Bound the node as a billboard: `rect` a Float32Array of 4 ([x0, y0,
+/// x1, y1], the quad about the node's world position in fractions of its
+/// world column lengths) with the mode, or null to clear the node's
+/// bound. The rect's numeric rule is the core's.
+fn set_billboard_bounds<'js>(
+  ctx: Ctx<'js>,
+  id: u64,
+  rect: OptArg<TypedArray<'js, f32>>,
+  mode: OptArg<Value<'js>>,
+) -> rquickjs::Result<()> {
+  let billboard = match &rect.0 {
+    Some(data) => {
+      let f = elements_of(&ctx, data, "setBillboardBounds")?;
+      if f.len() != 4 {
+        return Err(throw_str(&ctx, "setBillboardBounds: rect must be a Float32Array of 4 (x0, y0, x1, y1)"));
+      }
+      let name = mode.0.as_ref().and_then(|v| v.as_string()).map(|s| s.to_string()).transpose()?;
+      let Some(mode) = name.as_deref().and_then(BillboardMode::from_name) else {
+        let got = match (&name, &mode.0) {
+          (Some(n), _) => format!("\"{n}\""),
+          (None, Some(v)) => v.type_name().to_string(),
+          (None, None) => "nothing".to_string(),
+        };
+        return Err(throw_str(&ctx, &format!("setBillboardBounds: mode must be \"full\" or \"fixed-y\", got {got}")));
+      };
+      Some(Billboard { rect: [f[0] as f64, f[1] as f64, f[2] as f64, f[3] as f64], mode })
+    }
+    None => None,
+  };
+  super::gui(&ctx)
+    .alloy
+    .spatial()
+    .set_billboard_bounds(id, billboard)
+    .map_err(|e| throw_str(&ctx, &format!("setBillboardBounds: {e}")))
+}
+
 /// A six-float box argument (min xyz, max xyz), or None.
 fn box_arg(ctx: &Ctx<'_>, bounds: &OptArg<TypedArray<'_, f32>>, api: &str) -> rquickjs::Result<Option<[f64; 6]>> {
   match &bounds.0 {
@@ -799,10 +842,28 @@ fn set_cull(ctx: Ctx<'_>, id: u64, enabled: bool, margin: f64) -> rquickjs::Resu
     .map_err(|e| throw_str(&ctx, &format!("setCull: {e}")))
 }
 
-/// Screen pixels the node's drawing may reach beyond its box at any zoom
-/// (a screen-size floor's reach), carried by its record slot's cull box.
-fn set_cull_px(ctx: Ctx<'_>, id: u64, px: f64) -> rquickjs::Result<()> {
-  super::gui(&ctx).alloy.spatial().set_cull_px(id, px).map_err(|e| throw_str(&ctx, &format!("setCullPx: {e}")))
+/// The node's screen-size clamp, view pixels: its floor and its ceiling
+/// (0 = that bound off; both 0 clears it). The core derives the reach its
+/// record slot's cull box carries from the floor, and computes the clamp
+/// side only for a node that clamps.
+fn set_screen_clamp(ctx: Ctx<'_>, id: u64, min_px: f64, max_px: f64) -> rquickjs::Result<()> {
+  super::gui(&ctx)
+    .alloy
+    .spatial()
+    .set_screen_clamp(id, min_px, max_px)
+    .map_err(|e| throw_str(&ctx, &format!("setScreenClamp: {e}")))
+}
+
+/// The node's clamp side now, world units: what a screen-size floor or
+/// ceiling measures it by.
+fn clamp_side(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<f64> {
+  super::gui(&ctx).alloy.spatial().clamp_side(id).map_err(|e| throw_str(&ctx, &format!("clampSide: {e}")))
+}
+
+/// The largest screen reach of the shown floored nodes under `root`,
+/// view pixels.
+fn screen_reach(ctx: Ctx<'_>, root: u64) -> rquickjs::Result<f64> {
+  super::gui(&ctx).alloy.spatial().screen_reach(root).map_err(|e| throw_str(&ctx, &format!("screenReach: {e}")))
 }
 
 /// Whether the node's box is a solid to the volume queries (default
@@ -2537,8 +2598,10 @@ fn set_spring_force(ctx: Ctx<'_>, id: u64, force: TypedArray<'_, f32>) -> rquick
 }
 
 /// Bind the node's instance-record sink with the 2D pose projection: the
-/// flush writes [x, y, angle, sx, sy] to record slot `index` of vertex
-/// buffer `buffer`, batched into one buffer write per flush.
+/// flush writes [x, y, angle, sx, sy, skew, side] (`InstanceProjection::Pose2D`;
+/// the side 0 while the node does not clamp)
+/// to record slot `index` of vertex buffer `buffer`, batched into one
+/// buffer write per flush.
 fn bind_pose_record(ctx: Ctx<'_>, id: u64, buffer: u64, index: u32) -> rquickjs::Result<()> {
   let sink = InstanceRecordSink { buffer, index, projection: InstanceProjection::Pose2D };
   super::gui(&ctx)

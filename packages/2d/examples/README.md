@@ -35,6 +35,32 @@ copy one and adapt it.
   ship first). Read `/gpu?label=tile-world` (the `groups` footprint) and
   `/stats` (regionsResident, residentWeight, app.poolHits) while it
   flies. Debug commands `state` and `cell`.
+- `skeleton.tsx` - a skeletal character: a cut-out figure with two legs
+  on bones of their own and an arm that is one strip bending at the
+  elbow (a `bend` part), drawn from a sheet painted in code and a
+  skeleton baked by `sol tool 2d/skeleton` from
+  `skeleton-rig.skeleton.json` (the checked-in `skeleton-rig.sol2s`),
+  walking between trees under `orderBy: "y"` by a native transition
+  while its `walk` clip swings the legs in opposite phase (a stride
+  matched to the transition's speed), swings the arm through its bend
+  and bobs the body, with no frame subscription; a tap waves on an arm
+  layer over the walk. Debug commands `state` and `crowd` ({ count },
+  standing characters playing `idle`).
+- `mirror.tsx` - a group's scale per axis: one cut-out figure, again
+  under `scale: [-1, 1]` (the mirror, its limbs' turns running the other
+  way), squashing and stretching between `[1.3, 0.8]` and `[0.8, 1.3]`
+  (its turned limbs shear) and turning over from `[1, 1]` to `[-1, 1]`
+  as a native transition through the collapsed pose. A tap names the
+  limb under the pointer (debug command `tapped`). Debug command
+  `bench` ({ groups, perGroup }: groups turning every frame over
+  sprites the core moves, squashing natively) is the frame-time probe;
+  quote numbers from a release client only.
+- `pick-bench.tsx` - the cost of `layer.pick` over thousands of floored
+  sprites (debug command `pickBench` ({ count, picks, moving }): the
+  picks timed over points drawn first, `moving` with the group in a
+  native scale transition). It uses only the API the layer has had since
+  the screen floor came in, so one file measures before and after a
+  change; release clients only.
 - `anim.tsx` - frame animation with `createAnimation`: three sprites share
   one looping clip (one clock, stepped by wall time independent of display
   rate) and a one-shot clip holds its last frame and fires `onEnd`.

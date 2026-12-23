@@ -48,7 +48,27 @@ impl Context {
     if let Some(depth) = self.depth_of(id) {
       changes.insert(depth);
     }
-    content_closure(&self.shader_sources.borrow(), &self.manual_targets.borrow(), id, &mut changes);
+    // A stand-in that samples the id damages its host record's box, not
+    // its target (`damage_stand_in`): its bindings stay out of the walk.
+    let stand_ins = self.stand_ins.borrow();
+    let skip = |target: u64, draw: u64| stand_ins.contains_key(&(target, draw));
+    content_closure(&self.shader_sources.borrow(), &self.manual_targets.borrow(), id, &mut changes, &skip);
+    drop(changes);
+    if stand_ins.is_empty() {
+      return;
+    }
+    let sampling: Vec<(u64, u64)> = {
+      let sources = self.shader_sources.borrow();
+      sources
+        .iter()
+        .flat_map(|(&t, bindings)| bindings.iter().filter(|(_, src)| **src == id).map(move |((d, _), _)| (t, *d)))
+        .filter(|key| stand_ins.contains_key(key))
+        .collect()
+    };
+    drop(stand_ins);
+    for (target, draw) in sampling {
+      self.damage_stand_in(target, draw);
+    }
   }
 
   /// `note_content` for a mutated target: a manual target's pixels hold
@@ -69,22 +89,46 @@ impl Context {
   /// `note_content` for a buffer write: every flush-rendered target drawing
   /// from the buffer re-renders with the new geometry, so each such target's
   /// pixels change content.
+  ///
+  /// A stand-in's own buffers damage its host record's box instead
+  /// (`damage_stand_in`).
   pub(super) fn note_buffer_content(&self, buffer: u64) {
+    let mut stand_ins: Vec<(u64, u64)> = Vec::new();
     let affected: Vec<u64> = {
       let targets = self.targets.borrow();
       let manual = self.manual_targets.borrow();
+      let registry = self.stand_ins.borrow();
       targets
         .iter()
         .filter(|(id, mirror)| {
-          !manual.contains(id)
-            && (mirror.buffers.reads(buffer)
-              || mirror.entries.as_ref().is_some_and(|l| l.entries.values().any(|e| e.buffers.reads(buffer))))
+          if manual.contains(id) {
+            return false;
+          }
+          if mirror.buffers.reads(buffer) {
+            return true;
+          }
+          let Some(list) = mirror.entries.as_ref() else { return false };
+          let mut whole = false;
+          for (&draw, e) in &list.entries {
+            if !e.buffers.reads(buffer) {
+              continue;
+            }
+            if registry.contains_key(&(**id, draw)) {
+              stand_ins.push((**id, draw));
+            } else {
+              whole = true;
+            }
+          }
+          whole
         })
         .map(|(id, _)| *id)
         .collect()
     };
     for id in affected {
       self.note_content(id);
+    }
+    for (target, draw) in stand_ins {
+      self.damage_stand_in(target, draw);
     }
   }
 
@@ -216,6 +260,7 @@ pub(crate) fn content_closure(
   manual: &HashSet<u64>,
   root: u64,
   changes: &mut DirtySet,
+  skip: &dyn Fn(u64, u64) -> bool,
 ) {
   let mut stack = vec![root];
   while let Some(id) = stack.pop() {
@@ -225,7 +270,7 @@ pub(crate) fn content_closure(
       if manual.contains(target) || changes.is_full(target) {
         continue;
       }
-      if bindings.values().any(|src| *src == id) {
+      if bindings.iter().any(|((draw, _), src)| *src == id && !skip(*target, *draw)) {
         changes.insert(*target);
         stack.push(*target);
       }

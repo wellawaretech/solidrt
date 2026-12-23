@@ -316,6 +316,9 @@ when exactly one client is connected.
   `verticesPerFrame` stays what a full pass submits, times the rectangle
   count. The reply's top-level `forceFullRenders` is the switch below:
   true means every changed target renders in full, whatever its damage.
+  The top-level `standIns` counts the stand-in entries alive over every
+  target (a 2d skeleton is one per view): it falls with a removed entry
+  and with a destroyed target.
   `groups` sums the textures and buffers by
   exact label (`textures`, `textureBytes`, `buffers`, `bufferBytes`,
   `bytes`): a consumer that labels every resource it creates (a tile
@@ -450,12 +453,21 @@ when exactly one client is connected.
   context has no timer queries or when the startup attribution self-test
   caught the driver booking deferred pass execution to the wrong query,
   as some tiled GPUs do; where they are absent, measure the GPU by
-  subtraction (change one variable, take the frame-time delta). On
-  Android `gpuFrameExecMs` comes from the compositor's frame timestamps,
-  not a timer query (the pass figures stay timer queries): the span from
-  the instant the swap queued the frame's buffer to its rendering-complete
-  fence, the same "frameReady minus queue" a SurfaceFlinger census reports,
-  so the two agree by construction. When
+  subtraction (change one variable, take the frame-time delta).
+  `gpuFrameExecMs` is GPU time elapsed: from the timer queries, one span
+  from the frame's first command to the end of its window draw, without
+  the present; a frame with its span dropped counts nothing. When the GPU
+  is saturated it includes about 1 ms (5% on the desktop measured) at the
+  first command into another target after the frame's offscreen draw,
+  which a reference measured alone does not contain; the cause is not
+  separated, and the frame does take that time (a CPU wall from finish to
+  finish reads the same or more). On Android it comes from the compositor's frame timestamps
+  instead (the pass figures stay timer queries): the span from the instant
+  the swap queued the frame's buffer to its rendering-complete fence, the
+  same "frameReady minus queue" a SurfaceFlinger census reports, so the
+  two agree by construction. A `gpuFrameExecMsPerFrame` near `periodMs` is
+  a GPU-bound frame only when `missedPresents` or `fenceTimeoutsPerSec`
+  agree. When
   comparing two configurations, divide a `frames` delta by a `timeMs`
   delta rather than reading `frameMs`: it is a smoothed EMA and disagrees
   with the counters under bimodal frame times. Two breakdowns name a

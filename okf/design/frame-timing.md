@@ -429,8 +429,17 @@ honest count) and the frame's work time (emission to swap call, plus the
 GPU time of the last retired window draw: on Android the compositor's
 rendering-complete timestamp for the frame, `alloy/src/frame_timestamps.rs`,
 because the timer query around the window draw reads the frame interval
-on Adreno, [android-frame-gpu-time-from-egl-timestamps]; elsewhere that
-query). Up and down use different evidence on purpose. A hold that is
+on Adreno, [android-frame-gpu-time-from-egl-timestamps]; elsewhere one
+timer span from the frame's first command to the end of its window draw,
+with a flush before the present on a single-sample window, without which
+the span read one period on a light frame. The span is GPU time elapsed:
+when the GPU is saturated it includes about 1 ms (5% on the desktop
+measured) at the first command into another target after the rig draw,
+which a burst reference without such a command does not contain; the
+cause is not separated, and a CPU wall from finish to finish reads the
+same or more, so the frame does take that time; whether the frame fits
+the period is what the controller asks, [desktop-gpu-frame-time-probe]).
+Up and down use different evidence on purpose. A hold that is
 too short shows itself as an interval longer than the hold, so it rises on
 measured intervals, with no prediction and no margin - but only on a
 sustained need: a third of the last 30 presents longer than the hold, to
@@ -596,6 +605,7 @@ Open: listed above.
 [view-time-scale]: ../done/view-time-scale.md
 [android-main-loop-rarely-sleeps]: ../backlog/android-main-loop-rarely-sleeps.md
 [android-frame-gpu-time-from-egl-timestamps]: ../done/android-frame-gpu-time-from-egl-timestamps.md
+[desktop-gpu-frame-time-probe]: ../notes/desktop-gpu-frame-time-probe.md
 [adaptive-present-fence-depth]: ../backlog/adaptive-present-fence-depth.md
 [angle-present-fence-pacing]: ../backlog/angle-present-fence-pacing.md
 [runtime-policy-registry]: ../done/runtime-policy-registry.md

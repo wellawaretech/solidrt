@@ -21,7 +21,23 @@ impl Context {
     self.rpc(|reply| RasterCmd::CompileStage { id, stage, source: source.to_string(), header, reply })??;
     self.next_stage_id.set(id + 1);
     self.stage_kinds.borrow_mut().insert(id, stage);
+    self.note_instance_id_stage(id, stage, source);
     Ok(id)
+  }
+
+  // Record a vertex stage that reads `gl_InstanceID` (see
+  // `instance_id_stages`).
+  fn note_instance_id_stage(&self, id: u64, stage: ShaderStage, source: &str) {
+    if stage == ShaderStage::Vertex && crate::gl::reads_instance_id(source) {
+      self.instance_id_stages.borrow_mut().insert(id);
+    }
+  }
+
+  // Record a program whose vertex stage reads `gl_InstanceID`.
+  fn note_instance_id_program(&self, id: u64, vertex: u64) {
+    if self.instance_id_stages.borrow().contains(&vertex) {
+      self.instance_id_programs.borrow_mut().insert(id);
+    }
   }
 
   /// The async twin of `compile_shader_stage`: the header rule is checked
@@ -41,6 +57,7 @@ impl Context {
     crate::gl::check_header(source, header).map_err(|e| format!("{} shader: {e}", stage.name()))?;
     let id = self.next_stage_id.get();
     self.next_stage_id.set(id + 1);
+    self.note_instance_id_stage(id, stage, source);
     let job = self.issue_gpu_job(PendingJob::Stage { id, stage, done }, landed);
     self.send(RasterCmd::CompileStageAsync { id, stage, source: source.to_string(), header, done: job });
     Ok(id)
@@ -59,6 +76,7 @@ impl Context {
     self.next_program_id.set(id + 1);
     self.program_uniforms.borrow_mut().insert(id, Rc::new(uniforms));
     self.program_attributes.borrow_mut().insert(id, Rc::new(attributes));
+    self.note_instance_id_program(id, vertex);
     Ok(id)
   }
 
@@ -76,6 +94,7 @@ impl Context {
     self.check_link_stages(vertex, fragment)?;
     let id = self.next_program_id.get();
     self.next_program_id.set(id + 1);
+    self.note_instance_id_program(id, vertex);
     let job = self.issue_gpu_job(PendingJob::Program { id, done }, landed);
     self.send(RasterCmd::LinkProgramAsync { id, vertex, fragment, label, done: job });
     Ok(id)
@@ -171,10 +190,11 @@ impl Context {
     };
     let strides = buffer_strides(&desc.buffers);
     let depth = desc.depth.is_some();
+    let instance_id = self.instance_id_programs.borrow().contains(&program);
     let id = self.next_pipeline_id.get();
     self.rpc(|reply| RasterCmd::CreateRenderPipeline { id, program, desc, label, reply })??;
     self.next_pipeline_id.set(id + 1);
-    self.pipeline_mirrors.borrow_mut().insert(id, PipelineMirror { uniforms, strides, depth });
+    self.pipeline_mirrors.borrow_mut().insert(id, PipelineMirror { uniforms, strides, depth, instance_id });
     Ok(id)
   }
 

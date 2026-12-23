@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::gpu::{BufferIds, BufferStride, DrawBounds, DrawRange, UniformTable, MAX_BUFFERS};
+use crate::gpu::{
+  check_stand_in_layouts, BufferIds, BufferStride, DrawBounds, DrawRange, StandIn, UniformTable, MAX_BUFFERS,
+};
 
 // UI-side mirror of one shader/pipeline target, seeded by its create reply
 // (fused paths, whose program is anonymous) or derived from the pipeline
@@ -57,6 +59,10 @@ pub(super) struct DrawListMirror {
   /// The entry ids in draw order, as the raster list stands: what a
   /// partial order from the spatial core is composed into.
   pub(super) order: Vec<u64>,
+  /// How many entries are stand-ins: a list with none pays nothing for
+  /// them on the per-call paths (update_draw, the rebuild point, the
+  /// reorder).
+  pub(super) stand_ins: usize,
 }
 
 // UI-side mirror of one draw entry: what per-entry update validation reads
@@ -72,6 +78,17 @@ pub(super) struct EntryMirror {
   pub(super) bounds: DrawBounds,
   /// The buffer ids the entry reads (see `TargetMirror::buffers`).
   pub(super) buffers: BufferIds,
+  /// The step and stride of each buffer layout of the entry's pipeline:
+  /// what a stand-in's layouts are checked against.
+  pub(super) strides: [BufferStride; MAX_BUFFERS],
+  /// Present on a stand-in: the host record it draws in place of.
+  pub(super) stand_in: Option<StandIn>,
+  /// Whether the entry's vertex stage reads `gl_InstanceID`: such an entry
+  /// takes no stand-in (its runs would restart the id at 0).
+  pub(super) instance_id: bool,
+  /// On a host: the breaks the raster thread holds (`stand_in_breaks`),
+  /// so an unchanged set is not sent again.
+  pub(super) breaks: Vec<(u32, u64)>,
 }
 
 // UI-side mirror of a registered render pipeline: its program's uniforms, the
@@ -82,6 +99,52 @@ pub(super) struct PipelineMirror {
   pub(super) uniforms: Rc<UniformTable>,
   pub(super) strides: [BufferStride; MAX_BUFFERS],
   pub(super) depth: bool,
+  /// Whether the program's vertex stage reads `gl_InstanceID`.
+  pub(super) instance_id: bool,
+}
+
+impl DrawListMirror {
+  /// The ids of the entries that draw in their own place (every entry but
+  /// the stand-ins): what `set_draw_order` permutes. The entries' own keys
+  /// on a list without stand-ins (no allocation).
+  pub(super) fn ordered_ids(&self) -> Vec<u64> {
+    self.entries.iter().filter(|(_, e)| e.stand_in.is_none()).map(|(&id, _)| id).collect()
+  }
+
+  /// Host `host`'s stand-ins, as (record, stand-in id).
+  pub(super) fn stand_ins_of(&self, host: u64) -> Vec<(u32, u64)> {
+    self.entries.iter().filter_map(|(&id, e)| e.stand_in.filter(|s| s.draw == host).map(|s| (s.record, id))).collect()
+  }
+
+  /// Check a stand-in on `stand_in.draw` whose pipeline has the layout
+  /// `strides`: the host is an entry of this list that is no stand-in
+  /// itself and draws instance records, its record is free, and the
+  /// pipeline declares exactly the host's instance-step layouts (index and
+  /// stride). Returns the host's buffer ids.
+  pub(super) fn check_stand_in(
+    &self,
+    stand_in: StandIn,
+    strides: &[BufferStride; MAX_BUFFERS],
+  ) -> Result<BufferIds, String> {
+    let host = self
+      .entries
+      .get(&stand_in.draw)
+      .ok_or_else(|| format!("standIn: draw {} not found on the target", stand_in.draw))?;
+    if host.stand_in.is_some() {
+      return Err(format!("standIn: draw {} is itself a stand-in", stand_in.draw));
+    }
+    if host.instance_id {
+      return Err(format!(
+        "standIn: draw {}'s vertex stage reads gl_InstanceID, which restarts at 0 in every run a stand-in cuts the draw into; such a host takes no stand-in",
+        stand_in.draw
+      ));
+    }
+    if self.entries.values().any(|e| e.stand_in == Some(stand_in)) {
+      return Err(format!("standIn: record {} of draw {} already has a stand-in", stand_in.record, stand_in.draw));
+    }
+    check_stand_in_layouts(&host.strides, strides).map_err(|e| format!("standIn: draw {}: {e}", stand_in.draw))?;
+    Ok(host.buffers)
+  }
 }
 
 // The entry mirror for (target, draw), sharing the error spelling of every

@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use super::buffer::GpuBuffer;
 use super::entry::{
-  build_vao, check_entry_buffers, merge_record, release_entry_buffers, set_record_array, DrawEntry, DrawList,
-  EntryBuffers, MeshState,
+  build_vao, check_entry_buffers, merge_record, release_entry_buffers, set_record_array, set_record_scalar, DrawEntry,
+  DrawList, EntryBuffers, MeshState,
 };
 use super::pass::{run_pass, DrawGroup, PassDraw, PassInput, ResolvedDraw};
 use super::prev_framebuffer;
@@ -206,6 +206,8 @@ impl ShaderTexture {
         bindings: sampler_bindings,
         gauge: SliceGauge::new(),
         label: None,
+        stand_in: None,
+        breaks: Vec::new(),
       };
       Ok(ShaderTexture {
         mesh: MeshState {
@@ -476,8 +478,11 @@ impl ShaderTexture {
   /// Whether any draw entry fetches from buffer `id` - as its vertex, index,
   /// or instance buffer: buffer writes re-render the targets this returns
   /// true for.
+  ///
+  /// A stand-in's buffers are not counted: a write to them damages its host
+  /// record's box, which the UI side sends (`RasterCmd::DamageTarget`).
   pub fn reads_buffer(&self, id: u64) -> bool {
-    self.mesh.entries.iter().any(|e| e.buffers.reads(id))
+    self.mesh.entries.iter().any(|e| e.stand_in.is_none() && e.buffers.reads(id))
   }
 
   /// The first entry's declared buffer layouts; empty for attributeless
@@ -607,6 +612,62 @@ impl ShaderTexture {
     entry.vao = vao;
     let previous = std::mem::replace(&mut entry.buffers, buffers);
     release_entry_buffers(gl, previous);
+    if let Some(host) = draw {
+      self.follow_host_buffers(gl, host)?;
+    }
+    Ok(())
+  }
+
+  /// A host's stand-ins take its new instance-step buffers (they draw on
+  /// the host's records, re-pointed at every draw, so this only lets the
+  /// replaced buffers go): each stand-in's VAO is rebuilt against them.
+  fn follow_host_buffers(&mut self, gl: &glow::Context, host: u64) -> Result<(), String> {
+    let mesh = &mut self.mesh;
+    if !mesh.entries.has_stand_ins() {
+      return Ok(());
+    }
+    let Some(h) = mesh.entries.get(host) else { return Ok(()) };
+    let host_buffers: Vec<(usize, std::rc::Rc<super::buffer::GpuBuffer>, u64)> = h
+      .pipeline
+      .desc
+      .buffers
+      .iter()
+      .zip(h.buffers.buffers.iter())
+      .enumerate()
+      .filter(|(_, (layout, _))| layout.step == crate::gpu::StepMode::Instance)
+      .map(|(i, (_, (buffer, id)))| (i, buffer.clone(), *id))
+      .collect();
+    let stand_ins: Vec<u64> = mesh.entries.iter().filter(|e| e.stand_in == Some(host)).map(|e| e.id).collect();
+    for id in stand_ins {
+      let Some(entry) = mesh.entries.get_mut(id) else { continue };
+      let mut buffers = EntryBuffers {
+        buffers: entry.buffers.buffers.clone(),
+        index: entry.buffers.index.as_ref().map(|(b, i, f)| (b.clone(), *i, *f)),
+      };
+      for (i, buffer, bid) in &host_buffers {
+        if let Some(slot) = buffers.buffers.get_mut(*i) {
+          *slot = (buffer.clone(), *bid);
+        }
+      }
+      let vao = build_vao(gl, &entry.pipeline.program, &entry.pipeline.desc, &buffers)?;
+      unsafe { gl.delete_vertex_array(entry.vao) };
+      entry.vao = vao;
+      let previous = std::mem::replace(&mut entry.buffers, buffers);
+      release_entry_buffers(gl, previous);
+    }
+    Ok(())
+  }
+
+  /// Set where a host's stand-ins draw (`RasterCmd::SetStandIns`): the
+  /// sorted (position, stand-in) breaks of its drawn order.
+  /// Whether entry `id` is a stand-in: its writes carry the dirt of its
+  /// host record (`RasterCmd::DamageTarget`), never a full render.
+  pub fn is_stand_in(&self, id: u64) -> bool {
+    self.mesh.entries.get(id).is_some_and(|e| e.stand_in.is_some())
+  }
+
+  pub fn set_entry_breaks(&mut self, host: u64, breaks: Vec<(u32, u64)>) -> Result<(), String> {
+    self.entry_mut(host)?.breaks = breaks;
     Ok(())
   }
 
@@ -626,10 +687,18 @@ impl ShaderTexture {
     bindings: Vec<TextureBinding>,
     label: Option<String>,
     before: Option<u64>,
+    stand_in: Option<u64>,
   ) -> Result<(), String> {
     let mesh = &mut self.mesh;
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
+    }
+    if let Some(host) = stand_in {
+      match mesh.entries.get(host) {
+        Some(h) if h.stand_in.is_none() => {}
+        Some(_) => return Err(format!("draw {host} is itself a stand-in")),
+        None => return Err(format!("draw {host} (the stand-in's host) not found")),
+      }
     }
     if pipeline.desc.depth.is_some() && mesh.depth.is_none() {
       return Err(
@@ -644,8 +713,20 @@ impl ShaderTexture {
       None => None,
     };
     let vao = build_vao(gl, &pipeline.program, &pipeline.desc, &buffers)?;
-    let entry =
-      DrawEntry { id, pipeline, pipeline_id, vao, buffers, draw, params, bindings, label, gauge: SliceGauge::new() };
+    let entry = DrawEntry {
+      id,
+      pipeline,
+      pipeline_id,
+      vao,
+      buffers,
+      draw,
+      params,
+      bindings,
+      label,
+      gauge: SliceGauge::new(),
+      stand_in,
+      breaks: Vec::new(),
+    };
     match position {
       Some(pos) => mesh.entries.insert(pos, entry),
       None => mesh.entries.push(entry),
@@ -661,7 +742,7 @@ impl ShaderTexture {
     if mesh.fixed {
       return Err("target's draw list is fixed (created single-draw)".to_string());
     }
-    validate_order(order, mesh.entries.ids())?;
+    validate_order(order, mesh.entries.ordered_ids())?;
     mesh.entries.reorder(order);
     Ok(())
   }
@@ -739,6 +820,9 @@ impl ShaderTexture {
       }
       if let Some(f) = &p.fade {
         set_record_array(&mut entry.params, DrawPlacement::FADE, f);
+      }
+      if let Some(side) = p.side {
+        set_record_scalar(&mut entry.params, DrawPlacement::CLAMP_SIDE, side);
       }
     }
     Ok(())
@@ -1151,6 +1235,8 @@ impl ShaderTexture {
           bindings: entry.bindings.clone(),
           label: entry.label.clone(),
           gauge: SliceGauge::new(),
+          stand_in: entry.stand_in,
+          breaks: entry.breaks.clone(),
         })
       })();
       match built {
@@ -1193,11 +1279,16 @@ impl ShaderTexture {
   /// incoming edges. A shared binding counts even while no entry's program
   /// declares its name - conservative (at worst an extra re-render), and it
   /// matches the UI-side sampler-graph mirror.
+  ///
+  /// A stand-in's own bindings are not among them: a change of what it
+  /// samples (a skeleton's palette) damages its host record's box, which
+  /// the UI side sends (`RasterCmd::DamageTarget`), never the whole target.
   pub fn binding_sources(&self) -> Vec<u64> {
     let mesh = &self.mesh;
     mesh
       .entries
       .iter()
+      .filter(|e| e.stand_in.is_none())
       .flat_map(|e| e.bindings.iter().map(|b| b.id))
       .chain(mesh.shared_bindings.iter().map(|b| b.id))
       .collect()

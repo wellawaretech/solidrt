@@ -29,7 +29,8 @@
 // order, so nothing sorts.
 import { compileShader, createBuffer, createRenderPipeline, destroyBuffer, destroyProgram, destroyRenderPipeline, destroyShader, encodeRecord, checkLayout, layoutComponents, layoutKey, linkProgram } from "@solidrt/core/gpu"
 import type { BlendMode, BufferId, ProgramId, RenderPipelineId, ShaderParams, TextureBindings, VertexAttribute, VertexBufferLayout } from "@solidrt/core/gpu"
-import { forwardedName, LAYER_ATTRIBUTE_NAMES, spriteCornerSource, spriteSource, unlitFragment, unlitVertex, VERTEX_UNIFORMS } from "./glsl.ts"
+import { forwardedName, LAYER_ATTRIBUTE_NAMES, POSE_ATTRIBUTES, SKINNED_SPRITE_ATTRIBUTES, skinnedVertex, spriteCornerSource, spritePoseSource, spriteSource, unlitFragment, unlitVertex, VERTEX_UNIFORMS } from "./glsl.ts"
+import { SKELETON_VERTEX_BYTES, SKELETON_VERTEX_LAYOUT } from "./skeleton-file.ts"
 import type { AtlasShading, UnlitSourceOptions } from "./glsl.ts"
 import { MESH_STRIP } from "./sprite-mesh.ts"
 
@@ -54,6 +55,17 @@ export type Material = {
    * creation.
    */
   pipeline(atlases: readonly AtlasShading[], layouts: readonly VertexAttribute[][], label: string, hull?: boolean): SpritePipeline
+  /**
+   * The pipeline a skeleton (addSkeleton) draws its parts with on a layer
+   * of these atlases: the class's skinned vertex stage (its `skinVertex`,
+   * else the stock skinnedVertex forwarding the instance buffers'
+   * attributes) under the same fragment stage, over the skeleton vertex
+   * layout, the host's pose record and the sprite record of
+   * `spriteFloats` floats (its tint and clamp read, its stride the
+   * host's), then the material's instance buffers. Lazily created, one per
+   * atlas list and record size met; addSkeleton calls it.
+   */
+  skinnedPipeline(atlases: readonly AtlasShading[], spriteFloats: number, label: string, hull?: boolean): RenderPipelineId
   /** The uniform values this material seeds on every target of its
    * layer (a view, a tile chunk); the layer's own params apply over them. */
   params: ShaderParams
@@ -78,6 +90,18 @@ export type Material = {
    * inside the rect. The box is also what a write re-renders, so a stage
    * drawing past it leaves stale pixels anywhere in the view. */
   cullMargin?: number
+  /** True when the vertex stage (or the skinned stage) clamps by bounds of
+   * its own: it calls spriteClampSide other than in the per-sprite clamp
+   * `screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx)`
+   * (read from the source by shaderMaterialClass, as 3d's
+   * Material.clampSide is). A node layer then has the core stage every
+   * sprite's clamp side (spatial.setScreenClamp with core's
+   * UNREACHED_CEILING_PX), which a node layer's spriteClampSide reads.
+   * Absent = false: the core stages the side only for a sprite with a
+   * minScreenPx or a maxScreenPx, and another sprite's side reads 0, no
+   * clamp, so a sprite without a clamp pays nothing for one. Record and
+   * tile layers measure the side from the size and need none. */
+  clampSide?: boolean
   /** Present on materials that own their pipeline (shaderMaterial). */
   dispose?(): void
 }
@@ -98,9 +122,24 @@ export type ShaderMaterialClassOptions = {
    * MUST be placed with `spritePlace(unit) * size` (the sprite's anchor,
    * its frame's trim and its flips; a stage without a spritePlace call
    * throws right here); a stage never declares or reads the corner input
-   * `aPos` (a throw right here either). SPRITE_VERTEX is the stock stage.
+   * `aPos` (a throw right here either). The world directions the corner
+   * runs along come from `spriteAxes(rot, axisX, axisY)`, which the layer
+   * prepends too (spritePoseSource; on a node layer they carry the pose
+   * record's skew, a per-axis group scale's shear): SPRITE_VERTEX_BODY
+   * places along them, and a stage that maps the corner to the world by
+   * hand calls it as well. SPRITE_VERTEX is the stock stage.
    */
   vertex: string
+  /**
+   * The vertex stage a skeleton's parts draw with (addSkeleton), under
+   * the same fragment: default the stock skinnedVertex from
+   * `@solidrt/2d/glsl`, forwarding the instance buffers' attributes as
+   * unlitVertex does. The layer prepends the same pose and corner sources
+   * (the corner source's `aPos` is the skeleton vertex position); see
+   * skinnedVertex for the inputs and uniforms a skinned stage reads. The
+   * material's sprite `vertex` stage does not run for a skeleton.
+   */
+  skinVertex?: string
   /**
    * Fragment stage GLSL over the layer's SET, which the layer prepends:
    * the varyings, the atlas samplers, `uTint`, the `Sprite` struct,
@@ -182,6 +221,19 @@ export type ShaderMaterialClass = {
 // The atlas sampler names a material texture may not take.
 const ATLAS_UNIFORM = /^uAtlas\d+$/
 
+// The per-sprite clamp, as the stock stages write it: the clamp side by
+// the sprite's own bounds (iScreenPx). A stage's spriteClampSide call
+// anywhere else clamps by bounds of its own (Material.clampSide).
+const SPRITE_CLAMP_CALL = /screenSizeScale\s*\(\s*spriteClampSide\s*\(\s*iScale\s*\)\s*,\s*uCamera\.z\s*,\s*iScreenPx\s*\)/g
+const CLAMP_SIDE_CALL = /\bspriteClampSide\s*\(/
+
+/** Whether a vertex stage clamps by bounds of its own: a spriteClampSide
+ * call outside the per-sprite clamp. A comment that names it counts too,
+ * which only costs the side's staging, never a wrong picture. */
+function clampsOnItsOwn(stage: string): boolean {
+  return CLAMP_SIDE_CALL.test(stage.replace(SPRITE_CLAMP_CALL, ""))
+}
+
 /** The key of an atlas list for the program cache: the shading of each
  * atlas in order (a colour atlas, or a field with its range), which is
  * exactly what spriteSource varies on. */
@@ -260,6 +312,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     encodeRecord(instanceBuffers[0]!.attributes, opts.instanceStyle, "shaderMaterial instanceStyle")
   }
   let blend = opts.blend ?? "alpha"
+  let clampSide = clampsOnItsOwn(opts.vertex) || (opts.skinVertex !== undefined && clampsOnItsOwn(opts.skinVertex))
   let label = opts.label ?? "shader-material"
   let quad: BufferId | undefined
   let ring: BufferId | undefined
@@ -282,11 +335,16 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   // SPRITE_ATTRIBUTES) gets the placing variant of the corner source,
   // which reads it; the record and tile layers the identity one.
   let placedBy = (layouts: readonly VertexAttribute[][]): boolean => layouts.some(l => l.some(a => a.name === "iBox"))
-  let programFor = (atlases: readonly AtlasShading[], hull: boolean, placed: boolean): ProgramId => {
-    let key = atlasKey(atlases) + hullKey(atlases, hull) + (placed ? "|placed" : "")
+  // A layer whose pose record carries the skew and the clamp side (the
+  // node layer's `iSkewSide`, POSE_ATTRIBUTES) gets the pose source that
+  // reads them; the record and tile layers the right-angle axes and the
+  // smaller side of the size.
+  let skewedBy = (layouts: readonly VertexAttribute[][]): boolean => layouts.some(l => l.some(a => a.name === "iSkewSide"))
+  let programFor = (atlases: readonly AtlasShading[], hull: boolean, placed: boolean, skewed: boolean): ProgramId => {
+    let key = atlasKey(atlases) + hullKey(atlases, hull) + (placed ? "|placed" : "") + (skewed ? "|skewed" : "")
     let program = programs.get(key)
     if (program === undefined) {
-      let vs = compileShader("vertex", spriteCornerSource(atlases, hull, placed) + opts.vertex, { header: true })
+      let vs = compileShader("vertex", spritePoseSource(skewed) + spriteCornerSource(atlases, hull, placed) + opts.vertex, { header: true })
       let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
       program = linkProgram(vs, fs, { label })
       destroyShader(vs)
@@ -295,12 +353,46 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     }
     return program
   }
+  // The skinned stage's programs and pipelines, keyed like the sprite
+  // stage's: the atlas list, the fragment's hull variant and (pipelines)
+  // the sprite record's size.
+  let skinPrograms = new Map<string, ProgramId>()
+  let skinPipelines = new Map<string, RenderPipelineId>()
+  let skinnedFor = (atlases: readonly AtlasShading[], spriteFloats: number, layerLabel: string, hull = false): RenderPipelineId => {
+    let key = atlasKey(atlases) + hullKey(atlases, hull) + "|" + spriteFloats
+    let pipeline = skinPipelines.get(key)
+    if (pipeline !== undefined) return pipeline
+    let programKey = atlasKey(atlases) + hullKey(atlases, hull)
+    let program = skinPrograms.get(programKey)
+    if (program === undefined) {
+      let stage = opts.skinVertex ?? skinnedVertex(instanceBuffers?.flatMap(b => b.attributes) ?? [])
+      let vs = compileShader("vertex", spritePoseSource(true) + spriteCornerSource(atlases, false, false) + stage, { header: true })
+      let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
+      program = linkProgram(vs, fs, { label: `${label}-skinned` })
+      destroyShader(vs)
+      destroyShader(fs)
+      skinPrograms.set(programKey, program)
+    }
+    pipeline = createRenderPipeline(program, {
+      label: `${label}-${layerLabel}-skinned`,
+      topology: "triangles",
+      buffers: [
+        { stepMode: "vertex", arrayStride: SKELETON_VERTEX_BYTES, attributes: SKELETON_VERTEX_LAYOUT.map(a => ({ ...a })) },
+        { stepMode: "instance", attributes: POSE_ATTRIBUTES },
+        { stepMode: "instance", arrayStride: spriteFloats * Float32Array.BYTES_PER_ELEMENT, attributes: SKINNED_SPRITE_ATTRIBUTES },
+        ...(instanceBuffers ?? []),
+      ],
+      blend,
+    })
+    skinPipelines.set(key, pipeline)
+    return pipeline
+  }
   let pipelineFor = (atlases: readonly AtlasShading[], layouts: readonly VertexAttribute[][], layerLabel: string, hull = false): SpritePipeline => {
     let key = atlasKey(atlases) + hullKey(atlases, hull) + "|" + layouts.map(l => layoutKey(l)).join("|")
     let pipeline = pipelines.get(key)
     if (pipeline === undefined) {
       let corner: VertexAttribute = hull ? { name: "aCorner", format: "float32" } : { name: "aPos", format: "float32x2" }
-      pipeline = createRenderPipeline(programFor(atlases, hull, placedBy(layouts)), {
+      pipeline = createRenderPipeline(programFor(atlases, hull, placedBy(layouts), skewedBy(layouts)), {
         label: `${label}-${layerLabel}`,
         topology: "triangle-strip",
         buffers: [{ attributes: [corner] }, ...layouts.map(attributes => ({ stepMode: "instance" as const, attributes })), ...(instanceBuffers ?? [])],
@@ -315,12 +407,14 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
       checkTextures("shaderMaterial instance", inst.textures)
       return {
         pipeline: pipelineFor,
+        skinnedPipeline: skinnedFor,
         params: inst.params ?? {},
         textures: inst.textures,
         blend,
         instanceBuffers,
         instanceStyle: opts.instanceStyle,
         cullMargin,
+        ...(clampSide && { clampSide }),
       }
     },
     dispose() {
@@ -328,6 +422,10 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
       pipelines.clear()
       for (let program of programs.values()) destroyProgram(program)
       programs.clear()
+      for (let pipeline of skinPipelines.values()) destroyRenderPipeline(pipeline)
+      skinPipelines.clear()
+      for (let program of skinPrograms.values()) destroyProgram(program)
+      skinPrograms.clear()
       if (quad !== undefined) {
         destroyBuffer(quad)
         quad = undefined

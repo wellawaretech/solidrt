@@ -50,7 +50,7 @@
 // a sprite's node (core's `emitter` option with `{ node: sprite.node }`)
 // pans and fades as the camera moves, with no per-frame JS. The record
 // layer's sprites have no nodes, so its views have no listener.
-import { addDraw, createDrawTarget, destroyTexture, setDrawBuffers, setDrawRange, setTargetParams, setTargetSize } from "@solidrt/core/gpu"
+import { addDraw, createDrawTarget, destroyTexture, removeDraw, setDrawBuffers, setDrawParams, setDrawRange, setTargetParams, setTargetSize } from "@solidrt/core/gpu"
 import type { BufferId, DrawId, InstanceCells, InstanceOrder, RenderPipelineId, ShaderParams, TextureBindings, TextureId } from "@solidrt/core/gpu"
 import { applyCamera, cameraParams, checkCamera, defaultCamera, projectCamera, unprojectCamera, viewMatrices } from "./camera.ts"
 import { originCell, requestFrame, snapOrigin } from "@solidrt/core"
@@ -396,8 +396,34 @@ export type ViewDeps = {
   pose?: () => BufferId
 }
 
+/** What draws in place of one sprite of the layer, in every view (a
+ * skeleton, skeleton.ts): a draw of its own pipeline, vertices and
+ * indices that the core puts at the sprite's place in each view's order
+ * (flux:gpu addDraw's `standIn`), on the sprite's records. */
+export type StandInSpec = {
+  pipeline: RenderPipelineId
+  vertices: BufferId
+  indices: BufferId
+  indexCount: number
+  params: ShaderParams
+  textures: TextureBindings
+  /** The sprite's slot: the record it draws in place of. */
+  record: number
+  label: string
+}
+
+/** A stand-in in every view of the layer, present and later. */
+export type StandInHandle = {
+  setIndexCount(count: number): void
+  setParams(params: ShaderParams): void
+  dispose(): void
+}
+
 /** The layer side of its views: create, and fan out what changes. */
 export type Views = {
+  /** Draw `spec` in place of its record in every view, and in every view
+   * made later; dispose takes it out of all of them. */
+  addStandIn(spec: StandInSpec): StandInHandle
   create(opts: ViewOptions): ViewHandle
   /** The layer swapped its instance buffers (growth): every entry
    * follows. */
@@ -409,9 +435,9 @@ export type Views = {
   dispose(): void
 }
 
-// A view, its entry, the re-push of its spatial view, and (cull) the
-// view size its entry's viewport was last given.
-type ViewRecord = { view: ViewHandle; entry: DrawId; push: () => void; width: number; height: number }
+// A view, its entry, the re-push of its spatial view, (cull) the view size
+// its entry's viewport was last given, and its stand-ins' entries.
+type ViewRecord = { view: ViewHandle; entry: DrawId; push: () => void; width: number; height: number; standIns: Map<StandInSpec, DrawId> }
 
 /** A layer's order, as the entry declaring it takes it: the key
  * (`instanceOrder`) and the cells beside it. */
@@ -479,13 +505,27 @@ export function createViews(deps: ViewDeps): Views {
     }
     return entry
   }
+  // The stand-ins every view draws (addStandIn), and how one enters a view.
+  let standIns = new Set<StandInSpec>()
+  let addStandInTo = (record: ViewRecord, spec: StandInSpec) => {
+    let entry = addDraw(record.view.texture, spec.pipeline, spec.params, {
+      buffers: [spec.vertices],
+      indexBuffer: spec.indices,
+      indexFormat: "uint16",
+      indexCount: spec.indexCount,
+      textures: spec.textures,
+      standIn: { draw: record.entry, record: spec.record },
+      label: spec.label,
+    })
+    record.standIns.set(spec, entry)
+  }
   let setViewport = (view: ViewHandle, entry: DrawId) => {
     let size = view.size()
     setDrawRange(view.texture, entry, { viewport: [size.width, size.height] })
   }
   return {
     create(opts) {
-      let record: ViewRecord = { view: undefined as unknown as ViewHandle, entry: 0 as DrawId, push: () => {}, width: opts.width, height: opts.height }
+      let record: ViewRecord = { view: undefined as unknown as ViewHandle, entry: 0 as DrawId, push: () => {}, width: opts.width, height: opts.height, standIns: new Map() }
       let view = createViewShell(opts, {
         label: deps.label,
         root: deps.root ?? frame,
@@ -511,7 +551,37 @@ export function createViews(deps: ViewDeps): Views {
       record.view = view
       record.entry = entryFor(view)
       views.add(record)
+      for (let spec of standIns) addStandInTo(record, spec)
       return view
+    },
+    addStandIn(spec) {
+      standIns.add(spec)
+      for (let v of views) addStandInTo(v, spec)
+      return {
+        setIndexCount(count) {
+          spec.indexCount = count
+          for (let v of views) {
+            let entry = v.standIns.get(spec)
+            if (entry !== undefined) setDrawRange(v.view.texture, entry, { indexCount: count })
+          }
+        },
+        setParams(params) {
+          Object.assign(spec.params, params)
+          for (let v of views) {
+            let entry = v.standIns.get(spec)
+            if (entry !== undefined) setDrawParams(v.view.texture, entry, params)
+          }
+        },
+        dispose() {
+          if (!standIns.delete(spec)) return
+          for (let v of views) {
+            let entry = v.standIns.get(spec)
+            if (entry === undefined) continue
+            v.standIns.delete(spec)
+            removeDraw(v.view.texture, entry)
+          }
+        },
+      }
     },
     setBuffers(instanceBuffers) {
       for (let v of views) setDrawBuffers(v.view.texture, v.entry, { buffers: [deps.corners, ...instanceBuffers] })

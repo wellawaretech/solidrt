@@ -597,6 +597,7 @@ test("gpu is the inventory the control API reports", async (app) => {
     "pipelines",
     "programs",
     "renderPipelines",
+    "standIns",
     "textures",
   ])
   // The damage debug switch beside the inventory, off at a test's start.

@@ -26,7 +26,7 @@ const FENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_milli
 const SLOW_SWAP_LOG: std::time::Duration = std::time::Duration::from_millis(50);
 use crate::backend::FrameOutput;
 use crate::gl;
-use crate::gl::{ResetStatus, Timed};
+use crate::gl::ResetStatus;
 
 /// Why a frame could not complete: the main loop is gone (the thread winds
 /// down), or the GL context is lost (the thread recovers, see recover.rs).
@@ -240,20 +240,24 @@ impl RasterState {
     let draw_start = std::time::Instant::now();
     self.note_activity("frame: window draw", draw_start);
     // The frame's GPU time comes from the frame timestamps where they are
-    // armed; the timer query around the window draw is then not issued, but
-    // the span is still held so the offscreen rasters inside the frame stay
-    // untimed as they are under the query (`end` releases either).
+    // armed; the frame's timer span is then not issued, but the frame is
+    // still held so the offscreen rasters inside it stay untimed as they
+    // are under the span (`end_frame` releases either). Elsewhere the
+    // frame is one span, from its first command to the end of its window
+    // draw (gl/timing.rs); the overlay after it is diagnostics, outside.
     if self.frame_timestamps.armed() {
       self.pass_timer.hold();
     } else {
-      self.pass_timer.begin(&self.gl);
+      self.pass_timer.begin_frame(&self.gl);
     }
     // Asked again: the gate may have closed for the background since the
     // route. A frame that draws nothing after a declaration (that, or a
     // failed draw) or does not present leaves the region declared;
     // `not_presented` hears of it.
     let drawn = crate::gpu_gate::frames_allowed() && target_ok && self.draw_to_window(&dl, size, route, window);
-    self.pass_timer.end(&self.gl, Timed::Frame);
+    // A frame whose span closed here is flushed before the present (below).
+    let span_flush =
+      self.pass_timer.end_frame(&self.gl) && self.sink == FrameSink::Window && buffer == WindowBuffer::SingleSample;
     let draw_ms = draw_start.elapsed().as_secs_f32() * 1000.0;
     // The overlay composites over the finished frame (shaded or not), so a
     // headless window readback carries it too. Excluded from draw_ms: it is
@@ -282,6 +286,21 @@ impl RasterState {
       if drawn && route.is_patch() {
         self.stats.partial_presents.fetch_add(1, Ordering::Relaxed);
       }
+    }
+    // The frame span's end goes to the GPU before the swap, not with it:
+    // without a flush, the span read one refresh period for a light frame
+    // on the stack measured, and with one it read the work
+    // (okf/notes/gpu-driver-faults.md, "Our finds", the frame span reads
+    // the refresh period; alloy/examples/frame_time_probe.rs, phases A and
+    // P). It goes here, after the frame's last window command (the
+    // overlay, the taps), presented or not, so it splits no window pass on
+    // a single-sample tiler; on the desktop measured, a flush here and one
+    // right after the window draw read the same (phases OP and OF). A
+    // single-sample window only: a multisampled window was not read, and
+    // decision 5 of the plan keeps the flush off it
+    // (okf/done/desktop-gpu-frame-time-includes-buffer-wait.md).
+    if span_flush {
+      unsafe { glow::HasContext::flush(&self.gl) };
     }
     if self.sink == FrameSink::Window {
       let present_start = std::time::Instant::now();
