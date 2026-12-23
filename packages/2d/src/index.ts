@@ -98,8 +98,11 @@ export { packRects, packWidth } from "./pack.ts"
 export type { Packing, Placement, Size } from "./pack.ts"
 export { addSkeleton, createMixer, loadSkeleton, setSkeleton, setSlot } from "./skeleton.ts"
 export type { AddSkeletonOptions, LoadSkeletonOptions, Skeleton as SkeletonHandle, SkeletonOptions } from "./skeleton.ts"
-export { decodeSkeleton, encodeSkeleton } from "./skeleton-file.ts"
+export { decodeSkeleton, encodeSkeleton, MAX_SKELETON_FILE_BYTES } from "./skeleton-file.ts"
 export type { SkeletonBone, SkeletonData, SkeletonPart, SkeletonSkin, SkeletonSlot } from "./skeleton-file.ts"
+// The core types this package's API names (SkeletonData.clips, createMixer's
+// options and mixer), under core's names: defined once, in @solidrt/core.
+export type { Clip, ClipAdditiveReferenceSpec, ClipBlendKind, ClipChannel, ClipCurve, ClipLayerOptions, ClipMarker, ClipMarkerEvent, ClipMaskEntry, ClipMaskSpec, ClipMixer, ClipMixerOptions, ClipPlayOptions } from "@solidrt/core"
 export { createAnimation } from "./animation.ts"
 export type { AnimationOptions, SpriteAnimation } from "./animation.ts"
 export { fitOversample } from "./oversample.ts"

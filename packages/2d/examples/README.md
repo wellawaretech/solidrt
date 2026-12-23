@@ -35,13 +35,17 @@ copy one and adapt it.
   ship first). Read `/gpu?label=tile-world` (the `groups` footprint) and
   `/stats` (regionsResident, residentWeight, app.poolHits) while it
   flies. Debug commands `state` and `cell`.
-- `skeleton.tsx` - a skeletal character: a cut-out figure whose arm is
-  one strip bending at the elbow (a `bend` part), drawn from a sheet
-  painted in code and a skeleton baked by `sol tool 2d/skeleton` from
+- `skeleton.tsx` - a skeletal character: a cut-out figure with two legs
+  on bones of their own and an arm that is one strip bending at the
+  elbow (a `bend` part), drawn from a sheet painted in code and a
+  skeleton baked by `sol tool 2d/skeleton` from
   `skeleton-rig.skeleton.json` (the checked-in `skeleton-rig.sol2s`),
-  walking between trees under `orderBy: "y"` by a native transition and
-  playing its idle clip with no frame subscription; a tap waves. Debug
-  commands `state` and `crowd` ({ count }).
+  walking between trees under `orderBy: "y"` by a native transition
+  while its `walk` clip swings the legs in opposite phase (a stride
+  matched to the transition's speed), swings the arm through its bend
+  and bobs the body, with no frame subscription; a tap waves on an arm
+  layer over the walk. Debug commands `state` and `crowd` ({ count },
+  standing characters playing `idle`).
 - `mirror.tsx` - a group's scale per axis: one cut-out figure, again
   under `scale: [-1, 1]` (the mirror, its limbs' turns running the other
   way), squashing and stretching between `[1.3, 0.8]` and `[0.8, 1.3]`

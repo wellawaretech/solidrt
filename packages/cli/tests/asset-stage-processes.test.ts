@@ -13,6 +13,7 @@ import { command } from "flux:subprocess"
 import { filesBelow } from "../src/stage/cache.ts"
 import { signalExitCode } from "../src/lib/signals.ts"
 import { editConfig, lineOf, sol, startSol, UPPER, withProject } from "./assets-harness.ts"
+import { until } from "./process-tree.ts"
 
 // The bound of the timeout case, and how long its tool waits: far past it.
 const SHORT_TIMEOUT_MS = 300
@@ -26,15 +27,9 @@ const CHILD_BOUND_MS = 15000
 // How long a tool, or a process it started, may outlive the stage that
 // ended it.
 const STOP_GRACE_MS = 3000
-// How often `endsSoon` looks again.
-const POLL_MS = 25
 
 /** Whether the process `pid` is gone within STOP_GRACE_MS. */
-async function endsSoon(pid: number): Promise<boolean> {
-  let end = Date.now() + STOP_GRACE_MS
-  while (alive(pid) && Date.now() < end) await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
-  return !alive(pid)
-}
+let endsSoon = (pid: number): Promise<boolean> => until(() => !alive(pid), STOP_GRACE_MS)
 
 test("a failing tool fails the command with its message, and a slow one is stopped at its bound", async () => {
   await withProject("failing", async (project) => {

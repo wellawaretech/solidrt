@@ -24,7 +24,12 @@
 // - DragonBones texture JSON: `{ name, imagePath, width, height,
 //   SubTexture: [...] }`, each entry the Starling attributes below as JSON
 //   numbers (dragonBonesFrames); no pivots, which DragonBones keeps in the
-//   skeleton.
+//   skeleton. Read against the texture maps of the DragonBones project's
+//   sample exports (two maps, 28 frames, 11 of them trimmed; kept outside
+//   the repository): every frame's rect and trim equal an independent
+//   reading of the format (the rect at x, y, width, height; the packed
+//   rect at -frameX, -frameY in a frameWidth x frameHeight box). None of
+//   those maps has a rotated frame, so the rotated case is only refused.
 // - Starling/Sparrow XML: `<TextureAtlas>` with `<SubTexture name x y width
 //   height [frameX frameY frameWidth frameHeight] [pivotX pivotY]
 //   [rotated]/>`; the crop offset is stored negated in frameX/frameY, the

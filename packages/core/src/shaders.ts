@@ -90,14 +90,26 @@ export function screenSizeScale(side: number, pxPerUnit: number, minPx: number, 
 
 /**
  * Validate a screen-size pair (throws - the dev validation policy): each
- * bound finite and >= 0 (0 = off), and a ceiling never below a floor that
- * is on. `site` names the caller in the message.
+ * bound finite as the 32-bit float a record or a uniform holds it in (so
+ * 1e39 is refused) and >= 0 (0 = off), and a ceiling never below a floor
+ * that is on. `site` names the caller in the message. A caller checks
+ * before it writes anything, so a refused pair leaves no trace.
  */
 export function checkScreenSize(site: string, minPx: number, maxPx: number): void {
-  if (!(Number.isFinite(minPx) && minPx >= 0)) throw new Error(`${site}: minScreenPx must be a finite number >= 0, got ${minPx}`)
-  if (!(Number.isFinite(maxPx) && maxPx >= 0)) throw new Error(`${site}: maxScreenPx must be a finite number >= 0, got ${maxPx}`)
+  if (!(Number.isFinite(Math.fround(minPx)) && minPx >= 0)) throw new Error(`${site}: minScreenPx must be a finite number >= 0 (as a 32-bit float), got ${minPx}`)
+  if (!(Number.isFinite(Math.fround(maxPx)) && maxPx >= 0)) throw new Error(`${site}: maxScreenPx must be a finite number >= 0 (as a 32-bit float), got ${maxPx}`)
   if (minPx > 0 && maxPx > 0 && maxPx < minPx) throw new Error(`${site}: maxScreenPx ${maxPx} is below minScreenPx ${minPx}`)
 }
+
+/**
+ * The ceiling a layer hands the spatial core (flux:spatial
+ * setScreenClamp) for a node whose vertex stage clamps by bounds of its
+ * own, which the core does not know (a material uniform): no quad reaches
+ * it, so it shrinks nothing, and it makes the node clamp, so the core
+ * computes the clamp side the stage reads (3d's `uClampSide`, 2d's
+ * `spriteClampSide` on a node layer). Never written to a stage.
+ */
+export const UNREACHED_CEILING_PX = Number.MAX_VALUE
 
 /** The skinned-layout declarations a vertex stage splices in: the
  * aJoints (integer input, fed by the layout's uint8x4 or uint16x4 joint

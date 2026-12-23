@@ -90,6 +90,18 @@ export type Material = {
    * inside the rect. The box is also what a write re-renders, so a stage
    * drawing past it leaves stale pixels anywhere in the view. */
   cullMargin?: number
+  /** True when the vertex stage (or the skinned stage) clamps by bounds of
+   * its own: it calls spriteClampSide other than in the per-sprite clamp
+   * `screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx)`
+   * (read from the source by shaderMaterialClass, as 3d's
+   * Material.clampSide is). A node layer then has the core stage every
+   * sprite's clamp side (spatial.setScreenClamp with core's
+   * UNREACHED_CEILING_PX), which a node layer's spriteClampSide reads.
+   * Absent = false: the core stages the side only for a sprite with a
+   * minScreenPx or a maxScreenPx, and another sprite's side reads 0, no
+   * clamp, so a sprite without a clamp pays nothing for one. Record and
+   * tile layers measure the side from the size and need none. */
+  clampSide?: boolean
   /** Present on materials that own their pipeline (shaderMaterial). */
   dispose?(): void
 }
@@ -209,6 +221,19 @@ export type ShaderMaterialClass = {
 // The atlas sampler names a material texture may not take.
 const ATLAS_UNIFORM = /^uAtlas\d+$/
 
+// The per-sprite clamp, as the stock stages write it: the clamp side by
+// the sprite's own bounds (iScreenPx). A stage's spriteClampSide call
+// anywhere else clamps by bounds of its own (Material.clampSide).
+const SPRITE_CLAMP_CALL = /screenSizeScale\s*\(\s*spriteClampSide\s*\(\s*iScale\s*\)\s*,\s*uCamera\.z\s*,\s*iScreenPx\s*\)/g
+const CLAMP_SIDE_CALL = /\bspriteClampSide\s*\(/
+
+/** Whether a vertex stage clamps by bounds of its own: a spriteClampSide
+ * call outside the per-sprite clamp. A comment that names it counts too,
+ * which only costs the side's staging, never a wrong picture. */
+function clampsOnItsOwn(stage: string): boolean {
+  return CLAMP_SIDE_CALL.test(stage.replace(SPRITE_CLAMP_CALL, ""))
+}
+
 /** The key of an atlas list for the program cache: the shading of each
  * atlas in order (a colour atlas, or a field with its range), which is
  * exactly what spriteSource varies on. */
@@ -287,6 +312,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     encodeRecord(instanceBuffers[0]!.attributes, opts.instanceStyle, "shaderMaterial instanceStyle")
   }
   let blend = opts.blend ?? "alpha"
+  let clampSide = clampsOnItsOwn(opts.vertex) || (opts.skinVertex !== undefined && clampsOnItsOwn(opts.skinVertex))
   let label = opts.label ?? "shader-material"
   let quad: BufferId | undefined
   let ring: BufferId | undefined
@@ -388,6 +414,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
         instanceBuffers,
         instanceStyle: opts.instanceStyle,
         cullMargin,
+        ...(clampSide && { clampSide }),
       }
     },
     dispose() {

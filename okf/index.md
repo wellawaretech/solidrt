@@ -474,6 +474,11 @@ Shaped, not started.
   forge compresses and decompresses gzip, deflate and brotli streams but
   cannot open a zip or a tar or decode zstd, so an app that downloads a
   content pack has to ship its own reader in JavaScript.
+- **[Find why the asset stage test file runs near its bound on Windows](backlog/asset-stage-test-near-its-bound-on-windows.md)** [2026-12-23]
+  packages/cli/tests/asset-stage.test.ts did not finish inside sol test's 120
+  s file bound on the Windows PC on 2026-12-23, while each of its tests passes
+  alone and the whole file takes about 30 s on Linux; time each test there and
+  find what is slow on Windows.
 - **[The mixer has one effect and no meters - a per-bus effect chain, levels out, a tap on the mix](backlog/audio-mixer-effects-and-metering.md)** [2026-12-23]
   The mixer has clips, streams, sinks, buses, fades, pan, rate, spatial
   parameters and a low-pass for occlusion, but no other effect (reverb, EQ,

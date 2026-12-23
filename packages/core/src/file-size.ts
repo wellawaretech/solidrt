@@ -1,9 +1,9 @@
 // The size bound on a file read from outside: one check and one message
 // for the build-time tools (re-exported by @solidrt/core/convert, the tool
-// contract) and for the runtime's loaders (re-exported by
-// @solidrt/core/internal for the extensions, e.g. @solidrt/2d's
-// loadSkeleton). Pure: it imports nothing, so a tool under bun and the
-// runtime load the same code.
+// contract) and for the runtime's loaders (read-bounded.ts, which
+// @solidrt/core/internal re-exports with it for the extensions). Pure: it
+// imports nothing, so a tool under bun and the runtime load the same
+// code.
 
 /** Throws unless `stat` is of a regular file of at most `maxBytes`
  * bytes: the bound on every file a tool reads, checked on its stat before

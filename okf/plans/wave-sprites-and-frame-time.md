@@ -439,7 +439,11 @@ maintainer reads them with the surface review and can overturn any.
     `skinnedVertex`, `SKINNED_SPRITE_ATTRIBUTES`, `MAX_SKELETON_PAGES`,
     `skinnedPipeline`, and in `@solidrt/2d/skeleton-source`
     `bakeSkeleton`, `skeletonSourceKind`, `skeletonAtlasPath`,
-    `SKELETON_FORMAT`, `DEFAULT_KEY_RATE`.
+    `SKELETON_FORMAT`, `DEFAULT_KEY_RATE`. 2026-12-23, the maintainer: the
+    package roots re-export the core types their API names, by AUDIT
+    "Complete exports" (`export type` under core's names, defined once in
+    core), so an app can import the clip and mixer types from
+    `@solidrt/2d` and `@solidrt/3d` again.
 18. **skeletal: a stand-in is refused on a host whose vertex stage reads
     `gl_InstanceID` and on a host with an indexed or packed order.** The
     instance id restarts at 0 in every run after a break, and a host

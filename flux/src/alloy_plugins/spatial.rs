@@ -146,7 +146,7 @@ impl ModuleDef for SpatialModule {
     decl.declare("lodLevel")?;
     decl.declare("setLodReference")?;
     decl.declare("setCull")?;
-    decl.declare("setScreenFloor")?;
+    decl.declare("setScreenClamp")?;
     decl.declare("screenReach")?;
     decl.declare("clampSide")?;
     decl.declare("setCollide")?;
@@ -266,7 +266,7 @@ impl ModuleDef for SpatialModule {
     exports.export("lodLevel", Function::new(ctx.clone(), lod_level)?)?;
     exports.export("setLodReference", Function::new(ctx.clone(), set_lod_reference)?)?;
     exports.export("setCull", Function::new(ctx.clone(), set_cull)?)?;
-    exports.export("setScreenFloor", Function::new(ctx.clone(), set_screen_floor)?)?;
+    exports.export("setScreenClamp", Function::new(ctx.clone(), set_screen_clamp)?)?;
     exports.export("screenReach", Function::new(ctx.clone(), screen_reach)?)?;
     exports.export("clampSide", Function::new(ctx.clone(), clamp_side)?)?;
     exports.export("setCollide", Function::new(ctx.clone(), set_collide)?)?;
@@ -842,16 +842,16 @@ fn set_cull(ctx: Ctx<'_>, id: u64, enabled: bool, margin: f64) -> rquickjs::Resu
     .map_err(|e| throw_str(&ctx, &format!("setCull: {e}")))
 }
 
-/// The node's screen-size clamp, view pixels (0 = off): its floor and,
-/// optionally, its ceiling (absent = none). The core derives the reach
-/// its record slot's cull box carries from the floor, and computes the
-/// clamp side only for a node with either.
-fn set_screen_floor(ctx: Ctx<'_>, id: u64, px: f64, ceiling: OptArg<f64>) -> rquickjs::Result<()> {
+/// The node's screen-size clamp, view pixels: its floor and its ceiling
+/// (0 = that bound off; both 0 clears it). The core derives the reach its
+/// record slot's cull box carries from the floor, and computes the clamp
+/// side only for a node that clamps.
+fn set_screen_clamp(ctx: Ctx<'_>, id: u64, min_px: f64, max_px: f64) -> rquickjs::Result<()> {
   super::gui(&ctx)
     .alloy
     .spatial()
-    .set_screen_floor(id, px, ceiling.0.unwrap_or(0.0))
-    .map_err(|e| throw_str(&ctx, &format!("setScreenFloor: {e}")))
+    .set_screen_clamp(id, min_px, max_px)
+    .map_err(|e| throw_str(&ctx, &format!("setScreenClamp: {e}")))
 }
 
 /// The node's clamp side now, world units: what a screen-size floor or
@@ -2598,7 +2598,8 @@ fn set_spring_force(ctx: Ctx<'_>, id: u64, force: TypedArray<'_, f32>) -> rquick
 }
 
 /// Bind the node's instance-record sink with the 2D pose projection: the
-/// flush writes [x, y, angle, sx, sy, skew] (`InstanceProjection::Pose2D`)
+/// flush writes [x, y, angle, sx, sy, skew, side] (`InstanceProjection::Pose2D`;
+/// the side 0 while the node does not clamp)
 /// to record slot `index` of vertex buffer `buffer`, batched into one
 /// buffer write per flush.
 fn bind_pose_record(ctx: Ctx<'_>, id: u64, buffer: u64, index: u32) -> rquickjs::Result<()> {

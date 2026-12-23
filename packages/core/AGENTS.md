@@ -933,7 +933,9 @@ moves core's peerDependencies and the scaffold's pins
   engine `createClipMixer` (play, stop, crossfade, layers, masks, sync
   groups, markers, curves) with its `ClipMixer` type and the `Clip*`
   types of its options (`ClipMixerOptions`, `ClipPlayOptions`,
-  `ClipLayerOptions`, `ClipMaskSpec`, `ClipMarkerEvent`). An app does not call
+  `ClipLayerOptions`, `ClipMaskSpec`, `ClipMarkerEvent`); @solidrt/2d and
+  @solidrt/3d re-export the ones their API names under the same names
+  (AUDIT "Complete exports"). An app does not call
   `createClipMixer`: it calls the face of its package, @solidrt/3d's
   `createMixer(model)` (which adds root motion and curve routes) or
   @solidrt/2d's `createMixer(skeleton)`, and reads their agents files

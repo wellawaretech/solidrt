@@ -481,9 +481,6 @@ fn assign_param(current: &mut ParamValue, value: &ParamValue) {
   }
 }
 
-/// Set the array param `name` in a record to `values`: in place when the
-/// record holds it at that size (the spatial flush's fold - a fixed name,
-/// a fixed size, no allocation), appended when the record has no such name.
 /// Set one scalar of a params record in place (see `set_record_array`).
 pub(super) fn set_record_scalar(record: &mut Vec<(String, ParamValue)>, name: &str, value: f32) {
   match record.iter_mut().find(|(n, _)| n == name) {
@@ -493,6 +490,9 @@ pub(super) fn set_record_scalar(record: &mut Vec<(String, ParamValue)>, name: &s
   }
 }
 
+/// Set the array param `name` in a record to `values`: in place when the
+/// record holds it at that size (the spatial flush's fold - a fixed name,
+/// a fixed size, no allocation), appended when the record has no such name.
 pub(super) fn set_record_array(record: &mut Vec<(String, ParamValue)>, name: &str, values: &[f32]) {
   match record.iter_mut().find(|(n, _)| n == name) {
     Some((_, ParamValue::Array(dst))) if dst.len() == values.len() => dst.copy_from_slice(values),

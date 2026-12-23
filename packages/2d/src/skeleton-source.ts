@@ -69,6 +69,12 @@ export function skeletonAtlasPath(json: unknown): string {
 /** What the bake reads of an atlas: the page's name and its frames. */
 export type SourceAtlas = { page: string; frames: FrameTable }
 
+// The types bakeSkeleton and SourceAtlas name, reachable from this entry
+// (type-only: nothing of the runtime is loaded).
+export type { FrameTable }
+export type { SkeletonBone, SkeletonData, SkeletonPart, SkeletonSkin, SkeletonSlot }
+export type { Clip, ClipChannel, ClipCurve, ClipMarker } from "@solidrt/core"
+
 export type BakeOptions = {
   /** Keys per second of a resampled track; default DEFAULT_KEY_RATE. */
   rate?: number

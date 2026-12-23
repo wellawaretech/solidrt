@@ -69,6 +69,8 @@ mod trailer;
 mod url;
 #[cfg(feature = "video")]
 mod video;
+#[cfg(feature = "video")]
+mod video_fixture;
 #[cfg(feature = "wasm")]
 mod wasm;
 #[cfg(feature = "video")]
@@ -105,5 +107,26 @@ impl std::ops::Deref for TempDir {
 impl Drop for TempDir {
   fn drop(&mut self) {
     let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+/// The processes a test started, killed on every outcome: its own
+/// children, killed and waited for, and the processes below them by pid
+/// and start time (never a later process given the same pid).
+#[derive(Default)]
+pub(crate) struct Below {
+  pub(crate) children: Vec<std::process::Child>,
+  pub(crate) procs: Vec<(u32, u64)>,
+}
+
+impl Drop for Below {
+  fn drop(&mut self) {
+    for (pid, started_at) in &self.procs {
+      crate::process::kill(*pid, Some(*started_at), crate::process::sigkill());
+    }
+    for child in &mut self.children {
+      let _ = child.kill();
+      let _ = child.wait();
+    }
   }
 }

@@ -81,7 +81,9 @@ file of at most `--max-bytes`, 1 GiB by default, and decoded only when
 its header claims at most `--max-pixels`, a 16K panorama by default)
 turns an equirectangular Radiance .hdr (Poly Haven's are CC0) into the
 six faces plus the GGX-prefiltered mip chain in linear float, and
-`await loadEnvironment("assets/sky.sol3e")` uploads it as an explicit
+`await loadEnvironment("assets/sky.sol3e")` (a file larger than its
+`maxBytes`, default `MAX_ENVIRONMENT_FILE_BYTES`, 256 MiB, twice the
+largest the tool writes, is refused before it is read) uploads it as an explicit
 "rgba16f" chain (createCubeTexture's array-of-levels form: no generated
 mipmaps, so no half-float render support needed - it works on every
 device; created after an await, so not auto-freed). Unity convolves at

@@ -36,7 +36,9 @@ or `<Skeleton data pages />`, drawn in every view of the layer.
   swaps the parts of the slots it names.
 - Clips play through `createMixer(skeleton)`: core's clip mixer, the one
   @solidrt/3d's createMixer runs on (`play`, `stop`, crossfades, layers,
-  masks, sync groups, markers, curves; `ClipMixer` of @solidrt/core). A mask
+  masks, sync groups, markers, curves; `ClipMixer` of @solidrt/core,
+  which @solidrt/2d re-exports with the other `Clip*` types its API
+  names, so an app imports them from either). A mask
   entry is a bone group or a bone or slot name; a bone's subtree takes the
   slots on its bones too. Root motion is 3d's alone.
 - The bound (`data.bounds`, [minX, minY, maxX, maxY] in skeleton pixels)
@@ -56,7 +58,9 @@ the asset stage bakes it with `sol tool 2d/skeleton`:
   its suffix. The tool reads our format only: an export of another tool
   (DragonBones, Spine) is refused.
 - The app loads the baked bytes: `let data = await
-  loadSkeleton("assets/hero.skeleton.json")`.
+  loadSkeleton("assets/hero.skeleton.json")`. A file larger than
+  `maxBytes` (default `MAX_SKELETON_FILE_BYTES`, 64 MiB) is refused
+  before it is read.
 - The bake reads the atlas map the source names, whatever its form: a
   frame table (`2d/atlas`'s output), a TexturePacker JSON map, a Starling
   XML map, a DragonBones texture map. The map keeps shipping as the table

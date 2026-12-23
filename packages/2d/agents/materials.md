@@ -110,7 +110,13 @@ order, so nothing sorts.
   gives the side the screen-size clamp measures (the core's staged side
   on a node layer, the smaller of the size on the record and tile
   layers), what a stage hands `screenSizeScale(side, uCamera.z,
-  iScreenPx)`. A vertex stage must declare and use
+  iScreenPx)`. On a node layer the core stages the side only for a
+  sprite that clamps: one with a `minScreenPx` or a `maxScreenPx`, or
+  every sprite when the stage clamps by bounds of its own (it calls
+  `spriteClampSide` anywhere but in `screenSizeScale(spriteClampSide(iScale),
+  uCamera.z, iScreenPx)`; `material.clampSide`, read from the source);
+  another sprite's side reads 0, which `screenSizeScale` takes as no
+  clamp. A vertex stage must declare and use
   `uCamera`, `uCameraRot` and `uViewport` (checked at creation), an
   instance attribute may not reuse a layer name
   (`LAYER_ATTRIBUTE_NAMES`), a texture may not take an atlas sampler's
@@ -152,7 +158,12 @@ order, so nothing sorts.
   screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);`, as
   the stock one does: core's `screenSizeScale` takes the side, and
   `spriteClampSide` is the side the pick and the culling use (the
-  core's staged one on a node layer).
+  core's staged one on a node layer). A stage that clamps by a bound of
+  its own (a material uniform in place of `iScreenPx`) gets the side on
+  every sprite of a node layer as on a record layer (the layer reads it
+  from the source and has the core stage it); the pick and the culling
+  know only `minScreenPx` and `maxScreenPx`, so such a stage declares a
+  `cullMargin` for what it draws beyond the rect.
 - Every vertex stage places its corner through `spritePlace` (a stage
   without a call to it throws at `shaderMaterialClass`): it puts the
   unit-quad point where the sprite's anchor, its frame's trim and its

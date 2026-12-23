@@ -13,13 +13,13 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ore::video_codec::{Chroma, CodecError, CodecErrorKind, Plane, Planes};
 
-use crate::source::Source;
+use super::video_fixture::{kf_path, lock, open_reader, wait_until, FRAME_US, PATIENCE};
 use crate::video::plane::SurfaceHost;
 use crate::video::platform_codec::{
   feed, open_with_retry, pack, BufferPresenter, PlatformDecoder, PlatformInput, PlatformOutput, DECODER_ATTEMPTS,
@@ -29,10 +29,7 @@ use crate::video::transport::{Clock, FrameSink, VsyncGrid};
 use crate::video::worker::{Feed, Picture, Player, Presenter, PresenterHost};
 use crate::video::{Demuxer, ErrorKind, PixelLayout, WebmDemuxer, YuvFrame};
 
-/// How long to wait for the reader or the worker to reach a state.
-const PATIENCE: Duration = Duration::from_secs(10);
-/// The fixture's frame interval (25 fps) and frame count.
-const FRAME_US: i64 = 40_000;
+/// The fixture's frame count.
 const FIXTURE_FRAMES: usize = 100;
 /// Bytes held back from the end of the fixture, so a streamed reader
 /// stops short of its last frame and waits.
@@ -42,31 +39,6 @@ const PERIOD_NS: i64 = 16_666_667;
 const VSYNC_NS: i64 = 1_000_000_000;
 /// The size of the picture the fake lends (it decodes nothing).
 const FAKE_SIZE: u32 = 2;
-
-// 4 s of ffmpeg testsrc2 160x120 at 25 fps, no audio, a keyframe every
-// second: 100 frames, seekable.
-fn kf_path() -> String {
-  concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_kf.webm").to_string()
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-  m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn open_reader(spec: &str) -> Reader {
-  let source = Source::parse(spec).expect("a path or URL");
-  let (reader, opened) = Reader::open(Box::new(move || source.open("forge-test", None)));
-  opened.blocking_recv().expect("the reader answers the open").expect("open");
-  reader
-}
-
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-  let deadline = Instant::now() + PATIENCE;
-  while !done() {
-    assert!(Instant::now() < deadline, "timed out waiting for {what}");
-    thread::sleep(Duration::from_millis(1));
-  }
-}
 
 // Take video packets until the reader's end.
 fn drain_to_end(reader: &Reader) {
@@ -348,7 +320,7 @@ fn the_feed_step_looks_at_the_reader_before_it_takes_a_slot() {
 #[test]
 fn a_refused_feed_says_whether_a_packet_waits_and_leaves_it_in_the_reader() {
   let reader = open_reader(&kf_path());
-  wait_for("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
+  wait_until("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
   let (decoder, state) = fake(Codec { slots: 0, capacity: usize::MAX, ..Codec::default() });
   assert_eq!(feed(&decoder, &reader).expect("feed"), Feed::Refused { packet_waiting: true });
   lock(&state).slots = 1;
@@ -367,7 +339,7 @@ fn a_frame_larger_than_its_slot_is_skipped_and_the_next_goes_in() {
   let second = demux.next_video().expect("read").expect("a delta frame");
   assert!(first.data.len() > second.data.len(), "the keyframe is the larger");
   let reader = open_reader(&kf_path());
-  wait_for("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
+  wait_until("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
   let (decoder, state) = fake(Codec { slots: 1, capacity: second.data.len(), ..Codec::default() });
   assert_eq!(feed(&decoder, &reader).expect("feed"), Feed::Took);
   assert_eq!(lock(&state).queued, vec![(FRAME_US, second.data.len())]);
@@ -509,7 +481,7 @@ fn a_player_over_the_fake_pushes_every_frame_and_the_end() {
   let player =
     Player::open("sol-video-test", open_reader(&kf_path()), make, clock, None, Box::new(|| false)).expect("open");
   player.play();
-  wait_for("the stream to finish", || player.finished());
+  wait_until("the stream to finish", || player.finished());
   let log = lock(&log);
   assert_eq!(log.pushed.len(), FIXTURE_FRAMES);
   for (k, &(pts, _)) in log.pushed.iter().enumerate() {
@@ -593,12 +565,12 @@ fn a_missing_decoder_is_published_as_unsupported_and_a_failed_one_as_decode() {
     CodecError { kind: CodecErrorKind::Unsupported, message: "no video/x-vnd.on2.vp8 decoder on this device".into() };
   for surface in [false, true] {
     let player = unopened_player(missing.clone(), surface);
-    wait_for("the failure", || player.finished());
+    wait_until("the failure", || player.finished());
     let error = player.error().expect("the reason is published");
     assert_eq!((error.kind, error.message.as_str()), (ErrorKind::Unsupported, missing.message.as_str()));
 
     let player = unopened_player(failed("start video/x-vnd.on2.vp8 decoder: ErrorUnknown"), surface);
-    wait_for("the failure", || player.finished());
+    wait_until("the failure", || player.finished());
     let error = player.error().expect("the reason is published");
     assert_eq!(error.kind, ErrorKind::Decode);
     assert!(error.message.ends_with(&format!("(after {DECODER_ATTEMPTS} attempts)")), "{error}");
@@ -645,7 +617,7 @@ fn a_decoder_error_fails_the_step_as_a_decode_error() {
   assert_eq!((e.kind, e.message.as_str()), (ErrorKind::Decode, failure.as_str()));
 
   let reader = open_reader(&kf_path());
-  wait_for("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
+  wait_until("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
   let (decoder, _state) = fake(Codec { slots: 1, fail: Some("dequeue input: gone".to_string()), ..Codec::default() });
   let e = feed(&decoder, &reader).expect_err("the input call fails");
   assert_eq!((e.kind, e.message.as_str()), (ErrorKind::Decode, "dequeue input: gone"));

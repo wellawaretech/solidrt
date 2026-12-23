@@ -77,6 +77,13 @@ export const SPLAT_ROTATION_BITS = 10
  * 3 x ((d + 1)^2 - 1) coefficients beyond DC as a byte each, sixteen
  * per texel (degree 1 = 9 bytes in 1 texel, 2 = 24 in 2, 3 = 45 in 3). */
 export const SPLAT_SH_TEXELS = [0, 1, 2, 3]
+/** The largest `.sol3s` file loadSplat reads by default (its `maxBytes`):
+ * a file is outside input. A baked splat is at most 68 bytes (its record,
+ * its color and three SH bands at a byte a coefficient) beside its share
+ * of the chunk table and the runs, so ten million splats stay under it:
+ * the 3d/splat tool's bound on what a .spz inflates to, not its 3 GiB
+ * bound on a source .ply of 248 bytes a splat. */
+export const MAX_SPLAT_FILE_BYTES = 1024 * 1024 * 1024
 /** An SH coefficient byte decodes as (byte - SPLAT_SH_BYTE_ZERO) /
  * SPLAT_SH_BYTE_SCALE, spz's encoding: [-1, 1) in 1/128 steps. */
 export const SPLAT_SH_BYTE_ZERO = 128

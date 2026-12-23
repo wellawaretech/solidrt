@@ -5,43 +5,23 @@
 // the reader, and a stepped clock pushes every frame without a wait.
 
 use std::sync::atomic::AtomicI64;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "http")]
 use super::source::serve;
-use crate::source::Source;
-use crate::video::reader::Reader;
+use super::video_fixture::{kf_path, lock, open_reader, FRAME_US};
 use crate::video::transport::{Clock, FrameSink};
 use crate::video::{open_texture, PixelLayout, YuvFrame};
 
 /// How long to wait for the worker to reach a state.
 const PATIENCE: Duration = Duration::from_secs(20);
-/// The fixtures' frame interval (25 fps).
-const FRAME_US: i64 = 40_000;
-
-// 4 s of ffmpeg testsrc2 160x120 at 25 fps, no audio, a keyframe every
-// second: 100 frames, seekable.
-fn kf_path() -> String {
-  concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_kf.webm").to_string()
-}
 
 // 4 s with audio, several GOPs: the streaming fixture.
 #[cfg(feature = "http")]
 fn gop_path() -> String {
   concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/data/video_gop.webm").to_string()
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-  m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn open_reader(spec: &str) -> Reader {
-  let source = Source::parse(spec).expect("a path or URL");
-  let (reader, opened) = Reader::open(Box::new(move || source.open("forge-test", None)));
-  opened.blocking_recv().expect("the reader answers the open").expect("open");
-  reader
 }
 
 /// What the sink saw: every push as (pts, due), the ends, the flushes and

@@ -519,7 +519,7 @@ billboard bound does".
   bound: the furthest plane corner of the `posed` box through its
   frame's 2x2. For a `Box` bound that is the local box through the
   record's 2x2; for a billboard it is conservative with no second rule
-  (no billboard node holds a floor today: `setScreenFloor` has one
+  (no billboard node holds a floor today: `setScreenClamp` has one
   caller, `@solidrt/2d`). That item also relies on decision 14 (a 2d
   group may take a scale of 0) and adds the 2d test of it.
 - [2d-skeletal-sprites](2d-skeletal-sprites.md): its alloy work is in

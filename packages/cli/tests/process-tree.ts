@@ -31,9 +31,9 @@ export async function sleeper(child: boolean, group = false): Promise<Child> {
   return spawned
 }
 
-/** Whether `holds` came to hold within BOUND_MS. */
-export async function until(holds: () => boolean): Promise<boolean> {
-  let deadline = Date.now() + BOUND_MS
+/** Whether `holds` came to hold within `boundMs` (default BOUND_MS). */
+export async function until(holds: () => boolean, boundMs = BOUND_MS): Promise<boolean> {
+  let deadline = Date.now() + boundMs
   while (!holds() && Date.now() < deadline) {
     await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
   }

@@ -87,8 +87,10 @@ successors) as ordinary content, the model-loading split repeated:
   trained with the Mip-Splatting compensation. At 1M splats a cloud is
   24 MB on disk at SH0 (32 at SH3 as pq, 72 as u8) and the bake runs in
   about a second without SH.
-- On the runtime, `loadSplat(path)` reads a `.sol3s` (fetch + decode,
-  the loadModel shape) and `createSplatMesh(data, { count?,
+- On the runtime, `loadSplat(path, { maxBytes? })` reads a `.sol3s`
+  (fetch + decode, the loadModel shape; a file larger than `maxBytes`,
+  default `MAX_SPLAT_FILE_BYTES`, 1 GiB, is refused before it is read)
+  and `createSplatMesh(data, { count?,
   lodThreshold?, material?, label? })` / `<SplatMesh>` shows it: a
   RecordMesh in the INDEXED form (see "Instance order" in instancing.md) with a PACKED
   position key - the engine keeps each splat's packed position words in

@@ -1,18 +1,22 @@
-// A skeletal character in a sprite layer: a cut-out figure whose arm is
-// one strip that bends at the elbow (a `bend` part), drawn from a sheet
-// painted in code and a skeleton baked from skeleton-rig.skeleton.json by
-// `sol tool 2d/skeleton` (the checked-in skeleton-rig.sol2s; bake it again
-// with `bun run sol tool 2d/skeleton
-// packages/2d/examples/skeleton-rig.skeleton.json -o
+// A skeletal character in a sprite layer: a cut-out figure with two legs
+// on bones of their own and an arm that is one strip bending at the elbow
+// (a `bend` part), drawn from a sheet painted in code and a skeleton baked
+// from skeleton-rig.skeleton.json by `sol tool 2d/skeleton` (the
+// checked-in skeleton-rig.sol2s; bake it again with `bun run sol tool
+// 2d/skeleton packages/2d/examples/skeleton-rig.skeleton.json -o
 // packages/2d/examples/skeleton-rig.sol2s` after an edit). The character
 // walks between trees under `orderBy: "y"` by a native transition, so it
 // passes behind the trees above its feet and in front of the ones below,
-// and plays its idle clip with no frame subscription; a tap on it waves
-// (a crossfade, the hand closing to a fist on the way up), and a crowd
-// of them is a debug command.
+// and plays its `walk` clip with no frame subscription: the legs swing in
+// opposite phase with a stride matched to the transition's speed, so the
+// feet barely slide, the arm swings through its bend and the body bobs
+// twice a cycle. A tap on it waves on an arm layer (a crossfade from the walk's
+// arm and back, the hand closing to a fist on the way up) while the legs
+// walk on, and a crowd of standing characters playing `idle` is a debug
+// command.
 //
-// Debug commands: `state` reports the character's place, its clip and the
-// layer's sprite count; `crowd` ({ count }) adds that many characters
+// Debug commands: `state` reports the character's place, its clips and
+// the layer's sprite count; `crowd` ({ count }) adds that many characters
 // playing their idle clip across the world, for the GPU frame time and
 // the flush (read `/stats` and `/gpu?label=skeleton-world`).
 import { render } from "@solidrt/core"
@@ -79,8 +83,10 @@ function App() {
     }
   }
   let hero: SkeletonHandle = addSkeleton(layer, data, { pages: [atlas], x: LEFT, y: SIZE / 2, scale: CHARACTER_SCALE })
-  let mixer = createMixer(hero)
-  mixer.play("idle")
+  // The wave takes the arm alone (the shoulder's subtree, the hand with
+  // it), over the walk.
+  let mixer = createMixer(hero, { layers: { arm: { mask: { include: ["shoulder"] } } } })
+  mixer.play("walk")
   // Walk by a native transition, turning at each end.
   setTransition(hero.group, { position: { duration: WALK_MS, curve: "linear" } })
   let right = true
@@ -90,10 +96,10 @@ function App() {
   }
   hero.group.onTransitionEnd = walk
   walk()
-  // A tap waves once, then the idle clip again.
-  hero.group.onTap = () => mixer.play("wave", { fadeMs: WAVE_FADE_MS, loop: false })
+  // A tap waves once, then the arm fades back to the walk's.
+  hero.group.onTap = () => mixer.play("wave", { layer: "arm", fadeMs: WAVE_FADE_MS, loop: false })
   mixer.onFinish = name => {
-    if (name === "wave") mixer.play("idle", { fadeMs: WAVE_FADE_MS })
+    if (name === "wave") mixer.stop({ layer: "arm", fadeMs: WAVE_FADE_MS })
   }
   let crowd: SkeletonHandle[] = []
   registerDebug("state", () => ({ walkingRight: !right, playing: mixer.playing(), sprites: layer.count, crowd: crowd.length }))

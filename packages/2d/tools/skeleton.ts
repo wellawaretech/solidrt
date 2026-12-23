@@ -52,7 +52,7 @@ import { bakeSkeleton, DEFAULT_KEY_RATE, skeletonAtlasPath, skeletonSourceKind }
 // The largest source this tool reads, the default of --max-bytes and
 // `maxBytes`: a source is outside input. A character of a few hundred
 // bones and a few thousand keys is well under a mebibyte.
-const MAX_SKELETON_BYTES = 16 * 1024 * 1024
+const MAX_SOURCE_BYTES = 16 * 1024 * 1024
 
 // The suffix of the hand-run form's default output, and the source
 // suffixes it replaces.
@@ -160,7 +160,7 @@ function convertForm(requestPath: string): void {
     let rate = finiteNumberOption(request.options, "rate", DEFAULT_KEY_RATE)
     if (!(rate > 0)) throw new Error(`Option "rate" must be a positive number of keys per second, not ${show(rate)}`)
     let spread = booleanOption(request.options, "spreadPivots", false)
-    let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_SKELETON_BYTES)
+    let maxBytes = positiveIntegerOption(request.options, "maxBytes", MAX_SOURCE_BYTES)
     let maxMapBytes = positiveIntegerOption(request.options, "maxMapBytes", MAX_MAP_BYTES)
     let done = convert(request.source, { maxBytes, maxMapBytes, bytesOption: "maxBytes", mapOption: "maxMapBytes" }, rate, spread)
     writeFileSync(request.output, done.bytes)
@@ -178,7 +178,7 @@ function handRunForm(args: string[]): void {
   let output: string | undefined
   let rate = DEFAULT_KEY_RATE
   let spread = false
-  let maxBytes = MAX_SKELETON_BYTES
+  let maxBytes = MAX_SOURCE_BYTES
   let maxMapBytes = MAX_MAP_BYTES
   for (let i = 0; i < args.length; i++) {
     let arg = args[i]!

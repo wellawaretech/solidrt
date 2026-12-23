@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::TempDir;
-use crate::process::{alive, descendants, kill, pid, sigkill};
+use super::{Below, TempDir};
+use crate::process::{alive, descendants, pid};
 use crate::subprocess::CommandSpec;
 
 /// The environment variable that names a helper's role; unset, the helper
@@ -57,25 +57,12 @@ fn payload() -> Vec<u8> {
   (0..PIPE_FILL_BYTES).map(|i| (i % PERIOD) as u8).collect()
 }
 
-/// The processes below the test (pid, start), killed on drop if still the
-/// same process.
-#[derive(Default)]
-struct Below(Vec<(u32, u64)>);
-
 impl Below {
   /// Read what a helper wrote to `file`, hold it, and give it.
   fn take(&mut self, file: &Path) -> (u32, u64) {
     let entry = read_pid_file(file).expect("the helper wrote what it started");
-    self.0.push(entry);
+    self.procs.push(entry);
     entry
-  }
-}
-
-impl Drop for Below {
-  fn drop(&mut self) {
-    for (pid, started) in &self.0 {
-      kill(*pid, Some(*started), sigkill());
-    }
   }
 }
 
@@ -293,7 +280,7 @@ fn a_dropped_supervisor_ends_the_group() {
     drop(spawned);
     (child, started)
   });
-  below.0.push(child);
+  below.procs.push(child);
   let grandchild = below.take(&file);
   assert!(ends(child), "the child was ended");
   assert!(ends(grandchild), "the grandchild was ended");
@@ -371,7 +358,7 @@ fn an_output_whose_child_never_reads_its_stdin_ends_at_its_timeout() {
         tokio::time::timeout(ENDED_WITHIN, async { tokio::join!(spec.run_output(), named_below(&file)) }).await
       })
       .unwrap_or_else(|_| panic!("group {group}: the timeout covers the stdin write"));
-    below.0.push(child);
+    below.procs.push(child);
     let failed = result.err().expect("it timed out");
     assert!(failed.contains(&format!("command timed out after {FLOOD_TIMEOUT_MS}ms")), "group {group}: {failed}");
     assert!(start.elapsed() < ENDED_WITHIN, "group {group}");

@@ -6,7 +6,6 @@
 // while no environment is set. The face passes here render straight into
 // cube draw targets: no readback, no re-upload.
 
-import { file } from "flux:fs"
 import {
   addDraw,
   compileFragmentProgram,
@@ -23,7 +22,8 @@ import {
   setDrawParams,
 } from "@solidrt/core/gpu"
 import type { CreateOptions, DrawId, ProgramId, RenderPipelineId, SamplerOptions, TextureFormatOptions, TextureId } from "@solidrt/core/gpu"
-import { decodeEnvironment, levelRoughness, mipLevels } from "./environment-file.ts"
+import { readBoundedFile } from "@solidrt/core/internal"
+import { decodeEnvironment, levelRoughness, MAX_ENVIRONMENT_FILE_BYTES, mipLevels } from "./environment-file.ts"
 
 /**
  * Read a baked environment (`sol tool 3d/environment sky.hdr -o
@@ -35,11 +35,21 @@ import { decodeEnvironment, levelRoughness, mipLevels } from "./environment-file
  * radiance map, all done at build time here). Created after an await, so
  * it is NOT auto-freed: an environment normally lives as long as the app;
  * destroyTexture it otherwise. The same async shape as loadModel (see
- * examples/model-load.tsx for the <Loading> pattern).
+ * examples/model-load.tsx for the <Loading> pattern). Refuses a file
+ * larger than `maxBytes` before it is read.
  */
-export async function loadEnvironment(path: string, opts?: CreateOptions): Promise<TextureId> {
-  let { size, levels } = decodeEnvironment(await file(path).bytes())
-  return createCubeTexture(levels, size, { ...opts, format: "rgba16f", mipmap: true, label: opts?.label ?? "environment" })
+export async function loadEnvironment(path: string, opts?: LoadEnvironmentOptions): Promise<TextureId> {
+  let { maxBytes, ...create } = opts ?? {}
+  let { size, levels } = decodeEnvironment(await readBoundedFile("loadEnvironment", path, maxBytes ?? MAX_ENVIRONMENT_FILE_BYTES))
+  return createCubeTexture(levels, size, { ...create, format: "rgba16f", mipmap: true, label: create.label ?? "environment" })
+}
+
+/** loadEnvironment's options: the cube texture's, and the bound on the
+ * file. */
+export type LoadEnvironmentOptions = CreateOptions & {
+  /** The largest file read, bytes: a file is outside input, refused
+   * before it is read. Default MAX_ENVIRONMENT_FILE_BYTES. */
+  maxBytes?: number
 }
 
 // The GL cube-map table as GLSL (cubeDirection in environment-bake.ts):

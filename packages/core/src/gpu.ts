@@ -349,7 +349,7 @@ export function createPaintShaderAsync(fragmentSrc: string, opts?: CreateOptions
 // GLSL function a vertex stage pastes in, its JS twin for the picker, and
 // the validation of a [minScreenPx, maxScreenPx] pair. Both live in the
 // pure shaders.ts so headless tests and pure modules can reach them.
-export { checkScreenSize, glsl, SCREEN_SIZE_GLSL, screenSizeScale, SKIN_DECLS, SKIN_MATRIX } from "./shaders.ts"
+export { checkScreenSize, glsl, SCREEN_SIZE_GLSL, screenSizeScale, SKIN_DECLS, SKIN_MATRIX, UNREACHED_CEILING_PX } from "./shaders.ts"
 
 // captureSnapshot renders a node to pixels and readTexture reads any
 // texture's bytes back; both resolve the same { width, height, data } shape.

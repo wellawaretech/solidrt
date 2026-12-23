@@ -147,6 +147,18 @@ For example:
 { "match": "assets/sky.hdr", "tool": "3d/environment", "options": { "size": 256 } }
 ```
 
+The functions that load a converted file in the app also have the
+option `maxBytes`. It is the maximum size of the file, in bytes. A
+larger file is an error, before the app reads it. These are the default
+limits:
+
+| Function | Default `maxBytes` |
+|---|---|
+| `loadModel` | `MAX_MODEL_FILE_BYTES`: 1 GiB |
+| `loadSplat` | `MAX_SPLAT_FILE_BYTES`: 1 GiB |
+| `loadEnvironment` | `MAX_ENVIRONMENT_FILE_BYTES`: 256 MiB |
+| `loadSkeleton` | `MAX_SKELETON_FILE_BYTES`: 64 MiB |
+
 ## Set the limits of a conversion loop
 
 A build converts in a loop. The loop converts the files that changed.
