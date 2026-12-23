@@ -1131,11 +1131,6 @@ Shaped, not started.
   a small per-app string store over Keychain, Android Keystore, DPAPI or
   Credential Manager and the Secret Service, in ore with a flux module over
   it, closes that.
-- **[SegmentedControl warns STRICT_READ_UNTRACKED per option](backlog/segmented-control-strict-read.md)** [2026-09-23]
-  "Mounting a SegmentedControl logs Solid's STRICT_READ_UNTRACKED warning once
-  per option (the player's settings screen shows three); the option row's For
-  callback reads the controlled value untracked at its top, so the warning may
-  be naming a real stale read."
 - **[A shader element whose input texture changes every frame rebuilds its recordings](backlog/shader-input-content-change-rebuilds.md)** [2026-11-19]
   A <shader> over a live texture (camera, video, a per-frame target)
   re-records itself and every recording above it on each content change, so
@@ -3602,6 +3597,11 @@ Finished, kept for the reasoning.
   shuffled list rendered other frames on every run; closed by the render host
   seeding the context with flux's seed_random (fixed by default, sol render
   --seed <n>) and freezing the wall like a test.
+- **[SegmentedControl warns STRICT_READ_UNTRACKED per option](done/segmented-control-strict-read.md)** [2026-12-23]
+  "Mounting a SegmentedControl logged Solid's STRICT_READ_UNTRACKED warning
+  once per option; the read was in the segment's ref callback (the For index,
+  later a store-backed option's value), and Select's option row had the same
+  read. Both now read no reactive value there, pinned by app tests."
 - **[Animate shadow as one value](done/shadow-transition.md)** [2026-09-27]
   `shadow` joins the native transitions - offset, blur, spread and color move
   together on one track, an unset shadow counts as none, so elevation changes

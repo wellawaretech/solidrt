@@ -7,6 +7,7 @@
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
+import { createStore } from "@solidrt/core"
 import { Select } from "../src/index.ts"
 
 const OPTIONS = [
@@ -18,6 +19,8 @@ const OPTIONS = [
 const MANY = Array.from({ length: 40 }, (_, i) => ({ value: `o${i + 1}`, label: `Option ${i + 1}` }))
 // One mouse wheel notch, in the units the runtime reports.
 const WHEEL_NOTCH = 100
+// The code Solid's dev build opens the untracked-read warning with.
+const STRICT_READ = "[STRICT_READ_UNTRACKED]"
 
 // The option rows' boxes, in window coordinates, visible or not.
 let rows = (app: TestApp) => app.findAll({ text: /^Option / }).map((r) => r.box)
@@ -58,6 +61,28 @@ test("a long list opens with the selected option in view", async app => {
   await app.tap(app.find({ text: "Option 40" }))
   await app.settle()
   // The trigger shows the label too: the row is the one inside the list.
+  let shown = app.findAll({ text: "Option 40" }).filter((r) => r.visible)
+  expect(shown.length).toBe(2)
+  expect(app.find({ text: "Option 1" }).visible).toBe(false)
+})
+
+// Options held in a store are reactive down to their fields: the row that
+// notes the selected option as the list opens reads it without a warning.
+test("a list over store-backed options opens with the selected option in view, warning nothing", async app => {
+  let [store] = createStore({ options: MANY.map((o) => ({ ...o })) })
+  let warnings: string[] = []
+  let warn = console.warn
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "))
+  }
+  try {
+    await app.mount(() => <Select options={store.options} value="o40" />)
+    await app.tap(app.find({ text: "Option 40" }))
+    await app.settle()
+  } finally {
+    console.warn = warn
+  }
+  expect(warnings.filter((w) => w.includes(STRICT_READ))).toEqual([])
   let shown = app.findAll({ text: "Option 40" }).filter((r) => r.visible)
   expect(shown.length).toBe(2)
   expect(app.find({ text: "Option 1" }).visible).toBe(false)

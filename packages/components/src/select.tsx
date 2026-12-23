@@ -79,7 +79,9 @@ export function Select<T>(props: SelectProps<T>) {
         ref={(n: { id: number }) => {
           press.ref(n)
           // A mount-time snapshot: the row that is selected as the list opens.
-          if (p.option.value === untrack(value)) selectedRow = n
+          // Untracked as a whole, the option's value included (a store-backed
+          // option is reactive): nothing here is meant to follow a change.
+          if (untrack(() => p.option.value === value())) selectedRow = n
         }}
         repaintBoundary
         flexDirection="row"
