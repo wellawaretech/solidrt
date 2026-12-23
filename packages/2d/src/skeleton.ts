@@ -22,14 +22,13 @@
 // pose write, a clip, a transition and a parent move all land in the same
 // flush. A skin change and a draw order key rewrite the instance's index
 // buffer, on the change only.
-import { file } from "flux:fs"
 import * as spatial from "flux:spatial"
 import type { NodeId } from "flux:spatial"
 import { createClipMixer } from "@solidrt/core"
 import type { Clip, ClipMarkerEvent, ClipMixer, ClipMixerOptions } from "@solidrt/core"
 import { createBuffer, createMutableTexture, destroyBuffer, destroyTexture, writeBuffer } from "@solidrt/core/gpu"
 import type { BufferId, TextureId } from "@solidrt/core/gpu"
-import { checkSourceSize, freeClips } from "@solidrt/core/internal"
+import { freeClips, readBoundedFile } from "@solidrt/core/internal"
 import { hasMeshAtlas } from "./atlas.ts"
 import type { Atlas } from "./atlas.ts"
 import { addGroup, addSprite, checkTint, setGroup, setSprite, SPRITE_FLOATS } from "./layer.ts"
@@ -116,15 +115,7 @@ export type LoadSkeletonOptions = {
 /** Read and decode a baked `.sol2s` skeleton from a file, refusing one
  * larger than `maxBytes` before reading it. */
 export async function loadSkeleton(path: string, opts: LoadSkeletonOptions = {}): Promise<SkeletonData> {
-  let maxBytes = opts.maxBytes ?? MAX_SKELETON_FILE_BYTES
-  if (!(Number.isSafeInteger(maxBytes) && maxBytes > 0)) throw new TypeError(`loadSkeleton: maxBytes must be a positive whole number of bytes, got ${String(maxBytes)}`)
-  let handle = file(path)
-  let what = "loadSkeleton: " + path
-  let stat = await handle.stat()
-  checkSourceSize({ isFile: stat.type === "file", size: stat.size }, maxBytes, "maxBytes", what)
-  let bytes = await handle.bytes()
-  // Again on the bytes read: the file can grow between.
-  checkSourceSize({ isFile: true, size: bytes.byteLength }, maxBytes, "maxBytes", what)
+  let bytes = await readBoundedFile("loadSkeleton", path, opts.maxBytes ?? MAX_SKELETON_FILE_BYTES)
   try {
     return decodeSkeleton(bytes)
   } catch (err) {

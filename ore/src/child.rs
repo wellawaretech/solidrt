@@ -440,6 +440,12 @@ mod imp {
   /// ResumeThread's answer on a failure ((DWORD)-1).
   const RESUME_FAILED: u32 = u32::MAX;
 
+  /// The most ResumeThread calls `resume` makes on one thread: a suspend
+  /// count is at most MAXIMUM_SUSPEND_COUNT (127), so this many undo any
+  /// suspension a third party added to ours. Past it the adopt fails, and
+  /// the job ends the child.
+  const MAX_RESUMES: u32 = 127;
+
   /// `JOBOBJECT_BASIC_PROCESS_ID_LIST` with room for `LISTED_PROCESSES` ids:
   /// the system's struct declares one, and the caller gives the room.
   #[repr(C)]
@@ -510,7 +516,9 @@ mod imp {
   /// Resume every thread of `process` (one: it was created suspended), by
   /// a documented route that reads that process alone: a capture of its
   /// threads (Process Snapshotting; the handle needs
-  /// PROCESS_QUERY_INFORMATION), OpenThread, ResumeThread.
+  /// PROCESS_QUERY_INFORMATION), OpenThread, ResumeThread until the thread
+  /// runs (ResumeThread answers the count before the call: 1 or less), so
+  /// a child another process suspended too is not left suspended.
   fn resume(process: HANDLE) -> io::Result<()> {
     let mut snapshot: HPSS = std::ptr::null_mut();
     // SAFETY: a process handle with PROCESS_QUERY_INFORMATION and an out
@@ -542,9 +550,21 @@ mod imp {
       pss(code)?;
       // SAFETY: plain values; the thread handle is checked and owned.
       let thread = owned(unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.ThreadId) })?;
-      // SAFETY: a thread handle opened with THREAD_SUSPEND_RESUME.
-      if unsafe { ResumeThread(thread.as_raw_handle() as HANDLE) } == RESUME_FAILED {
-        return Err(io::Error::last_os_error());
+      let handle = thread.as_raw_handle() as HANDLE;
+      let mut calls = 0;
+      loop {
+        // SAFETY: a thread handle opened with THREAD_SUSPEND_RESUME.
+        let before = unsafe { ResumeThread(handle) };
+        if before == RESUME_FAILED {
+          return Err(io::Error::last_os_error());
+        }
+        calls += 1;
+        if before <= 1 {
+          break;
+        }
+        if calls == MAX_RESUMES {
+          return Err(io::Error::other("the child's thread stays suspended"));
+        }
       }
       resumed += 1;
     }

@@ -226,10 +226,12 @@ declare module "flux:spatial" {
     /** Write the LOD cross-fade band into `uLodFade` (see setLod). */
     fade?: boolean
     /** Write the node's clamp side (see clampSide) into `uClampSide`, a
-     * float, beside `uModel`, while the node clamps (setScreenFloor with a
+     * float, beside `uModel`, while the node clamps (setScreenClamp with a
      * floor or a ceiling): what a billboard stage's screen-size clamp
-     * measures. Written with the matrix, so it needs `params` (a bind
-     * with `side` and `params: false` throws). */
+     * measures. A node that does not clamp gets no side write: its entry
+     * keeps the side it had, which a clamp with both bounds off ignores.
+     * Written with the matrix, so it needs `params` (a bind with `side`
+     * and `params: false` throws). */
     side?: boolean
     /** The instanceCount the entry is switched on with; default 1. */
     count?: number
@@ -582,16 +584,21 @@ declare module "flux:spatial" {
    * world-unit margin the test grows its box by (default 0). */
   export function setCull(node: NodeId, enabled: boolean, margin: number): void
   /**
-   * The node's screen-size clamp, view pixels (each default 0, off): `px`
-   * its floor and `ceiling` its ceiling. The vertex stage scales the
+   * The node's screen-size clamp, view pixels: `minPx` its floor and
+   * `maxPx` its ceiling, 0 for a bound that is off; both 0 clears it, and
+   * the node no longer clamps. The vertex stage scales the
    * node's drawn quad about its pose position until its clamp side (see
    * clampSide) covers at least the floor and at most the ceiling. The
    * floor answers the frame's zoom, taken as its largest stretch, not a
    * squash: a per-axis frame never grows the quad. The core computes the
-   * clamp side only for a node with a floor or a ceiling: the pose record
+   * clamp side only for a node that clamps: the pose record
    * (bindPoseRecord) of another node carries a side of 0, which the clamp
    * reads as "no clamp" before it divides, and a `side` draw sink
-   * (bindDraw) of another node gets no side write. From the floor the core
+   * (bindDraw) of another node gets no side write. A vertex stage that
+   * clamps by bounds of its own, which the core does not know (a material
+   * uniform), passes a ceiling it never reaches (`Number.MAX_VALUE`,
+   * UNREACHED_CEILING_PX of @solidrt/core/gpu) with the floor the core
+   * knows, if any, so the core computes the side for it. From the floor the core
    * derives, at each pose it stages, how far the drawing then reaches:
    * from the pose position to the furthest corner of the node's bound
    * (setBounds or setBillboardBounds, never setCullBounds) through the
@@ -606,9 +613,9 @@ declare module "flux:spatial" {
    * Restages a shown slot at once. Throws on a negative or non-finite
    * value.
    */
-  export function setScreenFloor(node: NodeId, px: number, ceiling?: number): void
+  export function setScreenClamp(node: NodeId, minPx: number, maxPx: number): void
   /**
-   * The largest screen reach (see setScreenFloor), view pixels, over the
+   * The largest screen reach (see setScreenClamp), view pixels, over the
    * shown nodes under `root` (itself included) that hold a floor: each
    * node's reach as its pose record staged it at the last flush (the pose
    * the queries index, taken in its record's frame as its cull box is; a
@@ -637,10 +644,11 @@ declare module "flux:spatial" {
    * own size going to 0 takes the side to 0 (and grows a floored quad, as
    * a floor always has). From the world matrix and the local scale as the
    * tree stands now, pending writes and native motion included, measured
-   * in the WORLD frame: what a `side` draw sink (bindDraw) carries, and
-   * what the pose record (bindPoseRecord) carries in its record's frame,
-   * the same value while the record takes no anchor (bindPoseRecord binds
-   * none). For a picker that scales a clamped quad.
+   * in the WORLD frame: what a `side` draw sink (bindDraw) carries while
+   * the node clamps (setScreenClamp), and what the pose record
+   * (bindPoseRecord) carries in its record's frame while it clamps (the
+   * same value while the record takes no anchor; bindPoseRecord binds
+   * none), else 0. For a picker that scales a clamped quad.
    */
   export function clampSide(node: NodeId): number
   /** Whether the node's box is a SOLID to overlap, sweep and moveAndSlide
@@ -1002,7 +1010,7 @@ declare module "flux:spatial" {
    * quarter when the x axis has length 0 - the xy axis lengths with sy
    * negated when the matrix mirrors, the turn of the y axis away from a
    * right angle, 0 without shear, and the node's clamp side, see
-   * clampSide) at float offset index * 7. The
+   * clampSide, while it clamps, else 0) at float offset index * 7. The
    * plane's 2x2 is exactly column 0 `sx * (cos angle, sin angle)` and
    * column 1 `sy * (-sin(angle + skew), cos(angle + skew))` (Godot's
    * rotation, scale, skew), so a per-axis scale over a turned child draws
@@ -1074,7 +1082,7 @@ declare module "flux:spatial" {
    * record: the node's box (its cull bounds, else its bounds; unbounded
    * without either or with culling off) in the buffer's record frame,
    * grown by its cull margin, with the screen reach its floor gives the
-   * pose (setScreenFloor), and an empty box for a hidden or unbound slot
+   * pose (setScreenClamp), and an empty box for a hidden or unbound slot
    * or a pose record that covers no area. The boxes publish with every
    * write of the buffer and are what a cell-culled instanceOrder keyed on
    * it culls by (flux:gpu InstanceOrder `cells` without an `extent`).

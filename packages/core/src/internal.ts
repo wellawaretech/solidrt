@@ -17,3 +17,5 @@ export { clipVariant, coreClip, freeClips, registerClip } from "./mixer"
 // The size bound on a file read from outside, the one the tools apply
 // (@solidrt/core/convert re-exports it too).
 export { checkSourceSize } from "./file-size"
+// The runtime loaders' whole-file read, bounded by that check.
+export { readBoundedFile } from "./read-bounded"

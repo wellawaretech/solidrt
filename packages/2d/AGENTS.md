@@ -204,8 +204,9 @@ measured at (default 1): while no sprite on the layer is clamped it is
 the raycast above; once one is, the candidates are the columns
 containing the point (the ray) plus, when a floor is on, those within
 the widest floor's reach of it (the core's: each floored sprite's node
-holds its floor, `spatial.setScreenFloor`, and `spatial.screenReach`
-answers the reach from the poses now, through every group's per-axis
+holds its floor, `spatial.setScreenClamp`, and `spatial.screenReach`
+answers the reach from the poses staged at the last flush (the pick
+flushes first), through every group's per-axis
 scale, mirror and shear and mid-transition, with no JS per sprite; the
 box overlap is a SURFACE contact in the core, so a box inside a big
 column finds nothing, which is why the ray stays in the union), and

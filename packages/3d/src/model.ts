@@ -19,7 +19,6 @@
 // turned into this device's block format by transcodeModelImages, the one
 // asynchronous step between the two.
 
-import { file } from "flux:fs"
 import { createEffect, createRoot, decodeImage, getOwner, isDisposed, isKtx2, onCleanup, quality as appQuality, runWithOwner, transcodeTexture, untrack } from "@solidrt/core"
 import type { Owner } from "@solidrt/core"
 import { createMutableTexture, createTexture, destroyTexture, setTextureSampling, uploadTexture } from "@solidrt/core/gpu"
@@ -29,9 +28,9 @@ import { mipLevels } from "./environment-file.ts"
 import { QUALITY_TIERS, textureSampling } from "./quality.ts"
 import { modelImageUses } from "./model-types.ts"
 import type { Clip } from "@solidrt/core"
-import { freeClips } from "@solidrt/core/internal"
+import { freeClips, readBoundedFile } from "@solidrt/core/internal"
 import type { ModelData, ModelExtras, ModelMaterial } from "./model-types.ts"
-import { decodeModel } from "./model-file.ts"
+import { decodeModel, MAX_MODEL_FILE_BYTES } from "./model-file.ts"
 import { disposeGeometry } from "./geometry-gpu.ts"
 import { layoutSlot } from "./geometry.ts"
 import { standard } from "./material.ts"
@@ -571,14 +570,22 @@ function buildOwned(owner: Owner | null, opts: ModelOptions | undefined, build: 
   return runWithOwner(owner, build)
 }
 
+/** loadModel's options: createModel's, and the bound on the file. */
+export type LoadModelOptions = ModelOptions & {
+  /** The largest file read, bytes: a file is outside input, refused
+   * before it is read. Default MAX_MODEL_FILE_BYTES. */
+  maxBytes?: number
+}
+
 /** Read a model and build it: no parsing, the geometry views the file's
  * bytes directly. The bytes are a .sol3m, whatever the path is called:
  * the asset build stage serves a source model (.glb, .gltf) named under
  * assets/ as its baked .sol3m. Rejects, naming the path, when the bytes
- * are not a .sol3m. */
-export async function loadModel(path: string, opts?: ModelOptions): Promise<Model> {
+ * are not a .sol3m, and before the read when the file is larger than
+ * `maxBytes`. */
+export async function loadModel(path: string, opts?: LoadModelOptions): Promise<Model> {
   let owner = getOwner()
-  let bytes = await file(path).bytes()
+  let bytes = await readBoundedFile("loadModel", path, opts?.maxBytes ?? MAX_MODEL_FILE_BYTES)
   let decoded: ModelData
   try {
     decoded = decodeModel(bytes)

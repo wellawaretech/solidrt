@@ -69,7 +69,7 @@ export type { EnvironmentOptions } from "./environment.ts"
 import type { Material } from "./material.ts"
 import { activateMorph, fillTransform, freeLeaving, leaveScene, makeNode, setTimeScale, setTransition, timeRate, worldInto } from "./node.ts"
 import type { SceneHooks, SceneNode, ScenePointerListener, CurveBinding, SubtreeBinding } from "./node.ts"
-import { boundSprite, checkInstancePairing, checkMask, checkOrderPairing, drawCount, instanceBinding, localBounds, publishRecords } from "./mesh.ts"
+import { boundSprite, checkInstancePairing, checkMask, checkOrderPairing, clampMesh, drawCount, instanceBinding, localBounds, publishRecords } from "./mesh.ts"
 import type { InstancedMesh, InstanceNode, Mesh, MeshInstances, ResolvedInstanceOrder } from "./mesh.ts"
 import type { CullState } from "./occluder.ts"
 import { createListener } from "flux:audio"
@@ -1221,10 +1221,11 @@ const LOD_SOLID = [1, 1]
 function entrySeed(material: Material, params: ShaderParams | null, layers: number): ShaderParams {
   let seed: ShaderParams = { uModel: IDENTITY }
   if (material.normalMatrix) seed.uNormal = IDENTITY
-  // No uClampSide seed: an unset uniform reads 0, which the clamp takes as
-  // no clamp, and an entry that never clamps then carries no extra param
-  // to upload per draw; the core writes the side of a sprite that clamps
-  // with its first uModel.
+  // No uClampSide seed: an entry that never clamps then carries no extra
+  // param to upload per draw. Its uniform holds whatever side its program
+  // last held (0 after the link, or another entry's), which the stock
+  // stage ignores with both bounds off; the core writes the side of a
+  // mesh that clamps (mesh.ts clampMesh) with its first uModel.
   if (material.lodFade) seed.uLodFade = LOD_SOLID
   // The mesh's layer membership, which lightVector masks lights against;
   // `| 0` because GLSL ES ints are signed 32-bit (all bits = -1). An
@@ -2461,6 +2462,10 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
         spatial.setBounds(mesh._node!, localBounds(mesh))
         spatial.setCollide(mesh._node!, false)
       }
+      // A stage that clamps by bounds of its own reads the core's clamp
+      // side whatever the mesh (mesh.ts clampMesh); a billboard sprite
+      // told the core its clamp in boundSprite above.
+      if (mesh.material.clampSide === true && mesh.material.billboard === undefined) clampMesh(mesh)
       // A rebuilt entry (setGeometry) re-shapes the live instances to the
       // new geometry; their record bindings are untouched. On a first
       // entry none has a core node yet - they enter after the mesh -

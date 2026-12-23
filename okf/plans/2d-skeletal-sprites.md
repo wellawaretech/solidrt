@@ -182,8 +182,12 @@ bones.
     face. The clip types have one name each, core's (`Clip`,
     `ClipChannel`, `ClipMarker`, `ClipCurve`): 3d's `ModelClip`,
     `ModelChannel`, `ModelMarker`, `ModelCurve` and the alias `Marker`
-    go, with no re-export (the glTF item's rule, "one place per name",
-    and "one way to say a thing"). Maintainer question 3.
+    go, with no alias (the glTF item's rule, "one place per name",
+    and "one way to say a thing"). Maintainer question 3. Changed by the
+    maintainer on 2026-12-23: @solidrt/2d and @solidrt/3d re-export from
+    their roots the core `Clip*` types their API names, under core's
+    names (AUDIT "Complete exports"); each is still defined once, in
+    core.
 15. Chose to move the skin GLSL (`SKIN_DECLS` with `boneAt`, and
     `SKIN_MATRIX`) from `packages/3d/src/glsl.ts` to core's
     `src/shaders.ts`, beside `SCREEN_SIZE_GLSL` and exported as it is
@@ -608,7 +612,7 @@ vertices, at no runtime cost; a rotated region is refused by the map
 readers, as `2d/atlas` refuses it (Findings).
 
 In the `--convert` form its options are `rate`, `spreadPivots`,
-`maxBytes` (the source, `MAX_SKELETON_BYTES`) and `maxMapBytes` (each
+`maxBytes` (the source, `MAX_SOURCE_BYTES`) and `maxMapBytes` (each
 map, `MAX_MAP_BYTES` as in `2d/atlas`), checked with
 `checkConvertOptions` and read with `finiteNumberOption`,
 `booleanOption` and `positiveIntegerOption`; the hand-run flags go

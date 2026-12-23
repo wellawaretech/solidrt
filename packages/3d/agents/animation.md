@@ -85,12 +85,14 @@ your step by `timeRate(node)` / `scene.timeRate()`, the effective rate
 ## Animation
 
 Animation: `createMixer(model)` plays `model.clips` (core's `Clip`
-type, `Clip`, `ClipChannel`, `ClipMarker` and `ClipCurve` from
-`@solidrt/core`) by name through the clip mixer of @solidrt/core
-(`createClipMixer`, the engine @solidrt/2d's skeleton mixer runs on
-too; `ClipMixer`, `ClipPlayOptions`, `ClipLayerOptions`, `ClipMaskSpec`
-and `ClipMarkerEvent` are core's, and 3d's `Mixer`, `MixerOptions` and
-`MixerPlayOptions` are them with root motion and curve routes) over the spatial core's RIG - the core's animation state for one model
+type; `Clip`, `ClipChannel`, `ClipMarker` and `ClipCurve` are core's,
+and @solidrt/3d re-exports them under the same names) by name through
+the clip mixer of @solidrt/core (`createClipMixer`, the engine
+@solidrt/2d's skeleton mixer runs on too; `ClipMixer`,
+`ClipPlayOptions`, `ClipLayerOptions`, `ClipMaskSpec` and
+`ClipMarkerEvent` are core's, re-exported by @solidrt/3d too, and 3d's
+`Mixer`, `MixerOptions` and `MixerPlayOptions` are them with root
+motion and curve routes) over the spatial core's RIG - the core's animation state for one model
 (Unity's Animator, Godot's AnimationMixer, Unreal's AnimInstance): the
 joint table, the rest pose, ordered layers, the players on them and
 the sync groups. `mixer.play(name, { loop?, speed?, fadeMs?, blend?,

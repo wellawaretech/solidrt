@@ -800,7 +800,7 @@ fn pose_records_decompose_world_and_preserve_mirroring() {
   let child = s.create([0.0; 3], [0.0, 0.0, (0.5f64).sqrt(), (0.5f64).sqrt()], [2.0, 3.0, 1.0], true);
   s.set_parent(child, Some(root)).expect("parent");
   // A ceiling makes the node clamp, so its record carries the side.
-  s.set_screen_floor(child, 0.0, 100.0).expect("ceiling");
+  s.set_screen_clamp(child, 0.0, 100.0).expect("ceiling");
   s.set_instance_record(child, record(4, 0), None).expect("bind");
   let writes = flush(&mut s);
   assert_eq!(writes.len(), 1);
@@ -2563,7 +2563,7 @@ fn record_slots_stage_their_cull_boxes_in_the_record_frame() {
   // A screen floor alone republishes the box, with the reach it gives
   // the pose: the far corner (2, 1) at the scale that puts the 2-unit
   // axis on 6 px.
-  s.set_screen_floor(n, 6.0, 0.0).expect("floor");
+  s.set_screen_clamp(n, 6.0, 0.0).expect("floor");
   let boxes = boxes_written(&flush(&mut s));
   let want = 6.0 * 5f64.sqrt() / 2.0;
   assert!((CellBox::read(&boxes[0], 1).px as f64 - want).abs() < 1e-4, "{:?}", CellBox::read(&boxes[0], 1));
@@ -2644,7 +2644,7 @@ fn a_screen_floor_reaches_by_the_posed_bound_under_any_frame() {
     let n = s.create([1.0, 2.0, 0.0], *rotation, OWN, true);
     s.set_parent(n, Some(*parent)).expect("parent");
     s.set_bounds(n, Some(*bounds)).expect("bounds");
-    s.set_screen_floor(n, FLOOR, 0.0).expect("floor");
+    s.set_screen_clamp(n, FLOOR, 0.0).expect("floor");
     s.set_instance_record(n, record(4, slot as u32), None).expect("bind");
     nodes.push(n);
   }
@@ -2667,7 +2667,7 @@ fn a_screen_floor_reaches_by_the_posed_bound_under_any_frame() {
   let far = s.create([0.0; 3], Q, [100.0, 1.0, 1.0], true);
   s.set_parent(far, Some(other)).expect("parent");
   s.set_bounds(far, Some(CENTERED)).expect("bounds");
-  s.set_screen_floor(far, FLOOR, 0.0).expect("floor");
+  s.set_screen_clamp(far, FLOOR, 0.0).expect("floor");
   s.set_visible(wide, false).expect("hide");
   let want = [0usize, 1, 2, 5, 6].map(|k| reach_of(&s, k, OWN)).into_iter().fold(0.0, f64::max);
   assert!(close_reach(s.screen_reach(root).expect("reach"), want));
@@ -2682,18 +2682,18 @@ fn a_screen_floor_reaches_by_the_posed_bound_under_any_frame() {
   // A floor without a bound reaches nothing; a floor of 0 leaves the set.
   let bare = s.create([0.0; 3], Q, OWN, true);
   s.set_parent(bare, Some(other)).expect("parent");
-  s.set_screen_floor(bare, FLOOR, 0.0).expect("floor");
+  s.set_screen_clamp(bare, FLOOR, 0.0).expect("floor");
   s.set_instance_record(bare, record(4, cases.len() as u32), None).expect("bind");
   let boxes = boxes_written(&flush(&mut s));
   assert_eq!(CellBox::read(boxes.last().expect("boxes"), cases.len()).px, 0.0);
-  s.set_screen_floor(far, 0.0, 0.0).expect("off");
+  s.set_screen_clamp(far, 0.0, 0.0).expect("off");
   assert_eq!(s.screen_reach(other).expect("reach"), 0.0);
   // A destroyed node leaves the set.
   s.set_visible(wide, true).expect("show");
   s.destroy(nodes[4]).expect("destroy");
   let left = [0usize, 1, 2, 3, 5].map(|k| reach_of(&s, k, OWN)).into_iter().fold(thinned, f64::max);
   assert!(close_reach(s.screen_reach(root).expect("reach"), left));
-  assert!(s.set_screen_floor(nodes[0], -1.0, 0.0).is_err() && s.set_screen_floor(nodes[0], f64::NAN, 0.0).is_err());
+  assert!(s.set_screen_clamp(nodes[0], -1.0, 0.0).is_err() && s.set_screen_clamp(nodes[0], f64::NAN, 0.0).is_err());
 }
 
 #[test]
@@ -3275,7 +3275,7 @@ fn a_floored_billboard_reaches_by_its_column_lengths_and_both_readers_agree_unde
   let tree = s.create([5.0, 0.0, 0.0], [0.0, half.sin(), 0.0, half.cos()], [2.0, 4.0, 1.0], true);
   s.set_parent(tree, Some(root)).expect("parent");
   s.set_billboard_bounds(tree, billboard(CENTERED, BillboardMode::Full)).expect("bounds");
-  s.set_screen_floor(tree, FLOOR, 0.0).expect("floor");
+  s.set_screen_clamp(tree, FLOOR, 0.0).expect("floor");
   s.set_instance_record(tree, matrix(4, 0), None).expect("bind");
   // A boxed node under an anchor that scales per axis.
   let anchor = s.create([1.0, 1.0, 0.0], about_z(0.3), [3.0, 1.0, 1.0], true);
@@ -3283,7 +3283,7 @@ fn a_floored_billboard_reaches_by_its_column_lengths_and_both_readers_agree_unde
   s.set_parent(anchor, Some(root)).expect("parent");
   s.set_parent(leaf, Some(anchor)).expect("parent");
   s.set_bounds(leaf, Some([0.0, -1.0, -0.5, 1.0, 0.0, 0.5])).expect("bounds");
-  s.set_screen_floor(leaf, FLOOR, 0.0).expect("floor");
+  s.set_screen_clamp(leaf, FLOOR, 0.0).expect("floor");
   s.set_instance_record(
     leaf,
     Some(InstanceRecordSink { buffer: 5, index: 0, projection: InstanceProjection::Pose2D }),
@@ -3330,7 +3330,7 @@ fn a_screen_reach_over_a_denormal_axis_is_bounded() {
   s.set_parent(group, Some(root)).expect("parent");
   s.set_parent(sprite, Some(group)).expect("parent");
   s.set_bounds(sprite, Some(COLUMN)).expect("bounds");
-  s.set_screen_floor(sprite, 8.0, 0.0).expect("floor");
+  s.set_screen_clamp(sprite, 8.0, 0.0).expect("floor");
   s.set_instance_record(sprite, record(4, 0), None).expect("bind");
   let boxes = boxes_written(&flush(&mut s));
   let px = CellBox::read(&boxes[0], 0).px;
@@ -3398,7 +3398,7 @@ fn a_draw_sink_with_side_writes_the_clamp_side_beside_its_model() {
   // A node that does not clamp gets no side.
   assert!(flush(&mut s).iter().all(|w| !matches!(w, Write::Param { .. })));
   // A floor makes it clamp: the side comes with a params write at once.
-  s.set_screen_floor(n, 8.0, 0.0).expect("floor");
+  s.set_screen_clamp(n, 8.0, 0.0).expect("floor");
   let side_writes = |writes: &[Write]| -> Vec<f32> {
     writes
       .iter()
@@ -3439,7 +3439,7 @@ fn the_screen_reach_is_kept_until_what_feeds_it_changes() {
   for (k, n) in [wide, square].into_iter().enumerate() {
     s.set_parent(n, Some(group)).expect("parent");
     s.set_bounds(n, Some(BOX)).expect("bounds");
-    s.set_screen_floor(n, FLOOR, 0.0).expect("floor");
+    s.set_screen_clamp(n, FLOOR, 0.0).expect("floor");
     s.set_instance_record(n, record(4, k as u32), None).expect("bind");
   }
   flush(&mut s);
@@ -3469,9 +3469,9 @@ fn the_screen_reach_is_kept_until_what_feeds_it_changes() {
   flush(&mut s);
   assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
   // Its floor removed.
-  s.set_screen_floor(wide, 0.0, 0.0).expect("off");
+  s.set_screen_clamp(wide, 0.0, 0.0).expect("off");
   assert!((read(&mut s, root) - square_reach).abs() < 1e-9);
-  s.set_screen_floor(wide, FLOOR, 0.0).expect("on");
+  s.set_screen_clamp(wide, FLOOR, 0.0).expect("on");
   flush(&mut s);
   assert!((read(&mut s, root) - wide_reach).abs() < 1e-9);
   // Another root: its own answer, and a move into it changes both.
@@ -3488,6 +3488,40 @@ fn the_screen_reach_is_kept_until_what_feeds_it_changes() {
 }
 
 #[test]
+fn a_floored_node_that_starts_leaving_drops_out_of_the_kept_screen_reach() {
+  use crate::motion::{Curve, TransitionSpec};
+  use crate::spatial::{NodeEndpoint, NodeTransitionConfig, NodeTransitionEntry};
+  const FLOOR: f64 = 10.0;
+  const BOX: [f64; 6] = [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5];
+  const EXIT: TransitionSpec = TransitionSpec::Tween { duration_ms: 100.0, curve: Curve::Linear };
+  let mut s = Spatial::new();
+  s.set_transition_now(0.0);
+  let root = s.create([0.0; 3], Q, ONE, true);
+  let n = s.create([0.0; 3], Q, ONE, true);
+  s.set_parent(n, Some(root)).expect("parent");
+  s.set_bounds(n, Some(BOX)).expect("bounds");
+  s.set_screen_clamp(n, FLOOR, 0.0).expect("floor");
+  s.set_instance_record(n, record(4, 0), None).expect("bind");
+  flush(&mut s);
+  assert!(s.screen_reach(root).expect("reach") > 0.0);
+  assert!(s.screen_reach_kept(root).is_some());
+  // An exit to play: the node stays drawn while it leaves, and no query
+  // sees it, so the kept answer goes stale at once.
+  let config = NodeTransitionConfig {
+    scale: Some(NodeTransitionEntry {
+      motion: EXIT.into(),
+      from: None,
+      exit: Some(NodeEndpoint { value: [0.0; 3], motion: EXIT.into() }),
+    }),
+    ..Default::default()
+  };
+  s.set_node_transition(n, Some(config)).expect("config");
+  assert!(s.exit(n).expect("exit"), "leaving, not freed");
+  assert_eq!(s.screen_reach_kept(root), None);
+  assert_eq!(s.screen_reach(root).expect("reach"), 0.0);
+}
+
+#[test]
 fn a_pose_that_does_not_clamp_stages_no_side() {
   let mut s = Spatial::new();
   let group = s.create([0.0; 3], Q, [3.0, 1.0, 1.0], true);
@@ -3500,9 +3534,9 @@ fn a_pose_that_does_not_clamp_stages_no_side() {
   };
   assert_eq!(side(&flush(&mut s)), 0.0, "no floor, no ceiling: no side");
   // A ceiling alone makes it clamp: the side is staged at once.
-  s.set_screen_floor(n, 0.0, 50.0).expect("ceiling");
+  s.set_screen_clamp(n, 0.0, 50.0).expect("ceiling");
   assert_eq!(side(&flush(&mut s)), 6.0);
-  s.set_screen_floor(n, 0.0, 0.0).expect("off");
+  s.set_screen_clamp(n, 0.0, 0.0).expect("off");
   assert_eq!(side(&flush(&mut s)), 0.0);
-  assert!(s.set_screen_floor(n, 0.0, -1.0).is_err() && s.set_screen_floor(n, 0.0, f64::INFINITY).is_err());
+  assert!(s.set_screen_clamp(n, 0.0, -1.0).is_err() && s.set_screen_clamp(n, 0.0, f64::INFINITY).is_err());
 }

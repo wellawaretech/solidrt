@@ -43,7 +43,7 @@
 // (dispatch.ts) undoes it with unprojectCamera.
 import { getOwner, onBeforeRender, onCleanup, runWithOwner } from "@solidrt/core"
 import type { PointerEvent as ElementPointerEvent, WheelEvent as ElementWheelEvent } from "@solidrt/core"
-import { checkScreenSize, createBuffer, createRecordStream, destroyBuffer, screenSizeScale } from "@solidrt/core/gpu"
+import { checkScreenSize, createBuffer, createRecordStream, destroyBuffer, screenSizeScale, UNREACHED_CEILING_PX } from "@solidrt/core/gpu"
 import type { BufferId, RecordStream, ShaderParams, TextureId } from "@solidrt/core/gpu"
 import { checkTimeScale } from "@solidrt/core/internal"
 import * as spatial from "flux:spatial"
@@ -1181,10 +1181,22 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
   let gpu = material.pipeline(atlases, [POSE_ATTRIBUTES, hull ? [...SPRITE_ATTRIBUTES, ...MESH_ATTRIBUTES] : SPRITE_ATTRIBUTES], label, hull)
   // The sprites with a screen-size clamp (either bound on): while empty, a
   // pick is the raycast alone, with no exact test. How far a floored one
-  // draws beyond its box is the core's (spatial.setScreenFloor), derived
+  // draws beyond its box is the core's (spatial.setScreenClamp), derived
   // from its pose at each flush and in native motion, so a group's
   // per-axis scale counts and no JS runs per sprite.
   let clamped = new Set<SpriteState>()
+  // A material whose stage clamps by bounds of its own (Material.clampSide)
+  // reads the core's clamp side on every sprite, not only on one with a
+  // floor or a ceiling.
+  let ownClamp = material.clampSide === true
+  // The clamp the core knows: the sprite's own bounds, and under such a
+  // material a ceiling no quad reaches when the sprite has none, so the
+  // core stages the side the stage reads.
+  let clampNode = (sprite: SpriteState) => {
+    let at = sprite._slot * stride
+    let max = spriteData[at + SPRITE_MAX_PX_FIELD]!
+    spatial.setScreenClamp(sprite.node!, spriteData[at + SPRITE_MIN_PX_FIELD]!, ownClamp && max === 0 ? UNREACHED_CEILING_PX : max)
+  }
   // The pair check against the STORED bounds, before any write lands: a
   // ceiling set alone must not drop below the floor already there.
   let checkClamp = (verb: string, sprite: SpriteState, opts: SpriteOptions): void => {
@@ -1405,7 +1417,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     }
     if (changed) sprites.mark(sprite._slot, sprite._slot + 1)
     if (bounds) placeBounds(sprite)
-    if (clampMoved) spatial.setScreenFloor(sprite.node!, spriteData[at + SPRITE_MIN_PX_FIELD]!, spriteData[at + SPRITE_MAX_PX_FIELD]!)
+    if (clampMoved) clampNode(sprite)
     if (spriteData[at + SPRITE_MIN_PX_FIELD]! > 0 || spriteData[at + SPRITE_MAX_PX_FIELD]! > 0) clamped.add(sprite)
     else clamped.delete(sprite)
   }
@@ -1482,7 +1494,8 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         // larger under a floor, smaller under a ceiling. The candidates
         // are every column containing the point (the ray) plus, when a
         // floor is on, every column within the widest floor's reach of it
-        // (the core's screenReach over the floored sprites' poses now; a
+        // (the core's screenReach over the floored sprites' poses staged at
+        // the last flush, which the pick ran first; a
         // box overlap - a SURFACE contact in the core, so a box lying
         // inside a big column reports nothing, which is why the ray stays
         // in the union), each then tested exactly against its drawn box:
@@ -1703,6 +1716,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       spriteData[slot * stride + SPRITE_MIN_PX_FIELD] = 0
       spriteData[slot * stride + SPRITE_MAX_PX_FIELD] = 0
       writeSprite(sprite, fields, atlas, shape)
+      if (ownClamp) clampNode(sprite)
       // No outline until a text run sets one: a recycled slot would
       // otherwise leak the previous occupant's. The material's sprites
       // slots start over for the same reason.

@@ -83,12 +83,15 @@ export type Material = {
   normalMatrix?: boolean
   /** True when the vertex stage declares `uClampSide` (read from the
    * source, like normalMatrix): the scene then has the core write the
-   * mesh's clamp side there with its uModel while the mesh clamps (a
-   * floor or a ceiling in its uScreenPx; `spatial.clampSide`: its own
-   * smaller side times the most its frame stretches it, what a sprite's
-   * screen-size clamp measures). An unclamped sprite's entry gets no
-   * write: the unset uniform reads 0, which the clamp reads as "no
-   * clamp", and the entry uploads no extra param per draw. */
+   * mesh's clamp side there with its uModel while the mesh clamps
+   * (`spatial.clampSide`: its own smaller side times the most its frame
+   * stretches it, what a sprite's screen-size clamp measures). A mesh
+   * under such a material that is not the stock sprite() stage always
+   * clamps: its stage clamps by bounds of its own, which the scene does
+   * not know. A stock sprite clamps while its uScreenPx holds a floor or
+   * a ceiling; an unclamped one's entry gets no write and uploads no extra
+   * param per draw, and its uniform keeps whatever side its program last
+   * held, which the clamp ignores with both bounds off. */
   clampSide?: boolean
   /** The vertex attributes the linked program reads from the geometry
    * (name and format, per the engine's reflection of the compiled program,
@@ -1089,7 +1092,8 @@ export function finiteF32(v: number): boolean {
 // side, uClampSide, which the core writes with uModel for a sprite that
 // clamps (spatial.clampSide: the mesh's own smaller scale times the most
 // its parents stretch it, so a parent's squash never grows a floored
-// sprite; an unclamped sprite's uniform stays unset, 0, no clamp), and placed so
+// sprite; an unclamped sprite's side goes unwritten, and the clamp ignores
+// it with both bounds off), and placed so
 // the anchor (uAnchor, fractions of the quad from the picture's left and
 // top; the unit quad's y points up, the picture's down) sits on the
 // center, so the clamp scales about the anchor. The rotation

@@ -81,7 +81,8 @@ distance, a ceiling the label that must not balloon, equal bounds a
 constant screen size (Three's `sizeAttenuation: false`, `scale` then
 the aspect alone). The clamp side is the mesh's own smaller scale (x
 or y) times the most its parents stretch it (the core writes it into
-`uClampSide` with `uModel`; `spatial.clampSide` reads it): the floor
+`uClampSide` with `uModel` while the sprite clamps, a floor or a
+ceiling on; `spatial.clampSide` reads it): the floor
 answers the zoom, not a squash. Under uniform parents that is the
 smaller drawn side, as before; a parent that scales per axis counts as
 zoom on its larger axis, so a squash never grows a floored sprite and
@@ -91,9 +92,16 @@ a parent of scale `[4, 1, 1]`, floor 16, at 0.5 px per unit draws 16 x
 to 0 under a floor still grows the quad, as before. A custom stage that clamps
 declares `uniform float uClampSide` and passes it to
 `screenSizeScale` (which takes the side): the side the pick uses too.
+Any mesh whose material declares `uClampSide` and is not a `sprite()`
+material gets the side always (its bounds are its own, which the scene
+does not know); a `sprite()` mesh gets it only while it clamps, and
+without a floor or a ceiling pays nothing for it.
 The clamp is core's `screenSizeScale`, the
 same rule as @solidrt/2d's sprites; the per-entry `uScreenPx`, so a per-mesh
-`params` can override it. `scene.pick`/`view.pick` test the drawn
+`params` can override it: `[minPx, maxPx]`, checked as the material's
+pair is (each finite as a 32-bit float and >= 0, a ceiling not under a
+floor) by `setMeshParams`, `setMaterial` and `createSprite` before
+anything moves. `scene.pick`/`view.pick` test the drawn
 quad (Picking in interaction.md), and a floored sprite's mesh turns its frustum culling
 off (one way; `setCulling` turns it back on). `examples/sprites.tsx`.
 

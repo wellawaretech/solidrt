@@ -3,7 +3,7 @@
 // setter write paths that keep a live scene's draw entries in step. The
 // scene side is reached through the node's SceneHooks (node.ts).
 
-import { createBuffer, createRecordStream, destroyBuffer, destroyTexture, encodeRecord, layoutComponents, layoutFields, transferRecords, writeRecord as writeLayoutRecord, VERTEX_FORMATS } from "@solidrt/core/gpu"
+import { checkScreenSize, createBuffer, createRecordStream, destroyBuffer, destroyTexture, encodeRecord, layoutComponents, layoutFields, transferRecords, writeRecord as writeLayoutRecord, UNREACHED_CEILING_PX, VERTEX_FORMATS } from "@solidrt/core/gpu"
 import type { AttributeAccess, BufferId, DrawId, PackedPosition, RecordKey, RecordStream, ShaderParams, TextureBindings, TextureId, VertexAttribute, VertexBufferLayout } from "@solidrt/core/gpu"
 import { checkCubeKnobs } from "./environment.ts"
 import type { EnvironmentOptions } from "./environment.ts"
@@ -323,6 +323,7 @@ const CENTER = 0.5
  * `uScreenPx` in its params is no floor (its culling stays on).
  */
 export function createSprite(material: Material): Mesh {
+  checkSpriteMaterial("createSprite", material, null)
   if (spriteQuad === undefined) spriteQuad = plane({ label: "sprite" })
   let mesh = createMesh(spriteQuad, material)
   mesh._sprite = { anchorX: CENTER, anchorY: CENTER, minPx: 0, maxPx: 0 }
@@ -341,6 +342,29 @@ function checkSpriteAnchor(anchor: ShaderParams[string]): void {
     let shown = pair === null ? String(anchor) : `[${Array.from(pair).join(", ")}]`
     throw new Error(`setMeshParams: a sprite's uAnchor must be [x, y] of finite numbers (as 32-bit floats), got ${shown}`)
   }
+}
+
+// A sprite's uScreenPx under a material that turns its quad: [minPx,
+// maxPx], validated as sprite()'s minScreenPx/maxScreenPx are (core's
+// checkScreenSize: each finite as a 32-bit float and >= 0, a ceiling not
+// under a floor), before anything moves, so a refused pair leaves the
+// mesh, its params, its culling and the core as they were.
+function checkSpriteClamp(site: string, px: ShaderParams[string]): void {
+  let pair = Array.isArray(px) || ArrayBuffer.isView(px) ? (px as ArrayLike<number>) : null
+  if (pair === null || pair.length !== 2) {
+    let shown = pair === null ? String(px) : `[${Array.from(pair).join(", ")}]`
+    throw new Error(`${site}: a sprite's uScreenPx must be [minPx, maxPx], got ${shown}`)
+  }
+  checkScreenSize(site, pair[0]!, pair[1]!)
+}
+
+// The clamp a sprite would take from `material` and its own `params`
+// (refreshSprite's resolution), checked: a sprite under any other
+// material takes none.
+function checkSpriteMaterial(site: string, material: Material, params: ShaderParams | null): void {
+  if (material.billboard === undefined) return
+  let px = params?.uScreenPx ?? material.params.uScreenPx
+  if (px !== undefined) checkSpriteClamp(site, px)
 }
 
 // Resolve a sprite's anchor and clamp from its own params over its
@@ -383,7 +407,7 @@ let spriteRect = new Float32Array(4)
  * sprite outside a scene (its attach sets the bound).
  */
 export function boundSprite(mesh: Mesh): void {
-  clampSprite(mesh)
+  clampMesh(mesh)
   let facts = mesh._sprite
   let mode = mesh.material.billboard
   if (facts === null || mode === undefined || mesh._node === null || mesh._buffers === null) return
@@ -395,13 +419,22 @@ export function boundSprite(mesh: Mesh): void {
   mesh._scene?._schedule()
 }
 
-// Tell the core whether an attached sprite clamps (a floor or a ceiling,
-// resolved by refreshSprite): only then does it compute the sprite's
-// clamp side and write it into the entry's uClampSide, so a sprite
-// without a clamp pays nothing for one.
-function clampSprite(mesh: Mesh): void {
-  if (mesh._sprite === null || mesh._node === null) return
-  spatial.setScreenFloor(mesh._node, mesh._sprite.minPx, mesh._sprite.maxPx)
+/**
+ * Tell the core whether an attached mesh clamps: only then does it
+ * compute the mesh's clamp side and write it into the entry's uClampSide.
+ * A material whose vertex stage reads the side (`clampSide`) and is not
+ * the stock sprite() stage clamps by bounds of its own, which the core
+ * does not know: it always clamps, by a ceiling no quad reaches (core's
+ * UNREACHED_CEILING_PX). The stock sprite clamps by the floor and the
+ * ceiling refreshSprite resolved, so a sprite without either pays nothing
+ * for one. Every other mesh clamps by nothing.
+ */
+export function clampMesh(mesh: Mesh): void {
+  if (mesh._node === null) return
+  let material = mesh.material
+  if (material.clampSide === true && material.billboard === undefined) spatial.setScreenClamp(mesh._node, 0, UNREACHED_CEILING_PX)
+  else if (mesh._sprite !== null) spatial.setScreenClamp(mesh._node, mesh._sprite.minPx, mesh._sprite.maxPx)
+  else spatial.setScreenClamp(mesh._node, 0, 0)
 }
 
 // A floored sprite draws larger than its box far from the camera, so the
@@ -1454,10 +1487,11 @@ export function setDrawRange(mesh: Mesh, first: number, count?: number): void {
 /** Swap a mesh's material: its draw entry is rebuilt. */
 export function setMaterial(mesh: Mesh, material: Material): void {
   if (mesh.material === material) return
+  if (mesh._sprite !== null) checkSpriteMaterial("setMaterial", material, mesh._params)
   mesh.material = material
   refreshSprite(mesh)
   uncullFlooredSprite(mesh)
-  clampSprite(mesh)
+  clampMesh(mesh)
   rebuildEntry(mesh)
 }
 
@@ -1481,15 +1515,17 @@ function rebuildEntry(mesh: Mesh): void {
 export function setMeshParams(mesh: Mesh, params: ShaderParams): void {
   // A sprite's anchor places its quad and its index bound, as sprite()'s
   // anchorX/anchorY do: two numbers finite as 32-bit floats, checked
-  // before anything moves.
+  // before anything moves; its clamp likewise, under a material that
+  // turns its quad (another material's uScreenPx is no clamp).
   if (mesh._sprite !== null && params.uAnchor !== undefined) checkSpriteAnchor(params.uAnchor)
+  if (mesh._sprite !== null && mesh.material.billboard !== undefined && params.uScreenPx !== undefined) checkSpriteClamp("setMeshParams", params.uScreenPx)
   if (mesh._params === null) mesh._params = {}
   Object.assign(mesh._params, params)
   if (mesh._sprite !== null && (params.uScreenPx !== undefined || params.uAnchor !== undefined)) {
     refreshSprite(mesh)
     uncullFlooredSprite(mesh)
     if (params.uAnchor !== undefined) boundSprite(mesh)
-    else clampSprite(mesh)
+    else clampMesh(mesh)
   }
   mesh._scene?._setParams(mesh, params)
 }

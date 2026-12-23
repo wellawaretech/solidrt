@@ -71,7 +71,9 @@ declare module "flux:subprocess" {
      * bun or Node child started without `detached` sits in a job of
      * libuv's own, which ends it at that child's exit: it is not counted;
      * nor is the console host Windows attaches to a console child of a host
-     * without a console. `null` without the {@link CommandOptions.group}
+     * without a console (so a process the child itself started that is
+     * named conhost.exe is read as its console host and not reported,
+     * though it is ended). `null` without the {@link CommandOptions.group}
      * option.
      */
     leftover: boolean | null
@@ -96,7 +98,9 @@ declare module "flux:subprocess" {
      * process that a bun or Node child started without `detached` sits in a
      * job of libuv's own, which ends it at that child's exit: it is not
      * counted; nor is the console host Windows attaches to a console child
-     * of a host without a console. `null` without the
+     * of a host without a console (so a process the child itself started
+     * that is named conhost.exe is read as its console host and not
+     * reported, though it is ended). `null` without the
      * {@link CommandOptions.group} option, and after `kill()`: its members
      * are dying with the child then, so what was left says nothing.
      */

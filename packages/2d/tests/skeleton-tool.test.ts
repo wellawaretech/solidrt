@@ -1,7 +1,9 @@
 // sol tool 2d/skeleton (tools/skeleton.ts) as a user meets it: run under
 // bun through flux:subprocess, in both forms, over a project folder in the
 // test host's sandbox (the fixtures copied under assets/). The hand-run
-// form and the converting form write the same file; the source's map as a
+// form and the converting form write the same file; the example's
+// checked-in skeleton-rig.sol2s is what the tool bakes from its source;
+// the source's map as a
 // frame table, a TexturePacker JSON map, a Starling XML map and a
 // DragonBones texture JSON map give the same vertices; the result lists
 // the map in `inputs` and nothing in `consumed`; an export of another
@@ -87,6 +89,24 @@ test("the hand-run form and the converting form write the same file, with the ma
     expect(written).toEqual({ inputs: ["assets/rig.frames.json"], consumed: [], cache: [] })
     expect(convertResult(written)).toEqual(written)
   })
+})
+
+test("the example's checked-in skeleton is what the tool bakes from its source", async () => {
+  // The source names its map from the repository root, so the tool runs
+  // there; the bake goes to the sandbox.
+  let root = join(pkg, "..", "..")
+  let out = join(sandbox, "example-rig.sol2s")
+  try {
+    let run = await runTool(["packages/2d/examples/skeleton-rig.skeleton.json", "-o", out], root)
+    expect(run.stderr).toBe("")
+    expect(run.code).toBe(0)
+    let baked = await file(out).bytes()
+    let checkedIn = await file(join(pkg, "examples", "skeleton-rig.sol2s")).bytes()
+    expect(Array.from(baked)).toEqual(Array.from(checkedIn))
+    expect(decodeSkeleton(baked).clips.map(c => c.name).sort()).toEqual(["idle", "walk", "wave"])
+  } finally {
+    await rm(out, { force: true })
+  }
 })
 
 test("the four forms of the map give the same vertices", async () => {

@@ -139,7 +139,7 @@ pub struct DrawSink {
   /// entry switches hard at the band's midpoint.
   pub fade: bool,
   /// The entry's program takes `uClampSide`: while the node clamps (a
-  /// screen floor or ceiling, `set_screen_floor`), the flush writes its
+  /// screen floor or ceiling, `set_screen_clamp`), the flush writes its
   /// clamp side (`clamp_side`, world units) there with its `uModel`, what
   /// a billboard stage's screen-size clamp measures. A node that does not
   /// clamp gets no write: its entry keeps its last side, which a clamp
@@ -709,7 +709,9 @@ fn dominant_level(state: &LodState) -> u32 {
 /// angle)` and column 1 `sy * (-sin(angle + skew), cos(angle + skew))`,
 /// Godot's rotation, scale, skew decomposition, a collapsed axis
 /// included. `side` is the node's clamp side (`clamp_side`, in the
-/// record's frame): what a screen-size floor or ceiling measures the
+/// record's frame) while it clamps (`Spatial::set_screen_clamp`), else 0,
+/// which a clamp with both bounds off ignores: what a screen-size floor
+/// or ceiling measures the
 /// sprite by, which the pose alone cannot give (a 20 x 10 sprite under a
 /// frame of `[0.1, 1]` and a 2 x 10 one under `[1, 1]` have the same
 /// axes). A pose that covers no area (`math::plane_singular`) draws
@@ -1144,7 +1146,7 @@ struct Node {
   collide: bool,
   /// World units the frustum test widens the box by on every side.
   cull_margin: f64,
-  /// The node has a screen-size floor or ceiling (`set_screen_floor`; its
+  /// The node has a screen-size floor or ceiling (`set_screen_clamp`; its
   /// floor and staged reach are in `Spatial::screen_clamps`, off this hot
   /// struct): only then does the core compute its clamp side, for its pose
   /// record and for a draw sink that takes `uClampSide`.
@@ -1257,7 +1259,7 @@ pub struct Spatial {
   /// The buffers whose record slots stage a cull box beside the record
   /// (`set_instance_boxes`), kept apart from the group like the origins.
   instance_boxes: HashSet<u64>,
-  /// The nodes that clamp (`set_screen_floor`: a floor or a ceiling), by
+  /// The nodes that clamp (`set_screen_clamp`: a floor or a ceiling), by
   /// index: their floor and staged reach. What `screen_reach` walks (the
   /// floored ones), so its cost is their count; empty, it costs the flush
   /// nothing. A freed node leaves it.
@@ -1585,6 +1587,11 @@ impl Spatial {
     let i = self.resolve(id)?;
     if self.nodes[i as usize].leaving {
       return Ok(true);
+    }
+    // A leaving node is invisible to every query: a floored one stops
+    // counting in `screen_reach` now, not at its free.
+    if !self.screen_clamps.is_empty() {
+      self.reach_dirty = true;
     }
     let now = self.transitions.now_ms;
     let has_exit =
@@ -3644,7 +3651,7 @@ impl Spatial {
   /// bound, a billboard's posed in the world; unbounded without either or
   /// with culling off) in the
   /// buffer's record frame, grown by its cull margin, with the screen
-  /// reach its floor gives the pose (`set_screen_floor`), and the empty
+  /// reach its floor gives the pose (`set_screen_clamp`), and the empty
   /// box for a hidden, unbound or collapsed slot. The boxes publish whole with every write of the buffer: what a
   /// draw list culling the population keyed on it culls by. Declared before the
   /// first bind it holds for the group that bind creates; a retarget
@@ -3688,37 +3695,41 @@ impl Spatial {
     self.instance_boxes.remove(&buffer);
   }
 
-  /// The node's screen-size clamp, view pixels (0 = off): `px` its floor,
-  /// `ceiling` its ceiling. A vertex stage scales the node's drawn quad
-  /// about its pose position until its clamp side (`clamp_side`) covers at
-  /// least the floor and at most the ceiling. The core computes the clamp
-  /// side only for a node with either (its pose record and a draw sink
-  /// taking `uClampSide`; another node's record stages a side of 0, which
-  /// the clamp reads as "no clamp" before any division). From the floor it
-  /// derives, per staged pose, how far the drawing reaches
+  /// The node's screen-size clamp, view pixels: `min_px` its floor and
+  /// `max_px` its ceiling, 0 for a bound that is off; both 0 clears it,
+  /// and the node no longer clamps. A vertex stage scales the node's drawn
+  /// quad about its pose position until its clamp side (`clamp_side`)
+  /// covers at least the floor and at most the ceiling. The core computes
+  /// the clamp side only for a node that clamps (its pose record and a
+  /// draw sink taking `uClampSide`); another node's record stages a side
+  /// of 0, and its sink gets no side write, which a clamp with both bounds
+  /// off ignores. A stage that clamps by bounds of its own, which the core
+  /// does not know (a material uniform), passes a ceiling it never reaches
+  /// (the largest finite value), so the side is computed for it. From the floor
+  /// the core derives, per staged pose, how far the drawing reaches
   /// (`floor_reach`): the screen reach its record slot's cull box carries
   /// (`set_instance_boxes`, which a cell selection grows by it at each
   /// view's pixel scale), and what `screen_reach` answers. A ceiling only
   /// shrinks the quad, so it reaches nothing. Restages a shown slot at
   /// once.
-  pub fn set_screen_floor(&mut self, id: NodeId, px: f64, ceiling: f64) -> Result<(), String> {
-    if !(px.is_finite() && px >= 0.0) {
-      return Err(format!("a screen floor must be a finite non-negative number of pixels, got {px}"));
+  pub fn set_screen_clamp(&mut self, id: NodeId, min_px: f64, max_px: f64) -> Result<(), String> {
+    if !(min_px.is_finite() && min_px >= 0.0) {
+      return Err(format!("a screen floor must be a finite non-negative number of pixels, got {min_px}"));
     }
-    if !(ceiling.is_finite() && ceiling >= 0.0) {
-      return Err(format!("a screen ceiling must be a finite non-negative number of pixels, got {ceiling}"));
+    if !(max_px.is_finite() && max_px >= 0.0) {
+      return Err(format!("a screen ceiling must be a finite non-negative number of pixels, got {max_px}"));
     }
     let i = self.resolve(id)?;
-    let clamps = px > 0.0 || ceiling > 0.0;
+    let clamps = min_px > 0.0 || max_px > 0.0;
     let floor = self.screen_clamps.get(&i).map_or(0.0, |c| c.floor);
     let n = &mut self.nodes[i as usize];
-    if floor == px && n.clamps == clamps {
+    if floor == min_px && n.clamps == clamps {
       return Ok(());
     }
     let flipped = n.clamps != clamps;
     n.clamps = clamps;
     if clamps {
-      self.screen_clamps.entry(i).or_default().floor = px;
+      self.screen_clamps.entry(i).or_default().floor = min_px;
     } else {
       self.screen_clamps.remove(&i);
     }
@@ -3743,7 +3754,7 @@ impl Spatial {
     Ok(())
   }
 
-  /// The largest screen reach (`set_screen_floor`) over the nodes under
+  /// The largest screen reach (`set_screen_clamp`) over the nodes under
   /// `root` (itself included) that hold a floor and are shown, view
   /// pixels: each node's reach as its pose record staged it at the last
   /// flush (the pose the queries index; in its record's frame, as its cell
@@ -4882,7 +4893,7 @@ impl Spatial {
   /// order, and `set_sink_order` changes them all.
   pub fn bind_sink(&mut self, id: NodeId, sink: DrawSink) -> Result<(), String> {
     // The side is written with the matrix: an entry the core writes no
-    // matrix to would never get the side (its uniform unset, 0: no clamp).
+    // matrix to would never get the side.
     if sink.side && !sink.params {
       return Err("a sink that takes uClampSide (side) needs uModel (params)".to_string());
     }

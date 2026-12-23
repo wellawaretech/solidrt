@@ -5,17 +5,29 @@
   "bones": [
     {"name": "root"},
     {"name": "hip", "parent": "root", "y": -14},
+    {"name": "backLeg", "parent": "hip", "x": -2},
+    {"name": "frontLeg", "parent": "hip", "x": 2},
     {"name": "shoulder", "parent": "hip", "x": 5, "y": -12},
     {"name": "elbow", "parent": "shoulder", "y": 7}
   ],
   "slots": [
-    {"name": "leg", "bone": "hip", "parts": {"leg": {"frame": "leg", "y": 7}}},
+    {"name": "backLeg", "bone": "backLeg", "parts": {"leg": {"frame": "leg", "y": 7}}},
+    {"name": "frontLeg", "bone": "frontLeg", "parts": {"leg": {"frame": "leg", "y": 7}}},
     {"name": "torso", "bone": "hip", "parts": {"torso": {"frame": "torso", "y": -8}}},
     {"name": "arm", "bone": "shoulder", "parts": {"arm": {"frame": "limb", "bend": {"from": "shoulder", "to": "elbow", "segments": 6, "blend": 0.5}}}},
     {"name": "head", "bone": "hip", "parts": {"head": {"frame": "head", "y": -21}}},
     {"name": "hand", "bone": "elbow", "attachment": "open", "parts": {"open": {"frame": "hand", "y": 10}, "fist": {"frame": "hand", "y": 9, "scale": 0.7}}}
   ],
   "clips": {
+    "walk": {
+      "bones": {
+        "frontLeg": {"rotation": [[0, -0.4], [0.375, 0.4], [0.75, -0.4]]},
+        "backLeg": {"rotation": [[0, 0.4], [0.375, -0.4], [0.75, 0.4]]},
+        "hip": {"y": [[0, -12.6, [0.4, 0, 0.6, 1]], [0.1875, -14.2, [0.4, 0, 0.6, 1]], [0.375, -12.6, [0.4, 0, 0.6, 1]], [0.5625, -14.2, [0.4, 0, 0.6, 1]], [0.75, -12.6]]},
+        "shoulder": {"rotation": [[0, 0.5, [0.4, 0, 0.6, 1]], [0.375, -0.5, [0.4, 0, 0.6, 1]], [0.75, 0.5]]},
+        "elbow": {"rotation": [[0, -0.1, [0.4, 0, 0.6, 1]], [0.375, -0.7, [0.4, 0, 0.6, 1]], [0.75, -0.1]]}
+      }
+    },
     "idle": {
       "bones": {"hip": {"y": [[0, -14, [0.4, 0, 0.6, 1]], [0.5, -13, [0.4, 0, 0.6, 1]], [1, -14]]}}
     },

@@ -28,6 +28,12 @@ import type { Geometry, MorphTargets, VertexLayout } from "./geometry.ts"
 
 /** "SOLM" read as a little-endian u32. */
 const MAGIC = 0x4d4c4f53
+
+/** The largest `.sol3m` file loadModel reads by default (its `maxBytes`):
+ * a file is outside input. The 3d/model tool's bound on one source file:
+ * a .sol3m holds what its .glb held, and a model with a hundred 4K images
+ * is a few hundred MiB. */
+export const MAX_MODEL_FILE_BYTES = 1024 * 1024 * 1024
 /** What a read of bytes that are not a .sol3m says to do: the runtime
  * holds no parser for a source model. */
 const SOURCE_MODEL_HINT = "A source model (.glb, .gltf) is converted before it reaches the runtime: name it under assets/, or run sol tool 3d/model"

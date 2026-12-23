@@ -18,9 +18,9 @@
 // by its node. The spherical-harmonic bands a bake carries (`--sh`) ride
 // a third data texture, evaluated per corner from the view direction.
 
-import { file } from "flux:fs"
 import { createMutableTexture, glsl, limits, uploadTexture } from "@solidrt/core/gpu"
 import type { TextureBindings, TextureId, VertexAttribute } from "@solidrt/core/gpu"
+import { readBoundedFile } from "@solidrt/core/internal"
 import { mergeGeometries, plane } from "./geometry.ts"
 import type { Geometry } from "./geometry.ts"
 import { shaderMaterialClass } from "./material.ts"
@@ -29,6 +29,7 @@ import { createRecordMesh } from "./mesh.ts"
 import type { RecordMesh } from "./mesh.ts"
 import {
   decodeSplat,
+  MAX_SPLAT_FILE_BYTES,
   splatChunkBounds,
   SPLAT_ATTRIBUTES,
   SPLAT_CHUNK_BYTES,
@@ -625,10 +626,18 @@ export function createSplatMesh(data: SplatData, opts?: SplatMeshOptions): Splat
   return mesh
 }
 
+/** loadSplat's options. */
+export type LoadSplatOptions = {
+  /** The largest file read, bytes: a file is outside input, refused
+   * before it is read. Default MAX_SPLAT_FILE_BYTES. */
+  maxBytes?: number
+}
+
 /** Read a baked .sol3s splat cloud (`sol tool 3d/splat`): no parsing, the
  * records, the colors, the chunk table, the runs, the ramp and the SH
  * block view the file's bytes and upload or hand off as-is at
- * createSplatMesh. */
-export async function loadSplat(path: string): Promise<SplatData> {
-  return decodeSplat(await file(path).bytes())
+ * createSplatMesh. Refuses a file larger than `maxBytes` before it is
+ * read. */
+export async function loadSplat(path: string, opts: LoadSplatOptions = {}): Promise<SplatData> {
+  return decodeSplat(await readBoundedFile("loadSplat", path, opts.maxBytes ?? MAX_SPLAT_FILE_BYTES))
 }

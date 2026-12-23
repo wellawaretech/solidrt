@@ -233,7 +233,7 @@ The plan goes ahead with each recommendation.
    (`layer.ts`, `writeSprite`). Under a group with `scale: [4, 1]` the
    world aspect is four times the local one, so a floored sprite is
    culled early and its pick radius is short. Recommendation: rename it
-   to `spatial.setScreenFloor(node, px)` (the floor itself; the core
+   to `spatial.setScreenClamp(node, minPx, maxPx)` (the floor itself; the core
    derives the reach per staged pose), add
    `spatial.screenReach(root): number` for the pick radius, and remove
    `floorReach` from `@solidrt/2d` (no user is left). These are new and
@@ -308,8 +308,10 @@ design the shear part still follows.)
 
 ### Screen floor (`alloy`, placement question 3)
 
-- `Spatial::set_cull_px` becomes `Spatial::set_screen_floor(id, px)`:
-  the floor of the node's screen-size clamp, view pixels, 0 = off.
+- `Spatial::set_cull_px` becomes `Spatial::set_screen_clamp(id, min_px, max_px)`:
+  the floor and the ceiling of the node's screen-size clamp, view pixels,
+  0 = off (the ceiling and the name as built: the wave file's decision 21
+  and its consolidation).
 - `stage_pose` computes the staged box's `px` from the floor and the
   pose: the furthest plane corner of the node's posed bound
   (`n.bound.posed(m)`: the box and the frame that carries it; for a
@@ -324,7 +326,7 @@ design the shear part still follows.)
   shown nodes under `root` that hold a floor, from their world matrices
   now. The core keeps the set of nodes with a floor, so the cost is the
   size of that set, with no JS per node.
-- `flux:spatial`: `setCullPx` becomes `setScreenFloor(node, px)`; new
+- `flux:spatial`: `setCullPx` becomes `setScreenClamp(node, minPx, maxPx)`; new
   `screenReach(root: NodeId): number`. Thin marshalling in
   `flux/src/alloy_plugins/spatial.rs`.
 
@@ -375,7 +377,7 @@ rule).
   zoom, min, max)` and `pointInPlacedBox(x, y, WORLD, left, top, scale)`,
   as today. The candidate radius is `spatial.screenReach(root) / zoom`.
   `reach`, `reachDirty`, `reachOf` and the `floorReach` calls leave
-  `layer.ts`; `writeSprite` calls `spatial.setScreenFloor(node, min)`
+  `layer.ts`; `writeSprite` calls `spatial.setScreenClamp(node, min, max)`
   when the layer culls or the floor changed. `floorReach` leaves
   `pick.ts` and `index.ts`.
 - A group with a scale of 0 on an axis: its sprites' pose records are
@@ -412,7 +414,7 @@ Agreed in the wave's plan review (2026-12-23).
   lane, before this item, one commit. It makes the node's bound one type
   (`Bound`, `posed`) and every reader in `alloy/src/spatial/mod.rs` goes
   through it; this item's reach in `stage_pose` reads `posed` (design
-  above), and its `set_screen_floor` replaces `set_cull_px` beside that
+  above), and its `set_screen_clamp` replaces `set_cull_px` beside that
   item's `set_billboard_bounds` in the same plugin file and `.d.ts`. It
   also fixes the singular-matrix fault of the queries with one rule;
   this item adds the 2d test of a zero-scale group.
@@ -548,8 +550,8 @@ report.
    attribute no program reads is skipped).
 2. 2d GLSL: `spritePoseSource`, `spriteAxes` in `SPRITE_VERTEX_BODY`,
    the hull grip, the program key in `material.ts`. Materials tests.
-3. alloy and flux: `set_screen_floor`, the reach at staging over the
-   posed bound, `screen_reach`; `setScreenFloor` and `screenReach` with
+3. alloy and flux: `set_screen_clamp`, the reach at staging over the
+   posed bound, `screen_reach`; `setScreenClamp` and `screenReach` with
    types. Rust tests.
 4. 2d pick: `screenReach` for the radius, `floorReach`, `reachOf` and
    the reach cache removed; the new `pointInPlacedBox` cases.
