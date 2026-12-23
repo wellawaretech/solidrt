@@ -416,7 +416,7 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
     let modules = program.modules;
     // The guard moves into the thread: a thread that cannot start drops it
     // with its fires requeued.
-    flux::engine_thread("sol-bg", crate::JS_STACK_SIZE).spawn(move || {
+    flux::engine_thread("sol-bg", crate::JS_STACK_SIZE, move || {
       let run = run.take();
       let outcome = run_engine(&run, store, &|builder| modules.install(builder), stop);
       done.store(true, Ordering::Release);

@@ -264,6 +264,27 @@ its workaround; a check that finds none says why here.
   targets the same way (`alloy/src/gl/draw.rs`). A pooled layer showing
   its last frame's picture is the symptom to look for on the tablet and
   the TV.
+- **A window background drawn as a color clear, on PowerVR, Adreno 3xx and
+  ANGLE over D3D11.** An opaque rect that covers the whole target as a
+  frame's first draw becomes the frame's clear color
+  (`anvil/src/renderer/walk.rs`, `clear_color`), so a window background
+  is now often a `glClear` of color, scissored to the target, where an
+  opaque quad drew it before. Chromium calls `glClear` unreliable on
+  PowerVR with GLES 3.0 (chromium 95, `gl_clear_broken`), and Skia draws
+  its color clears as quads on PowerVR Rogue and Adreno 3xx and on ANGLE
+  over D3D11 (skia `fPerformColorClearsAsDraws`; crbug 755871 there:
+  partial clears clear too much and full clears are skipped). ANGLE over
+  D3D11 is our Windows path. A black or stale background (the last
+  frame's, or another app's pixels) is the symptom to look for. Checked
+  on Windows (GTX 1650, ANGLE 2.1.1 over D3D11, driver 30.0.15.1252,
+  2026-12-23): the fold's GL pixel test passes, and a window's own
+  framebuffer, read through the window tap, holds the background color on
+  folded frames, a frame of the background alone among them; the glass
+  was not read (a locked desktop). PowerVR and Adreno 3xx are unchecked:
+  no such device is at hand. The clear dedup entry above (angle
+  doubleClearForRobustInit) is not triggered by the fold: the caller's
+  transparent clear and the folded color clear are two distinct values
+  in a row.
 - **A texture moved between sample counts, on Mali-G.** Attaching a texture
   to a framebuffer with a sample count other than its last corrupts it
   unless texture 0 is bound between (skia

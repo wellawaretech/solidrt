@@ -42,6 +42,12 @@ runtime uses them again until something in the subtree changes. With
 heavy content that does not change, next to content that changes in each
 frame.
 
+The GPU has a maximum texture size (`limits.maxTextureSize`). A snapshot
+that is larger than this limit keeps no pixels. The view then paints as if
+it has no boundary. The runtime does not crop the content to the box. The
+runtime does not apply the `shader` prop. `freeze` keeps no picture. The
+render tree shows `snapshotInline: true` for the view.
+
 ## Let the GPU draw
 
 For a continuous effect, for example snow or an animated background, use a

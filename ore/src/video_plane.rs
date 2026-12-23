@@ -100,8 +100,9 @@ const FIT_COVER: i32 = 1;
 /// A live video plane. Dropping it removes the view from the activity;
 /// drop the decoder rendering into it first, so the codec has released
 /// the surface by then. Usable from any thread, creation and drop included
-/// (both go through `SDL_GetAndroidJNIEnv`, which attaches the calling
-/// thread, and Java's `destroyVideoPlane` posts to its UI thread), so a
+/// (both go through `android::with_activity`, then `with_context`, which
+/// attaches the calling thread under its name once a context is published,
+/// and Java's `destroyVideoPlane` posts to its UI thread), so a
 /// decoder's worker may own it and drop it after its codec.
 #[cfg(target_os = "android")]
 pub struct VideoPlane {
@@ -116,9 +117,9 @@ pub struct VideoPlane {
 #[cfg(target_os = "android")]
 impl VideoPlane {
   /// Create the plane sized for a `video_width` x `video_height` picture.
-  /// Blocks (on any thread; SDL attaches it to the JVM) until the surface
-  /// exists, at most a couple of seconds. Errs when a plane already exists
-  /// or the surface does not come up.
+  /// Blocks (on any thread; `android::with_activity` attaches it to the
+  /// JavaVM) until the surface exists, at most a couple of seconds. Errs
+  /// when a plane already exists or the surface does not come up.
   pub fn create(video_width: u32, video_height: u32, fit: PlaneFit) -> Result<VideoPlane, String> {
     let fit_code = match fit {
       PlaneFit::Contain => FIT_CONTAIN,

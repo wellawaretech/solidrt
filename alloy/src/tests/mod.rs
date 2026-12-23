@@ -1,5 +1,6 @@
 mod boundary;
 mod boundary_freeze;
+mod boundary_limit;
 mod boundary_move;
 mod boundary_switch;
 mod box_dash;
@@ -46,6 +47,7 @@ mod repaint;
 mod resample;
 mod router;
 mod shader;
+mod snapshot_inventory;
 mod spatial;
 mod spatial_collide;
 mod spatial_emitters;

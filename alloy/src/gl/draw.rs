@@ -288,6 +288,115 @@ fn draw_offscreen(
   }
 }
 
+/// The GL tests' seam onto a target smaller than its framebuffer
+/// (`Context::test_draw_in_storage`): draw `dl` with a target of `target`
+/// pixels into fresh storage of `storage` pixels (4x multisampled when
+/// `aa`, clamped to the driver's ceiling), first cleared whole to `base` as
+/// a caller clears, and read the whole storage back, rows bottom-up. The
+/// target sits at the storage's bottom-left, where the renderer puts it in
+/// any framebuffer: a window surface larger than the size it was given is
+/// the case this stands for. A multisampled storage is resolved whole
+/// first. Every GL object it makes is deleted again, and the framebuffer
+/// and renderbuffer bindings are restored. Not API.
+pub(crate) fn draw_in_storage(
+  gl: &glow::Context,
+  renderer: &mut Renderer,
+  dl: &DisplayList,
+  target: ISize,
+  storage: (i32, i32),
+  base: [f32; 4],
+  aa: bool,
+) -> Result<(Vec<u8>, DrawReport), String> {
+  let (width, height) = storage;
+  if (width as i64) < target.width || (height as i64) < target.height {
+    return Err(format!("storage {width}x{height} is smaller than the target {}x{}", target.width, target.height));
+  }
+  unsafe {
+    let samples = if aa { MSAA_SAMPLES.min(gl.get_parameter_i32(glow::MAX_SAMPLES)) } else { 1 };
+    let prev_fbo = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING);
+    let prev_rbo = gl.get_parameter_i32(glow::RENDERBUFFER_BINDING);
+    let mut renderbuffers = Vec::new();
+    let mut framebuffers = Vec::new();
+    // A renderbuffer of the storage's size at `samples`, kept for the
+    // deletion below.
+    let mut storage_of = |format: u32, samples: i32| -> Result<glow::NativeRenderbuffer, String> {
+      let rbo = gl.create_renderbuffer().map_err(|e| format!("glGenRenderbuffers failed: {e}"))?;
+      renderbuffers.push(rbo);
+      gl.bind_renderbuffer(glow::RENDERBUFFER, Some(rbo));
+      if samples >= 2 {
+        gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, width, height);
+      } else {
+        gl.renderbuffer_storage(glow::RENDERBUFFER, format, width, height);
+      }
+      Ok(rbo)
+    };
+    let result = (|| {
+      let color = storage_of(glow::RGBA8, samples)?;
+      let depth_stencil = storage_of(glow::DEPTH24_STENCIL8, samples)?;
+      let resolved = if samples >= 2 { Some(storage_of(glow::RGBA8, 1)?) } else { None };
+      let fbo = gl.create_framebuffer().map_err(|e| format!("glGenFramebuffers failed: {e}"))?;
+      framebuffers.push(fbo);
+      gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+      gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::RENDERBUFFER, Some(color));
+      gl.framebuffer_renderbuffer(
+        glow::FRAMEBUFFER,
+        glow::DEPTH_STENCIL_ATTACHMENT,
+        glow::RENDERBUFFER,
+        Some(depth_stencil),
+      );
+      let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+      if status != glow::FRAMEBUFFER_COMPLETE {
+        return Err(format!("test storage framebuffer incomplete: {status:#x}"));
+      }
+      gl.disable(glow::SCISSOR_TEST);
+      gl.clear_color(base[0], base[1], base[2], base[3]);
+      gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
+      let report = renderer
+        .draw(Target { framebuffer: Some(fbo), size: target }, dl)
+        .map_err(|e| format!("test storage draw failed: {e}"))?;
+      gl.disable(glow::SCISSOR_TEST);
+      let read = match resolved {
+        Some(resolved) => {
+          let resolve_fbo = gl.create_framebuffer().map_err(|e| format!("glGenFramebuffers failed: {e}"))?;
+          framebuffers.push(resolve_fbo);
+          gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(resolve_fbo));
+          gl.framebuffer_renderbuffer(
+            glow::DRAW_FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::RENDERBUFFER,
+            Some(resolved),
+          );
+          gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
+          gl.blit_framebuffer(0, 0, width, height, 0, 0, width, height, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+          resolve_fbo
+        }
+        None => fbo,
+      };
+      gl.bind_framebuffer(glow::FRAMEBUFFER, Some(read));
+      let mut pixels = vec![0u8; width as usize * height as usize * 4];
+      gl.read_pixels(
+        0,
+        0,
+        width,
+        height,
+        glow::RGBA,
+        glow::UNSIGNED_BYTE,
+        glow::PixelPackData::Slice(Some(&mut pixels)),
+      );
+      Ok((pixels, report))
+    })();
+    gl.bind_framebuffer(glow::FRAMEBUFFER, prev_framebuffer(prev_fbo));
+    gl.bind_renderbuffer(glow::RENDERBUFFER, prev_renderbuffer(prev_rbo));
+    for fbo in framebuffers {
+      gl.delete_framebuffer(fbo);
+    }
+    for rbo in renderbuffers {
+      gl.delete_renderbuffer(rbo);
+    }
+    result
+  }
+}
+
 /// Draw a frame's display list to the window along `route`: straight into
 /// FBO 0 on the multisampled fast path, otherwise through the retained rig
 /// at the window's physical size, resolved 1:1 into FBO 0. The display

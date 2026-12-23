@@ -42,15 +42,29 @@ pub const fn native_stack_size(js_limit: usize) -> usize {
   js_limit + NATIVE_STACK_HEADROOM
 }
 
-/// A builder for a thread that runs an engine with the JS call-stack limit
-/// `js_limit`, its native stack sized to hold it. The one place flux and its
-/// embedders size a thread they spawn for an engine: a thread spawned any
+/// Spawn the thread `name` that runs `f`, an engine with the JS call-stack
+/// limit `js_limit`, its native stack sized to hold it. The one place flux
+/// and its embedders spawn a thread for an engine: a thread spawned any
 /// other way, with a JS limit above its native stack, overflows that stack
 /// on deep recursion and aborts the process instead of throwing a catchable
-/// `RangeError`. The window's UI thread is alloy's, not spawned here, and
-/// lattice derives its JS limit from that thread's reservation.
-pub fn engine_thread(name: impl Into<String>, js_limit: usize) -> std::thread::Builder {
-  std::thread::Builder::new().name(name.into()).stack_size(native_stack_size(js_limit))
+/// `RangeError`. The thread keeps its name for its life
+/// (`ore::threads::keep_name`, its first statement, before `f` can reach a
+/// facility or library that attaches it to the JavaVM). The window's UI
+/// thread is alloy's, not spawned here, and lattice derives its JS limit
+/// from that thread's reservation. Errs as `std::thread::Builder::spawn`.
+pub fn engine_thread<F, T>(
+  name: impl Into<String>,
+  js_limit: usize,
+  f: F,
+) -> std::io::Result<std::thread::JoinHandle<T>>
+where
+  F: FnOnce() -> T + Send + 'static,
+  T: Send + 'static,
+{
+  std::thread::Builder::new().name(name.into()).stack_size(native_stack_size(js_limit)).spawn(move || {
+    ore::threads::keep_name();
+    f()
+  })
 }
 
 /// The module name an entry is evaluated under (`eval_source`, and the

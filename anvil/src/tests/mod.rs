@@ -1,5 +1,6 @@
 mod anvil;
 mod blend;
+mod clear_fold;
 mod clip;
 mod effects;
 mod gradient;
@@ -9,6 +10,7 @@ mod paint_source;
 mod prescale;
 mod ramps;
 mod renderer;
+mod retained_walk;
 mod ring;
 mod schedule;
 mod shadow;

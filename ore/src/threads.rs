@@ -1,10 +1,70 @@
 //! Thread placement: the priority tier and the cores the OS gives the
-//! calling thread. ore names what the OS gives, not who asks: a thread that
-//! owns a present deadline raises itself to `Tier::Deadline`, a
-//! frame-building thread to `Tier::Interactive`, and a worker whose bursts
-//! are lag the user sees (a sort worker) takes `place_burst_worker`. Every
-//! call acts on the calling thread only and is best-effort: what the OS
-//! refuses is logged at debug and the thread runs as it was.
+//! calling thread, and the name the platform sees it under. ore names what
+//! the OS gives, not who asks: a thread that owns a present deadline raises
+//! itself to `Tier::Deadline`, a frame-building thread to
+//! `Tier::Interactive`, a worker whose bursts are lag the user sees (a sort
+//! worker) takes `place_burst_worker`, and a long-lived thread that per-thread
+//! reads look for by name calls `keep_name`. Every call acts on the calling
+//! thread only and is best-effort: what the OS refuses is logged at debug
+//! and the thread runs as it was.
+
+/// Keep the calling thread's name for the rest of its life, where the
+/// platform would rename it. On Android a thread's first attach to the
+/// JavaVM names it: ART renames the native thread after the attach's
+/// arguments, so an attach without a name (SDL's, the first time one of
+/// its JNI-backed calls runs on the thread, or a library's on the jni
+/// crate's defaults) turns a named thread into `Thread-N` in `top -H`,
+/// simpleperf and `/proc/<pid>/task/*/comm`. This attaches the thread under
+/// its own name for the rest of its life, so every later attach finds it
+/// attached and renames nothing; it is detached when it ends.
+///
+/// A long-lived thread the engine names calls it once, before anything on
+/// the thread can reach the JavaVM (SDL included), which in practice means
+/// at the thread's start: an attach that comes before it has named the
+/// thread already. A thread that does not
+/// call it keeps its name only if ore's own attach (a facility call on it)
+/// is its first.
+///
+/// It does nothing when no JavaVM is published (none yet, or the publish
+/// failed: `android::init_context` in `Platform::init` on the activity
+/// path, `android::publish_raw` at the windowless entry), when the thread
+/// is attached already, or when the thread has no name; such a thread is
+/// named by its first attach, whoever makes it. A refused attach is logged
+/// at debug, and the thread runs on. A no-op on every other platform, where
+/// nothing renames a thread.
+pub fn keep_name() {
+  #[cfg(target_os = "android")]
+  crate::android::keep_thread_name();
+}
+
+/// The prefix of a kernel thread name (the bytes `PR_GET_NAME` answers,
+/// its NUL cut off) that an attach to the JavaVM passes as the thread's
+/// name. It ends at the first invalid UTF-8 byte and before the first
+/// character above U+FFFF, whichever comes first, so its bytes are the same
+/// in UTF-8 and in the modified UTF-8 the attach is encoded in (the jni
+/// crate's `JNIString`): modified UTF-8 writes a character above U+FFFF as
+/// a surrogate pair of six bytes where UTF-8 has four, and U+0000 as two
+/// bytes where UTF-8 has one, and a name read through a C string holds no
+/// U+0000. The name therefore never grows at the attach, and ART's own cut
+/// at 15 bytes cannot land inside a surrogate pair; a lossy conversion
+/// would instead add a three-byte replacement character. The kernel's own
+/// cut at 15 bytes can land inside a multi-byte character, and the prefix
+/// drops that partial character. None when the prefix is empty: an empty
+/// name, or one that starts with an invalid byte or a character above
+/// U+FFFF.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn kernel_name_prefix(bytes: &[u8]) -> Option<&str> {
+  let name = match std::str::from_utf8(bytes) {
+    Ok(name) => name,
+    // The bytes before `valid_up_to` are valid UTF-8 by its contract, so
+    // the fallback is never taken.
+    Err(e) => std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default(),
+  };
+  // A character that UTF-16 writes as a surrogate pair is one that
+  // modified UTF-8 writes as two three-byte surrogates.
+  let name = name.find(|c: char| c.len_utf16() > 1).map_or(name, |end| &name[..end]);
+  (!name.is_empty()).then_some(name)
+}
 
 /// The priority tiers a thread can raise itself to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

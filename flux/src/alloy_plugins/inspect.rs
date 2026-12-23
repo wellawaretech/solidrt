@@ -359,14 +359,17 @@ pub fn gpu_record(
   let Some(atx) = super::alloy_context(ctx) else {
     return Err("no alloy context".to_string());
   };
-  let res = atx.gpu_resources();
+  let mut res = atx.gpu_resources();
+  // The snapshot boundaries' textures are the tree's, on this thread.
+  if let Some(snapshots) = super::tree::snapshot_textures(ctx) {
+    res.add_snapshot_textures(&snapshots);
+  }
 
   let textures: Vec<serde_json::Value> = res
     .textures
     .iter()
     .map(|t| {
       let mut obj = serde_json::json!({
-        "id": t.id,
         "width": t.width,
         "height": t.height,
         "depth": t.depth,
@@ -376,6 +379,15 @@ pub fn gpu_record(
         "sampler": sampler_json(&t.sampler),
         "byteLength": t.byte_length,
       });
+      let map = obj.as_object_mut().expect("texture json is an object");
+      // A snapshot boundary's texture no id names has none (`node` says
+      // whose it is).
+      if let Some(id) = t.id {
+        map.insert("id".into(), id.into());
+      }
+      if let Some(node) = t.node {
+        map.insert("node".into(), node.into());
+      }
       insert_label(&mut obj, &t.label);
       obj
     })

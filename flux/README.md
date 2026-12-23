@@ -23,7 +23,7 @@ FluxEngine::builder()
     .build()
 ```
 
-The thread that runs an engine must come from `flux::engine_thread(name, limit)` (or reserve `flux::native_stack_size(limit)`), else deep recursion aborts the process.
+The thread that runs an engine must come from `flux::engine_thread(name, limit, f)` (or reserve `flux::native_stack_size(limit)`), else deep recursion aborts the process. `engine_thread` also keeps the thread's name on Android (`ore::threads::keep_name`); a thread spawned another way calls that itself, first.
 
 ### Evaluation
 

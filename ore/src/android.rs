@@ -200,11 +200,18 @@ impl std::fmt::Display for ActivityError {
 }
 
 /// Run `f` with a JNI env on this thread, the application context and the
-/// helper class `SolidRTContext`. Any thread. A JNI failure or a Java
-/// exception comes back as the error, prefixed with `what`; so does a
-/// process with nothing published. Local references `f` makes are freed
-/// when it returns (the call runs in a JNI frame of its own: the attach
-/// pushes one), so it hands back plain values or global references only.
+/// helper class `SolidRTContext`. Any thread; one not attached to the VM
+/// yet is attached for its lifetime under its own name (`attach_named`),
+/// which is what names a thread that did not keep its name at its start
+/// (`threads::keep_name`) when this call is its first attach. That holds
+/// once a context is published: a first call in a process with nothing
+/// published yet publishes on the activity path (`init_context`), where
+/// SDL's `SDL_GetAndroidJNIEnv` attaches the calling thread first, without
+/// a name. A JNI failure or a Java exception comes back as the error,
+/// prefixed with `what`; so does a process with nothing published. Local
+/// references `f` makes are freed when it returns (the call runs in a JNI
+/// frame of its own), so it hands back plain values or global references
+/// only.
 pub(crate) fn with_context<T>(
   what: &str,
   f: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, jni::errors::Error>,
@@ -216,10 +223,7 @@ pub(crate) fn with_context<T>(
     return Err(format!("no Android context for the {what}"));
   };
   let context = ndk_context::android_context();
-  // SAFETY: ndk-context holds the process's JavaVM, valid for the life of
-  // the process once published.
-  let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
-  vm.attach_current_thread(|env| {
+  attach_named(&published_vm(context), Some(jni::DEFAULT_LOCAL_FRAME_CAPACITY), |env| {
     // SAFETY: the context is a global reference kept for the process; this
     // wrapper does not own it and never deletes it.
     let application = unsafe { JObject::from_raw(env, context.context().cast()) };
@@ -229,6 +233,117 @@ pub(crate) fn with_context<T>(
     f(env, &application, &helpers)
   })
   .map_err(|e: jni::errors::Error| format!("{what} JNI call failed: {e}"))
+}
+
+/// The Android half of `threads::keep_name`: attach the calling thread to
+/// the published JavaVM for its life under its own name (`os_thread_name`).
+/// With no JavaVM published (none yet, or the publish failed) it does
+/// nothing, and does not publish: on the activity path a publish asks SDL
+/// for this thread's env, and SDL attaches the thread without a name to
+/// answer. A thread attached already keeps the name its first attach gave
+/// it. A thread with no name at all is left as it is, not attached: an
+/// attach without a name is what ART renames a thread for. Each such
+/// thread is named by its first attach, whoever makes it; when that is
+/// ore's (a facility call on it), the attach passes the name the thread
+/// has by then. A refused attach is logged at debug; the thread runs on
+/// either way.
+pub(crate) fn keep_thread_name() {
+  let Some(Some(_)) = PUBLISHED.get() else {
+    log::debug!("[ore] no JavaVM published: this thread takes the name of its first attach");
+    return;
+  };
+  let vm = published_vm(ndk_context::android_context());
+  if let Ok(true) = vm.is_thread_attached() {
+    return;
+  }
+  let Some(name) = os_thread_name() else {
+    log::debug!("[ore] the thread has no name to keep: it takes the name of its first attach");
+    return;
+  };
+  let attached = attach_as(&vm, Some(&name), None, |_| Ok::<(), jni::errors::Error>(()));
+  if let Err(e) = attached {
+    log::debug!("[ore] the thread could not attach to the JavaVM under its name: {e}");
+  }
+}
+
+/// The JavaVM ndk-context holds, from its published context.
+fn published_vm(context: ndk_context::AndroidContext) -> jni::JavaVM {
+  // SAFETY: ndk-context holds the process's JavaVM, valid for the life of
+  // the process once published.
+  unsafe { jni::JavaVM::from_raw(context.vm().cast()) }
+}
+
+/// Attach the calling thread to `vm` and run `f` with its env, in a JNI
+/// frame of `frame` local references when one is given. A thread not
+/// attached yet is attached for the rest of its life (jni's permanent
+/// attach, which detaches it when the thread ends) under its own name
+/// (`os_thread_name`); a thread already attached keeps the name its first
+/// attach gave it. Every attach ore asks the VM for goes through
+/// `attach_as`, by way of this or of `keep_thread_name`; the activity
+/// path's publish takes the env SDL hands out instead.
+fn attach_named<T>(
+  vm: &jni::JavaVM,
+  frame: Option<usize>,
+  f: impl FnOnce(&mut jni::Env<'_>) -> Result<T, jni::errors::Error>,
+) -> Result<T, jni::errors::Error> {
+  // jni builds the attach config before it knows whether the thread is
+  // attached, so the name (a prctl and an allocation) is read only after a
+  // GetEnv (`is_thread_attached`, no system call) says the thread is not
+  // attached yet. A thread already attached takes the config without a
+  // name, which nothing reads.
+  let name = match vm.is_thread_attached() {
+    Ok(true) => None,
+    Ok(false) | Err(_) => os_thread_name(),
+  };
+  attach_as(vm, name.as_ref(), frame, f)
+}
+
+/// Attach the calling thread to `vm` as `attach_named` does, under `name`
+/// when it is not attached yet (`None`: an attach without a name, which ART
+/// renames the thread for), and run `f` with its env.
+fn attach_as<T>(
+  vm: &jni::JavaVM,
+  name: Option<&jni::strings::JNIString>,
+  frame: Option<usize>,
+  f: impl FnOnce(&mut jni::Env<'_>) -> Result<T, jni::errors::Error>,
+) -> Result<T, jni::errors::Error> {
+  let config = || match name {
+    Some(name) => jni::AttachConfig::new().thread_name(name.borrowed()),
+    None => jni::AttachConfig::new(),
+  };
+  vm.attach_current_thread_with_config(config, frame, f)
+}
+
+/// The bytes of the kernel's thread name buffer, its NUL included
+/// (`TASK_COMM_LEN`).
+const THREAD_NAME_BYTES: usize = 16;
+
+/// The calling thread's name as the kernel holds it (`PR_GET_NAME`): what
+/// an attach to the VM passes as its name. ART names an attached thread
+/// after its attach arguments and renames the native thread to match, so
+/// an attach without a name turns `sol-ui` into `Thread-N` in `top -H`,
+/// simpleperf and `/proc/<pid>/task/*/comm`. The name passed is
+/// `threads::kernel_name_prefix` of those bytes: it ends at the first
+/// invalid byte (a Rust thread name the kernel's 15-byte limit cut inside a
+/// multi-byte character, as an `isolate:<id>` with the app's id can be) and
+/// before the first character above U+FFFF, so the attach's modified UTF-8
+/// does not grow it. None when that prefix is empty (an empty name, or one
+/// that starts with an invalid byte or such a character) or `PR_GET_NAME`
+/// is refused.
+fn os_thread_name() -> Option<jni::strings::JNIString> {
+  let mut buffer = [0 as libc::c_char; THREAD_NAME_BYTES];
+  // SAFETY: PR_GET_NAME writes at most THREAD_NAME_BYTES bytes, the name
+  // and its NUL, into the buffer it is given.
+  let status = unsafe { libc::prctl(libc::PR_GET_NAME, buffer.as_mut_ptr()) };
+  if status != 0 {
+    return None;
+  }
+  // The kernel ends the name with a NUL inside the buffer; the last byte
+  // stays the NUL it was zeroed to either way.
+  buffer[THREAD_NAME_BYTES - 1] = 0;
+  // SAFETY: the buffer is NUL-terminated within its length (above).
+  let bytes = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_bytes();
+  crate::threads::kernel_name_prefix(bytes).map(jni::strings::JNIString::from)
 }
 
 /// Run `f` with the current activity, read from SDL

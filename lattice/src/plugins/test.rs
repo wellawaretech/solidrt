@@ -738,6 +738,8 @@ fn stats(ctx: Ctx<'_>, window_ms: Option<f64>, window_frames: Option<u32>) -> fl
     ask,
     window: window.as_ref(),
     counts: flux::gui::tree::node_counts(&ctx),
+    snapshot_textures: flux::gui::tree::snapshot_textures(&ctx)
+      .map(|snapshots| snapshots.iter().filter(|s| s.id.is_none()).count()),
     raster: atx.as_ref().map(|atx| atx.raster_counters()),
     order: atx.as_ref().map(|atx| atx.order_counters()),
     submitted_frames: atx.as_ref().map(|atx| atx.submitted_frames()),

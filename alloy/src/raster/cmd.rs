@@ -865,6 +865,18 @@ pub(crate) enum RasterCmd {
     height: u32,
     reply: mpsc::Sender<Result<Vec<u8>, String>>,
   },
+  /// The test seam behind `Context::test_draw_in_storage`: draw `dl` with
+  /// a target of `target` pixels into fresh framebuffer storage of
+  /// `storage` pixels, cleared to `base` first, and read the whole storage
+  /// back.
+  TestDrawInStorage {
+    dl: DisplayList,
+    target: (u32, u32),
+    storage: (u32, u32),
+    base: [f32; 4],
+    aa: bool,
+    reply: mpsc::Sender<Result<Vec<u8>, String>>,
+  },
   /// Read back a texture's RGBA8 pixels by handle.
   ReadTexture {
     texture: Texture,
@@ -958,6 +970,7 @@ impl RasterCmd {
         | RasterCmd::RasterizeDlShaded { .. }
         | RasterCmd::RerunNodeShader { .. }
         | RasterCmd::RasterizeReadback { .. }
+        | RasterCmd::TestDrawInStorage { .. }
         | RasterCmd::ReadTexture { .. }
         | RasterCmd::ReadTextureAsync { .. }
     )
@@ -978,6 +991,7 @@ impl RasterCmd {
         | RasterCmd::RasterizeDlShaded { .. }
         | RasterCmd::RerunNodeShader { .. }
         | RasterCmd::RasterizeReadback { .. }
+        | RasterCmd::TestDrawInStorage { .. }
         | RasterCmd::ReadTexture { .. }
         | RasterCmd::ReadTextureAsync { .. }
     )
@@ -1045,6 +1059,7 @@ impl RasterCmd {
       }
       RasterCmd::ReadBuffer { reply, .. }
       | RasterCmd::RasterizeReadback { reply, .. }
+      | RasterCmd::TestDrawInStorage { reply, .. }
       | RasterCmd::ReadTexture { reply, .. } => {
         reply.send(Err(error())).ok();
       }

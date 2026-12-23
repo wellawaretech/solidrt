@@ -29,7 +29,7 @@ mod timing;
 pub(crate) use buffer::{release_buffer, GpuBuffer};
 pub(crate) use context::{create_gl_context, create_renderer, query_limits, WindowBinding};
 pub(crate) use draw::{
-  render_display_list_into_texture, render_display_list_to_layer, render_display_list_to_texture,
+  draw_in_storage, render_display_list_into_texture, render_display_list_to_layer, render_display_list_to_texture,
   render_display_list_to_window,
 };
 pub(crate) use entry::EntryBuffers;

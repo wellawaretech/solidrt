@@ -322,7 +322,23 @@ when exactly one client is connected.
   layer's chunks under the layer's label) reads its footprint as one
   number before and after a residency change; it is what is ALLOCATED
   under the label, pooled idle targets included (`/stats` `app.poolHeld`
-  says how many ids wait in pools).
+  says how many ids wait in pools). The textures `repaintBoundary="snapshot"`
+  views hold are listed too, labelled `snapshot` with the boundary's
+  `node` id: the raster, and with a boundary `shader` its pass output and
+  its `uPrevious` history. One the app asked an id for
+  (`snapshotTexture`) carries that `id`; the others have no `id`, so no
+  `/texture` reads them. They sum into `groups.snapshot`, and `/stats`
+  `textures` counts them beside the registered ones; the on-screen stats
+  overlay's TEX line counts the registered textures only (a vended
+  snapshot id among them), from a latch taken at each frame. A `/stats`
+  reply made before the first app's engine runs has no tree to read, and
+  its `textures` is the registered count alone (no snapshot exists yet
+  then). The engine's own entries carry labels an app can also give:
+  a snapshot entry is told from an app's texture labelled `snapshot` by
+  its `node` field, which no app texture has; the text atlas's entry
+  (`text-atlas`) has no field that tells it apart, so an app texture of
+  that label shares its `groups` sum (the atlas's own size is `/stats`
+  `textAtlasWidth` x `textAtlasHeight`).
 - POST `/force-full-renders?active=true|false` - the damage debug switch
   (the `set_force_full_renders` tool); GET reads it, and so does `/gpu`
   (`forceFullRenders`). `{ active }` back. On, every
@@ -469,7 +485,10 @@ when exactly one client is connected.
   window's partial repaint is the patch (a mover is two quads in one
   call), and the whole screen only on a full frame or an offscreen
   raster (read the cumulative delta around a root `/snapshot` for the
-  whole tree). A screen that draws in a few batches reads a
+  whole tree). An opaque plain rect over the whole target as a draw's
+  first op (a window or panel background) is the target's clear color, not
+  a quad: it counts in neither, so a full frame over such a background
+  reads one instance fewer than its ops. A screen that draws in a few batches reads a
   small `rendererDrawCallsPerFrame` beside a large
   `rendererInstancesPerFrame`; a count that grows with the images on
   screen says the batches split at texture changes. `rendererMeshes` and

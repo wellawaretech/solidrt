@@ -632,9 +632,139 @@ pub struct Walked {
   /// The last batch takes no further instance: a paint shader draw ended
   /// it.
   sealed: bool,
+  /// One glyph op's surviving instances while the op is walked
+  /// (`push_glyphs`), empty between ops: scratch kept so a run does not
+  /// allocate its own vector.
+  glyphs: Vec<Instance>,
+  /// The premultiplied color the executor clears the target to, in place
+  /// of transparent black: the color of an opaque plain rect fill that
+  /// covered the whole target as the walk's first draw (`clear_color`),
+  /// for which the walk emitted no instance. Its pixels are the clear's.
+  /// `scissor` then covers the whole target, and the executor keeps the
+  /// scissor test on to it for the clear: `glClear` ignores the viewport,
+  /// so an unscissored clear would color the framebuffer's storage outside
+  /// the target too, where the storage is larger (the rect never drew
+  /// there). None for every other walk.
+  pub clear: Option<[f32; 4]>,
+}
+
+/// How far, in device pixels, a folded rect's edge or the clip's may stop
+/// short of the target's edge and still count as covering it
+/// (`clear_color`): the float noise of a logical size scaled to device
+/// pixels. Far below the distance from a pixel's edge to its center. The
+/// engine asks for 4 samples (alloy's `gl::rig::MSAA_SAMPLES`, for the
+/// rig, the window and so the layers), or fewer where the driver's
+/// `MAX_SAMPLES` is lower; GL leaves the sample positions to the driver,
+/// and the standard 2x and 4x patterns put every sample at least 1/8 pixel
+/// inside its pixel, so a rect this short still covers every sample there.
+/// A count above 4 is not asked for, and its pattern may hold a sample on
+/// the pixel's edge.
+const COVER_TOLERANCE: f32 = 1.0 / 64.0;
+
+// The clear fold's switch (`set_clear_fold`), on unless a test turned it
+// off. A shipped build has no switch: the fold is always on.
+#[cfg(feature = "oplog")]
+static CLEAR_FOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Turn the clear fold (`Walked::clear`) off or back on, for the whole
+/// process: what a pixel test draws its unfolded reference with. Only with
+/// the `oplog` feature, which tests alone enable.
+#[cfg(feature = "oplog")]
+pub fn set_clear_fold(enabled: bool) {
+  CLEAR_FOLD.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(feature = "oplog")]
+fn clear_fold() -> bool {
+  CLEAR_FOLD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(feature = "oplog"))]
+fn clear_fold() -> bool {
+  true
+}
+
+/// The most bytes a vector of a kept `Walked` holds on to between draws
+/// (`Walked::recycle`): about 21,800 instances. A frame that needed more
+/// gives the rest back after its draw, so one huge frame does not pin its
+/// memory for the life of the renderer.
+pub(crate) const RETAINED_BYTES_MAX: usize = 4 << 20;
+
+// Empty `v`, keeping its capacity up to RETAINED_BYTES_MAX.
+fn recycle_vec<T>(v: &mut Vec<T>) {
+  v.clear();
+  let keep = RETAINED_BYTES_MAX / std::mem::size_of::<T>().max(1);
+  if v.capacity() > keep {
+    v.shrink_to(keep);
+  }
+}
+
+// The one list of a `Walked`'s vectors, the private ones included: an
+// array of `$each(vector)` for every one of them, in field order, from a
+// `Walked` or a reference to one (`$each` takes the vector as the
+// reference that gives). `recycle` and the retained walk's test
+// (`vectors`) both read it. The pattern names every field and has no
+// `..`, so a field added to `Walked` does not compile until it is named
+// here; that is all the compiler enforces. Its author still decides: a
+// vector goes among the vectors, and anything else goes in as `name: _`
+// with its reset written in `recycle` by hand, which nothing checks.
+macro_rules! each_vector {
+  ($walked:expr, $each:ident) => {{
+    let Walked {
+      instances,
+      mesh_draws,
+      clip_draws,
+      batches,
+      layers,
+      grid,
+      boxes,
+      pending,
+      glyphs,
+      meshes: _,
+      tessellated: _,
+      scissor: _,
+      sealed: _,
+      clear: _,
+    } = $walked;
+    [
+      $each(instances),
+      $each(mesh_draws),
+      $each(clip_draws),
+      $each(batches),
+      $each(layers),
+      $each(grid),
+      $each(boxes),
+      $each(pending),
+      $each(glyphs),
+    ]
+  }};
 }
 
 impl Walked {
+  /// Empty the walk for the next one, every vector keeping its capacity up
+  /// to RETAINED_BYTES_MAX: what `walk_into` starts from, and what the
+  /// executor does once its draw is done, so no frame's meshes, gradients
+  /// and paint shaders outlive the draw in a kept `Walked`.
+  pub fn recycle(&mut self) {
+    each_vector!(self, recycle_vec);
+    self.meshes = 0;
+    self.tessellated = 0;
+    self.scissor = None;
+    self.sealed = false;
+    self.clear = None;
+  }
+
+  /// Every vector's length, capacity and element size, the private ones
+  /// included, in field order (`each_vector`): what the retained walk's
+  /// test reads (tests/retained_walk.rs).
+  #[cfg(test)]
+  pub(crate) fn vectors(&self) -> Vec<(usize, usize, usize)> {
+    fn of<T>(v: &Vec<T>) -> (usize, usize, usize) {
+      (v.len(), v.capacity(), std::mem::size_of::<T>())
+    }
+    each_vector!(self, of).to_vec()
+  }
+
   /// The device pixels the batch at `index` may write, rounded out to whole
   /// pixels: a quad or paint batch's instances' device boxes (`device_box`)
   /// joined, a mesh batch's mesh bounds under its map cut to its clip.
@@ -881,7 +1011,7 @@ impl Walked {
   // policy at the same stencil depth, whatever either's gradient: the glyph
   // program reads the gradient per instance. A glyph run draws source-over,
   // so it joins only a source-over batch.
-  fn push_glyphs(&mut self, instances: Vec<Instance>, atlas: glow::NativeTexture, policy: CoveragePolicy, stencil: u8) {
+  fn push_glyphs(&mut self, instances: &[Instance], atlas: glow::NativeTexture, policy: CoveragePolicy, stencil: u8) {
     if instances.is_empty() {
       return;
     }
@@ -911,7 +1041,7 @@ impl Walked {
       }),
     }
     self.boxes.extend(instances.iter().map(device_box));
-    self.instances.extend(instances);
+    self.instances.extend_from_slice(instances);
   }
 
   // Append a paint shader's one `instance` as a batch of its own, sealed
@@ -1106,6 +1236,14 @@ pub struct RoundedClip {
   pub radii: Radii,
 }
 
+/// `walk_into` a fresh `Walked`: what the tests read a list's walk from.
+#[cfg(any(test, feature = "oplog"))]
+pub fn walk(list: &DisplayList, size: ISize, ramps: &mut RampTable) -> Walked {
+  let mut out = Walked::default();
+  walk_into(list, size, ramps, &mut out);
+  out
+}
+
 /// The instances a list draws into a target of `size` device pixels, in
 /// painter's order, with every op's state applied: the transform stack,
 /// the device-space clip, and the rejection of draws that fall outside it.
@@ -1124,7 +1262,12 @@ pub struct RoundedClip {
 /// device pixel draws thin, covering only some of the MSAA samples it
 /// crosses. Every gradient op takes a row of `ramps` for its ramp; past the
 /// table's rows it draws its paint's color.
-pub fn walk(list: &DisplayList, size: ISize, ramps: &mut RampTable) -> Walked {
+///
+/// The walk fills `out`, a `Walked` the caller keeps across draws: it is
+/// emptied first (`Walked::recycle`), so its vectors' capacity carries
+/// over and a frame does not grow them from nothing.
+pub fn walk_into(list: &DisplayList, size: ISize, ramps: &mut RampTable, out: &mut Walked) {
+  out.recycle();
   // The target rect, not an infinite one: every instance's clip stays
   // finite (a highp float holds 1e7 but not INFINITY reliably), the
   // rejection culls offscreen content, and the rendertree's "infinite"
@@ -1132,13 +1275,16 @@ pub fn walk(list: &DisplayList, size: ISize, ramps: &mut RampTable) -> Walked {
   let target = Box2D::from_size(size.to_f32());
   let mut state = State { matrix: Matrix::identity(), clip: target, rounded: None, depth: 0, raised: None, target };
   let mut stack = Vec::new();
-  let mut out = Walked::default();
-  walk_ops(list.executable(), &mut state, &mut stack, ramps, &mut out);
+  walk_ops(list.executable(), &mut state, &mut stack, ramps, out);
   // A layer the list left open closes at its end.
-  unwind(&mut stack, 0, &mut state, &mut out);
+  unwind(&mut stack, 0, &mut state, out);
   out.flush();
   out.scissor = scissor(&out.instances, &out.mesh_draws, &out.layers, &out.grid);
-  out
+  // The folded rect covered the whole target: so does what bounds the
+  // executor's clear and draws.
+  if out.clear.is_some() {
+    out.scissor = Some(target.round_out().to_i32());
+  }
 }
 
 // The union of `instances`', the mesh draws' and the drawn layers'
@@ -1179,6 +1325,61 @@ fn outside_grid(span: Range<usize>, covered: impl Iterator<Item = Range<usize>>)
   }
   gaps.push(at..span.end.max(at));
   gaps.into_iter().flatten()
+}
+
+// The clear color `op` stands for (`Walked::clear`): Some for a plain
+// rect fill (no stroke, image, gradient, color filter, mask blur or corner
+// radii) whose premultiplied alpha is exactly 1, under source-over, drawn
+// as the walk's first draw (nothing emitted before it and no clear taken)
+// at the root (no layer open, no stencil clip, no rounded clip), whose
+// device rect under an axis-aligned map with no perspective, cut by the
+// clip box, covers the whole target (within COVER_TOLERANCE). Its pixels
+// are then exactly the clear's: the fill program writes the color at
+// coverage 1 wherever the rect covers a sample and the clip box holds the
+// fragment, which is every sample of the target, over transparent black at
+// alpha 1. A save, a transform or a clip before it changes nothing here as
+// long as these hold. None while a test turned the fold off.
+fn clear_color(op: &Op, state: &State, stack: &[Saved], out: &Walked) -> Option<[f32; 4]> {
+  let Op::DrawRect { rect, radii, color, stroke, source, blend, matrix, mask_blur } = op else {
+    return None;
+  };
+  // `masked`'s own test: NaN blurs nothing.
+  let blurred = *mask_blur > 0.0;
+  let plain = stroke.is_none()
+    && source.is_none()
+    && matrix.is_none()
+    && *blend == BlendMode::SourceOver
+    && !blurred
+    && radii.iter().all(|r| *r == 0.0)
+    && !rect.is_empty();
+  let opaque = color[3] == 1.0 && color.iter().all(|c| c.is_finite());
+  let first = out.clear.is_none()
+    && out.instances.is_empty()
+    && out.pending.is_empty()
+    && out.mesh_draws.is_empty()
+    && out.clip_draws.is_empty()
+    && out.layers.is_empty()
+    && out.batches.is_empty();
+  let root = state.depth == 0 && state.rounded.is_none() && stack.iter().all(|s| s.layer.is_none());
+  if !(plain && opaque && first && root && clear_fold()) {
+    return None;
+  }
+  let m = &state.matrix;
+  if m.m12 != 0.0 || m.m21 != 0.0 || m.m14 != 0.0 || m.m24 != 0.0 || m.m44 != 1.0 {
+    return None;
+  }
+  // Under an axis-aligned map the rect's device image is the box of its
+  // mapped corners.
+  let (x0, x1) = (rect.min_x() * m.m11 + m.m41, rect.max_x() * m.m11 + m.m41);
+  let (y0, y1) = (rect.min_y() * m.m22 + m.m42, rect.max_y() * m.m22 + m.m42);
+  let device = Box2D::new(Point2D::new(x0.min(x1), y0.min(y1)), Point2D::new(x0.max(x1), y0.max(y1)));
+  let covered = device.intersection_unchecked(&state.clip);
+  let target = &state.target;
+  let covers = covered.min.x <= target.min.x + COVER_TOLERANCE
+    && covered.min.y <= target.min.y + COVER_TOLERANCE
+    && covered.max.x >= target.max.x - COVER_TOLERANCE
+    && covered.max.y >= target.max.y - COVER_TOLERANCE;
+  covers.then_some(*color)
 }
 
 // One list's ops. A restore pops only what this list saved (a restore with
@@ -1229,6 +1430,12 @@ fn walk_ops(ops: &[Op], state: &mut State, stack: &mut Vec<Saved>, ramps: &mut R
       }
       Op::ClipOval { bounds, op, path } => clip(state, bounds, ClipGeometry::Oval(path), *op, out),
       Op::DrawRect { rect, radii, color, stroke, source, blend, matrix, mask_blur } => {
+        // An opaque plain fill over the whole target as the first draw is
+        // the target's clear color, no instance.
+        if let Some(clear) = clear_color(op, state, stack, out) {
+          out.clear = Some(clear);
+          continue;
+        }
         // A plain fill under a mask blur draws analytically; any other
         // masked rect through a layer blur (`masked`).
         let plain = stroke.is_none() && source.is_none() && *blend == BlendMode::SourceOver && matrix.is_none();
@@ -2968,7 +3175,8 @@ fn push_glyphs(
   // An atlas's size is never zero, as for any texture (see `push_texture`).
   let size = atlas.size();
   let (w, h) = (size.width as f32, size.height as f32);
-  let mut instances = Vec::with_capacity(quads.len());
+  // The walk's glyph scratch, empty between ops (`Walked::glyphs`).
+  let mut instances = std::mem::take(&mut out.glyphs);
   for q in quads {
     let dst = Rect::new(Point::new(q.dst[0], q.dst[1]), Size::new(q.dst[2], q.dst[3]));
     let Some((p, clip)) = placed(state, &dst) else { continue };
@@ -2984,7 +3192,9 @@ fn push_glyphs(
     };
     instances.push(instance(state, &p, clip, quad));
   }
-  out.push_glyphs(instances, atlas.name(), policy, state.depth);
+  out.push_glyphs(&instances, atlas.name(), policy, state.depth);
+  instances.clear();
+  out.glyphs = instances;
 }
 
 // A paint shader's quad over `rect` under the current state, unless the

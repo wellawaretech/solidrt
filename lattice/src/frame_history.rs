@@ -79,9 +79,13 @@ pub struct FrameRecord {
   /// them (a shared snapshot, one Arc clone per record); two records give
   /// each target's passes, time and vertices over the frames between them.
   pub targets: Arc<Vec<TargetCounters>>,
-  /// The residency gate's figures as the frame was recorded; its enters
-  /// and leaves are cumulative, so two records give the window's.
-  pub residency: alloy::spatial::ResidencyStats,
+  /// The residency gate's region enters as the frame was recorded
+  /// (`Spatial::region_traffic`): cumulative, so two records give the
+  /// window's.
+  pub region_enters: u64,
+  /// The residency gate's region leaves as the frame was recorded, like
+  /// `region_enters`: cumulative, so two records give the window's.
+  pub region_leaves: u64,
   /// Snapshot captures serviced in the frame's paint (a blocking readback
   /// each): a frame with any is tooling time, kept out of the window's
   /// timing figures and counted in `capture_frames` instead.
@@ -336,8 +340,8 @@ impl FrameHistory {
       nodes_painted_max: frames.iter().map(|r| r.nodes_painted).max().unwrap_or(0),
       snapshot_raster_ms: frames.iter().map(|r| r.snapshot_raster_ms as f64).sum(),
       damage_px: frames.iter().map(|r| r.damage_px as f64).sum(),
-      region_enters: frames.last().map_or(0, |l| l.residency.enters.saturating_sub(frames[0].residency.enters)),
-      region_leaves: frames.last().map_or(0, |l| l.residency.leaves.saturating_sub(frames[0].residency.leaves)),
+      region_enters: frames.last().map_or(0, |l| l.region_enters.saturating_sub(frames[0].region_enters)),
+      region_leaves: frames.last().map_or(0, |l| l.region_leaves.saturating_sub(frames[0].region_leaves)),
       raster_rates,
       target_rates,
     })

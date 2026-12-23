@@ -959,6 +959,11 @@ export interface ViewOwnProps extends TransformProps, InputProps {
    *
    * A snapshot boundary's pixels are available to the GPU stack as a live
    * texture id through `snapshotTexture(ref)`.
+   *
+   * Over the GPU's texture limit (`limits.maxTextureSize`) a snapshot
+   * boundary paints as if it had none: no crop to its box, no `shader` pass,
+   * nothing for `freeze` to hold, and its tree record reads
+   * `snapshotInline: true`.
    */
   repaintBoundary?: boolean | "snapshot"
   /**
@@ -1012,6 +1017,10 @@ export interface ViewOwnProps extends TransformProps, InputProps {
    * while frozen is not painted until the unfreeze, so a transition written
    * on it snaps.
    *
+   * Over the GPU's texture limit (`limits.maxTextureSize`) the boundary has
+   * no snapshot, so there is nothing to hold: it paints live, as if it had
+   * no boundary, and its tree record reads `snapshotInline: true`.
+   *
    * Inert off a snapshot boundary (repaintBoundary={false} or {true}): it
    * holds nothing there and warns once per write, and does not throw, so it
    * can be written with the mode in either order:
@@ -1033,7 +1042,10 @@ export interface ViewOwnProps extends TransformProps, InputProps {
    * cropped to the layout box like any snapshot. Hit-testing stays on layout
    * geometry: a distortion moves pixels, not hit targets. The view's own
    * transform and opacity apply after the effect, so the program sees
-   * unrotated, opaque content.
+   * unrotated, opaque content. Over the GPU's texture limit
+   * (`limits.maxTextureSize`) the boundary has no snapshot and the pass does
+   * not run: the subtree paints as if it had no boundary, and its tree
+   * record reads `snapshotInline: true`.
    */
   shader?: ViewShaderProps | null
   /**

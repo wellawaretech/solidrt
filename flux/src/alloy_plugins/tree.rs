@@ -239,12 +239,29 @@ pub(crate) fn tick(ctx: &Ctx<'_>) -> bool {
   active
 }
 
-/// Mounted and total node counts (the runner's stats query). None before the
-/// GUI is installed.
+/// Mounted and total node counts (the runner's stats query). The mounted
+/// count walks the tree, so a per-frame reader takes `node_total`. None
+/// before the GUI is installed.
 pub fn node_counts(ctx: &Ctx<'_>) -> Option<(usize, usize)> {
   let tree = ctx.userdata::<SharedRenderTree>()?;
   let tree = tree.0.borrow();
   Some((tree.mounted_count(), tree.node_count()))
+}
+
+/// Total node count alone, the map's length with no walk (the per-frame
+/// stats record). None before the GUI is installed.
+pub fn node_total(ctx: &Ctx<'_>) -> Option<usize> {
+  let tree = ctx.userdata::<SharedRenderTree>()?;
+  let total = tree.0.borrow().node_count();
+  Some(total)
+}
+
+/// The textures the snapshot boundaries hold (`RenderTree::snapshot_textures`),
+/// for the GPU inventory and the stats query's texture count; a walk of every
+/// node, on demand only. None before the GUI is installed.
+pub fn snapshot_textures(ctx: &Ctx<'_>) -> Option<Vec<alloy::SnapshotTextureInfo>> {
+  let atx = super::alloy_context(ctx)?;
+  with_tree(ctx, |tree| tree.snapshot_textures(&atx))
 }
 
 /// Run `f` over the render tree (the runner's tree query). None before the

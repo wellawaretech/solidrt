@@ -513,6 +513,11 @@ pub struct Element {
   // invalidation walks. Set and cleared by the snapshot arm
   // (boundary::snapshot_node); false for a node it never painted.
   pub(crate) snapshot_inline: Cell<bool>,
+  // Whether the snapshot arm found the node's texture over the GPU's
+  // texture limit at its last paint, and so painted it as if it had no
+  // boundary: the warning is logged once while this holds and again after
+  // it clears (boundary::snapshot_node). False for a node it never painted.
+  pub(crate) snapshot_over_limit: Cell<bool>,
   // As an inline atom of a `<text>`: out of the flow against this side, an
   // exclusion for the lines it overlaps. Meaningless anywhere else.
   pub float: Option<text::layout::Side>,
@@ -590,6 +595,7 @@ impl Element {
       freeze: false,
       freeze_dirty: Cell::new(false),
       snapshot_inline: Cell::new(false),
+      snapshot_over_limit: Cell::new(false),
       float: None,
       clear: None,
       paint_cache: RefCell::new(None),
@@ -624,6 +630,7 @@ impl Element {
       freeze: false,
       freeze_dirty: Cell::new(false),
       snapshot_inline: Cell::new(false),
+      snapshot_over_limit: Cell::new(false),
       float: None,
       clear: None,
       paint_cache: RefCell::new(None),
@@ -931,6 +938,30 @@ impl Element {
   /// repaints it (`set_freeze`). What the tree read shows as the stale mark.
   pub fn frozen_stale(&self) -> bool {
     self.frozen() && matches!(&*self.paint_cache.borrow(), Some(PaintCache::Snapshot(snap)) if !snap.valid)
+  }
+
+  /// Whether the node is a snapshot boundary whose last paint drew it with
+  /// no texture of its own (`snapshot_inline`): its texture would pass the
+  /// GPU's texture limit (it painted as if it had no boundary), its raster
+  /// failed, or its box has no texels. False for a node the snapshot arm
+  /// never painted, and off a snapshot boundary.
+  pub fn snapshot_drawn_inline(&self) -> bool {
+    self.repaint_boundary == BoundaryMode::Snapshot && self.snapshot_inline.get()
+  }
+
+  /// Whether the node paints through a snapshot raster of its own, so its
+  /// subtree's glass panels read that raster and not the window: a snapshot
+  /// boundary that its last paint did not find over the GPU's texture
+  /// limit (`snapshot_over_limit`). An over-limit node paints as if it had
+  /// no boundary, and this answers for it as for a node with no boundary;
+  /// `cull::is_backdrop_root` and composite's `fading_opacity` ask it. It
+  /// reads the last paint's decision: a walk that asks before it reaches
+  /// the node gets the previous frame's, and a change of the decision gives
+  /// the next frame a Compose damage from the node (boundary::over_limit),
+  /// which clears the cached answers above it. A snapshot boundary drawn
+  /// inline for another reason (no texels, a failed raster) answers true.
+  pub(crate) fn snapshot_raster_root(&self) -> bool {
+    self.repaint_boundary == BoundaryMode::Snapshot && !self.snapshot_over_limit.get()
   }
 
   /// Write whether the rounding to the device grid is off for the node and

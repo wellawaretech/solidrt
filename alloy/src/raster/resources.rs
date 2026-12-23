@@ -438,7 +438,8 @@ impl RasterState {
       .textures
       .iter()
       .map(|(id, gpu)| GpuTextureInfo {
-        id: *id,
+        id: Some(*id),
+        node: None,
         width: gpu.width,
         height: gpu.height,
         depth: gpu.depth,

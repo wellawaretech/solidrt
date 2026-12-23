@@ -390,7 +390,7 @@ fn freeze_reads_back_while_set() {
   // The tree record shows `freeze: true` wherever it is set, also off a
   // snapshot boundary where it is inert, and nothing at the default. The
   // stale mark (`snapshotStale`) needs a held raster: a node with none
-  // shows no mark.
+  // shows no mark; the inline mark (`snapshotInline`) a paint.
   use crate::alloy_plugins::properties::{read_jsx, ReadValue};
   let has =
     |el: &Element, name: &str| read_jsx(el).iter().any(|(n, v)| *n == name && matches!(v, ReadValue::Bool(true)));
@@ -401,6 +401,9 @@ fn freeze_reads_back_while_set() {
   apply_el(&mut el, "repaintBoundary", text("snapshot")).expect("snapshot applies");
   assert!(has(&el, "freeze"), "set on a snapshot");
   assert!(!has(&el, "snapshotStale"), "no raster held, no stale mark");
+  // Nor a node the snapshot arm never painted: it drew nothing inline
+  // (alloy's boundary_limit and the app test snapshot-limit read the mark).
+  assert!(!has(&el, "snapshotInline"), "never painted, not drawn inline");
   apply_el(&mut el, "freeze", PropValue::Bool(false)).expect("freeze applies");
   assert!(!read_jsx(&el).iter().any(|(n, _)| *n == "freeze"), "the default again emits nothing");
 }

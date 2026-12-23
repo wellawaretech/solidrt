@@ -585,12 +585,14 @@ pub(super) fn capture_pending_within(scene: &RenderTree, node_id: u64, alloy: &c
 }
 
 // The opacity a view fades its subtree by as a group, when it does: below 1
-// (a fully transparent group has nothing to show) and not a backdrop root -
-// a snapshot's panels see its raster by design (types.d.ts documents it),
-// so they are not pre-emitted.
+// (a fully transparent group has nothing to show) and not a snapshot raster
+// root - a snapshot's panels see its raster by design (types.d.ts documents
+// it), so they are not pre-emitted; a snapshot over the texture limit
+// paints as if it had no boundary, and fades as a view with none
+// (Element::snapshot_raster_root).
 fn fading_opacity(element: &Element) -> Option<f32> {
   let opacity = view_opacity(element);
-  (opacity > 0.0 && opacity < 1.0 && !cull::is_backdrop_root(element)).then_some(opacity)
+  (opacity > 0.0 && opacity < 1.0 && !element.snapshot_raster_root()).then_some(opacity)
 }
 
 // The backdrops-only pass over `node_id`'s subtree (see build_recursive):

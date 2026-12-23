@@ -67,8 +67,10 @@ pub struct RenderTree {
   off_snapshots: NodeMap<Option<u64>>,
   // Texts and recording boundaries that kept their raster under a composite
   // scale that moved this frame and want a look at the next, to tell rest
-  // from motion (text::raster_scale): the frame start gives each a Compose
-  // damage, caches intact, so the walk reaches it.
+  // from motion (text::raster_scale), and snapshot boundaries whose
+  // over-limit decision changed this frame (boundary::over_limit): the
+  // frame start gives each a Compose damage, caches intact, so the walk
+  // reaches it.
   scale_waits: RefCell<NodeSet>,
   // Snapshot boundaries whose raster for density the raster budget deferred
   // in the last walk (boundary::RasterBudget), each with the place it was
@@ -859,6 +861,37 @@ impl RenderTree {
     Ok(id)
   }
 
+  /// The textures the snapshot boundaries hold, by node, for the GPU
+  /// inventory (`GpuResources::add_snapshot_textures`) and the stats'
+  /// texture count: each boundary's raster, under its vended id when the
+  /// registry holds that (`snapshot_texture`), and a boundary shader's
+  /// pass output and history. A walk of every node, attached or not: an
+  /// on-demand query, never per frame.
+  pub fn snapshot_textures(&self, alloy: &crate::Context) -> Vec<crate::gpu::SnapshotTextureInfo> {
+    let mut out = Vec::new();
+    for (&node, element) in self.nodes.iter() {
+      let vended = element.snapshot_texture_id.get().filter(|id| alloy.textures.get(*id).is_some());
+      if let Some(id) = vended {
+        out.push(crate::gpu::SnapshotTextureInfo { node, id: Some(id), width: 0, height: 0 });
+      }
+      let cache = element.paint_cache.borrow();
+      let Some(PaintCache::Snapshot(snap)) = &*cache else { continue };
+      let (width, height) = snap.texture_dims();
+      let entry = crate::gpu::SnapshotTextureInfo { node, id: None, width, height };
+      if vended.is_none() {
+        out.push(entry);
+      }
+      if let Some(shaded) = &snap.shaded {
+        out.push(entry);
+        if shaded.history.is_some() {
+          out.push(entry);
+        }
+      }
+    }
+    out.sort_by_key(|s| (s.node, s.id.is_none()));
+    out
+  }
+
   /// A text node was built: whether it recorded glyph placements. The
   /// paint walk notes every text it builds.
   pub fn note_text_raster(&self, node_id: u64, has_raster: bool) {
@@ -871,8 +904,8 @@ impl RenderTree {
   }
 
   /// A text or a recording boundary kept its raster under a composite scale
-  /// that moved this frame and wants a look at the next (see
-  /// `take_scale_waits`).
+  /// that moved this frame and wants a look at the next, or a snapshot
+  /// boundary's over-limit decision changed (see `take_scale_waits`).
   pub fn note_scale_wait(&self, node_id: u64) {
     self.scale_waits.borrow_mut().insert(node_id);
   }
@@ -943,7 +976,10 @@ impl RenderTree {
   /// writes its cell on every walk. None under no boundary, or under
   /// Recording boundaries alone that each show their recording where it
   /// was made, and the cells inside are where they show. Asked for damaged
-  /// nodes only (composite::damaged_extent).
+  /// nodes only (composite::damaged_extent). A snapshot boundary over the
+  /// texture limit paints as if it had none, yet counts here as a boundary
+  /// (its mode, not Element::snapshot_raster_root): its stand-in covers at
+  /// least the cells inside, so the damage only grows, the safe direction.
   pub(crate) fn boundary_stand_in(&self, id: u64) -> Option<u64> {
     let frames = self.recording_frames.borrow();
     let mut outermost = None;
@@ -1336,6 +1372,11 @@ impl RenderTree {
   //
   // Frozen is whether a frozen node (Element::frozen) is on the way, whose
   // held picture shows none of the change (`texture_content_changed`).
+  //
+  // A snapshot boundary over the texture limit paints as if it had none,
+  // yet counts here by its mode (not Element::snapshot_raster_root): it
+  // breaks the chain and counts as baked, so the outermost node is damaged
+  // whole: more damage than its inline paint needs, the safe direction.
   fn content_reach(&self, node_id: u64, texture: &Texture, texture_id: u64) -> ContentReach {
     let shown = texture.shown.get();
     let mut reach = ContentReach { node: node_id, baked: false, placed: None, bounded: false, frozen: false };
