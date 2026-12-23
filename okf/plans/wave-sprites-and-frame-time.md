@@ -309,6 +309,47 @@ maintainer reads them with the surface review and can overturn any.
 11. **Release measurements of every lane on this desktop, and every read
     that needs a window, are taken in one batch after the implementation
     rounds.**
+12. **frame time: approved decisions 3 and 4 are reversed: one span from
+    the frame's first command to its last window command, the flush
+    directly before the present, no bind of the window between spans.**
+    Evidence (the third slot, two clean runs, judged by the reviewer): at
+    the GPU-bound load a 1 px clear of a scratch target after the rig
+    draw carries 0.965 and 1.054 ms and the bind of the window after it
+    0.002; the layer route's resolve carries 1.026 and 1.017 ms. The time
+    lands at the first command into another target after a saturated rig
+    draw, whatever the target: the premise of decisions 3 and 4 (a wait
+    for the window's buffer) is refuted. The bind only cut the
+    measurement there on the rig route, so the same work read about 1 ms
+    apart by route. The figure now means: GPU time elapsed over the
+    frame; when the GPU is saturated it includes that millisecond (5%
+    here), which a burst reference does not; a CPU wall from finish to
+    finish reads the same or more. Rejected: keeping the bind on the rig
+    route; two spans without it (they read as one). The reading that
+    would reopen it on another stack: a large gap at a clear of the
+    window while a clear of a scratch target stays near zero.
+13. **axis-scale: the mechanism of the maintainer's floor rule (option
+    A).** The core stages one value per pose, the clamp side: the node's
+    own smaller scale component times the largest stretch of its
+    ancestors (the largest singular value of the world columns with the
+    own scale divided out). The pose record is 7 floats; the skew and the
+    side are one attribute, `iSkewSide` (the counts stay 12 and 14 of
+    16); the pose source gives `spriteClampSide(size)`; the pick reads
+    `spatial.clampSide(node)`; 3d takes the same rule (a per-draw value
+    from the core). Evidence: no stage has a sprite's own size beside its
+    pose, and no measure from the pose alone exists (a 20 x 10 sprite
+    under `[0.1, 1]` and a 2 x 10 sprite under `[1, 1]` stage the same
+    record). Rejected: the literal larger axis scale (it depends on the
+    child's turn by up to sqrt(2), so a floored sprite spinning under a
+    squashed group would pulse); the size written from JS (stale in a
+    native transition, unseen by the core's reach); the two ancestor
+    scales staged (8 floats, turn-dependent). What the rule means and the
+    maintainer should know: a per-axis frame counts as zoom on its larger
+    axis, so under a STRETCH `[4, 1]` a floored sprite's thin side can be
+    below the floor (a 10 x 10 sprite at zoom 0.05 with a floor of 8
+    draws 8 x 2 px where it drew 32 x 8); a squash and a stretch are the
+    same frame, so no rule can treat them apart. In 3d a 1 x 1 sprite
+    under a parent `[4, 1, 1]` with a floor of 16 at 0.5 px per unit
+    draws 16 x 4 px where it drew 64 x 16.
 
 ## Open questions for the maintainer
 
