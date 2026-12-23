@@ -105,12 +105,19 @@ declare module "flux:process" {
    *           the OS reports, which is whole seconds (the value is a
    *           multiple of 1000, at or before the true start). With the
    *           pid it tells a process from a later one the OS gives the
-   *           same pid: pass it to {@link alive} and {@link kill}.
+   *           same pid: pass it to {@link alive} and {@link kill}. And
+   *           `guard`: whether it is the lifeline guard of a grouped child
+   *           (`flux:subprocess` `group`, Unix): a small `sh`, a child of
+   *           the process that started the group, that ends the group once
+   *           that process is gone. A kill of a tree leaves a guard alone:
+   *           killed, it can no longer end its group, and a member of the
+   *           group that left the tree outlives the host. Always `false` on
+   *           Windows, where a job does that work.
    */
   export function descendants(
     pid: number,
     startedAt?: number,
-  ): { pid: number; name: string; startedAt: number }[]
+  ): { pid: number; name: string; startedAt: number; guard: boolean }[]
   /**
    * The process environment, snapshotted when the module is evaluated: a
    * plain object, not Node's live and writable `process.env`.

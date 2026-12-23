@@ -141,8 +141,16 @@ The process protocol:
   log or forge a line. stdout is progress. The message is the tool's
   stderr, where `console.error` and `console.warn` print under bun and
   under flux alike.
-- Start no process that outlives the tool. The caller kills the tool at
-  its bound, not a process it started, and such a process keeps running.
+- Start no process that outlives the tool. The stage starts the tool as
+  the head of a group (a process group on Unix, a job object on
+  Windows) that holds every process the tool starts: at the tool's bound
+  and at a stop they end with it, and when the tool exits what it left
+  running is ended, and logged as `<path>: the tool left processes in
+  its group; the group was ended`. On Unix a process that leaves the group by
+  its own call (`setsid`, a daemon) is out of reach once it has left the
+  tool's tree too. A tool that kills its own tree through `flux:process`
+  `descendants()` leaves the entries marked `guard`: each one ends a
+  group (one the tool started with `group: true`) once the tool is gone.
 - The result (`ConvertResult`, checked by `convertResult`) has three
   lists:
   - `inputs`: every file the tool read besides the source and
@@ -271,10 +279,11 @@ binds each file under `assets/` to a tool and converts it.
   changes after its last run. So a tool never writes a file it reads.
 - Flux tools run one at a time (the texture encoder is parallel inside);
   bun tools four at a time. Each runs under a bound, a rule's `timeoutMs`
-  or ten minutes, and is killed past it; the dev server kills a running
-  tool when it stops. Its output is read until it exits and half a
-  second past that: a process the tool starts and leaves running does not
-  hold the conversion, and is not killed with the tool.
+  or ten minutes, and is killed past it with every process it started;
+  the dev server stops a running tool the same way when it stops. Its
+  output is read until it exits and half a second past that: a process
+  that left the tool's group and holds its output does not hold the
+  conversion.
 - `cache` is `.solidrt-data/assets/cache/<tool>/`, one folder per tool,
   shared by all its sources and kept between runs. After a run that left
   nothing stale the stage deletes the files there that no current result

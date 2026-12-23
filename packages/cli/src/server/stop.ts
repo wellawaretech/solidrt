@@ -1,139 +1,32 @@
 // The dev server's orderly stop, the order and the bounds of it; main.ts
-// gives it the steps that touch the server's own handles. Two steps under
-// one deadline: `release` gives up what makes the server visible (its
-// registry record, its children), `finish` closes the server and exits.
+// gives it the steps that touch the server's own handles (its children
+// stop through lib/stop-tree.ts). Two steps under one deadline: `release`
+// gives up what makes the server visible (its registry record, its
+// children), `finish` closes the server and exits.
 // What is still running below the server at the end is killed and named
 // (the reap), and what is not done by the deadline is cut: the reap, then
 // exit 1. The exit is explicit: an idle loop is a promise about every
 // handle, present and future, and an engine that ends by itself kills its
 // direct children only.
 
-import {
-  alive,
-  descendants,
-  exit as processExit,
-  kill,
-  pid as ownPid,
-  platform,
-} from "flux:process"
-import type { Child } from "flux:subprocess"
+import { descendants, exit as processExit, platform } from "flux:process"
+import { freeze, killAll } from "../lib/stop-tree"
 
-/** A process as the stop remembers it: its pid and its start. */
-export type Proc = { pid: number; startedAt: number }
-
-/** How often `stopTree` looks again for what started meanwhile (Windows),
- * and how many looks in a row that find nothing end it. */
-const TREE_POLL_MS = 20
-const TREE_QUIET_LOOKS = 2
-
-/** Whether `proc` is among `procs`, by pid and start. */
-function among(procs: Proc[], proc: Proc): boolean {
-  return procs.some((known) => known.pid === proc.pid && known.startedAt === proc.startedAt)
-}
-
-/** Unix: freeze what `list` gives with SIGSTOP, parents first as it lists
- * them, and list again until a listing finds nothing new or `boundMs` has
- * passed. A stopped process starts nothing more, so the window in which a
- * child started at the last moment leaves the tree is narrowed, not
- * closed: a fork already in the kernel when the SIGSTOP is queued completes
- * first, and its child is only found by a later listing. What it froze, for
- * the SIGKILL that ends a stopped process as it is. */
-function freeze(list: () => Proc[], boundMs: number): Proc[] {
-  let frozen: Proc[] = []
-  let deadline = Date.now() + boundMs
-  for (;;) {
-    let fresh = list().filter((proc) => !among(frozen, proc))
-    for (let proc of fresh) {
-      kill(proc.pid, { startedAt: proc.startedAt, signal: "SIGSTOP" })
-      frozen.push({ pid: proc.pid, startedAt: proc.startedAt })
-    }
-    if (fresh.length === 0 || Date.now() > deadline) return frozen
-  }
-}
-
-/** SIGKILL each of `procs`, by pid and start. */
-function killAll(procs: Proc[]) {
-  for (let proc of procs) kill(proc.pid, { startedAt: proc.startedAt })
-}
-
-/** Stop a child the server holds a handle for, and every process below it;
- * what the dev client's app started goes with the client. The processes it
- * stopped, the child first, for `gone`.
- *
- * Unix: the child, then its tree, frozen (`freeze`), then killed: a child
- * started at the moment of its parent's kill would go to init, out of every
- * tree. Windows has no SIGSTOP: the tree is listed before any kill and
- * killed parents first (a killed parent starts nothing more), and what a
- * process started in the moment before its kill is looked for after, for up
- * to `boundMs`: such an orphan keeps the dead parent's pid there, and
- * `descendants(pid, startedAt)` finds it. A `boundMs` of 0 still lists
- * and stops the tree once. */
-export async function stopTree(child: Child, boundMs: number): Promise<Proc[]> {
-  if (child.pid === undefined) {
-    child.kill()
-    return []
-  }
-  let found = descendants(ownPid).find((entry) => entry.pid === child.pid)
-  // A child no longer below the server has ended: its pid may be another
-  // process's now, so nothing is listed by it.
-  if (!found) {
-    child.kill()
-    return []
-  }
-  let root = [{ pid: found.pid, startedAt: found.startedAt }]
-  if (platform !== "win32") {
-    let frozen = freeze(() => [...root, ...descendants(found.pid, found.startedAt)], boundMs)
-    child.kill()
-    killAll(frozen)
-    return [...root, ...frozen.filter((proc) => !among(root, proc))]
-  }
-  let first = descendants(found.pid, found.startedAt)
-  child.kill()
-  let killed: Proc[] = [...root]
-  let stop = (procs: Proc[]) => {
-    for (let proc of procs) {
-      if (among(killed, proc)) continue
-      kill(proc.pid, { startedAt: proc.startedAt })
-      killed.push({ pid: proc.pid, startedAt: proc.startedAt })
-    }
-  }
-  stop(first)
-  let deadline = Date.now() + boundMs
-  let quiet = 0
-  while (quiet < TREE_QUIET_LOOKS && Date.now() < deadline) {
-    await new Promise<void>((resolve) => setTimeout(resolve, TREE_POLL_MS))
-    let fresh = killed
-      .flatMap((done) => descendants(done.pid, done.startedAt))
-      .filter((entry) => !among(killed, entry))
-    quiet = fresh.length === 0 ? quiet + 1 : 0
-    stop(fresh)
-  }
-  return killed
-}
-
-/** How often `gone` looks again. */
-const GONE_POLL_MS = 10
-
-/** Wait until every one of `procs` is gone (by pid and start), or `ms` has
- * passed: a kill can return before the process is torn down (Windows). */
-export async function gone(procs: Proc[], ms: number): Promise<void> {
-  let deadline = Date.now() + ms
-  while (procs.some((proc) => alive(proc.pid, proc.startedAt)) && Date.now() < deadline) {
-    await new Promise<void>((resolve) => setTimeout(resolve, GONE_POLL_MS))
-  }
-}
-
-/** Kill every process still running below `root` (a bundle run through
- * `output()`, what a killed child started) and say so through `log`; how
- * many there were. Unix freezes them first, as `stopTree` does, within
- * `boundMs`. */
+/** Kill every process still running below `root` (what the server did not
+ * start through a handle, what left a killed child's group) and say so
+ * through `log`; how many there were. Unix freezes them first, as
+ * `stopTree` (lib/stop-tree.ts) does, within `boundMs`. A lifeline guard is
+ * neither killed nor counted: it ends its group (an in-flight grouped
+ * `output()`, say, and what of it left the tree) once the server exits. */
 export function reap(root: number, log: (line: string) => void, boundMs: number): number {
   let named = new Map<number, string>()
   let list = () =>
-    descendants(root).map((entry) => {
-      named.set(entry.pid, entry.name)
-      return { pid: entry.pid, startedAt: entry.startedAt }
-    })
+    descendants(root)
+      .filter((entry) => !entry.guard)
+      .map((entry) => {
+        named.set(entry.pid, entry.name)
+        return { pid: entry.pid, startedAt: entry.startedAt }
+      })
   let left = platform !== "win32" ? freeze(list, boundMs) : list()
   killAll(left)
   if (left.length > 0) {

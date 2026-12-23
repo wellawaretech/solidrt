@@ -30,7 +30,8 @@ import {
   SIMCTL_TERMINATE_TIMEOUT_MS,
   TUNNEL_CLOSE_TIMEOUT_MS,
 } from "../lib/shutdown-bounds"
-import { gone, orderlyStop, stopTree } from "./stop"
+import { orderlyStop } from "./stop"
+import { exited, gone, stopTree } from "../lib/stop-tree"
 import { requireBinary, solCommand } from "./binaries"
 import { noRuntimeDeclared, runtimeBuild } from "./runtime-messages"
 import * as cache from "./cache"
@@ -529,17 +530,23 @@ let stop = orderlyStop({
     endLongPolls()
     // The rebuilds queued now answer the shutdown instead of a bundle each.
     stopRebuilds()
-    await state.stage?.stop()
-    await removeRecord(config.serverDir)
     // The killed trees are gone before the reap looks below the server.
-    // One TREE_STOP_MS for every tree: a unix freeze runs before its first
-    // await, so the next tree gets what the one before left.
-    let children = [localClient, checkChild].filter((child): child is Child => child !== null)
+    // One TREE_STOP_MS for every tree, the stage's tools' and the server's
+    // own children's: a unix freeze runs before its first await, so the
+    // next tree gets what the one before left. Then one CHILD_EXIT_WAIT_MS
+    // for all of them to be gone with their statuses in (a status comes
+    // once a child's group and its lifeline guard are gone).
     let treesBy = Date.now() + TREE_STOP_MS
+    let exitBy = treesBy + CHILD_EXIT_WAIT_MS
+    let stageStopped = state.stage?.stop(treesBy, exitBy)
+    await removeRecord(config.serverDir)
+    let children = [localClient, checkChild].filter((child): child is Child => child !== null)
     let stopped = (
       await Promise.all(children.map((child) => stopTree(child, Math.max(0, treesBy - Date.now()))))
     ).flat()
-    await gone(stopped, CHILD_EXIT_WAIT_MS)
+    await gone(stopped, Math.max(0, exitBy - Date.now()))
+    await exited(children, Math.max(0, exitBy - Date.now()))
+    await stageStopped
     // simctl's console ends with its process; the app in the simulator does
     // not, so it is stopped by name.
     if (simulatorClient) await stopSimulatorClient(simulatorClient)
@@ -609,7 +616,7 @@ stopRepl = startRepl(() => void stop.finish(0))
 // typecheck. A prebuilt .sol.js has no checkable program, and a server
 // stopping already starts none.
 if (!config.entry.endsWith(".sol.js") && !shuttingDown) {
-  let check = command(config.sol[0]!, [...config.sol.slice(1), "check", config.entry], { cwd: config.cwd }).spawn()
+  let check = command(config.sol[0]!, [...config.sol.slice(1), "check", config.entry], { cwd: config.cwd, group: true }).spawn()
   checkChild = check
   pump(check.stdout, (line) => console.log(line))
   pump(check.stderr, (line) => console.error(line))
@@ -637,7 +644,7 @@ if (config.client?.kind === "desktop" && !shuttingDown) {
     state.stockClient = `the local client is the stock one (no solidrt-go at ${runner.missing}). Build the runtime and restart the client with sol client.`
   }
   // The local client dials the port bound above; sol could not know it.
-  let child = command(runner.path, [...config.client.args, "--dev-server", `127.0.0.1:${server.port}`]).spawn()
+  let child = command(runner.path, [...config.client.args, "--dev-server", `127.0.0.1:${server.port}`], { group: true }).spawn()
   watchLocalClient(child, "sol client reattaches")
 } else if (config.client?.kind === "ios" && !shuttingDown) {
   // The stock Player has none of a project runtime's modules: sol installed
@@ -665,7 +672,7 @@ if (config.client?.kind === "desktop" && !shuttingDown) {
   let devServer = ["--dev-server", `127.0.0.1:${server.port}`]
   console.log(`[cli] Launching ${bundleId} in the iOS simulator ${device}`)
   simulatorClient = { device, bundleId }
-  let child = command("xcrun", [...launch, ...devServer]).spawn()
+  let child = command("xcrun", [...launch, ...devServer], { group: true }).spawn()
   watchLocalClient(child, `relaunch it with xcrun simctl launch ${device} ${bundleId} ${devServer.join(" ")}`)
 }
 
@@ -690,6 +697,6 @@ function watchLocalClient(child: Child, relaunch: string) {
 // does not answer within SIMCTL_TERMINATE_TIMEOUT_MS and a failed simctl
 // are not errors: the shutdown goes on either way.
 async function stopSimulatorClient({ device, bundleId }: { device: string; bundleId: string }) {
-  let terminate = command("xcrun", ["simctl", "terminate", device, bundleId], { timeoutMs: SIMCTL_TERMINATE_TIMEOUT_MS })
+  let terminate = command("xcrun", ["simctl", "terminate", device, bundleId], { timeoutMs: SIMCTL_TERMINATE_TIMEOUT_MS, group: true })
   await terminate.output().catch(() => null)
 }

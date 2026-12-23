@@ -31,7 +31,7 @@ import type { ConvertResult } from "@solidrt/core/convert"
 // Bun's own spawn, which the tool surface leaves out: only this fixture
 // starts a process.
 declare let Bun: {
-  spawn(cmd: string[], options: { stdin: "ignore"; stdout: "inherit"; stderr: "inherit" }): { pid: number; unref(): void }
+  spawn(cmd: string[], options: { stdin: "ignore"; stdout: "inherit"; stderr: "inherit"; detached: boolean }): { pid: number; unref(): void }
 }
 // Node's utimesSync and existsSync, which the tool surface leaves out too.
 let { utimesSync, existsSync } = fs as unknown as { utimesSync(path: string, atime: Date, mtime: Date): void; existsSync(path: string): boolean }
@@ -57,7 +57,12 @@ if (options.fail === true || (typeof options.failWhile === "string" && existsSyn
   process.exit(1)
 }
 if (typeof options.childMs === "number") {
-  let child = Bun.spawn([process.argv[0]!, "-e", `setTimeout(() => {}, ${options.childMs})`], { stdin: "ignore", stdout: "inherit", stderr: "inherit" })
+  // On Windows bun (libuv) puts a child that is not detached in a job of
+  // its own, which ends the child when the tool exits; a detached child is
+  // only in the tool's job (the stage's) and outlives the tool. On Unix
+  // detached would take the child out of the tool's group: off there.
+  let detached = process.platform === "win32"
+  let child = Bun.spawn([process.argv[0]!, "-e", `setTimeout(() => {}, ${options.childMs})`], { stdin: "ignore", stdout: "inherit", stderr: "inherit", detached })
   // Not waited for: the tool ends when its own work does.
   child.unref()
   console.log(`child pid ${child.pid}`)

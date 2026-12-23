@@ -1,24 +1,26 @@
 // The bounds of a dev server's orderly stop, shared by the server (a flux
 // script, server/main.ts) and its launcher (bun, src/main.ts), and by the
-// tests that hold both to them (tests/dev-server-*.test.ts). Pure numbers,
-// so every runtime imports them.
+// tests that hold both to them (tests/dev-server-*.test.ts); the two tree
+// bounds serve the asset stage's stop of its tools too (stage/process.ts).
+// Pure numbers, so every runtime imports them.
 
 /** How long a stopping server waits for the simulator to stop the Player: a
  * terminate takes well under a second; a wedged CoreSimulator never answers. */
 export const SIMCTL_TERMINATE_TIMEOUT_MS = 1000
 
-/** How long a stopping server takes to stop a child's tree: on unix to
- * freeze it (SIGSTOP, listed again until nothing new appears), on Windows
- * to look for what a killed child started in the moment before (its
- * orphans keep its pid as their parent). The startup typecheck can start
- * tsc in that moment. The reap freezes what it finds within the same
- * bound. */
+/** How long a stopping server, or the asset stage, takes to stop a child's
+ * tree (lib/stop-tree.ts): on Unix to freeze it (SIGSTOP, listed again
+ * until nothing new appears) before the group kill, for what left the
+ * child's group; on Windows the job holds the whole tree and nothing waits.
+ * One bound for all the trees of one stop. The reap freezes what it finds
+ * within the same bound. */
 export const TREE_STOP_MS = 250
 
 /** How long a stopping server waits for the children it killed (the local
- * client, the startup typecheck, with what they started) to be gone: a
- * kill on Windows (TerminateProcess) returns before the process is torn
- * down, and the reap after must not meet it. */
+ * client, the startup typecheck, with what they started) to be gone, and
+ * the asset stage for a tool it killed: a kill on Windows
+ * (TerminateJobObject) returns before the processes are torn down, and the
+ * reap after must not meet them. */
 export const CHILD_EXIT_WAIT_MS = 250
 
 /** How long a stopping server lets its open connections end by themselves

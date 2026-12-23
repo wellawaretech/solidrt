@@ -599,6 +599,11 @@ Shaped, not started.
   manifest (release packs default to warn), read as Flux.validation, applied
   by one helper in flux and one in core to the inputs that have a defined
   ignore; contract errors keep throwing everywhere.
+- **[Three dev-rebuild tests fail on Windows, waiting for a change the server never reports](backlog/dev-rebuild-tests-fail-on-windows.md)** [2026-12-23]
+  On the Windows PC three tests of packages/cli/tests/dev-rebuild.test.ts fail
+  with "No a change detected within ~19 s", already on the wave's start
+  commit; find whether the dev server's watcher misses the test's save there
+  or the test's wait is too short on that machine.
 - **[Dev-state KV across reloads](backlog/dev-state-across-reloads.md)** [2026-07-15]
   A host-owned per-client store (flux:dev devState) so apps can restore pose
   and UI state after a hot reload instead of resetting to start.

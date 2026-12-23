@@ -67,6 +67,23 @@ where
   })
 }
 
+/// How long an engine's runtime waits at its end for the blocking work
+/// still on its pool, the default the hosts pass to `end_runtime`. Work the
+/// script awaited is done by then (forge's file writes flush before they
+/// resolve); what is left was abandoned, such as a read of a child's pipe
+/// on Windows (tokio reads those on the pool) that a surviving descendant
+/// of a plain child holds.
+pub const RUNTIME_END_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// End the runtime an engine ran on, once its run is over, waiting `wait`
+/// at most for the blocking work still on its pool and leaving what is
+/// left to the process's end. A plain drop waits for that work without a
+/// bound, so an abandoned pipe read would hold the thread (and a host that
+/// joins it, or ends with it) until the last holder of that pipe exits.
+pub fn end_runtime(runtime: tokio::runtime::Runtime, wait: std::time::Duration) {
+  runtime.shutdown_timeout(wait);
+}
+
 /// The module name an entry is evaluated under (`eval_source`, and the
 /// hosts that evaluate an entry with `eval_module_or`): what its stack
 /// frames cite, and so what a sourcemap for it is keyed by.

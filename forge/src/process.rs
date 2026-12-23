@@ -4,17 +4,11 @@
 //! `forge_plugins/process.rs`) owns the event-bus wiring (`ctx.spawn`,
 //! emit/has-listeners, the per-context dedup) and forwards to the pieces here:
 //! host metadata (`platform`/`arch`/`rss`/`home_dir`/`exec_path`/`env_vars`, the OS and host
-//! names), `kill`/`alive`/`descendants`, `exit`, the allocator setting
-//! (`return_large_allocations`), the Windows crash line (`report_crashes`),
-//! and `SignalStream`, ore's OS signal source (`ore::signal`), which hides
-//! the unix vs Windows split behind one async source.
+//! names), `kill`/`alive`/`descendants`, `exit`, and `SignalStream`, ore's
+//! OS signal source (`ore::signal`), which hides the unix vs Windows split
+//! behind one async source.
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
-
-// The wording half compiles everywhere for its test; only Windows installs
-// the filter that calls it.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) mod crash;
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
 
 /// The host OS ("darwin", "win32", "linux", "android", ...).
 pub fn platform() -> &'static str {
@@ -146,6 +140,10 @@ pub struct Descendant {
   pub pid: u32,
   pub name: String,
   pub started_at: u64,
+  /// Whether it is the lifeline guard of a grouped child of a process in
+  /// the tree (`ore::child::is_guard`, Unix): a kill of the tree leaves it,
+  /// so it ends its group once its host is gone.
+  pub guard: bool,
 }
 
 /// Every live process whose parent chain leads to `pid`, parents before
@@ -220,18 +218,37 @@ pub fn descendants(pid: u32, started: Option<u64>) -> Vec<Descendant> {
       if !seen.insert(child) {
         continue;
       }
-      let process = &processes[&child];
-      if !matches!(process.status(), sysinfo::ProcessStatus::Zombie) {
-        found.push(Descendant {
-          pid: child.as_u32(),
-          name: process.name().to_string_lossy().into_owned(),
-          started_at: started_at(process),
-        });
+      if !matches!(processes[&child].status(), sysinfo::ProcessStatus::Zombie) {
+        found.push(child);
       }
       queue.push_back(child);
     }
   }
+  // The command lines of the processes found that can be a lifeline guard
+  // (by their short name) alone, to tell a guard apart: a tree of other
+  // processes reads none.
+  let candidates: Vec<sysinfo::Pid> =
+    found.iter().copied().filter(|pid| ore::child::may_be_guard(processes[pid].name())).collect();
+  if !candidates.is_empty() {
+    system.refresh_processes_specifics(
+      ProcessesToUpdate::Some(&candidates),
+      false,
+      ProcessRefreshKind::nothing().without_tasks().with_cmd(UpdateKind::Always),
+    );
+  }
+  let processes = system.processes();
   found
+    .into_iter()
+    .filter_map(|pid| {
+      let process = processes.get(&pid)?;
+      Some(Descendant {
+        pid: pid.as_u32(),
+        name: process.name().to_string_lossy().into_owned(),
+        started_at: started_at(process),
+        guard: candidates.contains(&pid) && ore::child::is_guard(process.cmd()),
+      })
+    })
+    .collect()
 }
 
 /// OS signal sources, from ore (`ore::signal`): a `SignalStream` per signal
@@ -250,45 +267,4 @@ pub fn exit(code: u8) -> ! {
   let _ = std::io::stdout().flush();
   let _ = std::io::stderr().flush();
   std::process::exit(i32::from(code))
-}
-
-/// The size from which glibc serves an allocation as a mapping of its own,
-/// which goes back to the system the moment it is freed: glibc's own
-/// default, 128 KiB.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-const GLIBC_MMAP_THRESHOLD: libc::c_int = 128 * 1024;
-
-/// Make the process give large buffers back to the system when they are
-/// freed. Call once, at startup.
-///
-/// glibc does that for an allocation above its mmap threshold, but it
-/// raises the threshold by itself each time such a block is freed (up to
-/// 32 MiB), after which buffers the size of a texture or a decoded image
-/// come from the arena heaps, which shrink only from their top: a burst
-/// of them at load leaves the process as large as its peak for good.
-/// Setting the threshold, even to its default, switches the adjustment
-/// off. Measured on a 69 texture model: 110 MB kept without, 15 MB with,
-/// and no cost to the frame that this machine could resolve.
-///
-/// glibc only. The other platforms' allocators do not have the
-/// adjustment, and this does nothing there.
-pub fn return_large_allocations() {
-  #[cfg(all(target_os = "linux", target_env = "gnu"))]
-  // SAFETY: mallopt sets a parameter of the allocator; it takes no pointer
-  // and may be called at any time. A refusal (0) leaves the default
-  // behavior, which is what there was before.
-  unsafe {
-    libc::mallopt(libc::M_MMAP_THRESHOLD, GLIBC_MMAP_THRESHOLD);
-  }
-}
-
-/// Name a crash on stderr before the process dies, on Windows: one line
-/// with the exception (an access violation, say), the address it touched
-/// and the faulting module with the offset in it, written by a last-chance
-/// exception filter that then lets the crash proceed (see `crash.rs`). A
-/// program installs it once at startup, beside its panic hook. Elsewhere
-/// the signal tells every spawner what happened, and this does nothing.
-pub fn report_crashes() {
-  #[cfg(windows)]
-  crash::install();
 }

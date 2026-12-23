@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { buildFluxScript, fluxScriptEnv } from "./flux-script"
 import { fail } from "./fail"
 import { requireBinary } from "./util"
+import { killTree } from "./kill-tree"
 import { signalExitCode, STOP_SIGNALS, type StopSignal } from "./signals"
 import { CACHE_DIR, pinFileName, PINS_DIR } from "../stage/names"
 import type { AssetsOutput, BuiltAsset, Profile } from "../types/assets"
@@ -41,7 +42,8 @@ function armSignals() {
           proc.kill(signal)
           let timer: ReturnType<typeof setTimeout> | undefined
           let killed = new Promise<void>((resolve) => (timer = setTimeout(resolve, STAGE_STOP_MS)))
-          if ((await Promise.race([proc.exited.then(() => true), killed.then(() => false)])) === false) proc.kill("SIGKILL")
+          // A stage that did not stop: it ends with its tools, by force.
+          if ((await Promise.race([proc.exited.then(() => true), killed.then(() => false)])) === false) killTree(proc.pid)
           clearTimeout(timer)
         }),
       )

@@ -441,7 +441,7 @@ async function rebuildOnce(waitForAssets: boolean, ended: PlannedAsset[] | null)
     args.push("--assets-json", list)
   }
 
-  let result = await command(config.sol[0]!, args, { cwd: config.cwd }).output()
+  let result = await command(config.sol[0]!, args, { cwd: config.cwd, group: true }).output()
   if (stopped) return SHUT_DOWN
   if (!result.success) {
     let stderr = typeof result.stderr === "string" ? result.stderr : ""

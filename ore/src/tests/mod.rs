@@ -2,8 +2,10 @@ mod app_entry;
 mod audio;
 mod availability;
 mod camera;
+mod child;
 mod clipboard;
 mod content;
+mod crash;
 #[cfg(feature = "window")]
 mod density;
 #[cfg(feature = "window")]

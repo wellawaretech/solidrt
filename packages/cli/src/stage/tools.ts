@@ -144,7 +144,7 @@ export function preparedTools(project: string, toolsDir: string, sol: () => stri
 
   async function prepareNow(tools: string[]): Promise<void> {
     let [program, ...prefix] = sol()
-    let child = command(program!, [...prefix, "assets", "--prepare", toolsDir, ...tools], { cwd: project }).spawn()
+    let child = command(program!, [...prefix, "assets", "--prepare", toolsDir, ...tools], { cwd: project, group: true }).spawn()
     let chunks: Uint8Array[] = []
     let bytes = 0
     let stderr = ""
@@ -154,7 +154,7 @@ export function preparedTools(project: string, toolsDir: string, sol: () => stri
     let run = supervise(child, PREPARE_TIMEOUT_MS, {
       stdout: (chunk) => {
         bytes += chunk.length
-        if (bytes > MAX_PREPARE_OUTPUT_BYTES) run.kill("over")
+        if (bytes > MAX_PREPARE_OUTPUT_BYTES) void run.kill("over")
         else chunks.push(chunk)
       },
       stderr: (chunk) => err.push(chunk),

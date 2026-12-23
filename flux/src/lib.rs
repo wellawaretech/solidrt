@@ -24,9 +24,9 @@ pub use alloy;
 pub use test_plugins::host as test;
 
 pub use engine::{
-  engine_thread, native_stack_size, on_shutdown, resolve_isolate_from_assets, EngineConfig, ExecHandle, FluxEngine,
-  FluxEngineBuilder, IsolateResolver, ModuleCode, ShutdownHooks, DEFAULT_JS_STACK_SIZE, ENTRY_MODULE,
-  MAX_JS_STACK_SIZE, NATIVE_STACK_HEADROOM,
+  end_runtime, engine_thread, native_stack_size, on_shutdown, resolve_isolate_from_assets, EngineConfig, ExecHandle,
+  FluxEngine, FluxEngineBuilder, IsolateResolver, ModuleCode, ShutdownHooks, DEFAULT_JS_STACK_SIZE, ENTRY_MODULE,
+  MAX_JS_STACK_SIZE, NATIVE_STACK_HEADROOM, RUNTIME_END_WAIT,
 };
 #[cfg(feature = "http")]
 pub use forge::fetch::ResponseData;
