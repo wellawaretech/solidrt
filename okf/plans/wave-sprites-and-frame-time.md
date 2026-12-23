@@ -416,7 +416,14 @@ maintainer reads them with the surface review and can overturn any.
     the DragonBones project, kept outside the repository, by two
     independent derivations of each vertex's rest position. If that
     cannot be done, DragonBones moves to the horizon and the tool reads
-    our own format only.
+    our own format only. OUTCOME (2026-12-23): it could not be done. Of
+    nine public sample exports of the DragonBones project only one has
+    weighted meshes; its `bonePose` differs from the setup pose by 14 to
+    27 px a bone (so the first reader was wrong on real files), and it
+    also has `inheritRotation: false` bones and four IK constraints,
+    which the runtime does not hold. The reader is out of the tool; the
+    tool reads our own format, and refuses an export of another tool by
+    name. Where DragonBones import goes next is an open question below.
 
 ## Open questions for the maintainer
 
@@ -784,6 +791,18 @@ message otherwise), and CI does not install it; the lock file then gains
 the optional peer entry only. If the maintainer holds a Spine licence
 and wants the reader tested in CI, the devDependency is the other
 choice. Everything else of the item is built; the reader waits.
+
+**(new, open; not urgent) DragonBones import after its cut.** The
+skeletal item ships with our own skeleton format only (decision 20
+under "Decided during the wave"). A reader that is right on real
+exports needs what those exports use: weighted meshes through
+`slotPose` and `bonePose`, bones that do not inherit rotation, and IK
+constraints baked by sampling. Recommendation: one backlog item,
+"2d skeleton import from DragonBones and Spine", that holds both
+readers and is drawn into a later wave with the Spine dependency answer;
+its first step is a sampler that bakes any constraint of the source
+tool to plain keys. Not filed yet: a feature of this size goes to the
+maintainer first.
 
 **A `d` transition becomes a backlog item of its own.** The item asks
 whether a CSS-style `d` transition is worth it. It is (an app that
