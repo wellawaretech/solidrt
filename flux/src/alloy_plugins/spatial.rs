@@ -146,7 +146,9 @@ impl ModuleDef for SpatialModule {
     decl.declare("lodLevel")?;
     decl.declare("setLodReference")?;
     decl.declare("setCull")?;
-    decl.declare("setCullPx")?;
+    decl.declare("setScreenFloor")?;
+    decl.declare("screenReach")?;
+    decl.declare("clampSide")?;
     decl.declare("setCollide")?;
     decl.declare("setCullBounds")?;
     decl.declare("setCullGroup")?;
@@ -264,7 +266,9 @@ impl ModuleDef for SpatialModule {
     exports.export("lodLevel", Function::new(ctx.clone(), lod_level)?)?;
     exports.export("setLodReference", Function::new(ctx.clone(), set_lod_reference)?)?;
     exports.export("setCull", Function::new(ctx.clone(), set_cull)?)?;
-    exports.export("setCullPx", Function::new(ctx.clone(), set_cull_px)?)?;
+    exports.export("setScreenFloor", Function::new(ctx.clone(), set_screen_floor)?)?;
+    exports.export("screenReach", Function::new(ctx.clone(), screen_reach)?)?;
+    exports.export("clampSide", Function::new(ctx.clone(), clamp_side)?)?;
     exports.export("setCollide", Function::new(ctx.clone(), set_collide)?)?;
     exports.export("setCullBounds", Function::new(ctx.clone(), set_cull_bounds)?)?;
     exports.export("setCullGroup", Function::new(ctx.clone(), set_cull_group)?)?;
@@ -536,7 +540,7 @@ fn set_visible(ctx: Ctx<'_>, id: u64, visible: bool) -> rquickjs::Result<()> {
 }
 
 /// Route the node's world matrix to one draw entry; the options object
-/// carries the entry's uniforms (normal, fade, params), its shown count
+/// carries the entry's uniforms (normal, fade, side, params), its shown count
 /// and its sort key (queue, renderOrder).
 fn bind_draw(ctx: Ctx<'_>, id: u64, target: u64, draw: u64, opts: OptArg<Object<'_>>) -> rquickjs::Result<()> {
   let opts = opts.0;
@@ -564,6 +568,7 @@ fn bind_draw(ctx: Ctx<'_>, id: u64, target: u64, draw: u64, opts: OptArg<Object<
   };
   let normal = flag("normal", false)?;
   let fade = flag("fade", false)?;
+  let side = flag("side", false)?;
   let params = flag("params", true)?;
   // viewFeed: "order" (the gated feed of a depth order) or "cull" (every
   // view change, for an entry culling its records).
@@ -582,7 +587,7 @@ fn bind_draw(ctx: Ctx<'_>, id: u64, target: u64, draw: u64, opts: OptArg<Object<
     .alloy
     .spatial_bind(
       id,
-      DrawSink { target, draw, normal, count, fade, params, order: DrawOrder { queue, render_order }, view_feed },
+      DrawSink { target, draw, normal, count, fade, side, params, order: DrawOrder { queue, render_order }, view_feed },
     )
     .map_err(|e| throw_str(&ctx, &format!("bindDraw: {e}")))
 }
@@ -837,10 +842,26 @@ fn set_cull(ctx: Ctx<'_>, id: u64, enabled: bool, margin: f64) -> rquickjs::Resu
     .map_err(|e| throw_str(&ctx, &format!("setCull: {e}")))
 }
 
-/// Screen pixels the node's drawing may reach beyond its box at any zoom
-/// (a screen-size floor's reach), carried by its record slot's cull box.
-fn set_cull_px(ctx: Ctx<'_>, id: u64, px: f64) -> rquickjs::Result<()> {
-  super::gui(&ctx).alloy.spatial().set_cull_px(id, px).map_err(|e| throw_str(&ctx, &format!("setCullPx: {e}")))
+/// The floor of the node's screen-size clamp, view pixels (0 = off): the
+/// core derives the reach its record slot's cull box carries from it.
+fn set_screen_floor(ctx: Ctx<'_>, id: u64, px: f64) -> rquickjs::Result<()> {
+  super::gui(&ctx)
+    .alloy
+    .spatial()
+    .set_screen_floor(id, px)
+    .map_err(|e| throw_str(&ctx, &format!("setScreenFloor: {e}")))
+}
+
+/// The node's clamp side now, world units: what a screen-size floor or
+/// ceiling measures it by.
+fn clamp_side(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<f64> {
+  super::gui(&ctx).alloy.spatial().clamp_side(id).map_err(|e| throw_str(&ctx, &format!("clampSide: {e}")))
+}
+
+/// The largest screen reach of the shown floored nodes under `root`,
+/// view pixels.
+fn screen_reach(ctx: Ctx<'_>, root: u64) -> rquickjs::Result<f64> {
+  super::gui(&ctx).alloy.spatial().screen_reach(root).map_err(|e| throw_str(&ctx, &format!("screenReach: {e}")))
 }
 
 /// Whether the node's box is a solid to the volume queries (default
@@ -2575,8 +2596,9 @@ fn set_spring_force(ctx: Ctx<'_>, id: u64, force: TypedArray<'_, f32>) -> rquick
 }
 
 /// Bind the node's instance-record sink with the 2D pose projection: the
-/// flush writes [x, y, angle, sx, sy] to record slot `index` of vertex
-/// buffer `buffer`, batched into one buffer write per flush.
+/// flush writes [x, y, angle, sx, sy, skew] (`InstanceProjection::Pose2D`)
+/// to record slot `index` of vertex buffer `buffer`, batched into one
+/// buffer write per flush.
 fn bind_pose_record(ctx: Ctx<'_>, id: u64, buffer: u64, index: u32) -> rquickjs::Result<()> {
   let sink = InstanceRecordSink { buffer, index, projection: InstanceProjection::Pose2D };
   super::gui(&ctx)

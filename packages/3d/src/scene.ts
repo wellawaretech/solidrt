@@ -406,6 +406,7 @@ let drawQueue = (m: Material): number =>
 // view, which steers its record order.
 let drawBinding = (material: Material, mesh: Mesh, inst: MeshInstances | null, ordered = false): BindDrawOptions => ({
   normal: material.normalMatrix === true,
+  side: material.clampSide === true,
   count: inst !== null ? drawCount(inst) : 1,
   fade: material.lodFade === true,
   queue: drawQueue(material),
@@ -1220,6 +1221,9 @@ const LOD_SOLID = [1, 1]
 function entrySeed(material: Material, params: ShaderParams | null, layers: number): ShaderParams {
   let seed: ShaderParams = { uModel: IDENTITY }
   if (material.normalMatrix) seed.uNormal = IDENTITY
+  // The clamp side reads 0 until the core writes it, which the clamp
+  // takes as no clamp; the flush writes it before the first draw.
+  if (material.clampSide) seed.uClampSide = 0
   if (material.lodFade) seed.uLodFade = LOD_SOLID
   // The mesh's layer membership, which lightVector masks lights against;
   // `| 0` because GLSL ES ints are signed 32-bit (all bits = -1). An
@@ -2763,7 +2767,8 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
   // ray-quad test at the drawn size and place: the quad's basis as the
   // stage builds it (camera right and up, or a fixed-y sprite's yaw
   // basis), the quad about its anchor, the scale from core's
-  // screenSizeScale over the stage's own pixels-per-unit derivation. A
+  // screenSizeScale over the stage's own pixels-per-unit derivation and
+  // the core's clamp side (spatial.clampSide, the stage's uClampSide). A
   // ceiling only shrinks the quad inside its box, so the ray's index hits
   // are the candidates; a floor grows it past any box, so every floored
   // sprite is tested (flooredSprites). The world-space raycast keeps the
@@ -2798,7 +2803,9 @@ export function createScene(width: number, height: number, opts?: SceneOptions):
       spriteProbe[2] = cz + upZ
       transformPoint(spriteClip, cam.viewProj, spriteProbe)
       let pxPerUnit = Math.abs(spriteClip[1] / spriteClip[3] - centerNdcY) * 0.5 * th
-      s = screenSizeScale(w, h, pxPerUnit, facts.minPx, facts.maxPx)
+      // The side the stage's clamp measures (uClampSide), the core's now.
+      let side = mesh._node !== null ? spatial.clampSide(mesh._node) : Math.min(w, h)
+      s = screenSizeScale(side, pxPerUnit, facts.minPx, facts.maxPx)
     }
     // The drawn quad about the center, scaled about the anchor: x from
     // -anchorX to 1 - anchorX of its width, y (up) from anchorY - 1 to

@@ -14,12 +14,15 @@
 // the layer binds, which is why the two record layouts below share
 // names: the records layer and the tile layer bind the 20-float
 // RECORD_ATTRIBUTES, the node layer binds the core-written
-// POSE_ATTRIBUTES (slot 0, the Pose2D record [x, y, angle, sx, sy]) and
-// the JS-written SPRITE_ATTRIBUTES (slot 1); a material's own instance
+// POSE_ATTRIBUTES (slot 0, the Pose2D record [x, y, angle, sx, sy, skew,
+// side])
+// and the JS-written SPRITE_ATTRIBUTES (slot 1); a material's own instance
 // buffers follow. iRenderOrder is read by no stage - it exists for the
 // core's instanceOrder (orderBy: "renderOrder"); a declared attribute
 // without an active program attribute is skipped, its bytes pad the
-// stride.
+// stride. The axes a stage places along come from the pose source the
+// layer prepends (spritePoseSource): on a node layer they carry the
+// record's skew, the shear a per-axis group scale gives a turned sprite.
 //
 // The FRAGMENT side is GENERATED per layer (spriteSource): one sampler
 // per declared atlas, the record's flat atlas index picking it - the
@@ -37,9 +40,11 @@
 // screen-size clamp, so an outline scales with its glyph. A colour atlas
 // ignores it. The vertex stage applies the screen-size clamp
 // (SpriteOptions.minScreenPx/maxScreenPx) through core's screenSizeScale:
-// the quad scales uniformly so its smaller axis stays within the bounds
-// at the camera's zoom (the pixels per world unit), and picking applies
-// the JS twin to the rect it tests. The rotations here (clockwise,
+// the quad scales uniformly so its clamp side (spriteClampSide: the
+// sprite's own smaller side times the most its groups stretch it) stays
+// within the bounds at the camera's zoom (the pixels per world unit), and
+// picking applies the JS twin, over the core's same side
+// (spatial.clampSide), to the box it tests. The rotations here (clockwise,
 // y-down) and their JS partners must agree: iRot with pointInSprite in
 // pick.ts, uCameraRot with projectCamera in camera.ts. The differential
 // checks guard the JS side against oracles but NOT against these
@@ -55,11 +60,18 @@ import { MESH_COUNT_BYTE, MESH_FLOATS, MESH_LATTICE } from "./sprite-mesh.ts"
 export type AtlasShading = { sdf?: { range: number }; mipmap?: boolean }
 
 /** The core-written pose record of the node layer (slot 0): the Pose2D
- * projection [x, y, angle, sx, sy]. */
+ * projection [x, y, angle, sx, sy, skew, side] (`flux:spatial`'s
+ * bindPoseRecord): the world position, the turn of the x axis, the two
+ * axis lengths (sy negative under a mirror), the turn of the y axis away
+ * from a right angle (0 without shear) and the clamp side (what a screen
+ * floor or ceiling measures the sprite by). The last two are one
+ * attribute, `iSkewSide`, which the pose source reads (spriteAxes,
+ * spriteClampSide); a stage never declares it itself. */
 export const POSE_ATTRIBUTES: VertexAttribute[] = [
   { name: "iPos", format: "float32x2" },
   { name: "iRot", format: "float32" },
   { name: "iScale", format: "float32x2" },
+  { name: "iSkewSide", format: "float32x2" },
 ]
 
 /** The JS-written sprite record of the node layer (slot 1, 20 floats):
@@ -119,6 +131,74 @@ export const MESH_MIP_EDGE_PX = 3
 // The floor of a miter's denominator (1 + cos of the turn): only a
 // zero-angle tip reaches it, which the pure mesh never makes.
 const MITER_EPSILON = 1e-6
+// The floor of the squared skew grip (spriteSkewGrip): a skew near a
+// right angle collapses the sprite to a line, and the grip's floor keeps
+// the hull push finite there (at most 100 times the unsheared push, a
+// shear far past what any group scale draws legibly).
+const SKEW_GRIP_FLOOR = 1e-4
+
+/**
+ * The pose source a layer PREPENDS to its material's vertex stage, before
+ * the corner source: `void spriteAxes(float rot, out vec2 axisX, out vec2
+ * axisY)`, the world directions a sprite's local x and y run along,
+ * `float spriteSkewGrip()`, the least factor a shear shortens a distance
+ * by (1 without shear), and `float spriteClampSide(vec2 size)`, the side
+ * the screen-size clamp measures: what a stage hands core's
+ * `screenSizeScale(side, zoom, iScreenPx)`, with the record's `iScale` as
+ * `size`. SPRITE_VERTEX_BODY places the corner along the axes, `center +
+ * corner.x * axisX + corner.y * axisY`; a stage that places by hand calls
+ * spriteAxes too, or it draws a sheared sprite as a rectangle. A stage
+ * that clamps measures by spriteClampSide: it is the side the pick and
+ * the culling use too.
+ *
+ * `skewed` is a node layer's: its pose record carries the skew and the
+ * side (iSkewSide, POSE_ATTRIBUTES), so axisY is turned by `rot + skew`,
+ * which draws the parallelogram a per-axis group scale makes of a turned
+ * sprite, the shape picking and the queries use, and the clamp side is
+ * the one the core staged: the sprite's own smaller side times the most
+ * its groups stretch it, so a group's squash or flip never grows a
+ * floored sprite. Record and tile layers have no skew and no groups: the
+ * axes are one cos/sin pair at a right angle, the grip is 1 and the side
+ * is the smaller of `size`. The
+ * basis is written by components, never through a matrix constructor
+ * (okf/notes/gpu-driver-faults.md, angle scalarizeVecAndMatConstructorArgs,
+ * and the open check "No shader translator on the native drivers").
+ */
+export function spritePoseSource(skewed: boolean): string {
+  if (!skewed) {
+    return glsl`
+  void spriteAxes(float rot, out vec2 axisX, out vec2 axisY) {
+    float c = cos(rot);
+    float s = sin(rot);
+    axisX = vec2(c, s);
+    axisY = vec2(-s, c);
+  }
+  float spriteSkewGrip() {
+    return 1.0;
+  }
+  float spriteClampSide(vec2 size) {
+    return min(abs(size.x), abs(size.y));
+  }
+`
+  }
+  return glsl`
+  in vec2 iSkewSide;
+  void spriteAxes(float rot, out vec2 axisX, out vec2 axisY) {
+    float k = rot + iSkewSide.x;
+    axisX = vec2(cos(rot), sin(rot));
+    axisY = vec2(-sin(k), cos(k));
+  }
+  // The smaller singular value of the unit basis [axisX, axisY], whose
+  // axes meet at a right angle less the skew: sqrt(1 - |sin skew|).
+  float spriteSkewGrip() {
+    return sqrt(max(1.0 - abs(sin(iSkewSide.x)), ${SKEW_GRIP_FLOOR.toExponential()}));
+  }
+  // The side the core staged (spatial clamp_side); size goes unused.
+  float spriteClampSide(vec2 size) {
+    return iSkewSide.y;
+  }
+`
+}
 
 /**
  * The corner source a layer PREPENDS to its material's vertex stage (as
@@ -160,7 +240,9 @@ const MITER_EPSILON = 1e-6
  * the mesh ring's point `aCorner` (the strip order, MESH_STRIP) of the
  * record's mesh field, pushed out along its miter by MESH_EDGE_PX (or
  * MESH_MIP_EDGE_PX over a mipmapped atlas) plus the outline, in screen
- * pixels, plus half a lattice cell diagonal (what keeps
+ * pixels (over spriteSkewGrip, from the pose source prepended before
+ * this one, so the push still clears the edge of a sheared sprite),
+ * plus half a lattice cell diagonal (what keeps
  * the packed, rounded points conservative), then mirrored on each axis
  * where the record's UV rect is reversed (a flip is stored as swapped
  * UVs, and the mesh is flip-independent). The miter's neighbours come
@@ -250,7 +332,10 @@ export function spriteCornerSource(atlases: readonly AtlasShading[], hull: boole
     vec2 b = spriteMeshPoint((i + 1) % count, extent);
     // The ring turns with a positive cross product, so (e.y, -e.x) is
     // each edge's outward normal; the miter offsets both edges by push.
-    float push = (${edgePx.toFixed(1)} + outlinePx) / zoom + 0.5 * length(extent) / ${MESH_LATTICE.toFixed(1)};
+    // The screen part is divided by the skew grip as well: a shear
+    // shortens a local distance by up to that factor on the way to the
+    // world, and the push must still clear the edge there.
+    float push = (${edgePx.toFixed(1)} + outlinePx) / (zoom * spriteSkewGrip()) + 0.5 * length(extent) / ${MESH_LATTICE.toFixed(1)};
     vec2 e1 = normalize(p - a);
     vec2 e2 = normalize(b - p);
     vec2 n1 = vec2(e1.y, -e1.x);
@@ -297,11 +382,15 @@ export const SPRITE_VARYINGS = glsl`
  * with the screen-size clamp in `size`), `center` (the sprite's
  * world position), `rot` (its rotation) and `clampScale` (the clamp's
  * scale, 1 without one) as locals, and the record's iUv, iTint, iAtlas
- * and iOutline as `in`s. Compose it after your own placement.
+ * and iOutline as `in`s. Compose it after your own placement. It places
+ * the corner along spriteAxes(rot) (spritePoseSource), so a node layer's
+ * skew shears it; it declares the locals `axisX` and `axisY`.
  */
 export const SPRITE_VERTEX_BODY = glsl`
-    float c = cos(rot), s = sin(rot);
-    vec2 world = center + vec2(corner.x * c - corner.y * s, corner.x * s + corner.y * c);
+    vec2 axisX;
+    vec2 axisY;
+    spriteAxes(rot, axisX, axisY);
+    vec2 world = center + corner.x * axisX + corner.y * axisY;
     vec2 view = (world - uCamera.xy) * uCamera.zw;
     vec2 screen = uCameraRot.zw + vec2(view.x * uCameraRot.x - view.y * uCameraRot.y, view.x * uCameraRot.y + view.y * uCameraRot.x);
     // World and clip are both y-down, so the mapping carries no flip.
@@ -373,7 +462,7 @@ export function unlitVertex(forwards: readonly VertexAttribute[] = []): string {
   ${ins}${outs}${SPRITE_VARYINGS}
   ${SCREEN_SIZE_GLSL}
   void main() {
-    float clampScale = screenSizeScale(iScale, uCamera.z, iScreenPx);
+    float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);
     vec2 size = iScale * clampScale;
     if (spriteDrawsNothing(size)) {
       gl_Position = SPRITE_NOWHERE;

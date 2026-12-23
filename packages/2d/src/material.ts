@@ -29,7 +29,7 @@
 // order, so nothing sorts.
 import { compileShader, createBuffer, createRenderPipeline, destroyBuffer, destroyProgram, destroyRenderPipeline, destroyShader, encodeRecord, checkLayout, layoutComponents, layoutKey, linkProgram } from "@solidrt/core/gpu"
 import type { BlendMode, BufferId, ProgramId, RenderPipelineId, ShaderParams, TextureBindings, VertexAttribute, VertexBufferLayout } from "@solidrt/core/gpu"
-import { forwardedName, LAYER_ATTRIBUTE_NAMES, spriteCornerSource, spriteSource, unlitFragment, unlitVertex, VERTEX_UNIFORMS } from "./glsl.ts"
+import { forwardedName, LAYER_ATTRIBUTE_NAMES, spriteCornerSource, spritePoseSource, spriteSource, unlitFragment, unlitVertex, VERTEX_UNIFORMS } from "./glsl.ts"
 import type { AtlasShading, UnlitSourceOptions } from "./glsl.ts"
 import { MESH_STRIP } from "./sprite-mesh.ts"
 
@@ -98,7 +98,12 @@ export type ShaderMaterialClassOptions = {
    * MUST be placed with `spritePlace(unit) * size` (the sprite's anchor,
    * its frame's trim and its flips; a stage without a spritePlace call
    * throws right here); a stage never declares or reads the corner input
-   * `aPos` (a throw right here either). SPRITE_VERTEX is the stock stage.
+   * `aPos` (a throw right here either). The world directions the corner
+   * runs along come from `spriteAxes(rot, axisX, axisY)`, which the layer
+   * prepends too (spritePoseSource; on a node layer they carry the pose
+   * record's skew, a per-axis group scale's shear): SPRITE_VERTEX_BODY
+   * places along them, and a stage that maps the corner to the world by
+   * hand calls it as well. SPRITE_VERTEX is the stock stage.
    */
   vertex: string
   /**
@@ -282,11 +287,16 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   // SPRITE_ATTRIBUTES) gets the placing variant of the corner source,
   // which reads it; the record and tile layers the identity one.
   let placedBy = (layouts: readonly VertexAttribute[][]): boolean => layouts.some(l => l.some(a => a.name === "iBox"))
-  let programFor = (atlases: readonly AtlasShading[], hull: boolean, placed: boolean): ProgramId => {
-    let key = atlasKey(atlases) + hullKey(atlases, hull) + (placed ? "|placed" : "")
+  // A layer whose pose record carries the skew and the clamp side (the
+  // node layer's `iSkewSide`, POSE_ATTRIBUTES) gets the pose source that
+  // reads them; the record and tile layers the right-angle axes and the
+  // smaller side of the size.
+  let skewedBy = (layouts: readonly VertexAttribute[][]): boolean => layouts.some(l => l.some(a => a.name === "iSkewSide"))
+  let programFor = (atlases: readonly AtlasShading[], hull: boolean, placed: boolean, skewed: boolean): ProgramId => {
+    let key = atlasKey(atlases) + hullKey(atlases, hull) + (placed ? "|placed" : "") + (skewed ? "|skewed" : "")
     let program = programs.get(key)
     if (program === undefined) {
-      let vs = compileShader("vertex", spriteCornerSource(atlases, hull, placed) + opts.vertex, { header: true })
+      let vs = compileShader("vertex", spritePoseSource(skewed) + spriteCornerSource(atlases, hull, placed) + opts.vertex, { header: true })
       let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
       program = linkProgram(vs, fs, { label })
       destroyShader(vs)
@@ -300,7 +310,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     let pipeline = pipelines.get(key)
     if (pipeline === undefined) {
       let corner: VertexAttribute = hull ? { name: "aCorner", format: "float32" } : { name: "aPos", format: "float32x2" }
-      pipeline = createRenderPipeline(programFor(atlases, hull, placedBy(layouts)), {
+      pipeline = createRenderPipeline(programFor(atlases, hull, placedBy(layouts), skewedBy(layouts)), {
         label: `${label}-${layerLabel}`,
         topology: "triangle-strip",
         buffers: [{ attributes: [corner] }, ...layouts.map(attributes => ({ stepMode: "instance" as const, attributes })), ...(instanceBuffers ?? [])],

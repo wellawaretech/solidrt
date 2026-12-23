@@ -43,19 +43,22 @@
 export let glsl = String.raw
 
 /**
- * The GLSL half: `screenSizeScale(size, pxPerUnit, screenPx)` returns the
- * uniform scale a `size` (world units) quad takes so its smaller axis
- * covers at least `screenPx.x` and at most `screenPx.y` pixels when one
- * world unit is `pxPerUnit` pixels; a zero bound is off, a collapsed quad
- * (zero axis) stays collapsed. Paste it before `main`, multiply the quad's
- * size by it.
+ * The GLSL half: `screenSizeScale(side, pxPerUnit, screenPx)` returns the
+ * uniform scale a quad takes so its clamp side `side` (world units: what
+ * the floor and the ceiling measure) covers at least `screenPx.x` and at
+ * most `screenPx.y` pixels when one world unit is `pxPerUnit` pixels; a
+ * zero bound is off, a side of 0 (a collapsed quad) stays collapsed. The
+ * side is the caller's: the smaller of a quad's own size, or, for a quad
+ * drawn under a frame, what its layer gives (2d's `spriteClampSide`, 3d's
+ * `uClampSide`, both the spatial core's clamp side). Paste it before
+ * `main`, multiply the quad's size by it.
  *
  * Keep the GLSL in this file free of comments: the tag is defined here, not
  * imported, so a production build leaves these templates as written.
  */
 export const SCREEN_SIZE_GLSL = glsl`
-  float screenSizeScale(vec2 size, float pxPerUnit, vec2 screenPx) {
-    float smallest = min(abs(size.x), abs(size.y)) * pxPerUnit;
+  float screenSizeScale(float side, float pxPerUnit, vec2 screenPx) {
+    float smallest = abs(side) * pxPerUnit;
     if (smallest <= 0.0) return 1.0;
     float target = smallest;
     if (screenPx.x > 0.0) target = max(target, screenPx.x);
@@ -66,13 +69,14 @@ export const SCREEN_SIZE_GLSL = glsl`
 
 /**
  * The JS half of SCREEN_SIZE_GLSL, for the picker: the uniform scale a
- * `w x h` quad draws at when one world unit is `pxPerUnit` pixels and
- * its smaller axis is clamped to [minPx, maxPx] on screen. 1 with both
- * bounds off, when the quad already lies within them, or when it is
- * collapsed.
+ * quad draws at when one world unit is `pxPerUnit` pixels and its clamp
+ * side `side` (world units; the same side the stage measures:
+ * `spatial.clampSide` for a node, the smaller of its own size for a
+ * record) is clamped to [minPx, maxPx] on screen. 1 with both bounds off,
+ * when the side already lies within them, or for a side of 0.
  */
-export function screenSizeScale(w: number, h: number, pxPerUnit: number, minPx: number, maxPx: number): number {
-  let smallest = Math.min(Math.abs(w), Math.abs(h)) * pxPerUnit
+export function screenSizeScale(side: number, pxPerUnit: number, minPx: number, maxPx: number): number {
+  let smallest = Math.abs(side) * pxPerUnit
   if (!(smallest > 0)) return 1
   let target = smallest
   if (minPx > 0) target = Math.max(target, minPx)

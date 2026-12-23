@@ -90,16 +90,52 @@ pub fn invert_affine(m: &Mat4) -> Mat4 {
   affine_inverse_scaled(m, 1.0 / if det == 0.0 { 1.0 } else { det })
 }
 
-/// The inverse of an affine matrix; None when its determinant is zero
-/// or not finite (a collapsed axis): what a query uses, so a node with
-/// no inverse is a miss. `invert_affine` is for a caller that must always
-/// have a matrix and tests nothing by it.
+/// How small a determinant may be, as a fraction of the product of the
+/// axis lengths it is made of, and still count as zero: the matrix covers
+/// no volume (a 3x3) or no area (a plane's 2x2). It tunes rounding, not
+/// design: a world matrix composed through a turned frame above a scale of
+/// 0 leaves a determinant of float noise, about 1e-16 of the product
+/// (measured: at most 1.1e-16 over the 80 turned collapsed frames of
+/// `a_collapsed_frame_is_singular_through_any_turn`), while an honest
+/// scale `s` on one axis keeps the ratio at `s` or above (a scale of 1e-6
+/// keeps 2e-6 there). 1e-10 sits six decades above the noise, so a chain
+/// of compositions stays well under it, and four below 1e-6, far below
+/// any scale an app animates through on purpose. A zero-length axis is singular
+/// with no division. `pointInPlacedBox` in `@solidrt/2d` (pick.ts,
+/// SINGULAR_RATIO) tests the same rule with the same value.
+pub const SINGULAR_RATIO: f64 = 1e-10;
+
+/// Whether `det`, made of axes whose lengths multiply to `lengths`,
+/// counts as zero (`SINGULAR_RATIO`); a non-finite one does too.
+fn singular(det: f64, lengths: f64) -> bool {
+  !det.is_finite() || det.abs() <= SINGULAR_RATIO * lengths
+}
+
+/// Whether an affine matrix's upper 3x3 covers no volume (`SINGULAR_RATIO`
+/// against its three column lengths): what `inverse_affine` refuses.
+pub fn affine_singular(m: &Mat4) -> bool {
+  let len = |k: usize| (m[k] * m[k] + m[k + 1] * m[k + 1] + m[k + 2] * m[k + 2]).sqrt();
+  singular(affine_det(m), len(0) * len(4) * len(8))
+}
+
+/// Whether a matrix's plane 2x2 (the x and y columns' x and y) covers no
+/// area (`SINGULAR_RATIO` against the two columns' plane lengths): a 2d
+/// pose that draws nothing, the rule of a Pose2D record's collapse.
+pub fn plane_singular(m: &Mat4) -> bool {
+  let len = |k: usize| (m[k] * m[k] + m[k + 1] * m[k + 1]).sqrt();
+  singular(m[0] * m[5] - m[1] * m[4], len(0) * len(4))
+}
+
+/// The inverse of an affine matrix; None when it covers no volume
+/// (`affine_singular`: a collapsed axis, its own or an ancestor's, through
+/// any turn) or its determinant is not finite: what a query uses, so a
+/// node with no inverse is a miss. `invert_affine` is for a caller that
+/// must always have a matrix and tests nothing by it.
 pub fn inverse_affine(m: &Mat4) -> Option<Mat4> {
-  let det = affine_det(m);
-  if det == 0.0 || !det.is_finite() {
+  if affine_singular(m) {
     return None;
   }
-  Some(affine_inverse_scaled(m, 1.0 / det))
+  Some(affine_inverse_scaled(m, 1.0 / affine_det(m)))
 }
 
 /// The determinant of an affine matrix's upper 3x3.

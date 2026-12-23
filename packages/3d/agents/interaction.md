@@ -40,7 +40,9 @@ no `face`/`uv` - and a ray from inside it meets the far side, the
 surface contract overlap/sweep share. Both methods
 flush pending writes first (the lookAt/project immediacy contract), and
 both skip invisible meshes. A node whose world matrix has no inverse (a
-scale of 0 on an axis) answers no ray, as in Three, and a mesh with one
+scale of 0 on an axis, its own or an ancestor's, through any turn: the
+core counts a determinant within 1e-10 of the product of the axis
+lengths as zero, float noise of a composed matrix) answers no ray, as in Three, and a mesh with one
 touches no volume; a billboard sprite still answers both. A sprite draws a quad that fills only a
 part of its index box (the box the spatial core derives from its pose,
 which holds the quad at any facing: a cube for a full billboard, the

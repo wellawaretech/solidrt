@@ -18,6 +18,7 @@ import type { DecodedImage } from "@solidrt/core"
 import { glsl, limits, readTexture, SCREEN_SIZE_GLSL } from "@solidrt/core/gpu"
 import type { TextureBindings, TextureId } from "@solidrt/core/gpu"
 import {
+  addGroup,
   addSprite,
   createAtlas,
   createRecordLayer,
@@ -246,7 +247,7 @@ test("a custom vertex stage under the stock fragment, and a fragment of its own 
       ${SPRITE_VARYINGS}
       ${SCREEN_SIZE_GLSL}
       void main() {
-        float clampScale = screenSizeScale(iScale, uCamera.z, iScreenPx);
+        float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);
         vec2 size = iScale * clampScale;
         vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
         vec2 corner = spritePlace(unit) * size;
@@ -285,6 +286,115 @@ test("a custom vertex stage under the stock fragment, and a fragment of its own 
   expectPixel(pixel(right.texture, MID, MID), BLUE)
   shifted.dispose()
   blue.dispose!()
+})
+
+// A hand-placed stock stage over SPRITE_VERTEX_BODY: what a custom stage
+// composes, on every layer kind.
+const COMPOSED_STAGE = glsl`
+  in vec2 iPos;
+  in float iRot;
+  in vec2 iScale;
+  in vec4 iUv;
+  in vec4 iTint;
+  in vec2 iScreenPx;
+  in float iAtlas;
+  in vec4 iOutline;
+  ${SPRITE_VARYINGS}
+  ${SCREEN_SIZE_GLSL}
+  void main() {
+    float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);
+    vec2 size = iScale * clampScale;
+    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+    vec2 corner = spritePlace(unit) * size;
+    vec2 center = iPos;
+    float rot = iRot;
+    ${SPRITE_VERTEX_BODY}
+  }
+`
+// The attributes a pipeline declares, the corner input and the layer's
+// records with the pose's iSkewSide: 1 + 4 + 7 on a quad node layer, the
+// mesh's 2 more on a hull node layer, of the 16 GLES 3.0 guarantees.
+const NODE_LAYER_ATTRIBUTES = 12
+const HULL_NODE_LAYER_ATTRIBUTES = 14
+
+type InventoryPipeline = { label?: string; buffers?: { attributes: unknown[] }[] }
+
+/** The attributes the render pipeline `label` declares, over its buffers. */
+function declared(app: TestApp, label: string): number {
+  let pipelines = app.gpu().renderPipelines as InventoryPipeline[]
+  let found = pipelines.find(p => p.label === label)
+  if (found === undefined) throw new Error("render pipeline not in the inventory: " + label)
+  return (found.buffers ?? []).reduce((n, b) => n + b.attributes.length, 0)
+}
+
+test("a custom stage over SPRITE_VERTEX_BODY draws on node, record and tile layers, and shears with a node layer's group", async app => {
+  let composed = shaderMaterialClass({ vertex: COMPOSED_STAGE, fragment: unlitFragment(), label: "composed" })
+  let tiles!: TileLayerHandle
+  let { node, record, sheared } = await mounted(app, () => {
+    let atlas = createAtlas(ATLAS, { label: "composed-atlas" })
+    let hullAtlas = createAtlas({ width: 4, height: 4, data: new Uint8Array(4 * 4 * 4).fill(255) }, { mesh: "hull", label: "composed-hull-atlas" })
+    let nodeLayer = createSpriteLayer([atlas], { capacity: 4, material: composed.instance(), label: "composed-node" })
+    let recordLayer = createRecordLayer([atlas], { capacity: 4, material: composed.instance(), label: "composed-record" })
+    let shearLayer = createSpriteLayer([atlas], { capacity: 4, material: composed.instance(), label: "composed-shear" })
+    createSpriteLayer([hullAtlas], { capacity: 4, material: composed.instance(), label: "composed-hull" })
+    // A tile is its frame's size: an 8 px sheet for 8 px tiles.
+    let tileAtlas = createAtlas({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(255) }, { label: "composed-tile-atlas" })
+    tiles = createTileLayer(8, 8, [tileAtlas], { chunkTiles: 2, material: composed.instance(), label: "composed-tiles" })
+    tiles.setTile(0, 0, fullFrame(tileAtlas))
+    tiles.createView({ width: 16, height: 16 })
+    let node = nodeLayer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "composed-node" })
+    let record = recordLayer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "composed-record" })
+    let sheared = shearLayer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "composed-shear" })
+    addSprite(nodeLayer, square(MID))
+    addSprite(recordLayer, square(MID))
+    // The turned square under [2, 1]: a rhombus reaching 2 * SPRITE /
+    // sqrt(2) to each side, which the right-angle square of the same axis
+    // lengths does not reach (group-scale.test.tsx has the geometry).
+    let group = addGroup(shearLayer, { x: MID, y: MID, scale: [2, 1] })
+    addSprite(shearLayer, { x: 0, y: 0, w: SPRITE / 2, h: SPRITE / 2, rotation: Math.PI / 4, parent: group })
+    return { node, record, sheared, texture: node.texture }
+  })
+  await app.settle()
+  expectPixel(pixel(node.texture, MID, MID), WHITE)
+  expectPixel(pixel(record.texture, MID, MID), WHITE)
+  let chunk = tiles.resident().find(c => c.texture !== null)!.texture!
+  expectPixel(pixel(chunk, 4, 4), WHITE)
+  expectPixel(pixel(sheared.texture, MID + SPRITE / 2, MID), WHITE)
+  expectPixel(pixel(sheared.texture, MID + 1, MID + SPRITE / 2 - 2), CLEAR)
+  expect(declared(app, "composed-composed-node")).toBe(NODE_LAYER_ATTRIBUTES)
+  expect(declared(app, "composed-composed-hull")).toBe(HULL_NODE_LAYER_ATTRIBUTES)
+  composed.dispose()
+})
+
+test("a hull node layer leaves a material two attribute slots: two draw, a third throws naming the limit", async app => {
+  let made: string[] = []
+  let thrown = ""
+  await app.mount(() => {
+    let image = { width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(255) }
+    for (let extra of [1, 2, 3]) {
+      let atlas = createAtlas(image, { mesh: "hull", label: "budget-atlas-" + extra })
+      let attributes = Array.from({ length: extra }, (_, i) => ({ name: "iExtra" + "ABC"[i], format: "float32" as const }))
+      let material = unlit({ instanceBuffers: [{ attributes }], label: "budget-" + extra })
+      try {
+        let layer = createSpriteLayer([atlas], { capacity: 4, material, label: "budget-" + extra })
+        layer.createView({ width: SIZE, height: SIZE, label: "budget-" + extra })
+        addSprite(layer, { ...square(MID), frame: fullFrame(atlas) })
+        made.push("budget-" + extra)
+      } catch (e) {
+        thrown = (e as Error).message
+      }
+    }
+    return <view width={SIZE} height={SIZE} />
+  })
+  await app.frame()
+  // GLES 3.0 guarantees 16; a device with more takes the third as well.
+  if (limits.maxVertexAttribs > HULL_NODE_LAYER_ATTRIBUTES + 2) {
+    expect(made.length).toBe(3)
+  } else {
+    expect(made).toEqual(["budget-1", "budget-2"])
+    expect(thrown.includes(`${HULL_NODE_LAYER_ATTRIBUTES + 3} vertex attributes exceed`)).toBe(true)
+    expect(thrown.includes(`(${limits.maxVertexAttribs})`)).toBe(true)
+  }
 })
 
 test("a tile layer bakes with the material: a per-cell style, and a param change re-bakes every resident chunk", async app => {

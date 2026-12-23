@@ -20,7 +20,9 @@ sprite) rides the spring's smoothing for free - a spring keeps its
 velocity through retargets, so the chase stays fluid. A mount pose snaps
 unless a component's `from` (2d units: `position: { from: [x, y] }`,
 `rotation: { from: angle }`, `scale: { from: [w, h] }`, a group's
-`from: s`) animates the sprite in from there - once, and only when the
+`from: s` or `from: [x, y]`, negative mirroring, so a group scale
+transition from `[-1, 1]` to `[1, 1]` turns a subtree over natively,
+through the collapsed pose at its middle) animates the sprite in from there - once, and only when the
 declaration lands in the tick that added the sprite (the `<Sprite>` prop
 or a setTransition right after addSprite; a later one animates
 writes only). A component's `exit` (same units) is where it animates to

@@ -73,14 +73,26 @@ procedural falloff over the quad's inscribed disc, `(1 - 2|uv -
 0.5|)^falloff` (default 1; 2 a soft puff) multiplying color and alpha,
 so a glow, flare or puff needs no texture; it composes with a `map`
 and with `blend: "add"`. `minScreenPx`/`maxScreenPx` clamp the quad's
-smaller axis on SCREEN (pixels; 0 = off), scaled uniformly about its
+clamp side on SCREEN (pixels; 0 = off), scaled uniformly about its
 anchor in the vertex stage by the pixels one world unit covers at the
 quad's depth (depth alone, from the shared uniforms, so perspective
 and orthographic alike): a floor is the marker that stays findable at
 distance, a ceiling the label that must not balloon, equal bounds a
 constant screen size (Three's `sizeAttenuation: false`, `scale` then
-the aspect alone). The clamp is core's `screenSizeScale`, shared with
-@solidrt/2d's sprites; the per-entry `uScreenPx`, so a per-mesh
+the aspect alone). The clamp side is the mesh's own smaller scale (x
+or y) times the most its parents stretch it (the core writes it into
+`uClampSide` with `uModel`; `spatial.clampSide` reads it): the floor
+answers the zoom, not a squash. Under uniform parents that is the
+smaller drawn side, as before; a parent that scales per axis counts as
+zoom on its larger axis, so a squash never grows a floored sprite and
+a stretch can leave its thin side below the floor (a 1 x 1 sprite under
+a parent of scale `[4, 1, 1]`, floor 16, at 0.5 px per unit draws 16 x
+4 px; it drew 64 x 16 before this rule). The mesh's own scale going
+to 0 under a floor still grows the quad, as before. A custom stage that clamps
+declares `uniform float uClampSide` and passes it to
+`screenSizeScale` (which takes the side): the side the pick uses too.
+The clamp is core's `screenSizeScale`, the
+same rule as @solidrt/2d's sprites; the per-entry `uScreenPx`, so a per-mesh
 `params` can override it. `scene.pick`/`view.pick` test the drawn
 quad (Picking in interaction.md), and a floored sprite's mesh turns its frustum culling
 off (one way; `setCulling` turns it back on). `examples/sprites.tsx`.

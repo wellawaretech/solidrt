@@ -26,6 +26,7 @@ fn sink(target: u64, draw: u64) -> DrawSink {
     normal: false,
     count: 1,
     fade: false,
+    side: false,
     params: true,
     order: DrawOrder::default(),
     view_feed: None,

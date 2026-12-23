@@ -1,7 +1,7 @@
 // The live sprite layer, re-founded on the spatial core: every sprite is a
 // SPATIAL ARENA node (arena slot: local pose, parent, world matrix, index
 // leaf, record sink - no layout, no paint, no rendertree element) whose
-// Pose2D record sink writes [x, y, angle, sx, sy] into the sprite's slot of
+// Pose2D record sink writes [x, y, angle, sx, sy, skew, side] into the sprite's slot of
 // the pose instance buffer at the core's flush. Rendering is one
 // instanced draw per VIEW (views.ts: the layer shows through its views
 // only, each a target with a camera of its own); what changed is who owns
@@ -66,7 +66,7 @@ import type { Frame } from "./frames.ts"
 import { FRAME_ANCHORED, FRAME_TRIMMED, frameShape, fullFrame, NOT_A_FRAME, PLAIN_FRAME } from "./frames.ts"
 import { writeBox, writeFrame, writeMesh } from "./frames.ts"
 import type { RecordLayer } from "./records.ts"
-import { floorReach, pointInPlacedBox } from "./pick.ts"
+import { planeSingular, pointInPlacedBox } from "./pick.ts"
 import { atlasBindings, MESH_ATTRIBUTES, POSE_ATTRIBUTES, SPRITE_ATTRIBUTES } from "./glsl.ts"
 import { materialSamplers, unlit } from "./material.ts"
 import type { Material } from "./material.ts"
@@ -76,8 +76,9 @@ import { createViews } from "./views.ts"
 import type { ViewHandle, ViewOptions } from "./views.ts"
 import { MESH_FLOATS, readMesh } from "./sprite-mesh.ts"
 
-/** Floats per pose record (the core's Pose2D projection). */
-export const POSE_FLOATS = 5
+/** Floats per pose record (the core's Pose2D projection, [x, y, angle,
+ * sx, sy, skew, side]). */
+export const POSE_FLOATS = 7
 
 // Float offset of world y in a pose record - what `orderBy: "y"` keys on.
 const POSE_Y_FIELD = 1
@@ -204,8 +205,9 @@ function declareTransition(node: NodeId, handle: Sprite | SpriteGroup, transitio
  * writes included, so under a transition the pose of THIS frame - into
  * LOCAL_POSE as [x, y, angle, sx, sy]: the plane's 2x2 and translation of
  * inverse(parent world) * node world, the angle `atan2(m[1], m[0])` and
- * sy negated under a mirroring (the core's own Pose2D rule). What
- * `keepWorld` re-homes a handle by.
+ * sy negated under a mirroring (the core's own Pose2D rule), the skew
+ * of a sheared 2x2 left out (a handle holds none). What `keepWorld`
+ * re-homes a handle by.
  */
 function localPoseIn(node: NodeId, parent: SpriteGroup | null): void {
   spatial.worldMatrix(node, WORLD)
@@ -218,7 +220,9 @@ function localPoseIn(node: NodeId, parent: SpriteGroup | null): void {
   if (parent !== null) {
     spatial.worldMatrix(parent.node, WORLD_PARENT)
     let det = WORLD_PARENT[0]! * WORLD_PARENT[5]! - WORLD_PARENT[1]! * WORLD_PARENT[4]!
-    if (det === 0) throw new Error("keepWorld: the new parent's frame is collapsed (a zero scale)")
+    if (planeSingular(WORLD_PARENT[0]!, WORLD_PARENT[1]!, WORLD_PARENT[4]!, WORLD_PARENT[5]!)) {
+      throw new Error("keepWorld: the new parent's frame is collapsed (a zero scale)")
+    }
     a = WORLD_PARENT[5]! / det
     b = -WORLD_PARENT[1]! / det
     c = -WORLD_PARENT[4]! / det
@@ -339,7 +343,7 @@ export type Sprite = {
 export type SpriteState = { -readonly [K in keyof Sprite]: Sprite[K] }
 
 /** The settled component of a node transition: `position` is x/y,
- * `scale` w/h (a group's uniform scale). */
+ * `scale` w/h (a group's scale on both axes). */
 export type TransitionEndEvent = {
   component: "position" | "rotation" | "scale"
 }
@@ -382,20 +386,32 @@ export type SpriteOptions = {
   tint?: [number, number, number, number]
   /**
    * The screen-size clamp's floor, view pixels (default 0: off). Whatever
-   * the camera's zoom, the sprite draws at least this big on its smaller
-   * axis, scaled uniformly so its aspect holds - a selection ring that
+   * the camera's zoom, the sprite draws at least this big on its clamp
+   * side, scaled uniformly so its aspect holds - a selection ring that
    * stays findable at the overview, a map pin, a traffic dot that never
    * falls under two device pixels. A floored sprite is world-sized until
-   * zoom shrinks it to the floor, then holds there. Applied in the vertex
-   * stage over the pose the core writes (core's screenSizeScale), so it
-   * comes after group scale and a size transition, and rotation stays
-   * world-space; `pick` honours it at the zoom it is asked for. A
-   * collapsed sprite (zero w or h) stays collapsed. Finite, >= 0.
+   * zoom shrinks it to the floor, then holds there. The floor answers the
+   * ZOOM, taken as the largest stretch of the sprite's frame, not a
+   * squash: the clamp side is the sprite's own smaller side (`w` or `h`)
+   * times the most its groups and the camera stretch it. Under a uniform
+   * zoom or group scale that is its smaller drawn side, as you would
+   * expect; under a group that scales per axis it counts as zoom on the
+   * larger axis, so a squash or a flip (`[1, 1]` to `[-1, 1]`) thins the
+   * sprite to a line and reopens it and never grows it, and a stretch
+   * (`[4, 1]`) can leave its thin side below the floor (a 10 x 10 sprite
+   * under `[4, 1]` at zoom 0.05 with a floor of 8 draws 8 x 2 px). The
+   * sprite's own `w` or `h` going to 0 still grows it, as before. Applied
+   * in the vertex stage over the pose the core writes (core's
+   * screenSizeScale over the staged side), so it follows group scale and
+   * a size transition every frame, and rotation stays world-space; `pick`
+   * honours it at the zoom it is asked for. Finite, >= 0.
    */
   minScreenPx?: number
   /**
    * The clamp's ceiling, view pixels (default 0: off): the sprite draws
-   * at most this big on its smaller axis however far the camera zooms in
+   * at most this big on its clamp side (see minScreenPx: the same side,
+   * so under a group that stretches per axis the ceiling caps the larger
+   * stretch) however far the camera zooms in
    * - a label marker that must not balloon. Equal to `minScreenPx` it is
    * a constant screen size, Three's `sizeAttenuation: false`, and `w`/`h`
    * then carry the aspect alone. Never below a floor that is on. The box
@@ -670,9 +686,12 @@ export function cullCellSize(verb: string, cull: boolean | { cellSize: number } 
 
 /**
  * A transform group: a plain spatial arena node (position, rotation,
- * uniform scale - never a sprite size) that sprites and other groups
+ * scale per axis - never a sprite size) that sprites and other groups
  * parent under, so a ship with turrets or a dragged stack moves as one
- * subtree recomputed in native code. Groups render nothing and cannot be
+ * subtree recomputed in native code. A negative scale on an axis mirrors
+ * the subtree (`[-1, 1]` left to right); a per-axis scale over a turned
+ * child shears it, and it draws, picks, collides and culls as the
+ * parallelogram it is. Groups render nothing and cannot be
  * picked - sprites are always the leaves - but down/move/up events bubble
  * from a hit child sprite through its enclosing groups (enter/leave pair
  * on the sprite alone), so one group handler covers a whole assembly.
@@ -687,7 +706,8 @@ export type SpriteGroup = {
   readonly _x: number
   readonly _y: number
   readonly _rot: number
-  readonly _scale: number
+  readonly _scaleX: number
+  readonly _scaleY: number
   /** Visibility mirror; writes go through setGroup. */
   readonly _visible: boolean
   /** See Sprite._parent. */
@@ -722,11 +742,18 @@ export type GroupOptions = {
   /** Position in the parent frame (layer pixels at the root). */
   x?: number
   y?: number
-  /** Rotation, radians, clockwise (y-down space). */
+  /** Rotation, radians, clockwise (y-down space), applied after
+   * `scale`, so it keeps its direction under a mirror; a child's rotation
+   * is in this frame and runs the other way on screen under a mirror. */
   rotation?: number
-  /** Uniform scale on the whole subtree (this one scales child sprites -
-   * a group is a frame, not a sprite size). */
-  scale?: number
+  /** Scale on the whole subtree (this one scales child sprites - a group
+   * is a frame, not a sprite size): a number scales both axes, a pair
+   * `[x, y]` each one. Any finite value: negative mirrors (`[-1, 1]`
+   * mirrors the subtree left to right), zero collapses: the subtree
+   * draws nothing and `pick` and `raycast` miss it, while `pickRect`,
+   * `overlap`, `sweep` and `moveAndSlide` still meet its sprites as flat
+   * walls along the collapsed line. Default 1; anything else throws. */
+  scale?: number | [number, number]
   /** Show or hide the group's WHOLE subtree (default true); each child
    * keeps its own `visible`, so showing the group again restores the
    * subtree as it was. See SpriteOptions.visible. */
@@ -1071,14 +1098,6 @@ function boxEdge(anchor: number, flip: boolean): number {
   return flip ? anchor - 1 : -anchor
 }
 
-/** A clamped sprite's floor reach from its anchor, view pixels
- * (floorReach over its box about the anchor). */
-function reachOf(sprite: Sprite, minScreenPx: number): number {
-  let left = boxEdge(anchorOf(sprite._anchorX, sprite._frameAnchorX), sprite._flipX)
-  let top = boxEdge(anchorOf(sprite._anchorY, sprite._frameAnchorY), sprite._flipY)
-  return floorReach(sprite._w, sprite._h, minScreenPx, left, top)
-}
-
 /** Validate a node layer sprite's own anchor (throws - the dev
  * validation policy): a finite number or null on each axis. The record
  * layer refuses the keys outright (records.ts). */
@@ -1156,20 +1175,12 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
   // pose: what the core's cell index culls by.
   if (cellSize !== undefined) spatial.setInstanceBoxes(pose, true)
   let gpu = material.pipeline(atlases, [POSE_ATTRIBUTES, hull ? [...SPRITE_ATTRIBUTES, ...MESH_ATTRIBUTES] : SPRITE_ATTRIBUTES], label, hull)
-  // The sprites with a screen-size clamp (either bound on), and the
-  // furthest any of them reaches from its center at its floor (floorReach,
-  // view pixels): the candidate box a pick searches around the pointer. A
-  // write that could only widen the reach raises it in place; one that may
-  // have shrunk it (a clamped sprite leaving, its floor or aspect dropping)
-  // marks it dirty and the next pick recomputes over the set - exact, and
-  // no cost while the clamps are untouched. Empty set: the raycast fast
-  // path, and no exact test at all.
+  // The sprites with a screen-size clamp (either bound on): while empty, a
+  // pick is the raycast alone, with no exact test. How far a floored one
+  // draws beyond its box is the core's (spatial.setScreenFloor), derived
+  // from its pose at each flush and in native motion, so a group's
+  // per-axis scale counts and no JS runs per sprite.
   let clamped = new Set<SpriteState>()
-  let reach = 0
-  let reachDirty = false
-  let dropClamp = (sprite: SpriteState): void => {
-    if (clamped.delete(sprite)) reachDirty = true
-  }
   // The pair check against the STORED bounds, before any write lands: a
   // ceiling set alone must not drop below the floor already there.
   let checkClamp = (verb: string, sprite: SpriteState, opts: SpriteOptions): void => {
@@ -1370,6 +1381,10 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       changed = true
     }
     if (opts.minScreenPx !== undefined) {
+      // A floored sprite draws beyond its box when zoomed out: the core
+      // holds the floor and derives the reach its cell carries (so no
+      // view culls it early) and the pick's radius (screenReach).
+      if (opts.minScreenPx !== spriteData[at + SPRITE_MIN_PX_FIELD]) spatial.setScreenFloor(sprite.node!, opts.minScreenPx)
       spriteData[at + SPRITE_MIN_PX_FIELD] = opts.minScreenPx
       changed = true
     }
@@ -1382,20 +1397,8 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     }
     if (changed) sprites.mark(sprite._slot, sprite._slot + 1)
     if (bounds) placeBounds(sprite)
-    let min = spriteData[at + SPRITE_MIN_PX_FIELD]!
-    let wasClamped = clamped.has(sprite)
-    let r = 0
-    if (min > 0 || spriteData[at + SPRITE_MAX_PX_FIELD]! > 0) {
-      clamped.add(sprite)
-      r = reachOf(sprite, min)
-      if (r >= reach) reach = r
-      else reachDirty = true
-    } else {
-      dropClamp(sprite)
-    }
-    // A floored sprite draws beyond its box when zoomed out: its cell
-    // carries the reach (in view pixels) so no view culls it early.
-    if (cellSize !== undefined && (r > 0 || wasClamped)) spatial.setCullPx(sprite.node!, r)
+    if (spriteData[at + SPRITE_MIN_PX_FIELD]! > 0 || spriteData[at + SPRITE_MAX_PX_FIELD]! > 0) clamped.add(sprite)
+    else clamped.delete(sprite)
   }
 
   let views = createViews({
@@ -1470,19 +1473,17 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         // larger under a floor, smaller under a ceiling. The candidates
         // are every column containing the point (the ray) plus, when a
         // floor is on, every column within the widest floor's reach of it
-        // (a box overlap - a SURFACE contact in the core, so a box lying
+        // (the core's screenReach over the floored sprites' poses now; a
+        // box overlap - a SURFACE contact in the core, so a box lying
         // inside a big column reports nothing, which is why the ray stays
-        // in the union), each then tested exactly against its drawn rect:
+        // in the union), each then tested exactly against its drawn box:
         // the world pose from the node's world matrix (the in-flight pose,
-        // group scale composed), scaled by its clamp at this zoom - what
-        // the vertex stage draws.
-        if (reachDirty) {
-          reach = 0
-          for (let s of clamped) reach = Math.max(reach, reachOf(s, spriteData[s._slot * stride + SPRITE_MIN_PX_FIELD]!))
-          reachDirty = false
-        }
+        // every group's scale, mirror and shear composed), scaled by its
+        // clamp at this zoom over its clamp side - what the vertex stage
+        // draws.
         let candidates = new Set<NodeId>()
         for (let hit of spatial.raycast(RAY_ORIGIN, RAY_DIR, filter)) candidates.add(hit.node)
+        let reach = spatial.screenReach(root)
         if (reach > 0) {
           let half = reach / zoom
           packVolume({ x: x - half, y: y - half, width: 2 * half, height: 2 * half }, "pick")
@@ -1492,10 +1493,11 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
           let sprite = byNode.get(node)
           if (!sprite) continue
           spatial.worldMatrix(sprite.node!, WORLD)
-          let w = Math.hypot(WORLD[0]!, WORLD[1]!)
-          let h = Math.hypot(WORLD[4]!, WORLD[5]!)
+          // The side the clamp measures, the core's (the one the stage
+          // reads off the pose record), now.
+          let side = spatial.clampSide(sprite.node!)
           let at = sprite._slot * stride
-          let scale = screenSizeScale(w, h, zoom, spriteData[at + SPRITE_MIN_PX_FIELD]!, spriteData[at + SPRITE_MAX_PX_FIELD]!)
+          let scale = screenSizeScale(side, zoom, spriteData[at + SPRITE_MIN_PX_FIELD]!, spriteData[at + SPRITE_MAX_PX_FIELD]!)
           let left = boxEdge(anchorOf(sprite._anchorX, sprite._frameAnchorX), sprite._flipX)
           let top = boxEdge(anchorOf(sprite._anchorY, sprite._frameAnchorY), sprite._flipY)
           if (pointInPlacedBox(x, y, WORLD, left, top, scale)) out.push(sprite)
@@ -1684,8 +1686,11 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       spatial.bindPoseRecord(node, pose, slot)
       byNode.set(node, sprite)
       // The default box's state (a recycled slot holds the previous
-      // occupant's box); the first write moves it as for any write.
+      // occupant's box); the first write moves it as for any write. The
+      // floor likewise: the fresh node holds none, and the write sets the
+      // node's when the field changes.
       spriteData.fill(0, slot * stride + SPRITE_BOX_FIELD, slot * stride + SPRITE_BOX_FIELD + 4)
+      spriteData[slot * stride + SPRITE_MIN_PX_FIELD] = 0
       writeSprite(sprite, fields, atlas, shape)
       // No outline until a text run sets one: a recycled slot would
       // otherwise leak the previous occupant's. The material's sprites
@@ -1745,8 +1750,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
         opts.renderOrder !== undefined ||
         opts.minScreenPx !== undefined ||
         opts.maxScreenPx !== undefined ||
-        shape !== PLAIN_FRAME ||
-        (moved && clamped.has(sprite))
+        shape !== PLAIN_FRAME
       ) {
         writeSprite(sprite, opts, atlas, shape)
       }
@@ -1781,7 +1785,7 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     },
     _destroy(sprite, snap) {
       sprite.layer = null
-      dropClamp(sprite)
+      clamped.delete(sprite)
       if (sprite._parent) {
         sprite._parent._children.delete(sprite)
         sprite._parent = null
@@ -2001,9 +2005,13 @@ export function setParent(target: Sprite | SpriteGroup, parent: SpriteGroup | nu
     t._y = LOCAL_POSE[1]!
     t._rot = LOCAL_POSE[2]!
     if ("_children" in t) {
-      // The uniform scale takes the frame's x scale (a mirroring parent
-      // would have made it negative, which a group's scale never is).
-      t._scale = LOCAL_POSE[3]!
+      // Position, the x axis' turn and both axis lengths, the mirror on
+      // y (the core's Pose2D sign rule: [-1, 1] reads back as [1, -1]
+      // with half a turn more, the same transform). A handle holds no
+      // shear, so the shear of a frame that has one is dropped, as
+      // Unity's SetParent and Three's attach drop it.
+      t._scaleX = LOCAL_POSE[3]!
+      t._scaleY = LOCAL_POSE[4]!
       writeGroupTransform(t)
     } else {
       t._w = LOCAL_POSE[3]!
@@ -2032,7 +2040,13 @@ export function setParent(target: Sprite | SpriteGroup, parent: SpriteGroup | nu
  * under a transition in flight the mid-flight pose is kept and the rest
  * of the motion dropped (its target was spelled in the old frame; the
  * declaration stays for the writes that follow), so write the target
- * again in the new frame if it still applies.
+ * again in the new frame if it still applies. A handle holds position,
+ * rotation and scale and no shear: out of a sheared frame (a per-axis
+ * group scale over a turned handle) it keeps its position, the turn of
+ * its x axis and both axis lengths, and drops the shear, as Unity's
+ * SetParent and Three's attach do. A mirror is kept, on the y axis: a
+ * group of scale [-1, 1] re-homed reads back as [1, -1] with half a turn
+ * more, the same transform.
  */
 export type ReparentOptions = {
   keepWorld?: boolean
@@ -2071,7 +2085,8 @@ export type SpriteTransitionSpec<Value> =
 /** A sprite or group transition declaration: a spec per pose component
  * plus `all` as a catch-all. `position` is x/y (`from: [x, y]`),
  * `rotation` the rotation in radians (`from: angle`), `scale` a sprite's
- * w/h (`from: [w, h]`) or a group's uniform scale (`from: s`); `exit`
+ * w/h (`from: [w, h]`) or a group's scale (`from: s` or `from: [x, y]`,
+ * negative mirroring, so a transition through a mirror runs native); `exit`
  * takes the same units. `stagger` (ms) goes on a GROUP's declaration and
  * spaces the enters and exits of the sprites and groups under it that
  * begin in one frame by `index * stagger` (add order for enters, tree
@@ -2132,7 +2147,7 @@ function liftEndpoint<Value>(endpoint: Value | SpriteEndpoint<Value>, lift: (val
  * interpolates every frame, and a settled handle costs nothing. The
  * spatial vocabulary: a spec per component plus `all`, where `position`
  * is x/y, `rotation` the handle's rotation (always the short arc) and
- * `scale` a sprite's w/h or a group's uniform scale; each spec is
+ * `scale` a sprite's w/h or a group's scale per axis; each spec is
  * `{ duration, bounce? }` (a spring, the retargeting-safe default) /
  * `{ duration, curve }` (a tween) / a shorthand string like
  * "300ms ease-out". A `from` on a component is its enter value: a handle
@@ -2183,14 +2198,25 @@ export function timeRate(target: Sprite | SpriteGroup): number | null {
   return spatial.timeRate(target.node)
 }
 
+/** Validate a group's scale (throws - the dev validation policy): a
+ * finite number, or a pair of finite numbers. */
+function checkGroupScale(site: string, scale: number | [number, number]): void {
+  // Number.isFinite is false for a non-number as well.
+  let ok = Array.isArray(scale) ? scale.length === 2 && Number.isFinite(scale[0]) && Number.isFinite(scale[1]) : Number.isFinite(scale)
+  if (!ok) throw new Error(`${site}: scale must be a finite number or a pair [x, y] of finite numbers, got ${JSON.stringify(scale)}`)
+}
+
 /** Add a transform group (see SpriteGroup). */
 export function addGroup(layer: SpriteLayer, opts?: AddGroupOptions): SpriteGroup {
+  let scale = opts?.scale ?? 1
+  checkGroupScale("addGroup", scale)
   let group = {
     layer,
     _x: opts?.x ?? 0,
     _y: opts?.y ?? 0,
     _rot: opts?.rotation ?? 0,
-    _scale: opts?.scale ?? 1,
+    _scaleX: typeof scale === "number" ? scale : scale[0],
+    _scaleY: typeof scale === "number" ? scale : scale[1],
     _visible: opts?.visible ?? true,
     _parent: opts?.parent ?? null,
     _children: new Set(),
@@ -2211,19 +2237,26 @@ export function addGroup(layer: SpriteLayer, opts?: AddGroupOptions): SpriteGrou
 }
 
 function writeGroupTransform(group: SpriteGroup): void {
-  fillTransform(group._x, group._y, group._rot, group._scale, group._scale)
+  fillTransform(group._x, group._y, group._rot, group._scaleX, group._scaleY)
 }
 
 /** Update a group: absent keys keep values (the params rule). */
 export function setGroup(group: SpriteGroup, opts: GroupOptions): void {
   let layer = group.layer
   if (!layer) return
+  // Before any field lands, so a bad scale leaves the group as it was.
+  if (opts.scale !== undefined) checkGroupScale("setGroup", opts.scale)
   let g: GroupState = group
   let moved = false
   if (opts.x !== undefined && opts.x !== g._x) (g._x = opts.x), (moved = true)
   if (opts.y !== undefined && opts.y !== g._y) (g._y = opts.y), (moved = true)
   if (opts.rotation !== undefined && opts.rotation !== g._rot) (g._rot = opts.rotation), (moved = true)
-  if (opts.scale !== undefined && opts.scale !== g._scale) (g._scale = opts.scale), (moved = true)
+  if (opts.scale !== undefined) {
+    // Per axis: a fresh pair with the same values is not a write.
+    let sx = typeof opts.scale === "number" ? opts.scale : opts.scale[0]
+    let sy = typeof opts.scale === "number" ? opts.scale : opts.scale[1]
+    if (sx !== g._scaleX || sy !== g._scaleY) (g._scaleX = sx), (g._scaleY = sy), (moved = true)
+  }
   if (moved) {
     writeGroupTransform(group)
     spatial.writeTransform(group.node, TRANSFORM)

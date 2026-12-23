@@ -225,6 +225,11 @@ declare module "flux:spatial" {
     normal?: boolean
     /** Write the LOD cross-fade band into `uLodFade` (see setLod). */
     fade?: boolean
+    /** Write the node's clamp side (see clampSide) into `uClampSide`, a
+     * float, beside `uModel`: what a billboard stage's screen-size clamp
+     * measures. Written with the matrix, so it needs `params` (a bind
+     * with `side` and `params: false` throws). */
+    side?: boolean
     /** The instanceCount the entry is switched on with; default 1. */
     count?: number
     /** The sort queue on a sorted target (setDrawSort): 0 background,
@@ -322,8 +327,10 @@ declare module "flux:spatial" {
    * nodes with a shape (uv only when the shape has UVs); a node with
    * bounds but no shape is its box's twelve triangles, so its hit
    * carries the struck face's normal and no face/uv. A node whose world
-   * matrix has no inverse (a scale of 0 on an axis) answers no ray; a
-   * billboard bound does. */
+   * matrix has no inverse (a scale of 0 on an axis, its own or an
+   * ancestor's, through any turn: its determinant within 1e-10 of the
+   * product of its column lengths) answers no ray; a billboard bound
+   * does. */
   export type Hit = {
     node: NodeId
     /** World units along the normalized ray. */
@@ -573,12 +580,57 @@ declare module "flux:spatial" {
   /** Whether frustums gate the node's draw sinks (default true), and the
    * world-unit margin the test grows its box by (default 0). */
   export function setCull(node: NodeId, enabled: boolean, margin: number): void
-  /** Screen pixels the node's drawing may reach beyond its box at any
-   * zoom (a screen-size floor's reach from its center; default 0), which
-   * its record slot's cull box carries (setInstanceBoxes): a cell
-   * selection grows the box by it at each view's pixel scale. Restages a
-   * shown slot at once. Throws on a negative or non-finite value. */
-  export function setCullPx(node: NodeId, px: number): void
+  /**
+   * The floor of the node's screen-size clamp, view pixels (default 0,
+   * off): the vertex stage scales the node's drawn quad up about its pose
+   * position until its clamp side (see clampSide) covers `px` pixels. The
+   * floor answers the frame's zoom, taken as its largest stretch, not a
+   * squash: a per-axis frame never grows the quad. The core derives from
+   * it, at each pose it stages, how far the drawing then reaches: from
+   * the pose position to the furthest corner of the node's bound
+   * (setBounds or setBillboardBounds, never setCullBounds) through the
+   * world 2x2, a per-axis scale, mirror or shear of a group above it
+   * included, at the scale that puts the clamp side on the floor. Its
+   * record slot's cull box carries that reach (setInstanceBoxes: a cell
+   * selection grows the box by it at each view's pixel scale), also while
+   * a native transition changes the pose, and screenReach answers it. 0
+   * for a node without a bound or with a clamp side of 0; at most 1e7
+   * view pixels, so a node whose own size is a denormal length still
+   * gives a number. Restages a shown
+   * slot at once. Throws on a negative or non-finite value.
+   */
+  export function setScreenFloor(node: NodeId, px: number): void
+  /**
+   * The largest screen reach (see setScreenFloor), view pixels, over the
+   * shown nodes under `root` (itself included) that hold a floor, from
+   * their world matrices as the tree stands now (pending writes and this
+   * frame's native motion included, as worldMatrix): the radius a picker
+   * searches around a point for a floored node drawn larger than its box,
+   * divided by the view's pixels per world unit. 0 when none reaches. A
+   * leaving node and a collapsed pose record do not count; each reach is
+   * taken in its record's frame, as the cull box's is. Costs the count of floored nodes, not
+   * the size of the tree.
+   */
+  export function screenReach(root: NodeId): number
+  /**
+   * The node's clamp side now, world units: what a screen-size floor or
+   * ceiling measures it by. It is the node's own smaller side (its local
+   * scale's x or y, a sprite's own width or height) times how far its
+   * frame stretches it at most (the largest singular value of its world x
+   * and y columns with the own scale divided out). A uniform zoom or group
+   * scale stretches it by that scale, so a sprite is held at its floor as
+   * before; a frame that scales per axis counts as zoom on its larger
+   * axis, so a squash or a flip through 0 thins the sprite and never grows
+   * it, and a stretch can leave its thin side below the floor. The node's
+   * own size going to 0 takes the side to 0 (and grows a floored quad, as
+   * a floor always has). From the world matrix and the local scale as the
+   * tree stands now, pending writes and native motion included, measured
+   * in the WORLD frame: what a `side` draw sink (bindDraw) carries, and
+   * what the pose record (bindPoseRecord) carries in its record's frame,
+   * the same value while the record takes no anchor (bindPoseRecord binds
+   * none). For a picker that scales a clamped quad.
+   */
+  export function clampSide(node: NodeId): number
   /** Whether the node's box is a SOLID to overlap, sweep and moveAndSlide
    * (default true); false keeps the box in the picking index for rays
    * alone - a record population's box, which stands for instances a ray
@@ -932,10 +984,22 @@ declare module "flux:spatial" {
 
   /**
    * Route the node's world pose to record slot `index` of vertex buffer
-   * `buffer` used as an instance buffer: the flush writes the 5 floats
-   * [x, y, angle, sx, sy] (world xy translation, rotation of the local x
-   * axis in the world xy plane, xy scale with sy negated when the matrix
-   * mirrors) at float offset index * 5. Writes batch: however many bound
+   * `buffer` used as an instance buffer: the flush writes the 7 floats
+   * [x, y, angle, sx, sy, skew, side] (world xy translation, rotation of
+   * the local x axis in the world xy plane - the y axis' turn less a
+   * quarter when the x axis has length 0 - the xy axis lengths with sy
+   * negated when the matrix mirrors, the turn of the y axis away from a
+   * right angle, 0 without shear, and the node's clamp side, see
+   * clampSide) at float offset index * 7. The
+   * plane's 2x2 is exactly column 0 `sx * (cos angle, sin angle)` and
+   * column 1 `sy * (-sin(angle + skew), cos(angle + skew))` (Godot's
+   * rotation, scale, skew), so a per-axis scale over a turned child draws
+   * the true parallelogram, a collapsed axis included; the skew lies in
+   * [-pi/2, pi/2]. A pose that covers no area (a scale of 0 on an axis,
+   * its own or an ancestor's, through any turn: the 2x2 determinant within
+   * 1e-10 of the product of the two axis lengths, the rule the queries'
+   * inverse and `@solidrt/2d`'s point test use) draws nothing and stages
+   * the empty cull box. Writes batch: however many bound
    * nodes moved, each flush issues at most one coalesced write per
    * buffer, so producer-driven populations cost one buffer write per
    * frame. A hidden node's slot zeroes (zero scale collapses the
@@ -997,8 +1061,9 @@ declare module "flux:spatial" {
    * Whether the record slots on `buffer` stage a cull box beside the
    * record: the node's box (its cull bounds, else its bounds; unbounded
    * without either or with culling off) in the buffer's record frame,
-   * grown by its cull margin, with its screen reach (setCullPx), and an
-   * empty box for a hidden or unbound slot. The boxes publish with every
+   * grown by its cull margin, with the screen reach its floor gives the
+   * pose (setScreenFloor), and an empty box for a hidden or unbound slot
+   * or a pose record that covers no area. The boxes publish with every
    * write of the buffer and are what a cell-culled instanceOrder keyed on
    * it culls by (flux:gpu InstanceOrder `cells` without an `extent`).
    * Declared before the first bind it holds for that bind; a retarget

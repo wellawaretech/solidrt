@@ -105,3 +105,37 @@ impl Bound {
     }
   }
 }
+
+/// Whether a node's own scale `own` (its local scale, the sprite's own
+/// width and height on x and y) has a zero axis: the node is collapsed by
+/// its own size, and `clamp_side` answers 0 without dividing by it.
+fn own_collapsed(own: [f64; 3]) -> bool {
+  own[0] == 0.0 || own[1] == 0.0
+}
+
+/// The CLAMP SIDE of a node under its matrix `m`, world units: what a
+/// screen-size floor or ceiling measures a sprite or billboard by. It is
+/// the node's own smaller side, `min(|own.x|, |own.y|)`, times how far its
+/// frame stretches it at most: the largest singular value of its x and y
+/// columns with the own scale divided out (`u = col0 / |own.x|`, `v =
+/// col1 / |own.y|`, 3-vectors). A uniform frame (a zoom, a group's uniform
+/// scale) stretches by its scale, so the side is the smaller drawn side as
+/// before; a per-axis frame counts as its larger axis, so a squash or a
+/// flip through 0 never grows the side, and the side does not change as a
+/// child turns under a per-axis frame (the literal larger of `|u|` and
+/// `|v|` would, by up to sqrt(2)). The node's own size going to 0 takes
+/// the side to 0 (`own_collapsed`). `m` is the matrix whose own scale is
+/// `own`: a world matrix, or one in a record's frame.
+pub fn clamp_side(m: &Mat4, own: [f64; 3]) -> f64 {
+  if own_collapsed(own) {
+    return 0.0;
+  }
+  let (ox, oy) = (own[0].abs(), own[1].abs());
+  let u = [m[0] / ox, m[1] / ox, m[2] / ox];
+  let v = [m[4] / oy, m[5] / oy, m[6] / oy];
+  let uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+  let vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  let uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  let stretch = ((uu + vv + ((uu - vv) * (uu - vv) + 4.0 * uv * uv).sqrt()) / 2.0).sqrt();
+  ox.min(oy) * stretch
+}

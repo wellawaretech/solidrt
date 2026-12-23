@@ -1,17 +1,17 @@
 // Differential check for pointInSprite (the picking narrowphase): the
 // rotated-rect containment test against a brute-force oracle that
 // transforms the rect's corners forward and half-plane-tests the point,
-// plus hand-written edge cases; and floorReach, the bound the live
-// layer's candidate search relies on, against pointInSprite over random
-// floored sprites drawn through core's screenSizeScale (whose own test is
-// core's). Pure-module input only (pick.ts imports no GUI), so it runs
+// plus hand-written edge cases; and pointInPlacedBox, the live layer's
+// one point test of a placed sprite, over random affines: rotations,
+// sizes, mirrors and the shear a per-axis group scale gives a turned
+// sprite. (The candidate radius around it is the core's screenReach,
+// tested in alloy.) Pure-module input only (pick.ts imports no GUI), so it runs
 // headless on flux: `sol test packages/2d`. The random inputs come from
 // Math.random, which `sol test` seeds: the same on every run, and `--seed
 // <n>` tries others.
 
 import { test } from "flux:test"
-import { floorReach, pointInPlacedBox, pointInSprite } from "../src/pick.ts"
-import { screenSizeScale } from "../../core/src/shaders.ts"
+import { planeSingular, pointInPlacedBox, pointInSprite, SINGULAR_RATIO } from "../src/pick.ts"
 
 function range(lo: number, hi: number): number {
   return lo + Math.random() * (hi - lo)
@@ -83,42 +83,6 @@ test("pointInSprite matches the corner-transform oracle, over random rects", () 
       if (pointInSprite(nx, ny, cx, cy, w, h, rot) !== oracle(nx, ny, cx, cy, w, h, rot)) {
         fail(`mismatch at p=(${px}, ${py}) rect=(${cx}, ${cy}, ${w}x${h}, rot ${rot}): got ${got}, oracle ${want}`)
       }
-    }
-  }
-})
-
-test("floorReach: zero when off or collapsed, the aspect alone decides it, and it bounds every floored hit", () => {
-  if (floorReach(4, 2, 0) !== 0) fail("floor 0 reaches nothing")
-  if (floorReach(0, 2, 12) !== 0) fail("a collapsed sprite reaches nothing")
-  // A square at the floor is minPx square: half its diagonal.
-  if (Math.abs(floorReach(4, 4, 10) - (10 * Math.SQRT2) / 2) > 1e-9) fail("square reach is half the floored diagonal")
-  if (floorReach(4, 4, 10) !== floorReach(400, 400, 10)) fail("reach depends on the aspect, not the size")
-  if (floorReach(8, 2, 10) !== floorReach(2, 8, 10)) fail("reach is symmetric in the axes")
-  // The bound the live layer's pick relies on: a point inside a floored
-  // sprite's drawn rect is never further from its center than the reach
-  // (in view pixels, so divided by the zoom in world units).
-  const SWEEPS = 20000
-  for (let i = 0; i < SWEEPS; i++) {
-    let w = range(0.1, 60)
-    let h = range(0.1, 60)
-    let minPx = range(0.1, 40)
-    let zoom = range(0.05, 4)
-    let rot = range(-7, 7)
-    let scale = screenSizeScale(w, h, zoom, minPx, 0)
-    if (scale === 1) continue
-    let reach = floorReach(w, h, minPx) / zoom
-    // Sample the drawn rect's far corner, the furthest point it holds,
-    // nudged inside so the containment check is not a float coin toss on
-    // the boundary.
-    let c = Math.cos(rot)
-    let sn = Math.sin(rot)
-    let ox = ((w * scale) / 2) * (1 - 1e-9)
-    let oy = ((h * scale) / 2) * (1 - 1e-9)
-    let px = ox * c - oy * sn
-    let py = ox * sn + oy * c
-    if (!pointInSprite(px, py, 0, 0, w * scale, h * scale, rot)) fail("the far corner lies in the drawn rect")
-    if (Math.hypot(px, py) > reach * (1 + 1e-9)) {
-      fail(`corner at ${Math.hypot(px, py)} beyond reach ${reach} for ${w}x${h} floor ${minPx} zoom ${zoom}`)
     }
   }
 })
@@ -223,41 +187,91 @@ test("pointInPlacedBox matches the corner-transform oracle, over random poses, a
   }
 })
 
-test("floorReach with an off-center box: the anchor's farthest corner, bounding every floored hit", () => {
-  // A 10 px square floor anchored at its bottom-left corner: the far
-  // corner is the whole diagonal away.
-  if (Math.abs(floorReach(4, 4, 10, 0, -1) - 10 * Math.SQRT2) > 1e-9) fail("corner anchor reaches the whole diagonal")
-  // The centered default is the half diagonal, as before.
-  if (Math.abs(floorReach(4, 4, 10, -0.5, -0.5) - floorReach(4, 4, 10)) > 1e-12) fail("the default box is the centered one")
-  // An anchor outside the box reaches past the box's own diagonal.
-  if (!(floorReach(4, 4, 10, -2, -0.5) > floorReach(4, 4, 10, -1, -0.5))) fail("an outside anchor reaches further")
+test("pointInPlacedBox under a mirroring and a shearing group: the drawn parallelogram, no more", () => {
+  // A 4 x 2 sprite anchored at its left edge (box [0, 1] x [-0.5, 0.5]),
+  // at (3, 0) in a group at (10, 10). Under scale [-1, 1] it lies to the
+  // LEFT of the group's origin.
+  let mirrored = world(-4, 0, 0, 2, 10 - 3, 10)
+  if (!pointInPlacedBox(5, 10, mirrored, 0, -0.5, 1)) fail("mirror: the mirrored body not contained")
+  if (pointInPlacedBox(15, 10, mirrored, 0, -0.5, 1)) fail("mirror: the unmirrored body contained")
+  // A child turned 90 degrees under scale [2, 1] is a 2-wide, 8-tall box;
+  // turned 45 degrees it is a parallelogram: columns (2c * 4, s * 4) and
+  // (-2s * 2, c * 2) with c = s = sqrt(1/2).
+  let r = Math.SQRT1_2
+  let sheared = world(8 * r, 4 * r, -4 * r, 2 * r, 0, 0)
+  // The far corner of the parallelogram is in; the rectangle a skew-less
+  // record would draw there (the same axis lengths at a right angle) has
+  // corners outside it.
+  let far = [0.5 * 8 * r + 0.5 * -4 * r, 0.5 * 4 * r + 0.5 * 2 * r]
+  if (!pointInPlacedBox(far[0]! * 0.999, far[1]! * 0.999, sheared, -0.5, -0.5, 1)) fail("shear: the far corner not contained")
+  let lenX = Math.hypot(8 * r, 4 * r)
+  let lenY = Math.hypot(-4 * r, 2 * r)
+  let angle = Math.atan2(4 * r, 8 * r)
+  let rect = [0.5 * lenX * Math.cos(angle) - 0.5 * lenY * Math.sin(angle), 0.5 * lenX * Math.sin(angle) + 0.5 * lenY * Math.cos(angle)]
+  if (pointInPlacedBox(rect[0]! * 0.999, rect[1]! * 0.999, sheared, -0.5, -0.5, 1)) fail("shear: the right-angle rectangle's corner contained")
+  // A singular 2x2 with both axes kept (a turned child under [0, 1]).
+  if (pointInPlacedBox(0, 0, world(0, 2, 0, 3, 0, 0), -0.5, -0.5, 1)) fail("a singular pose is hit")
+})
+
+test("pointInPlacedBox matches the forward map over random affines, mirrors and shears, centered and off-center", () => {
   const SWEEPS = 20000
+  // How far past the box the local samples range, box units.
+  const SPREAD = 1
   for (let i = 0; i < SWEEPS; i++) {
-    let w = range(0.1, 60)
-    let h = range(0.1, 60)
-    let minPx = range(0.1, 40)
-    let zoom = range(0.05, 4)
-    let rot = range(-7, 7)
-    let left = -range(-0.5, 1.5)
-    let top = -range(-0.5, 1.5)
-    let scale = screenSizeScale(w, h, zoom, minPx, 0)
-    if (scale === 1) continue
-    let reach = floorReach(w, h, minPx, left, top) / zoom
-    let m = pose(0, 0, rot, w, h, false)
-    // Every corner of the drawn box lies within the reach of the anchor.
-    for (let [ux, uy] of [
-      [left, top],
-      [left + 1, top],
-      [left + 1, top + 1],
-      [left, top + 1],
-    ] as const) {
-      let lx = ux * scale
-      let ly = uy * scale
-      let px = m[0]! * lx + m[4]! * ly
-      let py = m[1]! * lx + m[5]! * ly
-      if (Math.hypot(px, py) > reach * (1 + 1e-9)) {
-        fail(`corner at ${Math.hypot(px, py)} beyond reach ${reach} for ${w}x${h} box (${left}, ${top}) floor ${minPx} zoom ${zoom}`)
-      }
+    // Any 2x2: a turn, a per-axis scale, a mirror and a shear at once.
+    let m = world(range(-30, 30), range(-30, 30), range(-30, 30), range(-30, 30), range(-100, 100), range(-100, 100))
+    let det = m[0]! * m[5]! - m[1]! * m[4]!
+    // A near-singular draw would put the boundary under float noise.
+    if (Math.abs(det) < 1) continue
+    let centered = Math.random() < 0.5
+    let left = centered ? -0.5 : -range(-0.5, 1.5)
+    let top = centered ? -0.5 : -range(-0.5, 1.5)
+    let scale = Math.random() < 0.5 ? 1 : range(0.2, 4)
+    // A local point, mapped forward: inside iff it lies in the scaled box.
+    let lx = range(left - SPREAD, left + 1 + SPREAD) * scale
+    let ly = range(top - SPREAD, top + 1 + SPREAD) * scale
+    let px = m[0]! * lx + m[4]! * ly + m[12]!
+    let py = m[1]! * lx + m[5]! * ly + m[13]!
+    let want = lx >= left * scale && lx <= (left + 1) * scale && ly >= top * scale && ly <= (top + 1) * scale
+    // Boundary noise: skip a sample within float reach of an edge.
+    let edge = Math.min(Math.abs(lx - left * scale), Math.abs(lx - (left + 1) * scale), Math.abs(ly - top * scale), Math.abs(ly - (top + 1) * scale))
+    if (edge < 1e-6 * scale) continue
+    if (pointInPlacedBox(px, py, m, left, top, scale) !== want) {
+      fail(`mismatch at local (${lx}, ${ly}) of m=[${m[0]}, ${m[1]}, ${m[4]}, ${m[5]}] box=(${left}, ${top}) scale ${scale}: want ${want}`)
+    }
+    if (pointInPlacedBox(px, py, m, left, top, scale) !== placedOracle(px, py, m, left, top, scale)) {
+      fail(`the corner oracle disagrees at (${px}, ${py})`)
     }
   }
+})
+
+test("pointInPlacedBox: a pose collapsed under a turned frame misses through the float noise, an honest small scale still hits", () => {
+  // A turned group of scale [s, 1] over a turned 16 x 16 child: the world
+  // 2x2 is R(group) * diag(s, 1) * R(child) * 16, composed by products as
+  // the core composes it.
+  let compose = (group: number, s: number, child: number): Float64Array => {
+    let gc = Math.cos(group)
+    let gs = Math.sin(group)
+    let cc = Math.cos(child) * 16
+    let cs = Math.sin(child) * 16
+    // Column j of diag(s, 1) * R(child) * 16, then turned by the group.
+    let col = (x: number, y: number): [number, number] => [gc * (s * x) - gs * y, gs * (s * x) + gc * y]
+    let [a, b] = col(cc, cs)
+    let [c, d] = col(-cs, cc)
+    return world(a, b, c, d, 0, 0)
+  }
+  let noisy = 0
+  for (let i = 0; i < 40; i++) {
+    let m = compose(0.1 + i * 0.07, 0, 0.4 + i * 0.03)
+    if (m[0]! * m[5]! - m[1]! * m[4]! !== 0) noisy++
+    if (!planeSingular(m[0]!, m[1]!, m[4]!, m[5]!)) fail(`case ${i}: a collapsed pose is not singular`)
+    if (pointInPlacedBox(0, 0, m, -0.5, -0.5, 1)) fail(`case ${i}: a collapsed pose is hit`)
+    let honest = compose(0.1 + i * 0.07, 1e-6, 0.4 + i * 0.03)
+    if (planeSingular(honest[0]!, honest[1]!, honest[4]!, honest[5]!)) fail(`case ${i}: a scale of 1e-6 counts as collapsed`)
+    if (!pointInPlacedBox(0, 0, honest, -0.5, -0.5, 1)) fail(`case ${i}: a scale of 1e-6 misses its own center`)
+  }
+  // The noise is there to be ruled out: most turned cases leave some.
+  if (noisy === 0) fail("no case left float noise; the check has no teeth")
+  if (!(SINGULAR_RATIO > 0 && SINGULAR_RATIO < 1e-6)) fail("the ratio sits below an honest scale")
+  if (!planeSingular(0, 0, 0, 3) || !planeSingular(1, 2, NaN, 1)) fail("a zero axis and a NaN are singular")
 })

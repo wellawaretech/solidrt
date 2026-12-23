@@ -82,6 +82,12 @@ export type Material = {
    * the world matrix's inverse-transpose alongside uModel for meshes using
    * this material (set automatically by shaderMaterial). */
   normalMatrix?: boolean
+  /** True when the vertex stage declares `uClampSide` (read from the
+   * source, like normalMatrix): the scene then has the core write the
+   * mesh's clamp side there with its uModel (`spatial.clampSide`: its own
+   * smaller side times the most its frame stretches it, what a sprite's
+   * screen-size clamp measures). */
+  clampSide?: boolean
   /** The vertex attributes the linked program reads from the geometry
    * (name and format, per the engine's reflection of the compiled program,
    * instance attributes excluded). Links the program on first call. A mesh
@@ -1006,9 +1012,18 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   falloff?: number
   /**
    * The screen-size clamp's floor, pixels (default 0: off): however far
-   * the camera is, the quad draws at least this big on its smaller axis,
+   * the camera is, the quad draws at least this big on its clamp side,
    * scaled uniformly about its anchor so its aspect holds - a marker or
-   * handle that stays findable at distance. The vertex stage scales by
+   * handle that stays findable at distance. The floor answers the zoom,
+   * not a squash: the clamp side is the mesh's own smaller scale (x or y)
+   * times the most its parents stretch it (`spatial.clampSide`), which
+   * under uniform parents is the smaller drawn side. A parent that scales
+   * per axis counts as zoom on its larger axis, so its squash never grows
+   * the quad and its stretch can leave the thin side below the floor: a
+   * 1 x 1 sprite under a parent of scale [4, 1, 1] with a floor of 16 at
+   * 0.5 px per unit draws 16 x 4 px. The mesh's own scale going to 0
+   * under a floor still grows the quad, as it always has. The vertex
+   * stage scales by
    * the pixels one world unit covers at the quad's depth (the depth
    * alone, no foreshortening), so it is right under perspective and
    * orthographic cameras alike, and `pick` tests the drawn quad. The
@@ -1019,7 +1034,8 @@ export type SpriteMaterialOptions = Omit<UnlitOptions, "instanced" | "instanceCo
   minScreenPx?: number
   /**
    * The clamp's ceiling, pixels (default 0: off): the quad draws at most
-   * this big on its smaller axis however close the camera comes. Equal
+   * this big on its clamp side (the floor's measure) however close the
+   * camera comes. Equal
    * to `minScreenPx` it is a constant screen size, Three's
    * `sizeAttenuation: false`, and `scale` then carries the aspect alone.
    * The per-entry `uScreenPx.y`. Never below a floor that is on.
@@ -1067,7 +1083,10 @@ export function finiteF32(v: number): boolean {
 // camera axes at the mesh's world position, with the quad's size read
 // off uModel's column lengths so `scale` sizes the sprite like any mesh,
 // then clamped on screen (core's screenSizeScale over uScreenPx, the
-// material's minScreenPx/maxScreenPx; identity at [0, 0]), and placed so
+// material's minScreenPx/maxScreenPx; identity at [0, 0]) by its clamp
+// side, uClampSide, which the core writes with uModel (spatial.clampSide:
+// the mesh's own smaller scale times the most its parents stretch it, so
+// a parent's squash never grows a floored sprite), and placed so
 // the anchor (uAnchor, fractions of the quad from the picture's left and
 // top; the unit quad's y points up, the picture's down) sits on the
 // center, so the clamp scales about the anchor. The rotation
@@ -1103,13 +1122,14 @@ const SPRITE_VERTEX_SRC = glsl`
   uniform vec2 uViewport;
   uniform vec2 uScreenPx;
   uniform vec2 uAnchor;
+  uniform float uClampSide;
   ${SCREEN_SIZE_GLSL}
   ${SPRITE_PX_PER_UNIT}
 
   void main() {
     vec3 center = uModel[3].xyz;
     vec2 size = vec2(length(uModel[0].xyz), length(uModel[1].xyz));
-    size *= screenSizeScale(size, spritePxPerUnit(center), uScreenPx);
+    size *= screenSizeScale(uClampSide, spritePxPerUnit(center), uScreenPx);
     vec2 corner = vec2(aPos.x - (uAnchor.x - 0.5), aPos.y - (0.5 - uAnchor.y)) * size;
     vec3 world = center + uCamRight * corner.x + uCamUp * corner.y;
     vWorldPos = world;
@@ -1130,13 +1150,14 @@ const SPRITE_FIXED_Y_VERTEX_SRC = glsl`
   uniform vec2 uViewport;
   uniform vec2 uScreenPx;
   uniform vec2 uAnchor;
+  uniform float uClampSide;
   ${SCREEN_SIZE_GLSL}
   ${SPRITE_PX_PER_UNIT}
 
   void main() {
     vec3 center = uModel[3].xyz;
     vec2 size = vec2(length(uModel[0].xyz), length(uModel[1].xyz));
-    size *= screenSizeScale(size, spritePxPerUnit(center), uScreenPx);
+    size *= screenSizeScale(uClampSide, spritePxPerUnit(center), uScreenPx);
     vec3 toCam = uCamPos - center;
     toCam.y = 0.0;
     float len = length(toCam);
@@ -1479,6 +1500,8 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
   // Attributes live in the vertex stage only, so unlike the uNormal scan
   // there is nothing to look for in the fragment source.
   let normalMatrix = /\buNormal\b/.test(opts.vertex) || /\buNormal\b/.test(opts.fragment)
+  // The clamp side is the vertex stage's (Material.clampSide).
+  let clampSide = /\buClampSide\b/.test(opts.vertex)
   // Skinning is a vertex-stage affair like the attributes; a source that
   // mentions uBones skins by the mesh's palette texture (Material.skinned).
   let skinned = /\buBones\b/.test(opts.vertex)
@@ -1603,6 +1626,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     instance(inst = {}) {
       return {
         normalMatrix,
+        clampSide,
         skinned,
         morphed,
         lodFade,
