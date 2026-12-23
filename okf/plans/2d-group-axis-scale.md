@@ -22,12 +22,15 @@ pose projection
 ([2d-spatial-citizenship](../done/2d-spatial-citizenship.md), tested in
 `alloy/src/tests/spatial.rs`). The gap is the 2d API.
 
-## What the code does today (checked 2026-12-21)
+## What the code does today (checked 2026-12-21; the anchor item's part again on 2026-12-23, commit b8d6fb2a)
 
 - Drawing a mirror already works below the API. The core's `Pose2D`
   record is `[x, y, angle, sx, sy]` with `sy` negative under a mirror
   (`pose2d` in `alloy/src/spatial/mod.rs`). The stock vertex stage
-  multiplies the corner by the signed size and the hull corner source
+  places the corner with `spritePlace(unit) * size` (the anchor item:
+  the node layer's sprite record is 20 floats and ends in `iBox`, the
+  drawn quad's edges about the pose position; a custom stage without a
+  `spritePlace` call throws), `size` signed, and the hull corner source
   takes `abs(size)` (`packages/2d/src/glsl.ts`). The sprite pipeline sets
   no face culling (`packages/2d/src/material.ts`, `pipelineFor`).
 - The core's index is exact for any affine: pick, overlap, sweep and the
@@ -39,11 +42,19 @@ pose projection
   SHEAR. `Pose2D` has no shear, so such a child would draw as a
   rectangle while the index holds a parallelogram. This is the main gap,
   and the item did not name it.
-- Three places in `packages/2d/src/layer.ts` assume a uniform group
-  scale: the pick of a clamped sprite (`pointInSprite` with one angle),
-  the screen-size floor's reach (`floorReach(sprite._w, sprite._h, ..)`
-  from the LOCAL aspect, which feeds both the pick radius and
-  `spatial.setCullPx`), and `keepWorld` (`t._scale = LOCAL_POSE[3]`).
+- Two places in `packages/2d/src/layer.ts` assume a uniform group
+  scale: the screen-size floor's reach (`reachOf`, which calls
+  `floorReach(sprite._w, sprite._h, minScreenPx, left, top)` over the
+  LOCAL aspect and feeds both the pick radius and `spatial.setCullPx`),
+  and `keepWorld` (`t._scale = LOCAL_POSE[3]`). The pick of a clamped
+  sprite no longer does: the anchor item landed
+  `pointInPlacedBox(px, py, world, left, top, scale)` in
+  `packages/2d/src/pick.ts`, over the inverse of the world 2x2, with a
+  zero determinant as a miss. It is exact under a mirror and a shear
+  already; its tests cover neither.
+- Each sprite has a local box in the core, `spatial.setBounds` of the
+  anchored unit box (off-center under an anchor, mirrored under a flip:
+  `placeBounds` in `layer.ts`).
 - The group scale transition already takes a pair: `toNodeTransition`
   lifts `number | [x, y]` into the core's scale lane. Only the docs say
   "uniform".
@@ -113,13 +124,17 @@ decision 9.
    on screen; the group's own `rotation` applies after its own scale and
    keeps its direction. Rejected compensating the sign: the mirrored
    half of a character must turn as the mirror of the other half.
-7. Chose to test a clamped sprite's pick by the inverse of its world
-   2x2 (exact under mirror and shear). Rejected keeping `pointInSprite`
-   with an angle there: it cannot hold a parallelogram. `pointInSprite`
-   stays for the record layer, which has no groups.
+7. Chose to keep the landed point test of a placed sprite,
+   `pointInPlacedBox` (the inverse of the world 2x2, exact under mirror
+   and shear), and to add the mirror and shear cases to its tests.
+   Rejected a second function (`pointInPose`): it would be the same test
+   without the box. `pointInSprite` stays for the record layer, which
+   has no groups.
 8. Chose to move the screen-size floor's reach into the core: the node
-   holds its floor, the core computes the reach from the node's world
-   pose each time it stages the record, and a query gives the pick its
+   holds its floor, the core computes the reach from the node's posed
+   bound (`Bound::posed`, which
+   [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md) lands
+   first) each time it stages the record, and a query gives the pick its
    radius. Rejected the JS `floorReach` over the sprite's local w/h: the
    world aspect now differs from the local one, and changes natively
    during a group scale transition, where JS does not run.
@@ -146,6 +161,12 @@ decision 9.
     `h` stays what it is today, a mirror of that one sprite.
 14. Chose to validate: `scale` is a finite number or a pair of finite
     numbers, else the write throws (the dev validation policy).
+15. Chose no rule of 2d's own for a group with a scale of 0: its
+    sprites' records are collapsed, the clamped pick misses
+    (`pointInPlacedBox`), and the core's queries miss them by the one
+    rule 3d-billboard-bound-in-core lands (a singular world matrix is a
+    miss). Rejected refusing a zero scale: a scale transition through a
+    mirror passes it.
 
 ## Decisions that need the maintainer
 
@@ -160,9 +181,12 @@ The plan goes ahead with each recommendation.
    public shapes the item does not give: the record of
    `flux:spatial.bindPoseRecord` grows to six floats, and
    `POSE_ATTRIBUTES` in `@solidrt/2d/glsl` gains `iSkew` (one more
-   vertex attribute on node layers: 11 of the 16 that GLES 3.0
-   guarantees on a quad layer, 13 on a hull layer, before a material's
-   own). Recommendation: do it (decisions 3 to 5). The other choice is
+   vertex attribute on node layers: a quad node layer then declares 12
+   of the 16 that GLES 3.0 guarantees and a hull node layer 14, counted
+   on the landed layouts with `iBox`; `iRenderOrder` is among them and
+   no stage reads it, so 11 and 13 are active. A material's own instance
+   attributes on a hull node layer have 2 declared slots left, 3 active).
+   Recommendation: do it (decisions 3 to 5). The other choice is
    a mirror-only scale, which is cheap but leaves `[x, y]` refusing most
    of its values.
 2. **The floor's reach in the core.** `spatial.setCullPx(node, px)`
@@ -179,9 +203,10 @@ The plan goes ahead with each recommendation.
    a node; Unity, Three.js and `@solidrt/3d` do not. Without it,
    `setParent(.., { keepWorld: true })` out of a sheared frame keeps
    everything but the shear. Recommendation: leave `skew` out of this
-   item and document the loss (decision 9). The skeletal item may want
-   it for Spine's `shearX`/`shearY`; it would then land there, for
-   groups and bones alike.
+   item and document the loss (decision 9). The skeletal item does not
+   add it either: its bake refuses a source bone with shear (its
+   decision 18), so no `skew` option exists on a group, a bone or a
+   sprite after this wave.
 
 ## Design
 
@@ -242,11 +267,15 @@ write). `addGroup`, `setGroup` and `<Group>` run
 - `Spatial::set_cull_px` becomes `Spatial::set_screen_floor(id, px)`:
   the floor of the node's screen-size clamp, view pixels, 0 = off.
 - `stage_pose` computes the staged box's `px` from the floor and the
-  pose: the furthest plane corner of the node's local box from its
-  origin, through the record's 2x2, at the scale that puts the smaller
-  axis on the floor (`floor / min(|A|, |B|)`); 0 for a collapsed pose.
-  It reads the local box, so a box that is not centered on the origin
-  (the anchor item) needs no second rule.
+  pose: the furthest plane corner of the node's posed bound
+  (`n.bound.posed(m)`: the box and the frame that carries it; for a
+  `Bound::Box` the local box with `m` itself) from the frame's origin,
+  through the frame's 2x2, at the scale that puts the smaller axis on
+  the floor (`floor / min(|A|, |B|)`); 0 for a collapsed pose and for a
+  node without a bound. It reads the bound (`set_bounds`), never the
+  cull box (`set_cull_bounds`): the reach is of what the node draws. A
+  box that is not centered on the origin (the anchored box a sprite
+  sets) needs no second rule.
 - `Spatial::screen_reach(root) -> f64`: the largest such reach over the
   shown nodes under `root` that hold a floor, from their world matrices
   now. The core keeps the set of nodes with a floor, so the cost is the
@@ -295,18 +324,22 @@ rule).
 
 ### Pick (`packages/2d/src/pick.ts`, `layer.ts`)
 
-- New pure `pointInPose(px, py, world, scale): boolean` in `pick.ts`:
-  `world` is the column-major world matrix; the point goes through the
-  inverse of its 2x2 (about the translation), and is inside when both
-  local coordinates are within the unit box times `scale`. A zero
-  determinant is a miss. It takes the unit box as an argument-free
-  constant today; the anchor item gives it the box (see overlap).
+- `pointInPlacedBox` in `pick.ts` does not change (signature, the zero
+  determinant as a miss). Its doc drops "a group's scale and a mirroring
+  group all hold" for "any affine: a per-axis scale, a mirror, a shear".
 - `layer.pick`, clamped path: `scale = screenSizeScale(|col0|, |col1|,
-  zoom, min, max)`, then `pointInPose`. The candidate radius is
-  `spatial.screenReach(root) / zoom`. `reach`, `reachDirty` and the
-  `floorReach` calls leave `layer.ts`; `writeSprite` calls
-  `spatial.setScreenFloor(node, min)` when the layer culls or the floor
-  changed. `floorReach` leaves `pick.ts` and `index.ts`.
+  zoom, min, max)` and `pointInPlacedBox(x, y, WORLD, left, top, scale)`,
+  as today. The candidate radius is `spatial.screenReach(root) / zoom`.
+  `reach`, `reachDirty`, `reachOf` and the `floorReach` calls leave
+  `layer.ts`; `writeSprite` calls `spatial.setScreenFloor(node, min)`
+  when the layer culls or the floor changed. `floorReach` leaves
+  `pick.ts` and `index.ts`.
+- A group with a scale of 0 on an axis: its sprites' pose records are
+  collapsed (no box, nothing drawn, `stage_pose` today), the clamped
+  pick misses (`pointInPlacedBox`), and the core's ray and solid contact
+  miss them by the one rule of 3d-billboard-bound-in-core's decision 14
+  (a singular world matrix is a miss in every query that needs its
+  inverse). No second rule here.
 
 ### Docs
 
@@ -324,22 +357,32 @@ rule).
 
 ## Overlap with the wave
 
+Agreed in the wave's plan review (2026-12-23).
+
 - [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md)
-  (same lane, before this item) changes the same three places: the
-  placement in the stock vertex stage, the clamped pick's exact test,
-  and the sprite's box (so the cull reach). Proposal: that item owns the
-  anchored unit box (where the box sits relative to the node's origin).
-  This item owns the matrix form: `spriteAxes`, `pointInPose` (which
-  then takes the anchored box), and the reach rule in the core, written
-  over the node's local box so an off-center box is already right. If
-  that item adds its own point test, this item replaces it; one test
-  remains.
-- [2d-skeletal-sprites](2d-skeletal-sprites.md): Spine bones scale per
-  axis and shear. A plain sprite hung on a bone group needs this item's
-  skew to draw right. The skinned mesh takes full matrices from the
-  palette sink and does not read `Pose2D`. An authored `skew`
-  (maintainer question 3) belongs there if it is wanted.
-- [2d-atlas-map-import](../done/2d-atlas-map-import.md): no shared code.
+  landed a wave earlier. It owns the anchored unit box (`iBox`,
+  `spritePlace`, `placeBounds`) and the point test `pointInPlacedBox`.
+  This item owns the matrix form (`spriteAxes`) and the reach rule in
+  the core, and adds no second point test.
+- [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md): same
+  lane, before this item, one commit. It makes the node's bound one type
+  (`Bound`, `posed`) and every reader in `alloy/src/spatial/mod.rs` goes
+  through it; this item's reach in `stage_pose` reads `posed` (design
+  above), and its `set_screen_floor` replaces `set_cull_px` beside that
+  item's `set_billboard_bounds` in the same plugin file and `.d.ts`. It
+  also fixes the singular-matrix fault of the queries with one rule;
+  this item adds the 2d test of a zero-scale group.
+- [2d-skeletal-sprites](2d-skeletal-sprites.md) (its own lane, rebased
+  on this one): bones are groups and take this item's scale form. A
+  plain sprite hung on a bone under a per-axis ancestor needs this
+  item's skew to draw right. Its skinned stage is a node-layer stage:
+  it reads the six-float pose record and takes its axes from
+  `spritePoseSource(true)`, so a skeleton under a sheared ancestor
+  draws sheared. The skinned mesh takes full matrices from the palette
+  sink and does not read `Pose2D`. It adds no authored `skew`
+  (maintainer question 3).
+- [2d-hull-mesh-bake](2d-hull-mesh-bake.md) (same lane, after this
+  item): it changes comments in `layer.ts` and no record or shader.
 - [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
   the desktop before and after numbers below read the GPU frame time
   that item corrects; take them on one build of that code, both sides.
@@ -355,17 +398,19 @@ flags against `.github/workflows/ci.yml`):
 - New: a child turned 30 degrees under a parent scaled `[2, 1]` gives
   the skew whose rebuilt columns equal the world matrix; the same under
   `[-2, 1]`.
-- New: the screen floor's reach for a centered box under a uniform, a
-  per-axis and a sheared ancestor; `screen_reach(root)` is the largest;
+- New: the screen floor's reach for a centered and an off-center box
+  under a uniform, a per-axis and a sheared ancestor, and 0 for a node
+  with a floor and no bound; `screen_reach(root)` is the largest;
   hidden and other-root nodes do not count. The existing `set_cull_px`
   test moves to the new name.
 
 JS, `packages/2d/tests/` (run: `bun run sol test`; typecheck: `bun run
 sol check`):
 
-- `pick.test.ts`: `pointInPose` against an oracle (a point mapped
+- `pick.test.ts`: `pointInPlacedBox` against an oracle (a point mapped
   through the forward matrix) over random affines, mirrors and shears
-  included; a zero determinant misses. The `floorReach` cases go.
+  included, with centered and off-center boxes; a zero determinant
+  misses. The `floorReach` cases go.
 - New `group-scale.test.tsx` (app test, `readTexture`):
   - drawing: an asymmetric subtree (two tinted sprites, one turned)
     under `scale: [-1, 1]` reads back as the column-mirror of the same
@@ -376,7 +421,12 @@ sol check`):
   - picking: `layer.pick` at mirrored points hits the mirrored sprites,
     with and without a floor, and inside and outside the sheared shape;
   - culling: a floored sprite under `scale: [4, 1]` stays drawn at the
-    view's edge where the old reach culled it;
+    view's edge where the old reach culled it; the same for a floored
+    sprite with an off-center anchor (`anchorX: 0, anchorY: 1`), whose
+    reach is from the anchor to its far corner;
+  - a group with `scale: [0, 1]`: nothing draws, `layer.pick` with and
+    without a floor answers nothing, `overlap` answers nothing, and
+    nothing throws;
   - collision: `overlap` and `moveAndSlide` against a sprite under a
     mirrored group push out along the mirrored normal;
   - `keepWorld` out of a mirrored group keeps the world matrix; out of
@@ -405,8 +455,9 @@ report.
   before and after. Read the time of `layer.pick` with a few thousand
   floored sprites before (JS reach) and after (`screenReach`).
 - Tablet (Adreno 610) and TV (Mali-T860), when the maintainer says they
-  are free: the new vertex source compiles and links (`out` parameters,
-  one more attribute), then the same frame times. Picture first: the
+  are free, about 30 minutes each, nobody there: the new vertex source
+  compiles and links (`out` parameters, one more attribute, a hull node
+  layer at 14 declared attributes), then the same frame times. Picture first: the
   `group-scale` scene's read-back on the device against the desktop's,
   and the frame counters against the refresh rate. A wrong picture shows
   as a difference in the mirrored or sheared read-back, or a hull edge
@@ -438,11 +489,11 @@ report.
    attribute no program reads is skipped).
 2. 2d GLSL: `spritePoseSource`, `spriteAxes` in `SPRITE_VERTEX_BODY`,
    the hull grip, the program key in `material.ts`. Materials tests.
-3. alloy and flux: `set_screen_floor`, the reach at staging,
-   `screen_reach`; `setScreenFloor` and `screenReach` with types. Rust
-   tests.
-4. 2d pick: `pointInPose`, the clamped path over it, `screenReach` for
-   the radius, `floorReach` and the reach cache removed.
+3. alloy and flux: `set_screen_floor`, the reach at staging over the
+   posed bound, `screen_reach`; `setScreenFloor` and `screenReach` with
+   types. Rust tests.
+4. 2d pick: `screenReach` for the radius, `floorReach`, `reachOf` and
+   the reach cache removed; the new `pointInPlacedBox` cases.
 5. 2d API: `scale?: number | [number, number]`, `_scaleX`/`_scaleY`,
    `checkGroupScale`, `setGroup` per axis, `keepWorld`, `<Group>`.
 6. Tests: `group-scale.test.tsx` and the updates listed above.

@@ -1,297 +1,523 @@
 ---
 title: Wave - sprites posed natively, and the desktop GPU frame time
-description: Three items planned 2026-12-21 as the second half of a wave split in two, to run after wave-asset-conversion - the desktop GPU frame time, 2d group axis scale and 2d skeletal sprites; holds the lanes, the devices and every open question with its recommendation.
+description: Seven items, the second half of a wave split in two, after wave-asset-conversion - the desktop GPU frame time, the core's billboard bound, 2d group axis scale, the 2d hull mesh conversion, a killed subprocess's process group, the AMediaCodec move to ore and 2d skeletal sprites; holds the lanes, the order, the devices, every open question with its recommendation and the decisions for approval.
 created: 2026-12-21
 ---
 
 # Wave: sprites posed natively, and the desktop GPU frame time
 
-The second half of a wave split on 2026-12-21; it runs after
-[wave-asset-conversion](wave-asset-conversion.md), whose anchor item and
-tool contract these plans build on. Its plans are written; the
-side-by-side review runs when this wave starts, against what the first
-wave landed.
+The wave runs by GUARDRAILS.md section 4. This file holds its state and
+every open question; the plans are the item files beside it. It is the
+second half of a wave split on 2026-12-21 and runs after
+[wave-asset-conversion](wave-asset-conversion.md), whose anchor item,
+stage and tool contract these plans build on. All seven plans are
+written and reviewed side by side against what the first wave landed;
+the wave waits for the maintainer's one approval of the decisions at the
+end of this file.
 
 ## Items and lanes
 
 | Lane | Items, in order | Area | Devices |
 |---|---|---|---|
-| gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md) | alloy | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (one session at its screen); the TV if free |
-| sprites | [2d-group-axis-scale](2d-group-axis-scale.md) | alloy, 2d | desktop; tablet and TV for the release measurements |
-| sprites | [2d-hull-mesh-bake](2d-hull-mesh-bake.md) | cli, 2d | desktop; the tablet, about 30 minutes before and after, unattended |
-| subprocess | [subprocess-process-group](subprocess-process-group.md) | ore, forge, flux, cli | desktop; a second desktop OS |
-| sprites | [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md) | alloy, flux, 3d | desktop |
-| platform | [mediacodec-into-ore](mediacodec-into-ore.md) | ore, forge | desktop; an Android device for decode and encode |
-| skeletal | [2d-skeletal-sprites](2d-skeletal-sprites.md) | alloy, core, 2d, 3d | desktop; the tablet for about an hour |
+| gpu-timing | [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md) | alloy, cli (two texts) | this desktop (NVIDIA, Wayland); the Windows PC; the Mac mini (headless by ssh, then one session at its screen); the TV if free |
+| sprites | [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md), [2d-group-axis-scale](2d-group-axis-scale.md), [2d-hull-mesh-bake](2d-hull-mesh-bake.md) | alloy, flux, 3d, 2d, cli (the stage's chain) | desktop; the tablet and the TV for axis-scale's release reads; the tablet twice for the hull item; the Windows PC for the hull item's tool and stage tests |
+| subprocess | [subprocess-process-group](subprocess-process-group.md) | ore, forge, flux, cli | desktop; the Windows PC; the Mac mini by ssh; five minutes of an Android shell |
+| platform | [mediacodec-into-ore](mediacodec-into-ore.md) | ore, forge, flux | desktop; the tablet twice; the Pixel 7 and the TV if free; five minutes of the Windows PC |
+| skeletal | [2d-skeletal-sprites](2d-skeletal-sprites.md) | alloy, flux, core, 2d, 3d | desktop; the tablet for about an hour; the TV for one picture if free |
 
-Dependencies: `2d-skeletal-sprites` lands after `2d-group-axis-scale`
-(both edit `packages/2d/src/layer.ts`; bones are groups) and after the
-first wave's anchor item and tool contract.
+Dependencies: in the sprites lane the billboard item lands first (it
+makes the node's bound one type that the axis-scale item's floor reach
+reads), then the axis-scale item, then the hull item. The skeletal lane
+rebases onto the sprites lane after the axis-scale item (bones are
+groups; the six-float pose record) and merges after the hull item (text
+merges in `packages/2d`). The subprocess lane merges before the platform
+lane (both move OS code out of forge) and before the hull item starts
+its stage step (both edit the stage's `runTool`).
+
+## Base commit
+
+None. The plan review looked at two candidates and made neither a base
+commit:
+
+- `Bound` and `posed` in `alloy/src/spatial/` (the billboard plan asked
+  for it): only the billboard item and the axis-scale item read it, and
+  both are in the sprites lane, so lane order does it. The billboard item
+  lands first, whole, as one commit.
+- The mixer and the clip types moved to core (the skeletal plan asked for
+  it, "for the skeletal and assets lanes"): there is no assets lane in
+  this wave and no other item reads them. It is the skeletal lane's first
+  commit.
+
+The two ore items share no code, only texts and manifests; a fixed merge
+order replaces a base commit there.
+
+## Order
+
+1. The five lanes branch from main and run side by side.
+2. Merges onto the integration branch, one at a time: subprocess as soon
+   as it is done; gpu-timing whenever it is done; sprites item by item
+   (billboard, axis-scale), rebasing onto the integration branch before
+   the hull item's stage step so that it has the subprocess item under
+   it; platform after subprocess (it rebases and writes the final texts);
+   skeletal last, rebased on the sprites lane.
+3. The integrator regenerates `okf/index.md` after each merge and
+   stashes the main checkout's uncommitted edits of `CLAUDE.md` and
+   `okf/design/platform-layering.md` (another session's) for the final
+   merge.
+
+Files that several items edit:
+
+| File | Who | Order |
+|---|---|---|
+| `alloy/src/spatial/mod.rs` (`stage_pose`, the node's bound, `set_cull_px`) | billboard (`Bound`, readers through `posed`), axis-scale (the reach over `posed`, `set_screen_floor`, `pose2d` with skew) | billboard first (same lane) |
+| `alloy/src/spatial/math.rs`, `collide.rs`, `emitters.rs` | billboard only (`inverse_affine` at the four query sites) | - |
+| `flux/src/alloy_plugins/spatial.rs`, `packages/flux-types/gui/spatial.d.ts` | billboard (`setBillboardBounds`, the `setBounds` and `Hit` docs), axis-scale (`setScreenFloor`, `screenReach`, the pose record) | billboard first |
+| `packages/2d/src/layer.ts` | axis-scale (scale form, floor, pick), hull (two comments), skeletal (`destroy`) | in that order; skeletal rebases |
+| `packages/2d/src/glsl.ts`, `material.ts` | axis-scale (`iSkew`, `spritePoseSource`, the program key), skeletal (the skinned stage, `skinVertex`) | axis-scale first |
+| `packages/2d/package.json` (`exports`), `packages/2d/AGENTS.md`, `docs/guides/assets.md` | hull (`./hull`, `2d/hull`, `then`), skeletal (`./skeleton-source`, `2d/skeleton`) | hull first; text merges |
+| `packages/2d/tools/atlas.ts`, `src/atlas-map.ts` | skeletal only (the shared map reader, `dragonBonesFrames`) | - |
+| `packages/3d/src/` | billboard (`mesh.ts`, `node.ts`, `scene.ts`, `material.ts`), skeletal (`mixer.ts`, `clip.ts`, `glsl.ts`, `model-types.ts`, the importers of the clip types, `index.ts`) | disjoint files |
+| `packages/cli/src/stage/stage.ts` (`runTool`, `convertOne`, `stop`), `process.ts`, `tools.ts` | subprocess (`group: true`, the kill through `stopTree`, `leftover`), hull (the chain) | subprocess first, then hull rebased on it |
+| `packages/cli/src/stage/rules.ts`, `cache.ts` | hull only | - |
+| `packages/cli/agents/tools.md` | subprocess (a tool's processes end with it), hull (a tool as a later step) | as merged; different sentences |
+| `packages/cli/src/mcp/main.ts`, `packages/cli/agents/debugging.md` | gpu-timing only in the wave; `lane/tap-aim` outside it | text merge for whoever lands second |
+| `ore/Cargo.toml`, `ore/src/lib.rs`, `forge/Cargo.toml`, `forge/src/lib.rs` | subprocess (`child`, `heap`, `crash`, the time zone fact; `windows-sys` features; forge loses `libc` and `windows-sys`), platform (`video_codec`, `time::monotonic_ns`; `ndk` and `rustix` features; forge loses `ndk`, `ndk-sys`, `rustix`) | subprocess first; each its own clause; platform writes the final sentence on what is left in forge |
+| `CLAUDE.md` (the ore and forge entries), `okf/design/platform-layering.md` | subprocess (its facilities in the ore entry), platform (the codecs, the forge sentence, the "Exceptions" heading) | subprocess first; both texts need the maintainer's word |
+| `scripts/audit.ts` | platform only (the comment; the pattern if approved) | - |
+| `lattice/src/lib.rs` | subprocess (two calls); `lane/tap-aim` outside the wave | text merge |
+| `packages/core/AGENTS.md` | skeletal; `lane/tap-aim` outside the wave | text merge |
+| `alloy/src/raster/mod.rs` | gpu-timing (`FrameFold`), skeletal (maybe, for the range command) | text merge |
+| `okf/index.md` | generated | the integrator, after each merge |
 
 ## State
 
+- 2026-12-23: the maintainer approved the wave: every decision at the end
+  of this file and every open question as recommended (the Spine reader
+  by way (a), the CLAUDE.md texts and the audit's wider pattern
+  included). The wave runs on the branch `wave/sprites-and-frame-time`,
+  whose first commit holds these plans; the lanes are `lane/w2-gpu`,
+  `lane/w2-sprites`, `lane/w2-subprocess`, `lane/w2-platform` and
+  `lane/w2-skeletal`. From here on the copy of this file on that branch
+  is the one that is kept current.
+
+- 2026-12-23: the three missing plans are written (subprocess-process-group,
+  3d-billboard-bound-in-core, mediacodec-into-ore), and the side-by-side
+  review of all seven is done against main at b8d6fb2a (wave 1 and the
+  intl lane merged); the plans are corrected to agree. The review applied
+  the notes the first wave's review left for this wave and the changes
+  the hull plan asked of the wave-1 plans, so both lists are gone from
+  this file. No base commit; lane order instead. Next: the maintainer
+  approves the decisions at the end of this file, once. The tablet is in
+  use by another session (`lane/scroll-content`); the lanes that need it
+  start with their desktop work.
+
 - 2026-12-22: mediacodec-into-ore added (maintainer: OS code in forge moves
-  to ore now). Needs a plan before the side-by-side review.
+  to ore now).
 
 - 2026-12-22: two items added from wave 1's reviews (maintainer):
-  subprocess-process-group and 3d-billboard-bound-in-core. Both need a
-  plan before this wave's side-by-side review.
+  subprocess-process-group and 3d-billboard-bound-in-core.
 
 - 2026-12-21: 2d-hull-mesh-bake moved here from wave-asset-conversion
   (planned there; it needs that wave's stage, frame table and atlas
-  converter). Its plan asks the stage for a chain (`then`), and its
-  "Overlap with the wave" lists the changes to the wave-1 plans; this
-  wave's review applies them to what wave 1 landed.
+  converter).
 
 - 2026-12-21: plans written; waits for wave-asset-conversion.
 
 ## Open questions for the maintainer
 
-Each with its recommendation; the plans go ahead with it.
+Each with its recommendation; the plans go ahead with it. A question
+marked (new) comes from the three plans of 2026-12-23 or from the plan
+review; one marked (changed) was changed by the review.
 
-**desktop-gpu-frame-time-includes-buffer-wait: the macOS windowed read.**
-The Mac mini opens no window over ssh, so the probe's windowed phases and
-the in-situ read of `gpuFrameExecMsPerFrame` cannot run there without
-someone at its screen. Recommendation: the lane runs Linux (Wayland and
-XWayland) and Windows alone and the headless parts on the Mac by ssh, and
-asks for one session of about 15 minutes at the Mac at the end of the
-lane; the item is not done before that read.
+### desktop-gpu-frame-time-includes-buffer-wait
 
-**desktop-gpu-frame-time-includes-buffer-wait: the TV.** The Mali-T860 TV
-shows the same reading (whole periods, the open check in
-`okf/notes/gpu-driver-faults.md`), and the new frame spans reach its path
-if its frame timestamps are not armed (not checked). Recommendation: one
-read on the TV if it is free during the lane; if not, the open check
-stays open in the register with the new span named.
+**The macOS windowed read.** The Mac mini opens no window over ssh, so
+the probe's windowed phases and the in-situ read of
+`gpuFrameExecMsPerFrame` cannot run there without someone at its screen.
+Recommendation: the lane runs Linux (Wayland and XWayland) and Windows
+alone and the headless parts on the Mac by ssh, and asks for one session
+of about 15 minutes at the Mac at the end of the lane; the item is not
+done before that read.
 
-**2d-group-axis-scale: shear.** A per-axis group scale that is not a
-pure mirror gives a turned child a shear (a limb turned 30 degrees under
-a group with `scale: [1.3, 0.8]`). The core's index already holds the
-parallelogram; the `Pose2D` record can only draw a rectangle. Drawing it
-right changes shapes the item does not give: the `bindPoseRecord` record
-grows from five to six floats (`skew`), and `POSE_ATTRIBUTES` in
+**The TV.** The Mali-T860 TV shows the same reading (whole periods, the
+open check in `okf/notes/gpu-driver-faults.md`), and the new frame spans
+reach its path if its frame timestamps are not armed (not checked).
+Recommendation: one read on the TV if it is free during the lane; if
+not, the open check stays open in the register with the new span named.
+
+### 3d-billboard-bound-in-core
+
+**(new) A sprite's bound changes shape.** Today a sprite is a cube that
+turns with its node; after, a world-axis box, and for `"fixed-y"` an
+upright column. A character stops 0.5 units from a foot-anchored tree 1
+wide and 3 high, where today it stops 3.04 units away; `raycast`,
+`overlap`, `sweep`, culling, the transparent sort and a LOD group's size
+all read the new box. The item proposed one sphere for both modes, which
+keeps the tree six times too wide. Recommendation: accept the box per
+mode. The plan goes ahead so.
+
+**(new) A node with a singular world matrix answers no ray.**
+`invert_affine` (`alloy/src/spatial/math.rs:83`) answers the raw
+cofactors for a zero determinant, so a boxed or shaped node with a scale
+of 0 on one axis gives hits and pushes at wrong places in `raycast` and
+the solid contact. Scenario: a door in a scale transition to 0, or a 2d
+sprite under a group with `scale: [0, 1]`. Recommendation: one rule, the
+one `pointInPlacedBox` has in 2d and Three.js has: a miss, in every
+query that needs the inverse; a mesh flattened by a zero scale still
+draws and is not pickable by `raycast`; a billboard sprite is. Fixed in
+the billboard item, which lands first; the axis-scale item adds the 2d
+test. The plan goes ahead so.
+
+**(new) The floor stays out of the bound, a sprite mesh without a
+billboard material picks as a plane, and the name.** A floored sprite
+keeps its culling off and is tested on every pick (the core has no pixel
+height per view). `createSprite(unlit(..))` is indexed by its plane's
+shape, so its hits carry `face` and `uv` and it collides as a surface.
+The name is `spatial.setBillboardBounds(node, rect, mode)` with
+`BillboardMode = "full" | "fixed-y"`. Recommendation: all three. The
+plan goes ahead so.
+
+### 2d-group-axis-scale
+
+**Shear.** A per-axis group scale that is not a pure mirror gives a
+turned child a shear (a limb turned 30 degrees under a group with
+`scale: [1.3, 0.8]`). The core's index already holds the parallelogram;
+the `Pose2D` record can only draw a rectangle. Drawing it right changes
+shapes the item does not give: the `bindPoseRecord` record grows from
+five to six floats (`skew`), and `POSE_ATTRIBUTES` in
 `@solidrt/2d/glsl` gains `iSkew`, one more vertex attribute on node
-layers. Recommendation: do it; the other choice is a mirror-only scale
-that refuses most `[x, y]` values. The plan goes ahead with the skew.
+layers: 12 declared on a quad node layer and 14 on a hull node layer, of
+16, which leaves a material 2 declared slots on a hull node layer.
+Recommendation: do it; the other choice is a mirror-only scale that
+refuses most `[x, y]` values. The plan goes ahead with the skew.
 
-**2d-group-axis-scale: the floor's reach moves into the core.**
-`spatial.setCullPx(node, px)` takes a reach that JS computes from the
-sprite's local aspect. Under a group with `scale: [4, 1]`, or during a
-native group scale transition, that reach is wrong, so a floored sprite
-is culled early and missed by `pick`. Recommendation: rename it to
-`spatial.setScreenFloor(node, px)` (the core derives the reach per
-staged pose), add `spatial.screenReach(root): number` for the pick
-radius, and remove `floorReach` from `@solidrt/2d`.
+**The floor's reach moves into the core.** `spatial.setCullPx(node, px)`
+takes a reach that JS computes from the sprite's local aspect. Under a
+group with `scale: [4, 1]`, or during a native group scale transition,
+that reach is wrong, so a floored sprite is culled early and missed by
+`pick`. Recommendation: rename it to `spatial.setScreenFloor(node, px)`
+(the core derives the reach per staged pose, from the node's posed
+bound, which the billboard item lands first), add
+`spatial.screenReach(root): number` for the pick radius, and remove
+`floorReach` from `@solidrt/2d`.
 
-**2d-group-axis-scale: no authored skew.** Godot and PixiJS let an app
-write a skew on a node; Unity, Three.js and `@solidrt/3d` do not.
-Without it, `setParent(.., { keepWorld: true })` out of a sheared frame
-keeps position, turn and axis lengths and drops the shear.
-Recommendation: leave `skew` out of this item and document the loss; if
-the skeletal item wants Spine's shear, it adds `skew` there for groups
-and bones alike.
+**No authored skew.** Godot and PixiJS let an app write a skew on a
+node; Unity, Three.js and `@solidrt/3d` do not. Without it,
+`setParent(.., { keepWorld: true })` out of a sheared frame keeps
+position, turn and axis lengths and drops the shear. Recommendation:
+leave `skew` out and document the loss. Settled across the wave: the
+skeletal item adds none either (its bake refuses shear).
 
-**2d-skeletal-sprites: a skeleton takes one place in the layer's draw
-order, through a new `standIn` option of `flux:gpu` `addDraw`.** A sprite
-layer is one instanced entry per view (`packages/2d/src/views.ts`,
-`createViews`), ordered and culled by the core. A skeleton is another
-pipeline, so today it could only draw under or over all the sprites: a
-character could not stand between a tree and a fence under
-`orderBy: "y"`. The plan adds a generic alloy primitive: an entry that
-draws in place of one record of another entry, at that record's place in
-its order, with its instance buffers bound at that record; alloy gets an
-instance-offset draw for it (by attribute offsets, no base instance).
-The cost is 2 more draw calls per visible skeleton per view.
-Recommendation: build it; the smaller alternative (entry-level order) is
-wrong for every top-down scene. The plan goes ahead so.
+### 2d-hull-mesh-bake
 
-**2d-skeletal-sprites: the public names.** The item gives none.
-Recommendation: `Skeleton`, `SkeletonData`, `loadSkeleton`,
-`decodeSkeleton`, `encodeSkeleton`, `addSkeleton`, `setSkeleton`,
-`setSlot`, `createMixer`, `<Skeleton>`, the file extension `.sol2s`, the
-tool `sol tool 2d/skeleton`, and `.skeleton.json` for a source in our own
-format. "Rig" is taken (`flux:spatial` and 3d's `RigSpec` use it for the
-animation state). The plan goes ahead so.
+**(changed) A rule can chain a second tool (`then`), and this item
+builds the chain.** `assets/hero.xml` is bound to `2d/atlas`, a bun tool
+(its XML parser is bun's). The hull needs that tool's table and the
+sheet's pixels, and pixels come only from flux (checked: `Bun.Image` on
+the pinned bun hands out encoded bytes, no pixels; flux has no XML
+parser a script can call). The stage binds one tool to a source and
+gives no tool the converted form of another file. Recommendation: a rule
+names one more conversion of its tool's output, `"then": { "tool":
+"2d/hull", "options": { "sheet": "assets/hero.png" } }`; the stage runs
+the two in order and ships the last output under the map's path. The
+stage landed without `then` (`packages/cli/src/stage/rules.ts`), so the
+hull item builds it. A tool's cache folder is found by the record's one
+tool (`cache.ts:384-387`), so a chain needs the record to hold its
+steps: `tool` and `cache` become `steps: [{ tool, cache }]`, the key
+takes the list of steps, and `STAGE_VERSION` becomes 2. Every project
+converts each source once more after the upgrade; no old record shape is
+kept alive. A chain is at most four tools long (`MAX_CHAIN_STEPS`). The
+other choice is one flux tool for the map and the sheet (`2d/atlas`
+moves to flux with `@xmldom/xmldom`, a new dependency of `@solidrt/2d`);
+it turns over two reviewed decisions and adds a package to every app
+that uses 2d. The plan goes ahead with `then`.
 
-**2d-skeletal-sprites: the mixer moves to core.** `createMixer` is in
-`packages/3d/src/mixer.ts`, typed over 3d's `Model` and `SceneNode`; 2d
-needs the same policy (play, crossfade, layers, markers).
-Recommendation: its engine and the clip types move to `@solidrt/core`
-(`createClipMixer`, `Clip`), 3d's `createMixer` keeps its surface and
-tests, and 2d's `createMixer(skeleton)` returns the same `Mixer` type
-without root motion delivery and `bindCurve`. This adds exports to core
-and is a base commit for the skeletal and assets lanes (the assets lane
-moves the same types to `model-types.ts`). The plan goes ahead so.
-
-**2d-skeletal-sprites: Spine exports need a decision on a dependency.**
-Read on 2026-12-21: the Spine Runtimes License Agreement lets anyone
-integrate the runtimes if each user of the result has a Spine Editor
-licence, the result does not replace the editor, and the licence ships
-with it; neither it nor the Spine Editor License Agreement says anything
-about the export format or about other software that reads it.
-DragonBones (runtime and format) is MIT. Three ways for Spine: (a) the
-official `@esotericsoftware/spine-core` (4.3.15, licence
-`LicenseRef-LICENSE`) as an optional peer of the bake tool, installed by
-the developer, never bundled by us, never in the runtime, with
-constraints baked exactly by sampling; (b) a reader of our own from the
-public format page, without constraints; (c) no Spine input.
-Recommendation: (a); (b) has a derivation risk an agent-written reader
-cannot rule out. The plan goes ahead with our own plain format and
-DragonBones JSON, and adds the Spine reader as one module after the
-answer. A reading of the texts, not legal advice.
-
-**2d-skeletal-sprites: a `d` transition becomes a backlog item of its
-own.** The item asks whether a CSS-style `d` transition is worth it. It
-is (an app that animates `d` already pays the native tessellation per
-frame plus the JS string), but it does not make a bend and it lives in
-the rendertree's transitions, so the plan does not build it here; the
-lane files the backlog item, whose first step is the measurement. A
-weighted deform on core paths is rejected: the 2d skinned mesh is the
-one deform.
-
-**2d-hull-mesh-bake: a rule can chain a second tool (`then`).**
-`assets/hero.xml` is bound to `2d/atlas`, a bun tool (its XML parser is
-bun's). The hull needs that tool's table and the sheet's pixels, and
-pixels come only from flux (checked: `Bun.Image` on the pinned bun hands
-out encoded bytes, no pixels; flux has no XML parser a script can call).
-The stage binds one tool to a source and gives no tool the converted
-form of another file, so a Starling pack with hull meshes has no path
-through the stage as planned. Recommendation: a rule names one more
-conversion of its tool's output, `"then": { "tool": "2d/hull",
-"options": { "sheet": "assets/hero.png" } }`; the stage runs the two in
-order and ships the last output under the map's path. The stage item
-builds it (its rules, key, loop and record take a list of steps; no
-type of `@solidrt/core/convert` changes). Its cost for an app: one rule
-per sheet, because a frame table does not name its image. The other
-choice is one flux tool for the map and the sheet: `2d/atlas` moves to
-flux and parses XML with `@xmldom/xmldom` (a new dependency of
-`@solidrt/2d`, the atlas plan's second choice). It needs no chain and
-one glob rule covers every pack, because a map names its image; it
-turns over two reviewed decisions and adds a package to every app that
-uses 2d. The plan goes ahead with `then`.
-
-**2d-hull-mesh-bake: the new public names.** `createAtlas(image,
-{ mesh: "table" })` (an atlas whose frames take the mesh their table
-states; it builds no coverage) and the record `mesh: { kind: "table" }`;
-`FrameEntry.mesh`, the ring as 6 to 16 integers on the 0..255 lattice,
-x then y; `GridOptions.mesh` (one ring or `null` per cell) and the type
+**The new public names.** `createAtlas(image, { mesh: "table" })` (an
+atlas whose frames take the mesh their table states; it builds no
+coverage) and the record `mesh: { kind: "table" }`; `FrameEntry.mesh`,
+the ring as 6 to 16 integers on the 0..255 lattice, x then y;
+`GridOptions.mesh` (one ring or `null` per cell) and the type
 `GridTable` (`cols`, `rows` and the grid options, as a JSON file); the
 build-time entry `@solidrt/2d/hull` (`hullFrameTable`, `hullGridTable`);
 the tool `2d/hull` with the options `sheet`, `sdf`, `maxBytes`,
 `maxSheetBytes`. "Bake" is in no name. Recommendation: these. The plan
 goes ahead so.
 
-**2d-hull-mesh-bake: a grid sheet is converted only when its grid is a
-file.** The stage converts files, and a `grid(atlas, 16, 16)` call has
-its numbers in code. The app moves them to `assets/tiles.grid.json`
-(`{ "cols": 16, "rows": 16 }`), binds that file to `2d/hull`, reads it
-back with its meshes and calls `grid(atlas, t.cols, t.rows, t)`. A grid
-left in code keeps the build on the device (`mesh: "hull"`).
-Recommendation: accept it; the measured two seconds were a grid sheet,
-so "runtime only" for grids would leave the symptom. The plan goes
+**A grid sheet is converted only when its grid is a file.** The stage
+converts files, and a `grid(atlas, 16, 16)` call has its numbers in
+code. The app moves them to `assets/tiles.grid.json` (`{ "cols": 16,
+"rows": 16 }`), binds that file to `2d/hull`, reads it back with its
+meshes and calls `grid(atlas, t.cols, t.rows, t)`. A grid left in code
+keeps the build on the device (`mesh: "hull"`). Recommendation: accept
+it; the measured two seconds were a grid sheet, so "runtime only" for
+grids would leave the symptom. The plan goes ahead so.
+
+**The build from pixels stays in the runtime, and a table atlas refuses
+a table without meshes.** `mesh: "hull"` stays as it is, for a sheet
+whose pixels exist only on the device (drawn or packed in code, cut from
+a picture the user picks); it is the module the tool runs, so it is not
+a second implementation. Over a `mesh: "table"` atlas, `namedFrames`
+with a table in which no entry has a mesh, and `grid` without the mesh
+list, throw and name the tool: the other choice draws quads with full
+overdraw and no sign of it. Recommendation: both as stated. The plan
+goes ahead so.
+
+**The tablet.** The launch measurement needs the SM-T500 for about 30
+minutes, twice (before the item and after it), with nobody there: a
+probe with a 2048 sheet of 256 cells, five cold starts per read, release
+clients. The picture is checked by the probe (every converted mesh
+against the one built from the pixels, and one snapshot compared pixel
+for pixel), so no look is needed. The item does its desktop reads
+without the tablet and waits for it only for these numbers.
+
+### subprocess-process-group
+
+**(new) The names.** The item says "Node's detached", which exists here
+and in Node, Deno and Bun with the opposite meaning ("outlives the
+parent"). Recommendation: `group?: boolean` on `CommandOptions`,
+`group: "process-group" | "job" | null` on `Child`,
+`leftover: boolean | null` on `CommandStatus` and `CommandOutput`. The
+plan goes ahead so.
+
+**(new) The group ends when the child exits.** A tool that starts a
+helper and exits 0 leaves the helper today
+(`asset-stage.test.ts:343-361` asserts it). After, the helper is killed,
+the conversion succeeds and the stage logs that the tool left processes.
+Recommendation: do it. The plan goes ahead so.
+
+**(new) The lifeline guard on Unix.** When `sol run` is killed hard,
+Windows ends the job; Unix ends nothing, and a grouped child no longer
+gets the terminal's hangup. The plan starts one short `/bin/sh` per
+grouped child that kills the group when our end of a pipe closes (about
+1.5 ms here). The script reads the pipe from a copy on descriptor 3
+(POSIX gives a background command `/dev/null` as stdin); it ran under
+bash and `bash --posix` only. CI's Linux runs it under dash; Android's
+shell needs a five-minute `adb shell` check. The other choice documents
+the Unix difference and reports it. Recommendation: build the guard,
+with that check in the platform lane's tablet session. The plan goes
 ahead so.
 
-**2d-hull-mesh-bake: the build from pixels stays in the runtime, and a
-table atlas refuses a table without meshes.** `mesh: "hull"` stays as
-it is, for a sheet whose pixels exist only on the device (drawn or
-packed in code, cut from a picture the user picks); it is the module
-the tool runs, so it is not a second implementation. Over a
-`mesh: "table"` atlas, `namedFrames` with a table in which no entry has
-a mesh, and `grid` without the mesh list, throw and name the tool: the
-other choice draws quads with full overdraw and no sign of it.
-Recommendation: both as stated. The plan goes ahead so.
+**(new) A daemon stays, and the dev server's children are grouped.** A
+descendant that double-forks and calls `setsid` leaves the group and the
+tree; only a cgroup holds it, and no reference reaches it either. On
+Unix the local client and the typecheck no longer get the terminal's
+Ctrl+C themselves; the server's stop ends them, as on Windows today.
+Recommendation: accept both. The plan goes ahead so.
 
-**2d-hull-mesh-bake: the tablet.** The launch measurement needs the
-SM-T500 for about 30 minutes, twice (before the item and after it),
-with nobody there: a probe with a 2048 sheet of 256 cells, five cold
-starts per read, release clients. The picture is checked by the probe
-(every converted mesh against the one built from the pixels, and one
-snapshot compared pixel for pixel), so no look is needed. The item does
-its desktop reads without the tablet and waits for it only for these
-numbers.
+**(new) What else moves to ore, and the CLAUDE.md text.**
+`forge::process::return_large_allocations` and `report_crashes` become
+`ore::heap::return_large_allocations` and `ore::crash::report_crashes`.
+The `cfg(windows)` of `forge/src/intl/zone.rs:56-66`, which came with
+the intl merge, becomes the fact `ore::timezone::offset_follows_date()`.
+In CLAUDE.md's ore entry, after "the terminal (...)," add "a child's
+process group (a process group with a lifeline guard on Unix, a job
+object on Windows), the allocator's return threshold and the crash
+line,". Recommendation: these. The plan goes ahead so.
 
-## Notes for wave 2
+### mediacodec-into-ore
 
-From the plan review of [wave-asset-conversion](wave-asset-conversion.md)
-on 2026-12-21. Nothing in the first wave blocks these plans. Each note
-is what a plan here must adapt to; the plans are not rewritten, and the
-side-by-side review of this wave checks them against what landed.
+**(new) The scope is wider than the title.** To reach "forge names no
+Android API", `ore::video_plane` exists on every target, the flux video
+plugin loses its 15 conditionals, and the release clock moves to
+`ore::time::monotonic_ns`. Recommendation: all three here. The plan goes
+ahead so.
 
-**2d-group-axis-scale**
+**(new) Five conditionals stay in forge, as named exceptions.**
+`p2p/endpoint.rs:1526` (an upstream defect's workaround), `net.rs:623`
+(socket2's own gate), `path.rs:59` (path syntax),
+`video/vpx/ffi.rs:278-281` (an ABI check), `cfg(vpx)` and
+`cfg(wasm_native)` (build facts). Placement question 2 read strictly
+gives them to ore. Recommendation: accept the five under a new
+"Exceptions" heading in platform-layering.md. The plan goes ahead so.
 
-- The point test of a placed sprite exists when this wave starts:
-  `pointInPlacedBox(px, py, world, left, top, scale)` in
-  `packages/2d/src/pick.ts`, over the inverse of the world matrix, with
-  a zero determinant as a miss. This plan's `pointInPose(px, py, world,
-  scale)` is the same function without the box. Keep the landed name
-  and signature, add the mirror and shear cases to its tests, and add
-  no second function.
-- `floorReach` has the signature `floorReach(w, h, minScreenPx, left,
-  top)` when this wave starts. The plan removes it for
-  `spatial.setScreenFloor`; the core's reach must then come from the
-  node's local bounds, which the anchor item sets per sprite with
-  `spatial.setBounds` (an off-center unit box, mirrored under a flip).
-  The plan says so already; the test needs an anchored, floored sprite.
-- The node layer's sprite record is 20 floats (`iBox` added) and the
-  stock vertex stage calls `spritePlace`; a custom stage that does not
-  call it throws. `iSkew` goes into the pose attributes beside that.
-  Count the attributes again: the anchor plan counts 13 of 16 on a hull
-  node layer before `iSkew`; this plan's "11 of 16" was counted before
-  `iBox`.
-- The lane no longer holds the anchor item ("same lane, before this
-  item" in the plan's overlap): it landed a wave earlier.
+**(new) The CLAUDE.md text.** In the ore entry, after "the video
+plane," add "the video codecs (the platform's decoders and encoders:
+MediaCodec on Android),". In the forge entry, "Its remaining OS code
+(...) moves to ore next (...)" becomes "The conditionals it keeps are
+the named exceptions of okf/design/platform-layering.md". In the
+placement text, "a NativeWindow" becomes "a borrowed plane of pixels".
+Recommendation: these.
 
-**2d-skeletal-sprites**
+**(new) The audit sees `cfg(unix)` and `cfg(windows)`.**
+`scripts/audit.ts:110` matches `target_os` only, so most of the OS code
+this wave moves was never counted, and a new `#[cfg(windows)]` in forge
+passes afterwards. A change to an audit rule is the maintainer's.
+Recommendation: yes, in the platform lane's last step: the pattern also
+matches `unix`, `windows`, `target_family`, `target_env` and
+`target_vendor`, the five exceptions are an allow list, and the check is
+seen to fail on a planted line first. If no, both ore items' done lines
+are checked by grep alone.
 
-- The clip types are in `packages/3d/src/model-types.ts` when this wave
-  starts (the glTF item moved every `Model*` type there from
-  `gltf.ts`), and that item decided "no re-export, one place per name".
-  The move to core takes them out of `model-types.ts`. The plan's "base
-  commit for the skeletal and assets lanes" has no assets lane left to
-  serve; it is this wave's own base commit if another lane here needs
-  it, else the lane's first commit.
-- The tool contract is `@solidrt/core/convert`. A result has two
-  lists: `inputs` (read; a change converts again) and `consumed`
-  (inside the output; not shipped). The rig tool reports the atlas map
-  and the pages its source names as `inputs` and not as `consumed`, or
-  the app's sheets stop shipping.
-- A tool reads source files, not what the stage made of them. When the
-  atlas map a rig names is a packer map bound to `2d/atlas`
-  (`assets/hero.xml`), the rig tool sees the XML, not the frame table.
-  It converts it with the mapping functions of `@solidrt/2d/atlas-map`,
-  or the plan limits the rig's map to a frame table file; decide in
-  this wave's review.
-- The stage binds by path pattern. `.json` has no default, so a
-  DragonBones or Spine export needs a project rule; the plan's own
-  `.skeleton.json` suffix may be a declared default
-  (`"sources": ["**/*.skeleton.json"]`). "Reading by content" is the
-  tool's check of its input, as in `2d/atlas`.
-- Options reach the tool as the rule's `options` and are checked with
-  `checkConvertOptions`; the node surface comes from
-  `@solidrt/cli/tool-env` (no `node-env.d.ts` in 2d);
-  `packages/2d/package.json` already ships `tools/`, and the 2d
-  tsconfig already excludes it.
-- If the maintainer approves the entry `@solidrt/2d/atlas-map` (an open
-  question of the first wave), the rig readers are a build-time entry
-  too, as the plan's overlap says; if not, both stay private.
-- A tool is found upward from the project as a module is resolved, so
-  `2d/skeleton` binds in `packages/2d` and in its demos project.
-- The frame table is `FrameEntry`/`FrameTable` with flat `anchorX`,
-  `anchorY` and `trim`; where the plan says "the frame pivot", the
-  field is the frame's anchor. `orderBy: "y"` sorts by the anchor
-  point's y, which the anchor item covers with a test.
-- The hull mesh bake is not in the first wave; it is written into
-  `gpu-compressed-textures`. Nothing here depends on it.
+**(new) Two texts change.** The encoder's open line is logged by ore
+(`[ore] video/x-vnd.on2.vp9 encoder opened: ...`), and the stall error
+reads "... freed in 1000 ms". Recommendation: accept.
 
-**desktop-gpu-frame-time-includes-buffer-wait**
+### 2d-skeletal-sprites
 
-- The first wave changes no file of this plan in alloy. Its two text
-  edits in the CLI (`packages/cli/src/mcp/main.ts`,
-  `packages/cli/agents/debugging.md`) meet the stage item's new
-  `get_assets` tool in `mcp/main.ts`: a text merge.
+**A skeleton takes one place in the layer's draw order, through a new
+`standIn` option of `flux:gpu` `addDraw`.** A sprite layer is one
+instanced entry per view (`packages/2d/src/views.ts`, `createViews`),
+ordered and culled by the core. A skeleton is another pipeline, so today
+it could only draw under or over all the sprites: a character could not
+stand between a tree and a fence under `orderBy: "y"`. The plan adds a
+generic alloy primitive: an entry that draws in place of one record of
+another entry, at that record's place in its order, with its instance
+buffers bound at that record; alloy gets an instance-offset draw for it
+(by attribute offsets, no base instance). The cost is 2 more draw calls
+per visible skeleton per view. Recommendation: build it; the smaller
+alternative (entry-level order) is wrong for every top-down scene. The
+plan goes ahead so.
 
-## Decisions of 2d-hull-mesh-bake (planned in wave 1)
+**The public names.** The item gives none. Recommendation: `Skeleton`,
+`SkeletonData`, `loadSkeleton`, `decodeSkeleton`, `encodeSkeleton`,
+`addSkeleton`, `setSkeleton`, `setSlot`, `createMixer`, `<Skeleton>`,
+the file extension `.sol2s`, the tool `sol tool 2d/skeleton` with the
+options `spreadPivots`, `maxBytes` and `maxMapBytes`, the build-time
+entry `@solidrt/2d/skeleton-source`, and `.skeleton.json` for a source
+in our own format. "Rig" is taken (`flux:spatial` and 3d's `RigSpec` use
+it for the animation state). The plan goes ahead so.
 
+**(changed) The mixer moves to core, and the clip types get core's
+names in 3d too.** `createMixer` is in `packages/3d/src/mixer.ts`, typed
+over 3d's `Model` and `SceneNode`; 2d needs the same policy (play,
+crossfade, layers, markers). Its engine and the clip types move to
+`@solidrt/core` (`createClipMixer`, `Clip`, `ClipChannel`, `ClipMarker`,
+`ClipCurve`); 3d's `createMixer` keeps its surface and tests, and 2d's
+`createMixer(skeleton)` returns the same `Mixer` type without root
+motion delivery and `bindCurve`. The plan had kept `ModelClip`,
+`ModelChannel`, `ModelMarker` and `ModelCurve` in `@solidrt/3d` as
+re-exports of core's types; that is two names for one type, which the
+glTF item ruled out for its own move. Recommendation: the four 3d names
+and the alias `Marker` go, and `ModelData.clips` is `Clip[]`: a rename
+in 3d's public types. The move is the skeletal lane's first commit. The
+plan goes ahead so.
+
+**(new) A skeleton's atlas map may be a packer map.** A tool reads
+source files, so a map bound to `2d/atlas` (`assets/hero.xml`) reaches
+the skeleton tool as XML. Recommendation: the tool converts it itself
+with the mapping functions of `@solidrt/2d/atlas-map`; the reading of a
+map's text moves out of `packages/2d/tools/atlas.ts` into one module
+both tools import; DragonBones' texture JSON becomes a third mapping
+function (`dragonBonesFrames`) that `2d/atlas` converts too. The other
+choice (a frame table file only) makes the app convert the map by hand
+and keep a second source. The plan goes ahead so.
+
+**Spine exports need a decision on a dependency.** Read on 2026-12-21:
+the Spine Runtimes License Agreement lets anyone integrate the runtimes
+if each user of the result has a Spine Editor licence, the result does
+not replace the editor, and the licence ships with it; neither it nor
+the Spine Editor License Agreement says anything about the export format
+or about other software that reads it. DragonBones (runtime and format)
+is MIT. Three ways for Spine: (a) the official
+`@esotericsoftware/spine-core` (4.3.15, licence `LicenseRef-LICENSE`) as
+an optional peer of the bake tool, installed by the developer, never
+bundled by us, never in the runtime, with constraints baked exactly by
+sampling; (b) a reader of our own from the public format page, without
+constraints; (c) no Spine input. Recommendation: (a); (b) has a
+derivation risk an agent-written reader cannot rule out. The plan goes
+ahead with our own plain format and DragonBones JSON, and adds the Spine
+reader as one module after the answer. A reading of the texts, not legal
+advice.
+
+**A `d` transition becomes a backlog item of its own.** The item asks
+whether a CSS-style `d` transition is worth it. It is (an app that
+animates `d` already pays the native tessellation per frame plus the JS
+string), but it does not make a bend and it lives in the rendertree's
+transitions, so the plan does not build it here; the lane files the
+backlog item, whose first step is the measurement. A weighted deform on
+core paths is rejected: the 2d skinned mesh is the one deform.
+
+### Devices
+
+**(new) Three lanes want the tablet, two the Mac mini.** See the table
+at the end. The Mac mini has 6.6 GiB of free disk and opens no window
+over ssh; the subprocess lane's run there is cut to the ore and forge
+tests, and its flux and CLI tests on macOS are left to CI's `macos` job
+at the wave's push (the Windows PC is that lane's second desktop OS).
+Recommendation: accept; or free disk on the Mac first.
+
+## Decisions for approval
+
+One approval covers these. Each line: what the plan chose; "not" is what
+it rejected. A line marked (review) was set or changed by the plan
+review. The numbers are the plans' own.
+
+### desktop-gpu-frame-time-includes-buffer-wait
+
+1. A standalone probe example first; not instruments in the raster
+   thread.
+2. `TIME_ELAPSED` spans only in the product; `TIMESTAMP` marks in the
+   probe only.
+3. A frame is two spans added, content then window; not one span moved.
+4. The first window command sits between the two spans, outside both;
+   not at the frame's start.
+5. One `glFlush` after the window span on single-sample routes; not on
+   the multisampled fast path.
+6. On every route and target where the query path runs; no per-vendor
+   switch.
+7. An element (the acquire's form, the flush) ships only if the probe
+   shows it changes a reading; not all three unmeasured.
+8. No runtime self-test for this fault.
+9. The public stats keep their names; not a second stat for the window
+   span.
+10. A frame with one span dropped reports no figure; not a partial sum.
+11. The cadence controller is unchanged; a test records the scenario.
+12. The Android timestamp path is unchanged.
+
+### 3d-billboard-bound-in-core
+
+1. A bound form on the node that the core derives at the flush; not the
+   JS box, not a per-frame JS pass.
+2. (review) A box per mode: the cube of `hypot` for `"full"`, the column
+   for `"fixed-y"`, its height range widened to the position's height
+   (a ceiling shrinks the quad toward the position); not one sphere.
+3. A box, not a sphere, as the solid the queries test.
+4. The derived box with a translation as its frame; not a local box
+   divided by the scale.
+5. The input is the quad's edges `[x0, y0, x1, y1]`; not `(mx, my)`.
+6. `setBillboardBounds(node, rect, mode)`, the mode required; not a
+   third argument of `setBounds`.
+7. One bound per node, the last write wins; not two fields.
+8. The exact pick stays in `@solidrt/3d`; not in the core.
+9. The screen-size floor stays out of the bound.
+10. A sprite mesh without a billboard material is indexed by its plane's
+    shape.
+11. `_rescaled`, `spriteBox`, `reboundSprite` and the ratio cache go.
+12. Validation in the core; nothing can panic.
+13. (review) One type `Bound` with one derivation `posed`; this item
+    lands first in the sprites lane, whole; not a base commit of the
+    wave, not a branch at each reader.
+14. (review) A singular world matrix is a miss in every query that needs
+    its inverse (`inverse_affine`); not left to the axis-scale item, not
+    a pseudo-inverse.
+
+### 2d-group-axis-scale
+
+1. `scale?: number | [number, number]` on groups, as 3d spells it; not
+   `scaleX`/`scaleY`.
+2. Any finite value per axis; not mirror-only.
+3. The drawn result holds the shear; not dropped at the record.
+4. `Pose2D` grows to `[x, y, angle, sx, sy, skew]`; not a second
+   projection.
+5. The layer-kind difference is in a prepended pose source
+   (`spriteAxes`); not an attribute read in the stock stage.
+6. A child's turn runs the other way under a mirror; no compensation.
+7. (review) The landed `pointInPlacedBox` stays the one point test of a
+   placed sprite, with mirror and shear cases added to its tests; not a
+   second function (`pointInPose`).
+8. (review) The floor's reach moves into the core, derived from the
+   node's posed bound (never the cull box) at each staging;
+   `setScreenFloor` and `screenReach`; not the JS `floorReach`.
+9. No authored `skew`; `keepWorld` drops the shear and says so.
+10. `keepWorld` writes the core's sign rule (the mirror on y).
+11. Collision works under any group scale; no reject path.
+12. Text runs mirror with their ancestors; no counter-flip.
+13. Sprite `flipX`/`flipY` stay a frame mirror.
+14. A bad `scale` throws.
+15. (review) A group with a scale of 0 is collapsed and answers no pick
+    and no query, by the billboard item's one rule; no second rule in 2d.
+
+### 2d-hull-mesh-bake
 
 1. The meshes land in the frame's own data: `mesh` on `FrameEntry`, a
    `mesh` list in the grid's options; not a mesh file of its own, not
@@ -303,9 +529,9 @@ side-by-side review of this wave checks them against what landed.
 4. The source of the conversion is the table the app passes to the
    slicer; the sheet is an input that is read and not consumed (option
    `sheet`); not the sheet as the source, not a sidecar.
-5. A packer map gets its meshes by a chain: `then` on the rule, built
-   in the stage item; not a tool that starts a tool, not one flux tool
-   with an XML parser, not a table converted by hand.
+5. (review) A packer map gets its meshes by a chain, `then` on the rule,
+   built in this item; not in the stage item (done, without it), not a
+   tool that starts a tool, not one flux tool with an XML parser.
 6. A grid sheet is covered by a grid table (`GridTable`, a JSON file
    bound to `2d/hull`); not the grid in the rule's options, not
    "runtime only", no new `grid` signature.
@@ -333,11 +559,164 @@ side-by-side review of this wave checks them against what landed.
     leave a faint texel outside the mesh. Accepted.
 18. Not changed: the mesh's budget, lattice and record field, the
     shaders, the layers, picking.
+19. (review) The chain in the stage: a rule's `then` flattens to steps;
+    each step runs in the lane of its own host under its own timeout
+    through the one `runTool`; one key and one record per chain; at most
+    four steps; not a lane held for the whole chain, not a second
+    spawner.
+20. (review) The record and the key take a list of steps and
+    `STAGE_VERSION` becomes 2; every source converts once more; not the
+    old shape beside the new.
+21. (review) The tool uses the shared helpers of `@solidrt/core/convert`
+    (`countFlag`, `checkSourceSize`, the option readers, `errorMessage`,
+    `show`); none of its own.
+22. (review) The test through `sol assets` sits in `packages/cli/tests/`,
+    beside `atlas-stage.test.ts`; the chain and the tool run on the
+    Windows PC before the final review.
 
-Changes this plan asks of the reviewed plans (its "Overlap with the
-wave" has the old and new text; a second review pass applies them):
-asset-build-stage 17 becomes "the bake is the item 2d-hull-mesh-bake",
-and a new 20 adds `then`; 2d-atlas-map-import 16 becomes "not in this
-tool; `2d/hull` adds the meshes as a `then` step"; under
-texture-anchor-and-frame-pivot, `FrameEntry` gets its `mesh` field in
-2d-hull-mesh-bake.
+### subprocess-process-group
+
+1. A kernel group per child (a process group, a job object); not a walk
+   of the process table, not a new session, not cgroups.
+2. The option is `group`, default false; not `detached`, not on by
+   default.
+3. One `kill()` that ends the group; not a second method.
+4. The group ends when the child exits, and the status says so
+   (`leftover`); not left alive.
+5. Windows: created suspended, assigned to a job without breakaway,
+   resumed by the documented route; a job that cannot be made fails the
+   spawn.
+6. (review) Unix: a lifeline guard per group, a `/bin/sh` that reads the
+   pipe from a copy on descriptor 3; not PDEATHSIG, not a forked helper,
+   not a reader of the background shell's own stdin.
+7. A process that leaves the group by its own call is not ended (Unix);
+   stated.
+8. `stopTree` stays as the CLI's one stop, in `lib/stop-tree.ts`; the
+   Windows poll goes.
+9. (review) All eight flux-side spawners of the CLI pass `group: true`,
+   the three `output()` calls included; not five.
+10. The bun side keeps `killTree`, and the two bun kills call it.
+11. (review) `ore::child` holds the per-OS part; forge's
+    `subprocess.rs`, `process.rs` and the `cfg(windows)` of
+    `intl/zone.rs` lose their OS code; the rest of forge's is the
+    mediacodec item's.
+12. No new crate.
+13. The observables are `Child.group` and `leftover`; not a count.
+14. (review) `ore::heap` and `ore::crash`; not `ore::process`. This lane
+    merges before the platform lane.
+15. (review) The Mac mini runs the ore and forge tests only; macOS's
+    flux and CLI tests are CI's at the wave's push.
+
+### mediacodec-into-ore
+
+1. One ore facility, `ore::video_codec`, for decode and encode; not two
+   modules.
+2. A decoded picture crosses as a borrowed `Output<'d>` with lent
+   planes; not an owned frame from ore, not an index interface, not a
+   self-referential holder.
+3. ore owns no thread and no queue for the codec; every call is a poll
+   with its wait.
+4. Errors as `Result<_, CodecError>`; a format change is absorbed in
+   `output()`.
+5. `Planes` carries no colour.
+6. The encoder takes packed I420 and lends packets to a closure; not a
+   `Vec` of packets.
+7. forge chooses by asking ore, and keys libvpx on a build fact
+   (`cfg(vpx)`); not a cargo feature per dependent.
+8. forge keeps the portable half behind a crate-private port with a test
+   fake; not presenters over ore's concrete types only.
+9. `ore::video_plane` on every target; the plane goes to the decoder as
+   an `Rc<VideoPlane>`; forge names no `NativeWindow`.
+10. The flux plugin loses its 15 conditionals in the same item.
+11. `monotonic_ns` moves to `ore::time`, beside SDL's ticks.
+12. `VideoEncoder` loses its `Send` bound; the `unsafe impl Send` is not
+    moved.
+13. `Output` gives its buffer back when dropped unreleased.
+14. The handover retry stays forge's policy.
+15. The names (`VideoCodec`, `flush`, `release_at`, `discard`,
+    `RateControl`).
+16. ore's codec code is feature-free.
+17. (review) The allocator setting, the crash filter and
+    `intl/zone.rs` are the subprocess item's; this item names the five
+    exceptions and writes the final texts, merging second.
+18. (review) The clock's test runs once on the Windows PC before the
+    final review; not left to CI alone.
+
+### 2d-skeletal-sprites
+
+1. The name `Skeleton`; not `Rig`, not `Model`.
+2. One file per skeleton in our own format (`.sol2s`); no runtime parser
+   of an outside format.
+3. One vertex and one index buffer per skeleton asset, rigid parts
+   included; not sprites under bone groups.
+4. At most 4 bones per vertex and 256 per skeleton.
+5. One palette texture per instance, anchored at the group.
+6. No compact 3x2 palette projection.
+7. A skeleton takes one place in the layer's draw order; not
+   entry-level order, not a target per character.
+8. The stand-in entry as a generic alloy primitive, by attribute
+   offsets; not a 2d-only split.
+9. The place is an ordinary sprite.
+10. A static bound from the bake, with an override.
+11. Every bone is a `SpriteGroup`.
+12. Slot state in a weights register per slot node; not an attachment
+    index.
+13. A skin change and a draw-order key rewrite the index buffer in JS.
+14. (review) The mixer's engine and the clip types move to core under
+    core's names, as the lane's first commit; the 3d names go; not
+    re-exports, not a base commit.
+15. (review) The skin GLSL moves to core's `shaders.ts`; not `gpu.ts`,
+    not a copy.
+16. The layer material's fragment over a stock skinned vertex stage.
+17. (review) The tool `2d/skeleton`, a bun tool; `.skeleton.json` is its
+    declared default pattern, a DragonBones export takes a rule.
+18. The bake ends in an error for what the format does not hold, shear
+    included.
+19. Curved keys are resampled to linear at a fixed rate.
+20. No weighted deform for core paths.
+21. A `d` transition is a backlog item of its own.
+22. (review) The tool converts the atlas map its source names itself,
+    packer maps included, through one shared map reader and
+    `@solidrt/2d/atlas-map`; `dragonBonesFrames` joins that entry; not a
+    frame table file only, not a chain.
+23. (review) No authored `skew` on a bone or a group.
+24. (review) The skinned stage is a node-layer stage: the six-float pose
+    record and `spriteAxes`; 12 active attributes of 16 before a
+    material's own, with a throw past 16.
+25. (review) The pixel test of the stand-in is a GL test
+    (`alloy/tests/stand_in.rs`); the order logic stays a lib test.
+
+## Devices and machines
+
+| Machine | Lane | What for | How long | Attended |
+|---|---|---|---|---|
+| This desktop | all five | tests, probes, release reads | - | no |
+| Tablet (SM-T500) | platform | "before" block (wave-start client): decode, plane, record | 45 min | no |
+| Tablet | platform | "after" block; plus the subprocess guard script under the device shell (5 min) | 50 min | one look at the plane if `screencap` shows black |
+| Tablet | sprites | axis-scale: the new vertex source links, frame times, read-back; hull: "before" launch read | 30 + 30 min, one session | no |
+| Tablet | sprites | hull: "after" launch reads | 30 min | no |
+| Tablet | skeletal | sprite bench before and after, the skeleton crowd, picture checks | 60 min | looks at the end (order, between two sprites, no flicker, the bend) |
+| TV (Mali-T860) | sprites | axis-scale: link and read-back, frame times | 30 min, if free | no |
+| TV | gpu-timing | one read of the frame figure | 15 min, if free | no |
+| TV | platform | plane page and texture probe (32-bit, MTK decoders) | 20 min, if free | no |
+| TV | skeletal | one picture check | 10 min, if free | no |
+| Pixel 7 | platform | the hardware VP9 encoder, after only | 15 min, if free | no |
+| Windows PC | gpu-timing | the probe, the in-situ reads, before and after | about 60 min (the plan gives no figure) | one look for flicker or a stale frame |
+| Windows PC | subprocess | ore, forge, flux, CLI tests; spawn numbers; Ctrl+C during `sol assets` | 45 min | 5 min unless scripted |
+| Windows PC | sprites, platform | in the subprocess session: hull's tool, rule and stage tests (15 min); `cargo test -p ore --lib time` (5 min) | 20 min | no |
+| Mac mini (ssh) | gpu-timing | the probe's printout and offscreen references, the tests | about 30 min (the plan gives no figure) | no |
+| Mac mini (screen) | gpu-timing | the windowed phases and the in-situ read | 15 min, at the lane's end | yes |
+| Mac mini (ssh) | subprocess | `cargo test -p ore`, forge's subprocess tests, release numbers if the disk allows | 30 min | no |
+
+Clashes and sharing:
+
+- The tablet is asked for by three lanes, about 4 hours in six blocks:
+  one lane at a time. It is in use by another session on 2026-12-23
+  (`lane/scroll-content`). The platform lane's "before" block needs no
+  lane code and can go first. The four TV reads fit one session of about
+  75 minutes when the TV is free.
+- The Windows PC: two sessions (gpu-timing; subprocess with the two
+  small runs of the other lanes), not at the same time.
+- The Mac mini: two lanes; 6.6 GiB of free disk, so one build at a time,
+  one target directory, removed after; the attended 15 minutes come at
+  the end of the gpu-timing lane.

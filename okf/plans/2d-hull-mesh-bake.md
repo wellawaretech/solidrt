@@ -7,8 +7,10 @@ created: 2026-12-21
 # Bake 2d hull meshes at build time
 
 Added to wave 1 (wave-asset-conversion) on 2026-12-21, by the
-maintainer's call on the wave's question 7. The review of the wave had
-recommended leaving it to `gpu-compressed-textures`.
+maintainer's call on the wave's question 7, and moved the same day to
+[wave-sprites-and-frame-time](wave-sprites-and-frame-time.md), lane
+`sprites`. The stage, the frame table and the atlas converter it builds
+on landed in wave 1; the stage has no chain, so this item builds it.
 
 ## Symptom
 
@@ -48,7 +50,36 @@ Two more reasons it belongs at build time:
   coverage. The runtime path that builds meshes from pixels stays only
   if the plan finds a case that needs it.
 
-## What exists (checked in the code)
+## What exists (checked in the code; the stage and the tool helpers on 2026-12-23, commit b8d6fb2a)
+
+- The stage landed without a chain: `RULE_KEYS` is `match`, `tool`,
+  `options`, `timeoutMs` (`packages/cli/src/stage/rules.ts:36`), a
+  binding holds one tool (`AssetBinding`, `rules.ts:98-106`), a bound
+  source holds one tool and one prepared bundle (`Bound`,
+  `stage.ts:237`), the key is made of one tool (`conversionKey`,
+  `stage.ts:265-274`, `keyOf`, `:813-827`), `convertOne` (`:676-808`)
+  writes one request and runs `runTool` (`:840-866`) in the lane of the
+  tool's host, and the record names one tool (`AssetRecord.tool`,
+  `cache.ts:106-119`; `stateOf` compares it at `stage.ts:459`).
+- `solidrt.assets` is `{ files: [rules], maxConversions, maxBatches,
+  maxFilesPerConversion }` (`rules.ts:37`, `:83-92`).
+- `@solidrt/core/convert` has what a tool needs beside the contract:
+  `checkConvertOptions`, `booleanOption`, `positiveIntegerOption`,
+  `countFlag` (a hand-run count flag), `checkSourceSize` (the bound on
+  every file a tool reads, with the option's name in the message),
+  `errorMessage`, `show`, `cut`, `plural`. `maxBytes` is the source's
+  size bound in every tool. `2d/atlas` uses them
+  (`packages/2d/tools/atlas.ts:30-38`, `MAX_MAP_BYTES` at `:49`).
+- A request's `source` must be a path below the project root
+  (`convertRequest`, `readBelow`); the stage's work directory is
+  `.solidrt-data/assets/work/` inside the project (`cache.ts:124-134`),
+  so a file there can be a later step's source with no change to the
+  contract.
+- `FrameEntry` is `x`, `y`, `w`, `h`, `anchorX?`, `anchorY?`, `trim?`
+  (`packages/2d/src/frames.ts:63-77`); the slicers return frozen frames
+  (`frames.ts:288-292`); `extrudeRects` copies every field of an entry
+  (`extrude.ts:99`).
+- The entry `@solidrt/2d/atlas-map` exists (`packages/2d/package.json`).
 
 - `createAtlas(image, { mesh: "hull" })` builds the coverage mask at
   once and keeps it on the atlas (`Atlas.mesh = { kind: "hull",
@@ -152,8 +183,8 @@ not from the converter itself.
    Chose: the rule that binds `assets/hero.xml` to `2d/atlas` names one
    more conversion of that tool's output, `"then": { "tool": "2d/hull",
    "options": { "sheet": ... } }`. The stage runs the two in order and
-   ships the last output under the map's path. This is a change to the
-   stage's plan (see "Overlap with the wave"). Rejected: (a) the hull
+   ships the last output under the map's path. The stage landed without
+   it, so this item builds it (see "The chain in the stage"). Rejected: (a) the hull
    tool starts the atlas tool as a process: a tool does not know where
    another tool or its host is; (b) one flux tool for both, with an XML
    parser reachable from flux (`@xmldom/xmldom` as a dependency of
@@ -235,6 +266,25 @@ not from the converter itself.
     it. Unity and TexturePacker have the same property. Accepted.
 18. **Not changed:** the mesh itself (budget, lattice, record field),
     the shaders, the layers, picking, tile layers, sprite fonts.
+19. **The chain is built in this item, as steps of one conversion.** A
+    rule's `then` flattens to steps; each step runs in the lane of its
+    own host under its own timeout, through the stage's one `runTool`;
+    the chain has one key and one record and at most `MAX_CHAIN_STEPS`
+    (4) tools. Rejected holding one lane for the whole chain (a bun step
+    would hold the single flux lane), and a second spawner for later
+    steps (the kill and the bound would then have two sites).
+20. **The key and the record take a list of steps, and `STAGE_VERSION`
+    becomes 2.** `prune` finds a tool's cache folder by the record's one
+    tool, so a chain's record must name each step's. Every source
+    converts once more after the upgrade. Rejected the old record shape
+    beside the new one: two shapes for one record.
+21. **The tool uses the shared helpers of `@solidrt/core/convert`**
+    (`countFlag`, `checkSourceSize`, the option readers, `errorMessage`,
+    `show`, `cut`) and has none of its own, as `2d/atlas` does.
+22. **The chain's tests sit with the stage's** (`packages/cli/tests/`,
+    `hull-stage.test.ts` beside `atlas-stage.test.ts`), and the tool,
+    rule and stage tests run on a second desktop OS before the final
+    review.
 
 ## Decisions that need the maintainer
 
@@ -247,9 +297,10 @@ The plan goes ahead with each recommendation.
    stage binds one tool to a source and gives no tool the converted
    form of another file. Scenario: a Starling pack with hull meshes has
    no path through the stage as planned. Recommendation: `then` on a
-   rule, built in the stage item (decision 5). Its costs: one rule per
-   sheet, because the table does not name its image; and the stage's
-   key, loop and record handle a list of steps. The other choice is one
+   rule, built in this item (decision 5; the stage item is done and has
+   no chain). Its costs: one rule per sheet, because the table does not
+   name its image; and the stage's rules, key, loop and record handle a
+   list of steps ("The chain in the stage" lists each change). The other choice is one
    flux tool that reads the map and the sheet: `2d/atlas` moves to flux
    and parses XML with `@xmldom/xmldom` (a new dependency of
    `@solidrt/2d`, the atlas plan's second choice). It needs no chain,
@@ -277,15 +328,91 @@ The plan goes ahead with each recommendation.
 
 ## Design
 
-All of it is TypeScript in `packages/2d`. No Rust change, no shader
-change, no change to a record layout. Placement: the table and the mesh
-are 2d's, and a tool ships with the package that owns its output (as
-`3d/model` and `2d/atlas` do); not core, because no second package reads
-a frame table. The chain (`then`) is stage code in `packages/cli` and is
-built by [asset-build-stage](../done/asset-build-stage.md).
+All of it is TypeScript, in `packages/2d` and, for the chain, in
+`packages/cli/src/stage/`. No Rust change, no shader change, no change
+to a record layout. Placement: the table and the mesh are 2d's, and a
+tool ships with the package that owns its output (as `3d/model` and
+`2d/atlas` do); not core, because no second package reads a frame
+table. The chain (`then`) is stage code in `packages/cli`, where the
+rules, the key and the loop are; no type of `@solidrt/core/convert`
+changes.
 
 No GPU work: no pass, target, extension, attribute or GLSL changes. No
 entry of `okf/notes/gpu-driver-faults.md` applies.
+
+### The chain in the stage (`packages/cli/src/stage/`)
+
+What changes in the landed stage, file by file. A rule without `then`
+is a chain of one step and behaves as today. The key and the record
+change shape for every source, so `STAGE_VERSION` becomes 2 and each
+source converts once more after the upgrade (no old shape is kept
+alive).
+
+- `rules.ts`: `RULE_KEYS` gains `then`. `AssetRule` gains
+  `then: AssetStep | null`, with `type AssetStep = { tool: string;
+  options: Record<string, unknown>; timeoutMs: number; then: AssetStep |
+  null }` (keys `tool`, `options`, `timeoutMs`, `then`; `timeoutMs`
+  defaults to `CONVERT_TIMEOUT_MS` per step). A chain is at most
+  `MAX_CHAIN_STEPS` (4) tools long, a named constant: a rule is outside
+  input and the depth of its `then` is bounded before it is walked.
+  Errors, each naming the rule: an unknown key in a step; a step
+  without a tool or with `tool: false`; `then` on a rule with `tool:
+  false`; a chain over the bound. `AssetBinding` gains `steps:
+  AssetStep[]` (the rule's `then` flattened, in order; empty for a rule
+  without one and for a tool bound by its default pattern, which has no
+  chain).
+- `tools.ts`, `loadTools`: the tools the rules name include every
+  step's (`:76-93` walks `rule.tool` today); a step's tool that does
+  not exist, or declares nothing, throws as a rule's does.
+- `stage.ts`, `plan`: `ruleScripts` (`:340-344`) and the tools handed
+  to `tools.get` (`:364`) include the steps'. A step whose tool is
+  production-only is left out of the chain in dev (`:363` does this for
+  a whole binding today); a binding all of whose tools are left out
+  ships as it is. `Bound` becomes `{ binding, steps: { tool, prepared,
+  options, timeoutMs }[], key, source }`, the bound tool first.
+- `stage.ts`, the key: `conversionKey` takes `steps: { tool, bundle,
+  options, profile, settings }[]` in place of the five single fields,
+  one entry per step in order, and the source's hash. `keyOf` builds it
+  from the bundles' hashes as read before a run.
+- `stage.ts`, `convertOne`: the attempt loop (`:717-790`) stays around
+  the whole chain. Inside one attempt, for each step in order: wait for
+  the lane of the step's host (the lane is held for the step, not for
+  the chain, so a bun step and a flux step never hold both), write the
+  step's request (`source` is the rule's source for the first step and
+  the previous step's output for a later one, as its path from the
+  project root; `output` is `<base>.step<n>.output`, the last step's is
+  `work.output`; `options` and `cache` are the step's own), run
+  `runTool` under the step's `timeoutMs`, read its result. A failed
+  step fails the conversion and no later step runs. The fixed
+  dependencies (`fixedDeps`, `:707`) are the source, every step's
+  bundle, and package.json when any step declares settings. The
+  result the loop goes on with is the union of the steps' `inputs` and
+  `consumed` (a path listed by two steps once), within
+  `maxFilesPerConversion`, and the steps' `cache` lists kept per tool.
+  Every work file of every step is removed on every outcome
+  (`:805-807`). `stopped` is checked before each step.
+- `stage.ts`, `runTool`: takes the step (its prepared script, its
+  host, its bound) in place of `info`; one function starts every step,
+  so what subprocess-process-group changes there (`group: true`, the
+  kill through `stopTree`, the `leftover` line) holds for a later step
+  with no second site.
+- `cache.ts`: `AssetRecord.tool` and `AssetRecord.cache` become
+  `steps: { tool: string; cache: string[] }[]`, in order (`checkRecord`
+  bounds the list by `MAX_CHAIN_STEPS` and each `cache` by the file
+  bound it has today). `stateOf` (`stage.ts:459`) compares the steps'
+  tool names with the bound chain's. `prune` keys a tool's cache folder
+  by the record's one tool today (`cache.ts:384-387`); it walks the
+  record's steps instead, each list under its own tool's folder.
+- `PlannedAsset.tool` is the chain's names joined (`"2d/atlas,
+  2d/hull"`; one name for one step, as today) and `writes` is the last
+  step's; `sol assets`, `get_assets` and the dev server print them
+  as they are.
+- `packages/cli/agents/tools.md`: "A tool may run as a later step: its
+  source is then a file in the stage's work directory, so resolve every
+  other file from the project root, not from the source's directory."
+  `packages/cli/agents/assets.md` and `docs/guides/assets.md` document
+  `then` (one rule, the steps in order, the last output ships, the
+  bound on the chain's length).
 
 ### The runtime: `packages/2d/src/sprite-mesh.ts`
 
@@ -428,7 +555,14 @@ sol tool 2d/hull <table.json> --sheet <image> -o <out.json> [--sdf] [--max-bytes
 - Thin: the arguments, the two size checks, the reads (`flux:fs`),
   `decodeImage` (`flux:image`, the default premultiplied form, as the
   app decodes it), `JSON.parse`, `isGridTable`, the call into
-  `hull-table.ts`, the write, the report.
+  `hull-table.ts`, the write, the report. It uses the shared helpers of
+  `@solidrt/core/convert` and none of its own: `countFlag` for
+  `--max-bytes` and `--max-sheet-bytes`, `positiveIntegerOption` and
+  `booleanOption` for the options, `checkSourceSize` on each file's
+  stat before the read and on the bytes read (`what` is "The table" and
+  "The sheet", the option named as the running form spells it),
+  `errorMessage`, and `show` or `cut` around every outside value in a
+  message. `maxBytes` bounds the source (the table), as in every tool.
 - Output: the table in the source's order, one frame per line and a
   final newline (the layout `2d/atlas` writes), so the table of a chain
   differs from the table without it only by the `mesh` fields.
@@ -480,7 +614,9 @@ let cells = grid(tiles, table.cols, table.rows, table)
 - `packages/2d/tools/hull.flux.ts`, `hull.tool.json`: new.
 - `packages/2d/package.json`: `"./hull"` joins `exports`. (`"tools/"`
   in `files` and the tsconfig exclude are the atlas item's.)
-- `packages/2d/tests/`: see "Tests".
+- `packages/2d/tests/`, `packages/cli/tests/`: see "Tests".
+- `packages/cli/src/stage/rules.ts`, `tools.ts`, `stage.ts`, `cache.ts`;
+  `packages/cli/agents/tools.md`, `agents/assets.md` (the chain).
 - `packages/2d/AGENTS.md`: the hull paragraph of "Atlases and frames"
   (convert a sheet that is a file, `mesh: "table"`; `mesh: "hull"` for a
   sheet made on the device, with its cost), the hull line of "Bringing
@@ -488,132 +624,54 @@ let cells = grid(tiles, table.cols, table.rows, table)
   list, `hull-table.ts` in the pure pieces. `agents/records.md` and
   `agents/materials.md`: "an atlas with a `mesh`" where they say
   `mesh: "hull"`. `README.md`: the tool, one line.
-- The `docs/` page on assets and tools (the stage item creates it): one
-  line for `2d/hull`, Simplified Technical English, after the stage
-  item is on the integration branch.
+- `docs/guides/assets.md` (the page on assets and tools): one line for
+  `2d/hull` and the paragraph on `then`, Simplified Technical English.
 - `okf/backlog/gpu-compressed-textures.md`, step 1: one sentence, that
   an atlas loader for a KTX2 sheet makes its atlas with
   `mesh: { kind: "table" }`.
 
 ## Overlap with the wave
 
-The other four plans are reviewed. These are the changes this plan asks
-of them. A second review pass applies them; this plan edits none.
+Agreed in the wave's plan review (2026-12-23). The four plans of
+wave-asset-conversion are done records now; their text is history and
+does not change. What this item asked of them is settled so:
 
-**asset-build-stage** owns the stage and builds the chain.
+- **asset-build-stage** landed without `then`. This item builds the
+  chain ("The chain in the stage") and documents it in
+  `packages/cli/agents/assets.md`, `agents/tools.md` and
+  `docs/guides/assets.md`. The stage's own decisions hold: one output
+  per source, the file a tool only read keeps shipping.
+- **texture-anchor-and-frame-pivot** landed `FrameEntry` and
+  `FrameTable` without a mesh field, frozen frames, and `extrudeRects`
+  that copies every field of an entry. This item adds `mesh?: number[]`
+  to `FrameEntry` and `mesh` to `GridOptions`.
+- **2d-atlas-map-import** landed `2d/atlas` as a bun tool that writes
+  no meshes, and the entry `@solidrt/2d/atlas-map`. The table's layout
+  (one frame per line, the map's order) is what `2d/hull` keeps.
 
-- Decision 17, old: "The hull mesh bake is not built in this wave; it
-  goes with the texture tool of `gpu-compressed-textures` ..." (the
-  whole decision). New: "17. **The hull mesh bake is an item of this
-  wave, [2d-hull-mesh-bake](2d-hull-mesh-bake.md)** (the maintainer's
-  call, 2026-12-21). It is a flux tool, `2d/hull`, that a rule binds to
-  a frame table or a grid table, or chains after `2d/atlas` (decision
-  20). It reads the sheet as an input that is not consumed (decision
-  5). `2d/atlas` stays a bun tool."
-- Decision 2, add at its end: "A rule may name one more conversion of
-  its tool's output with `then` (decision 20)."
-- New decision 20: "**A rule may chain tools with `then`.** Chose: a
-  rule's `then` is `{ tool, options?, timeoutMs?, then? }`. The stage
-  runs the tools in order, the output of one is the source of the next,
-  and the last output is the one file the source ships as (decision 4
-  holds). Needed where the steps of one conversion need different
-  hosts: a packer map is read under bun, its sheet's pixels under flux.
-  Parcel and webpack bind a pattern to a list of converters. Rejected:
-  a tool that starts another tool (it does not know where a tool or a
-  host is); a request for the converted form of another source (an
-  order between sources, and a second kind of input); a list in `tool`
-  (the options of two tools would share one object, and each tool
-  rejects a key it does not know)."
-- "Decisions that need the maintainer", item 5: replaced by "Settled:
-  see 2d-hull-mesh-bake"; item 1 gains the key `then`.
-- Design, "The project's rules": `AssetRule` gains `then?: AssetStep`,
-  with `type AssetStep = { tool: string; options?: Record<string,
-  unknown>; timeoutMs?: number; then?: AssetStep }`. Errors: an unknown
-  key in a step; `then` on a rule with `tool: false`; a step's tool that
-  does not exist. A tool bound by its default pattern has no chain.
-- Design, "The stage": the key takes, per step and in order, the tool's
-  name and bundle hash, the step's options, the profile when the tool
-  declares one, and its settings groups. `convert` runs the steps one
-  after the other, each in the class of its host (flux one at a time,
-  bun four) and under its own timeout; a failed step fails the
-  conversion. The request of a later step has `source` set to the
-  earlier step's output in the conversion's `work` directory, as its
-  path from the project root. A step whose tool is production-only is
-  left out in dev. The record's `inputs` and `consumed` are the union
-  of the steps'; its `cache` names are per tool; `tool` is the chain
-  (`"2d/atlas, 2d/hull"`), and `PlannedAsset.writes` is the last
-  tool's. The whole chain runs again when any part of the key changes;
-  no result between the steps is kept.
-- `packages/cli/agents/tools.md` (the base commit): one sentence, "A
-  tool may run as a later step: its source is then a file in the
-  stage's work directory, so resolve every other file from the project
-  root, not from the source's directory." No type of
-  `@solidrt/core/convert` changes.
-- Tests, `asset-rules.test.ts`: `then` parses, an unknown key in a step
-  and `then` under `tool: false` throw. `asset-stage.test.ts`: a chain
-  of the fixture's bun tool and flux tool gives the second tool's
-  bytes; changed options of either step rerun the chain; an input the
-  second step reports reruns it; a failing second step fails the
-  command and leaves the earlier result.
-- Docs: the sentence that step 1 of `gpu-compressed-textures` "gains
-  the hull mesh bake with the three reasons of decision 17" goes; this
-  item writes its own line there. `agents/assets.md` documents `then`.
-- "Overlap with the wave", the texture-anchor bullet: "is what a baked
-  hull mesh extends later (decision 17)" becomes "is what
-  2d-hull-mesh-bake extends with a `mesh` field".
+Within this wave:
 
-**texture-anchor-and-frame-pivot** owns `FrameEntry` and `FrameTable`.
-
-- No numbered decision changes. This item adds one field to the type
-  that item lands: `mesh?: number[]` (shown under "Design"), and the
-  ring check in `namedFrames`. That item ships the type without it.
-- "Overlap with the wave", old: "**The hull mesh bake** is not in this
-  wave (decision 17 of asset-build-stage). `FrameEntry` gets no mesh
-  field here; the hull is cut from the packed rect at runtime as today.
-  When the bake is built (with the texture tool of
-  `gpu-compressed-textures`), the baked mesh becomes a field of this
-  entry." New: "**2d-hull-mesh-bake** (same lane, after the atlas item)
-  adds `mesh?: number[]` to `FrameEntry` and `mesh` to `GridOptions`.
-  `FrameEntry` gets no mesh field in this item. `extrudeRects` copies
-  every field of an entry, so that field goes through it."
-- What this item needs from it and has: `extrudeRects` copies an entry
-  and moves only `x`/`y`; `namedFrames` rejects a rect outside the
-  atlas; the mesh of a trimmed frame is over the packed rect.
-
-**2d-atlas-map-import** owns `2d/atlas`.
-
-- Decision 16, old: "Chose not to write hull meshes into the table.
-  Rejected the stage plan's first suggestion ...; the bake goes with
-  the texture tool of `gpu-compressed-textures` (decision 17 of
-  asset-build-stage)." New: "16. Chose not to write hull meshes in this
-  tool: a hull needs the sheet's decoded pixels, the decoder at build
-  time is flux's, and this tool is a bun tool because of its XML
-  parser. `2d/hull` of [2d-hull-mesh-bake](2d-hull-mesh-bake.md) adds
-  them to this tool's table, as the `then` step of the same rule
-  (decision 20 of asset-build-stage). Rejected the converter writing
-  the hulls when the sheet is beside the map."
-- "Overlap with the wave", old: "**Atlas meshes at bake time** ...: not
-  in this wave and not in this tool (decision 16)." New: "... : in
-  2d-hull-mesh-bake, not in this tool (decision 16)."
-- Nothing else. The table's layout (one frame per line, the map's
-  order) is what `2d/hull` keeps. Shared files, text merges in lane
-  order: `packages/2d/package.json` (`exports`), `packages/2d/AGENTS.md`
-  ("Bringing a sprite pack in" gets one paragraph on `then` and
-  `mesh: "table"`), `README.md`.
-
-**The wave file**, outside this plan's two sections: the lines
-"asset-build-stage 17" (new text as above) and a new "20. (review) A
-rule may chain a second tool with `then`; not a tool that starts a
-tool"; "2d-atlas-map-import 16" ("(review) No hull meshes written by
-this tool; `2d/hull` adds them as a `then` step"); under
-texture-anchor, "`FrameEntry` gets no hull mesh field in this wave"
-becomes "`FrameEntry` gets its hull mesh field in 2d-hull-mesh-bake".
-
-**3d-gltf-parse-out-of-runtime**: none.
-
-**The next wave.** `2d-skeletal-sprites` reads `sprite-mesh.ts` and the
-layers; this item changes no record and no shader. Its rig tool may use
-`then` and need not.
+- [subprocess-process-group](subprocess-process-group.md) edits the same
+  functions of `packages/cli/src/stage/stage.ts` (`runTool`, `stop`)
+  and `process.ts`. Fixed order: it is on the integration branch before
+  this item starts its stage step (step 8), and the sprites lane
+  rebases there. Every step of a chain goes through the one `runTool`
+  and the one `supervise`, so a later step is grouped, bounded and
+  stopped as the first.
+- [2d-group-axis-scale](2d-group-axis-scale.md) (same lane, before this
+  item) rewrites parts of `packages/2d/src/layer.ts`; this item changes
+  two comments there. [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md)
+  (same lane, first) shares no file.
+- [2d-skeletal-sprites](2d-skeletal-sprites.md) (its own lane, after the
+  sprites lane) reads `sprite-mesh.ts` and the layers; this item changes
+  no record and no shader. Both add a line to `exports` in
+  `packages/2d/package.json`, a tool under `packages/2d/tools/`, and
+  text in `packages/2d/AGENTS.md` and `docs/guides/assets.md`: text
+  merges, this item first. Its skeleton tool needs no chain: it reads a
+  packer map itself (its decision on the atlas map).
+- The tablet: this lane's three items and the skeletal and platform
+  lanes share it, one at a time; this item's two blocks of 30 minutes
+  can share a session with 2d-group-axis-scale's reads.
 
 ## Tests
 
@@ -661,11 +719,25 @@ layers; this item changes no record and no shader. Its rig tool may use
   atlas and by a layer over a `mesh: "table"` atlas with the converted
   table: `getSprite` gives the same mesh, and the two targets are equal
   pixel for pixel (`readTexture`).
-- `packages/2d/tests/hull-stage.test.ts` (flux, after the stage item is
-  on the integration branch): a fixture project with a Starling map, a
-  sheet and the `then` rule; `sol assets --json`; the shipped file is a
-  table whose meshes equal the runtime build's, and the sheet ships
-  unchanged. A change to the sheet converts again.
+- `packages/cli/tests/asset-rules.test.ts`: `then` parses to the steps
+  in order; an unknown key in a step, a step with `tool: false`, `then`
+  under `tool: false` and a chain over `MAX_CHAIN_STEPS` throw and name
+  the rule.
+- `packages/cli/tests/asset-stage.test.ts`: a chain of the fixture's bun
+  tool and flux tool gives the second tool's bytes; changed options of
+  either step, and a changed bundle of either, rerun the chain; an
+  input the second step reports reruns it and ships (it is not
+  consumed); a failing second step fails the command, keeps the earlier
+  result and leaves no work file; a second step past its `timeoutMs` is
+  killed and named; a record of the old shape is read as no record and
+  the source converts again; each step's cache files survive a prune
+  and those of a tool no record names do not; a production-only second
+  step is left out in dev.
+- `packages/cli/tests/hull-stage.test.ts` (flux, beside
+  `atlas-stage.test.ts`, whose shape it takes): a fixture project with
+  a Starling map, a sheet and the `then` rule; `sol assets --json`; the
+  shipped file is a table whose meshes equal the runtime build's, and
+  the sheet ships unchanged. A change to the sheet converts again.
 - Each new test file is first run against a planted fault (a ring
   point off by one, a mesh from the neighbour cell) to see it fail.
 - Commands: `bun run sol test packages/2d` (`make -C flux flux` and
@@ -706,10 +778,13 @@ Release builds for every timing.
 - **Desktop, release:** the tool's time for the same sheet (decode,
   mask, 256 hulls, write), and the three reads above on the desktop
   client, in the same report.
-- **Second desktop OS:** the tool reads and writes files and the tool
-  test starts a process, so `hull-tool.test.ts` runs on Windows before
-  the final review (the CI `windows` job of the JS tests, or the PC
-  over ssh if the maintainer says it is free).
+- **Second desktop OS:** the tool reads and writes files, the tool test
+  starts a process and the chain is file and process code of the stage,
+  so `hull-tool.test.ts`, `asset-stage.test.ts`, `asset-rules.test.ts`
+  and `hull-stage.test.ts` run on the Windows PC before the final
+  review, in the session subprocess-process-group has there (about 15
+  minutes more). CI's `windows` and `macos` jobs run them at the wave's
+  push.
 
 ## Done looks like
 
@@ -729,7 +804,10 @@ Release builds for every timing.
 - `sol tool` lists `2d/hull`; `@solidrt/2d/hull` loads without the
   runtime.
 - The tablet's three reads and the desktop's are in the report.
-- The tests pass on Linux and the tool test on a second desktop OS;
+- A rule with `then` runs its tools in order under one key and one
+  record, each step bounded, and a rule without it is unchanged.
+- The tests pass on Linux and the tool and stage tests on a second
+  desktop OS;
   `sol check` and the audit are clean; AGENTS, README and the docs line
   are updated; the item is in `okf/done/` with the index regenerated.
 
@@ -746,11 +824,13 @@ Release builds for every timing.
 4. `hull-table.ts`, the `./hull` export, `hull-table.test.ts`. Plant
    the two faults first.
 5. `tools/hull.flux.ts` (the hand-run form), `hull.tool.json`, the
-   `--convert` form on the base commit's `@solidrt/core/convert`;
-   `hull-tool.test.ts`.
+   `--convert` form on `@solidrt/core/convert`; `hull-tool.test.ts`.
 6. The app test case in `hull-meshes.test.tsx`.
 7. AGENTS, the agents files, README; the backlog sentence.
-8. After the stage item with `then` is on the integration branch (the
-   lane rebases there): `hull-stage.test.ts` and the `docs/` line.
+8. The chain, after subprocess-process-group is on the integration
+   branch and the lane has rebased there: `rules.ts`, `tools.ts`,
+   `stage.ts`, `cache.ts` as "The chain in the stage" lists them, the
+   rule and stage tests, `hull-stage.test.ts`, `agents/assets.md`,
+   `agents/tools.md` and the `docs/guides/assets.md` text.
 9. The "after" reads, the Windows run, the review; then `git mv` to
    `okf/done/` and the index.

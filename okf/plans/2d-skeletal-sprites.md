@@ -178,19 +178,29 @@ bones.
     `createMixer` in 2d as thin faces over it with one `Mixer` type;
     rejected a second mixer in 2d (guardrail "Shared logic lives in
     core"). Root motion delivery and `bindCurve` to a mesh stay in 3d's
-    face. Maintainer question 3.
-15. Chose to move the skin GLSL (`boneAt`, the blend) from
-    `packages/3d/src/glsl.ts` to `@solidrt/core/gpu`, beside
-    `SCREEN_SIZE_GLSL`, used by both packages; rejected a copy in 2d.
+    face. The clip types have one name each, core's (`Clip`,
+    `ClipChannel`, `ClipMarker`, `ClipCurve`): 3d's `ModelClip`,
+    `ModelChannel`, `ModelMarker`, `ModelCurve` and the alias `Marker`
+    go, with no re-export (the glTF item's rule, "one place per name",
+    and "one way to say a thing"). Maintainer question 3.
+15. Chose to move the skin GLSL (`SKIN_DECLS` with `boneAt`, and
+    `SKIN_MATRIX`) from `packages/3d/src/glsl.ts` to core's
+    `src/shaders.ts`, beside `SCREEN_SIZE_GLSL` and exported as it is
+    (from `@solidrt/core/shaders` and `@solidrt/core/gpu`), used by both
+    packages; rejected a copy in 2d.
 16. Chose that a skeleton draws with the layer material's fragment stage
     over a stock skinned vertex stage, and fills the same `Sprite`
     struct, so `unlit({ surface })` and a material class's fragment work
     unchanged; a material class may give its own `skinVertex`. The
     material's sprite `vertex` stage does not run for a skeleton.
 17. Chose the bake tool `sol tool 2d/skeleton`, a bun tool under the
-    asset build stage's tool contract, reading by content: a plain
+    tool contract of `@solidrt/core/convert`, which checks its input by
+    content: a plain
     skeleton JSON of our own (documented, with a generated bend strip
     between two bones) and DragonBones JSON (format and runtime are MIT).
+    The stage binds by path: `skeleton.tool.json` declares the default
+    `"sources": ["**/*.skeleton.json"]` for our format, and a
+    DragonBones export (a plain `.json`) takes a project rule.
     Rejected glTF skins as a source, because the glTF parser lives in
     `@solidrt/3d` and a 2d tool must not need the 3d package. Spine
     exports: maintainer question 4.
@@ -224,6 +234,47 @@ bones.
     it shares no code with the skinned pipeline, and it lives in the
     rendertree's transitions, another area. Rejected "not worth it"
     without a measurement; the new item's first step is the measurement.
+22. Chose that the tool reads the atlas map its source names itself,
+    whatever form the map has: a frame table file, or a packer map
+    (TexturePacker JSON, Starling XML, DragonBones texture JSON), which
+    it converts with the mapping functions of `@solidrt/2d/atlas-map`,
+    the functions `2d/atlas` runs. A tool sees source files, not what
+    the stage made of them, so a map bound to `2d/atlas`
+    (`assets/hero.xml`) reaches this tool as XML. Rejected limiting the
+    map to a frame table file: the app would convert the map by hand
+    and keep the table as a second source, which drifts from the map,
+    the thing the stage exists to stop ("Keep the runtime small: convert
+    outside it": the app names the source file and runs no step).
+    Rejected a chain (`then` after `2d/atlas`): the skeleton is the
+    source here, and the map is one of several files it names. The
+    reading of a map's text (which form it is, the JSON parse, bun's XML
+    parser and the walk of its nodes) is today private to
+    `packages/2d/tools/atlas.ts`; it moves to one module both tools
+    import, `packages/2d/src/atlas-map-read.ts` (bun only, in no package
+    entry, not in `tools/`, where every `.ts` is a tool). DragonBones'
+    texture JSON is a packer map like the other two, so its mapping is a
+    third function of `atlas-map.ts` (`dragonBonesFrames`) and
+    `2d/atlas` converts it too: one reader of maps. The tool reports the
+    map as an `input` and not as `consumed`, so the app's table and
+    sheets keep shipping. Its option `spreadPivots` is `2d/atlas`'s,
+    with the same meaning, so the anchors the bake reads are the ones
+    the app's table has.
+23. Chose no authored `skew`, on a bone or a group (the question
+    [2d-group-axis-scale](2d-group-axis-scale.md) leaves to this item):
+    the bake refuses a bone with shear (decision 18), so nothing would
+    write it. A shear that the hierarchy gives (a turned bone under a
+    per-axis scale) needs no option: the palette rows are full matrices,
+    and a plain sprite on such a bone draws by the pose record's skew.
+24. Chose that the skinned vertex stage is a node-layer stage: it reads
+    the six-float pose record and takes its axes from the pose source
+    of 2d-group-axis-scale, so a skeleton under a sheared ancestor draws
+    sheared; 12 active vertex attributes of the 16 GLES 3.0 guarantees
+    before a material's own, and `addSkeleton` throws past 16. Rejected
+    a stage of its own with a rotation and two scales: it would draw a
+    rectangle where the sprites beside it draw a parallelogram.
+25. Chose to test the stand-in's pixels in a GL test
+    (`alloy/tests/stand_in.rs`) and its order logic in the lib test, as
+    alloy's test rule has it.
 
 ## Decisions that need the maintainer
 
@@ -245,8 +296,13 @@ bones.
    `Skeleton`, `SkeletonData`; `loadSkeleton`, `decodeSkeleton`,
    `encodeSkeleton`, `addSkeleton`, `setSkeleton`, `setSlot`,
    `createMixer`; component `<Skeleton>`; file extension `.sol2s`; tool
-   `sol tool 2d/skeleton`; source suffix `.skeleton.json` for our own
-   format. The exact shapes are in Design.
+   `sol tool 2d/skeleton` with the options `rate`, `spreadPivots`,
+   `maxBytes`, `maxMapBytes`; source suffix `.skeleton.json` for our own
+   format; the build-time entry `@solidrt/2d/skeleton-source` (the
+   readers, parsed input, no file access: the twin of
+   `@solidrt/2d/atlas-map`, which the maintainer approved in wave 1);
+   `dragonBonesFrames` in `@solidrt/2d/atlas-map`. The exact shapes are
+   in Design.
 3. **The mixer moves to core.** `createMixer` lives in
    `packages/3d/src/mixer.ts` and is typed over `Model`, `SceneNode` and
    `Scene`. 2d needs the same play, crossfade, layer and marker policy.
@@ -256,7 +312,14 @@ bones.
    keeps its surface and its tests unchanged; 2d's `createMixer(skeleton)`
    returns the same `Mixer` type without `rootMotion`, `rootHeight` and
    `bindCurve` (the core's root motion reports a yaw about an up axis,
-   which is not a 2d turn). This adds public exports to core.
+   which is not a 2d turn). This adds public exports to core, and it
+   renames four exported types of `@solidrt/3d`: `ModelClip`,
+   `ModelChannel`, `ModelMarker` and `ModelCurve` become core's `Clip`,
+   `ClipChannel`, `ClipMarker` and `ClipCurve` (3d's `Marker` alias
+   goes; `ModelData.clips` is `Clip[]`). The other choice keeps the 3d
+   names as aliases: two names for one type, which the glTF item ruled
+   out for its own move. No other item of this wave needs the move, so
+   it is this lane's first commit, not a base commit of the wave.
 4. **Spine exports: a new dependency, or none.** I read both licences on
    2026-12-21. The Spine Runtimes License Agreement (last updated
    2026-11-14) lets anyone integrate the runtimes into software provided
@@ -292,9 +355,10 @@ bones.
 | Instance-offset draw, stand-in entries | `alloy/src/gpu/`, `alloy/src/context/`, `alloy/src/gl/pass.rs`, `alloy/src/raster/` | question 3: the scene's rendering, facts and execution |
 | `standIn` marshalling | `flux/src/alloy_plugins/` (the gpu plugin), `packages/flux-types/gui/gpu.d.ts` | question 1: value conversion only |
 | Clip types, mixer engine | `packages/core/src/mixer.ts`, `packages/core/src/clip.ts` | shared by 2d and 3d: core |
-| Skin GLSL | `packages/core/src/gpu.ts` (beside `SCREEN_SIZE_GLSL`) | shared by 2d and 3d: core |
+| Skin GLSL | `packages/core/src/shaders.ts` (beside `SCREEN_SIZE_GLSL`; `gpu.ts` exports it on) | shared by 2d and 3d: core |
+| Reading a map's text | `packages/2d/src/atlas-map-read.ts` (bun only, no package entry), `dragonBonesFrames` in `src/atlas-map.ts` | one reader of maps for `2d/atlas` and `2d/skeleton` |
 | Container, runtime, component | `packages/2d/src/skeleton-file.ts`, `skeleton.ts`, `components/skeleton.tsx` | 2d package |
-| Bake tool and readers | `packages/2d/tools/skeleton.ts`, `packages/2d/src/skeleton-source.ts` (pure, not exported from the package index) | build time, 2d package |
+| Bake tool and readers | `packages/2d/tools/skeleton.ts`, `skeleton.tool.json`; `packages/2d/src/skeleton-source.ts` (pure; the entry `@solidrt/2d/skeleton-source`, reached from no runtime entry) | build time, 2d package |
 
 Nothing in alloy or flux names a bone, a slot or a skeleton.
 
@@ -469,15 +533,24 @@ ref .../>` is the component face, with the pointer props of `<Group>`.
    buffers, the textures `uBones` and `uSlots`, and the param
    `uBoundSize`.
 
-The skinned vertex stage reads the host's record (`iPos`, `iRot`,
-`iScale`, `iTint`, `iScreenPx`, the material's forwarded attributes) and
-its own vertex. It leaves early at `SPRITE_NOWHERE` for a zero size (a
+The skinned vertex stage is a node-layer stage: it prepends
+`spritePoseSource(true)` of [2d-group-axis-scale](2d-group-axis-scale.md)
+and reads the host's records (the six-float pose record `iPos`, `iRot`,
+`iScale`, `iSkew`; of the 20-float sprite record `iTint` and
+`iScreenPx`; the material's forwarded attributes) and its own vertex.
+It does not read `iBox`: the origin's place in the bound is in the
+vertices. Its active attributes are 6 of the host's and 6 of its own
+(`aPos`, `aUv`, `aFrame`, `aJoints`, `aWeights`, `aPart`): 12 of the 16
+GLES 3.0 guarantees, before a material's own instance attributes, and
+`addSkeleton` throws with the count when a material's attributes pass
+16. It leaves early at `SPRITE_NOWHERE` for a zero size (a
 hidden skeleton on a layer that does not cull) and for a part whose
 visibility is under `PART_VISIBLE_MIN` (0.5). Else: the blend of the
 bone rows gives the position in the group's frame; divided by
 `uBoundSize` and multiplied by `iScale` (the group's world scale times
 the bound, mirror included) it enters `SPRITE_VERTEX_BODY`, so the camera
-mapping is the sprites' own. It writes `vUv`, `vFrame`, the atlas index
+mapping, and the shear of a skeleton under a per-axis ancestor
+(`spriteAxes`), are the sprites' own. It writes `vUv`, `vFrame`, the atlas index
 and `vTint` (the record's tint times the slot's). The pipeline does not
 cull faces, so a mirrored group draws.
 
@@ -500,30 +573,51 @@ slot nodes and the group subtree, and releases the vertex buffer.
 `packages/core/src/mixer.ts` takes the engine as
 `createClipMixer(subject, opts)`, where the subject gives the clock
 node, the joint table (live node ids or null), the names, the clips and
-enter and leave hooks. 3d keeps `ModelClip` and the other names as
-re-exports of the core types, and its `createMixer` adds root motion and
-`bindCurve`. 2d's `createMixer` builds the subject from the skeleton:
+enter and leave hooks. The four clip types leave
+`packages/3d/src/model-types.ts` (where the glTF item put them) and 3d
+imports core's names everywhere it used its own (`model-types.ts`,
+`model-data.ts`, `model-file.ts`, `model.ts`, `gltf.ts`, `ik.ts`,
+`clip.ts`, `mixer.ts`, `index.ts`); `channelElements` and
+`sampleChannel` move with the sampling and 3d's index stops exporting
+them. 3d's `createMixer` adds root motion and `bindCurve`. 2d's `createMixer` builds the subject from the skeleton:
 the joint table is the bones then the slot nodes, the clock is the
 group's node.
 
 ### The bake tool
 
-`sol tool 2d/skeleton <source> [-o <out.sol2s>] [--rate <n>]`, under bun.
-It tells the source by content: our JSON (a `format` field), DragonBones
-JSON (an `armature` list), a Spine export when question 4 allows. It
-reads the atlas map that belongs to the source: the frame record of
-[texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md) for
-our format, DragonBones' texture JSON for its own. A rotated or trimmed
-atlas region is resolved here, into the vertices, at no runtime cost.
-It declares its inputs (the source, and the files the source names) and
-its one output in the contract [asset-build-stage](../done/asset-build-stage.md)
-defines, so the app names `assets/hero.skeleton.json` and receives the
-`.sol2s` bytes.
+`sol tool 2d/skeleton <source> [-o <out.sol2s>] [--rate <n>]
+[--spread-pivots] [--max-bytes <n>] [--max-map-bytes <n>]`, under bun
+(`/// <reference types="@solidrt/cli/tool-env" />`; no node declaration
+of 2d's own). `skeleton.tool.json` is `{ "convert": 1, "writes":
+"sol2s", "sources": ["**/*.skeleton.json"] }`.
 
-Our source format, in short: `bones` (name, parent, x, y, rotation,
+It checks the source by content: our JSON (a `format` field),
+DragonBones JSON (an `armature` list), a Spine export when question 4
+allows; anything else is an error that names the three. It reads the
+atlas map the source names, by decision 22: a `FrameTable` file (the
+entries with flat `anchorX`, `anchorY` and `trim`), or a packer map
+through `atlas-map-read.ts` and the mapping functions. A rotated or
+trimmed atlas region is resolved here, into the vertices, at no runtime
+cost.
+
+In the `--convert` form its options are `rate`, `spreadPivots`,
+`maxBytes` (the source, `MAX_SKELETON_BYTES`) and `maxMapBytes` (each
+map, `MAX_MAP_BYTES` as in `2d/atlas`), checked with
+`checkConvertOptions` and read with `finiteNumberOption`,
+`booleanOption` and `positiveIntegerOption`; the hand-run flags go
+through `countFlag`; every file is bounded with `checkSourceSize` on
+its stat and on the bytes read; messages quote outside values with
+`show` or `cut`. A map path that leaves the project is an error. Its
+result lists the map (and nothing else: it reads no page image) in
+`inputs` and nothing in `consumed`, so the app's table and sheets keep
+shipping, and a change to the map converts the skeleton again. The app
+names `assets/hero.skeleton.json` and receives the `.sol2s` bytes.
+
+Our source format, in short: `atlas` (the map's path from the project
+root), `bones` (name, parent, x, y, rotation,
 scale), `slots` (name, bone, parts), a part as `{ frame, x?, y?,
-rotation?, scale? }` (rigid; with no offset the frame's pivot sits on
-the bone), as `{ frame, vertices, uvs, triangles, weights }` (a mesh),
+rotation?, scale? }` (rigid; with no offset the frame's anchor,
+`anchorX`/`anchorY` of its `FrameEntry`, sits on the bone), as `{ frame, vertices, uvs, triangles, weights }` (a mesh),
 or as `{ frame, bend: { from, to, segments, blend } }`: a strip over the
 frame, cut in `segments` along the line between two bones, the weights
 going from one bone to the other across `blend` (a fraction of that
@@ -539,54 +633,75 @@ and stops with an error by decision 18.
 ### Files
 
 - alloy: `gpu/spec.rs`, `gpu/draw_list.rs`, `context/draw_list.rs`,
-  `context/order.rs`, `context/target.rs`, `raster/` (the range command),
-  `gl/pass.rs`, tests in `alloy/src/tests/gpu_order.rs`.
+  `context/order.rs`, `context/target.rs`, `raster/cmd.rs` and
+  `raster/targets.rs` (the range command), `gl/pass.rs`; the pure tests
+  in `alloy/src/tests/gpu_order.rs` and the GL test
+  `alloy/tests/stand_in.rs` (a `[[test]]` with `harness = false`, as
+  alloy's GL tests are). Not `gl/timing.rs`, `gl/draw.rs` or
+  `raster/frame.rs`, which the gpu-timing lane changes.
 - flux: the gpu plugin under `flux/src/alloy_plugins/`;
   `packages/flux-types/gui/gpu.d.ts`.
-- core: `src/clip.ts`, `src/mixer.ts`, `src/gpu.ts`, `src/index.ts`, the
-  core AGENTS index.
-- 3d: `src/mixer.ts`, `src/clip.ts`, `src/glsl.ts`, the clip types'
-  module, `agents/animation.md`.
+- core: `src/clip.ts`, `src/mixer.ts`, `src/shaders.ts`, `src/index.ts`,
+  the core AGENTS index.
+- 3d: `src/mixer.ts`, `src/clip.ts`, `src/glsl.ts`, `src/model-types.ts`
+  and the importers of the clip types, `src/index.ts`,
+  `agents/animation.md`, `AGENTS.md`.
 - 2d: `src/skeleton-file.ts`, `src/skeleton.ts`, `src/skeleton-source.ts`,
   `src/glsl.ts`, `src/material.ts` (`skinVertex`), `src/views.ts` (the
   stand-in fan-out), `src/layer.ts` (`destroy`), `src/index.ts`,
   `src/components/skeleton.tsx`, `tools/skeleton.ts`,
+  `tools/skeleton.tool.json`, `src/atlas-map-read.ts`, `src/atlas-map.ts`
+  (`dragonBonesFrames`), `tools/atlas.ts` (over the shared reader),
+  `package.json` (`"./skeleton-source"`),
   `examples/skeleton.tsx` with an asset drawn for it, `AGENTS.md`,
   `agents/skeletons.md`.
-- docs: the 2d pages under `docs/` (Simplified Technical English).
+- docs: the 2d pages under `docs/` and the tool's line in
+  `docs/guides/assets.md` (Simplified Technical English).
 - okf: `design/draw-order-and-culling.md` (the stand-in),
   `notes/gpu-driver-faults.md` (what the device run finds).
 
 ## Overlap with the wave
 
-- [texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md):
-  the place sprite uses the sprite anchor; a rigid part with no offset
-  uses the frame pivot; the bake reads the frame record with pivot and
-  trim. That item owns the anchor, the pivot and the record shape; this
-  item uses them and lands after it. One point for its plan: under
-  `orderBy: "y"` the key must be the anchored position (the pose
-  record's y), so a skeleton and an anchored sprite both sort by their
-  feet.
+Agreed in the wave's plan review (2026-12-23). Wave 1 landed what this
+plan builds on: the anchor and the frame table
+([texture-anchor-and-frame-pivot](../done/texture-anchor-and-frame-pivot.md):
+`FrameEntry`/`FrameTable` with flat `anchorX`, `anchorY`, `trim`;
+`orderBy: "y"` sorts by the anchor point's y, so a skeleton and an
+anchored sprite both sort by their feet), the tool contract
+([asset-build-stage](../done/asset-build-stage.md): `inputs` and
+`consumed`, tools found upward from the project, so `2d/skeleton` binds
+in `packages/2d` and in its demos project), the atlas converter and its
+build-time entry ([2d-atlas-map-import](../done/2d-atlas-map-import.md)),
+and the clip types in `packages/3d/src/model-types.ts`
+([3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md)).
+
 - [2d-group-axis-scale](2d-group-axis-scale.md): owns the scale form of
-  groups. A skeleton and its bones are groups, so they take that form;
-  a mirrored group mirrors a skeleton with no code here. This item lands
-  after it and adds a mirror case to its tests.
-- [asset-build-stage](../done/asset-build-stage.md): owns the tool contract.
-  This tool needs the contract to carry inputs the tool discovers (the
-  atlas map and pages the source names), as the model tool needs for a
-  `.gltf` with external files. The skeleton tool registers under it.
-- [2d-atlas-map-import](../done/2d-atlas-map-import.md): owns packer maps. Its
-  decision 1 (the tool is the surface, the mapping module is not
-  exported) is taken here for the readers too, so the 2d package has one
-  rule. If the plan review wants a build-time library entry for content
-  servers, both tools get it together.
-- [3d-gltf-parse-out-of-runtime](../done/3d-gltf-parse-out-of-runtime.md): its
-  decision 4 moves the `Model*` types to `src/model-types.ts`. The clip
-  types among them move to core here. Proposal: this item owns the clip
-  types and the mixer move, as the base commit both lanes branch from;
-  `model-types.ts` re-exports the clip types from core.
-- The sprites lane and this lane both edit `packages/2d/src/layer.ts`
-  and `views.ts`. The skeletal lane rebases onto the sprites lane.
+  groups, the six-float pose record, `iSkew` and `spritePoseSource`. A
+  skeleton and its bones are groups, so they take that form; a mirrored
+  group mirrors a skeleton with no code here. This lane rebases onto
+  the sprites lane after that item and adds a mirror case and a shear
+  case to its tests. Both edit `packages/2d/src/layer.ts`, `glsl.ts`
+  and `material.ts`.
+- [2d-hull-mesh-bake](2d-hull-mesh-bake.md): no shared code. Both add a
+  line to `exports` in `packages/2d/package.json`, a tool, and text in
+  `packages/2d/AGENTS.md` and `docs/guides/assets.md`; that item first.
+  Its chain (`then`) is not used here (decision 22).
+- [3d-billboard-bound-in-core](3d-billboard-bound-in-core.md): it edits
+  `mesh.ts`, `node.ts`, `scene.ts` and `material.ts` of `packages/3d`;
+  this item `mixer.ts`, `clip.ts`, `glsl.ts`, `model-types.ts` and the
+  importers of the clip types. No shared file. The skeleton's bound is
+  a box (`setBounds`).
+- The mixer move is this lane's first commit. No other item of the wave
+  reads the mixer or the clip types, so it is not a base commit.
+- [desktop-gpu-frame-time-includes-buffer-wait](desktop-gpu-frame-time-includes-buffer-wait.md):
+  the stand-in draws inside the layer's existing pass and adds no timer
+  span; this item does not touch `gl/timing.rs`, the window route of
+  `gl/draw.rs` or `raster/frame.rs`. The desktop numbers below read the
+  GPU frame time that item corrects: both sides on one build of it.
+- [subprocess-process-group](subprocess-process-group.md): the tool is
+  started by the stage's one `runTool`; nothing here.
+- Outside the wave: `lane/tap-aim` (uncommitted in its worktree) edits
+  `packages/core/AGENTS.md`, where this item adds the mixer's line.
 
 ## Tests
 
@@ -594,8 +709,10 @@ and stops with an error by decision 18.
   alloy tests are to be confirmed against CI): stand-in positions under
   slot order, a field key and a culled list; a culled record draws no
   stand-in; a patch that moves a record keeps the breaks right; removal
-  gives the record back; every validation error; a pixel test on the
-  headless context with a stand-in between two overlapping records.
+  gives the record back; every validation error.
+- alloy, `cargo test -p alloy --test stand_in` (headless GL): a stand-in
+  between two overlapping records reads back in its place; a host with
+  no stand-in draws the same pixels as before.
 - flux, `cargo test -p flux --lib --features gui`: the option's
   marshalling and its errors.
 - 3d, `bun run sol test packages/3d/tests/mixer.test.tsx`: unchanged and
@@ -606,7 +723,19 @@ and stops with an error by decision 18.
   - `skeleton-source.test.ts` (flux binary): our format and a
     DragonBones fixture convert to the expected bones, parts, weights
     and keys; each rejected feature gives its error; the bend strip's
-    weights; a rotated and a trimmed region.
+    weights; a rotated and a trimmed region; a source with shear ends
+    in its error.
+  - `skeleton-tool.test.ts` (flux, through `flux:subprocess`, the shape
+    of `atlas-tool.test.ts`): the hand-run form and the `--convert`
+    form write the same file; the map as a frame table, a TexturePacker
+    JSON map, a Starling XML map and a DragonBones texture JSON give
+    the same vertices; the result lists the map in `inputs` and nothing
+    in `consumed`; `skeleton.tool.json` passes `toolDeclaration`; a
+    source over `maxBytes`, a map over `maxMapBytes`, a map path that
+    leaves the project and an unknown option exit 1, name the file and
+    write nothing. A guard removes the directory on every outcome.
+  - `atlas-map.test.ts` and `atlas-tool.test.ts`: `dragonBonesFrames`,
+    and `2d/atlas` unchanged over the shared reader.
   - `skeleton.test.tsx` (dev client, headless): a skeleton of rigid
     parts draws the same picture as the same parts as sprites under
     groups; a bone write and a playing clip show in the same frame; the
@@ -617,7 +746,9 @@ and stops with an error by decision 18.
     draw counts of `/gpu`); `setSlot`, a clip's attachment key, a
     crossfade between clips with different attachments (one part shows,
     never two, never none past the midpoint), a skin change and a
-    draw-order key; a mirrored group; two views; picking and a tap on
+    draw-order key; a mirrored group, and a skeleton under a group with
+    `scale: [2, 1]` and a turn (sheared: the same pixels as its rigid
+    parts as sprites); two views; picking and a tap on
     the group; `destroy` returns the GPU inventory to its start.
   - Fixtures are made for the tests, with neutral names.
 - `bun run sol check` at the repo root; `bun scripts/audit.ts` on the
@@ -663,7 +794,9 @@ check if it is free.
 - A limb made with a `bend` part deforms smoothly between two bones with
   no per-frame JS.
 - `createMixer` in 2d and 3d return one `Mixer` type from one engine in
-  core; the 3d mixer tests pass unchanged.
+  core, and a clip has one type name; the 3d mixer tests pass.
+- A skeleton whose source names a packer map bakes from the map itself,
+  and the map keeps shipping as the table `2d/atlas` makes of it.
 - The runtime entry of `@solidrt/2d` holds no reader of an outside
   format.
 - The tablet run is recorded here with its numbers and its picture
@@ -673,9 +806,10 @@ check if it is free.
 
 ## Steps
 
-1. Base commit: the clip types, the pure sampling and the mixer engine
-   move to core; the skin GLSL moves to `@solidrt/core/gpu`; 3d uses
-   them. The 3d tests pass unchanged.
+1. The lane's first commit: the clip types, the pure sampling and the
+   mixer engine move to core under core's names; the skin GLSL moves to
+   core's `shaders.ts`; 3d uses them. The 3d mixer tests pass with the
+   type names changed and nothing else.
 2. alloy: the instance-offset draw in `gl/pass.rs`, with the sprite
    bench before and after.
 3. alloy, flux, flux-types: stand-in entries, their breaks from the draw
@@ -686,9 +820,10 @@ check if it is free.
    `destroy`; the render tests.
 6. 2d: slot state, `setSlot`, skins, draw-order markers, `createMixer`;
    their tests.
-7. 2d: `skeleton-source.ts` and the tool for our format, the bend part,
-   then DragonBones; the tool's declaration under the stage's contract
-   once that lands; the reader for Spine exports if question 4 says so.
+7. 2d: `atlas-map-read.ts` with `2d/atlas` over it and
+   `dragonBonesFrames`; `skeleton-source.ts` and the tool for our
+   format, the bend part, then DragonBones; `skeleton.tool.json`; the
+   reader for Spine exports if question 4 says so.
 8. 2d: `<Skeleton>`, the example, `agents/skeletons.md`, AGENTS.md, the
    docs pages.
 9. The device run and its record; entries in gpu-driver-faults.md for

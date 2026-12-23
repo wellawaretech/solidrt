@@ -104,10 +104,11 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   and the clip players with no JS per frame; the mixer and the skin GLSL move
   to core so 2d and 3d share them.
 - **[The core keeps a billboard's bound](plans/3d-billboard-bound-in-core.md)** [2026-12-22]
-  A 3d sprite's index bound is a JS-kept local box recomputed on the sprite's
-  own scale writes, which costs every setTransform scale write and misses a
-  non-uniformly scaled ancestor, a scale the core animates and a z scale of 0;
-  the core derives a billboard bound at flush from the world columns instead.
+  The spatial core derives a billboard node's bound at the flush from its
+  world position and the lengths of its world x and y columns (a cube for a
+  full billboard, an upright column for a fixed-y one), flux:spatial binds it
+  as setBillboardBounds, and @solidrt/3d's sprites use it in place of the JS
+  box and the _rescaled hook.
 - **[Spring bones - secondary motion solved in the spatial core](plans/3d-spring-bones.md)** [2026-10-19]
   A native chain solver for hair, skirts, tails and cables (Unity's
   SpringBone, Godot's SpringBoneSimulator3D, three-vrm's VRMSpringBoneJoint),
@@ -154,11 +155,14 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   program and the shape of every custom one), the CLI package ships the
   bundles, and a custom runtime embeds them from its node_modules.
 - **[The AMediaCodec decoder and encoder move from forge to ore](plans/mediacodec-into-ore.md)** [2026-12-22]
-  forge's video module reaches Android's AMediaCodec directly
-  (forge/src/video/mediacodec, about 650 lines over the ndk crate), which is
-  OS code and belongs in ore; move the codec side into ore behind a plain
-  interface that forge's portable video pipeline calls, so forge names no
-  Android API.
+  Moves forge's Android codec code into a new ore facility, `ore::video_codec`
+  (a decoder that lends its output buffers or releases them to the video
+  plane, an encoder that takes I420 and hands out packets, one contract on
+  every target and `Unsupported` where there is no codec), leaves forge the
+  portable half (the feed step, the presenters, the pixel packing) behind a
+  crate-private port with a host test double, moves the release clock to ore,
+  and removes every Android name and every `cfg(target_os)` from forge's video
+  module and from the flux video plugin.
 - **["flux:notify: what the OS shows the user"](plans/notify.md)** [2026-12-07]
   "ore::notify (a pure notification store with a file, an Android arm over
   NotificationManager and the alarm-clock API, a Linux arm over
@@ -200,11 +204,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   `encoding` field would cut the dominant texture 12x, at the price of a
   bake-time k-means to engineer and a quality judgement of its own.
 - **[A killed subprocess takes its own children with it](plans/subprocess-process-group.md)** [2026-12-22]
-  flux:subprocess kills only the process it started, so a tool or child that
-  started processes of its own leaves them running after a timeout or a stop
-  (the asset build stage's tools); add a process-group option (Node's
-  detached, with killing the group), with ore doing the per-OS part (a process
-  group on Unix, a job object on Windows).
+  flux:subprocess gets a `group` option (a process group with a lifeline guard
+  on Unix, a job object on Windows, both in a new ore::child) whose kill,
+  timeout, drop and exit end every process the child started; the stage and
+  the dev server start their children with it and stop them through one shared
+  stopTree, and the OS code of forge's subprocess and process modules moves to
+  ore.
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
@@ -212,10 +217,12 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   frame pivots and trim, and the atlas map converter; holds the lanes, the
   order, the devices and every open question with its recommendation.
 - **[Wave - sprites posed natively, and the desktop GPU frame time](plans/wave-sprites-and-frame-time.md)** [2026-12-21]
-  Three items planned 2026-12-21 as the second half of a wave split in two, to
-  run after wave-asset-conversion - the desktop GPU frame time, 2d group axis
-  scale and 2d skeletal sprites; holds the lanes, the devices and every open
-  question with its recommendation.
+  Seven items, the second half of a wave split in two, after
+  wave-asset-conversion - the desktop GPU frame time, the core's billboard
+  bound, 2d group axis scale, the 2d hull mesh conversion, a killed
+  subprocess's process group, the AMediaCodec move to ore and 2d skeletal
+  sprites; holds the lanes, the order, the devices, every open question with
+  its recommendation and the decisions for approval.
 - **[Documentation website](plans/website.md)** [2026-07-16]
   "A monorepo website/ generated statically by a flux script: section nav, a
   Core-first Start page, and generate-what-we-can content (API reference from

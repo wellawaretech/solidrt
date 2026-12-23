@@ -416,17 +416,36 @@ per stack, the cause found, the elements kept (decision 7).
 
 ## Overlap with the wave
 
-- `2d-skeletal-sprites` works in alloy (a new pipeline). It should not
-  touch `gl/timing.rs`, `gl/draw.rs`'s window route, or `raster/frame.rs`.
-  If it adds a pass, it uses `PassTimer::begin` and `end` as today; this
-  item owns the frame spans.
-- `asset-build-stage` and the `lane/dev-shutdown` lane edit the CLI. This
-  item edits one sentence in `packages/cli/src/mcp/main.ts` and one
-  paragraph in `packages/cli/agents/debugging.md`: text merges only.
+Agreed in the wave's plan review (2026-12-23); the alloy and CLI files
+this plan names were checked against main (b8d6fb2a) and wave 1 changed
+none of the alloy ones.
+
+- [2d-skeletal-sprites](2d-skeletal-sprites.md) works in alloy (a
+  stand-in draw inside a layer's existing pass, `gl/pass.rs`,
+  `raster/cmd.rs`, `raster/targets.rs`). Its plan keeps out of
+  `gl/timing.rs`, the window route of `gl/draw.rs` and `raster/frame.rs`,
+  and adds no pass; this item owns the frame spans. Both may touch
+  `raster/mod.rs` (here `pending_pass_micros` becomes the `FrameFold`):
+  a text merge.
+- [2d-group-axis-scale](2d-group-axis-scale.md) and 2d-skeletal-sprites
+  read `gpuFrameExecMsPerFrame` on the desktop for their before and
+  after numbers. They take both sides on one build of this code, so
+  this lane need not land first; if it has, their numbers are the
+  better for it.
+- The CLI: this item edits one sentence in the `get_stats` description
+  of `packages/cli/src/mcp/main.ts` (`:317`) and one paragraph in
+  `packages/cli/agents/debugging.md`. No other item of the wave edits
+  either file. Outside the wave, `lane/tap-aim` (uncommitted in its
+  worktree) edits both: a text merge for whoever lands second.
 - A device read of `gpuFrameExecMs` by another lane on Android is not
   affected: that path is the frame timestamps.
+- Machines: this lane and subprocess-process-group both use the Windows
+  PC and the Mac mini. The Mac mini has 6.6 GiB of free disk
+  (2026-12-23): its headless part builds one release example of alloy
+  in one target directory, after a `df`, and removes it; the two lanes
+  do not build there at the same time.
 
-No shared helper, so nothing for the base commit.
+No shared helper, so nothing for a base commit.
 
 ## Tests
 
