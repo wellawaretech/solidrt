@@ -92,6 +92,9 @@ harness = false
 name = "fused_create"
 harness = false
 [[test]]
+name = "frame_spans"
+harness = false
+[[test]]
 name = "window_fragment_program"
 harness = false
 [[test]]

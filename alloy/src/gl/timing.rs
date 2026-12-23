@@ -23,6 +23,20 @@
 //! by wall clock: a span cannot have executed longer than the time between
 //! its begin and its harvest, so a larger reading is a bad read and is
 //! dropped rather than served.
+//!
+//! The frame: one span, from the frame's first command to the end of its
+//! window draw (`begin_frame`, `end_frame`; the overlay that follows is
+//! outside). On a single-sample window the
+//! caller flushes before the present (`raster/frame.rs`): without a flush,
+//! the span's end read one refresh period late on a light frame
+//! (okf/notes/gpu-driver-faults.md, "Our finds", the frame span reads the
+//! refresh period). What the span reads is GPU time elapsed: when the GPU
+//! is saturated it includes about 1 ms (5% on the stack measured) at the
+//! first command into another target after the rig draw, which a burst
+//! reference without such a command does not contain; the cause is not
+//! separated, and a CPU wall from finish to finish reads the same or more,
+//! so the frame does take that time. A frame whose span was dropped
+//! reports nothing (`FrameFold`).
 
 use glow::HasContext;
 use std::collections::VecDeque;
@@ -53,17 +67,273 @@ const PROBE_RUNS: u32 = 3;
 const ATTRIBUTION_MIN_SHARE: f64 = 0.5;
 
 /// What a timed span was: a pass into a target (0 for passes with no
-/// retained target, e.g. node shaders) or the window draw of one frame.
-#[derive(Clone, Copy)]
+/// retained target, e.g. node shaders), or the frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Timed {
-  Pass { target: u64 },
+  Pass {
+    target: u64,
+  },
+  /// The frame, from its first command to the end of its window draw. Its
+  /// retirement closes the frame.
   Frame,
 }
 
-/// One harvested span and its GPU execution time.
+/// One harvested span and its GPU execution time; None when the span was
+/// dropped (the wall-clock bound, a disjoint event), so the frame it
+/// belongs to reports nothing.
 pub(crate) struct PassExec {
   pub what: Timed,
-  pub micros: u64,
+  pub micros: Option<u64>,
+}
+
+/// One `poll`: the retired spans in issue order, and whether the sweep saw
+/// a disjoint event (every span in it then comes back dropped).
+pub(crate) struct Harvest {
+  pub spans: Vec<PassExec>,
+  pub disjoint: bool,
+}
+
+/// Which span is open: none, a pass, the frame, or a held frame (a frame
+/// span with no query: the frame's GPU time comes from elsewhere, or it
+/// cannot be timed). The transitions are pure, so the order is tested
+/// without a GL context; each returns the next state and whether a query
+/// is issued.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Span {
+  Idle,
+  Pass,
+  Frame,
+  Held,
+}
+
+impl Span {
+  /// A pass begins: timed only with no span open (`TIME_ELAPSED` cannot
+  /// nest), so a pass inside the frame span goes untimed.
+  pub(crate) fn pass_begins(self, timeable: bool) -> (Span, bool) {
+    match self {
+      Span::Idle if timeable => (Span::Pass, true),
+      other => (other, false),
+    }
+  }
+
+  /// A pass ends: closes a query only if a pass's begin opened one, so a
+  /// pass inside the frame span (or a held frame) closes nothing.
+  pub(crate) fn pass_ends(self) -> (Span, bool) {
+    match self {
+      Span::Pass => (Span::Idle, true),
+      other => (other, false),
+    }
+  }
+
+  /// The frame begins: its span opens when it can be timed, else the frame
+  /// is held, so the passes inside go untimed either way.
+  pub(crate) fn frame_begins(self, timeable: bool) -> (Span, bool) {
+    match self {
+      Span::Idle if timeable => (Span::Frame, true),
+      Span::Idle => (Span::Held, false),
+      other => (other, false),
+    }
+  }
+
+  /// The frame is held without a query.
+  pub(crate) fn held(self) -> Span {
+    match self {
+      Span::Idle => Span::Held,
+      other => other,
+    }
+  }
+
+  /// The frame ends: its span closes (true), a held frame releases with
+  /// nothing to close.
+  pub(crate) fn frame_ends(self) -> (Span, bool) {
+    match self {
+      Span::Frame => (Span::Idle, true),
+      Span::Held => (Span::Idle, false),
+      other => (other, false),
+    }
+  }
+}
+
+/// A frame's figure, when its span retires.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct FrameExec {
+  /// The frame's span: what `frame_exec_micros` counts.
+  pub frame_micros: u64,
+  /// Plus the passes retired since the last frame: the cadence term.
+  pub with_passes_micros: u64,
+}
+
+/// The fold of retired spans into frame figures. Spans retire in issue
+/// order (one GL queue): a frame's passes, then its own span, which closes
+/// the frame.
+#[derive(Default)]
+pub(crate) struct FrameFold {
+  passes: u64,
+  spoiled: bool,
+}
+
+impl FrameFold {
+  pub(crate) fn pass(&mut self, micros: u64) {
+    self.passes += micros;
+  }
+
+  /// A span of the frame was dropped: the frame reports nothing.
+  pub(crate) fn spoil(&mut self) {
+    self.spoiled = true;
+  }
+
+  /// The frame's span retired: its figure, unless a span of it was
+  /// dropped. The next frame starts whole either way.
+  pub(crate) fn frame(&mut self, micros: u64) -> Option<FrameExec> {
+    let exec = (!self.spoiled).then(|| FrameExec { frame_micros: micros, with_passes_micros: self.passes + micros });
+    *self = FrameFold::default();
+    exec
+  }
+
+  /// A disjoint event was read: what has accumulated goes, and the frame
+  /// in progress reports nothing (its spans in flight are voided too,
+  /// `PassTimer::poll`).
+  pub(crate) fn reset(&mut self) {
+    *self = FrameFold { spoiled: true, ..FrameFold::default() };
+  }
+
+  /// A harvest begins. While the frame timestamps are `armed` no frame
+  /// span is issued, so passes that retired before they armed would wait
+  /// here and join the first frame after a later rebind: the fold is
+  /// emptied. Otherwise a `disjoint` sweep resets it.
+  pub(crate) fn harvest_begins(&mut self, armed: bool, disjoint: bool) {
+    if armed {
+      *self = FrameFold::default();
+    } else if disjoint {
+      self.reset();
+    }
+  }
+}
+
+/// One span in flight: its query, what it timed, when it began (the
+/// harvest's wall-clock bound) and whether a disjoint event voided it.
+#[derive(Clone, Copy)]
+pub(crate) struct Pending<Q> {
+  pub query: Q,
+  pub what: Timed,
+  pub begun: Instant,
+  pub void: bool,
+}
+
+/// The bookkeeping of the spans, apart from the GL calls: the open span,
+/// the queries in flight in issue order and the free list. Generic over
+/// the query handle so the order is tested with no GL context; `PassTimer`
+/// issues the GL calls each step asks for.
+pub(crate) struct SpanQueue<Q> {
+  span: Span,
+  free: Vec<Q>,
+  pending: VecDeque<Pending<Q>>,
+}
+
+impl<Q: Copy> SpanQueue<Q> {
+  pub(crate) fn new() -> Self {
+    SpanQueue { span: Span::Idle, free: Vec::new(), pending: VecDeque::new() }
+  }
+
+  /// A query to begin: from the free list, else `make` (None when it
+  /// cannot make one).
+  fn take(&mut self, make: &mut impl FnMut() -> Option<Q>) -> Option<Q> {
+    self.free.pop().or_else(make)
+  }
+
+  /// Record that `query` began for `what`, now.
+  pub(crate) fn opened(&mut self, query: Q, what: Timed) {
+    self.pending.push_back(Pending { query, what, begun: Instant::now(), void: false });
+  }
+
+  pub(crate) fn hold(&mut self) {
+    self.span = self.span.held();
+  }
+
+  /// A pass begins: the query to begin, or None when the pass is not timed
+  /// (not `timeable`, a span open, the queue full, no query to be had).
+  pub(crate) fn begin_pass(&mut self, timeable: bool, mut make: impl FnMut() -> Option<Q>) -> Option<Q> {
+    let (next, issue) = self.span.pass_begins(timeable && self.pending.len() < MAX_PENDING);
+    if !issue {
+      return None;
+    }
+    let query = self.take(&mut make)?;
+    self.span = next;
+    Some(query)
+  }
+
+  /// A pass ends: true when its query is to be ended; book it with
+  /// `ended` after the end call.
+  pub(crate) fn end_pass(&mut self) -> bool {
+    let (next, issue) = self.span.pass_ends();
+    self.span = next;
+    issue
+  }
+
+  /// The span just ended is booked to `what`.
+  pub(crate) fn ended(&mut self, what: Timed) {
+    if let Some(back) = self.pending.back_mut() {
+      back.what = what;
+    }
+  }
+
+  /// The frame begins: the query to begin, or None (the frame is held:
+  /// not `timeable`, the queue full, no query to be had).
+  pub(crate) fn begin_frame(&mut self, timeable: bool, mut make: impl FnMut() -> Option<Q>) -> Option<Q> {
+    let (next, issue) = self.span.frame_begins(timeable && self.pending.len() < MAX_PENDING);
+    self.span = next;
+    if !issue {
+      return None;
+    }
+    let query = self.take(&mut make);
+    if query.is_none() {
+      self.span = Span::Held;
+    }
+    query
+  }
+
+  /// The frame ends: true when its span is to be ended.
+  pub(crate) fn end_frame(&mut self) -> bool {
+    let (next, issue) = self.span.frame_ends();
+    self.span = next;
+    issue
+  }
+
+  pub(crate) fn front(&self) -> Option<Pending<Q>> {
+    self.pending.front().copied()
+  }
+
+  /// The oldest span retired: off the queue, its query back to the free
+  /// list.
+  pub(crate) fn retire_front(&mut self) -> Option<Pending<Q>> {
+    let front = self.pending.pop_front()?;
+    self.free.push(front.query);
+    Some(front)
+  }
+
+  /// A disjoint event was read: every span still in flight began before
+  /// it, so each one retires dropped.
+  pub(crate) fn void_pending(&mut self) {
+    for pending in &mut self.pending {
+      pending.void = true;
+    }
+  }
+
+  pub(crate) fn is_empty(&self) -> bool {
+    self.pending.is_empty()
+  }
+
+  /// What each span in flight is booked to, oldest first.
+  #[cfg(test)]
+  pub(crate) fn booked(&self) -> Vec<Timed> {
+    self.pending.iter().map(|p| p.what).collect()
+  }
+
+  /// The queries free to reuse.
+  #[cfg(test)]
+  pub(crate) fn free_count(&self) -> usize {
+    self.free.len()
+  }
 }
 
 pub struct PassTimer {
@@ -71,17 +341,21 @@ pub struct PassTimer {
   /// GLES: `GPU_DISJOINT_EXT` must be checked when harvesting; a disjoint
   /// event (clock change, context switch) invalidates every pending result.
   disjoint_ext: bool,
-  free: Vec<glow::Query>,
-  /// In-flight queries in issue order, each with what it timed and when it
-  /// began (raster-thread wall clock, the harvest-time sanity bound).
-  pending: VecDeque<(glow::Query, Timed, Instant)>,
-  /// `TIME_ELAPSED` queries cannot nest; the pass inside an active one goes
-  /// untimed rather than erroring.
-  active: bool,
-  /// A frame span held without a query (the frame's GPU time comes from
-  /// elsewhere): passes inside it stay untimed exactly as under an active
-  /// frame query, so the pass counters see the same work either way.
-  held: bool,
+  /// The spans and their queries (see `SpanQueue`).
+  queue: SpanQueue<glow::Query>,
+}
+
+/// A query object made anew, or None after disabling the timer for good
+/// (`supported`).
+fn make_query(gl: &glow::Context, supported: &mut bool) -> Option<glow::Query> {
+  match unsafe { gl.create_query() } {
+    Ok(q) => Some(q),
+    Err(e) => {
+      log::warn!("[alloy] GPU timer query creation failed: {e}; disabling pass exec timing");
+      *supported = false;
+      None
+    }
+  }
 }
 
 impl PassTimer {
@@ -107,103 +381,123 @@ impl PassTimer {
         Err(e) => log::warn!("[alloy] GPU timer attribution self-test could not run ({e}); timings are unverified"),
       }
     }
-    PassTimer { supported, disjoint_ext, free: Vec::new(), pending: VecDeque::new(), active: false, held: false }
+    PassTimer { supported, disjoint_ext, queue: SpanQueue::new() }
   }
 
   pub fn supported(&self) -> bool {
     self.supported
   }
 
-  /// Hold a frame span without timing it: until the matching `end`, `begin`
-  /// declines (the passes inside go untimed) and `end` issues no GL call.
+  fn open(&mut self, gl: &glow::Context, query: glow::Query, what: Timed) {
+    unsafe { gl.begin_query(glow::TIME_ELAPSED, query) };
+    self.queue.opened(query, what);
+  }
+
+  /// Hold a frame span without timing it: until `end_frame`, `begin`
+  /// declines (the passes inside go untimed) and `end_frame` issues no GL
+  /// call.
   pub fn hold(&mut self) {
-    if !self.active {
-      self.held = true;
-    }
+    self.queue.hold();
   }
 
   /// Start timing a pass. Returns false when the pass will not be timed
-  /// (unsupported, nested, or the pending queue is full); `end` is then a
-  /// no-op, so callers pair them unconditionally.
+  /// (unsupported, inside another span, or the pending queue is full);
+  /// `end` is then a no-op, so callers pair them unconditionally.
   pub fn begin(&mut self, gl: &glow::Context) -> bool {
-    if !self.supported || self.active || self.held || self.pending.len() >= MAX_PENDING {
-      return false;
-    }
-    let query = match self.free.pop() {
-      Some(q) => q,
-      None => match unsafe { gl.create_query() } {
-        Ok(q) => q,
-        Err(e) => {
-          log::warn!("[alloy] GPU timer query creation failed: {e}; disabling pass exec timing");
-          self.supported = false;
-          return false;
-        }
-      },
-    };
-    unsafe { gl.begin_query(glow::TIME_ELAPSED, query) };
-    self.pending.push_back((query, Timed::Frame, Instant::now()));
-    self.active = true;
+    let supported = &mut self.supported;
+    let timeable = *supported;
+    let Some(query) = self.queue.begin_pass(timeable, || make_query(gl, supported)) else { return false };
+    self.open(gl, query, Timed::Frame);
     true
   }
 
-  /// End the span started by `begin`, attributing it to `what`.
+  /// End the pass started by `begin`, attributing it to `what`.
   pub fn end(&mut self, gl: &glow::Context, what: Timed) {
-    if self.held {
-      self.held = false;
-      return;
+    if self.queue.end_pass() {
+      unsafe { gl.end_query(glow::TIME_ELAPSED) };
+      self.queue.ended(what);
     }
-    if !self.active {
-      return;
+  }
+
+  /// Open the frame's span. Without the timer, or without room in the
+  /// pending queue, the frame is held instead.
+  pub fn begin_frame(&mut self, gl: &glow::Context) {
+    let supported = &mut self.supported;
+    let timeable = *supported;
+    if let Some(query) = self.queue.begin_frame(timeable, || make_query(gl, supported)) {
+      self.open(gl, query, Timed::Frame);
+    }
+  }
+
+  /// End the frame's span. Returns true when a query was closed, so the
+  /// caller can flush it.
+  pub fn end_frame(&mut self, gl: &glow::Context) -> bool {
+    if !self.queue.end_frame() {
+      return false;
     }
     unsafe { gl.end_query(glow::TIME_ELAPSED) };
-    if let Some(back) = self.pending.back_mut() {
-      back.1 = what;
-    }
-    self.active = false;
+    true
   }
 
   /// Harvest every retired query, in issue order, without blocking. Called
   /// once per raster command; a result not yet available ends the sweep
-  /// (later queries cannot be available before earlier ones).
-  pub fn poll(&mut self, gl: &glow::Context) -> Vec<PassExec> {
+  /// (later queries cannot be available before earlier ones). A span past
+  /// its wall-clock bound comes back dropped. A sweep that reads a disjoint
+  /// event drops every span in it and voids every span still in flight
+  /// (they began before the read), so those retire dropped too.
+  pub(crate) fn poll(&mut self, gl: &glow::Context) -> Harvest {
     let mut out = Vec::new();
-    if self.pending.is_empty() {
-      return out;
+    if self.queue.is_empty() {
+      return Harvest { spans: out, disjoint: false };
     }
     // Any pending query is in flight; the one still recording is never
     // available, so it simply stops the sweep like any other.
-    while let Some(&(query, what, begun)) = self.pending.front() {
+    while let Some(pending) = self.queue.front() {
       let mut available: u64 = 0;
       unsafe {
-        gl.get_query_parameter_u64_with_offset(query, glow::QUERY_RESULT_AVAILABLE, &mut available as *mut u64 as usize)
+        gl.get_query_parameter_u64_with_offset(
+          pending.query,
+          glow::QUERY_RESULT_AVAILABLE,
+          &mut available as *mut u64 as usize,
+        )
       };
       if available == 0 {
         break;
       }
       let mut nanos: u64 = 0;
-      unsafe { gl.get_query_parameter_u64_with_offset(query, glow::QUERY_RESULT, &mut nanos as *mut u64 as usize) };
-      self.pending.pop_front();
-      self.free.push(query);
+      unsafe {
+        gl.get_query_parameter_u64_with_offset(pending.query, glow::QUERY_RESULT, &mut nanos as *mut u64 as usize)
+      };
+      self.queue.retire_front();
+      if pending.void {
+        out.push(PassExec { what: pending.what, micros: None });
+        continue;
+      }
       // A span cannot have executed longer than the wall clock between its
       // begin and its harvest; a larger reading is a bad read (stale query,
       // bogus counter) and no configuration may report more GPU time than
       // wall time (okf/done/gpu-timer-attribution.md, symptom 2).
       let micros = nanos / 1000;
-      let wall_micros = begun.elapsed().as_micros() as u64;
+      let wall_micros = pending.begun.elapsed().as_micros() as u64;
       if micros > wall_micros {
         log::debug!("[alloy] GPU timer read {micros}us exceeds its {wall_micros}us wall-clock bound; dropped");
+        out.push(PassExec { what: pending.what, micros: None });
         continue;
       }
-      out.push(PassExec { what, micros });
+      out.push(PassExec { what: pending.what, micros: Some(micros) });
     }
+    let mut disjoint = false;
     if !out.is_empty() && self.disjoint_ext {
-      let disjoint = unsafe { gl.get_parameter_i32(GPU_DISJOINT_EXT) } != 0;
+      disjoint = unsafe { gl.get_parameter_i32(GPU_DISJOINT_EXT) } != 0;
       if disjoint {
-        log::debug!("[alloy] GPU timer disjoint; dropping {} pass timings", out.len());
-        out.clear();
+        log::debug!("[alloy] GPU timer disjoint; dropping {} pass timings and the spans in flight", out.len());
+        for exec in &mut out {
+          exec.micros = None;
+        }
+        self.queue.void_pending();
       }
     }
-    out
+    Harvest { spans: out, disjoint }
   }
 }
 

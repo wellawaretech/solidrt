@@ -365,6 +365,49 @@ fn a_pipelined_chain_rises_on_the_pipelined_estimate() {
   assert_eq!(c.hold(), 1);
 }
 
+// A GPU term that reads the refresh period on a light frame (a timer span
+// held open across a throttled swap) holds a light app under a pipelined
+// chain at half rate: after one long interval the estimate says two slots,
+// the hold rises to two, and the step down never fits. The term the frame's
+// span reads for the same frame with its end flushed keeps it at full rate. The controller
+// is the same in both: it is right when its GPU term is.
+#[test]
+fn a_gpu_term_near_the_period_holds_a_light_pipelined_app() {
+  // A light frame's CPU side, the GPU term as one span across the swap
+  // read it (a 60 Hz period less the swap's jitter), and the GPU term of
+  // the frame's own work.
+  const LIGHT_CPU_MS: f32 = 1.6;
+  const PERIOD_GPU_MS: f32 = 15.6;
+  const WORK_GPU_MS: f32 = 1.5;
+  // Presents before and after the long interval, and how long the hold is
+  // watched for a step down.
+  const STEADY: usize = 50;
+  const WATCH: usize = 600;
+  for (gpu_ms, expect) in [(PERIOD_GPU_MS, 2), (WORK_GPU_MS, 1)] {
+    let mut c = auto();
+    let mut t = 0.0;
+    let feed = |c: &mut CadenceController, t: &mut f64, interval: u32| {
+      c.on_present(interval, LIGHT_CPU_MS, gpu_ms, true, *t, P60);
+      *t += interval as f64 * P60;
+    };
+    for _ in 0..STEADY {
+      feed(&mut c, &mut t, 1);
+    }
+    assert_eq!(c.hold(), 1, "full rate before any long interval (gpu {gpu_ms} ms)");
+    feed(&mut c, &mut t, 2);
+    for _ in 0..STEADY {
+      let shown = c.hold();
+      feed(&mut c, &mut t, shown);
+    }
+    assert_eq!(c.hold(), expect, "after one long interval (gpu {gpu_ms} ms)");
+    for _ in 0..WATCH {
+      let shown = c.hold();
+      feed(&mut c, &mut t, shown);
+    }
+    assert_eq!(c.hold(), expect, "no step either way after (gpu {gpu_ms} ms)");
+  }
+}
+
 #[test]
 fn the_maximum_counts_whole_slots_at_60_hz() {
   let mut c = CadenceController::new();

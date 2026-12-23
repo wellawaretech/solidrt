@@ -278,6 +278,14 @@ impl Window {
     self.held().get_display().and_then(|d| d.get_mode()).map(|m| m.refresh_rate).ok().filter(|&hz| hz > 0.0)
   }
 
+  /// Size of the window's display's current mode in physical pixels (the
+  /// mode's size times its pixel density); None when SDL reports no mode.
+  pub fn display_size_in_pixels(&self) -> Option<(u32, u32)> {
+    let mode = self.held().get_display().and_then(|d| d.get_mode()).ok()?;
+    let pixels = |v: i32| (v as f32 * mode.pixel_density).round().max(0.0) as u32;
+    Some((pixels(mode.w), pixels(mode.h)))
+  }
+
   pub fn set_title(&mut self, title: &str) -> Result<(), String> {
     self.held_mut().set_title(title).map_err(|e| e.to_string())
   }

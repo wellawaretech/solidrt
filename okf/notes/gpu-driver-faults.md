@@ -221,6 +221,25 @@ What we use, and where. "Not used yet" names what a step may add.
   tilers in general | a startup probe that measures the attribution
   (`alloy/src/gl/timing.rs`, `attribution_probe`;
   okf/done/gpu-timer-attribution.md).
+- ours | sync | The frame span reads the refresh period: a `TIME_ELAPSED`
+  span over the frame reads about one period on a light frame (16.4 ms
+  for 0.5 ms of work at 60 Hz) unless a `glFlush` follows it; the timestamp
+  after the window write lands about one period after the one before it,
+  and the raster thread does not block inside the span. Separately, when
+  the GPU is saturated, about 1 ms (5% here) passes on the GPU clock at
+  the first command into another target after the rig draw (the window or
+  any other target alike); a burst reference with no such command does
+  not contain it, and a CPU wall from finish to finish reads the same or
+  more; the cause is not separated | NVIDIA RTX 3070, GLES 3.2 NVIDIA
+  620.85.02, Wayland (Hyprland), 2026-12-23 | one span from the frame's
+  first command to the end of its window draw, and a `glFlush` directly
+  before the present on a single-sample window (`alloy/src/gl/timing.rs`;
+  `alloy/src/raster/frame.rs`); the span's figure includes the saturated
+  GPU's millisecond, as elapsed time does. A bind of FBO 0 between two
+  spans was tried and dropped: it moves that millisecond out of the
+  measure on the rig route only, so the same work read 1 ms apart by
+  route. Measured by `alloy/examples/frame_time_probe.rs`, tables in
+  okf/notes/desktop-gpu-frame-time-probe.md. Other stacks not read yet.
 - ours | present | A driver refuses `eglSetDamageRegionKHR` | any |
   declare once, and on a refusal draw whole frames and say so in the log
   (`alloy/src/raster/repaint.rs`).
@@ -252,6 +271,14 @@ its workaround; a check that finds none says why here.
   client with the timer off reads the fade and shadow routes the same
   (22.6 and 34.6 fps against 25 and 34.5), so the queries cost nothing
   there. The numbers are the fault, not the cost; the timer is still on.
+  Since 2026-12-23 a single-sample window flushes the frame's span
+  directly before the present (the find "The frame span reads the refresh
+  period" above); the frame span still crosses the frame's framebuffer
+  switches, as it did before, and the passes' spans do not. Not read on the TV
+  yet: whether its frame timestamps are armed there (then no frame span is
+  issued), which route its window takes (a multisampled window gets no
+  flush), whether the flush brings its whole-period readings down, and
+  whether Mali keeps to the bound-framebuffer rule with it.
 - **A draw from a nonzero first vertex, on Adreno.** The GPU API's draw
   range passes `first_vertex` to `glDrawArrays(Instanced)`
   (`alloy/src/gl/pass.rs`); Skia calls that broken on every Adreno (skia
