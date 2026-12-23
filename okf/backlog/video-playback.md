@@ -598,9 +598,10 @@ Two bugs fixed the same session, both in the player:
 
 0. DONE 2026-09-12: H.264 -> VP9 (section above). forge: demux accepts
    `MediaType::VP9` + vpcC validation/color, raw samples; `src/video/vpx/`
-   (ffi.rs + libvpx Vp9Decoder) off Android; mediacodec.rs on the VP9
-   mime without csd; player.rs without the platform gate; build.rs builds
-   the `forge/vendor/libvpx` submodule; tests + fixture re-encoded, with
+   (ffi.rs + libvpx Vp9Decoder) off Android; the AMediaCodec decoder
+   (ore/src/video_codec/android.rs) on the VP9 mime without csd;
+   player.rs without the platform gate; build.rs builds the
+   `forge/vendor/libvpx` submodule; tests + fixture re-encoded, with
    real-decoder tests on the host. flux video.rs passes the vpcC range;
    docs (video.d.ts, core video.ts, lattice Makefile, examples/video,
    DEVELOPMENT.md prerequisites: submodule + nasm). Windows (MSVC)
@@ -620,7 +621,8 @@ Two bugs fixed the same session, both in the player:
 2. Android producer: implement the AMediaCodec buffer-mode decoder (tap
    probed and verified 2026-08-12, NV12); fluency check at 1080p on the
    TV inside the real runtime. CODE DONE 2026-08-12:
-   forge/src/video/mediacodec.rs (buffer-mode AMediaCodec behind the
+   ore/src/video_codec/android.rs, with its portable half in
+   forge/src/video/platform_codec.rs (buffer-mode AMediaCodec behind the
    VideoDecoder trait; SPS/PPS as csd-0/csd-1 plus the demuxer's in-band
    copies - the probed-working combination; stride/slice-height/crop
    repack into the tightly packed contract during copy-out, color-format

@@ -94,7 +94,7 @@ fn pushed(log: &Arc<Mutex<SinkLog>>) -> Vec<(i64, i64, usize)> {
   lock(log).pushed.clone()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn every_frame_reaches_the_sink_at_the_content_interval_and_the_end_follows() {
   let log = Arc::new(Mutex::new(SinkLog::default()));
@@ -121,7 +121,7 @@ fn every_frame_reaches_the_sink_at_the_content_interval_and_the_end_follows() {
   assert_eq!(player.position_us(), 99 * FRAME_US);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn a_seek_while_paused_flushes_the_sink_and_pushes_the_target_frame_once() {
   let log = Arc::new(Mutex::new(SinkLog::default()));
@@ -145,7 +145,7 @@ fn a_seek_while_paused_flushes_the_sink_and_pushes_the_target_frame_once() {
   assert_eq!(frames[2].0, target + 2 * FRAME_US);
 }
 
-#[cfg(all(feature = "http", not(target_os = "android")))]
+#[cfg(all(feature = "http", vpx))]
 #[test]
 fn a_url_source_plays_through_the_reader() {
   let data = Arc::new(std::fs::read(gop_path()).expect("read fixture"));

@@ -1,45 +1,43 @@
-// The plane player (Android): AMediaCodec in SURFACE mode, decoding straight
-// into a platform surface the compositor presents. No frame ever reaches
-// Rust - `releaseOutputBufferAtTime` hands each decoded buffer to the
-// surface with the system time it is due at, and SurfaceFlinger latches it
-// on that vsync. Our frame loop is not involved at all
-// (okf/done/android-video-punch-through.md).
+// The plane player: a platform decoder (`ore::video_codec`) rendering
+// straight into the platform's video plane (`ore::video_plane`), which the
+// compositor presents. No frame ever reaches Rust - each decoded picture is
+// handed to the plane with the system time it is due at, and the
+// compositor latches it on that vsync. Our frame loop is not involved at
+// all (okf/done/android-video-punch-through.md).
 //
 // This file is the surface presenter the shared worker (worker.rs) drives:
-// the codec input step, one output dequeue held until the worker releases
-// or discards it, and the release snapped onto the display's vsync grid.
-// The presenter's host owns the codec AND the plane's surface, in that
-// order, so dropping it on the worker releases the surface first and then
-// removes the view; the worker's exit (`Shared::exited`) is what a
-// successor that needs the platform's one plane waits for.
+// the codec input step, one output held until the worker releases or
+// discards it, and the release snapped onto the display's vsync grid. The
+// presenter's host owns the decoder, and the decoder owns the plane after
+// its codec, so dropping the host on the worker releases the surface first
+// and then removes the view; the worker's exit (`Shared::exited`) is what a
+// successor that needs the platform's one plane waits for. Compiled on
+// every target: where the platform has no plane, none can be created.
 
-use std::any::Any;
+use std::rc::Rc;
 use std::time::Duration;
 
-use ndk::media::media_codec::{DequeuedOutputBufferInfoResult, MediaCodec, OutputBuffer};
-use ndk::native_window::NativeWindow;
+use ore::video_codec::{DecodeTarget, Decoder};
+use ore::video_plane::VideoPlane;
 
 use super::audio::AudioOutput;
-use super::mediacodec::{create_with_retry, feed_codec, open_codec, FLAG_END_OF_STREAM};
+use super::platform_codec::{feed, open_with_retry, PlatformDecoder, PlatformOutput};
 use super::reader::Reader;
 use super::transport::{Clock, VsyncGrid, RELEASE_LEAD_NS};
 use super::worker::{Feed, LostSampler, Picture, Player, Presenter, PresenterHost};
 use super::StreamError;
 
-/// Open a plane player: decode the stream `reader` delivers into `window`,
+/// Open a plane player: decode the stream `reader` delivers into `plane`,
 /// snapping release times onto `vsync` when the display's grid is known,
 /// and its audio track (when the stream has one and the caller provides an
-/// `audio` output for it) into that output. `plane` is the window's owner (the
-/// platform's plane view), held by the player for the codec's lifetime and
-/// dropped on the worker after the codec has released the surface, so its
-/// drop may remove the view; it must be usable from that thread. Playback
-/// starts paused. A codec that cannot be created ends the stream
-/// (`finished` goes true, the reason is logged and published). `lost`
-/// reports the surface gone.
+/// `audio` output for it) into that output. The player owns the plane from
+/// here: its worker drops it after the codec has released the surface, so
+/// the plane's drop may remove the view. Playback starts paused. A decoder
+/// that cannot be opened ends the stream (`finished` goes true, the reason
+/// is logged and published). `lost` reports the surface gone.
 pub fn open(
   reader: Reader,
-  window: NativeWindow,
-  plane: Box<dyn Any + Send>,
+  plane: VideoPlane,
   vsync: Option<VsyncGrid>,
   audio: Option<AudioOutput>,
   lost: LostSampler,
@@ -47,66 +45,57 @@ pub fn open(
   let info = reader.info().ok_or("stream not opened")?;
   let (codec, width, height) = (info.codec, info.width, info.height);
   let make = Box::new(move || {
-    let codec = create_with_retry(|| open_codec(Some(&window), codec, width, height))?;
-    Ok(Box::new(SurfaceHost { codec, _window: window, _plane: plane, vsync }) as Box<dyn PresenterHost>)
+    let plane = Rc::new(plane);
+    let decoder = open_with_retry(|| Decoder::open(codec.into(), width, height, DecodeTarget::Plane(plane.clone())))?;
+    Ok(Box::new(SurfaceHost { decoder, vsync }) as Box<dyn PresenterHost>)
   });
   Player::open("sol-video-plane", reader, make, Clock::monotonic(), audio, lost)
 }
 
-struct SurfaceHost {
-  // Field order is drop order: the codec (stopped and deleted, releasing
-  // the surface) before the surface and its owner (whose drop removes the
-  // view). Both are held for that alone.
-  codec: MediaCodec,
-  _window: NativeWindow,
-  _plane: Box<dyn Any + Send>,
-  // The display's vsync grid, when the plane's owner could read it.
-  vsync: Option<VsyncGrid>,
+/// What the surface presenter borrows for the run: the decoder (which
+/// holds the plane until its codec is gone) and the display's vsync grid,
+/// when the plane's owner could read it.
+pub(crate) struct SurfaceHost<D: PlatformDecoder> {
+  pub(crate) decoder: D,
+  pub(crate) vsync: Option<VsyncGrid>,
 }
 
-impl PresenterHost for SurfaceHost {
+impl<D: PlatformDecoder + 'static> PresenterHost for SurfaceHost<D> {
   fn presenter(&mut self) -> Box<dyn Presenter + '_> {
-    Box::new(SurfacePresenter { codec: &self.codec, vsync: &self.vsync, held: None })
+    Box::new(SurfacePresenter { decoder: &self.decoder, vsync: &self.vsync, held: None })
   }
 }
 
-struct SurfacePresenter<'c> {
-  codec: &'c MediaCodec,
-  vsync: &'c Option<VsyncGrid>,
-  // The output buffer made current by `next`, until it is released or
-  // discarded.
-  held: Option<OutputBuffer<'c>>,
+struct SurfacePresenter<'d, D: PlatformDecoder> {
+  decoder: &'d D,
+  vsync: &'d Option<VsyncGrid>,
+  // The output made current by `next`, until it is released or discarded.
+  held: Option<D::Output<'d>>,
 }
 
-impl<'c> SurfacePresenter<'c> {
-  fn take_held(&mut self) -> Result<OutputBuffer<'c>, String> {
+impl<'d, D: PlatformDecoder> SurfacePresenter<'d, D> {
+  fn take_held(&mut self) -> Result<D::Output<'d>, String> {
     self.held.take().ok_or_else(|| "no picture is current".to_string())
   }
 }
 
-impl Presenter for SurfacePresenter<'_> {
+impl<D: PlatformDecoder> Presenter for SurfacePresenter<'_, D> {
   fn feed(&mut self, reader: &Reader) -> Result<Feed, StreamError> {
-    feed_codec(&self.codec, reader)
+    feed(self.decoder, reader)
   }
 
   fn next(&mut self, wait: Duration) -> Result<Option<Picture>, StreamError> {
     if self.held.is_some() {
       return Err(StreamError::decode("a picture is already current"));
     }
-    let buf = match self.codec.dequeue_output_buffer(wait) {
-      Ok(DequeuedOutputBufferInfoResult::Buffer(buf)) => buf,
-      Ok(_) => return Ok(None),
-      // A codec error mid-stream is a decode error. When the surface went
-      // away beneath the codec, the worker ends the stream as lost instead.
-      Err(e) => return Err(StreamError::decode(format!("dequeue output: {e:?}"))),
+    // A codec error mid-stream is a decode error. When the surface went
+    // away beneath the codec, the worker ends the stream as lost instead.
+    let Some(output) = self.decoder.output(wait).map_err(StreamError::decode)? else {
+      return Ok(None);
     };
-    let info = *buf.info();
-    self.held = Some(buf);
-    Ok(Some(Picture {
-      pts_us: info.presentation_time_us(),
-      eos: info.flags() & FLAG_END_OF_STREAM != 0,
-      empty: info.size() == 0,
-    }))
+    let picture = Picture { pts_us: output.pts_us(), eos: output.end_of_stream(), empty: !output.has_picture() };
+    self.held = Some(output);
+    Ok(Some(picture))
   }
 
   fn snap(&self, due_ns: i64) -> i64 {
@@ -117,20 +106,18 @@ impl Presenter for SurfacePresenter<'_> {
   }
 
   fn release_at(&mut self, release_ns: i64) -> Result<(), String> {
-    let buf = self.take_held()?;
-    self.codec.release_output_buffer_at_time(buf, release_ns).map_err(|e| format!("release output: {e:?}"))
+    self.take_held()?.release_at(release_ns)
   }
 
   fn discard(&mut self) -> Result<(), String> {
-    let buf = self.take_held()?;
-    self.codec.release_output_buffer(buf, false).map_err(|e| format!("release output: {e:?}"))
+    self.take_held()?.discard()
   }
 
   fn flush(&mut self) -> Result<(), String> {
-    // A flush returns every buffer to the codec, the held one included
-    // (ndk's OutputBuffer has no Drop of its own).
+    // The held output goes back unshown, then the flush returns every
+    // other buffer to the codec.
     self.held = None;
-    self.codec.flush().map_err(|e| format!("flush: {e:?}"))
+    self.decoder.flush()
   }
 
   fn lead_ns(&self) -> i64 {

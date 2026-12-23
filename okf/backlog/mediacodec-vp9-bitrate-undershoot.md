@@ -9,7 +9,7 @@ created: 2026-11-14
 ## Symptom
 
 A recording on the Pixel 7 (okf/done/video-encode.md, MediaCodec in
-`forge/src/video/mediacodec/encode.rs`) comes out at about a third of the
+`ore/src/video_codec/android.rs`) comes out at about a third of the
 bitrate asked. A screencast of the window at 324x720 gives about
 240 kbit/s where `default_video_bitrate` asks about 700 kbit/s (0.1 bit
 per pixel per frame at the nominal 30 fps). The file form (VBR) and the

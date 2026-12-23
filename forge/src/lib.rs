@@ -15,12 +15,14 @@
 //! or SDL (anything per platform, any `cfg(target_os)`) is ore's, the OS
 //! layer; forge calls ore where a capability touches the OS (the content
 //! providers behind `fs` are `ore::content`, the terminal `process::exit`
-//! puts back out of raw mode is `ore::tty`). The OS code forge still holds
-//! (AMediaCodec in `video`, reaching the OS directly, on Android through
-//! the JavaVM and application context ore publishes in ndk-context at
-//! startup) moves to ore when a feature touches it; new OS code does not
-//! land here. See
-//! CLAUDE.md, Projects, and okf/design/platform-layering.md. Code here
+//! puts back out of raw mode is `ore::tty`, the platform's video decoders
+//! and encoders behind `video` are `ore::video_codec`, its video plane
+//! `ore::video_plane` and its release clock `ore::time::monotonic_ns`).
+//! forge holds no OS code: the conditionals it keeps are the named
+//! exceptions of okf/design/platform-layering.md (a dependency's
+//! workaround, a crate's own gate, path syntax, an ABI check, and the
+//! build facts `vpx` and `wasm_native`), and new OS code does not land
+//! here. See CLAUDE.md, Projects, and okf/design/platform-layering.md. Code here
 //! names no `rquickjs` / `'js` types; a pure-Rust host could use it
 //! directly. The scripting host (flux) depends on this crate and supplies
 //! all the marshalling.

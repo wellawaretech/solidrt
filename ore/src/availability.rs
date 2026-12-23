@@ -33,10 +33,11 @@
 //!   start lazily, at the first list or open (`camera::start`,
 //!   `audio.rs`'s init), so the three read `Unknown` until an app uses
 //!   them: the "only a call can tell" case.
-//! - The video encoder is reported by forge through `video_encode::report`:
-//!   off Android when `flux:video` loads, on Android from a one-time probe
-//!   thread started then, and by every `record()`; `Unknown` until one of
-//!   those ran.
+//! - The video encoder is reported by forge through
+//!   `video_codec::report_encoder`: at once when `flux:video` loads where
+//!   the platform has no encoder behind `video_codec` (libvpx is linked),
+//!   from a one-time probe thread started then where it has (Android), and
+//!   by every `record()`; `Unknown` until one of those ran.
 //!
 //! A change reaches the pump as `PlatformEvent::Availability`: `set`
 //! records the new state, then queues the change, then wakes the pump
@@ -127,7 +128,8 @@ pub enum Facility {
   Microphone,
   /// An audio output (a playback device).
   AudioOutput,
-  /// A video encoder for recording (`crate::video_encode`): some codec, VP9 or VP8.
+  /// A video encoder for recording (`crate::video_codec`, or a software
+  /// encoder of forge's): some codec, VP9 or VP8.
   VideoEncode,
   /// Waking the app at a time (`crate::wake`).
   Wake,

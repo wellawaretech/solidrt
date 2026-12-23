@@ -64,8 +64,8 @@ const WAIT_LOG_NS: i64 = 40_000_000;
 const AUDIO_START_POLL: Duration = Duration::from_millis(2);
 
 /// Where decoded pictures go, and how coded frames get there: a surface
-/// MediaCodec renders into (the plane), a buffer-mode codec whose output is
-/// copied out and handed to a `FrameSink` (Android textures), or a
+/// the platform's decoder renders into (the plane), a buffer-mode platform
+/// decoder whose output is copied out and handed to a `FrameSink`, or a
 /// synchronous decoder doing the same (libvpx). Holds the picture it has
 /// made current until it is released or discarded, so the worker never
 /// holds a codec buffer across a borrow. Borrowed from its `PresenterHost`
@@ -130,9 +130,10 @@ pub struct Picture {
 }
 
 /// What a presenter is built over and borrows from for the run: the codec,
-/// the surface or the sink it owns. Split from `Presenter` because ndk's
-/// output buffers borrow the codec they came from, so a presenter holding
-/// one across worker calls cannot own that codec itself. Built by the
+/// the surface or the sink it owns. Split from `Presenter` because a
+/// platform decoder's outputs borrow the decoder they came from
+/// (`ore::video_codec::Output`), so a presenter holding one across worker
+/// calls cannot own that decoder itself. Built by the
 /// factory and dropped on the worker thread, after the presenter.
 pub trait PresenterHost {
   fn presenter(&mut self) -> Box<dyn Presenter + '_>;
@@ -175,8 +176,10 @@ pub type LostSampler = Box<dyn Fn() -> bool + Send>;
 /// Builds the presenter's host ON the worker thread (codec handles are not
 /// `Send`, and a hardware codec's construction may wait for a clip
 /// handover). A failure ends the stream like any decoder-init failure:
-/// `finished` goes true, the reason is logged and published.
-pub type PresenterFactory = Box<dyn FnOnce() -> Result<Box<dyn PresenterHost>, String> + Send>;
+/// `finished` goes true, the reason is logged and published with its kind
+/// (`decode` for a decoder that does not open, `unsupported` for a platform
+/// with no decoder for the stream).
+pub type PresenterFactory = Box<dyn FnOnce() -> Result<Box<dyn PresenterHost>, StreamError> + Send>;
 
 /// A playing stream: opened over a reader and a presenter, driven through
 /// play/pause/seek, read through position/finished/buffering/error. Dropping
@@ -225,7 +228,7 @@ impl Player {
           Ok(host) => host,
           Err(e) => {
             log::warn!("[forge::video] presenter: {e}");
-            shared.set_error(StreamError::decode(e));
+            shared.set_error(e);
             shared.set_finished(true);
             drop(reader);
             shared.set_exited();

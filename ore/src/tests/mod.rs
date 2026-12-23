@@ -29,7 +29,9 @@ mod power;
 mod share;
 mod signal;
 mod threads;
+mod time;
 mod timezone;
+mod video_codec;
 mod wake;
 #[cfg(feature = "window")]
 mod window;

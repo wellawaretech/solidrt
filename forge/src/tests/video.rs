@@ -186,7 +186,7 @@ fn audio_track_trims_pre_skip_and_maps_the_sink_position_to_content_time() {
   assert!((total as i64 - expected as i64).abs() <= OPUS_PACKET_SAMPLES as i64, "pushed {total}, expected ~{expected}");
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(vpx)]
 #[test]
 fn libvpx_decodes_every_frame() {
   let mut demux = WebmDemuxer::open_path(&fixture()).expect("open fixture");
@@ -370,15 +370,6 @@ fn transport_snaps_release_times_onto_the_vsync_grid() {
   assert_eq!(grid.lead_ns(), period);
   let grid = VsyncGrid { period_ns: period, sample_ns: Box::new(move || Some(vsync)) };
   assert_eq!(grid.snap(vsync + 1_000_000), vsync - offset);
-}
-
-#[test]
-fn transport_clock_is_monotonic() {
-  use crate::video::transport::monotonic_ns;
-  let a = monotonic_ns();
-  std::thread::sleep(std::time::Duration::from_millis(2));
-  let b = monotonic_ns();
-  assert!(b >= a + 2_000_000, "{a} -> {b}");
 }
 
 #[test]
