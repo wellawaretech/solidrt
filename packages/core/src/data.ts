@@ -10,6 +10,14 @@
 // written on this connection. Granularity is per table; writes from another
 // connection or process are not seen; WITHOUT ROWID tables do not report.
 //
+// Rows and identity: each run returns fresh plain rows, so a row object
+// never survives a write, and a list mapped by identity (a plain `<For>`)
+// remounts every row on each one. Key a list by the primary key
+// (`<For each={rows()} keyed={(row) => row.id}>`): an update keeps every
+// row's mapping, and an insert or delete mounts or disposes only that row.
+// For stable row objects that notify per field, project the query by key:
+// `createProjection(() => query(), [], { key: "id" })`.
+//
 // The imperative primitives live in the `flux:sqlite` module and are
 // framework-neutral. This module is only the thin Solid binding on top (a
 // version signal per table, an async memo per query).
@@ -59,8 +67,18 @@ function trackerFor(db: Database): (table: string) => void {
 /**
  * A reactive query: an accessor over the matching rows that re-runs when any
  * table the statement reads is written on this connection. Reads surface as
- * pending until the first result lands - wrap in `<Loading>` or default with
- * `?? []`. Pass params as an accessor to also re-run when they change.
+ * pending until the first result lands - wrap them in `<Loading>` (a read
+ * throws until then, so `?? []` does not default it); `isPending(() =>
+ * rows())` reports a re-run in flight. Pass params as an accessor to also
+ * re-run when they change.
+ *
+ * Each run returns fresh row objects. An editable list keys its `<For>` by
+ * the primary key (`keyed={(row) => row.id}`) so its editors stay mounted
+ * across writes; for stable row objects, project the query with
+ * `createProjection(() => rows(), [], { key: "id" })`. An editor in the list
+ * is uncontrolled (`defaultValue`), never controlled by the query's row: a
+ * controlled `value` stays the old row until the write and the re-run land,
+ * so keys typed in one burst edit the stale text and drop characters.
  */
 export function createQuery(db: Database, sql: string, params?: Params): SourceAccessor<Row[]> {
   return statementQuery(db, sql, params, (stmt, p) => stmt.all(p))
@@ -68,7 +86,9 @@ export function createQuery(db: Database, sql: string, params?: Params): SourceA
 
 /**
  * Like {@link createQuery}, but for single-row reads: resolves to the first
- * matching row, or `undefined` when there is none.
+ * matching row, or `undefined` when there is none. Each run returns a fresh
+ * row object; a non-keyed `<Show when={row()}>` rebuilds only when the row
+ * comes or goes, so the editor inside it stays mounted across writes.
  */
 export function createQueryRow(
   db: Database,

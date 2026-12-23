@@ -546,12 +546,6 @@ Shaped, not started.
   desktop wake timer misses a sleep, alloy sorts the atlas repack through
   format!, queries a GL limit on every pass and truncates the surface size,
   and anvil's oval stroke is first-order.
-- **[createQuery rows remount the editors of an editable list on each write](backlog/create-query-editable-lists.md)** [2026-09-21]
-  A reactive query returns fresh row objects on every re-run, so a default
-  (identity-keyed) For of editors over it remounts every editor on each write;
-  decided that createQuery keeps its shape and the fix is documented Solid 2.0
-  patterns (For keyed by the primary key, createProjection over the query)
-  plus a test and an example. Additive, docs and tests only.
 - **[Pin the cursor prop decode in flux's property tests](backlog/cursor-prop-decode-test.md)** [2026-09-22]
   The router side of the cursor prop is covered in alloy, but the flux decode
   (21 accepted names, the handle form, the two rejection messages) has no test
@@ -2276,6 +2270,12 @@ Finished, kept for the reasoning.
   arena but no tap, so a row inside a core-only scroller activates on the
   release of a drag, and package controls (2d, 3d cameras) derive a tap by
   hand; wanted an arena-aware createTap in core.
+- **[createQuery rows remount the editors of an editable list on each write](done/create-query-editable-lists.md)** [2026-12-23]
+  A reactive query returns fresh row objects on every re-run, so a default
+  (identity-keyed) For of editors over it remounts every editor on each write;
+  createQuery keeps its shape, and the documented Solid 2.0 patterns (For
+  keyed by the primary key, createProjection over the query) are pinned by a
+  flux test, an app test and an example. Additive, docs and tests only.
 - **[CSS color parsing in Rust; drop colord](done/css-colors-in-rust.md)** [2026-08-19]
   Move CSS color-string parsing from the JS renderer (colord) into alloy
   (csscolorparser), so color strings cross the FFI raw and one side owns color

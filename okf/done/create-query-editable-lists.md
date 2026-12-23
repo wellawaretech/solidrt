@@ -1,7 +1,8 @@
 ---
 title: createQuery rows remount the editors of an editable list on each write
-description: A reactive query returns fresh row objects on every re-run, so a default (identity-keyed) For of editors over it remounts every editor on each write; decided that createQuery keeps its shape and the fix is documented Solid 2.0 patterns (For keyed by the primary key, createProjection over the query) plus a test and an example. Additive, docs and tests only.
+description: A reactive query returns fresh row objects on every re-run, so a default (identity-keyed) For of editors over it remounts every editor on each write; createQuery keeps its shape, and the documented Solid 2.0 patterns (For keyed by the primary key, createProjection over the query) are pinned by a flux test, an app test and an example. Additive, docs and tests only.
 created: 2026-09-21
+completed: 2026-12-23
 ---
 
 # createQuery rows remount the editors of an editable list on each write
@@ -160,7 +161,38 @@ real use asks for it.
 
 Size: small (one test file each side, doc comments, one example).
 
-### Open question for the maintainer
+### Answer
 
-- Confirm docs-only: `createQuery` stays a snapshot accessor and gets no
-  `key` option before the freeze (adding one later is additive).
+The maintainer confirmed docs-only: `createQuery` and `createQueryRow`
+keep their shape and get no `key` option.
+
+## Outcome
+
+Steps 1 to 6 as planned:
+
+- `packages/core/tests/data.test.ts` (flux): identity mapping remounts
+  every row on an update; `keyed: (r) => r.id` keeps every mapping
+  across an update and mounts only the inserted row; a delete disposes
+  only its row; `createProjection(..., { key: "id" })` keeps the row
+  proxy and notifies only the changed row's field; a read before the
+  first result throws, so `?? []` does not default it. The keyed and
+  projected cases fail with the key removed or pointed at another field.
+- `packages/components/tests/query-list.test.tsx` (dev client): a burst
+  of three text events in one frame into the second row's uncontrolled
+  `TextInput`, then one more key. The field keeps its focus and its
+  node, the database holds every character, and the last key lands at
+  the end of the text, which is how the test reads "the caret is at the
+  end" (the caret is not a node in the tree). With a plain identity
+  `<For>` the test fails: the editor remounts and loses its focus.
+- `packages/core/src/data.ts`: the module header's "Rows and identity"
+  paragraph; the `createQuery` comment names `<Loading>` and `isPending`,
+  the two patterns and the controlled-editor trap; the `createQueryRow`
+  comment the non-keyed `<Show>`.
+- `packages/components/examples/query-list.tsx` and its line under
+  "Data" in the examples README. The example opens and seeds its
+  in-memory database with a top-level `await` before `render()`: the
+  render host (`sol render`) wants the window from the module's first
+  evaluation, and a `render()` deferred into a `.then` renders no
+  window there. Rendered offscreen with `sol render --settle --strict`.
+- `packages/cli/src/init/scaffold/AGENTS.md`: the data entry says an
+  editable list keys its `<For>` by the primary key.

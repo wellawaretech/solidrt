@@ -75,7 +75,8 @@ that matches the work; do not work from memory of what a web framework does.
   sqlite.d.ts (`flux:fs`, `flux:sqlite`; a relative path is the app's own
   persistent storage folder), and node_modules/@solidrt/core/src/data.ts
   (`createQuery`/`createQueryRow` from `@solidrt/core/data`, reactive reads
-  over a `flux:sqlite` database)
+  over a `flux:sqlite` database; an editable list keys its `<For>` by the
+  primary key, see data.ts)
 - debug a running app, or drive it over MCP to verify a change ->
   node_modules/@solidrt/cli/agents/debugging.md
 - write or repair a test (`bun run sol test`) ->
