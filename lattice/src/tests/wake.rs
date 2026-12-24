@@ -10,11 +10,19 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
   list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-// The lease is process-wide: each test holds it for its whole run, which
-// also keeps the tests from overlapping.
+// The platform lease and the windowless stop are process-wide: a test that
+// touches either one needs exclusive access, and a test that drops the
+// lease between steps must not let another test run in the gap. This mutex
+// serialises every test that takes a lease or reads the stop flag.
+static PLATFORM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn platform_lock() -> std::sync::MutexGuard<'static, ()> {
+  PLATFORM.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 #[test]
 fn no_gui_host_takes_no_wake() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Windowless);
   assert!(!wake::gui_active());
   assert_eq!(wake::deliver(wake_of("test")), Delivery::NoHost);
@@ -23,6 +31,7 @@ fn no_gui_host_takes_no_wake() {
 
 #[test]
 fn a_wake_before_the_background_registration_is_held_not_lost() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Gui);
   assert!(wake::gui_active());
   // The host holds the lease but has registered nothing yet.
@@ -40,6 +49,7 @@ fn a_wake_before_the_background_registration_is_held_not_lost() {
 
 #[test]
 fn a_notification_between_engines_waits_for_the_next() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Gui);
   wake::set_gui_background(None);
   let engine = flux::FluxEngine::new();
@@ -56,6 +66,7 @@ fn a_notification_between_engines_waits_for_the_next() {
 
 #[test]
 fn an_ended_gui_host_takes_no_wake() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Gui);
   wake::set_gui_background(None);
   wake::end_gui_host();
@@ -66,6 +77,7 @@ fn an_ended_gui_host_takes_no_wake() {
 
 #[test]
 fn the_windowless_stop_holds_until_a_gui_host_takes_the_lease() {
+  let _platform = platform_lock();
   {
     let _lease = wake::lease(Holder::Windowless);
     wake::request_windowless_stop();
@@ -82,6 +94,7 @@ fn the_windowless_stop_holds_until_a_gui_host_takes_the_lease() {
 
 #[test]
 fn a_stop_released_without_a_gui_lease_lets_windowless_runs_proceed() {
+  let _platform = platform_lock();
   // The activity yielded, then went away before a GUI host took the
   // platform; a windowless run waits for the lease meanwhile.
   let _lease = wake::lease(Holder::Windowless);
@@ -93,6 +106,7 @@ fn a_stop_released_without_a_gui_lease_lets_windowless_runs_proceed() {
 
 #[test]
 fn a_release_under_a_live_gui_host_changes_nothing() {
+  let _platform = platform_lock();
   {
     let _lease = wake::lease(Holder::Gui);
     wake::request_windowless_stop();
@@ -107,6 +121,7 @@ fn a_release_under_a_live_gui_host_changes_nothing() {
 
 #[test]
 fn the_lease_holder_clears_on_drop() {
+  let _platform = platform_lock();
   {
     let _lease = wake::lease(Holder::Gui);
     assert!(wake::gui_active());
@@ -145,6 +160,7 @@ fn a_scheduled_wake_is_its_fires_alone() {
 
 #[test]
 fn the_windowless_engine_takes_a_wake_when_no_gui_host_runs() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Windowless);
   let engine = flux::FluxEngine::new();
   wake::set_windowless_engine(engine.exec_handle());
@@ -198,6 +214,7 @@ fn fire(id: &str) -> Fire {
 // back to ore's queue: the exec queue drops the closure with its engine.
 #[test]
 fn a_fire_queued_into_an_ended_engine_waits_again() {
+  let _platform = platform_lock();
   let _schedule = TestSchedule::open("ended-engine");
   let _lease = wake::lease(Holder::Windowless);
   let engine = flux::FluxEngine::new();
@@ -212,6 +229,7 @@ fn a_fire_queued_into_an_ended_engine_waits_again() {
 // reload ended waits in `pending` for the next engine.
 #[test]
 fn a_fire_sent_into_a_reloaded_gui_engine_waits_for_the_next() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Gui);
   wake::set_gui_background(None);
   let engine = flux::FluxEngine::new();
@@ -227,6 +245,7 @@ fn a_fire_sent_into_a_reloaded_gui_engine_waits_for_the_next() {
 // that never started.
 #[test]
 fn the_gui_host_end_requeues_the_fires_no_engine_got() {
+  let _platform = platform_lock();
   {
     let _schedule = TestSchedule::open("gui-end-pending");
     let _lease = wake::lease(Holder::Gui);
@@ -248,6 +267,7 @@ fn the_gui_host_end_requeues_the_fires_no_engine_got() {
 // not into an engine whose entry had not subscribed yet.
 #[test]
 fn a_wake_before_the_window_entry_ran_reaches_its_top_level_subscribers() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Gui);
   wake::set_gui_background(None);
   // Before the first engine: held in `pending`.
@@ -380,6 +400,7 @@ fn a_wake_is_logged_by_what_it_carries() {
 // reaches its listeners once the top level has run.
 #[test]
 fn a_wake_held_for_a_starting_engine_says_so_in_its_log() {
+  let _platform = platform_lock();
   let _lease = wake::lease(Holder::Gui);
   wake::set_gui_background(None);
   let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

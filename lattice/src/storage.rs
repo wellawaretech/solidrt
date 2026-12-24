@@ -130,18 +130,32 @@ impl Storage {
         return Ok(());
       }
     };
+    let owner_path = dir.join("run.owner");
     match file.try_lock() {
       Ok(()) => {
         let _ = file.set_len(0);
-        let _ = file.write_all(std::process::id().to_string().as_bytes());
+        let pid = std::process::id().to_string();
+        let _ = file.write_all(pid.as_bytes());
+        // A sidecar the second opener can read on every platform: on
+        // Windows, the locked file itself cannot be read by another handle.
+        let _ = std::fs::write(&owner_path, &pid);
         *held = Some((id, file));
         Ok(())
       }
       Err(std::fs::TryLockError::WouldBlock) => {
-        let mut holder = String::new();
-        let _ = file.read_to_string(&mut holder);
-        let holder = holder.trim();
-        let holder = if holder.is_empty() { String::new() } else { format!(" (pid {holder})") };
+        let holder = std::fs::read_to_string(&owner_path)
+          .ok()
+          .and_then(|s| {
+            let s = s.trim().to_string();
+            (!s.is_empty()).then_some(s)
+          })
+          .or_else(|| {
+            let mut s = String::new();
+            file.read_to_string(&mut s).ok()?;
+            let s = s.trim().to_string();
+            (!s.is_empty()).then_some(s)
+          });
+        let holder = holder.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
         Err(format!(
           "Another client{holder} is running {id} in {}; two clients of one app on one data tree corrupt its versions and data, so give this one its own --client number",
           self.client_dir.display()

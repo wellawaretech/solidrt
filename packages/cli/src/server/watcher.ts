@@ -57,7 +57,8 @@ function basename(path: string): string {
 // would rebuild forever. node_modules is the same in file mode, where the
 // source directory may be a project root.
 function isToolingPath(path: string, root: string): boolean {
-  let rel = path.startsWith(root) ? path.slice(root.length) : path
+  let norm = (s: string) => s.replace(/\\/g, "/")
+  let rel = norm(path).startsWith(norm(root)) ? path.slice(root.length) : path
   return rel.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules")
 }
 
@@ -145,7 +146,9 @@ async function rebuild() {
   timer = null
   building = true
   let root = state.config.projectDir ?? state.config.sourceDir
-  let names = [...changed].map((p) => (p.startsWith(root) ? p.slice(root.length + 1) : p))
+  let norm = (s: string) => s.replace(/\\/g, "/")
+  let normRoot = norm(root)
+  let names = [...changed].map((p) => (norm(p).startsWith(normRoot) ? p.slice(root.length + 1) : p))
   changed.clear()
   console.log(`[cli] Change detected: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` (+${names.length - 3})` : ""}`)
   try {

@@ -154,8 +154,9 @@ fn a_mid_run_fire_reaches_a_late_wake_subscriber() {
   // subscription goes back to the queue.
   const FIRE_EVERY: Duration = Duration::from_millis(20);
   // Its fires go to ore's queue (no schedule open here): no schedule test
-  // runs beside it. The lease keeps the wake tests (which set and read the
-  // windowless engine) from running beside it too.
+  // runs beside it. The platform lock keeps the wake tests (which set and
+  // read the windowless engine and the stop flag) from running beside it.
+  let _platform = super::wake::platform_lock();
   let _schedule = super::wake::schedule_lock();
   let _lease = wake::lease(Holder::Windowless);
   let done = Arc::new(AtomicBool::new(false));
@@ -189,6 +190,7 @@ fn a_mid_run_fire_reaches_a_late_wake_subscriber() {
 // level spins) never handed its fires out: they wait in ore again.
 #[test]
 fn a_run_cut_before_its_top_level_ended_requeues_its_fires() {
+  let _platform = super::wake::platform_lock();
   let _schedule = super::wake::TestSchedule::open("cut-run");
   let _lease = wake::lease(Holder::Windowless);
   let (outcome, _) = run_with(
@@ -210,6 +212,7 @@ fn a_run_cut_before_its_top_level_ended_requeues_its_fires() {
 // activity's stop) leaves its fires in ore's queue, for that window.
 #[test]
 fn a_run_stopped_before_its_engine_leaves_its_fires_pending() {
+  let _platform = super::wake::platform_lock();
   let _schedule = super::wake::TestSchedule::open("stopped-run");
   {
     let _lease = wake::lease(Holder::Windowless);

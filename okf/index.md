@@ -802,12 +802,6 @@ Shaped, not started.
   samples level 0 bilinear only, so a photo drawn at a third of its size
   shimmers under motion; give the upload a target size, an order and a way
   out, and drawn textures a minification filter.
-- **[lattice's wake tests race on the process-wide windowless stop](backlog/lattice-wake-tests-race-on-the-stop-flag.md)** [2026-12-23]
-  Two tests in lattice/src/tests/wake.rs set and clear the process-wide
-  windowless stop across a gap in which they hold no lease, so another test
-  that takes the lease in that gap changes the flag under them; seen as one
-  failure in four runs of the suite. Every test that takes the lease, or runs
-  the windowless host, needs one test lock above it.
 - **[Run the live player timing tests on a virtual clock](backlog/live-player-tests-virtual-clock.md)** [2026-10-21]
   Two live floor tests in forge/src/tests/live.rs feed and play frames on the
   wall clock with ~15 ms of slack for thread wakeups, so the macOS CI runner
@@ -1319,17 +1313,6 @@ Shaped, not started.
   (a test, a render) has no replay at all. Several core readers of sticky
   facts still write the replay into a fresh signal, so their first read
   outside a flush reads the default even when the fact is there.
-- **[The CLI's asset-stage and dev-server tests fail on Windows](backlog/windows-cli-stage-and-dev-server-tests-fail.md)** [2026-12-24]
-  On the Windows PC, on main (c25f7bd6), bun run sol test fails only inside
-  packages/cli/tests - asset-stage, asset-stage-processes, asset-flows,
-  dev-cache, dev-rebuild and dev-reload-plan - and three of those files fail
-  the same three tests each on every run alone; this is the Windows run of the
-  stage the asset wave still owed, read but not diagnosed.
-- **[On Windows a refused second client is not told which process holds the app](backlog/windows-client-claim-names-no-pid.md)** [2026-12-24]
-  lattice's test second_client_of_one_app_is_refused fails on Windows, on main
-  and every run - the refusal reads "Another client is running com.example.a"
-  without the "(pid N)" the test asserts, because the holder's run.pid cannot
-  be read by a second opener while the holder locks it there.
 - **[No window under SDL's x11 driver on an NVIDIA Wayland desktop](backlog/x11-driver-window-fails-nvidia-egl.md)** [2026-12-23]
   With SDL_VIDEO_DRIVER=x11 (XWayland) on a Hyprland desktop with an NVIDIA
   RTX 3070 and driver 620.85.02, the runtime's window open fails with "Could

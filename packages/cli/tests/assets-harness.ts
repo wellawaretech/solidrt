@@ -11,6 +11,7 @@
 import { command } from "flux:subprocess"
 import { dir, file, realpath, rm } from "flux:fs"
 import { join } from "flux:path"
+import { platform } from "flux:process"
 import { MS_PER_SECOND } from "../src/lib/time"
 import { MTIME_CLOCK_SLACK_MS } from "../src/stage/stage"
 import type { AssetsOutput, BuiltAsset } from "../src/types/assets"
@@ -43,11 +44,30 @@ export async function copyProject(from: string, to: string): Promise<void> {
   }
 }
 
+// On Windows a just-stopped subprocess can hold file handles briefly after
+// its process exits (the kernel releases them asynchronously), so a
+// remove_dir_all right after stage.stop() hits "being used by another
+// process". A few short retries let the handles drain.
+const RM_RETRIES = platform === "win32" ? 5 : 0
+const RM_RETRY_MS = 120
+
+async function rmRetry(path: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true })
+      return
+    } catch (e) {
+      if (attempt >= RM_RETRIES) throw e
+      await new Promise<void>((resolve) => setTimeout(resolve, RM_RETRY_MS))
+    }
+  }
+}
+
 /** A fresh copy of the fixture project named `name` in the sandbox, given
  * to `body`; removed on every outcome. */
 export async function withProject(name: string, body: (project: string) => Promise<void>): Promise<void> {
   let project = join(await realpath("."), name)
-  await rm(project, { recursive: true, force: true })
+  await rmRetry(project)
   await copyProject(join(await cliDir(), "tests", "fixtures", "assets-app"), project)
   // Past the window in which the stage takes a file new to it as written
   // during its conversion (and converts once more): a test counts runs.
@@ -55,7 +75,7 @@ export async function withProject(name: string, body: (project: string) => Promi
   try {
     await body(project)
   } finally {
-    await rm(project, { recursive: true, force: true })
+    await rmRetry(project)
   }
 }
 
