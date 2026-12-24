@@ -1,8 +1,9 @@
 //! The gamepads: one connected pad's state as a snapshot reports it, the
 //! commands a synthetic pad is driven by, and the pads themselves
 //! (`Gamepads`): SDL's gamepads and joysticks in stable slots, opened from
-//! the platform (`Platform::gamepads`) and fed by the pump's events, with
-//! the synthetic pads the dev tools seat beside them.
+//! the platform (`Platform::gamepads`), read by the pump once per wait
+//! (`Gamepads::update`) and fed by its events, with the synthetic pads the
+//! dev tools seat beside them.
 
 use sdl3::event::Event as SdlEvent;
 use sdl3::gamepad::{Axis, Button, Gamepad};
@@ -204,7 +205,8 @@ struct SyntheticPad {
 // A synthetic pad (the dev tools' input injection) sits in the same slots
 // with a held state, so the snapshot, the coalescing, the sticky replay
 // and the back edge see no difference; it reports as mapped, its names
-// being the mapped vocabulary.
+// being the mapped vocabulary. It has no events, so nothing of it is
+// latched (see `PressLatch`).
 enum Pad {
   Mapped { pad: Gamepad, joystick: Option<Joystick> },
   Raw(Joystick),
@@ -282,16 +284,151 @@ impl Pad {
   }
 }
 
+/// The press latch: the button presses the pump's events reported since the
+/// last read, so a press is never lost between two reads of the pads. The
+/// pads are read once per wait, and a down and an up that come out of one
+/// read leave the level "released"; the latch keeps the down. Two reads
+/// take from it:
+///
+/// - the snapshot (`merge`): a slot's latched names join its level-read
+///   buttons once, and the answer says whether one of them was not held at
+///   the level any more, so the table stays dirty and the released state
+///   follows in the next snapshot;
+/// - the back edge (`back_edge`): a latched back press is an edge even when
+///   the level is up again, or when the button was released and pressed
+///   again between two reads; without one, the edge is the level's rise, as
+///   for a back button already held when its pad connects.
+///
+/// One physical back press can come as more than one down event, and the
+/// level and the events are two channels. On Android a mapped pad whose
+/// mapping has Back sends two down events for one press (the gamepad
+/// button's, then the joystick button's), and two up events for its
+/// release; one drain can split them. SDL sets a button's level before it
+/// queues its event, and on Android's own driver it does so on the Java
+/// thread, so a read can find the level of a press whose down event comes
+/// out of a later wait (and a pad that connects with back held reads it at
+/// its open). So the latch keeps whether a back press is in progress: the
+/// first back down event, or a rise of a physical pad's back level, starts
+/// one; a back up event ends it. Only the down event that starts a press
+/// is latched; a down event while one is in progress is that press's own
+/// and is dropped. For one press the events come down, down, up, up, so
+/// the press after a release is latched and is a second edge however the
+/// drains split them.
+///
+/// The mute clears the presses (`clear`), and the table latches nothing
+/// while muted; a back up event reaches the latch muted too. Axes are not
+/// latched: they stay level-read.
+#[derive(Default)]
+pub(crate) struct PressLatch {
+  // Per slot, the names pressed since the last snapshot, each once.
+  pressed: Vec<Vec<&'static str>>,
+  // A back press since the last back edge read.
+  back: bool,
+  // The back level at the last back edge read.
+  back_down: bool,
+  // A physical back press is in progress: started by its first down event
+  // or by the rise of the physical level, ended by a back up event.
+  back_in_progress: bool,
+}
+
+impl PressLatch {
+  /// A down event of `name` on the pad in `slot`.
+  pub(crate) fn press(&mut self, slot: usize, name: &'static str) {
+    if slot >= self.pressed.len() {
+      self.pressed.resize_with(slot + 1, Vec::new);
+    }
+    let names = &mut self.pressed[slot];
+    if !names.contains(&name) {
+      names.push(name);
+    }
+  }
+
+  /// A down event of a pad's back button: latched when it starts a press,
+  /// which is then in progress; dropped while one is in progress already
+  /// (its twin down event, or a press the level's rise reported; see the
+  /// type).
+  pub(crate) fn press_back(&mut self) {
+    if !self.back_in_progress {
+      self.back = true;
+      self.back_in_progress = true;
+    }
+  }
+
+  /// An up event of a pad's back button: the press is over, so the next
+  /// down event starts a new press.
+  pub(crate) fn release_back(&mut self) {
+    self.back_in_progress = false;
+  }
+
+  /// The pad in `slot` is gone: its presses go with it.
+  pub(crate) fn forget(&mut self, slot: usize) {
+    if let Some(names) = self.pressed.get_mut(slot) {
+      names.clear();
+    }
+  }
+
+  /// Drop every press (the mute). The back level is kept, so a back button
+  /// held across the mute is no edge when it lifts, and so is the press in
+  /// progress, whose down events can still come and are its own.
+  pub(crate) fn clear(&mut self) {
+    self.pressed.iter_mut().for_each(Vec::clear);
+    self.back = false;
+  }
+
+  /// Add the presses latched for `slot` to `buttons`, the slot's
+  /// level-read buttons, and drop them from the latch. True when one of
+  /// them was not in `buttons`: a press already released, whose released
+  /// state the next snapshot must carry.
+  pub(crate) fn merge(&mut self, slot: usize, buttons: &mut Vec<&'static str>) -> bool {
+    let Some(names) = self.pressed.get_mut(slot) else {
+      return false;
+    };
+    let mut released = false;
+    for name in names.drain(..) {
+      if !buttons.contains(&name) {
+        buttons.push(name);
+        released = true;
+      }
+    }
+    released
+  }
+
+  /// The back edge for the back levels read now, of the physical pads
+  /// (`physical`) and of the synthetic ones (`synthetic`, which have no
+  /// events): a latched back press, or the rise of the two levels together
+  /// since the last read. Takes the latched press; a physical rise with
+  /// nothing latched starts a press in progress (see the type).
+  pub(crate) fn back_edge(&mut self, physical: bool, synthetic: bool) -> bool {
+    let down = physical || synthetic;
+    let latched = std::mem::take(&mut self.back);
+    let rose = down && !self.back_down;
+    if rose && !latched && physical {
+      self.back_in_progress = true;
+    }
+    self.back_down = down;
+    latched || rose
+  }
+}
+
 // Opened pads in stable slots (web Gamepad API style): a pad keeps its
 // index for its whole connection, disconnecting leaves a hole, and the next
 // connect fills the lowest free slot. Stable indices are what lets a game
 // keep "player 2" attached to the same physical pad across the session.
 //
+// SDL reads the pads only when it is asked to: the platform turns SDL's own
+// update in its pump off and calls `update` once per wait, after the block
+// and before the drain, so the events an update pushes come out of the same
+// wait (see `Platform::init` and `Platform::wait`).
+//
 // Everything is driven by the Joy* event family: gamepad events are
 // synthesized from joystick events (SDL_GamepadEventWatcher), so joystick
 // events cover mapped and unmapped devices alike, and SDL emits Added events
 // for already-connected devices when the subsystem initializes, so
-// open-on-Added covers initial population too.
+// open-on-Added covers initial population too. The snapshot reads each
+// pad's level when it is taken, with the button presses the events
+// reported since the last snapshot latched on top (`PressLatch`): a down
+// and an up that come out of one update are one pressed snapshot, then a
+// released one.
 //
 // The slots do not need SDL to hold synthetic pads: a table made with
 // `synthetic` has no subsystems and seats those alone, which is what a host
@@ -302,13 +439,16 @@ pub struct Gamepads {
   sdl: Option<(GamepadSubsystem, JoystickSubsystem)>,
   slots: Vec<Option<Pad>>,
   dirty: bool,
-  back_down: bool,
+  // The button presses since the last snapshot and back edge read, the
+  // back level as last read, and whether a back press is in progress.
+  latch: PressLatch,
   // The dev-tool user-input mute (an agent measuring or testing; the
   // embedder's loop sets it, see set_muted). Pad state is level-read, so the mute cannot drop events the
   // way the key/pointer path does: instead, entering it emits one neutral
   // state (every pad still listed, nothing pressed, sticks at rest) - the
   // pad version of "releases still pass" - and nothing more until it lifts,
-  // when the real state goes out again. No back edge while muted. Synthetic
+  // when the real state goes out again. Entering it clears the latch, and
+  // nothing is latched while it holds. No back edge while muted. Synthetic
   // pads are the dev tools' own input and pass through the mute, as the
   // injected key and pointer events do.
   muted: bool,
@@ -323,7 +463,7 @@ impl Gamepads {
       sdl: None,
       slots: Vec::new(),
       dirty: false,
-      back_down: false,
+      latch: PressLatch::default(),
       muted: false,
       next_synthetic_id: SYNTHETIC_ID_BASE,
     }
@@ -349,7 +489,7 @@ impl Gamepads {
       sdl: Some((gamepad, joystick)),
       slots: Vec::new(),
       dirty: false,
-      back_down: false,
+      latch: PressLatch::default(),
       muted: false,
       next_synthetic_id: SYNTHETIC_ID_BASE,
     })
@@ -401,9 +541,30 @@ impl Gamepads {
     }
   }
 
-  // Track connection changes and mark state dirty on any pad activity. The
-  // per-event payloads are ignored: the snapshot re-reads current state from
-  // the open handles, which cannot drift from SDL's view.
+  /// Read the pads: SDL's joystick update, which runs every pad driver's
+  /// update and its device detection and pushes the pad events of what
+  /// changed. The platform's wait calls it once per call (see the struct).
+  /// Nothing on a table of synthetic pads.
+  // Called by the pump, which waits behind the `window` feature.
+  #[cfg_attr(not(feature = "window"), allow(dead_code))]
+  pub(crate) fn update(&self) {
+    if let Some((_, joystick)) = &self.sdl {
+      joystick.update();
+    }
+  }
+
+  /// Whether a pad SDL opened (not a synthetic one) is connected.
+  #[cfg_attr(not(feature = "window"), allow(dead_code))]
+  pub(crate) fn physical_open(&self) -> bool {
+    self.slots.iter().flatten().any(|pad| !pad.is_synthetic())
+  }
+
+  // Track connection changes, mark state dirty on any pad activity and
+  // latch the button presses (see `PressLatch`): the gamepad button events
+  // of a mapped pad, the joystick button and hat events of a raw one, and
+  // the back button's up events of a mapped pad. The other payloads are
+  // ignored: the snapshot re-reads current state from the open handles,
+  // which cannot drift from SDL's view.
   // Fed by the pump, which waits behind the `window` feature.
   #[cfg_attr(not(feature = "window"), allow(dead_code))]
   pub(crate) fn handle_event(&mut self, e: &SdlEvent) {
@@ -442,31 +603,103 @@ impl Gamepads {
       SdlEvent::JoyDeviceRemoved { which, .. } => {
         if let Some(i) = self.slot_of(which.raw()) {
           self.slots[i] = None;
+          self.latch.forget(i);
           self.dirty = true;
         }
       }
-      // Muted, activity is not news: the neutral state already went out.
-      SdlEvent::JoyButtonDown { .. }
-      | SdlEvent::JoyButtonUp { .. }
-      | SdlEvent::JoyAxisMotion { .. }
-      | SdlEvent::JoyHatMotion { .. }
-        if !self.muted =>
-      {
+      // Muted, activity is not news: the neutral state already went out,
+      // and nothing is latched.
+      SdlEvent::JoyButtonDown { which, button_idx, .. } if !self.muted => {
+        self.dirty = true;
+        let Some(slot) = self.slot_of(which.raw()) else { return };
+        let index = u32::from(*button_idx);
+        match &self.slots[slot] {
+          Some(Pad::Raw(_)) => {
+            if let Some(name) = raw_button_name(index) {
+              self.latch.press(slot, name);
+            }
+          }
+          // Android: the raw back button of a mapped pad, for the back edge
+          // only (see take_back_edge); its other joystick buttons come as
+          // gamepad events.
+          #[cfg(target_os = "android")]
+          Some(Pad::Mapped { .. }) if index == RAW_BACK_INDEX => self.latch.press_back(),
+          _ => {}
+        }
+      }
+      SdlEvent::JoyHatMotion { which, hat_idx, state, .. } if !self.muted => {
+        self.dirty = true;
+        let Some(slot) = self.slot_of(which.raw()) else { return };
+        // Hat 0 only, the hat a raw pad's snapshot folds into the dpad.
+        if *hat_idx == 0 && matches!(self.slots[slot], Some(Pad::Raw(_))) {
+          for name in hat_names(*state) {
+            self.latch.press(slot, name);
+          }
+        }
+      }
+      SdlEvent::GamepadButtonDown { which, button, .. } if !self.muted => {
+        self.dirty = true;
+        let Some(slot) = self.slot_of(which.raw()) else { return };
+        if !matches!(self.slots[slot], Some(Pad::Mapped { .. })) {
+          return;
+        }
+        // The buttons a mapped snapshot reports (BUTTONS), and the back edge.
+        if BUTTONS.contains(button) {
+          self.latch.press(slot, button_name(*button));
+        }
+        if *button == Button::Back {
+          self.latch.press_back();
+        }
+      }
+      // The back button's up events reach the latch muted too: each ends
+      // the back press in progress (see `PressLatch`).
+      SdlEvent::GamepadButtonUp { which, button: Button::Back, .. } => {
+        if self.is_mapped(which.raw()) {
+          self.latch.release_back();
+        }
+      }
+      SdlEvent::JoyButtonUp { which, button_idx, .. } => {
+        // Android: the raw back button of a mapped pad (see the down arm).
+        #[cfg(target_os = "android")]
+        if u32::from(*button_idx) == RAW_BACK_INDEX && self.is_mapped(which.raw()) {
+          self.latch.release_back();
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (which, button_idx);
+        if !self.muted {
+          self.dirty = true;
+        }
+      }
+      SdlEvent::JoyAxisMotion { .. } if !self.muted => {
         self.dirty = true;
       }
       _ => {}
     }
   }
 
+  // Whether the pad with instance id `id` is open as a mapped pad.
+  fn is_mapped(&self, id: u32) -> bool {
+    self.slot_of(id).is_some_and(|slot| matches!(self.slots[slot], Some(Pad::Mapped { .. })))
+  }
+
   // One snapshot per main-loop iteration, however many pad events arrived:
   // analog sticks can emit several motion events per frame and each JS emit
-  // crosses the runtime boundary.
+  // crosses the runtime boundary. Each pad's level, with its presses
+  // latched since the last snapshot on top (see `PressLatch`); when one of
+  // those was already released, the table stays dirty, so the next
+  // snapshot carries the release.
   pub fn take_snapshot_if_dirty(&mut self) -> Option<Vec<Option<GamepadState>>> {
     if !self.dirty {
       return None;
     }
-    self.dirty = false;
     let mut pads = self.snapshot();
+    let mut released = false;
+    for (slot, state) in pads.iter_mut().enumerate() {
+      if let Some(pad) = state {
+        released |= self.latch.merge(slot, &mut pad.buttons);
+      }
+    }
+    self.dirty = released;
     if self.muted {
       for (state, slot) in pads.iter_mut().zip(&self.slots) {
         let Some(pad) = state else { continue };
@@ -484,11 +717,14 @@ impl Gamepads {
 
   /// Apply the user-input mute (see `muted`). A change in either direction
   /// marks the state dirty: entering sends the neutral state, leaving the
-  /// real one.
+  /// real one. Entering clears the latched presses.
   pub fn set_muted(&mut self, muted: bool) {
     if muted != self.muted {
       self.muted = muted;
       self.dirty = true;
+      if muted {
+        self.latch.clear();
+      }
     }
   }
 
@@ -497,13 +733,20 @@ impl Gamepads {
     self.slots.iter().map(|slot| slot.as_ref().map(Pad::state)).collect()
   }
 
-  // The gamepad "back" (select) button is a client-owned back trigger, the
-  // pad-side sibling of AC_BACK on the key path: a press edge on any mapped
-  // pad becomes the embedder's back request, and the button never appears in the JS
-  // snapshot (see Pad::state). Mapped pads only: on a raw HID pad "back" is a
-  // positional guess, too uncertain to hang an exit-the-app intent on. State
-  // is level-read per iteration, so a press outlasting one loop drain (any
-  // human press does) is never missed and holding is one request.
+  /// The gamepad "back" (select) button is a client-owned back trigger, the
+  /// pad-side sibling of AC_BACK on the key path: a press edge on any mapped
+  /// pad becomes the embedder's back request. The snapshot still lists the
+  /// button (see Pad::state): consumers get the facts, the back event
+  /// carries the intent. Mapped pads only: on a raw HID pad "back" is a
+  /// positional guess, too uncertain to hang an exit-the-app intent on.
+  /// The edge is a back press latched since the last call (see
+  /// `PressLatch`), so a press shorter than one read of the pads is still
+  /// one request, or the rise of the back level, read now; holding is one
+  /// request, and a press the rise reported is not one again when its down
+  /// event comes out of a later wait, nor a press whose second down event
+  /// does (Android's mapped pads). On Android the latch also takes the
+  /// raw back button of a mapped pad (see the Pad doc comment). Muted, no
+  /// physical press is an edge; a synthetic one is.
   pub fn take_back_edge(&mut self) -> bool {
     let physical = self.slots.iter().flatten().any(|p| match p {
       Pad::Mapped { pad, joystick } => {
@@ -530,11 +773,9 @@ impl Gamepads {
       Pad::Synthetic(pad) => pad.buttons.contains(&"back"),
       _ => false,
     });
-    let down = physical || synthetic;
-    let edge = down && !self.back_down;
     // Level tracking continues while muted, so a press held across the mute
     // is still one request, never an edge on the way out.
-    self.back_down = down;
+    let edge = self.latch.back_edge(physical, synthetic);
     edge && (!self.muted || synthetic)
   }
 

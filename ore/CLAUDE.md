@@ -46,7 +46,11 @@ note). "Not thread safe" means one caller at a time: a lock in the module
 (`locale.rs`). "Main thread only" is real affinity: the call goes through
 the bridge (`main_thread::run`), which runs it inside the main thread's
 event wait or at once where SDL has no event loop. Never block a caller on
-a main-thread call; answer through a responder the call captures.
+a main-thread call; answer through a responder the call captures. A
+facility that hands the pump something from another thread sends it on its
+own channel first and wakes the pump second (`Waker::wake`): the wait
+clears its wake before it drains, so the other order can leave the message
+until the next timeout.
 
 # SDL calls
 The sdl3 crate first. What it lacks goes through `sdl3::sys` in the module

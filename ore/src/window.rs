@@ -106,7 +106,7 @@ pub struct Window {
   // Field order is drop order. The cursors go first (SDL frees what is
   // left of them when video quits); the context before the window it was
   // created on; the window before the video subsystem handle, whose last
-  // drop quits video.
+  // drop quits video; the SDL wait's guard after the window.
   cursors: cursors::Cursors,
   gl_context: Option<crate::gl_surface::Context>,
   /// Always present: empty only inside `recreate_gl`, between destroying
@@ -129,6 +129,12 @@ pub struct Window {
   /// size, in SDL window units, while the window has not reached it (see
   /// the module doc).
   forced_size: Option<(u32, u32)>,
+  /// Where the window's video driver has a wait, the guard that has SDL's
+  /// wait block the pump while this window lives (set by
+  /// `Platform::open_window`). It outlives a `recreate_gl`, which keeps
+  /// the video subsystem and so the driver.
+  #[cfg(not(target_os = "android"))]
+  sdl_wait: Option<crate::platform::idle::SdlWaitGuard>,
 }
 
 /// How a `set_size` request went to the platform.
@@ -203,7 +209,15 @@ impl Window {
       text_input: None,
       pointer_lock: false,
       forced_size: None,
+      #[cfg(not(target_os = "android"))]
+      sdl_wait: None,
     }
+  }
+
+  /// Hold `guard` for the window's life (see the field).
+  #[cfg(not(target_os = "android"))]
+  pub(crate) fn hold_sdl_wait(&mut self, guard: crate::platform::idle::SdlWaitGuard) {
+    self.sdl_wait = Some(guard);
   }
 
   fn held(&self) -> &sdl3::video::Window {

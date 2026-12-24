@@ -40,7 +40,7 @@ use std::time::Duration;
 use flux::ExecHandle;
 use ore::wake::Fire;
 
-use crate::windowless_host::{self, WindowlessRun};
+use crate::windowless_host::{self, RunStop, WindowlessRun};
 use crate::{AppSource, Modules};
 
 /// Why the OS or the command line started or poked the app, as the app
@@ -214,8 +214,9 @@ pub(crate) enum Holder {
 }
 
 /// How long the GUI host's end waits for a background run under it to wind
-/// down (the stop flag interrupts its JS within one QuickJS check) before it
-/// drops the platform anyway.
+/// down (the stop ends an idle run at once, and interrupts JS that never
+/// yields after `windowless_host::IN_FLIGHT_REPORT_WAIT`) before it drops
+/// the platform anyway.
 const BACKGROUND_STOP_WAIT: Duration = Duration::from_millis(500);
 
 // The lease itself, and who holds it.
@@ -250,7 +251,7 @@ pub(crate) fn lease(holder: Holder) -> PlatformLease {
     let generation = state.generation.wrapping_add(1);
     *state = GuiState { generation, ..GuiState::default() };
     drop(state);
-    GUI_BACKGROUND_STOP.store(false, Ordering::Relaxed);
+    GUI_BACKGROUND_STOP.clear();
     WINDOWLESS_STOP.store(false, Ordering::Relaxed);
   }
   *HOLDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(holder);
@@ -308,7 +309,7 @@ static GUI: LazyLock<Mutex<GuiState>> = LazyLock::new(|| Mutex::new(GuiState::de
 static GUI_IDLE: Condvar = Condvar::new();
 // The stop of the background runs under the GUI host: set at the GUI host's
 // end, cleared at the next GUI host's lease.
-static GUI_BACKGROUND_STOP: LazyLock<Arc<AtomicBool>> = LazyLock::new(|| Arc::new(AtomicBool::new(false)));
+static GUI_BACKGROUND_STOP: LazyLock<Arc<RunStop>> = LazyLock::new(|| Arc::new(RunStop::new()));
 
 fn gui() -> MutexGuard<'static, GuiState> {
   GUI.lock().unwrap_or_else(PoisonError::into_inner)
@@ -497,7 +498,7 @@ pub(crate) fn end_gui_host() {
     }
   }
   ore::wake::requeue(fires);
-  GUI_BACKGROUND_STOP.store(true, Ordering::Relaxed);
+  GUI_BACKGROUND_STOP.request();
   if state.running {
     let (state, waited) = GUI_IDLE
       .wait_timeout_while(state, BACKGROUND_STOP_WAIT, |state| state.running)
@@ -801,15 +802,54 @@ fn wake_event<'js>(ctx: &flux::rquickjs::Ctx<'js>, wake: &Wake) -> flux::rquickj
 // The activity's stop of the windowless runs (see `request_windowless_stop`).
 static WINDOWLESS_STOP: LazyLock<Arc<AtomicBool>> = LazyLock::new(|| Arc::new(AtomicBool::new(false)));
 
+/// What wakes the windowless run going when its stop is asked for: the
+/// run's pump waker (see `on_windowless_stop`).
+pub(crate) type StopWake = Arc<dyn Fn() + Send + Sync>;
+
+// The wake of the windowless run going, None between runs.
+static WINDOWLESS_STOP_WAKE: Mutex<Option<StopWake>> = Mutex::new(None);
+
+/// Have `request_windowless_stop` call `wake` until the returned guard
+/// drops: the windowless host sets its pump's waker here for the length of
+/// its run, so a stop ends the pump's wait at once. One windowless run holds
+/// the platform at a time (the lease), so one slot serves them all. The host
+/// reads the stop after it set the slot and before it waits: a stop that
+/// came before the slot was set is seen there.
+pub(crate) fn on_windowless_stop(wake: StopWake) -> WindowlessStopWake {
+  *WINDOWLESS_STOP_WAKE.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+  WindowlessStopWake(())
+}
+
+/// Empties the stop's wake slot when dropped (see `on_windowless_stop`).
+pub(crate) struct WindowlessStopWake(());
+
+impl Drop for WindowlessStopWake {
+  fn drop(&mut self) {
+    *WINDOWLESS_STOP_WAKE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+  }
+}
+
 /// Stop the windowless runs for a GUI host about to start (the activity's
 /// yield): the run going ends, and every later one ends at once, until the
 /// GUI host takes the lease (`lease(Holder::Gui)` clears it) or the
 /// activity goes away without one (`release_windowless_stop`). Sticky, so a
 /// run waiting for the lease behind the stopped one does not start a full
-/// run under the activity's setup.
+/// run under the activity's setup. The run going is woken through its
+/// slot (`on_windowless_stop`); an empty slot wakes nothing.
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
 pub(crate) fn request_windowless_stop() {
+  // The flag before the slot is read; the host sets the slot before it
+  // reads the flag. The slot's lock orders the two: either this call finds
+  // the host's wake, or the host's read finds the flag.
   WINDOWLESS_STOP.store(true, Ordering::Relaxed);
+  // Called under the slot's lock, so the host's emptying of the slot waits
+  // for a call in flight, and the platform the wake reaches is never
+  // dropped under it. The wake (ore's `Waker::wake`) takes only ore's and
+  // SDL's own locks, briefly, and nothing it reaches takes this one.
+  let slot = WINDOWLESS_STOP_WAKE.lock().unwrap_or_else(PoisonError::into_inner);
+  if let Some(wake) = slot.as_ref() {
+    wake();
+  }
 }
 
 /// The activity that asked for the stop went away without a GUI host

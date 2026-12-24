@@ -31,6 +31,11 @@ release; "At risk" ends support within three months.
 | Intl locale data (icu4x-datagen) | icu4x-datagen 2.4.0 (ICU4X's version, `cargo install --locked`), CLDR 49.0.0, ICU export release-79.1rc, tzdb 2026e; output checked in at `forge/src/intl/data/` | `DATAGEN_VERSION`, `CLDR_TAG`, `ICUEXPORT_TAG`, `TZDB_TAG` in `scripts/gen-intl-data.ts` | The tags ICU4X 2.4 names as tested; 2.4 is the current ICU4X release (crates.io, 2026-12-22) | OK; regenerate with every ICU4X bump |
 | Bundled tz database (every target, used where the system has none: Windows, iOS, a host without tz data) | 2026f, the data of `jiff-tzdb` 1.0.0 | the `jiff-tzdb` pin in `Cargo.lock` (through `jiff`'s `tzdb-bundle-always` in `forge/Cargo.toml`) | IANA supports only the latest release | Check the jiff-tzdb release at each release: a stale bundle has stale zone rules |
 
+SDL comes with the `sdl3` pin in `ore/Cargo.toml` (SDL 3.4.22, `sdl3-src` in
+`Cargo.lock`). At every SDL bump, re-read which video drivers set both
+`WaitEventTimeout` and `SendWakeupEvent` against `DRIVERS_WITH_WAIT` in
+`ore/src/platform.rs`.
+
 ## Runner images
 
 A hosted image cannot be pinned to a version; its label is pinned to an

@@ -46,14 +46,19 @@
 //! reason.
 //!
 //! No wake of the main loop from the raster thread while frames are off or
-//! the gate is closing or closed (`wakes_allowed`): the wake is an SDL event
-//! push, SDL holds its watch-list mutex while a watcher runs, and the DID
-//! wait runs inside a watcher, so a raster wake there blocks until the wait
-//! gives up (the cold-start ack timeout seen on an Android tablet). A wake
-//! push that read Open a moment before WILL's `stop_frames` can still be
-//! caught by the WILL and DID dispatch (the watch-list mutex is held for
-//! the whole dispatch, so a push arriving meanwhile waits on it): the ack then times out, bounded by `GPU_PAUSE_ACK_TIMEOUT` and
-//! warned, and the raster thread parks when the callback returns.
+//! the gate is closing or closed (`wakes_allowed`). On Android ore's waker
+//! pushes an SDL event, SDL holds its watch-list mutex while a watcher
+//! runs, and the DID wait runs inside a watcher, so a raster wake there
+//! blocks until the wait gives up (the cold-start ack timeout seen on an
+//! Android tablet). A wake push that read Open a moment before WILL's
+//! `stop_frames` can still be caught by the WILL and DID dispatch (the
+//! watch-list mutex is held for the whole dispatch, so a push arriving
+//! meanwhile waits on it): the ack then times out, bounded by
+//! `GPU_PAUSE_ACK_TIMEOUT` and warned, and the raster thread parks when the
+//! callback returns. On iOS the wake pushes no SDL event (ore blocks the
+//! pump itself there, and a wake only raises its level), so it cannot
+//! block on that mutex; the hold costs nothing there, since the loop drops
+//! the frame signal while the gate is not open anyway.
 //!
 //! The residual, after the full close: a blocking GPU request from the app
 //! that is not inside a batch the DID drain waited for (a network callback
@@ -309,14 +314,16 @@ impl Gate {
     self.state() == GateState::Open
   }
 
-  /// Whether the raster thread may wake the main loop (an SDL event push):
-  /// Open and Resuming. Not in FramesOff, Closing or Closed: ore's waker
-  /// pushes an SDL event, SDL holds its watch-list mutex while a watcher
-  /// runs and takes it on every push, and `wait_closed` runs inside the DID
-  /// watcher, so a raster wake then blocks on that mutex until the wait
-  /// gives up (the cold-start ack timeout an Android tablet showed). The
-  /// loop drops a frame signal while the gate is not open anyway (app.rs),
-  /// and in Resuming the pump is awake again.
+  /// Whether the raster thread may wake the main loop: Open and Resuming.
+  /// Not in FramesOff, Closing or Closed: on Android ore's waker pushes an
+  /// SDL event, SDL holds its watch-list mutex while a watcher runs and
+  /// takes it on every push, and `wait_closed` runs inside the DID watcher,
+  /// so a raster wake then blocks on that mutex until the wait gives up (the
+  /// cold-start ack timeout an Android tablet showed). On iOS the wake
+  /// pushes no SDL event and cannot block there; the same hold applies, at
+  /// no cost. The loop drops a frame signal while the gate is not open
+  /// anyway (app.rs), and in Resuming the pump is awake again. The desktops
+  /// never close the gate.
   pub fn wakes_allowed(&self) -> bool {
     matches!(self.state(), GateState::Open | GateState::Resuming)
   }

@@ -570,9 +570,13 @@ moves core's peerDependencies and the scaffold's pins
   resolves reactively and frees when the creating scope is disposed),
   with `leftStick`, `rightStick`, `dpad`, `triggers` (right minus left),
   `shoulders`, `axis(name)`, `button(name)`, reactive over gamepads() so a
-  stick wakes a control's frame loop; `createPointerFeed()` for the one
-  device that is not global - a pointer event belongs to the element
-  under it, so the feed is per element: spread `feed.handlers` on the
+  stick wakes a control's frame loop (pad state is sampled once per frame,
+  at least once per display refresh while a pad is connected; a press
+  shorter than one sample is not lost where the pad's driver reports it:
+  one snapshot shows it pressed, the next released);
+  `createPointerFeed()` for the one device that is not global - a pointer
+  event belongs to the element under it, so the feed is per element:
+  spread `feed.handlers` on the
   leaf (`<Scene pointer>`, `<View3d pointer>`, `<SpriteLayer pointer>` and
   `<View2d pointer>` take a feed and spread it on their built-in leaf) and
   bind its gestures `drag` (one pointer), `pan` (two), `pinch`, `twist`,

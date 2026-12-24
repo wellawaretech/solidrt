@@ -8,7 +8,7 @@
 //! it never registers a touchscreen, and the first finger down marks one
 //! present instead (`window::note_touch`, at translation).
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::platform::Waker;
 use std::time::{Duration, Instant};
@@ -41,10 +41,10 @@ pub(crate) struct TouchSample {
 static QUEUE: Mutex<Vec<TouchSample>> = Mutex::new(Vec::new());
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
 
-/// The pump's waker, so a sample queued while it sleeps on the SDL event
-/// queue is noticed. Set once, by `Platform::init`.
+/// The pump's waker, so a sample queued while the pump waits is noticed.
+/// Set once, by `Platform::init`.
 pub(crate) fn set_waker(waker: Waker) {
-  *WAKER.lock().expect("touch waker lock poisoned") = Some(waker);
+  *WAKER.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
 }
 
 // Receives one finger sample from SolidRTSurface (Android UI thread): the
@@ -79,13 +79,13 @@ fn push(pointer_id: i32, action: i32, x: f32, y: f32, time_ns: i64) {
   // Finger ids start at 1, as SDL's did.
   let sample = TouchSample { kind, finger_id: (pointer_id + 1) as u64, x, y, at: instant_of(time_ns) };
   let first = {
-    let mut queue = QUEUE.lock().expect("touch queue lock poisoned");
+    let mut queue = QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
     queue.push(sample);
     queue.len() == 1
   };
   // One wake per batch: the pump drains the whole queue when it runs.
   if first {
-    if let Some(waker) = WAKER.lock().expect("touch waker lock poisoned").as_ref() {
+    if let Some(waker) = WAKER.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
       waker.wake();
     }
   }
@@ -93,7 +93,7 @@ fn push(pointer_id: i32, action: i32, x: f32, y: f32, time_ns: i64) {
 
 /// The samples queued since the last drain, oldest first.
 pub(crate) fn drain() -> Vec<TouchSample> {
-  std::mem::take(&mut *QUEUE.lock().expect("touch queue lock poisoned"))
+  std::mem::take(&mut *QUEUE.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 // A CLOCK_MONOTONIC reading as an Instant. Both clocks are read once, as a

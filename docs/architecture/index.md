@@ -75,12 +75,17 @@ This decision has an effect on these parts:
 All GL work occurs on one raster thread. No other thread uses the GL
 context.
 
-The main thread does not poll. It waits on the SDL event queue. It
+The main thread does not poll. It waits for an event. SDL does this wait
+on Android and on the desktop video drivers that can wait. On iOS and on
+the other video drivers, the runtime does the wait itself. The main thread
 continues when one of these occurs:
 
 - input,
 - a frame request,
-- a deadline that it set (an idle tick, a vsync fallback).
+- a deadline that it set (an idle tick, a vsync fallback),
+- the next display refresh, when a gamepad is connected.
+
+The runtime reads the gamepads one time in each wait.
 
 JavaScript, layout, and paint run on a different thread. That thread owns
 the engine.

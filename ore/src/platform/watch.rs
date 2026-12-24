@@ -88,6 +88,14 @@ impl Watch {
     events
   }
 
+  // One refresh period of the window's display at the rate last read
+  // (`DEFAULT_REFRESH_HZ` where the display reports none). The rate is
+  // positive (`Window::refresh_rate`); a period too long for a Duration is
+  // no bound.
+  pub(super) fn refresh_period(&self) -> Duration {
+    Duration::try_from_secs_f64(1.0 / f64::from(self.refresh_rate)).unwrap_or(Duration::MAX)
+  }
+
   // Re-query the display mode, emitting on change. The display-event arm
   // and the periodic safety net both funnel here.
   pub(super) fn check_refresh(&mut self, window: &Window) -> Option<PlatformEvent> {

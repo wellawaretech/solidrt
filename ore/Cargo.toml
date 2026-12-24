@@ -83,6 +83,18 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std"
 objc2 = "=0.6.5"
 # The expiration handler block; the version already in the graph.
 block2 = "=0.6.2"
+# The pump's block (src/platform/idle.rs): SDL's UIKit driver has no event
+# wait, so ore blocks the pump in the main run loop, woken by a version 0
+# run loop source. The CoreFoundation bindings of the objc2 family, the pin
+# of the macOS entry above; the run loop, its sources and the run interval
+# used.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["CFRunLoop", "CFDate"] }
+
+# The unit tests of the pump's run loop block (src/platform/idle.rs, built
+# for the macOS tests beside the parked block macOS uses): the iOS entry
+# above, as a dev-dependency so `cargo test -p ore` without `window` has it.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["CFRunLoop", "CFDate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
@@ -174,6 +186,21 @@ rustix = { version = "=1.1.6", features = ["termios", "process", "time"] }
 # runtime crate (zruntime); 5.19 is the line in wide use.
 [target.'cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android", target_os = "ios")))'.dependencies]
 zbus = { workspace = true }
+
+# The pump's block reached from other threads (tests/pump_wait.rs): its own
+# main, since SDL takes the process's main thread and the cases share one
+# process, one platform at a time.
+[[test]]
+name = "pump_wait"
+harness = false
+
+# The pads read once per wait (tests/pad_update.rs), on SDL's virtual
+# joystick and an offscreen window: its own main, as SDL's video starts on
+# the process's main thread.
+[[test]]
+name = "pad_update"
+harness = false
+required-features = ["window"]
 
 [build-dependencies]
 # Locates the target C compiler so the macOS build can link

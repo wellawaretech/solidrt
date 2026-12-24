@@ -36,11 +36,15 @@ impl BackgroundTask for UiKitTask {
     (id != invalid_task()).then_some(TaskId(id))
   }
 
-  // The hop is SDL_RunOnMainThread, an event push: from another thread it
-  // waits on SDL's watch-list mutex while the main thread is inside a
-  // lifecycle watcher (the DID watcher waits for the raster thread's pause
-  // there), bounded by that wait, which gives up after alloy's
-  // acknowledgment timeout. Harmless: the end only comes later.
+  // The hop is SDL_RunOnMainThread. From another thread it queues the call
+  // under SDL's callback lock, which the main thread holds only briefly
+  // (to take the list), and wakes the pump through ore (`Waker::pump_queued`);
+  // it pushes no event and waits for nothing. The call runs in the main
+  // thread's next pump, so while the main thread is inside a lifecycle
+  // watcher (the DID watcher waits for the raster thread's pause there) the
+  // end runs after that watcher returns, bounded by its wait, which gives
+  // up after alloy's acknowledgment timeout. Harmless: the end only comes
+  // later.
   fn end(&self, id: TaskId) {
     let id = id.0;
     crate::main_thread::run(move |on_main| match on_main {

@@ -6,15 +6,37 @@
 //! one and never opens a window; with the `window` feature, `open_window`
 //! opens the one window a run has (`crate::window`).
 //!
-//! The pump is a plain function: `wait` blocks on SDL's queue until an
-//! event, a wake (`Waker`, from any thread) or the timeout, and returns the
-//! drained events translated and timestamped (`crate::event`). A windowless
-//! host pumps with `wait_windowless`, which hands out only the window-free
+//! The pump is a plain function: `wait` blocks until an event, a wake
+//! (`Waker`, from any thread) or the timeout, and returns the drained
+//! events translated and timestamped (`crate::event`). A windowless host
+//! pumps with `wait_windowless`, which hands out only the window-free
 //! events (`translate_app`). The lifecycle transitions that must not wait
 //! for the queue come through `on_lifecycle`, synchronously on the pushing
-//! thread. The gamepads (window part) open on first use (`gamepads`) and
-//! are fed by the pump from then on.
+//! thread. The gamepads (window part) open on first use (`gamepads`); from
+//! then on `wait` reads them once per call and feeds them its events.
+//!
+//! Where the pump blocks. SDL's own wait blocks only through a video
+//! driver with a wait of its own (`DRIVERS_WITH_WAIT`) and a window alive,
+//! or on Android, where its pump blocks on a semaphore; everywhere else it
+//! pumps every millisecond. So ore blocks the pump itself there
+//! (`idle`): on iOS in the main run loop, on the other targets on a parked
+//! thread, with SDL pumped between blocks. In full:
+//!
+//! - Android: SDL's wait, for both pumps.
+//! - iOS: ore's run loop block, for both pumps.
+//! - Elsewhere: both pumps use SDL's wait while a window `open_window`
+//!   opened on a driver of `DRIVERS_WITH_WAIT` is alive, and ore's parked
+//!   block otherwise: a run without a window, or a window on any other
+//!   driver.
+//!
+//! Where ore blocks, nothing of ours is lost: a `Waker` wake, a call
+//! queued through the main-thread bridge (`crate::main_thread`) and an
+//! event SDL pushes from another thread (an event watch, for the
+//! platform's life) each end the block. See `idle` for the levels that
+//! make this exact, and the one case left to a short settle.
 
+#[cfg(not(target_os = "android"))]
+pub(crate) mod idle;
 #[cfg(feature = "window")]
 mod keymap;
 #[cfg(feature = "window")]
@@ -68,6 +90,13 @@ pub struct Platform {
   _events: sdl3::EventSubsystem,
   /// Wakes a blocked `wait` from any thread (see `Waker`).
   waker: Waker,
+  /// The pump's own block, where SDL has no real wait (see the module doc).
+  #[cfg(not(target_os = "android"))]
+  idle: idle::Idle,
+  /// The event watch's userdata: a leaked `Wake`, reclaimed in `drop` once
+  /// the watch is removed.
+  #[cfg(not(target_os = "android"))]
+  pump_watch: *mut idle::Wake,
   /// SDL's tick base, which its event timestamps count from.
   epoch: Instant,
   /// SDL itself, held for the platform's life; the window part opens the
@@ -76,30 +105,71 @@ pub struct Platform {
   sdl: sdl3::Sdl,
 }
 
-/// Payload-less user event a `Waker` pushes onto the SDL queue, so a
-/// blocked `wait` returns immediately instead of at its timeout. It carries
-/// nothing and translates to nothing: what it announces (a presented frame,
-/// a touch sample) travels over the waker's caller's own channel, which the
-/// woken loop drains.
-struct Wake;
+/// Payload-less user event a `Waker` pushes onto the SDL queue while SDL's
+/// wait blocks the pump, so it returns immediately instead of at its
+/// timeout. It carries nothing and translates to nothing: what it announces
+/// (a presented frame, a touch sample) travels over the waker's caller's
+/// own channel, which the woken loop drains.
+struct WakeEvent;
 
-/// Whether `Wake` is registered with SDL in this process (see
+/// Whether `WakeEvent` is registered with SDL in this process (see
 /// `Platform::init`).
 static WAKE_REGISTERED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 
-/// Wakes the pump: pushes a payload-less event onto SDL's queue, so a
-/// `wait` blocked on it returns at once instead of at its timeout. Any
-/// thread. The waker carries nothing; whatever the wake is for (a
-/// presented frame, a vsync, a touch sample) travels over the caller's own
-/// channel, which the woken loop drains: send first, then wake.
+/// The video drivers of the pinned SDL (3.4.22) that set both
+/// `WaitEventTimeout` and `SendWakeupEvent`, read from its driver tables:
+/// with one of these and a window alive, SDL's wait blocks. Any other
+/// driver (offscreen, dummy, kmsdrm, an unknown one) polls every
+/// millisecond, so `wait` uses ore's block there. Re-read at every SDL
+/// bump (`.github/TOOLCHAIN.md`, beside the SDL pin).
+#[cfg(all(feature = "window", not(target_os = "android")))]
+const DRIVERS_WITH_WAIT: &[&str] = &["cocoa", "wayland", "x11", "windows"];
+
+/// Wakes the pump from any thread, so a blocked `wait` returns at once
+/// instead of at its timeout. The waker carries nothing; whatever the wake
+/// is for (a presented frame, a vsync, a touch sample) travels over the
+/// caller's own channel, which the woken loop drains: send first, then
+/// wake. On Android it pushes a payload-less event onto SDL's queue; on
+/// the other targets it raises the `wake` level of ore's block (`idle`),
+/// and pushes the event too while SDL's wait blocks the pump.
 #[derive(Clone)]
-pub struct Waker(Arc<sdl3::event::EventSender>);
+pub struct Waker {
+  sender: Arc<sdl3::event::EventSender>,
+  /// The handle on ore's block, which also holds whether SDL's wait
+  /// blocks the pump (set while a window `open_window` opened on a driver
+  /// with a wait lives, `idle::SdlWaitGuard`).
+  #[cfg(not(target_os = "android"))]
+  idle: idle::Wake,
+}
 
 impl Waker {
   /// Wake the pump. A failed push (the event subsystem is gone) is
   /// ignored: nothing is waiting any more.
   pub fn wake(&self) {
-    self.0.push_custom_event(Wake).ok();
+    #[cfg(not(target_os = "android"))]
+    {
+      // The level first, the flag second; `open_window` sets the flag
+      // first and reads the level second, all sequentially consistent, so
+      // at least one side sees the other: a wake raised while the pump
+      // moves to SDL's wait is not lost.
+      self.idle.wake();
+      if !self.idle.sdl_waits() {
+        return;
+      }
+    }
+    self.sender.push_custom_event(WakeEvent).ok();
+  }
+
+  /// A call was queued for the main thread (`crate::main_thread`): pump
+  /// SDL at once where ore blocks, so the call runs and the wait goes on.
+  /// Nothing where SDL waits, which wakes itself for a queued call.
+  // Unused in the unit tests, whose bridge runs every call at once.
+  #[cfg_attr(test, allow(dead_code))]
+  pub(crate) fn pump_queued(&self) {
+    #[cfg(not(target_os = "android"))]
+    if !self.idle.sdl_waits() {
+      self.idle.pump();
+    }
   }
 }
 
@@ -122,6 +192,12 @@ impl Platform {
     // Image cursors follow the display scale where SDL does that itself
     // (Windows; macOS and Wayland always do). Must precede any cursor creation.
     sdl3::hint::set("SDL_MOUSE_DPI_SCALE_CURSORS", "1");
+    // ore reads the pads itself, once per `wait` (`Gamepads::update`), and
+    // caps that wait at one refresh period while a pad is open. With SDL's
+    // own update off, SDL neither reads the pads in its pump nor caps every
+    // wait at 1 ms while a pad is open (its own block included), which
+    // would turn the pump about 1000 times a second at rest.
+    sdl3::hint::set("SDL_AUTO_UPDATE_JOYSTICKS", "0");
     if config.headless {
       // For the headless fallback to a hidden window (window::open), force
       // 1:1 pixel mapping so the hidden window is exactly the requested
@@ -137,6 +213,9 @@ impl Platform {
     }
 
     let sdl = sdl3::init().map_err(|e| format!("SDL init: {e}"))?;
+    // The pump's own block, bound to this thread (see the module doc).
+    #[cfg(not(target_os = "android"))]
+    let idle = idle::Idle::new().map_err(|e| format!("pump block: {e}"))?;
     // A new platform starts with no transition delivered (the dedupe).
     LAST_TRANSITION.store(0, Ordering::Release);
     // On Android, publish the JavaVM and the application context in
@@ -156,11 +235,15 @@ impl Platform {
     {
       let mut registered = WAKE_REGISTERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
       if !*registered {
-        events.register_custom_event::<Wake>().map_err(|e| format!("SDL wake event: {e}"))?;
+        events.register_custom_event::<WakeEvent>().map_err(|e| format!("SDL wake event: {e}"))?;
         *registered = true;
       }
     }
-    let waker = Waker(Arc::new(events.event_sender()));
+    let waker = Waker {
+      sender: Arc::new(events.event_sender()),
+      #[cfg(not(target_os = "android"))]
+      idle: idle.wake_handle(),
+    };
     // Android's finger samples arrive beside SDL's queue (see touch.rs); a
     // sample queued while the pump sleeps wakes it.
     #[cfg(target_os = "android")]
@@ -178,8 +261,27 @@ impl Platform {
     // A permission's change made while the pump sleeps wakes it too (see
     // permission.rs).
     crate::permission::install_waker(waker.clone());
+    // A call queued through the main-thread bridge from another thread
+    // pumps SDL at once (see main_thread.rs).
+    crate::main_thread::set_waker(waker.clone());
     let event_pump = sdl.event_pump().map_err(|e| format!("SDL event pump: {e}"))?;
     let epoch = crate::time::ticks_epoch();
+    // Every event SDL pushes tells ore's block (`Wake::event_pushed`): an
+    // event pushed from another thread ends the block where SDL does not
+    // wait. Removed in `drop`.
+    #[cfg(not(target_os = "android"))]
+    let pump_watch = Box::into_raw(Box::new(idle.wake_handle()));
+    // SAFETY: `pump_watch` is a leaked Box that stays alive while the watch
+    // is installed (it is reclaimed in `drop`, after the watch is removed),
+    // and `pump_watch_callback` reads it as exactly that type.
+    #[cfg(not(target_os = "android"))]
+    if !unsafe { sdl3::sys::events::SDL_AddEventWatch(Some(pump_watch_callback), pump_watch.cast::<c_void>()) } {
+      let error = crate::sdl_error();
+      // SAFETY: SDL refused the watch, so nothing else holds the pointer;
+      // reclaimed once, as the Box it was made from.
+      drop(unsafe { Box::from_raw(pump_watch) });
+      return Err(format!("SDL event watch: {error}"));
+    }
 
     Ok(Platform {
       #[cfg(feature = "window")]
@@ -191,6 +293,10 @@ impl Platform {
       event_pump,
       _events: events,
       waker,
+      #[cfg(not(target_os = "android"))]
+      idle,
+      #[cfg(not(target_os = "android"))]
+      pump_watch,
       epoch,
       sdl,
     })
@@ -235,7 +341,7 @@ impl Platform {
   /// The gamepads: SDL's gamepad and joystick subsystems open on the first
   /// call (pads already plugged in surface through the Added events SDL
   /// emits on subsystem init, so call this before the first `wait` that
-  /// should see them), and the pump feeds the table from then on. None
+  /// should see them), and `wait` reads and feeds the table from then on. None
   /// where SDL has no gamepad support on this platform (warned once, not
   /// retried). Gamepads start with the window part: on Android their init
   /// reads the controller database through the APK assets and aborts
@@ -247,22 +353,48 @@ impl Platform {
   }
 
   /// Open the run's window (see `crate::window::Display` for the kinds and
-  /// the headless chain). Main thread only.
+  /// the headless chain). Main thread only. Off Android, the window's video
+  /// driver decides the block both waits use while the window lives (see
+  /// the module doc), logged with the driver's name.
   #[cfg(feature = "window")]
   pub fn open_window(&self, config: crate::window::WindowConfig<'_>) -> Result<crate::window::Window, String> {
-    crate::window::open(&self.sdl, config)
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
+    let mut window = crate::window::open(&self.sdl, config)?;
+    #[cfg(not(target_os = "android"))]
+    {
+      let driver = window.video_driver();
+      if DRIVERS_WITH_WAIT.contains(&driver.as_str()) {
+        // The flag first (the guard, which the window holds and which
+        // clears the flag when the window goes), the level second;
+        // `Waker::wake` sets the level first and reads the flag second, all
+        // sequentially consistent, so at least one side sees the other: a
+        // wake raised just before the move to SDL's wait gets its SDL event
+        // here, if not from the waker.
+        window.hold_sdl_wait(idle::SdlWaitGuard::new(self.waker.idle.clone()));
+        if self.waker.idle.woken() {
+          self.waker.sender.push_custom_event(WakeEvent).ok();
+        }
+        log::info!("[ore] pump block: SDL's wait (video driver {driver})");
+      } else {
+        log::info!("[ore] pump block: ore's own (video driver {driver} has no wait in SDL)");
+      }
+    }
+    Ok(window)
   }
 
-  /// The pump without a window: wait on SDL's queue until an event, a wake
-  /// or `timeout` (zero: no wait, only the drain), then drain it. Only the
+  /// The pump without a window: wait until an event, a wake or `timeout`
+  /// (zero: no wait, only the drain), then drain SDL's queue. Only the
   /// window-free events come out (`translate_app`: quit, the app's
   /// background and foreground transitions, a dropped link), at SDL's event
   /// time, then the queued availability and permission changes, stamped
   /// now; input, window and display events need a window and are dropped
   /// here. Main thread only. Runs queued main-thread callbacks as `wait`
-  /// does (SDL runs them inside the wait).
+  /// does (SDL runs them inside its pump). Blocks as `wait` does: in SDL's
+  /// wait on Android and where a window is open on a driver that has one,
+  /// in ore's block elsewhere, which is every run without a window off
+  /// Android (see the module doc).
   pub fn wait_windowless(&mut self, timeout: std::time::Duration) -> Vec<(crate::event::PlatformEvent, Instant)> {
-    let first_event = if timeout.is_zero() { None } else { self.event_pump.wait_event_timeout_ms(wait_ms(timeout)) };
+    let first_event = self.block(timeout);
     let mut events = Vec::new();
     for sdl_event in first_event.into_iter().chain(self.event_pump.poll_iter()) {
       if let Some(e) = translate_app::translate(&sdl_event) {
@@ -273,9 +405,14 @@ impl Platform {
     events
   }
 
-  /// The pump: wait on SDL's queue until an event, a wake or `timeout`
-  /// (zero: no wait, only the drain), then drain it, each event translated
-  /// and with the instant it happened. Main thread only. In order:
+  /// The pump: wait until an event, a wake or `timeout` (zero: no wait,
+  /// only the drain), then drain SDL's queue, each event translated and
+  /// with the instant it happened. Main thread only. The block is SDL's
+  /// wait or ore's, by the window's video driver (see the module doc).
+  /// Once the gamepads are open, the call reads them once, after the block
+  /// and before the drain (`Gamepads::update`), and while a pad SDL opened
+  /// is connected it lasts at most one refresh period of the window's
+  /// display, whatever `timeout` asks. In order:
   ///
   /// 1. SDL's events as drained. A display mode change also re-queries the
   ///    refresh rate (a DisplayRefreshRate on change, stamped now); the
@@ -300,7 +437,18 @@ impl Platform {
   ) -> Vec<(crate::event::PlatformEvent, Instant)> {
     let watch = self.watch.get_or_insert_with(|| watch::Watch::new(window));
     self.freeze.follow(window.pointer_locked());
-    let first_event = if timeout.is_zero() { None } else { self.event_pump.wait_event_timeout_ms(wait_ms(timeout)) };
+    // The pads are read once per call, so while one is open a call lasts
+    // at most one refresh period of the window's display, on either block.
+    let gamepads = self.gamepads.as_ref().and_then(Option::as_ref);
+    let timeout =
+      if gamepads.is_some_and(Gamepads::physical_open) { timeout.min(watch.refresh_period()) } else { timeout };
+    let first_event = self.block(timeout);
+    // After the block and before the drain, so the events the read pushes
+    // come out of this call, a zero timeout's included.
+    if let Some(Some(g)) = &self.gamepads {
+      g.update();
+    }
+    let watch = self.watch.as_mut().expect("the watch is made above");
 
     let mut events = Vec::new();
     for sdl_event in first_event.into_iter().chain(self.event_pump.poll_iter()) {
@@ -334,6 +482,66 @@ impl Platform {
     events.extend(watch.poll(window).into_iter().map(|e| (e, now)));
     events
   }
+
+  // Block until an event, a wake or `timeout`, in SDL's wait or in ore's
+  // (see the module doc): SDL's on Android, and while a window
+  // `open_window` opened on a driver with a wait lives (the flag its
+  // guard holds); ore's everywhere else. One rule for both waits,
+  // so the wakers, which follow the same flag, always match the block in
+  // use. SDL's wait hands back the first event; ore's leaves every event
+  // in the queue for the caller's drain. A zero timeout does not block: SDL's wait is skipped,
+  // ore's runs one turn (one pump), so its `wake` level is cleared in one
+  // place.
+  fn block(&mut self, timeout: std::time::Duration) -> Option<sdl3::event::Event> {
+    #[cfg(not(target_os = "android"))]
+    if !self.waker.idle.sdl_waits() {
+      let event_pump = &mut self.event_pump;
+      self.idle.wait(timeout, || {
+        // SDL_PumpEvents: the pump without the poll sentinel the polling
+        // calls push.
+        event_pump.pump_events();
+        // SAFETY: a query of SDL's queue under its lock, with no pointers.
+        unsafe {
+          sdl3::sys::events::SDL_HasEvents(sdl3::sys::events::SDL_EVENT_FIRST.0, sdl3::sys::events::SDL_EVENT_LAST.0)
+        }
+      });
+      return None;
+    }
+    if timeout.is_zero() {
+      None
+    } else {
+      self.event_pump.wait_event_timeout_ms(wait_ms(timeout))
+    }
+  }
+}
+
+#[cfg(not(target_os = "android"))]
+impl Drop for Platform {
+  fn drop(&mut self) {
+    // SAFETY: the watch was added in `init` with this callback and this
+    // userdata. SDL_RemoveEventWatch takes the watch list's lock, which a
+    // dispatch holds while it calls the watchers, so no call of the watch
+    // runs once it returns, and the Box is ours again; reclaimed once.
+    unsafe {
+      sdl3::sys::events::SDL_RemoveEventWatch(Some(pump_watch_callback), self.pump_watch.cast::<c_void>());
+      drop(Box::from_raw(self.pump_watch));
+    }
+  }
+}
+
+// The pump's event watch (see `Platform::init`): runs on whatever thread
+// pushes an event, for every event pushed but the poll sentinel, and only
+// tells ore's block (`Wake::event_pushed`, which takes no SDL lock and
+// never blocks, so it is safe inside another watcher's wait). Never
+// unwinds into SDL: nothing in it panics.
+#[cfg(not(target_os = "android"))]
+unsafe extern "C" fn pump_watch_callback(userdata: *mut c_void, _event: *mut sdl3::sys::events::SDL_Event) -> bool {
+  // SAFETY: `userdata` is the Box leaked in `init`, freed only in `drop`
+  // after the watch is removed, and only read here (`Wake` is Sync).
+  let wake = unsafe { &*userdata.cast::<idle::Wake>() };
+  wake.event_pushed();
+  // An event watch's answer is ignored by SDL; the event is kept.
+  true
 }
 
 // SDL waits in whole milliseconds; round up so a sub-millisecond remainder
