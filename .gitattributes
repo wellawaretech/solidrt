@@ -1,0 +1,4 @@
+# Every text file is checked out with LF, on every platform: the tools,
+# the tests and the fixtures all write LF, so a Windows checkout that
+# converts to CRLF breaks every literal comparison.
+* text=auto eol=lf

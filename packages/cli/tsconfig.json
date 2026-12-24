@@ -5,8 +5,10 @@
   // not part of this program: src/server/ (the flux dev server) and
   // src/stage/ (the flux asset stage) with their own flux-targeted
   // tsconfigs, and src/init/scaffold/ ships to scaffolded apps with its
-  // own. src/types/ (type-only contracts between the two runtimes) is in
-  // both.
+  // own. src/lib/stop-tree.ts is flux-targeted too (it imports flux:process
+  // and flux:subprocess); the server and stage tsconfigs reach it through
+  // their imports. src/types/ (type-only contracts between the two runtimes)
+  // is in both.
   "compilerOptions": {
     "lib": ["ESNext"],
     "target": "ESNext",
@@ -24,5 +26,5 @@
     "types": ["bun"]
   },
   "include": ["src"],
-  "exclude": ["src/server", "src/stage", "src/init/scaffold"]
+  "exclude": ["src/server", "src/stage", "src/init/scaffold", "src/lib/stop-tree.ts"]
 }

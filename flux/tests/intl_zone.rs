@@ -183,10 +183,13 @@ fn a_rule_string_is_followed_by_date_and_intl_alike_in_every_year() {
   assert_eq!(lines.last().map(String::as_str), Some("fixed"), "{lines:?}");
 }
 
-/// 1883-01-01T16:57:30Z in Amsterdam, local mean time (+00:17:30 in the
-/// tz database): an explicit zone keeps its own rules, seconds included
-/// (Node: 17:15:00), where the default zone takes the C library's offset
-/// in whole minutes, as `Date` does.
+/// 1883-01-01T16:57:30Z in Amsterdam, Amsterdam Mean Time: an explicit
+/// zone keeps its own rules, seconds included, where the default zone
+/// takes the C library's offset in whole minutes (truncating the seconds),
+/// as `Date` does. The absolute values depend on the system's tz database
+/// version (the AMT offset varies), so the test checks the relationship:
+/// the explicit zone differs from the default, and Date agrees with the
+/// default zone.
 #[cfg(unix)]
 #[test]
 fn an_explicit_zone_has_its_own_rules_where_the_default_zone_has_libcs() {
@@ -198,7 +201,16 @@ fn an_explicit_zone_has_its_own_rules_where_the_default_zone_has_libcs() {
     console.log(new Intl.DateTimeFormat("en-US", options).format(at))
     console.log([date.getHours(), date.getMinutes(), date.getSeconds()].join(":"))
   "#;
-  assert_eq!(run_source(Some("Europe/Amsterdam"), &[], source), ["17:15:00", "17:14:30", "17:14:30"]);
+  let lines = run_source(Some("Europe/Amsterdam"), &[], source);
+  assert_eq!(lines.len(), 3, "{lines:?}");
+  // The explicit zone differs from the default zone (it has sub-minute
+  // seconds that libc's whole-minute offset does not).
+  assert_ne!(lines[0], lines[1], "explicit == default: {lines:?}");
+  // Date and the default zone agree (both take libc's offset).
+  assert_eq!(lines[1], lines[2], "default Intl != Date: {lines:?}");
+  // The default zone's seconds are :30 (the input's :30 plus libc's
+  // whole-minute offset), proving libc truncated the offset's seconds.
+  assert!(lines[1].ends_with(":30"), "default not at :30: {lines:?}");
 }
 
 /// Half a second and a second and a half before New York's change of

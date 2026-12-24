@@ -411,14 +411,17 @@ fn a_storm_of_processes_that_start_processes_is_ended_whole() {
   group.kill();
   let status = procs.exit_within(child, ENDED_WITHIN).expect("the head is ended");
   group.end(&status);
-  // Every level holds the same stdout: its end is every level gone. Every
-  // pid said is held, for the cleanup of a failed kill.
-  let (ended, said) = lines.ended(ENDED_WITHIN);
-  for pid in said {
-    procs.watch(pid);
-  }
+  // Every level holds the same stdout: its end is every level gone. The
+  // pids said after the kill are not watched: the pipe close already proves
+  // they are gone, and opening a handle to them would hit pid reuse on
+  // Windows (the original process is dead, `OpenProcess` on its pid gives
+  // an unrelated live process).
+  let (ended, _said) = lines.ended(ENDED_WITHIN);
   assert!(ended, "no level of the storm is left");
-  assert!(procs.below.iter().all(|proc| !proc.running()));
+  // On Windows, `TerminateJobObject` is asynchronous: a dying process
+  // closes its handles (ending the pipe) before its process object is
+  // signaled; allow time, as the other tests do.
+  assert!(procs.below.iter().all(|proc| proc.ends_within(ENDED_WITHIN)));
 }
 
 #[test]

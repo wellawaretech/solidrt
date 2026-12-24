@@ -491,10 +491,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test -p ore --lib timezone
 
+      # fluxc for the pack in the asset flow test (asset-flows.test.ts).
       - name: Build flux
         id: flux-binary
         if: ${{ !cancelled() }}
-        run: make -C flux flux PROFILE=ci
+        run: make -C flux flux fluxc PROFILE=ci
 
       - name: Test JS
         if: ${{ !cancelled() && steps.flux-binary.outcome == 'success' }}
@@ -539,7 +540,8 @@ jobs:
       # read from the tree, not kept here: a hand-kept list misses the next
       # package. A package with TypeScript sources but no tsconfig.json fails
       # the step for the same reason (the binary packages have neither); the
-      # one nested program, the cli's flux dev server, is named explicitly.
+      # two nested programs, the cli's flux dev server and its asset stage,
+      # are named explicitly.
       - name: Typecheck packages
         run: |
           status=0
@@ -550,7 +552,7 @@ jobs:
               status=1
             fi
           done
-          for config in packages/*/tsconfig.json apps/*/tsconfig.json packages/cli/src/server/tsconfig.json; do
+          for config in packages/*/tsconfig.json apps/*/tsconfig.json packages/cli/src/server/tsconfig.json packages/cli/src/stage/tsconfig.json; do
             echo "== $config"
             node_modules/.bin/tsc -p "$config" --noEmit --pretty false || status=1
           done
