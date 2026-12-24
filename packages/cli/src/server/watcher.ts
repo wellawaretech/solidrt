@@ -148,7 +148,7 @@ async function rebuild() {
   let root = state.config.projectDir ?? state.config.sourceDir
   let norm = (s: string) => s.replace(/\\/g, "/")
   let normRoot = norm(root)
-  let names = [...changed].map((p) => (norm(p).startsWith(normRoot) ? p.slice(root.length + 1) : p))
+  let names = [...changed].map((p) => { let n = norm(p); return n.startsWith(normRoot) ? n.slice(normRoot.length + 1) : n })
   changed.clear()
   console.log(`[cli] Change detected: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` (+${names.length - 3})` : ""}`)
   try {
