@@ -14,6 +14,7 @@ mod paint_policy;
 mod policy;
 #[cfg(feature = "go")]
 mod proxy;
+mod quit_deadline;
 #[cfg(feature = "go")]
 mod render_writer;
 mod storage;

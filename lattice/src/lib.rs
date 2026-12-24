@@ -42,6 +42,9 @@ mod storage;
 mod test_host;
 mod wake;
 mod windowless_host;
+// The Android host entry: the one platform gate of the crate's modules.
+#[cfg(target_os = "android")]
+pub mod android;
 #[cfg(feature = "go")]
 use render_host::RenderRun;
 #[cfg(feature = "test")]
@@ -55,8 +58,6 @@ use fonts::merge_fonts;
 pub use fonts::Fonts;
 // What a custom runtime writes its modules against (`flux::gui::frame`,
 // `flux::rquickjs`, `flux::alloy`), through the one dependency it names.
-#[cfg(target_os = "android")]
-pub use entry::{android_main, android_windowless};
 pub use flux;
 
 #[cfg_attr(not(feature = "go"), allow(dead_code))]
@@ -172,15 +173,26 @@ impl ExitPolicy {
 // How long the runner waits for the app's lifecycle hooks (see run_hook)
 // before letting the platform proceed without them.
 //
-// Quit: bounded by the platform's close budget. On Android,
-// SDLActivity.onDestroy joins the SDL thread for 1000 ms and then continues
-// regardless, so the hook plus the process end must fit inside that. Desktop
-// has no hard budget; the bound is what a closing window may keep the
-// process alive for.
-#[cfg(target_os = "android")]
-const QUIT_HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_millis(700);
-#[cfg(not(target_os = "android"))]
-const QUIT_HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+// Quit: bounded by the platform's close budget where it has one
+// (`ore::lifecycle::QUIT_BUDGET`: Android's activity teardown goes on
+// without the SDL thread after it), so the hook plus the process end must
+// fit inside that.
+//
+// What the process end takes out of the platform's budget.
+const QUIT_END_MARGIN: std::time::Duration = std::time::Duration::from_millis(300);
+// The deadline where the platform sets no budget (desktop): what a closing
+// window may keep the process alive for.
+const QUIT_HOOK_UNBOUNDED_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The quit hook's deadline: the platform's budget less the process end, or
+/// our own bound where the platform has none.
+const fn quit_hook_deadline(budget: Option<std::time::Duration>) -> std::time::Duration {
+  match budget {
+    Some(budget) => budget.saturating_sub(QUIT_END_MARGIN),
+    None => QUIT_HOOK_UNBOUNDED_DEADLINE,
+  }
+}
+const QUIT_HOOK_DEADLINE: std::time::Duration = quit_hook_deadline(ore::lifecycle::QUIT_BUDGET);
 // Suspend: bounded by what the suspend hold buys (see ore::lifecycle::SuspendHold).
 // iOS grants a background task about 30 s; Android keeps a backgrounded
 // process running anyway. A finishing Android activity gets onDestroy's
@@ -272,204 +284,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-
-// Receives the soft-keyboard (IME) inset height in pixels from
-// SolidRTActivity.nativeKeyboardInset (Android UI thread) and stores it in
-// ore for the pump to pick up. The export lives in the cdylib so the symbol
-// lands in libmain.so; the env/class pointers are unused.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeKeyboardInset(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  px: core::ffi::c_int,
-) {
-  ore::window::set_keyboard_inset_px(px as i32);
-}
-
-// Receives hardware-keyboard presence from SolidRTActivity (initial device
-// scan plus input-device hotplug). SDL's Android backend never registers
-// keyboards, so this is the only source of the fact there.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeHardwareKeyboard(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  present: u8,
-) {
-  ore::window::set_hardware_keyboard(present != 0);
-}
-
-// Receives the display density from SolidRTActivity on a configuration
-// change (the user's display-size setting): SDL reads the density once, at
-// start, so ore takes a new one from here (ore's window/reported_scale.rs).
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeDisplayDensity(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  density_dpi: core::ffi::c_int,
-) {
-  ore::window::set_density_dpi(density_dpi as i32);
-}
-
-// Receives "the system destroyed the video plane's surface" from
-// SolidRTActivity (the activity went to the background while a plane
-// existed); the plane's owner reads it and ends playback.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeVideoPlaneLost(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-) {
-  ore::video_plane::set_lost();
-}
-
-// Receives a file dialog's answer from SolidRTActivity (the activity's
-// result, on the Android UI thread): the picked document URIs with their
-// display names, both empty on a cancel. The arrays are forwarded opaque;
-// ore reads them with its JNI binding.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeDialogResult(
-  env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  id: i64,
-  uris: *mut core::ffi::c_void,
-  names: *mut core::ffi::c_void,
-) {
-  ore::dialog::android_result_raw(env, id, uris, names);
-}
-
-// Receives a share sheet's outcome from SolidRTActivity (on the Android UI
-// thread): whether share `id` went out (a target picked, or one of the
-// sheet's own actions) or the sheet closed without one.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeShareResult(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  id: i64,
-  shared: u8,
-) {
-  ore::share::android_result(id, shared != 0);
-}
-
-// Receives one Choreographer frame time from the video plane view (every
-// display frame while a plane is attached): the vsync phase the decoder
-// worker snaps its release times to.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeVideoPlaneVsync(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  frame_time_ns: i64,
-) {
-  ore::video_plane::set_vsync_ns(frame_time_ns);
-}
-
-// Receives one finger sample from SolidRTSurface (Android UI thread): the
-// touch path that carries each sample's own time, which SDL's does not
-// (see ore's touch.rs).
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTSurface_nativeTouch(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  pointer_id: core::ffi::c_int,
-  action: core::ffi::c_int,
-  x: f32,
-  y: f32,
-  time_ns: i64,
-) {
-  ore::touch::push(pointer_id as i32, action as i32, x, y, time_ns);
-}
-
-// Receives a held redraw from SolidRTSurface (Android UI thread): the
-// platform shows the window only once the surface has a frame built after
-// this ask; ore answers with the generation (see ore's redraw.rs).
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTSurface_nativeRedrawNeeded(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  generation: core::ffi::c_int,
-) {
-  ore::redraw::request(generation as i32);
-}
-
-// What nativeDeliver answers (SolidRTWindowless, the DELIVERED_* constants
-// there): a GUI host took the wake; the trigger needed no run; no host took
-// it, and the receiver runs the windowless host.
-#[cfg(target_os = "android")]
-const DELIVERED_GUI: i32 = 0;
-#[cfg(target_os = "android")]
-const DELIVERED_HANDLED: i32 = 1;
-#[cfg(target_os = "android")]
-const DELIVERED_NONE: i32 = 2;
-
-// The windowless entry (SolidRTWindowless.deliver, from the receiver): the
-// application context and SolidRTContext.class published for ore (a
-// receiver may come first in its process), the schedule of wakes opened and
-// told what the trigger means (a scheduled fire recorded and its repeat
-// re-armed, the scheduled wakes re-armed at a boot), all before the run is decided,
-// so a refused broadcast loses no fire. Then the wake goes to the GUI host
-// when one holds the process (the background entry runs under the live
-// platform and the GUI's engine is notified): DELIVERED_GUI. A trigger
-// that leaves no windowless run to start (a boot with no fire waiting, a
-// tap the schedule's sink delivered already): DELIVERED_HANDLED.
-// No GUI host: DELIVERED_NONE, the fires wait in ore, and the receiver
-// starts the windowless host (nativeRun, the android_entry! macro's).
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeDeliver(
-  env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-  context: *mut core::ffi::c_void,
-  helpers: *mut core::ffi::c_void,
-  reason: *mut core::ffi::c_void,
-  keys: *mut core::ffi::c_void,
-  values: *mut core::ffi::c_void,
-) -> i32 {
-  ore::android::publish_raw(env, context, helpers);
-  storage::open_schedule();
-  let reason = ore::android::java_string_raw(env, reason);
-  let data = ore::android::java_string_pairs_raw(env, keys, values);
-  let delivery = match wake::wake_from_trigger(reason, data) {
-    None => wake::Delivery::Handled,
-    Some(wake) => wake::deliver(wake),
-  };
-  match delivery {
-    wake::Delivery::Handled => DELIVERED_HANDLED,
-    wake::Delivery::NoHost => DELIVERED_NONE,
-    _ => DELIVERED_GUI,
-  }
-}
-
-// The activity's yield (SolidRTWindowless.yieldToActivity, before SDL's own
-// setup in onCreate): stop the windowless run, if one is going.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeStop(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-) {
-  wake::request_windowless_stop();
-}
-
-// The activity that yielded went away without the GUI host taking the
-// platform (SolidRTWindowless.releaseFromActivity, from onDestroy, or from
-// onCreate when SDL does not run main): the windowless runs may run again.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeStopEnded(
-  _env: *mut core::ffi::c_void,
-  _class: *mut core::ffi::c_void,
-) {
-  wake::release_windowless_stop();
-}
-
-// --- End Android entry point ------------------------------
 
 pub const VERSION: &str = match option_env!("SOLIDRT_VERSION") {
   Some(v) => v,
@@ -965,8 +779,9 @@ fn ui_thread(
   // A packed desktop app answers links for the second instance the OS starts
   // with one (ore::link's hand-off): each arrives as an OS-routed link does,
   // and the window is raised. Not the dev client, which is no scheme
-  // handler, and not Android, where the activity is singleInstance.
-  #[cfg(all(not(feature = "go"), not(target_os = "android")))]
+  // handler. ore's listener does nothing where no second instance exists
+  // (Android).
+  #[cfg(not(feature = "go"))]
   if let (Some(app_id), Some(store)) = (&storage_spec.app_id, storage::get()) {
     let events = ev_tx.clone();
     let commands = alloy_cmd_tx.clone();

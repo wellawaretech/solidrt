@@ -11,6 +11,7 @@ mod density;
 #[cfg(feature = "window")]
 mod dialog;
 mod file_id;
+mod file_private;
 mod file_replace;
 mod folders;
 #[cfg(feature = "window")]

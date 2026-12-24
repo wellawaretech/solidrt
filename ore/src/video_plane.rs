@@ -39,10 +39,16 @@ pub fn supported() -> bool {
   cfg!(target_os = "android")
 }
 
-/// Report that the platform destroyed the video plane's surface. Called
-/// from the activity (Android JNI); thread-safe.
+// Receives "the system destroyed the video plane's surface" from
+// SolidRTActivity (the activity went to the background while a plane
+// existed); the plane's owner reads it (`lost`) and ends playback. Any
+// thread. The env/class pointers are unused.
 #[cfg(target_os = "android")]
-pub fn set_lost() {
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeVideoPlaneLost(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+) {
   PLANE_LOST.store(true, Ordering::Relaxed);
 }
 
@@ -77,11 +83,18 @@ pub fn active() -> bool {
   }
 }
 
-/// Report one display vsync time (a Choreographer frame time, CLOCK_MONOTONIC
-/// ns). Called from the plane view (Android JNI, UI thread); thread-safe.
+// Receives one Choreographer frame time (CLOCK_MONOTONIC ns) from the video
+// plane view, on the UI thread, every display frame while a plane is
+// attached: the vsync phase a decoder's worker snaps its release times to
+// (`vsync_ns`). The env/class pointers are unused.
 #[cfg(target_os = "android")]
-pub fn set_vsync_ns(ns: i64) {
-  PLANE_VSYNC_NS.store(ns, Ordering::Relaxed);
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeVideoPlaneVsync(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  frame_time_ns: i64,
+) {
+  PLANE_VSYNC_NS.store(frame_time_ns, Ordering::Relaxed);
 }
 
 /// The most recent vsync time reported for the plane, on the decoder's

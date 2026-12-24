@@ -200,19 +200,8 @@ pub(crate) fn wake_from_trigger(reason: String, data: Vec<(String, String)>) -> 
   }
 }
 
-/// The wake of a windowless run whose trigger `nativeDeliver` already told
-/// ore (`wake_from_trigger`): the same, except a tap, which was pushed
-/// there and is only drained here (a second push would be a second tap).
-#[cfg(all(target_os = "android", not(feature = "go")))]
-pub(crate) fn wake_for_run(reason: String, data: Vec<(String, String)>) -> Option<Wake> {
-  match classify(&reason, &data) {
-    Trigger::Notify { .. } => scheduled_waiting(),
-    _ => wake_from_trigger(reason, data),
-  }
-}
-
 // The waiting fires as a scheduled wake; None with none.
-fn scheduled_waiting() -> Option<Wake> {
+pub(crate) fn scheduled_waiting() -> Option<Wake> {
   let fires = ore::wake::take_pending();
   (!fires.is_empty()).then(|| Wake::scheduled(fires))
 }

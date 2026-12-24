@@ -65,8 +65,7 @@ pub fn init_context() -> bool {
 /// `SolidRTContext.class`, as the raw JNI pointers an embedder's `Java_*`
 /// export received (the env, a `Context`, a `Class`). Promotes both to
 /// global references kept for the process. Once: a second call answers
-/// what the first publish (of either path) did. Mirrors
-/// `dialog::android_result_raw`.
+/// what the first publish (of either path) did.
 pub fn publish_raw(env: *mut c_void, context: *mut c_void, helpers: *mut c_void) -> bool {
   PUBLISHED
     .get_or_init(|| match publish_from_raw(env, context, helpers) {

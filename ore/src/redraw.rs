@@ -31,6 +31,20 @@ pub fn request(generation: i32) {
   }
 }
 
+// Receives a held redraw from SolidRTSurface (Android UI thread): the
+// platform shows the window only once the surface has a frame built after
+// this ask, and the answer goes back with the generation. The env/class
+// pointers are unused.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTSurface_nativeRedrawNeeded(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  generation: core::ffi::c_int,
+) {
+  request(generation as i32);
+}
+
 /// The ask since the last take, if any; a newer one replaces an older.
 pub fn take() -> Option<i32> {
   PENDING.lock().expect("redraw lock poisoned").take()

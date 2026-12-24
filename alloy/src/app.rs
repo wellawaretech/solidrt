@@ -159,21 +159,8 @@ fn cadence_moved(
   }
 }
 
-// Where ANGLE translates GL (Windows over D3D11, macOS over Metal), a device
-// loss marks the whole EGL display lost and every later EGL call fails with
-// EGL_CONTEXT_LOST until eglTerminate, which SDL issues when the last GL
-// window goes (measured, okf/done/gpu-context-loss.md): recovery recreates
-// the window. Adreno's driver is the same on Android: after a KGSL fault a
-// new context on the same window is born dead (its creation already fails
-// a GPU submission, its extension list reads empty, every pass errors;
-// measured on the SM-T500, okf/backlog/splat-adreno-gpu-fault.md), so the
-// display is terminated there too; SDL's Android backend recreates its one
-// window on the same native surface. On Mesa a loss is per context, and a
-// new context on the same window recovers it.
-const RECOVERY_RECREATES_WINDOW: bool = cfg!(any(target_os = "windows", target_os = "macos", target_os = "android"));
-
 /// A fresh GL context for the raster thread after a loss, on this window or
-/// a recreated one (see RECOVERY_RECREATES_WINDOW): ore destroys the old
+/// a recreated one (ore's `LOSS_TAKES_DISPLAY`): ore destroys the old
 /// context (the raster thread released it), creates the new one released
 /// for the raster thread to bind and reapplies what was set on the window;
 /// here the surface size is republished. Interactive runs only: a headless
@@ -182,12 +169,12 @@ fn recover_gl(window: &mut Window, surface_size: &Arc<AtomicU64>) -> Result<Box<
   if window.backing() != Backing::Gl {
     return Err("the headless surface has no GL context to recreate".to_string());
   }
-  let surface = window.recreate_gl(RECOVERY_RECREATES_WINDOW)?;
+  let surface = window.recreate_gl()?;
   let (w, h) = window.size_in_pixels();
   surface_size.store(crate::backend::pack_size(w, h), Ordering::Release);
   log::info!(
     "[alloy] GL context recreated{} at {w}x{h}",
-    if RECOVERY_RECREATES_WINDOW { " with the window" } else { "" }
+    if ore::gl_surface::LOSS_TAKES_DISPLAY { " with the window" } else { "" }
   );
   Ok(Box::new(gl::WindowBinding::new(surface)))
 }

@@ -6,10 +6,10 @@ created: 2026-08-01
 
 # Fix mDNS discovery (Discover finds nothing)
 
-Discovery is half a feature today. The client half works: `run_discover`
-(lattice/src/go/connection.rs) browses `_solidrt._tcp.local.` via the mdns-sd
+Discovery is half a feature today. The client half works: `discover::run`
+(lattice/src/go/discover.rs) browses `_solidrt._tcp.local.` via the mdns-sd
 crate, with resolve/retry/re-browse logic, desktop only (`can_discover` is
-`cfg!(not(target_os = "android"))`). The server half is gone: when the dev
+`discover::AVAILABLE`, false on Android). The server half is gone: when the dev
 server became a flux script, the Bun-side `bonjour-service` advertise was
 dropped by decision, not accident (docs/flux-dev-server-plan.md: "mDNS
 advertise is dropped, not ported - and no mDNS code is deleted"; the p2p

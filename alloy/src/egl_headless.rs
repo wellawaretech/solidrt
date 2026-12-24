@@ -7,8 +7,9 @@
 //! (raster::RasterState::window_framebuffer), so its size and content never
 //! matter; a surfaceless context (EGL_KHR_surfaceless_context) would do as
 //! well, and is what an OpenXR session would share this context creation
-//! with. libEGL is loaded at runtime by name; the crate compiles on every
-//! target and only ever runs after the offscreen driver failed.
+//! with. libEGL is loaded at runtime, from the places ore names for the
+//! platform (`ore::gl_surface::egl_library_candidates`); the crate compiles
+//! on every target and only ever runs after the offscreen driver failed.
 
 use crate::backend::GlBinding;
 use khronos_egl as egl;
@@ -33,55 +34,13 @@ pub struct HeadlessEgl {
 unsafe impl Send for HeadlessEgl {}
 unsafe impl Sync for HeadlessEgl {}
 
-#[cfg(target_os = "windows")]
-const EGL_LIB: &[&str] = &["libEGL.dll"];
-#[cfg(target_os = "windows")]
-const GLES_LIB: &[&str] = &["libGLESv2.dll"];
-#[cfg(target_os = "macos")]
-const EGL_LIB: &[&str] = &["libEGL.dylib"];
-#[cfg(target_os = "macos")]
-const GLES_LIB: &[&str] = &["libGLESv2.dylib"];
-// iOS: the ANGLE framework in the app bundle that ore's GL surface loaded,
-// found beside the executable. No GLES library: ANGLE resolves every entry
-// point through eglGetProcAddress (libEGL loads its libGLESv2 itself).
-#[cfg(target_os = "ios")]
-const EGL_LIB: &[&str] = &[ore::gl_surface::EGL_FRAMEWORK_BINARY];
-#[cfg(target_os = "ios")]
-const GLES_LIB: &[&str] = &[];
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
-const EGL_LIB: &[&str] = &["libEGL.so.1", "libEGL.so"];
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
-const GLES_LIB: &[&str] = &["libGLESv2.so.2", "libGLESv2.so"];
-
-// The candidate paths for a library: next to the executable first (where the
-// packaged ANGLE lives), then the loader's own search. A name with a
-// directory in it (a framework in an app bundle) has one place only, beside
-// the executable, and is listed there whether or not it exists, so a
-// failure names the absolute path that was tried.
-fn library_candidates(names: &[&str]) -> Vec<std::path::PathBuf> {
-  let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-  let mut out = Vec::new();
-  for name in names {
-    let in_bundle = std::path::Path::new(name).parent().is_some_and(|dir| !dir.as_os_str().is_empty());
-    if let Some(dir) = &exe_dir {
-      let local = dir.join(name);
-      if in_bundle || local.exists() {
-        out.push(local);
-      }
-    }
-    if !in_bundle {
-      out.push(std::path::PathBuf::from(name));
-    }
-  }
-  out
-}
-
-// Also used by raster::buffer_age: the same library SDL's EGL path loaded
-// (system libEGL, or the packaged ANGLE next to the executable), so
-// current-display/surface queries see SDL's per-thread binding.
+// Also used by raster::buffer_age and frame_timestamps: the same library
+// SDL's EGL path loaded (system libEGL, or the packaged ANGLE next to the
+// executable; ore knows the places), so current-display/surface queries
+// see SDL's per-thread binding.
 pub(crate) fn load_egl() -> Result<Egl, String> {
   let mut last = String::new();
-  for path in library_candidates(EGL_LIB) {
+  for path in ore::gl_surface::egl_library_candidates() {
     match unsafe { Egl::load_required_from_filename(&path) } {
       Ok(egl) => return Ok(egl),
       Err(e) => last = format!("{}: {e}", path.display()),
@@ -91,7 +50,9 @@ pub(crate) fn load_egl() -> Result<Egl, String> {
 }
 
 fn load_gles() -> Option<libloading::Library> {
-  library_candidates(GLES_LIB).into_iter().find_map(|path| unsafe { libloading::Library::new(&path) }.ok())
+  ore::gl_surface::gles_library_candidates()
+    .into_iter()
+    .find_map(|path| unsafe { libloading::Library::new(&path) }.ok())
 }
 
 fn egl_err(what: &str, e: egl::Error) -> String {

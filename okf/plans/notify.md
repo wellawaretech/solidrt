@@ -772,7 +772,7 @@ takes it: `SolidRTWindowless.deliver` (`nativeDeliver`) and then `run`
 (`android_windowless`) both classify the same trigger. Recording a trigger
 there must therefore be idempotent: `ore::wake::fired` and `rearm` are, a
 pushed tap is not, so the windowless run only drains for a tap
-(`wake::wake_for_run`).
+(`android::wake_for_run`).
 
 `ore::wake::push_fire` runs the schedule's sink synchronously, and the sink
 (`wake::scheduled_fired`) takes the pending queue and delivers it; a caller

@@ -50,8 +50,8 @@ way:
   declaration either goes in the package.json `solidrt` config, read
   before the window is made (a packed app), or the runtime recreates the
   window when an app asks for it. The context-loss recovery already
-  rebuilds the window and its GL context (`RECOVERY_RECREATES_WINDOW`,
-  app.rs) and could be the mechanism. Every recreation path (that one, and
+  rebuilds the window and its GL context (`ore::gl_surface::LOSS_TAKES_DISPLAY`,
+  `Window::recreate_gl`) and could be the mechanism. Every recreation path (that one, and
   the single-sample retry in
   [ore/src/window/open.rs](../../ore/src/window/open.rs)) must keep the
   flags.

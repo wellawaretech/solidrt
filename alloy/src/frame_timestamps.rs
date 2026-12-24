@@ -7,7 +7,9 @@
 //! which fed the cadence hold a term that never let it step down
 //! (okf/done/android-frame-gpu-time-from-egl-timestamps.md). Where the
 //! extension is present the frame's GPU term comes from here and the frame's
-//! timer query is not issued; the per-pass queries are untouched.
+//! timer query is not issued; the per-pass queries are untouched. The
+//! extension decides, not the platform: the probe asks every window
+//! surface, and a stack without it keeps the timer query.
 //!
 //! The span charged to a frame is `complete - max(queued, previous complete)`,
 //! with `queued` the instant the swap queued the frame's buffer (the stack's
@@ -34,16 +36,13 @@ use std::collections::VecDeque;
 
 // EGL_ANDROID_get_frame_timestamps tokens (EGL/eglext.h; the compositor
 // timing names 0x3431-0x3433 sit between the enable and the frame
-// timestamps). The probe-only ones live behind the Android gate with the
-// probe.
-#[cfg(target_os = "android")]
+// timestamps).
 const EGL_TIMESTAMPS_ANDROID: i32 = 0x3430;
 const EGL_REQUESTED_PRESENT_TIME_ANDROID: i32 = 0x3434;
 const EGL_RENDERING_COMPLETE_TIME_ANDROID: i32 = 0x3435;
 const EGL_TIMESTAMP_PENDING_ANDROID: i64 = -2;
 const EGL_TIMESTAMP_INVALID_ANDROID: i64 = -1;
 const EGL_TRUE: u32 = 1;
-#[cfg(target_os = "android")]
 const EXTENSION: &str = "EGL_ANDROID_get_frame_timestamps";
 
 /// Frames whose completion is still awaited. The display stack keeps a short
@@ -60,7 +59,6 @@ const UNANSWERED_LIMIT: u32 = 8;
 type EglDisplay = *mut std::ffi::c_void;
 type EglSurface = *mut std::ffi::c_void;
 type GetNextFrameId = unsafe extern "system" fn(EglDisplay, EglSurface, *mut u64) -> u32;
-#[cfg(target_os = "android")]
 type GetFrameTimestampSupported = unsafe extern "system" fn(EglDisplay, EglSurface, i32) -> u32;
 type GetFrameTimestamps = unsafe extern "system" fn(EglDisplay, EglSurface, u64, i32, *const i32, *mut i64) -> u32;
 
@@ -111,9 +109,6 @@ enum State {
   /// No extension, the surface refused it, or the stack never answered: the
   /// timer query path stands.
   Unsupported,
-  // Only the Android probe constructs it; the other targets keep the
-  // machinery so the raster thread's code is the same everywhere.
-  #[cfg_attr(not(target_os = "android"), allow(dead_code))]
   Armed(Armed),
 }
 
@@ -209,7 +204,8 @@ impl FrameTimestamps {
       self.state = probe();
     }
     if self.armed() {
-      self.begin_ns = now_ns();
+      // CLOCK_MONOTONIC, the clock the frame timestamps are on.
+      self.begin_ns = Some(ore::time::monotonic_ns());
     }
   }
 
@@ -383,9 +379,9 @@ pub(crate) fn span_micros(
   (span >= 0).then_some(span as u64 / 1000)
 }
 
-// Only Android's EGL carries the extension; elsewhere nothing is loaded or
-// asked, and the frame keeps its timer query.
-#[cfg(target_os = "android")]
+// Asks the window surface that is current. A binding that is not EGL, a
+// display without the extension and a surface that refuses it all keep the
+// frame's timer query.
 fn probe() -> State {
   use khronos_egl as egl;
   let unsupported = |why: &str| {
@@ -427,22 +423,4 @@ fn probe() -> State {
   let floor = if queued { "queue to rendering complete" } else { "first command to rendering complete" };
   log::info!("[alloy] frame GPU time from EGL frame timestamps ({floor})");
   State::Armed(Armed { egl: instance, display, surface, next_frame_id, timestamps, queued })
-}
-
-#[cfg(not(target_os = "android"))]
-fn probe() -> State {
-  State::Unsupported
-}
-
-/// CLOCK_MONOTONIC ns, the clock the frame timestamps are on.
-#[cfg(target_os = "android")]
-fn now_ns() -> Option<i64> {
-  let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-  let ok = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) } == 0;
-  ok.then(|| now.tv_sec as i64 * 1_000_000_000 + now.tv_nsec as i64)
-}
-
-#[cfg(not(target_os = "android"))]
-fn now_ns() -> Option<i64> {
-  None
 }

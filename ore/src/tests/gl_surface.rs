@@ -1,4 +1,9 @@
+use std::path::{Path, PathBuf};
+
+use super::TempDir;
 use crate::gl_surface::egl_error::{egl_error_name, failure};
+use crate::gl_surface::libraries::{candidates, library_of};
+use crate::gl_surface::{egl_library_candidates, preload_library, GlLibrary};
 
 // EGL_CONTEXT_LOST and EGL_BAD_SURFACE (EGL/egl.h), and a value past the
 // specification's last error code.
@@ -49,4 +54,62 @@ fn angle_metal_gives_an_es3_context_with_reset_notification() {
   assert!(version.starts_with(ES3_VERSION_PREFIX), "an ES 3 context, not {version:?}");
   egl.make_current(session.display, None, None, None).expect("the context unbinds");
   session.close();
+}
+
+/// A library that sits next to the executable comes before the loader's
+/// own search, and one that does not is left to the loader alone.
+#[test]
+fn a_library_beside_the_executable_comes_first() {
+  let dir = TempDir::new("gl-library-candidates");
+  std::fs::write(dir.join("libpresent.so"), b"").expect("write the library");
+  let found = candidates(&["libpresent.so", "libabsent.so"], Some(&dir));
+  assert_eq!(found, [dir.join("libpresent.so"), PathBuf::from("libpresent.so"), PathBuf::from("libabsent.so")]);
+}
+
+#[test]
+fn without_an_executable_folder_the_loader_searches() {
+  assert_eq!(candidates(&["libone.so"], None), [PathBuf::from("libone.so")]);
+}
+
+/// A name with a folder in it (a framework in an app bundle) has one
+/// place, listed whether or not the file is there.
+#[test]
+fn a_bundled_library_has_one_place() {
+  let dir = TempDir::new("gl-library-bundle");
+  let name = "Frameworks/libone.framework/libone";
+  assert_eq!(candidates(&[name], Some(&dir)), [dir.join(name)]);
+  assert!(candidates(&[name], None).is_empty());
+}
+
+/// The platform's EGL library is named, and a file of that name is the EGL
+/// library by its name alone.
+#[test]
+fn the_platforms_egl_library_is_known_by_its_name() {
+  let named = egl_library_candidates();
+  let last = named.last().expect("an EGL library is named on every platform");
+  assert_eq!(library_of(&Path::new("/some/cache").join(last.file_name().expect("a file name"))), Some(GlLibrary::Egl));
+  assert_eq!(library_of(Path::new("/some/cache/other.bin")), None);
+}
+
+/// Where a host carries its GL libraries, a file that is no library is
+/// put in place and then refused, with the file named.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[test]
+fn a_carried_file_that_is_no_library_is_refused() {
+  let dir = TempDir::new("gl-library-preload");
+  let path = dir.join("not-a-library.bin");
+  let error = preload_library(&path, b"not a library").expect_err("the loader refuses it");
+  assert!(error.contains("not-a-library.bin"), "{error}");
+  assert_eq!(std::fs::read(&path).expect("read"), b"not a library");
+}
+
+/// Where the GL libraries are the system's, no host carries one: nothing
+/// is written and nothing is loaded.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[test]
+fn nothing_is_preloaded_where_the_libraries_are_the_systems() {
+  let dir = TempDir::new("gl-library-preload");
+  let path = dir.join("libnone.so");
+  preload_library(&path, b"not a library").expect("nothing to do");
+  assert!(!path.exists());
 }

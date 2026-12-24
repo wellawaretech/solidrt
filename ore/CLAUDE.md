@@ -10,8 +10,9 @@ migration plan are there.
 # What belongs here
 Anything that reaches the OS or SDL: anything per platform, any
 `cfg(target_os)`. New work of that kind lands here, never in alloy, forge or
-lattice (the root CLAUDE.md, Projects, has the placement order). Existing OS
-code in those crates moves here when a feature touches it, not as a sweep.
+lattice (the root CLAUDE.md, Projects, has the placement order). Those
+crates hold no OS code: what stands outside ore is the named exceptions of
+okf/design/platform-layering.md, and `scripts/audit.ts` fails on another.
 
 Ore depends on SDL and the OS libraries only, on nothing of ours. It names
 no scripting-engine types: flux `ore_plugins/` marshals an app-facing

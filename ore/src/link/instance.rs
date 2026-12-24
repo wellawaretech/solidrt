@@ -7,8 +7,9 @@
 //! acknowledgement, and the second instance only exits once it has that (a
 //! first instance on its way out would otherwise swallow the link).
 //!
-//! Android's activity is singleInstance and macOS's LaunchServices keeps
-//! one instance, so neither calls here (okf/backlog/deep-links.md).
+//! Android's activity is singleInstance, so no second instance exists
+//! there and `listen` does nothing; macOS's LaunchServices keeps one
+//! instance too (okf/backlog/deep-links.md).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,12 +52,17 @@ fn deliver<S: std::io::Read + std::io::Write>(stream: &mut S, link: &str) -> boo
 /// instance's side. Each link of the app's own scheme received goes to
 /// `on_link`, before the second instance gets its acknowledgement. Silently
 /// steps aside when another instance already answers on the endpoint.
+/// Does nothing on Android: the activity is singleInstance, so the system
+/// starts no second instance to hand a link off.
 pub fn listen<F: Fn(String) + Send + Sync + 'static>(
   scheme: &str,
   dir: PathBuf,
   handle: &tokio::runtime::Handle,
   on_link: F,
 ) {
+  if cfg!(target_os = "android") {
+    return;
+  }
   platform::listen(scheme.to_string(), dir, handle, Arc::new(on_link));
 }
 

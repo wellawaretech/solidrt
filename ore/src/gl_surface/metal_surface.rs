@@ -40,12 +40,6 @@ use super::{DeviceProbe, WINDOW_SWAP_INTERVAL};
 /// ANGLE's EGL, loaded at run time.
 pub(crate) type Egl = egl::DynamicInstance<egl::EGL1_5>;
 
-/// Where ANGLE's libEGL sits, from the executable's folder: a framework in
-/// the app bundle. libEGL loads libGLESv2 itself, from the framework beside
-/// it. Public for alloy's own EGL queries (buffer age, the surface's sample
-/// count), which must load the same library.
-pub const EGL_FRAMEWORK_BINARY: &str = "Frameworks/libEGL.framework/libEGL";
-
 // EGL_ANGLE_platform_angle and EGL_ANGLE_platform_angle_metal
 // (EGL/eglext_angle.h): the platform of an ANGLE display, the attribute
 // that names its backend, and the Metal backend.
@@ -107,10 +101,10 @@ fn load_egl() -> Result<Egl, String> {
   })
 }
 
+// Where ANGLE's libEGL sits: the framework in the app bundle, beside the
+// executable (`libraries.rs`, the one place the name is).
 fn egl_framework_binary() -> Result<PathBuf, String> {
-  let executable = std::env::current_exe().map_err(|e| format!("the executable's path is unknown ({e})"))?;
-  let folder = executable.parent().ok_or("the executable has no folder")?;
-  Ok(folder.join(EGL_FRAMEWORK_BINARY))
+  super::egl_library_candidates().into_iter().next().ok_or_else(|| "the executable's folder is unknown".to_string())
 }
 
 // The message for a failed EGL call, from the error khronos-egl read.

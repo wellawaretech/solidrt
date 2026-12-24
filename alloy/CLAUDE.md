@@ -18,11 +18,14 @@ defaults, any choice an embedder could make differently. Anything that reaches
 the OS or SDL belongs in ore, even when it serves the window (the root
 CLAUDE.md, Projects, has the rule; okf/design/platform-layering.md the
 design). Alloy's manifest has no `sdl3`, and the compiler holds that line.
-The accepted `cfg(target_os)` exceptions are `frame_timestamps.rs` (the
-Android EGL frame-timestamp extension), `egl_headless.rs` (the EGL library
-name per OS) and the driver list in `RECOVERY_RECREATES_WINDOW`. A platform
-difference anywhere else is a fact ore should report (the camera's
-`ore::camera::permission_prompts` is the model).
+Alloy holds no `cfg(target_os)`, and `scripts/audit.ts` fails on one. Its
+EGL code is the same on every platform: it asks for an extension, never
+for the platform (`frame_timestamps.rs`, `raster/buffer_age.rs`), loads
+libEGL from the places ore names (`ore::gl_surface::egl_library_candidates`)
+and reads what a context loss takes with it from ore
+(`ore::gl_surface::LOSS_TAKES_DISPLAY`). A platform difference is a fact
+ore should report (the camera's `ore::camera::permission_prompts` is the
+model).
 
 # Threads and frame loop
 Three threads: main blocks in ore's pump (`Platform::wait`) and does frame

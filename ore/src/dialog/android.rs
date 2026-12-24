@@ -94,10 +94,23 @@ pub fn result(id: u64, locations: Vec<String>, names: Vec<String>) {
   respond(Ok(picked));
 }
 
+// Receives a file dialog's answer from SolidRTActivity (the activity's
+// result, on the Android UI thread): the picked document URIs with their
+// display names, both empty on a cancel.
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeDialogResult(
+  env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  id: i64,
+  uris: *mut core::ffi::c_void,
+  names: *mut core::ffi::c_void,
+) {
+  result_raw(env, id, uris, names);
+}
+
 /// `result` from the raw JNI arguments the activity's native method
-/// receives (the env, then the two `String[]`), for the embedder's
-/// exported symbol to forward as the opaque pointers it gets.
-pub fn result_raw(env: *mut core::ffi::c_void, id: i64, uris: *mut core::ffi::c_void, names: *mut core::ffi::c_void) {
+/// receives (the env, then the two `String[]`).
+fn result_raw(env: *mut core::ffi::c_void, id: i64, uris: *mut core::ffi::c_void, names: *mut core::ffi::c_void) {
   let env = env as *mut jni::sys::JNIEnv;
   let (uris, names) = (uris as jni::sys::jobjectArray, names as jni::sys::jobjectArray);
   let decoded = decode_strings(env, uris).and_then(|uris| decode_strings(env, names).map(|names| (uris, names)));

@@ -327,9 +327,13 @@ positions in a scene. A script that wants panning sets it directly with
 
 OS integration is spread over three crates:
 
-- **alloy**: names no SDL type since okf/done/ore-pump-and-window.md.
-  Nothing of the migration is left there: the mixer and `barcode.rs`
-  moved to forge (okf/done/mixer-and-barcode-to-forge.md).
+- **alloy**: names no SDL type since okf/done/ore-pump-and-window.md, and
+  holds no platform `cfg`. Its EGL code (the headless pbuffer context,
+  the buffer age and the damage region, the frame timestamps) is the same
+  code on every platform, so it is rendering code and stays; it asks an
+  extension, never the platform, and loads libEGL from the places ore
+  names (`ore::gl_surface::egl_library_candidates`). The mixer and
+  `barcode.rs` moved to forge (okf/done/mixer-and-barcode-to-forge.md).
 - **forge**: the WAV decoder in place of `SDL_LoadWAV`.
   `process::home_dir` delegates to `ore::folders::home_dir` (still a slice
   of `SDL_GetUserFolder` rebuilt from `HOME`/`USERPROFILE`). It holds no
@@ -337,7 +341,10 @@ OS integration is spread over three crates:
   "Exceptions").
 - **lattice**: builds `ore::Platform` on the main thread before alloy or
   forge start, and reaches ore for host concerns only. Nothing of the
-  storage roots: the pref path is `ore::folders::pref_dir`.
+  storage roots: the pref path is `ore::folders::pref_dir`. Its platform
+  code is the Android host entry (`android.rs`) and the named exceptions
+  (see "Exceptions"); the activity's natives that report to a facility
+  are ore's, beside that facility.
 - **ore** took the content providers from forge with the windowless run
   mode (`ore::content`, on the application context); forge's `fs` maps
   them to its types. It took the terminal from forge too (`ore::tty`:
@@ -360,11 +367,11 @@ power info.
 ## Exceptions
 
 A platform `cfg` outside the OS layer is a smell (CLAUDE.md's placement
-question 2, "Does it reach the OS or SDL"). forge has five named
-exceptions, listed here. None calls the OS: each configures a
-portable crate around a fact of the build or of a dependency. The
-platform cfg sites in alloy and lattice are not exceptions: they are
-the migration remainder (see "Migration"), which moves to ore.
+question 2, "Does it reach the OS or SDL"). The exceptions are listed
+here, and `scripts/audit.ts` fails on a platform `cfg` outside ore that
+is not one of them. alloy has none. forge has five; none calls the OS:
+each configures a portable crate around a fact of the build or of a
+dependency.
 
 - `p2p/endpoint.rs`, no GSO on Android (`cfg(target_os = "android")`):
   the workaround for a dependency's defect
@@ -380,11 +387,30 @@ the migration remainder (see "Migration"), which moves to ore.
 - `cfg(vpx)` and `cfg(wasm_native)`: build facts that `forge/build.rs`
   emits (where libvpx links, which wasm engine links).
 
-Build scripts and tests are not OS code either. `scripts/audit.ts`
-allows them, and allows the first three above each as one line of
-its file, by the line's text, while it is the only line of that text
-in the file (the other two are no platform cfg to it). A second site
-of the same spelling, or any other platform cfg in those files,
+lattice has two files and three lines. They are host concerns (how an
+app is hosted on a platform), which is lattice's by placement question 5:
+
+- `android.rs`, the whole file: the Android host entry (`main` for the
+  activity, `windowless` for the receiver, the three windowless natives
+  that reach lattice's own wake registry). Its declaration in `lib.rs`
+  is the one gated line of the crate's modules.
+- `go/discover.rs`, the whole file: the dev client's mDNS discovery.
+  `mdns-sd` is not built for Android (receiving multicast there needs a
+  `WifiManager.MulticastLock`), so the gate is a dependency's, and the
+  file holds the answer for Android beside it. It goes with
+  okf/backlog/mdns-discovery.md.
+- `lib.rs`, the quit path (`if cfg!(target_os = "android")`): the
+  activity finishes by `SDL_main` returning, a desktop process exits.
+- `entry.rs`, the one line in `android_entry!`: a runtime's cdylib
+  exports its two entries on Android only, and carries the macro line on
+  every target.
+
+Build scripts and tests are not OS code either, and a
+`cfg_attr(.., allow(dead_code))` line selects no code. `scripts/audit.ts`
+allows all three. It allows a named file whole, and a named line as one
+line of its file, by the line's text, while it is the only line of that
+text in the file (forge's last two are no platform cfg to it). A second
+site of the same spelling, or any other platform cfg in those files,
 fails it.
 
 ## Test set
@@ -524,10 +550,12 @@ the terminal and the video codecs moved so.
    `ore::crash`, `ore::timezone::offset_follows_date`;
    okf/done/subprocess-process-group.md), and its video codecs with their
    release clock (okf/done/mediacodec-into-ore.md). Nothing is left in
-   forge but its named exceptions (see "Exceptions"). The remainder is in
-   alloy and lattice: 68 platform cfg sites, the count
-   `bun scripts/audit.ts --all` reads on 2026-12-23 ("the migration
-   remainder").
+   forge but its named exceptions (see "Exceptions"). The last of alloy's
+   and lattice's moved too (okf/done/platform-cfg-remainder-outside-ore.md):
+   the GL library locations and the preload of a carried one, what a
+   context loss takes with it, the activity's natives, the owner-only
+   file and the quit budget. Nothing is left to migrate: what stands
+   outside ore is named under "Exceptions".
 4. **Windowless run mode** (okf/done/windowless-run-mode.md), before
    push, scheduled wakes or background sync.
 

@@ -153,8 +153,9 @@ const QUERY_KINDS: &[&str] = &[
   "clipboard",
 ];
 
-#[cfg(not(target_os = "android"))]
-const SERVICE_TYPE: &str = "_solidrt._tcp.local.";
+/// The pause before the next attempt at a dev server that did not answer or
+/// that dropped the connection.
+pub(super) const RECONNECT_PAUSE: Duration = Duration::from_secs(3);
 
 /// Commands the JS `sol.dev` surface sends into the supervisor. The
 /// connection is opt-in: nothing happens until one of these arrives.
@@ -175,8 +176,8 @@ pub enum DevCmd {
 #[derive(Clone)]
 pub enum ConnState {
   Idle,
-  // Searching is mDNS (desktop only); the variant + JS state exist everywhere
-  // so the event payload mapping stays uniform. (QR scanning is no longer a
+  // Searching is mDNS (discover.rs, not on Android); the variant + JS state
+  // exist everywhere so the event payload mapping stays uniform. (QR scanning is no longer a
   // supervisor state: the app scans via the camera module and sends a plain
   // Connect with the decoded address.)
   #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -258,16 +259,9 @@ async fn supervisor(
           run_ticket(ticket, &mut cmd_rx, &engine_tx, &state_tx, &dev_server, &flags, &mut outbound_rx, &queries).await;
       }
       DevCmd::Discover => {
-        #[cfg(not(target_os = "android"))]
-        {
-          pending =
-            run_discover(&mut cmd_rx, &engine_tx, &state_tx, &dev_server, &flags, &mut outbound_rx, &queries).await;
-        }
-        #[cfg(target_os = "android")]
-        {
-          log::warn!("[sgo] discover() is not supported on this platform");
-          let _ = state_tx.send(ConnState::Idle);
-        }
+        pending =
+          super::discover::run(&mut cmd_rx, &engine_tx, &state_tx, &dev_server, &flags, &mut outbound_rx, &queries)
+            .await;
       }
     }
   }
@@ -325,7 +319,7 @@ async fn run_direct(
         Some(ref c) if redundant(c) => {}
         cmd => return cmd,
       },
-      _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+      _ = tokio::time::sleep(RECONNECT_PAUSE) => {}
     }
   }
 }
@@ -357,128 +351,6 @@ async fn run_ticket(
   // reconnectable identifier (stable across dev-server restarts).
   run_direct(addr.to_string(), cmd_rx, engine_tx, state_tx, dev_server, flags, outbound_rx, queries, Some(&ticket))
     .await
-}
-
-/// Browse for the dev server via mDNS, then connect and serve. Once a server is
-/// resolved we keep reconnecting to that address (so dev-server restarts on the
-/// same host reconnect without waiting for a fresh announcement); only after
-/// repeated connect failures do we go back to browsing, in case it moved. The
-/// mDNS daemon is dropped when this returns, so an interrupting command (e.g.
-/// Stop) actually stops browsing.
-#[cfg(not(target_os = "android"))]
-async fn run_discover(
-  cmd_rx: &mut UnboundedReceiver<DevCmd>,
-  engine_tx: &UnboundedSender<crate::EngineCmd>,
-  state_tx: &UnboundedSender<ConnState>,
-  dev_server: &DevServerCell,
-  flags: &DevFlags,
-  outbound_rx: &mut UnboundedReceiver<String>,
-  queries: &QueryHandles,
-) -> Option<DevCmd> {
-  use mdns_sd::ServiceDaemon;
-
-  let _ = state_tx.send(ConnState::Searching);
-
-  let mdns = match ServiceDaemon::new() {
-    Ok(d) => d,
-    Err(e) => {
-      log::error!("[sgo] mDNS init failed: {e}");
-      let _ = state_tx.send(ConnState::Idle);
-      return cmd_rx.recv().await;
-    }
-  };
-  let receiver = match mdns.browse(SERVICE_TYPE) {
-    Ok(r) => r,
-    Err(e) => {
-      log::error!("[sgo] mDNS browse failed: {e}");
-      let _ = state_tx.send(ConnState::Idle);
-      return cmd_rx.recv().await;
-    }
-  };
-  log::info!("[sgo] Browsing for {SERVICE_TYPE} via mDNS...");
-
-  const MAX_FAILURES: u32 = 5;
-  let mut addr: Option<String> = None;
-  let mut failures = 0u32;
-
-  loop {
-    // Block for the next resolved service whenever we have no address to try.
-    if addr.is_none() {
-      let _ = state_tx.send(ConnState::Searching);
-      tokio::select! {
-        cmd = cmd_rx.recv() => return cmd,
-        resolved = recv_resolved(&receiver) => {
-          match resolved {
-            Some(a) => { addr = Some(a); failures = 0; }
-            // Receiver closed; go idle and wait for the next command.
-            None => { let _ = state_tx.send(ConnState::Idle); return cmd_rx.recv().await; }
-          }
-        }
-      }
-    }
-
-    if let Some(server) = addr.clone() {
-      let _ = state_tx.send(ConnState::Connecting(server.clone()));
-      let connected = tokio::select! {
-        cmd = cmd_rx.recv() => return cmd,
-        c = try_serve(&server, engine_tx, state_tx, dev_server, flags, outbound_rx, queries, None) => c,
-      };
-      if connected {
-        // Was connected, then dropped: retry the same address.
-        failures = 0;
-      } else {
-        failures += 1;
-        if failures >= MAX_FAILURES {
-          log::info!("[sgo] {server} unreachable; re-discovering");
-          addr = None;
-          continue;
-        }
-      }
-      tokio::select! {
-        cmd = cmd_rx.recv() => return cmd,
-        _ = tokio::time::sleep(Duration::from_secs(3)) => {}
-      }
-    }
-  }
-}
-
-/// Wait for the next resolved service and return its `host:port`. Returns None
-/// only when the mDNS receiver is closed.
-#[cfg(not(target_os = "android"))]
-async fn recv_resolved(receiver: &mdns_sd::Receiver<mdns_sd::ServiceEvent>) -> Option<String> {
-  use mdns_sd::ServiceEvent;
-
-  loop {
-    match receiver.recv_async().await {
-      Ok(ServiceEvent::ServiceResolved(info)) => {
-        if let Some(addr) = service_addr(&info) {
-          log::info!("[sgo] Discovered dev server at {addr}");
-          return Some(addr);
-        }
-      }
-      Ok(_) => {}
-      Err(e) => {
-        log::warn!("[sgo] mDNS receiver closed: {e}");
-        return None;
-      }
-    }
-  }
-}
-
-/// Pick a connectable `host:port` from a resolved service, preferring IPv4.
-#[cfg(not(target_os = "android"))]
-fn service_addr(info: &mdns_sd::ResolvedService) -> Option<String> {
-  let port = info.get_port();
-  // Prefer a routable IPv4 address.
-  if let Some(v4) = info.get_addresses_v4().into_iter().find(|a| !a.is_loopback()) {
-    return Some(format!("{v4}:{port}"));
-  }
-  // Otherwise take the first non-loopback address (bracket IPv6 for the URI).
-  let ip = info.get_addresses().iter().find(|a| !a.is_loopback())?.to_ip_addr();
-  match ip {
-    std::net::IpAddr::V4(v4) => Some(format!("{v4}:{port}")),
-    std::net::IpAddr::V6(v6) => Some(format!("[{v6}]:{port}")),
-  }
 }
 
 /// Install a pushed version, first fetching the assets the store does not
@@ -516,7 +388,7 @@ async fn install_push(
 /// Connect to a dev server at `addr` and serve until the connection drops.
 /// Returns true if the connection was established (and has since been lost),
 /// false if the initial connect failed (so the caller can try the next path).
-async fn try_serve(
+pub(super) async fn try_serve(
   addr: &str,
   tx: &UnboundedSender<crate::EngineCmd>,
   state_tx: &UnboundedSender<ConnState>,

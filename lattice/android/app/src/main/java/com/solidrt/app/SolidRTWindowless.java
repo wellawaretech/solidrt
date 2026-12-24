@@ -50,7 +50,7 @@ public final class SolidRTWindowless {
     // ends.
     static final long REDELIVER_MS = 2000;
 
-    // What deliver answers (lattice lib.rs, the DELIVERED_* constants there):
+    // What deliver answers (lattice android.rs, the DELIVERED_* constants there):
     // a GUI host took the wake; no windowless run needed (a boot or a
     // permission change with no scheduled fire waiting, a tap native
     // delivered already, its own log line says where); no host took it, run

@@ -802,6 +802,12 @@ Shaped, not started.
   samples level 0 bilinear only, so a photo drawn at a third of its size
   shimmers under motion; give the upload a target size, an order and a way
   out, and drawn textures a minification filter.
+- **[lattice's wake tests race on the process-wide windowless stop](backlog/lattice-wake-tests-race-on-the-stop-flag.md)** [2026-12-23]
+  Two tests in lattice/src/tests/wake.rs set and clear the process-wide
+  windowless stop across a gap in which they hold no lease, so another test
+  that takes the lease in that gap changes the flag under them; seen as one
+  failure in four runs of the suite. Every test that takes the lease, or runs
+  the windowless host, needs one test lock above it.
 - **[Run the live player timing tests on a virtual clock](backlog/live-player-tests-virtual-clock.md)** [2026-10-21]
   Two live floor tests in forge/src/tests/live.rs feed and play frames on the
   wall clock with ~15 ms of slack for thread wakeups, so the macOS CI runner
@@ -990,12 +996,6 @@ Shaped, not started.
   An app animating over a playing video plane runs at 16 fps because every
   window present waits for its GPU work while a plane exists; wait only for
   isolated presents, and not while the plane is paused.
-- **[The platform cfg sites still outside ore - alloy's and lattice's, after the wave that takes forge's and flux's](backlog/platform-cfg-remainder-outside-ore.md)** [2026-12-23]
-  135 lines outside ore choose by platform (cfg target_os, windows, unix,
-  cfg_attr and cfg! forms), in forge and lattice 51 each, alloy 17 and flux
-  16; the wave in flight takes forge's and flux's and names forge's
-  exceptions, and alloy's 17 and lattice's 51 have no item, though CLAUDE.md
-  says existing OS code moves to ore now.
 - **[Play Store publishing with sol pack --aab](backlog/play-store-aab.md)** [2026-09-21]
   A packed app can be sideloaded as an APK but not uploaded to Google Play,
   which only accepts an Android App Bundle signed with an app-specific upload
@@ -1319,6 +1319,17 @@ Shaped, not started.
   (a test, a render) has no replay at all. Several core readers of sticky
   facts still write the replay into a fresh signal, so their first read
   outside a flush reads the default even when the fact is there.
+- **[The CLI's asset-stage and dev-server tests fail on Windows](backlog/windows-cli-stage-and-dev-server-tests-fail.md)** [2026-12-24]
+  On the Windows PC, on main (c25f7bd6), bun run sol test fails only inside
+  packages/cli/tests - asset-stage, asset-stage-processes, asset-flows,
+  dev-cache, dev-rebuild and dev-reload-plan - and three of those files fail
+  the same three tests each on every run alone; this is the Windows run of the
+  stage the asset wave still owed, read but not diagnosed.
+- **[On Windows a refused second client is not told which process holds the app](backlog/windows-client-claim-names-no-pid.md)** [2026-12-24]
+  lattice's test second_client_of_one_app_is_refused fails on Windows, on main
+  and every run - the refusal reads "Another client is running com.example.a"
+  without the "(pid N)" the test asserts, because the holder's run.pid cannot
+  be read by a second opener while the holder locks it there.
 - **[No window under SDL's x11 driver on an NVIDIA Wayland desktop](backlog/x11-driver-window-fails-nvidia-egl.md)** [2026-12-23]
   With SDL_VIDEO_DRIVER=x11 (XWayland) on a Hyprland desktop with an NVIDIA
   RTX 3070 and driver 620.85.02, the runtime's window open fails with "Could
@@ -3320,6 +3331,14 @@ Finished, kept for the reasoning.
   resampled a fraction off; now the walk snaps every axis-aligned box to the
   device grid at paint time, origin and far edges, as browsers do, and the
   text layer's and the boundaries' own snapping fell out of that one rule.
+- **[The platform cfg sites still outside ore - alloy's and lattice's](done/platform-cfg-remainder-outside-ore.md)** [2026-12-23]
+  68 lines in alloy (17) and lattice (51) choose by platform; what is per
+  platform moves to ore (the GL library locations and preload, the loss fact,
+  nine JNI exports, the owner-only file, the quit budget, the link listener's
+  Android answer), alloy's Android gate on the frame timestamps goes for the
+  extension check, lattice's Android host entry and its mDNS discovery are
+  gathered into two files named as exceptions, and the audit fails on any site
+  outside that list.
 - **[Intermittent SIGABRT at headless playback shutdown](done/playback-shutdown-sigabrt.md)** [2026-09-03]
   Every headless render ended in a signal after a complete capture, static
   apps included - the loop's final FrameRendered had the raster thread drawing

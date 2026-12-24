@@ -23,7 +23,8 @@
 //! a time, its schedule file and the OS's or a timer's arm), notifications
 //! (`notify`: what the OS shows the person, now or at a time), the clipboard, Android's content
 //! providers (`content`), a file's identity (`file_id`), replacing a file by
-//! a rename (`file_replace`), the audio devices
+//! a rename (`file_replace`), a file only its owner reads (`file_private`),
+//! the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
 //! placement, the clocks (`time`: SDL's ticks and the monotonic clock the
@@ -42,11 +43,15 @@
 //! the window), the window (`window`: opening it with the headless chain,
 //! its commands, cursors, text input, input device presence and the
 //! screen keyboard inset), the GL surface and its context-loss recreation
-//! (`gl_surface`, with the GL library path), the system theme, the file
+//! (`gl_surface`, with where the GL libraries are, the preload of one a
+//! host carries and what a loss takes with it), the system theme, the file
 //! dialogs with their session (`dialog`), and the cursor and text input
 //! vocabulary. On Android it publishes the JavaVM and the application
-//! context (from the activity, or from the windowless entry) and is the JNI
-//! way into the context and the activity (`android`).
+//! context (from the activity, or from the windowless entry), is the JNI
+//! way into the context and the activity (`android`), and holds the
+//! activity's natives beside the facility each one reports to. The app
+//! lifecycle (`lifecycle`) carries the budget the platform gives a
+//! quitting app (`QUIT_BUDGET`).
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -66,6 +71,7 @@ pub mod display;
 pub mod display_vsync;
 pub mod event;
 pub mod file_id;
+pub mod file_private;
 pub mod file_replace;
 pub mod folders;
 pub mod gamepad;

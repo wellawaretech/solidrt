@@ -45,6 +45,19 @@ pub fn set_density_dpi(dpi: i32) {
   }
 }
 
+// Receives the display density from SolidRTActivity on a configuration
+// change (the user's display-size setting): SDL reads the density once, at
+// start, so a new one comes from here. The env/class pointers are unused.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeDisplayDensity(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  density_dpi: core::ffi::c_int,
+) {
+  set_density_dpi(density_dpi as i32);
+}
+
 /// The scale the platform reported, or None before any report.
 pub(crate) fn reported() -> Option<f32> {
   let bits = REPORTED_SCALE_BITS.load(Ordering::Relaxed);

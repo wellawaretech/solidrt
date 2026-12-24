@@ -9,6 +9,21 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+/// How long SDLActivity.onDestroy waits for the SDL thread to end before
+/// it goes on without it (SDLActivity.java, `mSDLThread.join`).
+#[cfg(target_os = "android")]
+const ANDROID_DESTROY_JOIN: Duration = Duration::from_millis(1000);
+
+/// How long the platform lets a quitting app run before it goes on without
+/// it: what the app's last work and the process end must fit inside. On
+/// Android the activity's teardown waits this long for the SDL thread.
+/// None where the platform sets no bound (a desktop process ends when it
+/// says so); the host then chooses its own.
+#[cfg(target_os = "android")]
+pub const QUIT_BUDGET: Option<Duration> = Some(ANDROID_DESTROY_JOIN);
+#[cfg(not(target_os = "android"))]
+pub const QUIT_BUDGET: Option<Duration> = None;
+
 /// A lifecycle transition, delivered synchronously on the thread pushing
 /// SDL's app event (`crate::platform::Platform::on_lifecycle`), not through
 /// the pump's queue.

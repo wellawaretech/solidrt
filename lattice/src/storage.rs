@@ -306,25 +306,11 @@ pub(crate) fn enter(spec: &StorageSpec, schedule: bool) -> Result<Option<&'stati
 /// missed notification the schedule's open fires is routed to it. Before
 /// any JS; a failure is warned, and the app's calls then answer that no
 /// store or schedule is open.
-fn open_schedule_in(dir: &std::path::Path, open: fn(&std::path::Path) -> Result<(), String>) {
+pub(crate) fn open_schedule_in(dir: &std::path::Path, open: fn(&std::path::Path) -> Result<(), String>) {
   if let Err(e) = ore::notify::open(dir) {
     log::warn!("[sol] {e}; notifications are off for this run");
   }
   if let Err(e) = open(dir) {
     log::warn!("[sol] {e}; wakes are off for this run");
-  }
-}
-
-/// Open the wake schedule before storage is anchored: the Android
-/// receiver's path, which must record a fire before it knows whether a run
-/// follows (or which app the APK packs). Quiet (`ore::wake::open_quiet`):
-/// the trigger that follows takes every waiting fire into its own wake. Android's pref dir is the files
-/// dir whatever the app (`ore::folders::pref_dir` ignores it), the dir
-/// `enter` opens later for a packed app and the player alike, so that open
-/// finds the schedule already open.
-#[cfg(target_os = "android")]
-pub(crate) fn open_schedule() {
-  if let Some(dir) = pref_dir("") {
-    open_schedule_in(&dir, ore::wake::open_quiet);
   }
 }

@@ -4,6 +4,8 @@
 //! display). Main thread only.
 
 use super::{start_factor, start_units, window_factor, window_units, Backing, Display, Window, WindowConfig};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use crate::gl_surface::libraries::{EGL_NAMES, GLES_NAMES};
 
 /// Open the window `config` asks for (see `Display`). A GL window comes
 /// back with its context created and current on this thread;
@@ -209,10 +211,7 @@ fn gl_library_hint(err: &str) -> String {
   if !err.contains("Could not initialize OpenGL / GLES library") {
     return String::new();
   }
-  #[cfg(target_os = "windows")]
-  let names = ["libEGL.dll", "libGLESv2.dll"];
-  #[cfg(target_os = "macos")]
-  let names = ["libEGL.dylib", "libGLESv2.dylib"];
+  let names: Vec<&str> = EGL_NAMES.iter().chain(GLES_NAMES).copied().collect();
   let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)) else {
     return String::new();
   };
@@ -245,11 +244,7 @@ fn gl_library_hint(_err: &str) -> String {
 /// report at window creation, not this one's.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn pin_gl_libraries() {
-  #[cfg(target_os = "windows")]
-  const LIBRARIES: [&str; 2] = ["libGLESv2.dll", "libEGL.dll"];
-  #[cfg(target_os = "macos")]
-  const LIBRARIES: [&str; 2] = ["libGLESv2.dylib", "libEGL.dylib"];
-  for name in LIBRARIES {
+  for name in GLES_NAMES.iter().chain(EGL_NAMES).copied() {
     // SAFETY: loading ANGLE's libraries runs their initializers, which SDL
     // runs the same way a moment later.
     match unsafe { libloading::Library::new(name) } {

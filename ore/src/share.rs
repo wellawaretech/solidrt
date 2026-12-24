@@ -226,11 +226,19 @@ impl Session {
   }
 }
 
-/// The activity's answer to share `id` (`nativeShareResult`): whether it
-/// went out. For the embedder's exported JNI symbol to forward.
+// Receives a share sheet's outcome from SolidRTActivity (on the Android UI
+// thread): whether share `id` went out (a target picked, or one of the
+// sheet's own actions) or the sheet closed without one. The env/class
+// pointers are unused.
 #[cfg(target_os = "android")]
-pub fn android_result(id: i64, shared: bool) {
-  android::result(id, shared);
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeShareResult(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  id: i64,
+  shared: u8,
+) {
+  android::result(id, shared != 0);
 }
 
 #[cfg(target_os = "android")]

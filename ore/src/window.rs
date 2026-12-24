@@ -492,11 +492,14 @@ impl Window {
   }
 
   /// After a context loss, with the old context released by its thread:
-  /// let go of it (`gl_surface::discard_lost`), recreate the window when asked (same title,
-  /// size, position, fullscreen and maximized state), create a fresh
-  /// context released for the caller's thread, and reapply what was set on
-  /// the window (the icon, the text input session, the pointer lock).
-  pub fn recreate_gl(&mut self, recreate_window: bool) -> Result<GlSurface, String> {
+  /// let go of it (`gl_surface::discard_lost`), recreate the window where
+  /// the loss took the display (`gl_surface::LOSS_TAKES_DISPLAY`; same
+  /// title, size, position, fullscreen and maximized state), create a
+  /// fresh context released for the caller's thread, and reapply what was
+  /// set on the window (the icon, the text input session, the pointer
+  /// lock).
+  pub fn recreate_gl(&mut self) -> Result<GlSurface, String> {
+    let recreate_window = crate::gl_surface::LOSS_TAKES_DISPLAY;
     if self.backing != Backing::Gl {
       return Err("the window has no GL context to recreate".to_string());
     }
@@ -763,10 +766,23 @@ pub fn physical_keyboard() -> bool {
 // authoritative; readers OR the two (physical_keyboard).
 static HARDWARE_KEYBOARD: AtomicBool = AtomicBool::new(false);
 
-/// Set from the platform (the Android JNI native, forwarded by alloy until
-/// step 3 of okf/done/ore-pump-and-window.md); thread-safe.
+/// Set from the platform (the Android native below); thread-safe.
 pub fn set_hardware_keyboard(present: bool) {
   HARDWARE_KEYBOARD.store(present, Ordering::Relaxed);
+}
+
+// Receives hardware-keyboard presence from SolidRTActivity (initial device
+// scan plus input-device hotplug). SDL's Android backend never registers
+// keyboards, so this is the only source of the fact there. The env/class
+// pointers are unused.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeHardwareKeyboard(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  present: u8,
+) {
+  set_hardware_keyboard(present != 0);
 }
 
 /// Whether the platform reported an attached hardware keyboard (false where
@@ -814,15 +830,28 @@ pub fn input_devices() -> InputDevices {
 }
 
 // Soft-keyboard (IME) inset height in raw pixels. On Android the platform
-// reports it via JNI (the cdylib re-exports a symbol that calls the setter);
-// elsewhere it stays 0. The pump reads it on every wait and emits a
-// KeyboardVisibility change when it moves.
+// reports it via JNI (the native below); elsewhere it stays 0. The pump
+// reads it on every wait and emits a KeyboardVisibility change when it
+// moves.
 static KEYBOARD_INSET_PX: AtomicI32 = AtomicI32::new(0);
 
 /// Set the current soft-keyboard inset in raw pixels. Called from the platform
-/// (Android JNI); thread-safe.
+/// (the Android native below); thread-safe.
 pub fn set_keyboard_inset_px(px: i32) {
   KEYBOARD_INSET_PX.store(px.max(0), Ordering::Relaxed);
+}
+
+// Receives the soft-keyboard (IME) inset height in pixels from
+// SolidRTActivity.nativeKeyboardInset (Android UI thread), for the pump to
+// pick up. The env/class pointers are unused.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTActivity_nativeKeyboardInset(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  px: core::ffi::c_int,
+) {
+  set_keyboard_inset_px(px as i32);
 }
 
 /// Current soft-keyboard inset in raw pixels (0 when hidden or unsupported).

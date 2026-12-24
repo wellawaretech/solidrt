@@ -1,7 +1,7 @@
-//! The program over the runtime: the desktop command line and the Android
-//! entry that `start` the app with, and `Program`, what a program brings:
-//! its `Modules` beside the built-in ones, its `Fonts` and the screens the
-//! runtime embeds. The stock program (the `runtime` crate) is one call into here
+//! The program over the runtime: the desktop command line that `start`s
+//! the app (the Android entries are android.rs), and `Program`, what a
+//! program brings: its `Modules` beside the built-in ones, its `Fonts` and
+//! the screens the runtime embeds. The stock program (the `runtime` crate) is one call into here
 //! with no modules; a custom runtime (a cargo project over lattice, see
 //! docs/runtime "A custom runtime") is the same call with its own, and on
 //! Android the `android_entry!` line in its cdylib.
@@ -12,7 +12,7 @@ use flux::FluxEngineBuilder;
 /// The window a run opens when nothing sizes it: not `--size`, not the
 /// manifest's `windowSize` (a packed app's, or the `--assets` folder's).
 /// In logical points, like both.
-const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
+pub(crate) const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
 
 /// The scheme every module a runtime adds registers under: `runtime:physics`,
 /// or `runtime:acme/physics` with a scope, so two crates do not both claim
@@ -112,9 +112,9 @@ pub struct Program {
 }
 
 /// The Android entries of a runtime's cdylib: expands to the `SDL_main` the
-/// SDL shell calls, over `android_main` with the given program, and to the
-/// windowless entry `SolidRTWindowless.nativeRun` calls, over
-/// `android_windowless` with the same program. Nothing on other targets,
+/// SDL shell calls, over `android::main` with the given program, and to
+/// the windowless entry `SolidRTWindowless.nativeRun` calls, over
+/// `android::windowless` with the same program. Nothing on other targets,
 /// so a custom runtime's lib.rs carries the line unconditionally. lattice
 /// itself defines neither: a dependency's `#[no_mangle]` symbols are
 /// exported from a cdylib too, so the entries that need the program are
@@ -123,260 +123,27 @@ pub struct Program {
 macro_rules! android_entry {
   ($program:expr) => {
     #[cfg(target_os = "android")]
-    #[no_mangle]
-    pub extern "C" fn SDL_main(argc: i32, argv: *mut *mut i8) -> i32 {
-      $crate::android_main(argc, argv, $program)
-    }
-
-    #[cfg(target_os = "android")]
-    #[no_mangle]
-    pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeRun(
-      env: *mut ::core::ffi::c_void,
-      _class: *mut ::core::ffi::c_void,
-      context: *mut ::core::ffi::c_void,
-      helpers: *mut ::core::ffi::c_void,
-      reason: *mut ::core::ffi::c_void,
-      keys: *mut ::core::ffi::c_void,
-      values: *mut ::core::ffi::c_void,
-      deadline_ms: i64,
-    ) -> i32 {
-      $crate::android_windowless(env, context, helpers, reason, keys, values, deadline_ms, $program)
-    }
-  };
-}
-
-/// The Android entry, what a cdylib's `SDL_main` runs (see `android_entry!`):
-/// the go dev client boots the player (no app source) and auto-dials a dev
-/// server when the launch intent carries one.
-#[cfg(all(target_os = "android", feature = "go"))]
-pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
-  let args = android_args(argc, argv);
-  let dev_server = dev_server_arg(&args);
-  let launch = launch_arg(&args);
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("build tokio runtime");
-  // Android resolves its own sandboxed root; no flags, no packed identity.
-  // No app argument channel either: the activity is launched by intent, not
-  // from a command line.
-  let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: None };
-  crate::start(
-    &rt,
-    None,
-    None,
-    launch,
-    None,
-    // The app is the whole screen: no size applies on Android.
-    DEFAULT_WINDOW_SIZE,
-    false,
-    dev_server,
-    crate::manifest::AppFonts::default(),
-    Vec::new(),
-    storage,
-    Vec::new(),
-    program,
-  );
-  0
-}
-
-// Where `sol pack --apk` stores the payload in the APK, relative to assets/.
-#[cfg(all(target_os = "android", not(feature = "go")))]
-const PACKED_PAYLOAD_ASSET: &str = "app.solapp";
-
-/// The Android entry, what a cdylib's `SDL_main` runs (see `android_entry!`):
-/// the production runtime boots the .solapp packed into the APK (`sol pack
-/// --apk`), read in place at its offset inside the APK - no dev server, no
-/// player, no extraction. A runner APK without a payload is a packaging
-/// error, so there is no fallback screen; the failure line lands in logcat
-/// via SDL's stderr redirect when it does at all - primarily this exit code
-/// is for the packager's bring-up.
-#[cfg(all(target_os = "android", not(feature = "go")))]
-pub fn android_main(argc: i32, argv: *mut *mut i8, program: Program) -> i32 {
-  let launch = launch_arg(&android_args(argc, argv));
-  let Some((apk, offset, len)) = ore::android::packed_asset_location(PACKED_PAYLOAD_ASSET) else {
-    eprintln!("[sol] no {PACKED_PAYLOAD_ASSET} asset in this APK; nothing to run");
-    return 1;
-  };
-  let Some(payload) =
-    forge::trailer::read_at(apk, offset, len, crate::payload::EMBED_MAGIC).and_then(crate::payload::load)
-  else {
-    eprintln!("[sol] {PACKED_PAYLOAD_ASSET} is not a SolidRT app pack; nothing to run");
-    return 1;
-  };
-  forge::fs::set_assets_base(Some(payload.base));
-  let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("build tokio runtime");
-  // Storage anchors into the app's data sandbox under the Android-resolved
-  // root, keyed by the packed identity like every packed distribution. No
-  // argument channel: the activity is launched by intent.
-  let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
-  crate::start(
-    &rt,
-    Some(payload.app),
-    payload.background,
-    launch,
-    payload.display_name,
-    // The app is the whole screen: the manifest's windowSize does nothing
-    // on Android.
-    DEFAULT_WINDOW_SIZE,
-    false,
-    None,
-    payload.fonts,
-    payload.excluded_capabilities,
-    storage,
-    Vec::new(),
-    program,
-  );
-  0
-}
-
-/// The Android windowless entry, what `SolidRTWindowless.nativeRun` runs
-/// (see `android_entry!`) on its own thread, after `SDL.setupJNI()`: the
-/// receiver's application context and `SolidRTContext.class` published
-/// for ore, the schedule of wakes opened and told what the trigger means
-/// (`wake::wake_from_trigger`: a fire recorded, a repeat re-armed, the
-/// scheduled wakes re-armed at a boot), then the packed payload's background entry
-/// run for the wake (`reason`, the intent's action; `keys` and `values`,
-/// its extras) within `deadline_ms`. The schedule work comes before the
-/// "no background entry" exit, so an app without one still re-arms. The
-/// exit code of the run (`WindowlessOutcome`); 2 when the APK has no
-/// payload, the app no background entry, or the trigger nothing to run.
-#[cfg(all(target_os = "android", not(feature = "go")))]
-#[allow(clippy::too_many_arguments)]
-pub fn android_windowless(
-  env: *mut core::ffi::c_void,
-  context: *mut core::ffi::c_void,
-  helpers: *mut core::ffi::c_void,
-  reason: *mut core::ffi::c_void,
-  keys: *mut core::ffi::c_void,
-  values: *mut core::ffi::c_void,
-  deadline_ms: i64,
-  program: Program,
-) -> i32 {
-  use crate::windowless_host::WindowlessOutcome;
-  crate::prelude();
-  if !ore::android::publish_raw(env, context, helpers) {
-    return WindowlessOutcome::Failed.exit_code();
-  }
-  let reason = ore::android::java_string_raw(env, reason);
-  let data = ore::android::java_string_pairs_raw(env, keys, values);
-  let Some((apk, offset, len)) = ore::android::packed_asset_location(PACKED_PAYLOAD_ASSET) else {
-    log::error!("[sol] no {PACKED_PAYLOAD_ASSET} asset in this APK; nothing to run for wake \"{reason}\"");
-    return NO_BACKGROUND_EXIT;
-  };
-  let Some(payload) =
-    forge::trailer::read_at(apk, offset, len, crate::payload::EMBED_MAGIC).and_then(crate::payload::load)
-  else {
-    log::error!("[sol] {PACKED_PAYLOAD_ASSET} is not a SolidRT app pack; nothing to run for wake \"{reason}\"");
-    return NO_BACKGROUND_EXIT;
-  };
-  crate::storage::open_schedule();
-  let Some(wake) = crate::wake::wake_for_run(reason.clone(), data) else {
-    // The receiver's deliver answered this trigger already; reached only
-    // when a run took the fires in between.
-    log::info!("[sol] wake \"{reason}\" has nothing to run");
-    return NO_BACKGROUND_EXIT;
-  };
-  let Some(entry) = payload.background else {
-    log::info!("[sol] No background entry in this app; nothing to run for {wake}");
-    // The fires wait for the window's next start.
-    ore::wake::requeue(wake.fires);
-    return NO_BACKGROUND_EXIT;
-  };
-  forge::fs::set_assets_base(Some(payload.base));
-  let storage = crate::storage::StorageSpec { data_root: None, client: None, app_id: Some(payload.app_id) };
-  let run = crate::windowless_host::WindowlessRun {
-    entry,
-    wake,
-    deadline: std::time::Duration::from_millis(u64::try_from(deadline_ms).unwrap_or(0)),
-    excluded_capabilities: payload.excluded_capabilities,
-    args: Vec::new(),
-    // A broadcast during this run is refused and redelivered once it ends
-    // (SolidRTWindowless): its fires ride the next run, not this engine.
-    own_platform: false,
-  };
-  crate::windowless_host::run(run, storage, program).exit_code()
-}
-
-/// The dev client's windowless entry: the player has no windowless host
-/// (no installed app is selected for a wake), so the wake is logged and
-/// nothing runs.
-#[cfg(all(target_os = "android", feature = "go"))]
-#[allow(clippy::too_many_arguments)]
-pub fn android_windowless(
-  env: *mut core::ffi::c_void,
-  context: *mut core::ffi::c_void,
-  helpers: *mut core::ffi::c_void,
-  reason: *mut core::ffi::c_void,
-  _keys: *mut core::ffi::c_void,
-  _values: *mut core::ffi::c_void,
-  _deadline_ms: i64,
-  _program: Program,
-) -> i32 {
-  crate::prelude();
-  ore::android::publish_raw(env, context, helpers);
-  log::info!(
-    "[sol] the player has no windowless host; nothing to run for wake \"{}\"",
-    ore::android::java_string_raw(env, reason)
-  );
-  NO_BACKGROUND_EXIT
-}
-
-// The C argv SDL hands SDL_main, populated from the activity's
-// getArguments(): the launch fact from SolidRTActivity, plus the go client's
-// dev-server address.
-#[cfg(target_os = "android")]
-fn android_args(argc: i32, argv: *mut *mut i8) -> Vec<String> {
-  if argv.is_null() || argc <= 0 {
-    return Vec::new();
-  }
-  (0..argc as isize)
-    .filter_map(|i| {
-      let ptr = unsafe { *argv.offset(i) };
-      if ptr.is_null() {
-        return None;
+    const _: () = {
+      #[no_mangle]
+      pub extern "C" fn SDL_main(argc: i32, argv: *mut *mut i8) -> i32 {
+        $crate::android::main(argc, argv, $program)
       }
-      // c_char is u8 on Android ARM, i8 elsewhere; cast so this builds on both.
-      unsafe { std::ffi::CStr::from_ptr(ptr as *const std::ffi::c_char) }.to_str().ok().map(str::to_owned)
-    })
-    .collect()
-}
 
-// The launch facts SolidRTActivity.getArguments() passes: `--restored` (the
-// activity was recreated from saved state), `--link <link>` (the intent's
-// data) and a notification tap's wake (`--wake <action>` and its
-// `--wake-data key=value` pairs, the windowless flags' spelling, read by
-// their parser); see Launch. A wake flag that does not parse is logged and
-// the launch goes on without the wake.
-#[cfg(target_os = "android")]
-fn launch_arg(args: &[String]) -> crate::Launch {
-  let restored = args.iter().any(|arg| arg == "--restored");
-  let mut link = None;
-  let mut wake = WindowlessFlags::new();
-  let mut wake_broken = false;
-  let mut it = args.iter().cloned();
-  while let Some(arg) = it.next() {
-    if arg == "--link" {
-      link = it.next();
-    } else if arg == "--wake" || arg == "--wake-data" {
-      if let Err(e) = wake.take(&arg, &mut it) {
-        log::warn!("[sol] The launch wake is dropped: {e}");
-        wake_broken = true;
+      #[no_mangle]
+      pub extern "C" fn Java_com_solidrt_app_SolidRTWindowless_nativeRun(
+        env: *mut ::core::ffi::c_void,
+        _class: *mut ::core::ffi::c_void,
+        context: *mut ::core::ffi::c_void,
+        helpers: *mut ::core::ffi::c_void,
+        reason: *mut ::core::ffi::c_void,
+        keys: *mut ::core::ffi::c_void,
+        values: *mut ::core::ffi::c_void,
+        deadline_ms: i64,
+      ) -> i32 {
+        $crate::android::windowless(env, context, helpers, reason, keys, values, deadline_ms, $program)
       }
-    }
-  }
-  let wake = wake.reason.filter(|_| !wake_broken).map(|reason| (reason, wake.data));
-  crate::Launch { restored, link, wake }
-}
-
-// `--dev-server <addr>`: the dev server the go client should auto-dial; None
-// when launched without it (e.g. tapping the app icon).
-#[cfg(all(target_os = "android", feature = "go"))]
-fn dev_server_arg(args: &[String]) -> Option<String> {
-  let mut it = args.iter();
-  while let Some(arg) = it.next() {
-    if arg == "--dev-server" {
-      return it.next().cloned();
-    }
-  }
-  None
+    };
+  };
 }
 
 // Flag mistakes are usage errors: report and exit instead of panicking with a
@@ -388,10 +155,7 @@ fn usage(msg: &str) -> ! {
 
 /// The exit code of a usage mistake, and of a windowless run with nothing
 /// to run (no app, no background entry).
-const USAGE_EXIT: i32 = 2;
-/// The exit code of a windowless start with no background entry to run.
-#[cfg(target_os = "android")]
-const NO_BACKGROUND_EXIT: i32 = USAGE_EXIT;
+pub(crate) const USAGE_EXIT: i32 = 2;
 /// What a windowless start without a background entry says.
 const NO_BACKGROUND_MESSAGE: &str = "This app has no background entry (solidrt.background)";
 /// The reason a wake from the command line carries when `--wake` names

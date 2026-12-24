@@ -116,11 +116,6 @@ harness = false
 name = "yuv_texture"
 harness = false
 
-# clock_gettime(CLOCK_MONOTONIC) on Android for the frame timestamp clock
-# (frame_timestamps.rs).
-[target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
-
 [dependencies]
 log = { workspace = true }
 # The 2D renderer behind the renderer seam (src/renderer/): the contract and

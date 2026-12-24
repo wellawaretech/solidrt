@@ -47,12 +47,28 @@ pub(crate) fn set_waker(waker: Waker) {
   *WAKER.lock().expect("touch waker lock poisoned") = Some(waker);
 }
 
+// Receives one finger sample from SolidRTSurface (Android UI thread): the
+// touch path that carries each sample's own time, which SDL's does not.
+// The env/class pointers are unused.
+#[no_mangle]
+pub extern "C" fn Java_com_solidrt_app_SolidRTSurface_nativeTouch(
+  _env: *mut core::ffi::c_void,
+  _class: *mut core::ffi::c_void,
+  pointer_id: core::ffi::c_int,
+  action: core::ffi::c_int,
+  x: f32,
+  y: f32,
+  time_ns: i64,
+) {
+  push(pointer_id as i32, action as i32, x, y, time_ns);
+}
+
 /// Queue one finger sample. Called on the Android UI thread (the surface's
 /// native); `time_ns` is the sample's MotionEvent time, CLOCK_MONOTONIC
 /// nanoseconds. A cancel (the system taking the gesture: a back swipe, the
 /// notification shade, palm rejection) arrives with every pointer's last
 /// position, as the surface passes it on.
-pub fn push(pointer_id: i32, action: i32, x: f32, y: f32, time_ns: i64) {
+fn push(pointer_id: i32, action: i32, x: f32, y: f32, time_ns: i64) {
   let kind = match action {
     ACTION_DOWN | ACTION_POINTER_DOWN => TouchKind::Down,
     ACTION_MOVE => TouchKind::Move,

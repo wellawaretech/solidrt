@@ -540,7 +540,7 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   (1206x2622, the player's home screen).
 - On iOS, alloy logged "Partial repaint off: libEGL not loadable
   (libEGL.so ...)": its own EGL lookup used the Linux name. It now loads
-  the framework ore loads (`ore::gl_surface::EGL_FRAMEWORK_BINARY`).
+  the framework ore loads (`ore::gl_surface::egl_library_candidates`).
 
 ### Step 3, 2026-12-05 (ore's GL surface over ANGLE's EGL)
 
@@ -553,7 +553,7 @@ netdev and rquickjs's bindgen all build for iOS as they are.
   `EGL_CONTEXT_LOST`, which alloy tells a loss by. ore words its own EGL
   failures the way SDL does, with the error's name
   (`ore/src/gl_surface/egl_error.rs`).
-- A context loss: `RECOVERY_RECREATES_WINDOW` stays false on iOS. ore
+- A context loss: `ore::gl_surface::LOSS_TAKES_DISPLAY` stays false on iOS. ore
   destroys the surface and the context, terminates its own display and
   makes all three anew, with a new Metal view on the same window. At the
   process end nothing of EGL is destroyed; only the Metal view goes.

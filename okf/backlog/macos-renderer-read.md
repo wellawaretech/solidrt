@@ -39,6 +39,12 @@ Before the read, check the GPU against
   vsync with the flush before the present, and the product phase of
   `frame_time_probe`
   ([desktop-gpu-frame-time-probe](../notes/desktop-gpu-frame-time-probe.md)).
+- A packed app's start with its GL libraries carried in the executable:
+  `ore::gl_surface::preload_library` writes ANGLE into the app's cache,
+  loads it and points SDL at the files by full path
+  (okf/done/platform-cfg-remainder-outside-ore.md). The load is
+  unit-tested on the Mac mini with a file that is no library; the start
+  of a real packed app needs the window.
 - What the read finds goes into the register.
 
 Every windowed step here needs a Mac whose screen session the login can

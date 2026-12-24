@@ -55,15 +55,9 @@ pub(crate) fn decode_hex(hex: &str) -> Option<[u8; 32]> {
 fn persist_secret(hex: &str) {
   let Some(store) = crate::storage::get() else { return };
   let path = store.identity_dir().join("p2p.key");
-  if let Err(e) = std::fs::write(&path, hex) {
+  // A private key: a file only its owner reads (`ore::file_private`).
+  if let Err(e) = ore::file_private::write(&path, hex.as_bytes()) {
     log::warn!("[sgo] Could not persist p2p key: {e}");
-    return;
-  }
-  // A private key: owner-only where the OS supports it.
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
   }
 }
 

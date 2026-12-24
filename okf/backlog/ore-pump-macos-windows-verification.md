@@ -17,7 +17,7 @@ unconfirmed:
 - the GL library load from the bundled ANGLE libraries, through the
   `lattice/src/gl_libs.rs` hints (`ore::gl_surface::set_library_path`);
 - the context-loss recovery that recreates the window
-  (`RECOVERY_RECREATES_WINDOW` is true on both, `Window::recreate_gl` in
+  (`ore::gl_surface::LOSS_TAKES_DISPLAY` is true on both, `Window::recreate_gl` in
   ore does the rebuild);
 - on macOS, the CVDisplayLink swap pacer, which moved into the GL surface
   (`ore/src/gl_surface/display_link.rs`).

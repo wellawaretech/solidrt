@@ -13,7 +13,7 @@
 //! intents (`SolidRTActivity.showDialog`): SDL's Android backend takes no
 //! persistable grant on what was picked and has no folder picker, so the
 //! activity owns the intents and reports the result over JNI
-//! (`android_result_raw`). What comes back is a location string a file
+//! (`nativeDialogResult`). What comes back is a location string a file
 //! handle opens later: a path on desktop, a `content://` URI on Android. A
 //! cancel is an empty answer, never an error.
 //!
@@ -57,10 +57,6 @@ use desktop as platform;
 
 use crate::availability::{self, Availability, Facility};
 
-/// The activity's answer to a dialog, from the embedder's exported JNI
-/// symbol (`Java_com_solidrt_app_SolidRTActivity_nativeDialogResult`).
-#[cfg(target_os = "android")]
-pub use android::result_raw as android_result_raw;
 pub use session::{Consumed, DialogStatus, Session};
 
 /// Which dialog to show.
