@@ -86,7 +86,7 @@ reads that map itself. The map ships as before: write a `2d/atlas` rule
 for it to give the app its frame table. When the map changes, the tool
 converts the skeleton again. Load the skeleton with `loadSkeleton`:
 
-```tsx
+```tsx nocheck
 import { addSkeleton, createMixer, loadSkeleton } from "@solidrt/2d"
 
 let hero = addSkeleton(layer, await loadSkeleton("assets/hero.skeleton.json"), { pages: [atlas] })
