@@ -1335,52 +1335,58 @@ pub async fn run_reader<D>(
   let mut close_info = (ABNORMAL_CLOSURE, String::new());
   let mut clean = false;
   let mut failure: Option<(u16, String)> = None;
-  loop {
-    tokio::select! {
-      incoming = reader.next(&obligated) => {
-        match incoming {
-          Ok(Incoming::Text(text)) => dispatch.on_text(handle, text),
-          Ok(Incoming::Binary(bytes)) => dispatch.on_binary(handle, bytes),
-          Ok(Incoming::Pong(bytes)) => dispatch.on_pong(handle, bytes),
-          Ok(Incoming::Close(payload)) => {
-            close_info = parse_close(&payload);
-            clean = true;
-            break;
+  // The read future is pinned and kept alive across select iterations so
+  // that an event branch (phase change, close, failure) never drops it
+  // mid-frame: fastwebsockets' read_frame is not cancel-safe.
+  'read: loop {
+    let read = reader.next(&obligated);
+    tokio::pin!(read);
+    let incoming = loop {
+      tokio::select! {
+        result = &mut read => break result,
+        // The server is closing: a socket that was already closing gets the
+        // stop's bounds too. Past the server's drain bound it drops the socket.
+        next = next_phase(&mut phase, seen), if seen < Phase::Dropping => {
+          if seen < Phase::Draining {
+            let _ = sink.begin_close(GOING_AWAY, String::new());
+            clock.stop();
           }
-          Err(ReadError { message, code: Some(code), .. }) => {
-            failure = Some((code, message));
-            break;
+          seen = next;
+          if seen == Phase::Dropping {
+            break 'read;
           }
-          Err(e) => {
-            if !e.quiet {
-              logger.warn(&format!("[flux] websocket read error: {}", e.message));
-            }
-            break;
+        }
+        // ws.close() was called from the host: the close timeline starts.
+        _ = close_notify.notified(), if !clock.closing() => clock.start(),
+        why = clock.expired() => {
+          logger.warn(&format!("[flux] websocket close timed out ({why}); dropping connection"));
+          break 'read;
+        }
+        // This side failed the connection (`SocketSink::enqueue`): drop it.
+        _ = sink.failed.notified() => {
+          if let Some(message) = sink.failure.borrow_mut().take() {
+            logger.warn(&format!("[flux] websocket failed: {message}"));
           }
+          break 'read;
         }
       }
-      // The server is closing: a socket that was already closing gets the
-      // stop's bounds too. Past the server's drain bound it drops the socket.
-      next = next_phase(&mut phase, seen), if seen < Phase::Dropping => {
-        if seen < Phase::Draining {
-          let _ = sink.begin_close(GOING_AWAY, String::new());
-          clock.stop();
-        }
-        seen = next;
-        if seen == Phase::Dropping {
-          break;
-        }
-      }
-      // ws.close() was called from the host: the close timeline starts.
-      _ = close_notify.notified(), if !clock.closing() => clock.start(),
-      why = clock.expired() => {
-        logger.warn(&format!("[flux] websocket close timed out ({why}); dropping connection"));
+    };
+    match incoming {
+      Ok(Incoming::Text(text)) => dispatch.on_text(handle, text),
+      Ok(Incoming::Binary(bytes)) => dispatch.on_binary(handle, bytes),
+      Ok(Incoming::Pong(bytes)) => dispatch.on_pong(handle, bytes),
+      Ok(Incoming::Close(payload)) => {
+        close_info = parse_close(&payload);
+        clean = true;
         break;
       }
-      // This side failed the connection (`SocketSink::enqueue`): drop it.
-      _ = sink.failed.notified() => {
-        if let Some(message) = sink.failure.borrow_mut().take() {
-          logger.warn(&format!("[flux] websocket failed: {message}"));
+      Err(ReadError { message, code: Some(code), .. }) => {
+        failure = Some((code, message));
+        break;
+      }
+      Err(e) => {
+        if !e.quiet {
+          logger.warn(&format!("[flux] websocket read error: {}", e.message));
         }
         break;
       }
@@ -2057,45 +2063,51 @@ pub async fn run_client<D, S>(
   let mut was_clean = false;
   let mut read_error: Option<String> = None;
   let mut failure: Option<(u16, String)> = None;
-  loop {
-    tokio::select! {
-      incoming = reader.next(&obligated) => {
-        match incoming {
-          // A message is delivered only while OPEN: none after close().
-          Ok(Incoming::Text(text)) if socket.state() == OPEN => dispatch.on_text(text),
-          Ok(Incoming::Binary(bytes)) if socket.state() == OPEN => dispatch.on_binary(bytes),
-          Ok(Incoming::Text(_) | Incoming::Binary(_) | Incoming::Pong(_)) => {}
-          Ok(Incoming::Close(payload)) => {
-            close_info = parse_close(&payload);
-            was_clean = true;
-            break;
+  // The read future is pinned and kept alive across select iterations so
+  // that an event branch (close, failure) never drops it mid-frame:
+  // fastwebsockets' read_frame is not cancel-safe.
+  'read: loop {
+    let read = reader.next(&obligated);
+    tokio::pin!(read);
+    let incoming = loop {
+      tokio::select! {
+        result = &mut read => break result,
+        // close() was called from the host: the close timeline starts.
+        _ = socket.closing.notified(), if !clock.closing() => clock.start(),
+        why = clock.expired() => {
+          logger.warn(&format!("[flux] websocket close timed out ({why}); dropping connection"));
+          break 'read;
+        }
+        // This side failed the connection (`fail_connection`): drop it.
+        _ = socket.failed.notified() => {
+          let f = socket.failure.borrow_mut().take();
+          if let Some(message) = &f {
+            logger.warn(&format!("[flux] websocket failed: {message}"));
           }
-          Err(ReadError { message, code: Some(code), .. }) => {
-            failure = Some((code, message));
-            break;
-          }
-          Err(e) => {
-            if !e.quiet {
-              logger.warn(&format!("[flux] websocket read error: {}", e.message));
-            }
-            read_error = Some(e.message);
-            break;
-          }
+          read_error = f;
+          break 'read;
         }
       }
-      // close() was called from the host: the close timeline starts.
-      _ = socket.closing.notified(), if !clock.closing() => clock.start(),
-      why = clock.expired() => {
-        logger.warn(&format!("[flux] websocket close timed out ({why}); dropping connection"));
+    };
+    match incoming {
+      // A message is delivered only while OPEN: none after close().
+      Ok(Incoming::Text(text)) if socket.state() == OPEN => dispatch.on_text(text),
+      Ok(Incoming::Binary(bytes)) if socket.state() == OPEN => dispatch.on_binary(bytes),
+      Ok(Incoming::Text(_) | Incoming::Binary(_) | Incoming::Pong(_)) => {}
+      Ok(Incoming::Close(payload)) => {
+        close_info = parse_close(&payload);
+        was_clean = true;
         break;
       }
-      // This side failed the connection (`fail_connection`): drop it.
-      _ = socket.failed.notified() => {
-        let failure = socket.failure.borrow_mut().take();
-        if let Some(message) = &failure {
-          logger.warn(&format!("[flux] websocket failed: {message}"));
+      Err(ReadError { message, code: Some(code), .. }) => {
+        failure = Some((code, message));
+        break;
+      }
+      Err(e) => {
+        if !e.quiet {
+          logger.warn(&format!("[flux] websocket read error: {}", e.message));
         }
-        read_error = failure;
+        read_error = Some(e.message);
         break;
       }
     }
