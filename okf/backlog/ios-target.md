@@ -54,8 +54,12 @@ it is the maintainer's own.
 1. The lifecycle seams (step 6), first: the GPU work in the background and
    the suspend hold can get the app killed on a device, and every later
    step runs on top of the lifecycle.
-2. The pump's wait and the pacer (Open), together: the CADisplayLink they
-   may share is also the display vsync source of step 7.
+2. The pump's wait: done
+   (okf/done/pump-wait-and-pad-sampling.md). ore blocks the pump in the
+   main run loop; read in the simulator on 2026-12-24. Not with the
+   pacer: pacing needs no pacer (step 4: 300 frames in 5.0 s without
+   one), and the display vsync source of step 7 runs its CADisplayLink on
+   a thread of its own, as the Choreographer does.
 3. The facilities (step 7).
 4. The pack (step 8). Stages 1 (the simulator) and 3 (a project's own
    runtime) are done; the device stage, 2, waits for an iPhone and an Apple
@@ -317,7 +321,7 @@ Wrong on iOS today (a desktop or Linux branch that does not fit):
   (`CFBundleURLTypes` in `Info.plist`); a link that opens the app arrives
   through the app delegate, which the link's incoming side must take.
 - **Display vsync source** (`ore/src/display_vsync.rs`): none off Android.
-  CADisplayLink, with the pacer question (Order, 2).
+  CADisplayLink, on a thread of its own (Order, 2).
 
 To verify on iOS (through SDL or shared with macOS, so most likely right):
 
@@ -431,10 +435,12 @@ the app contract is reconsidered only with that evidence in hand.
 
 ## Open
 
-- The pump has no blocking wait on iOS: the client at rest takes about 12%
-  of one core in the simulator (step 4 findings). The fix is a wait the
-  run loop wakes, or SDL's main callbacks; decide with the pacer question
-  of step 3.
+- The pump's run loop block on a device. In the simulator the main
+  thread blocks in the run loop and the process makes about 1,340
+  context switches a second at rest where it made about 7,900
+  (okf/notes/pump-wait-findings.md). Not read yet, for want of an iPhone:
+  a real touch ending the block, and the same counters on a device. They
+  go with the device stage (step 8, stage 2).
 - How the dev player reaches developers: each builds and signs their own,
   or we publish one through TestFlight.
 - Whether macOS, and Windows, move onto ore's own ANGLE path later (ore

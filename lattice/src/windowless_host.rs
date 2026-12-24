@@ -17,7 +17,7 @@
 //! names a platform.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use flux::{FluxEngine, FluxEngineBuilder};
@@ -31,18 +31,129 @@ use crate::{AppSource, Program};
 /// budget of its own: the command line's `--deadline` default and the runs
 /// under the GUI host. A run still holding work then ends anyway.
 pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
-/// How long one pump wait blocks before it re-checks the run; the waker
-/// cuts it short when the engine thread ends.
+/// How long one pump wait blocks at most. The engine thread's end and the
+/// activity's stop (`wake::on_windowless_stop`) wake the pump at once; this
+/// bounds what has no wake: SDL's quit signal flag and SDL's other work
+/// that runs only in its pump (audio and camera device changes). It also
+/// times `ENGINE_STOP_WAIT`.
 const PUMP_WAIT: Duration = Duration::from_millis(100);
 /// How long the pump thread waits for the engine thread after the stop was
 /// requested before it gives up and ends the run with it still running (a
-/// wedged JS thread; the interrupt flag normally ends it within one QuickJS
-/// check).
+/// wedged JS thread; the watchdog's interrupt normally ends it within
+/// `IN_FLIGHT_REPORT_WAIT` and one QuickJS check).
 const ENGINE_STOP_WAIT: Duration = Duration::from_millis(500);
 /// How long a run cut short (the deadline, a stop) waits for its engine to
 /// report what it still had in flight, for the log line, before its JS is
-/// interrupted.
-const IN_FLIGHT_REPORT_WAIT: Duration = Duration::from_millis(100);
+/// interrupted: the bound for JS that never yields. A run that ends sooner
+/// ends this wait with it.
+pub(crate) const IN_FLIGHT_REPORT_WAIT: Duration = Duration::from_millis(100);
+
+/// The stop of a background run, and the signal its watchdog waits on:
+/// `request` sets it and wakes the watchdog at once, and the run's end
+/// wakes the watchdog through it too (`run_engine`). Runs may share one, one
+/// after the other (the GUI host's): each of their watchdogs re-checks its
+/// own run on a wake.
+pub(crate) struct RunStop {
+  requested: Mutex<bool>,
+  changed: Condvar,
+  // A test's report wait in place of `IN_FLIGHT_REPORT_WAIT`.
+  #[cfg(test)]
+  report_wait: Duration,
+  // How the last watchdog on this stop ended.
+  #[cfg(test)]
+  watch_end: Mutex<Option<WatchEnd>>,
+}
+
+/// How a run's watchdog ended (a test observable, `RunStop::watch_end`).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WatchEnd {
+  /// The run was over before a cut.
+  Uncut,
+  /// The run was cut, and was over before the report wait ran out.
+  OverInReport,
+  /// The run was cut and the report wait ran out: its JS was interrupted.
+  Interrupted,
+}
+
+impl RunStop {
+  pub(crate) fn new() -> RunStop {
+    RunStop {
+      requested: Mutex::new(false),
+      changed: Condvar::new(),
+      #[cfg(test)]
+      report_wait: IN_FLIGHT_REPORT_WAIT,
+      #[cfg(test)]
+      watch_end: Mutex::new(None),
+    }
+  }
+
+  /// A stop whose runs' watchdogs give the engine `report_wait` to report.
+  #[cfg(test)]
+  pub(crate) fn with_report_wait(report_wait: Duration) -> RunStop {
+    RunStop { report_wait, ..RunStop::new() }
+  }
+
+  /// How the last watchdog on this stop ended, once one has.
+  #[cfg(test)]
+  pub(crate) fn watch_end(&self) -> Option<WatchEnd> {
+    *self.watch_end.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  // Record how a watchdog on this stop ended (see `watch_end`).
+  #[cfg(test)]
+  fn watch_ended(&self, end: WatchEnd) {
+    *self.watch_end.lock().unwrap_or_else(PoisonError::into_inner) = Some(end);
+  }
+
+  // How long a cut run's watchdog gives the engine to report.
+  fn report_wait(&self) -> Duration {
+    #[cfg(test)]
+    {
+      self.report_wait
+    }
+    #[cfg(not(test))]
+    {
+      IN_FLIGHT_REPORT_WAIT
+    }
+  }
+
+  /// Stop the runs of this stop, and wake their watchdogs.
+  pub(crate) fn request(&self) {
+    let mut requested = self.lock();
+    if !*requested {
+      *requested = true;
+      self.changed.notify_all();
+    }
+  }
+
+  /// Let the next run of this stop proceed (the GUI host's lease).
+  pub(crate) fn clear(&self) {
+    *self.lock() = false;
+  }
+
+  /// Whether the stop was requested.
+  pub(crate) fn requested(&self) -> bool {
+    *self.lock()
+  }
+
+  // Wake every watchdog waiting on this stop: a run of it changed state
+  // (it is over). Under the lock, so a watchdog between its check and its
+  // wait does not miss it.
+  fn signal(&self) {
+    let _requested = self.lock();
+    self.changed.notify_all();
+  }
+
+  fn lock(&self) -> MutexGuard<'_, bool> {
+    self.requested.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  // Wait on the stop's signal, `timeout` at most.
+  fn wait<'a>(&self, requested: MutexGuard<'a, bool>, timeout: Duration) -> MutexGuard<'a, bool> {
+    self.changed.wait_timeout(requested, timeout).unwrap_or_else(PoisonError::into_inner).0
+  }
+}
 
 /// One background run: the entry, the wake it handles, its budget, the
 /// capabilities the app's project left out, the argument vector
@@ -97,12 +208,12 @@ const CUT_STOP: u8 = 2;
 /// thread must come from `flux::engine_thread` with `crate::JS_STACK_SIZE`,
 /// as the sol-bg spawns do, or deep recursion aborts the process. `install`
 /// applies the program's modules to the builder; `stop` is the run's
-/// external stop, read, never cleared, here.
+/// external stop, read and waited on, never cleared, here.
 pub(crate) fn run_engine(
   run: &WindowlessRun,
   storage: Option<&'static Storage>,
   install: &dyn Fn(FluxEngineBuilder) -> FluxEngineBuilder,
-  stop: Arc<AtomicBool>,
+  stop: Arc<RunStop>,
 ) -> WindowlessOutcome {
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,
@@ -118,34 +229,60 @@ pub(crate) fn run_engine(
   let exited = Arc::new(AtomicBool::new(false));
   let failed = Arc::new(AtomicBool::new(false));
   let cut = Arc::new(AtomicU8::new(CUT_NONE));
+  // Tells the engine loop of the cut at once (`notify_one` keeps it when
+  // the loop is not waiting yet).
+  let cut_signal = Arc::new(tokio::sync::Notify::new());
   let over = Arc::new(AtomicBool::new(false));
   // Whether the entry's top level ran to its end, its fires handed out.
   let top_level_ran = Arc::new(AtomicBool::new(false));
 
   // The watchdog: JS that never yields cannot see a deadline from its own
-  // thread, so the deadline and the stop are read here, on a thread of
-  // their own. It records the cut, gives the engine a moment to report
-  // what was in flight, then interrupts its JS.
+  // thread, so the deadline and the stop are waited for here, on a thread
+  // of their own, in one wait on the stop's signal with the deadline as its
+  // timeout; the run's end wakes it too. It records the cut and tells the
+  // engine loop, gives the engine `IN_FLIGHT_REPORT_WAIT` to report what
+  // was in flight (a run that ends meanwhile ends that wait), then
+  // interrupts its JS.
   let watchdog = {
-    let (interrupt, cut, over, stop) = (interrupt.clone(), cut.clone(), over.clone(), stop.clone());
+    let (interrupt, cut, cut_signal, over, stop) =
+      (interrupt.clone(), cut.clone(), cut_signal.clone(), over.clone(), stop.clone());
     let deadline = Instant::now() + run.deadline;
     std::thread::Builder::new().name("sol-bg-watch".to_string()).spawn(move || {
-      while !over.load(Ordering::Relaxed) {
-        let reason = if stop.load(Ordering::Relaxed) {
-          CUT_STOP
-        } else if Instant::now() >= deadline {
-          CUT_DEADLINE
-        } else {
-          CUT_NONE
-        };
-        if reason != CUT_NONE {
-          cut.store(reason, Ordering::Relaxed);
-          std::thread::sleep(IN_FLIGHT_REPORT_WAIT);
-          interrupt.store(true, Ordering::Relaxed);
+      let mut requested = stop.lock();
+      let reason = loop {
+        if over.load(Ordering::Acquire) {
+          #[cfg(test)]
+          stop.watch_ended(WatchEnd::Uncut);
           return;
         }
-        std::thread::sleep(crate::HOOK_TIMER_PUMP);
+        if *requested {
+          break CUT_STOP;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+          break CUT_DEADLINE;
+        }
+        requested = stop.wait(requested, deadline - now);
+      };
+      cut.store(reason, Ordering::Release);
+      cut_signal.notify_one();
+      let report_until = Instant::now() + stop.report_wait();
+      loop {
+        if over.load(Ordering::Acquire) {
+          #[cfg(test)]
+          stop.watch_ended(WatchEnd::OverInReport);
+          return;
+        }
+        let now = Instant::now();
+        if now >= report_until {
+          break;
+        }
+        requested = stop.wait(requested, report_until - now);
       }
+      drop(requested);
+      interrupt.store(true, Ordering::Relaxed);
+      #[cfg(test)]
+      stop.watch_ended(WatchEnd::Interrupted);
     })
   };
   let watchdog = match watchdog {
@@ -253,22 +390,23 @@ pub(crate) fn run_engine(
     };
     let eval = engine.eval_module_or(flux::ENTRY_MODULE.to_string(), code, wake_delivered, |_| {});
     tokio::pin!(eval);
+    // The tick reads `exited`; the watchdog's signal brings the cut at once.
     let mut tick = tokio::time::interval(crate::HOOK_TIMER_PUMP);
     loop {
       tokio::select! {
         _ = &mut eval => return CUT_NONE,
-        _ = tick.tick() => {
-          if exited.load(Ordering::Relaxed) {
-            return CUT_STOP;
-          }
-          let reason = cut.load(Ordering::Relaxed);
-          if reason != CUT_NONE {
-            // The entry may end on its own while the report is asked for:
-            // then it ended, it was not cut.
-            let ended = report_in_flight(&exec, &mut eval).await;
-            return if ended { CUT_NONE } else { reason };
-          }
-        }
+        _ = tick.tick() => {}
+        _ = cut_signal.notified() => {}
+      }
+      if exited.load(Ordering::Relaxed) {
+        return CUT_STOP;
+      }
+      let reason = cut.load(Ordering::Acquire);
+      if reason != CUT_NONE {
+        // The entry may end on its own while the report is asked for:
+        // then it ended, it was not cut.
+        let ended = report_in_flight(&exec, &mut eval).await;
+        return if ended { CUT_NONE } else { reason };
       }
     }
   }));
@@ -288,7 +426,9 @@ pub(crate) fn run_engine(
     ore::wake::requeue(run.wake.fires.clone());
   }
   interrupt.store(true, Ordering::Relaxed);
-  over.store(true, Ordering::Relaxed);
+  // Over, then the signal: a watchdog in either of its waits ends now.
+  over.store(true, Ordering::Release);
+  stop.signal();
   if watchdog.join().is_err() {
     log::error!("[sol] the background run's watchdog panicked");
   }
@@ -388,8 +528,8 @@ impl Drop for Unstarted {
 
 fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -> WindowlessOutcome {
   // This run's stop: a quit from the pump, or the windowless runs stopped
-  // for a GUI host to come; the engine reads it.
-  let stop = Arc::new(AtomicBool::new(false));
+  // for a GUI host to come; the engine's watchdog waits on it.
+  let stop = Arc::new(RunStop::new());
   // A real platform: sound stays on (a background audio feature needs no
   // change later).
   let mut platform =
@@ -400,6 +540,13 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
         return WindowlessOutcome::Failed;
       }
     };
+  // The activity's stop wakes this run's pump, until the slot is emptied:
+  // at the run's end, before the platform goes (an early return drops it
+  // first, as it is declared after the platform).
+  let stop_wake = {
+    let waker = platform.waker();
+    wake::on_windowless_stop(Arc::new(move || waker.wake()))
+  };
   let store = match storage::enter(spec, true) {
     Ok(store) => store,
     Err(e) => {
@@ -433,29 +580,11 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
       return WindowlessOutcome::Failed;
     }
   };
-  let mut stopped_at: Option<Instant> = None;
-  while !done.load(Ordering::Acquire) {
-    for (event, _) in platform.wait_windowless(PUMP_WAIT) {
-      match event {
-        ore::event::PlatformEvent::Quit => stop.store(true, Ordering::Relaxed),
-        ore::event::PlatformEvent::Visibility { visible } => log::info!("[sol] windowless: app visible {visible}"),
-        _ => {}
-      }
-    }
-    if wake::windowless_stopped() {
-      stop.store(true, Ordering::Relaxed);
-    }
-    if stop.load(Ordering::Relaxed) {
-      let since = *stopped_at.get_or_insert_with(Instant::now);
-      if !done.load(Ordering::Acquire) && since.elapsed() >= ENGINE_STOP_WAIT {
-        log::warn!(
-          "[sol] the background run did not stop within {} ms; ending it with its JavaScript still running",
-          ENGINE_STOP_WAIT.as_millis()
-        );
-        drop(platform);
-        return WindowlessOutcome::Stopped;
-      }
-    }
+  let pumped = pump(&done, &stop, |timeout| platform.wait_windowless(timeout));
+  drop(stop_wake);
+  if pumped == Pumped::Wedged {
+    drop(platform);
+    return WindowlessOutcome::Stopped;
   }
   let outcome = engine.join().unwrap_or_else(|_| {
     log::error!("[sol] the background run panicked");
@@ -464,4 +593,52 @@ fn run_with_platform(mut run: Unstarted, spec: &StorageSpec, program: Program) -
   log::info!("[sol] Windowless run for {label} ended: {outcome:?}");
   drop(platform);
   outcome
+}
+
+/// How the pump of a windowless run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pumped {
+  /// The engine thread ended.
+  Ended,
+  /// The engine thread did not end within `ENGINE_STOP_WAIT` of the stop.
+  Wedged,
+}
+
+/// The pump of a windowless run, on the platform's thread, until the
+/// engine thread is `done`: `wait` is the platform's `wait_windowless`. A
+/// quit sets the run's `stop`, and so do the windowless runs stopped for a
+/// GUI host to come (`wake::windowless_stopped`), read before every wait:
+/// the first read is after the host set the stop's wake slot, so a stop
+/// that came before the slot is not slept through.
+pub(crate) fn pump(
+  done: &AtomicBool,
+  stop: &RunStop,
+  mut wait: impl FnMut(Duration) -> Vec<(ore::event::PlatformEvent, Instant)>,
+) -> Pumped {
+  let mut stopped_at: Option<Instant> = None;
+  loop {
+    if wake::windowless_stopped() {
+      stop.request();
+    }
+    if stop.requested() {
+      let since = *stopped_at.get_or_insert_with(Instant::now);
+      if !done.load(Ordering::Acquire) && since.elapsed() >= ENGINE_STOP_WAIT {
+        log::warn!(
+          "[sol] the background run did not stop within {} ms; ending it with its JavaScript still running",
+          ENGINE_STOP_WAIT.as_millis()
+        );
+        return Pumped::Wedged;
+      }
+    }
+    if done.load(Ordering::Acquire) {
+      return Pumped::Ended;
+    }
+    for (event, _) in wait(PUMP_WAIT) {
+      match event {
+        ore::event::PlatformEvent::Quit => stop.request(),
+        ore::event::PlatformEvent::Visibility { visible } => log::info!("[sol] windowless: app visible {visible}"),
+        _ => {}
+      }
+    }
+  }
 }

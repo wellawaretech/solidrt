@@ -260,9 +260,9 @@ impl App {
     // idle Tick and increments idle_ticks per emitted Tick.
     let stats = Arc::new(crate::raster::RasterStats::new());
     let waker = platform.waker();
-    // Frame wakeup for the interactive loop below: it sleeps on the SDL event
-    // queue, so a presented frame must push an event to be noticed before the
-    // wait's timeout. The stepped loop presents nothing.
+    // Frame wakeup for the interactive loop below: it blocks in ore's pump,
+    // so a presented frame must wake the pump (ore's Waker) to be noticed
+    // before the wait's timeout. The stepped loop presents nothing.
     let wake: Option<Arc<dyn Fn() + Send + Sync>> = if mode.is_headless() {
       None
     } else {
@@ -485,12 +485,14 @@ impl App {
     'run: loop {
       let tick_period = Duration::from_secs_f64(1.0 / refresh_rate.max(1.0) as f64);
       refreshes.set_hz(refresh_rate);
-      // Sleep on the SDL event queue (ore's pump) until the next idle-tick
-      // deadline: input wakes it directly and the raster and vsync threads
-      // push ore's Waker after each present and vsync (see Context::submit),
-      // so nothing needs polling. The woken-for events come back with the
-      // rest of the drained queue and are handled below; a wake translates
-      // to nothing, its work is the rx drain.
+      // Block in ore's pump until the next idle-tick deadline: input wakes
+      // it directly (the pads excepted: ore reads them once per wait and
+      // caps the wait at one refresh period while one is open) and the
+      // raster and vsync threads wake it through ore's Waker after each
+      // present and vsync (see Context::submit), so nothing else needs
+      // polling. The woken-for events come back with the rest of the
+      // drained queue and are handled below; a wake translates to nothing,
+      // its work is the rx drain.
       let remaining = match release.wait_deadline() {
         // A present awaits its vsync signal: Ticks are suppressed and the
         // wake comes from the vsync thread, so wait until the fallback
@@ -499,6 +501,28 @@ impl App {
         None => tick_period.saturating_sub(last_frame_signal.elapsed()),
       };
       let events = platform.wait(remaining, &window);
+
+      // The dev-tool user-input mute (user_input_muted), read once per
+      // iteration: the translated-event path below drops muted input
+      // (is_muted_input); the level-read pads apply it themselves
+      // (Gamepads::set_muted), before their snapshot.
+      let muted = user_input_muted.load(Ordering::Relaxed);
+      // At most one gamepad snapshot per iteration, however many pad events
+      // the wait drained (ore reads the pads once per wait), sent right
+      // after it: ahead of the frame signals below (the present drain's and
+      // the deferred release's FrameRendered, the idle Tick), so the frame
+      // they start is built on the pad state read in this iteration. The
+      // back-button edge follows the snapshot so an app that watches pads
+      // sees the final state before the back intent.
+      if let Some(g) = platform.gamepads() {
+        g.set_muted(muted);
+        if let Some(pads) = g.take_snapshot_if_dirty() {
+          event_tx.send(AlloyEvent::Gamepads { pads }).ok();
+        }
+        if g.take_back_edge() {
+          event_tx.send(AlloyEvent::Back).ok();
+        }
+      }
 
       // Drain the raster thread's frame notifications. Drawing and presenting
       // have already happened over there (it owns the process's single GL
@@ -707,14 +731,6 @@ impl App {
         }
         last_frame_signal = Instant::now();
       }
-      // The dev-tool user-input mute (user_input_muted), read once per
-      // iteration: the translated-event path below drops muted input
-      // (is_muted_input); the level-read pads apply it themselves
-      // (Gamepads::set_muted).
-      let muted = user_input_muted.load(Ordering::Relaxed);
-      if let Some(g) = platform.gamepads() {
-        g.set_muted(muted);
-      }
       // A muted client must not hold the user's mouse captive: their input is
       // dropped below anyway, so the capture buys nothing, and the Escape an
       // app releases the lock on is itself a muted keydown - without this the
@@ -866,17 +882,6 @@ impl App {
         }
       }
 
-      // At most one gamepad snapshot per iteration, however many pad events
-      // were drained above. The back-button edge follows the snapshot so an
-      // app that watches pads sees the final state before the back intent.
-      if let Some(g) = platform.gamepads() {
-        if let Some(pads) = g.take_snapshot_if_dirty() {
-          event_tx.send(AlloyEvent::Gamepads { pads }).ok();
-        }
-        if g.take_back_edge() {
-          event_tx.send(AlloyEvent::Back).ok();
-        }
-      }
       while let Ok(cmd) = cmd_rx.try_recv() {
         match cmd {
           AlloyCommand::EmitInitEvents => {
@@ -1001,8 +1006,9 @@ impl App {
           AlloyCommand::SetCursor(cursor) => window.set_cursor(cursor),
           AlloyCommand::CreateCursor { id, frames, hot_x, hot_y } => window.register_cursor(id, &frames, hot_x, hot_y),
           AlloyCommand::DropCursor(id) => window.drop_cursor(id),
-          // Applied and reported in this iteration: the snapshot above has
-          // already run, and a driven session should not wait a tick.
+          // Applied and reported in this iteration: the snapshot after the
+          // wait has already run, and a driven session should not wait a
+          // tick.
           AlloyCommand::Gamepad(cmd) => match platform.gamepads() {
             Some(g) => match g.apply(cmd) {
               Ok(()) => {

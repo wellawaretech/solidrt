@@ -225,10 +225,10 @@ inverted callback framework:
 
 ```rust
 impl Platform {
-  // The pump: SDL_WaitEventTimeout plus the drain, translated and
-  // timestamped; runs queued main-thread callbacks as SDL does. Behind the
-  // `window` feature: translation reads the window's scale, size and safe
-  // area, per event.
+  // The pump: a block (SDL's wait or ore's own, below) plus the drain,
+  // translated and timestamped; runs queued main-thread callbacks as SDL
+  // does. Behind the `window` feature: translation reads the window's
+  // scale, size and safe area, per event.
   fn wait(&mut self, timeout: Duration, window: &Window) -> Vec<(PlatformEvent, Instant)>;
   // Any thread: wake the wait (the raster and vsync threads).
   fn waker(&self) -> Waker;
@@ -253,9 +253,46 @@ impl Window {
 
 alloy's loop is the old loop with `platform.wait(remaining, &window)` in
 place of `event_pump.wait_event_timeout_ms(ms)` and the `poll_iter` drain,
-and `window.set_title(..)` in place of the SDL calls. Blocking on
-the queue, the pushed wake and the send-then-wake ordering stay as they
-are.
+and `window.set_title(..)` in place of the SDL calls. The send-then-wake
+ordering stays: a thread sends on its own channel first and wakes the
+pump second.
+
+Which block a wait uses is ore's choice, per target and video driver.
+SDL's wait blocks only through a video driver that has a wait of its own
+(`WaitEventTimeout` and `SendWakeupEvent`), with a window alive, or on
+Android, whose pump blocks on a semaphore; everywhere else it pumps every
+millisecond (okf/upstream/sdl-uikit-no-event-wait.md). Where SDL has no
+real wait, ore blocks the pump itself:
+
+| Wait | Target | Block |
+|---|---|---|
+| either | Android | SDL's wait |
+| either | iOS | ore's: the main run loop |
+| either, while a window is alive on a driver in `DRIVERS_WITH_WAIT` (cocoa, wayland, x11, windows) | the others | SDL's wait |
+| either, with no window, or a window on any other driver | the others | ore's: a parked thread |
+
+`open_window` decides it from the driver's name and logs the block in
+force. The window holds that choice (`idle::SdlWaitGuard`), so ore's
+block is back once the window is gone. A `Waker` raises the `wake` level and unblocks ore's block, and
+while SDL's wait is in use it also pushes its wake event onto SDL's
+queue; on Android it only pushes that event. Two levels: `wake` ("return
+to the caller"), cleared once per wait after the block and before any
+drain, and `pump` ("SDL has work"), raised by a call through the
+main-thread bridge and by an event watch for every event SDL pushes from
+another thread. A raised `pump` level has the wait pump SDL again at once
+and through a short settle after, since SDL calls its watchers before it
+queues the event. Levels, not edges, so no wake is lost to a race with the block or
+to SDL's own run of the iOS run loop: `ore/src/platform/idle.rs`.
+
+ore reads the pads, not SDL's pump: `SDL_AUTO_UPDATE_JOYSTICKS` is off
+(with it on, SDL caps every wait at 1 ms while a pad is open, its own
+block included), and `wait` runs SDL's joystick update once per call,
+after the block and before the drain, and lasts at most one refresh period
+of the window's display while a physical pad is open. A pad driver that
+SDL polls is read at that rate, so pad input does not end the block there.
+A button press is latched until the next snapshot (`ore/src/gamepad.rs`),
+and alloy sends the pad snapshot ahead of the frame signals of the same
+loop turn.
 
 - Into the OS layer went all platform normalization: `translate_event`
   (`event.rs`), the pointer-lock coordinate freeze (SDL does not freeze
@@ -284,7 +321,8 @@ headless `flux` alike (`ore::main_thread`, confirmed 2026-11-04 in the SDL
 
 - Queuing a callback from another thread wakes a blocked wait: SDL sends
   the video driver's wakeup with a shown window, a lifecycle wake on
-  Android, and with no window the wait polls every 1 ms.
+  Android, and where ore blocks the pump the bridge raises its `pump`
+  level (`Waker::pump_queued`).
 - The callback runs inside the wait, 0.1 to 0.8 ms after it is queued,
   and the wait does not return for it: no event comes out. A bridge call
   answers through what its callback captures, never through a turn of the

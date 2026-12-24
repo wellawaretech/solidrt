@@ -391,9 +391,10 @@ impl RasterState {
         .map_err(|_| FrameExit::MainGone)?;
     }
     // Wake only after the frame is in the channel, so the woken loop finds it.
-    // Not while the GPU gate holds wakes back (gpu_gate::wakes_allowed): the
-    // wake is an SDL event push, which blocks on SDL's watch-list mutex while
-    // the main thread waits for this thread inside the DID watcher. The
+    // Not while the GPU gate holds wakes back (gpu_gate::wakes_allowed): on
+    // Android the wake is an SDL event push, which blocks on SDL's
+    // watch-list mutex while the main thread waits for this thread inside
+    // the DID watcher. The
     // report stays in the channel; the loop drops its signal then anyway and
     // finds it on its next turn.
     if let Some(wake) = self.wake.as_ref().filter(|_| crate::gpu_gate::wakes_allowed()) {

@@ -48,8 +48,8 @@ pub struct VsyncSource {
 impl VsyncSource {
   /// Start the platform vsync backend, or None if this platform has none.
   /// `wake` runs on the backend thread after each signal is queued, so a main
-  /// loop blocked on the SDL event queue notices (same pattern as the raster
-  /// thread's post-present wake).
+  /// loop blocked in ore's pump notices (same pattern as the raster thread's
+  /// post-present wake).
   pub fn start(wake: impl Fn() + Send + 'static) -> Option<VsyncSource> {
     if !ore::display_vsync::available() {
       return None;

@@ -14,9 +14,12 @@ mod file_id;
 mod file_private;
 mod file_replace;
 mod folders;
+mod gamepad;
 #[cfg(feature = "window")]
 mod gl_surface;
 mod haptics;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod idle;
 mod input;
 mod lifecycle;
 mod link;

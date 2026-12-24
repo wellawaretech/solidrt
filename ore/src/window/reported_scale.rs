@@ -10,7 +10,7 @@
 //! facts. Other platforms never report one.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use crate::platform::Waker;
 
@@ -23,10 +23,10 @@ const BASELINE_DENSITY_DPI: f32 = 160.0;
 static REPORTED_SCALE_BITS: AtomicU32 = AtomicU32::new(0);
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
 
-/// The pump's waker, so a report arriving while it sleeps on the SDL event
-/// queue is noticed. Set once, by `Platform::init`.
+/// The pump's waker, so a report arriving while the pump waits is
+/// noticed. Set once, by `Platform::init`.
 pub(crate) fn set_waker(waker: Waker) {
-  *WAKER.lock().expect("reported scale waker lock poisoned") = Some(waker);
+  *WAKER.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
 }
 
 /// The display's density in dpi (Android's `Configuration.densityDpi`), as
@@ -40,7 +40,7 @@ pub fn set_density_dpi(dpi: i32) {
   if REPORTED_SCALE_BITS.swap(scale.to_bits(), Ordering::Relaxed) == scale.to_bits() {
     return;
   }
-  if let Some(waker) = WAKER.lock().expect("reported scale waker lock poisoned").as_ref() {
+  if let Some(waker) = WAKER.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
     waker.wake();
   }
 }

@@ -10,10 +10,14 @@ import { on } from "sol:events"
 
 /**
  * One connected gamepad's current state. `buttons` holds the names of the
- * currently-pressed buttons, using SDL3's positional names ("south", "east",
- * "west", "north", "dpadUp", "dpadDown", "dpadLeft", "dpadRight", "start",
- * "back", "guide", "leftShoulder", "rightShoulder", "leftStick",
- * "rightStick"). `axes` has sticks ("leftX", "leftY", "rightX", "rightY") in
+ * pressed buttons: those held now, and those pressed since the previous
+ * snapshot and already released (pressed in this snapshot, released in the
+ * next, so a short press that the pad's driver reports is not lost). The
+ * pads are sampled once per frame, at least once per display refresh while
+ * one is connected. The names are SDL3's positional
+ * names ("south", "east", "west", "north", "dpadUp", "dpadDown", "dpadLeft",
+ * "dpadRight", "start", "back", "guide", "leftShoulder", "rightShoulder",
+ * "leftStick", "rightStick"). `axes` has sticks ("leftX", "leftY", "rightX", "rightY") in
  * -1..1 and triggers ("leftTrigger", "rightTrigger") in 0..1.
  *
  * The snapshot is a faithful report. Note that pressing "back" (select) on a

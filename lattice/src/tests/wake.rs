@@ -104,6 +104,73 @@ fn a_stop_released_without_a_gui_lease_lets_windowless_runs_proceed() {
   assert!(!wake::windowless_stopped());
 }
 
+// The stop wakes the windowless run going through its slot, once per
+// request; with the slot emptied (between runs) a request sets the stop
+// and wakes nothing.
+#[test]
+fn a_stop_request_calls_the_stop_wake_once_and_an_empty_slot_wakes_nothing() {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+  let _platform = platform_lock();
+  let _lease = wake::lease(Holder::Windowless);
+  let calls = std::sync::Arc::new(AtomicUsize::new(0));
+  let with_slot = {
+    let counted = calls.clone();
+    let _slot = wake::on_windowless_stop(std::sync::Arc::new(move || {
+      counted.fetch_add(1, Ordering::SeqCst);
+    }));
+    wake::request_windowless_stop();
+    calls.load(Ordering::SeqCst)
+  };
+  wake::request_windowless_stop();
+  let stopped = wake::windowless_stopped();
+  // Released before the asserts: a failed one leaves no stop behind.
+  wake::release_windowless_stop();
+  assert_eq!(with_slot, 1);
+  assert_eq!(calls.load(Ordering::SeqCst), 1, "an empty slot woke something");
+  assert!(stopped);
+}
+
+// The host empties the slot before it drops the platform the wake reaches,
+// so the emptying waits for a call in flight: here the call itself has
+// another thread empty the slot, and that thread does not finish while the
+// call runs. A late finish cannot fail this, only pass it.
+#[test]
+fn emptying_the_stop_wake_waits_for_a_call_in_flight() {
+  use std::sync::mpsc;
+  use std::sync::{Arc, Mutex, PoisonError};
+  use std::time::Duration;
+  // How long the call watches for the emptying to finish; it never does
+  // while the call holds the slot.
+  const IN_FLIGHT: Duration = Duration::from_millis(100);
+  let _platform = platform_lock();
+  let _lease = wake::lease(Holder::Windowless);
+  let slot = Arc::new(Mutex::new(None));
+  let finished_in_flight = Arc::new(Mutex::new(None));
+  let emptier = Arc::new(Mutex::new(None));
+  let wake = {
+    let (slot, finished_in_flight, emptier) = (slot.clone(), finished_in_flight.clone(), emptier.clone());
+    Arc::new(move || {
+      let Some(guard) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
+      let (emptied, finished) = mpsc::channel::<()>();
+      let thread = std::thread::spawn(move || {
+        drop(guard);
+        emptied.send(()).ok();
+      });
+      *finished_in_flight.lock().unwrap_or_else(PoisonError::into_inner) =
+        Some(finished.recv_timeout(IN_FLIGHT).is_ok());
+      *emptier.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
+    })
+  };
+  *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake::on_windowless_stop(wake));
+  wake::request_windowless_stop();
+  let thread = emptier.lock().unwrap_or_else(PoisonError::into_inner).take();
+  thread.expect("the call ran").join().expect("the emptying thread");
+  // Released before the asserts: a failed one leaves no stop behind.
+  wake::release_windowless_stop();
+  let finished = *finished_in_flight.lock().unwrap_or_else(PoisonError::into_inner);
+  assert_eq!(finished, Some(false), "the slot was emptied while its wake ran");
+}
+
 #[test]
 fn a_release_under_a_live_gui_host_changes_nothing() {
   let _platform = platform_lock();

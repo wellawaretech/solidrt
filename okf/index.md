@@ -325,6 +325,12 @@ Shaped, not started.
   keyboardHeight stays 0 - the activity's inset listener never reaches ore's
   keyboard_inset_px; seen on the current build and on the older installed
   player alike, so it is not a regression of the pump move.
+- **[An Android app at rest wakes its main Java thread 50 times a second](backlog/android-main-thread-wakes-at-rest.md)** [2026-12-24]
+  With a packed app's window open and nothing moving, the activity's main Java
+  thread wakes about 50 times a second on the tablet, beside the pump and the
+  UI thread; the log has a sensor line for the accelerometer at a 20 ms rate,
+  which may be the source; find what wakes it and whether an app that uses no
+  sensor needs it.
 - **[Make a panic on Android end in the clean exit the panic hook intends](backlog/android-panic-exit-aborts.md)** [2026-11-16]
   On Android a panic on a runtime thread aborts with SIGABRT on the view
   system's RenderThread (a destroyed mutex) instead of exiting with status 101
@@ -3366,6 +3372,13 @@ Finished, kept for the reasoning.
   line at one width, the word cache is a 16 MiB segmented LRU keyed without
   paint, and the <text> line box is max ascent plus max descent. An async
   prepareText was built and dropped.
+- **[Block the pump where SDL polls, and read the pads once per turn](done/pump-wait-and-pad-sampling.md)** [2026-12-24]
+  SDL's event wait polls every 1 ms on iOS (no wait in its UIKit driver), with
+  no video device (the desktop windowless host), on a video driver without a
+  wait, and, on every platform, while a pad is open; ore blocks the pump
+  itself where SDL has no real wait (the main run loop on iOS, a parked thread
+  elsewhere), with a wake that cannot be lost, and takes the pad update out of
+  SDL's pump so pads are read once per pump turn, at least once per refresh.
 - **[A reactive halt wedges the control API queries](done/reactive-halt-wedges-control-api.md)** [2026-08-23]
   After an uncaught error at mount, /snapshot timed out while /tree and /stats
   kept answering, because the render subscription lives in onSettled and a
@@ -4552,6 +4565,14 @@ Knowledge. No lifecycle - true or wrong, not open or closed.
   Whole-project session review (2026-08-28) vs Flutter/RN/Electron; core
   renderer bet right, product layer (tests, text editing, a11y, security,
   docs) is the gap; 8 ranked priorities.
+- **[The pump's wait and the pad reads - what was measured and what SDL and CoreFoundation do](notes/pump-wait-findings.md)** [2026-12-24]
+  The reads behind the pump item of 2026-12-24 (how often the pump thread
+  wakes at rest before and after on the TV, the tablet, the Linux desktop,
+  Windows, macOS and the iOS simulator; the stop latency of a windowless run;
+  a quit signal; the remote's back key) and the facts found on the way about
+  SDL 3.4.22 (where its wait polls, its pad drivers, its watchers, its virtual
+  joystick), CoreFoundation's run loop (its timeout timer, the run loop timer,
+  the modes) and how to measure each on every device.
 - **[Refresh counting, measured](notes/refresh-count-measurements.md)** [2026-09-21]
   What the refresh counter was measured against on the laptop (60 Hz,
   SwapPaced) and the Pixel 7 (90 Hz, VsyncLocked) - the old clock's GAIN ramp
@@ -4844,6 +4865,12 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   ANGLE, whose Metal backend honours eglSwapInterval(1) without blocking;
   SDL's display-link swap wait exists only on the CGL path, so a GLES app runs
   unbounded (1575 fps measured at 60 Hz).
+- **[SDL's event wait polls every 1 ms where the video driver has no wait](upstream/sdl-uikit-no-event-wait.md)** [2026-12-24]
+  SDL 3.4.22's UIKit video driver has no WaitEventTimeout and no
+  SendWakeupEvent, so SDL_WaitEventTimeout pumps every 1 ms on iOS; the same
+  loop runs with no video device and on the offscreen, dummy and kmsdrm
+  drivers, and SDL's joystick auto update caps every wait at 1 ms while a pad
+  is open. ore blocks the pump itself there and reads the pads once per wait.
 - **[SDL v4l2 camera enumeration does not terminate on stepwise frame-size ranges](upstream/sdl-v4l2-camera-stepwise-enumeration.md)** [2026-08-26]
   SDL's V4L2 camera backend expands a stepwise frame-size range one step at a
   time, so a device advertising 32x32-16384x16384 step 2 costs ~67 million
