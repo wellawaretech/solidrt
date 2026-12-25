@@ -97,13 +97,18 @@ pub fn parse(src: &str, current_color: Option<u32>) -> Result<SvgDocument, Strin
   // no local file, no embedded data-URI rasters) and there is no base directory
   // for relative references to resolve against.
   opt.resources_dir = None;
-  opt.image_href_resolver =
-    usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
+  let resolvers = usvg::Resolvers {
+    image_href: usvg::ImageHrefResolver {
+      resolve_data: Box::new(|_, _, _, _| None),
+      resolve_string: Box::new(|_, _, _| None),
+    },
+    ..usvg::Resolvers::default()
+  };
   if let Some(c) = current_color {
     opt.style_sheet = Some(format!("* {{ color: #{:06x} }}", c >> 8));
   }
 
-  let tree = usvg::Tree::from_str(src, &opt).map_err(|err| format!("SVG parse failed: {err}"))?;
+  let tree = usvg::Tree::from_str(src, &opt, &resolvers).map_err(|err| format!("SVG parse failed: {err}"))?;
 
   let size = tree.size();
   let mut draws = Vec::new();

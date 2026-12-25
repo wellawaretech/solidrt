@@ -28,7 +28,7 @@ pub fn apply_app_icon(app_id: &str, cmd_tx: &std::sync::mpsc::Sender<alloy::Allo
 // SVG source -> straight-alpha RGBA8 at size x size, aspect-fit centered on a
 // transparent canvas. None on a malformed document.
 fn rasterize(svg: &str, size: u32) -> Option<(u32, u32, Vec<u8>)> {
-  let tree = match usvg::Tree::from_str(svg, &usvg::Options::default()) {
+  let tree = match usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()) {
     Ok(tree) => tree,
     Err(e) => {
       log::warn!("[sol] Window icon SVG parse failed: {e}");
