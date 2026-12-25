@@ -13,7 +13,7 @@ window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:objc2-core-g
 # SDL, built from source as alloy builds it: per target, the same pin and
 # features, so the two crates unify on one SDL in a GUI build.
 [target.'cfg(target_os = "android")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source"] }
 # The Android helpers over JNI (src/android.rs): the application context's
 # (SolidRTContext: content providers, haptics, the permission bits, the
 # battery, the files dir, the touchscreen feature, the packed asset lookup)
@@ -37,7 +37,7 @@ ndk = { version = "=0.9.0", default-features = false, features = ["media", "api-
 ndk-sys = "=0.6.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # CVDisplayLink for the macOS swap pacer (src/gl_surface/display_link.rs): the
 # ANGLE-Metal swap does not block, so the window swap waits for the link's
 # tick, as SDL's own CGL path does. Generated CoreVideo bindings from the
@@ -61,7 +61,7 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # EGL on ANGLE for the iOS GL surface (src/gl_surface/metal_surface.rs):
 # SDL's UIKit driver has no EGL, so ore loads ANGLE's libEGL from the
 # bundle's Frameworks/ and creates the display, the surface on the window's
@@ -97,10 +97,10 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["CFRunLoop", "CFDate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # GetDeviceRemovedReason on the D3D11 device behind ANGLE, for the context-
 # loss log line (src/gl_surface/device_loss.rs): the DXGI_ERROR_* names and the COM
 # interface; and GetDpiForMonitor on the window's HMONITOR for the display

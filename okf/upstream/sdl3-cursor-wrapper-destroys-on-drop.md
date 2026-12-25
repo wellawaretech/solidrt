@@ -4,14 +4,14 @@ description: sdl3::mouse::Cursor::set hands the pointer to SDL for as long as it
 created: 2026-09-22
 status: unfiled
 project: sdl3 (Rust bindings, github.com/revmischa/sdl3-rs)
-versions: sdl3 0.18.4 through 0.23.0 and master as of 2026-10-19 (our pin 0.23.0 over sdl3-sys 0.7.4, SDL 3.4.22, since 2026-12-09)
+versions: sdl3 0.18.4 through 0.24.0 (read 2026-12-25; our pin 0.24.0 over sdl3-sys 0.7.4, SDL 3.4.22)
 link:
 ---
 
 # sdl3 crate's Cursor destroys on drop while SDL keeps showing it, and its SystemCursor stops at 12 of 20 shapes
 
 Two gaps in `sdl3::mouse` (src/sdl3/mouse/mod.rs), both still present in
-0.20.0.
+0.24.0.
 
 ## Cursor::set followed by drop reverts to the default cursor
 
