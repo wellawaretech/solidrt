@@ -344,7 +344,7 @@ rxing = { version = "=0.9.4", default-features = false, features = ["decoders", 
 # support within the three months the release toolchain rules allow. Move to
 # the next LTS when it is out, not to each major.
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "ios")))'.dependencies]
-wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std", "cranelift", "wat"], optional = true }
+wasmtime = { version = "=52.0.0", default-features = false, features = ["runtime", "std", "cranelift", "wat"], optional = true }
 
 [build-dependencies]
 # Compiles the vendored opusfile and Basis Universal sources, supplies
