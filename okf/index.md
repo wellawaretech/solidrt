@@ -4883,10 +4883,10 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   the default cursor when the current one is destroyed; the enum also lacks
   the eight directional resize shapes SDL 3.2 added.
 - **[sdl3 dialog callback data leaks per dialog and is typed without Send](upstream/sdl3-dialog-callback-leak-and-send.md)** [2026-10-15]
-  sdl3::dialog boxes its callback data with Box::into_raw and never frees it,
-  one leak per dialog shown; and DialogCallback is Box<dyn Fn> without Send
-  although SDL may invoke it from another thread (Windows IFileDialog runs on
-  a thread SDL spawns).
+  sdl3::dialog boxed its callback data with Box::into_raw and never freed it,
+  one leak per dialog shown, and DialogCallback was Box<dyn Fn> without Send
+  although SDL may invoke it from another thread; fixed in sdl3 0.22.0
+  (sdl3-rs#488), so our pin carries the fix.
 - **[sdl3 crate has no Event variant for SDL_EVENT_FINGER_CANCELED](upstream/sdl3-no-finger-cancelled-variant.md)** [2026-10-05]
   The sdl3 crate maps SDL_EVENT_FINGER_DOWN/UP/MOTION to Event variants but
   not SDL_EVENT_FINGER_CANCELED, which arrives as Event::Unknown { type_ }

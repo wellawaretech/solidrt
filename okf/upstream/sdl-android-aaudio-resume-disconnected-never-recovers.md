@@ -21,8 +21,9 @@ semaphore, and `AAUDIO_RecordDevice` now calls `RecoverAAudioDevice` as
 
 Released in SDL 3.4.22 (2026-12-01), our pin since 2026-12-04. The crash
 fix for a failed `RecoverAAudioDevice` (36864b6, "Fixed crash when we can't
-recover the audio device under Android") is still only on main: 3.4.22 and
-the release-3.4.x branch as of 2026-12-04 do not carry it. With 3.4.22 a
+recover the audio device under Android") is still only on main and in
+3.5.2-preview: 3.4.22 and the release-3.4.x branch as of 2026-12-25 do not
+carry it. With 3.4.22 a
 resume whose stream rebuild fails can therefore crash inside SDL, where
 3.4.18 stayed silent. Our removed workaround could not have prevented that
 (it only acted after SDL's own recovery), so it is no reason to keep it.
