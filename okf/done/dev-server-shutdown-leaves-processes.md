@@ -470,9 +470,9 @@ runs `dev-server-run-shutdown.test.ts` by path with
 each file under the harness's 120 s file timeout (measure a server
 start on each runner first); split by mode if a runner needs it.
 
-Lane notes: edit only in `/home/awel/solidrt/wt-dev-shutdown`; run
-every cargo, make, git and `bun run sol` command through
-`/home/awel/solidrt/wt-dev-shutdown.sh`. A dev server started by hand
+Lane notes: edit only in the lane's worktree (`../wt-dev-shutdown`
+beside the checkout); run every cargo, make, git and `bun run sol` command
+through its wrapper script (`../wt-dev-shutdown.sh`). A dev server started by hand
 from the lane uses `--file` and port 34896, never `--project` (its key
 would be the main checkout's). The tests are safe either way: their
 registry is the temp `HOME`. Never `make test` or

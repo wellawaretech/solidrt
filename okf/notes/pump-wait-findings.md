@@ -66,7 +66,7 @@ they were found; a later one can correct an earlier one, and says so.
   to the windowless run's end line, 12 trials, 113 to 221 ms, median 198;
   every run ended `Stopped`. The run was started with a broadcast to the
   app's receiver and the app opened 1 to 2 s into it. The probe, the
-  scripts and the logs are in `/home/awel/solidrt/run-pump-wait/`.
+  scripts and the logs are in `../run-pump-wait/`, beside the checkout.
 - The same tablet with the probe's window open and at rest, no pad: the
   pump thread wakes 54.9 times a second on a 60 Hz display (three reads)
   and takes 1.9% of a core. Without a pad SDL's 1 ms poll is off, as the

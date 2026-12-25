@@ -309,7 +309,7 @@ The lane's worktree holds, uncommitted: the reviewer's fuzzer plus the
 plan step's generator split, checker, reducer and reader-chain counter
 test, appended to `alloy/src/tests/layout.rs` under a `REVIEW FUZZ`
 comment (all named `review_*`; two of them fail on the base, as they
-must). The prototype is `/home/awel/solidrt/wt-layout-divergence-prototype.patch`
+must). The prototype is `../wt-layout-divergence-prototype.patch` (beside the checkout)
 (env switches `FIX=byheight|clear`, `BOUND`, `ORACLE`, `TRACE`): read it
 for the experiments, do not apply it.
 
