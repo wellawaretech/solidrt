@@ -93,4 +93,4 @@ cpu-time = "=1.0.0"
 # Android reaches the dev server via the adb-reverse loopback instead, and
 # receiving mDNS there would need a WifiManager.MulticastLock, so it is excluded.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-mdns-sd = "=0.21.7"
+mdns-sd = "=0.23.1"
