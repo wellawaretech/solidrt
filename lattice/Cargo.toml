@@ -11,7 +11,7 @@ edition = "2021"
 default = ["video", "video-encode", "ktx2", "wasm-native", "http", "p2p", "p2p-relay", "intl"]
 # The player: the dev client, which carries every optional module whatever
 # the runtime crate lists, so one player runs any app.
-go = ["video", "video-encode", "ktx2", "wasm-native", "http", "p2p", "p2p-relay", "intl", "dep:tokio-websockets", "dep:futures-util", "dep:http", "dep:reqwest", "dep:base64", "dep:sha2", "dep:resvg"]
+go = ["video", "video-encode", "ktx2", "wasm-native", "http", "p2p", "p2p-relay", "intl", "dep:tokio-websockets", "dep:futures-util", "dep:http", "dep:url", "dep:base64", "dep:sha2", "dep:resvg"]
 # Test mode (test_host.rs): the `--test` runner, `sol:test`, and flux's
 # test host and `flux:test` underneath. The Makefile turns it on for the dev
 # client only, so the production runtime carries none of it.
@@ -67,13 +67,13 @@ rquickjs = { workspace = true }
 taffy = "=0.17.0"
 base64 = { version = "=0.23.1", optional = true }
 tokio = { workspace = true }
-tokio-websockets = { version = "=0.13.3", features = ["client", "fastrand", "sha1_smol"], optional = true }
+tokio-websockets = { version = "=0.13.4", features = ["client", "fastrand", "sha1_smol"], optional = true }
 futures-util = { version = "=0.3.34", features = ["sink"], optional = true }
 http = { version = "=1.6.0", optional = true }
 # Every build since stage 3b: the packed runner reads manifest.json (folder
 # boot, src/manifest.rs); stage 4 OTA needs it in packed apps anyway.
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157" }
 # Version-store integrity: manifest hash = version id, bundle hash verify
 # (src/go/store.rs). go-only until packed apps read the store (stage 4).
 sha2 = { version = "=0.11.3", optional = true }
@@ -82,8 +82,10 @@ sha2 = { version = "=0.11.3", optional = true }
 # raster-free (packed apps get icons from platform packaging, stage 3); same
 # usvg underneath as forge's geometry-only dep (forge::svg), so no second SVG
 # parser.
-resvg = { version = "=0.50.0", default-features = false, optional = true }
-reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls"], optional = true }
+resvg = { version = "=0.51.0", default-features = false, optional = true }
+# The dev-server asset URLs (src/go/connection.rs), fetched through
+# forge::fetch; the version forge pins.
+url = { version = "=2.5.9", optional = true }
 
 # Process stats for the debug overlay: RSS via sysinfo, CPU% via cpu_time.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
@@ -93,4 +95,4 @@ cpu-time = "=1.0.0"
 # Android reaches the dev server via the adb-reverse loopback instead, and
 # receiving mDNS there would need a WifiManager.MulticastLock, so it is excluded.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-mdns-sd = "=0.21.7"
+mdns-sd = "=0.23.1"

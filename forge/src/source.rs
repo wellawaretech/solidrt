@@ -656,7 +656,11 @@ impl HttpSource {
     let client = match clients.get(user_agent) {
       Some(client) => client.clone(),
       None => {
-        let client = reqwest::Client::builder().user_agent(user_agent).build().map_err(io::Error::other)?;
+        let client = crate::fetch::default_reqwest_builder()
+          .map_err(io::Error::other)?
+          .user_agent(user_agent)
+          .build()
+          .map_err(io::Error::other)?;
         clients.insert(user_agent.to_string(), client.clone());
         client
       }

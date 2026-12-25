@@ -4,7 +4,7 @@ description: On a Pixel 7 the first call over a direct UDP path gets no data thr
 created: 2026-11-03
 status: filed
 project: noq-udp (n0's quinn fork, under iroh)
-versions: noq-udp 1.4.0 (iroh 1.4.1)
+versions: noq-udp 1.4.0 (iroh 1.4.1); the send path unchanged in noq-udp 1.7.0 (iroh 1.7.0, read 2026-12-25)
 link: https://github.com/quinn-rs/quinn/issues/2399
 ---
 
@@ -49,6 +49,12 @@ of three without it.
 quinn issue 2399, "udp: retry failed GSO sendmsg on EIO without GSO",
 filed by someone else, open (last activity 2026-07-07), with a
 partial-sends PR linked. It asks for exactly the retry this needs.
+
+n0's own fork has the retry as a pull request, n0-computer/noq#746
+("[noq-udp] Retransmit failing GSO packets and split batches", open,
+opened 2026-07-09, no activity since 2026-07-10), which names Android and
+the added connection time. The fork, not quinn, is what iroh ships, so
+#746 is the change to watch. The partial-sends PR (quinn-rs/quinn#2748) is open.
 
 ## Workaround
 

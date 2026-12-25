@@ -1,3 +1,5 @@
+#[cfg(feature = "go")]
+mod asset_fetch;
 mod cadence;
 #[cfg(any(feature = "go", feature = "test"))]
 mod dialog;

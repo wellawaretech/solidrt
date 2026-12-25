@@ -17,6 +17,6 @@
   "devDependencies": {
     "@solidrt/cli": "workspace:*",
     "@solidrt/flux-types": "workspace:*",
-    "typescript": "^7"
+    "typescript": "^7.1.2"
   }
 }

@@ -13,7 +13,7 @@ window = ["dep:objc2-core-video", "dep:objc2-core-foundation", "dep:objc2-core-g
 # SDL, built from source as alloy builds it: per target, the same pin and
 # features, so the two crates unify on one SDL in a GUI build.
 [target.'cfg(target_os = "android")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source"] }
 # The Android helpers over JNI (src/android.rs): the application context's
 # (SolidRTContext: content providers, haptics, the permission bits, the
 # battery, the files dir, the touchscreen feature, the packed asset lookup)
@@ -21,7 +21,7 @@ sdl3 = { version = "=0.23.0", features = ["build-from-source"] }
 # plane), on the process-wide JavaVM and application context that
 # src/android.rs publishes in ndk-context. The pin alloy's graph already
 # has, so the unified build compiles no extra crate.
-jni = "=0.22.4"
+jni = "=0.22.5"
 ndk-context = "=0.1.1"
 # The APK's AAssetManager for the packed asset lookup (src/android.rs): ndk
 # the safe asset wrapper, ndk-sys the raw AAssetManager_fromJava. The
@@ -37,7 +37,7 @@ ndk = { version = "=0.9.0", default-features = false, features = ["media", "api-
 ndk-sys = "=0.6.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # CVDisplayLink for the macOS swap pacer (src/gl_surface/display_link.rs): the
 # ANGLE-Metal swap does not block, so the window swap waits for the link's
 # tick, as SDL's own CGL path does. Generated CoreVideo bindings from the
@@ -61,7 +61,7 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # EGL on ANGLE for the iOS GL surface (src/gl_surface/metal_surface.rs):
 # SDL's UIKit driver has no EGL, so ore loads ANGLE's libEGL from the
 # bundle's Frameworks/ and creates the display, the surface on the window's
@@ -97,10 +97,10 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["CFRunLoop", "CFDate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-sdl3 = { version = "=0.23.0", features = ["build-from-source-static"] }
+sdl3 = { version = "=0.24.0", features = ["build-from-source-static"] }
 # GetDeviceRemovedReason on the D3D11 device behind ANGLE, for the context-
 # loss log line (src/gl_surface/device_loss.rs): the DXGI_ERROR_* names and the COM
 # interface; and GetDpiForMonitor on the window's HMONITOR for the display
@@ -124,8 +124,8 @@ tokio = { workspace = true, features = ["io-util", "signal"] }
 # The wake schedule file (src/wake/schedule.rs): records and pending
 # fires as JSON in the app's pref dir. lattice's and forge's pins, already
 # in the graph.
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157" }
 # Raw terminal mode and key events for the terminal (src/tty.rs; a safe
 # binding crate: termios on unix, the Console API on Windows). No
 # event-stream: keys are read blocking on the stdin reader thread. forge's
@@ -144,12 +144,14 @@ iana-time-zone = "=0.1.65"
 # (src/permission.rs), through Microsoft's safe registry binding; already
 # in the graph (ipconfig, the resolver's Windows DNS config).
 [target.'cfg(windows)'.dependencies]
-windows-registry = "=0.6.1"
+windows-registry = "=0.101.0"
 # GetCurrentThread/SetThreadPriority for the frame tiers (src/threads.rs),
 # the Windows half of what libc covers on unix, and GetFileInformationByHandle
-# for a file's identity (src/file_id.rs). Already in the graph via
-# tokio/rustix/socket2, and socket2 and forge already enable these features,
-# so the unified build compiles no extra crate.
+# for a file's identity (src/file_id.rs). The 0.101 line, which rustix and
+# notify take; most of the graph (mio, socket2, wasmtime, zbus, ...)
+# still holds 0.61, so the build has both until they move. ore names every
+# feature it uses itself (`Win32_System_IO` for `WriteFile` among them):
+# nothing else in its own graph enables them on 0.101.
 # GetTimeZoneInformation for the local zone's offset (src/timezone.rs), as
 # QuickJS-ng's Date reads it. A child's job object (src/child.rs): the job
 # calls, the capture of the suspended child's threads that resumes it
@@ -157,7 +159,7 @@ windows-registry = "=0.6.1"
 # security attributes CreateJobObjectW takes. The crash line (src/crash.rs):
 # the last-chance exception filter, the faulting module's name, and a raw
 # stderr write.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
 
 # localtime_r for the local zone's offset (src/timezone.rs), the call
 # QuickJS-ng's Date makes; killpg for a child's process group
@@ -166,7 +168,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 # clock_gettime(CLOCK_MONOTONIC) on Android for the touch and vsync frame-time
 # clocks (src/touch.rs, src/display_vsync.rs); alloy's and forge's pin.
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"
 # The default action of a signal once its last stream is dropped
 # (src/signal.rs): a conditional action beside tokio's, through the safe
 # `flag` API. Its registry is the one tokio's unix signals already use, so
@@ -176,7 +178,7 @@ signal-hook = { version = "=0.3.18", default-features = false }
 # The foreground-job check behind the terminal's is_terminal (src/tty.rs:
 # tcgetpgrp / getpgrp, safe wrappers), and CLOCK_MONOTONIC for the video
 # codecs' release clock (src/time.rs, `monotonic_ns`). Already in the tree.
-rustix = { version = "=1.1.6", features = ["termios", "process", "time"] }
+rustix = { version = "=1.1.7", features = ["termios", "process", "time"] }
 
 # The portal introspection on Linux and the BSDs (src/portal.rs): one
 # Introspect call on the session bus, settling the dialog and link
@@ -205,4 +207,4 @@ required-features = ["window"]
 [build-dependencies]
 # Locates the target C compiler so the macOS build can link
 # libclang_rt.osx.a; see build.rs. forge's pin, already in the tree.
-cc = "=1.13.0"
+cc = "=1.16.0"

@@ -47,7 +47,7 @@ impl Dash {
   // geometry without length scales the gap away: nothing to dash.
   pub fn scaled(self, factor: f32) -> Option<Dash> {
     let off = self.off * factor;
-    (off > 0.0).then(|| Dash { on: self.on * factor, off, offset: self.offset * factor })
+    (off > 0.0).then_some(Dash { on: self.on * factor, off, offset: self.offset * factor })
   }
 }
 

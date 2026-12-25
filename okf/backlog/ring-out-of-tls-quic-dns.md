@@ -11,7 +11,7 @@ created: 2026-12-21
 `cargo tree -p lattice --features go -e normal -i ring` lists ring 0.17.14
 under forge's TLS stack (rustls 0.23.46 on its ring provider, which
 `forge::tls::provider()` builds explicitly, through tokio-rustls,
-hyper-rustls and reqwest 0.12.28; rustls-webpki; rcgen 0.14.12 and its
+hyper-rustls and reqwest 0.13.5; rustls-webpki; rcgen 0.14.12 and its
 x509-parser), iroh's QUIC (quinn-proto, noq-proto), its DNS
 (hickory-proto), the relay's ACME (tokio-rustls-acme) and lattice's dev
 WebSocket (tokio-websockets). aws-lc-rs is rustls's default provider, and
@@ -44,15 +44,17 @@ builds per target, and the size of both
 
 - First, a `cargo tree -e features -i ring` survey per feature set,
   written into this item: for each edge, the feature that pulls ring.
-- rustls (`aws_lc_rs`, its default provider), tokio-rustls, reqwest's
-  rustls features (check whether 0.12.28 can take an aws-lc-rs rustls
-  without ring; reqwest 0.13, already in the lock, if not),
+- rustls (`aws_lc_rs`, its default provider), tokio-rustls,
   rustls-webpki (`aws-lc-rs`), rcgen (`aws_lc_rs`), and the x509-parser
   feature rcgen turns on.
+- reqwest needs no step of its own: since 2026-12-25 it is 0.13.5 on
+  `rustls-no-provider`, and every client takes a forge::tls config
+  (`forge::fetch`'s crate-private `reqwest_builder`), so it moves with
+  `forge::tls::provider()`.
 - iroh's tree: quinn-proto and noq-proto (their aws-lc-rs rustls
   features), hickory-proto (the dnssec feature iroh enables),
   tokio-rustls-acme (iroh-relay's server). Check which of these iroh
-  1.6 lets forge's manifest choose, and which need an iroh release.
+  1.7 lets forge's manifest choose, and which need an iroh release.
 - tokio-websockets in lattice's `go` feature: its SHA-1 and random
   backends.
 - rustls's aws-lc-rs feature turns on aws-lc-rs's `prebuilt-nasm`;

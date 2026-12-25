@@ -88,35 +88,50 @@ pub struct Client {
 }
 
 impl Client {
-  /// A client with reqwest's own TLS config. It follows no redirect itself:
-  /// `do_fetch` does, under the request's `RedirectMode`.
+  /// A client on `forge::tls`'s default config: the webpki roots, no client
+  /// certificate. It follows no redirect itself: `do_fetch` does, under the
+  /// request's `RedirectMode`.
   pub fn new(user_agent: &str) -> Result<Client, String> {
-    reqwest::Client::builder()
-      .user_agent(user_agent)
-      .redirect(reqwest::redirect::Policy::none())
-      .build()
-      .map(|inner| Client { inner })
-      .map_err(|e| e.to_string())
+    Client::build(default_reqwest_builder()?, user_agent)
   }
 
   /// A client on a TLS config of `forge::tls` (extra roots, a client
-  /// certificate, a pin) instead of reqwest's own. reqwest sends a
-  /// preconfigured config as it is, so the ALPN list `new` would offer is
-  /// set here: HTTP/2 first, then HTTP/1.1.
+  /// certificate, a pin).
   pub fn with_tls(user_agent: &str, config: &crate::tls::ClientConfig) -> Result<Client, String> {
-    let mut config = config.clone();
-    config.alpn_protocols = FETCH_ALPN.iter().map(|p| p.to_vec()).collect();
-    reqwest::Client::builder()
+    Client::build(reqwest_builder(config), user_agent)
+  }
+
+  fn build(builder: reqwest::ClientBuilder, user_agent: &str) -> Result<Client, String> {
+    builder
       .user_agent(user_agent)
       .redirect(reqwest::redirect::Policy::none())
-      .use_preconfigured_tls(config)
       .build()
       .map(|inner| Client { inner })
       .map_err(|e| e.to_string())
   }
 }
 
-/// The protocols a fetch offers by ALPN, as reqwest's own TLS config does.
+/// A reqwest client builder on a TLS config of `forge::tls`, where every
+/// reqwest client starts: `Client` here and the HTTP sources'
+/// (`source::HttpSource`). Nothing outside forge builds one; lattice and
+/// flux fetch through `Client`. reqwest builds no TLS config of its own: it
+/// is built without a crypto provider (its `rustls-no-provider` feature),
+/// and a client that built its own would panic for the lack of one. reqwest
+/// sends a preconfigured config as it is, so the ALPN list is set here:
+/// HTTP/2 first, then HTTP/1.1.
+pub(crate) fn reqwest_builder(config: &crate::tls::ClientConfig) -> reqwest::ClientBuilder {
+  let mut config = config.clone();
+  config.alpn_protocols = FETCH_ALPN.iter().map(|p| p.to_vec()).collect();
+  reqwest::Client::builder().tls_backend_preconfigured(config)
+}
+
+/// `reqwest_builder` on `forge::tls`'s default config.
+pub(crate) fn default_reqwest_builder() -> Result<reqwest::ClientBuilder, String> {
+  let config = crate::tls::client_config(&crate::tls::ClientOptions::default())?;
+  Ok(reqwest_builder(&config))
+}
+
+/// The protocols a reqwest client offers by ALPN.
 const FETCH_ALPN: [&[u8]; 2] = [b"h2", b"http/1.1"];
 
 /// Why a fetch failed.
@@ -241,10 +256,11 @@ pub fn channel_request_body() -> (mpsc::Sender<Vec<u8>>, RequestBody) {
 }
 
 /// Send one HTTP request and read the response into a `ResponseData`, with
-/// no per-host limit and no retry: the dev-server proxy, which funnels every
-/// host into one, sends through this. Everything else sends through
-/// `do_fetch`. The `body` may be buffered (`RequestBody::bytes`) or streamed
-/// (`channel_request_body`); `None` sends no body.
+/// no per-host limit and no retry: lattice's dev-server proxy, which funnels
+/// every host into one, and its asset fetch from the dev server send
+/// through this. Everything else sends through `do_fetch`. The `body` may be
+/// buffered (`RequestBody::bytes`) or streamed (`channel_request_body`);
+/// `None` sends no body.
 pub async fn send(
   client: &Client,
   method: &str,

@@ -643,7 +643,7 @@ pub(crate) fn link_from_drop(payload: &str) -> Option<String> {
 // raw type id, as in translate.rs. On Wayland that scale is the surface's
 // preferred scale, which can change apart from the output's events.
 #[cfg(feature = "window")]
-fn display_facts_may_change(e: &sdl3::event::Event) -> bool {
+pub(crate) fn display_facts_may_change(e: &sdl3::event::Event) -> bool {
   use sdl3::event::{DisplayEvent, Event, WindowEvent};
   match e {
     Event::Display { display_event, .. } => matches!(

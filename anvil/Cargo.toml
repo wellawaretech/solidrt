@@ -17,7 +17,7 @@ log = { workspace = true }
 # GLES bindings, loaded by the embedder's GL proc-address; the executor
 # draws through them. glow is loader-based, so one entry covers all
 # targets; alloy's pin.
-glow = "=0.17.0"
+glow = "=0.18.0"
 # The vocabulary's Point/Size/Rect/Matrix are euclid aliases (vocab.rs);
 # alloy's pin.
 euclid = "=0.22.14"

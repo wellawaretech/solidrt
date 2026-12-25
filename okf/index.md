@@ -553,11 +553,6 @@ Shaped, not started.
   storage are the project's; the gallery appeared as "SolidRT components
   demos". Renamed for now (one demo per package); a second demo in a package
   needs per-demo identity derived from the slug.
-- **[Bump the dependencies that fell behind](backlog/dependency-bump-2026-12.md)** [2026-12-21]
-  29 of 95 Rust pins and 4 JS packages are behind their newest release
-  (checked 2026-12-21); bump the patch releases together and each larger jump
-  on its own, after the sessions now running have finished, and run make test
-  once at the end.
 - **[Desktop MSAA at 8x](backlog/desktop-msaa-8x.md)** [2026-08-27]
   Measure first: whether 8x MSAA on a 1x desktop display is visibly better
   than 4x for thick diagonal strokes and curves, and what it costs on an iGPU;
@@ -1247,6 +1242,13 @@ Shaped, not started.
   make one at all - a finger drag deliberately scrolls - and no pointer
   selects a whole word; add long-press-to-select with draggable handles on
   touch, and double-click word selection for the mouse.
+- **[A text style's warm-up lands whole, moves the atlas once, and settle waits for it](backlog/text-warm-up-lands-whole.md)** [2026-12-25]
+  A warm-up's cells land in whichever frames come after the worker made them,
+  so a slow worker spreads them over several frames, each growth a separate
+  atlas move that re-records every text; settle does not wait for the glyph
+  worker and nothing asks for the landing frame. Make settle wait for it, have
+  the last warm job ask for one frame, land a warm-up's cells in one atlas
+  move, and let the pixel-snap test count over a settled style.
 - **[A text under a zoom stretches, then pops](backlog/text-zoom-distance-field.md)** [2026-11-19]
   The raster density policy for text is the layer-era model: under a scale
   animation a text draws its kept cells stretched and remakes them once the
@@ -2263,6 +2265,12 @@ Finished, kept for the reasoning.
   reporting both sides of the dependency graph; forge/flux carry the
   framework-neutral primitives and @solidrt/core/data is the thin Solid
   binding.
+- **[Bump the dependencies that fell behind](done/dependency-bump-2026-12.md)** [2026-12-25]
+  29 of 95 Rust pins and 4 JS packages were behind their newest release
+  (checked 2026-12-21); done 2026-12-25, rechecked that day, one commit per
+  larger jump; wasmtime went to its LTS line, windows 0.62, zbus 5,
+  signal-hook 0.3 and Babel 7 held with reasons, and reqwest 0.13 made every
+  client take a forge::tls config.
 - **[designSize as layout space](done/design-size-layout-space.md)** [2026-08-27]
   Children of a design-size view are laid out at the design size, not the real
   box, so a laid-out subtree scales into any box without reflowing; from the
@@ -4883,10 +4891,10 @@ Bugs in our dependencies. Status here is the dependency's, not ours.
   the default cursor when the current one is destroyed; the enum also lacks
   the eight directional resize shapes SDL 3.2 added.
 - **[sdl3 dialog callback data leaks per dialog and is typed without Send](upstream/sdl3-dialog-callback-leak-and-send.md)** [2026-10-15]
-  sdl3::dialog boxes its callback data with Box::into_raw and never frees it,
-  one leak per dialog shown; and DialogCallback is Box<dyn Fn> without Send
-  although SDL may invoke it from another thread (Windows IFileDialog runs on
-  a thread SDL spawns).
+  sdl3::dialog boxed its callback data with Box::into_raw and never freed it,
+  one leak per dialog shown, and DialogCallback was Box<dyn Fn> without Send
+  although SDL may invoke it from another thread; fixed in sdl3 0.22.0
+  (sdl3-rs#488), so our pin carries the fix.
 - **[sdl3 crate has no Event variant for SDL_EVENT_FINGER_CANCELED](upstream/sdl3-no-finger-cancelled-variant.md)** [2026-10-05]
   The sdl3 crate maps SDL_EVENT_FINGER_DOWN/UP/MOTION to Event variants but
   not SDL_EVENT_FINGER_CANCELED, which arrives as Event::Unknown { type_ }

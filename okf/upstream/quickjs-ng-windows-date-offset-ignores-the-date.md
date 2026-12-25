@@ -2,7 +2,7 @@
 title: quickjs-ng uses the current UTC offset for every date on Windows
 description: On Windows, QuickJS computes the local offset of a Date from GetTimeZoneInformation, which answers for the present moment only, so a date in the other half of the daylight saving year reads one hour off in getHours, toString and the local-time constructor; on every platform the offset of an instant before 1970 is read at the second after it, so in the second before a change the offset is the one after the change.
 project: quickjs-ng (github.com/quickjs-ng/quickjs)
-versions: quickjs-ng 0.18.0 as vendored by rquickjs-sys 0.15.0 (our pin); newer releases not read
+versions: quickjs-ng 0.18.0 as vendored by rquickjs-sys 0.15.0 (our pin); the OS fallback unchanged in 0.19.0 (read 2026-12-25), which adds an embedder callback for the offset
 status: unfiled
 link:
 created: 2026-12-22
@@ -66,3 +66,21 @@ The offset at the given time: `GetTimeZoneInformationForYear` with
 `SystemTimeToTzSpecificLocalTimeEx`, or the dynamic time zone functions.
 Before anything is reported upstream, read the project's contribution
 policy (GUARDRAILS.md section 7).
+
+## Upstream, 2026-12-25
+
+quickjs-ng 0.19.0 (2026-12-23) keeps both faults in its OS fallback
+(`os_timezone_offset`: `GetTimeZoneInformation` on Windows, `time /= 1000`
+elsewhere), but it adds a way around them: #2040 ("Let the embedder supply
+the clock and time zone") puts a `timezone_offset` callback in
+`JSRuntimeOptions`, `int (void *opaque, int64_t time)` with the time in
+milliseconds since 1970 and the result in minutes west of UTC, as
+`getTimezoneOffset` answers. With it, flux can answer from
+`ore::timezone::local_offset_at`, flooring the milliseconds itself: that
+fixes the Windows offset and the second before 1970 together, for `Date`
+and for `Intl`'s default zone, and nothing needs reporting upstream.
+
+It is not reachable yet: rquickjs 0.15.0, our pin and the newest release,
+vendors quickjs-ng 0.18.0 and exposes no runtime options, and we do not
+reach beneath rquickjs's safe API (CLAUDE.md "Dependencies"). The route is
+an rquickjs release on quickjs-ng 0.19 with the option exposed.

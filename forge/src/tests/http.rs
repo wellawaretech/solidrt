@@ -151,8 +151,11 @@ async fn http1_round_trip_with_a_private_ca() {
     let (port, shared) = https_server(ca_server(ClientAuth::None), echo_request);
     let opts = ClientOptions { alpn: vec!["http/1.1".to_string()], ..private_ca() };
     let config = client_config(&opts).expect("client config");
-    let client =
-      reqwest::Client::builder().http1_only().use_preconfigured_tls((*config).clone()).build().expect("reqwest client");
+    let client = reqwest::Client::builder()
+      .http1_only()
+      .tls_backend_preconfigured((*config).clone())
+      .build()
+      .expect("reqwest client");
     let resp = client.get(format!("https://127.0.0.1:{port}/x")).send().await.expect("fetch");
     assert_eq!(resp.version(), reqwest::Version::HTTP_11);
     assert_eq!(resp.text().await.expect("body"), format!("GET /x 127.0.0.1:{port}"));

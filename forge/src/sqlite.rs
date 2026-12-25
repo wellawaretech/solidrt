@@ -402,7 +402,7 @@ fn do_query(
 }
 
 fn query_with(stmt: &mut rusqlite::Statement, params: &[SqlValue], first_only: bool) -> rusqlite::Result<Rows> {
-  let col_names: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
+  let col_names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
   let n = col_names.len();
   let mut out = Vec::new();
   let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
@@ -455,15 +455,14 @@ fn sqlvalue_from_ref(v: rusqlite::types::ValueRef<'_>) -> SqlValue {
 }
 
 impl rusqlite::types::ToSql for SqlValue {
-  fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-    use rusqlite::types::{ToSqlOutput, Value as V, ValueRef};
-    Ok(match self {
-      SqlValue::Null => ToSqlOutput::Owned(V::Null),
-      SqlValue::Int(i) => ToSqlOutput::Owned(V::Integer(*i)),
-      SqlValue::Real(f) => ToSqlOutput::Owned(V::Real(*f)),
-      SqlValue::Text(s) => ToSqlOutput::Borrowed(ValueRef::Text(s.as_bytes())),
-      SqlValue::Blob(b) => ToSqlOutput::Borrowed(ValueRef::Blob(b)),
-    })
+  fn to_sql(&self, out: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
+    match self {
+      SqlValue::Null => out.assign_null(),
+      SqlValue::Int(i) => out.assign_int(*i),
+      SqlValue::Real(f) => out.assign_real(*f),
+      SqlValue::Text(s) => out.assign_transient_text(s),
+      SqlValue::Blob(b) => out.assign_transient_blob(b),
+    }
   }
 }
 

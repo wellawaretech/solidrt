@@ -87,23 +87,33 @@ pub enum SvgSpread {
   Repeat,
 }
 
+/// The resolvers `parse` hands usvg: both image href resolvers answer None,
+/// so a document loads no remote resource, no local file, no embedded
+/// data-URI raster and no nested SVG.
+pub(crate) fn sandbox_resolvers() -> usvg::Resolvers<'static> {
+  usvg::Resolvers {
+    image_href: usvg::ImageHrefResolver {
+      resolve_data: Box::new(|_, _, _, _| None),
+      resolve_string: Box::new(|_, _, _| None),
+    },
+  }
+}
+
 /// Parses an SVG document string. `current_color` (packed `0xRRGGBBAA`, alpha
 /// ignored) drives `currentColor` in the document via an injected stylesheet;
 /// explicit fills/strokes still win.
 pub fn parse(src: &str, current_color: Option<u32>) -> Result<SvgDocument, String> {
   let mut opt = usvg::Options::default();
   // Sandbox: usvg never makes network requests, and we additionally forbid all
-  // external resource access. Both image href resolvers return None (no remote,
-  // no local file, no embedded data-URI rasters) and there is no base directory
-  // for relative references to resolve against.
+  // external resource access: the resolvers load nothing (`sandbox_resolvers`)
+  // and there is no base directory for relative references to resolve against.
   opt.resources_dir = None;
-  opt.image_href_resolver =
-    usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
+  let resolvers = sandbox_resolvers();
   if let Some(c) = current_color {
     opt.style_sheet = Some(format!("* {{ color: #{:06x} }}", c >> 8));
   }
 
-  let tree = usvg::Tree::from_str(src, &opt).map_err(|err| format!("SVG parse failed: {err}"))?;
+  let tree = usvg::Tree::from_str(src, &opt, &resolvers).map_err(|err| format!("SVG parse failed: {err}"))?;
 
   let size = tree.size();
   let mut draws = Vec::new();

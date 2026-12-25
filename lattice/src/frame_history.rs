@@ -207,7 +207,7 @@ impl RasterRates {
   /// failed the attribution self-test).
   pub fn gpu_share_pct(&self) -> Option<f32> {
     let exec = self.frame_exec_ms_per_frame? + self.pass_exec_ms_per_frame.unwrap_or(0.0);
-    (self.present_ms > 0.0).then(|| exec / self.present_ms * 100.0)
+    (self.present_ms > 0.0).then_some(exec / self.present_ms * 100.0)
   }
 }
 

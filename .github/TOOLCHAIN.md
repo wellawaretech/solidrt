@@ -4,17 +4,17 @@ Everything a release is built with, where it is pinned, who supports it and
 until when. The rules are in CLAUDE.md ("Release toolchain"); the audit
 check is in AUDIT.md. Update this file in the same commit as any bump.
 
-Status as of 2026-12-15. "Out" is a rule violation to fix before the next
+Status as of 2026-12-25. "Out" is a rule violation to fix before the next
 release; "At risk" ends support within three months.
 
 ## Pinned in the repository
 
 | What | Version | Pinned in | Supported while | Status |
 |---|---|---|---|---|
-| Rust | 1.100.1 | `rust-toolchain.toml`, `packages/cli/runtime/rust-toolchain.toml` (custom runtimes) | Only the latest stable gets fixes (1.100.1, 2026-11-25) | OK |
-| Bun | 1.4.5 | `.bun-version` | Only the latest release (1.4.5) | OK |
-| Node (pack job) | 26.15.0 | `release.yml` `node-version` | Active LTS until 2027-10-20, end of life 2029-04-30 | OK |
-| JDK | Temurin 21.0.13+9 | `release.yml` `setup-java` | LTS, Temurin updates to at least 2029-12 | OK |
+| Rust | 1.101.0 | `rust-toolchain.toml`, `packages/cli/runtime/rust-toolchain.toml` (custom runtimes) | Only the latest stable gets fixes (1.101.0, 2026-12-22) | OK |
+| Bun | 1.5.0 | `.bun-version` | Only the latest release (1.5.0, 2026-12-18) | OK |
+| Node (pack job) | 26.15.1 | `release.yml` `node-version` | Active LTS until 2027-10-20, end of life 2029-04-30 | OK |
+| JDK | Temurin 21.0.13.1+2, written `21.0.13+1.2` (setup-java matches an exact Temurin build as `<version>+<patch>.<build>`) | `release.yml` `setup-java` | LTS, Temurin updates to at least 2029-12 | OK |
 | Gradle | 9.9.4 | `lattice/android/gradle/wrapper/gradle-wrapper.properties` (with sha256), jar committed | Latest release of the current major (9.9.4) | OK |
 | Android Gradle plugin | 9.5.3 | `lattice/android/build.gradle` | Latest stable only (9.5.3) | OK |
 | Android SDK levels | compileSdk and targetSdk 36, build-tools 36.1.0, minSdk 26 | `lattice/android/app/build.gradle`; minSdk also `ANDROID_MIN_API` in `packages/cli/runtime/platform.mk` | Google Play takes a targetSdk up to a year behind the newest (37) | OK until 2027-08 |

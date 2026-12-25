@@ -353,6 +353,12 @@ async fn run_ticket(
     .await
 }
 
+/// The User-Agent of the asset fetches from the dev server.
+const ASSET_USER_AGENT: &str = "lattice-go-assets";
+/// How long one asset fetch from the dev server may take, its body
+/// included, before the push fails.
+const ASSET_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Install a pushed version, first fetching the assets the store does not
 /// already hold from the dev server's /assets/ route (the same origin the
 /// WebSocket rides on). Runs inline in the connection task: a push is not
@@ -364,25 +370,46 @@ async fn install_push(
   wasm: Option<&forge::wasm::WasmEngine>,
 ) -> Result<String, String> {
   let (_, missing) = super::store::missing_assets(manifest)?;
-  let mut fetched = std::collections::HashMap::new();
-  if !missing.is_empty() {
-    let client = reqwest::Client::builder()
-      .timeout(std::time::Duration::from_secs(30))
-      .build()
-      .map_err(|e| format!("http client: {e}"))?;
-    let base = reqwest::Url::parse(&format!("http://{addr}/")).map_err(|e| format!("server address: {e}"))?;
-    for asset in &missing {
-      let url = base.join(&asset.path).map_err(|e| format!("asset path {}: {e}", asset.path))?;
-      let resp = client.get(url).send().await.map_err(|e| format!("fetch {}: {e}", asset.path))?;
-      if !resp.status().is_success() {
-        return Err(format!("fetch {}: HTTP {}", asset.path, resp.status()));
-      }
-      let bytes = resp.bytes().await.map_err(|e| format!("fetch {}: {e}", asset.path))?;
-      fetched.insert(asset.path.clone(), bytes.to_vec());
-    }
+  let fetched = fetch_assets(addr, &missing, ASSET_FETCH_TIMEOUT).await?;
+  if !fetched.is_empty() {
     log::info!("[sgo] Fetched {} asset(s) from the dev server", fetched.len());
   }
   super::store::install(manifest, code, &fetched, wasm)
+}
+
+/// Fetch `missing` from the dev server at `addr` (its /assets/ route), by
+/// path. Each fetch, its body included, must end within `timeout`, and a
+/// body may not exceed the size the manifest gives it.
+pub(crate) async fn fetch_assets(
+  addr: &str,
+  missing: &[crate::manifest::AssetEntry],
+  timeout: std::time::Duration,
+) -> Result<std::collections::HashMap<String, Vec<u8>>, String> {
+  let mut fetched = std::collections::HashMap::new();
+  if missing.is_empty() {
+    return Ok(fetched);
+  }
+  let client = forge::fetch::Client::new(ASSET_USER_AGENT).map_err(|e| format!("http client: {e}"))?;
+  let base = url::Url::parse(&format!("http://{addr}/")).map_err(|e| format!("server address: {e}"))?;
+  for asset in missing {
+    let url = base.join(&asset.path).map_err(|e| format!("asset path {}: {e}", asset.path))?;
+    let fetch = async {
+      let data = forge::fetch::send(&client, "GET", url.as_str(), Vec::new(), None).await.map_err(|e| e.to_string())?;
+      if !forge::status::is_ok(data.status) {
+        return Err(format!("HTTP {} {}", data.status, data.status_text).trim_end().to_string());
+      }
+      forge::stream::read_to_end(data.body, Some(asset.size)).await.map_err(|e| match e {
+        forge::stream::ReadToEndError::Failed(e) => e.to_string(),
+        forge::stream::ReadToEndError::TooLarge(max) => format!("larger than {max} bytes"),
+      })
+    };
+    let bytes = tokio::time::timeout(timeout, fetch)
+      .await
+      .map_err(|_| format!("fetch {}: not done in {} ms", asset.path, timeout.as_millis()))?
+      .map_err(|e| format!("fetch {}: {e}", asset.path))?;
+    fetched.insert(asset.path.clone(), bytes);
+  }
+  Ok(fetched)
 }
 
 /// Connect to a dev server at `addr` and serve until the connection drops.

@@ -31,7 +31,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
 
       - uses: ./.github/actions/linux-system-deps
 
@@ -142,7 +142,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
         with:
           key: test-forge-${{ matrix.platform }}
 
@@ -172,6 +172,14 @@ jobs:
         if: matrix.platform != 'linux'
         run: cargo test -p ore
 
+      # lattice with the go client (the app store, the dev-server asset fetch
+      # and tunnel, the proxy) on Windows, the second desktop OS its socket
+      # and file code is tested on; forge's features above are most of what
+      # `go` builds. Linux x64 runs it in `check` ("Test go client").
+      - name: Test go client
+        if: matrix.platform == 'windows'
+        run: cargo test -p lattice --features go
+
   # The headless flux runtime (QuickJS + the forge marshalling: value, time,
   # marshal, intrinsics) on the same four platforms (darwin in the macos job), same principle as
   # test-forge. `--lib` without gui: the gui half needs alloy (the GL renderer)
@@ -199,7 +207,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
         with:
           key: test-flux-${{ matrix.platform }}
 
@@ -270,7 +278,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
         with:
           key: test-js-${{ matrix.platform }}-ci
 
@@ -318,7 +326,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
         with:
           key: test-app-linux-ci
 
@@ -405,7 +413,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
         with:
           key: test-scaffold-${{ matrix.platform }}-ci
 
@@ -449,7 +457,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2.9.3 + #395, #403
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3 + #395, #403, #410
         with:
           key: macos-xcode-26.3
 

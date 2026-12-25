@@ -2,8 +2,8 @@
 title: SDL v4l2 camera enumeration does not terminate on stepwise frame-size ranges
 description: SDL's V4L2 camera backend expands a stepwise frame-size range one step at a time, so a device advertising 32x32-16384x16384 step 2 costs ~67 million probes per format; on a Raspberry Pi 4 SDL_InitSubSystem(SDL_INIT_CAMERA) never returns, and because SDL_UDEV_Scan shares its callback list the main thread's gamepad init is dragged into the same loop.
 project: SDL (github.com/libsdl-org/SDL)
-versions: SDL 3.4.10 (via sdl3-sys 0.6.6+SDL-3.4.10); loop unchanged in 3.4.18 and in 3.4.22 (sdl3-sys 0.7.4, our pin since 2026-12-04), and in upstream main as of 2026-10-19
-status: acknowledged
+versions: SDL 3.4.10 (via sdl3-sys 0.6.6+SDL-3.4.10); loop unchanged in 3.4.18 and in 3.4.22 (sdl3-sys 0.7.4, our pin since 2026-12-04); fixed on main 2026-12-15 (739cc8c), in 3.5.2-preview, not on release-3.4.x as of 2026-12-25
+status: fixed-upstream
 link: https://github.com/libsdl-org/SDL/issues/15085
 created: 2026-08-26
 ---
@@ -160,8 +160,8 @@ that renders first and calls `listCameras()` eight seconds later:
 
 ```
   PID USER   S  %CPU  TIME+   COMMAND
-60444 awel   R  99.9  0:15.28 sol-camera-init
-60397 awel   S   0.0  0:00.57 solidrt-go      <- main loop, idle
+60444 user   R  99.9  0:15.28 sol-camera-init
+60397 user   S   0.0  0:00.57 solidrt-go      <- main loop, idle
 ... every other thread S
 frame: 17, idleTicks: 841 -> 1346 over 25s, timeMs advancing
 app log: "probe: calling listCameras()" / "probe: returned 0 cameras"
@@ -180,16 +180,23 @@ platform - init never waits on the user). On this Pi a scan press therefore
 shows the viewfinder for 10 s and then the notice "camera subsystem did not
 start within 10s"; on a healthy machine the first press simply works.
 
-## Upstream update, 2026-11-10
+## Upstream outcome, 2026-12-25
 
-icculus marked #15085 a duplicate of libsdl-org/SDL#16273 ("SDL_Init
-(SDL_INIT_CAMERA) takes 45 seconds and is unkillable") on 2026-11-09. It is
-still in 3.6.0 and still has no fix or linked PR, so track #16273 from now
-on. The Raspberry Pi case here is that one.
+slouken closed #15085 as fixed on 2026-12-15 with main 739cc8c ("Handle
+stepwise and continuous sizes and framerates for V4L2 cameras"), the
+approach suggested below: for a stepwise or continuous range SDL now lists
+a set of common frame sizes and frame rates inside it, as it already did for
+continuous frame intervals. The fix is in 3.5.2-preview (2026-12-19). It is
+not on release-3.4.x (read 2026-12-25), so 3.4.22, our SDL, still loops;
+what we do about it stays until an SDL release we pin carries the fix.
 
-## Upstream
+On 2026-11-09 libsdl-org/SDL#16273 ("SDL_Init(SDL_INIT_CAMERA) takes 45
+seconds and is unkillable") was closed as a duplicate, and #15085 stayed
+open; #15085 is the issue to track.
 
-#15085 is open, filed 2026-02-21, assigned to icculus, milestoned **3.6.0**,
+## Upstream (before the fix)
+
+#15085 was open, filed 2026-02-21, assigned to icculus, milestoned **3.6.0**,
 last activity 2026-06-16. slouken's reply: "Feel free to submit a PR to pick a
 fixed rate for these sorts of cameras and we'll address it in a better way for
 3.6.0." No PR has appeared, and the loop is byte-identical in upstream main as

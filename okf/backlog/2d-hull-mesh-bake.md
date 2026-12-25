@@ -101,7 +101,7 @@ Two more reasons it belongs at build time:
   the bare flux binary today (`tests/sprite-mesh.test.ts`).
 - No example and no app in the repository creates a hull atlas; the
   tests do (`tests/hull-meshes.test.tsx`, `tests/sprite-mesh.test.ts`).
-- The pinned bun (1.4.5) cannot hand out pixels. Checked here:
+- Bun 1.4.5, the pin when this was checked, cannot hand out pixels:
   `Bun.Image` has `png`, `jpeg`, `webp`, `avif`, `heic`, `bytes`,
   `buffer`, `metadata`, `resize` and no raw output; `bytes()` and
   `buffer()` of a PNG return PNG bytes. So the pixels come from
