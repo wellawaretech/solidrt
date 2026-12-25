@@ -396,7 +396,7 @@ pub(crate) async fn fetch_assets(
     let fetch = async {
       let data = forge::fetch::send(&client, "GET", url.as_str(), Vec::new(), None).await.map_err(|e| e.to_string())?;
       if !forge::status::is_ok(data.status) {
-        return Err(format!("HTTP {} {}", data.status, data.status_text));
+        return Err(format!("HTTP {} {}", data.status, data.status_text).trim_end().to_string());
       }
       forge::stream::read_to_end(data.body, Some(asset.size)).await.map_err(|e| match e {
         forge::stream::ReadToEndError::Failed(e) => e.to_string(),

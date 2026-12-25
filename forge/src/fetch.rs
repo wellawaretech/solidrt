@@ -258,8 +258,9 @@ pub fn channel_request_body() -> (mpsc::Sender<Vec<u8>>, RequestBody) {
 /// Send one HTTP request and read the response into a `ResponseData`, with
 /// no per-host limit and no retry: lattice's dev-server proxy, which funnels
 /// every host into one, and its asset fetch from the dev server send
-/// through this. Everything else sends through `do_fetch`. The `body` may be buffered (`RequestBody::bytes`) or streamed
-/// (`channel_request_body`); `None` sends no body.
+/// through this. Everything else sends through `do_fetch`. The `body` may be
+/// buffered (`RequestBody::bytes`) or streamed (`channel_request_body`);
+/// `None` sends no body.
 pub async fn send(
   client: &Client,
   method: &str,

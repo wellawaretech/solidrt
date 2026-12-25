@@ -14,8 +14,10 @@ const TEST_FETCH_TIMEOUT: Duration = Duration::from_secs(2);
 // The wait the silent server gives a fetch: past `SILENT_FETCH_TIMEOUT`.
 const SILENT_HOLD: Duration = Duration::from_secs(5);
 const SILENT_FETCH_TIMEOUT: Duration = Duration::from_millis(200);
-// Room for one request head.
+// The read buffer for the request head.
 const REQUEST_HEAD_BYTES: usize = 4096;
+// The end of an HTTP/1.1 head.
+const HEAD_END: &[u8] = b"\r\n\r\n";
 
 fn asset(path: &str, size: u64) -> AssetEntry {
   AssetEntry { path: path.to_string(), sha256: String::new(), size }
@@ -32,8 +34,16 @@ async fn serve_once(reply: Vec<u8>, hold: Duration) -> String {
   let addr = listener.local_addr().expect("the local address").to_string();
   tokio::spawn(async move {
     let Ok((mut socket, _)) = listener.accept().await else { return };
-    let mut head = vec![0u8; REQUEST_HEAD_BYTES];
-    let _ = socket.read(&mut head).await;
+    // The whole request head, so the close after the reply finds nothing
+    // unread (an unread byte would turn the close into a reset).
+    let mut head = Vec::new();
+    let mut chunk = [0u8; REQUEST_HEAD_BYTES];
+    while !head.windows(HEAD_END.len()).any(|w| w == HEAD_END) {
+      match socket.read(&mut chunk).await {
+        Ok(0) | Err(_) => return,
+        Ok(n) => head.extend_from_slice(&chunk[..n]),
+      }
+    }
     tokio::time::sleep(hold).await;
     let _ = socket.write_all(&reply).await;
     let _ = socket.shutdown().await;

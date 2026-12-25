@@ -107,7 +107,8 @@ commit each, on a lane branch:
   following, `fetch::Client` its `Policy::none()`. lattice's dev-server
   asset fetch moved onto `forge::fetch::Client` and `send` (with a named
   timeout, and the manifest's size as the body's bound; tests run it
-  against a local server), so lattice no longer depends on reqwest and no reqwest type
+  against a local server, in CI's Linux job only, where lattice's `go`
+  tests run), so lattice no longer depends on reqwest and no reqwest type
   leaves forge. `rustls-no-provider` brings rustls-platform-verifier
   (and on Android its JNI half) into http builds, unused at runtime.
 - glow 0.18.0: no code change.
@@ -160,7 +161,8 @@ built at all: Android and iOS. `make test` is the maintainer's to run.
 
 - filtra (resvg 0.51): CLAUDE.md "Dependencies" rules out young crates, and
   filtra, filtra_core, filtra_kernels and filtra_types were first published
-  on 2026-11-20, at 0.1.1. Recommendation: keep resvg and usvg 0.51. filtra
+  on 2026-11-20 and are now at 0.1.1 (2026-12-06). Recommendation: keep
+  resvg and usvg 0.51. filtra
   is the resvg maintainers' replacement for their own filter code (resvg's
   changelog: it fixes filter panics), forge reaches only its types through
   usvg, and the engine runs only in the dev client's window icon; the
