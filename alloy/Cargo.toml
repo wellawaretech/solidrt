@@ -131,7 +131,7 @@ ore = { workspace = true, features = ["window"] }
 # transmute FFI in gl.rs and the former wgpu texture-allocation layer; glow is
 # the one GL path, and the renderer draws through it. glow is loader-based, so
 # one entry covers all targets.
-glow = "=0.17.0"
+glow = "=0.18.0"
 # CSS color-string grammar (hex, rgb()/hsl()/hwb(), named colors) for the
 # color property and the parseColor binding; the color math itself (oklab,
 # mixing) is ours in src/color.rs. Replaced the JS-side colord dependency.
