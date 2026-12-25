@@ -144,12 +144,12 @@ iana-time-zone = "=0.1.65"
 # (src/permission.rs), through Microsoft's safe registry binding; already
 # in the graph (ipconfig, the resolver's Windows DNS config).
 [target.'cfg(windows)'.dependencies]
-windows-registry = "=0.6.1"
+windows-registry = "=0.101.0"
 # GetCurrentThread/SetThreadPriority for the frame tiers (src/threads.rs),
 # the Windows half of what libc covers on unix, and GetFileInformationByHandle
-# for a file's identity (src/file_id.rs). Already in the graph via
-# tokio/rustix/socket2, and socket2 and forge already enable these features,
-# so the unified build compiles no extra crate.
+# for a file's identity (src/file_id.rs). The 0.101 line rustix and notify
+# already take; mio, socket2 and noq-udp still hold 0.61, so the graph has
+# both until they move.
 # GetTimeZoneInformation for the local zone's offset (src/timezone.rs), as
 # QuickJS-ng's Date reads it. A child's job object (src/child.rs): the job
 # calls, the capture of the suspended child's threads that resumes it
@@ -157,7 +157,7 @@ windows-registry = "=0.6.1"
 # security attributes CreateJobObjectW takes. The crash line (src/crash.rs):
 # the last-chance exception filter, the faulting module's name, and a raw
 # stderr write.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time"] }
 
 # localtime_r for the local zone's offset (src/timezone.rs), the call
 # QuickJS-ng's Date makes; killpg for a child's process group
