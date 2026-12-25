@@ -1,4 +1,4 @@
-# rusqlite 0.40 (-> libsqlite3-sys 0.38) has a build.rs that uses the cfg_select!
+# rusqlite 0.44 (-> libsqlite3-sys 0.41) has a build.rs that uses the cfg_select!
 # macro, stabilized in Rust 1.96. Pinning here makes rustup auto-install a known
 # good toolchain so older local Rust versions upgrade instead of failing to build
 # flux with an obscure "unstable feature cfg_select" error. Bump when adopting a
