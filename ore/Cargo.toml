@@ -148,7 +148,7 @@ windows-registry = "=0.101.0"
 # GetCurrentThread/SetThreadPriority for the frame tiers (src/threads.rs),
 # the Windows half of what libc covers on unix, and GetFileInformationByHandle
 # for a file's identity (src/file_id.rs). The 0.101 line, which rustix and
-# notify take; most of the graph (mio, socket2, tokio, wasmtime, zbus, ...)
+# notify take; most of the graph (mio, socket2, wasmtime, zbus, ...)
 # still holds 0.61, so the build has both until they move. ore names every
 # feature it uses itself (`Win32_System_IO` for `WriteFile` among them):
 # nothing else in its own graph enables them on 0.101.

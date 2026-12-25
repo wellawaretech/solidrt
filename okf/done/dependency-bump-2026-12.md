@@ -76,7 +76,8 @@ commit each, on a lane branch:
 - The toolchain: Rust 1.101.0, Bun 1.5.0, Node 26.15.1, Temurin
   21.0.13.1+2 (setup-java takes it as `21.0.13+1.2`), rust-cache one commit
   further (#410), and the `rustc` line of the five release toolchain
-  records (`.github/toolchains/`), which the release check compares. Rust 1.101 adds a `bool::then` clippy warning at four
+  records (`.github/toolchains/`), which the release check compares. Rust
+  1.101 adds a `bool::then` clippy warning at four
   sites, fixed with `then_some` (pure float arithmetic, so eager
   evaluation changes nothing); it drops twelve `is_multiple_of` ones.
 - wasmtime 49.0.3 to **48.0.12**, not 52. wasmtime supports every 12th
@@ -105,7 +106,8 @@ commit each, on a lane branch:
   reqwest's `tls_backend_preconfigured`; `HttpSource` keeps its redirect
   following, `fetch::Client` its `Policy::none()`. lattice's dev-server
   asset fetch moved onto `forge::fetch::Client` and `send` (with a named
-  timeout), so lattice no longer depends on reqwest and no reqwest type
+  timeout, and the manifest's size as the body's bound; tests run it
+  against a local server), so lattice no longer depends on reqwest and no reqwest type
   leaves forge. `rustls-no-provider` brings rustls-platform-verifier
   (and on Android its JNI half) into http builds, unused at runtime.
 - glow 0.18.0: no code change.
@@ -144,12 +146,23 @@ Verified on Linux: the CI workspace check, `cargo test` for ore, anvil,
 alloy, forge (on the wasmtime lane; the wasmi lane built), flux (lib with
 test/http/intl and with gui, capabilities, intl_zone) and lattice (lib,
 with and without `go`), the four windowed GL tests of alloy on a
-desktop display, `bun run sol check` and `bun run sol test` on Bun 1.5.0 (2313 tests, on a
-CI-profile client; on a debug client pixel-snap-motion fails intermittently,
-as it does with the old JS packages too: a race the flake fix looks at).
+desktop display, `bun run sol check` and `bun run sol test` on Bun 1.5.0
+(2313 tests, on a CI-profile client; on a debug client pixel-snap-motion
+fails intermittently, as it does with the old JS packages too: a race in
+how a text style's warm-up lands, not these bumps).
 Not verified here: the Windows build and tests (ore, forge, flux and the
 scaffold), which run in CI after the push instead of on the Windows PC (the
 maintainer's choice, 2026-12-25). The glow look on the glass was not taken;
 the windowed GL tests read the drawn pixels back. Not
 built at all: Android and iOS. `make test` is the maintainer's to run.
 
+## Open question
+
+- filtra (resvg 0.51): CLAUDE.md "Dependencies" rules out young crates, and
+  filtra, filtra_core, filtra_kernels and filtra_types were first published
+  on 2026-11-20, at 0.1.1. Recommendation: keep resvg and usvg 0.51. filtra
+  is the resvg maintainers' replacement for their own filter code (resvg's
+  changelog: it fixes filter panics), forge reaches only its types through
+  usvg, and the engine runs only in the dev client's window icon; the
+  alternative, resvg and usvg held at 0.50, is a line upstream no longer
+  fixes. If the answer is no, both go back to 0.50 and this item reopens.

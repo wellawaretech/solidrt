@@ -59,9 +59,7 @@ mod translate_app {
 fn a_window_on_another_display_may_change_the_display_facts() {
   use crate::platform::display_facts_may_change;
   use sdl3::sys::events::{SDL_Event, SDL_EVENT_WINDOW_DISPLAY_CHANGED};
-  // SAFETY: SDL_Event is a C union of plain integer structs, for which all
-  // zeroes is a valid value of every member.
-  let mut raw: SDL_Event = unsafe { std::mem::zeroed() };
+  let mut raw = SDL_Event::default();
   raw.window.r#type = SDL_EVENT_WINDOW_DISPLAY_CHANGED;
   // SAFETY: `raw` is a complete window event (its type set, the window and
   // data zero), the shape SDL hands the pump.
