@@ -134,7 +134,7 @@ tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros
 # over TLS as well, though they take no per-host fetch slot. hyper's
 # `http2` serves an HTTPS `serve` connection that agreed `h2` by ALPN.
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream", "http2"], optional = true }
-hyper = { version = "=1.13.0", features = ["server", "http1", "http2"], optional = true }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"], optional = true }
 # The TLS stack behind `tls`: rustls through tokio-rustls on its ring
 # provider, and the webpki roots. Moving it to aws-lc-rs, the library
 # forge::crypto uses, is okf/backlog/ring-out-of-tls-quic-dns.md.
@@ -153,7 +153,7 @@ rustls-webpki = { version = "=0.103.17", default-features = false, features = ["
 # The validity dates of a generated certificate (`std` for the clock).
 # Already in the tree (rcgen depends on it).
 time = { version = "=0.3.55", default-features = false, features = ["std"], optional = true }
-hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
+hyper-util = { version = "=0.1.22", features = ["tokio"], optional = true }
 http-body-util = { version = "=0.1.5", optional = true }
 # forge::compression (CompressionStream / DecompressionStream): deflate, the
 # zlib format and the gzip framing's CRC-32, on the pure-Rust backend. Already
@@ -186,15 +186,15 @@ aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc
 # AWS-LC reads the key in them, and the PrivateKeyInfo around AWS-LC's
 # ECPrivateKey on export. RustCrypto's crates, already in the tree (rcgen
 # and iroh's keys depend on them); the smallest feature sets.
-der = { version = "=0.8.0", default-features = false, features = ["oid", "alloc"] }
-spki = { version = "=0.8.0", default-features = false }
+der = { version = "=0.8.3", default-features = false, features = ["oid", "alloc"] }
+spki = { version = "=0.8.1", default-features = false }
 pkcs8 = { version = "=0.11.0", default-features = false }
 # crypto.randomUUID's version 4 UUID from 16 random bytes. Already in the
 # tree; no features (forge::random supplies the bytes).
-uuid = { version = "=1.29.2", default-features = false }
+uuid = { version = "=1.30.0", default-features = false }
 # Private and secret key bytes that forge::crypto keeps for an export are
 # wiped when the key drops. Already in the tree.
-zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 # Entry file names for forge::cache (hash of the cache key), behind `http`.
 # Already in the tree (iroh depends on it).
 blake3 = { version = "=1.8.9", optional = true }
@@ -204,8 +204,8 @@ blake3 = { version = "=1.8.9", optional = true }
 tokio-util = { version = "=0.7.20", features = ["io"] }
 # The fetch cache's metadata blob (response snapshot stored next to the
 # body), behind `http`.
-serde = { version = "=1.0.229", features = ["derive"], optional = true }
-serde_json = { version = "=1.0.154", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 # Path decoding for the server's routes, behind `http`.
 percent-encoding = { version = "=2.3.2", optional = true }
 # The `br` content coding of a fetch response (forge::fetch), behind
@@ -224,13 +224,13 @@ glob = "=0.3.4"
 # Directory change notifications for forge::fs::DirWatcher (flux:fs dir().watch):
 # inotify / FSEvents / ReadDirectoryChangesW behind one API. No crossbeam
 # channel feature: events cross to the caller on a tokio channel.
-notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "=9.0.1", default-features = false, features = ["macos_fsevent"] }
 # Current-process stats for flux:process (memoryUsage rss).
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 # WebSocket framing for the client and the server, behind `http`.
 fastwebsockets = { version = "=0.10.0", features = ["upgrade", "unstable-split"], optional = true }
 # The p2p core behind `p2p` (forge::p2p).
-iroh = { version = "=1.6.0", optional = true }
+iroh = { version = "=1.7.0", optional = true }
 # The default-route interface behind `p2p` and `p2p-relay`: a ticket without
 # a relay carries that interface's IPv4 only (forge::p2p `Endpoint::ticket`),
 # and the relay's URL names it (forge::p2p::relay `Relay::start`). The version
@@ -239,17 +239,17 @@ netwatch = { version = "=0.20.3", optional = true }
 # The relay's access token behind `p2p-relay`: a fresh secret key's bytes,
 # from the CSPRNG iroh draws its own keys from. `key` is what iroh-relay
 # turns on already, so this adds nothing to the tree.
-iroh-base = { version = "=1.6.0", default-features = false, features = ["key"], optional = true }
+iroh-base = { version = "=1.7.0", default-features = false, features = ["key"], optional = true }
 # The relay server behind `p2p-relay`. `default-features = false` as iroh
 # declares the crate; `server` is the HTTP relay, and the metrics and ring
 # TLS it implies are what iroh picks for the client half too.
-iroh-relay = { version = "=1.6.0", default-features = false, features = ["server"], optional = true }
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"], optional = true }
 # Cross-platform PATH lookup for the subprocess `which` (handles Windows PATHEXT).
 which = "=8.0.7"
 # UDP socket options the flux:net multicast beacon needs (SO_REUSEADDR/REUSEPORT)
 # that tokio's UdpSocket::bind doesn't expose: bind via socket2, then adopt with
 # UdpSocket::from_std. Already in the tree (tokio depends on it).
-socket2 = "=0.6.5"
+socket2 = "=0.6.7"
 # DNS message codec for flux:mdns (mDNS / DNS-SD). Shared with iroh's deps
 # while `p2p` is on; default features (std only) cover build + parse.
 hickory-proto = "=0.26.4"
@@ -273,7 +273,7 @@ encoding_rs = "=0.8.44"
 # The default `wat` feature also accepts text-format sources, handy for tests
 # and small inline modules. `simd` (also relaxed-simd) so modules compiled
 # with SIMD validate; v128 still never crosses the host boundary.
-wasmi = { version = "=2.0.5", features = ["simd"], optional = true }
+wasmi = { version = "=2.0.6", features = ["simd"], optional = true }
 # Full SVG document parsing/normalization for forge::svg / parseSvg (resolves
 # CSS, transforms, use/defs, gradients into a flat path tree). default-features
 # off drops the text/font stack (fontdb, rustybuzz, unicode-*); we only emit
@@ -344,11 +344,11 @@ wasmtime = { version = "=49.0.3", default-features = false, features = ["runtime
 [build-dependencies]
 # Compiles the vendored opusfile and Basis Universal sources, supplies
 # libvpx's CC, and finds MSBuild on Windows (build.rs).
-cc = "=1.13.0"
+cc = "=1.16.0"
 # Drives the vendored libopus's CMake project (build.rs); already in the tree
 # (sdl3-sys builds SDL with it).
 cmake = "=0.1.58"
 
 [dev-dependencies]
 # The HTTP/2 server of the fetch tests: an HTTP/2 host takes no per-host slot.
-hyper = { version = "=1.13.0", features = ["server", "http1", "http2"] }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
