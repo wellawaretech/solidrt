@@ -160,8 +160,8 @@ that renders first and calls `listCameras()` eight seconds later:
 
 ```
   PID USER   S  %CPU  TIME+   COMMAND
-60444 awel   R  99.9  0:15.28 sol-camera-init
-60397 awel   S   0.0  0:00.57 solidrt-go      <- main loop, idle
+60444 user   R  99.9  0:15.28 sol-camera-init
+60397 user   S   0.0  0:00.57 solidrt-go      <- main loop, idle
 ... every other thread S
 frame: 17, idleTicks: 841 -> 1346 over 25s, timeMs advancing
 app log: "probe: calling listCameras()" / "probe: returned 0 cameras"

@@ -2,7 +2,7 @@
 title: Bun reports a Windows child's exit status as its low byte
 description: On Windows, Bun.spawn, spawnSync and node:child_process narrow a child's 32-bit exit status to a byte, so a crash status like 0xC0000005 reads as a plain exit 5; the CLI cannot tell a crashed client from one that exited. The fix PR was closed unmerged as stale on 2026-11-12.
 project: bun (github.com/oven-sh/bun)
-versions: bun 1.3.14 (verified on the winbox 2026-10-19); still narrowed in 1.4.5, in 1.5.0 and on main as of 2026-12-25 (src/spawn/process.rs, query_exit_status: `raw as u8`)
+versions: bun 1.3.14 (verified on the Windows PC 2026-10-19); still narrowed in 1.4.5, in 1.5.0 and on main as of 2026-12-25 (src/spawn/process.rs, query_exit_status: `raw as u8`)
 status: filed
 link: https://github.com/oven-sh/bun/pull/33720
 created: 2026-10-19
