@@ -40,8 +40,8 @@
     "@solidrt/test": "workspace:*"
   },
   "peerDependencies": {
-    "@solidjs/signals": "2.0.1",
-    "@solidjs/universal": "2.0.1",
-    "solid-js": "2.0.1"
+    "@solidjs/signals": "2.0.6",
+    "@solidjs/universal": "2.0.6",
+    "solid-js": "2.0.6"
   }
 }

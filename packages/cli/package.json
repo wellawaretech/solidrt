@@ -22,17 +22,17 @@
     "agents/"
   ],
   "dependencies": {
-    "@babel/core": "^7.0.0",
-    "@babel/plugin-syntax-jsx": "^7.0.0",
-    "@babel/preset-typescript": "^7.0.0",
-    "@clack/prompts": "^1.7.0",
+    "@babel/core": "^7.29.21",
+    "@babel/plugin-syntax-jsx": "^7.29.17",
+    "@babel/preset-typescript": "^7.29.17",
+    "@clack/prompts": "^1.9.0",
     "@jridgewell/remapping": "^2.3.0",
     "@jridgewell/trace-mapping": "^0.3.25",
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "@solidjs/babel-plugin": "2.0.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@solidjs/babel-plugin": "2.0.5",
     "bonjour-service": "^1.4.0",
     "qrcode-generator": "^2.0.4",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
     "@solidrt/linux-x64-gnu": "workspace:*",
@@ -41,7 +41,7 @@
     "@solidrt/win32-x64-msvc": "workspace:*"
   },
   "peerDependencies": {
-    "typescript": "^7"
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "@solidrt/flux-types": "workspace:*",

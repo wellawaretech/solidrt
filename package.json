@@ -17,9 +17,9 @@
     "@solidrt/router": "workspace:*",
     "@solidrt/test": "workspace:*",
     "@solidrt/flux-types": "workspace:*",
-    "@solidjs/signals": "2.0.1",
-    "@solidjs/universal": "2.0.1",
-    "solid-js": "2.0.1",
-    "typescript": "^7"
+    "@solidjs/signals": "2.0.6",
+    "@solidjs/universal": "2.0.6",
+    "solid-js": "2.0.6",
+    "typescript": "^7.1.2"
   }
 }

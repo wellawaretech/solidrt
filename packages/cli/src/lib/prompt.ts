@@ -5,7 +5,7 @@ import * as clack from "@clack/prompts"
 // arrive. Cancelling (ctrl-c) exits the process. The output helpers (step,
 // outro, abort, spinner) print plain `>>`/`!!` lines on a non-TTY instead.
 
-function unwrap<T>(value: T | symbol): T {
+function unwrap<T>(value: T | typeof clack.CANCEL_SYMBOL): T {
   if (clack.isCancel(value)) {
     clack.cancel("Cancelled")
     process.exit(130)
