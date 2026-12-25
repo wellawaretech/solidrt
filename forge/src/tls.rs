@@ -1,10 +1,11 @@
 //! Engine-free TLS configuration.
 //!
 //! Builds the rustls client and server configs that `forge::net` (TLS
-//! sockets) and later `forge::fetch` and `forge::websocket` hand to their
+//! sockets), `forge::fetch` and `forge::websocket` hand to their
 //! connections, from native types: PEM bytes, a pin, ALPN strings. All on
-//! the ring provider through `builder_with_provider`, the provider reqwest
-//! uses, so no process-wide default provider is needed.
+//! the ring provider through `builder_with_provider`, so no process-wide
+//! default provider is needed. Every reqwest client takes one of these
+//! configs (`fetch::reqwest_builder`): reqwest has no provider of its own.
 //!
 //! Two verifiers go beyond rustls's own:
 //!

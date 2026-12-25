@@ -366,7 +366,8 @@ async fn install_push(
   let (_, missing) = super::store::missing_assets(manifest)?;
   let mut fetched = std::collections::HashMap::new();
   if !missing.is_empty() {
-    let client = reqwest::Client::builder()
+    let tls = forge::tls::client_config(&forge::tls::ClientOptions::default())?;
+    let client = forge::fetch::reqwest_builder(&tls)
       .timeout(std::time::Duration::from_secs(30))
       .build()
       .map_err(|e| format!("http client: {e}"))?;

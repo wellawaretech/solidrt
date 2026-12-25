@@ -133,7 +133,9 @@ tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "macros
 # `http2` is crate-wide: the media source clients (src/source.rs) offer h2
 # over TLS as well, though they take no per-host fetch slot. hyper's
 # `http2` serves an HTTPS `serve` connection that agreed `h2` by ALPN.
-reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream", "http2"], optional = true }
+# `rustls-no-provider`: every client takes a forge::tls config
+# (fetch::reqwest_builder), so reqwest brings no crypto provider of its own.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "stream", "http2"], optional = true }
 hyper = { version = "=1.13.1", features = ["server", "http1", "http2"], optional = true }
 # The TLS stack behind `tls`: rustls through tokio-rustls on its ring
 # provider, and the webpki roots. Moving it to aws-lc-rs, the library

@@ -88,35 +88,39 @@ pub struct Client {
 }
 
 impl Client {
-  /// A client with reqwest's own TLS config. It follows no redirect itself:
-  /// `do_fetch` does, under the request's `RedirectMode`.
+  /// A client on `forge::tls`'s default config: the webpki roots, no client
+  /// certificate. It follows no redirect itself: `do_fetch` does, under the
+  /// request's `RedirectMode`.
   pub fn new(user_agent: &str) -> Result<Client, String> {
-    reqwest::Client::builder()
-      .user_agent(user_agent)
-      .redirect(reqwest::redirect::Policy::none())
-      .build()
-      .map(|inner| Client { inner })
-      .map_err(|e| e.to_string())
+    let config = crate::tls::client_config(&crate::tls::ClientOptions::default())?;
+    Client::with_tls(user_agent, &config)
   }
 
   /// A client on a TLS config of `forge::tls` (extra roots, a client
-  /// certificate, a pin) instead of reqwest's own. reqwest sends a
-  /// preconfigured config as it is, so the ALPN list `new` would offer is
-  /// set here: HTTP/2 first, then HTTP/1.1.
+  /// certificate, a pin).
   pub fn with_tls(user_agent: &str, config: &crate::tls::ClientConfig) -> Result<Client, String> {
-    let mut config = config.clone();
-    config.alpn_protocols = FETCH_ALPN.iter().map(|p| p.to_vec()).collect();
-    reqwest::Client::builder()
+    reqwest_builder(config)
       .user_agent(user_agent)
       .redirect(reqwest::redirect::Policy::none())
-      .use_preconfigured_tls(config)
       .build()
       .map(|inner| Client { inner })
       .map_err(|e| e.to_string())
   }
 }
 
-/// The protocols a fetch offers by ALPN, as reqwest's own TLS config does.
+/// A reqwest client builder on a TLS config of `forge::tls`, where every
+/// reqwest client starts. reqwest builds no TLS config of its own here: it
+/// is built without a crypto provider (its `rustls-no-provider` feature),
+/// and one it built would panic for the lack of one. reqwest sends a
+/// preconfigured config as it is, so the ALPN list is set here: HTTP/2
+/// first, then HTTP/1.1.
+pub fn reqwest_builder(config: &crate::tls::ClientConfig) -> reqwest::ClientBuilder {
+  let mut config = config.clone();
+  config.alpn_protocols = FETCH_ALPN.iter().map(|p| p.to_vec()).collect();
+  reqwest::Client::builder().use_preconfigured_tls(config)
+}
+
+/// The protocols a reqwest client offers by ALPN.
 const FETCH_ALPN: [&[u8]; 2] = [b"h2", b"http/1.1"];
 
 /// Why a fetch failed.

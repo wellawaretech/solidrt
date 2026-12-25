@@ -83,7 +83,9 @@ sha2 = { version = "=0.11.3", optional = true }
 # usvg underneath as forge's geometry-only dep (forge::svg), so no second SVG
 # parser.
 resvg = { version = "=0.51.0", default-features = false, optional = true }
-reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls"], optional = true }
+# The dev-server asset fetch (src/go/connection.rs), on a forge::tls config
+# through forge::fetch::reqwest_builder, as forge's clients are.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"], optional = true }
 
 # Process stats for the debug overlay: RSS via sysinfo, CPU% via cpu_time.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
