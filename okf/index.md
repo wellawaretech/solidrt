@@ -1242,6 +1242,13 @@ Shaped, not started.
   make one at all - a finger drag deliberately scrolls - and no pointer
   selects a whole word; add long-press-to-select with draggable handles on
   touch, and double-click word selection for the mouse.
+- **[A text style's warm-up lands whole, moves the atlas once, and settle waits for it](backlog/text-warm-up-lands-whole.md)** [2026-12-25]
+  A warm-up's cells land in whichever frames come after the worker made them,
+  so a slow worker spreads them over several frames, each growth a separate
+  atlas move that re-records every text; settle does not wait for the glyph
+  worker and nothing asks for the landing frame. Make settle wait for it, have
+  the last warm job ask for one frame, land a warm-up's cells in one atlas
+  move, and let the pixel-snap test count over a settled style.
 - **[A text under a zoom stretches, then pops](backlog/text-zoom-distance-field.md)** [2026-11-19]
   The raster density policy for text is the layer-era model: under a scale
   animation a text draws its kept cells stretched and remakes them once the

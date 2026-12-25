@@ -107,10 +107,10 @@ commit each, on a lane branch:
   following, `fetch::Client` its `Policy::none()`. lattice's dev-server
   asset fetch moved onto `forge::fetch::Client` and `send` (with a named
   timeout, and the manifest's size as the body's bound; tests run it
-  against a local server, in CI's Linux job only, where lattice's `go`
-  tests run), so lattice no longer depends on reqwest and no reqwest type
-  leaves forge. `rustls-no-provider` brings rustls-platform-verifier
-  (and on Android its JNI half) into http builds, unused at runtime.
+  against a local server, in CI on Linux and Windows), so lattice no
+  longer depends on reqwest and no reqwest type leaves forge.
+  `rustls-no-provider` brings rustls-platform-verifier (and on Android its
+  JNI half) into http builds, unused at runtime.
 - glow 0.18.0: no code change.
 - windows-sys and windows-registry 0.101 in ore (ipconfig 0.3.5 took
   windows-registry 0.101 too). A source comparison of the 95 windows-sys
@@ -157,14 +157,15 @@ maintainer's choice, 2026-12-25). The glow look on the glass was not taken;
 the windowed GL tests read the drawn pixels back. Not
 built at all: Android and iOS. `make test` is the maintainer's to run.
 
-## Open question
+## Decided
 
-- filtra (resvg 0.51): CLAUDE.md "Dependencies" rules out young crates, and
-  filtra, filtra_core, filtra_kernels and filtra_types were first published
-  on 2026-11-20 and are now at 0.1.1 (2026-12-06). Recommendation: keep
-  resvg and usvg 0.51. filtra
-  is the resvg maintainers' replacement for their own filter code (resvg's
-  changelog: it fixes filter panics), forge reaches only its types through
-  usvg, and the engine runs only in the dev client's window icon; the
-  alternative, resvg and usvg held at 0.50, is a line upstream no longer
-  fixes. If the answer is no, both go back to 0.50 and this item reopens.
+- filtra (resvg 0.51), 2026-12-25, the maintainer: keep resvg and usvg
+  0.51. CLAUDE.md "Dependencies" rules out young crates, and filtra,
+  filtra_core, filtra_kernels and filtra_types were first published on
+  2026-11-20 (now 0.1.1, 2026-12-06); they come in as the resvg
+  maintainers' replacement for their own filter code (resvg's changelog:
+  it fixes filter panics), forge reaches only the types through usvg, and
+  the engine runs only in the dev client's window icon. Rejected: resvg and
+  usvg held at 0.50, a line upstream no longer fixes.
+- lattice's tests run on Windows in CI too (test-forge, "Test go client"),
+  the second desktop OS for the asset fetch's socket code.
