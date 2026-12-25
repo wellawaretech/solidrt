@@ -100,6 +100,7 @@ test("a server with a long poll and a stalled request in flight stops within its
       0,
     )
     stalled.close()
+    await server.read
     expect(server.output.some((line) => line.includes(DROPPED))).toBe(true)
   })
 })
@@ -131,6 +132,7 @@ if (platform !== "win32") {
       // A stopped server answers no signal: only the launcher's grace ends it.
       await signal(await serverPid(server), "STOP")
       await stopsWhole(server, () => terminate(server.launcher.pid!), 1)
+      await server.read
       expect(server.output).toContain(GRACE_KILL)
     })
   })

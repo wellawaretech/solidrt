@@ -23,7 +23,25 @@ import { sha256Hex } from "@solidrt/core/convert"
 import { CONVERT_ATTEMPTS } from "../src/stage/stage.ts"
 import { MAX_SETTLE_BATCHES, MAX_SETTLE_CONVERSIONS } from "../src/stage/rules.ts"
 import { DATA_DIR, editConfig, withProject } from "./assets-harness.ts"
-import { assetOf, BUNDLED, CHANGED, get, lineCount, lineIndex, save, serverPid, sleep, SLOW_MS, startServer, stateOf, stop, until, untilGone, withServer } from "./dev-harness.ts"
+import {
+  assetOf,
+  BUNDLED,
+  CHANGED,
+  get,
+  lineCount,
+  lineIndex,
+  OUTPUT_TRAIL_MS,
+  save,
+  serverPid,
+  sleep,
+  SLOW_MS,
+  startServer,
+  stateOf,
+  stop,
+  until,
+  untilGone,
+  withServer,
+} from "./dev-harness.ts"
 
 /** How long the touching tool's source is watched after it settled: many
  * times a run of that tool, which takes milliseconds. */
@@ -114,7 +132,7 @@ test("tools that write each other's sources stop once one converted its limit of
       expect(runs()).toBe(stopped)
       let reload = await fetch(`http://127.0.0.1:${server.port}/__control__/reload`, { method: "POST" })
       expect(reload.status).toBe(200)
-      expect(runs() > stopped).toBe(true)
+      await until(server, "the reload's run", () => runs() > stopped)
       expect((await capped()) !== null).toBe(true)
     },
   )
@@ -157,12 +175,17 @@ test("a source saved once converts once, though a reload converted it while the 
       // converts b.txt meanwhile. The save's background loop then finds it
       // fresh.
       let changes = lineCount(server, CHANGED)
+      // Counted before the save: a background loop that converts b.txt after
+      // the save's push prints its line before the reload answers. One
+      // ordering prints it legitimately, a save's bundle and push done before
+      // the reload's loop took b.txt; then the reload did not convert it
+      // while the push bundled, this test's premise.
+      let pushes = lineCount(server, "Converting 1 changed asset")
       await file(join(project, "assets/b.txt")).write("bravo\n")
       await until(server, "a change detected", () => lineCount(server, CHANGED) > changes)
       let reload = await fetch(`http://127.0.0.1:${server.port}/__control__/reload`, { method: "POST" })
       expect(reload.status).toBe(200)
       expect(await stateOf(server, "assets/b.txt")).toBe("fresh")
-      let pushes = lineCount(server, "Converting 1 changed asset")
       await sleep(QUIET_MS)
       expect(lineCount(server, "assets/b.txt: run") - runs).toBe(1)
       expect(lineCount(server, "Converting 1 changed asset")).toBe(pushes)
@@ -246,6 +269,7 @@ test("a failed first conversion converts again once a file it may have read chan
       // may have read: the push fails again, and the tool does not run.
       await save(server, project, "src/index.tsx", `${await file(join(project, "src/index.tsx")).text()}\n`)
       await until(server, "the push after the change", () => lineCount(server, "Converting failed:") >= 2)
+      await sleep(OUTPUT_TRAIL_MS)
       expect(lineCount(server, "assets/a.txt: run")).toBe(runs)
       await save(server, project, "assets/part.inc", "piece\n")
       await until(server, "the fixed result", async () => (await get(server, "/assets/a.txt")).text === "ALPHA\nPIECE\n")

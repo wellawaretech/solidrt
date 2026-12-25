@@ -27,6 +27,12 @@ import { cliDir, editConfig, msLeft, withProject } from "./assets-harness.ts"
 
 /** How long the slow conversions of these tests take. */
 export const SLOW_MS = 2500
+/** How long a line the server logged may trail what the test saw after it:
+ * its stdout and stderr are pipes of their own, and an HTTP answer or a push
+ * comes over a connection of its own, with no order kept between them. A
+ * positive check waits for the line (`until`); a check that a line is NOT
+ * there waits this long first. */
+export const OUTPUT_TRAIL_MS = 1000
 /** How long a shutdown may take before the test kills what is left: within
  * the test's teardown time (TEARDOWN_MS). */
 const STOP_MS = 4000

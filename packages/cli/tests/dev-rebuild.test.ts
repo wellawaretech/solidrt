@@ -14,7 +14,21 @@ import { file } from "flux:fs"
 import { join } from "flux:path"
 import { sha256Hex } from "@solidrt/core/convert"
 import { SHUTDOWN_DEADLINE_MS } from "../src/lib/shutdown-bounds.ts"
-import { assetOf, BUNDLED, get, lineCount, lineIndex, save, sleep, SLOW_MS, stateOf, until, withServer } from "./dev-harness.ts"
+import {
+  assetOf,
+  BUNDLED,
+  type DevServer,
+  get,
+  lineCount,
+  lineIndex,
+  OUTPUT_TRAIL_MS,
+  save,
+  sleep,
+  SLOW_MS,
+  stateOf,
+  until,
+  withServer,
+} from "./dev-harness.ts"
 
 const UPPER = "./scripts/upper.ts"
 /** How long the held first conversion of the rebuild-order case waits after
@@ -57,6 +71,43 @@ function pushesOf(socket: WebSocket, path: string, into: (string | null)[], at: 
   })
 }
 
+/** The push a client that connects now gets first: the one the server has
+ * latched, its manifest's entry for `path`. */
+async function latchedPush(server: DevServer, path: string): Promise<string | null> {
+  let latched: (string | null)[] = []
+  let socket = new WebSocket(`ws://127.0.0.1:${server.port}`)
+  pushesOf(socket, path, latched)
+  try {
+    await until(server, "the latched push", () => latched.length > 0)
+    return latched[0]!
+  } finally {
+    socket.close()
+  }
+}
+
+/** Wait until `socket` has everything the server sent it before it handled
+ * a request made now. An HTTP answer and the pushes come over connections
+ * of their own, which keep no order between them (on Windows the answer
+ * often lands first), so a push the server sent before it answered can
+ * still be on its way. An unmute, which changes nothing on an unmuted
+ * server, goes out to every client on the same socket after what the
+ * server sent it earlier: once it arrives, those pushes are in. `socket`
+ * must be a client already (it has had a push): one still connecting gets
+ * no unmute, and the wait runs to the test's time. */
+async function fence(server: DevServer, socket: WebSocket) {
+  let arrived = false
+  let onMessage = (event: MessageEvent) => {
+    if (JSON.parse(String(event.data)).type === "mute") arrived = true
+  }
+  socket.addEventListener("message", onMessage)
+  try {
+    expect((await post(server.port, "/__control__/mute?active=false")).status).toBe(200)
+    await until(server, "the fence", () => arrived)
+  } finally {
+    socket.removeEventListener("message", onMessage)
+  }
+}
+
 async function post(port: number, path: string): Promise<{ status: number; text: string }> {
   return fetch(`http://127.0.0.1:${port}${path}`, { method: "POST" }).then(
     async (response) => ({ status: response.status, text: await response.text() }),
@@ -93,14 +144,13 @@ test("a reload asked for while a save's rebuild holds pushes after it, and the l
         await file(join(project, "assets/c.txt")).remove()
         let reload = await fetch(`http://127.0.0.1:${server.port}/__control__/reload`, { method: "POST" })
         expect(reload.status).toBe(200)
-        let answered = pushes.length
-        await until(server, "a push of the reload's result", () => pushes.includes(newest))
+        await fence(server, socket)
         // The reload converted b.txt before it took its place in the queue,
         // so the save's push, planned once its hold ended, carries it
         // already; the reload's push comes after the save's, and before it
         // answered.
+        expect(pushes.length >= 3).toBe(true)
         expect(pushes[1]).toBe(newest)
-        expect(answered >= 3).toBe(true)
         expect(pushes[2]).toBe(newest)
         // What follows (the watcher's rebuild of the later changes, the
         // background's push) never goes back to the earlier result, and
@@ -108,15 +158,7 @@ test("a reload asked for while a save's rebuild holds pushes after it, and the l
         await sleep(PUSHES_SETTLE_MS)
         expect(pushes.slice(pushes.indexOf(newest)).every((hash) => hash === newest)).toBe(true)
         expect(await get(server, "/assets/b.txt")).toEqual({ status: 200, text: "BRAVO\n" })
-        let latched: (string | null)[] = []
-        let late = new WebSocket(`ws://127.0.0.1:${server.port}`)
-        pushesOf(late, "assets/b.txt", latched)
-        try {
-          await until(server, "the latched push", () => latched.length === 1)
-          expect(latched[0]).toBe(newest)
-        } finally {
-          late.close()
-        }
+        expect(await latchedPush(server, "assets/b.txt")).toBe(newest)
       } finally {
         socket.close()
       }
@@ -159,6 +201,7 @@ test("a save while a reload converts pushes the earlier result at once, and the 
         // The reload answers once its own push, after the save's, carries
         // the converted bytes; no push goes back to the earlier ones.
         expect((await reload).status).toBe(200)
+        await fence(server, socket)
         expect(pushes.at(-1)).toBe(newest)
         expect(pushes.slice(pushes.indexOf(newest)).every((hash) => hash === newest)).toBe(true)
         expect(await get(server, "/assets/b.txt")).toEqual({ status: 200, text: "BRAVO\n" })
@@ -207,6 +250,11 @@ test("a kept result whose rerun fails the same way is logged once, and again aft
       // The reload runs it again, and it fails the same way.
       let runs = lineCount(server, "assets/b.txt: run")
       expect((await post(server.port, "/__control__/reload")).status).toBe(200)
+      let rerun = () => lineCount(server, "assets/b.txt: run") === runs + 1
+      await until(server, "the rerun", rerun)
+      // The failure goes to stderr, a pipe of its own: a second message
+      // logged before the answer is in once that pipe had its time.
+      await sleep(OUTPUT_TRAIL_MS)
       expect(lineCount(server, "assets/b.txt: run")).toBe(runs + 1)
       expect(lineCount(server, KEPT_FAILED)).toBe(1)
       // A change to it is a new outcome.

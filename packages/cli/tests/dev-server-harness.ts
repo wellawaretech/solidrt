@@ -60,6 +60,9 @@ export type DevServer = {
   home: string
   /** Everything the launcher and the server printed, line by line. */
   output: string[]
+  /** Both of the launcher's pipes read to their end (or PIPE_DRAIN_MS past
+   * its exit): everything it printed is in `output` then. */
+  read: Promise<void>
   /** The launcher's exit, once it ended. */
   exited: Promise<{ code: number | null; signal: string | null }>
   /** Whether the launcher has ended. */
@@ -139,13 +142,15 @@ export async function startServer(
   await launcher.stdin.close()
   let output: string[] = []
   let exited = launcher.status()
-  void collect(launcher.stdout, output, exited)
-  void collect(launcher.stderr, output, exited)
+  let read = Promise.all([collect(launcher.stdout, output, exited), collect(launcher.stderr, output, exited)]).then(
+    () => {},
+  )
   let server: DevServer = {
     launcher,
     port,
     home,
     output,
+    read,
     exited,
     ended: false,
     stopped: false,

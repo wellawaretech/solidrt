@@ -17,7 +17,24 @@ import { dir, file, rm } from "flux:fs"
 import { join } from "flux:path"
 import { alive } from "flux:process"
 import { DATA_DIR, withProject } from "./assets-harness.ts"
-import { BUNDLED, CHANGED, get, lineCount, lineIndex, NOT_FOUND, save, sleep, SLOW_MS, startServer, stateOf, stop, until, untilGone, withServer } from "./dev-harness.ts"
+import {
+  BUNDLED,
+  CHANGED,
+  get,
+  lineCount,
+  lineIndex,
+  NOT_FOUND,
+  OUTPUT_TRAIL_MS,
+  save,
+  sleep,
+  SLOW_MS,
+  startServer,
+  stateOf,
+  stop,
+  until,
+  untilGone,
+  withServer,
+} from "./dev-harness.ts"
 
 /** How long the paused-name case gives the watch to see a change it then
  * holds: a watch event arrives in milliseconds. */
@@ -74,7 +91,8 @@ test("a source fixed while its conversion fails converts again when the batch en
       await until(server, "the failing run's read", () => lineCount(server, "assets/sub/c.rev: read") > reads)
       await save(server, project, "assets/sub/c.rev", "olleh\n")
       await until(server, "the fixed result", async () => (await get(server, "/assets/sub/c.rev")).text === "hello\n")
-      expect(lineIndex(server, "assets/sub/c.rev: assets/sub/c.rev changed while it converted, so it converts again") >= 0).toBe(true)
+      let again = "assets/sub/c.rev: assets/sub/c.rev changed while it converted, so it converts again"
+      await until(server, "the conversion again", () => lineIndex(server, again) >= 0)
       expect(await stateOf(server, "assets/sub/c.rev")).toBe("fresh")
     },
   )
@@ -94,6 +112,7 @@ test("with reload-on-save paused, a reload waits for the changed asset and pushe
       // Answered once the push carries the new result.
       expect(await get(server, "/assets/sub/c.rev")).toEqual({ status: 200, text: "hello\n" })
       expect(await stateOf(server, "assets/sub/c.rev")).toBe("fresh")
+      await sleep(OUTPUT_TRAIL_MS)
       expect(lineIndex(server, CHANGED)).toBe(-1)
     },
   )
@@ -146,7 +165,7 @@ test("a pin that cannot be written warns, and reload-on-save stays on", async ()
       await file(pins).write("")
       await save(server, project, "assets/b.txt", "bravo\n")
       await until(server, "the new result", async () => (await get(server, "/assets/b.txt")).text === "BRAVO\n")
-      expect(lineIndex(server, "[cli] Pinning the served assets failed") >= 0).toBe(true)
+      await until(server, "the pin's warning", () => lineIndex(server, "[cli] Pinning the served assets failed") >= 0)
       await save(server, project, "assets/b.txt", "brave\n")
       await until(server, "the next result", async () => (await get(server, "/assets/b.txt")).text === "BRAVE\n")
     },
