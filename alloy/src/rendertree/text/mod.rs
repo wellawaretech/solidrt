@@ -439,7 +439,7 @@ pub(crate) fn raster_scale(have: f32, now: f32, at_rest: bool) -> RasterScale {
 /// its exact scale, so a caller comparing scales exactly does not re-make
 /// it for an end recomputed with float noise.
 pub(crate) fn raster_density(have: Option<f32>, now: f32, factor: f32, at_rest: bool) -> (f32, bool) {
-  let end = (factor != 1.0 && factor > 0.0 && factor.is_finite()).then(|| now * factor);
+  let end = (factor != 1.0 && factor > 0.0 && factor.is_finite()).then_some(now * factor);
   let ahead = end.filter(|&end| end > now);
   let below = end.filter(|&end| end < now && now / end <= LAYER_SCALE_MOTION_BOUND);
   if let Some(end) = below {
@@ -1126,7 +1126,7 @@ impl Text {
           continue;
         }
         // Above the mask cap: the cap's cells, stretched by `k`.
-        let capped = (ppem > MAX_MASK_PPEM).then(|| ppem / MAX_MASK_PPEM);
+        let capped = (ppem > MAX_MASK_PPEM).then_some(ppem / MAX_MASK_PPEM);
         let Some(word) = words.get_or_shape(&fonts, &run.text, style, Fallback::Registered) else { continue };
         let primary = fonts.resolve(&style.font_family, &FaceQuery::of(style));
         let weight = weight_value(style.font_weight);
