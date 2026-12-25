@@ -337,9 +337,12 @@ rxing = { version = "=0.9.4", default-features = false, features = ["decoders", 
 # condition as the `wasm_native` cfg, and the two must agree. Lean feature
 # set: no component model, async, GC, backtrace symbolication or parallel
 # compilation; `wat` so text sources parse on this lane too. Measured at
-# +7.8 MB of runtime.
+# +7.8 MB of runtime. The LTS line: wasmtime supports every 12th major (48,
+# 60, ...) for 24 months and the others for 2, so a non-LTS pin is out of
+# support within the three months the release toolchain rules allow. Move to
+# the next LTS when it is out, not to each major.
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_os = "ios")))'.dependencies]
-wasmtime = { version = "=49.0.3", default-features = false, features = ["runtime", "std", "cranelift", "wat"], optional = true }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std", "cranelift", "wat"], optional = true }
 
 [build-dependencies]
 # Compiles the vendored opusfile and Basis Universal sources, supplies
