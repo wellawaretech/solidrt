@@ -11,7 +11,7 @@ edition = "2021"
 default = ["video", "video-encode", "ktx2", "wasm-native", "http", "p2p", "p2p-relay", "intl"]
 # The player: the dev client, which carries every optional module whatever
 # the runtime crate lists, so one player runs any app.
-go = ["video", "video-encode", "ktx2", "wasm-native", "http", "p2p", "p2p-relay", "intl", "dep:tokio-websockets", "dep:futures-util", "dep:http", "dep:reqwest", "dep:base64", "dep:sha2", "dep:resvg"]
+go = ["video", "video-encode", "ktx2", "wasm-native", "http", "p2p", "p2p-relay", "intl", "dep:tokio-websockets", "dep:futures-util", "dep:http", "dep:url", "dep:base64", "dep:sha2", "dep:resvg"]
 # Test mode (test_host.rs): the `--test` runner, `sol:test`, and flux's
 # test host and `flux:test` underneath. The Makefile turns it on for the dev
 # client only, so the production runtime carries none of it.
@@ -83,9 +83,9 @@ sha2 = { version = "=0.11.3", optional = true }
 # usvg underneath as forge's geometry-only dep (forge::svg), so no second SVG
 # parser.
 resvg = { version = "=0.51.0", default-features = false, optional = true }
-# The dev-server asset fetch (src/go/connection.rs), on a forge::tls config
-# through forge::fetch::reqwest_builder, as forge's clients are.
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"], optional = true }
+# The dev-server asset URLs (src/go/connection.rs), fetched through
+# forge::fetch; the version forge pins.
+url = { version = "=2.5.9", optional = true }
 
 # Process stats for the debug overlay: RSS via sysinfo, CPU% via cpu_time.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }

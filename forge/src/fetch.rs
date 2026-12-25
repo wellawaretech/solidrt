@@ -92,14 +92,17 @@ impl Client {
   /// certificate. It follows no redirect itself: `do_fetch` does, under the
   /// request's `RedirectMode`.
   pub fn new(user_agent: &str) -> Result<Client, String> {
-    let config = crate::tls::client_config(&crate::tls::ClientOptions::default())?;
-    Client::with_tls(user_agent, &config)
+    Client::build(default_reqwest_builder()?, user_agent)
   }
 
   /// A client on a TLS config of `forge::tls` (extra roots, a client
   /// certificate, a pin).
   pub fn with_tls(user_agent: &str, config: &crate::tls::ClientConfig) -> Result<Client, String> {
-    reqwest_builder(config)
+    Client::build(reqwest_builder(config), user_agent)
+  }
+
+  fn build(builder: reqwest::ClientBuilder, user_agent: &str) -> Result<Client, String> {
+    builder
       .user_agent(user_agent)
       .redirect(reqwest::redirect::Policy::none())
       .build()
@@ -109,15 +112,23 @@ impl Client {
 }
 
 /// A reqwest client builder on a TLS config of `forge::tls`, where every
-/// reqwest client starts. reqwest builds no TLS config of its own here: it
+/// reqwest client starts: `Client` here and the HTTP sources'
+/// (`source::HttpSource`). Nothing outside forge builds one; lattice and
+/// flux fetch through `Client`. reqwest builds no TLS config of its own: it
 /// is built without a crypto provider (its `rustls-no-provider` feature),
-/// and one it built would panic for the lack of one. reqwest sends a
-/// preconfigured config as it is, so the ALPN list is set here: HTTP/2
-/// first, then HTTP/1.1.
-pub fn reqwest_builder(config: &crate::tls::ClientConfig) -> reqwest::ClientBuilder {
+/// and a client that built its own would panic for the lack of one. reqwest
+/// sends a preconfigured config as it is, so the ALPN list is set here:
+/// HTTP/2 first, then HTTP/1.1.
+pub(crate) fn reqwest_builder(config: &crate::tls::ClientConfig) -> reqwest::ClientBuilder {
   let mut config = config.clone();
   config.alpn_protocols = FETCH_ALPN.iter().map(|p| p.to_vec()).collect();
-  reqwest::Client::builder().use_preconfigured_tls(config)
+  reqwest::Client::builder().tls_backend_preconfigured(config)
+}
+
+/// `reqwest_builder` on `forge::tls`'s default config.
+pub(crate) fn default_reqwest_builder() -> Result<reqwest::ClientBuilder, String> {
+  let config = crate::tls::client_config(&crate::tls::ClientOptions::default())?;
+  Ok(reqwest_builder(&config))
 }
 
 /// The protocols a reqwest client offers by ALPN.

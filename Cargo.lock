@@ -3006,7 +3006,6 @@ dependencies = [
  "log",
  "mdns-sd",
  "ore",
- "reqwest",
  "resvg",
  "rquickjs",
  "serde",
@@ -3016,6 +3015,7 @@ dependencies = [
  "taffy",
  "tokio",
  "tokio-websockets",
+ "url",
 ]
 
 [[package]]

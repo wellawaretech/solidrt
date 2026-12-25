@@ -54,6 +54,6 @@
     "@solidrt/cli": "0.0.0",
     "@solidrt/flux-types": "0.0.0",
     "@solidrt/test": "0.0.0",
-    "typescript": "^7"
+    "typescript": "^7.1.2"
   }
 }

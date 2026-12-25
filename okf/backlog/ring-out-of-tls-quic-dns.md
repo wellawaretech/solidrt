@@ -49,12 +49,12 @@ builds per target, and the size of both
   feature rcgen turns on.
 - reqwest needs no step of its own: since 2026-12-25 it is 0.13.5 on
   `rustls-no-provider`, and every client takes a forge::tls config
-  (`forge::fetch::reqwest_builder`), so it moves with
+  (`forge::fetch`'s crate-private `reqwest_builder`), so it moves with
   `forge::tls::provider()`.
 - iroh's tree: quinn-proto and noq-proto (their aws-lc-rs rustls
   features), hickory-proto (the dnssec feature iroh enables),
   tokio-rustls-acme (iroh-relay's server). Check which of these iroh
-  1.6 lets forge's manifest choose, and which need an iroh release.
+  1.7 lets forge's manifest choose, and which need an iroh release.
 - tokio-websockets in lattice's `go` feature: its SHA-1 and random
   backends.
 - rustls's aws-lc-rs feature turns on aws-lc-rs's `prebuilt-nasm`;

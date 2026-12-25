@@ -1,4 +1,6 @@
-use crate::svg::{parse, SvgDrawStyle, SvgFillRule, SvgPaint, SvgSpread, SvgStrokeCap};
+use super::TempDir;
+use crate::svg::{parse, sandbox_resolvers, SvgDrawStyle, SvgFillRule, SvgPaint, SvgSpread, SvgStrokeCap};
+use std::sync::Arc;
 
 #[test]
 fn solid_fill_and_size() {
@@ -102,4 +104,26 @@ fn linear_gradient_comes_out_absolute() {
 #[test]
 fn invalid_document_errors() {
   assert!(parse("not svg at all", None).is_err());
+}
+
+// The first bytes of every PNG file: enough for usvg's own resolvers to
+// take the data, or a file holding it, as a PNG.
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+// The sandbox's resolvers load nothing a document points at: an embedded
+// raster, an embedded SVG, or a file that exists. usvg's own resolvers
+// answer all three.
+#[test]
+fn the_sandbox_resolves_no_image() {
+  let resolvers = sandbox_resolvers();
+  let opts = usvg::Options::default();
+  let png = Arc::new(PNG_SIGNATURE.to_vec());
+  assert!((resolvers.image_href.resolve_data)("image/png", png, &opts, &resolvers).is_none(), "an embedded PNG");
+  let svg = Arc::new(br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#.to_vec());
+  assert!((resolvers.image_href.resolve_data)("image/svg+xml", svg, &opts, &resolvers).is_none(), "an embedded SVG");
+  let dir = TempDir::new("svg-sandbox");
+  let file = dir.join("image.png");
+  std::fs::write(&file, PNG_SIGNATURE).expect("write the image file");
+  let href = file.to_str().expect("a UTF-8 temp path");
+  assert!((resolvers.image_href.resolve_string)(href, &opts, &resolvers).is_none(), "a file");
 }

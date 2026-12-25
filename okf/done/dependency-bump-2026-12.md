@@ -68,9 +68,15 @@ ranged packages, Rust 1.101.0 and Bun 1.5.0 (both "latest only"), Node
 commit each, on a lane branch:
 
 - The patch and minor bumps together (the list above plus the new ones).
+  iroh 1.7 builds noq-proto's hybrid key exchange (X25519MLKEM768) into
+  every p2p build, which brings RustCrypto's ml-kem stack (ml-kem, kem,
+  module-lattice, sha3, shake, keccak, sponge-cursor, cpubits) and the
+  aes-gcm 0.11, cipher 0.5 and polyval 0.7 line: the p2p handshake now
+  offers a post-quantum key exchange.
 - The toolchain: Rust 1.101.0, Bun 1.5.0, Node 26.15.1, Temurin
   21.0.13.1+2 (setup-java takes it as `21.0.13+1.2`), rust-cache one commit
-  further (#410). Rust 1.101 adds a `bool::then` clippy warning at four
+  further (#410), and the `rustc` line of the five release toolchain
+  records (`.github/toolchains/`), which the release check compares. Rust 1.101 adds a `bool::then` clippy warning at four
   sites, fixed with `then_some` (pure float arithmetic, so eager
   evaluation changes nothing); it drops twelve `is_multiple_of` ones.
 - wasmtime 49.0.3 to **48.0.12**, not 52. wasmtime supports every 12th
@@ -79,10 +85,13 @@ commit each, on a lane branch:
   it lands. The reason is in forge's manifest.
 - rusqlite 0.44 (SQLite 3.55.0): `ToSql` writes through an `Assign`; text
   and blobs are bound transient, as rusqlite's own impls do.
-- resvg and usvg 0.51: the resolvers moved out of `Options`. resvg's
-  filters now run on filtra 0.1, the resvg maintainers' own engine (first
-  published 2026-11-20), taken as a transitive crate of resvg. It is built
-  into the dev client only (resvg is `go`-only, for the window icon).
+- resvg and usvg 0.51: the resolvers moved out of `Options`, and forge's
+  sandbox (`svg::sandbox_resolvers`) now has a test that it loads no
+  embedded raster, no embedded SVG and no file. resvg's filters now run on
+  filtra 0.1, the resvg maintainers' replacement for their own filter code
+  (first published 2026-11-20): `filtra_types` comes with usvg into every
+  forge build, and filtra, filtra_core and filtra_kernels with resvg into
+  the dev client (resvg is `go`-only, for the window icon).
 - mdns-sd 0.23.1: no code change; nothing advertises `_solidrt._tcp`
   ([mdns-discovery](../backlog/mdns-discovery.md)), so the browse had
   nothing live to test against.
@@ -91,16 +100,28 @@ commit each, on a lane branch:
   built with `rustls-no-provider`: 0.12's `rustls-tls` brought its own ring
   provider, and a 0.13 client that builds its own TLS config without a
   provider panics (the fetch tests showed it). Every reqwest client now
-  starts from `forge::fetch::reqwest_builder` on a `forge::tls` config
-  (the same webpki roots, the same ALPN list); `HttpSource` keeps its
-  redirect following, `fetch::Client` its `Policy::none()`.
+  starts from forge::fetch's crate-private `reqwest_builder` on a
+  `forge::tls` config (the same webpki roots, the same ALPN list), on
+  reqwest's `tls_backend_preconfigured`; `HttpSource` keeps its redirect
+  following, `fetch::Client` its `Policy::none()`. lattice's dev-server
+  asset fetch moved onto `forge::fetch::Client` and `send` (with a named
+  timeout), so lattice no longer depends on reqwest and no reqwest type
+  leaves forge. `rustls-no-provider` brings rustls-platform-verifier
+  (and on Android its JNI half) into http builds, unused at runtime.
 - glow 0.18.0: no code change.
 - windows-sys and windows-registry 0.101 in ore (ipconfig 0.3.5 took
   windows-registry 0.101 too). A source comparison of the 95 windows-sys
   items ore uses found one real change, `DynamicDaylightTimeDisabled` from
-  `bool` to `u8`, a field ore does not read.
+  `bool` to `u8`, a field ore does not read. `WriteFile` is gated on
+  `Win32_System_IO` in 0.101, a feature only notify enabled; ore now names
+  it, so ore builds on its own on Windows.
 - sdl3 0.24.0, still SDL 3.4.22; its breaking fix (sdl3-rs#558) is in
-  functions ore does not call.
+  functions ore does not call. It maps SDL's window display-change event
+  (sdl3-rs#535), which arrived as `Unknown` before, so ore's
+  `display_facts_may_change` now sees a window move to another display and
+  the display facts are read again, as that arm meant; a test builds the
+  event from SDL's raw one. None of the events ore recovers from `Unknown`
+  by raw id changed.
 - JS: solid-js, @solidjs/signals and @solidjs/universal 2.0.6,
   @solidjs/babel-plugin 2.0.5, typescript 7.1.2, @types/bun 1.5.0 and the
   CLI's ranged packages. @clack/prompts 1.9 returns `typeof CANCEL_SYMBOL`
@@ -126,7 +147,9 @@ with and without `go`), the four windowed GL tests of alloy on a
 desktop display, `bun run sol check` and `bun run sol test` on Bun 1.5.0 (2313 tests, on a
 CI-profile client; on a debug client pixel-snap-motion fails intermittently,
 as it does with the old JS packages too: a race the flake fix looks at).
-Not verified here: the Windows build and tests of the windows-sys,
-windows-registry and reqwest changes (they need the Windows PC), the
-Android and iOS builds, and `make test`, which the maintainer runs.
+Not verified here: the Windows build and tests (ore, forge, flux and the
+scaffold), which run in CI after the push instead of on the Windows PC (the
+maintainer's choice, 2026-12-25). The glow look on the glass was not taken;
+the windowed GL tests read the drawn pixels back. Not
+built at all: Android and iOS. `make test` is the maintainer's to run.
 

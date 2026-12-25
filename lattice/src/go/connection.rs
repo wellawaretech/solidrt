@@ -353,6 +353,12 @@ async fn run_ticket(
     .await
 }
 
+/// The User-Agent of the asset fetches from the dev server.
+const ASSET_USER_AGENT: &str = "lattice-go-assets";
+/// How long one asset fetch from the dev server may take, its body
+/// included, before the push fails.
+const ASSET_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Install a pushed version, first fetching the assets the store does not
 /// already hold from the dev server's /assets/ route (the same origin the
 /// WebSocket rides on). Runs inline in the connection task: a push is not
@@ -366,20 +372,26 @@ async fn install_push(
   let (_, missing) = super::store::missing_assets(manifest)?;
   let mut fetched = std::collections::HashMap::new();
   if !missing.is_empty() {
-    let tls = forge::tls::client_config(&forge::tls::ClientOptions::default())?;
-    let client = forge::fetch::reqwest_builder(&tls)
-      .timeout(std::time::Duration::from_secs(30))
-      .build()
-      .map_err(|e| format!("http client: {e}"))?;
-    let base = reqwest::Url::parse(&format!("http://{addr}/")).map_err(|e| format!("server address: {e}"))?;
+    let client = forge::fetch::Client::new(ASSET_USER_AGENT).map_err(|e| format!("http client: {e}"))?;
+    let base = url::Url::parse(&format!("http://{addr}/")).map_err(|e| format!("server address: {e}"))?;
     for asset in &missing {
       let url = base.join(&asset.path).map_err(|e| format!("asset path {}: {e}", asset.path))?;
-      let resp = client.get(url).send().await.map_err(|e| format!("fetch {}: {e}", asset.path))?;
-      if !resp.status().is_success() {
-        return Err(format!("fetch {}: HTTP {}", asset.path, resp.status()));
-      }
-      let bytes = resp.bytes().await.map_err(|e| format!("fetch {}: {e}", asset.path))?;
-      fetched.insert(asset.path.clone(), bytes.to_vec());
+      let fetch = async {
+        let data =
+          forge::fetch::send(&client, "GET", url.as_str(), Vec::new(), None).await.map_err(|e| e.to_string())?;
+        if !(200..300).contains(&data.status) {
+          return Err(format!("HTTP {}", data.status));
+        }
+        forge::stream::read_to_end(data.body, None).await.map_err(|e| match e {
+          forge::stream::ReadToEndError::Failed(e) => e.to_string(),
+          forge::stream::ReadToEndError::TooLarge(max) => format!("larger than {max} bytes"),
+        })
+      };
+      let bytes = tokio::time::timeout(ASSET_FETCH_TIMEOUT, fetch)
+        .await
+        .map_err(|_| format!("fetch {}: no answer in {} s", asset.path, ASSET_FETCH_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("fetch {}: {e}", asset.path))?;
+      fetched.insert(asset.path.clone(), bytes);
     }
     log::info!("[sgo] Fetched {} asset(s) from the dev server", fetched.len());
   }

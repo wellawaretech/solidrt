@@ -402,7 +402,7 @@ fn do_query(
 }
 
 fn query_with(stmt: &mut rusqlite::Statement, params: &[SqlValue], first_only: bool) -> rusqlite::Result<Rows> {
-  let col_names: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
+  let col_names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
   let n = col_names.len();
   let mut out = Vec::new();
   let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
