@@ -1060,6 +1060,31 @@ fn warming_a_style_lands_its_ascii_at_every_phase_before_any_text_drew() {
   assert_eq!(atlas.ensure(&fonts, style, 0, &ids, true), 0);
 }
 
+// Two atlases that warm the same style lay its cells out alike: the
+// packer places cells in the order they land, so a warm-up in an order of
+// its own per atlas (a hash set's) would give each its own layout, and
+// with it its own growths and moves.
+#[test]
+fn a_warm_up_lays_its_cells_out_alike_every_time() {
+  let fonts = fonts(&[noto()]);
+  let style = style_key(SIZE);
+  let layout = || {
+    let mut atlas = TextAtlas::new(Arc::new(AtomicBool::new(false)));
+    atlas.warm(&fonts, style);
+    land_all(&mut atlas);
+    let mut placements = Vec::new();
+    for ch in ' '..='~' {
+      let glyph = fonts.face(0).expect("face").glyph_id(ch).expect("covered");
+      for phase in 0..PHASES {
+        let placement = atlas.placement(style, phase, glyph).expect("landed");
+        placements.push((ch, phase, placement.x, placement.y));
+      }
+    }
+    placements
+  };
+  assert_eq!(layout(), layout());
+}
+
 #[test]
 fn a_warm_request_asks_for_the_frame_that_submits_it() {
   let latch = Arc::new(AtomicBool::new(false));

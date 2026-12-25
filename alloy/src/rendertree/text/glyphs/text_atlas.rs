@@ -489,16 +489,18 @@ impl TextAtlas {
 
   /// Make `style`'s printable ASCII at every phase on the worker, ahead of
   /// its use, in jobs of `WARM_CHUNK` glyphs. A style already warmed is a
-  /// no-op.
+  /// no-op. The glyphs go in id order: the packer places cells in the
+  /// order they land, so a hash set's order, its own per instance, would
+  /// give each warm-up a layout of its own. In id order a warm-up that
+  /// lands whole lays its cells out the same every time; one that lands
+  /// over several frames still depends on how fast the worker made them.
   pub fn warm(&mut self, fonts: &FontSet, style: StyleKey) {
     let Some(face) = fonts.face(style.face) else { return };
     self.warmed.insert(style);
-    let glyphs: Vec<u16> = (WARM_FIRST..=WARM_LAST)
-      .filter_map(char::from_u32)
-      .filter_map(|ch| face.glyph_id(ch))
-      .collect::<HashSet<u16>>()
-      .into_iter()
-      .collect();
+    let mut glyphs: Vec<u16> =
+      (WARM_FIRST..=WARM_LAST).filter_map(char::from_u32).filter_map(|ch| face.glyph_id(ch)).collect();
+    glyphs.sort_unstable();
+    glyphs.dedup();
     self.warm_glyphs(face, style, glyphs);
   }
 

@@ -1079,7 +1079,7 @@ fn an_atlas_move_during_an_append_remakes_every_block() {
   stage.rest();
   let before = stage.blocks(LONG);
   let generation = stage.platform.text_atlas_generation();
-  // Glyphs the atlas has not seen: Latin Extended-A, Greek and Cyrillic.
+  // Glyphs the atlas has not seen (`UNSEEN_GLYPHS`).
   let unseen: String =
     UNSEEN_GLYPHS.iter().flat_map(|r| r.clone()).filter_map(char::from_u32).flat_map(|c| [c, ' ']).collect();
   let content = format!("{} {unseen}", long_content());
@@ -1162,5 +1162,8 @@ const RECORD_SEEDS: u64 = 12;
 const RECORD_STEPS: usize = 6;
 // A unit far wider than the long text's line.
 const WIDE_UNIT_CHARS: usize = 120;
-// Code points of glyphs no other test text draws.
-const UNSEEN_GLYPHS: [std::ops::Range<u32>; 3] = [0x100..0x17F, 0x391..0x3C9, 0x410..0x44F];
+// Code points of glyphs no other test text draws, all in Noto Sans: Latin
+// Extended-A and -B, Greek, Cyrillic and Latin Extended Additional. More
+// cells than an atlas at rest has room for at its first growth or its
+// second, so the append moves it whatever the warm-up left free.
+const UNSEEN_GLYPHS: [std::ops::Range<u32>; 4] = [0x100..0x250, 0x391..0x3C9, 0x410..0x500, 0x1E00..0x1F00];
