@@ -1,10 +1,13 @@
 //! Engine-free SSH client.
 //!
-//! The scripting-engine-independent half of `flux:ssh`: keys, algorithm
-//! lists and quoting, over the russh crate. It names no scripting-engine
-//! types, and no russh type is in its public interface, so the library
-//! under it can change.
+//! The scripting-engine-independent half of `flux:ssh`: sessions, keys,
+//! algorithm lists and quoting, over the russh crate. It names no
+//! scripting-engine types, and no russh type is in its public interface, so
+//! the library under it can change.
 //!
+//! - `client`: connecting, logging in and closing, on the forge I/O runtime.
+//! - `transport`: the stream under russh. A session always ends, whatever
+//!   russh waits for, because forge takes the stream away.
 //! - `keys`: making a key, reading one in every format users have, and the
 //!   identity of a server (`HostKey`, `HostKeyPin`). A key is input from
 //!   outside: forge reads the envelope first, and refuses one whose
@@ -14,19 +17,24 @@
 //! - `error`: `SshError`, what an app can act on. No message holds a
 //!   password, a passphrase or key text.
 //! - `quote`: words quoted for a POSIX shell.
+//! - `test_server`: an SSH server in this process, for tests only.
 
-// What only a session uses is dead code in a build of the keys alone.
-#[allow(dead_code)]
 pub(crate) mod algorithms;
-#[allow(dead_code)]
+pub(crate) mod client;
 pub(crate) mod error;
-#[allow(dead_code)]
 pub(crate) mod keys;
 pub(crate) mod quote;
+#[cfg(any(test, feature = "ssh-test-server"))]
+pub mod test_server;
+pub(crate) mod transport;
 
 use crate::stream::BODY_READ_MAX_BYTES;
 
-pub use algorithms::{default_algorithms, supported_algorithms, AlgorithmChoice, AlgorithmLists};
+pub use algorithms::{default_algorithms, supported_algorithms, AlgorithmChoice, AlgorithmLists, NegotiatedAlgorithms};
+pub use client::{
+  connect, Answer, Auth, AuthMethod, Challenge, ConnectOptions, Connecting, HostKeyCheck, KeepAlive, Prompt, Session,
+  SessionInfo, Step,
+};
 pub use error::{KeyProblem, SshError, SshErrorCode};
 pub use keys::{generate_key, parse_private_key, GeneratedKey, HostKey, HostKeyPin, KeyInfo, KeyType};
 pub use quote::quote_posix;

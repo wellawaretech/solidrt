@@ -81,6 +81,10 @@ p2p-relay = ["tls", "dep:iroh-relay", "dep:iroh-base", "dep:netwatch"]
 # reading; the pkcs8 feature reads the envelope of an encrypted key before
 # russh decrypts it. Not a cargo default. See okf/plans/flux-ssh.md.
 ssh = ["dep:russh", "pkcs8/encryption"]
+# forge::ssh::test_server: the SSH server in this process that the tests run
+# against, forge's own and those of a crate that marshals forge::ssh. Acts
+# only with `ssh`, and never in a shipped binary.
+ssh-test-server = []
 # forge::ktx2: compressed textures - KTX2 files of Basis Universal texel data
 # transcoded to the device's block format (ETC2, BC7), and the encoder that
 # bakes them. The vendored Basis Universal (forge/vendor/basis_universal, a
@@ -379,3 +383,5 @@ cmake = "=0.1.58"
 [dev-dependencies]
 # The HTTP/2 server of the fetch tests: an HTTP/2 host takes no per-host slot.
 hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
+# A clock that the tests of a timer move themselves (forge::ssh).
+tokio = { workspace = true, features = ["test-util"] }

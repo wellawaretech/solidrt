@@ -5,6 +5,9 @@ use russh::AlgorithmKind;
 use super::keys::HostKey;
 use super::SSH_MESSAGE_MAX_CHARS;
 
+/// What a server puts in its key exchange list to say it knows an extension.
+const KEX_SERVER_MARKERS: [&str; 2] = ["ext-info-s", "kex-strict-s-v00@openssh.com"];
+
 /// The kind of an `SshError`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshErrorCode {
@@ -73,7 +76,7 @@ pub struct SshError {
   pub code: SshErrorCode,
   pub message: String,
   /// With `Auth`: the methods the server still accepts, empty when it ended
-  /// the login. `None` when no login was tried.
+  /// the login. `None` when it ended without a refusal of the server.
   pub auth_methods: Option<Vec<String>>,
   /// With `HostKey`: the key the server presented. `None` when it presented
   /// none it could prove, or none of a pinned type.
@@ -133,9 +136,12 @@ impl SshError {
           AlgorithmKind::Mac => "MAC",
           AlgorithmKind::Compression => "compression",
         };
+        // The markers of a server's key exchange list are no algorithms.
+        let theirs: Vec<String> =
+          theirs.iter().filter(|name| !KEX_SERVER_MARKERS.contains(&name.as_str())).cloned().collect();
         let offered = clip(&theirs.join(", "));
         return SshError {
-          server_algorithms: Some(theirs.clone()),
+          server_algorithms: Some(theirs),
           ..SshError::new(
             SshErrorCode::Algorithms,
             format!("{phase}: no {class} algorithm in common, the server offers: {offered}"),

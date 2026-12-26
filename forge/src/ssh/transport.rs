@@ -1,0 +1,311 @@
+//! The stream under russh, with a switch that ends it.
+//!
+//! russh's loop can wait for a peer that never answers, for the app's own
+//! function and for a slow channel, and a loop that waits does not see that
+//! it should end. So ending a session never asks russh: the `Switch` takes
+//! the stream away, every read and write of russh's then fails, and the
+//! peer sees the socket close.
+//!
+//! The transport also does what russh leaves out during a write: it reads
+//! ahead, so two sides that write at once do not wait for each other, and it
+//! ends a session whose write makes no progress.
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::watch;
+use tokio::time::Sleep;
+
+use super::error::{SshError, SshErrorCode};
+use super::SSH_AHEAD_BASE_BYTES;
+
+/// How much one read ahead asks the stream for; on the stack.
+const AHEAD_CHUNK_BYTES: usize = 16 * 1024;
+
+/// What a session runs over: a socket, a TLS stream, a channel of another
+/// session.
+pub(crate) trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
+
+/// Why a session ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+  /// This side closed it.
+  Closed,
+  /// The time for connecting and logging in passed.
+  Timeout,
+  /// A write made no progress for as long as the keepalive allows.
+  Stalled,
+  /// The server did not answer the keepalive.
+  KeepAlive,
+  Failed(SshError),
+  /// russh's loop ended and gave no reason.
+  Gone,
+}
+
+impl End {
+  /// What a caller that waits for the session gets. `phase` as in
+  /// `SshError::from_russh`.
+  pub(crate) fn into_error(self, phase: &str) -> SshError {
+    let (code, text) = match self {
+      End::Closed => (SshErrorCode::Disconnected, "the session was closed"),
+      End::Timeout => (SshErrorCode::Timeout, "no answer in the given time"),
+      End::Stalled => (SshErrorCode::Disconnected, "the server takes no more data"),
+      End::KeepAlive => (SshErrorCode::Disconnected, "the server does not answer"),
+      End::Gone => (SshErrorCode::Disconnected, "the connection was closed"),
+      End::Failed(error) => return error,
+    };
+    SshError::new(code, format!("{phase}: {text}"))
+  }
+}
+
+/// The stream, and who waits for it.
+#[derive(Default)]
+struct Line {
+  stream: Option<Box<dyn Duplex>>,
+  read: Option<Waker>,
+  write: Option<Waker>,
+}
+
+#[derive(Default)]
+struct Status {
+  end: Option<End>,
+  /// The stream was taken away; none is connected after that.
+  cut: bool,
+}
+
+struct SwitchInner {
+  line: Mutex<Line>,
+  status: watch::Sender<Status>,
+  credit: AtomicUsize,
+}
+
+/// Ends a session from any thread, in every phase: also before there is a
+/// stream.
+#[derive(Clone)]
+pub(crate) struct Switch(Arc<SwitchInner>);
+
+impl Switch {
+  pub(crate) fn new() -> Switch {
+    Switch(Arc::new(SwitchInner {
+      line: Mutex::default(),
+      status: watch::Sender::default(),
+      credit: AtomicUsize::new(0),
+    }))
+  }
+
+  fn line(&self) -> MutexGuard<'_, Line> {
+    self.0.line.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// Puts `stream` under the switch. On a switch that is cut already the
+  /// stream is dropped, and the transport's reads and writes fail.
+  /// `stall`: how long a write may go without progress.
+  pub(crate) fn connect(&self, stream: Box<dyn Duplex>, stall: Option<Duration>) -> Transport {
+    let mut line = self.line();
+    if !self.0.status.borrow().cut {
+      line.stream = Some(stream);
+    }
+    drop(line);
+    Transport { switch: self.clone(), ahead: VecDeque::new(), after: None, stall, armed: None }
+  }
+
+  /// Ends the session: records `end`, unless a reason is there already, and
+  /// cuts. The first reason wins.
+  pub(crate) fn trip(&self, end: End) {
+    self.record(end);
+    self.cut();
+  }
+
+  /// Records `end` and leaves the stream for a goodbye. Returns whether it
+  /// is the first reason.
+  pub(crate) fn record(&self, end: End) -> bool {
+    self.0.status.send_if_modified(|status| {
+      let first = status.end.is_none();
+      if first {
+        status.end = Some(end);
+      }
+      first
+    })
+  }
+
+  /// Takes the stream away: it closes, and what waits for it fails.
+  pub(crate) fn cut(&self) {
+    let taken = {
+      let mut line = self.line();
+      // Under the lock, so `connect` puts no stream here afterwards.
+      self.0.status.send_if_modified(|status| !std::mem::replace(&mut status.cut, true));
+      std::mem::take(&mut *line)
+    };
+    // Outside the lock: a stream's drop and a waker run code of others.
+    drop(taken.stream);
+    for waker in [taken.read, taken.write].into_iter().flatten() {
+      waker.wake();
+    }
+  }
+
+  /// Resolves with the reason once the session ended. Every wait of
+  /// `forge::ssh` for the server selects on it: russh does not wake each of
+  /// them.
+  pub(crate) fn ended(&self) -> impl Future<Output = End> + Send + 'static {
+    let mut status = self.0.status.subscribe();
+    async move {
+      match status.wait_for(|status| status.end.is_some()).await {
+        Ok(status) => status.end.clone().unwrap_or(End::Gone),
+        Err(_) => End::Gone,
+      }
+    }
+  }
+
+  /// How far a waiting write reads ahead beside `SSH_AHEAD_BASE_BYTES`: a
+  /// window for each open channel. A peer cannot have more under way than
+  /// it was given, so a write always goes on in the end.
+  // A session without channels gives no credit.
+  #[cfg_attr(not(test), allow(dead_code))]
+  pub(crate) fn credit(&self) -> &AtomicUsize {
+    &self.0.credit
+  }
+
+  /// Resolves once the stream is gone.
+  pub(crate) async fn gone(&self) {
+    // Fails only without a sender, which `self` holds.
+    let _ = self.0.status.subscribe().wait_for(|status| status.cut).await;
+  }
+}
+
+/// The stream as russh sees it.
+pub(crate) struct Transport {
+  switch: Switch,
+  /// What was read while a write waited.
+  ahead: VecDeque<u8>,
+  /// What came after `ahead`: the end of the stream, or an error.
+  after: Option<io::Result<()>>,
+  stall: Option<Duration>,
+  /// Runs while a write waits.
+  armed: Option<Pin<Box<Sleep>>>,
+}
+
+fn cut_error() -> io::Error {
+  io::Error::new(io::ErrorKind::BrokenPipe, "The session ended")
+}
+
+impl Transport {
+  /// One write or flush: polls `io`, and reads ahead while it waits.
+  fn poll_out<T>(
+    &mut self,
+    cx: &mut Context<'_>,
+    io: impl FnOnce(Pin<&mut (dyn Duplex + 'static)>, &mut Context<'_>) -> Poll<io::Result<T>>,
+  ) -> Poll<io::Result<T>> {
+    let switch = self.switch.clone();
+    let mut guard = switch.line();
+    let line = &mut *guard;
+    let Some(stream) = line.stream.as_deref_mut() else { return Poll::Ready(Err(cut_error())) };
+    if let Poll::Ready(result) = io(Pin::new(&mut *stream), cx) {
+      self.armed = None;
+      return Poll::Ready(result);
+    }
+    let new = self.read_ahead(stream, cx);
+    // The stream now wakes this task for a read, so a reader in another one
+    // has to ask again.
+    let reader = line.read.take().filter(|reader| new || !reader.will_wake(cx.waker()));
+    line.write = Some(cx.waker().clone());
+    drop(guard);
+    if let Some(reader) = reader {
+      reader.wake();
+    }
+    let Some(stall) = self.stall else { return Poll::Pending };
+    let timer = self.armed.get_or_insert_with(|| Box::pin(tokio::time::sleep(stall)));
+    if timer.as_mut().poll(cx).is_pending() {
+      return Poll::Pending;
+    }
+    self.switch.trip(End::Stalled);
+    Poll::Ready(Err(cut_error()))
+  }
+
+  /// Takes what the peer sent, up to the credit. A peer that writes before
+  /// it reads would otherwise wait for this side as this side waits for it.
+  /// Returns whether there is something new for the reader.
+  fn read_ahead(&mut self, stream: &mut dyn Duplex, cx: &mut Context<'_>) -> bool {
+    let most = SSH_AHEAD_BASE_BYTES + self.switch.0.credit.load(Ordering::Relaxed);
+    let mut new = false;
+    while self.after.is_none() && self.ahead.len() < most {
+      let mut chunk = [0u8; AHEAD_CHUNK_BYTES];
+      let mut buf = ReadBuf::new(&mut chunk);
+      match Pin::new(&mut *stream).poll_read(cx, &mut buf) {
+        Poll::Pending => break,
+        Poll::Ready(Ok(())) if !buf.filled().is_empty() => self.ahead.extend(buf.filled()),
+        Poll::Ready(end) => self.after = Some(end),
+      }
+      new = true;
+    }
+    new
+  }
+}
+
+impl Drop for Transport {
+  /// However russh lets go of it, the stream closes.
+  fn drop(&mut self) {
+    self.switch.cut();
+  }
+}
+
+impl AsyncRead for Transport {
+  fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    let this = &mut *self;
+    let mut line = this.switch.line();
+    let line = &mut *line;
+    let Some(stream) = line.stream.as_deref_mut() else { return Poll::Ready(Err(cut_error())) };
+    if !this.ahead.is_empty() {
+      let (front, _) = this.ahead.as_slices();
+      let taken = front.len().min(buf.remaining());
+      buf.put_slice(&front[..taken]);
+      this.ahead.drain(..taken);
+      if this.ahead.is_empty() {
+        // Gives back what a large read-ahead held.
+        this.ahead = VecDeque::new();
+      }
+      return Poll::Ready(Ok(()));
+    }
+    match &mut this.after {
+      Some(Ok(())) => return Poll::Ready(Ok(())),
+      // The error once, the end of the stream from then on.
+      Some(error) => return Poll::Ready(std::mem::replace(error, Ok(()))),
+      None => {}
+    }
+    let read = Pin::new(stream).poll_read(cx, buf);
+    if read.is_pending() {
+      line.read = Some(cx.waker().clone());
+    }
+    read
+  }
+}
+
+impl AsyncWrite for Transport {
+  fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
+    self.poll_out(cx, |stream, cx| stream.poll_write(cx, data))
+  }
+
+  fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    self.poll_out(cx, |stream, cx| stream.poll_flush(cx))
+  }
+
+  /// One attempt, then the cut, and always `Ok`: russh gives the reason a
+  /// session ended only after a shutdown that succeeds. So no reason is
+  /// recorded here.
+  fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    let this = &mut *self;
+    if let Some(stream) = this.switch.line().stream.as_deref_mut() {
+      let _ = Pin::new(stream).poll_shutdown(cx);
+    }
+    this.switch.cut();
+    Poll::Ready(Ok(()))
+  }
+}

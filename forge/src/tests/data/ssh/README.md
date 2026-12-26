@@ -1,6 +1,6 @@
 # SSH test keys
 
-Private keys in every format `forge::ssh` reads, for `tests/ssh/keys.rs`.
+Private keys in every format `forge::ssh` reads, for `tests/ssh`.
 They are for tests only: no host or account uses one. The passphrase of each
 encrypted key is `right`; the PPK files have `123`.
 
