@@ -126,6 +126,9 @@ pub(crate) fn key_type_of(algorithm: &str) -> &str {
 #[derive(Clone, Debug)]
 pub(crate) struct Algorithms {
   lists: AlgorithmLists,
+  takes_ssh_rsa: bool,
+  /// The key types of the pins, when each pin has one: no other is offered.
+  pinned_types: Option<Vec<String>>,
 }
 
 impl Algorithms {
@@ -146,18 +149,29 @@ impl Algorithms {
       ciphers: pick("ciphers", choice.ciphers, defaults.ciphers, &supported.ciphers)?,
       macs: pick("macs", choice.macs, defaults.macs, &supported.macs)?,
     };
-    if let Some(types) = pinned_types(pins) {
-      lists.host_keys.retain(|name| types.contains(&key_type_of(name)));
+    // Before the pins narrow the list: a pin says which key the server has,
+    // and nothing about the user's own.
+    let takes_ssh_rsa = lists.host_keys.iter().any(|name| name == SSH_RSA);
+    let pinned_types = pinned_types(pins);
+    if let Some(types) = &pinned_types {
+      lists.host_keys.retain(|name| types.iter().any(|pinned| pinned == key_type_of(name)));
       if lists.host_keys.is_empty() {
         return Err(format!("algorithms.hostKeys has no algorithm for a pinned key ({})", types.join(", ")));
       }
     }
-    Ok(Algorithms { lists })
+    Ok(Algorithms { lists, takes_ssh_rsa, pinned_types })
   }
 
-  /// Whether the SHA-1 signature may be used: only when the app named it.
+  /// Whether a user key may sign with SHA-1: only when the app named
+  /// `ssh-rsa`.
   pub(crate) fn takes_ssh_rsa(&self) -> bool {
-    self.lists.host_keys.iter().any(|name| name == SSH_RSA)
+    self.takes_ssh_rsa
+  }
+
+  /// The only key types that are offered, `None` without pins that narrow
+  /// them.
+  pub(crate) fn pinned_types(&self) -> Option<&[String]> {
+    self.pinned_types.as_deref()
   }
 
   #[cfg(test)]
@@ -186,16 +200,11 @@ impl Algorithms {
 
 /// The types of `pins` when each of them has one; one pin without a type can
 /// be a key of any.
-fn pinned_types(pins: &[HostKeyPin]) -> Option<Vec<&str>> {
+fn pinned_types(pins: &[HostKeyPin]) -> Option<Vec<String>> {
   if pins.is_empty() {
     return None;
   }
-  pins.iter().map(HostKeyPin::key_type).collect()
-}
-
-/// Whether `pins` narrow the host keys that are offered.
-pub(crate) fn pins_are_typed(pins: &[HostKeyPin]) -> bool {
-  pinned_types(pins).is_some()
+  pins.iter().map(|pin| pin.key_type().map(str::to_string)).collect()
 }
 
 fn pick(

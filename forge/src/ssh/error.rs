@@ -1,12 +1,18 @@
 //! What goes wrong with an SSH session, as an app can act on it.
 
+use std::io::ErrorKind;
+
 use russh::AlgorithmKind;
 
+use super::algorithms::key_type_of;
 use super::keys::HostKey;
 use super::SSH_MESSAGE_MAX_CHARS;
 
 /// What a server puts in its key exchange list to say it knows an extension.
 const KEX_SERVER_MARKERS: [&str; 2] = ["ext-info-s", "kex-strict-s-v00@openssh.com"];
+
+/// Whichever way the other side went.
+pub(super) const CONNECTION_CLOSED: &str = "the connection was closed";
 
 /// The kind of an `SshError`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,12 +126,16 @@ impl SshError {
   }
 
   /// What `error` of russh means during `phase` ("SSH handshake with
-  /// 10.0.0.2:22"). `typed_pins`: only pinned key types were offered, so a
-  /// server without a key of those types is not the pinned one.
-  pub(crate) fn from_russh(phase: &str, typed_pins: bool, error: &russh::Error) -> SshError {
+  /// 10.0.0.2:22"). `pinned_types`: only algorithms of these key types were
+  /// offered. A server that names none of them is not the pinned one; one
+  /// that does has the key, and signs with it in a way that was not offered.
+  pub(crate) fn from_russh(phase: &str, pinned_types: Option<&[String]>, error: &russh::Error) -> SshError {
     use russh::Error as E;
     let code = match error {
-      E::NoCommonAlgo { kind: AlgorithmKind::Key, .. } if typed_pins => {
+      E::NoCommonAlgo { kind: AlgorithmKind::Key, theirs, .. }
+        if pinned_types
+          .is_some_and(|types| !theirs.iter().any(|name| types.iter().any(|pinned| pinned == key_type_of(name)))) =>
+      {
         return SshError::host_key(format!("{phase}: the server has no key of a pinned type"), None);
       }
       E::NoCommonAlgo { kind, theirs, .. } => {
@@ -169,7 +179,10 @@ impl SshError {
       _ => SshErrorCode::Protocol,
     };
     let text = match error {
-      E::Disconnect | E::HUP | E::SendError | E::RecvError => "the connection was closed".to_string(),
+      E::Disconnect | E::HUP | E::SendError | E::RecvError => CONNECTION_CLOSED.to_string(),
+      // The stream ended without a goodbye. Its own text ("early eof") is
+      // for a programmer.
+      E::IO(error) if error.kind() == ErrorKind::UnexpectedEof => CONNECTION_CLOSED.to_string(),
       other => clip(&other.to_string()),
     };
     SshError::new(code, format!("{phase}: {text}"))

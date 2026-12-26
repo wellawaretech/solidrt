@@ -368,7 +368,17 @@ pub async fn write(path: &str, bytes: &[u8], options: WriteOptions) -> Result<()
   if options.atomic {
     let (atomic, mut file) = AtomicWrite::begin(path, options.private).await.map_err(err)?;
     let bytes = bytes.to_vec();
-    blocking(move || std::io::Write::write_all(&mut file, &bytes)).await.map_err(err)?;
+    let write = move || {
+      let written = std::io::Write::write_all(&mut file, &bytes);
+      Ok((file, written))
+    };
+    let (file, written) = blocking(write).await.map_err(err)?;
+    if let Err(error) = written {
+      // While the file is still open, so no other file can have its number.
+      drop(atomic);
+      return Err(err(error));
+    }
+    drop(file);
     return atomic.commit().await.map_err(err);
   }
   if !options.private {
@@ -406,7 +416,8 @@ pub(crate) const MAX_TEMPORARY_NAMES: usize = 32;
 
 /// An atomic write in progress: the file renamed over and the temporary
 /// beside it. Dropped before `commit` (a failed copy, or a write whose
-/// future was dropped mid-copy), it removes the temporary.
+/// future was dropped mid-copy), it removes the temporary; drop it before
+/// the temporary's open file (`NewFile`).
 struct AtomicWrite {
   target: PathBuf,
   temp: NewFile,
@@ -532,7 +543,11 @@ pub(crate) async fn write_blob_within(
   if options.atomic && !is_content_uri(path) {
     check_writable(path, "write").map_err(std::io::Error::other)?;
     let (atomic, file) = AtomicWrite::begin(path, options.private).await.map_err(err)?;
-    pour(&mut tokio::fs::File::from_std(file), blob.stream(), err).await?;
+    let mut file = tokio::fs::File::from_std(file);
+    // As in `pour_private`: this one drops first.
+    let atomic = atomic;
+    pour(&mut file, blob.stream(), err).await?;
+    drop(file);
     return atomic.commit().await.map_err(err);
   }
   let source = staged(path, blob, memory_max, "write").await?;

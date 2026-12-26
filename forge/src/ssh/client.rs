@@ -11,20 +11,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, RekeyServerKey};
-use russh::keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::agent::AgentIdentity;
+use russh::keys::signature::Signer as _;
+use russh::keys::ssh_encoding::Encode;
+use russh::keys::ssh_key::private::KeypairData;
+use russh::keys::ssh_key::{self, Signature};
+use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKeyOrCertificate};
 use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodSet, Names, SshId};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use super::algorithms::{pins_are_typed, AlgorithmChoice, Algorithms, NegotiatedAlgorithms};
-use super::error::{clip, SshError, SshErrorCode};
+use super::algorithms::{AlgorithmChoice, Algorithms, NegotiatedAlgorithms};
+use super::error::{clip, KeyProblem, SshError, SshErrorCode};
+use super::hello::{host_key_bits, listen};
 use super::keys::{read_private_key, HostKey, HostKeyPin};
 use super::transport::{Duplex, End, Switch};
 use super::{
   SSH_BANNER_MAX_BYTES, SSH_CHANNEL_SLOTS, SSH_CLIENT_ID, SSH_CLOSE_GRACE_MS, SSH_CONNECT_TIMEOUT_MS,
-  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_MAX_PACKET_BYTES, SSH_WINDOW_BYTES,
+  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_MAX_PACKET_BYTES, SSH_RSA_MAX_BITS, SSH_WINDOW_BYTES,
 };
 use crate::io_runtime;
 use crate::wire::BoundedWrite;
@@ -39,12 +45,11 @@ const SERVER_CHANNELS_MAX: usize = 0;
 pub enum Auth {
   /// No proof at all, for a server that asks for none.
   None,
+  /// forge wipes its copy after the login. russh makes one of its own, and
+  /// does not wipe that.
   Password(Zeroizing<String>),
   /// A private key as text, in a format `parse_private_key` reads.
-  Key {
-    text: Zeroizing<String>,
-    passphrase: Option<Zeroizing<String>>,
-  },
+  Key { text: Zeroizing<String>, passphrase: Option<Zeroizing<String>> },
   /// The server asks and the app answers: `Step::Challenge`.
   KeyboardInteractive,
 }
@@ -118,7 +123,8 @@ pub struct ConnectOptions {
   host_key: HostKeyCheck,
   algorithms: Algorithms,
   /// For the name lookup, TCP, the handshake and the login, without the time
-  /// a `Step` waits for its answer.
+  /// a `Step` waits for its answer. It starts after the keys of `auth` are
+  /// read: an encrypted one has bounds of its own, and waits its turn.
   pub timeout: Duration,
   /// `None`: nothing bounds a dead link.
   pub keep_alive: Option<KeepAlive>,
@@ -205,7 +211,8 @@ pub enum Step {
 }
 
 /// A login under way. Dropping it ends the login and closes the socket, in
-/// every phase.
+/// every phase, and returns at once: the read of a key that is under way
+/// goes on to its own end.
 pub struct Connecting {
   switch: Switch,
   steps: mpsc::UnboundedReceiver<Step>,
@@ -214,9 +221,10 @@ pub struct Connecting {
 
 impl Connecting {
   /// The next step. After `Step::Done` there is none: it answers with an
-  /// error.
+  /// error, at once.
   pub async fn next(&mut self) -> Step {
-    let step = self.steps.recv().await;
+    // The session holds a sender, so the channel stays open.
+    let step = if self.done { None } else { self.steps.recv().await };
     self.done |= matches!(step, None | Some(Step::Done(_)));
     step.unwrap_or_else(|| Step::Done(Err(SshError::new(SshErrorCode::Protocol, "There is no SSH login to wait for"))))
   }
@@ -277,7 +285,7 @@ pub(crate) async fn deadline(timeout: Duration, asking: watch::Sender<bool>) {
 
 /// Connects to `host` (a name or an address) and logs in.
 pub fn connect(host: &str, port: u16, options: ConnectOptions) -> Connecting {
-  let peer = format!("{host}:{port}");
+  let peer = peer_name(host, port);
   let (host, name) = (host.to_string(), peer.clone());
   start(peer, options, async move {
     let unreachable =
@@ -289,6 +297,15 @@ pub fn connect(host: &str, port: u16, options: ConnectOptions) -> Connecting {
     let address = stream.peer_addr().ok();
     Ok(Opened { stream: Box::new(BoundedWrite::new(stream)), address })
   })
+}
+
+/// The server in a message. Only an IPv6 address has a colon.
+pub(crate) fn peer_name(host: &str, port: u16) -> String {
+  if host.contains(':') {
+    format!("[{host}]:{port}")
+  } else {
+    format!("{host}:{port}")
+  }
 }
 
 /// What a session runs over.
@@ -308,7 +325,11 @@ pub(crate) fn start(
   let login = Login {
     switch: switch.clone(),
     asks: Asks { steps: sender.clone(), asking: watch::Sender::new(false) },
-    shared: Arc::new(Shared { peer, facts: Mutex::default() }),
+    shared: Arc::new(Shared {
+      peer,
+      pinned_types: options.algorithms.pinned_types().map(<[String]>::to_vec),
+      facts: Mutex::default(),
+    }),
   };
   io_runtime::handle().spawn(async move {
     let result = login.run(options, open).await;
@@ -322,6 +343,8 @@ pub(crate) fn start(
 #[derive(Default)]
 struct Facts {
   phase: Phase,
+  /// What the server said in the clear, during the handshake.
+  hello: Option<Vec<u8>>,
   host_key: Option<HostKey>,
   algorithms: Option<NegotiatedAlgorithms>,
   banner: String,
@@ -337,6 +360,7 @@ enum Phase {
 
 struct Shared {
   peer: String,
+  pinned_types: Option<Vec<String>>,
   facts: Mutex<Facts>,
 }
 
@@ -353,6 +377,24 @@ impl Shared {
       Phase::Session => "SSH session with",
     };
     format!("{phase} {}", self.peer)
+  }
+
+  fn explain(&self, failure: Failure) -> SshError {
+    let error = match failure {
+      Failure::Ssh(error) => return error,
+      Failure::Russh(error) => error,
+    };
+    let phase = self.phase();
+    if matches!(error, russh::Error::WrongServerSig) {
+      let bits = self.facts().hello.as_deref().and_then(host_key_bits);
+      if let Some(bits) = bits.filter(|bits| *bits > SSH_RSA_MAX_BITS) {
+        let text = format!(
+          "{phase}: the server's RSA host key has {bits} bits, and one over {SSH_RSA_MAX_BITS} bits cannot be checked"
+        );
+        return SshError::host_key(text, None);
+      }
+    }
+    SshError::from_russh(&phase, self.pinned_types.as_deref(), &error)
   }
 }
 
@@ -425,6 +467,10 @@ impl Login {
       } => result,
     };
     if result.is_err() {
+      // russh's loop ends by itself once the handle is gone, so this decides
+      // only when it cannot see that: in a write that the server does not
+      // take, such as the answer to a key exchange that came right behind a
+      // refusal.
       self.switch.trip(End::Closed);
     }
     result
@@ -438,25 +484,36 @@ impl Login {
   ) -> Result<Session, SshError> {
     let config = config(&options)?;
     let opened = open.await?;
-    let transport = self.switch.connect(opened.stream, options.keep_alive.map(|keep_alive| keep_alive.bound()));
+    self.shared.facts().hello = Some(Vec::new());
+    let shared = self.shared.clone();
+    let stream = listen(opened.stream, move |bytes| match &mut shared.facts().hello {
+      Some(hello) => {
+        hello.extend_from_slice(bytes);
+        true
+      }
+      None => false,
+    });
+    let transport = self.switch.connect(Box::new(stream), options.keep_alive.map(|keep_alive| keep_alive.bound()));
     let client = Client {
-      typed_pins: matches!(&options.host_key, HostKeyCheck::Pins(pins) if pins_are_typed(pins)),
       host_key: options.host_key,
       switch: self.switch.clone(),
       asks: self.asks.clone(),
       shared: self.shared.clone(),
     };
-    let typed_pins = client.typed_pins;
     let mut handle = match client::connect_stream(Arc::new(config), transport, client).await {
       Ok(handle) => handle,
       Err(error) => {
         return Err(match self.switch.ended().await {
-          End::Gone => error.into_ssh(&self.shared.phase(), typed_pins),
+          End::Gone => self.shared.explain(error),
           end => end.into_error(&self.shared.phase()),
         });
       }
     };
-    self.shared.facts().phase = Phase::Login;
+    {
+      let mut facts = self.shared.facts();
+      facts.phase = Phase::Login;
+      facts.hello = None;
+    }
     let method = self.prove(&mut handle, &options.username, proofs, options.algorithms.takes_ssh_rsa()).await?;
     let info = {
       let mut facts = self.shared.facts();
@@ -500,7 +557,18 @@ impl Login {
         Proof::Password(password) => {
           (AuthMethod::Password, handle.authenticate_password(username, password.as_str()).await.map(Verdict::from))
         }
-        Proof::Key(key) => (AuthMethod::PublicKey, prove_key(handle, username, key, takes_ssh_rsa).await),
+        Proof::Key(key) => {
+          let proved = prove_key(handle, username, key, takes_ssh_rsa).await;
+          let verdict = match proved {
+            Err(SignFailure::Key) => {
+              let text = format!("{}: the private key cannot sign: its numbers do not fit", self.shared.phase());
+              return Err(SshError::key(KeyProblem::Format, text));
+            }
+            Err(SignFailure::Russh(error)) => Err(error),
+            Ok(verdict) => Ok(verdict),
+          };
+          (AuthMethod::PublicKey, verdict)
+        }
         Proof::KeyboardInteractive => {
           (AuthMethod::KeyboardInteractive, self.prove_interactively(handle, username).await?)
         }
@@ -589,7 +657,7 @@ async fn prove_key(
   username: &str,
   key: Arc<PrivateKey>,
   takes_ssh_rsa: bool,
-) -> Result<Verdict, russh::Error> {
+) -> Result<Verdict, SignFailure> {
   let mut hash = None;
   if matches!(key.algorithm(), Algorithm::Rsa { .. }) {
     hash = match handle.best_supported_rsa_hash().await? {
@@ -599,8 +667,69 @@ async fn prove_key(
       Some(hash) => hash,
     };
   }
-  let result = handle.authenticate_publickey(username, PrivateKeyWithHashAlg::new(key, hash)).await?;
+  let public = key.public_key().clone();
+  let result = handle.authenticate_publickey_with(username, public, hash, &mut PoolSigner(key)).await?;
   Ok(result.into())
+}
+
+/// Why a login with a key gave no answer.
+enum SignFailure {
+  Russh(russh::Error),
+  /// The key gave no signature. The session goes on.
+  Key,
+}
+
+impl From<russh::Error> for SignFailure {
+  fn from(error: russh::Error) -> SignFailure {
+    SignFailure::Russh(error)
+  }
+}
+
+impl From<russh::SendError> for SignFailure {
+  fn from(_: russh::SendError) -> SignFailure {
+    SignFailure::Russh(russh::Error::SendError)
+  }
+}
+
+/// Signs on the blocking pool. russh's own signature runs in its loop, and a
+/// large RSA key would hold up every connection of the I/O runtime.
+struct PoolSigner(Arc<PrivateKey>);
+
+impl russh::Signer for PoolSigner {
+  type Error = SignFailure;
+
+  /// Gives `data` back with the signature at its end, as one string.
+  async fn auth_sign(
+    &mut self,
+    _key: &AgentIdentity,
+    hash: Option<HashAlg>,
+    mut data: Vec<u8>,
+  ) -> Result<Vec<u8>, SignFailure> {
+    let key = self.0.clone();
+    let signed = io_runtime::handle().spawn_blocking(move || {
+      let signature = sign(&key, hash, &data)?;
+      signature.encode_prefixed(&mut data)?;
+      Ok::<_, ssh_key::Error>(data)
+    });
+    signed.await.map_err(|_| SignFailure::Key)?.map_err(|_| SignFailure::Key)
+  }
+}
+
+/// The fingerprint of each key that signed, and the thread it did so on.
+#[cfg(test)]
+pub(crate) static SIGNED_ON: Mutex<Vec<(String, std::thread::ThreadId)>> = Mutex::new(Vec::new());
+
+/// `hash`: for an RSA key, where `None` is SHA-1.
+fn sign(key: &PrivateKey, hash: Option<HashAlg>, data: &[u8]) -> Result<Signature, ssh_key::Error> {
+  #[cfg(test)]
+  SIGNED_ON
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .push((key.fingerprint(HashAlg::Sha256).to_string(), std::thread::current().id()));
+  Ok(match key.key_data() {
+    KeypairData::Rsa(key) => (key, hash).try_sign(data)?,
+    key => key.try_sign(data)?,
+  })
 }
 
 fn config(options: &ConnectOptions) -> Result<client::Config, SshError> {
@@ -635,19 +764,9 @@ impl From<russh::Error> for Failure {
   }
 }
 
-impl Failure {
-  fn into_ssh(self, phase: &str, typed_pins: bool) -> SshError {
-    match self {
-      Failure::Russh(error) => SshError::from_russh(phase, typed_pins, &error),
-      Failure::Ssh(error) => error,
-    }
-  }
-}
-
 /// forge's side of russh's loop. russh drops it when the loop ends.
 pub(crate) struct Client {
   host_key: HostKeyCheck,
-  typed_pins: bool,
   switch: Switch,
   asks: Asks,
   shared: Arc<Shared>,
@@ -738,7 +857,7 @@ impl client::Handler for Client {
         format!("{phase}: the server ended the session: {}", clip(&info.message)),
       )),
       DisconnectReason::Error(Failure::Russh(russh::Error::KeepaliveTimeout)) => End::KeepAlive,
-      DisconnectReason::Error(failure) => End::Failed(failure.into_ssh(&phase, self.typed_pins)),
+      DisconnectReason::Error(failure) => End::Failed(self.shared.explain(failure)),
     });
     Ok(())
   }
@@ -903,18 +1022,13 @@ pub(crate) struct SessionGuard {
 
 impl SessionGuard {
   fn close(&self) {
-    if !self.switch.record(End::Closed) {
+    if !self.switch.close() {
       return;
     }
     let (switch, handle) = (self.switch.clone(), self.handle.clone());
     io_runtime::handle().spawn(async move {
-      let goodbye = async {
-        if handle.disconnect(Disconnect::ByApplication, "", "").await.is_ok() {
-          switch.gone().await;
-        }
-      };
-      let _ = tokio::time::timeout(Duration::from_millis(SSH_CLOSE_GRACE_MS), goodbye).await;
-      switch.cut();
+      let goodbye = async { handle.disconnect(Disconnect::ByApplication, "", "").await.is_ok() };
+      switch.linger(Duration::from_millis(SSH_CLOSE_GRACE_MS), goodbye).await;
     });
   }
 }

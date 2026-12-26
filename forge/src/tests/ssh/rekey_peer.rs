@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 const VERSION: &str = "SSH-2.0-rekey-peer";
 
+const DISCONNECT: u8 = 1;
 const SERVICE_REQUEST: u8 = 5;
 const SERVICE_ACCEPT: u8 = 6;
 const KEXINIT: u8 = 20;
@@ -173,6 +174,12 @@ impl RekeyPeer {
     }
     self.open = Some(Cipher::new(&derive(b'C'), &derive(b'A')));
     true
+  }
+
+  /// Waits for the client's goodbye and the end of its side.
+  pub(super) async fn goodbye(&mut self) {
+    self.expect(DISCONNECT).await;
+    assert!(self.receive().await.is_none(), "nothing comes after the goodbye");
   }
 
   /// Whether the client answers a request.

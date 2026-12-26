@@ -26,7 +26,7 @@ fn a_russh_error_has_the_code_of_the_table() {
     (Error::PacketAuth, SshErrorCode::Protocol),
     (Error::Inconsistent, SshErrorCode::Protocol),
   ] {
-    let mapped = SshError::from_russh("SSH handshake", false, &error);
+    let mapped = SshError::from_russh("SSH handshake", None, &error);
     assert_eq!(mapped.code, code, "{error:?}");
     assert!(mapped.message.starts_with("SSH handshake: "), "{mapped}");
   }
@@ -34,17 +34,35 @@ fn a_russh_error_has_the_code_of_the_table() {
 
 #[test]
 fn no_common_algorithm_names_the_servers_list() {
-  let error = SshError::from_russh("SSH handshake", true, &no_common(AlgorithmKind::Mac));
+  let types = ["ssh-rsa".to_string()];
+  let error = SshError::from_russh("SSH handshake", Some(&types), &no_common(AlgorithmKind::Mac));
   assert_eq!(error.server_algorithms, Some(vec!["old-1".to_string(), "old-2".to_string()]));
   assert!(error.message.contains("no MAC algorithm in common") && error.message.contains("old-1, old-2"), "{error}");
 }
 
 #[test]
 fn a_server_without_a_key_of_a_pinned_type_is_not_the_pinned_one() {
-  let error = no_common(AlgorithmKind::Key);
-  let typed = SshError::from_russh("SSH handshake", true, &error);
-  assert_eq!((typed.code, typed.host_key), (SshErrorCode::HostKey, None));
-  assert_eq!(SshError::from_russh("SSH handshake", false, &error).code, SshErrorCode::Algorithms);
+  let error = Error::NoCommonAlgo {
+    kind: AlgorithmKind::Key,
+    ours: vec!["ours".into()],
+    theirs: vec!["ssh-ed25519".into(), "ssh-rsa".into()],
+  };
+  let mapped = |pinned: &str| SshError::from_russh("SSH handshake", Some(&[pinned.to_string()]), &error);
+  let other = mapped("ecdsa-sha2-nistp256");
+  assert_eq!((other.code, other.host_key), (SshErrorCode::HostKey, None));
+  // It has an RSA key, and signs with it in a way that was not offered.
+  let old = mapped("ssh-rsa");
+  assert_eq!(old.code, SshErrorCode::Algorithms);
+  assert_eq!(old.server_algorithms, Some(vec!["ssh-ed25519".to_string(), "ssh-rsa".to_string()]));
+  assert_eq!(SshError::from_russh("SSH handshake", None, &error).code, SshErrorCode::Algorithms);
+}
+
+#[test]
+fn a_stream_that_ends_reads_as_a_closed_connection() {
+  for error in [Error::IO(std::io::ErrorKind::UnexpectedEof.into()), Error::HUP, Error::SendError] {
+    let mapped = SshError::from_russh("SSH session with a:22", None, &error);
+    assert_eq!(mapped.message, "SSH session with a:22: the connection was closed");
+  }
 }
 
 #[test]

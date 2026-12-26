@@ -201,21 +201,24 @@ declare module "flux:ssh" {
 | A pin with `type` | Only that key type is offered. Without it, a server with several keys can present another one than the pinned one after an update of either side, and a correct server looks like an attack. OpenSSH orders its offer by `known_hosts` for this reason. |
 | `type` of an RSA key | `ssh-rsa`, the key format (RFC 4253, 6.6). The offer is then `rsa-sha2-512` and `rsa-sha2-256`; the SHA-1 signature, also named `ssh-rsa`, only when `algorithms.hostKeys` lists it. |
 | Several pins | The offer is the union of their types. With `algorithms.hostKeys` too it is what both hold; nothing left throws. |
-| A server without a key of a pinned type | Rejects with `host-key`, without `hostKey`. |
+| A server without a key of a pinned type | Rejects with `host-key`, without `hostKey`. A server that has a key of the type and signs with it only in a way that was not offered (SHA-1) rejects with `algorithms`: the app can list the name. |
+| An RSA host key over 8192 bits | Rejects with `host-key`, without `hostKey`, and the message says that the key cannot be checked: the `rsa` crate verifies no larger one. A pin with another `type` connects when the server has a key of that type. |
 | Rekey | The server must present the same key again, or the session closes with `host-key`. |
 | `auth` | Tried in order. After a partial success the next entry continues. `session.authMethod` is the last one. |
 | `keyboardInteractive` | One answer for each prompt; another count rejects with a `TypeError`. A request without prompts (OpenSSH with PAM sends one after the password) is answered by forge. When it has text, the function gets it first with `prompts: []`, and its answer is not used. |
-| Keys | Read: OpenSSH, PKCS#8, PKCS#1, SEC1 and PPK. Encrypted: OpenSSH, PKCS#8, PPK, and PKCS#1 with AES-128-CBC (what `ssh-keygen -m PEM` writes). Another encryption rejects with `format` and names `ssh-keygen -p`, which rewrites the key. A passphrase for a key without one is not used. Written: OpenSSH, with `publicKey` as an `authorized_keys` line. A key that does not read rejects with `key`, before the connection opens. |
-| `timeoutMs` | Covers the name lookup, TCP, the handshake and the login, without the time spent in the app's own functions. |
-| `signal` | Rejects with the signal's reason and closes the socket, in every phase. |
+| Keys | Read: OpenSSH, PKCS#8, PKCS#1, SEC1 and PPK. Encrypted: OpenSSH, PKCS#8, PPK, and PKCS#1 with AES-128-CBC (what `ssh-keygen -m PEM` writes). Another encryption rejects with `format` and names `ssh-keygen -p`, which rewrites the key. A passphrase for a key without one is not used. Written: OpenSSH, with `publicKey` as an `authorized_keys` line. A key that does not read rejects with `key`, before the connection opens. An RSA key over 8192 bits is `format`. So is a key whose passphrase costs too much to check: the bounds are at about 5 s on a desktop, far over what `ssh-keygen`, OpenSSL and PuTTY write. |
+| Several encrypted keys | The process decrypts one at a time, so their memory does not add up. The others wait. |
+| `timeoutMs` | Covers the name lookup, TCP, the handshake and the login, without the time spent in the app's own functions. It starts after the keys of `auth` are read. |
+| `signal` | Rejects with the signal's reason and closes the socket, in every phase, at once. The read of a key that is under way goes on to its own end in the background, and its result is dropped. |
 | `keepAlive` | Closes the session with `disconnected` after `maxMissed` unanswered probes. It also bounds a write: one without progress for `intervalMs * (maxMissed + 1)` ends the session. `false` turns both off, and then nothing bounds a dead link. |
 | `connectOver` | The stream is spent at once, as with `startTls`. `session.close()` closes it. A session over a `P2pStream` waits while JavaScript runs on a host with one thread (the `flux` binary, an isolate, a windowless run); over the two others it does not. |
 | `closed` | Always settles; `error` is `null` after `close()`. A connection lost during the login is `disconnected`, not `auth`. |
+| `close()` | `closed` settles at once. The socket stays for at most 250 ms more, so the server gets the goodbye also when it is still sending. `signal`, `timeoutMs` and a dead link close it at once. |
 | A dropped `Session` | Closes, as a dropped `Conn` does. A `RemoteChild` or an `SshStream` of it keeps it open. |
 | `banner` | The server's text before the login (RFC 4252, 5.4), cut at `SSH_BANNER_MAX_BYTES`. |
 | Reconnect | Never automatic. The app decides on `closed`. |
 | Prompts, files, environment | The runtime asks the user nothing. It reads no `~/.ssh`, no agent and no environment variable. |
-| Secrets | No error and no log line holds a password, a passphrase or key text. |
+| Secrets | No error and no log line holds a password, a passphrase or key text. forge wipes its own copies after use. russh makes a copy of a password and does not wipe it. |
 | Socket | `TCP_NODELAY` is on. |
 
 ### Commands
@@ -502,6 +505,7 @@ russh type in its public interface.
 | `forge/src/ssh/mod.rs` | The public interface and its docs, the constants |
 | `forge/src/ssh/transport.rs` | `Transport`, `Switch`, `End` |
 | `forge/src/ssh/client.rs` | The russh `Handler`, connect and login, `Connecting`, `Session` |
+| `forge/src/ssh/hello.rs` | What the server says in the clear, to name a host key that is too large |
 | `forge/src/ssh/channel.rs` | `ChannelState`, the pump, `Child`, `ChannelStream`, `output` |
 | `forge/src/ssh/keys.rs` | Generate, parse, fingerprints, pins |
 | `forge/src/ssh/algorithms.rs` | The lists, the russh `Preferred`, `Negotiated` |
@@ -516,19 +520,21 @@ russh type in its public interface.
 trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}   // blanket impl
 struct Transport { switch: Switch, ahead: VecDeque<u8>, credit: Arc<AtomicUsize>, stall: Option<Duration>, armed: Option<Pin<Box<Sleep>>> }
 #[derive(Clone)]
-struct Switch(Arc<SwitchInner>);        // Mutex<{ stream: Option<Box<dyn Duplex>>, read: Option<Waker>, write: Option<Waker> }>, ended: watch::Sender<Option<End>>
-enum End { Closed, Timeout, Stalled, KeepAlive, Failed(SshError) }
+struct Switch(Arc<SwitchInner>);        // Mutex<{ stream, parting: Option<Box<dyn Duplex>>, read, write: Option<Waker> }>, watch::Sender<{ end: Option<End>, lingers, cut: bool }>
+enum End { Closed, Timeout, Stalled, KeepAlive, Failed(SshError), Gone }
 ```
 
 | Call | Contract |
 |---|---|
 | `Switch::trip(end)` | Takes the stream out under the lock and drops it after the lock, wakes both wakers, and records `end` when none is recorded. The first reason wins. Callable from any thread. |
+| `Switch::close()` | Records `Closed` and leaves the stream for the goodbye. Only after this does the stream linger. |
+| `Switch::linger(grace, goodbye)` | Sends the goodbye, waits until russh lets go of the stream, ends the write side, and reads and drops what comes until the peer ends its side. After `grace` the stream closes in any case. |
 | `Switch::ended()` | A future that resolves with the recorded `End`. Every wait in `forge::ssh` selects on it: russh does not wake a write that waits for window, and a held caller does not see the end by itself. |
 | `poll_read` | Gives `ahead` first, then the stream. |
 | `poll_write`, `poll_flush` | A ready result clears `armed`. A pending one reads ahead into `ahead` and polls the stall timer. |
 | Read-ahead | Up to `SSH_AHEAD_BASE_BYTES` + `credit`; `credit` is `SSH_WINDOW_BYTES` for each open channel. A peer cannot have more data under way than its credit, so two sides that write at once always go on. An end of stream or an error while reading ahead is kept and given by the next `poll_read` after `ahead`. |
 | Stall | A write or flush without progress for `intervalMs * (maxMissed + 1)` trips `Stalled`. Without `keepAlive` there is no timer. |
-| `poll_shutdown` | One attempt on the stream, then trip, then always `Ok(())`. russh calls `Handler::disconnected` only after a shutdown that succeeds. |
+| `poll_shutdown` | One attempt on the stream, then the stream is taken away: it closes, or after `close()` it lingers. Then always `Ok(())`: russh calls `Handler::disconnected` only after a shutdown that succeeds. It records no reason. |
 
 - The stream is `BoundedWrite<TcpStream>`, a TLS stream, a `ConnIo`, or a
   channel of another session.
@@ -539,8 +545,10 @@ enum End { Closed, Timeout, Stalled, KeepAlive, Failed(SshError) }
   an ask goes out and starts again with the time that was left. It trips
   `Timeout`.
 - `Session::close()` records `Closed` at once, so `closed` settles. A task
-  then sends russh's `disconnect` and trips after `SSH_CLOSE_GRACE_MS`, or
-  when the shutdown comes first (30 us in the probe).
+  then sends russh's `disconnect` and lingers, for `SSH_CLOSE_GRACE_MS` in
+  all. A socket that closes with unread bytes is reset, on every OS, and the
+  reset overtakes the goodbye: a server that was still sending never saw it.
+  An abort, a timeout and a stall do not linger.
 - `SessionGuard` is an `Arc` that `Session`, `Child` and `ChannelStream`
   hold. Its drop does what `close()` does. An engine teardown drops the JS
   handles, so it needs no hook of its own.
@@ -583,7 +591,7 @@ app's own error.
 The login task, in order:
 
 1. Parse every key of `auth` on the blocking pool, so a bad key costs no
-   connection.
+   connection. The deadline starts after this.
 2. Look up the name and connect (`net::tcp_connect`), or take the carrier.
 3. `connect_stream`. `check_server_key` compares the pins, or sends
    `Step::HostKey` and waits for the answer. russh has checked the server's
@@ -596,7 +604,8 @@ The login task, in order:
 
 | `auth` entry | Call |
 |---|---|
-| RSA key | The hash of `best_supported_rsa_hash`. No answer from the server: SHA-512. The server takes only `ssh-rsa`: skip the key, unless `algorithms.hostKeys` lists `ssh-rsa`. |
+| A key | `authenticate_publickey_with` and a signer of forge that signs on the blocking pool. russh's own signature runs in its loop, on the shared I/O thread: 80 ms with an RSA key of 8192 bits. A key that cannot sign (numbers that do not fit) is `key` with `format`. |
+| RSA key | The hash of `best_supported_rsa_hash`. No answer from the server: SHA-512. The server takes only `ssh-rsa`: skip the key, unless `algorithms.hostKeys` lists `ssh-rsa`. That list is read before typed pins narrow it: a pin says nothing about the user's key. |
 | Keyboard-interactive | A request with prompts goes to the app. One without prompts gets an empty answer; with text the app sees it first. |
 
 ### 3. `connectOver`
@@ -691,8 +700,9 @@ the future holds the `ended` watch, not the `SessionGuard`.
 | Name lookup, TCP | `unreachable` |
 | The deadline, an open without an answer, `output()` past `timeoutMs` | `timeout` |
 | A pin that does not match, the function says no, `UnknownKey` on a rekey | `host-key`, with `hostKey` |
-| `WrongServerSig` (the server cannot prove the key), a host certificate, `NoCommonAlgo` of kind key with typed pins | `host-key`, without `hostKey` |
-| Another `NoCommonAlgo { theirs }` | `algorithms`, with `serverAlgorithms` |
+| `WrongServerSig` (the server cannot prove the key), a host certificate, `NoCommonAlgo` of kind key when no name of the server has a pinned type | `host-key`, without `hostKey` |
+| `WrongServerSig` with an RSA key over `SSH_RSA_MAX_BITS` | The same, with a message of its own. russh gives no sign of the size, so forge keeps the first bytes of the server until the handshake is done and reads the key in them |
+| Another `NoCommonAlgo { theirs }`, also of kind key when the server names a pinned type | `algorithms`, with `serverAlgorithms` |
 | A key that does not read | `key`, with `keyProblem` |
 | No `auth` entry left | `auth`, with `authMethods` |
 | `ReceivedDisconnect`, `Disconnect`, `HUP`, `IO`, `SendError`, `RecvError`, `KeepaliveTimeout`, `Stalled`, `Closed` | `disconnected` |
@@ -700,6 +710,8 @@ the future holds the `ended` watch, not the `SessionGuard`.
 | Every other russh error | `protocol` |
 
 - A recorded `End` goes before the russh error it caused.
+- A stream that ends without a goodbye (`UnexpectedEof`) reads as "the
+  connection was closed". An IPv6 address stands in brackets.
 - A message names the phase and the server's own text, cut at
   `SSH_MESSAGE_MAX_CHARS`. It never holds a value of `auth`.
 - A wrong option is a `TypeError` (`Result<_, String>` from forge, thrown
@@ -734,6 +746,20 @@ key fails. forge reads the envelope first:
   `None`. A failure to decrypt: `passphrase`. All else: `format`.
 - A cost over the constants below is `format`, with the cost in the message.
   A key is input from outside: an Argon2 memory of 4 GiB aborts the process.
+  Argon2 has a bound on the memory times the passes too: 256 MiB and 1000
+  passes, each allowed alone, take 3 minutes together. The worst key that is
+  accepted takes about 5 s on a desktop. These bounds are private: an app
+  meets them only in a message.
+- One encrypted key is decrypted at a time in the process (`DECRYPTION`, a
+  semaphore), so the memory of several does not add up. A caller that is
+  dropped leaves the queue. The work itself cannot be stopped, and holds its
+  turn until it ends.
+- An RSA key over `SSH_RSA_MAX_BITS` is `format`. OpenSSH and PPK keys decode
+  without arithmetic, so the check comes after. For PKCS#1 and PKCS#8 forge
+  reads the modulus from the DER first; an encrypted one has a bound on its
+  length.
+- A PEM block inside another one is refused: russh goes by the last label,
+  and forge by the first, whose costs it checks.
 - A key type outside `supportedAlgorithms.hostKeys` (DSA, a hardware key) is
   `format`.
 - `generateKey` is `PrivateKey::random` with russh's `keys::key::safe_rng`
@@ -804,14 +830,14 @@ of the handler refuses explicitly.
 
 | File | Change |
 |---|---|
-| `forge/Cargo.toml` | `ssh = ["dep:russh", "pkcs8/encryption", "pkcs8/pem"]`, `ssh-test-server = []` (acts only with `ssh`); `russh = { version = "=0.67.1", default-features = false, features = [..], optional = true }` with the features of "The library"; `socket2` is pinned already |
+| `forge/Cargo.toml` | `ssh = ["dep:russh", "pkcs8/encryption"]`, `ssh-test-server = []` (acts only with `ssh`); `russh = { version = "=0.67.1", default-features = false, features = [..], optional = true }` with the features of "The library"; `socket2` is pinned already |
 | `forge/src/wire.rs:116` | `into_inner` also under `ssh` |
 | `flux/Cargo.toml` | `ssh = ["forge/ssh"]`; `test` adds `forge/ssh-test-server` |
 | `flux/src/plugins/mod.rs` | `flux:ssh` in the resolver and loader (76), `"ssh"` in `BASE_CAPABILITIES` (291) |
 | `flux/Makefile:40`, `:46` | `ssh` in both lists |
 | `lattice/Cargo.toml` | `ssh = ["flux/ssh"]`, in `default` and `go` |
 | `ore/Cargo.toml:162` | `Win32_Security_Authorization` |
-| `.github/workflows/ci.yml` | `flux/ssh` at 69 and 102; `ssh` at 164, 166, 222, 477, 483, 493; `russh` and `ssh-key` in the tree check at 82 |
+| `.github/workflows/ci.yml` | `flux/ssh` at 69 and 102; `ssh` at 165, 167, 479, 485 (done, with commit 4), 222, 493; `russh` and `ssh-key` in the tree check at 82 |
 | `.github/TOOLCHAIN.md` | A row for russh: the pin, its advisory feed (RustSec and the GitHub advisories of the project), "bump at each advisory" |
 | `scripts/build-third-party-notices.ts:41` | `ssh` in flux's list; lattice's has it through `go` |
 
@@ -859,13 +885,11 @@ JavaScript reaches it as the module `flux:test/ssh-server`, registered only
 with `test` and `ssh`, typed in `flux/tests/ssh-server.d.ts` beside
 `pem.d.ts`, and not in the published types.
 
-**Two scripted peers** for what russh's server cannot do: one over
-`tokio::io::duplex` that stops at a chosen phase (it sends nothing after the
-version, the key exchange, the login, an open), and one that changes its host
-key on a rekey. The second wraps russh's server in a relay that ends the
-first key exchange and starts another server for the second. When this does
-not work in a day, test `check_server_key_rekey` directly and say so in the
-review.
+**What russh's server cannot do.** The server that goes silent in a chosen
+phase, or hangs up, is an option of `test_server.rs` (`Fault`). The server
+that changes its host key on a rekey is written by hand
+(`forge/src/tests/ssh/rekey_peer.rs`, one algorithm of each class): nothing
+can stand between two sides whose keys belong to both.
 
 | Row of "Done looks like" | Test | Break it with |
 |---|---|---|
@@ -876,11 +900,13 @@ review.
 | A full window, the echo server, the 64 KiB window | `channel.rs` | No read-ahead; 100 slots; no gate |
 | `maxOutputBytes`, `kill` | `channel.rs`, and the closed channel in the server's record | Do not close |
 | Pins, rekey, logins, prompts | `session.rs` | Accept every key; skip step 5 of the login |
+| A goodbye past unread bytes | `transport.rs`: over a socket, the peer still sends; a peer that never closes gets the grace | Close at once |
+| A login with a key | `session.rs`: the signature is made on another thread than the I/O thread | Sign in russh's loop |
 | Encrypted keys | `keys.rs`: each envelope, with no, a wrong and the right passphrase, and one over each cost bound | Give the key to russh directly |
 | No secret | `session.rs`: a logger that keeps all lines at trace, and every error text | Put the password into a message |
 | Algorithms | `algorithms.rs`, `session.rs` | Leave out the strict entry |
 | A link without FIN | `transport.rs`: a relay that stops to forward, idle and in a 4 MiB write | No stall timer |
-| `signal` and `timeoutMs` in each phase | `session.rs` with the first scripted peer; `ssh.test.ts` for `signal` | Drop russh's future in place of a trip |
+| `signal` and `timeoutMs` in each phase | `session.rs` with the faults of the server; `ssh.test.ts` for `signal` | Drop russh's future in place of a trip |
 | A flood, a silent server, a server that opens a channel | `session.rs`, `channel.rs` | Trip through russh's loop; no open timeout; accept |
 | Reload | `ssh.test.ts`: an isolate with a session ends | Keep a `SessionGuard` in the watch |
 | `connectOver` | `session.rs` on a current-thread runtime that blocks | Leave out `rehome` |
@@ -907,15 +933,18 @@ the developer's own account. The plan ran its probe against both this way.
 | `SSH_STDERR_WAIT_MS` | 2000 | Longer than a busy frame, short for a stdout that waits |
 | `SSH_OPEN_TIMEOUT_MS` | 10000 | As the connect |
 | `SSH_CONNECT_TIMEOUT_MS`, `SSH_KEEPALIVE_MS`, `SSH_KEEPALIVE_MISSED` | 10000, 15000, 3 | The defaults of the API; the last is OpenSSH's |
-| `SSH_CLOSE_GRACE_MS` | 250 | One round trip on a slow link |
+| `SSH_CLOSE_GRACE_MS` | 250 | One round trip on a slow link: the goodbye, and the server's own close |
 | `SSH_UNREAD_MAX_BYTES` | 1 MiB | The default of both unread bounds |
 | `SSH_OUTPUT_MAX_BYTES` | `BODY_READ_MAX_BYTES` | One cap for whole reads |
 | `SSH_BANNER_MAX_BYTES` | 16 KiB | Text for a person |
 | `SSH_MESSAGE_MAX_CHARS` | 512 | The server's text in an error |
-| `SSH_KEY_TEXT_MAX_BYTES` | 64 KiB | An RSA key of 16384 bits has 13 KiB |
+| `SSH_KEY_TEXT_MAX_BYTES` | 64 KiB | The largest key, RSA with 8192 bits, has 6.4 KiB; the rest is for text around it |
+| `SSH_RSA_MAX_BITS` | 8192 | What the `rsa` crate verifies, for a host key; for a user's key the same, 80 ms for a signature |
 | `SSH_BCRYPT_MAX_ROUNDS` | 1024 | 5.5 ms a round on a desktop; `ssh-keygen` writes 16 to 32 |
 | `SSH_PBKDF2_MAX_ITERATIONS` | 10,000,000 | OpenSSL writes 2048 |
-| `SSH_KDF_MAX_MEMORY_BYTES`, `SSH_ARGON2_MAX_PASSES` | 256 MiB, 1000 | scrypt and Argon2; PuTTY writes 8 MiB and about 20 |
+| `SSH_KDF_MAX_MEMORY_BYTES`, `SSH_KDF_MAX_PARALLELISM` | 256 MiB, 16 | scrypt and Argon2; PuTTY writes 8 MiB and 1 |
+| `SSH_ARGON2_MAX_PASSES`, `SSH_ARGON2_MAX_WORK_BYTES` | 1000, 6 GiB | The passes alone, and the memory times the passes: 5 s on a desktop. PuTTY writes about 20, 170 MiB in all |
+| `SSH_DEFAULT_PORT` | 22 | RFC 4253, 4.1 |
 | `SSH_CLIENT_ID` | `SSH-2.0-SolidRT` | No version of a library on the wire |
 
 ### Commits

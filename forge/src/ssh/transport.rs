@@ -6,6 +6,9 @@
 //! the stream away, every read and write of russh's then fails, and the
 //! peer sees the socket close.
 //!
+//! A session that this side closes ends more slowly: russh says goodbye, and
+//! the stream lingers for a moment so the goodbye arrives.
+//!
 //! The transport also does what russh leaves out during a write: it reads
 //! ahead, so two sides that write at once do not wait for each other, and it
 //! ends a session whose write makes no progress.
@@ -19,14 +22,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::watch;
 use tokio::time::Sleep;
 
-use super::error::{SshError, SshErrorCode};
+use super::error::{SshError, SshErrorCode, CONNECTION_CLOSED};
 use super::SSH_AHEAD_BASE_BYTES;
 
-/// How much one read ahead asks the stream for; on the stack.
+/// How much one read ahead asks the stream for; on the stack. A stream that
+/// lingers is read in the same parts.
 const AHEAD_CHUNK_BYTES: usize = 16 * 1024;
 
 /// What a session runs over: a socket, a TLS stream, a channel of another
@@ -60,7 +64,7 @@ impl End {
       End::Timeout => (SshErrorCode::Timeout, "no answer in the given time"),
       End::Stalled => (SshErrorCode::Disconnected, "the server takes no more data"),
       End::KeepAlive => (SshErrorCode::Disconnected, "the server does not answer"),
-      End::Gone => (SshErrorCode::Disconnected, "the connection was closed"),
+      End::Gone => (SshErrorCode::Disconnected, CONNECTION_CLOSED),
       End::Failed(error) => return error,
     };
     SshError::new(code, format!("{phase}: {text}"))
@@ -71,6 +75,9 @@ impl End {
 #[derive(Default)]
 struct Line {
   stream: Option<Box<dyn Duplex>>,
+  /// The stream after a goodbye: russh has it no more, and `linger` reads it
+  /// to its end.
+  parting: Option<Box<dyn Duplex>>,
   read: Option<Waker>,
   write: Option<Waker>,
 }
@@ -78,6 +85,9 @@ struct Line {
 #[derive(Default)]
 struct Status {
   end: Option<End>,
+  /// The stream lingers when russh lets go of it. Set by `close` alone: only
+  /// its caller waits to end the lingering.
+  lingers: bool,
   /// The stream was taken away; none is connected after that.
   cut: bool,
 }
@@ -121,35 +131,80 @@ impl Switch {
   /// Ends the session: records `end`, unless a reason is there already, and
   /// cuts. The first reason wins.
   pub(crate) fn trip(&self, end: End) {
-    self.record(end);
+    self.record(end, false);
     self.cut();
   }
 
-  /// Records `end` and leaves the stream for a goodbye. Returns whether it
-  /// is the first reason.
-  pub(crate) fn record(&self, end: End) -> bool {
+  /// Records `end` and leaves the stream alone. Returns whether it is the
+  /// first reason.
+  fn record(&self, end: End, lingers: bool) -> bool {
     self.0.status.send_if_modified(|status| {
       let first = status.end.is_none();
       if first {
         status.end = Some(end);
+        status.lingers = lingers;
       }
       first
     })
   }
 
-  /// Takes the stream away: it closes, and what waits for it fails.
+  /// Ends the session as this side's own wish, and leaves the stream for a
+  /// goodbye: whoever calls this calls `linger` next. Returns `false` for a
+  /// session that ended already.
+  pub(crate) fn close(&self) -> bool {
+    self.record(End::Closed, true)
+  }
+
+  /// Takes the stream away: it closes, and what waits for it fails. A stream
+  /// that lingers goes on.
   pub(crate) fn cut(&self) {
-    let taken = {
+    self.take_away(false);
+  }
+
+  /// `cut`, or with `parts` and after a `close` the begin of the lingering.
+  fn take_away(&self, parts: bool) {
+    let (stream, wakers) = {
       let mut line = self.line();
+      let line = &mut *line;
+      let mut lingers = false;
       // Under the lock, so `connect` puts no stream here afterwards.
-      self.0.status.send_if_modified(|status| !std::mem::replace(&mut status.cut, true));
-      std::mem::take(&mut *line)
+      self.0.status.send_if_modified(|status| {
+        lingers = parts && status.lingers;
+        !std::mem::replace(&mut status.cut, true)
+      });
+      let mut stream = line.stream.take();
+      if lingers && stream.is_some() {
+        line.parting = stream.take();
+      }
+      (stream, [line.read.take(), line.write.take()])
     };
     // Outside the lock: a stream's drop and a waker run code of others.
-    drop(taken.stream);
-    for waker in [taken.read, taken.write].into_iter().flatten() {
+    drop(stream);
+    for waker in wakers.into_iter().flatten() {
       waker.wake();
     }
+  }
+
+  /// The end of a `close`: sends `goodbye`, ends this side of the stream,
+  /// and reads what the peer still sends to the end of its side. A socket
+  /// that closes with unread bytes is reset, and the reset overtakes the
+  /// goodbye. After `grace` the stream closes however far this came.
+  pub(crate) async fn linger(&self, grace: Duration, goodbye: impl Future<Output = bool>) {
+    let parting = async {
+      if !goodbye.await {
+        return;
+      }
+      self.gone().await;
+      let Some(mut stream) = self.line().parting.take() else { return };
+      // A peer that is gone ends the reads too.
+      let _ = stream.shutdown().await;
+      let mut unread = vec![0; AHEAD_CHUNK_BYTES];
+      while matches!(stream.read(&mut unread).await, Ok(1..)) {}
+    };
+    let _ = tokio::time::timeout(grace, parting).await;
+    self.cut();
+    let late = self.line().parting.take();
+    drop(late);
   }
 
   /// Resolves with the reason once the session ended. Every wait of
@@ -251,9 +306,10 @@ impl Transport {
 }
 
 impl Drop for Transport {
-  /// However russh lets go of it, the stream closes.
+  /// However russh lets go of it, the stream closes, or lingers after a
+  /// `close`.
   fn drop(&mut self) {
-    self.switch.cut();
+    self.switch.take_away(true);
   }
 }
 
@@ -297,15 +353,15 @@ impl AsyncWrite for Transport {
     self.poll_out(cx, |stream, cx| stream.poll_flush(cx))
   }
 
-  /// One attempt, then the cut, and always `Ok`: russh gives the reason a
-  /// session ended only after a shutdown that succeeds. So no reason is
-  /// recorded here.
+  /// One attempt, then the stream goes as in `drop`, and always `Ok`: russh
+  /// gives the reason a session ended only after a shutdown that succeeds. So
+  /// no reason is recorded here.
   fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
     let this = &mut *self;
     if let Some(stream) = this.switch.line().stream.as_deref_mut() {
       let _ = Pin::new(stream).poll_shutdown(cx);
     }
-    this.switch.cut();
+    this.switch.take_away(true);
     Poll::Ready(Ok(()))
   }
 }

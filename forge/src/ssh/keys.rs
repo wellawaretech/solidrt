@@ -2,19 +2,21 @@
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
-use pkcs8::der::Decode;
+use pkcs8::der::asn1::UintRef;
+use pkcs8::der::{self, Decode, Header, SliceReader};
 use pkcs8::pkcs5::pbes2::Kdf as Pbes2Kdf;
-use pkcs8::EncryptedPrivateKeyInfoRef;
+use pkcs8::{EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef};
 use russh::keys::key::safe_rng;
 use russh::keys::ssh_key::{self, Kdf, LineEnding};
 use russh::keys::{decode_secret_key, Algorithm, EcdsaCurve, HashAlg, PrivateKey, PublicKey};
+use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 use super::algorithms::{key_type_of, supported_algorithms};
 use super::error::{KeyProblem, SshError, SshErrorCode};
 use super::{
-  SSH_ARGON2_MAX_PASSES, SSH_BCRYPT_MAX_ROUNDS, SSH_KDF_MAX_MEMORY_BYTES, SSH_KDF_MAX_PARALLELISM,
-  SSH_KEY_TEXT_MAX_BYTES, SSH_PBKDF2_MAX_ITERATIONS,
+  SSH_ARGON2_MAX_PASSES, SSH_ARGON2_MAX_WORK_BYTES, SSH_BCRYPT_MAX_ROUNDS, SSH_KDF_MAX_MEMORY_BYTES,
+  SSH_KDF_MAX_PARALLELISM, SSH_KEY_TEXT_MAX_BYTES, SSH_PBKDF2_MAX_ITERATIONS, SSH_RSA_MAX_BITS,
 };
 
 /// What `ssh-keygen -l` puts ahead of the digest.
@@ -177,7 +179,9 @@ pub fn generate_key(key_type: KeyType, comment: &str) -> Result<GeneratedKey, St
 
 /// Read a private key: OpenSSH, PKCS#8, PKCS#1, SEC1 or PPK, encrypted or
 /// not. A passphrase for a key without one is not used. Decrypting takes
-/// time by design, so this runs on the blocking pool.
+/// time by design, so this runs on the blocking pool, and one encrypted key
+/// at a time in the process. Dropping it returns at once; a read that began
+/// goes on to its own end.
 pub async fn parse_private_key(text: String, passphrase: Option<String>) -> Result<KeyInfo, SshError> {
   let key = read_private_key(Zeroizing::new(text), passphrase.map(Zeroizing::new)).await?;
   // The comment is the file's, so it can hold anything; an authorized_keys
@@ -186,17 +190,43 @@ pub async fn parse_private_key(text: String, passphrase: Option<String>) -> Resu
   KeyInfo::of(key.public_key(), if comment.contains(char::is_control) { "" } else { comment })
 }
 
+/// The turn to decrypt a key: one at a time, so the memory of several does
+/// not add up. A caller that is dropped while it waits leaves the queue.
+pub(crate) static DECRYPTION: Semaphore = Semaphore::const_new(1);
+
 /// `parse_private_key`, for the key itself.
 pub(crate) async fn read_private_key(
   text: Zeroizing<String>,
   passphrase: Option<Zeroizing<String>>,
 ) -> Result<PrivateKey, SshError> {
-  let read = move || decode(&text, passphrase.as_ref().map(|passphrase| passphrase.as_str()));
-  match crate::io_runtime::handle().spawn_blocking(read).await {
-    Ok(key) => key,
-    // A panic of a decoder on odd input: the key did not read.
-    Err(_) => Err(unreadable("the private key does not read")),
-  }
+  let (envelope, passphrase) = on_the_pool(move || {
+    let envelope = open_envelope(&text)?;
+    match (envelope.encrypted, passphrase) {
+      // russh takes a passphrase as "decrypt this", and fails on a plain
+      // key.
+      (false, _) => Ok((envelope, None)),
+      (true, Some(passphrase)) => Ok((envelope, Some(passphrase))),
+      (true, None) => {
+        Err(SshError::key(KeyProblem::Encrypted, "Private key: it is encrypted, and there is no passphrase"))
+      }
+    }
+  })
+  .await?;
+  // It fails only on a closed semaphore, which this one never is.
+  let turn = if passphrase.is_some() { DECRYPTION.acquire().await.ok() } else { None };
+  on_the_pool(move || {
+    // Held until the work ends, also when nobody waits for the key any more.
+    let _turn = turn;
+    decode(&envelope, passphrase.as_ref().map(|passphrase| passphrase.as_str()))
+  })
+  .await
+}
+
+async fn on_the_pool<T: Send + 'static>(
+  read: impl FnOnce() -> Result<T, SshError> + Send + 'static,
+) -> Result<T, SshError> {
+  // A panic of a decoder on odd input: the key did not read.
+  crate::io_runtime::handle().spawn_blocking(read).await.unwrap_or_else(|_| Err(unreadable("it does not read")))
 }
 
 /// The line that starts and ends a PEM block, without its label.
@@ -211,6 +241,13 @@ const PPK_VERSION_2: &str = "PuTTY-User-Key-File-2: ";
 /// that decrypts: what `ssh-keygen -m PEM` writes.
 const DEK_INFO: &str = "DEK-Info: ";
 const DEK_AES_128_CBC: &str = "AES-128-CBC,";
+
+/// rsaEncryption (RFC 8017, A.1).
+const RSA_OID: der::oid::ObjectIdentifier = der::oid::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
+
+/// The largest PKCS#1 or PKCS#8 key: 4655 bytes for RSA with
+/// `SSH_RSA_MAX_BITS`, and room for what PKCS#8 and its encryption add.
+const DER_MAX_BYTES: usize = 4864;
 
 /// What the outside of a key says, before anything is decrypted.
 struct Envelope {
@@ -233,19 +270,22 @@ fn unsupported_encryption() -> SshError {
   unreadable("it is encrypted in a way that is not supported; ssh-keygen -p rewrites it")
 }
 
-fn decode(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
-  if text.len() > SSH_KEY_TEXT_MAX_BYTES {
-    return Err(unreadable(format!("the text is longer than {SSH_KEY_TEXT_MAX_BYTES} bytes")));
-  }
-  let envelope = open_envelope(text)?;
-  // russh takes a passphrase as "decrypt this", and fails on a plain key.
-  let passphrase = match (envelope.encrypted, passphrase) {
-    (false, _) => None,
-    (true, Some(passphrase)) => Some(passphrase),
-    (true, None) => {
-      return Err(SshError::key(KeyProblem::Encrypted, "Private key: it is encrypted, and there is no passphrase"));
+/// The bits of an RSA key, rounded up to whole bytes; `None` for a key of
+/// another type.
+pub(crate) fn rsa_bits(key: &PublicKey) -> Option<usize> {
+  key.key_data().rsa().map(|key| key.key_size() as usize)
+}
+
+fn check_rsa_bits(bits: Option<usize>) -> Result<(), SshError> {
+  match bits {
+    Some(bits) if bits > SSH_RSA_MAX_BITS => {
+      Err(unreadable(format!("its RSA key has {bits} bits, more than the {SSH_RSA_MAX_BITS} that are allowed")))
     }
-  };
+    _ => Ok(()),
+  }
+}
+
+fn decode(envelope: &Envelope, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
   // russh's error is left out: it says which byte of the DER is odd, which
   // helps nobody, and it is not forge's to promise that it holds no key text.
   let key = decode_secret_key(&envelope.text, passphrase).map_err(|_| match passphrase {
@@ -256,6 +296,7 @@ fn decode(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> 
   if !key_types().iter().any(|known| known == key_type.as_str()) {
     return Err(unreadable(format!("keys of type {} are not supported", key_type.as_str())));
   }
+  check_rsa_bits(rsa_bits(key.public_key()))?;
   Ok(key)
 }
 
@@ -263,6 +304,9 @@ fn decode(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> 
 /// what its passphrase costs to check. Fails when that is over the bounds: a
 /// key is input from outside, and one that asks for 4 GiB ends the process.
 fn open_envelope(text: &str) -> Result<Envelope, SshError> {
+  if text.len() > SSH_KEY_TEXT_MAX_BYTES {
+    return Err(unreadable(format!("the text is longer than {SSH_KEY_TEXT_MAX_BYTES} bytes")));
+  }
   let text = text.trim();
   if text.starts_with(PPK_HEADER) {
     return ppk_envelope(text);
@@ -275,25 +319,58 @@ fn open_envelope(text: &str) -> Result<Envelope, SshError> {
       Zeroizing::new(block.lines().filter(|line| !line.starts_with(PEM_TAIL) && !line.contains(':')).collect());
     STANDARD.decode(base64.as_str()).map(Zeroizing::new).map_err(|_| unreadable("its base64 is damaged"))
   };
-  let encrypted = match label.as_str() {
-    "OPENSSH PRIVATE KEY" => openssh_encrypted(&body()?)?,
-    "ENCRYPTED PRIVATE KEY" => {
-      check_pkcs8_encryption(&body()?)?;
+  let encrypted = match (label.as_str(), header(DEK_INFO)) {
+    ("OPENSSH PRIVATE KEY", None) => openssh_encrypted(&body()?)?,
+    ("ENCRYPTED PRIVATE KEY", None) => {
+      let der = body()?;
+      check_der_size(&der)?;
+      check_pkcs8_encryption(&der)?;
       true
     }
-    "PRIVATE KEY" => false,
-    "RSA PRIVATE KEY" => match header(DEK_INFO) {
-      None => false,
-      Some(cipher) if cipher.starts_with(DEK_AES_128_CBC) => true,
-      Some(_) => return Err(unsupported_encryption()),
-    },
-    "EC PRIVATE KEY" => match header(DEK_INFO) {
-      None => false,
-      Some(_) => return Err(unsupported_encryption()),
-    },
+    // russh reads both labels alike.
+    ("PRIVATE KEY" | "EC PRIVATE KEY", None) => {
+      let der = body()?;
+      let rsa = PrivateKeyInfoRef::from_der(&der).ok().filter(|info| info.algorithm.oid == RSA_OID);
+      check_rsa_bits(rsa.and_then(|info| pkcs1_bits(info.private_key.as_bytes()).ok()))?;
+      check_der_size(&der)?;
+      false
+    }
+    ("RSA PRIVATE KEY", None) => {
+      let der = body()?;
+      check_rsa_bits(pkcs1_bits(&der).ok())?;
+      check_der_size(&der)?;
+      false
+    }
+    ("RSA PRIVATE KEY", Some(cipher)) if cipher.starts_with(DEK_AES_128_CBC) => {
+      check_der_size(&body()?)?;
+      true
+    }
+    ("RSA PRIVATE KEY" | "EC PRIVATE KEY", Some(_)) => return Err(unsupported_encryption()),
     _ => return Err(unreadable("its format is not one of OpenSSH, PKCS#8, PKCS#1, SEC1 and PPK")),
   };
   Ok(Envelope { text: block, encrypted })
+}
+
+/// The bits of the modulus of a PKCS#1 key (RFC 8017, A.1.2), which is all
+/// of it that is looked at.
+fn pkcs1_bits(der: &[u8]) -> der::Result<usize> {
+  let mut reader = SliceReader::new(der)?;
+  let _sequence = Header::decode(&mut reader)?;
+  let _version = u8::decode(&mut reader)?;
+  let modulus = UintRef::decode(&mut reader)?.as_bytes();
+  let unused = modulus.first().map_or(0, |byte| byte.leading_zeros() as usize);
+  Ok(modulus.len() * 8 - unused)
+}
+
+/// Bounds the numbers of a DER key that cannot be seen: the modulus of an
+/// encrypted one, and the others of every RSA key.
+fn check_der_size(der: &[u8]) -> Result<(), SshError> {
+  if der.len() > DER_MAX_BYTES {
+    return Err(unreadable(format!(
+      "it is larger than an RSA key of {SSH_RSA_MAX_BITS} bits, the most that is allowed"
+    )));
+  }
+  Ok(())
 }
 
 /// The first private key block of `text`, with its label. Each line is
@@ -310,6 +387,10 @@ fn pem_block(text: &str) -> Result<(String, Zeroizing<String>), SshError> {
   let mut block = Zeroizing::new(String::with_capacity(text.len() + PEM_BEGIN.len()));
   block.push_str(&format!("{PEM_BEGIN}{label}{PEM_TAIL}\n"));
   for line in lines {
+    if line.starts_with(PEM_BEGIN) {
+      // The decoder would take this one's label for the whole.
+      break;
+    }
     block.push_str(line);
     block.push('\n');
     if line.starts_with(PEM_END) {
@@ -326,6 +407,7 @@ fn openssh_encrypted(bytes: &[u8]) -> Result<bool, SshError> {
     }
     _ => unreadable("it does not read"),
   })?;
+  check_rsa_bits(rsa_bits(key.public_key()))?;
   if let Kdf::Bcrypt { rounds, .. } = key.kdf() {
     if *rounds > SSH_BCRYPT_MAX_ROUNDS {
       return Err(too_costly("bcrypt rounds", (*rounds).into(), SSH_BCRYPT_MAX_ROUNDS.into()));
@@ -394,10 +476,15 @@ fn ppk_envelope(text: &str) -> Result<Envelope, SshError> {
       header(name).parse::<u64>().map_err(|_| unreadable(format!("its {name} line does not hold a number")))
     };
     // In KiB.
-    check_memory(number("Argon2-Memory")?.saturating_mul(1024))?;
+    let memory = number("Argon2-Memory")?.saturating_mul(1024);
+    check_memory(memory)?;
     let passes = number("Argon2-Passes")?;
     if passes > SSH_ARGON2_MAX_PASSES.into() {
       return Err(too_costly("Argon2 passes", passes, SSH_ARGON2_MAX_PASSES.into()));
+    }
+    let work = memory.saturating_mul(passes);
+    if work > SSH_ARGON2_MAX_WORK_BYTES {
+      return Err(too_costly("bytes of memory over all Argon2 passes", work, SSH_ARGON2_MAX_WORK_BYTES));
     }
     check_parallelism(number("Argon2-Parallelism")?)?;
   }

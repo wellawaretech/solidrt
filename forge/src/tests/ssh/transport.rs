@@ -187,9 +187,9 @@ fn a_trip_wakes_what_waits_and_closes_the_stream() {
 fn the_first_reason_wins() {
   run(async {
     let (switch, _near, _far) = pair(None);
-    assert!(switch.record(End::Closed));
-    assert!(!switch.record(End::Timeout));
-    switch.trip(End::Gone);
+    assert!(switch.close());
+    assert!(!switch.close());
+    switch.trip(End::Timeout);
     assert_eq!(switch.ended().await, End::Closed);
   });
 }
@@ -203,7 +203,120 @@ fn a_shutdown_always_succeeds_and_leaves_the_reason_open() {
     let mut transport = switch.connect(Box::new(Breaks(false)), None);
     transport.shutdown().await.expect("a stream that never shuts down");
     switch.gone().await;
-    assert!(switch.record(End::KeepAlive), "the shutdown recorded a reason");
+    assert!(switch.close(), "the shutdown recorded a reason");
+  });
+}
+
+/// The peer gets the goodbye and the end of the stream, and can still send
+/// until it closes too.
+#[test]
+fn a_closed_session_lingers_until_the_peer_is_done() {
+  run_paused(async {
+    let (switch, mut near, mut far) = pair(None);
+    let started = tokio::time::Instant::now();
+    assert!(switch.close());
+    let goodbye = async {
+      near.write_all(b"goodbye").await.expect("the stream is still there");
+      near.shutdown().await.expect("russh's end");
+      drop(near);
+      true
+    };
+    let peer = async {
+      // More than the pipe holds, so all of it was read or this waits.
+      far.write_all(&bytes(4 * PIPE_BYTES, 1)).await.expect("this side still reads");
+      let mut got = Vec::new();
+      far.read_to_end(&mut got).await.expect("the end of this side");
+      assert_eq!(got, b"goodbye");
+      far.write_all(&bytes(4 * PIPE_BYTES, 1)).await.expect("this side reads after its own end");
+      tokio::time::sleep(STALL / 2).await;
+      drop(far);
+    };
+    tokio::join!(switch.linger(STALL, goodbye), peer);
+    assert_eq!(started.elapsed(), STALL / 2, "it ends with the peer, not with the grace");
+  });
+}
+
+/// A peer that sends for ever, one that never ends, and a goodbye that does
+/// not go out.
+#[test]
+fn the_lingering_has_an_end() {
+  run_paused(async {
+    for (floods, goes_out) in [(true, true), (false, true), (false, false)] {
+      let (switch, near, mut far) = pair(None);
+      let started = tokio::time::Instant::now();
+      assert!(switch.close());
+      let goodbye = async move {
+        if !goes_out {
+          std::future::pending::<()>().await;
+        }
+        drop(near);
+        true
+      };
+      let peer = tokio::spawn(async move {
+        while floods && far.write_all(&[0; 1024]).await.is_ok() {
+          tokio::time::sleep(STALL / 100).await;
+        }
+        let mut got = Vec::new();
+        far.read_to_end(&mut got).await.expect("this side ends");
+        if goes_out && !floods {
+          // russh let go of the stream without a shutdown.
+          assert_eq!(started.elapsed(), Duration::ZERO, "the peer hears of the end at once");
+        }
+        tokio::time::sleep(2 * STALL).await;
+        far.write_all(b"x").await.expect_err("the stream is closed");
+      });
+      switch.linger(STALL, goodbye).await;
+      assert_eq!(started.elapsed(), STALL);
+      peer.await.expect("the peer");
+      // Until here: the switch holds no stream after the grace.
+      drop(switch);
+    }
+  });
+}
+
+/// Over a socket: the peer sent bytes that this side never read when it
+/// closes, which resets a socket that does not linger.
+#[test]
+fn a_goodbye_arrives_past_unread_bytes() {
+  run(async {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("a listener");
+    let address = listener.local_addr().expect("its address");
+    let (near, far) = tokio::join!(tokio::net::TcpStream::connect(address), listener.accept());
+    let (near, mut far) = (near.expect("a connection"), far.expect("a connection").0);
+    let switch = Switch::new();
+    let mut transport = switch.connect(Box::new(near), None);
+    far.write_all(&bytes(PIPE_BYTES, 1)).await.expect("the peer writes");
+    assert!(switch.close());
+    let goodbye = async {
+      transport.write_all(b"goodbye").await.expect("the goodbye goes out");
+      transport.shutdown().await.expect("russh's end");
+      drop(transport);
+      true
+    };
+    let peer = async {
+      switch.gone().await;
+      // A reset socket refuses one of these, and drops what it holds.
+      for seed in 2..4 {
+        far.write_all(&bytes(PIPE_BYTES, seed)).await.expect("this side still reads");
+      }
+      let mut got = Vec::new();
+      far.read_to_end(&mut got).await.expect("the goodbye arrives");
+      assert_eq!(got, b"goodbye");
+      drop(far);
+    };
+    // Longer than the test may take: the peer ends this.
+    tokio::join!(switch.linger(super::TEST_MAX * 2, goodbye), peer);
+  });
+}
+
+/// Only a `close` lingers.
+#[test]
+fn a_trip_does_not_linger() {
+  run_paused(async {
+    let (switch, near, mut far) = pair(None);
+    switch.trip(End::Timeout);
+    drop(near);
+    far.write_all(b"x").await.expect_err("the stream is closed");
   });
 }
 

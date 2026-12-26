@@ -109,5 +109,9 @@ fn typed_pins_narrow_the_host_keys() {
   // With a list of the app, what both hold.
   let old = AlgorithmChoice { host_keys: list(&["ssh-rsa", "ssh-ed25519"]), ..Default::default() };
   assert_eq!(offered(old.clone(), &[rsa]), Ok(vec!["ssh-rsa".to_string()]));
-  assert!(offered(old, &[pin(Some("ecdsa-sha2-nistp256"))]).is_err());
+  assert!(offered(old.clone(), &[pin(Some("ecdsa-sha2-nistp256"))]).is_err());
+  // The opt-in is for the user's key too, which the pins say nothing about.
+  let narrowed = Algorithms::new(old, &[ed25519]).expect("a valid choice");
+  assert_eq!(narrowed.lists().host_keys, ["ssh-ed25519"]);
+  assert!(narrowed.takes_ssh_rsa());
 }

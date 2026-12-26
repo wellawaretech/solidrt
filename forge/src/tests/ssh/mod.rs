@@ -3,6 +3,7 @@ use std::time::Duration;
 
 mod algorithms;
 mod error;
+mod hello;
 mod keys;
 mod quote;
 mod rekey_peer;

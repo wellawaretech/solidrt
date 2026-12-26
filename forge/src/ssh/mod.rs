@@ -16,12 +16,15 @@
 //!   default, older ones only when the app names them.
 //! - `error`: `SshError`, what an app can act on. No message holds a
 //!   password, a passphrase or key text.
+//! - `hello`: what a server says in the clear, for the one failure russh does
+//!   not explain.
 //! - `quote`: words quoted for a POSIX shell.
 //! - `test_server`: an SSH server in this process, for tests only.
 
 pub(crate) mod algorithms;
 pub(crate) mod client;
 pub(crate) mod error;
+pub(crate) mod hello;
 pub(crate) mod keys;
 pub(crate) mod quote;
 #[cfg(any(test, feature = "ssh-test-server"))]
@@ -41,6 +44,9 @@ pub use quote::quote_posix;
 
 /// What this side says it is on the wire: no version of a library.
 pub const SSH_CLIENT_ID: &str = "SSH-2.0-SolidRT";
+
+/// The port of an address without one (RFC 4253, 4.1).
+pub const SSH_DEFAULT_PORT: u16 = 22;
 
 /// The window of a channel: how much the server may send ahead of what the
 /// app reads. OpenSSH's own size, 20 MB/s at a round trip of 100 ms.
@@ -85,8 +91,8 @@ pub const SSH_KEEPALIVE_MS: u64 = 15_000;
 /// session: OpenSSH's.
 pub const SSH_KEEPALIVE_MISSED: u32 = 3;
 
-/// How long a closing session may take to tell the server so: one round
-/// trip on a slow link.
+/// How long a closing session may take to tell the server so and to see it
+/// close too: one round trip on a slow link.
 pub const SSH_CLOSE_GRACE_MS: u64 = 250;
 
 /// The default bound of unread stdout, and of unread stderr.
@@ -102,9 +108,15 @@ pub const SSH_BANNER_MAX_BYTES: usize = 16 * 1024;
 /// The most characters of the server's own text an error message holds.
 pub const SSH_MESSAGE_MAX_CHARS: usize = 512;
 
-/// The longest private key text that is read. An RSA key of 16384 bits has
-/// 13 KiB.
+/// The longest private key text that is read. The largest key that is
+/// allowed, RSA with `SSH_RSA_MAX_BITS`, has 6.4 KiB; the rest is for the text
+/// around it.
 pub const SSH_KEY_TEXT_MAX_BYTES: usize = 64 * 1024;
+
+/// The most bits of an RSA key, of the user and of a server: what the `rsa`
+/// crate under russh verifies. A signature with 8192 takes 80 ms on a
+/// desktop, and one with 16384 half a second.
+pub const SSH_RSA_MAX_BITS: usize = 8192;
 
 /// The most bcrypt rounds of an encrypted OpenSSH key: 5.5 ms each on a
 /// desktop. `ssh-keygen` writes 16 to 32.
@@ -118,8 +130,13 @@ pub const SSH_PBKDF2_MAX_ITERATIONS: u32 = 10_000_000;
 /// a PPK one. PuTTY writes 8 MiB, OpenSSL 16 MiB.
 pub const SSH_KDF_MAX_MEMORY_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The most Argon2 passes over that memory. PuTTY writes about 20.
+/// The most Argon2 passes, however small the memory. PuTTY writes about 20.
 pub const SSH_ARGON2_MAX_PASSES: u32 = 1000;
+
+/// The most memory all Argon2 passes together go over: the memory times the
+/// passes. 5 s on a desktop, as the most bcrypt rounds. PuTTY writes about
+/// 170 MiB.
+pub const SSH_ARGON2_MAX_WORK_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 
 /// The most lanes of scrypt and Argon2: each one is another pass over the
 /// memory. OpenSSL and PuTTY write 1.

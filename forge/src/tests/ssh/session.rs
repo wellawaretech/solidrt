@@ -1,11 +1,14 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use base64::Engine;
+use russh::keys::ssh_key::private::{KeypairData, RsaKeypair, RsaPrivateKey};
+use russh::keys::ssh_key::{LineEnding, Mpint};
+use russh::keys::{decode_secret_key, PrivateKey};
 use tokio::io::DuplexStream;
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
@@ -15,13 +18,14 @@ use zeroize::Zeroizing;
 
 use super::rekey_peer::RekeyPeer;
 use super::{bytes, run, run_paused};
-use crate::ssh::client::{deadline, start, Opened};
+use crate::io_runtime;
+use crate::ssh::client::{deadline, peer_name, start, Opened, SIGNED_ON};
 use crate::ssh::test_server::{Fault, LoginRule, Round, ServerChannel, ServerOptions, TestServer};
 use crate::ssh::transport::Duplex;
 use crate::ssh::{
-  connect, default_algorithms, generate_key, AlgorithmChoice, Auth, AuthMethod, Challenge, ConnectOptions, Connecting,
-  HostKeyCheck, HostKeyPin, KeepAlive, KeyProblem, KeyType, Prompt, Session, SshError, SshErrorCode, Step,
-  SSH_BANNER_MAX_BYTES,
+  connect, default_algorithms, generate_key, parse_private_key, AlgorithmChoice, Auth, AuthMethod, Challenge,
+  ConnectOptions, Connecting, HostKey, HostKeyCheck, HostKeyPin, KeepAlive, KeyProblem, KeyType, Prompt, Session,
+  SshError, SshErrorCode, Step, SSH_BANNER_MAX_BYTES, SSH_CLOSE_GRACE_MS,
 };
 
 macro_rules! key {
@@ -62,8 +66,13 @@ fn private_key(text: &str, passphrase: Option<&str>) -> Auth {
 
 /// The pin of each key of `server`.
 fn pins(server: &TestServer) -> HostKeyCheck {
-  let pin = |key: &crate::ssh::HostKey| HostKeyPin::new(&key.fingerprint, None).expect("a pin");
+  let pin = |key: &HostKey| HostKeyPin::new(&key.fingerprint, None).expect("a pin");
   HostKeyCheck::Pins(server.host_keys().iter().map(pin).collect())
+}
+
+/// The pin of `key` with its type.
+fn typed_pin(key: &HostKey) -> HostKeyCheck {
+  HostKeyCheck::Pins(vec![HostKeyPin::new(&key.fingerprint, Some(&key.key_type)).expect("a pin")])
 }
 
 fn options(auth: Vec<Auth>, host_key: HostKeyCheck) -> ConnectOptions {
@@ -180,6 +189,7 @@ fn a_last_refusal_is_not_a_lost_connection() {
     let hangs_up = server(ServerOptions { fault: Some(Fault::HangUpAtLogin), ..Default::default() });
     let error = failed(log_in(&hangs_up, vec![password(PASSWORD)]).await, SshErrorCode::Disconnected);
     assert_eq!(error.auth_methods, None);
+    assert!(error.message.ends_with(": the connection was closed"), "{error}");
   });
 }
 
@@ -244,10 +254,70 @@ fn an_rsa_key_signs_with_sha1_only_when_the_app_lists_it() {
     assert!(error.auth_methods.is_none() && error.message.contains("SHA-1"), "{error:?}");
     assert!(old.record().logins.is_empty());
 
-    let mut listed = ConnectOptions::new("someone", key(), pins(&old), algorithms).expect("the options");
-    listed.timeout = super::TEST_MAX;
-    passed(result(connect_to(old.address(), listed)).await);
-    assert_eq!(old.record().logins.last().map(String::as_str), Some("publickey ssh-rsa"));
+    // A pin of the server's type takes nothing from what the user's key may do.
+    for host_key in [pins(&old), typed_pin(&old.host_keys()[0])] {
+      let mut listed = ConnectOptions::new("someone", key(), host_key, algorithms.clone()).expect("the options");
+      listed.timeout = super::TEST_MAX;
+      passed(result(connect_to(old.address(), listed)).await);
+    }
+    assert_eq!(old.record().logins, ["publickey offer", "publickey ssh-rsa", "publickey offer", "publickey ssh-rsa"]);
+  });
+}
+
+/// A signature takes up to 80 ms with the largest key, and every connection
+/// of the process is on the I/O thread.
+#[test]
+fn a_signature_is_not_made_on_the_io_thread() {
+  run(async {
+    let io_thread = io_runtime::handle().spawn(async { std::thread::current().id() }).await.expect("its thread");
+    let generated = generate_key(KeyType::Ed25519, "").expect("a key").private_key;
+    for key in [generated.as_str(), key!("rsa_8192")] {
+      let fingerprint = parse_private_key(key.into(), None).await.expect("a key").fingerprint;
+      let server = server(ServerOptions { rules: vec![LoginRule::Key(fingerprint.clone())], ..Default::default() });
+      passed(log_in(&server, vec![private_key(key, None)]).await);
+      let signed = SIGNED_ON.lock().unwrap_or_else(PoisonError::into_inner).clone();
+      let threads: Vec<_> = signed.iter().filter(|(key, _)| *key == fingerprint).map(|(_, thread)| *thread).collect();
+      assert_eq!(threads.len(), 1, "the login signs once");
+      assert_ne!(threads[0], io_thread);
+    }
+  });
+}
+
+/// An OpenSSH key holds the numbers as they are, and nothing looks at them
+/// before the signature.
+#[test]
+fn a_key_that_cannot_sign_is_a_bad_key() {
+  run(async {
+    let key = decode_secret_key(key!("rsa_pkcs1"), None).expect("a key");
+    let KeypairData::Rsa(pair) = key.key_data() else { panic!("an RSA key") };
+    let one = Mpint::from_bytes(&[1]).expect("a number");
+    let numbers = pair.private();
+    let private = RsaPrivateKey::new(one, numbers.iqmp().clone(), numbers.p().clone(), numbers.q().clone())
+      .and_then(|private| RsaKeypair::new(pair.public().clone(), private))
+      .expect("the numbers are not looked at");
+    let key = PrivateKey::from(private).to_openssh(LineEnding::LF).expect("the key encodes");
+    let server = server(ServerOptions { rules: vec![LoginRule::Key(RSA.into())], ..Default::default() });
+    let error = failed(log_in(&server, vec![private_key(&key, None)]).await, SshErrorCode::Key);
+    assert_eq!(error.key_problem, Some(KeyProblem::Format));
+    assert!(error.message.contains("cannot sign"), "{error}");
+    server.until(|record| record.open == 0).await;
+  });
+}
+
+#[test]
+fn nothing_comes_after_the_last_step() {
+  run(async {
+    let server = password_server();
+    let mut connecting = connect_to(server.address(), options(vec![password(PASSWORD)], pins(&server)));
+    let Step::Done(session) = connecting.next().await else { panic!("the login asks something") };
+    let session = passed(session);
+    // The session is open, and holds what the steps came over.
+    for _ in 0..2 {
+      let Step::Done(result) = connecting.next().await else { panic!("a step after the last one") };
+      failed(result, SshErrorCode::Protocol);
+    }
+    drop(connecting);
+    session.russh().send_ping().await.expect("the session goes on");
   });
 }
 
@@ -393,6 +463,43 @@ fn a_typed_pin_gets_the_key_of_its_type() {
   });
 }
 
+/// The server has the key of the pin and signs with SHA-1 only: that is a
+/// matter of algorithms, which the app can allow, and no other server.
+#[test]
+fn a_pinned_rsa_key_that_signs_with_sha1_is_no_other_key() {
+  run(async {
+    let algorithms = AlgorithmChoice { host_keys: list(&["ssh-rsa"]), ..Default::default() };
+    let old = server(ServerOptions {
+      host_keys: vec![key!("rsa_pkcs1").into()],
+      rules: vec![LoginRule::Password(PASSWORD.into())],
+      algorithms: algorithms.clone(),
+      ..Default::default()
+    });
+    let pin = typed_pin(&old.host_keys()[0]);
+    let modern = options(vec![password(PASSWORD)], pin.clone());
+    let error = failed(result(connect_to(old.address(), modern)).await, SshErrorCode::Algorithms);
+    assert_eq!(error.server_algorithms, list(&["ssh-rsa"]));
+
+    let mut listed = ConnectOptions::new("someone", vec![password(PASSWORD)], pin, algorithms).expect("the options");
+    listed.timeout = super::TEST_MAX;
+    assert_eq!(passed(result(connect_to(old.address(), listed)).await).info().algorithms.host_key, "ssh-rsa");
+  });
+}
+
+#[test]
+fn a_host_key_that_is_too_large_to_check_is_named() {
+  run(async {
+    let server = server(ServerOptions { host_keys: vec![key!("rsa_8200").into()], ..Default::default() });
+    for host_key in [pins(&server), typed_pin(&server.host_keys()[0]), HostKeyCheck::Ask] {
+      let connecting = connect_to(server.address(), options(vec![password(PASSWORD)], host_key));
+      let error = failed(result(connecting).await, SshErrorCode::HostKey);
+      assert_eq!(error.host_key, None, "it is not proven");
+      assert!(error.message.contains("8200 bits") && error.message.contains("cannot be checked"), "{error}");
+    }
+    assert!(server.record().logins.is_empty());
+  });
+}
+
 #[test]
 fn the_app_decides_on_an_unknown_key() {
   run(async {
@@ -511,6 +618,13 @@ fn a_server_with_older_names_only_needs_the_app_to_list_them() {
 }
 
 // ---- Options ---------------------------------------------------------------------------
+
+#[test]
+fn an_ipv6_address_has_brackets_in_a_message() {
+  assert_eq!(peer_name("::1", 22), "[::1]:22");
+  assert_eq!(peer_name("127.0.0.1", 22), "127.0.0.1:22");
+  assert_eq!(peer_name("example.com", 2222), "example.com:2222");
+}
 
 #[test]
 fn wrong_options_are_refused_before_a_connection() {
@@ -738,6 +852,33 @@ fn a_channel_the_server_opens_is_refused() {
   });
 }
 
+/// A server that sends to a session that closes does not lose the goodbye,
+/// and one that never closes its side gets the whole grace and no more.
+#[test]
+fn a_session_that_closes_lingers_for_the_grace() {
+  run(async {
+    let (near, far) = tokio::io::duplex(LINK_BYTES);
+    let (near, near_closed) = held(near);
+    let connecting = over(near, options(vec![Auth::None], HostKeyCheck::Ask));
+    let key = peer_key(&FIRST_KEY);
+    let accepts = async {
+      let mut connecting = connecting;
+      let Step::HostKey(_, answer) = connecting.next().await else { panic!("the host key comes first") };
+      answer.give(true);
+      passed(result(connecting).await)
+    };
+    let (mut peer, session) = tokio::join!(RekeyPeer::accept(far, &key), accepts);
+    let started = Instant::now();
+    session.close();
+    assert_eq!(session.closed().await, None);
+    peer.goodbye().await;
+    // The peer holds its side open.
+    near_closed.await.expect_err("nothing is sent");
+    assert!(started.elapsed() >= Duration::from_millis(SSH_CLOSE_GRACE_MS), "{:?}", started.elapsed());
+    drop(peer);
+  });
+}
+
 /// Stands between a client and a `TestServer`, and can stop to forward
 /// without a sign to either side: a link that drops without a FIN.
 struct Relay {
@@ -766,6 +907,16 @@ impl Relay {
   }
 }
 
+/// `stream`, and what fails once it is dropped.
+fn held(stream: DuplexStream) -> (impl Duplex + 'static, oneshot::Receiver<()>) {
+  let (held, dropped) = oneshot::channel::<()>();
+  // The inspector is there for what it holds.
+  let stream = InspectReader::new(stream, move |_: &[u8]| {
+    let _ = &held;
+  });
+  (stream, dropped)
+}
+
 /// A session with `server` through a relay.
 async fn relayed(server: &TestServer, keep_alive: Option<KeepAlive>) -> (Session, Relay) {
   let mut socket = TcpStream::connect(server.address()).await.expect("a connection to the server");
@@ -781,11 +932,7 @@ async fn relayed(server: &TestServer, keep_alive: Option<KeepAlive>) -> (Session
   });
   let mut options = options(vec![password(PASSWORD)], pins(server));
   options.keep_alive = keep_alive;
-  // The inspector is there for what it holds.
-  let (held, near_closed) = oneshot::channel::<()>();
-  let near = InspectReader::new(near, move |_: &[u8]| {
-    let _ = &held;
-  });
+  let (near, near_closed) = held(near);
   (passed(result(over(near, options)).await), Relay { stuck, forward, near: near_closed })
 }
 
@@ -798,6 +945,9 @@ fn write_server() -> TestServer {
     ..Default::default()
   })
 }
+
+/// What a machine under load may add to a time.
+const SLACK: Duration = Duration::from_secs(20);
 
 /// Drops the link of `session` during a write.
 async fn stuck_write(session: &Session, relay: Relay) -> Relay {
@@ -821,6 +971,22 @@ fn a_link_that_drops_ends_an_idle_session() {
   });
 }
 
+/// The answers of the server count, so a session without any other traffic
+/// stays.
+#[test]
+fn an_idle_session_goes_on() {
+  run(async {
+    let server = password_server();
+    let keep_alive = KeepAlive::new(Duration::from_millis(400), 4).expect("a keepalive");
+    let mut options = options(vec![password(PASSWORD)], pins(&server));
+    options.keep_alive = Some(keep_alive);
+    let session = passed(result(connect_to(server.address(), options)).await);
+    let ended = tokio::time::timeout(3 * keep_alive.bound(), session.closed()).await;
+    assert!(ended.is_err(), "{ended:?}");
+    session.russh().send_ping().await.expect("the session goes on");
+  });
+}
+
 /// russh's keepalive does not run during a write.
 #[test]
 fn a_link_that_drops_ends_a_session_in_a_write() {
@@ -830,7 +996,10 @@ fn a_link_that_drops_ends_a_session_in_a_write() {
     let keep_alive = KeepAlive::new(Duration::from_millis(1500), 1).expect("a keepalive");
     let (session, relay) = relayed(&server, Some(keep_alive)).await;
     let relay = stuck_write(&session, relay).await;
+    let started = Instant::now();
     let error = session.closed().await.expect("a reason");
+    let took = started.elapsed();
+    assert!(took < keep_alive.bound() + SLACK, "{took:?}");
     assert_eq!(error.code, SshErrorCode::Disconnected);
     assert!(error.message.ends_with("the server takes no more data"), "{error}");
     relay.near_closes().await;
@@ -896,7 +1065,7 @@ fn no_error_and_no_log_line_holds_a_secret() {
   let key = generate_key(KeyType::Ed25519, "").expect("a key");
   let mut secrets: Vec<String> = [SECRET, WRONG_SECRET].iter().flat_map(|secret| shapes(secret.as_bytes())).collect();
   secrets.extend(key.private_key.lines().filter(|line| !line.starts_with("-----")).skip(1).map(str::to_string));
-  let private = russh::keys::decode_secret_key(&key.private_key, None).expect("the key reads");
+  let private = decode_secret_key(&key.private_key, None).expect("the key reads");
   let seed = private.key_data().ed25519().expect("an Ed25519 key").private.to_bytes();
   secrets.extend(shapes(&seed));
 
