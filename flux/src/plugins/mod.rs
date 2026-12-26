@@ -15,6 +15,8 @@ pub mod events;
 pub mod js_error;
 pub(crate) mod js_source;
 pub mod marshal;
+#[cfg(feature = "ssh")]
+pub(crate) mod options;
 pub(crate) mod rejections;
 pub mod seekable;
 pub mod value;

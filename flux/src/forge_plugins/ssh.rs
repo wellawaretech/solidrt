@@ -18,7 +18,6 @@
 use std::future::Future;
 use std::io;
 use std::rc::Rc;
-use std::time::Duration;
 
 use rquickjs::class::{JsClass, Trace};
 use rquickjs::function::MutFn;
@@ -38,9 +37,8 @@ use crate::forge_plugins::p2p::P2pStream;
 use crate::pending::{Hold, PendingOps};
 use crate::plugins::js_error::{JsResult, ThrowJs};
 use crate::plugins::js_source::{self, include_source, JsSource, SourceTag};
-use crate::plugins::marshal::{
-  array_length, brand_check, define_field, limit, mark_observed, or_null, present_field, with_hold, Branded, OptArg,
-};
+use crate::plugins::marshal::{brand_check, define_field, mark_observed, or_null, with_hold, Branded, OptArg};
+use crate::plugins::options::{one_or_more, text, texts, whole, Fields};
 use crate::plugins::value::Neutral;
 use crate::standards_plugins::abort::{subscribe, AbortSignal};
 use crate::standards_plugins::body::{byte_stream_readable_with, chunk_bytes};
@@ -89,134 +87,6 @@ fn throw_read(ctx: &Ctx<'_>, error: &io::Error) -> rquickjs::Error {
 }
 
 // ---- Options -----------------------------------------------------------------
-
-/// An options object as one call reads it. Every error is a `TypeError` that
-/// names the call and the option, and never the value.
-pub(crate) struct Fields<'js> {
-  object: Object<'js>,
-  api: &'static str,
-  /// What stands before the name of an option in an error: "pty.".
-  within: &'static str,
-}
-
-impl<'js> Fields<'js> {
-  /// The options of `api`, which are an object, or absent.
-  pub(crate) fn of(ctx: &Ctx<'js>, api: &'static str, options: OptArg<Value<'js>>) -> rquickjs::Result<Fields<'js>> {
-    let object = match options.0 {
-      None => Object::new(ctx.clone())?,
-      Some(value) if value.is_undefined() || value.is_null() => Object::new(ctx.clone())?,
-      Some(value) => match value.into_object() {
-        Some(object) => object,
-        None => return Err(Exception::throw_type(ctx, &format!("{api}: the options must be an object"))),
-      },
-    };
-    Ok(Fields { object, api, within: "" })
-  }
-
-  pub(crate) fn error(&self, message: impl std::fmt::Display) -> rquickjs::Error {
-    Exception::throw_type(self.object.ctx(), &format!("{}: {message}", self.api))
-  }
-
-  fn must_be(&self, name: &str, what: &str) -> rquickjs::Error {
-    self.error(format!("{}{name} must be {what}", self.within))
-  }
-
-  /// `None` for an option that is absent, `undefined` or `null`.
-  pub(crate) fn value(&self, name: &str) -> rquickjs::Result<Option<Value<'js>>> {
-    present_field(&self.object, name)
-  }
-
-  fn read<T>(
-    &self,
-    name: &str,
-    what: &str,
-    read: impl FnOnce(&Value<'js>) -> Option<T>,
-  ) -> rquickjs::Result<Option<T>> {
-    match self.value(name)? {
-      None => Ok(None),
-      Some(value) => read(&value).map(Some).ok_or_else(|| self.must_be(name, what)),
-    }
-  }
-
-  pub(crate) fn text(&self, name: &str) -> rquickjs::Result<Option<String>> {
-    self.read(name, "a string", text)
-  }
-
-  fn required_text(&self, name: &str) -> rquickjs::Result<String> {
-    self.text(name)?.ok_or_else(|| self.must_be(name, "a string"))
-  }
-
-  pub(crate) fn texts(&self, name: &str) -> rquickjs::Result<Option<Vec<String>>> {
-    match self.value(name)? {
-      None => Ok(None),
-      Some(value) => match texts(&value)? {
-        Some(texts) => Ok(Some(texts)),
-        None => Err(self.must_be(name, "an array of strings")),
-      },
-    }
-  }
-
-  pub(crate) fn whole<T: TryFrom<i64>>(&self, name: &str, what: &str) -> rquickjs::Result<Option<T>> {
-    self.read(name, what, whole)
-  }
-
-  /// A bound: a positive integer, or `Infinity`, which is `T`'s largest.
-  fn bound(&self, name: &str) -> rquickjs::Result<Option<u64>> {
-    let Some(value) = self.value(name)? else { return Ok(None) };
-    let bound = limit(&value, u64::MAX, self.api, &format!("{}{name}", self.within));
-    match bound {
-      Ok(bound) => Ok(Some(bound.unwrap_or(u64::MAX))),
-      Err(message) => Err(Exception::throw_type(self.object.ctx(), &message)),
-    }
-  }
-
-  fn size(&self, name: &str) -> rquickjs::Result<Option<usize>> {
-    Ok(self.bound(name)?.map(|bound| usize::try_from(bound).unwrap_or(usize::MAX)))
-  }
-
-  /// A time in milliseconds; `Infinity` is a time that no wait reaches.
-  fn time(&self, name: &str) -> rquickjs::Result<Option<Duration>> {
-    Ok(self.bound(name)?.map(Duration::from_millis))
-  }
-
-  /// The options object under `name`.
-  pub(crate) fn within(&self, name: &str, within: &'static str) -> rquickjs::Result<Option<Fields<'js>>> {
-    let object = self.read(name, "an object", |value| value.as_object().cloned())?;
-    Ok(object.map(|object| Fields { object, api: self.api, within }))
-  }
-}
-
-/// A lone surrogate makes a string none: it has no UTF-8.
-fn text(value: &Value<'_>) -> Option<String> {
-  value.as_string()?.to_string().ok()
-}
-
-fn whole<T: TryFrom<i64>>(value: &Value<'_>) -> Option<T> {
-  T::try_from(crate::plugins::marshal::whole_number(value.as_number()?)?).ok()
-}
-
-/// `None` when `value` is no array of strings.
-fn texts(value: &Value<'_>) -> rquickjs::Result<Option<Vec<String>>> {
-  let Some(array) = value.as_array() else { return Ok(None) };
-  let mut texts = Vec::new();
-  for index in 0..array_length(array)? {
-    match text(&array.get::<Value>(index)?) {
-      Some(text) => texts.push(text),
-      None => return Ok(None),
-    }
-  }
-  Ok(Some(texts))
-}
-
-/// One value, or the values of an array.
-pub(crate) fn one_or_more<'js>(value: Value<'js>) -> rquickjs::Result<Vec<Value<'js>>> {
-  let Some(array) = value.as_array() else { return Ok(vec![value]) };
-  let mut values = Vec::new();
-  for index in 0..array_length(array)? {
-    values.push(array.get(index)?);
-  }
-  Ok(values)
-}
 
 /// An argument that must be a string.
 fn argument(ctx: &Ctx<'_>, api: &str, name: &str, value: &Value<'_>) -> rquickjs::Result<String> {
@@ -268,7 +138,7 @@ fn read_auth<'js>(fields: &Fields<'js>) -> rquickjs::Result<(Vec<Auth>, Vec<Opti
     auth.push(match (text(&entry).as_deref(), entry.into_object()) {
       (Some("none"), _) => Auth::None,
       (None, Some(object)) => {
-        let entry = Fields { object, api: fields.api, within: "auth." };
+        let entry = fields.nested(object, "auth.");
         let password = entry.text("password")?;
         let key = entry.text("privateKey")?;
         let passphrase = entry.text("passphrase")?;
@@ -298,7 +168,7 @@ fn read_host_key<'js>(fields: &Fields<'js>) -> rquickjs::Result<(HostKeyCheck, O
     let Some(object) = pin.into_object().filter(|object| !object.is_function()) else {
       return Err(fields.must_be("hostKey", HOST_KEY));
     };
-    let pin = Fields { object, api: fields.api, within: "hostKey." };
+    let pin = fields.nested(object, "hostKey.");
     let (fingerprint, key_type) = (pin.required_text("fingerprint")?, pin.text("type")?);
     pins.push(HostKeyPin::new(&fingerprint, key_type.as_deref()).map_err(|message| fields.error(message))?);
   }
@@ -323,7 +193,7 @@ fn read_keep_alive(fields: &Fields<'_>) -> rquickjs::Result<Option<Option<KeepAl
     return Ok(Some(None));
   }
   let Some(object) = value.into_object() else { return Err(fields.must_be("keepAlive", KEEP_ALIVE)) };
-  let entry = Fields { object, api: fields.api, within: "keepAlive." };
+  let entry = fields.nested(object, "keepAlive.");
   let (Some(interval), Some(missed)) = (entry.time("intervalMs")?, entry.bound("maxMissed")?) else {
     return Err(fields.must_be("keepAlive", KEEP_ALIVE));
   };
@@ -340,8 +210,7 @@ fn read_shell(fields: &Fields<'_>) -> rquickjs::Result<ShellOptions> {
   const COUNT: &str = "a positive integer";
   let mut env = Vec::new();
   if let Some(variables) = fields.within("env", "env.")? {
-    for name in variables.object.keys::<String>() {
-      let name = name?;
+    for name in variables.names()? {
       let value = variables.required_text(&name)?;
       env.push((name, value));
     }

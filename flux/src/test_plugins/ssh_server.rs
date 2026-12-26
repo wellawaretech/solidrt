@@ -13,8 +13,9 @@ use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value};
 
 use forge::ssh::test_server::{Fault, LoginRule, Round, ServerOptions, TestServer};
 
-use crate::forge_plugins::ssh::{one_or_more, read_algorithms, Fields};
+use crate::forge_plugins::ssh::read_algorithms;
 use crate::plugins::marshal::{define_field, JsArray, OptArg};
+use crate::plugins::options::{one_or_more, Fields};
 use crate::plugins::value::Neutral;
 
 pub const MODULE_NAME: &str = "flux:test/ssh-server";
