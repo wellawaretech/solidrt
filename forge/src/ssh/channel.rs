@@ -144,8 +144,9 @@ pub struct CommandOptions {
   pub shell: ShellOptions,
   /// Goes to the program first. `spawn` leaves stdin open after it.
   pub stdin: Option<Vec<u8>>,
-  /// From when it runs. `output` then fails, and a program of `spawn` is
-  /// killed: its `status` is an empty `Exit`.
+  /// `output` counts from its call, so with the time to open the channel and
+  /// to start the program, and then fails. `spawn` counts from when the
+  /// program runs, and then kills it: its `status` is an empty `Exit`.
   pub timeout: Option<Duration>,
   /// Of `output()`, for stdout and for stderr.
   pub max_output: u64,
@@ -1527,7 +1528,8 @@ impl ChannelStream {
     self.held.close_stdin()
   }
 
-  /// Closes the connection at once: the view ends after what it holds.
+  /// Closes the connection at once: the view ends after what it holds, and a
+  /// write fails.
   pub fn close(&self) {
     self.held.state.close();
   }

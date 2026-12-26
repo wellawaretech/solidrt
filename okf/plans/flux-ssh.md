@@ -35,11 +35,12 @@ The mechanism, checked against russh 0.67.1 in its source and with a probe
   window, and the credit for it goes back when it is taken. The unread stdout
   of one command is thus at most `maxUnreadStdout` plus two windows
   (`SSH_WINDOW_BYTES`): one in forge's buffer, one in russh's queue.
-- **An unread stderr never stalls stdout.** Past `maxUnreadStderr` the stream
-  gives what it holds and then errors, later bytes are dropped, and stdout
-  goes on. An error, not silent loss. A stderr that the app does read, only
-  slower than the network, is backpressure: stdout waits with it, at most
-  `SSH_STDERR_WAIT_MS` after the last read.
+- **An unread stderr stalls stdout once, for `SSH_STDERR_WAIT_MS`.** Past
+  `maxUnreadStderr` stdout waits with it, at most that long after the last
+  read. A stderr that the app does read, only slower than the network, is
+  thus backpressure. After the wait the stream gives what it holds and then
+  errors, later bytes are dropped, and stdout goes on. An error, not silent
+  loss.
 - **An unread stdout is backpressure.** The remote program waits. russh keeps
   both streams of a channel in one ordered queue, so stderr behind a held
   stdout is held too. `stdout.cancel()` drops stdout instead and frees the
@@ -234,8 +235,8 @@ declare module "flux:ssh" {
 | `kill()` | Closes the channel at once; the session stays open. A write that waits or comes later rejects with `refused`. SSH gives no promise that the remote process ends. |
 | `kill("SIGTERM")` | Sends the signal request, which a server may ignore. Dropbear loses one that comes before the program runs: wait for its first output. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. `status()` reports the same names. |
 | `status()` | Settles when the server reports the exit. `{ code: null, signal: null, success: false }` after `kill()`, after the `timeoutMs` of `spawn()`, and for a channel closed without a report. Dropbear reports the exit after it sent the last output, so there an unread stdout larger than the window holds it back. |
-| `output()` | Rejects with `timeout` after `timeoutMs`, and with an `Error` when stdout or stderr passes `maxOutputBytes` (Node's `maxBuffer`, which counts each one too). It closes `stdin` after the option's bytes; `spawn()` leaves it open. |
-| `timeoutMs` with `spawn()` | `kill()` at that time, as in `flux:subprocess`. |
+| `output()` | Rejects with `timeout` when `timeoutMs` has passed since the call: the time to open the channel and to start the program counts. Rejects with an `Error` when stdout or stderr passes `maxOutputBytes` (Node's `maxBuffer`, which counts each one too). It closes `stdin` after the option's bytes; `spawn()` leaves it open. |
+| `timeoutMs` with `spawn()` | `kill()` when the program has run for that long, as in `flux:subprocess`. |
 | Lost connection, `session.close()` | The streams error, and a `status()` that did not settle rejects with `disconnected`. |
 | A dropped `RemoteChild` | forge closes its channel; russh does not. |
 
@@ -431,7 +432,7 @@ its other channels while one is blocked.
 | 16 MiB of random bytes through `cat` (real) | The same bytes return. |
 | `exit 127` (real) | `code` is 127. |
 | stderr filled and not read | stdout goes on after one wait; stderr errors past its bound. |
-| stderr first read long after it is full | Every byte arrives. |
+| stderr first read long after it is full, within `SSH_STDERR_WAIT_MS` | Every byte arrives. After the wait it is the row above. |
 | stdout not read | `status()` of a program that exited settles; another command and the keepalive go on. |
 | `stdout.cancel()` on a held stdout | The remote program goes on. |
 | A stdin write against a full window | Waits, then resumes. |
@@ -666,7 +667,7 @@ views:
 
 | Field | Written by | Read by |
 |---|---|---|
-| `stdout`, `stderr`: `Mutex<Buffer>`, with the waker of the view, and a `Notify` for the pump; `Buffer` is a queue of `Bytes`, `discards`, `end`, `was_read` and the number of its view | The pump | The views |
+| `stdout`, `stderr`: `Mutex<Buffer>`, with the waker of the view, and a `Notify` for the pump; `Buffer` is a queue of `Bytes`, `discards`, `end` and the number of its view | The pump | The views |
 | `exit: watch<Option<Exit>>` | `Handler::exit_status`, `exit_signal`, `channel_close` | `status()` |
 | `adjusts: AtomicUsize` and a `Notify` | `Handler::window_adjusted` adds, the pump takes away | The stdin gate |
 | `size: watch<(u32, u32)>` | `resize()` | The controls, which send the latest |
