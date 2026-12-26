@@ -233,7 +233,7 @@ test("a cancelled stderr holds nothing back", async () => {
   expect(performance.now() - started).toBeLessThan(BEFORE_STDERR_WAIT_MS)
 })
 
-test("kill ends the connection to a program, and the session goes on", async () => {
+test("kill ends the program and the connection to it, and the session goes on", async () => {
   let server = serve()
   let session = await login(server)
   let child = await session.command("say up; hang").spawn()
@@ -247,7 +247,25 @@ test("kill ends the connection to a program, and the session goes on", async () 
   expect((await write).code).toBe("refused")
   expect((await reader.read()).done).toBe(true)
   await until(() => server.record().closed === 1)
+  expect(server.record().signals).toEqual(["SIGKILL"])
   expect((await session.command("say on").output()).stdout).toBe("on\n")
+})
+
+test("the signals before a kill go out first", async () => {
+  let server = serve()
+  let session = await login(server)
+  let child = await session.command("hang").spawn()
+  child.kill("SIGTERM")
+  child.kill("SIGINT")
+  child.kill()
+  await until(() => server.record().closed === 1)
+  expect(server.record().signals).toEqual(["SIGTERM", "SIGINT", "SIGKILL"])
+  // Also when the session ends at once.
+  child = await session.command("hang").spawn()
+  child.kill()
+  session.close()
+  await until(() => server.record().open === 0)
+  expect(server.record().signals.length).toBe(4)
 })
 
 test("kill sends a signal by its name", async () => {
@@ -306,21 +324,26 @@ test("a variable reaches a program, and one the server refuses is named", async 
 test("a timeout fails output, and kills what spawn started", async () => {
   let server = serve()
   let session = await login(server)
-  expect((await failure(session.command("hang", { timeoutMs: 50 }).output())).code).toBe("timeout")
+  expect((await failure(session.command("hang", { timeoutMs: 500 }).output())).code).toBe("timeout")
   let child = await session.command("say up; hang", { timeoutMs: 50 }).spawn()
   expect(await text(child.stdout)).toBe("up\n")
   expect(await child.status()).toEqual({ code: null, signal: null, success: false })
   await until(() => server.record().closed === 2)
+  expect(server.record().signals).toEqual(["SIGKILL", "SIGKILL"])
 })
 
 test("an output over maxOutputBytes is an error of the app", async () => {
   let server = serve()
   let session = await login(server)
   for (let stream of ["out", "err"]) {
-    let error = await reason(session.command(`${stream} 1001`, { maxOutputBytes: 1000 }).output())
+    let error = await reason(
+      session.command(`${stream} 1001; hang`, { maxOutputBytes: 1000 }).output(),
+    )
     expect(error).not.toBeInstanceOf(SshError)
     expect(error.message).toContain("maxOutputBytes")
   }
+  await until(() => server.record().closed === 2)
+  expect(server.record().signals).toEqual(["SIGKILL", "SIGKILL"])
   let whole = await session
     .command("out 1000", { maxOutputBytes: 1000, encoding: "buffer" })
     .output()
@@ -974,6 +997,8 @@ test("a program and a stream that the app drops close their channel", async () =
   })()
   expect(server.record().channels).toBe(2)
   await collect(() => server.record().closed === 2)
+  // The program can go on: nobody asked to kill it.
+  expect(server.record().signals).toEqual([])
   expect((await session.command("say on").output()).stdout).toBe("on\n")
   listener.close()
 })

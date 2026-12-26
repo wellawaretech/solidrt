@@ -160,7 +160,9 @@ declare module "flux:ssh" {
     connect(host: string, port: number): Promise<SshStream>
     /**
      * Ends the session and everything in it. {@link closed} settles at once.
-     * The streams that are open fail with the code "disconnected".
+     * The streams that are open fail with the code "disconnected". A signal
+     * from {@link RemoteChild.kill} before it still goes to the server. The
+     * programs that it does not kill can go on.
      */
     close(): void
   }
@@ -209,7 +211,8 @@ declare module "flux:ssh" {
      * With {@link RemoteCommand.output} it starts at the call, so the time
      * to start the program counts. Then the promise rejects with the code
      * "timeout". With {@link RemoteCommand.spawn} it starts when the program
-     * runs. Then it does what {@link RemoteChild.kill} does.
+     * runs. At its end the program is killed as {@link RemoteChild.kill} does
+     * it, with the same limits.
      */
     timeoutMs?: number
     /**
@@ -220,7 +223,7 @@ declare module "flux:ssh" {
     /**
      * For `output()` only: the most bytes of stdout, and of stderr. Default
      * 64 MiB. With more the promise rejects with an `Error`, and the program
-     * loses its connection.
+     * is killed as {@link RemoteChild.kill} does it, with the same limits.
      */
     maxOutputBytes?: number
   }
@@ -254,7 +257,8 @@ declare module "flux:ssh" {
 
   /**
    * A program that runs on the server. Its connection closes when the app
-   * drops it and its streams, and no `status()` waits.
+   * drops it and its streams, and no `status()` waits. The runtime does not
+   * kill the program then: it can go on without the app.
    */
   type RemoteChild = {
     /**
@@ -268,8 +272,14 @@ declare module "flux:ssh" {
     /** As `stdout`. See {@link UnreadLimits.maxUnreadStderr} for one that nobody reads. */
     stderr: ReadableStream<Uint8Array>
     /**
-     * Without a name: ends the connection to the program at once. The
-     * session stays open. SSH does not promise that the program ends.
+     * Without a name: asks the server to kill the program ("SIGKILL") and
+     * ends the connection to it at once. The session stays open.
+     *
+     * SSH does not promise that the program ends. A server can ignore the
+     * signal, and Dropbear sends it to the first process of the command line
+     * only. With OpenSSH a program that goes on keeps its place in the
+     * session, which has 10 of them by default. The next program of the
+     * session starts when the killed one is gone, or after 1 second.
      *
      * With a name: asks the server to send that signal to the program. A
      * server can ignore it. "SIGSTOP", "SIGCONT" and the other names that

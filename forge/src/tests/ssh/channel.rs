@@ -6,10 +6,11 @@ use russh::keys::ssh_encoding::{Decode, Decoder};
 use russh::{ChannelId, Sig};
 
 use super::session::{
-  connect_to, options, passed, password, password_server, pins, relayed, result, server, session, PASSWORD, SLACK,
+  connect_to, options, passed, password, password_server, pins, relayed, relayed_with, result, server, session,
+  PASSWORD, SLACK,
 };
 use super::{bytes, run};
-use crate::ssh::channel::{Backlog, Buffer, Channels};
+use crate::ssh::channel::{Backlog, Buffer, Channels, SIGNALS};
 use crate::ssh::test_program::{pattern, PATTERN_BYTES};
 use crate::ssh::test_server::{Fault, LoginRule, ServerOptions, TestServer};
 use crate::ssh::{
@@ -35,6 +36,9 @@ const STILL_PAUSE: Duration = Duration::from_millis(2);
 
 /// More than the round trips add to what the server received.
 const STILL_BYTES: usize = 32 * 1024;
+
+/// How often a test repeats what two tasks can do in either order.
+const RACE_ROUNDS: usize = 20;
 
 /// A wait that no test sees the end of.
 pub(super) const FOREVER: Duration = Duration::from_secs(3600);
@@ -497,7 +501,7 @@ fn small_messages_join_in_a_buffer() {
 // ---- Bounds of a command ---------------------------------------------------------------
 
 #[test]
-fn an_output_over_its_bound_closes_the_channel() {
+fn an_output_over_its_bound_kills_the_program() {
   run(async {
     let server = password_server();
     let session = session(&server).await;
@@ -506,7 +510,8 @@ fn an_output_over_its_bound_closes_the_channel() {
       let options = CommandOptions { max_output: 1000, ..Default::default() };
       let error = output(&session, line, options).await.expect_err("it is too large");
       assert_eq!(error, OutputError::TooLarge { stream, max: 1000 });
-      server.until(|record| record.closed == closed + 1).await;
+      let signals = server.until(|record| record.closed == closed + 1).await.signals;
+      assert_eq!(signals, vec!["SIGKILL"; closed + 1]);
     }
     let options = CommandOptions { max_output: 1000, ..Default::default() };
     output(&session, "out 1000; err 1000; exit 0", options).await.expect("each one has the whole bound");
@@ -515,7 +520,7 @@ fn an_output_over_its_bound_closes_the_channel() {
 }
 
 #[test]
-fn a_timeout_closes_the_channel() {
+fn a_timeout_kills_the_program() {
   run(async {
     let server = password_server();
     let session = session(&server).await;
@@ -523,12 +528,15 @@ fn a_timeout_closes_the_channel() {
     let error = output(&session, "hang", options.clone()).await.expect_err("it takes too long");
     let OutputError::Ssh(error) = error else { panic!("{error}") };
     assert_eq!(error.code, SshErrorCode::Timeout);
-    server.until(|record| record.closed == 1).await;
+    let record = server.until(|record| record.closed == 1).await;
+    // On a machine under load the program may not run yet.
+    assert_eq!(record.signals, vec!["SIGKILL"; record.commands.len()]);
 
     let child = spawn_with(&session, "hang", options).await.expect("it runs");
     assert_eq!(child.status().await, Ok(Exit::default()));
     assert_eq!(all(child.stdout()).await, b"");
-    server.until(|record| record.closed == 2).await;
+    let record = server.until(|record| record.closed == 2).await;
+    assert_eq!(record.signals, vec!["SIGKILL"; record.commands.len()]);
     answers(&session).await;
   });
 }
@@ -541,7 +549,8 @@ fn a_dropped_output_closes_the_channel() {
     let running = tokio::spawn(session.command("hang", CommandOptions::default()).expect("a command").output());
     server.until(|record| record.commands == ["hang"]).await;
     running.abort();
-    server.until(|record| record.closed == 1).await;
+    let signals = server.until(|record| record.closed == 1).await.signals;
+    assert!(signals.is_empty(), "a program that nobody waits for can go on");
     answers(&session).await;
   });
 }
@@ -576,6 +585,8 @@ fn kill_closes_the_channel_and_not_the_session() {
     assert_eq!(ended.status().await, Ok(code(5)));
     ended.kill();
     assert_eq!(ended.status().await, Ok(code(5)));
+    // The ones above, and none for the one that ended.
+    assert_eq!(server.until(|record| record.closed == 4).await.signals, ["SIGKILL"; 3]);
     answers(&session).await;
     // Nothing is kept of the closed channels, and none counts for the
     // read-ahead.
@@ -583,6 +594,147 @@ fn kill_closes_the_channel_and_not_the_session() {
     while credit.load(Ordering::Relaxed) > 0 || session.channels() > 0 {
       tokio::time::sleep(Duration::from_millis(1)).await;
     }
+  });
+}
+
+/// The names that the app sent go first, in their order, and the close comes
+/// last: the record is whole when it does.
+#[test]
+fn kill_sends_the_signals_before_it_and_then_its_own() {
+  run(async {
+    let server = password_server();
+    let session = session(&server).await;
+    let mut wanted = Vec::new();
+    for round in 1..=RACE_ROUNDS {
+      let child = spawn(&session, "hang").await;
+      child.signal("SIGTERM").expect("a signal");
+      child.signal("SIGUSR1").expect("a signal");
+      child.kill();
+      child.kill();
+      assert_eq!(child.status().await, Ok(Exit::default()));
+      wanted.extend(["SIGTERM", "SIGUSR1", "SIGKILL"]);
+      assert_eq!(server.until(|record| record.closed == round).await.signals, wanted);
+    }
+  });
+}
+
+/// A program can be meant to go on without its handle.
+#[test]
+fn a_dropped_program_gets_its_signals_and_no_other() {
+  run(async {
+    let server = password_server();
+    let session = session(&server).await;
+    drop(spawn(&session, "hang").await);
+    assert!(server.until(|record| record.closed == 1).await.signals.is_empty());
+    for round in 1..=RACE_ROUNDS {
+      let child = spawn(&session, "hang").await;
+      child.signal("SIGHUP").expect("a signal");
+      drop(child);
+      let signals = server.until(|record| record.closed == round + 1).await.signals;
+      assert_eq!(signals, vec!["SIGHUP"; round]);
+    }
+  });
+}
+
+/// The end of the session overtakes none of them.
+#[test]
+fn a_close_of_the_session_sends_the_signals_first() {
+  run(async {
+    let server = password_server();
+    for round in 1..=RACE_ROUNDS {
+      let session = session(&server).await;
+      let (killed, signalled) = (spawn(&session, "hang").await, spawn(&session, "hang").await);
+      killed.signal("SIGTERM").expect("a signal");
+      killed.kill();
+      signalled.signal("SIGINT").expect("a signal");
+      session.close();
+      assert_eq!(session.closed().await, None);
+      let signals = server.until(|record| (record.connections, record.open) == (round, 0)).await.signals;
+      let count = |name: &str| signals.iter().filter(|signal| *signal == name).count();
+      assert_eq!((count("SIGTERM"), count("SIGKILL"), count("SIGINT")), (round, round, round), "{signals:?}");
+    }
+  });
+}
+
+/// A session that waits `kill_wait` for a killed program.
+async fn session_killing(server: &TestServer, kill_wait: Duration) -> Session {
+  let mut options = options(vec![password(PASSWORD)], pins(server));
+  options.kill_wait = kill_wait;
+  passed(result(connect_to(server.address(), options)).await)
+}
+
+/// A server can ignore the signal. The channel closes then all the same, and
+/// the next program waits no longer than that. A connection waits for none.
+#[test]
+fn a_program_that_ignores_its_kill_loses_its_channel() {
+  const KILL_WAIT: Duration = Duration::from_millis(300);
+  run(async {
+    let server = password_server();
+    let session = session_killing(&server, KILL_WAIT).await;
+    let started = Instant::now();
+    for _ in 0..2 {
+      spawn(&session, "stubborn; hang").await.kill();
+      session.connect("127.0.0.1", server.address().port()).expect("an address").await.expect("a connection");
+    }
+    // The second one waited for the first one, and the answer for both.
+    answers(&session).await;
+    assert!(started.elapsed() >= 2 * KILL_WAIT, "{:?}", started.elapsed());
+    let record = server.record();
+    assert_eq!((record.signals, record.commands.len()), (vec!["SIGKILL".to_string(); 2], 3));
+    while session.channels() > 0 {
+      tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+  });
+}
+
+/// The next program starts as soon as the killed one is gone, and a program
+/// that gets no signal can still end with its stdin.
+#[test]
+fn a_killed_program_that_ends_keeps_nobody_waiting() {
+  run(async {
+    let server = password_server();
+    let session = session_killing(&server, FOREVER).await;
+    for line in ["hang", "stubborn; drain; exit 0"] {
+      spawn(&session, line).await.kill();
+      answers(&session).await;
+    }
+  });
+}
+
+/// russh's loop is stuck in a write, and its queue has no room for all of
+/// the names. Nothing at the app waits for that, and the channel gives up
+/// after the time of its goodbye.
+#[test]
+fn kill_waits_for_no_server() {
+  // Long for a machine under load, which settles the kill before it.
+  const GOODBYE: Duration = Duration::from_secs(2);
+  run(async {
+    let server = password_server();
+    let mut options = options(vec![password(PASSWORD)], pins(&server));
+    options.open_timeout = GOODBYE;
+    options.kill_wait = Duration::ZERO;
+    let (session, relay) = relayed_with(&server, options).await;
+    let writes = spawn(&session, "hang").await;
+    let child = spawn(&session, "hang").await;
+    let write = tokio::spawn(writes.write(many(2 * SSH_WINDOW_BYTES as usize)));
+    relay.drop_link();
+    for name in SIGNALS {
+      child.signal(name).expect("a signal");
+    }
+    let started = Instant::now();
+    child.kill();
+    assert_eq!(child.status().await, Ok(Exit::default()));
+    assert_eq!(all(child.stdout()).await, b"");
+    child.write(b"more".to_vec()).await.expect_err("the channel is closed");
+    assert!(started.elapsed() < GOODBYE, "{:?}", started.elapsed());
+    writes.kill();
+    write.await.expect("the task").expect_err("nobody takes it");
+    while session.channels() > 0 {
+      tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(started.elapsed() < GOODBYE + SLACK, "{:?}", started.elapsed());
+    session.close();
+    relay.near_closes().await;
   });
 }
 
@@ -757,6 +909,8 @@ fn a_channel_that_closes_before_the_program_runs_is_a_refusal() {
 /// A server that never answers an open, a variable or a command.
 #[test]
 fn a_silent_server_ends_an_open_in_a_timeout() {
+  // Long for a machine under load, which opens the channel within it.
+  const OPEN_TIMEOUT: Duration = Duration::from_secs(1);
   run(async {
     for (fault, what) in [
       (Fault::SilentAtOpen, "the command"),
@@ -765,17 +919,39 @@ fn a_silent_server_ends_an_open_in_a_timeout() {
     ] {
       let server = server_with(|options| options.fault = Some(fault));
       let mut options = options(vec![password(PASSWORD)], pins(&server));
-      options.open_timeout = Duration::from_millis(300);
+      options.open_timeout = OPEN_TIMEOUT;
       let session = passed(result(connect_to(server.address(), options)).await);
       let command = CommandOptions { shell: shell(&[("LANG", "C")], None), ..Default::default() };
       let command = if fault == Fault::SilentAtCommand { CommandOptions::default() } else { command };
       let error = spawn_with(&session, "say no", command).await.err().expect("a timeout");
       assert_eq!(error.code, SshErrorCode::Timeout, "{fault:?}: {error}");
-      assert!(error.message.contains(&format!("no answer to {what} in 300 ms")), "{error}");
+      assert!(error.message.contains(&format!("no answer to {what} in 1000 ms")), "{error}");
       // A channel that is confirmed after the timeout is closed too.
       server.confirm();
-      server.until(|record| record.closed == 1).await;
+      let signals = server.until(|record| record.closed == 1).await.signals;
+      // Only the command that was sent can run.
+      let asked = usize::from(fault == Fault::SilentAtCommand);
+      assert_eq!(signals, vec!["SIGKILL"; asked], "{fault:?}");
       session.russh().send_ping().await.expect("the session goes on");
+    }
+  });
+}
+
+/// `output` gives up while its program does not run yet.
+#[test]
+fn an_output_that_is_late_signals_only_a_program_that_it_asked_for() {
+  run(async {
+    for (fault, asked) in [(Fault::SilentAtOpen, 0), (Fault::SilentAtEnv, 0), (Fault::SilentAtCommand, 1)] {
+      let server = server_with(|options| options.fault = Some(fault));
+      let session = session(&server).await;
+      let env: &[_] = if fault == Fault::SilentAtEnv { &[("LANG", "C")] } else { &[] };
+      let timeout = Some(Duration::from_secs(1));
+      let options = CommandOptions { shell: shell(env, None), timeout, ..Default::default() };
+      let error = output(&session, "say no", options).await.expect_err("it takes too long");
+      assert!(matches!(error, OutputError::Ssh(error) if error.code == SshErrorCode::Timeout), "{fault:?}");
+      server.confirm();
+      let signals = server.until(|record| record.closed == 1).await.signals;
+      assert_eq!(signals, vec!["SIGKILL"; asked], "{fault:?}");
     }
   });
 }

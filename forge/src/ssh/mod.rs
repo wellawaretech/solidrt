@@ -87,6 +87,11 @@ pub const SSH_AHEAD_BASE_BYTES: usize = 4 * 1024 * 1024;
 /// channel. Longer than a busy frame, short for a stdout that waits.
 pub const SSH_STDERR_WAIT_MS: u64 = 2000;
 
+/// How long a killed program keeps its channel, and a program that starts
+/// after it waits: a round trip and the end of a process on a slow server,
+/// short for a server that does not kill.
+pub const SSH_KILL_WAIT_MS: u64 = 1000;
+
 /// How long the server may take to open a channel, as long as to connect.
 pub const SSH_OPEN_TIMEOUT_MS: u64 = 10_000;
 

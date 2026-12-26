@@ -33,8 +33,8 @@ use super::keys::{read_private_key, HostKey, HostKeyPin};
 use super::transport::{Duplex, End, Switch};
 use super::{
   SSH_BANNER_MAX_BYTES, SSH_CHANNEL_SLOTS, SSH_CLIENT_ID, SSH_CLOSE_GRACE_MS, SSH_CONNECT_TIMEOUT_MS,
-  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_MAX_PACKET_BYTES, SSH_OPEN_TIMEOUT_MS, SSH_RSA_MAX_BITS,
-  SSH_STDERR_WAIT_MS, SSH_WINDOW_BYTES,
+  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_KILL_WAIT_MS, SSH_MAX_PACKET_BYTES, SSH_OPEN_TIMEOUT_MS,
+  SSH_RSA_MAX_BITS, SSH_STDERR_WAIT_MS, SSH_WINDOW_BYTES,
 };
 use crate::io_runtime;
 use crate::net;
@@ -151,6 +151,8 @@ pub struct ConnectOptions {
   pub(crate) open_timeout: Duration,
   /// `SSH_STDERR_WAIT_MS`, which a test changes.
   pub(crate) stderr_wait: Duration,
+  /// `SSH_KILL_WAIT_MS`, which a test changes.
+  pub(crate) kill_wait: Duration,
 }
 
 impl ConnectOptions {
@@ -179,6 +181,7 @@ impl ConnectOptions {
       keep_alive: Some(KeepAlive::default()),
       open_timeout: Duration::from_millis(SSH_OPEN_TIMEOUT_MS),
       stderr_wait: Duration::from_millis(SSH_STDERR_WAIT_MS),
+      kill_wait: Duration::from_millis(SSH_KILL_WAIT_MS),
     })
   }
 }
@@ -648,6 +651,7 @@ impl Login {
           handle: Arc::new(handle),
           open_timeout: options.open_timeout,
           stderr_wait: options.stderr_wait,
+          kill_wait: options.kill_wait,
           shared: self.shared.clone(),
         },
       }),
@@ -1186,7 +1190,8 @@ impl Session {
   }
 
   /// Ends the session: `closed()` resolves at once, and the socket closes
-  /// after a goodbye that takes at most `SSH_CLOSE_GRACE_MS`.
+  /// after a goodbye that takes at most `SSH_CLOSE_GRACE_MS`. Signals that a
+  /// program was sent before it go out first.
   pub fn close(&self) {
     self.guard.close();
   }
@@ -1235,6 +1240,7 @@ pub(crate) struct Link {
   pub(crate) handle: Arc<client::Handle<Client>>,
   pub(crate) open_timeout: Duration,
   pub(crate) stderr_wait: Duration,
+  pub(crate) kill_wait: Duration,
   shared: Arc<Shared>,
 }
 
@@ -1279,12 +1285,20 @@ impl SessionGuard {
   }
 
   fn close(&self) {
+    // The end below takes each channel's task away, also from signals that
+    // it did not send yet.
+    let channels = self.link.channels().states();
     if !self.link.switch.close() {
       return;
     }
     let (switch, handle) = (self.link.switch.clone(), self.link.handle.clone());
     io_runtime::handle().spawn(async move {
-      let goodbye = async { handle.disconnect(Disconnect::ByApplication, "", "").await.is_ok() };
+      let goodbye = async {
+        for channel in &channels {
+          channel.send_signals().await;
+        }
+        handle.disconnect(Disconnect::ByApplication, "", "").await.is_ok()
+      };
       switch.linger(Duration::from_millis(SSH_CLOSE_GRACE_MS), goodbye).await;
     });
   }

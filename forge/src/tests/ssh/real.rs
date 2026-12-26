@@ -11,6 +11,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use super::channel::{
   all, assert_same, code, line, many, next, output, shell, signal, spawn, spawn_with, FOREVER, MIB,
@@ -19,7 +20,8 @@ use super::session::{connect_to, failed, methods, passed, password, private_key,
 use super::{run, TEST_MAX};
 use crate::ssh::{
   connect_over, generate_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge, CommandOptions, ConnectOptions,
-  Exit, HostKeyCheck, HostKeyPin, KeyType, Pty, Session, ShellOptions, SshError, SshErrorCode, Step, UnreadLimits,
+  Exit, HostKeyCheck, HostKeyPin, KeyType, OutputError, Pty, Session, ShellOptions, SshError, SshErrorCode, Step,
+  UnreadLimits,
 };
 
 /// What goes through a program and back.
@@ -27,6 +29,18 @@ const TRANSFER_BYTES: usize = 16 * MIB;
 
 /// More stderr than waits unread at the app and on the way to it.
 const LATE_STDERR_BYTES: usize = 3 * MIB;
+
+/// How long a server may take to end a program that got its signal, and the
+/// pause between two looks.
+const GONE_WITHIN: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+
+/// The `timeout` of a command that takes longer.
+const COMMAND_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Programs that are killed before they show that they run: fewer than
+/// `OPENSSH_MAX_SESSIONS`.
+const KILLED_AT_START: usize = 5;
 
 /// `MaxSessions` of OpenSSH, whose default the servers keep.
 const OPENSSH_MAX_SESSIONS: usize = 10;
@@ -85,6 +99,24 @@ fn on_each<T: Future<Output = ()>>(test: impl Fn(Server) -> T) {
 async fn answers(session: &Session) {
   let done = output(session, "echo here", CommandOptions::default()).await.expect("another command runs");
   assert_eq!(done.stdout, b"here\n");
+}
+
+/// How many programs of the test user have `mark` in their command line. The
+/// brackets keep the search from finding itself.
+async fn running(session: &Session, mark: &str) -> usize {
+  let (first, rest) = mark.split_at(1);
+  let search = format!("pgrep -c -u $(id -u) -f '[{first}]{rest}'");
+  let done = output(session, &search, CommandOptions::default()).await.expect("the search runs");
+  String::from_utf8(done.stdout).expect("text").trim().parse().expect("a count")
+}
+
+/// Waits until no program with `mark` is left.
+async fn assert_gone(session: &Session, mark: &str) {
+  let started = Instant::now();
+  while running(session, mark).await > 0 {
+    assert!(started.elapsed() < GONE_WITHIN, "{mark} runs on");
+    tokio::time::sleep(LOOK_AGAIN).await;
+  }
 }
 
 async fn assert_echoes(session: &Session) {
@@ -251,6 +283,92 @@ fn a_program_past_the_limit_of_openssh_is_refused() {
       }
     };
     assert_eq!(next.status().await, Ok(code(3)));
+  });
+}
+
+/// `kill` alone, after a signal, right after the start, and by a timeout and
+/// a bound. Each program is one process: Dropbear signals only the first one
+/// of a command line.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_killed_program_is_gone_from_a_real_server() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    let child = spawn(&session, "echo ready; exec sleep 3001").await;
+    assert_eq!(line(&mut child.stdout()).await, "ready");
+    assert_eq!(running(&session, "sleep 3001").await, 1);
+    child.kill();
+    assert_eq!(child.status().await, Ok(Exit::default()));
+    assert_gone(&session, "sleep 3001").await;
+
+    let child = spawn(&session, "trap '' TERM; echo ready; exec sleep 3002").await;
+    assert_eq!(line(&mut child.stdout()).await, "ready");
+    child.signal("SIGTERM").expect("a signal");
+    child.kill();
+    assert_gone(&session, "sleep 3002").await;
+
+    for _ in 0..KILLED_AT_START {
+      spawn(&session, "exec sleep 3003").await.kill();
+    }
+    assert_gone(&session, "sleep 3003").await;
+
+    let options = CommandOptions { timeout: Some(COMMAND_TIMEOUT), ..Default::default() };
+    let error = output(&session, "exec sleep 3004", options.clone()).await.expect_err("it takes too long");
+    assert!(matches!(error, OutputError::Ssh(error) if error.code == SshErrorCode::Timeout));
+    let child = spawn_with(&session, "exec sleep 3004", options).await.expect("it runs");
+    assert_eq!(child.status().await, Ok(Exit::default()));
+    assert_gone(&session, "sleep 3004").await;
+
+    let options = CommandOptions { max_output: 1, ..Default::default() };
+    let error = output(&session, "echo ready; exec sleep 3005", options).await.expect_err("it is too large");
+    assert!(matches!(error, OutputError::TooLarge { .. }));
+    assert_gone(&session, "sleep 3005").await;
+  });
+}
+
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn killed_programs_leave_room_for_the_next_one() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    for _ in 0..OPENSSH_MAX_SESSIONS {
+      spawn(&session, "sleep 300").await.kill();
+    }
+    // At once, without a refusal.
+    answers(&session).await;
+    assert_eq!(running(&session, "sleep 300").await, 0);
+  });
+}
+
+/// The requests go out before the end of the session.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_program_that_is_killed_as_the_session_closes_is_gone() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    let child = spawn(&session, "echo ready; exec sleep 3006").await;
+    assert_eq!(line(&mut child.stdout()).await, "ready");
+    child.kill();
+    session.close();
+    assert_gone(&server.session().await, "sleep 3006").await;
+  });
+}
+
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_dropped_program_lives_on_at_a_real_server() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    let child = spawn(&session, "echo ready; exec sleep 3007").await;
+    assert_eq!(line(&mut child.stdout()).await, "ready");
+    drop(child);
+    while session.channels() > 0 {
+      tokio::time::sleep(LOOK_AGAIN).await;
+    }
+    assert_eq!(running(&session, "sleep 3007").await, 1);
+    let ended = output(&session, "pkill -u $(id -u) -f '[s]leep 3007'", CommandOptions::default()).await;
+    assert_eq!(ended.expect("it runs").exit, code(0));
+    assert_gone(&session, "sleep 3007").await;
   });
 }
 

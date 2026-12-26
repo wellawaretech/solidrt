@@ -25,6 +25,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 
 use super::algorithms::{AlgorithmChoice, Algorithms};
+use super::channel::signal_name;
 use super::keys::{generate_key, HostKey, KeyType};
 use super::test_program::{pattern, Program, Told, STDERR};
 use super::{SSH_MAX_PACKET_BYTES, SSH_WINDOW_BYTES};
@@ -175,11 +176,14 @@ pub struct ServerRecord {
   pub logins: Vec<String>,
   /// Logins that passed.
   pub sessions: usize,
-  /// Channels that clients opened, and those that they closed first.
+  /// Channels that clients opened, and those that ended for them: they closed
+  /// the channel first, or killed its program.
   pub channels: usize,
   pub closed: usize,
   /// The line of each command that it ran.
   pub commands: Vec<String>,
+  /// The signals that came for a channel, in order.
+  pub signals: Vec<String>,
 }
 
 /// An object with the names of the fields.
@@ -196,6 +200,7 @@ impl From<ServerRecord> for Value {
       ("channels", count(record.channels)),
       ("closed", count(record.closed)),
       ("commands", Value::list(record.commands)),
+      ("signals", Value::list(record.signals)),
     ])
   }
 }
@@ -551,7 +556,12 @@ impl Client {
     let (read, write) = channel.split();
     let program = Program { id, handle: session.handle(), read, write, told: slot.told.subscribe() };
     let script = script.to_string();
-    tokio::spawn(async move { program.run(&script).await });
+    let shared = self.shared.clone();
+    tokio::spawn(async move {
+      if program.run(&script).await {
+        shared.record.send_modify(|record| record.closed += 1);
+      }
+    });
     Ok(())
   }
 
@@ -759,7 +769,11 @@ impl server::Handler for Client {
   }
 
   async fn signal(&mut self, id: ChannelId, signal: Sig, _session: &mut server::Session) -> Result<(), russh::Error> {
-    self.tell(id, |told| told.signal = Some(signal));
+    self.shared.record.send_modify(|record| record.signals.push(signal_name(&signal)));
+    self.tell(id, |told| {
+      told.killed |= matches!(signal, Sig::KILL);
+      told.signal = Some(signal);
+    });
     Ok(())
   }
 

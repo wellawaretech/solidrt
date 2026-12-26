@@ -952,6 +952,12 @@ fn held(stream: DuplexStream) -> (impl Duplex + 'static, oneshot::Receiver<()>) 
 
 /// A session with `server` through a relay.
 pub(super) async fn relayed(server: &TestServer, keep_alive: Option<KeepAlive>) -> (Session, Relay) {
+  let mut options = options(vec![password(PASSWORD)], pins(server));
+  options.keep_alive = keep_alive;
+  relayed_with(server, options).await
+}
+
+pub(super) async fn relayed_with(server: &TestServer, options: ConnectOptions) -> (Session, Relay) {
   let mut socket = TcpStream::connect(server.address()).await.expect("a connection to the server");
   let (near, mut far) = tokio::io::duplex(LINK_BYTES);
   let stuck = watch::Sender::new(false);
@@ -963,8 +969,6 @@ pub(super) async fn relayed(server: &TestServer, keep_alive: Option<KeepAlive>) 
     }
     (far, socket)
   });
-  let mut options = options(vec![password(PASSWORD)], pins(server));
-  options.keep_alive = keep_alive;
   let (near, near_closed) = held(near);
   (passed(result(over(near, options)).await), Relay { stuck, forward, near: near_closed })
 }

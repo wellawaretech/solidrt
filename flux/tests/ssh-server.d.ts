@@ -59,11 +59,16 @@ declare module "flux:test/ssh-server" {
     logins: string[]
     /** Logins that passed. */
     sessions: number
-    /** Channels that clients opened, and those that they closed first. */
+    /**
+     * Channels that clients opened, and those that ended for them: they
+     * closed the channel first, or killed its program.
+     */
     channels: number
     closed: number
     /** The line of each command that it ran. */
     commands: string[]
+    /** The signals that came, in order, such as "SIGTERM". */
+    signals: string[]
   }
 
   type SshServer = {

@@ -16,6 +16,10 @@
 //! `Switch` works while russh's loop is stuck, and with the channel. The
 //! host's side holds buffers, tokens and watches only. When its last handle
 //! is dropped, the channel closes.
+//!
+//! A program can live on after its channel. `kill`, a timeout and an output
+//! that is too large ask the server for a SIGKILL before the close. A drop
+//! does not, so a program that is to go on without a handle can.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -147,9 +151,10 @@ pub struct CommandOptions {
   pub stdin: Option<Vec<u8>>,
   /// `output` counts from its call, so with the time to open the channel and
   /// to start the program, and then fails. `spawn` counts from when the
-  /// program runs, and then kills it: its `status` is an empty `Exit`.
+  /// program runs. Both then do what `Child::kill` does.
   pub timeout: Option<Duration>,
-  /// Of `output()`, for stdout and for stderr.
+  /// Of `output()`, for stdout and for stderr. Over it, `output` does what
+  /// `Child::kill` does, and fails.
   pub max_output: u64,
 }
 
@@ -160,18 +165,20 @@ impl Default for CommandOptions {
 }
 
 /// The signals of RFC 4254, 6.10. A server takes no other name.
-const SIGNALS: [&str; 13] = [
+pub(crate) const SIGNALS: [&str; 13] = [
   "SIGABRT", "SIGALRM", "SIGFPE", "SIGHUP", "SIGILL", "SIGINT", "SIGKILL", "SIGPIPE", "SIGQUIT", "SIGSEGV", "SIGTERM",
   "SIGUSR1", "SIGUSR2",
 ];
 const SIGNAL_PREFIX: &str = "SIG";
+/// What `Child::kill` asks for.
+const KILL: &str = "SIGKILL";
 
 /// `name` of `SIGNALS` for russh, which puts the text on the wire as it is.
 fn to_russh(name: &str) -> Sig {
   Sig::Custom(name.trim_start_matches(SIGNAL_PREFIX).to_string())
 }
 
-fn signal_name(signal: &Sig) -> String {
+pub(super) fn signal_name(signal: &Sig) -> String {
   let name = match signal {
     Sig::ABRT => "ABRT",
     Sig::ALRM => "ALRM",
@@ -458,17 +465,23 @@ impl Backlog {
   }
 }
 
-/// Signals that were not sent yet, each one once: a process cannot have the
-/// same one pending twice either.
+/// Signals that were not sent yet, in order, and each one once: a process
+/// cannot have the same one pending twice either.
 #[derive(Default)]
 struct Signals {
   names: Mutex<Vec<&'static str>>,
   more: Notify,
+  /// Held by the one that sends, so nothing goes out twice.
+  sending: tokio::sync::Mutex<()>,
 }
 
 impl Signals {
+  fn names(&self) -> MutexGuard<'_, Vec<&'static str>> {
+    self.names.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
   fn add(&self, name: &'static str) {
-    let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut names = self.names();
     if !names.contains(&name) {
       names.push(name);
     }
@@ -476,13 +489,17 @@ impl Signals {
     self.more.notify_one();
   }
 
-  async fn next(&self) -> Vec<&'static str> {
+  /// Sends what waits. A name leaves the queue once it is sent, so dropped
+  /// midway this leaves the rest to the next one that sends.
+  async fn send(&self, write: &ChannelWriteHalf<Msg>) {
+    let _sending = self.sending.lock().await;
     loop {
-      let names = std::mem::take(&mut *self.names.lock().unwrap_or_else(PoisonError::into_inner));
-      if !names.is_empty() {
-        return names;
+      let Some(name) = self.names().first().copied() else { return };
+      if write.signal(to_russh(name)).await.is_err() {
+        // The end of the session, which the pump sees.
+        return;
       }
-      self.more.notified().await;
+      self.names().retain(|other| *other != name);
     }
   }
 }
@@ -494,6 +511,13 @@ pub(crate) struct ChannelState {
   exit: watch::Sender<Option<Exit>>,
   adjusts: Backlog,
   signals: Signals,
+  /// Whether the server was asked to run the program. Before that a signal
+  /// has nobody to go to.
+  asked: AtomicBool,
+  /// Whether a SIGKILL goes to the program.
+  killed: AtomicBool,
+  /// The channel has no task any more.
+  gone: CancellationToken,
   /// The size of the terminal, `None` without one.
   size: Option<watch::Sender<(u32, u32)>>,
   /// Whether it is a connection, and no program with an stdin.
@@ -522,6 +546,9 @@ impl ChannelState {
       exit: watch::Sender::new(None),
       adjusts: Backlog::default(),
       signals: Signals::default(),
+      asked: AtomicBool::new(false),
+      killed: AtomicBool::new(false),
+      gone: CancellationToken::new(),
       size: plan.shell.pty.as_ref().map(|pty| watch::Sender::new((pty.cols, pty.rows))),
       connects,
       stdin: Arc::new(tokio::sync::Mutex::new(true)),
@@ -561,6 +588,34 @@ impl ChannelState {
     self.exited(Exit::default());
     self.over.cancel();
     self.closing.cancel();
+  }
+
+  /// `close`, after the server is asked to end the program. A program that
+  /// ended gets no signal: its process number can be another's by now.
+  fn kill(&self) {
+    self.exit.send_if_modified(|known| {
+      let runs = known.is_none();
+      if runs {
+        // Before anybody sees the exit: what starts then waits for this one.
+        self.signals.add(KILL);
+        self.killed.store(true, Ordering::Relaxed);
+        *known = Some(Exit::default());
+      }
+      runs
+    });
+    self.close();
+  }
+
+  /// Whether the server was asked to kill a program that it was asked to run.
+  fn is_killed(&self) -> bool {
+    self.killed.load(Ordering::Relaxed) && self.asked.load(Ordering::Relaxed)
+  }
+
+  /// Sends the signals that wait, if there is a program that can get them.
+  pub(crate) async fn send_signals(&self) {
+    if let (Some(write), true) = (self.write.get(), self.asked.load(Ordering::Relaxed)) {
+      self.signals.send(write).await;
+    }
   }
 
   /// Sends `data`, in parts so stdin can wait between them.
@@ -641,6 +696,23 @@ impl Channels {
 
   fn get(&self, id: ChannelId) -> Option<Arc<ChannelState>> {
     self.open().get(&id).cloned()
+  }
+
+  /// The channels that have a task now.
+  pub(crate) fn states(&self) -> Vec<Arc<ChannelState>> {
+    self.open().values().cloned().collect()
+  }
+
+  /// Resolves when the programs that were killed until now are gone, or are
+  /// waited for no more. A program that starts sooner can be refused: the
+  /// others still have their places (`MaxSessions` of OpenSSH), and Dropbear
+  /// 2022.83 closes a channel whose program it did not start yet when another
+  /// program ends.
+  async fn killed_are_gone(&self) {
+    let killed = self.states().into_iter().filter(|state| state.is_killed());
+    for state in killed.collect::<Vec<_>>() {
+      state.gone.cancelled().await;
+    }
   }
 
   /// What is kept of channels: their tasks, and the reports of their end.
@@ -798,19 +870,23 @@ impl Held {
   }
 }
 
-/// Opens a channel as `plan` says, and resolves when the program runs.
-/// Dropped before that, it closes the channel.
-async fn open(session: Arc<SessionGuard>, plan: Plan) -> Result<Arc<Held>, SshError> {
+/// Opens a channel as `plan` says. The future resolves when the program runs.
+fn launch(session: Arc<SessionGuard>, plan: Plan) -> (Arc<Held>, impl Future<Output = Result<(), SshError>>) {
   let state = Arc::new(ChannelState::new(&plan));
   let link = session.link().clone();
   let held = Arc::new(Held { state: state.clone(), session });
   let (ready, opened) = oneshot::channel();
   io_runtime::handle().spawn(serve(link.clone(), state, plan, ready));
-  match opened.await {
-    Ok(result) => result.map(|()| held),
-    // The task answers before it ends.
-    Err(_) => Err(link.refused("the channel ended")),
-  }
+  // The task answers before it ends.
+  let runs = async move { opened.await.unwrap_or_else(|_| Err(link.refused("the channel ended"))) };
+  (held, runs)
+}
+
+/// Opens a channel as `plan` says, and resolves when the program runs.
+/// Dropped before that, it closes the channel.
+async fn open(session: Arc<SessionGuard>, plan: Plan) -> Result<Arc<Held>, SshError> {
+  let (held, runs) = launch(session, plan);
+  runs.await.map(|()| held)
 }
 
 /// The channel's part of the read-ahead, for as long as the server can send.
@@ -857,7 +933,10 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
           let (from, from_port) = SSH_ORIGIN;
           link.handle.channel_open_direct_tcpip(host, (*port).into(), from, from_port.into()).await
         }
-        Start::Command(_) | Start::Shell | Start::Subsystem(_) => link.handle.channel_open_session().await,
+        Start::Command(_) | Start::Shell | Start::Subsystem(_) => {
+          link.channels().killed_are_gone().await;
+          link.handle.channel_open_session().await
+        }
       }
     });
     let mut ended = pin!(link.switch.ended());
@@ -916,6 +995,9 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
       stop
     }
     Err(NotStarted::Late) => {
+      // It can run all the same, and nobody has a handle on it. Before the
+      // answer: the caller drops its handle then, which closes without a kill.
+      state.kill();
       answer(Err(timeout(&pump.asked)));
       Stop::Closing
     }
@@ -964,9 +1046,8 @@ async fn controls(state: &ChannelState, pty: Option<&Pty>, timeout: Option<Durat
   };
   let signals = async {
     loop {
-      for name in state.signals.next().await {
-        let _ = write.signal(to_russh(name)).await;
-      }
+      state.signals.send(write).await;
+      state.signals.more.notified().await;
     }
   };
   let deadline = async {
@@ -976,7 +1057,7 @@ async fn controls(state: &ChannelState, pty: Option<&Pty>, timeout: Option<Durat
     }
   };
   tokio::select! {
-    () = deadline => state.close(),
+    () = deadline => state.kill(),
     // Neither has an end of its own.
     ((), ()) = async { tokio::join!(sizes, signals) } => {}
   }
@@ -1026,6 +1107,7 @@ impl Drop for Pump {
     // The queue goes with `read`, and takes nothing more.
     self.link.channels().open().remove(&self.id);
     self.link.channels().reported().remove(&self.id);
+    self.state.gone.cancel();
   }
 }
 
@@ -1054,23 +1136,27 @@ impl Pump {
     let state = self.state.clone();
     let Some(write) = state.write.get() else { return Err(NotStarted::Late) };
     for (name, value) in &plan.shell.env {
-      self.ask(format!("the variable {name}"), write.set_env(true, name, value)).await?;
+      self.send(format!("the variable {name}"), write.set_env(true, name, value)).await?;
+      self.answer().await?;
     }
     if let Some(pty) = &plan.shell.pty {
       let asks = write.request_pty(true, &pty.term, pty.cols, pty.rows, 0, 0, &[]);
-      self.ask("the terminal".into(), asks).await?;
+      self.send("the terminal".into(), asks).await?;
+      self.answer().await?;
     }
     let name = plan.start.name();
     match &plan.start {
-      Start::Command(line) => self.ask(name, write.exec(true, line.as_str())).await,
-      Start::Shell => self.ask(name, write.request_shell(true)).await,
-      Start::Subsystem(subsystem) => self.ask(name, write.request_subsystem(true, subsystem)).await,
-      Start::Connect { .. } => Ok(()),
+      Start::Command(line) => self.send(name, write.exec(true, line.as_str())).await?,
+      Start::Shell => self.send(name, write.request_shell(true)).await?,
+      Start::Subsystem(subsystem) => self.send(name, write.request_subsystem(true, subsystem)).await?,
+      Start::Connect { .. } => return Ok(()),
     }
+    state.asked.store(true, Ordering::Relaxed);
+    self.answer().await
   }
 
-  /// Sends one request and waits for its answer. `what` names it.
-  async fn ask(
+  /// Sends one request. `what` names it.
+  async fn send(
     &mut self,
     what: String,
     request: impl Future<Output = Result<(), russh::Error>>,
@@ -1081,7 +1167,11 @@ impl Pump {
       stop = &mut self.stop => return Err(stop.into()),
       sent = request => sent,
     };
-    self.link.sent(sent).await.map_err(NotStarted::Failed)?;
+    self.link.sent(sent).await.map_err(NotStarted::Failed)
+  }
+
+  /// Waits for the answer to the last request.
+  async fn answer(&mut self) -> Result<(), NotStarted> {
     loop {
       match self.next().await? {
         ChannelMsg::Success => return Ok(()),
@@ -1222,31 +1312,47 @@ impl Pump {
     }
   }
 
-  /// Closes the channel at the server, and drops what still comes. russh
-  /// keeps the queue of a channel that this side closed for as long as the
-  /// session lives, so it has to be empty in the end: the answer to a ping
-  /// comes after everything that the server sent before the close.
+  /// Sends the signals that wait, closes the channel at the server, and
+  /// drops what still comes. A program that is killed gets the end of its
+  /// stdin too, which ends many that get no signal, and some time to end:
+  /// then the server closes the channel first.
+  ///
+  /// russh keeps the queue of a channel that this side closed for as long as
+  /// the session lives, so it has to be empty in the end: the answer to a
+  /// ping comes after everything that the server sent before the close. It
+  /// also shows that the server is done with the channel.
   async fn say_goodbye(&mut self) {
     let state = self.state.clone();
     let link = self.link.clone();
+    let closed = Notify::new();
     let goodbye = async {
+      state.send_signals().await;
       if let Some(write) = state.write.get() {
+        if state.is_killed() {
+          if *state.stdin.lock().await {
+            // An error is the end of the session, here and below.
+            let _ = write.eof().await;
+          }
+          let _ = tokio::time::timeout(link.kill_wait, closed.notified()).await;
+        }
         if write.close().await.is_ok() {
-          // An error is the end of the session.
           let _ = link.handle.send_ping().await;
         }
       }
     };
-    let mut goodbye = pin!(tokio::time::timeout(self.link.open_timeout, goodbye));
+    let wait = if self.state.is_killed() { self.link.kill_wait } else { Duration::ZERO };
+    let mut goodbye = pin!(tokio::time::timeout(self.link.open_timeout.saturating_add(wait), goodbye));
     let mut ended = pin!(self.link.switch.ended());
+    let mut open = true;
     loop {
       tokio::select! {
         biased;
         _ = &mut ended => break,
         _ = &mut goodbye => break,
-        message = self.read.wait() => {
-          if message.is_none() {
-            return;
+        message = self.read.wait(), if open => {
+          if matches!(message, Some(ChannelMsg::Close) | None) {
+            open = false;
+            closed.notify_one();
           }
         }
       }
@@ -1302,11 +1408,17 @@ impl Child {
     self.held.close_stdin()
   }
 
-  /// Closes the channel at once: the streams end after what they hold, a
-  /// write fails, and `status` resolves with an empty `Exit`. SSH gives no
-  /// promise that the program ends.
+  /// Asks the server to kill the program (SIGKILL, after the signals before
+  /// it) and closes the channel, at the latest after `SSH_KILL_WAIT_MS`. Here
+  /// it takes effect at once: the streams end after what they hold, a write
+  /// fails, and `status` resolves with an empty `Exit`. The next program of
+  /// the session starts when this one is gone, or after that time.
+  ///
+  /// SSH gives no promise that the program ends. One that lives on keeps its
+  /// place among the programs of a session (`MaxSessions` of OpenSSH). A drop
+  /// of the last handle closes the channel and sends no SIGKILL.
   pub fn kill(&self) {
-    self.held.state.close();
+    self.held.state.kill();
   }
 
   /// Sends a signal, which a server may ignore. Dropbear loses one that
@@ -1445,8 +1557,9 @@ impl Command {
     child(self.session.clone(), Plan { timeout: self.options.timeout, ..self.plan() })
   }
 
-  /// Runs it to its end. stdin ends after `CommandOptions::stdin`. A timeout,
-  /// an output that is too large, and a drop of the future close the channel.
+  /// Runs it to its end. stdin ends after `CommandOptions::stdin`. After a
+  /// timeout and an output that is too large it is killed, as with
+  /// `Child::kill`. A drop of the future closes the channel only.
   pub fn output(&self) -> impl Future<Output = Result<CommandOutput, OutputError>> + Send + 'static {
     let mut plan = Plan { closes_stdin: true, ..self.plan() };
     // Both streams are read here, at the same time and into bounds of their
@@ -1467,19 +1580,29 @@ impl Command {
       };
       // On the I/O runtime, so a busy host does not leave stderr to grow.
       let mut run = Attached(io_runtime::handle().spawn(async move {
-        tokio::select! {
+        let (held, runs) = launch(session, plan);
+        let child = Child { held: held.clone() };
+        let output = tokio::select! {
           biased;
-          output = collect(session, plan, max) => output,
+          output = collect(child, runs, max) => output,
           error = late => Err(error.into()),
+        };
+        if output.is_err() {
+          held.state.kill();
         }
+        output
       }));
       (&mut run.0).await.unwrap_or_else(|_| Err(link.refused("the command ended").into()))
     }
   }
 }
 
-async fn collect(session: Arc<SessionGuard>, plan: Plan, max: u64) -> Result<CommandOutput, OutputError> {
-  let child = child(session, plan).await?;
+async fn collect(
+  child: Child,
+  runs: impl Future<Output = Result<(), SshError>>,
+  max: u64,
+) -> Result<CommandOutput, OutputError> {
+  runs.await?;
   let read = |stream: &'static str, output: ByteStream| async move {
     read_to_end(output, Some(max)).await.map_err(|error| match error {
       ReadToEndError::TooLarge(max) => OutputError::TooLarge { stream, max },

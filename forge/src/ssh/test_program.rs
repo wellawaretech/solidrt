@@ -16,7 +16,10 @@
 //! | `exit N` | Reports the exit code N |
 //! | `die` | Reports the last signal as its end |
 //! | `dies N` | Reports a signal as its end again and again, each time with a text of N bytes |
+//! | `stubborn` | Nothing. No SIGKILL ends this program |
 //! | `quit` | Closes the channel, whatever steps come after |
+//!
+//! A SIGKILL ends the program at any step, unless `stubborn` is one of them.
 //!
 //! At the end of the script the channel closes. Another step is unknown, as a
 //! program that is not there: exit code 127.
@@ -53,6 +56,7 @@ pub(super) struct Told {
   pub(super) term: String,
   pub(super) size: Option<(u32, u32)>,
   pub(super) signal: Option<Sig>,
+  pub(super) killed: bool,
 }
 
 pub(super) struct Program {
@@ -76,7 +80,22 @@ where
 }
 
 impl Program {
-  pub(super) async fn run(mut self, script: &str) {
+  /// Returns whether a SIGKILL ended it.
+  pub(super) async fn run(self, script: &str) -> bool {
+    let (id, handle, mut told) = (self.id, self.handle.clone(), self.told.clone());
+    let stubborn = script.split(';').any(|step| step.trim() == "stubborn");
+    tokio::select! {
+      biased;
+      // Fails with the end of the session.
+      Ok(_) = told.wait_for(|told| told.killed), if !stubborn => {}
+      () = self.steps(script) => return false,
+    }
+    let _ = handle.exit_signal_request(id, Sig::KILL, false, String::new(), String::new()).await;
+    let _ = handle.close(id).await;
+    true
+  }
+
+  async fn steps(mut self, script: &str) {
     for step in script.split(';').map(str::trim) {
       if step == "quit" {
         break;
@@ -93,7 +112,7 @@ impl Program {
     let (name, argument) = step.split_once(' ').unwrap_or((step, ""));
     let count = argument.parse::<usize>().unwrap_or_default();
     match name {
-      "" => {}
+      "" | "stubborn" => {}
       "out" | "err" => {
         let data = Bytes::from(pattern(count));
         for at in (0..count).step_by(WRITE_BYTES) {
