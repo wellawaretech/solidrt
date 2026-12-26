@@ -58,6 +58,8 @@ mod sink;
 #[cfg(feature = "http")]
 mod source;
 mod sqlite;
+#[cfg(feature = "ssh")]
+mod ssh;
 mod status;
 mod stream;
 mod subprocess;

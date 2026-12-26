@@ -1,0 +1,405 @@
+//! SSH keys: making one, reading one, and the identity of a server.
+
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+use base64::Engine;
+use pkcs8::der::Decode;
+use pkcs8::pkcs5::pbes2::Kdf as Pbes2Kdf;
+use pkcs8::EncryptedPrivateKeyInfoRef;
+use russh::keys::key::safe_rng;
+use russh::keys::ssh_key::{self, Kdf, LineEnding};
+use russh::keys::{decode_secret_key, Algorithm, EcdsaCurve, HashAlg, PrivateKey, PublicKey};
+use zeroize::Zeroizing;
+
+use super::algorithms::{key_type_of, supported_algorithms};
+use super::error::{KeyProblem, SshError, SshErrorCode};
+use super::{
+  SSH_ARGON2_MAX_PASSES, SSH_BCRYPT_MAX_ROUNDS, SSH_KDF_MAX_MEMORY_BYTES, SSH_KDF_MAX_PARALLELISM,
+  SSH_KEY_TEXT_MAX_BYTES, SSH_PBKDF2_MAX_ITERATIONS,
+};
+
+/// What `ssh-keygen -l` puts ahead of the digest.
+const FINGERPRINT_PREFIX: &str = "SHA256:";
+/// The bytes of a SHA-256 digest.
+const FINGERPRINT_BYTES: usize = 32;
+
+// ---- The identity of a server -------------------------------------------------
+
+/// A server's key, as it presented it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostKey {
+  /// The key format: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa` for
+  /// every RSA key.
+  pub key_type: String,
+  /// `SHA256:` and unpadded base64, as `ssh-keygen -l` prints it.
+  pub fingerprint: String,
+  /// The key as one `authorized_keys` line, without a comment.
+  pub public_key: String,
+}
+
+impl HostKey {
+  /// Fails on a key that does not encode, which none read from the wire is.
+  pub(crate) fn of(key: &PublicKey) -> Result<HostKey, SshError> {
+    let info = KeyInfo::of(key, "")?;
+    Ok(HostKey { key_type: info.key_type, fingerprint: info.fingerprint, public_key: info.public_key })
+  }
+}
+
+/// The key a server must present.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostKeyPin {
+  fingerprint: String,
+  key_type: Option<String>,
+}
+
+impl HostKeyPin {
+  /// `fingerprint` in the form of `HostKey::fingerprint`. With `key_type`
+  /// only keys of that type are asked for, so a server with several keys
+  /// presents the pinned one.
+  pub fn new(fingerprint: &str, key_type: Option<&str>) -> Result<HostKeyPin, String> {
+    let digest = fingerprint.strip_prefix(FINGERPRINT_PREFIX).and_then(|text| STANDARD_NO_PAD.decode(text).ok());
+    if digest.is_none_or(|digest| digest.len() != FINGERPRINT_BYTES) {
+      return Err(format!(
+        "hostKey.fingerprint must be '{FINGERPRINT_PREFIX}' and {FINGERPRINT_BYTES} bytes in unpadded base64, as ssh-keygen -l prints it"
+      ));
+    }
+    if let Some(key_type) = key_type {
+      let types = key_types();
+      if !types.iter().any(|known| known == key_type) {
+        return Err(format!("hostKey.type: unknown key type '{key_type}' (known: {})", types.join(", ")));
+      }
+    }
+    Ok(HostKeyPin { fingerprint: fingerprint.to_string(), key_type: key_type.map(str::to_string) })
+  }
+
+  pub fn key_type(&self) -> Option<&str> {
+    self.key_type.as_deref()
+  }
+
+  pub fn matches(&self, key: &HostKey) -> bool {
+    self.fingerprint == key.fingerprint && self.key_type.as_ref().is_none_or(|key_type| *key_type == key.key_type)
+  }
+}
+
+/// The key formats that `supported_algorithms` signs with.
+fn key_types() -> Vec<String> {
+  let mut types: Vec<String> = Vec::new();
+  for algorithm in &supported_algorithms().host_keys {
+    let key_type = key_type_of(algorithm);
+    if !types.iter().any(|known| known == key_type) {
+      types.push(key_type.to_string());
+    }
+  }
+  types
+}
+
+// ---- Making a key ---------------------------------------------------------------
+
+/// The public half of a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyInfo {
+  pub key_type: String,
+  /// One `authorized_keys` line, with the key's comment.
+  pub public_key: String,
+  pub fingerprint: String,
+}
+
+impl KeyInfo {
+  fn of(key: &PublicKey, comment: &str) -> Result<KeyInfo, SshError> {
+    let mut key = key.clone();
+    key.set_comment(comment);
+    let public_key = key.to_openssh().map_err(|_| {
+      SshError::new(SshErrorCode::Protocol, "The public key does not encode as an authorized_keys line")
+    })?;
+    Ok(KeyInfo {
+      key_type: key.algorithm().as_str().to_string(),
+      public_key: public_key.trim_end().to_string(),
+      fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+    })
+  }
+}
+
+/// The key types `generate_key` makes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyType {
+  #[default]
+  Ed25519,
+  /// For a device whose hardware or rules ask for P-256.
+  EcdsaP256,
+}
+
+impl KeyType {
+  pub fn parse(name: &str) -> Result<KeyType, String> {
+    match name {
+      "ssh-ed25519" => Ok(KeyType::Ed25519),
+      "ecdsa-sha2-nistp256" => Ok(KeyType::EcdsaP256),
+      _ => Err(format!("generateKey: unknown type '{name}' (ssh-ed25519, ecdsa-sha2-nistp256)")),
+    }
+  }
+
+  fn algorithm(self) -> Algorithm {
+    match self {
+      KeyType::Ed25519 => Algorithm::Ed25519,
+      KeyType::EcdsaP256 => Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
+    }
+  }
+}
+
+/// A new key. `Debug` does not show the private half.
+#[derive(Clone)]
+pub struct GeneratedKey {
+  pub info: KeyInfo,
+  /// The key in OpenSSH's format, not encrypted.
+  pub private_key: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for GeneratedKey {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("GeneratedKey").field("info", &self.info).finish_non_exhaustive()
+  }
+}
+
+/// Make a key. `comment` goes into both halves; it is one line. Nothing is
+/// stored.
+pub fn generate_key(key_type: KeyType, comment: &str) -> Result<GeneratedKey, String> {
+  if comment.contains(char::is_control) {
+    return Err("generateKey: the comment has a line break or a control character".to_string());
+  }
+  let failed = "generateKey: the key could not be made";
+  let mut key = PrivateKey::random(&mut safe_rng(), key_type.algorithm()).map_err(|_| failed.to_string())?;
+  key.set_comment(comment);
+  Ok(GeneratedKey {
+    info: KeyInfo::of(key.public_key(), comment).map_err(|_| failed.to_string())?,
+    private_key: key.to_openssh(LineEnding::LF).map_err(|_| failed.to_string())?,
+  })
+}
+
+// ---- Reading a key ----------------------------------------------------------------
+
+/// Read a private key: OpenSSH, PKCS#8, PKCS#1, SEC1 or PPK, encrypted or
+/// not. A passphrase for a key without one is not used. Decrypting takes
+/// time by design, so this runs on the blocking pool.
+pub async fn parse_private_key(text: String, passphrase: Option<String>) -> Result<KeyInfo, SshError> {
+  let key = read_private_key(Zeroizing::new(text), passphrase.map(Zeroizing::new)).await?;
+  // The comment is the file's, so it can hold anything; an authorized_keys
+  // line ends at a line break.
+  let comment = key.comment().as_str().unwrap_or_default();
+  KeyInfo::of(key.public_key(), if comment.contains(char::is_control) { "" } else { comment })
+}
+
+/// `parse_private_key`, for the key itself.
+pub(crate) async fn read_private_key(
+  text: Zeroizing<String>,
+  passphrase: Option<Zeroizing<String>>,
+) -> Result<PrivateKey, SshError> {
+  let read = move || decode(&text, passphrase.as_ref().map(|passphrase| passphrase.as_str()));
+  match crate::io_runtime::handle().spawn_blocking(read).await {
+    Ok(key) => key,
+    // A panic of a decoder on odd input: the key did not read.
+    Err(_) => Err(unreadable("the private key does not read")),
+  }
+}
+
+/// The line that starts and ends a PEM block, without its label.
+const PEM_BEGIN: &str = "-----BEGIN ";
+const PEM_END: &str = "-----END ";
+const PEM_TAIL: &str = "-----";
+const PPK_HEADER: &str = "PuTTY-User-Key-File-";
+/// The version whose passphrase costs one SHA-1 pass; the ones after it use
+/// Argon2.
+const PPK_VERSION_2: &str = "PuTTY-User-Key-File-2: ";
+/// The header of an encrypted PKCS#1 or SEC1 key, and the one cipher of it
+/// that decrypts: what `ssh-keygen -m PEM` writes.
+const DEK_INFO: &str = "DEK-Info: ";
+const DEK_AES_128_CBC: &str = "AES-128-CBC,";
+
+/// What the outside of a key says, before anything is decrypted.
+struct Envelope {
+  /// The key without what stands around it in the text.
+  text: Zeroizing<String>,
+  encrypted: bool,
+}
+
+fn unreadable(why: impl std::fmt::Display) -> SshError {
+  SshError::key(KeyProblem::Format, format!("Private key: {why}"))
+}
+
+fn too_costly(what: &str, cost: u64, max: u64) -> SshError {
+  unreadable(format!("its passphrase costs {cost} {what} to check, more than the {max} that are allowed"))
+}
+
+/// A form of encryption that is not read. `ssh-keygen -p` writes the key
+/// again in one that is.
+fn unsupported_encryption() -> SshError {
+  unreadable("it is encrypted in a way that is not supported; ssh-keygen -p rewrites it")
+}
+
+fn decode(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
+  if text.len() > SSH_KEY_TEXT_MAX_BYTES {
+    return Err(unreadable(format!("the text is longer than {SSH_KEY_TEXT_MAX_BYTES} bytes")));
+  }
+  let envelope = open_envelope(text)?;
+  // russh takes a passphrase as "decrypt this", and fails on a plain key.
+  let passphrase = match (envelope.encrypted, passphrase) {
+    (false, _) => None,
+    (true, Some(passphrase)) => Some(passphrase),
+    (true, None) => {
+      return Err(SshError::key(KeyProblem::Encrypted, "Private key: it is encrypted, and there is no passphrase"));
+    }
+  };
+  // russh's error is left out: it says which byte of the DER is odd, which
+  // helps nobody, and it is not forge's to promise that it holds no key text.
+  let key = decode_secret_key(&envelope.text, passphrase).map_err(|_| match passphrase {
+    Some(_) => SshError::key(KeyProblem::Passphrase, "Private key: the passphrase does not decrypt it"),
+    None => unreadable("it does not read"),
+  })?;
+  let key_type = key.algorithm();
+  if !key_types().iter().any(|known| known == key_type.as_str()) {
+    return Err(unreadable(format!("keys of type {} are not supported", key_type.as_str())));
+  }
+  Ok(key)
+}
+
+/// Read the outside of a key: which format, whether it is encrypted, and
+/// what its passphrase costs to check. Fails when that is over the bounds: a
+/// key is input from outside, and one that asks for 4 GiB ends the process.
+fn open_envelope(text: &str) -> Result<Envelope, SshError> {
+  let text = text.trim();
+  if text.starts_with(PPK_HEADER) {
+    return ppk_envelope(text);
+  }
+  let (label, block) = pem_block(text)?;
+  // The headers of an old encrypted key hold a colon, the base64 none.
+  let header = |name: &str| block.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+  let body = || -> Result<Zeroizing<Vec<u8>>, SshError> {
+    let base64: Zeroizing<String> =
+      Zeroizing::new(block.lines().filter(|line| !line.starts_with(PEM_TAIL) && !line.contains(':')).collect());
+    STANDARD.decode(base64.as_str()).map(Zeroizing::new).map_err(|_| unreadable("its base64 is damaged"))
+  };
+  let encrypted = match label.as_str() {
+    "OPENSSH PRIVATE KEY" => openssh_encrypted(&body()?)?,
+    "ENCRYPTED PRIVATE KEY" => {
+      check_pkcs8_encryption(&body()?)?;
+      true
+    }
+    "PRIVATE KEY" => false,
+    "RSA PRIVATE KEY" => match header(DEK_INFO) {
+      None => false,
+      Some(cipher) if cipher.starts_with(DEK_AES_128_CBC) => true,
+      Some(_) => return Err(unsupported_encryption()),
+    },
+    "EC PRIVATE KEY" => match header(DEK_INFO) {
+      None => false,
+      Some(_) => return Err(unsupported_encryption()),
+    },
+    _ => return Err(unreadable("its format is not one of OpenSSH, PKCS#8, PKCS#1, SEC1 and PPK")),
+  };
+  Ok(Envelope { text: block, encrypted })
+}
+
+/// The first private key block of `text`, with its label. Each line is
+/// trimmed, so an indented key in a source file reads.
+fn pem_block(text: &str) -> Result<(String, Zeroizing<String>), SshError> {
+  let label_of = |line: &str| {
+    let label = line.strip_prefix(PEM_BEGIN)?.strip_suffix(PEM_TAIL)?;
+    label.ends_with("PRIVATE KEY").then(|| label.to_string())
+  };
+  let mut lines = text.lines().map(str::trim);
+  let Some(label) = lines.find_map(label_of) else {
+    return Err(unreadable("the text holds none"));
+  };
+  let mut block = Zeroizing::new(String::with_capacity(text.len() + PEM_BEGIN.len()));
+  block.push_str(&format!("{PEM_BEGIN}{label}{PEM_TAIL}\n"));
+  for line in lines {
+    block.push_str(line);
+    block.push('\n');
+    if line.starts_with(PEM_END) {
+      return Ok((label, block));
+    }
+  }
+  Err(unreadable("it is cut off: it has no END line"))
+}
+
+fn openssh_encrypted(bytes: &[u8]) -> Result<bool, SshError> {
+  let key = PrivateKey::from_bytes(bytes).map_err(|error| match error {
+    ssh_key::Error::AlgorithmUnknown | ssh_key::Error::AlgorithmUnsupported { .. } => {
+      unreadable("its key type or its encryption is not supported")
+    }
+    _ => unreadable("it does not read"),
+  })?;
+  if let Kdf::Bcrypt { rounds, .. } = key.kdf() {
+    if *rounds > SSH_BCRYPT_MAX_ROUNDS {
+      return Err(too_costly("bcrypt rounds", (*rounds).into(), SSH_BCRYPT_MAX_ROUNDS.into()));
+    }
+  }
+  Ok(key.is_encrypted())
+}
+
+fn check_pkcs8_encryption(der: &[u8]) -> Result<(), SshError> {
+  // PBES1 (the older openssl) does not read, and neither does PBES2 with a
+  // cipher that pkcs5 does not know.
+  let info = EncryptedPrivateKeyInfoRef::from_der(der).map_err(|_| unsupported_encryption())?;
+  let Some(scheme) = info.encryption_algorithm.pbes2() else {
+    return Err(unsupported_encryption());
+  };
+  match &scheme.kdf {
+    Pbes2Kdf::Pbkdf2(params) => {
+      if params.iteration_count > SSH_PBKDF2_MAX_ITERATIONS {
+        let max = SSH_PBKDF2_MAX_ITERATIONS;
+        return Err(too_costly("PBKDF2 iterations", params.iteration_count.into(), max.into()));
+      }
+      // The digests RustCrypto's pkcs5 keeps for reading old data only are
+      // not built in.
+      match params.prf {
+        pkcs8::pkcs5::pbes2::Pbkdf2Prf::HmacWithSha1 => Err(unsupported_encryption()),
+        _ => Ok(()),
+      }
+    }
+    Pbes2Kdf::Scrypt(params) => {
+      // RFC 7914: 128 * N * r bytes.
+      let memory = u64::from(params.block_size).saturating_mul(params.cost_parameter).saturating_mul(128);
+      check_memory(memory)?;
+      check_parallelism(params.parallelization.into())
+    }
+    _ => Err(unsupported_encryption()),
+  }
+}
+
+fn check_memory(bytes: u64) -> Result<(), SshError> {
+  if bytes > SSH_KDF_MAX_MEMORY_BYTES {
+    return Err(too_costly("bytes of memory", bytes, SSH_KDF_MAX_MEMORY_BYTES));
+  }
+  Ok(())
+}
+
+fn check_parallelism(lanes: u64) -> Result<(), SshError> {
+  if lanes > SSH_KDF_MAX_PARALLELISM.into() {
+    return Err(too_costly("lanes", lanes, SSH_KDF_MAX_PARALLELISM.into()));
+  }
+  Ok(())
+}
+
+fn ppk_envelope(text: &str) -> Result<Envelope, SshError> {
+  // The last line of a name counts, as for the decoder: a small cost ahead
+  // of a large one is no way past the bound.
+  let header = |name: &str| {
+    text.lines().filter_map(|line| line.strip_prefix(name)?.strip_prefix(": ")).next_back().unwrap_or_default()
+  };
+  let encrypted = match header("Encryption") {
+    "none" => false,
+    "aes256-cbc" => true,
+    _ => return Err(unsupported_encryption()),
+  };
+  if encrypted && !text.starts_with(PPK_VERSION_2) {
+    let number = |name: &str| {
+      header(name).parse::<u64>().map_err(|_| unreadable(format!("its {name} line does not hold a number")))
+    };
+    // In KiB.
+    check_memory(number("Argon2-Memory")?.saturating_mul(1024))?;
+    let passes = number("Argon2-Passes")?;
+    if passes > SSH_ARGON2_MAX_PASSES.into() {
+      return Err(too_costly("Argon2 passes", passes, SSH_ARGON2_MAX_PASSES.into()));
+    }
+    check_parallelism(number("Argon2-Parallelism")?)?;
+  }
+  Ok(Envelope { text: Zeroizing::new(text.to_string()), encrypted })
+}
