@@ -156,7 +156,8 @@ pub(crate) fn open_with_retry<T>(mut open: impl FnMut() -> Result<T, CodecError>
 /// one coded frame from the reader, or the end of the stream, into a free
 /// input slot. The queue is looked at before a slot is taken: a slot taken
 /// with nothing to put in it is lost until the next flush. A frame that
-/// does not fit the slot is skipped (fail-soft) rather than the slot lost.
+/// does not fit the slot is skipped (fail-soft), and the slot goes to the
+/// next one; when that is not read yet, the slot is lost until a flush too.
 pub(crate) fn feed<D: PlatformDecoder>(decoder: &D, reader: &Reader) -> Result<Feed, StreamError> {
   let ready = match reader.video_ready() {
     Next::Packet(()) => true,
@@ -183,8 +184,9 @@ pub(crate) fn feed<D: PlatformDecoder>(decoder: &D, reader: &Reader) -> Result<F
           break Some(au);
         }
         Next::End => break None,
-        // A seek emptied the queue since the look: the slot is lost until
-        // the flush that seek brings next.
+        // The queue is empty after the look: a seek emptied it, or the
+        // frame it held was skipped. The slot is lost until the next flush,
+        // which a seek brings at once.
         Next::Waiting => return Ok(Feed::Waiting),
       }
     }

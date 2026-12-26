@@ -339,7 +339,9 @@ fn a_frame_larger_than_its_slot_is_skipped_and_the_next_goes_in() {
   let second = demux.next_video().expect("read").expect("a delta frame");
   assert!(first.data.len() > second.data.len(), "the keyframe is the larger");
   let reader = open_reader(&kf_path());
-  wait_until("the first packet", || matches!(reader.video_ready(), Next::Packet(())));
+  // One feed skips the first packet and takes the second: with only the
+  // first one in, it would answer that it waits.
+  wait_until("the second packet", || reader.status().newest_us >= FRAME_US);
   let (decoder, state) = fake(Codec { slots: 1, capacity: second.data.len(), ..Codec::default() });
   assert_eq!(feed(&decoder, &reader).expect("feed"), Feed::Took);
   assert_eq!(lock(&state).queued, vec![(FRAME_US, second.data.len())]);

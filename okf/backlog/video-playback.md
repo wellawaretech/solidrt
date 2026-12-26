@@ -364,6 +364,11 @@ stays open on this path:
 - Fullscreen 1080p on the TV is outside the UI clock's budget by
   construction ([[android-video-punch-through]] explains why no rung here
   lifts it); 720p is the ceiling on that device through this path.
+- A coded frame larger than MediaCodec's input slot is skipped, and when no
+  further frame is read yet, the slot is lost until the next flush
+  (`feed` in `forge/src/video/platform_codec.rs`). Enough of them stall the
+  decoder. An empty buffer would give the slot back; whether the devices'
+  codecs take one is to be probed.
 - The upload question is answered: staged uploads landed
   ([[texture-upload-leases]]) and the window draw, not the upload, is the
   remaining per-frame cost ([[live-texture-content-damage]]).
