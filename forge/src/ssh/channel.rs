@@ -7,8 +7,8 @@
 //!
 //! - stdout holds the pump back once it is full, so the remote program
 //!   waits. Other channels go on, since each has a queue of its own.
-//! - stderr never holds stdout back for long. One that nobody reads fails
-//!   past its bound, and what comes later is dropped.
+//! - stderr holds stdout back once, for `SSH_STDERR_WAIT_MS` without a read.
+//!   Then it fails, and what comes later is dropped.
 //! - The exit does not come through the queue: russh's callbacks give it
 //!   (`Channels`), so a program's end is known while its stdout is held.
 //!
@@ -17,7 +17,7 @@
 //! host's side holds buffers, tokens and watches only. When its last handle
 //! is dropped, the channel closes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
 use std::pin::{pin, Pin};
@@ -144,6 +144,8 @@ pub struct CommandOptions {
   pub shell: ShellOptions,
   /// Goes to the program first. `spawn` leaves stdin open after it.
   pub stdin: Option<Vec<u8>>,
+  /// From when it runs. `output` then fails, and a program of `spawn` is
+  /// killed: its `status` is an empty `Exit`.
   pub timeout: Option<Duration>,
   /// Of `output()`, for stdout and for stderr.
   pub max_output: u64,
@@ -187,7 +189,7 @@ fn signal_name(signal: &Sig) -> String {
 }
 
 /// How a remote program ended. Both are `None` when the server did not say,
-/// and after `kill`.
+/// after `Child::kill`, and after the `CommandOptions::timeout` of a `spawn`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Exit {
   pub code: Option<u32>,
@@ -202,12 +204,28 @@ impl Exit {
 
 // ---- The buffers ---------------------------------------------------------------
 
+/// What a stderr fails with that was full and not read for
+/// `SSH_STDERR_WAIT_MS`. It is inside the `io::Error` of the stream: the
+/// caller's own bound, so no `SshError`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StderrOverflow {
+  /// The bound, of `UnreadLimits`.
+  pub max: usize,
+}
+
+impl std::fmt::Display for StderrOverflow {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "Over {} bytes of stderr (maxUnreadStderr) were not read: the rest is lost", self.max)
+  }
+}
+
+impl std::error::Error for StderrOverflow {}
+
 /// Why a stream of a channel ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum StreamEnd {
   Eof,
-  /// stderr went past this bound without a reader.
-  Unread(usize),
+  Unread(StderrOverflow),
   Session(SshError),
 }
 
@@ -218,8 +236,6 @@ pub(crate) struct Buffer {
   /// Small messages behind `whole`, joined.
   joined: BytesMut,
   held: usize,
-  /// Whether anyone ever asked for data.
-  was_read: bool,
   /// Nobody will: new data is dropped.
   discards: bool,
   end: Option<StreamEnd>,
@@ -258,15 +274,6 @@ impl Buffer {
   }
 }
 
-/// What stands in the way of new data.
-enum Room {
-  Free,
-  /// Full, and someone reads it.
-  Full,
-  /// Full, and nobody ever read it.
-  Unread,
-}
-
 /// One output stream between the pump and the host.
 struct Side {
   buffer: Mutex<Buffer>,
@@ -284,15 +291,10 @@ impl Side {
     self.buffer.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  fn room(&self) -> Room {
+  /// Whether new data has to wait. One that ended or is discarded drops it.
+  fn is_full(&self) -> bool {
     let buffer = self.buffer();
-    if buffer.held < self.max || buffer.discards || buffer.end.is_some() {
-      Room::Free
-    } else if buffer.was_read {
-      Room::Full
-    } else {
-      Room::Unread
-    }
+    buffer.held >= self.max && !buffer.discards && buffer.end.is_none()
   }
 
   /// Whether a new view would get nothing.
@@ -303,7 +305,7 @@ impl Side {
 
   /// Resolves when there is room. One message may go past the bound.
   async fn has_room(&self) {
-    while !matches!(self.room(), Room::Free) {
+    while self.is_full() {
       self.moved.notified().await;
     }
   }
@@ -365,7 +367,6 @@ impl Stream for View {
     if buffer.view != self.number {
       return Poll::Ready(None);
     }
-    buffer.was_read = true;
     if let Some(data) = buffer.pop() {
       drop(buffer);
       side.moved.notify_one();
@@ -379,9 +380,7 @@ impl Stream for View {
         return Poll::Pending;
       }
       Some(StreamEnd::Eof) => return Poll::Ready(None),
-      Some(StreamEnd::Unread(max)) => {
-        io::Error::other(format!("Over {max} bytes of stderr (maxUnreadStderr) were not read: the rest is lost"))
-      }
+      Some(StreamEnd::Unread(overflow)) => io::Error::other(overflow),
       Some(StreamEnd::Session(error)) => io::Error::other(error),
     };
     Poll::Ready(Some(Err(error)))
@@ -478,25 +477,34 @@ pub(crate) struct ChannelState {
   signals: Signals,
   /// The size of the terminal, `None` without one.
   size: Option<watch::Sender<(u32, u32)>>,
+  /// Whether it is a connection, and no program with an stdin.
+  connects: bool,
   /// Whether stdin takes writes. The lock keeps them in order.
   stdin: Arc<tokio::sync::Mutex<bool>>,
   /// There once the server confirmed the channel.
   write: OnceLock<ChannelWriteHalf<Msg>>,
   /// This side wants the channel closed.
   closing: CancellationToken,
-  /// The channel takes no more data, whichever side closed it.
+  /// The channel takes no more data, whichever side closed it. `closing`
+  /// implies it.
   over: CancellationToken,
 }
 
 impl ChannelState {
   fn new(plan: &Plan) -> ChannelState {
+    let connects = matches!(plan.start, Start::Connect { .. });
+    let stderr = Side::new(plan.shell.limits.stderr);
+    // A connection has no stderr, and nobody could read what a server sends
+    // as one.
+    stderr.buffer().discards = connects;
     ChannelState {
       stdout: Side::new(plan.shell.limits.stdout),
-      stderr: Side::new(plan.shell.limits.stderr),
+      stderr,
       exit: watch::Sender::new(None),
       adjusts: Backlog::default(),
       signals: Signals::default(),
       size: plan.shell.pty.as_ref().map(|pty| watch::Sender::new((pty.cols, pty.rows))),
+      connects,
       stdin: Arc::new(tokio::sync::Mutex::new(true)),
       write: OnceLock::new(),
       closing: CancellationToken::new(),
@@ -528,8 +536,11 @@ impl ChannelState {
     self.over.cancel();
   }
 
+  /// A write that waits or comes later fails from here on: its bytes would
+  /// not arrive.
   fn close(&self) {
     self.exited(Exit::default());
+    self.over.cancel();
     self.closing.cancel();
   }
 
@@ -553,7 +564,10 @@ impl ChannelState {
       tokio::select! {
         biased;
         end = &mut ended => return Err(link.error(end)),
-        () = self.over.cancelled() => return Err(link.refused("the channel is closed")),
+        () = self.over.cancelled() => {
+          let what = if self.connects { "connection" } else { "channel" };
+          return Err(link.refused(&format!("the {what} is closed")));
+        }
         sent = sending => link.sent(sent).await?,
       }
     }
@@ -563,7 +577,8 @@ impl ChannelState {
   async fn write(&self, link: &Link, data: Bytes) -> Result<(), SshError> {
     let open = self.stdin.lock().await;
     if !*open {
-      return Err(link.refused("stdin is closed"));
+      let what = if self.connects { "the write side of the connection" } else { "stdin" };
+      return Err(link.refused(&format!("{what} is closed")));
     }
     self.send(link, data).await
   }
@@ -591,6 +606,9 @@ impl ChannelState {
 #[derive(Default)]
 pub(crate) struct Channels {
   open: Mutex<HashMap<ChannelId, Arc<ChannelState>>>,
+  /// The channels whose program ended, as the server reported it. A channel
+  /// can be here before it is in `open`, and after it.
+  reported: Mutex<HashSet<ChannelId>>,
   /// The server's text for each refusal that its opener did not take yet.
   /// russh gives the text with an id that it never tells the opener, and
   /// the refusals in the order that the openers get them.
@@ -606,21 +624,37 @@ impl Channels {
     self.open().get(&id).cloned()
   }
 
+  /// What is kept of channels: their tasks, and the reports of their end.
   #[cfg(test)]
   pub(crate) fn count(&self) -> usize {
-    self.open().len()
+    self.open().len() + self.reported().len()
   }
 
-  pub(crate) fn exit_status(&self, id: ChannelId, code: u32) {
-    if let Some(state) = self.get(id) {
-      state.exited(Exit { code: Some(code), signal: None });
-    }
+  fn reported(&self) -> MutexGuard<'_, HashSet<ChannelId>> {
+    self.reported.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  pub(crate) fn exit_signal(&self, id: ChannelId, signal: &Sig) {
-    if let Some(state) = self.get(id) {
-      state.exited(Exit { code: None, signal: Some(signal_name(signal)) });
+  pub(crate) fn exit_status(&self, id: ChannelId, code: u32) -> Result<(), &'static str> {
+    self.exited(id, Exit { code: Some(code), signal: None })
+  }
+
+  pub(crate) fn exit_signal(&self, id: ChannelId, signal: &Sig) -> Result<(), &'static str> {
+    self.exited(id, Exit { code: None, signal: Some(signal_name(signal)) })
+  }
+
+  /// Fails on a second report for a channel, which has to end the session.
+  /// russh puts each report into the queue of the channel before it calls
+  /// this, with texts of the server that no window counts and that can fill
+  /// a packet. In every slot of a queue that nobody empties they are
+  /// gigabytes. Every other message there is small, or counts for the window.
+  fn exited(&self, id: ChannelId, exit: Exit) -> Result<(), &'static str> {
+    if !self.reported().insert(id) {
+      return Err("the server reported the end of a program twice");
     }
+    if let Some(state) = self.get(id) {
+      state.exited(exit);
+    }
+    Ok(())
   }
 
   pub(crate) fn window_adjusted(&self, id: ChannelId) {
@@ -630,6 +664,8 @@ impl Channels {
   }
 
   pub(crate) fn closed(&self, id: ChannelId) {
+    // russh passes on nothing more for it.
+    self.reported().remove(&id);
     if let Some(state) = self.get(id) {
       state.closed_by_server();
     }
@@ -719,6 +755,11 @@ impl Drop for Held {
 }
 
 impl Held {
+  #[cfg(test)]
+  fn unread(&self) -> (usize, usize) {
+    (self.state.stdout.buffer().held, self.state.stderr.buffer().held)
+  }
+
   fn write(self: &Arc<Held>, data: Vec<u8>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
     let (held, link) = (self.clone(), self.session.link().clone());
     async move {
@@ -773,7 +814,7 @@ type Ready = oneshot::Sender<Result<(), SshError>>;
 
 /// The task of a channel: opens it, runs its pump, and closes it.
 async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
-  let _credit = Credit::new(&link.switch);
+  let mut credit = Some(Credit::new(&link.switch));
   let mut late = pin!(tokio::time::sleep(link.open_timeout));
   let mut ready = Some(ready);
   let mut answer = |result| {
@@ -808,6 +849,8 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
         opened = &mut opening => break opened,
         () = &mut late, if waits => {
           waits = false;
+          // A server can keep it waiting for as long as the session lives.
+          credit = None;
           answer(Err(timeout(&plan.start.name())));
           state.close();
         }
@@ -823,6 +866,8 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
     Err(error) => return answer(Err(link.explain(error).await)),
   };
 
+  // The server can send now, also when it confirmed late.
+  let _credit = credit.unwrap_or_else(|| Credit::new(&link.switch));
   let mut pump = Pump::new(link.clone(), state.clone(), channel);
   let started = tokio::select! {
     biased;
@@ -959,7 +1004,9 @@ struct Pump {
 
 impl Drop for Pump {
   fn drop(&mut self) {
+    // The queue goes with `read`, and takes nothing more.
     self.link.channels().open().remove(&self.id);
+    self.link.channels().reported().remove(&self.id);
   }
 }
 
@@ -1080,20 +1127,13 @@ impl Pump {
     Ok(())
   }
 
-  /// A full stderr that someone reads holds stdout back, for as long as it
-  /// is read. One message of russh's can hold a whole window, so without the
-  /// wait a reader slower than the network would lose data.
+  /// A full stderr holds stdout back for as long as it is read. One message
+  /// of russh's can hold a whole window, so without the wait a reader that is
+  /// slower than the network, or starts late, would lose data. A wait without
+  /// a read is the last one: it ends the stream, which then takes no room.
   async fn take_in_stderr(&mut self, data: Bytes) -> Result<(), Stop> {
     let stderr = &self.state.stderr;
-    loop {
-      match stderr.room() {
-        Room::Free => break,
-        Room::Unread => {
-          stderr.end(StreamEnd::Unread(stderr.max));
-          break;
-        }
-        Room::Full => {}
-      }
+    while stderr.is_full() {
       tokio::select! {
         biased;
         stop = &mut self.stop => {
@@ -1102,8 +1142,7 @@ impl Pump {
         }
         () = stderr.moved.notified() => {}
         () = tokio::time::sleep(self.link.stderr_wait) => {
-          stderr.end(StreamEnd::Unread(stderr.max));
-          break;
+          stderr.end(StreamEnd::Unread(StderrOverflow { max: stderr.max }));
         }
       }
     }
@@ -1225,9 +1264,10 @@ impl Child {
     Box::pin(View::new(&self.held, Output::Stdout))
   }
 
-  /// As `stdout`, but it holds nothing back when nobody reads it: past
-  /// `UnreadLimits` it gives what it holds, and then fails. With a terminal
-  /// it is empty.
+  /// As `stdout`, but one that is not read holds stdout back only once, for
+  /// `SSH_STDERR_WAIT_MS`: then it gives what it holds, and fails with a
+  /// `StderrOverflow`. Dropped at the start it holds nothing back. With a
+  /// terminal it is empty.
   pub fn stderr(&self) -> ByteStream {
     Box::pin(View::new(&self.held, Output::Stderr))
   }
@@ -1243,15 +1283,16 @@ impl Child {
     self.held.close_stdin()
   }
 
-  /// Closes the channel at once: the streams end after what they hold, and
-  /// `status` resolves with an empty `Exit`. SSH gives no promise that the
-  /// program ends.
+  /// Closes the channel at once: the streams end after what they hold, a
+  /// write fails, and `status` resolves with an empty `Exit`. SSH gives no
+  /// promise that the program ends.
   pub fn kill(&self) {
     self.held.state.close();
   }
 
-  /// Sends a signal, which a server may ignore. Fails on a name that is not
-  /// in RFC 4254, 6.10.
+  /// Sends a signal, which a server may ignore. Dropbear loses one that
+  /// comes before the program runs, which its first output shows. Fails on a
+  /// name that is not in RFC 4254, 6.10.
   pub fn signal(&self, name: &str) -> Result<(), String> {
     let known = SIGNALS.iter().find(|known| **known == name);
     let known = known.ok_or_else(|| format!("SSH has no signal {}, only {}", clip(name), SIGNALS.join(", ")))?;
@@ -1271,7 +1312,7 @@ impl Child {
   /// The bytes of stdout and of stderr that wait for the host.
   #[cfg(test)]
   pub(crate) fn unread(&self) -> (usize, usize) {
-    (self.held.state.stdout.buffer().held, self.held.state.stderr.buffer().held)
+    self.held.unread()
   }
 
   /// Resolves when the server says how the program ended, or closed the
@@ -1468,6 +1509,12 @@ impl ChannelStream {
     Box::pin(View::new(&self.held, Output::Stdout))
   }
 
+  /// The bytes that wait for the host.
+  #[cfg(test)]
+  pub(crate) fn unread(&self) -> (usize, usize) {
+    self.held.unread()
+  }
+
   /// Writes after the writes before it, and waits while the server's window
   /// is full.
   pub fn write(&self, data: Vec<u8>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
@@ -1492,7 +1539,7 @@ impl ChannelStream {
   pub async fn take(&self, api: &str) -> Result<ChannelIo, String> {
     let state = &self.held.state;
     let mut open = state.stdin.lock().await;
-    if state.closing.is_cancelled() || state.over.is_cancelled() {
+    if state.over.is_cancelled() {
       return Err(format!("{api}: connection is closed"));
     }
     if !*open {

@@ -12,9 +12,10 @@
 //! | `resized` | Waits for another size, and says it |
 //! | `signalled` | Waits for a signal. It reads no stdin meanwhile |
 //! | `hang` | Waits for ever, without reading stdin |
-//! | `flood` | Reports its exit again and again |
+//! | `flood` | Says again and again that it takes flow control, which means nothing |
 //! | `exit N` | Reports the exit code N |
 //! | `die` | Reports the last signal as its end |
+//! | `dies N` | Reports a signal as its end again and again, each time with a text of N bytes |
 //! | `quit` | Closes the channel, whatever steps come after |
 //!
 //! At the end of the script the channel closes. Another step is unknown, as a
@@ -28,7 +29,7 @@ use russh::{ChannelId, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Sig};
 use tokio::sync::watch;
 
 /// The kind of extended data that is stderr.
-const STDERR: u32 = 1;
+pub(super) const STDERR: u32 = 1;
 
 /// What a shell says for a program that it does not find.
 const NOT_FOUND: u32 = 127;
@@ -133,13 +134,16 @@ impl Program {
       // Also the end of the session, as the server drops what it was told.
       "hang" => while self.told.changed().await.is_ok() {},
       "flood" => loop {
-        self.write.exit_status(count as u32).await?;
+        self.handle.xon_xoff_request(self.id, true).await?;
       },
       "exit" => self.write.exit_status(count as u32).await?,
       "die" => {
         let signal = self.told.borrow().signal.clone().unwrap_or(Sig::KILL);
         self.handle.exit_signal_request(self.id, signal, false, String::new(), String::new()).await?;
       }
+      "dies" => loop {
+        self.handle.exit_signal_request(self.id, Sig::KILL, false, "x".repeat(count), String::new()).await?;
+      },
       _ => {
         self.write(true, format!("{name}: not found\n").into()).await?;
         self.write.exit_status(NOT_FOUND).await?;

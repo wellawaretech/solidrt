@@ -125,7 +125,8 @@ impl SshError {
     SshError { auth_methods: methods, ..SshError::new(SshErrorCode::Auth, message) }
   }
 
-  /// What failed a stream of a channel.
+  /// What failed a stream of a channel. Not for a stderr that can overflow:
+  /// its `StderrOverflow` is no error of the session.
   pub(crate) fn from_stream(error: std::io::Error) -> SshError {
     match error.downcast::<SshError>() {
       Ok(error) => error,

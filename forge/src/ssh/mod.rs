@@ -43,7 +43,7 @@ use crate::stream::BODY_READ_MAX_BYTES;
 pub use algorithms::{default_algorithms, supported_algorithms, AlgorithmChoice, AlgorithmLists, NegotiatedAlgorithms};
 pub use channel::{
   ChannelIo, ChannelStream, Child, Command, CommandOptions, CommandOutput, Exit, OutputError, Pty, ShellOptions,
-  UnreadLimits,
+  StderrOverflow, UnreadLimits,
 };
 pub use client::{
   connect, connect_over, Answer, Auth, AuthMethod, Carrier, Challenge, ConnectOptions, Connecting, HostKeyCheck,
@@ -69,7 +69,7 @@ pub const SSH_MAX_PACKET_BYTES: u32 = 32 * 1024;
 
 /// Messages of a channel that wait for it to be read. Room for the window
 /// adjusts and requests of a channel that is held; 80 bytes each, allocated
-/// on use.
+/// on use. The only one with a text of the server comes at most twice.
 pub const SSH_CHANNEL_SLOTS: usize = 16384;
 
 /// Unread window adjusts at which stdin waits. The other half of the slots
@@ -83,8 +83,8 @@ pub const SSH_STDIN_CHUNK_BYTES: usize = 256 * 1024;
 /// for each open channel: framing and control messages.
 pub const SSH_AHEAD_BASE_BYTES: usize = 4 * 1024 * 1024;
 
-/// How long a full stderr that was read before holds stdout back. Longer
-/// than a busy frame, short for a stdout that waits.
+/// How long a full stderr holds stdout back without a read, once in a
+/// channel. Longer than a busy frame, short for a stdout that waits.
 pub const SSH_STDERR_WAIT_MS: u64 = 2000;
 
 /// How long the server may take to open a channel, as long as to connect.

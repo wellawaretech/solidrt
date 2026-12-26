@@ -26,7 +26,7 @@ use tokio::sync::{oneshot, watch};
 
 use super::algorithms::{AlgorithmChoice, Algorithms};
 use super::keys::HostKey;
-use super::test_program::{Program, Told};
+use super::test_program::{pattern, Program, Told, STDERR};
 use super::{SSH_MAX_PACKET_BYTES, SSH_WINDOW_BYTES};
 
 /// What the server is.
@@ -51,6 +51,8 @@ pub struct ServerOptions {
   pub shell: String,
   /// The most channels a client may have open.
   pub channels_max: usize,
+  /// Bytes it sends as stderr on each connection it makes, before the data.
+  pub connect_stderr: usize,
   pub fault: Option<Fault>,
 }
 
@@ -70,6 +72,7 @@ impl Default for ServerOptions {
       subsystems: Vec::new(),
       shell: "say a shell; cat; exit 0".into(),
       channels_max: CHANNELS_MAX,
+      connect_stderr: 0,
       fault: None,
     }
   }
@@ -124,6 +127,8 @@ pub enum Fault {
   SilentAtCommand,
   /// It closes a channel in place of starting a command.
   ClosesAtCommand,
+  /// It reports the end of a program twice as soon as a channel is open.
+  EndsTwiceAtOpen,
 }
 
 /// The kinds of channel a server can open at a client.
@@ -144,8 +149,9 @@ pub struct ServerRecord {
   /// Connections it accepted, and how many of them are open.
   pub connections: usize,
   pub open: usize,
-  /// Bytes that arrived, of all connections.
+  /// Bytes that arrived and that went out, of all connections.
   pub received: usize,
+  pub sent: usize,
   /// The method of each login request, in order: "password", "publickey
   /// rsa-sha2-512".
   pub logins: Vec<String>,
@@ -179,6 +185,7 @@ struct Shared {
   subsystems: Vec<(String, String)>,
   shell: String,
   channels_max: usize,
+  connect_stderr: usize,
   hushed: AtomicBool,
   confirms: watch::Sender<bool>,
   sessions: Mutex<Vec<server::Handle>>,
@@ -223,6 +230,7 @@ impl TestServer {
       subsystems: options.subsystems,
       shell: options.shell,
       channels_max: options.channels_max,
+      connect_stderr: options.connect_stderr,
       record: watch::Sender::default(),
       hushed: AtomicBool::new(false),
       confirms: watch::Sender::default(),
@@ -373,7 +381,7 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
   }
 }
 
-/// A connection that counts what arrives, and can go silent.
+/// A connection that counts its bytes, and can go silent.
 struct Watched<S> {
   socket: S,
   shared: Arc<Shared>,
@@ -402,6 +410,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
     let written = Pin::new(&mut self.socket).poll_write(cx, data);
     // russh writes the line, a few bytes, at once.
     self.said |= written.is_ready();
+    if let Poll::Ready(Ok(count)) = written {
+      self.shared.record.send_modify(|record| record.sent += count);
+    }
     written
   }
 
@@ -571,14 +582,15 @@ impl server::Handler for Client {
     &mut self,
     channel: Channel<Msg>,
     reply: server::ChannelOpenHandle,
-    _session: &mut server::Session,
+    session: &mut server::Session,
   ) -> Result<(), russh::Error> {
     self.shared.record.send_modify(|record| record.channels += 1);
     if self.channels.len() >= self.shared.channels_max {
       reply.reject(ChannelOpenFailure::ResourceShortage).await;
       return Ok(());
     }
-    self.channels.insert(channel.id(), Slot { channel: Some(channel), told: watch::Sender::default() });
+    let id = channel.id();
+    self.channels.insert(id, Slot { channel: Some(channel), told: watch::Sender::default() });
     match self.shared.fault {
       Some(Fault::SilentAtOpen) => {
         let shared = self.shared.clone();
@@ -586,6 +598,16 @@ impl server::Handler for Client {
           // Fails only without a sender, which `shared` holds.
           let _ = shared.confirms.subscribe().wait_for(|confirms| *confirms).await;
           reply.accept().await;
+        });
+      }
+      Some(Fault::EndsTwiceAtOpen) => {
+        let handle = session.handle();
+        // The handle's messages wait for russh's loop, which runs this.
+        tokio::spawn(async move {
+          reply.accept().await;
+          for _ in 0..2 {
+            let _ = handle.exit_signal_request(id, Sig::KILL, false, String::new(), String::new()).await;
+          }
         });
       }
       _ => reply.accept().await,
@@ -606,11 +628,15 @@ impl server::Handler for Client {
   ) -> Result<(), russh::Error> {
     self.shared.record.send_modify(|record| record.channels += 1);
     let address = format!("{host}:{port}");
+    let stderr = pattern(self.shared.connect_stderr);
     tokio::spawn(async move {
       let Ok(mut socket) = TcpStream::connect(address).await else {
         return reply.reject(ChannelOpenFailure::ConnectFailed).await;
       };
       reply.accept().await;
+      if channel.extended_data_bytes(STDERR, stderr).await.is_err() {
+        return;
+      }
       // An error is the end of one of the two, which the other one sees.
       let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut socket).await;
     });

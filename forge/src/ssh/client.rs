@@ -855,6 +855,12 @@ impl Drop for Client {
 }
 
 impl Client {
+  /// A report of a program's end that came a second time ends the session.
+  fn reported(&self, reported: Result<(), &str>) -> Result<(), Failure> {
+    let broken = |text| SshError::new(SshErrorCode::Protocol, format!("{}: {text}", self.shared.phase()));
+    reported.map_err(|text| Failure::Ssh(broken(text)))
+  }
+
   /// The key the server proved to hold.
   fn presented(&self, key: &PublicKeyOrCertificate) -> Result<HostKey, SshError> {
     match key {
@@ -925,8 +931,7 @@ impl client::Handler for Client {
   }
 
   async fn exit_status(&mut self, id: ChannelId, code: u32, _session: &mut client::Session) -> Result<(), Failure> {
-    self.shared.channels.exit_status(id, code);
-    Ok(())
+    self.reported(self.shared.channels.exit_status(id, code))
   }
 
   async fn exit_signal(
@@ -938,8 +943,7 @@ impl client::Handler for Client {
     _language: &str,
     _session: &mut client::Session,
   ) -> Result<(), Failure> {
-    self.shared.channels.exit_signal(id, &signal);
-    Ok(())
+    self.reported(self.shared.channels.exit_signal(id, &signal))
   }
 
   async fn window_adjusted(
@@ -1169,7 +1173,7 @@ impl Session {
     self.guard.link.switch.credit()
   }
 
-  /// How many channels have a task.
+  /// How many channels have a task, or are still known to have ended.
   #[cfg(test)]
   pub(crate) fn channels(&self) -> usize {
     self.guard.link.channels().count()

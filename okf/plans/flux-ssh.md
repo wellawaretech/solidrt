@@ -230,9 +230,10 @@ declare module "flux:ssh" {
 | `env` | Most servers refuse variables they do not list, and Dropbear refuses all. A refusal rejects with `refused` and names the variable. |
 | `pty` | Off: the bytes arrive unchanged. On: a terminal, with stderr inside stdout. `resize()` without it throws. `shell()` without it is a shell on plain streams. |
 | `stdin` | A write waits while the window is full, and while a held stdout keeps `SSH_ADJUST_BACKLOG` window adjusts unread. `close()` sends EOF and the streams stay readable. |
-| `kill()` | Closes the channel at once; the session stays open. SSH gives no promise that the remote process ends. |
+| `stderr` | One that is full and not read holds stdout back for `SSH_STDERR_WAIT_MS` (2000), once. Then it gives what it holds and fails with an `Error` that names `maxUnreadStderr`, and stdout goes on. An app that wants no stderr calls `stderr.cancel()` at the start: nothing waits then. |
+| `kill()` | Closes the channel at once; the session stays open. A write that waits or comes later rejects with `refused`. SSH gives no promise that the remote process ends. |
 | `kill("SIGTERM")` | Sends the signal request, which a server may ignore. Dropbear loses one that comes before the program runs: wait for its first output. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. `status()` reports the same names. |
-| `status()` | Settles when the server reports the exit. `{ code: null, signal: null, success: false }` after `kill()` and for a channel closed without a report. Dropbear reports the exit after it sent the last output, so there an unread stdout larger than the window holds it back. |
+| `status()` | Settles when the server reports the exit. `{ code: null, signal: null, success: false }` after `kill()`, after the `timeoutMs` of `spawn()`, and for a channel closed without a report. Dropbear reports the exit after it sent the last output, so there an unread stdout larger than the window holds it back. |
 | `output()` | Rejects with `timeout` after `timeoutMs`, and with an `Error` when stdout or stderr passes `maxOutputBytes` (Node's `maxBuffer`, which counts each one too). It closes `stdin` after the option's bytes; `spawn()` leaves it open. |
 | `timeoutMs` with `spawn()` | `kill()` at that time, as in `flux:subprocess`. |
 | Lost connection, `session.close()` | The streams error, and a `status()` that did not settle rejects with `disconnected`. |
@@ -429,7 +430,8 @@ its other channels while one is blocked.
 | **Data and exit** | |
 | 16 MiB of random bytes through `cat` (real) | The same bytes return. |
 | `exit 127` (real) | `code` is 127. |
-| stderr filled and not read | stdout goes on; stderr errors past its bound. |
+| stderr filled and not read | stdout goes on after one wait; stderr errors past its bound. |
+| stderr first read long after it is full | Every byte arrives. |
 | stdout not read | `status()` of a program that exited settles; another command and the keepalive go on. |
 | `stdout.cancel()` on a held stdout | The remote program goes on. |
 | A stdin write against a full window | Waits, then resumes. |
@@ -454,6 +456,7 @@ its other channels while one is blocked.
 | The link drops without a FIN, idle and during a 4 MiB write | `closed` and each `status()` settle within `intervalMs * (maxMissed + 1)`. |
 | `signal` aborted, and `timeoutMs` passed, in each phase | Rejects at once, and the server sees the socket close. |
 | A flood of control messages on a held channel | `close()` settles `closed`, and the server sees the socket close. |
+| A program that reports its end twice, with a long text | `protocol`; the server could send no more than a few MiB. |
 | A server that never answers an open, an `env` or an `exec` | `timeout`. |
 | The server opens a channel | Refused. |
 | Reload with open sessions | The server sees each one close. |
@@ -477,6 +480,14 @@ links no `russh` and has no `"ssh"` capability, and the size row in
 - Android needs the `internet` use, which is on by default. `internet:
   false` drops the permission and no capability (`lattice/src/manifest.rs`),
   so `flux:ssh` is there and each connect fails with `unreachable`.
+- Dropbear loses a signal that comes before the program runs (15 of 15 sent
+  at once, none sent after the first output). OpenSSH does not.
+- An RSA key over 8192 bits does not work: a user's key is `key` with
+  `format`, and a host key is `host-key` without `hostKey`.
+- A session over a `P2pStream` waits while JavaScript runs on a host with one
+  thread (the `flux` binary, an isolate, a windowless run).
+- `status()` after the `timeoutMs` of `spawn()` has no code and no signal, as
+  after `kill()`.
 
 ## Not in scope
 
@@ -661,7 +672,7 @@ views:
 | `size: watch<(u32, u32)>` | `resize()` | The controls, which send the latest |
 | `signals`: the names that were not sent yet, each once, and a `Notify` | `signal()` | The controls |
 | `closing: CancellationToken` | `kill()`, a timeout, the last drop | The pump |
-| `over: CancellationToken` | `Handler::channel_close`, the end of the pump | The writes: russh wakes a write that waits for window neither when the channel closes nor when the session ends |
+| `over: CancellationToken` | With `closing`, `Handler::channel_close`, the end of the pump | The writes: russh wakes a write that waits for window neither when the channel closes nor when the session ends |
 
 **The pump** waits for room in `out` (or `discard`), then takes one message.
 
@@ -686,14 +697,30 @@ waiting for room: the server sends no more than its window, and russh's loop
 can wait for a slot. So output that came before the end is not lost, and the
 error comes after it.
 
+**One report of the end.** russh puts an `exit-signal` into the queue with
+the server's texts, up to 256 KiB, before it calls the handler, and no window
+counts them: 16384 slots of a held channel took gigabytes. So `Channels`
+keeps the ids of the channels that reported an end, and a second report,
+`exit-status` or `exit-signal`, ends the session with `protocol`. The set is
+apart from the `exit` watch, which `kill()` sets first, and from the state:
+the queue is there before the pump knows that the channel is open. After the
+pump the queue refuses messages. The other messages of the queue are data,
+which the window counts, or small.
+
 **A full stderr.** russh merges consecutive data into one message of up to a
 window, and the credit goes back at once. So a bound alone also hits an app
-that does read stderr, only slower than the network. The rule:
+that does read stderr, only slower than the network or after a late start (a
+first read 5 ms after the start lost 2 of 3 MiB). With `maxUnreadStderr`
+reached, the pump keeps the message it took and waits for room, at most
+`SSH_STDERR_WAIT_MS` without a read, whether or not the view was read before.
+Then the view errors after what it holds, later bytes are dropped, and stdout
+goes on. That end comes once, so there is one such wait in a channel.
+`stderr.cancel()` turns it off. The error is a `StderrOverflow` inside the
+`io::Error`, so flux tells it from an `SshError` by its type; it becomes an
+`Error`, as `output()` past its bound.
 
-| The stderr view | With `maxUnreadStderr` reached |
-|---|---|
-| Never read | It errors after what it holds, later bytes are dropped, and stdout goes on. This also hits an app whose first read comes after more than `maxUnreadStderr` arrived. |
-| Read before | The pump keeps the message it took and waits for room, at most `SSH_STDERR_WAIT_MS` without a read. Then as above. |
+A connection (`session.connect`) has no stderr: the state discards from the
+start what a server sends as one.
 
 **The views** are `ByteStream`s. flux gives them to `byte_stream_readable`;
 `cancel()` drops the stream there, and the drop sets `discards` and empties
@@ -707,6 +734,8 @@ closes the channel, and which keeps the session.
 never runs the command. A `Failure` closes the channel and is `refused` with
 the name. The task keeps the time: past `SSH_OPEN_TIMEOUT_MS` the caller gets
 `timeout`, and the task waits on, to close a channel that is confirmed later.
+Its read-ahead ends with the timeout, since the server can leave it waiting
+for the session's life, and comes back with a late confirm.
 The server's text for a refusal is only in `Handler::channel_open_failure`,
 with a channel id that russh never gives to the opener. So the texts wait in
 the order of the refusals, and an opener takes the first one with its reason.
@@ -714,7 +743,8 @@ the order of the refusals, and an opener takes the first one with its reason.
 **stdin.** A lock keeps the order: the `stdin` option first, then the writes,
 then `eof()`. A write goes in parts of `SSH_STDIN_CHUNK_BYTES`; before each
 part it waits while `adjusts` is over `SSH_ADJUST_BACKLOG`. A write after the
-channel closed is `refused`.
+channel closed, or after this side asked for that, is `refused`: its bytes
+would be lost.
 
 **Closing.** On `closing` the pump sends `close()`, takes and drops messages
 until `send_ping()` answers (at most `SSH_OPEN_TIMEOUT_MS`), empties the
@@ -748,6 +778,7 @@ the future holds the `ended` watch, not the `SessionGuard`.
 | No `auth` entry left | `auth`, with `authMethods` |
 | `ReceivedDisconnect`, `Disconnect`, `HUP`, `IO`, `SendError`, `RecvError`, `KeepaliveTimeout`, `Stalled`, `Closed` | `disconnected` |
 | `ChannelOpenFailure`, a request's `Failure`, `RequestDenied`, a write to a closed channel | `refused` |
+| A second report of a program's end | `protocol`, and the session ends |
 | Every other russh error | `protocol` |
 
 - A recorded `End` goes before the russh error it caused.
@@ -766,7 +797,7 @@ In flux:
 | `trait ThrowJs { fn throw(self, ctx) -> rquickjs::Error }`, for `String` as today; `JsResult<T, E = String>` | `flux/src/plugins/js_error.rs:10` |
 | `with_hold(hold, future)`, generic in the error; `with_in_flight` and `with_standing` call it with `String`, so their 45 callers stay | `flux/src/plugins/marshal.rs:243` |
 | `SinkFuture<E = String>`, `writable_to<E: ThrowJs>` | `flux/src/standards_plugins/streams.rs:121` |
-| `byte_stream_readable_with(.., throw: fn(&Ctx, &io::Error) -> rquickjs::Error)`; the old function passes the one of today. An `SshError` travels inside the `io::Error`, as `BlobError` does | `flux/src/standards_plugins/body.rs:658` |
+| `byte_stream_readable_with(.., throw: fn(&Ctx, &io::Error) -> rquickjs::Error)`; the old function passes the one of today. An `SshError` or a `StderrOverflow` travels inside the `io::Error`, as `BlobError` does | `flux/src/standards_plugins/body.rs:658` |
 | `"src/forge_plugins"` in `SOURCE_DIRS` | `flux/build.rs:25` |
 | `class SshError extends Error` and its internal maker from the native fields | `flux/src/forge_plugins/ssh.js`, built when the module evaluates |
 
@@ -937,7 +968,8 @@ can stand between two sides whose keys belong to both.
 | Row of "Done looks like" | Test | Break it with |
 |---|---|---|
 | 16 MiB, `exit 127`, terminal, shell, subsystem, generated key, jump | `real.rs`, both servers; the same in `channel.rs` | - |
-| stderr not read | `channel.rs`: 8 MiB of stderr, then stdout; one case that never reads and one that reads slowly and loses nothing | Drop the overflow; drop the wait |
+| stderr not read | `channel.rs`: two floods of stderr with stdout between; a case that reads slowly and one that starts late, which lose nothing; a dropped view | Drop the overflow; drop the wait; wait again for an ended stream |
+| Two reports of an end | `channel.rs`: a flood with long texts on a held channel, with the bytes the server sent; two reports as the channel opens; `Channels` alone | No count; count only channels with a state |
 | stdout not read | `channel.rs`: `status()`, a second command, a ping | Take `exit` from the pump |
 | `cancel()` | `ssh.test.ts` | Do not set `discard` |
 | A full window, the echo server, the 64 KiB window | `channel.rs` | No read-ahead; 100 slots; no gate |
@@ -973,7 +1005,7 @@ the developer's own account. The plan ran its probe against both this way.
 | `SSH_ADJUST_BACKLOG` | `SSH_CHANNEL_SLOTS / 2` | The other half is for one stdin part and the other messages |
 | `SSH_STDIN_CHUNK_BYTES` | 256 KiB | The gate acts between parts |
 | `SSH_AHEAD_BASE_BYTES` | 4 MiB | Framing and control messages beside the credit |
-| `SSH_STDERR_WAIT_MS` | 2000 | Longer than a busy frame, short for a stdout that waits |
+| `SSH_STDERR_WAIT_MS` | 2000 | Longer than a busy frame or a slow start, short for a stdout that waits |
 | `SSH_OPEN_TIMEOUT_MS` | 10000 | As the connect |
 | `SSH_TERM` | `xterm-256color` | The default `TERM` of a terminal |
 | `SSH_ORIGIN` | `127.0.0.1`, port 0 | Where a connection through the server says it comes from (RFC 4254, 7.2); for the server's log, and no address of the device |
@@ -1019,8 +1051,10 @@ Each one builds, passes its tests and gets its review.
    of flux and lattice, the types, `ssh.test.ts`, `capabilities.rs`, the CI
    lists.
 10. **Docs and example**, the reason for the local network in a packed iOS
-    app, the size row, the Android run, the iOS build; the item moves to
-    `okf/done/`.
+    app, the size row, the iOS build, and the Android run: a transfer, and a
+    live clip paced at the floor (`LIVE_MIN_LATENCY_US`) beside 16 to 48 busy
+    channels and several logins at once, with the underrun counter and how
+    long the I/O thread is held. The item moves to `okf/done/`.
 
 ### Behaviour this plan adds
 
@@ -1030,7 +1064,8 @@ overturn, with the surface review. The item did not say these.
 | Behaviour | Why |
 |---|---|
 | An app function that throws rejects `connect` with the app's own error | An `SshError` would hide it |
-| A slow reader of stderr holds stdout for up to 2 s | Without it a program with much stderr fails for an app that reads it |
+| A full stderr that is not read holds stdout for up to 2 s, once, also when nobody ever read it. `stderr.cancel()` turns it off | Without it a program with much stderr fails for an app that reads it slowly or starts late |
+| A program that reports its end twice ends the session with `protocol` | A server could fill the memory with the texts of the reports |
 | `authMethods` is `[]` when the server ends the login | It names none |
 | `output()` past `maxOutputBytes` is an `Error`, not an `SshError` | It is the app's own bound; no code fits |
 | `kill()` after a timeout of `spawn()` | As `flux:subprocess` |
@@ -1045,9 +1080,10 @@ overturn, with the surface review. The item did not say these.
   Windows, and builds for iOS and macOS. Commits 1 and 2 meet the first two
   in CI; run them on a second desktop OS before their review.
 - **The I/O thread is shared** with the media sources. A 4 MiB message held
-  it for 24 ms on the tablet. The Android run plays a streamed clip during a
-  transfer and reads the underrun counter. When it counts, SSH gets a thread
-  of its own; `io_runtime` then takes a name.
+  it for 24 ms on the tablet, and busy channels with logins beside them for
+  10 to 17 ms on the desktop, both in release. The Android run (commit 10)
+  reads the underrun counter beside that load. When it counts, SSH gets a
+  thread of its own; `io_runtime` then takes a name.
 - **Very small packets.** A server that sends one byte per packet has more
   framing than `SSH_AHEAD_BASE_BYTES` allows for. The read-ahead then stops,
   and the stall timer ends a session where both sides wait.

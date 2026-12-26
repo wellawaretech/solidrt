@@ -1,17 +1,20 @@
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use russh::keys::ssh_encoding::{Decode, Decoder};
+use russh::{ChannelId, Sig};
 
 use super::session::{
   connect_to, options, passed, password, password_server, pins, relayed, result, server, session, PASSWORD, SLACK,
 };
 use super::{bytes, run};
-use crate::ssh::channel::{Backlog, Buffer};
+use crate::ssh::channel::{Backlog, Buffer, Channels};
 use crate::ssh::test_program::{pattern, PATTERN_BYTES};
 use crate::ssh::test_server::{Fault, LoginRule, ServerOptions, TestServer};
 use crate::ssh::{
   Child, CommandOptions, CommandOutput, Exit, KeepAlive, OutputError, Pty, Session, ShellOptions, SshError,
-  SshErrorCode, UnreadLimits, SSH_UNREAD_MAX_BYTES, SSH_WINDOW_BYTES,
+  SshErrorCode, StderrOverflow, UnreadLimits, SSH_UNREAD_MAX_BYTES, SSH_WINDOW_BYTES,
 };
 use crate::stream::{read_to_end, ByteStream};
 
@@ -34,7 +37,7 @@ const STILL_PAUSE: Duration = Duration::from_millis(2);
 const STILL_BYTES: usize = 32 * 1024;
 
 /// A wait that no test sees the end of.
-const FOREVER: Duration = Duration::from_secs(3600);
+pub(super) const FOREVER: Duration = Duration::from_secs(3600);
 
 fn code(code: u32) -> Exit {
   Exit { code: Some(code), signal: None }
@@ -105,8 +108,8 @@ pub(super) async fn answers(session: &Session) {
   assert_eq!(done.stdout, b"here\n");
 }
 
-/// A session whose stderr waits this long for a reader that stopped.
-async fn session_waiting(server: &TestServer, stderr_wait: Duration) -> Session {
+/// A session whose stderr waits this long for a reader.
+pub(super) async fn session_waiting(server: &TestServer, stderr_wait: Duration) -> Session {
   let mut options = options(vec![password(PASSWORD)], pins(server));
   options.stderr_wait = stderr_wait;
   passed(result(connect_to(server.address(), options)).await)
@@ -241,31 +244,61 @@ fn a_channel_that_closes_without_a_report_ends_with_nothing() {
 
 // ---- One slow reader ------------------------------------------------------------------
 
+/// It holds stdout back for the wait, once in the channel and not once for
+/// each message.
 #[test]
 fn an_unread_stderr_fails_and_stdout_goes_on() {
   run(async {
     let server = password_server();
-    // Nobody read it, so there is nobody to wait for.
-    let session = session_waiting(&server, FOREVER).await;
-    let child = spawn(&session, &format!("err {}; out 5; exit 0", 8 * MIB)).await;
-    assert_eq!(all(child.stdout()).await, pattern(5));
+    let wait = Duration::from_secs(4);
+    let session = session_waiting(&server, wait).await;
+    let started = Instant::now();
+    // The second flood is at least 8 windows, and a message holds no more
+    // than one.
+    let flood = 16 * MIB;
+    let child = spawn(&session, &format!("err {flood}; say one; err {flood}; say two; exit 0")).await;
+    let mut stdout = child.stdout();
+    assert_eq!(line(&mut stdout).await, "one");
+    assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
+    let started = Instant::now();
+    assert_eq!(line(&mut stdout).await, "two");
+    assert!(started.elapsed() < 6 * wait, "{:?}", started.elapsed());
     assert_eq!(child.status().await, Ok(code(0)));
     let (held, error) = until_error(child.stderr()).await;
     assert!(held.len() >= SSH_UNREAD_MAX_BYTES, "{}", held.len());
     assert!(held.len() <= SSH_UNREAD_MAX_BYTES + SSH_WINDOW_BYTES as usize, "{}", held.len());
     assert_same(&held, &pattern(held.len()));
-    assert!(error.to_string().contains("maxUnreadStderr"), "{error}");
+    assert_eq!(error.downcast::<StderrOverflow>().expect("its own type"), StderrOverflow { max: SSH_UNREAD_MAX_BYTES });
   });
 }
 
-/// A program that sends `count` bytes to stderr, each one after the first
-/// read of its stream: one that nobody read yet has no reader to wait for.
-async fn floods_stderr(session: &Session, count: usize) -> (Child, ByteStream) {
-  let child = spawn(session, &format!("warn ready; signalled; err {count}; out 5; exit 0")).await;
-  let mut stderr = child.stderr();
-  assert_eq!(line(&mut stderr).await, "ready");
-  child.signal("SIGUSR1").expect("a signal");
-  (child, stderr)
+/// An app that is busy after the start reads what came meanwhile.
+#[test]
+fn a_late_first_reader_of_stderr_loses_nothing() {
+  run(async {
+    let server = password_server();
+    let session = session_waiting(&server, FOREVER).await;
+    let count = 3 * MIB;
+    let child = spawn(&session, &format!("err {count}; out 5; exit 0")).await;
+    // Until it is full, and a message waits for room.
+    let held = stops_at(&session, || child.unread().1).await;
+    assert!(held <= SSH_UNREAD_MAX_BYTES + SSH_WINDOW_BYTES as usize, "{held}");
+    assert_same(&all(child.stderr()).await, &pattern(count));
+    assert_eq!(all(child.stdout()).await, pattern(5));
+  });
+}
+
+/// What `stderr.cancel()` does: nothing waits for it.
+#[test]
+fn a_dropped_stderr_holds_nothing_back() {
+  run(async {
+    let server = password_server();
+    let session = session_waiting(&server, FOREVER).await;
+    let child = spawn(&session, &format!("err {ENDLESS_BYTES}; out 5; exit 0")).await;
+    drop(child.stderr());
+    assert_eq!(all(child.stdout()).await, pattern(5));
+    assert_eq!(child.status().await, Ok(code(0)));
+  });
 }
 
 /// A program with much stderr is no fault of an app that reads it.
@@ -275,7 +308,8 @@ fn a_slow_reader_of_stderr_loses_nothing() {
     let server = password_server();
     let session = session_waiting(&server, FOREVER).await;
     let count = 12 * MIB;
-    let (child, mut stderr) = floods_stderr(&session, count).await;
+    let child = spawn(&session, &format!("err {count}; out 5; exit 0")).await;
+    let mut stderr = child.stderr();
     let mut data = Vec::new();
     while let Some(part) = next(&mut stderr).await {
       data.extend_from_slice(&part.expect("nothing is lost"));
@@ -297,8 +331,11 @@ fn a_stderr_that_is_read_no_more_lets_stdout_go() {
     // Longer than the flood itself takes.
     let wait = Duration::from_secs(2);
     let session = session_waiting(&server, wait).await;
+    let child = spawn(&session, &format!("warn ready; signalled; err {}; out 5; exit 0", 3 * MIB)).await;
+    let mut stderr = child.stderr();
+    assert_eq!(line(&mut stderr).await, "ready");
     let started = Instant::now();
-    let (child, stderr) = floods_stderr(&session, 3 * SSH_UNREAD_MAX_BYTES).await;
+    child.signal("SIGUSR1").expect("a signal");
     assert_eq!(all(child.stdout()).await, pattern(5));
     assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
     let (held, _) = until_error(stderr).await;
@@ -520,21 +557,47 @@ fn kill_closes_the_channel_and_not_the_session() {
     assert_eq!(line(&mut stdout).await, "ready");
     for (closed, child) in [&sends, &waits, &hangs].into_iter().enumerate() {
       child.kill();
+      let error = child.write(b"more".to_vec()).await.expect_err("the bytes would be lost");
+      assert_eq!(error.code, SshErrorCode::Refused);
+      assert!(error.message.ends_with("the channel is closed"), "{error}");
       assert_eq!(child.status().await, Ok(Exit::default()));
       server.until(|record| record.closed == closed + 1).await;
     }
     assert!(next(&mut stdout).await.is_none(), "the stream ends");
     let error = write.await.expect("the task").expect_err("nobody takes it");
     assert_eq!(error.code, SshErrorCode::Refused);
-    let error = waits.write(b"more".to_vec()).await.expect_err("the channel is closed");
-    assert_eq!(error.code, SshErrorCode::Refused);
     waits.close_stdin().await.expect("nothing is left to end");
+    // One that said how it ended, and goes on.
+    let ended = spawn(&session, "exit 5; hang").await;
+    assert_eq!(ended.status().await, Ok(code(5)));
+    ended.kill();
+    assert_eq!(ended.status().await, Ok(code(5)));
     answers(&session).await;
-    // Nothing of the closed channels counts for the read-ahead.
+    // Nothing is kept of the closed channels, and none counts for the
+    // read-ahead.
     let credit = session.credit();
-    while credit.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+    while credit.load(Ordering::Relaxed) > 0 || session.channels() > 0 {
       tokio::time::sleep(Duration::from_millis(1)).await;
     }
+  });
+}
+
+/// The server is gone, and nobody knows it yet: the goodbye of the channel
+/// gets no answer.
+#[test]
+fn kill_ends_a_write_without_the_server() {
+  run(async {
+    let server = password_server();
+    let (session, relay) = relayed(&server, None).await;
+    let child = spawn(&session, "hang").await;
+    let write = tokio::spawn(child.write(many(2 * SSH_WINDOW_BYTES as usize)));
+    server.until(|record| record.received > SSH_WINDOW_BYTES as usize).await;
+    relay.drop_link();
+    child.kill();
+    let error = write.await.expect("the task").expect_err("nobody takes it");
+    assert_eq!(error.code, SshErrorCode::Refused);
+    session.close();
+    relay.near_closes().await;
   });
 }
 
@@ -713,6 +776,29 @@ fn a_silent_server_ends_an_open_in_a_timeout() {
   });
 }
 
+/// The read-ahead of a channel that the server never confirms ends with the
+/// timeout, and not with the session.
+#[test]
+fn an_open_that_timed_out_keeps_no_credit() {
+  run(async {
+    let server = server_with(|options| options.fault = Some(Fault::SilentAtOpen));
+    let mut options = options(vec![password(PASSWORD)], pins(&server));
+    options.open_timeout = Duration::from_millis(100);
+    let session = passed(result(connect_to(server.address(), options)).await);
+    let credit = || session.credit().load(Ordering::Relaxed);
+    for _ in 0..3 {
+      let error = spawn_with(&session, "say no", CommandOptions::default()).await.err().expect("a timeout");
+      assert_eq!(error.code, SshErrorCode::Timeout);
+      assert_eq!(credit(), 0);
+    }
+    server.confirm();
+    server.until(|record| record.closed == 3).await;
+    while credit() > 0 || session.channels() > 0 {
+      tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+  });
+}
+
 #[test]
 fn an_open_that_is_dropped_closes_its_channel() {
   run(async {
@@ -794,8 +880,8 @@ fn a_flood_on_a_held_channel_does_not_keep_the_session() {
     let server = password_server();
     let session = session(&server).await;
     let idle = spawn(&session, "hang").await;
-    let child = spawn(&session, &format!("out {HELD_BYTES}; flood")).await;
-    child.status().await.expect("the first report");
+    let child = spawn(&session, &format!("out {HELD_BYTES}; exit 7; flood")).await;
+    assert_eq!(child.status().await, Ok(code(7)));
     // An answer that is only late makes the test weaker, not wrong.
     while tokio::time::timeout(Duration::from_millis(300), session.russh().send_ping()).await.is_ok() {}
     session.close();
@@ -804,6 +890,58 @@ fn a_flood_on_a_held_channel_does_not_keep_the_session() {
     let stdout = idle.stdout();
     assert_lost(idle, stdout).await;
   });
+}
+
+/// How much the server can send is what this side can hold. A report of the
+/// end has texts of the server's in it, which count for no window.
+#[test]
+fn a_program_that_ends_twice_ends_the_session() {
+  run(async {
+    let server = password_server();
+    let session = session(&server).await;
+    // The client still holds the stdout before the reports.
+    let text = 200_000;
+    let child = spawn(&session, &format!("out {HELD_BYTES}; dies {text}")).await;
+    assert_eq!(child.status().await, Ok(signal("SIGKILL")));
+    let error = session.closed().await.expect("a reason");
+    assert_eq!(error.code, SshErrorCode::Protocol);
+    assert!(error.message.ends_with("reported the end of a program twice"), "{error}");
+    let record = server.until(|record| record.open == 0).await;
+    // The rest is in the buffers of the two sockets.
+    assert!(record.sent < HELD_BYTES + 32 * MIB, "{}", record.sent);
+    let (held, _) = until_error(child.stdout()).await;
+    assert_same(&held, &pattern(HELD_BYTES));
+    assert_eq!(child.status().await, Ok(signal("SIGKILL")), "the first report stays");
+  });
+}
+
+/// The reports can come before the task of the channel knows that it is
+/// open. The queue is there already.
+#[test]
+fn a_channel_that_ends_twice_as_it_opens_ends_the_session() {
+  run(async {
+    let server = server_with(|options| options.fault = Some(Fault::EndsTwiceAtOpen));
+    let session = session(&server).await;
+    let _ = spawn_with(&session, "hang", CommandOptions::default()).await;
+    assert_eq!(session.closed().await.expect("a reason").code, SshErrorCode::Protocol);
+  });
+}
+
+/// The bound holds for a channel that `Channels` does not know, and a report
+/// for each channel is right.
+#[test]
+fn each_channel_ends_once() {
+  let id = |number: u32| {
+    let bytes = number.to_be_bytes();
+    ChannelId::decode(&mut Decoder::new(&bytes[..]).expect("a reader")).expect("an id")
+  };
+  let channels = Channels::default();
+  channels.exit_status(id(1), 0).expect("the first one");
+  channels.exit_signal(id(2), &Sig::TERM).expect("the first one of another channel");
+  channels.exit_status(id(1), 0).expect_err("the second one");
+  channels.exit_signal(id(2), &Sig::TERM).expect_err("the second one");
+  channels.closed(id(1));
+  channels.exit_status(id(1), 0).expect("nothing is kept of a channel that closed");
 }
 
 #[test]

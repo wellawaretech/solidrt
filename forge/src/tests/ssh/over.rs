@@ -10,7 +10,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::super::net::host;
-use super::channel::{all, answers, assert_repeats, many, next, server_with, spawn, until_error, MIB};
+use super::channel::{
+  all, answers, assert_repeats, many, next, server_with, session_waiting, spawn, until_error, FOREVER, MIB,
+};
 use super::session::{options, passed, password, password_server, pins, result, session, PASSWORD};
 use super::{run, TEST_MAX};
 use crate::net::{self, Conn, Listener};
@@ -69,6 +71,7 @@ fn a_server_connects_to_an_address() {
     echo.await.expect("the echo ends");
     let error = stream.write(b"more".to_vec()).await.expect_err("the write side is closed");
     assert_eq!(error.code, SshErrorCode::Refused);
+    assert!(error.message.ends_with("the write side of the connection is closed"), "{error}");
   });
 }
 
@@ -111,6 +114,8 @@ fn a_connection_closes_with_its_last_handle() {
 
     let (stream, far) = tokio::join!(connect(&session, port), accept());
     stream.close();
+    let error = stream.write(b"more".to_vec()).await.expect_err("the bytes would be lost");
+    assert!(error.message.ends_with("the connection is closed"), "{error}");
     ends(far).await;
     assert!(next(&mut stream.readable()).await.is_none());
 
@@ -127,6 +132,23 @@ fn a_connection_closes_with_its_last_handle() {
     drop(stream.take("take").await.expect("a fresh stream"));
     ends(far).await;
     answers(&session).await;
+  });
+}
+
+/// A connection has no stderr. What a server sends as one is dropped, and
+/// nothing waits for it.
+#[test]
+fn a_connection_keeps_no_stderr() {
+  run(async {
+    let server = server_with(|options| options.connect_stderr = 4 * MIB);
+    let session = session_waiting(&server, FOREVER).await;
+    let (listener, port) = listener().await;
+    let (stream, far) = tokio::join!(connect(&session, port), listener.accept());
+    far.expect("a connection").0.write_all(b"here").await.expect("data");
+    let mut view = stream.readable();
+    assert_eq!(&next(&mut view).await.expect("data").expect("data")[..], b"here");
+    assert_eq!(stream.unread(), (0, 0));
+    assert!(next(&mut view).await.is_none());
   });
 }
 

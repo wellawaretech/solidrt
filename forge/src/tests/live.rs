@@ -483,6 +483,10 @@ fn play_after_a_pause_resumes_at_the_moved_target() {
   assert!(!pushed.contains(&pts_us(THIRD_KEYFRAME_INDEX)), "the keyframe before the moved target was decoded unshown");
 }
 
+/// A debug build needs a run with one test thread for this, as CI's: the
+/// source shares the forge I/O thread with every SSH session of the process,
+/// and encryption that is not optimized holds that thread for longer than the
+/// floor allows.
 #[cfg(vpx)]
 #[test]
 fn a_source_paced_at_the_floor_plays_without_buffering() {
