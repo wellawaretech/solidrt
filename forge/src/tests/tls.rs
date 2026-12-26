@@ -27,7 +27,7 @@ pub(super) const SELF_SIGNED_PIN: &str = include_str!("data/tls/self-signed.pin"
 
 /// How long a test waits for something that must not happen.
 const QUIET_MS: u64 = 300;
-const CONNECT_MS: u64 = 5000;
+pub(super) const CONNECT_MS: u64 = 5000;
 
 async fn next_chunk(stream: &mut ByteStream) -> Result<Option<Vec<u8>>, String> {
   match poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
@@ -55,7 +55,7 @@ pub(super) fn server_config_of(cert: &[u8], key: &[u8], client_auth: ClientAuth,
   .expect("server config")
 }
 
-fn private_ca_client() -> ClientOptions {
+pub(super) fn private_ca_client() -> ClientOptions {
   ClientOptions { ca_certs: vec![CA.to_vec()], ..Default::default() }
 }
 

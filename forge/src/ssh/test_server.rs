@@ -2,7 +2,8 @@
 //! and a runtime of its own, so a test thread that blocks does not stop it.
 //!
 //! It listens on loopback, takes the logins its options describe, runs the
-//! programs of `test_program`, and keeps a record of what it saw. Its public interface holds no russh type, as
+//! programs of `test_program`, connects a client to any address, and keeps a
+//! record of what it saw. Its public interface holds no russh type, as
 //! `forge::ssh` itself.
 
 use std::borrow::Cow;
@@ -20,7 +21,7 @@ use russh::keys::{decode_secret_key, Algorithm};
 use russh::server::{self, Msg, PublicKeyOffer, Response, VerifiedPublicKey};
 use russh::{kex, Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Pty, Sig};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 
 use super::algorithms::{AlgorithmChoice, Algorithms};
@@ -589,6 +590,30 @@ impl server::Handler for Client {
       }
       _ => reply.accept().await,
     }
+    Ok(())
+  }
+
+  /// Connects, as an OpenSSH server does without `PermitOpen`.
+  async fn channel_open_direct_tcpip(
+    &mut self,
+    channel: Channel<Msg>,
+    host: &str,
+    port: u32,
+    _from: &str,
+    _from_port: u32,
+    reply: server::ChannelOpenHandle,
+    _session: &mut server::Session,
+  ) -> Result<(), russh::Error> {
+    self.shared.record.send_modify(|record| record.channels += 1);
+    let address = format!("{host}:{port}");
+    tokio::spawn(async move {
+      let Ok(mut socket) = TcpStream::connect(address).await else {
+        return reply.reject(ChannelOpenFailure::ConnectFailed).await;
+      };
+      reply.accept().await;
+      // An error is the end of one of the two, which the other one sees.
+      let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut socket).await;
+    });
     Ok(())
   }
 

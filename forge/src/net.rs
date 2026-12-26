@@ -119,6 +119,15 @@ pub enum Carrier {
 }
 
 impl Carrier {
+  /// The remote peer's address. It fails on a socket that is dead.
+  pub fn peer_addr(&self) -> io::Result<SocketAddr> {
+    match self {
+      Carrier::Tcp(tcp) => tcp.peer_addr(),
+      #[cfg(feature = "tls")]
+      Carrier::Tls(tls) => tls.get_ref().0.peer_addr(),
+    }
+  }
+
   /// Move the socket to the runtime this is called on. A socket belongs to
   /// the runtime that opened it, and makes no progress while that runtime's
   /// thread is busy; a TLS session above it moves along unchanged. The error

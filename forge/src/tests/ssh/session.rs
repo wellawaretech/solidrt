@@ -23,10 +23,10 @@ use crate::ssh::client::{deadline, peer_name, start, Opened, SIGNED_ON};
 use crate::ssh::test_server::{Fault, LoginRule, Round, ServerChannel, ServerOptions, TestServer};
 use crate::ssh::transport::Duplex;
 use crate::ssh::{
-  connect, default_algorithms, generate_key, parse_private_key, AlgorithmChoice, Auth, AuthMethod, Challenge, Child,
-  Command, CommandOptions, ConnectOptions, Connecting, HostKey, HostKeyCheck, HostKeyPin, KeepAlive, KeyProblem,
-  KeyType, OutputError, Prompt, Session, ShellOptions, SshError, SshErrorCode, Step, UnreadLimits,
-  SSH_BANNER_MAX_BYTES, SSH_CLOSE_GRACE_MS,
+  connect, default_algorithms, generate_key, parse_private_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge,
+  ChannelStream, Child, Command, CommandOptions, ConnectOptions, Connecting, HostKey, HostKeyCheck, HostKeyPin,
+  KeepAlive, KeyProblem, KeyType, OutputError, Prompt, Session, ShellOptions, SshError, SshErrorCode, Step,
+  UnreadLimits, SSH_BANNER_MAX_BYTES, SSH_CLOSE_GRACE_MS,
 };
 use crate::stream::ByteStream;
 
@@ -45,8 +45,8 @@ const WRONG: &str = "a wrong password";
 
 const KEEPALIVE: Duration = Duration::from_millis(100);
 
-/// A login that ends in a timeout has this long. A server that does not
-/// answer keeps it to the end, one that does needs a small part of it.
+/// A login that ends in a timeout has this long at first. A server that does
+/// not answer keeps it to the end, one that does needs a small part of it.
 const TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(super) fn server(options: ServerOptions) -> TestServer {
@@ -681,6 +681,19 @@ impl Phase {
     (connecting, step)
   }
 
+  /// The same with a deadline that passes in this phase, which it returns:
+  /// one that a slow machine passes before the phase is tried again, longer.
+  async fn reach_before_deadline(self) -> (TestServer, Connecting, Option<Step>, Duration) {
+    let mut timeout = TIMEOUT;
+    loop {
+      let server = self.server();
+      match tokio::time::timeout(timeout, self.reach(&server, timeout)).await {
+        Ok((_, Some(Step::Done(_)))) | Err(_) => timeout *= 2,
+        Ok((connecting, step)) => return (server, connecting, step, timeout),
+      }
+    }
+  }
+
   fn server(self) -> TestServer {
     match self {
       Phase::Version => server(ServerOptions { fault: Some(Fault::SilentAfterVersion), ..Default::default() }),
@@ -728,14 +741,12 @@ fn a_login_dropped_at_its_end_closes_the_session() {
 fn the_deadline_ends_the_login_in_every_phase() {
   run(async {
     let version = async {
-      let server = Phase::Version.server();
-      let (connecting, _) = Phase::Version.reach(&server, TIMEOUT).await;
+      let (server, connecting, ..) = Phase::Version.reach_before_deadline().await;
       failed(result(connecting).await, SshErrorCode::Timeout);
       server.until(|record| record.open == 0).await;
     };
     let login = async {
-      let server = Phase::Login.server();
-      let (connecting, _) = Phase::Login.reach(&server, TIMEOUT).await;
+      let (server, connecting, ..) = Phase::Login.reach_before_deadline().await;
       let error = failed(result(connecting).await, SshErrorCode::Timeout);
       assert!(error.message.starts_with("SSH login to 127.0.0.1:"), "{error}");
       server.until(|record| record.open == 0).await;
@@ -768,11 +779,10 @@ fn the_deadline_waits_for_the_app() {
     assert_eq!(started.elapsed().as_secs(), 2010);
   });
   run(async {
-    let server = password_server();
-    let (connecting, step) = Phase::HostKey.reach(&server, TIMEOUT).await;
+    let (_server, connecting, step, timeout) = Phase::HostKey.reach_before_deadline().await;
     let Some(Step::HostKey(_, answer)) = step else { panic!("the login asks for the host key") };
     // Not a wait for something: this is the app's own time.
-    tokio::time::sleep(TIMEOUT + TIMEOUT / 10).await;
+    tokio::time::sleep(timeout + timeout / 10).await;
     answer.give(false);
     failed(result(connecting).await, SshErrorCode::HostKey);
   });
@@ -1020,6 +1030,8 @@ fn the_hosts_handles_can_move_between_threads() {
   moves::<Command>();
   moves::<Child>();
   moves::<ByteStream>();
+  moves::<ChannelStream>();
+  moves::<Carrier>();
 }
 
 // ---- Secrets -----------------------------------------------------------------------------------

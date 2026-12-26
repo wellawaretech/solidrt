@@ -1,4 +1,5 @@
-//! The channels of a session: remote programs, their streams and their end.
+//! The channels of a session: remote programs and connections from the
+//! server, their streams and their end.
 //!
 //! Each channel has a task on the forge I/O runtime, its pump. It takes the
 //! channel's messages out of russh's queue, which is what gives the server
@@ -22,22 +23,24 @@ use std::io;
 use std::pin::{pin, Pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::task::{Context, Poll, Waker};
+use std::task::{ready, Context, Poll, Waker};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_core::Stream;
 use russh::client::Msg;
 use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Sig};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{oneshot, watch, Notify, OwnedMutexGuard};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::client::{Link, SessionGuard};
+use super::client::{peer_name, Link, SessionGuard};
 use super::error::{clip, SshError, SshErrorCode};
 use super::transport::{End, Switch};
 use super::{
-  SSH_ADJUST_BACKLOG, SSH_OUTPUT_MAX_BYTES, SSH_STDIN_CHUNK_BYTES, SSH_TERM, SSH_UNREAD_MAX_BYTES, SSH_WINDOW_BYTES,
+  SSH_ADJUST_BACKLOG, SSH_ORIGIN, SSH_OUTPUT_MAX_BYTES, SSH_STDIN_CHUNK_BYTES, SSH_TERM, SSH_UNREAD_MAX_BYTES,
+  SSH_WINDOW_BYTES,
 };
 use crate::io_runtime;
 use crate::stream::{read_to_end, ByteStream, ReadToEndError};
@@ -290,6 +293,12 @@ impl Side {
     } else {
       Room::Unread
     }
+  }
+
+  /// Whether a new view would get nothing.
+  fn is_over(&self) -> bool {
+    let buffer = self.buffer();
+    buffer.discards || (buffer.end.is_some() && buffer.held == 0)
   }
 
   /// Resolves when there is room. One message may go past the bound.
@@ -563,12 +572,16 @@ impl ChannelState {
   /// is closed.
   async fn close_stdin(&self, link: &Link) -> Result<(), SshError> {
     let mut open = self.stdin.lock().await;
-    if !std::mem::replace(&mut *open, false) || self.over.is_cancelled() {
+    if !std::mem::replace(&mut *open, false) {
       return Ok(());
     }
+    self.send_eof(link).await
+  }
+
+  async fn send_eof(&self, link: &Link) -> Result<(), SshError> {
     match self.write.get() {
-      Some(write) => link.sent(write.eof().await).await,
-      None => Ok(()),
+      Some(write) if !self.over.is_cancelled() => link.sent(write.eof().await).await,
+      _ => Ok(()),
     }
   }
 }
@@ -656,6 +669,11 @@ pub(crate) enum Start {
   Command(String),
   Shell,
   Subsystem(String),
+  /// Nothing: the server connects the channel.
+  Connect {
+    host: String,
+    port: u16,
+  },
 }
 
 impl Start {
@@ -665,6 +683,7 @@ impl Start {
       Start::Command(_) => "the command".into(),
       Start::Shell => "the shell".into(),
       Start::Subsystem(name) => format!("the subsystem {}", clip(name)),
+      Start::Connect { host, port } => format!("the connection to {}", peer_name(&clip(host), *port)),
     }
   }
 }
@@ -696,6 +715,26 @@ struct Held {
 impl Drop for Held {
   fn drop(&mut self) {
     self.state.close();
+  }
+}
+
+impl Held {
+  fn write(self: &Arc<Held>, data: Vec<u8>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
+    let (held, link) = (self.clone(), self.session.link().clone());
+    async move {
+      // The task holds no `Held`: a write that waits for ever does not keep
+      // the channel open.
+      let (state, over) = (held.state.clone(), link.clone());
+      complete(link, async move { state.write(&over, data.into()).await }).await
+    }
+  }
+
+  fn close_stdin(self: &Arc<Held>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
+    let (held, link) = (self.clone(), self.session.link().clone());
+    async move {
+      let (state, over) = (held.state.clone(), link.clone());
+      complete(link, async move { state.close_stdin(&over).await }).await
+    }
   }
 }
 
@@ -752,7 +791,15 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
   // to be closed.
   let mut waits = true;
   let channel = {
-    let mut opening = pin!(link.handle.channel_open_session());
+    let mut opening = pin!(async {
+      match &plan.start {
+        Start::Connect { host, port } => {
+          let (from, from_port) = SSH_ORIGIN;
+          link.handle.channel_open_direct_tcpip(host, (*port).into(), from, from_port.into()).await
+        }
+        Start::Command(_) | Start::Shell | Start::Subsystem(_) => link.handle.channel_open_session().await,
+      }
+    });
     let mut ended = pin!(link.switch.ended());
     loop {
       tokio::select! {
@@ -952,6 +999,7 @@ impl Pump {
       Start::Command(line) => self.ask(name, write.exec(true, line.as_str())).await,
       Start::Shell => self.ask(name, write.request_shell(true)).await,
       Start::Subsystem(subsystem) => self.ask(name, write.request_subsystem(true, subsystem)).await,
+      Start::Connect { .. } => Ok(()),
     }
   }
 
@@ -1187,22 +1235,12 @@ impl Child {
   /// Writes to stdin, after the writes before it. It waits while the
   /// server's window is full.
   pub fn write(&self, data: Vec<u8>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
-    let (held, link) = (self.held.clone(), self.held.session.link().clone());
-    async move {
-      // The task holds no `Held`: a write that waits for ever does not keep
-      // the channel open.
-      let (state, over) = (held.state.clone(), link.clone());
-      complete(link, async move { state.write(&over, data.into()).await }).await
-    }
+    self.held.write(data)
   }
 
   /// Ends stdin after the writes before it. The streams stay readable.
   pub fn close_stdin(&self) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
-    let (held, link) = (self.held.clone(), self.held.session.link().clone());
-    async move {
-      let (state, over) = (held.state.clone(), link.clone());
-      complete(link, async move { state.close_stdin(&over).await }).await
-    }
+    self.held.close_stdin()
   }
 
   /// Closes the channel at once: the streams end after what they hold, and
@@ -1388,4 +1426,174 @@ pub(crate) fn check_subsystem(name: &str) -> Result<(), String> {
     return Err("The name of a subsystem is empty".into());
   }
   check_text("The name of a subsystem", name)
+}
+
+// ---- A connection from the server -----------------------------------------------------
+
+pub(crate) fn check_host(host: &str, port: u16) -> Result<(), String> {
+  if host.is_empty() {
+    return Err("The host to connect to is empty".into());
+  }
+  check_text("host", host)?;
+  if port == 0 {
+    return Err("The port to connect to must be 1 to 65535".into());
+  }
+  Ok(())
+}
+
+pub(crate) async fn connected(
+  session: Arc<SessionGuard>,
+  start: Start,
+  peer: String,
+) -> Result<ChannelStream, SshError> {
+  let held = open(session, Plan::new(start, ShellOptions::default())).await?;
+  Ok(ChannelStream { held, peer })
+}
+
+/// A connection that the server made: a byte duplex, with the shape of
+/// `net::Conn`. It closes when the last of the stream, its view and its
+/// futures is dropped; until then they keep the session open.
+pub struct ChannelStream {
+  held: Arc<Held>,
+  /// What the server connected to, for messages.
+  peer: String,
+}
+
+impl ChannelStream {
+  /// What the peer sends. A view that is not read holds the peer back, once
+  /// `SSH_UNREAD_MAX_BYTES` and the channel's window are full. Its drop drops
+  /// the rest. A second call ends the view of the first one, and goes on
+  /// where that one was.
+  pub fn readable(&self) -> ByteStream {
+    Box::pin(View::new(&self.held, Output::Stdout))
+  }
+
+  /// Writes after the writes before it, and waits while the server's window
+  /// is full.
+  pub fn write(&self, data: Vec<u8>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
+    self.held.write(data)
+  }
+
+  /// Ends the write side after the writes before it. The view stays
+  /// readable.
+  pub fn close_write(&self) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
+    self.held.close_stdin()
+  }
+
+  /// Closes the connection at once: the view ends after what it holds.
+  pub fn close(&self) {
+    self.held.state.close();
+  }
+
+  /// Takes the connection out, for a protocol that runs over it. The stream
+  /// is spent: its view ends and its writes fail. Waits for the writes before
+  /// it. Fails, and takes nothing, on a stream that is closed, or that
+  /// either side ended. `api` names the call in the error.
+  pub async fn take(&self, api: &str) -> Result<ChannelIo, String> {
+    let state = &self.held.state;
+    let mut open = state.stdin.lock().await;
+    if state.closing.is_cancelled() || state.over.is_cancelled() {
+      return Err(format!("{api}: connection is closed"));
+    }
+    if !*open {
+      return Err(format!("{api}: write side is closed"));
+    }
+    if state.stdout.is_over() {
+      return Err(format!("{api}: the connection's read side has ended"));
+    }
+    *open = false;
+    Ok(ChannelIo {
+      view: View::new(&self.held, Output::Stdout),
+      held: self.held.clone(),
+      peer: self.peer.clone(),
+      chunk: Bytes::new(),
+      sending: None,
+      ended: false,
+    })
+  }
+}
+
+type Sending = Pin<Box<dyn Future<Output = Result<(), SshError>> + Send>>;
+
+/// A `ChannelStream` taken apart. It closes the connection when it is
+/// dropped, also when the `ChannelStream` is still there.
+///
+/// Its writes go the way of `ChannelStream::write`, and not through russh's
+/// writer: a write that waits for window has to end with the channel and with
+/// the session.
+pub struct ChannelIo {
+  held: Arc<Held>,
+  view: View,
+  peer: String,
+  /// The rest of the last chunk of `view`.
+  chunk: Bytes,
+  /// The part that is on its way, or the end of the write side.
+  sending: Option<Sending>,
+  /// Whether the write side was ended.
+  ended: bool,
+}
+
+impl ChannelIo {
+  pub(crate) fn peer(&self) -> &str {
+    &self.peer
+  }
+
+  fn poll_sent(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    let Some(sending) = &mut self.sending else { return Poll::Ready(Ok(())) };
+    let sent = ready!(sending.as_mut().poll(cx));
+    self.sending = None;
+    Poll::Ready(sent.map_err(io::Error::other))
+  }
+}
+
+impl Drop for ChannelIo {
+  fn drop(&mut self) {
+    self.held.state.close();
+  }
+}
+
+impl AsyncRead for ChannelIo {
+  fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    while self.chunk.is_empty() {
+      match ready!(Pin::new(&mut self.view).poll_next(cx)) {
+        Some(chunk) => self.chunk = chunk?,
+        None => return Poll::Ready(Ok(())),
+      }
+    }
+    let count = self.chunk.len().min(buf.remaining());
+    buf.put_slice(&self.chunk.split_to(count));
+    Poll::Ready(Ok(()))
+  }
+}
+
+impl AsyncWrite for ChannelIo {
+  /// Takes a part when the one before it is sent. `poll_flush` waits for it.
+  fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
+    ready!(self.poll_sent(cx))?;
+    if self.ended {
+      return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+    }
+    let part = Bytes::copy_from_slice(&data[..data.len().min(SSH_STDIN_CHUNK_BYTES)]);
+    let count = part.len();
+    let (state, link) = (self.held.state.clone(), self.held.session.link().clone());
+    self.sending = Some(Box::pin(async move { state.send(&link, part).await }));
+    if let Poll::Ready(Err(error)) = self.poll_sent(cx) {
+      return Poll::Ready(Err(error));
+    }
+    Poll::Ready(Ok(count))
+  }
+
+  fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    self.poll_sent(cx)
+  }
+
+  fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    ready!(self.poll_sent(cx))?;
+    if !self.ended {
+      self.ended = true;
+      let (state, link) = (self.held.state.clone(), self.held.session.link().clone());
+      self.sending = Some(Box::pin(async move { state.send_eof(&link).await }));
+    }
+    self.poll_sent(cx)
+  }
 }

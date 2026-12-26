@@ -15,7 +15,7 @@ use crate::ssh::{
 };
 use crate::stream::{read_to_end, ByteStream};
 
-const MIB: usize = 1024 * 1024;
+pub(super) const MIB: usize = 1024 * 1024;
 
 /// More than an unread stdout holds, and less than it takes from the server:
 /// the program ends, and its last messages stay in russh's queue.
@@ -45,7 +45,7 @@ fn signal(name: &str) -> Exit {
 }
 
 /// A server that differs in `change` from the one with a password.
-fn server_with(change: impl FnOnce(&mut ServerOptions)) -> TestServer {
+pub(super) fn server_with(change: impl FnOnce(&mut ServerOptions)) -> TestServer {
   let mut options = ServerOptions { rules: vec![LoginRule::Password(PASSWORD.into())], ..Default::default() };
   change(&mut options);
   server(options)
@@ -55,7 +55,7 @@ async fn spawn_with(session: &Session, line: &str, options: CommandOptions) -> R
   session.command(line, options).expect("a command").spawn().await
 }
 
-async fn spawn(session: &Session, line: &str) -> Child {
+pub(super) async fn spawn(session: &Session, line: &str) -> Child {
   spawn_with(session, line, CommandOptions::default()).await.expect("the command runs")
 }
 
@@ -68,16 +68,16 @@ fn shell(env: &[(&str, &str)], pty: Option<Pty>) -> ShellOptions {
   ShellOptions::new(env, pty, UnreadLimits::default()).expect("the options")
 }
 
-async fn next(stream: &mut ByteStream) -> Option<std::io::Result<Bytes>> {
+pub(super) async fn next(stream: &mut ByteStream) -> Option<std::io::Result<Bytes>> {
   std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await
 }
 
-async fn all(stream: ByteStream) -> Vec<u8> {
+pub(super) async fn all(stream: ByteStream) -> Vec<u8> {
   read_to_end(stream, None).await.expect("the stream ends well")
 }
 
 /// What a stream gives before it fails, and the error.
-async fn until_error(mut stream: ByteStream) -> (Vec<u8>, std::io::Error) {
+pub(super) async fn until_error(mut stream: ByteStream) -> (Vec<u8>, std::io::Error) {
   let mut data = Vec::new();
   loop {
     match next(&mut stream).await.expect("an error at the end") {
@@ -99,7 +99,7 @@ async fn line(stream: &mut ByteStream) -> String {
   String::from_utf8(line).expect("text").trim_end().to_string()
 }
 
-async fn answers(session: &Session) {
+pub(super) async fn answers(session: &Session) {
   session.russh().send_ping().await.expect("the session goes on");
   let done = output(session, "say here", CommandOptions::default()).await.expect("another command runs");
   assert_eq!(done.stdout, b"here\n");
@@ -136,7 +136,7 @@ fn assert_same(got: &[u8], wanted: &[u8]) {
 /// Reads `count` bytes to the end of `stream`: `period` again and again. It
 /// keeps none of them, since blocks of many MiB hold up the page faults of
 /// every other test.
-async fn assert_repeats(mut stream: ByteStream, period: &[u8], count: usize) {
+pub(super) async fn assert_repeats(mut stream: ByteStream, period: &[u8], count: usize) {
   let mut at = 0;
   while let Some(part) = next(&mut stream).await {
     let mut part = &part.expect("the stream ends well")[..];
@@ -152,7 +152,7 @@ async fn assert_repeats(mut stream: ByteStream, period: &[u8], count: usize) {
 }
 
 /// `count` bytes without a short period.
-fn many(count: usize) -> Vec<u8> {
+pub(super) fn many(count: usize) -> Vec<u8> {
   let part = bytes(MIB + 1, 7);
   part.iter().copied().cycle().take(count).collect()
 }

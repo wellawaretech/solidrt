@@ -516,9 +516,9 @@ russh type in its public interface.
 | `forge/src/io_runtime.rs` (new) | `handle() -> &'static tokio::runtime::Handle`, moved unchanged from `forge/src/source.rs` (412-431) |
 | `forge/src/ssh/mod.rs` | The public interface and its docs, the constants |
 | `forge/src/ssh/transport.rs` | `Transport`, `Switch`, `End` |
-| `forge/src/ssh/client.rs` | The russh `Handler`, connect and login, `Connecting`, `Session` |
+| `forge/src/ssh/client.rs` | The russh `Handler`, connect and login, `Carrier`, `Connecting`, `Session` |
 | `forge/src/ssh/hello.rs` | What the server says in the clear, to name a host key that is too large |
-| `forge/src/ssh/channel.rs` | `ChannelState`, the pump, `Child`, `ChannelStream`, `output` |
+| `forge/src/ssh/channel.rs` | `ChannelState`, the pump, `Child`, `ChannelStream`, `ChannelIo`, `output` |
 | `forge/src/ssh/keys.rs` | Generate, parse, fingerprints, pins |
 | `forge/src/ssh/algorithms.rs` | The lists, the russh `Preferred`, `Negotiated` |
 | `forge/src/ssh/error.rs` | `SshError`, the mapping from russh |
@@ -626,14 +626,23 @@ The login task, in order:
 `Conn::take(&self, api) -> Result<Carrier, String>` in `net.rs` is the part
 of `start_tls` (436-450) that takes both halves out and closes the view;
 `start_tls` uses it. It joins the halves again: `reunite` for TCP,
-`ReadHalf::unsplit` for TLS.
+`ReadHalf::unsplit` for TLS. `forge::ssh::Carrier` has one case for each
+stream below. `ConnectOptions` name no server, so an error names the peer of
+the stream.
 
 | Carrier | On the I/O runtime |
 |---|---|
 | TCP | `rehome(&mut TcpStream)`: `SockRef::try_clone`, nonblocking, `TcpStream::from_std` inside the I/O runtime, and the new socket replaces the old one in place |
 | TLS | The same on `get_mut().0` of the TLS stream |
-| `P2pStream` | `Stream::take_io() -> Result<ConnIo, String>`, new in `forge/src/p2p/endpoint.rs`; its QUIC tasks stay on the host's runtime |
-| `SshStream` | The view of its stdout buffer and russh's `make_writer`; russh runs it on the I/O runtime already |
+| `P2pStream` | `Stream::take_io(&self, api) -> Result<ConnIo, String>`, new in `forge/src/p2p/endpoint.rs`; its QUIC tasks stay on the host's runtime |
+| `SshStream` | `ChannelStream::take(&self, api) -> Result<ChannelIo, String>`: the view of its stdout buffer, and writes through the stdin gate; russh runs it on the I/O runtime already |
+
+Rejected: russh's `make_writer` for the `SshStream`. A write of it that waits
+for window ends neither with the channel nor with the session, so the
+session above would hang with its first one.
+
+`ChannelIo` closes its channel when it is dropped, also when the app still
+holds the spent `SshStream`. It keeps the session under it open.
 
 Rejected: to run all of `flux:p2p` on the I/O runtime. It lifts the limit
 (22,700 round trips in the probe), but it takes the GUI host's p2p from
@@ -943,7 +952,7 @@ can stand between two sides whose keys belong to both.
 | `signal` and `timeoutMs` in each phase | `session.rs` with the faults of the server; `ssh.test.ts` for `signal` | Drop russh's future in place of a trip |
 | A flood, a silent server, a server that opens a channel | `session.rs`, `channel.rs` | Trip through russh's loop; no open timeout; accept |
 | Reload | `ssh.test.ts`: an isolate with a session ends | Keep a `SessionGuard` in the watch |
-| `connectOver` | `session.rs` on a current-thread runtime that blocks | Leave out `rehome` |
+| `connectOver`, a jump | `over.rs`: a `Conn` of a current-thread runtime that nobody runs, plain and TLS; a p2p stream; a session through a session, and the end of each one | Leave out `rehome`; keep the channel after the drop; writes that do not see the end |
 | `private` | The mode, or on Windows one entry with the user's SID and the protected flag | `std::fs::write`; copy the permissions |
 
 **Real servers in CI.** `.github/scripts/ssh-test-servers.sh` installs
@@ -967,6 +976,7 @@ the developer's own account. The plan ran its probe against both this way.
 | `SSH_STDERR_WAIT_MS` | 2000 | Longer than a busy frame, short for a stdout that waits |
 | `SSH_OPEN_TIMEOUT_MS` | 10000 | As the connect |
 | `SSH_TERM` | `xterm-256color` | The default `TERM` of a terminal |
+| `SSH_ORIGIN` | `127.0.0.1`, port 0 | Where a connection through the server says it comes from (RFC 4254, 7.2); for the server's log, and no address of the device |
 | `SSH_CONNECT_TIMEOUT_MS`, `SSH_KEEPALIVE_MS`, `SSH_KEEPALIVE_MISSED` | 10000, 15000, 3 | The defaults of the API; the last is OpenSSH's |
 | `SSH_CLOSE_GRACE_MS` | 250 | One round trip on a slow link: the goodbye, and the server's own close |
 | `SSH_UNREAD_MAX_BYTES` | 1 MiB | The default of both unread bounds |

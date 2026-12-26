@@ -24,7 +24,9 @@ use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use super::algorithms::{AlgorithmChoice, Algorithms, NegotiatedAlgorithms};
-use super::channel::{self, Channels, Child, Command, CommandOptions, Plan, ShellOptions, Start, UnreadLimits};
+use super::channel::{
+  self, ChannelIo, ChannelStream, Channels, Child, Command, CommandOptions, Plan, ShellOptions, Start, UnreadLimits,
+};
 use super::error::{clip, KeyProblem, SshError, SshErrorCode};
 use super::hello::{host_key_bits, listen};
 use super::keys::{read_private_key, HostKey, HostKeyPin};
@@ -35,6 +37,9 @@ use super::{
   SSH_STDERR_WAIT_MS, SSH_WINDOW_BYTES,
 };
 use crate::io_runtime;
+use crate::net;
+#[cfg(feature = "p2p")]
+use crate::p2p;
 use crate::wire::BoundedWrite;
 
 /// Channels the server may open: none. russh then refuses each one before it
@@ -304,6 +309,62 @@ pub fn connect(host: &str, port: u16, options: ConnectOptions) -> Connecting {
     let _ = stream.set_nodelay(true);
     let address = stream.peer_addr().ok();
     Ok(Opened { stream: Box::new(BoundedWrite::new(stream)), address })
+  })
+}
+
+/// A stream that is there already, for a session to run over.
+pub enum Carrier {
+  /// Of `net::Conn::take`.
+  Net(net::Carrier),
+  /// Of `p2p::Stream::take_io`. The connection's own tasks stay on the
+  /// runtime of its endpoint, so the session waits while that one is busy.
+  #[cfg(feature = "p2p")]
+  P2p(p2p::ConnIo),
+  /// Of `ChannelStream::take`: a jump through another session, which stays
+  /// open for this one.
+  Ssh(ChannelIo),
+}
+
+impl Carrier {
+  /// The peer in a message.
+  fn peer(&self) -> String {
+    match self {
+      Carrier::Net(carrier) => match carrier.peer_addr() {
+        Ok(address) => address.to_string(),
+        Err(_) => "a closed connection".into(),
+      },
+      #[cfg(feature = "p2p")]
+      Carrier::P2p(io) => format!("the p2p peer {}", io.remote_id()),
+      Carrier::Ssh(io) => io.peer().to_string(),
+    }
+  }
+
+  /// Only on the I/O runtime, which gets the socket.
+  fn open(self) -> std::io::Result<Opened> {
+    let stream: Box<dyn Duplex> = match self {
+      Carrier::Net(mut carrier) => {
+        carrier.rehome()?;
+        match carrier {
+          net::Carrier::Tcp(stream) => Box::new(BoundedWrite::new(stream)),
+          #[cfg(feature = "tls")]
+          net::Carrier::Tls(stream) => stream,
+        }
+      }
+      #[cfg(feature = "p2p")]
+      Carrier::P2p(io) => Box::new(io),
+      Carrier::Ssh(io) => Box::new(io),
+    };
+    Ok(Opened { stream, address: None })
+  }
+}
+
+/// Logs in over `carrier`, which ends with the session, and with a login
+/// that fails.
+pub fn connect_over(carrier: Carrier, options: ConnectOptions) -> Connecting {
+  let peer = carrier.peer();
+  let name = peer.clone();
+  start(peer, options, async move {
+    carrier.open().map_err(|error| SshError::new(SshErrorCode::Unreachable, format!("Connect over {name}: {error}")))
   })
 }
 
@@ -1065,6 +1126,18 @@ impl Session {
     channel::check_subsystem(name)?;
     let options = ShellOptions::new(Vec::new(), None, limits)?;
     Ok(channel::child(self.guard.clone(), Plan::new(Start::Subsystem(name.to_string()), options)))
+  }
+
+  /// Lets the server connect to `host` (a name or an address, as the server
+  /// knows it), and resolves when it is connected.
+  pub fn connect(
+    &self,
+    host: &str,
+    port: u16,
+  ) -> Result<impl Future<Output = Result<ChannelStream, SshError>> + Send + 'static, String> {
+    channel::check_host(host, port)?;
+    let start = Start::Connect { host: host.to_string(), port };
+    Ok(channel::connected(self.guard.clone(), start, peer_name(host, port)))
   }
 
   /// Ends the session: `closed()` resolves at once, and the socket closes

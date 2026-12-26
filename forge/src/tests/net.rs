@@ -329,7 +329,7 @@ pub(super) fn echo_server(listen: impl Future<Output = Result<Listener, String>>
 
 /// A runtime as the `flux` binary, an isolate and the windowless host have
 /// it: nothing on it runs while its thread is busy.
-fn host() -> tokio::runtime::Runtime {
+pub(super) fn host() -> tokio::runtime::Runtime {
   tokio::runtime::Builder::new_current_thread().enable_all().build().expect("build the host's runtime")
 }
 
