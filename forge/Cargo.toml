@@ -83,7 +83,8 @@ p2p-relay = ["tls", "dep:iroh-relay", "dep:iroh-base", "dep:netwatch"]
 ssh = ["dep:russh", "pkcs8/encryption"]
 # forge::ssh::test_server: the SSH server in this process that the tests run
 # against, forge's own and those of a crate that marshals forge::ssh. Acts
-# only with `ssh`, and never in a shipped binary.
+# only with `ssh`. Of the shipped binaries only `flux` has it, for the tests
+# that `sol test` runs on it, and no runtime.
 ssh-test-server = []
 # forge::ktx2: compressed textures - KTX2 files of Basis Universal texel data
 # transcoded to the device's block format (ETC2, BC7), and the encoder that

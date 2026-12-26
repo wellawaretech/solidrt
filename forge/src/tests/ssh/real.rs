@@ -4,7 +4,10 @@
 //! in the environment. The tests are ignored without it, and fail when a
 //! server is not there:
 //!
-//! `cargo test -p forge --features ssh -- --ignored ssh::real`
+//! `cargo test -p forge --lib --features ssh -- --ignored ssh::real --test-threads=1`
+//!
+//! One test at a time: a server takes only so many logins at once
+//! (`MaxStartups` of OpenSSH), and refuses the others.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -313,17 +316,21 @@ fn a_keyboard_interactive_login_answers_pam() {
 fn a_generated_key_logs_in_once_the_server_knows_it() {
   on_each(|server| async move {
     let session = server.session().await;
+    let edit = async |line: &str, stdin: String| {
+      let options = CommandOptions { stdin: Some(stdin.into()), ..Default::default() };
+      assert_eq!(output(&session, line, options).await.expect("it runs").exit, code(0));
+    };
     for key_type in [KeyType::Ed25519, KeyType::EcdsaP256] {
       let key = generate_key(key_type, "a test").expect("a key");
       let error = failed(server.log_in(private_key(&key.private_key, None)).await, SshErrorCode::Auth);
       assert!(methods(&error).contains(&"publickey"), "{error:?}");
 
-      let options = CommandOptions { stdin: Some(format!("{}\n", key.info.public_key).into()), ..Default::default() };
-      let done = output(&session, "cat >> ~/.ssh/authorized_keys", options).await.expect("it runs");
-      assert_eq!(done.exit, code(0));
+      edit("cat >> ~/.ssh/authorized_keys", format!("{}\n", key.info.public_key)).await;
       let own = passed(server.log_in(private_key(&key.private_key, None)).await);
       assert_eq!(own.info().auth_method, AuthMethod::PublicKey);
       answers(&own).await;
+      // The file is as before for the next run.
+      edit("sed -i '$d' ~/.ssh/authorized_keys", String::new()).await;
     }
   });
 }

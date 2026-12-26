@@ -12,7 +12,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -224,7 +224,14 @@ struct Shared {
   connect_stderr: usize,
   hushed: AtomicBool,
   confirms: watch::Sender<bool>,
-  sessions: Mutex<Vec<server::Handle>>,
+  /// The open connections that are past the key exchange, by number.
+  sessions: Mutex<HashMap<usize, server::Handle>>,
+}
+
+impl Shared {
+  fn sessions(&self) -> MutexGuard<'_, HashMap<usize, server::Handle>> {
+    self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+  }
 }
 
 impl TestServer {
@@ -369,7 +376,13 @@ impl TestServer {
   }
 
   fn sessions(&self) -> Vec<server::Handle> {
-    self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    self.shared.sessions().values().cloned().collect()
+  }
+
+  /// How many connections it keeps a handle of.
+  #[cfg(test)]
+  pub(crate) fn handles(&self) -> usize {
+    self.shared.sessions().len()
   }
 }
 
@@ -404,17 +417,20 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
     // An answer to a ping would hold back the window adjust behind it for a
     // delayed ACK. A socket that refuses it is dead, which the login sees.
     let _ = socket.set_nodelay(true);
+    let mut number = 0;
     shared.record.send_modify(|record| {
       record.connections += 1;
       record.open += 1;
+      number = record.connections;
     });
     let stream = Watched { socket, shared: shared.clone(), said: false };
     let client = Client { shared: shared.clone(), passed: 0, round: 0, channels: HashMap::new() };
     let shared = shared.clone();
     tokio::spawn(async move {
       if let Ok(session) = server::run_stream(shared.config.clone(), stream, client).await {
-        shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).push(session.handle());
+        shared.sessions().insert(number, session.handle());
         let _ = session.await;
+        shared.sessions().remove(&number);
       }
       shared.record.send_modify(|record| record.open -= 1);
     });
@@ -473,6 +489,14 @@ struct Client {
   /// Rounds of questions it answered.
   round: usize,
   channels: HashMap<ChannelId, Slot>,
+}
+
+impl Slot {
+  /// Whether its program ended, and the server closed the channel with it.
+  /// russh says nothing then when the client closes it too.
+  fn is_over(&self) -> bool {
+    self.channel.is_none() && self.told.receiver_count() == 0
+  }
 }
 
 /// A channel, and what the client told it.
@@ -625,6 +649,7 @@ impl server::Handler for Client {
     session: &mut server::Session,
   ) -> Result<(), russh::Error> {
     self.shared.record.send_modify(|record| record.channels += 1);
+    self.channels.retain(|_, slot| !slot.is_over());
     if self.channels.len() >= self.shared.channels_max {
       reply.reject(ChannelOpenFailure::ResourceShortage).await;
       return Ok(());
@@ -747,7 +772,10 @@ impl server::Handler for Client {
     let line = String::from_utf8_lossy(line).into_owned();
     match self.shared.fault {
       Some(Fault::SilentAtCommand) => return Ok(()),
-      Some(Fault::ClosesAtCommand) => return session.close(id),
+      Some(Fault::ClosesAtCommand) => {
+        self.channels.remove(&id);
+        return session.close(id);
+      }
       _ => {}
     }
     self.shared.record.send_modify(|record| record.commands.push(line.clone()));

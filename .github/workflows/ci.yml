@@ -176,7 +176,12 @@ jobs:
         run: .github/scripts/ssh-test-servers.sh
       - name: Test forge::ssh against them
         if: matrix.platform == 'linux'
-        run: cargo test -p forge --lib --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl,ssh -- --ignored ssh::real --test-threads=1
+        # A filter that finds no test passes, so the last line looks for some.
+        # `shell: bash` also fails the step when cargo in the pipe does.
+        shell: bash
+        run: |
+          cargo test -p forge --lib --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl,ssh -- --ignored ssh::real --test-threads=1 | tee "$RUNNER_TEMP/ssh-real.txt"
+          grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/ssh-real.txt"
 
       # ore, the OS layer under forge, built here already: its per-platform
       # code (the signal sources and their default action among it) on each

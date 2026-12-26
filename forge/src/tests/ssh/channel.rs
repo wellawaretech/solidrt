@@ -1003,3 +1003,35 @@ fn a_program_ends_with_its_last_handle_and_keeps_the_session_until_then() {
     server.until(|record| record.open == 0).await;
   });
 }
+
+/// The server of these tests has to last for a long one: a program that ended
+/// takes no place, whoever closed its channel, and neither does a session.
+#[test]
+fn the_test_server_keeps_nothing_of_what_ended() {
+  run(async {
+    let server = server_with(|options| options.channels_max = 2);
+    let session = session(&server).await;
+    for _ in 0..5 {
+      assert_eq!(output(&session, "exit 3", CommandOptions::default()).await.expect("there is room").exit, code(3));
+      let child = spawn(&session, "hang").await;
+      child.kill();
+      while session.channels() > 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+      }
+    }
+    assert_eq!(server.handles(), 1);
+    session.close();
+    server.until(|record| record.open == 0).await;
+    assert_eq!(server.handles(), 0);
+
+    let server = server_with(|options| {
+      options.channels_max = 1;
+      options.fault = Some(Fault::ClosesAtCommand);
+    });
+    let session = self::session(&server).await;
+    for _ in 0..3 {
+      let error = spawn_with(&session, "say no", CommandOptions::default()).await.err().expect("a refusal");
+      assert!(error.message.contains("closed the channel"), "{error}");
+    }
+  });
+}

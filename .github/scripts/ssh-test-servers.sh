@@ -53,6 +53,15 @@ apt=(sudo env DEBIAN_FRONTEND=noninteractive apt-get
   -o "Dir::Etc::sourcelist=$dir/snapshot.list" -o Dir::Etc::sourceparts=/dev/null
   -o "Dir::State::Lists=$dir/lists" -o APT::Sandbox::User=root)
 
+# The package of OpenSSH starts a server of its own on port 22. The tests need
+# none, so services stay down while it installs. A container has a file like
+# this one already.
+policy=/usr/sbin/policy-rc.d
+if [ ! -e "$policy" ]; then
+  printf '#!/bin/sh\n# No service starts (ssh-test-servers.sh).\nexit 101\n' | sudo install -m 755 /dev/stdin "$policy"
+  trap 'sudo rm -f "$policy"' EXIT
+fi
+
 install_servers() {
   "${apt[@]}" update && "${apt[@]}" install -y --no-install-recommends --allow-downgrades \
     "openssh-server=$OPENSSH_VERSION" "openssh-client=$OPENSSH_VERSION" \
@@ -69,6 +78,8 @@ done
 
 user=ssh-test
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+# Not in the log of the job, whatever prints it.
+echo "::add-mask::$password"
 sudo useradd --create-home --shell /bin/bash "$user"
 echo "$user:$password" | sudo chpasswd
 ssh-keygen -q -t ed25519 -N "" -C "" -f "$dir/user"
