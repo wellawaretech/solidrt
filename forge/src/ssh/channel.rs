@@ -1,0 +1,1391 @@
+//! The channels of a session: remote programs, their streams and their end.
+//!
+//! Each channel has a task on the forge I/O runtime, its pump. It takes the
+//! channel's messages out of russh's queue, which is what gives the server
+//! new window, and puts the data into two buffers that the host reads:
+//!
+//! - stdout holds the pump back once it is full, so the remote program
+//!   waits. Other channels go on, since each has a queue of its own.
+//! - stderr never holds stdout back for long. One that nobody reads fails
+//!   past its bound, and what comes later is dropped.
+//! - The exit does not come through the queue: russh's callbacks give it
+//!   (`Channels`), so a program's end is known while its stdout is held.
+//!
+//! Nothing here waits for russh alone. A wait ends with the session, whose
+//! `Switch` works while russh's loop is stuck, and with the channel. The
+//! host's side holds buffers, tokens and watches only. When its last handle
+//! is dropped, the channel closes.
+
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::io;
+use std::pin::{pin, Pin};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use futures_core::Stream;
+use russh::client::Msg;
+use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Sig};
+use tokio::sync::{oneshot, watch, Notify, OwnedMutexGuard};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use super::client::{Link, SessionGuard};
+use super::error::{clip, SshError, SshErrorCode};
+use super::transport::{End, Switch};
+use super::{
+  SSH_ADJUST_BACKLOG, SSH_OUTPUT_MAX_BYTES, SSH_STDIN_CHUNK_BYTES, SSH_TERM, SSH_UNREAD_MAX_BYTES, SSH_WINDOW_BYTES,
+};
+use crate::io_runtime;
+use crate::stream::{read_to_end, ByteStream, ReadToEndError};
+
+/// The kind of extended data that is stderr (RFC 4254, 5.2); it has no
+/// other.
+const STDERR: u32 = 1;
+
+/// A message smaller than this joins the one before it in a buffer. An entry
+/// of a buffer costs about as much as 64 bytes of data, so many small
+/// messages would take far more memory than their bytes.
+const JOIN_BELOW_BYTES: usize = 8 * 1024;
+
+/// The most that small messages join to: a larger buffer is copied when it
+/// grows.
+const JOINED_MAX_BYTES: usize = 64 * 1024;
+
+// ---- Options -----------------------------------------------------------------
+
+/// How much unread output a channel holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnreadLimits {
+  stdout: usize,
+  stderr: usize,
+}
+
+impl UnreadLimits {
+  /// `None` is the default, `SSH_UNREAD_MAX_BYTES`.
+  pub fn new(stdout: Option<usize>, stderr: Option<usize>) -> Result<UnreadLimits, String> {
+    for (name, limit) in [("maxUnreadStdout", stdout), ("maxUnreadStderr", stderr)] {
+      if limit == Some(0) {
+        return Err(format!("{name} must be more than 0"));
+      }
+    }
+    Ok(UnreadLimits { stdout: stdout.unwrap_or(SSH_UNREAD_MAX_BYTES), stderr: stderr.unwrap_or(SSH_UNREAD_MAX_BYTES) })
+  }
+}
+
+impl Default for UnreadLimits {
+  fn default() -> UnreadLimits {
+    UnreadLimits { stdout: SSH_UNREAD_MAX_BYTES, stderr: SSH_UNREAD_MAX_BYTES }
+  }
+}
+
+/// A terminal for the remote program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pty {
+  cols: u32,
+  rows: u32,
+  term: String,
+}
+
+impl Pty {
+  /// `term`: the value of the program's `TERM`, `SSH_TERM` without one.
+  pub fn new(cols: u32, rows: u32, term: Option<&str>) -> Result<Pty, String> {
+    check_size(cols, rows)?;
+    let term = term.unwrap_or(SSH_TERM);
+    check_text("pty.term", term)?;
+    Ok(Pty { cols, rows, term: term.to_string() })
+  }
+}
+
+fn check_size(cols: u32, rows: u32) -> Result<(), String> {
+  if cols == 0 || rows == 0 {
+    return Err("A terminal has at least 1 column and 1 row".into());
+  }
+  Ok(())
+}
+
+/// The server reads `text` as a C string, so a NUL would cut it.
+fn check_text(name: &str, text: &str) -> Result<(), String> {
+  if text.contains('\0') {
+    return Err(format!("{name} must not hold a NUL character"));
+  }
+  Ok(())
+}
+
+/// What a shell and a command start with. Without `Debug`, as all that holds
+/// a variable, a line or stdin: they can be secret.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ShellOptions {
+  env: Vec<(String, String)>,
+  pty: Option<Pty>,
+  limits: UnreadLimits,
+}
+
+impl ShellOptions {
+  pub fn new(env: Vec<(String, String)>, pty: Option<Pty>, limits: UnreadLimits) -> Result<ShellOptions, String> {
+    for (name, value) in &env {
+      if name.is_empty() || name.contains(['=', '\0']) {
+        return Err(format!("env: \"{}\" is no name of a variable", clip(name)));
+      }
+      check_text(&format!("env.{name}"), value)?;
+    }
+    Ok(ShellOptions { env, pty, limits })
+  }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct CommandOptions {
+  pub shell: ShellOptions,
+  /// Goes to the program first. `spawn` leaves stdin open after it.
+  pub stdin: Option<Vec<u8>>,
+  pub timeout: Option<Duration>,
+  /// Of `output()`, for stdout and for stderr.
+  pub max_output: u64,
+}
+
+impl Default for CommandOptions {
+  fn default() -> CommandOptions {
+    CommandOptions { shell: ShellOptions::default(), stdin: None, timeout: None, max_output: SSH_OUTPUT_MAX_BYTES }
+  }
+}
+
+/// The signals of RFC 4254, 6.10. A server takes no other name.
+const SIGNALS: [&str; 13] = [
+  "SIGABRT", "SIGALRM", "SIGFPE", "SIGHUP", "SIGILL", "SIGINT", "SIGKILL", "SIGPIPE", "SIGQUIT", "SIGSEGV", "SIGTERM",
+  "SIGUSR1", "SIGUSR2",
+];
+const SIGNAL_PREFIX: &str = "SIG";
+
+/// `name` of `SIGNALS` for russh, which puts the text on the wire as it is.
+fn to_russh(name: &str) -> Sig {
+  Sig::Custom(name.trim_start_matches(SIGNAL_PREFIX).to_string())
+}
+
+fn signal_name(signal: &Sig) -> String {
+  let name = match signal {
+    Sig::ABRT => "ABRT",
+    Sig::ALRM => "ALRM",
+    Sig::FPE => "FPE",
+    Sig::HUP => "HUP",
+    Sig::ILL => "ILL",
+    Sig::INT => "INT",
+    Sig::KILL => "KILL",
+    Sig::PIPE => "PIPE",
+    Sig::QUIT => "QUIT",
+    Sig::SEGV => "SEGV",
+    Sig::TERM => "TERM",
+    Sig::USR1 => "USR1",
+    Sig::Custom(name) => &clip(name),
+  };
+  format!("{SIGNAL_PREFIX}{name}")
+}
+
+/// How a remote program ended. Both are `None` when the server did not say,
+/// and after `kill`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Exit {
+  pub code: Option<u32>,
+  pub signal: Option<String>,
+}
+
+impl Exit {
+  pub fn success(&self) -> bool {
+    self.code == Some(0)
+  }
+}
+
+// ---- The buffers ---------------------------------------------------------------
+
+/// Why a stream of a channel ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StreamEnd {
+  Eof,
+  /// stderr went past this bound without a reader.
+  Unread(usize),
+  Session(SshError),
+}
+
+/// Data between the pump and the host.
+#[derive(Default)]
+pub(crate) struct Buffer {
+  whole: VecDeque<Bytes>,
+  /// Small messages behind `whole`, joined.
+  joined: BytesMut,
+  held: usize,
+  /// Whether anyone ever asked for data.
+  was_read: bool,
+  /// Nobody will: new data is dropped.
+  discards: bool,
+  end: Option<StreamEnd>,
+  reader: Option<Waker>,
+  /// The number of the view that may read. A later one ends those before.
+  view: u64,
+}
+
+impl Buffer {
+  pub(crate) fn push(&mut self, data: Bytes) {
+    if self.discards || self.end.is_some() {
+      return;
+    }
+    self.held += data.len();
+    if data.len() < JOIN_BELOW_BYTES && self.joined.len() < JOINED_MAX_BYTES {
+      self.joined.extend_from_slice(&data);
+      return;
+    }
+    self.join();
+    self.whole.push_back(data);
+  }
+
+  fn join(&mut self) {
+    if !self.joined.is_empty() {
+      self.whole.push_back(std::mem::take(&mut self.joined).freeze());
+    }
+  }
+
+  pub(crate) fn pop(&mut self) -> Option<Bytes> {
+    if self.whole.is_empty() {
+      self.join();
+    }
+    let data = self.whole.pop_front()?;
+    self.held -= data.len();
+    Some(data)
+  }
+}
+
+/// What stands in the way of new data.
+enum Room {
+  Free,
+  /// Full, and someone reads it.
+  Full,
+  /// Full, and nobody ever read it.
+  Unread,
+}
+
+/// One output stream between the pump and the host.
+struct Side {
+  buffer: Mutex<Buffer>,
+  max: usize,
+  /// Tells the pump that the host took data or gave the stream up.
+  moved: Notify,
+}
+
+impl Side {
+  fn new(max: usize) -> Side {
+    Side { buffer: Mutex::default(), max, moved: Notify::new() }
+  }
+
+  fn buffer(&self) -> MutexGuard<'_, Buffer> {
+    self.buffer.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  fn room(&self) -> Room {
+    let buffer = self.buffer();
+    if buffer.held < self.max || buffer.discards || buffer.end.is_some() {
+      Room::Free
+    } else if buffer.was_read {
+      Room::Full
+    } else {
+      Room::Unread
+    }
+  }
+
+  /// Resolves when there is room. One message may go past the bound.
+  async fn has_room(&self) {
+    while !matches!(self.room(), Room::Free) {
+      self.moved.notified().await;
+    }
+  }
+
+  fn push(&self, data: Bytes) {
+    self.change(|buffer| buffer.push(data));
+  }
+
+  /// Ends the stream after what it holds. The first end wins.
+  fn end(&self, end: StreamEnd) {
+    self.change(|buffer| {
+      buffer.end.get_or_insert(end);
+    });
+  }
+
+  fn change(&self, change: impl FnOnce(&mut Buffer)) {
+    let mut buffer = self.buffer();
+    change(&mut buffer);
+    let reader = buffer.reader.take();
+    drop(buffer);
+    if let Some(reader) = reader {
+      reader.wake();
+    }
+  }
+}
+
+/// Which output stream of a channel.
+#[derive(Clone, Copy)]
+enum Output {
+  Stdout,
+  Stderr,
+}
+
+/// A stream as the host reads it. Its drop gives the stream up: what the
+/// server still sends is dropped, and takes no window from the other one.
+struct View {
+  held: Arc<Held>,
+  output: Output,
+  number: u64,
+}
+
+impl View {
+  fn new(held: &Arc<Held>, output: Output) -> View {
+    let mut number = 0;
+    held.state.side(output).change(|buffer| {
+      buffer.view += 1;
+      number = buffer.view;
+    });
+    View { held: held.clone(), output, number }
+  }
+}
+
+impl Stream for View {
+  type Item = io::Result<Bytes>;
+
+  fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<io::Result<Bytes>>> {
+    let side = self.held.state.side(self.output);
+    let mut buffer = side.buffer();
+    if buffer.view != self.number {
+      return Poll::Ready(None);
+    }
+    buffer.was_read = true;
+    if let Some(data) = buffer.pop() {
+      drop(buffer);
+      side.moved.notify_one();
+      return Poll::Ready(Some(Ok(data)));
+    }
+    // The error once, the end of the stream from then on.
+    let error = match buffer.end.replace(StreamEnd::Eof) {
+      None => {
+        buffer.end = None;
+        buffer.reader = Some(cx.waker().clone());
+        return Poll::Pending;
+      }
+      Some(StreamEnd::Eof) => return Poll::Ready(None),
+      Some(StreamEnd::Unread(max)) => {
+        io::Error::other(format!("Over {max} bytes of stderr (maxUnreadStderr) were not read: the rest is lost"))
+      }
+      Some(StreamEnd::Session(error)) => io::Error::other(error),
+    };
+    Poll::Ready(Some(Err(error)))
+  }
+}
+
+impl Drop for View {
+  fn drop(&mut self) {
+    let side = self.held.state.side(self.output);
+    let mut buffer = side.buffer();
+    if buffer.view != self.number {
+      return;
+    }
+    buffer.discards = true;
+    let unread = (std::mem::take(&mut buffer.whole), std::mem::take(&mut buffer.joined));
+    buffer.held = 0;
+    drop(buffer);
+    drop(unread);
+    side.moved.notify_one();
+  }
+}
+
+// ---- The state of a channel ----------------------------------------------------
+
+/// Window adjusts in russh's queue that the pump did not take yet.
+#[derive(Default)]
+pub(crate) struct Backlog {
+  count: AtomicUsize,
+  moved: Notify,
+}
+
+impl Backlog {
+  pub(crate) fn one_more(&self) {
+    self.count.fetch_add(1, Ordering::Relaxed);
+  }
+
+  pub(crate) fn one_less(&self) {
+    // Fails at 0: the server can adjust a channel before it is in `Channels`.
+    let _ = self.count.try_update(Ordering::Relaxed, Ordering::Relaxed, |count| count.checked_sub(1));
+    self.moved.notify_one();
+  }
+
+  /// The queue is empty. russh drops an adjust that finds no slot, so the
+  /// count can be too high.
+  pub(crate) fn none(&self) {
+    if self.count.swap(0, Ordering::Relaxed) > 0 {
+      self.moved.notify_one();
+    }
+  }
+
+  /// Resolves when no more than `most` wait.
+  pub(crate) async fn at_most(&self, most: usize) {
+    while self.count.load(Ordering::Relaxed) > most {
+      self.moved.notified().await;
+    }
+  }
+}
+
+/// Signals that were not sent yet, each one once: a process cannot have the
+/// same one pending twice either.
+#[derive(Default)]
+struct Signals {
+  names: Mutex<Vec<&'static str>>,
+  more: Notify,
+}
+
+impl Signals {
+  fn add(&self, name: &'static str) {
+    let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+    if !names.contains(&name) {
+      names.push(name);
+    }
+    drop(names);
+    self.more.notify_one();
+  }
+
+  async fn next(&self) -> Vec<&'static str> {
+    loop {
+      let names = std::mem::take(&mut *self.names.lock().unwrap_or_else(PoisonError::into_inner));
+      if !names.is_empty() {
+        return names;
+      }
+      self.more.notified().await;
+    }
+  }
+}
+
+/// One channel, shared by its task, russh's callbacks and the host's handles.
+pub(crate) struct ChannelState {
+  stdout: Side,
+  stderr: Side,
+  exit: watch::Sender<Option<Exit>>,
+  adjusts: Backlog,
+  signals: Signals,
+  /// The size of the terminal, `None` without one.
+  size: Option<watch::Sender<(u32, u32)>>,
+  /// Whether stdin takes writes. The lock keeps them in order.
+  stdin: Arc<tokio::sync::Mutex<bool>>,
+  /// There once the server confirmed the channel.
+  write: OnceLock<ChannelWriteHalf<Msg>>,
+  /// This side wants the channel closed.
+  closing: CancellationToken,
+  /// The channel takes no more data, whichever side closed it.
+  over: CancellationToken,
+}
+
+impl ChannelState {
+  fn new(plan: &Plan) -> ChannelState {
+    ChannelState {
+      stdout: Side::new(plan.shell.limits.stdout),
+      stderr: Side::new(plan.shell.limits.stderr),
+      exit: watch::Sender::new(None),
+      adjusts: Backlog::default(),
+      signals: Signals::default(),
+      size: plan.shell.pty.as_ref().map(|pty| watch::Sender::new((pty.cols, pty.rows))),
+      stdin: Arc::new(tokio::sync::Mutex::new(true)),
+      write: OnceLock::new(),
+      closing: CancellationToken::new(),
+      over: CancellationToken::new(),
+    }
+  }
+
+  fn side(&self, output: Output) -> &Side {
+    match output {
+      Output::Stdout => &self.stdout,
+      Output::Stderr => &self.stderr,
+    }
+  }
+
+  /// The first report wins.
+  fn exited(&self, exit: Exit) {
+    self.exit.send_if_modified(|known| {
+      let first = known.is_none();
+      if first {
+        *known = Some(exit);
+      }
+      first
+    });
+  }
+
+  /// The server closed the channel. Its data can still be in the queue.
+  fn closed_by_server(&self) {
+    self.exited(Exit::default());
+    self.over.cancel();
+  }
+
+  fn close(&self) {
+    self.exited(Exit::default());
+    self.closing.cancel();
+  }
+
+  /// Sends `data`, in parts so stdin can wait between them.
+  async fn send(&self, link: &Link, mut data: Bytes) -> Result<(), SshError> {
+    let mut ended = pin!(link.switch.ended());
+    while !data.is_empty() {
+      let part = data.split_to(data.len().min(SSH_STDIN_CHUNK_BYTES));
+      let sending = async {
+        // Each adjust that the server answers a write with takes a slot of
+        // a queue that a held stdout does not empty. A full queue stops
+        // russh's loop, and every channel with it.
+        self.adjusts.at_most(SSH_ADJUST_BACKLOG).await;
+        match self.write.get() {
+          Some(write) => write.data_bytes(part).await,
+          None => Err(russh::Error::Inconsistent),
+        }
+      };
+      // russh wakes a write that waits for window neither when the channel
+      // closes nor when the session ends.
+      tokio::select! {
+        biased;
+        end = &mut ended => return Err(link.error(end)),
+        () = self.over.cancelled() => return Err(link.refused("the channel is closed")),
+        sent = sending => link.sent(sent).await?,
+      }
+    }
+    Ok(())
+  }
+
+  async fn write(&self, link: &Link, data: Bytes) -> Result<(), SshError> {
+    let open = self.stdin.lock().await;
+    if !*open {
+      return Err(link.refused("stdin is closed"));
+    }
+    self.send(link, data).await
+  }
+
+  /// Ends stdin after the writes before it. Nothing to do on a channel that
+  /// is closed.
+  async fn close_stdin(&self, link: &Link) -> Result<(), SshError> {
+    let mut open = self.stdin.lock().await;
+    if !std::mem::replace(&mut *open, false) || self.over.is_cancelled() {
+      return Ok(());
+    }
+    match self.write.get() {
+      Some(write) => link.sent(write.eof().await).await,
+      None => Ok(()),
+    }
+  }
+}
+
+/// The channels of a session, for russh's callbacks. They run in russh's
+/// loop, so nothing in them waits.
+#[derive(Default)]
+pub(crate) struct Channels {
+  open: Mutex<HashMap<ChannelId, Arc<ChannelState>>>,
+  /// The server's text for each refusal that its opener did not take yet.
+  /// russh gives the text with an id that it never tells the opener, and
+  /// the refusals in the order that the openers get them.
+  refusals: Mutex<VecDeque<(ChannelOpenFailure, String)>>,
+}
+
+impl Channels {
+  fn open(&self) -> MutexGuard<'_, HashMap<ChannelId, Arc<ChannelState>>> {
+    self.open.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  fn get(&self, id: ChannelId) -> Option<Arc<ChannelState>> {
+    self.open().get(&id).cloned()
+  }
+
+  #[cfg(test)]
+  pub(crate) fn count(&self) -> usize {
+    self.open().len()
+  }
+
+  pub(crate) fn exit_status(&self, id: ChannelId, code: u32) {
+    if let Some(state) = self.get(id) {
+      state.exited(Exit { code: Some(code), signal: None });
+    }
+  }
+
+  pub(crate) fn exit_signal(&self, id: ChannelId, signal: &Sig) {
+    if let Some(state) = self.get(id) {
+      state.exited(Exit { code: None, signal: Some(signal_name(signal)) });
+    }
+  }
+
+  pub(crate) fn window_adjusted(&self, id: ChannelId) {
+    if let Some(state) = self.get(id) {
+      state.adjusts.one_more();
+    }
+  }
+
+  pub(crate) fn closed(&self, id: ChannelId) {
+    if let Some(state) = self.get(id) {
+      state.closed_by_server();
+    }
+  }
+
+  fn refusals(&self) -> MutexGuard<'_, VecDeque<(ChannelOpenFailure, String)>> {
+    self.refusals.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  pub(crate) fn refused(&self, reason: ChannelOpenFailure, text: &str) {
+    self.refusals().push_back((reason, clip(text)));
+  }
+
+  /// The server's words for a refusal with `reason`.
+  fn refusal(&self, reason: &ChannelOpenFailure) -> String {
+    let mut refusals = self.refusals();
+    let first = refusals.iter().position(|(other, _)| other == reason);
+    let text = first.and_then(|first| refusals.remove(first)).map(|(_, text)| text).unwrap_or_default();
+    if !text.trim().is_empty() {
+      return text;
+    }
+    match reason {
+      ChannelOpenFailure::AdministrativelyProhibited => "not allowed".into(),
+      ChannelOpenFailure::ConnectFailed => "the connection failed".into(),
+      ChannelOpenFailure::UnknownChannelType => "the server does not know this kind of channel".into(),
+      ChannelOpenFailure::ResourceShortage => "the server has no room for it".into(),
+      ChannelOpenFailure::Other { code, .. } => format!("reason {code}"),
+    }
+  }
+}
+
+// ---- Opening -------------------------------------------------------------------
+
+/// What runs in a channel.
+#[derive(Clone)]
+pub(crate) enum Start {
+  Command(String),
+  Shell,
+  Subsystem(String),
+}
+
+impl Start {
+  /// Its name in a message. The line of a command can hold a secret.
+  fn name(&self) -> String {
+    match self {
+      Start::Command(_) => "the command".into(),
+      Start::Shell => "the shell".into(),
+      Start::Subsystem(name) => format!("the subsystem {}", clip(name)),
+    }
+  }
+}
+
+/// A channel to open.
+#[derive(Clone)]
+pub(crate) struct Plan {
+  pub(crate) start: Start,
+  pub(crate) shell: ShellOptions,
+  stdin: Option<Bytes>,
+  /// Whether stdin ends after `stdin`.
+  closes_stdin: bool,
+  /// `kill` after this time.
+  timeout: Option<Duration>,
+}
+
+impl Plan {
+  pub(crate) fn new(start: Start, shell: ShellOptions) -> Plan {
+    Plan { start, shell, stdin: None, closes_stdin: false, timeout: None }
+  }
+}
+
+/// Keeps a channel open, and its session. The host's handles share it.
+struct Held {
+  state: Arc<ChannelState>,
+  session: Arc<SessionGuard>,
+}
+
+impl Drop for Held {
+  fn drop(&mut self) {
+    self.state.close();
+  }
+}
+
+/// Opens a channel as `plan` says, and resolves when the program runs.
+/// Dropped before that, it closes the channel.
+async fn open(session: Arc<SessionGuard>, plan: Plan) -> Result<Arc<Held>, SshError> {
+  let state = Arc::new(ChannelState::new(&plan));
+  let link = session.link().clone();
+  let held = Arc::new(Held { state: state.clone(), session });
+  let (ready, opened) = oneshot::channel();
+  io_runtime::handle().spawn(serve(link.clone(), state, plan, ready));
+  match opened.await {
+    Ok(result) => result.map(|()| held),
+    // The task answers before it ends.
+    Err(_) => Err(link.refused("the channel ended")),
+  }
+}
+
+/// The channel's part of the read-ahead, for as long as the server can send.
+struct Credit(Switch);
+
+impl Credit {
+  fn new(switch: &Switch) -> Credit {
+    switch.credit().fetch_add(SSH_WINDOW_BYTES as usize, Ordering::Relaxed);
+    Credit(switch.clone())
+  }
+}
+
+impl Drop for Credit {
+  fn drop(&mut self) {
+    self.0.credit().fetch_sub(SSH_WINDOW_BYTES as usize, Ordering::Relaxed);
+  }
+}
+
+type Ready = oneshot::Sender<Result<(), SshError>>;
+
+/// The task of a channel: opens it, runs its pump, and closes it.
+async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
+  let _credit = Credit::new(&link.switch);
+  let mut late = pin!(tokio::time::sleep(link.open_timeout));
+  let mut ready = Some(ready);
+  let mut answer = |result| {
+    if let Some(ready) = ready.take() {
+      // The caller is gone, and its `Held` closed the channel.
+      let _ = ready.send(result);
+    }
+  };
+  let timeout = |what: &str| {
+    let text = format!("{}: no answer to {what} in {} ms", link.phase(), link.open_timeout.as_millis());
+    SshError::new(SshErrorCode::Timeout, text)
+  };
+
+  // After the timeout it still waits: a channel that is confirmed late has
+  // to be closed.
+  let mut waits = true;
+  let channel = {
+    let mut opening = pin!(link.handle.channel_open_session());
+    let mut ended = pin!(link.switch.ended());
+    loop {
+      tokio::select! {
+        biased;
+        end = &mut ended => return answer(Err(link.error(end))),
+        opened = &mut opening => break opened,
+        () = &mut late, if waits => {
+          waits = false;
+          answer(Err(timeout(&plan.start.name())));
+          state.close();
+        }
+      }
+    }
+  };
+  let channel = match channel {
+    Ok(channel) => channel,
+    Err(russh::Error::ChannelOpenFailure(reason)) => {
+      let text = link.channels().refusal(&reason);
+      return answer(Err(link.refused(&format!("the server refused {}: {text}", plan.start.name()))));
+    }
+    Err(error) => return answer(Err(link.explain(error).await)),
+  };
+
+  let mut pump = Pump::new(link.clone(), state.clone(), channel);
+  let started = tokio::select! {
+    biased;
+    started = pump.start(&plan) => started,
+    () = &mut late, if waits => Err(NotStarted::Late),
+  };
+  let stop = match started {
+    Ok(()) => {
+      if plan.stdin.is_some() || plan.closes_stdin {
+        // Locked before the host gets its handle, so these bytes are first.
+        let stdin = state.stdin.clone().lock_owned().await;
+        tokio::spawn(first_stdin(link.clone(), state.clone(), stdin, plan.stdin.clone(), plan.closes_stdin));
+      }
+      answer(Ok(()));
+      let controls = pin!(controls(&state, plan.shell.pty.as_ref(), plan.timeout));
+      tokio::select! {
+        biased;
+        stop = pump.run() => stop,
+        () = controls => Stop::Closing,
+      }
+    }
+    Err(NotStarted::Stop(stop)) => {
+      answer(Err(match &stop {
+        Stop::Ended(end) => link.error(end.clone()),
+        _ => link.refused(&format!("the server closed the channel at {}", pump.asked)),
+      }));
+      stop
+    }
+    Err(NotStarted::Late) => {
+      answer(Err(timeout(&pump.asked)));
+      Stop::Closing
+    }
+    Err(NotStarted::Failed(error)) => {
+      answer(Err(error));
+      Stop::Closing
+    }
+  };
+  pump.finish(stop).await;
+}
+
+/// The `stdin` of the options, and its end.
+async fn first_stdin(
+  link: Link,
+  state: Arc<ChannelState>,
+  open: OwnedMutexGuard<bool>,
+  data: Option<Bytes>,
+  closes: bool,
+) {
+  // A program can end before it read all of it, which is its own business.
+  // An end of the session shows in the streams and the status.
+  let sent = state.send(&link, data.unwrap_or_default()).await;
+  drop(open);
+  if closes && sent.is_ok() {
+    let _ = state.close_stdin(&link).await;
+  }
+}
+
+/// Sends what the host asks for beside stdin. It runs beside the pump: russh's
+/// loop can wait for the pump while this waits for russh's loop.
+async fn controls(state: &ChannelState, pty: Option<&Pty>, timeout: Option<Duration>) {
+  let Some(write) = state.write.get() else { return };
+  let sizes = async {
+    if let (Some(size), Some(pty)) = (&state.size, pty) {
+      let mut size = size.subscribe();
+      let mut sent = (pty.cols, pty.rows);
+      loop {
+        // The latest one only. It fails only without a sender, which
+        // `state` holds.
+        let Ok(new) = size.wait_for(|size| *size != sent).await.map(|size| *size) else { break };
+        sent = new;
+        // An error is the end of the session, which the pump sees.
+        let _ = write.window_change(new.0, new.1, 0, 0).await;
+      }
+    }
+  };
+  let signals = async {
+    loop {
+      for name in state.signals.next().await {
+        let _ = write.signal(to_russh(name)).await;
+      }
+    }
+  };
+  let deadline = async {
+    match timeout {
+      Some(timeout) => tokio::time::sleep(timeout).await,
+      None => std::future::pending().await,
+    }
+  };
+  tokio::select! {
+    () = deadline => state.close(),
+    // Neither has an end of its own.
+    ((), ()) = async { tokio::join!(sizes, signals) } => {}
+  }
+}
+
+// ---- The pump ------------------------------------------------------------------
+
+/// Why a pump stops.
+#[derive(Clone, Debug)]
+enum Stop {
+  /// This side closes the channel.
+  Closing,
+  /// The server closed it.
+  Closed,
+  /// The session ended.
+  Ended(End),
+}
+
+/// Why a program does not run.
+enum NotStarted {
+  Stop(Stop),
+  Failed(SshError),
+  /// The server did not answer in time.
+  Late,
+}
+
+impl From<Stop> for NotStarted {
+  fn from(stop: Stop) -> NotStarted {
+    NotStarted::Stop(stop)
+  }
+}
+
+/// Takes the messages of one channel out of russh's queue.
+struct Pump {
+  link: Link,
+  state: Arc<ChannelState>,
+  id: ChannelId,
+  read: ChannelReadHalf,
+  /// Resolves once, with `Closing` or `Ended`.
+  stop: Pin<Box<dyn Future<Output = Stop> + Send>>,
+  /// The last request, for a message.
+  asked: String,
+}
+
+impl Drop for Pump {
+  fn drop(&mut self) {
+    self.link.channels().open().remove(&self.id);
+  }
+}
+
+impl Pump {
+  fn new(link: Link, state: Arc<ChannelState>, channel: Channel<Msg>) -> Pump {
+    let id = channel.id();
+    let (read, write) = channel.split();
+    // The first and only one.
+    let _ = state.write.set(write);
+    link.channels().open().insert(id, state.clone());
+    let ended = link.switch.ended();
+    let closing = state.closing.clone().cancelled_owned();
+    let stop = Box::pin(async move {
+      tokio::select! {
+        biased;
+        end = ended => Stop::Ended(end),
+        () = closing => Stop::Closing,
+      }
+    });
+    Pump { link, state, id, read, stop, asked: String::new() }
+  }
+
+  /// Asks for what comes before the program, waits for each answer, and
+  /// starts it: a variable that is refused starts nothing.
+  async fn start(&mut self, plan: &Plan) -> Result<(), NotStarted> {
+    let state = self.state.clone();
+    let Some(write) = state.write.get() else { return Err(NotStarted::Late) };
+    for (name, value) in &plan.shell.env {
+      self.ask(format!("the variable {name}"), write.set_env(true, name, value)).await?;
+    }
+    if let Some(pty) = &plan.shell.pty {
+      let asks = write.request_pty(true, &pty.term, pty.cols, pty.rows, 0, 0, &[]);
+      self.ask("the terminal".into(), asks).await?;
+    }
+    let name = plan.start.name();
+    match &plan.start {
+      Start::Command(line) => self.ask(name, write.exec(true, line.as_str())).await,
+      Start::Shell => self.ask(name, write.request_shell(true)).await,
+      Start::Subsystem(subsystem) => self.ask(name, write.request_subsystem(true, subsystem)).await,
+    }
+  }
+
+  /// Sends one request and waits for its answer. `what` names it.
+  async fn ask(
+    &mut self,
+    what: String,
+    request: impl Future<Output = Result<(), russh::Error>>,
+  ) -> Result<(), NotStarted> {
+    self.asked = what;
+    let sent = tokio::select! {
+      biased;
+      stop = &mut self.stop => return Err(stop.into()),
+      sent = request => sent,
+    };
+    self.link.sent(sent).await.map_err(NotStarted::Failed)?;
+    loop {
+      match self.next().await? {
+        ChannelMsg::Success => return Ok(()),
+        ChannelMsg::Failure => {
+          let error = self.link.refused(&format!("the server refused {}", self.asked));
+          return Err(NotStarted::Failed(error));
+        }
+        message => self.take_in(message).await?,
+      }
+    }
+  }
+
+  async fn run(&mut self) -> Stop {
+    loop {
+      let taken = match self.next().await {
+        Ok(message) => self.take_in(message).await,
+        Err(stop) => Err(stop),
+      };
+      if let Err(stop) = taken {
+        return stop;
+      }
+    }
+  }
+
+  /// The next message, once stdout has room. Taking it gives the server its
+  /// window back.
+  async fn next(&mut self) -> Result<ChannelMsg, Stop> {
+    let next = async {
+      self.state.stdout.has_room().await;
+      let mut wait = pin!(self.read.wait());
+      std::future::poll_fn(|cx| {
+        let next = wait.as_mut().poll(cx);
+        if next.is_pending() {
+          self.state.adjusts.none();
+        }
+        next
+      })
+      .await
+    };
+    let message = tokio::select! {
+      biased;
+      stop = &mut self.stop => return Err(stop),
+      message = next => message,
+    };
+    match message {
+      Some(message) => Ok(message),
+      // russh's loop is gone, and its end records why.
+      None => Err(Stop::Ended(self.link.switch.ended().await)),
+    }
+  }
+
+  async fn take_in(&mut self, message: ChannelMsg) -> Result<(), Stop> {
+    match message {
+      ChannelMsg::Data { data } => self.state.stdout.push(data),
+      ChannelMsg::ExtendedData { data, ext: STDERR } => return self.take_in_stderr(data).await,
+      ChannelMsg::WindowAdjusted { .. } => self.state.adjusts.one_less(),
+      ChannelMsg::Eof => self.end_streams(StreamEnd::Eof),
+      ChannelMsg::Close => return Err(Stop::Closed),
+      // The exit comes through russh's callbacks.
+      _ => {}
+    }
+    Ok(())
+  }
+
+  /// A full stderr that someone reads holds stdout back, for as long as it
+  /// is read. One message of russh's can hold a whole window, so without the
+  /// wait a reader slower than the network would lose data.
+  async fn take_in_stderr(&mut self, data: Bytes) -> Result<(), Stop> {
+    let stderr = &self.state.stderr;
+    loop {
+      match stderr.room() {
+        Room::Free => break,
+        Room::Unread => {
+          stderr.end(StreamEnd::Unread(stderr.max));
+          break;
+        }
+        Room::Full => {}
+      }
+      tokio::select! {
+        biased;
+        stop = &mut self.stop => {
+          stderr.push(data);
+          return Err(stop);
+        }
+        () = stderr.moved.notified() => {}
+        () = tokio::time::sleep(self.link.stderr_wait) => {
+          stderr.end(StreamEnd::Unread(stderr.max));
+          break;
+        }
+      }
+    }
+    // Dropped when the stream has ended.
+    stderr.push(data);
+    Ok(())
+  }
+
+  fn end_streams(&self, end: StreamEnd) {
+    self.state.stdout.end(end.clone());
+    self.state.stderr.end(end);
+  }
+
+  async fn finish(mut self, stop: Stop) {
+    match stop {
+      Stop::Closed => {
+        self.state.closed_by_server();
+        self.end_streams(StreamEnd::Eof);
+      }
+      Stop::Ended(end) => {
+        let end = if self.take_rest() { StreamEnd::Eof } else { StreamEnd::Session(self.link.error(end)) };
+        self.end_streams(end);
+      }
+      Stop::Closing => {
+        self.state.close();
+        self.end_streams(StreamEnd::Eof);
+        self.say_goodbye().await;
+      }
+    }
+    self.state.over.cancel();
+  }
+
+  /// Takes what is in the queue of a session that ended: at most a window of
+  /// data, since the server gets no more. It also frees russh's loop, which
+  /// can wait for a slot. Returns whether the server had closed the channel.
+  fn take_rest(&mut self) -> bool {
+    while let Some(message) = self.poll_next() {
+      match message {
+        ChannelMsg::Data { data } => self.state.stdout.push(data),
+        ChannelMsg::ExtendedData { data, ext: STDERR } => self.state.stderr.push(data),
+        ChannelMsg::Eof => self.end_streams(StreamEnd::Eof),
+        ChannelMsg::Close => {
+          self.state.closed_by_server();
+          return true;
+        }
+        _ => {}
+      }
+    }
+    false
+  }
+
+  /// The next message, if there is one now.
+  fn poll_next(&mut self) -> Option<ChannelMsg> {
+    let mut wait = pin!(self.read.wait());
+    match wait.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+      Poll::Ready(message) => message,
+      Poll::Pending => None,
+    }
+  }
+
+  /// Closes the channel at the server, and drops what still comes. russh
+  /// keeps the queue of a channel that this side closed for as long as the
+  /// session lives, so it has to be empty in the end: the answer to a ping
+  /// comes after everything that the server sent before the close.
+  async fn say_goodbye(&mut self) {
+    let state = self.state.clone();
+    let link = self.link.clone();
+    let goodbye = async {
+      if let Some(write) = state.write.get() {
+        if write.close().await.is_ok() {
+          // An error is the end of the session.
+          let _ = link.handle.send_ping().await;
+        }
+      }
+    };
+    let mut goodbye = pin!(tokio::time::timeout(self.link.open_timeout, goodbye));
+    let mut ended = pin!(self.link.switch.ended());
+    loop {
+      tokio::select! {
+        biased;
+        _ = &mut ended => break,
+        _ = &mut goodbye => break,
+        message = self.read.wait() => {
+          if message.is_none() {
+            return;
+          }
+        }
+      }
+    }
+    while self.poll_next().is_some() {}
+  }
+}
+
+// ---- What the host holds ----------------------------------------------------------
+
+/// Runs on the I/O runtime, and to its end also when the caller goes: a
+/// write that stops midway would take window that never comes back.
+async fn complete(
+  link: Link,
+  task: impl Future<Output = Result<(), SshError>> + Send + 'static,
+) -> Result<(), SshError> {
+  let done = io_runtime::handle().spawn(task).await;
+  done.unwrap_or_else(|_| Err(link.refused("the write ended")))
+}
+
+/// A remote program. The channel closes when the last of the child, its
+/// streams and its futures is dropped; until then they keep the session
+/// open.
+pub struct Child {
+  held: Arc<Held>,
+}
+
+impl Child {
+  /// What the program writes to stdout. A stream that is not read holds the
+  /// program back, once `UnreadLimits` and the channel's window are full. Its
+  /// drop drops the rest of stdout. A second call ends the stream of the
+  /// first one, and goes on where that one was.
+  pub fn stdout(&self) -> ByteStream {
+    Box::pin(View::new(&self.held, Output::Stdout))
+  }
+
+  /// As `stdout`, but it holds nothing back when nobody reads it: past
+  /// `UnreadLimits` it gives what it holds, and then fails. With a terminal
+  /// it is empty.
+  pub fn stderr(&self) -> ByteStream {
+    Box::pin(View::new(&self.held, Output::Stderr))
+  }
+
+  /// Writes to stdin, after the writes before it. It waits while the
+  /// server's window is full.
+  pub fn write(&self, data: Vec<u8>) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
+    let (held, link) = (self.held.clone(), self.held.session.link().clone());
+    async move {
+      // The task holds no `Held`: a write that waits for ever does not keep
+      // the channel open.
+      let (state, over) = (held.state.clone(), link.clone());
+      complete(link, async move { state.write(&over, data.into()).await }).await
+    }
+  }
+
+  /// Ends stdin after the writes before it. The streams stay readable.
+  pub fn close_stdin(&self) -> impl Future<Output = Result<(), SshError>> + Send + 'static {
+    let (held, link) = (self.held.clone(), self.held.session.link().clone());
+    async move {
+      let (state, over) = (held.state.clone(), link.clone());
+      complete(link, async move { state.close_stdin(&over).await }).await
+    }
+  }
+
+  /// Closes the channel at once: the streams end after what they hold, and
+  /// `status` resolves with an empty `Exit`. SSH gives no promise that the
+  /// program ends.
+  pub fn kill(&self) {
+    self.held.state.close();
+  }
+
+  /// Sends a signal, which a server may ignore. Fails on a name that is not
+  /// in RFC 4254, 6.10.
+  pub fn signal(&self, name: &str) -> Result<(), String> {
+    let known = SIGNALS.iter().find(|known| **known == name);
+    let known = known.ok_or_else(|| format!("SSH has no signal {}, only {}", clip(name), SIGNALS.join(", ")))?;
+    self.held.state.signals.add(known);
+    Ok(())
+  }
+
+  /// Tells the program the new size of its terminal. Of several sizes in a
+  /// row the last one goes out. Fails without a terminal.
+  pub fn resize(&self, cols: u32, rows: u32) -> Result<(), String> {
+    check_size(cols, rows)?;
+    let size = self.held.state.size.as_ref().ok_or("resize needs a terminal: the program was started without pty")?;
+    size.send_replace((cols, rows));
+    Ok(())
+  }
+
+  /// The bytes of stdout and of stderr that wait for the host.
+  #[cfg(test)]
+  pub(crate) fn unread(&self) -> (usize, usize) {
+    (self.held.state.stdout.buffer().held, self.held.state.stderr.buffer().held)
+  }
+
+  /// Resolves when the server says how the program ended, or closed the
+  /// channel without saying it. Fails when the session ends before that.
+  pub fn status(&self) -> impl Future<Output = Result<Exit, SshError>> + Send + 'static {
+    let held = self.held.clone();
+    async move {
+      let mut exit = held.state.exit.subscribe();
+      let link = held.session.link();
+      tokio::select! {
+        biased;
+        exit = exit.wait_for(Option::is_some) => match exit {
+          Ok(exit) => Ok(exit.clone().unwrap_or_default()),
+          // Not while `held` has the sender.
+          Err(_) => Ok(Exit::default()),
+        },
+        end = link.switch.ended() => Err(link.error(end)),
+      }
+    }
+  }
+}
+
+/// Everything a program wrote, and how it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandOutput {
+  pub exit: Exit,
+  pub stdout: Vec<u8>,
+  pub stderr: Vec<u8>,
+}
+
+/// Why `Command::output` failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutputError {
+  Ssh(SshError),
+  /// One of the streams went over `CommandOptions::max_output`: the
+  /// caller's own bound, so no error of the session.
+  TooLarge {
+    stream: &'static str,
+    max: u64,
+  },
+}
+
+impl std::fmt::Display for OutputError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      OutputError::Ssh(error) => error.fmt(f),
+      OutputError::TooLarge { stream, max } => write!(f, "{stream} is over {max} bytes (maxOutputBytes)"),
+    }
+  }
+}
+
+impl std::error::Error for OutputError {}
+
+impl From<SshError> for OutputError {
+  fn from(error: SshError) -> OutputError {
+    OutputError::Ssh(error)
+  }
+}
+
+/// A command line for the remote shell. It can run more than once, and keeps
+/// the session open.
+pub struct Command {
+  session: Arc<SessionGuard>,
+  line: String,
+  options: CommandOptions,
+}
+
+/// Ends its task with itself.
+struct Attached<T>(JoinHandle<T>);
+
+impl<T> Drop for Attached<T> {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
+}
+
+impl Command {
+  /// Fails on a NUL in `line`.
+  pub(crate) fn new(session: Arc<SessionGuard>, line: &str, options: CommandOptions) -> Result<Command, String> {
+    check_text("The command line", line)?;
+    Ok(Command { session, line: line.to_string(), options })
+  }
+
+  pub fn line(&self) -> &str {
+    &self.line
+  }
+
+  fn plan(&self) -> Plan {
+    let plan = Plan::new(Start::Command(self.line.clone()), self.options.shell.clone());
+    Plan { stdin: self.options.stdin.clone().map(Bytes::from), ..plan }
+  }
+
+  /// Starts it, and resolves when it runs. After `CommandOptions::timeout`
+  /// from then on it is killed.
+  pub fn spawn(&self) -> impl Future<Output = Result<Child, SshError>> + Send + 'static {
+    child(self.session.clone(), Plan { timeout: self.options.timeout, ..self.plan() })
+  }
+
+  /// Runs it to its end. stdin ends after `CommandOptions::stdin`. A timeout,
+  /// an output that is too large, and a drop of the future close the channel.
+  pub fn output(&self) -> impl Future<Output = Result<CommandOutput, OutputError>> + Send + 'static {
+    let mut plan = Plan { closes_stdin: true, ..self.plan() };
+    // Both streams are read here, at the same time and into bounds of their
+    // own. Neither may fail or wait for the other.
+    plan.shell.limits.stderr = usize::MAX;
+    let (max, timeout) = (self.options.max_output, self.options.timeout);
+    let session = self.session.clone();
+    async move {
+      let link = session.link().clone();
+      let late = {
+        let link = link.clone();
+        async move {
+          let Some(timeout) = timeout else { return std::future::pending().await };
+          tokio::time::sleep(timeout).await;
+          let text = format!("{}: the command took over {} ms", link.phase(), timeout.as_millis());
+          SshError::new(SshErrorCode::Timeout, text)
+        }
+      };
+      // On the I/O runtime, so a busy host does not leave stderr to grow.
+      let mut run = Attached(io_runtime::handle().spawn(async move {
+        tokio::select! {
+          biased;
+          output = collect(session, plan, max) => output,
+          error = late => Err(error.into()),
+        }
+      }));
+      (&mut run.0).await.unwrap_or_else(|_| Err(link.refused("the command ended").into()))
+    }
+  }
+}
+
+async fn collect(session: Arc<SessionGuard>, plan: Plan, max: u64) -> Result<CommandOutput, OutputError> {
+  let child = child(session, plan).await?;
+  let read = |stream: &'static str, output: ByteStream| async move {
+    read_to_end(output, Some(max)).await.map_err(|error| match error {
+      ReadToEndError::TooLarge(max) => OutputError::TooLarge { stream, max },
+      ReadToEndError::Failed(error) => SshError::from_stream(error).into(),
+    })
+  };
+  let (stdout, stderr) = tokio::try_join!(read("stdout", child.stdout()), read("stderr", child.stderr()))?;
+  let exit = child.status().await?;
+  Ok(CommandOutput { exit, stdout, stderr })
+}
+
+pub(crate) async fn child(session: Arc<SessionGuard>, plan: Plan) -> Result<Child, SshError> {
+  Ok(Child { held: open(session, plan).await? })
+}
+
+/// Checks the name of a subsystem.
+pub(crate) fn check_subsystem(name: &str) -> Result<(), String> {
+  if name.is_empty() {
+    return Err("The name of a subsystem is empty".into());
+  }
+  check_text("The name of a subsystem", name)
+}

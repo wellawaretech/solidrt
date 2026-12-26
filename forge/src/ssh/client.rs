@@ -17,20 +17,22 @@ use russh::keys::ssh_encoding::Encode;
 use russh::keys::ssh_key::private::KeypairData;
 use russh::keys::ssh_key::{self, Signature};
 use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKeyOrCertificate};
-use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodSet, Names, SshId};
+use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodSet, Names, Sig, SshId};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use super::algorithms::{AlgorithmChoice, Algorithms, NegotiatedAlgorithms};
+use super::channel::{self, Channels, Child, Command, CommandOptions, Plan, ShellOptions, Start, UnreadLimits};
 use super::error::{clip, KeyProblem, SshError, SshErrorCode};
 use super::hello::{host_key_bits, listen};
 use super::keys::{read_private_key, HostKey, HostKeyPin};
 use super::transport::{Duplex, End, Switch};
 use super::{
   SSH_BANNER_MAX_BYTES, SSH_CHANNEL_SLOTS, SSH_CLIENT_ID, SSH_CLOSE_GRACE_MS, SSH_CONNECT_TIMEOUT_MS,
-  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_MAX_PACKET_BYTES, SSH_RSA_MAX_BITS, SSH_WINDOW_BYTES,
+  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_MAX_PACKET_BYTES, SSH_OPEN_TIMEOUT_MS, SSH_RSA_MAX_BITS,
+  SSH_STDERR_WAIT_MS, SSH_WINDOW_BYTES,
 };
 use crate::io_runtime;
 use crate::wire::BoundedWrite;
@@ -128,6 +130,10 @@ pub struct ConnectOptions {
   pub timeout: Duration,
   /// `None`: nothing bounds a dead link.
   pub keep_alive: Option<KeepAlive>,
+  /// How long the server may take to open a channel, and to close one.
+  pub(crate) open_timeout: Duration,
+  /// `SSH_STDERR_WAIT_MS`, which a test changes.
+  pub(crate) stderr_wait: Duration,
 }
 
 impl ConnectOptions {
@@ -154,6 +160,8 @@ impl ConnectOptions {
       host_key,
       timeout: Duration::from_millis(SSH_CONNECT_TIMEOUT_MS),
       keep_alive: Some(KeepAlive::default()),
+      open_timeout: Duration::from_millis(SSH_OPEN_TIMEOUT_MS),
+      stderr_wait: Duration::from_millis(SSH_STDERR_WAIT_MS),
     })
   }
 }
@@ -329,6 +337,7 @@ pub(crate) fn start(
       peer,
       pinned_types: options.algorithms.pinned_types().map(<[String]>::to_vec),
       facts: Mutex::default(),
+      channels: Channels::default(),
     }),
   };
   io_runtime::handle().spawn(async move {
@@ -358,10 +367,11 @@ enum Phase {
   Session,
 }
 
-struct Shared {
+pub(crate) struct Shared {
   peer: String,
   pinned_types: Option<Vec<String>>,
   facts: Mutex<Facts>,
+  channels: Channels,
 }
 
 impl Shared {
@@ -533,9 +543,13 @@ impl Login {
     Ok(Session {
       guard: Arc::new(SessionGuard {
         info,
-        switch: self.switch.clone(),
-        handle: Arc::new(handle),
-        shared: self.shared.clone(),
+        link: Link {
+          switch: self.switch.clone(),
+          handle: Arc::new(handle),
+          open_timeout: options.open_timeout,
+          stderr_wait: options.stderr_wait,
+          shared: self.shared.clone(),
+        },
       }),
     })
   }
@@ -849,6 +863,51 @@ impl client::Handler for Client {
     Ok(())
   }
 
+  async fn exit_status(&mut self, id: ChannelId, code: u32, _session: &mut client::Session) -> Result<(), Failure> {
+    self.shared.channels.exit_status(id, code);
+    Ok(())
+  }
+
+  async fn exit_signal(
+    &mut self,
+    id: ChannelId,
+    signal: Sig,
+    _core_dumped: bool,
+    _message: &str,
+    _language: &str,
+    _session: &mut client::Session,
+  ) -> Result<(), Failure> {
+    self.shared.channels.exit_signal(id, &signal);
+    Ok(())
+  }
+
+  async fn window_adjusted(
+    &mut self,
+    id: ChannelId,
+    _window: u32,
+    _session: &mut client::Session,
+  ) -> Result<(), Failure> {
+    self.shared.channels.window_adjusted(id);
+    Ok(())
+  }
+
+  async fn channel_close(&mut self, id: ChannelId, _session: &mut client::Session) -> Result<(), Failure> {
+    self.shared.channels.closed(id);
+    Ok(())
+  }
+
+  async fn channel_open_failure(
+    &mut self,
+    _id: ChannelId,
+    reason: ChannelOpenFailure,
+    text: &str,
+    _language: &str,
+    _session: &mut client::Session,
+  ) -> Result<(), Failure> {
+    self.shared.channels.refused(reason, text);
+    Ok(())
+  }
+
   async fn disconnected(&mut self, reason: DisconnectReason<Failure>) -> Result<(), Failure> {
     let phase = self.shared.phase();
     self.switch.trip(match reason {
@@ -986,6 +1045,28 @@ impl Session {
     &self.guard.info
   }
 
+  /// A command for the remote shell, which does not run yet.
+  pub fn command(&self, line: &str, options: CommandOptions) -> Result<Command, String> {
+    Command::new(self.guard.clone(), line, options)
+  }
+
+  /// Starts the user's shell, and resolves when it runs.
+  pub fn shell(&self, options: ShellOptions) -> impl Future<Output = Result<Child, SshError>> + Send + 'static {
+    channel::child(self.guard.clone(), Plan::new(Start::Shell, options))
+  }
+
+  /// Starts a program that the server knows by `name` ("sftp"), and resolves
+  /// when it runs.
+  pub fn subsystem(
+    &self,
+    name: &str,
+    limits: UnreadLimits,
+  ) -> Result<impl Future<Output = Result<Child, SshError>> + Send + 'static, String> {
+    channel::check_subsystem(name)?;
+    let options = ShellOptions::new(Vec::new(), None, limits)?;
+    Ok(channel::child(self.guard.clone(), Plan::new(Start::Subsystem(name.to_string()), options)))
+  }
+
   /// Ends the session: `closed()` resolves at once, and the socket closes
   /// after a goodbye that takes at most `SSH_CLOSE_GRACE_MS`.
   pub fn close(&self) {
@@ -995,8 +1076,8 @@ impl Session {
   /// Resolves when the session ended, with `None` after `close()`. It does
   /// not keep the session open.
   pub fn closed(&self) -> impl Future<Output = Option<SshError>> + Send + 'static {
-    let ended = self.guard.switch.ended();
-    let shared = self.guard.shared.clone();
+    let ended = self.guard.link.switch.ended();
+    let shared = self.guard.link.shared.clone();
     async move {
       match ended.await {
         End::Closed => None,
@@ -1007,7 +1088,18 @@ impl Session {
 
   #[cfg(test)]
   pub(crate) fn russh(&self) -> &Arc<client::Handle<Client>> {
-    &self.guard.handle
+    &self.guard.link.handle
+  }
+
+  #[cfg(test)]
+  pub(crate) fn credit(&self) -> &std::sync::atomic::AtomicUsize {
+    self.guard.link.switch.credit()
+  }
+
+  /// How many channels have a task.
+  #[cfg(test)]
+  pub(crate) fn channels(&self) -> usize {
+    self.guard.link.channels().count()
   }
 }
 
@@ -1015,17 +1107,64 @@ impl Session {
 /// drops its handles ends its sessions.
 pub(crate) struct SessionGuard {
   info: SessionInfo,
-  switch: Switch,
-  handle: Arc<client::Handle<Client>>,
+  link: Link,
+}
+
+/// What a channel needs of its session. It does not keep the session open.
+#[derive(Clone)]
+pub(crate) struct Link {
+  pub(crate) switch: Switch,
+  pub(crate) handle: Arc<client::Handle<Client>>,
+  pub(crate) open_timeout: Duration,
+  pub(crate) stderr_wait: Duration,
   shared: Arc<Shared>,
 }
 
+impl Link {
+  pub(crate) fn channels(&self) -> &Channels {
+    &self.shared.channels
+  }
+
+  pub(crate) fn phase(&self) -> String {
+    self.shared.phase()
+  }
+
+  /// What a caller gets when the session ended.
+  pub(crate) fn error(&self, end: End) -> SshError {
+    end.into_error(&self.phase())
+  }
+
+  pub(crate) fn refused(&self, text: &str) -> SshError {
+    SshError::new(SshErrorCode::Refused, format!("{}: {text}", self.phase()))
+  }
+
+  /// What an error of russh's means to a caller. One that says that the loop
+  /// is gone has its reason in the switch.
+  pub(crate) async fn explain(&self, error: russh::Error) -> SshError {
+    match error {
+      russh::Error::SendError | russh::Error::Disconnect => self.error(self.switch.ended().await),
+      error => self.shared.explain(error.into()),
+    }
+  }
+
+  pub(crate) async fn sent(&self, sent: Result<(), russh::Error>) -> Result<(), SshError> {
+    match sent {
+      Ok(()) => Ok(()),
+      Err(error) => Err(self.explain(error).await),
+    }
+  }
+}
+
 impl SessionGuard {
+  pub(crate) fn link(&self) -> &Link {
+    &self.link
+  }
+
   fn close(&self) {
-    if !self.switch.close() {
+    if !self.link.switch.close() {
       return;
     }
-    let (switch, handle) = (self.switch.clone(), self.handle.clone());
+    let (switch, handle) = (self.link.switch.clone(), self.link.handle.clone());
     io_runtime::handle().spawn(async move {
       let goodbye = async { handle.disconnect(Disconnect::ByApplication, "", "").await.is_ok() };
       switch.linger(Duration::from_millis(SSH_CLOSE_GRACE_MS), goodbye).await;

@@ -1,11 +1,12 @@
 //! An SSH server in this process, for tests: russh's own server on a thread
 //! and a runtime of its own, so a test thread that blocks does not stop it.
 //!
-//! It listens on loopback, takes the logins its options describe, and keeps
-//! a record of what it saw. Its public interface holds no russh type, as
+//! It listens on loopback, takes the logins its options describe, runs the
+//! programs of `test_program`, and keeps a record of what it saw. Its public interface holds no russh type, as
 //! `forge::ssh` itself.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -17,13 +18,14 @@ use std::time::Duration;
 
 use russh::keys::{decode_secret_key, Algorithm};
 use russh::server::{self, Msg, PublicKeyOffer, Response, VerifiedPublicKey};
-use russh::{kex, Channel, Disconnect, MethodKind, MethodSet};
+use russh::{kex, Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Pty, Sig};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
 
 use super::algorithms::{AlgorithmChoice, Algorithms};
 use super::keys::HostKey;
+use super::test_program::{Program, Told};
 use super::{SSH_MAX_PACKET_BYTES, SSH_WINDOW_BYTES};
 
 /// What the server is.
@@ -40,8 +42,19 @@ pub struct ServerOptions {
   /// The window of each channel.
   pub window: u32,
   pub banner: Option<String>,
+  /// The variables it takes, as OpenSSH's `AcceptEnv`.
+  pub env: Vec<String>,
+  /// Each subsystem with its script (`test_program`).
+  pub subsystems: Vec<(String, String)>,
+  /// The script of a shell.
+  pub shell: String,
+  /// The most channels a client may have open.
+  pub channels_max: usize,
   pub fault: Option<Fault>,
 }
+
+/// More channels than a test opens.
+const CHANNELS_MAX: usize = 1000;
 
 impl Default for ServerOptions {
   fn default() -> ServerOptions {
@@ -52,6 +65,10 @@ impl Default for ServerOptions {
       algorithms: AlgorithmChoice::default(),
       window: SSH_WINDOW_BYTES,
       banner: None,
+      env: Vec::new(),
+      subsystems: Vec::new(),
+      shell: "say a shell; cat; exit 0".into(),
+      channels_max: CHANNELS_MAX,
       fault: None,
     }
   }
@@ -99,6 +116,13 @@ pub enum Fault {
   HangUpAtLogin,
   /// It refuses a login and takes no other one.
   NoOtherLogin,
+  /// It does not answer when a channel opens, until `TestServer::confirm`.
+  SilentAtOpen,
+  /// It never answers a variable, or a command.
+  SilentAtEnv,
+  SilentAtCommand,
+  /// It closes a channel in place of starting a command.
+  ClosesAtCommand,
 }
 
 /// The kinds of channel a server can open at a client.
@@ -126,6 +150,11 @@ pub struct ServerRecord {
   pub logins: Vec<String>,
   /// Logins that passed.
   pub sessions: usize,
+  /// Channels that clients opened, and those that they closed first.
+  pub channels: usize,
+  pub closed: usize,
+  /// The line of each command that it ran.
+  pub commands: Vec<String>,
 }
 
 /// A running server. Its drop closes every connection.
@@ -145,7 +174,12 @@ struct Shared {
   banner: Option<String>,
   fault: Option<Fault>,
   record: watch::Sender<ServerRecord>,
+  env: Vec<String>,
+  subsystems: Vec<(String, String)>,
+  shell: String,
+  channels_max: usize,
   hushed: AtomicBool,
+  confirms: watch::Sender<bool>,
   sessions: Mutex<Vec<server::Handle>>,
 }
 
@@ -184,8 +218,13 @@ impl TestServer {
       every_rule: options.every_rule,
       banner: options.banner,
       fault: options.fault,
+      env: options.env,
+      subsystems: options.subsystems,
+      shell: options.shell,
+      channels_max: options.channels_max,
       record: watch::Sender::default(),
       hushed: AtomicBool::new(false),
+      confirms: watch::Sender::default(),
       sessions: Mutex::default(),
     });
 
@@ -240,6 +279,11 @@ impl TestServer {
     // Fails only without a sender, which `self` holds.
     let seen = record.wait_for(|record| wanted(record)).await.map(|record| record.clone());
     seen.unwrap_or_else(|_| self.record())
+  }
+
+  /// Confirms the channels that wait (`Fault::SilentAtOpen`).
+  pub fn confirm(&self) {
+    self.shared.confirms.send_replace(true);
   }
 
   /// Ends every session with `text` as the reason.
@@ -308,12 +352,15 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
       tokio::task::yield_now().await;
       continue;
     };
+    // An answer to a ping would hold back the window adjust behind it for a
+    // delayed ACK. A socket that refuses it is dead, which the login sees.
+    let _ = socket.set_nodelay(true);
     shared.record.send_modify(|record| {
       record.connections += 1;
       record.open += 1;
     });
     let stream = Watched { socket, shared: shared.clone(), said: false };
-    let client = Client { shared: shared.clone(), passed: 0, round: 0 };
+    let client = Client { shared: shared.clone(), passed: 0, round: 0, channels: HashMap::new() };
     let shared = shared.clone();
     tokio::spawn(async move {
       if let Ok(session) = server::run_stream(shared.config.clone(), stream, client).await {
@@ -366,13 +413,21 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
   }
 }
 
-/// One client's login.
+/// One client: its login and its channels.
 struct Client {
   shared: Arc<Shared>,
   /// Rules it met.
   passed: usize,
   /// Rounds of questions it answered.
   round: usize,
+  channels: HashMap<ChannelId, Slot>,
+}
+
+/// A channel, and what the client told it.
+struct Slot {
+  /// Taken by the program.
+  channel: Option<Channel<Msg>>,
+  told: watch::Sender<Told>,
 }
 
 impl Client {
@@ -388,7 +443,7 @@ impl Client {
       Some(Fault::SilentAtLogin) => self.shared.hushed.store(true, Ordering::SeqCst),
       Some(Fault::HangUpAtLogin) => return Err(russh::Error::Disconnect),
       Some(Fault::NoOtherLogin) => return Ok(refuse(MethodSet::empty())),
-      Some(Fault::SilentAfterVersion) | None => {}
+      _ => {}
     }
     let rules = &self.shared.rules;
     if !self.shared.every_rule {
@@ -404,6 +459,24 @@ impl Client {
     }
     let left = methods(rules, true, self.passed);
     Ok(server::Auth::Reject { proceed_with_methods: Some(left), partial_success: true })
+  }
+
+  fn tell(&self, id: ChannelId, tell: impl FnOnce(&mut Told)) {
+    if let Some(slot) = self.channels.get(&id) {
+      slot.told.send_modify(tell);
+    }
+  }
+
+  /// Runs `script` in a channel, and tells the client so.
+  fn start(&mut self, id: ChannelId, script: &str, session: &mut server::Session) -> Result<(), russh::Error> {
+    let Some(slot) = self.channels.get_mut(&id) else { return Ok(()) };
+    let Some(channel) = slot.channel.take() else { return session.channel_failure(id) };
+    session.channel_success(id)?;
+    let (read, write) = channel.split();
+    let program = Program { id, handle: session.handle(), read, write, told: slot.told.subscribe() };
+    let script = script.to_string();
+    tokio::spawn(async move { program.run(&script).await });
+    Ok(())
   }
 
   /// The questions of the interactive rule that is up.
@@ -493,15 +566,124 @@ impl server::Handler for Client {
     Ok(())
   }
 
-  /// A channel that takes everything and answers nothing.
   async fn channel_open_session(
     &mut self,
-    mut channel: Channel<Msg>,
+    channel: Channel<Msg>,
     reply: server::ChannelOpenHandle,
     _session: &mut server::Session,
   ) -> Result<(), russh::Error> {
-    reply.accept().await;
-    tokio::spawn(async move { while channel.wait().await.is_some() {} });
+    self.shared.record.send_modify(|record| record.channels += 1);
+    if self.channels.len() >= self.shared.channels_max {
+      reply.reject(ChannelOpenFailure::ResourceShortage).await;
+      return Ok(());
+    }
+    self.channels.insert(channel.id(), Slot { channel: Some(channel), told: watch::Sender::default() });
+    match self.shared.fault {
+      Some(Fault::SilentAtOpen) => {
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+          // Fails only without a sender, which `shared` holds.
+          let _ = shared.confirms.subscribe().wait_for(|confirms| *confirms).await;
+          reply.accept().await;
+        });
+      }
+      _ => reply.accept().await,
+    }
+    Ok(())
+  }
+
+  async fn env_request(
+    &mut self,
+    id: ChannelId,
+    name: &str,
+    value: &str,
+    session: &mut server::Session,
+  ) -> Result<(), russh::Error> {
+    if self.shared.fault == Some(Fault::SilentAtEnv) {
+      return Ok(());
+    }
+    if !self.shared.env.iter().any(|known| known == name) {
+      return session.channel_failure(id);
+    }
+    self.tell(id, |told| {
+      told.env.insert(name.into(), value.into());
+    });
+    session.channel_success(id)
+  }
+
+  async fn pty_request(
+    &mut self,
+    id: ChannelId,
+    term: &str,
+    cols: u32,
+    rows: u32,
+    _pix_width: u32,
+    _pix_height: u32,
+    _modes: &[(Pty, u32)],
+    session: &mut server::Session,
+  ) -> Result<(), russh::Error> {
+    self.tell(id, |told| {
+      told.term = term.into();
+      told.size = Some((cols, rows));
+    });
+    session.channel_success(id)
+  }
+
+  async fn window_change_request(
+    &mut self,
+    id: ChannelId,
+    cols: u32,
+    rows: u32,
+    _pix_width: u32,
+    _pix_height: u32,
+    _session: &mut server::Session,
+  ) -> Result<(), russh::Error> {
+    self.tell(id, |told| told.size = Some((cols, rows)));
+    Ok(())
+  }
+
+  async fn signal(&mut self, id: ChannelId, signal: Sig, _session: &mut server::Session) -> Result<(), russh::Error> {
+    self.tell(id, |told| told.signal = Some(signal));
+    Ok(())
+  }
+
+  async fn exec_request(
+    &mut self,
+    id: ChannelId,
+    line: &[u8],
+    session: &mut server::Session,
+  ) -> Result<(), russh::Error> {
+    let line = String::from_utf8_lossy(line).into_owned();
+    match self.shared.fault {
+      Some(Fault::SilentAtCommand) => return Ok(()),
+      Some(Fault::ClosesAtCommand) => return session.close(id),
+      _ => {}
+    }
+    self.shared.record.send_modify(|record| record.commands.push(line.clone()));
+    self.start(id, &line, session)
+  }
+
+  async fn shell_request(&mut self, id: ChannelId, session: &mut server::Session) -> Result<(), russh::Error> {
+    let script = self.shared.shell.clone();
+    self.start(id, &script, session)
+  }
+
+  async fn subsystem_request(
+    &mut self,
+    id: ChannelId,
+    name: &str,
+    session: &mut server::Session,
+  ) -> Result<(), russh::Error> {
+    let script = self.shared.subsystems.iter().find(|(known, _)| known == name).map(|(_, script)| script.clone());
+    match script {
+      Some(script) => self.start(id, &script, session),
+      None => session.channel_failure(id),
+    }
+  }
+
+  async fn channel_close(&mut self, id: ChannelId, _session: &mut server::Session) -> Result<(), russh::Error> {
+    self.channels.remove(&id);
+    self.shared.record.send_modify(|record| record.closed += 1);
     Ok(())
   }
 }

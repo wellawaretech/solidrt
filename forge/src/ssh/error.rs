@@ -125,6 +125,14 @@ impl SshError {
     SshError { auth_methods: methods, ..SshError::new(SshErrorCode::Auth, message) }
   }
 
+  /// What failed a stream of a channel.
+  pub(crate) fn from_stream(error: std::io::Error) -> SshError {
+    match error.downcast::<SshError>() {
+      Ok(error) => error,
+      Err(error) => SshError::new(SshErrorCode::Protocol, error.to_string()),
+    }
+  }
+
   /// What `error` of russh means during `phase` ("SSH handshake with
   /// 10.0.0.2:22"). `pinned_types`: only algorithms of these key types were
   /// offered. A server that names none of them is not the pinned one; one

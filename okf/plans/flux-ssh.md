@@ -231,7 +231,7 @@ declare module "flux:ssh" {
 | `pty` | Off: the bytes arrive unchanged. On: a terminal, with stderr inside stdout. `resize()` without it throws. `shell()` without it is a shell on plain streams. |
 | `stdin` | A write waits while the window is full, and while a held stdout keeps `SSH_ADJUST_BACKLOG` window adjusts unread. `close()` sends EOF and the streams stay readable. |
 | `kill()` | Closes the channel at once; the session stays open. SSH gives no promise that the remote process ends. |
-| `kill("SIGTERM")` | Sends the signal request, which a server may ignore. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. `status()` reports the same names. |
+| `kill("SIGTERM")` | Sends the signal request, which a server may ignore. Dropbear loses one that comes before the program runs: wait for its first output. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. `status()` reports the same names. |
 | `status()` | Settles when the server reports the exit. `{ code: null, signal: null, success: false }` after `kill()` and for a channel closed without a report. Dropbear reports the exit after it sent the last output, so there an unread stdout larger than the window holds it back. |
 | `output()` | Rejects with `timeout` after `timeoutMs`, and with an `Error` when stdout or stderr passes `maxOutputBytes` (Node's `maxBuffer`, which counts each one too). It closes `stdin` after the option's bytes; `spawn()` leaves it open. |
 | `timeoutMs` with `spawn()` | `kill()` at that time, as in `flux:subprocess`. |
@@ -363,6 +363,18 @@ thread of its own over loopback. One 4 MiB message, median;
   public key login, exit code 127, three commands at once, 16 MiB through
   `cat` unchanged. It offers `ssh-ed25519`, `mlkem768x25519-sha256`,
   `chacha20-poly1305`, AES-CTR and `hmac-sha2-256`, and no AES-GCM.
+
+The same 4 MiB through `forge::ssh` (commit 5), on the desktop, beside russh
+alone in one run, median of 51:
+
+| | Send | Receive | Round trip of 32 bytes | Connect and login |
+|---|---|---|---|---|
+| russh alone, on the caller's thread | 2.9 ms | 2.9 ms | 24 us | 1.1 ms |
+| `forge::ssh` | 2.9 ms | 2.9 ms | 34 us | 1.7 ms |
+
+The caller of `forge::ssh` is on another thread than the session, so a round
+trip has two changes of thread more. The memory of 1000 programs that were
+killed with a full window stays at one level (27 MiB).
 
 The plan's probes, same day, over loopback:
 
@@ -512,6 +524,7 @@ russh type in its public interface.
 | `forge/src/ssh/error.rs` | `SshError`, the mapping from russh |
 | `forge/src/ssh/quote.rs` | `quote_posix` |
 | `forge/src/ssh/test_server.rs` | The in-process server, `cfg(any(test, feature = "ssh-test-server"))` |
+| `forge/src/ssh/test_program.rs` | What it runs: the command line is the script |
 | `flux/src/forge_plugins/ssh.rs`, `ssh.js` | Marshalling; the `SshError` class |
 
 ### 1. The transport
@@ -633,11 +646,13 @@ views:
 
 | Field | Written by | Read by |
 |---|---|---|
-| `out`, `err`: `Mutex<Buf>` and a `Notify` for each direction; `Buf` is a queue of `Bytes`, `discard`, `eof`, `error`, `was_read` | The pump | The views |
+| `stdout`, `stderr`: `Mutex<Buffer>`, with the waker of the view, and a `Notify` for the pump; `Buffer` is a queue of `Bytes`, `discards`, `end`, `was_read` and the number of its view | The pump | The views |
 | `exit: watch<Option<Exit>>` | `Handler::exit_status`, `exit_signal`, `channel_close` | `status()` |
 | `adjusts: AtomicUsize` and a `Notify` | `Handler::window_adjusted` adds, the pump takes away | The stdin gate |
-| `size: watch<(u32, u32)>` | `resize()` | The pump, which sends the latest |
-| `closing: Closing` | `kill()`, a timeout, the last drop | All |
+| `size: watch<(u32, u32)>` | `resize()` | The controls, which send the latest |
+| `signals`: the names that were not sent yet, each once, and a `Notify` | `signal()` | The controls |
+| `closing: CancellationToken` | `kill()`, a timeout, the last drop | The pump |
+| `over: CancellationToken` | `Handler::channel_close`, the end of the pump | The writes: russh wakes a write that waits for window neither when the channel closes nor when the session ends |
 
 **The pump** waits for room in `out` (or `discard`), then takes one message.
 
@@ -645,9 +660,22 @@ views:
 |---|---|
 | `Data` | Into `out`. Without room before it the pump does not take it. |
 | `ExtendedData`, type 1 | Into `err` (below). Another type is dropped. |
-| `WindowAdjusted` | One adjust fewer. |
+| `WindowAdjusted` | One adjust fewer. russh drops an adjust that finds no slot, so an empty queue sets the count to 0. |
 | `Eof` | Both views end after what they hold. |
-| `Close`, `None` | As `Eof`; `exit` becomes null, null, false when it is empty. |
+| `Close` | As `Eof`; `exit` becomes null, null, false when it is empty. |
+| `None` | The session ended. |
+
+**The controls** (`resize`, signals, `timeoutMs`) run beside the pump, not in
+it: the pump would wait for russh's loop while the loop waits for a slot of
+the queue that only the pump empties.
+
+**Small messages** (under `JOIN_BELOW_BYTES`) join in the buffer. The bound
+counts bytes, and a message of one byte would take a hundred.
+
+**The end of the session.** The pump takes what is left in the queue without
+waiting for room: the server sends no more than its window, and russh's loop
+can wait for a slot. So output that came before the end is not lost, and the
+error comes after it.
 
 **A full stderr.** russh merges consecutive data into one message of up to a
 window, and the credit goes back at once. So a bound alone also hits an app
@@ -655,21 +683,24 @@ that does read stderr, only slower than the network. The rule:
 
 | The stderr view | With `maxUnreadStderr` reached |
 |---|---|
-| Never read | It errors after what it holds, later bytes are dropped, and stdout goes on. |
+| Never read | It errors after what it holds, later bytes are dropped, and stdout goes on. This also hits an app whose first read comes after more than `maxUnreadStderr` arrived. |
 | Read before | The pump keeps the message it took and waits for room, at most `SSH_STDERR_WAIT_MS` without a read. Then as above. |
 
-**The views** are `ByteStream`s over `Arc<ChannelState>`. flux gives them to
-`byte_stream_readable`; `cancel()` drops the stream there, and the drop sets
-`discard` and empties the buffer.
+**The views** are `ByteStream`s. flux gives them to `byte_stream_readable`;
+`cancel()` drops the stream there, and the drop sets `discards` and empties
+the buffer. A second view of a stream ends the first and goes on where that
+one was. The child, its views and its futures share one `Held`, whose drop
+closes the channel, and which keeps the session.
 
 **Opening** runs in a task: `channel_open_session`, then `env` and `pty` with
 `want_reply`, then `exec`, `shell` or `subsystem`. The replies of `env` and
 `pty` are awaited before the last request goes out, so a refused variable
 never runs the command. A `Failure` closes the channel and is `refused` with
-the name. The caller waits at most `SSH_OPEN_TIMEOUT_MS`, then sets
-`closing`; a confirmation that comes later is closed by the task. The server's
-text for a refusal is only in `Handler::channel_open_failure`; keep it by
-channel id.
+the name. The task keeps the time: past `SSH_OPEN_TIMEOUT_MS` the caller gets
+`timeout`, and the task waits on, to close a channel that is confirmed later.
+The server's text for a refusal is only in `Handler::channel_open_failure`,
+with a channel id that russh never gives to the opener. So the texts wait in
+the order of the refusals, and an opener takes the first one with its reason.
 
 **stdin.** A lock keeps the order: the `stdin` option first, then the writes,
 then `eof()`. A write goes in parts of `SSH_STDIN_CHUNK_BYTES`; before each
@@ -682,8 +713,9 @@ queue once more, and drops the read half. Without this russh keeps up to a
 window of bytes for the session's life.
 
 **`output()`** opens with no stderr bound of its own and reads both buffers
-at once into two `CappedBuf`s of `maxOutputBytes`. Over the cap it closes the
-channel and rejects.
+at once, on the I/O runtime, up to `maxOutputBytes` each. Over the cap it
+closes the channel and rejects. A stdin that the program does not take is no
+error of `output()`.
 
 | flux member | Hold (`PendingOps`) |
 |---|---|
@@ -879,8 +911,10 @@ with `NSLocalNetworkUsageDescription` and "the local network", its row in
 
 **The server.** `test_server.rs` runs russh's server on a thread and runtime
 of its own, so a blocked test thread does not stop it. Its options are the
-host keys, the login rules, the algorithm lists, the window and one script
-per command. It records logins, open sockets, channel closes and signals.
+host keys, the login rules, the algorithm lists, the window, the variables,
+the subsystems and the shell. A command line is its own script
+(`test_program.rs`): `out 1000; say done; exit 3`. It records logins, open
+sockets, received bytes, commands and channel closes.
 JavaScript reaches it as the module `flux:test/ssh-server`, registered only
 with `test` and `ssh`, typed in `flux/tests/ssh-server.d.ts` beside
 `pem.d.ts`, and not in the published types.
@@ -903,7 +937,7 @@ can stand between two sides whose keys belong to both.
 | A goodbye past unread bytes | `transport.rs`: over a socket, the peer still sends; a peer that never closes gets the grace | Close at once |
 | A login with a key | `session.rs`: the signature is made on another thread than the I/O thread | Sign in russh's loop |
 | Encrypted keys | `keys.rs`: each envelope, with no, a wrong and the right passphrase, and one over each cost bound | Give the key to russh directly |
-| No secret | `session.rs`: a logger that keeps all lines at trace, and every error text | Put the password into a message |
+| No secret | `session.rs`: a logger that keeps all lines at trace, and every error text, of logins and of commands with a secret in the line, a variable and stdin | Put the password, the line or a variable into a message |
 | Algorithms | `algorithms.rs`, `session.rs` | Leave out the strict entry |
 | A link without FIN | `transport.rs`: a relay that stops to forward, idle and in a 4 MiB write | No stall timer |
 | `signal` and `timeoutMs` in each phase | `session.rs` with the faults of the server; `ssh.test.ts` for `signal` | Drop russh's future in place of a trip |
@@ -932,6 +966,7 @@ the developer's own account. The plan ran its probe against both this way.
 | `SSH_AHEAD_BASE_BYTES` | 4 MiB | Framing and control messages beside the credit |
 | `SSH_STDERR_WAIT_MS` | 2000 | Longer than a busy frame, short for a stdout that waits |
 | `SSH_OPEN_TIMEOUT_MS` | 10000 | As the connect |
+| `SSH_TERM` | `xterm-256color` | The default `TERM` of a terminal |
 | `SSH_CONNECT_TIMEOUT_MS`, `SSH_KEEPALIVE_MS`, `SSH_KEEPALIVE_MISSED` | 10000, 15000, 3 | The defaults of the API; the last is OpenSSH's |
 | `SSH_CLOSE_GRACE_MS` | 250 | One round trip on a slow link: the goodbye, and the server's own close |
 | `SSH_UNREAD_MAX_BYTES` | 1 MiB | The default of both unread bounds |

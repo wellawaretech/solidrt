@@ -223,8 +223,6 @@ impl Switch {
   /// How far a waiting write reads ahead beside `SSH_AHEAD_BASE_BYTES`: a
   /// window for each open channel. A peer cannot have more under way than
   /// it was given, so a write always goes on in the end.
-  // A session without channels gives no credit.
-  #[cfg_attr(not(test), allow(dead_code))]
   pub(crate) fn credit(&self) -> &AtomicUsize {
     &self.0.credit
   }

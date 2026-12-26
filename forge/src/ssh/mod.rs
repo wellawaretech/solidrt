@@ -6,6 +6,8 @@
 //! the library under it can change.
 //!
 //! - `client`: connecting, logging in and closing, on the forge I/O runtime.
+//! - `channel`: commands, shells and subsystems. One slow reader stops
+//!   nothing else, and a channel ends with its last handle.
 //! - `transport`: the stream under russh. A session always ends, whatever
 //!   russh waits for, because forge takes the stream away.
 //! - `keys`: making a key, reading one in every format users have, and the
@@ -19,14 +21,18 @@
 //! - `hello`: what a server says in the clear, for the one failure russh does
 //!   not explain.
 //! - `quote`: words quoted for a POSIX shell.
-//! - `test_server`: an SSH server in this process, for tests only.
+//! - `test_server`, `test_program`: an SSH server in this process and what
+//!   it runs, for tests only.
 
 pub(crate) mod algorithms;
+pub(crate) mod channel;
 pub(crate) mod client;
 pub(crate) mod error;
 pub(crate) mod hello;
 pub(crate) mod keys;
 pub(crate) mod quote;
+#[cfg(any(test, feature = "ssh-test-server"))]
+pub mod test_program;
 #[cfg(any(test, feature = "ssh-test-server"))]
 pub mod test_server;
 pub(crate) mod transport;
@@ -34,6 +40,7 @@ pub(crate) mod transport;
 use crate::stream::BODY_READ_MAX_BYTES;
 
 pub use algorithms::{default_algorithms, supported_algorithms, AlgorithmChoice, AlgorithmLists, NegotiatedAlgorithms};
+pub use channel::{Child, Command, CommandOptions, CommandOutput, Exit, OutputError, Pty, ShellOptions, UnreadLimits};
 pub use client::{
   connect, Answer, Auth, AuthMethod, Challenge, ConnectOptions, Connecting, HostKeyCheck, KeepAlive, Prompt, Session,
   SessionInfo, Step,
@@ -94,6 +101,10 @@ pub const SSH_KEEPALIVE_MISSED: u32 = 3;
 /// How long a closing session may take to tell the server so and to see it
 /// close too: one round trip on a slow link.
 pub const SSH_CLOSE_GRACE_MS: u64 = 250;
+
+/// The `TERM` of a terminal without one of its own: what most terminals and
+/// servers know.
+pub const SSH_TERM: &str = "xterm-256color";
 
 /// The default bound of unread stdout, and of unread stderr.
 pub const SSH_UNREAD_MAX_BYTES: usize = 1024 * 1024;

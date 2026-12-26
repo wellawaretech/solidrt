@@ -23,10 +23,12 @@ use crate::ssh::client::{deadline, peer_name, start, Opened, SIGNED_ON};
 use crate::ssh::test_server::{Fault, LoginRule, Round, ServerChannel, ServerOptions, TestServer};
 use crate::ssh::transport::Duplex;
 use crate::ssh::{
-  connect, default_algorithms, generate_key, parse_private_key, AlgorithmChoice, Auth, AuthMethod, Challenge,
-  ConnectOptions, Connecting, HostKey, HostKeyCheck, HostKeyPin, KeepAlive, KeyProblem, KeyType, Prompt, Session,
-  SshError, SshErrorCode, Step, SSH_BANNER_MAX_BYTES, SSH_CLOSE_GRACE_MS,
+  connect, default_algorithms, generate_key, parse_private_key, AlgorithmChoice, Auth, AuthMethod, Challenge, Child,
+  Command, CommandOptions, ConnectOptions, Connecting, HostKey, HostKeyCheck, HostKeyPin, KeepAlive, KeyProblem,
+  KeyType, OutputError, Prompt, Session, ShellOptions, SshError, SshErrorCode, Step, UnreadLimits,
+  SSH_BANNER_MAX_BYTES, SSH_CLOSE_GRACE_MS,
 };
+use crate::stream::ByteStream;
 
 macro_rules! key {
   ($name:literal) => {
@@ -38,7 +40,7 @@ macro_rules! key {
 const ED25519: &str = "SHA256:FbunwvIL0uK7KHE5YwoQaYbjO1YLqDu581hymTIT0CY";
 const RSA: &str = "SHA256:gucH1Uu+4GYHfvx3IDDPBROlrloO6KJV9252zMa/MeI";
 
-const PASSWORD: &str = "the right password";
+pub(super) const PASSWORD: &str = "the right password";
 const WRONG: &str = "a wrong password";
 
 const KEEPALIVE: Duration = Duration::from_millis(100);
@@ -47,16 +49,16 @@ const KEEPALIVE: Duration = Duration::from_millis(100);
 /// answer keeps it to the end, one that does needs a small part of it.
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-fn server(options: ServerOptions) -> TestServer {
+pub(super) fn server(options: ServerOptions) -> TestServer {
   let host_keys = if options.host_keys.is_empty() { vec![key!("ed25519_pkcs8").into()] } else { options.host_keys };
   TestServer::start(ServerOptions { host_keys, ..options }).expect("a test server")
 }
 
-fn password_server() -> TestServer {
+pub(super) fn password_server() -> TestServer {
   server(ServerOptions { rules: vec![LoginRule::Password(PASSWORD.into())], ..Default::default() })
 }
 
-fn password(text: &str) -> Auth {
+pub(super) fn password(text: &str) -> Auth {
   Auth::Password(Zeroizing::new(text.into()))
 }
 
@@ -65,7 +67,7 @@ fn private_key(text: &str, passphrase: Option<&str>) -> Auth {
 }
 
 /// The pin of each key of `server`.
-fn pins(server: &TestServer) -> HostKeyCheck {
+pub(super) fn pins(server: &TestServer) -> HostKeyCheck {
   let pin = |key: &HostKey| HostKeyPin::new(&key.fingerprint, None).expect("a pin");
   HostKeyCheck::Pins(server.host_keys().iter().map(pin).collect())
 }
@@ -75,19 +77,20 @@ fn typed_pin(key: &HostKey) -> HostKeyCheck {
   HostKeyCheck::Pins(vec![HostKeyPin::new(&key.fingerprint, Some(&key.key_type)).expect("a pin")])
 }
 
-fn options(auth: Vec<Auth>, host_key: HostKeyCheck) -> ConnectOptions {
+pub(super) fn options(auth: Vec<Auth>, host_key: HostKeyCheck) -> ConnectOptions {
   let mut options = ConnectOptions::new("someone", auth, host_key, AlgorithmChoice::default()).expect("the options");
   // The tests that mean a timeout set their own.
   options.timeout = super::TEST_MAX;
+  options.open_timeout = super::TEST_MAX;
   options
 }
 
-fn connect_to(address: SocketAddr, options: ConnectOptions) -> Connecting {
+pub(super) fn connect_to(address: SocketAddr, options: ConnectOptions) -> Connecting {
   connect(&address.ip().to_string(), address.port(), options)
 }
 
 /// The end of a login that asks the app nothing.
-async fn result(mut connecting: Connecting) -> Result<Session, SshError> {
+pub(super) async fn result(mut connecting: Connecting) -> Result<Session, SshError> {
   match connecting.next().await {
     Step::Done(result) => result,
     Step::HostKey(..) => panic!("the login asks for the host key"),
@@ -99,12 +102,12 @@ async fn log_in(server: &TestServer, auth: Vec<Auth>) -> Result<Session, SshErro
   result(connect_to(server.address(), options(auth, pins(server)))).await
 }
 
-async fn session(server: &TestServer) -> Session {
+pub(super) async fn session(server: &TestServer) -> Session {
   passed(log_in(server, vec![password(PASSWORD)]).await)
 }
 
 #[track_caller]
-fn passed(result: Result<Session, SshError>) -> Session {
+pub(super) fn passed(result: Result<Session, SshError>) -> Session {
   result.unwrap_or_else(|error| panic!("the login passes: {error}"))
 }
 
@@ -881,7 +884,7 @@ fn a_session_that_closes_lingers_for_the_grace() {
 
 /// Stands between a client and a `TestServer`, and can stop to forward
 /// without a sign to either side: a link that drops without a FIN.
-struct Relay {
+pub(super) struct Relay {
   stuck: watch::Sender<bool>,
   /// Its result holds both ends open.
   forward: JoinHandle<(DuplexStream, TcpStream)>,
@@ -895,13 +898,13 @@ const STUCK_WRITE_BYTES: usize = 4 * 1024 * 1024;
 
 impl Relay {
   /// The link drops.
-  fn drop_link(&self) {
+  pub(super) fn drop_link(&self) {
     self.stuck.send_replace(true);
   }
 
   /// Waits until the client closed its side of the dropped link. It reads
   /// nothing: that would set a write that waits free.
-  async fn near_closes(self) {
+  pub(super) async fn near_closes(self) {
     self.near.await.expect_err("nothing is sent");
     drop(self.forward);
   }
@@ -918,7 +921,7 @@ fn held(stream: DuplexStream) -> (impl Duplex + 'static, oneshot::Receiver<()>) 
 }
 
 /// A session with `server` through a relay.
-async fn relayed(server: &TestServer, keep_alive: Option<KeepAlive>) -> (Session, Relay) {
+pub(super) async fn relayed(server: &TestServer, keep_alive: Option<KeepAlive>) -> (Session, Relay) {
   let mut socket = TcpStream::connect(server.address()).await.expect("a connection to the server");
   let (near, mut far) = tokio::io::duplex(LINK_BYTES);
   let stuck = watch::Sender::new(false);
@@ -947,7 +950,7 @@ fn write_server() -> TestServer {
 }
 
 /// What a machine under load may add to a time.
-const SLACK: Duration = Duration::from_secs(20);
+pub(super) const SLACK: Duration = Duration::from_secs(20);
 
 /// Drops the link of `session` during a write.
 async fn stuck_write(session: &Session, relay: Relay) -> Relay {
@@ -1014,6 +1017,9 @@ fn the_hosts_handles_can_move_between_threads() {
   moves::<Connecting>();
   moves::<Session>();
   moves::<Step>();
+  moves::<Command>();
+  moves::<Child>();
+  moves::<ByteStream>();
 }
 
 // ---- Secrets -----------------------------------------------------------------------------------
@@ -1056,7 +1062,8 @@ fn shapes(secret: &[u8]) -> Vec<String> {
   shapes
 }
 
-/// Every way a login can end, with every line of the log at the finest level
+/// Every way a login can end, and commands with a secret in the line, a
+/// variable and stdin, with every line of the log at the finest level
 /// and every error.
 #[test]
 fn no_error_and_no_log_line_holds_a_secret() {
@@ -1084,10 +1091,36 @@ fn no_error_and_no_log_line_holds_a_secret() {
           ..Default::default()
         }]),
       ],
+      env: vec!["TOKEN".into()],
       ..Default::default()
     });
     let mut errors = vec![failed(log_in(&server, vec![password(WRONG_SECRET)]).await, SshErrorCode::Auth)];
-    passed(log_in(&server, vec![password(SECRET)]).await);
+    let session = passed(log_in(&server, vec![password(SECRET)]).await);
+    let shell = ShellOptions::new(vec![("TOKEN".into(), SECRET.into())], None, UnreadLimits::default());
+    let shell = shell.expect("the options");
+    // A line that runs and one that the server ends; `env` prints the value.
+    for line in [format!("env TOKEN; cat; say {WRONG_SECRET}"), format!("die; say {WRONG_SECRET}")] {
+      let command = CommandOptions { shell: shell.clone(), stdin: Some(SECRET.into()), ..Default::default() };
+      let _ = session.command(&line, command).expect("a command").output().await;
+    }
+    let refuses = self::server(ServerOptions { rules: vec![LoginRule::Password(SECRET.into())], ..Default::default() });
+    let session = passed(log_in(&refuses, vec![password(SECRET)]).await);
+    for shell in [shell, ShellOptions::default()] {
+      let refused = CommandOptions { shell, max_output: 1, ..Default::default() };
+      match session.command(&format!("say {SECRET}"), refused).expect("a command").output().await {
+        Err(OutputError::Ssh(error)) => errors.push(error),
+        Err(error @ OutputError::TooLarge { .. }) => assert!(!error.to_string().contains(SECRET), "{error}"),
+        Ok(done) => panic!("{done:?}"),
+      }
+    }
+    let closes = self::server(ServerOptions {
+      rules: vec![LoginRule::Password(SECRET.into())],
+      fault: Some(Fault::ClosesAtCommand),
+      ..Default::default()
+    });
+    let session = passed(log_in(&closes, vec![password(SECRET)]).await);
+    let command = session.command(&format!("say {SECRET}"), CommandOptions::default()).expect("a command");
+    errors.push(command.spawn().await.err().expect("no program"));
     passed(log_in(&server, vec![private_key(&key.private_key, Some(SECRET))]).await);
     let encrypted = vec![private_key(key!("ed25519_enc"), Some(WRONG_SECRET))];
     errors.push(failed(log_in(&server, encrypted).await, SshErrorCode::Key));

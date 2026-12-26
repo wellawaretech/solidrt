@@ -2,6 +2,7 @@ use std::future::Future;
 use std::time::Duration;
 
 mod algorithms;
+mod channel;
 mod error;
 mod hello;
 mod keys;
