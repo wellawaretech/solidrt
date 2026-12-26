@@ -110,6 +110,13 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
+- **[flux:ssh - an SSH client in the runtime](plans/flux-ssh.md)** [2026-12-26]
+  An app can reach another machine over SSH only by starting the ssh program
+  through flux:subprocess, which iOS forbids and Android does not have; add a
+  flux:ssh client over a forge::ssh core (commands and shells in the shape of
+  flux:subprocess, streams in the shape of flux:net, an explicit host key, key
+  generation), the same on every target, on the russh crate, which the
+  maintainer accepted as an exception to the single-publisher rule.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
