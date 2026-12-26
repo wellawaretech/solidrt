@@ -127,6 +127,17 @@ fn a_connection_closes_with_its_last_handle() {
     drop(view);
     ends(far).await;
 
+    let (stream, mut far) = tokio::join!(connect(&session, port), accept());
+    let mut view = stream.readable();
+    far.write_all(b"before").await.expect("data");
+    assert_eq!(&next(&mut view).await.expect("data").expect("data")[..], b"before");
+    stream.abort("the app gave up".into());
+    let error = next(&mut view).await.expect("the reason").expect_err("the reason");
+    assert_eq!(error.to_string(), "the app gave up");
+    assert!(next(&mut view).await.is_none());
+    stream.write(b"more".to_vec()).await.expect_err("the bytes would be lost");
+    ends(far).await;
+
     // One that was taken closes with what took it.
     let (stream, far) = tokio::join!(connect(&session, port), accept());
     drop(stream.take("take").await.expect("a fresh stream"));
@@ -168,8 +179,11 @@ fn a_taken_connection_is_spent() {
     assert!(next(&mut view).await.is_none(), "the view ends");
     stream.write(b"x".to_vec()).await.expect_err("the writes fail");
     assert_eq!(stream.take("again").await.err().as_deref(), Some("again: write side is closed"));
-    // The end of the old view takes nothing from the new owner.
+    // Neither the end of the old view nor that of the stream takes anything
+    // from the new owner.
     drop(view);
+    stream.close();
+    stream.abort("late".into());
     far.write_all(b"two").await.expect("data");
     let mut two = [0; 3];
     io.read_exact(&mut two).await.expect("data");

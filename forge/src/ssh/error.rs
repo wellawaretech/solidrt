@@ -7,6 +7,7 @@ use russh::AlgorithmKind;
 use super::algorithms::key_type_of;
 use super::keys::HostKey;
 use super::SSH_MESSAGE_MAX_CHARS;
+use crate::value::Value;
 
 /// What a server puts in its key exchange list to say it knows an extension.
 const KEX_SERVER_MARKERS: [&str; 2] = ["ext-info-s", "kex-strict-s-v00@openssh.com"];
@@ -100,6 +101,27 @@ impl std::fmt::Display for SshError {
 }
 
 impl std::error::Error for SshError {}
+
+/// `{ code, message }`, and `authMethods`, `hostKey`, `serverAlgorithms` and
+/// `keyProblem` where the error has them.
+impl From<SshError> for Value {
+  fn from(error: SshError) -> Value {
+    let mut fields = vec![("code", Value::from(error.code.as_str())), ("message", Value::from(error.message))];
+    if let Some(methods) = error.auth_methods {
+      fields.push(("authMethods", Value::list(methods)));
+    }
+    if let Some(key) = error.host_key {
+      fields.push(("hostKey", Value::from(*key)));
+    }
+    if let Some(algorithms) = error.server_algorithms {
+      fields.push(("serverAlgorithms", Value::list(algorithms)));
+    }
+    if let Some(problem) = error.key_problem {
+      fields.push(("keyProblem", Value::from(problem.as_str())));
+    }
+    Value::map(fields)
+  }
+}
 
 impl SshError {
   pub(crate) fn new(code: SshErrorCode, message: impl Into<String>) -> SshError {

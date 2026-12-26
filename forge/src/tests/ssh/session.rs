@@ -14,7 +14,6 @@ use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::io::InspectReader;
-use zeroize::Zeroizing;
 
 use super::rekey_peer::RekeyPeer;
 use super::{bytes, run, run_paused};
@@ -59,11 +58,11 @@ pub(super) fn password_server() -> TestServer {
 }
 
 pub(super) fn password(text: &str) -> Auth {
-  Auth::Password(Zeroizing::new(text.into()))
+  Auth::password(text.into())
 }
 
 pub(super) fn private_key(text: &str, passphrase: Option<&str>) -> Auth {
-  Auth::Key { text: Zeroizing::new(text.into()), passphrase: passphrase.map(|text| Zeroizing::new(text.into())) }
+  Auth::key(text.into(), passphrase.map(str::to_string))
 }
 
 /// The pin of each key of `server`.
@@ -371,11 +370,12 @@ fn the_app_answers_a_keyboard_interactive_server() {
       asked,
       [
         Challenge {
+          entry: 0,
           name: "Token".into(),
           instructions: "Two questions".into(),
           prompts: vec![prompt("Name: ", true), prompt("Code: ", false)],
         },
-        Challenge { name: "".into(), instructions: "Your password expires soon".into(), prompts: vec![] },
+        Challenge { entry: 0, name: "".into(), instructions: "Your password expires soon".into(), prompts: vec![] },
       ]
     );
 
@@ -386,6 +386,26 @@ fn the_app_answers_a_keyboard_interactive_server() {
     let (_, result) = answer(&server, &["me"]).await;
     let error = failed(result, SshErrorCode::Auth);
     assert!(error.message.contains("2 answers, not 1"), "{error}");
+  });
+}
+
+/// The user would type an answer that nobody takes any more.
+#[test]
+fn a_question_ends_with_the_connection() {
+  run(async {
+    let server = interactive_server();
+    let auth = vec![password(WRONG), Auth::KeyboardInteractive];
+    let mut connecting = connect_to(server.address(), options(auth, pins(&server)));
+    let Step::Challenge(challenge, _answer) = connecting.next().await else { panic!("the questions come first") };
+    assert_eq!(challenge.entry, 1);
+    drop(server);
+    failed(result(connecting).await, SshErrorCode::Disconnected);
+
+    let server = password_server();
+    let mut connecting = connect_to(server.address(), options(vec![password(PASSWORD)], HostKeyCheck::Ask));
+    let Step::HostKey(_, _answer) = connecting.next().await else { panic!("the host key comes first") };
+    drop(server);
+    failed(result(connecting).await, SshErrorCode::Disconnected);
   });
 }
 

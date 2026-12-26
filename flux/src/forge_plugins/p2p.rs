@@ -45,6 +45,8 @@ use rquickjs::Function;
 mod endpoint;
 #[cfg(feature = "p2p")]
 pub use endpoint::P2pEndpoint;
+#[cfg(all(feature = "p2p", feature = "ssh"))]
+pub(crate) use endpoint::P2pStream;
 
 #[cfg(feature = "p2p-relay")]
 mod relay;

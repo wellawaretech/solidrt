@@ -11,7 +11,8 @@
 //!
 //! The transport also does what russh leaves out during a write: it reads
 //! ahead, so two sides that write at once do not wait for each other, and it
-//! ends a session whose write makes no progress.
+//! ends a session whose write makes no progress. While russh waits for the
+//! app, `peer_left` reads ahead, so a server that goes is seen then too.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -80,6 +81,36 @@ struct Line {
   parting: Option<Box<dyn Duplex>>,
   read: Option<Waker>,
   write: Option<Waker>,
+  /// What was read while russh did not.
+  ahead: VecDeque<u8>,
+  /// What came after `ahead`: the end of the stream, or an error.
+  after: Option<io::Result<()>>,
+}
+
+impl Line {
+  /// Takes what the peer sent, up to `most` bytes that russh did not read
+  /// yet. Returns whether there is something new for the reader.
+  fn read_ahead(&mut self, most: usize, cx: &mut Context<'_>) -> bool {
+    let Some(stream) = &mut self.stream else { return false };
+    let mut new = false;
+    while self.after.is_none() && self.ahead.len() < most {
+      let mut chunk = [0u8; AHEAD_CHUNK_BYTES];
+      let mut buf = ReadBuf::new(&mut chunk);
+      match Pin::new(&mut *stream).poll_read(cx, &mut buf) {
+        Poll::Pending => break,
+        Poll::Ready(Ok(())) if !buf.filled().is_empty() => self.ahead.extend(buf.filled()),
+        Poll::Ready(end) => self.after = Some(end),
+      }
+      new = true;
+    }
+    new
+  }
+
+  /// The reader that has to ask again after a `read_ahead` with `cx`: the
+  /// stream now wakes the task of `cx`, or there is something new.
+  fn passed_over(&mut self, new: bool, cx: &Context<'_>) -> Option<Waker> {
+    self.read.take().filter(|reader| new || !reader.will_wake(cx.waker()))
+  }
 }
 
 #[derive(Default)]
@@ -125,7 +156,7 @@ impl Switch {
       line.stream = Some(stream);
     }
     drop(line);
-    Transport { switch: self.clone(), ahead: VecDeque::new(), after: None, stall, armed: None }
+    Transport { switch: self.clone(), stall, armed: None }
   }
 
   /// Ends the session: records `end`, unless a reason is there already, and
@@ -163,7 +194,7 @@ impl Switch {
 
   /// `cut`, or with `parts` and after a `close` the begin of the lingering.
   fn take_away(&self, parts: bool) {
-    let (stream, wakers) = {
+    let (stream, _unread, wakers) = {
       let mut line = self.line();
       let line = &mut *line;
       let mut lingers = false;
@@ -176,7 +207,7 @@ impl Switch {
       if lingers && stream.is_some() {
         line.parting = stream.take();
       }
-      (stream, [line.read.take(), line.write.take()])
+      (stream, std::mem::take(&mut line.ahead), [line.read.take(), line.write.take()])
     };
     // Outside the lock: a stream's drop and a waker run code of others.
     drop(stream);
@@ -227,6 +258,33 @@ impl Switch {
     &self.0.credit
   }
 
+  /// The most that is read ahead.
+  fn ahead_max(&self) -> usize {
+    SSH_AHEAD_BASE_BYTES + self.0.credit.load(Ordering::Relaxed)
+  }
+
+  /// Resolves when the peer closed its side, or the stream is gone. For a
+  /// time in which russh reads nothing; what comes in stays for it. A peer
+  /// that sends more than `ahead_max` in that time is not watched further.
+  pub(crate) async fn peer_left(&self) {
+    std::future::poll_fn(|cx| {
+      let mut line = self.line();
+      let new = line.read_ahead(self.ahead_max(), cx);
+      let left = line.stream.is_none() || line.after.is_some();
+      let reader = line.passed_over(new, cx);
+      drop(line);
+      if let Some(reader) = reader {
+        reader.wake();
+      }
+      if left {
+        Poll::Ready(())
+      } else {
+        Poll::Pending
+      }
+    })
+    .await
+  }
+
   /// Resolves once the stream is gone.
   pub(crate) async fn gone(&self) {
     // Fails only without a sender, which `self` holds.
@@ -237,10 +295,6 @@ impl Switch {
 /// The stream as russh sees it.
 pub(crate) struct Transport {
   switch: Switch,
-  /// What was read while a write waited.
-  ahead: VecDeque<u8>,
-  /// What came after `ahead`: the end of the stream, or an error.
-  after: Option<io::Result<()>>,
   stall: Option<Duration>,
   /// Runs while a write waits.
   armed: Option<Pin<Box<Sleep>>>,
@@ -265,10 +319,10 @@ impl Transport {
       self.armed = None;
       return Poll::Ready(result);
     }
-    let new = self.read_ahead(stream, cx);
-    // The stream now wakes this task for a read, so a reader in another one
-    // has to ask again.
-    let reader = line.read.take().filter(|reader| new || !reader.will_wake(cx.waker()));
+    // A peer that writes before it reads would otherwise wait for this side
+    // as this side waits for it.
+    let new = line.read_ahead(switch.ahead_max(), cx);
+    let reader = line.passed_over(new, cx);
     line.write = Some(cx.waker().clone());
     drop(guard);
     if let Some(reader) = reader {
@@ -282,25 +336,6 @@ impl Transport {
     self.switch.trip(End::Stalled);
     Poll::Ready(Err(cut_error()))
   }
-
-  /// Takes what the peer sent, up to the credit. A peer that writes before
-  /// it reads would otherwise wait for this side as this side waits for it.
-  /// Returns whether there is something new for the reader.
-  fn read_ahead(&mut self, stream: &mut dyn Duplex, cx: &mut Context<'_>) -> bool {
-    let most = SSH_AHEAD_BASE_BYTES + self.switch.0.credit.load(Ordering::Relaxed);
-    let mut new = false;
-    while self.after.is_none() && self.ahead.len() < most {
-      let mut chunk = [0u8; AHEAD_CHUNK_BYTES];
-      let mut buf = ReadBuf::new(&mut chunk);
-      match Pin::new(&mut *stream).poll_read(cx, &mut buf) {
-        Poll::Pending => break,
-        Poll::Ready(Ok(())) if !buf.filled().is_empty() => self.ahead.extend(buf.filled()),
-        Poll::Ready(end) => self.after = Some(end),
-      }
-      new = true;
-    }
-    new
-  }
 }
 
 impl Drop for Transport {
@@ -312,23 +347,22 @@ impl Drop for Transport {
 }
 
 impl AsyncRead for Transport {
-  fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-    let this = &mut *self;
-    let mut line = this.switch.line();
+  fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    let mut line = self.switch.line();
     let line = &mut *line;
     let Some(stream) = line.stream.as_deref_mut() else { return Poll::Ready(Err(cut_error())) };
-    if !this.ahead.is_empty() {
-      let (front, _) = this.ahead.as_slices();
+    if !line.ahead.is_empty() {
+      let (front, _) = line.ahead.as_slices();
       let taken = front.len().min(buf.remaining());
       buf.put_slice(&front[..taken]);
-      this.ahead.drain(..taken);
-      if this.ahead.is_empty() {
+      line.ahead.drain(..taken);
+      if line.ahead.is_empty() {
         // Gives back what a large read-ahead held.
-        this.ahead = VecDeque::new();
+        line.ahead = VecDeque::new();
       }
       return Poll::Ready(Ok(()));
     }
-    match &mut this.after {
+    match &mut line.after {
       Some(Ok(())) => return Poll::Ready(Ok(())),
       // The error once, the end of the stream from then on.
       Some(error) => return Poll::Ready(std::mem::replace(error, Ok(()))),

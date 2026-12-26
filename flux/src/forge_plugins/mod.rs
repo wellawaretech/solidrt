@@ -16,6 +16,8 @@ pub mod process;
 #[cfg(feature = "http")]
 pub mod serve;
 pub mod sqlite;
+#[cfg(feature = "ssh")]
+pub mod ssh;
 pub mod subprocess;
 pub mod svg;
 #[cfg(feature = "wasm")]

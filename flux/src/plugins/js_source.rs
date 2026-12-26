@@ -45,7 +45,7 @@
 use std::marker::PhantomData;
 
 use rquickjs::class::JsClass;
-use rquickjs::function::IntoArgs;
+use rquickjs::function::{Constructor, IntoArgs};
 use rquickjs::object::Property;
 use rquickjs::{Class, Ctx, Exception, FromJs, Function, IntoJs, JsLifetime, Module, Object, Persistent, Value};
 
@@ -153,14 +153,20 @@ pub(crate) fn install_operation<'js>(ctx: &Ctx<'js>, name: &str, value: impl Int
 /// it enumerable, its members named and its operations enumerable as Web
 /// IDL has them (`name_members`). After webidl.js is built.
 pub(crate) fn define_class<'js, C: JsClass<'js>>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
-  let Some(constructor) = Class::<C>::create_constructor(ctx)? else {
+  let (constructor, _) = class::<C>(ctx)?;
+  install_interface(ctx, C::NAME, constructor)
+}
+
+/// The constructor and the prototype of the native class `C`, their members
+/// named and their operations enumerable: what `define_class` puts on the
+/// global, for a module that exports the class.
+pub(crate) fn class<'js, C: JsClass<'js>>(ctx: &Ctx<'js>) -> rquickjs::Result<(Constructor<'js>, Object<'js>)> {
+  let (Some(constructor), Some(prototype)) = (Class::<C>::create_constructor(ctx)?, Class::<C>::prototype(ctx)?) else {
     return Err(Exception::throw_type(ctx, &format!("js_source: the class {} has no constructor", C::NAME)));
   };
-  if let Some(prototype) = Class::<C>::prototype(ctx)? {
-    name_members(ctx, &prototype)?;
-  }
+  name_members(ctx, &prototype)?;
   name_members(ctx, &constructor)?;
-  install_interface(ctx, C::NAME, constructor)
+  Ok((constructor, prototype))
 }
 
 /// Name the members of `target`, a native class's prototype or the class,

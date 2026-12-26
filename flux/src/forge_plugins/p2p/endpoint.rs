@@ -259,6 +259,12 @@ pub struct P2pStream {
 }
 
 impl P2pStream {
+  /// The stream under it, for a protocol that takes it (flux:ssh).
+  #[cfg(feature = "ssh")]
+  pub(crate) fn core(&self) -> Rc<Stream> {
+    self.inner.clone()
+  }
+
   /// Build the JS stream object over the forge `Stream`: the class instance
   /// with its `readable` (the recv half, a read waiting on the peer held as
   /// standing) and `writable` (the send half; a write is work in flight) as

@@ -9,6 +9,7 @@
 /// <reference path="./modules/image.d.ts" />
 /// <reference path="./modules/p2p.d.ts" />
 /// <reference path="./modules/net.d.ts" />
+/// <reference path="./modules/ssh.d.ts" />
 /// <reference path="./modules/mdns.d.ts" />
 /// <reference path="./modules/wasm.d.ts" />
 /// <reference path="./modules/isolate.d.ts" />

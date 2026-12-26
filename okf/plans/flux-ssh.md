@@ -218,6 +218,10 @@ declare module "flux:ssh" {
 | A dropped `Session` | Closes, as a dropped `Conn` does. A `RemoteChild` or an `SshStream` of it keeps it open. |
 | `banner` | The server's text before the login (RFC 4252, 5.4), cut at `SSH_BANNER_MAX_BYTES`. |
 | Reconnect | Never automatic. The app decides on `closed`. |
+| The app's own functions | One that throws or rejects gives `connect` its own error. An answer of another type rejects with a `TypeError`. A server that goes while the function runs ends the login with `disconnected`: forge reads ahead then, since russh does not. What the function does after that goes nowhere. |
+| A wrong option | A `TypeError`, thrown by the call and not by its promise. It names the option and never shows the value. A bound or a time is a positive integer or `Infinity`. |
+| `remoteAddress` | The IP alone, as in `Conn`. |
+| `Session`, `SshStream`, `SshError` | Classes for `instanceof`. Their constructors throw, as that of `Conn`. |
 | Prompts, files, environment | The runtime asks the user nothing. It reads no `~/.ssh`, no agent and no environment variable. |
 | Secrets | No error and no log line holds a password, a passphrase or key text. forge wipes its own copies after use. russh makes a copy of a password and does not wipe it. |
 | Socket | `TCP_NODELAY` is on. |
@@ -359,6 +363,13 @@ thread of its own over loopback. One 4 MiB message, median;
   2.2 MB with the always-on algorithms and AES, 3.4 MB with ECDH, ML-KEM,
   ECDSA, RSA and encrypted keys. Upper bounds: the program holds a server
   too, and `kex-dh` and `hash-sha1` were not in it.
+- As built, the production runtime on Linux x86-64 grows from 80.5 to
+  85.2 MB, stripped (1.8 MB more with gzip). About 1 MB of it is
+  `forge::ssh` and the plugin, not the library.
+- As built, from JavaScript against `forge::ssh` alone, over the loopback
+  (x86-64, release): 4 MiB out 4.6 ms against 2.9 ms, 4 MiB in 5.1 ms
+  against 2.9 ms, a 32-byte round trip 45 us against 33 us, a login 0.5 ms
+  in both.
 - Against OpenSSH: public key login, exit status with 100 kB unread, a
   refused `env`, a signal.
 - Against Dropbear 2025.89 over WiFi: a wrong pin refused before the login,
@@ -545,7 +556,7 @@ russh type in its public interface.
 trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}   // blanket impl
 struct Transport { switch: Switch, ahead: VecDeque<u8>, credit: Arc<AtomicUsize>, stall: Option<Duration>, armed: Option<Pin<Box<Sleep>>> }
 #[derive(Clone)]
-struct Switch(Arc<SwitchInner>);        // Mutex<{ stream, parting: Option<Box<dyn Duplex>>, read, write: Option<Waker> }>, watch::Sender<{ end: Option<End>, lingers, cut: bool }>
+struct Switch(Arc<SwitchInner>);        // Mutex<{ stream, parting: Option<Box<dyn Duplex>>, read, write: Option<Waker>, ahead, after }>, watch::Sender<{ end: Option<End>, lingers, cut: bool }>
 enum End { Closed, Timeout, Stalled, KeepAlive, Failed(SshError), Gone }
 ```
 
@@ -555,6 +566,7 @@ enum End { Closed, Timeout, Stalled, KeepAlive, Failed(SshError), Gone }
 | `Switch::close()` | Records `Closed` and leaves the stream for the goodbye. Only after this does the stream linger. |
 | `Switch::linger(grace, goodbye)` | Sends the goodbye, waits until russh lets go of the stream, ends the write side, and reads and drops what comes until the peer ends its side. After `grace` the stream closes in any case. |
 | `Switch::ended()` | A future that resolves with the recorded `End`. Every wait in `forge::ssh` selects on it: russh does not wake a write that waits for window, and a held caller does not see the end by itself. |
+| `Switch::peer_left()` | A future that resolves when the peer ended its side or the stream is gone. It reads ahead meanwhile. The login selects on it while the app answers: russh waits for the answer in its loop, or in its handler, and reads nothing. |
 | `poll_read` | Gives `ahead` first, then the stream. |
 | `poll_write`, `poll_flush` | A ready result clears `armed`. A pending one reads ahead into `ahead` and polls the stall timer. |
 | Read-ahead | Up to `SSH_AHEAD_BASE_BYTES` + `credit`; `credit` is `SSH_WINDOW_BYTES` for each open channel. A peer cannot have more data under way than its credit, so two sides that write at once always go on. An end of stream or an error while reading ahead is kept and given by the next `poll_read` after `ahead`. |
@@ -905,9 +917,9 @@ of the handler refuses explicitly.
 |---|---|
 | `forge/Cargo.toml` | `ssh = ["dep:russh", "pkcs8/encryption"]`, `ssh-test-server = []` (acts only with `ssh`); `russh = { version = "=0.67.1", default-features = false, features = [..], optional = true }` with the features of "The library"; `socket2` is pinned already |
 | `forge/src/wire.rs:116` | `into_inner` also under `ssh` |
-| `flux/Cargo.toml` | `ssh = ["forge/ssh"]`; `test` adds `forge/ssh-test-server` |
+| `flux/Cargo.toml` | `ssh = ["forge/ssh"]`; `ssh-test-server = ["ssh", "test", "forge/ssh-test-server"]`, apart from `test`, because the dev client has `flux/test` and needs no SSH server |
 | `flux/src/plugins/mod.rs` | `flux:ssh` in the resolver and loader (76), `"ssh"` in `BASE_CAPABILITIES` (291) |
-| `flux/Makefile:40`, `:46` | `ssh` in both lists |
+| `flux/Makefile:40`, `:46` | `ssh` in both lists, `ssh-test-server` in the list of the `flux` binary |
 | `lattice/Cargo.toml` | `ssh = ["flux/ssh"]`, in `default` and `go` |
 | `ore/Cargo.toml:162` | `Win32_Security_Authorization` |
 | `.github/workflows/ci.yml` | `flux/ssh` at 69 and 102; `ssh` at 165, 167, 479, 485 (done, with commit 4), 222, 493; `russh` and `ssh-key` in the tree check at 82 |
@@ -946,9 +958,9 @@ with `NSLocalNetworkUsageDescription` and "the local network", its row in
 |---|---|---|
 | Transport, session, channels, keys | `forge/src/tests/ssh/{transport,session,channel,keys,algorithms}.rs` | `cargo test -p forge --features ssh ssh`, every desktop OS |
 | Real servers | `forge/src/tests/ssh/real.rs`, `#[ignore]` | A Linux step of `test-forge`, `-- --ignored ssh::real` |
-| JavaScript | `flux/tests/ssh.test.ts` | `bun run sol test --only flux` |
+| JavaScript | `flux/tests/ssh.test.ts` | `bun run sol test flux/tests/ssh.test.ts` |
 | `private` | `ore/src/tests/file_private.rs`, `forge/src/tests/fs.rs`, `flux/tests/write.test.ts` | Their usual steps; ore's file also in the Windows step that runs `timezone` |
-| The capability | `flux/tests/capabilities.rs` | "Test flux without intl" |
+| The capability | `flux/tests/capabilities.rs` | "Test flux without capabilities" |
 
 **The server.** `test_server.rs` runs russh's server on a thread and runtime
 of its own, so a blocked test thread does not stop it. Its options are the
@@ -956,9 +968,9 @@ host keys, the login rules, the algorithm lists, the window, the variables,
 the subsystems and the shell. A command line is its own script
 (`test_program.rs`): `out 1000; say done; exit 3`. It records logins, open
 sockets, received bytes, commands and channel closes.
-JavaScript reaches it as the module `flux:test/ssh-server`, registered only
-with `test` and `ssh`, typed in `flux/tests/ssh-server.d.ts` beside
-`pem.d.ts`, and not in the published types.
+JavaScript reaches it as the module `flux:test/ssh-server` (`startServer`),
+behind the feature `ssh-test-server` of the `flux` binary, typed in `flux/tests/ssh-server.d.ts`
+beside `pem.d.ts`, and not in the published types.
 
 **What russh's server cannot do.** The server that goes silent in a chosen
 phase, or hangs up, is an option of `test_server.rs` (`Fault`). The server
@@ -972,7 +984,7 @@ can stand between two sides whose keys belong to both.
 | stderr not read | `channel.rs`: two floods of stderr with stdout between; a case that reads slowly and one that starts late, which lose nothing; a dropped view | Drop the overflow; drop the wait; wait again for an ended stream |
 | Two reports of an end | `channel.rs`: a flood with long texts on a held channel, with the bytes the server sent; two reports as the channel opens; `Channels` alone | No count; count only channels with a state |
 | stdout not read | `channel.rs`: `status()`, a second command, a ping | Take `exit` from the pump |
-| `cancel()` | `ssh.test.ts` | Do not set `discard` |
+| `cancel()` | `ssh.test.ts` | Do not set `discards` |
 | A full window, the echo server, the 64 KiB window | `channel.rs` | No read-ahead; 100 slots; no gate |
 | `maxOutputBytes`, `kill` | `channel.rs`, and the closed channel in the server's record | Do not close |
 | Pins, rekey, logins, prompts | `session.rs` | Accept every key; skip step 5 of the login |
@@ -984,7 +996,8 @@ can stand between two sides whose keys belong to both.
 | A link without FIN | `transport.rs`: a relay that stops to forward, idle and in a 4 MiB write | No stall timer |
 | `signal` and `timeoutMs` in each phase | `session.rs` with the faults of the server; `ssh.test.ts` for `signal` | Drop russh's future in place of a trip |
 | A flood, a silent server, a server that opens a channel | `session.rs`, `channel.rs` | Trip through russh's loop; no open timeout; accept |
-| Reload | `ssh.test.ts`: an isolate with a session ends | Keep a `SessionGuard` in the watch |
+| Reload | `ssh.test.ts`: an isolate ends with a session, with a login, and while a function of the app is asked; a session, a program and a stream that are collected | Keep a `SessionGuard` in the watch |
+| The app's own functions | `ssh.test.ts`: they throw, reject, answer with a wrong type, answer never and answer late. `session.rs`, `transport.rs`: the server goes meanwhile | Leave out `peer_left`; settle the login with the wrong error |
 | `connectOver`, a jump | `over.rs`: a `Conn` of a current-thread runtime that nobody runs, plain and TLS; a p2p stream; a session through a session, and the end of each one | Leave out `rehome`; keep the channel after the drop; writes that do not see the end |
 | `private` | The mode, or on Windows one entry with the user's SID and the protected flag | `std::fs::write`; copy the permissions |
 
@@ -1072,6 +1085,8 @@ overturn, with the surface review. The item did not say these.
 | An app function that throws rejects `connect` with the app's own error | An `SshError` would hide it |
 | A full stderr that is not read holds stdout for up to 2 s, once, also when nobody ever read it. `stderr.cancel()` turns it off | Without it a program with much stderr fails for an app that reads it slowly or starts late |
 | A program that reports its end twice ends the session with `protocol` | A server could fill the memory with the texts of the reports |
+| A connection that is lost while the user is asked ends `connect` at once | The user would answer for a server that is gone; OpenSSH's own server hangs up after two minutes |
+| `close()` and `abort()` on an `SshStream` that `connectOver` took do nothing | As on a `Conn` that was taken: the connection has another owner |
 | `authMethods` is `[]` when the server ends the login | It names none |
 | `output()` past `maxOutputBytes` is an `Error`, not an `SshError` | It is the app's own bound; no code fits |
 | `kill()` after a timeout of `spawn()` | As `flux:subprocess` |

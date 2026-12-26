@@ -40,6 +40,7 @@ use crate::io_runtime;
 use crate::net;
 #[cfg(feature = "p2p")]
 use crate::p2p;
+use crate::value::Value;
 use crate::wire::BoundedWrite;
 
 /// Channels the server may open: none. russh then refuses each one before it
@@ -68,6 +69,17 @@ pub enum AuthMethod {
   Password,
   PublicKey,
   KeyboardInteractive,
+}
+
+impl Auth {
+  pub fn password(password: String) -> Auth {
+    Auth::Password(Zeroizing::new(password))
+  }
+
+  /// `text` is a private key, in a format `parse_private_key` reads.
+  pub fn key(text: String, passphrase: Option<String>) -> Auth {
+    Auth::Key { text: Zeroizing::new(text), passphrase: passphrase.map(Zeroizing::new) }
+  }
 }
 
 impl AuthMethod {
@@ -176,6 +188,8 @@ impl ConnectOptions {
 /// What a keyboard-interactive server asks (RFC 4256).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Challenge {
+  /// The entry of `ConnectOptions::auth` that this belongs to.
+  pub entry: usize,
   pub name: String,
   pub instructions: String,
   /// Empty for a text the user should only see: its answer is not used.
@@ -187,6 +201,21 @@ pub struct Prompt {
   pub text: String,
   /// Whether the user may see what they type.
   pub echo: bool,
+}
+
+/// `{ name, instructions, prompts: [{ text, echo }] }`.
+impl From<Challenge> for Value {
+  fn from(challenge: Challenge) -> Value {
+    let prompts = challenge
+      .prompts
+      .into_iter()
+      .map(|prompt| Value::map([("text", Value::from(prompt.text)), ("echo", Value::from(prompt.echo))]));
+    Value::map([
+      ("name", Value::from(challenge.name)),
+      ("instructions", Value::from(challenge.instructions)),
+      ("prompts", Value::list(prompts)),
+    ])
+  }
 }
 
 impl Challenge {
@@ -257,11 +286,13 @@ struct Asks {
   steps: mpsc::UnboundedSender<Step>,
   /// Whether a step waits for its answer.
   asking: watch::Sender<bool>,
+  switch: Switch,
 }
 
 impl Asks {
-  /// The app's answer to `step`, `None` when it gave none.
-  async fn ask<T>(&self, step: impl FnOnce(Answer<T>) -> Step) -> Option<T> {
+  /// The app's answer to `step`, `None` when it gave none. Fails when the
+  /// login ends first: a user must not think about a server that is gone.
+  async fn ask<T>(&self, step: impl FnOnce(Answer<T>) -> Step) -> Result<Option<T>, End> {
     struct Asking<'a>(&'a watch::Sender<bool>);
     impl Drop for Asking<'_> {
       fn drop(&mut self) {
@@ -271,8 +302,16 @@ impl Asks {
     let (answer, given) = oneshot::channel();
     self.asking.send_replace(true);
     let _asking = Asking(&self.asking);
-    self.steps.send(step(Answer(answer))).ok()?;
-    given.await.ok()
+    if self.steps.send(step(Answer(answer))).is_err() {
+      return Ok(None);
+    }
+    tokio::select! {
+      biased;
+      end = self.switch.ended() => Err(end),
+      given = given => Ok(given.ok()),
+      // russh does not read while it waits for the app.
+      () = self.switch.peer_left() => Err(End::Gone),
+    }
   }
 }
 
@@ -393,7 +432,7 @@ pub(crate) fn start(
   let switch = Switch::new();
   let login = Login {
     switch: switch.clone(),
-    asks: Asks { steps: sender.clone(), asking: watch::Sender::new(false) },
+    asks: Asks { steps: sender.clone(), asking: watch::Sender::new(false), switch: switch.clone() },
     shared: Arc::new(Shared {
       peer,
       pinned_types: options.algorithms.pinned_types().map(<[String]>::to_vec),
@@ -626,7 +665,7 @@ impl Login {
     takes_ssh_rsa: bool,
   ) -> Result<AuthMethod, SshError> {
     let mut left: Option<Vec<String>> = None;
-    for proof in proofs {
+    for (entry, proof) in proofs.into_iter().enumerate() {
       let (method, verdict) = match proof {
         Proof::None => (AuthMethod::None, handle.authenticate_none(username).await.map(Verdict::from)),
         Proof::Password(password) => {
@@ -645,7 +684,7 @@ impl Login {
           (AuthMethod::PublicKey, verdict)
         }
         Proof::KeyboardInteractive => {
-          (AuthMethod::KeyboardInteractive, self.prove_interactively(handle, username).await?)
+          (AuthMethod::KeyboardInteractive, self.prove_interactively(handle, username, entry).await?)
         }
       };
       match verdict {
@@ -681,6 +720,7 @@ impl Login {
     &self,
     handle: &mut client::Handle<Client>,
     username: &str,
+    entry: usize,
   ) -> Result<Result<Verdict, russh::Error>, SshError> {
     let mut response = handle.authenticate_keyboard_interactive_start(username, None).await;
     loop {
@@ -691,6 +731,7 @@ impl Login {
           return Ok(Ok(Verdict::Refused { methods: remaining_methods, partial: partial_success }));
         }
         Ok(KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts }) => Challenge {
+          entry,
           name,
           instructions,
           prompts: prompts.into_iter().map(|prompt| Prompt { text: prompt.prompt, echo: prompt.echo }).collect(),
@@ -702,7 +743,8 @@ impl Login {
       let says_something =
         !(challenge.prompts.is_empty() && challenge.name.is_empty() && challenge.instructions.is_empty());
       if says_something {
-        let given = self.asks.ask(|answer| Step::Challenge(challenge.clone(), answer)).await;
+        let asked = self.asks.ask(|answer| Step::Challenge(challenge.clone(), answer)).await;
+        let given = asked.map_err(|end| end.into_error(&self.shared.phase()))?;
         answers = given.ok_or_else(|| refused("no answer was given"))?;
         challenge.check(&answers).map_err(|error| refused(&error))?;
         if challenge.prompts.is_empty() {
@@ -881,11 +923,10 @@ impl client::Handler for Client {
     let key = self.presented(key).map_err(Failure::Ssh)?;
     let accepted = match &self.host_key {
       HostKeyCheck::Pins(pins) => pins.iter().any(|pin| pin.matches(&key)),
-      HostKeyCheck::Ask => tokio::select! {
-        biased;
-        end = self.switch.ended() => return Err(Failure::Ssh(end.into_error(&self.shared.phase()))),
-        answer = self.asks.ask(|answer| Step::HostKey(key.clone(), answer)) => answer.unwrap_or(false),
-      },
+      HostKeyCheck::Ask => {
+        let asked = self.asks.ask(|answer| Step::HostKey(key.clone(), answer)).await;
+        asked.map_err(|end| Failure::Ssh(end.into_error(&self.shared.phase())))?.unwrap_or(false)
+      }
     };
     if !accepted {
       let text =

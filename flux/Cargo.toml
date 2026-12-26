@@ -67,12 +67,19 @@ wasm-native = ["wasm", "forge/wasm-native"]
 # turn it on. Without it `typeof Intl` is "undefined". The toLocale*
 # methods are the engine's own either way. See okf/done/intl-en-us.md.
 intl = ["forge/intl"]
+# flux:ssh and the `ssh` capability (behind forge/ssh: russh over AWS-LC).
+# Not a cargo default; lattice's default set and its player turn it on.
+ssh = ["forge/ssh"]
 # flux:test (test, expect), the test host (flux::test) and the `test`
 # capability: what `sol test` runs a test file with. The host evaluates a
 # test file from its source, hence `compile`.
 # Not a cargo default: the Makefile turns it on for the `flux` binary only,
 # so no shipping runtime (fluxrt, the production solidrt) carries it.
 test = ["compile", "dep:serde_json"]
+# flux:test/ssh-server, an SSH server for the tests of flux:ssh. Not a cargo
+# default: the Makefile turns it on for the `flux` binary only. Apart from
+# `test`, because the dev client has that one and needs no SSH server.
+ssh-test-server = ["ssh", "test", "forge/ssh-test-server"]
 
 [dependencies]
 forge = { workspace = true }

@@ -25,9 +25,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 
 use super::algorithms::{AlgorithmChoice, Algorithms};
-use super::keys::HostKey;
+use super::keys::{generate_key, HostKey, KeyType};
 use super::test_program::{pattern, Program, Told, STDERR};
 use super::{SSH_MAX_PACKET_BYTES, SSH_WINDOW_BYTES};
+use crate::value::Value;
 
 /// What the server is.
 pub struct ServerOptions {
@@ -131,6 +132,23 @@ pub enum Fault {
   EndsTwiceAtOpen,
 }
 
+impl Fault {
+  pub fn parse(name: &str) -> Option<Fault> {
+    Some(match name {
+      "silent-after-version" => Fault::SilentAfterVersion,
+      "silent-at-login" => Fault::SilentAtLogin,
+      "hang-up-at-login" => Fault::HangUpAtLogin,
+      "no-other-login" => Fault::NoOtherLogin,
+      "silent-at-open" => Fault::SilentAtOpen,
+      "silent-at-env" => Fault::SilentAtEnv,
+      "silent-at-command" => Fault::SilentAtCommand,
+      "closes-at-command" => Fault::ClosesAtCommand,
+      "ends-twice-at-open" => Fault::EndsTwiceAtOpen,
+      _ => return None,
+    })
+  }
+}
+
 /// The kinds of channel a server can open at a client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerChannel {
@@ -164,6 +182,24 @@ pub struct ServerRecord {
   pub commands: Vec<String>,
 }
 
+/// An object with the names of the fields.
+impl From<ServerRecord> for Value {
+  fn from(record: ServerRecord) -> Value {
+    let count = |count: usize| Value::from(count as u64);
+    Value::map([
+      ("connections", count(record.connections)),
+      ("open", count(record.open)),
+      ("received", count(record.received)),
+      ("sent", count(record.sent)),
+      ("logins", Value::list(record.logins)),
+      ("sessions", count(record.sessions)),
+      ("channels", count(record.channels)),
+      ("closed", count(record.closed)),
+      ("commands", Value::list(record.commands)),
+    ])
+  }
+}
+
 /// A running server. Its drop closes every connection.
 pub struct TestServer {
   address: SocketAddr,
@@ -192,8 +228,12 @@ struct Shared {
 }
 
 impl TestServer {
-  /// Starts a server on a free loopback port.
-  pub fn start(options: ServerOptions) -> Result<TestServer, String> {
+  /// Starts a server on a free loopback port. Without a key of its own it
+  /// gets a new one.
+  pub fn start(mut options: ServerOptions) -> Result<TestServer, String> {
+    if options.host_keys.is_empty() {
+      options.host_keys.push(generate_key(KeyType::default(), "")?.private_key.to_string());
+    }
     let mut keys = Vec::new();
     let mut host_keys = Vec::new();
     for text in &options.host_keys {

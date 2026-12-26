@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
 use std::pin::{pin, Pin};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{ready, Context, Poll, Waker};
 use std::time::Duration;
@@ -44,6 +44,7 @@ use super::{
 };
 use crate::io_runtime;
 use crate::stream::{read_to_end, ByteStream, ReadToEndError};
+use crate::value::Value;
 
 /// The kind of extended data that is stderr (RFC 4254, 5.2); it has no
 /// other.
@@ -203,6 +204,20 @@ impl Exit {
   }
 }
 
+impl Exit {
+  fn fields(self) -> Vec<(&'static str, Value)> {
+    let success = self.success();
+    vec![("code", Value::from(self.code)), ("signal", Value::from(self.signal)), ("success", Value::from(success))]
+  }
+}
+
+/// `{ code, signal, success }`.
+impl From<Exit> for Value {
+  fn from(exit: Exit) -> Value {
+    Value::map(exit.fields())
+  }
+}
+
 // ---- The buffers ---------------------------------------------------------------
 
 /// What a stderr fails with that was full and not read for
@@ -228,6 +243,8 @@ enum StreamEnd {
   Eof,
   Unread(StderrOverflow),
   Session(SshError),
+  /// `ChannelStream::abort`, with its reason.
+  Aborted(String),
 }
 
 /// Data between the pump and the host.
@@ -383,6 +400,7 @@ impl Stream for View {
       Some(StreamEnd::Eof) => return Poll::Ready(None),
       Some(StreamEnd::Unread(overflow)) => io::Error::other(overflow),
       Some(StreamEnd::Session(error)) => io::Error::other(error),
+      Some(StreamEnd::Aborted(reason)) => io::Error::other(reason),
     };
     Poll::Ready(Some(Err(error)))
   }
@@ -1344,6 +1362,21 @@ pub struct CommandOutput {
   pub stderr: Vec<u8>,
 }
 
+impl CommandOutput {
+  /// The fields of `Exit`, and `stdout` and `stderr`: as bytes, or as text
+  /// with U+FFFD for what is no UTF-8.
+  pub fn into_value(self, as_bytes: bool) -> Value {
+    let output = |data: Vec<u8>| match as_bytes {
+      true => Value::bytes(data),
+      false => Value::from(String::from_utf8_lossy(&data).into_owned()),
+    };
+    let mut fields = self.exit.fields();
+    fields.push(("stdout", output(self.stdout)));
+    fields.push(("stderr", output(self.stderr)));
+    Value::map(fields)
+  }
+}
+
 /// Why `Command::output` failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutputError {
@@ -1489,7 +1522,7 @@ pub(crate) async fn connected(
   peer: String,
 ) -> Result<ChannelStream, SshError> {
   let held = open(session, Plan::new(start, ShellOptions::default())).await?;
-  Ok(ChannelStream { held, peer })
+  Ok(ChannelStream { held, peer, taken: AtomicBool::new(false) })
 }
 
 /// A connection that the server made: a byte duplex, with the shape of
@@ -1499,6 +1532,8 @@ pub struct ChannelStream {
   held: Arc<Held>,
   /// What the server connected to, for messages.
   peer: String,
+  /// Whether `take` gave the connection to another owner.
+  taken: AtomicBool,
 }
 
 impl ChannelStream {
@@ -1529,9 +1564,21 @@ impl ChannelStream {
   }
 
   /// Closes the connection at once: the view ends after what it holds, and a
-  /// write fails.
+  /// write fails. On a stream that was taken it does nothing, as with
+  /// `net::Conn`: the connection has another owner.
   pub fn close(&self) {
-    self.held.state.close();
+    if !self.taken.load(Ordering::Relaxed) {
+      self.held.state.close();
+    }
+  }
+
+  /// `close`, except that the view fails with `reason` after what it holds.
+  /// The first end wins, as with `net::Conn::abort`.
+  pub fn abort(&self, reason: String) {
+    if !self.taken.load(Ordering::Relaxed) {
+      self.held.state.stdout.end(StreamEnd::Aborted(reason));
+      self.held.state.close();
+    }
   }
 
   /// Takes the connection out, for a protocol that runs over it. The stream
@@ -1551,6 +1598,7 @@ impl ChannelStream {
       return Err(format!("{api}: the connection's read side has ended"));
     }
     *open = false;
+    self.taken.store(true, Ordering::Relaxed);
     Ok(ChannelIo {
       view: View::new(&self.held, Output::Stdout),
       held: self.held.clone(),

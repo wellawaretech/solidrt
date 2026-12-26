@@ -18,6 +18,7 @@ use super::{
   SSH_ARGON2_MAX_PASSES, SSH_ARGON2_MAX_WORK_BYTES, SSH_BCRYPT_MAX_ROUNDS, SSH_KDF_MAX_MEMORY_BYTES,
   SSH_KDF_MAX_PARALLELISM, SSH_KEY_TEXT_MAX_BYTES, SSH_PBKDF2_MAX_ITERATIONS, SSH_RSA_MAX_BITS,
 };
+use crate::value::Value;
 
 /// What `ssh-keygen -l` puts ahead of the digest.
 const FINGERPRINT_PREFIX: &str = "SHA256:";
@@ -36,6 +37,13 @@ pub struct HostKey {
   pub fingerprint: String,
   /// The key as one `authorized_keys` line, without a comment.
   pub public_key: String,
+}
+
+/// `{ type, fingerprint, publicKey }`.
+impl From<HostKey> for Value {
+  fn from(key: HostKey) -> Value {
+    Value::map([("type", key.key_type), ("fingerprint", key.fingerprint), ("publicKey", key.public_key)])
+  }
 }
 
 impl HostKey {
@@ -106,6 +114,10 @@ pub struct KeyInfo {
 }
 
 impl KeyInfo {
+  fn fields(self) -> Vec<(&'static str, String)> {
+    vec![("type", self.key_type), ("publicKey", self.public_key), ("fingerprint", self.fingerprint)]
+  }
+
   fn of(key: &PublicKey, comment: &str) -> Result<KeyInfo, SshError> {
     let mut key = key.clone();
     key.set_comment(comment);
@@ -117,6 +129,13 @@ impl KeyInfo {
       public_key: public_key.trim_end().to_string(),
       fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
     })
+  }
+}
+
+/// `{ type, publicKey, fingerprint }`.
+impl From<KeyInfo> for Value {
+  fn from(info: KeyInfo) -> Value {
+    Value::map(info.fields())
   }
 }
 
@@ -134,7 +153,7 @@ impl KeyType {
     match name {
       "ssh-ed25519" => Ok(KeyType::Ed25519),
       "ecdsa-sha2-nistp256" => Ok(KeyType::EcdsaP256),
-      _ => Err(format!("generateKey: unknown type '{name}' (ssh-ed25519, ecdsa-sha2-nistp256)")),
+      _ => Err(format!("unknown type '{name}' (ssh-ed25519, ecdsa-sha2-nistp256)")),
     }
   }
 
@@ -160,13 +179,22 @@ impl std::fmt::Debug for GeneratedKey {
   }
 }
 
+/// The fields of `KeyInfo`, and `privateKey`: a copy that is not wiped.
+impl From<GeneratedKey> for Value {
+  fn from(key: GeneratedKey) -> Value {
+    let mut fields = key.info.fields();
+    fields.push(("privateKey", key.private_key.to_string()));
+    Value::map(fields)
+  }
+}
+
 /// Make a key. `comment` goes into both halves; it is one line. Nothing is
 /// stored.
 pub fn generate_key(key_type: KeyType, comment: &str) -> Result<GeneratedKey, String> {
   if comment.contains(char::is_control) {
-    return Err("generateKey: the comment has a line break or a control character".to_string());
+    return Err("the comment has a line break or a control character".to_string());
   }
-  let failed = "generateKey: the key could not be made";
+  let failed = "the key could not be made";
   let mut key = PrivateKey::random(&mut safe_rng(), key_type.algorithm()).map_err(|_| failed.to_string())?;
   key.set_comment(comment);
   Ok(GeneratedKey {

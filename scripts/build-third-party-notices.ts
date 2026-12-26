@@ -38,7 +38,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 // lattice/Makefile and flux/Makefile pass for the `dist` goals.
 const ROOTS: { manifest: string; features: string }[] = [
   { manifest: "lattice/Cargo.toml", features: "go,video,ktx2,flux/compile" },
-  { manifest: "flux/Cargo.toml", features: "compile,ktx2,intl" },
+  { manifest: "flux/Cargo.toml", features: "compile,ktx2,intl,ssh" },
 ]
 
 // Files in a package that carry license or notice text.

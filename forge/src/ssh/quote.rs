@@ -15,7 +15,7 @@ fn is_plain(c: char) -> bool {
 
 fn quote_word(word: &str) -> Result<String, String> {
   if word.contains('\0') {
-    return Err("quotePosix: an argument has a NUL character".to_string());
+    return Err("an argument has a NUL character".to_string());
   }
   if !word.is_empty() && word.chars().all(is_plain) {
     return Ok(word.to_string());

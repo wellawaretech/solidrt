@@ -15,6 +15,8 @@
 #[cfg(feature = "gui")]
 pub mod gui;
 pub mod host;
+#[cfg(feature = "ssh-test-server")]
+pub mod ssh_server;
 
 use std::rc::Rc;
 

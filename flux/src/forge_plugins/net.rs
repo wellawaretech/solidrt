@@ -508,6 +508,12 @@ pub struct NetConn {
 }
 
 impl NetConn {
+  /// The connection under it, for a protocol that takes it (flux:ssh).
+  #[cfg(feature = "ssh")]
+  pub(crate) fn core(&self) -> Rc<forge::net::Conn> {
+    self.inner.clone()
+  }
+
   /// Build the JS `Conn`: the class instance with its `readable` (the read
   /// half, a read waiting on the peer held as standing) and `writable` (the
   /// write half; a write is work in flight) as own properties, like a child's

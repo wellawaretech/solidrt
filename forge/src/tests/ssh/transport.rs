@@ -117,6 +117,39 @@ impl AsyncWrite for Breaks {
   }
 }
 
+/// Without a read of russh, and what came before the end stays for it.
+#[test]
+fn a_peer_that_leaves_is_seen_without_a_reader() {
+  run(async {
+    let (switch, mut near, mut far) = pair(None);
+    far.write_all(b"goodbye").await.expect("the peer writes");
+    let early = tokio::time::timeout(Duration::from_millis(50), switch.peer_left()).await;
+    early.expect_err("the peer is there");
+    // A reader that waits meanwhile is not forgotten.
+    let mut said = [0; 7];
+    near.read_exact(&mut said).await.expect("what the peer said");
+    let (_, read) = tokio::join!(
+      async {
+        let _ = tokio::time::timeout(Duration::from_millis(50), switch.peer_left()).await;
+      },
+      async {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        far.write_all(b"goodbye").await.expect("the peer writes");
+        near.read_exact(&mut said).await
+      }
+    );
+    read.expect("what the peer said");
+    far.write_all(b"at last").await.expect("the peer writes");
+    drop(far);
+    switch.peer_left().await;
+    let mut rest = Vec::new();
+    near.read_to_end(&mut rest).await.expect("the rest and the end");
+    assert_eq!((&said[..], &rest[..]), (&b"goodbye"[..], &b"at last"[..]));
+    switch.trip(End::Closed);
+    switch.peer_left().await;
+  });
+}
+
 #[test]
 fn an_error_waits_behind_what_was_read_ahead() {
   run_paused(async {

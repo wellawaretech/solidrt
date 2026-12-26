@@ -14,6 +14,7 @@ use russh::keys::Algorithm;
 use russh::{cipher, compression, kex, mac, Names, Preferred};
 
 use super::keys::HostKeyPin;
+use crate::value::Value;
 
 /// Every key exchange a list may name, in OpenSSH's order of preference; the
 /// SHA-1 ones come last.
@@ -95,6 +96,16 @@ pub struct AlgorithmChoice {
 
 fn names(list: &[&str]) -> Vec<String> {
   list.iter().map(|name| name.to_string()).collect()
+}
+
+/// `{ kex, hostKeys, ciphers, macs }`.
+impl From<AlgorithmLists> for Value {
+  fn from(lists: AlgorithmLists) -> Value {
+    Value::map(
+      [("kex", lists.kex), ("hostKeys", lists.host_keys), ("ciphers", lists.ciphers), ("macs", lists.macs)]
+        .map(|(name, list)| (name, Value::list(list))),
+    )
+  }
 }
 
 /// What a connection offers without a choice: modern algorithms only.
@@ -240,6 +251,21 @@ pub struct NegotiatedAlgorithms {
   pub mac_out: Option<String>,
   /// `false`: the server does not have the Terrapin fix.
   pub strict_kex: bool,
+}
+
+/// `{ kex, hostKey, cipherIn, cipherOut, macIn, macOut, strictKex }`.
+impl From<NegotiatedAlgorithms> for Value {
+  fn from(names: NegotiatedAlgorithms) -> Value {
+    Value::map([
+      ("kex", Value::from(names.kex)),
+      ("hostKey", Value::from(names.host_key)),
+      ("cipherIn", Value::from(names.cipher_in)),
+      ("cipherOut", Value::from(names.cipher_out)),
+      ("macIn", Value::from(names.mac_in)),
+      ("macOut", Value::from(names.mac_out)),
+      ("strictKex", Value::from(names.strict_kex)),
+    ])
+  }
 }
 
 impl NegotiatedAlgorithms {
