@@ -52,6 +52,7 @@ pub mod http;
 pub mod image;
 #[cfg(feature = "intl")]
 pub mod intl;
+mod io_runtime;
 pub mod isolate;
 #[cfg(feature = "ktx2")]
 pub mod ktx2;

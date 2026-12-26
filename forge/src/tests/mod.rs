@@ -20,6 +20,7 @@ mod http;
 mod image;
 #[cfg(feature = "intl")]
 mod intl;
+mod io_runtime;
 mod isolate;
 #[cfg(feature = "ktx2")]
 mod ktx2;
