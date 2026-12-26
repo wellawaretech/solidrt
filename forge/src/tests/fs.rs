@@ -1,6 +1,7 @@
 use super::TempDir;
 use crate::fs::FileWindow;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::time::Duration;
 
 // A file in `dir` with known content, plus a window over its middle
 // section. The window is dropped before the directory (declared after it).
@@ -222,7 +223,6 @@ async fn realpath_resolves_symlinks_and_dots() {
 #[tokio::test]
 async fn dir_watcher_reports_create_and_rename_target() {
   use crate::fs::{DirWatcher, WatchKind};
-  use std::time::Duration;
 
   let dir = TempDir::new("fs-watch");
   let mut watcher = DirWatcher::open(&dir.to_string_lossy(), false).expect("open watcher");
@@ -611,8 +611,109 @@ async fn a_dropped_atomic_write_removes_its_temporary() {
   }
   assert!(seen, "the temporary appeared");
   drop(write);
-  assert!(temporaries(&dir).is_empty());
+  gone(|| temporaries(&dir).is_empty()).await;
   assert!(!target.exists());
+}
+
+/// Wait until `is_gone`: a write dropped while its file was being made
+/// removes it on the thread that made it.
+async fn gone(is_gone: impl Fn() -> bool) {
+  const LIMIT: Duration = Duration::from_secs(10);
+  const LOOK_EVERY: Duration = Duration::from_millis(5);
+  tokio::time::timeout(LIMIT, async {
+    while !is_gone() {
+      tokio::time::sleep(LOOK_EVERY).await;
+    }
+  })
+  .await
+  .expect("the file is removed");
+}
+
+// The names an atomic write of `target` is about to try for its temporary.
+fn next_temporaries(target: &std::path::Path, count: usize) -> Vec<std::path::PathBuf> {
+  let next = crate::fs::ATOMIC_WRITE_SEQ.load(std::sync::atomic::Ordering::Relaxed);
+  let name = target.file_name().expect("a name").to_string_lossy().into_owned();
+  (next..next + count as u64)
+    .map(|seq| target.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id())))
+    .collect()
+}
+
+/// More names than one write tries, with room for the numbers that other
+/// tests take meanwhile.
+const TAKEN_NAMES: usize = crate::fs::MAX_TEMPORARY_NAMES * 8;
+
+// A file that is already at the name of the temporary is somebody else's:
+// the write neither cuts it nor removes it, and takes another name.
+#[tokio::test]
+async fn an_atomic_write_leaves_a_file_at_its_temporary_name() {
+  const TAKEN: usize = crate::fs::MAX_TEMPORARY_NAMES / 2;
+  let blob = Blob::from_bytes(&b"new"[..]);
+  for options in [ATOMIC, PRIVATE_ATOMIC] {
+    let dir = blob_dir("taken");
+    let target = dir.join("t.txt");
+    let path = target.to_string_lossy().into_owned();
+    let mut planted = next_temporaries(&target, TAKEN);
+    planted.iter().for_each(|name| std::fs::write(name, "theirs").expect("plant"));
+    write(&path, b"new", options).await.expect("bytes");
+    assert_eq!(text(&target), "new");
+    let more = next_temporaries(&target, TAKEN);
+    more.iter().for_each(|name| std::fs::write(name, "theirs").expect("plant"));
+    write_blob(&path, &blob, options).await.expect("a blob");
+    planted.extend(more);
+    planted.iter().for_each(|name| assert_eq!(text(name), "theirs"));
+  }
+}
+
+/// Make a symlink at `link` to `target`; false where this run may not (a
+/// privilege Windows asks for), and the case is not checked.
+fn symlink(target: &std::path::Path, link: &std::path::Path) -> bool {
+  #[cfg(unix)]
+  let made = std::os::unix::fs::symlink(target, link);
+  #[cfg(windows)]
+  let made = std::os::windows::fs::symlink_file(target, link);
+  match made {
+    Ok(()) => true,
+    Err(e) if cfg!(windows) => {
+      eprintln!("no symlink in this run ({e}): the case is not checked");
+      false
+    }
+    Err(e) => panic!("symlink: {e}"),
+  }
+}
+
+// A symlink there would lead the bytes to a file of somebody's choice, and
+// become the target with the rename.
+#[tokio::test]
+async fn an_atomic_write_does_not_follow_a_symlink_at_its_temporary_name() {
+  for options in [ATOMIC, PRIVATE_ATOMIC] {
+    let dir = blob_dir("planted");
+    let (target, elsewhere) = (dir.join("t.txt"), dir.join("elsewhere"));
+    std::fs::write(&elsewhere, "theirs").expect("write");
+    for name in next_temporaries(&target, crate::fs::MAX_TEMPORARY_NAMES / 2) {
+      if !symlink(&elsewhere, &name) {
+        return;
+      }
+    }
+    write(&target.to_string_lossy(), b"new", options).await.expect("write");
+    assert_eq!(text(&elsewhere), "theirs");
+    assert!(!std::fs::symlink_metadata(&target).expect("meta").is_symlink());
+    assert_eq!(text(&target), "new");
+  }
+}
+
+#[tokio::test]
+async fn an_atomic_write_gives_up_when_every_temporary_name_is_taken() {
+  for options in [ATOMIC, PRIVATE_ATOMIC] {
+    let dir = blob_dir("all-taken");
+    let target = dir.join("t.txt");
+    std::fs::write(&target, "old").expect("write");
+    let planted = next_temporaries(&target, TAKEN_NAMES);
+    planted.iter().for_each(|name| std::fs::write(name, "theirs").expect("plant"));
+    let error = write(&target.to_string_lossy(), b"new", options).await.expect_err("no name left");
+    assert!(error.contains("is taken"), "{error}");
+    assert_eq!(text(&target), "old");
+    assert_eq!(temporaries(&dir).len(), TAKEN_NAMES);
+  }
 }
 
 // --- private writes ---
@@ -744,4 +845,85 @@ async fn a_content_document_cannot_be_private() {
     let error = write_blob(DOCUMENT, &Blob::from_bytes(&b"secret"[..]), options).await.expect_err("a blob");
     assert!(error.to_string().contains("cannot be private"), "{error}");
   }
+}
+
+// A symlink to a missing file: the write makes the file it names, as one
+// that is not private does.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_private_write_through_a_dangling_symlink_creates_its_target() {
+  let dir = blob_dir("private-dangling");
+  let blob = Blob::from_bytes(&b"secret"[..]);
+  let link = |name: &str| {
+    let (link, target) = (dir.join(format!("{name}.link")), dir.join(name));
+    std::os::unix::fs::symlink(name, &link).expect("link");
+    (link, target)
+  };
+  let (bytes_link, bytes_target) = link("bytes");
+  write(&bytes_link.to_string_lossy(), b"secret", PRIVATE_IN_PLACE).await.expect("bytes");
+  let (blob_link, blob_target) = link("blob");
+  write_blob(&blob_link.to_string_lossy(), &blob, PRIVATE_IN_PLACE).await.expect("a blob");
+  for (link, target) in [(bytes_link, bytes_target), (blob_link, blob_target)] {
+    assert!(std::fs::symlink_metadata(&link).expect("meta").is_symlink());
+    assert_eq!(text(&target), "secret");
+    assert!(owner_only(&target));
+  }
+}
+
+/// A source of one chunk that then breaks, or never goes on.
+struct HalfSource {
+  chunk: Option<bytes::Bytes>,
+  breaks: bool,
+}
+
+impl HalfSource {
+  fn stream(breaks: bool) -> crate::stream::ByteStream {
+    Box::pin(HalfSource { chunk: Some(bytes::Bytes::from_static(b"half")), breaks })
+  }
+}
+
+impl futures_core::Stream for HalfSource {
+  type Item = Result<bytes::Bytes, std::io::Error>;
+
+  fn poll_next(
+    mut self: std::pin::Pin<&mut Self>,
+    _cx: &mut std::task::Context<'_>,
+  ) -> std::task::Poll<Option<Self::Item>> {
+    match self.chunk.take() {
+      Some(chunk) => std::task::Poll::Ready(Some(Ok(chunk))),
+      None if self.breaks => std::task::Poll::Ready(Some(Err(std::io::Error::other("the source broke")))),
+      None => std::task::Poll::Pending,
+    }
+  }
+}
+
+// An app that asks "is there a key" does not find half of one.
+#[tokio::test]
+async fn a_failed_private_write_removes_only_a_file_it_made() {
+  let dir = blob_dir("private-failed");
+  let path = dir.join("key");
+  let name = path.to_string_lossy().into_owned();
+  let err = |e| e;
+  crate::fs::pour_private(&name, HalfSource::stream(true), err).await.expect_err("the source broke");
+  assert!(!path.exists());
+  std::fs::write(&path, "old").expect("write");
+  crate::fs::pour_private(&name, HalfSource::stream(true), err).await.expect_err("the source broke");
+  assert!(path.exists());
+}
+
+#[tokio::test]
+async fn a_dropped_private_write_removes_a_file_it_made() {
+  let dir = blob_dir("private-dropped");
+  let path = dir.join("key");
+  let name = path.to_string_lossy().into_owned();
+  let mut write = Box::pin(crate::fs::pour_private(&name, HalfSource::stream(false), |e| e));
+  while !path.exists() {
+    tokio::select! {
+      biased;
+      _ = write.as_mut() => panic!("the source never ends"),
+      _ = tokio::task::yield_now() => {}
+    }
+  }
+  drop(write);
+  gone(|| !path.exists()).await;
 }

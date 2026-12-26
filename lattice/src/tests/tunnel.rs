@@ -5,6 +5,8 @@
 use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::go::tunnel::{decode_hex, Identity};
+
 #[test]
 fn forwards_dev_protocol() {
   let Ok(ticket) = std::env::var("SOLIDRT_TUNNEL_TICKET") else {
@@ -38,10 +40,65 @@ fn forwards_dev_protocol() {
 fn decode_hex_roundtrip() {
   let key: [u8; 32] = std::array::from_fn(|i| (i * 7 + 1) as u8);
   let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-  assert_eq!(crate::go::tunnel::decode_hex(&hex), Some(key));
-  assert_eq!(crate::go::tunnel::decode_hex(&hex.to_uppercase()), Some(key));
+  assert_eq!(decode_hex(&hex), Some(key));
+  assert_eq!(decode_hex(&hex.to_uppercase()), Some(key));
   // Wrong length, non-hex, non-ASCII: all rejected.
-  assert_eq!(crate::go::tunnel::decode_hex(&hex[..62]), None);
-  assert_eq!(crate::go::tunnel::decode_hex(&hex.replace('0', "g")), None);
-  assert_eq!(crate::go::tunnel::decode_hex(&format!("{}\u{e9}x", &hex[..61])), None);
+  assert_eq!(decode_hex(&hex[..62]), None);
+  assert_eq!(decode_hex(&hex.replace('0', "g")), None);
+  assert_eq!(decode_hex(&format!("{}\u{e9}x", &hex[..61])), None);
+}
+
+const KEY_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+/// A folder of this test's own, removed on drop.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+  fn new(tag: &str) -> TempDir {
+    let dir = std::env::temp_dir().join(format!("lattice-tunnel-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test folder");
+    TempDir(dir)
+  }
+}
+
+impl Drop for TempDir {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+#[test]
+fn an_identity_is_kept_for_the_next_run() {
+  let dir = TempDir::new("kept");
+  let file = dir.0.join("p2p.key");
+  let first = Identity::new(Some(file.clone()));
+  assert_eq!(first.load(), None);
+  first.keep(KEY_HEX);
+  assert_eq!(first.load(), decode_hex(KEY_HEX));
+  assert_eq!(Identity::new(Some(file)).load(), decode_hex(KEY_HEX));
+}
+
+/// The key is never in a file that is not private: the identity holds for
+/// this run, and the next one has none. A folder in the file's place stands
+/// for every file that refuses to be private.
+#[test]
+fn an_identity_its_file_refuses_lives_for_this_run() {
+  let dir = TempDir::new("refused");
+  let file = dir.0.join("p2p.key");
+  std::fs::create_dir(&file).expect("create the folder");
+  let this_run = Identity::new(Some(file.clone()));
+  this_run.keep(KEY_HEX);
+  assert_eq!(this_run.load(), decode_hex(KEY_HEX));
+  assert_eq!(Identity::new(Some(file.clone())).load(), None);
+  assert!(file.is_dir());
+  assert_eq!(std::fs::read_dir(&dir.0).expect("list").count(), 1);
+}
+
+#[test]
+fn an_identity_without_storage_lives_for_this_run() {
+  let this_run = Identity::new(None);
+  assert_eq!(this_run.load(), None);
+  this_run.keep(KEY_HEX);
+  assert_eq!(this_run.load(), decode_hex(KEY_HEX));
 }

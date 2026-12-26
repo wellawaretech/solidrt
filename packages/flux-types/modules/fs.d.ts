@@ -72,16 +72,20 @@ declare module "flux:fs" {
      *
      * With `private`, only the user this program runs as can read the file:
      * what a private key or a token wants. A new file is private from the
-     * start, an existing one before the data goes in; when that is not
-     * possible, the write rejects and an existing file keeps its contents.
-     * A file system that keeps no permissions (FAT) rejects.
-     * On Unix the file has the mode 0600. On Windows its access list holds
-     * the user alone and takes nothing from the folder. An administrator
-     * can still reach it. A program that had the file open before the write can read
-     * on; with `atomic` it keeps the old file. With `atomic` the temporary
-     * file is private too, and the permissions of the replaced file, a
-     * read-only flag among them, are not kept. A `content://` document
-     * rejects: its provider decides who reads it.
+     * start, an existing one before the data goes in. The write rejects,
+     * and an existing file keeps its contents, when the file belongs to
+     * another user (who could open it up again; with `atomic` a new file
+     * takes its place), when it is no regular file, and on a file system
+     * that keeps no permissions (FAT). A write that fails leaves no new
+     * file behind.
+     * On Unix the file has the mode 0600, on macOS and iOS without an
+     * access list. On Windows its access list holds the user alone and
+     * takes nothing from the folder. An administrator can still reach it.
+     * A program that had the file open before the write can read on; with
+     * `atomic` it keeps the old file. With `atomic` the temporary file is
+     * private too, and the permissions of the replaced file, a read-only
+     * flag among them, are not kept. A `content://` document rejects: its
+     * provider decides who reads it.
      *
      * A `Blob` is copied to the file in chunks, never through JS: a File
      * from `blob()` is a copy from file to file. Before the file is cut,

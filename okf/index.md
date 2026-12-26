@@ -669,9 +669,9 @@ Shaped, not started.
   draws. Planned, additive - createFont takes a list of styles, each with its
   own face entries in the one faces list, prepareText picks a style by index,
   and the (face, id) pair stays the cell key.
-- **[forge data safety - write_atomic survives a power loss, the fetch cache never serves one user's response to another](backlog/forge-data-safety.md)** [2026-12-19]
-  write_atomic renames its temporary file without syncing it, so on ext4 and
-  f2fs a power loss can leave an empty file where the doc promises the old
+- **[forge data safety - an atomic write survives a power loss, the fetch cache never serves one user's response to another](backlog/forge-data-safety.md)** [2026-12-19]
+  write with atomic renames its temporary file without syncing it, so on ext4
+  and f2fs a power loss can leave an empty file where the doc promises the old
   one; the fetch disk cache keys on the URL alone and ignores credentials and
   Vary, so with ForceCache a response fetched with one user's Authorization is
   served to another request; sync before the rename and key the cache on what

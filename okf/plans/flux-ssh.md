@@ -445,7 +445,8 @@ its other channels while one is blocked.
 | **Around it** | |
 | A jump through one server to a second (real) | A command runs on the second. |
 | `connectOver` on a plain and a TLS `Conn`, the host's thread blocked | The session answers in that time. The same over a `P2pStream`: a command runs. |
-| `private` on a new file, on a 0644 file, with `atomic` | 0600 at every moment; on Windows the access list names the owner alone. |
+| `private` on a new file, on a 0644 file, with `atomic` | 0600 at every moment; on Windows the access list names the owner alone; on macOS no entry of the folder's list. |
+| `private` on a file of another user, on a pipe, a write that fails | Rejects with the content untouched; no new file stays. |
 
 Also: a device run on Android, an iOS build of forge with `ssh` (its device
 run belongs to [ios-target](../backlog/ios-target.md)), a build without the feature
@@ -754,27 +755,44 @@ of the handler refuses explicitly.
 
 ### 7. `private: true`
 
-- `ore::file_private::open(path) -> io::Result<File>` gives an empty file
-  that only the owner reads. `write` calls it.
+- `ore::file_private::open(path) -> io::Result<Opened { file, made }>` gives
+  an empty file that only the owner reads, and says whether it made it. It
+  makes the file with `create_new` first, and opens the existing one only
+  when that answers `AlreadyExists`. `write` calls it.
+- An existing file is checked before anything about it changes: a regular
+  file, on a file system that keeps permissions, of this user (unix: the
+  effective user id; Windows: `TokenUser` or `TokenOwner`, so an elevated
+  process can write its own file again). Else the open fails and the file
+  keeps its content: another owner can open the file up again.
+- A failure after the file was made removes it, so no empty key stays.
 - Windows, all through `windows-sys` 0.101.0 with the added feature
-  `Win32_Security_Authorization`; type-checked for the MSVC target:
+  `Win32_Security_Authorization`:
 
   | Step | Calls |
   |---|---|
   | The user's SID | `OpenProcessToken`, `GetTokenInformation(TokenUser)` |
   | A list with one entry, `FILE_ALL_ACCESS` for that SID | `InitializeAcl`, `AddAccessAllowedAce` |
-  | A new file has it from the start | `SetSecurityDescriptorDacl`, `SetSecurityDescriptorControl(SE_DACL_PROTECTED)`, `CreateFileW(OPEN_ALWAYS, GENERIC_WRITE + WRITE_DAC)` with that descriptor |
-  | An existing file gets it before it is cut | `SetSecurityInfo(SE_FILE_OBJECT, DACL + PROTECTED_DACL)`, then `set_len(0)` |
+  | A new file has it from the start | `SetSecurityDescriptorDacl`, `SetSecurityDescriptorControl(SE_DACL_PROTECTED)`, `CreateFileW(CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT)` with that descriptor |
+  | The owner of an existing file | `GetSecurityInfo(OWNER)`, `EqualSid` |
+  | Whether the volume keeps lists | `GetVolumeInformationByHandleW`, `FILE_PERSISTENT_ACLS` |
+  | An existing file gets the list before it is cut | `SetSecurityInfo(SE_FILE_OBJECT, DACL + PROTECTED_DACL)`, then `set_len(0)` |
 
   Rejected: the SDDL name "owner rights", because the owner of a file that an
   elevated process makes is the group of administrators.
+- macOS and iOS: a folder hands the inheritable entries of its access list to
+  a new file, and they hold beside the mode 0600 (seen on macOS). A new file
+  is made with `openx_np` and an empty list that inherits nothing, an
+  existing one loses its list with `acl_set_fd_np`. The libc crate has none
+  of these calls, so the module declares them.
 - `forge::fs`: `WriteOptions { atomic, private }` replaces the `atomic`
-  argument of `write_blob` and the pair `write` and `write_atomic`. A private
-  `AtomicWrite` opens its temporary with `file_private::open`, and `commit`
-  does not copy the target's permissions. A `content://` path rejects.
-- flux reads `private` with `bool_opt` (`flux/src/forge_plugins/file.rs:187`).
-- `lattice/src/go/tunnel.rs:58` keeps calling `write` and gains the Windows
-  list.
+  argument of `write_blob` and the second function that `write` had for it.
+  An `AtomicWrite`, private or not, makes its temporary under a name nothing
+  has, in at most `MAX_TEMPORARY_NAMES` tries, and removes only what it made.
+  `commit` of a private one does not copy the target's permissions. A
+  `content://` path rejects.
+- flux reads `private` with `bool_opt` (`flux/src/forge_plugins/file.rs`).
+- `lattice/src/go/tunnel.rs`: the tunnel's key is a private file. When the
+  write is refused, the key is not written at all: it holds for that run.
 
 ### 8. Features and manifests
 
@@ -938,6 +956,7 @@ overturn, with the surface review. The item did not say these.
 | `kill()` after a timeout of `spawn()` | As `flux:subprocess` |
 | A key with an extreme cost is `format` | Input from outside |
 | Every packed iOS app with `internet` has a text for the local network prompt | iOS shows it only when the app connects there |
+| `private` rejects for a file of another user and on a file system that keeps no permissions (FAT, some mounts and shares). The dev player then keeps its tunnel key for that run only, has a new identity on the next run, and logs one warning | Such a file is not private, whatever the write sets. A plain file in its place would hide that |
 | The server sees `SSH-2.0-SolidRT` | russh would show its name and version |
 
 ### Risks
