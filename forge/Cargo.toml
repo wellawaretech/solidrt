@@ -131,6 +131,10 @@ intl = [
   "dep:jiff",
 ]
 
+[[example]]
+name = "wasm_inspect"
+required-features = ["wasm"]
+
 [dependencies]
 log = { workspace = true }
 # The OS layer: forge calls it where a capability touches the OS, process
