@@ -21,8 +21,10 @@ use rquickjs::function::{Constructor, MutFn, This};
 use rquickjs::promise::Promised;
 use rquickjs::{CatchResultExt, Coerced, Ctx, Exception, FromJs, Function, Object, Value};
 
+use crate::pending::PendingOps;
+use crate::plugins::js_error::ThrowJs;
 use crate::plugins::js_source::{self, include_source, JsSource, SourceTag};
-use crate::plugins::marshal::{define_field, quiet, with_in_flight, OptArg};
+use crate::plugins::marshal::{define_field, quiet, with_hold, OptArg};
 use crate::standards_plugins::body::chunk_bytes;
 
 /// The tag of streams.js's exports; stack frames inside the implementation
@@ -117,8 +119,8 @@ pub(crate) fn readable_from<'js>(ctx: &Ctx<'js>, iterable: Object<'js>) -> rquic
 
 /// One step of a native sink: a write, a close or an abort, done when it
 /// resolves. Not `Send`: it runs on the JS executor behind the promise the
-/// sink method returns.
-pub(crate) type SinkFuture = Pin<Box<dyn Future<Output = Result<(), String>>>>;
+/// sink method returns. An error rejects as `E` says (`ThrowJs`).
+pub(crate) type SinkFuture<E = String> = Pin<Box<dyn Future<Output = Result<(), E>>>>;
 
 /// A `WritableStream` over a native byte sink. Its `write(chunk)` decodes a
 /// string or `Uint8Array` chunk (anything else errors the stream, naming
@@ -127,13 +129,13 @@ pub(crate) type SinkFuture = Pin<Box<dyn Future<Output = Result<(), String>>>>;
 /// far; `abort(reason)` awaits `abort` with the reason's text. Each step
 /// holds the engine as work in flight of `kind`. The closures capture Rust
 /// state only (the closure-capture trap in flux/CLAUDE.md).
-pub(crate) fn writable_to<'js>(
+pub(crate) fn writable_to<'js, E: ThrowJs + 'static>(
   ctx: &Ctx<'js>,
   api: &'static str,
   kind: &'static str,
-  write: impl Fn(Vec<u8>) -> SinkFuture + 'static,
-  close: impl Fn() -> SinkFuture + 'static,
-  abort: impl Fn(String) -> SinkFuture + 'static,
+  write: impl Fn(Vec<u8>) -> SinkFuture<E> + 'static,
+  close: impl Fn() -> SinkFuture<E> + 'static,
+  abort: impl Fn(String) -> SinkFuture<E> + 'static,
 ) -> rquickjs::Result<Object<'js>> {
   let sink = Object::new(ctx.clone())?;
   define_field(
@@ -143,7 +145,7 @@ pub(crate) fn writable_to<'js>(
       ctx.clone(),
       MutFn::from(move |ctx: Ctx<'_>, chunk: Value<'_>| -> rquickjs::Result<Promised<_>> {
         let bytes = chunk_bytes(&chunk, api)?;
-        Ok(with_in_flight(&ctx, kind, write(bytes)))
+        Ok(with_hold(PendingOps::of(&ctx).in_flight(kind), write(bytes)))
       }),
     )?,
   )?;
@@ -152,7 +154,9 @@ pub(crate) fn writable_to<'js>(
     "close",
     Function::new(
       ctx.clone(),
-      MutFn::from(move |ctx: Ctx<'_>| -> rquickjs::Result<Promised<_>> { Ok(with_in_flight(&ctx, kind, close())) }),
+      MutFn::from(move |ctx: Ctx<'_>| -> rquickjs::Result<Promised<_>> {
+        Ok(with_hold(PendingOps::of(&ctx).in_flight(kind), close()))
+      }),
     )?,
   )?;
   define_field(
@@ -162,7 +166,7 @@ pub(crate) fn writable_to<'js>(
       ctx.clone(),
       MutFn::from(move |ctx: Ctx<'_>, reason: OptArg<Value<'_>>| -> rquickjs::Result<Promised<_>> {
         let reason = reason_text(reason.0);
-        Ok(with_in_flight(&ctx, kind, abort(reason)))
+        Ok(with_hold(PendingOps::of(&ctx).in_flight(kind), abort(reason)))
       }),
     )?,
   )?;

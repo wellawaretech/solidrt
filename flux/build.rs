@@ -22,7 +22,7 @@ mod bytecode;
 /// the crate root. A source elsewhere is not compiled. Each is watched, so a
 /// test fixture has a directory of its own (src/tests/js): a change to a
 /// test's `.rs` would rerun the script and rebuild the library.
-const SOURCE_DIRS: [&str; 3] = ["src/standards_plugins", "src/test_plugins", "src/tests/js"];
+const SOURCE_DIRS: [&str; 4] = ["src/standards_plugins", "src/forge_plugins", "src/test_plugins", "src/tests/js"];
 
 /// The extension of a compiled source in `$OUT_DIR/js_source`.
 const BYTECODE_EXTENSION: &str = "qjsbc";

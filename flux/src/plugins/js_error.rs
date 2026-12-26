@@ -2,18 +2,31 @@ use rquickjs::function::Constructor;
 use rquickjs::object::Property;
 use rquickjs::{Array, Ctx, Exception, Function, IntoJs, JsLifetime, Object, Persistent, Value};
 
-/// Wraps a fallible async result so its error becomes a clean JS `Error` (just
-/// the message, no "IO Error:" prefix). The conversion happens in `into_js`,
-/// which runs on the JS thread with `ctx` in hand; that lets `Promised` futures
-/// report errors without capturing `Ctx` (the future's lifetime forbids holding
-/// one across an await).
-pub struct JsResult<T>(pub Result<T, String>);
+/// An error of a native operation that knows how JS sees it.
+pub trait ThrowJs {
+  /// Throws it: the error to return to the engine.
+  fn throw(self, ctx: &Ctx<'_>) -> rquickjs::Error;
+}
 
-impl<'js, T: IntoJs<'js>> IntoJs<'js> for JsResult<T> {
+/// A message is a plain `Error`, without an "IO Error:" prefix.
+impl ThrowJs for String {
+  fn throw(self, ctx: &Ctx<'_>) -> rquickjs::Error {
+    Exception::throw_message(ctx, &self)
+  }
+}
+
+/// Wraps a fallible async result so its error becomes the JS error that `E`
+/// makes of it (`ThrowJs`), a clean `Error` for a message. The conversion
+/// happens in `into_js`, which runs on the JS thread with `ctx` in hand; that
+/// lets `Promised` futures report errors without capturing `Ctx` (the future's
+/// lifetime forbids holding one across an await).
+pub struct JsResult<T, E = String>(pub Result<T, E>);
+
+impl<'js, T: IntoJs<'js>, E: ThrowJs> IntoJs<'js> for JsResult<T, E> {
   fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     match self.0 {
       Ok(value) => value.into_js(ctx),
-      Err(message) => Err(Exception::throw_message(ctx, &message)),
+      Err(error) => Err(error.throw(ctx)),
     }
   }
 }

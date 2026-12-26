@@ -260,6 +260,9 @@ assertion. Capture only Rust state; reach the object through `This`. See
 Fallible async work returns a `Promised` future whose `Output` is
 `JsResult<T>` (from `crate::plugins::js_error`), wrapping a `Result<T, String>`.
 The error message becomes a clean JS `Error` inside `JsResult`'s `IntoJs`.
+An error with a class of its own implements `ThrowJs` and travels as the `E` of
+`JsResult<T, E>`; `with_hold` and `writable_to` take it, and
+`byte_stream_readable_with` takes the function that throws a failed read.
 
 Why not return `rquickjs::Error` from the future: a `Promised` future cannot
 capture `Ctx` (the future outlives the closure's borrow), and
