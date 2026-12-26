@@ -7,10 +7,18 @@
 
 The Solid Runtime - a modern toolkit for building cross-platform applications with SolidJS.
 
-<p>
-  <a href="apps/player"><img src="images/player.jpg" width="19.8%" alt="The SolidRT client on a phone: the installed apps"></a>
-  <a href="packages/3d/demos/src/the-third-dimension.tsx"><img src="images/the-third-dimension.jpg" width="78.2%" alt="The Third Dimension demo: one 3D scene in three views"></a>
-</p>
+<table>
+  <tr>
+    <td width="22%" align="center" valign="top">
+      <a href="apps/player"><img src="images/player.jpg" width="100%" alt="The SolidRT client on a phone: the installed apps"></a>
+      <br><sub>The SolidRT player</sub>
+    </td>
+    <td width="78%" align="center" valign="top">
+      <a href="packages/3d/demos/src/the-third-dimension.tsx"><img src="images/the-third-dimension.jpg" width="100%" alt="The Third Dimension demo: one 3D scene in three views"></a>
+      <br><sub>The Third Dimension: one 3D scene in three views</sub>
+    </td>
+  </tr>
+</table>
 
 SolidRT is a runtime for applications written in SolidJS. You write components in TypeScript, and SolidRT runs them as native applications on Linux, macOS, Windows and Android, with iOS on the way. Run a single application bundle on every platform, from desktops to budget Android tablets and TV boxes, on the same native runtime everywhere.
 
@@ -34,16 +42,26 @@ Everything an application needs is built in: HTTP, SQLite, files, subprocesses, 
 
 Development is built for humans and agents working together. One dev server drives the live application on every connected device at once, agents see and control it over MCP, and a built-in test framework runs it headless, in CI as on your desk.
 
-<p>
-  <a href="https://github.com/wellawaretech/live-mix"><img src="images/live-mix.jpg" width="78.2%" alt="The Live Mix demo: a video and a camera feed, mixed and encoded live"></a>
-  <a href="https://github.com/wellawaretech/solinux"><img src="images/solinux.jpg" width="19.8%" alt="The SoLinux demo on a phone: a Linux shell installing a package"></a>
+<table>
+  <tr>
+    <td width="78%" align="center" valign="top">
+      <a href="https://github.com/wellawaretech/live-mix"><img src="images/live-mix.jpg" width="100%" alt="The Live Mix demo: a video and a camera feed, mixed and encoded live"></a>
+      <br><sub>Live Mix: a video and a camera feed, mixed and encoded live</sub>
+    </td>
+    <td width="22%" align="center" valign="top">
+      <a href="https://github.com/wellawaretech/solinux"><img src="images/solinux.jpg" width="100%" alt="The SoLinux demo on a phone: Alpine Linux on an emulated RISC-V CPU, installing a package"></a>
+      <br><sub>SoLinux: Alpine Linux on an emulated RISC-V CPU</sub>
+    </td>
 <!--  <a href="https://github.com/wellawaretech/kitchen-timer"><img src="images/timer.jpg" width="19.8%" alt="The Timer demo on a phone: a kitchen timer dial set to 2 minutes"></a> -->
-</p>
+  </tr>
+</table>
 <p><sub>Video in Live Mix: Tears of Steel (c) Blender Foundation, <a href="https://mango.blender.org">mango.blender.org</a>, under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub></p>
 
 ## Quick start
 
-SolidRT development runs on [Bun](https://bun.sh), so install that first. Nothing else is needed: the runtime binary for your platform comes with the CLI. Applications run on SolidRT's own JavaScript runtime, Flux, so a shipped application carries no Bun.
+Install [Bun](https://bun.sh) first. You do not need other software, because the CLI includes the runtime binary for your platform. Bun is necessary only for development. Your app runs on Flux, the JavaScript runtime of SolidRT, and does not contain Bun.
+
+To make a new app and run it, use these commands:
 
 ```sh
 bun create solidrt@latest my-app
@@ -59,37 +77,55 @@ sol client --server <host>:<port>
 ```
 -->
 
-To use an Android device, connect it through `adb`, then run the command below.
-This installs and launches the client for you. 
+To use an Android device, connect it through `adb`. Then run this command. It installs the development client on the device and starts it.
+
 ```sh
 bun run android
 ```
 
-To ship the app, give it an `appId` in `package.json` (for example `"com.example.myapp"`), then pack it.
+To ship the app:
+
+1. Set `appId` in the `solidrt` section of `package.json`, for example `"com.example.myapp"`.
+2. Pack the app with one of these commands:
 
 ```sh
 bun run pack          # one executable for this platform
 bun run pack --apk    # an Android APK
 ```
 
-The executable is a single file that holds the runtime, your app code and its assets. Building an APK needs no Android SDK, Android Studio or Gradle.
+The executable is one file. It contains the runtime, your app code and its assets. You do not need the Android SDK, Android Studio or Gradle to build an APK.
 
 ## Developing with an agent
 
 > [!IMPORTANT]
-> So far only [Claude Code](https://claude.com/claude-code) has been tested. The `.mcp.json` a new project ships is in Claude Code's format. Other agents read their MCP configuration from their own files, which [debugging.md](packages/cli/agents/debugging.md) lists.
+> We have tested only [Claude Code](https://claude.com/claude-code). The `.mcp.json` file in a new project has the format of Claude Code. Other agents read their MCP configuration from different files. [debugging.md](packages/cli/agents/debugging.md) lists these files.
 >
-> Whatever agent you use, check that the `solidrt` MCP server is connected before you start. Agents usually ask once before they start a project's MCP server: approve it, then check the agent's list of servers (in Claude Code, `/mcp`). Without it, the agent can write code but cannot see the application.
+> Before you start, make sure that the `solidrt` MCP server is connected:
+>
+> 1. Start your agent. Most agents ask for your approval before they start the MCP server of a project.
+> 2. Approve the server.
+> 3. Look at the server list of the agent. In Claude Code, use `/mcp`.
+>
+> Without this server, the agent can write code, but it cannot see the app.
 
 SolidRT is built to develop applications together with AI agents.
 
-A new project comes ready for it. `AGENTS.md` is the entry point. It sends the agent on to the guidance that ships inside each package: every package has its own `AGENTS.md`, topic guides the agent reads before a given piece of work, and close to a hundred working examples to copy from. All of it sits in `node_modules`, so it always matches the installed version.
+A new project contains the files that an agent needs. The agent starts with `AGENTS.md`. This file refers to the documentation in the SolidRT packages:
+
+- Each library package has its own `AGENTS.md`.
+- Topic guides give the details for one type of work. The agent reads the applicable guide before it starts that work.
+- Approximately 100 examples show code that the agent can copy.
+
+These files are in `node_modules`, so they always agree with the installed version.
 
 The agent sees the application, not a screenshot. `.mcp.json` registers the `solidrt` MCP server, which is wired into every layer of the runtime. Through it the agent works on every client connected to the dev server at once, from your desktop to a phone, a tablet or a TV. It reads the live render tree, snapshots any part of it, injects debug commands, and drives the application with real keyboard, mouse and gamepad events.
 
 It controls time as well: slow the application down, pause it, and step forward one frame at a time, so an animation or a transition can be inspected frame by frame instead of guessed at. That is the actual state of the application, at the level the renderer sees it, so an agent can build, run and test a complete application with minimal intervention. Developer tooling that shows the same view is on the way.
 
-To start, keep `bun run dev` running and start the agent in the project folder.
+To start:
+
+1. Run `bun run dev`, and do not stop it.
+2. Start the agent in the project folder.
 
 ## Highlights
 
@@ -107,14 +143,14 @@ SolidRT is built to carry an application past the prototype.
 
 ## Project status
 
-SolidRT is in alpha and under active development. Expect APIs to change and new surface to land: it is being built in the open, and it is moving.
+SolidRT is in alpha, and we develop it in the open. The APIs can change, and we add new features frequently.
 
-- **iOS is on the way.** The development client runs in the iOS simulator on the same rendering path as every other platform, ANGLE on Metal, and CI builds and launches it on every push. Device builds, packing an app for iOS, and the iOS side of facilities such as the share sheet, haptics and file dialogs are still to come, and iOS is not part of a release yet.
-- **Agents are the best way to take it for a spin today.** The MCP integration already works extremely well: an agent can scaffold, build, run and drive a real application with little intervention.
-- **The extension packages move fastest.** `@solidrt/components`, `@solidrt/2d`, `@solidrt/3d` and `@solidrt/router` are younger than the core and will change more than it does.
-- **Packaging is not production-ready yet.** `sol pack` makes a single executable per desktop platform and an Android APK, good for trying an app out and handing it around. Code signing for macOS and Windows and Android App Bundles for Google Play are still to come.
-- **Over-the-air updates are on the roadmap.** The version store they install into is in place; signed delivery and rollback are still to come.
-- **The focus is shifting towards the human experience.** Documentation and developer tooling, the parts of the workflow a person touches directly.
+- **iOS support is a preview.** On a Mac, `sol run --ios` runs your app in the iOS simulator. `sol pack --ios --simulator` packs your app for the simulator. The renderer is the same as on the other platforms, and uses ANGLE on Metal. Each release includes preview packages for iOS. You cannot use `sol` to install or pack an app for an iOS device yet. The share sheet, haptics and file dialogs are not available on iOS yet.
+- **We recommend that you try SolidRT with an agent.** The MCP integration works well. An agent can make, build, run and control an app with little help from you.
+- **The extension packages change most.** `@solidrt/components`, `@solidrt/2d`, `@solidrt/3d` and `@solidrt/router` are newer than the core. Their APIs will change more than the API of the core.
+- **Packaging is not ready for production.** `sol pack` makes one executable for each desktop platform, and an APK for Android. Use them to try an app and to share it with testers. Code signing for macOS and Windows is not available yet. Android App Bundles for Google Play are not available yet.
+- **Over-the-air updates are not available yet.** The version store that will hold the updates is complete. Signed delivery and rollback are not.
+- **Our next priority is the developer experience.** We will improve the documentation and the developer tools.
 
 ## Documentation
 
@@ -127,31 +163,31 @@ Common questions, such as how an interpreted engine keeps up and why the executa
 
 **Rust crates**
 
-- `ore` - the OS layer: every OS facility behind one contract (windowing, input, the GL surface, audio devices, camera, clipboard, links, share, lifecycle, ...), through SDL where SDL reaches and native code where it stops
-- `anvil` - the 2D renderer: GLES draws through glow (GL), with no dependency on the rest of SolidRT
-- `alloy` - the window's scene and its rendering: the render tree, layout (taffy), hit testing, compositing and frame timing, drawn through anvil
-- `forge` - portable capabilities, the same code on every platform (HTTP, sqlite, fs, subprocess, p2p, audio and video decoding, ...): the capability cores Flux builds on
-- `flux` - JavaScript runtime (QuickJS-based): exposes Ore, Alloy and Forge through `flux:*` modules, embeddable and standalone
-- `lattice` - the runtime itself: binds Ore, Alloy, Forge and Flux, drives the window and the frame loop, loads and sandboxes the packed app, and adds the `sol:*` modules
-- `runtime` - the stock program over Lattice (crate `solidrt`), with two binaries:
-  - `solidrt` - what an application ships with
-  - `solidrt-go` - the development client: the same runtime, connected to a dev server, with the player and the debug tooling on top. Also built as an Android app, and as an iOS app for the simulator
+- `ore` - the OS layer. It gives one contract for each OS facility, such as windows, input, the GL surface, audio devices, the camera, the clipboard and links. It uses SDL where possible, and native code for the rest.
+- `anvil` - the 2D renderer. It draws with OpenGL ES through glow, and does not depend on the other crates.
+- `alloy` - the scene of the window and its rendering. It contains the render tree, layout (taffy), hit testing, compositing and frame timing. It draws through anvil.
+- `forge` - the portable capabilities, with the same code on all platforms. Examples are HTTP, SQLite, files, subprocesses, peer-to-peer, and audio and video decoding.
+- `flux` - the JavaScript runtime, built on QuickJS. It makes Ore, Alloy and Forge available through the `flux:*` modules. You can embed it or use it alone.
+- `lattice` - the SolidRT runtime. It connects Ore, Alloy, Forge and Flux, and controls the window and the frame loop. It loads the packed app in a sandbox, and adds the `sol:*` modules.
+- `runtime` - the stock program that uses Lattice (crate `solidrt`). It has two binaries:
+  - `solidrt` - the production runtime. A packed app contains this binary.
+  - `solidrt-go` - the development client. It is the same runtime, with the player, the debug tools and a connection to a dev server. It is also available as an Android app and as an iOS app (preview).
 
 **npm packages**
 
-- `@solidrt/core` - links SolidJS with Lattice; the main package for application developers
-- `@solidrt/cli` - developer tooling
-- `@solidrt/test` - tests for a SolidRT app, run headless with `sol test`
+- `@solidrt/core` - the main package for app developers. It connects SolidJS to Lattice.
+- `@solidrt/cli` - the developer tools, with the `sol` command
+- `@solidrt/test` - the test library for apps. `sol test` runs the tests without a display.
 - `@solidrt/flux-types` - TypeScript type definitions for the Flux runtime
-- `create-solidrt` - project scaffolding (`bun create solidrt@latest`)
-- `solidrt` - holds the name on npm; the code lives under the `@solidrt` scope
+- `create-solidrt` - makes a new project (`bun create solidrt@latest`)
+- `solidrt` - reserves the name on npm. The code is in the `@solidrt` packages.
 
 **npm extension packages**
 
-- `@solidrt/components` - higher-level components built on the core primitives
-- `@solidrt/2d` - instanced sprite layer: your atlases bound together, thousands of sprites in a single draw call
-- `@solidrt/3d` - retained 3D scene graph: meshes, materials and a camera as Solid components
-- `@solidrt/router` - screens as routes: a typed route tree, a stack, links in and the location out
+- `@solidrt/components` - standard components, made from the core elements
+- `@solidrt/2d` - a sprite layer. It draws thousands of sprites in one draw call.
+- `@solidrt/3d` - a 3D scene graph, with meshes, materials and cameras as Solid components
+- `@solidrt/router` - screens as routes, with a typed route tree, a stack and links
 
 **Platform packages**
 
@@ -162,8 +198,8 @@ Common questions, such as how an interpreted engine keeps up and why the executa
 - `@solidrt/android-arm64-v8a` - Android arm64
 - `@solidrt/android-armeabi-v7a` - Android arm 32-bit
 - `@solidrt/android-x86_64` - Android x86_64 (emulators, Chromebooks)
-- `@solidrt/ios-arm64` - iOS arm64 devices (preview: `sol` does not use it yet)
-- `@solidrt/ios-arm64-sim` - the iOS simulator on Apple Silicon (preview)
+- `@solidrt/ios-arm64` - iOS arm64 devices (preview). `sol` does not use this package yet.
+- `@solidrt/ios-arm64-sim` - the iOS simulator on Apple Silicon (preview). `sol run --ios` and `sol pack --ios --simulator` use this package.
 
 ## Development
 

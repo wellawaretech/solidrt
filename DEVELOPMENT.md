@@ -1,73 +1,114 @@
 # Development
 
-This document covers working on SolidRT itself. For building applications with SolidRT, see the [README](README.md).
+This document tells you how to work on SolidRT itself. To build an app with SolidRT, read the [README](README.md).
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) - for development only
-- [Rust](https://rustup.rs) - for building `solidrt-go` and the runtime
+Install this software on all platforms:
 
-Every build carries video playback (`VIDEO=0` leaves it out), which builds
-the vendored libvpx and libopus from the `forge/vendor` submodules: run
-`git submodule update --init` once, and have `nasm` (or `yasm`) installed for
-libvpx's x86 SIMD code.
+- [Bun](https://bun.sh). It runs the CLI and the dev server.
+- [Rust](https://rustup.rs), through rustup. The first build installs the pinned Rust version.
+- `make`, CMake and a C/C++ toolchain. The build compiles SDL and other native libraries from source.
+- `nasm`, on x64 only. libvpx uses it for its SIMD code.
+
+The sections below give the details for each platform.
+
+### Linux
+
+The build also needs libclang and the development packages of SDL. CI installs the packages in [packages.txt](.github/actions/linux-system-deps/packages.txt).
+
+On Ubuntu, run this command from the repo root to install them:
+
+```sh
+xargs -a .github/actions/linux-system-deps/packages.txt sudo apt-get install -y
+```
+
+On a different distribution, install the equivalent packages.
+
+### macOS
+
+Install the Xcode Command Line Tools and CMake. To build for iOS, install the full Xcode.
 
 ### Windows
 
-The makefiles are POSIX shell scripts, so run `make` from **Git Bash** (shipped
-with [Git for Windows](https://git-scm.com)), not from PowerShell or cmd. On top
-of Bun and Rust (MSVC toolchain) you need:
+The makefiles use a POSIX shell. Run `make` from Git Bash, not from PowerShell or cmd.
 
-- [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/)
-  with the "Desktop development with C++" workload. This also ships CMake; put
-  `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`
-  on your `PATH` (SDL3 is built from source through CMake).
-- LLVM (for `libclang`, used by bindgen to build QuickJS):
-  `winget install LLVM.LLVM --location "$env:LOCALAPPDATA\LLVM"` installs
-  without admin rights. Then set the user environment variable
-  `LIBCLANG_PATH` to `%LOCALAPPDATA%\LLVM\bin`.
-- [MSYS2](https://www.msys2.org) with `pacman -S make diffutils
-  mingw-w64-x86_64-nasm`, and its `usr\bin` and `mingw64\bin` on `PATH`
-  ahead of Git's. Its make (4.x) drives the makefiles; GnuWin32's Make 3.81
-  does not understand `C:/` paths and fails on `platform.mk`. The vendored
-  libvpx has a POSIX build: its configure runs
-  under `sh` and generates a Visual Studio solution that the build compiles
-  with the Build Tools' `msbuild`, but the makefiles that get there run
-  `#!/bin/bash` scripts, so `make` must be MSYS2's (forge's build.rs takes
-  it from beside the `sh` it finds); a native make would launch `bash`
-  through Windows' own search order and hit the WSL launcher in System32.
-  The asm step calls `nasm`.
+1. Install [Git for Windows](https://git-scm.com). It includes Git Bash.
+2. Install the MSVC toolchain of Rust.
+3. Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/) with the "Desktop development with C++" workload. This workload includes CMake.
+4. Add the CMake folder to your `PATH`:
+   `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`
+5. Install LLVM. The QuickJS build uses its `libclang`. This PowerShell command does not need administrator rights:
+   `winget install LLVM.LLVM --location "$env:LOCALAPPDATA\LLVM"`
+6. Set the user environment variable `LIBCLANG_PATH` to `%LOCALAPPDATA%\LLVM\bin`.
+7. Install [MSYS2](https://www.msys2.org).
+8. In an MSYS2 shell, run `pacman -S make diffutils mingw-w64-x86_64-nasm`.
+9. Add the `usr\bin` and `mingw64\bin` folders of MSYS2 to your `PATH`. Put them before the folders of Git.
+10. Open a new terminal. The changes to the environment variables have no effect in an open terminal.
 
-Open a fresh terminal after changing `PATH` or `LIBCLANG_PATH`, then run
-`make client` from Git Bash at the repo root. The first build also downloads
-an Electron zip (~140 MB) into `dist/win32-x64-msvc/` to extract the ANGLE DLLs.
+Use only the `make` of MSYS2:
+
+- GnuWin32 Make 3.81 cannot read `C:/` paths. It stops with an error in `platform.mk`.
+- The libvpx build runs `bash` scripts. A native Windows `make` can start the WSL launcher in System32 instead of the correct `bash`.
 
 ## Setup
 
+Run these commands from the repo root:
+
 ```sh
+git submodule update --init
 bun install
 ```
 
+The submodules contain the source of the vendored native libraries. They are in `forge/vendor` and `alloy/vendor`.
+
+## Building
+
+Run these commands from the repo root:
+
+| Command             | Description                                         |
+| ------------------- | --------------------------------------------------- |
+| `make help`         | Show the build targets, with Android, iOS and dist  |
+| `make client`       | Build the development client, `solidrt-go`          |
+| `make runtime`      | Build the production runtime, `solidrt`             |
+| `make flux`         | Build the `flux`, `fluxc` and `fluxrt` binaries     |
+| `make format`       | Format the Rust code                                |
+
+The build puts the binaries in `dist/<platform>/`.
+
+A build is a release build by default. For a debug build, add `PROFILE=debug`.
+
+On Windows and macOS, the first build also downloads the ANGLE libraries. The download is approximately 2 MB.
+
+The runtime includes video playback by default. The capabilities, such as video, are Cargo features of `lattice`. To build a runtime without some of them, read [Build a custom runtime](docs/guides/custom-runtime.md).
+
+## Testing
+
+Run these commands from the repo root:
+
+| Command             | Description                                                  |
+| ------------------- | ------------------------------------------------------------ |
+| `bun run sol check` | Bundle and typecheck the apps, the examples and the tests    |
+| `bun run sol test`  | Run the JavaScript tests                                     |
+| `make test`         | Run all Rust tests. This command takes many minutes          |
+
+Before you run `bun run sol test`, run `make flux` and `make client`. The tests use these binaries.
+
 ## SOLIDRT_HOME
 
-Set `SOLIDRT_HOME` to the root of this repository so the CLI picks up locally built binaries instead of the published npm packages:
+`SOLIDRT_HOME` tells the CLI to use the binaries of your checkout, not the published npm packages. Set it to the root of this repository:
 
 ```sh
 export SOLIDRT_HOME=/path/to/solidrt
 ```
 
-With `SOLIDRT_HOME` set, `sol run` and similar commands will resolve binaries from `dist/<platform>/` - the output of the build steps below.
+Set it in these conditions:
 
-## Building
+- You run an app that is not in this repository.
+- You use your own Android or iOS builds.
 
-Run from the repo root:
+It is not necessary for desktop builds when you run `sol` from this repository. The CLI then finds `dist/<platform>/` automatically.
 
-| Command                         | Description                                             |
-| ------------------------------- | ------------------------------------------------------- |
-| `make help`                     | List all build targets, including Android and dist       |
-| `make client`                   | Build the `solidrt-go` client binary                     |
-| `make runtime`                  | Build the production runtime binary                      |
+## Contributing
 
-Binaries are staged into `dist/<platform>/` after a successful build.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+For the contribution guidelines, read [CONTRIBUTING.md](CONTRIBUTING.md).

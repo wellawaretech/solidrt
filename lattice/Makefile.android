@@ -20,8 +20,8 @@
 # (an AAB, split per device at delivery), not a fat APK - see
 # okf/backlog/standalone-android-apk.md.
 
-# The platform package for the ABI being built. Not every ABI has one (x86_64
-# is a dev-only artifact), so the dist goals stage into it only when it exists.
+# The platform package for the ABI being built. The dist goals stage into it
+# only when it exists, so an ABI without a package builds too.
 PKG_ANDROID = $(CURDIR)/../packages/android-$(ANDROID_ABI)
 
 ANDROID_DIST       = $(SOLIDRT_HOME)/dist/android/$(ANDROID_ABI)
