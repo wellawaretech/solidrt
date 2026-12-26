@@ -2,33 +2,47 @@
 
 {{ usage demo }}
 
-The demos the SolidRT packages come with, shipped pre-bundled with the CLI so
-every install has all of them, whether or not the packages themselves are
-installed. Without an argument it lists them, numbered:
+The SolidRT packages have demos. The CLI ships all of them as finished
+bundles. Thus, every installation has all the demos, also when the packages
+are not installed. Without an argument, the command prints a list with
+numbers:
 
 ```
   1  3d/the-third-dimension
   2  components/gallery
 ```
 
-`sol demo 1` runs that one, exactly as [sol run](../server/docs.md) runs any
-project: a dev server and a local client window, with the same server
-options (`--lan` to reach it from a device, `--port`, `--tunnel`). So a
-running demo is an app the [console](../console/docs.md) picks up like any
-other, with its tree, stats and control API. The qualified name works too
-(`sol demo 3d/the-third-dimension`), which is the stable way to name one in
-a script - the numbers follow the list.
+`sol demo 1` runs the first demo. It starts a dev server and a local client
+window, as [sol run](../server/docs.md) does for a project. The server options
+are the same: `--lan` (to connect a device), `--port` and `--tunnel`. The
+[console](../console/docs.md) shows a demo that runs as it shows any other
+app, with its tree, its stats and its control API.
 
-A package keeps its demos in `demos/` in the repository, and that folder is
-one project: its own package.json, one `assets/` folder, and `src/<name>.tsx`
-per demo. The CLI ships that project bundled (`dist/demos/<package>/`, built
-by `make -C packages/cli demos`, its assets converted then with `sol
-assets --output`), and `sol demo` serves it with the chosen bundle as its
-entry and `--raw-assets`, so no tool needs to be installed. So the demos of one package share a dev server and a
-port - start a second one while the first is up and it says so. Demos from
-different packages run side by side.
+You can also use the full name, for example `sol demo 3d/the-third-dimension`.
+Use the full name in a script, because the numbers change when the list
+changes.
 
-The bundles are what runs, so editing a demo's source does not reload it. In
-a checkout, work on a demo with `sol run src/<name>.tsx --project` from the
-package's `demos/` folder, and rebuild the shipped bundles with
-`make -C packages/cli demos` when done.
+## How a package ships its demos
+
+In the repository, a package keeps its demos in its `demos/` folder. This
+folder is one project. It has its own package.json, one `assets/` folder, and
+one `src/<name>.tsx` for each demo.
+
+The CLI ships this project as bundles in `dist/demos/<package>/`. The command
+`make -C packages/cli demos` builds them. It also converts the assets, with
+`sol assets --output`. `sol demo` serves the project with the selected bundle
+as its entry. It uses `--raw-assets`, so you do not have to install a tool.
+
+The demos of one package share one dev server and one port. If you start a
+second demo of the same package while the first one runs, the command tells you
+so. Demos of different packages can run at the same time.
+
+## Edit a demo
+
+`sol demo` runs the bundles. An edit of the source of a demo does not reload
+it. To work on a demo in a checkout of the repository:
+
+1. Go to the `demos/` folder of the package.
+2. Run `sol run src/<name>.tsx --project`.
+3. When you are done, build the bundles again with
+   `make -C packages/cli demos`.

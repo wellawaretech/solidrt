@@ -1,39 +1,51 @@
 # @solidrt/cli
 
-Developer tooling for SolidRT: `sol`, one command-line tool covering the
-whole cycle of a `@solidrt/core` application: scaffold, develop, inspect,
-ship. A GUI inspector, itself a SolidRT app, is in progress alongside it.
+This package contains the developer tools for SolidRT. `sol` is one
+command-line tool for the full cycle of a `@solidrt/core` application: make a
+project, develop it, inspect it and ship it. The package also ships a console
+with a graphical interface (`sol console`), which is itself a SolidRT app.
 
 > LLM agents: `AGENTS.md` in this package is a dense, self-contained quickstart.
 
-Bun is a dev prerequisite only; apps run on the bundled `flux` runtime.
-Invoke via `bun run sol <command>`. A scaffolded project wires the common
-commands into scripts, so day-to-day work is `bun run dev`, `bun run
-android` (and `server`, `client`, `pack` for the rest).
+You need Bun only for development. An app runs on the `flux` runtime that
+ships with it.
+
+Start a command with `bun run sol <command>`. A new project has scripts for
+the usual commands: `bun run dev` and `bun run android` for the daily work,
+and also `server`, `client`, `pack`, `check` and `test`.
 
 ## Commands
 
 | Command | |
 | --- | --- |
-| [`sol init <dir>`](src/init/docs.md) | scaffold a new project into a new (empty) folder |
+| [`sol init <dir>`](src/init/docs.md) | make a new project in a new folder |
 | [`sol run [file]`](src/server/docs.md) | dev server + local client window |
 | [`sol server [file]`](src/server/docs.md) | dev server only |
-| [`sol client`](src/client/docs.md) | client only, attached to the project's dev server |
+| [`sol client`](src/client/docs.md) | client only, attached to the dev server of the project |
 | [`sol android`](src/android/docs.md) | install and launch the client on a connected Android device |
-| [`sol demo [n]`](src/demo/docs.md) | list the demos the CLI ships, or run one |
+| [`sol demo [n]`](src/demo/docs.md) | list the demos that the CLI ships, or run one |
 | [`sol console`](src/console/docs.md) | start the dev console: the dev servers on this machine and their clients |
-| [`sol check [file]`](src/check/docs.md) | build and typecheck, writing nothing |
+| [`sol check [file]`](src/check/docs.md) | build and typecheck, and write nothing |
 | [`sol test [file]`](src/test/docs.md) | run the tests (tests/*.test.ts) on the flux runtime |
 | [`sol bundle [file]`](src/bundle/docs.md) | transpile to JS or bytecode (dist/bundle/) |
-| [`sol assets`](src/assets/docs.md) | convert the project's assets/ as the app receives them, and list what each file ships as |
-| [`sol render [file]`](src/render/docs.md) | render frames offscreen, optionally replaying a script |
+| [`sol assets`](src/assets/docs.md) | convert the files in assets/ as the app receives them, and list what each file ships as |
+| [`sol tool [name]`](src/tool/docs.md) | list the tools that the installed packages ship, or run one |
+| [`sol render [file]`](src/render/docs.md) | render frames offscreen, with a recorded script if you have one |
 | [`sol pack [file]`](src/pack/docs.md) | bundle + compile to a standalone executable (experimental) |
-| [`sol mcp`](src/mcp/docs.md) | MCP server (stdio) exposing the running dev server to agents |
+| [`sol mcp`](src/mcp/docs.md) | MCP server (stdio) that gives agents access to the running dev server |
 
-`sol --help` lists every command and option; `sol --version` prints the
-version. Run from the project root to work on the project (its entry is
-`solidrt.entry` in package.json, default `src/index.tsx`); pass a file to
-work on that file on its own.
+`sol --help` lists all the commands and options. `sol --version` prints the
+version.
+
+To work on a project, run `sol` from the project root. The entry of the
+project is `solidrt.entry` in package.json. The default is `src/index.tsx`.
+
+To work on one file on its own, give the file. In a project root, `run`,
+`server`, `bundle`, `pack` and `render` also need one of these flags with a
+file:
+
+- `--file` uses the file on its own and ignores the project.
+- `--project` uses the project, with the file as its entry.
 
 ## Develop
 
@@ -41,12 +53,12 @@ work on that file on its own.
 sol run
 ```
 
-Starts the dev server and a local client window against it. The server
-pushes the bundle to every connected client, so one server can drive a
-desktop window and a phone at the same time; edits reach them on an
-explicit reload (the MCP `reload` tool) or on save.
+This command starts the dev server and a local client window. The server
+sends the bundle to all connected clients. Thus, one server can drive a
+desktop window and a phone at the same time. The clients get an edit when you
+save it, or when an agent calls the MCP `reload` tool.
 
-Split them when you need to:
+You can also start the server and the client separately:
 
 ```sh
 sol server                        # server only
@@ -61,10 +73,17 @@ sol android                       # install and launch on a connected device
 sol mcp
 ```
 
-Exposes the running app to a coding agent: logs, stats, the live render
-tree, screenshots, GPU resources, input injection, a virtual-time transport,
-reload, and the app's own debug commands. A scaffolded project ships an
-`.mcp.json`, so Claude Code attaches with no setup.
+This command gives a coding agent access to the running app:
+
+- The logs, the stats and the live render tree.
+- Screenshots and the GPU resources.
+- Input injection.
+- Control of the app time.
+- Reload.
+- The debug commands of the app itself.
+
+A new project contains an `.mcp.json`. Thus, Claude Code attaches with no
+setup.
 
 ## Record and replay
 
@@ -73,9 +92,10 @@ sol run --capture session.json
 sol render --script session.json --fps 60 --duration 5
 ```
 
-`--capture` records key events from connected clients to a script; `render`
-replays it headlessly and writes frames, which makes bug reports
-reproducible and turns an interaction into a video.
+`--capture` records the key events of the connected clients in a script.
+`render` replays the script without a window and writes the frames. Use this to
+make a bug report that others can reproduce, or to make a video of an
+interaction.
 
 ## Ship
 
@@ -86,18 +106,23 @@ sol bundle                 # transpile to JS or bytecode
 sol pack                   # standalone executable (experimental)
 ```
 
-`sol bundle --flux` and `sol pack --flux` target the bare Flux runtime
-instead of a SolidRT app, for scripts and servers with no UI.
+`sol bundle --flux` and `sol pack --flux` make a program for the Flux runtime
+alone, and not a SolidRT app. Use them for scripts and servers with no UI.
 
 ## Layout
 
-One folder per command under `src/`, named for what it does; the first line
-of each says its runtime. `src/server/` is the dev server, a flux script
-(`bun`-free at runtime, its own tsconfig); `src/stage/` is the asset stage,
-a flux module the dev server and `sol assets` run (its own tsconfig);
-every other command runs on bun. `tools/` holds the CLI's own tools
-(`cli/strip-glsl`).
-`src/lib/` is what the bun commands share, `src/types/` the type-only
-contracts between the two runtimes. Each command folder carries its
-`docs.md` (this site); the depth agents need lives in `agents/` at the
-package root, as in the other packages.
+`src/` has one folder for each command. The name of the folder tells you what
+it does.
+
+| Folder | Content |
+| --- | --- |
+| `src/server/` | The dev server. It is a flux script with its own tsconfig. It does not use `bun` when it runs. |
+| `src/stage/` | The asset stage. It is a flux module with its own tsconfig. The dev server and `sol assets` run it. |
+| the other command folders | They run on bun. |
+| `src/ios/` | The iOS simulator code that `sol run`, `sol server` and `sol pack` use. |
+| `tools/` | The tools of the CLI itself (`cli/strip-glsl`). |
+| `src/lib/` | The code that the bun commands share. |
+| `src/types/` | The contracts between the two runtimes. They contain types only. |
+
+Each command folder has its `docs.md` (this site). The details that agents
+need are in `agents/` at the package root, as in the other packages.

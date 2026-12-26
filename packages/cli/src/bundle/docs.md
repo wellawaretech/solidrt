@@ -2,11 +2,22 @@
 
 {{ usage bundle }}
 
-Writes `dist/bundle/` (or `--output <dir>`): `<name>.sol.js` plus the app's
-isolate modules as `isolates/<id>.js`, or bytecode with `--compile`. Move
-the dir, not the bare file: a bundle loaded without its isolates/ dir loses
-them.
+This command writes to `dist/bundle/`, or to the folder that you give with
+`--output <dir>`:
 
-`--flux` targets the bare [Flux runtime](/runtime/) instead of a SolidRT
-app, for scripts and servers with no UI. `--json` is the dev server's
-rebuild contract, one JSON object on stdout.
+| File | Content |
+| --- | --- |
+| `<name>.sol.js` | the bundle of the app |
+| `isolates/<id>.js` | one file for each isolate module of the app |
+
+With `--compile`, the command writes bytecode files (`.fluxbc`) instead.
+
+Always move the full folder, not only the bundle file. A bundle that loads
+without its `isolates/` folder does not have its isolates.
+
+`--flux` makes a bundle for the [Flux runtime](/runtime/) alone, and not a
+SolidRT app. Use it for scripts and servers with no UI. The name of the bundle
+is then `<name>.flux.js`.
+
+`--json` prints one JSON object on stdout. The dev server uses this option to
+build the app again.

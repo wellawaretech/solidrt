@@ -2,11 +2,19 @@
 
 {{ usage test }}
 
-Runs a project's tests on the runtime the code ships on, not under Bun, so
-a test that passes here passes where the code runs. Each test file is
-bundled and run by the binary its imports name: the `flux` binary for a
-flux program, the dev client (headless) for a file that imports the app
-runtime. Every test runs in an engine of its own.
+This command runs the tests of a project on the runtime that the code ships
+on, and not on Bun. Thus, a test that passes here also passes where the code
+runs.
+
+The command bundles each test file. The imports of the file select the binary
+that runs it:
+
+| Test file | Binary |
+| --- | --- |
+| a flux test: the file, and the modules that it imports, do not use the app runtime | the `flux` binary |
+| an app test: the file, or a module that it imports, uses the app runtime | the dev client, without a window |
+
+Every test runs in its own engine.
 
 ```sh
 sol test                       # every tests/*.test.ts under the current folder
@@ -20,10 +28,12 @@ sol test --only app            # one layer: the app tests (or `flux`)
 sol test --durations           # every test with the time it took
 ```
 
-A test file lives in a `tests/` folder of its package or project, never
-beside the sources, and is named `<something>.test.ts` (or `.test.tsx`). A
-test of plain logic or of a flux program registers its tests with
-`flux:test`:
+## Write a test
+
+Put a test file in the `tests/` folder of its package or project, never next to
+the source files. Its name is `<something>.test.ts` or `<something>.test.tsx`.
+
+A test of plain logic or of a flux program uses `flux:test`:
 
 ```ts
 import { test, expect } from "flux:test"
@@ -34,73 +44,108 @@ test("matchPath: a param segment matches any value", () => {
 })
 ```
 
-Tests are flat. There is no `describe` and there are no hooks: the file is
-the group, the name is a sentence that names its subject, and shared setup
-is a plain function a test calls. `--filter` is how a subset is run. The
-matchers are listed with the module, in the
-[Runtime reference](/runtime/modules/).
+Tests have no groups. There is no `describe`, and there are no hooks:
 
-A test runs on real time: its timers, `performance.now()` and `Date.now()`
-are the wall clock's. Logic with a timeout is tested by waiting for it, or
-takes its delay as a parameter, so a test can pass a short one.
+- The file is the group.
+- The name of a test is a sentence that names its subject.
+- Shared setup is a plain function that a test calls.
+- To run only some of the tests, use `--filter`.
 
-Each file runs in a fresh process, one file after another. Its working
-directory is a sandbox of its own under the `.solidrt-data/test/` of the
-package or project that holds its `tests/` folder, emptied before every
-test, so a test writes relative paths and starts from no stored state. The
-project's own files are reached as an app reaches them: a path under
-`assets/` reads the project's `assets/` folder (read-only), and a file
-imported `with { type: "binary" }` or `with { type: "text" }` is inlined in
-the bundle as a `Uint8Array` or a string. Inside the process the
-file is evaluated once to list its tests and once more for every test, in
-a fresh engine: a test starts from the file's freshly evaluated state, so
-what one test changed, registered or left running is not there for the
-next, and a test passes or fails the same whether it runs alone or after
-the others. The file's top level runs once per test for that; keep it to
-registering tests and cheap setup.
+The [Runtime reference](/runtime/modules/) lists the matchers with the module.
 
-Nothing is retried. A failure prints the expected and the received value
-and the source line, then what the host read in the test's engine at that
-moment (`In flight: 1 fetch` names work the test had started and not
-finished), then what the test printed. An uncaught error (a throw in a
-timer callback, a rejection nobody handles) fails the test it happened
-in. A test that does not finish within 30 seconds fails as timed out, a
-synchronous loop included, and one that waits on a promise nothing will
-settle fails at once, so a test cannot pass by never finishing. The
-command exits nonzero on any failure.
+A flux test runs in real time. Its timers, `performance.now()` and
+`Date.now()` use the real clock. To test logic with a timeout, wait for the
+timeout. As an alternative, make the delay a parameter, so that the test can
+give a short one.
 
-A file's line carries the time its tests took, and the closing line the
-run's; `--durations` lists every test with its own, to find the one that
-is slow or near the cap.
+## How a file runs
 
-`Math.random()` is seeded in every test's engine. A test that draws random
-inputs, and code under test that calls `Math.random()`, therefore does the
-same on every run, whatever tests ran before it. `--seed <n>` runs the tests on another sequence, to try more
-inputs; a failure found that way comes back with the same number:
+Each file runs in a new process. The files run one after the other.
+
+**The working folder** is a sandbox in `.solidrt-data/test/` of the package or
+project that contains the `tests/` folder. The command empties it before every
+test. Thus, a test can write to relative paths, and no test starts with stored
+data.
+
+**The files of the project** are available as they are for an app:
+
+- A path below `assets/` reads the `assets/` folder of the project. This folder
+  is read-only.
+- An import `with { type: "binary" }` puts the file in the bundle as a
+  `Uint8Array`.
+- An import `with { type: "text" }` puts the file in the bundle as a string.
+
+**The code of the file** runs one time to list the tests, and one more time for
+each test, in a new engine. Thus, a test starts from the initial state of the
+file. The next test does not see what a test changed, registered or did not
+stop. A test has the same result alone and after other tests.
+
+Because the top level of the file runs again for every test, use it only to
+register tests and for fast setup.
+
+## Failures
+
+The command never runs a failed test again. For a failure, it prints this
+information, in this order:
+
+1. The expected value, the received value and the source line.
+2. What the engine of the test did at that moment. For example,
+   `In flight: 1 fetch` names work that the test started and that was not
+   complete.
+3. What the test printed.
+
+These also make a test fail:
+
+| Problem | Result |
+| --- | --- |
+| an uncaught error, for example a throw in a timer callback, or a rejection that no code handles | the test in which it occurs fails |
+| a test that is not complete after 30 seconds, also in a synchronous loop | the test fails with a timeout |
+| a test that waits for a promise that nothing can settle | the test fails immediately |
+
+Thus, a test that never ends cannot pass. If a test fails, the exit code of the
+command is not zero.
+
+The line of a file shows the time of its tests. The last line shows the time of
+the full run. `--durations` lists the time of every test. Use it to find a test
+that is slow or near the limit.
+
+## Random numbers
+
+`Math.random()` has a fixed seed in the engine of every test. This applies to a
+test that uses random input, and to the code under test. Thus, they do the same
+in every run, and the tests before them have no effect.
+
+`--seed <n>` runs the tests with a different sequence, to try more input. If
+you find a failure in this way, the same number gives the same failure again:
 
 ```sh
 sol test tests/pick.test.ts --seed 12345
 ```
 
-Everything after `--` reaches the test file as its `flux:process` argv.
+## Arguments, isolates and assets
 
-An app test runs with the project's isolates: its `"use isolate"` modules
-are found under the source root (the directory of the entry, `src/` unless
-`solidrt.entry` says otherwise) and named as `sol run` names them, so
-`isolate("mesher")` works from the loaded app and from the test. A package
-with no app entry has no isolates of its own.
+The test file gets everything after `--` as its `flux:process` argv.
 
-An app test reads `assets/` as the app does under the dev server: as [sol
-assets](../assets/docs.md) builds it in the dev profile, a converted file
-under its source's path. A flux test reads the project's `assets/` folder
-as it is.
+An app test runs with the isolates of the project. The command finds the
+`"use isolate"` modules in the source folder. This is the folder of the entry:
+`src/`, or a different folder if `solidrt.entry` names one. The modules have
+the same names as in `sol run`. Thus, `isolate("mesher")` works from the loaded
+app and from the test. A package without an app entry has no isolates of its
+own.
 
-A test can import every headless module (`flux:fs`, `flux:http`,
-`flux:sqlite`, ...): a server under test is started with `serve` and called
-with `fetch` over loopback.
+An app test reads `assets/` as the app does with the dev server. The files are
+the output of [sol assets](../assets/docs.md) for the dev profile: a converted
+file has the path of its source. A flux test reads the `assets/` folder of the
+project as it is.
 
-Work a test set off without holding its promise is waited for with
-`settle()`, not with a sleep:
+A test can import every module that does not need a window, for example
+`flux:fs`, `flux:http` and `flux:sqlite`. To test a server, start it with
+`serve` and call it with `fetch` over loopback.
+
+## Wait for work
+
+A test can start work and have no promise for it. Wait for that work with
+`settle()`, not with a delay:
 
 ```ts
 import { test, expect, settle } from "flux:test"
@@ -112,16 +157,24 @@ test("save writes the record", async () => {
 })
 ```
 
-`settle()` ends when nothing the test started is still in flight: work that
-completes by itself (a fetch, a body or file read, a query, a connect, an
-isolate call) has landed and what it woke has run. What stands is not
-waited for: a listening server, an open socket, a running child, a timer.
+`settle()` ends when nothing that the test started is still in flight. This is
+work that completes by itself:
+
+- A fetch.
+- A read of a body or a file.
+- A query.
+- A connection that opens.
+- A call to an isolate.
+
+The work is complete, and the code that waited for it ran. `settle()` does not
+wait for things that stay: a server that listens, an open socket, a child
+process that runs, or a timer.
 
 ## App tests
 
-A test that imports `@solidrt/test` is an app test. It runs on the dev
-client without a window, and it has no wall clock: time is the frames the
-test asks for.
+A test that imports `@solidrt/test` is an app test. It runs on the dev client
+without a window. It does not use the real time. Its time is the frames that
+the test asks for:
 
 ```ts
 import { test, expect } from "@solidrt/test"
@@ -136,10 +189,10 @@ test("the hint shows after half a second", async app => {
 }, { fps: 1000 })
 ```
 
-A test of UI mounts it, names nodes the way a user would and sends input
-through the real pipeline:
+To test a user interface, mount it. Find the nodes by what a user sees. Send
+input, which goes through the same path as real input:
 
-```tsx
+```tsx nocheck
 import { test, expect } from "@solidrt/test"
 
 test("a tap increments", async app => {
@@ -149,61 +202,91 @@ test("a tap increments", async app => {
 })
 ```
 
-`app.mount(ui)` takes what `render` takes and returns a locator for the
-window; `app.load(() => import("../src/index.tsx"))` starts a whole entry.
-`find` names a node by its `text`, by its `label` prop or by `kind` (a
-string matches exactly, a RegExp a part), and `app.ref()` is a locator that
-is also a ref. A locator is resolved every time it is used and names one
-node: `text`, `box`, `props`, `visible` and `record` read it as the control
-API's `/tree` reports it, and reading through one that matches nothing
-says which texts and labels are there instead. `app.tap`, `app.drag`,
-`app.key`, `app.type` and `app.input` send input in the `send_input` event
-shape; a tap on a node that something covers fails and names the cover.
+### Mount and find
+
+| Call | What it does |
+| --- | --- |
+| `app.mount(ui)` | mounts a user interface. It takes what `render` takes, and returns a locator for the window. |
+| `app.load(() => import("../src/index.tsx"))` | starts a full entry |
+| `find({ text })`, `find({ label })`, `find({ kind })` | finds a node by its text, by its `label` prop or by its kind. A string must match exactly. A RegExp can match a part. |
+| `app.ref()` | returns a locator that is also a ref |
+
+A locator finds its node again each time you use it. It names one node. These
+properties read the node as the `/tree` endpoint of the control API reports it:
+`text`, `box`, `props`, `visible` and `record`. If no node matches, the error
+lists the texts and the labels that are there.
+
+### Send input
+
+`app.tap`, `app.drag`, `app.key`, `app.type` and `app.input` send input. The
+events have the same form as the events of the MCP tool `send_input`. If something covers the
+node of a tap, the tap fails and the error names the cover.
+
 The data folder and the fetch cache are empty at the start of every test.
 
-`app.frame(n)` runs frames, `app.advance(ms)` runs as many as cover that
-much time, and `app.time` is the app time so far. Nothing runs between two
-frames: a timer fires with the frame its time falls in, so the frame is
-the time resolution of a test (16.7 ms at the default 60 fps; a test that
-asserts a threshold to the millisecond sets `{ fps: 1000 }`).
-`performance.now()` reads 0, and the calendar starts at
-2000-01-01T00:00:00Z, in UTC, and moves with the frames. Every test starts
-at time 0 in an engine of its own, like a flux test.
+### Time
 
-The window is 1280 x 720 at display scale 1 unless the test names its own:
+| Call | What it does |
+| --- | --- |
+| `app.frame(n)` | runs `n` frames |
+| `app.advance(ms)` | runs the number of frames that covers this time |
+| `app.time` | the app time until now |
 
-```tsx
+Nothing runs between two frames. A timer fires with the frame that its time
+falls in. Thus, the frame is the smallest unit of time in a test. At the
+default of 60 fps, it is 16.7 ms. If a test must check a limit to the
+millisecond, set `{ fps: 1000 }`.
+
+`performance.now()` returns 0. The calendar starts at 2000-01-01T00:00:00Z, in
+UTC, and moves with the frames. Every test starts at time 0 in its own engine,
+as a flux test does.
+
+### The window
+
+The window is 1280 x 720 at display scale 1. A test can set its own size:
+
+```tsx nocheck
 test("the sidebar collapses on a phone", async app => {
   let root = await app.load(() => import("../src/index.tsx"))
   expect(root.find({ label: "sidebar" }).exists).toBe(false)
 }, { size: [390, 844], scale: 3 })
 ```
 
-`size` is the window in logical points, what `windowSize()` reads and what
-boxes are measured in; `scale` is the display scale, so the window has
-`size * scale` pixels, which is what `pixels()` and a snapshot are and what
-`displayScale()` reads. Each side times the scale must be whole pixels. The
-test after it is back at the default, like the frame rate. A breakpoint is
-tested by mounting at the size either side of it.
+| Option | Meaning |
+| --- | --- |
+| `size` | the size of the window in logical points. `windowSize()` returns it, and the boxes use this unit. |
+| `scale` | the display scale. `displayScale()` returns it. |
 
-Two more options stand in for platform facts. `touch` is the touch tuning
-the platform reports, in logical points: the named fields merge over the
-fallback constants, `touch()` reads `source: "platform"`, and the app's
-own `setTouch` still overrides it. `pointsPerMm` is the display's density
-in logical points per millimetre, which `pointsPerMm()` reads; it is null
-unless the test names one. A gesture under a coarse touch slop, or a
-layout that sizes by millimetres, is tested this way:
+The window has `size * scale` pixels. `pixels()` returns this size, and a
+snapshot has it. Each side multiplied by the scale must be a whole number of
+pixels. The next test has the default window again, and the default frame rate.
 
-```tsx
+To test a breakpoint, mount the user interface at a size on each side of it.
+
+### Touch and density
+
+Two more options replace what the platform reports:
+
+| Option | Meaning |
+| --- | --- |
+| `touch` | the touch settings of the platform, in logical points. The fields that you give replace the default values. `touch()` then has `source: "platform"`. The `setTouch` of the app still has priority. |
+| `pointsPerMm` | the density of the display, in logical points per millimetre. `pointsPerMm()` returns it. It is null if the test does not set it. |
+
+Use them to test a gesture on a screen with a large touch slop, or a layout
+that uses millimetres:
+
+```tsx nocheck
 test("a small drag stays a tap", async app => {
   // ...
 }, { touch: { tapSlop: 24, panSlop: 24 }, pointsPerMm: 6 })
 ```
 
-`app.settle()` runs the app until it is at rest, which is what a test
-waits on in place of guessing a number of frames:
+### Wait until the app is at rest
 
-```tsx
+`app.settle()` runs the app until it is at rest. Use it, and do not guess a
+number of frames:
+
+```tsx nocheck
 test("the list loads", async app => {
   let root = await app.load(() => import("../src/index.tsx"))
   await app.tap(root.find({ text: "Load" }))
@@ -212,38 +295,59 @@ test("the list loads", async app => {
 })
 ```
 
-At rest means: nothing the app started is in flight (a fetch, a file read,
-the glyph cells a text drew without: waited for with no app time passing),
-no timer is due, and no frame is demanded. A demanded
-frame is run, so a running transition is played to its end and the test
-reads the end state; a timer that is already due fires with the next
-frame. A timer due later is not waited for: `app.advance(ms)` reaches it.
-An app that never comes to rest (a frame callback that never stops, a
-looping animation, a playing video) fails the settle after 5000 ms of app
-time, `app.settle({ maxMs })` for another cap, and the error names what
-still wanted frames.
+The app is at rest when all of these are true:
 
-Beside input, `app.link(link)` delivers a link the way the OS does and
-`app.debug(name, args)` calls a debug command the app registered
-(`registerDebug` from `sol:dev`) and returns its value: how a test puts a
-loaded app into a state its UI reaches slowly. A `gamepad` event in
-`app.input` drives a synthetic pad.
+- Nothing that the app started is in flight, for example a fetch or a file
+  read. This includes glyphs that a text still waits for. No app time passes
+  during this wait.
+- No timer is due.
+- The app demands no frame.
 
-Past a node's record there are three readers, in the order to reach for
-them: `locator.outline()` is the subtree as an outline, one node per line
-with its kind, label, text and box and no ids, to pin a whole layout
-against a string or to print what is there; `app.gpu({ label })` is the GPU
-inventory the control API's `/gpu` reports, where whether something draws
-is a count, not a picture; and `locator.pixel(x, y)` (one `[r, g, b, a]`)
-or `locator.pixels()` (the image) read what the node paints, drawn at
-once from the tree as it is, with no frame run and no time passed, so a
-transition is read where it stands. Pixels are the last resort, for what
-only the picture shows.
+`settle()` runs each frame that the app demands. Thus, a transition runs to its
+end, and the test reads the final state. A timer that is already due fires with
+the next frame. `settle()` does not wait for a timer that is due later. Use
+`app.advance(ms)` for it.
 
-When an app test fails, the report says what the test saw: the app time
-and frame it failed at, what still wanted frames (a transition on a named
-node, a frame callback), the whole app as `outline()` prints it, and the path
-of a snapshot of the frame, written under the project's `.solidrt-data/test/`:
+Some apps never come to rest, because of a frame callback that never stops, an
+animation that repeats, or a video that plays. For such an app, `settle()`
+fails after 5000 ms of app time. `app.settle({ maxMs })` sets a different
+limit. The error names what still demanded frames.
+
+### Links, debug commands and gamepads
+
+- `app.link(link)` sends a link to the app, as the OS does.
+- `app.debug(name, args)` calls a debug command of the app and returns its
+  value. The app registers the command with `registerDebug` from `sol:dev`. Use
+  it to put a loaded app into a state that takes many steps in the user
+  interface.
+- A `gamepad` event in `app.input` controls a simulated gamepad.
+
+### Read what the app shows
+
+If the record of a node is not sufficient, use one of these. Try them in this
+order:
+
+| Order | Call | What you get |
+| --- | --- | --- |
+| 1 | `locator.outline()` | the subtree as text, with one line for each node: its kind, label, text and box, and no ids. Compare a full layout with a string, or print what is there. |
+| 2 | `app.gpu({ label })` | the GPU resources, as the `/gpu` endpoint of the control API reports them. To know if something draws, read a count here, not a picture. |
+| 3 | `locator.pixel(x, y)` | one pixel of the node, as `[r, g, b, a]` |
+| 3 | `locator.pixels()` | the image of the node |
+
+`pixel` and `pixels` draw the node immediately from the current tree. They run
+no frame, and no time passes. Thus, they show a transition at its current
+position. Use pixels last, only for what you can see in no other way.
+
+### When an app test fails
+
+The report shows what the test saw:
+
+- The app time and the frame of the failure.
+- What still demanded frames, for example a transition on a named node, or a
+  frame callback.
+- The full app, as `outline()` prints it.
+- The path of a snapshot of the frame. The file is in `.solidrt-data/test/` of
+  the project.
 
 ```
   FAILED: a tap increments
@@ -260,14 +364,23 @@ of a snapshot of the frame, written under the project's `.solidrt-data/test/`:
     Snapshot: .solidrt-data/test/counter/failures/a-tap-increments.png
 ```
 
-Anything that imports the app runtime (`sol:` modules, or a module of the
-rendering layer such as `flux:rendertree`) makes a file an app test; a
-`.test.tsx` file always is one. The bundle and a data folder of the file's
-own are staged under the project's `.solidrt-data/test/`. `--only flux` and
-`--only app` run one layer, for a machine that has one of the two binaries.
+## Flux test or app test
 
-The method - what to test and at which layer, naming, the time model, how
-to read a failure - is in the testing guide of `@solidrt/cli`
-(`agents/testing.md`).
+A file is an app test when it, or a module that it imports, uses the app
+runtime. This is a `sol:` module, a `runtime:` module, or a module of the
+rendering layer, for example `flux:rendertree`. A `.test.tsx` file is always
+an app test. A test that imports a `.tsx` file is also an app test.
 
-`sol check` typechecks the test files along with the entries.
+The command puts the bundle of an app test, and a data folder for that file, in
+`.solidrt-data/test/` of the project.
+
+`--only flux` and `--only app` run one type of test. Use them on a computer
+that has only one of the two binaries.
+
+## More
+
+The testing guide of `@solidrt/cli` (`agents/testing.md`) gives the method. It
+tells you what to test, and with which type of test. It also tells you how to
+name a test, how time works, and how to read a failure.
+
+`sol check` also checks the types of the test files.

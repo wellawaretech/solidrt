@@ -1,20 +1,21 @@
 # Layout
 
-Layout is flexbox plus a line-based subset of CSS grid, over the whole element
-tree. Prop names match CSS, so `flexDirection`, `alignItems`,
-`justifyContent`, `gap`, `padding` and `width` mean what you expect.
+The layout is flexbox, plus a line-based subset of CSS grid. It applies to the
+full element tree. The prop names are the CSS names. Thus, `flexDirection`,
+`alignItems`, `justifyContent`, `gap`, `padding` and `width` have the meaning
+that you know.
 
-These props exist on `window`, `view`, and the layout form of every drawing
-and text primitive. They do not exist on the
-[detached](/core/detached/) forms, which own their geometry instead.
+These props are on `window`, on `view`, and on the layout form of all the
+drawing and text elements. They are not on the
+[detached](/core/detached/) forms, which have their own geometry.
 
 ## Units
 
-A bare number is pixels. A percentage is `pct(50)`, a branded value rather
-than a parsed string, though the `"50%"` string form is accepted so pasted CSS
-keeps working.
+A number is pixels. A percentage is `pct(50)`, which is a branded value and
+not a string to parse. The string form `"50%"` is also permitted, so that CSS
+that you paste continues to work.
 
-```tsx
+```tsx nocheck
 <view flexDirection="row" gap={8} padding={16}>
   <view width={pct(50)} />
 </view>
@@ -28,12 +29,14 @@ keeps working.
 
 {{ decl packages/core/src/types.d.ts LayoutProps }}
 
-Two divergences from CSS are worth reading twice. `position` has `relative`
-and `absolute` only, and an absolute element does not itself become a
-containing block: it resolves against the nearest ancestor with
-`position="relative"`. And `float` / `clear` are not page layout; they apply
-to an element child of a `<text>`, where it becomes an inline atom the lines
-wrap around.
+Two parts are different from CSS:
+
+- **`position`** has only two values: `relative` and `absolute`. An absolute
+  element does not become a containing block. It resolves against the nearest
+  ancestor with `position="relative"`.
+- **`float` and `clear`** are not for page layout. They apply to an element
+  that is a child of a `<text>`. There, the element is an inline atom, and the
+  lines wrap around it.
 
 ## Flexbox
 
@@ -45,23 +48,30 @@ wrap around.
 
 ## Measuring
 
-Positions come from the engine, not from arithmetic mirrored in app code.
-`getBoundingBox(node)` returns the box from the most recently computed layout
-as `{ x, y, width, height }`, transforms composed, relative to the nearest
-`position="relative"` ancestor (falling back to the window), or `null` before
-the first layout. `getBoundingBoxViewport(node)` is the same box always
-window-relative, the space pointer `clientX`/`clientY` report in. Both are
-snapshot reads, not reactive.
+Get a position from the engine. Do not calculate it again in your code. Two
+functions read the most recent layout:
 
-The moment to read them is `onLayout(fn)`: it fires after layout is computed
-but before paint, so a measurement can still shape what the current frame
-draws - the pattern for a connector between two laid-out cards, or an
-annotation pinned to a bar the layout placed. Write the result to something
-that does not affect layout (detached geometry, a `d` string, a transform)
-and call `flush()` so the write lands before the display list is built;
-writing a layout prop from `onLayout` costs an extra layout pass.
+| Function | What it returns |
+| --- | --- |
+| `getBoundingBox(node)` | The box as `{ x, y, width, height }`, with all transforms applied. It is relative to the nearest ancestor with `position="relative"`, or to the window if there is no such ancestor. Before the first layout, it returns `null`. |
+| `getBoundingBoxViewport(node)` | The same box, but always relative to the window. The `clientX`/`clientY` of a pointer event use the same space. |
 
-```tsx
+The two functions read a snapshot. They are not reactive.
+
+Read them in `onLayout(fn)`. This function runs after the layout and before
+the paint. Thus, a measurement can still change what the current frame draws.
+Use it for a connector between two laid-out cards, or for a note that is
+attached to a bar in the layout.
+
+Obey these two rules:
+
+- Write the result to something that has no effect on the layout: detached
+  geometry, a `d` string, or a transform. If you write a layout prop in
+  `onLayout`, the frame needs one more layout pass.
+- Call `flush()` after the write. Then the write is complete before the
+  runtime builds the display list.
+
+```tsx nocheck
 onLayout(() => {
   let a = getBoundingBox(boxA)
   let b = getBoundingBox(boxB)

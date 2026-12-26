@@ -360,8 +360,8 @@ render(() => <App />)
   <ul class="outcomes">
     <li>
       <strong>Write it once, run it on every screen.</strong>
-      The same source runs on Linux, Windows, macOS, and Android, and looks
-      the same on each, because SolidRT draws every pixel itself.
+      The same source runs on Linux, Windows, macOS, Android, and iOS, and
+      looks the same on each, because SolidRT draws every pixel itself.
     </li>
     <li>
       <strong>You already know how.</strong>

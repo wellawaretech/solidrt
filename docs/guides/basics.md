@@ -110,6 +110,8 @@ features that the app uses, and the other outputs.
 - [Dev loop](/guides/dev-loop/): make the app respond to input, and run
   it on your phone. This guide also shows more about the edit, save and see
   loop.
+- [Build a small app](/guides/first-app/): make a reading list with a
+  search and a database.
 - Do you know a different framework? These guides compare it to SolidRT:
   [Coming from HTML](/guides/coming-from-html/),
   [Coming from React](/guides/coming-from-react/),

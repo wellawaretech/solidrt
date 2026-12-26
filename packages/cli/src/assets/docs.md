@@ -2,12 +2,14 @@
 
 {{ usage assets }}
 
-The app names the file the artist exported (`assets/car.glb`,
-`assets/sky.hdr`), and receives the runtime's own format for it under that
-path (a `.sol3m`, a `.sol3e`). The conversion runs in the dev server and in
-every build, never on the device, and a loader tells the format by content.
-`sol assets` runs it by hand: it converts what is stale and prints one line
-per file that is not plain.
+The app names the file that the artist exported, for example `assets/car.glb`
+or `assets/sky.hdr`. Under the same path, the app receives the format of the
+runtime, for example a `.sol3m` or a `.sol3e`. A loader identifies the format
+from the content of the file, not from its name.
+
+The dev server and every build do this conversion. The device never does it.
+`sol assets` runs the conversion by hand. It converts the files that are not
+up to date. It prints one line for each file that does not ship as it is:
 
 ```
 assets/car.glb  3d/model -> sol3m  converted in 4.1 s
@@ -15,12 +17,22 @@ assets/car.bin  used by assets/car.gltf, not shipped
 assets/sky.hdr  3d/environment -> sol3e  fresh
 ```
 
-A tool is bound to a file by the rules in `solidrt.assets.files` in
-package.json, the last matching rule winning, and else by the patterns the
-installed tools declare: `3d/model` takes `.glb` and `.gltf`, `3d/splat`
-`.ply`, `.splat` and `.spz`, `3d/environment` `.hdr`, and `cli/strip-glsl`
-the shader files of a production flow. A rule names a tool, a script of
-the project, or `false` to ship the file as it is:
+## Which tool converts a file
+
+The rules in `solidrt.assets.files` in package.json select the tool for a
+file. When more than one rule matches, the last one applies. When no rule
+matches, the patterns of the installed tools apply:
+
+| Tool | Files |
+| --- | --- |
+| `2d/skeleton` | `.skeleton.json` |
+| `3d/model` | `.glb`, `.gltf` |
+| `3d/splat` | `.ply`, `.splat`, `.spz` |
+| `3d/environment` | `.hdr` |
+| `cli/strip-glsl` | `.glsl`, `.vert`, `.frag`, in production builds only |
+
+A rule names a tool or a script of the project. The value `false` ships the
+file as it is:
 
 ```json
 "solidrt": {
@@ -35,16 +47,30 @@ the project, or `false` to ship the file as it is:
 }
 ```
 
-`maxConversions` and `maxBatches` bound the conversion loop (how many
-times it converts one source, how many batches it runs): each a positive
-integer, the defaults shown when it is null or left out; past either,
-what is left is unsettled, and the command fails.
+Two settings limit the conversion loop. Each one is a positive integer. The
+default applies when the setting is `null` or absent.
 
-What a conversion consumed (a `.gltf`'s `.bin` and images) does not ship.
-The converted files live in one cache per project,
-`.solidrt-data/assets/`, which the dev server, `sol test`, `sol render` and
-`sol pack` share: a second run of any of them converts nothing, so what
-you test is what ships. `--output <dir>` writes the built tree to
-`<dir>/assets/` (the demos build uses it), and `--json` prints it.
+| Setting | Default | What it limits |
+| --- | --- | --- |
+| `maxConversions` | 8 | how many times the loop converts one source |
+| `maxBatches` | 64 | how many batches the loop runs |
 
-Writing a tool of your own: the CLI's agents/tools.md.
+When the loop reaches a limit, the sources that are left are "unsettled", and
+the command fails.
+
+## What ships
+
+A file that a conversion consumed does not ship. Examples are the `.bin` file
+and the images of a `.gltf` file.
+
+Each project has one cache for the converted files, `.solidrt-data/assets/`.
+The dev server, `sol test`, `sol render` and `sol pack` share it. A second run
+of any of them converts nothing. Thus, the files that you test are the files
+that ship.
+
+`--output <dir>` writes all the files that ship to `<dir>/assets/`: the
+converted files and the others. The build of
+the demos uses this option. `--json` prints the list of the files as JSON.
+
+To write your own tool, read `agents/tools.md` of the CLI. To run a tool by
+hand, refer to [sol tool](../tool/docs.md).

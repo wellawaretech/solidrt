@@ -1,97 +1,194 @@
 # sol run and sol server
 
-`run` is the everyday command: it starts the dev server and a local client
-window together, and it is what `bun run dev` calls in a scaffolded project.
-The server outlives the client: closing (or killing) a wedged client keeps
-the server up, and `sol client` reattaches a new one.
+`sol run` is the command for the daily work. It starts the dev server and a
+local client window together. In a new project, `bun run dev` calls it.
+
+The server does not stop when the client stops. If a client does not respond,
+close it or kill it. The server continues to run, and `sol client` attaches a
+new client.
 
 {{ usage run }}
 
-Run from the project root to serve the project (the entry is
-`solidrt.entry` in package.json, default `src/index.tsx`); `sol run <file>`
-serves a single file outside a project. In a project root a file argument
-is ambiguous, so it takes `--project` (the project, with this entry) or
-`--file` (the file alone). Nothing searches upward for a package.json.
-The local client opens at the project's `solidrt.windowSize`. Give
-`--size` to use a different size.
+## What the server serves
 
-On a Mac with Xcode, `--ios` runs the app in the iOS simulator in place of
-the desktop window (a preview). Boot a simulator first, in the Simulator app
-or with `xcrun simctl boot "<name>"`. The command makes the Player's app
-bundle from the project's `@solidrt/ios-arm64-sim` dev dependency, installs
-it in the booted simulator and starts it at the server. A project without
-that dependency is asked to add it, as `sol android` asks for the Android
-targets. With several simulators booted, `--device` picks one by its UDID
-(or a prefix of it) or its name. The simulator shares the Mac's network, so
-the server needs no `--lan`. The Player's output shows in the terminal, and
-stopping the server stops the Player. A project with its own runtime gets
-its own Player when the runtime is built for the simulator (`make -C
-runtime ios-client`): it installs as `<appId>.player`, beside the stock
-Player. An app that imports a module of its runtime needs that build.
+To serve the project, run the command from the project root. The entry is
+`solidrt.entry` in package.json. The default is `src/index.tsx`.
 
-The server pushes the bundle to every connected client, so one server can
-drive a desktop window and a phone at the same time. A save reaches them on
-its own: the server watches every file the running bundle was built from
-(the app's modules, the dependencies it bundles in, inlined files,
-package.json and tsconfig.json) plus the `assets/` tree, so a file the app
-does not import never triggers a rebuild, while an edit to a workspace
-package it does import does. A coding agent pauses this while it edits
-(`pause_watch`) and pushes with the MCP `reload` tool instead.
+To serve one file outside a project, run `sol run <file>`. In a project root, a
+file argument can have two meanings. Thus, it needs one of these flags:
 
-The server converts what is under `assets/` as every build does
-([sol assets](../assets/docs.md)): the app names the source and receives
-the converted file under that path. A source converted before is served
-in its earlier form while it converts again, and a second push follows; a
-source never converted holds the first push until it is. `--raw-assets`
-serves `assets/` as it is.
+| Flag | Meaning |
+| --- | --- |
+| `--project` | the project, with this file as its entry |
+| `--file` | only the file |
 
-`server` is the same without the local client, for clients on other devices
-(see [sol client](../client/docs.md)):
+The command does not look in the folders above for a package.json.
+
+The local client opens at the `solidrt.windowSize` of the project. To use a
+different size, give `--size`.
+
+## The iOS simulator
+
+On a Mac with Xcode, `--ios` runs the app in the iOS simulator and not in a
+desktop window. This is a preview.
+
+Start a simulator first. Use the Simulator app, or
+`xcrun simctl boot "<name>"`. Then the command does these steps:
+
+1. It makes the app bundle of the Player from the dev dependency
+   `@solidrt/ios-arm64-sim` of the project.
+2. It installs the bundle in the simulator that runs.
+3. It starts the Player, which connects to the server.
+
+If the project does not have the dependency, the command asks if it must add
+it. `sol android` does the same for the Android targets.
+
+If more than one simulator runs, use `--device` to select one. Give its name,
+its UDID, or the first characters of its UDID.
+
+The simulator uses the network of the Mac, so the server does not need `--lan`.
+The terminal shows the output of the Player. When you stop the server, the
+Player stops too.
+
+A project with its own runtime can have its own Player. Build the runtime for
+the simulator first, with `make -C runtime ios-client`. Without that build, the
+project gets the standard Player. The Player of the project has the id
+`<appId>.player`, and is installed next to the standard Player. An app that
+imports a module of its own runtime needs this build.
+
+## Reload on save
+
+The server sends the bundle to every connected client. Thus, one server can
+drive a desktop window and a phone at the same time.
+
+When you save a file, the server sends the change to the clients. The server
+watches these files:
+
+- Every file that the running bundle was built from: the modules of the app,
+  the dependencies in the bundle, the inlined files, package.json and
+  tsconfig.json.
+- All the files in `assets/`.
+
+Thus, a file that the app does not import never starts a build. A change in a
+workspace package that the app imports starts one.
+
+A coding agent can pause this while it edits (`pause_watch`). It then sends the
+changes with the MCP tool `reload`.
+
+## Assets
+
+The server converts the files in `assets/` in the same way as every build.
+Refer to [sol assets](../assets/docs.md). The app names the source file, and
+receives the converted file under that path.
+
+- **A source that was converted before.** The server serves the earlier result
+  while it converts the source again. Then it sends the app to the clients a
+  second time.
+- **A source that was never converted.** The server waits for the conversion
+  before it sends the app for the first time.
+
+`--raw-assets` serves the files in `assets/` as they are.
+
+## The server without a client
+
+`sol server` is the same command without the local client. Use it for clients
+on other devices. Refer to [sol client](../client/docs.md).
 
 {{ usage server }}
 
-One server per project or file. It keeps the port it had last time, else
-takes the first free one from 34884 up, and prints it, so projects run side
-by side without any numbering; `--port N` pins it. Loopback only unless
-`--lan`, which is what phones and other devices need; `--tunnel` accepts
-clients over a peer-to-peer connection instead, with no network setup.
-Its ticket carries the IPv4 address of the default-route interface only
-(every IPv4 address on a machine without a default route);
-`--tunnel-addresses all` writes every interface's address, for a client
-on another of this machine's networks or a default route through a VPN.
-`--proxy-http` routes the app's `fetch` calls through the dev server, cached
-in `.solidrt-data/http-cache.db` in the project root (delete the file to
-clear), for clients on other devices that need your machine's data.
-`-- <args>` hands the app its own arguments (`flux:process` argv) on every
-client.
+## Ports and networks
 
-Dev state lives in `~/.solidrt/`: `servers/<key hash>/` holds each server's
-registry record, remembered port and tunnel key; `clients/client<N>/` the
-data tree of a locally spawned client (`-c <N>` picks it, default 0;
-storage is per app inside a tree, so two projects share client 0).
+Each project or file has one server. The server uses the same port as the last
+time. If it has no earlier port, it takes the first free port from 34884 up. It
+prints the port. Thus, you can run more than one project at the same time and
+do not have to select ports. `--port N` sets the port.
 
-With a terminal on stdin, `run` and `server` take commands at the `sol>`
-prompt: `reload` and `stop` (every client, or the ids `list` prints),
-`load <file>` (switch the entry, same rules as the MCP `load` tool),
-`whoami` (reprint the address and its QR, or the tunnel ticket),
-`stats`, `watch on|off` (reload on save), `mute on|off` (the user's own
-input on the clients), `quit`. Tab completes commands and `load` paths,
-Up/Down recall earlier lines, Ctrl-C (or Ctrl-D on an empty line) quits.
-Without a terminal (a supervisor, the console, a background `&`) the
-server runs without the prompt and stops on a signal.
+| Option | Who can connect |
+| --- | --- |
+| no option | clients on this computer only |
+| `--lan` | also phones and other devices on your network |
+| `--tunnel` | also clients that have the ticket of the server, over a peer-to-peer connection with no network setup |
 
-Every stop takes one path: `quit`, Ctrl-C, SIGINT, SIGTERM or SIGHUP (on
-Windows, Ctrl-C), or `POST /__control__/shutdown`. The server removes its
-registry record and stops its local client. It also stops each process
-below the client, the processes that the app started included. It gives
-its open connections 1.5 seconds to end, and drops the connections that
-are still open after that, with a log line. Then it stops each process
-that still runs below it, with a log line, and exits. All of this ends
-within 4 seconds: a stop that takes longer is cut, and the server exits
-with code 1. `run` and `server` wait 6 seconds for the server after a
-signal. If the server still runs then, they kill it and every process
-below it.
+The ticket of `--tunnel` contains only the IPv4 address of the interface with
+the default route. On a computer without a default route, it contains every IPv4
+address. `--tunnel-addresses all` puts the addresses of all the interfaces in
+the ticket. Use it in these cases:
 
-Started with `nohup` (SIGHUP ignored), `run` and `server` keep SIGHUP
-ignored: a hangup does not stop the server, and the server says so when it
-starts. Stop it with `quit`, a different signal, or the control API.
+- The client is on a different network of this computer.
+- The default route goes through a VPN.
+
+`--proxy-http` sends the `fetch` calls of the app through the dev server. Use
+it for clients on other devices that need data that your computer can reach.
+The server keeps the responses in `.solidrt-data/http-cache.db` in the project
+root. To clear this cache, delete the file.
+
+`-- <args>` gives the app its own arguments on every client. The app reads them
+as `flux:process` argv.
+
+## Where the state is
+
+The development state is in `~/.solidrt/`:
+
+| Folder | Content |
+| --- | --- |
+| `servers/<key hash>/` | the registry record, the last port and the tunnel key of one server |
+| `clients/client<N>/` | the data of a local client |
+
+`-c <N>` selects the client number. The default is 0. In the folder of a
+client, each app has its own storage. Thus, two projects can use client 0.
+
+## The prompt
+
+When you run `sol run` or `sol server` in a terminal, you can give commands at
+the `sol>` prompt:
+
+| Command | Effect |
+| --- | --- |
+| `load <file>` | change the entry, with the same rules as the MCP tool `load` |
+| `reload [id...]` | build the app again and send it to every client. The clients that you name get it a second time. |
+| `stop [id...]` | stop the app on every client, or on the clients that you name |
+| `list` | print the connected clients with their ids |
+| `whoami` | print the address and its QR code again, or the tunnel ticket |
+| `stats`, `stats on`, `stats off` | show or hide the stats overlay. Without `on` or `off`, the command changes the current state. |
+| `watch on`, `watch off` | start or stop the reload on save |
+| `mute on`, `mute off` | with `on`, the clients ignore the input of the user |
+| `help` | print the commands |
+| `quit` | stop the server |
+
+| Key | Effect |
+| --- | --- |
+| Tab | completes a command, or a path for `load` |
+| Up, Down | show the earlier lines |
+| Ctrl-C | stops the server |
+| Ctrl-D on an empty line | stops the server |
+
+Without a terminal, the server has no prompt and stops on a signal. Examples
+are a supervisor, the console, or a start in the background with `&`.
+
+## How the server stops
+
+All of these stop the server in the same way:
+
+- `quit` or Ctrl-C.
+- The signals SIGINT, SIGTERM and SIGHUP. On Windows, only Ctrl-C.
+- `POST /__control__/shutdown`.
+
+The server then does these steps:
+
+1. It removes its registry record.
+2. It stops its local client, and each process below the client. This includes
+   the processes that the app started.
+3. It gives its open connections 1.5 seconds to end. Then it drops the
+   connections that are still open, and writes a log line.
+4. It stops each process below it that still runs, and writes a log line.
+5. It exits.
+
+All of this ends within 4 seconds. If a stop takes longer, the server ends it
+and exits with code 1.
+
+After a signal, `run` and `server` wait 6 seconds for the server. If the server
+still runs then, they kill it and every process below it.
+
+If you start `run` or `server` with `nohup`, SIGHUP is ignored. A hangup then
+does not stop the server. The server tells you this when it starts. To stop it,
+use `quit`, a different signal, or the control API.

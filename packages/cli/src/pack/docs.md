@@ -2,63 +2,100 @@
 
 {{ usage pack }}
 
-Bundles, compiles to bytecode and appends the result to the runner as one
-standalone executable; `--folder` writes the flat runner + manifest +
-bundle + assets folder to `dist/pack/` instead. `--flux` packs a script for
-the bare [Flux runtime](/runtime/).
+This command makes one executable file from your app. It bundles the app,
+compiles the bundle to bytecode, and adds the result to the runner. The options
+select a different form:
 
-Every form ships the assets as [sol assets](../assets/docs.md) builds them:
-a converted file under its source's path, and nothing a conversion
-consumed.
+| Option | Output | Default path |
+| --- | --- | --- |
+| no option | one executable file | `dist/<name>` |
+| `--folder` | a folder with the runner, the manifest, the bundle and the assets | `dist/pack/` |
+| `--app` | the app without a runner | `dist/<name>.solapp` |
+| `--apk` | one Android APK for each Android target | `dist/<name>-<abi>.apk` |
+| `--ios --simulator` | an iOS app bundle for the simulator | `dist/<name>.app` |
 
-One output rule: every deliverable defaults into the gitignored `dist/`
-build root - the executable, `.solapp` and `.apk` as `dist/<name>` files
-named by the appId's last segment (an APK also by its ABI), flow folders (`pack/`, `render/`,
-`bundle/`) below it - never next to the sources. `--output` overrides.
+`<name>` is the last segment of the `appId`. By default, each output goes into
+the `dist/` folder, which git ignores. It never goes next to the source files.
+`--output` selects a different path.
 
-`--app` writes the app alone, without a runner: one `<name>.solapp` holding
-the manifest, the bytecode and the assets, which any `solidrt` runner of the
-same version runs as `solidrt <file>.solapp`. The runner is used in place,
-so a signed runner stays signed; the file is platform-independent. This is
-how the CLI ships the [console](../console/docs.md).
+`--flux` packs a script for the [Flux runtime](/runtime/) alone.
 
-`--apk` writes installable Android APKs, with no Android SDK on the
-machine: one per Android target the project has (its
-`@solidrt/android-<abi>` dev dependencies; the first time, a picker asks
-which to add), as `dist/<name>-<abi>.apk`. For each, a copy of the target's
-runner APK is patched in place - application id (from `appId`) and label
-rewritten, the `.solapp` payload added - then re-aligned and re-signed with
-a fixed development key, so the result sideloads out of the box
-(publishing will need a real key). It is the key Player.dev is signed
-with, so Player.dev and every APK sol signs share one signer. The runner
-boots the payload directly - no player, no dev server. Every
-`@solidrt/android-<abi>` package carries
-it; in a checkout, `make android-runtime` stages it, and a target with no
-runner staged is skipped with a note. `sol android --apk` packs and
-installs in one step.
+Every form ships the assets as [sol assets](../assets/docs.md) builds them. A
+converted file has the path of its source. A file that a conversion consumed
+does not ship.
 
-`--ios --simulator` writes an iOS app bundle for the simulator, as
-`dist/<name>.app`, on a Mac with Xcode (a preview). The base is the runner
-of the project's `@solidrt/ios-arm64-sim` dev dependency; a project
-without it is asked to add it. A project with its own runtime packs its
-own runner when the runtime is built for the simulator (`make -C runtime
-ios-runtime`); the frameworks come from the dependency. The pack folder goes into the bundle next
-to the runner, which boots it, with no player and no dev server. The
-bundle identifier is `appId`, which iOS allows only letters, digits,
-hyphens and periods in: an `appId` with an underscore is refused. The
-version is the package `version`, one to three dotted numbers.
-`assets/icon.png` becomes the app icon, scaled to 1024 x 1024 and
-compiled into an asset catalog. The bundle is signed ad hoc, which the
-simulator accepts. Install it with `xcrun simctl install booted
-dist/<name>.app`. A pack for a device needs the signature of your Apple
-team, and is not available yet.
+## The app without a runner
 
-Set a stable `appId` in the `solidrt` key of package.json before
-distributing (it keys the app's storage folder); `pack` warns while it is
-defaulted from the package name.
+`--app` writes one `<name>.solapp` file. It contains the manifest, the bytecode
+and the assets. Any `solidrt` runner of the same version can run it with
+`solidrt <file>.solapp`. The file is the same for all platforms. The command
+does not change the runner, so a signed runner stays signed. The CLI ships the
+[console](../console/docs.md) in this form.
 
-What the app is and intends sits at the top level of that key, in
-platform-neutral terms; the `android` group holds what only Android needs:
+## Android
+
+`--apk` writes APKs that you can install. You do not need the Android SDK. The
+command makes one APK for each Android target of the project. The targets are
+the `@solidrt/android-<abi>` dev dependencies. The first time, the command asks
+which targets to add.
+
+For each target, the command copies the runner APK of the target and changes
+the copy:
+
+1. It writes the application id (from the `appId`) and the label.
+2. It adds the `.solapp` file of the app.
+3. It aligns the APK and signs it with a fixed development key.
+
+Thus, you can install the APK on a device immediately. To publish the app, you
+will need a real key. Player.dev is signed with the same development key. Thus,
+Player.dev and every APK that sol signs have the same signer.
+
+The runner starts the app directly, with no player and no dev server. Every
+`@solidrt/android-<abi>` package contains the runner APK. In a checkout of the
+repository, `make android-runtime` builds it. If a target has no runner APK,
+the command skips the target and prints a note.
+
+`sol android --apk` packs and installs in one step.
+
+## iOS simulator
+
+`--ios --simulator` writes an iOS app bundle for the simulator. You need a Mac
+with Xcode. This is a preview.
+
+The base is the runner of the dev dependency `@solidrt/ios-arm64-sim` of the
+project. If the project does not have it, the command asks if it must add it.
+
+A project with its own runtime can pack its own runner. Build the runtime for
+the simulator first, with `make -C runtime ios-runtime`. Without that build,
+the command packs the standard runner. An app that imports a module of its own
+runtime needs the build. The frameworks still come from the dependency.
+
+The command puts the pack folder into the bundle, next to the runner. The
+runner starts it, with no player and no dev server.
+
+- **Identifier.** The bundle identifier is the `appId`. iOS permits only
+  letters, digits, hyphens and periods. Thus, the command refuses an `appId`
+  with an underscore.
+- **Version.** The version is the `version` of the package. It must be one to
+  three numbers with periods between them.
+- **Icon.** `assets/icon.png` becomes the icon of the app. The command scales
+  it to 1024 x 1024 and compiles it into an asset catalog.
+- **Signature.** The bundle is signed ad hoc, which the simulator accepts.
+
+To install the bundle, run `xcrun simctl install booted dist/<name>.app`. A
+pack for a device needs the signature of your Apple team. It is not available
+yet.
+
+## Settings
+
+Set an `appId` in the `solidrt` key of package.json before you distribute the
+app, and do not change it later. The storage folder of the app gets its name
+from the `appId`. If you do not set it, `pack` uses a default from the name of
+the package and prints a warning.
+
+The top level of the `solidrt` key tells what the app is and what it uses. The
+terms are the same for all platforms. The `android` group contains what only
+Android needs:
 
 ```json
 "solidrt": {
@@ -86,74 +123,104 @@ platform-neutral terms; the `android` group holds what only Android needs:
 }
 ```
 
-`windowSize` is the size the desktop window opens at, in logical points:
-the unit `windowSize()` reports. The window has the same size at every
-display scale. `run` opens the local client at this size, and `--size`
-wins over it. Android and the TV ignore it, because the app is the whole
-screen. The size is not clamped: a size larger than the display goes to
-the OS as asked, and the window manager decides. To change the size while
-the app runs, declare `<window size>`.
+### windowSize
 
-`background` is the path of the background entry of the app, relative to
-the project. The background entry is plain TypeScript over the flux
-modules: no Solid and no window. On each wake, the runtime runs it in a
-JavaScript engine of its own, and the entry gets the `wake` event from
-`sol:events`. Pack bundles the entry, compiles it, and puts it in the pack
-as `background.fluxbc`. The manifest lists it as `background`. Without the
-key, the app has no background entry, and a wake runs no code. `run` does
-not push the background entry to a client. To test the entry on the
-desktop, start the runtime with `--windowless` (see the runtime docs, "Run
-a program").
+`windowSize` is the size of the desktop window when it opens. The unit is the
+logical point, as in `windowSize()`. The window has the same size at every
+display scale.
 
-`runtime` names the project's own runtime binaries, when the project builds
-a custom runtime (a cargo project over lattice with the project's native
-modules; see the runtime docs, "Native code"): a directory in the same
-layout as a checkout's `dist/`. `pack`, `run`, `android` and `test` take the
-app runtime from there first, `solidrt`, `solidrt-go` and the Android APKs
-alike, and fall back to the stock binary for a target the project did not
-build. The APKs are derived from the stock ones with the project's `.so`
-files swapped in, so the project never carries the Android shell; the
-derived Player is `<appId>.player` labelled "<displayName> Player", its
-own app beside the stock Player, which is why a project with a runtime
-needs `appId` to be an Android application id (`sol init --runtime` sets
-one).
+`sol run` opens the local client at this size. `--size` has priority over it.
+Android and the TV ignore the setting, because the app fills the screen there.
 
-`iconBackground` is the ground behind the icon's transparent foreground
-(the adaptive icon's background layer behind `assets/icon.png`), and the
-color of the Android 12+ splash, which shows the icon on it until the
-app's first frame.
+The runtime does not limit the size. If the size is larger than the display,
+the runtime still asks the OS for that size, and the window manager decides. To
+change the size while the app runs, declare `<window size>`.
 
-`assets/icon.png` is the Android launcher icon's foreground. Draw the art
-edge to edge: do not pad it for the adaptive icon's safe zone. The APK
-insets the file by 22.5% on each side, so its side becomes 59.4dp of the
-108dp icon. The 66dp circle that every launcher mask keeps has a radius of
-0.555 of the file's side, so art inside that circle is never cut, and the
-file's corners can be. A file padded to the 108/66dp rule gets the padding
-twice and shows at about half the size. Use at least 238 px square (59.4dp
-at xxxhdpi). The Play Console store listing needs its own 512x512 PNG icon;
-pack does not make it.
-`uses` tells what the app uses. Its names are the same on all platforms.
-Almost all names are on by default, so a packed app can do the same things
-that it did in the player. `exact-wake` is off by default: Android denies
-its permission (`SCHEDULE_EXACT_ALARM`) by default, and Google Play asks
-for a reason for it. Set it to `true` only when the app must wake at the
-exact time (a reminder at a set minute, a calendar). `alarm` is off by
-default: Android 14 gives its permission (`USE_FULL_SCREEN_INTENT`) by
-default only to alarm and call apps, and Google Play examines it. An
-alarm clock sets `exact-wake` and `alarm` to `true`. The scaffold lists
-all the names. To drop a name, set it to `false` (`"camera": false`) or
-delete its line. To add `exact-wake` or `alarm`, set it to `true`. Each packer changes a
-name that is on into the declaration of its platform. The runner declares
-no permission of its own, and the app can only ask for a permission that
-the APK declares. The manifest also holds the names that are on. The
-runtime removes a dropped name from `Flux.capabilities`, so the app sees
-the same list on all platforms. A dropped name also does not get to
-`Flux.permission`: a read of it throws a `TypeError`.
+### background
 
-The Android packer and the iOS packer (for the simulator) are available
-now. The other columns show what each packer will declare when it is
-available. On iOS, the camera and microphone purpose strings name the app:
-"<displayName> uses the camera."
+`background` is the path of the background entry of the app, relative to the
+project. The background entry is plain TypeScript that uses the flux modules.
+It has no Solid and no window.
+
+On each wake, the runtime runs the entry in its own JavaScript engine. The
+entry gets the `wake` event from `sol:events`.
+
+`pack` bundles and compiles the entry, and puts it in the pack as
+`background.fluxbc`. The manifest lists it as `background`. Without this key,
+the app has no background entry, and a wake runs no code.
+
+`sol run` does not send the background entry to a client. To test the entry on
+the desktop, start the runtime with `--windowless`. Refer to "Run a program" in
+the runtime docs.
+
+### runtime
+
+A project can build a custom runtime. This is a cargo project over lattice with
+the native modules of the project. Refer to "Native code" in the runtime docs.
+`runtime` is the folder with the binaries of that runtime. The folder has the
+same layout as the `dist/` folder of a checkout of the repository.
+
+`pack`, `run`, `android` and `test` look for the app runtime in this folder
+first. This applies to `solidrt`, `solidrt-go` and the Android APKs. For a
+target that the project did not build, they use the standard binary.
+
+The command makes the APKs from the standard ones, and puts the `.so` files of
+the project in them. Thus, the project never contains the Android shell. The
+Player that it makes has the id `<appId>.player` and the label
+`<displayName> Player`. It is a separate app next to the standard Player. For
+this reason, the `appId` of a project with a runtime must be a valid Android
+application id. `sol init --runtime` sets one.
+
+### The icon
+
+`assets/icon.png` is the foreground of the Android launcher icon.
+`iconBackground` is the color behind the transparent parts of the icon. It is
+the background layer of the adaptive icon. It is also the color of the splash
+screen on Android 12 and later. The splash screen shows the icon on this color
+until the first frame of the app.
+
+Draw the picture up to the edges of the file. Do not add the margin for the
+safe zone of the adaptive icon, because the APK adds it:
+
+- The APK adds a margin of 22.5% on each side. Thus, the side of the file
+  becomes 59.4dp of the 108dp icon.
+- Every launcher mask keeps a circle of 66dp. The radius of this circle is
+  0.555 of the side of the file. No mask cuts the picture inside this circle.
+  A mask can cut the corners of the file.
+- A file that already has the margin of the 108/66dp rule gets the margin two
+  times. Its picture shows at about half the size.
+
+Use a square file of at least 238 px (59.4dp at xxxhdpi). The store listing in
+the Play Console needs its own PNG icon of 512x512. `pack` does not make it.
+
+### uses
+
+`uses` tells what the app uses. Its names are the same on all platforms. Almost
+all names are on by default. Thus, a packed app can do the same things that it
+did in the player. Two names are off by default:
+
+| Name | Why it is off | When to set it to `true` |
+| --- | --- | --- |
+| `exact-wake` | Android denies its permission (`SCHEDULE_EXACT_ALARM`) by default, and Google Play asks for a reason for it. | only when the app must wake at the exact time, for example for a reminder at a set minute, or in a calendar |
+| `alarm` | Android 14 gives its permission (`USE_FULL_SCREEN_INTENT`) by default only to alarm and call apps, and Google Play examines it. | in an alarm clock, together with `exact-wake` |
+
+A new project lists all the names. To drop a name, set it to `false`
+(`"camera": false`) or delete its line. To add `exact-wake` or `alarm`, set it
+to `true`.
+
+Each packer changes a name that is on into the declaration of its platform. The
+runner declares no permission of its own. The app can only ask for a permission
+that the APK declares.
+
+The manifest also contains the names that are on. The runtime removes a dropped
+name from `Flux.capabilities`, so the app sees the same list on all platforms.
+`Flux.permission` does not have a dropped name either: a read of it throws a
+`TypeError`.
+
+The Android packer and the iOS packer (for the simulator) are available now.
+The other columns show what each packer will declare when it is available. On
+iOS, the texts that ask for the camera and the microphone name the app:
+`<displayName> uses the camera.`
 
 | Name | Android | iOS and macOS | Windows (MSIX) | Flatpak | Snap |
 |---|---|---|---|---|---|
@@ -166,20 +233,38 @@ available. On iOS, the camera and microphone purpose strings name the app:
 | `notify` | `POST_NOTIFICATIONS` | iOS nothing (the app asks for the `UNUserNotificationCenter` authorization when it runs); macOS nothing | nothing | nothing | nothing |
 | `alarm` | `USE_FULL_SCREEN_INTENT` | iOS the AlarmKit entitlement (later); macOS nothing | nothing | nothing | nothing |
 
-`android.permissions` adds fully qualified `<uses-permission>` names
-beyond those (billing, push, vendor).
-`android.versionCode` orders updates and must only ever grow; `versionName`
-is the package `version`.
+### android
 
-A packed APK keeps its data on the device: it is not debuggable (no `adb
-shell run-as` into its files), and neither cloud backup nor device-to-device
-transfer copies anything out of it. `backup: true` lets the OS back up the
-app's `data/` folder (sqlite, `file()` writes); the fetch cache, logs and the
-p2p identity stay out either way.
+| Key | Meaning |
+| --- | --- |
+| `android.permissions` | more `<uses-permission>` names, for example for billing, push or a vendor. Write the full name of each permission. |
+| `android.versionCode` | the number that puts updates in order. Increase it for each update, and never decrease it. |
 
-The appId is also the scheme the packed app answers to: a link like
-`com.example.app://settings` opens it (`env.launchLink` on a cold start,
-`onLink` while it runs). The APK declares the scheme in its manifest; a
-desktop executable registers itself when the app calls
-`registerProtocolHandler()`, and a second instance the OS starts with a link
-hands the link to the running one and exits.
+The `versionName` of the APK is the `version` of the package.
+
+### backup
+
+The data of a packed APK stays on the device:
+
+- The APK is not debuggable. Thus, `adb shell run-as` cannot read its files.
+- A cloud backup copies nothing from the app. A transfer to a different device
+  also copies nothing.
+
+With `backup: true`, the OS can back up the `data/` folder of the app. This
+folder contains the sqlite databases and the files that the app writes with
+`file()`. The fetch cache, the logs and the p2p identity are never in the
+backup.
+
+## Links into the app
+
+The `appId` is also the scheme of the links into the packed app. For example, `com.example.app://settings` opens the app. On a cold start, the app
+reads the link from `env.launchLink`. While the app runs, `onLink` gets the
+link.
+
+- **Android.** The APK declares the scheme in its manifest.
+- **Linux and Windows.** The executable registers itself when the app calls
+  `registerProtocolHandler()`. When the OS starts a second instance with a
+  link, this instance gives the link to the first one and exits.
+- **macOS and iOS.** The packed app does not declare the scheme yet. Thus,
+  these links do not open it. On macOS, `registerProtocolHandler()` throws an
+  error.

@@ -44,8 +44,8 @@ async function checkEntry(entry: string): Promise<boolean> {
 
 // The entries `sol check <folder>` covers, relative to the folder (a bare
 // `sol check` is `sol check .`): the app itself, its own examples and test
-// files, and in a monorepo every example app, package example, package demo
-// and package test file, the flux module tests under flux/tests/, and the
+// files, and in a monorepo every example app with its tests, package example, package
+// demo and package test file, the flux module tests under flux/tests/, and the
 // CLI's own command modules (its router loads them on demand, so the
 // router's import closure reaches none of them). The same set CI gates, so
 // one call at the repo root answers "did I break any example" before
@@ -54,6 +54,7 @@ const CHECK_ALL_GLOBS = [
   "src/index.tsx",
   "examples/*.tsx",
   "examples/*/src/index.tsx",
+  "examples/*/tests/*.test.{ts,tsx}",
   "packages/*/examples/*.tsx",
   "packages/*/demos/src/*.tsx",
   "tests/*.test.{ts,tsx}",

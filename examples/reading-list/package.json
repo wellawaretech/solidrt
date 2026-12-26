@@ -1,0 +1,17 @@
+{
+  "name": "reading-list",
+  "version": "0.0.0",
+  "private": true,
+  "solidrt": {
+    "appId": "com.example.readinglist",
+    "displayName": "Reading List"
+  },
+  "dependencies": {
+    "@solidrt/core": "workspace:*",
+    "@solidrt/components": "workspace:*",
+    "@solidrt/router": "workspace:*"
+  },
+  "devDependencies": {
+    "@solidrt/test": "workspace:*"
+  }
+}

@@ -39,9 +39,9 @@ the work before starting it:
 
 ## Commands
 
-- `bun run sol init <dir>` - scaffold a new SolidRT project into a new (empty)
+- `bun run sol init <dir>` - scaffold a new SolidRT project into a new
   folder: package.json, tsconfig.json, AGENTS.md, a starter src/index.tsx, a
-  starter tests/app.test.tsx, an empty assets/ (everything in it ships with
+  starter tests/app.test.tsx, an assets/ with the icons (everything in it ships with
   the app), then installs deps. Greenfield shortcut (no install needed first):
   `bun create solidrt <dir>`.
 - `bun run sol run` - dev server + a local client window, from the project root

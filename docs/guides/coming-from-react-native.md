@@ -13,9 +13,10 @@ this model.
 If you build with Expo, the workflow is also familiar. There is a dev
 server, a client app that connects to the server, and one command that
 builds an installable app. The client runs on all devices: Windows, macOS
-and Linux computers, and Android phones, tablets and TVs. You can also run
-many clients on one computer, each in a different window size. For example,
-`bun run client --size 390x844` opens a window with the size of a phone.
+and Linux computers, and Android phones, tablets and TVs. On a Mac, it also
+runs in the iOS simulator. You can also run many clients on one computer,
+each in a different window size. For example,
+`bun run client --client 1 --size 390x844` opens a window with the size of a phone.
 
 SolidRT apps use SolidJS, not React. For that part, see
 [Coming from React](/guides/coming-from-react/).

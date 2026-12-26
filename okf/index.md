@@ -501,6 +501,11 @@ Shaped, not started.
   Emoji and other color glyphs draw as nothing or as the missing-glyph box in
   a `<text>` and in a `flux:font` handle, because both atlases hold coverage
   cells only; color cells need an rgba8 cell beside the coverage cells.
+- **[Components drop input props that their types accept](backlog/component-input-props-dropped.md)** [2026-12-26]
+  View, Window, Image, ScrollView and Text extend core's InputProps but
+  forward a hand-written list of them, so label, cursor, focusable and
+  textInputHints typecheck and do nothing; one shared forward in the package
+  fixes all of them, with a test that compares it to the type.
 - **[A 3d scene mounted after a context recovery draws black on the SM-T500](backlog/context-recovery-3d-scene-black.md)** [2026-10-19]
   On the Samsung SM-T500 (Adreno 610) a splat scene created fifteen seconds
   after a guilty-reset recovery renders black at 2 ms per pass although its

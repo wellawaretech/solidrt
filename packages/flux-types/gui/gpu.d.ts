@@ -149,8 +149,8 @@ declare module "flux:gpu" {
   /** Sampling outside 0..1: "clamp" (default, extend edge pixels) or "repeat" (tile). */
   export type WrapMode = "clamp" | "repeat"
   /**
-   * Per-texture sampling, declared at creation and fixed for the id's
-   * lifetime. Applies wherever the texture is sampled: shader/pipeline
+   * Per-texture sampling, declared at creation as a property of the id.
+   * Applies wherever the texture is sampled: shader/pipeline
    * sampler2D inputs AND `<texture src>` display (a "nearest" texture
    * upscales with hard pixels on screen - the pixel-art path). `wrap` only
    * matters to shaders sampling outside 0..1; the display draw never tiles.

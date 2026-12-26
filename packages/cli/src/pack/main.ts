@@ -89,7 +89,7 @@ function apkPath(path: string, abi: string): string {
 //
 // One output rule: every deliverable defaults into the gitignored dist/
 // build root (okf/backlog/build-output-dirs.md) - files in the root named
-// by the appId's last segment, flow dirs (pack/, render/, bundle/) below
+// by the appId's last segment, flow dirs (pack/, bundle/) below
 // it - never next to the sources. --output overrides.
 function packTarget() {
   let mode = resolveMode()

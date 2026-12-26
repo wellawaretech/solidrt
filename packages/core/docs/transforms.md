@@ -1,11 +1,12 @@
 # Transforms
 
-Transform props apply after layout, at composite time. Nothing re-records and
-nothing reflows, on a laid-out `view` as much as on a `d-view`, so these are
-the props to animate.
+The runtime applies the transform props after the layout, when it composites
+the frame. A change does not record the content again, and it does not start a
+layout pass. This is true for a laid-out `view` and for a `d-view`. Thus,
+these are the props to animate.
 
-They live on `ViewOwnProps`, which means both `view` and `d-view` have them;
-see [elements](/core/elements/).
+They are part of `ViewOwnProps`, thus `view` and `d-view` both have them.
+Refer to [elements](/core/elements/).
 
 {{ decl packages/core/src/types.d.ts TransformProps }}
 
@@ -45,10 +46,10 @@ keeps one number for each axis, because a transition animates one number.
 
 `transform` is the frame that the other props work in. It is the last step,
 and it is not relative to the origin. The runtime applies the matrix in the
-box's own coordinates, with the top-left at (0,0). This is SVG's `transform`
-on a `<g>`.
+coordinates of the box, with the top-left at (0,0). This is the `transform`
+of SVG on a `<g>`.
 
-Use it to turn an authored group about its authored origin. You do not
+Use it to turn a group about the origin that its author gave it. You do not
 calculate an origin:
 
 ```tsx
@@ -64,8 +65,8 @@ let Hand: Component<{ matrix: Sextet; angle: number }> = (props) => (
 ```
 
 A `rotate` in a frame that is not uniform, or that is skewed, changes shape
-with the frame. For a rigid turn in the parent's space, put the rotating view
-in a view that holds the frame:
+with the frame. For a rigid turn in the space of the parent, put the view
+that rotates in a view that holds the frame:
 
 ```tsx nocheck
 <d-view transform={m()}>
@@ -79,25 +80,28 @@ scalar props in it.
 
 ## Origin
 
-`originX` and `originY` are the point rotation and scale pivot around, split
-per axis to match the engine's `x`/`y` prop convention.
+`originX` and `originY` are the point that the rotation and the scale turn
+about. There is one prop for each axis, as for `x` and `y`.
 
 {{ decl packages/core/src/types.d.ts OriginX }}
 
 {{ decl packages/core/src/types.d.ts OriginY }}
 
-A percentage origin tracks the layout size with no reactive wiring of your
-own. On a `d-view` there is no box, so the origin defaults to the view's local
-`(0,0)` - the origin its children's coordinates are authored against - and
-`pct()` or keyword origins resolve against the inherited box, which is rarely
-what you want. Pivot a `d-view` around its content by setting the origin in
-pixels.
+An origin in percent follows the size of the layout box. You write no
+reactive code for it.
+
+A `d-view` has no box. Thus, its default origin is its local `(0,0)`. This is
+also the origin of the coordinates of its children. On a `d-view`, `pct()` and
+the keywords resolve against the inherited box, which is usually not what you
+want. To turn a `d-view` about its content, set the origin in pixels.
 
 ## Opacity
 
-`opacity` is group opacity: the children composite together and then fade as a
-whole, like CSS. It costs a compositing layer while below 1, unless the view
-is a `repaintBoundary`, where it is hoisted to composite time for free.
+`opacity` is the opacity of the group, as in CSS. The runtime composites the
+children together, and then fades them as one. While the value is below 1,
+this needs an extra compositing layer. A `repaintBoundary` view is the
+exception: the runtime applies the opacity when it composites the view, at no
+extra cost.
 
-To fade a single primitive, put the alpha in its `color` instead. Paint alpha
+To fade only one element, put the alpha in its `color`. The alpha of a paint
 costs nothing.

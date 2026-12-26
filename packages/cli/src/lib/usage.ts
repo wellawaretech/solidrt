@@ -23,7 +23,7 @@ export function printUsage() {
 const USAGE = `Usage: sol <command> [options] [file]
 
 Commands:
-  init [<dir>]           Scaffold a new SolidRT project into a new (empty) folder
+  init [<dir>]           Scaffold a new SolidRT project into a new folder
                          (--runtime: with the app's own runtime, or added to the project here)
   run [file]             Start dev server + local solidrt-go client (--ios: in the iOS simulator)
   server [file]          Start dev server only

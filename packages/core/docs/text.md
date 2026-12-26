@@ -1,8 +1,8 @@
 # Text
 
-`<text>` is a shaped paragraph, and `<span>` is a styled run inside it. Text is
-laid out by the engine's own layout and shaping, not by a browser: a paragraph
-is one element that wraps, aligns and truncates as a unit.
+`<text>` is a shaped paragraph, and `<span>` is a styled run in it. The engine
+does the layout and the shaping of the text itself. There is no browser. A
+paragraph is one element, and it wraps, aligns and truncates as one unit.
 
 ```tsx
 <text fontSize={16} maxLines={2} textOverflow="ellipsis">
@@ -12,25 +12,30 @@ is one element that wraps, aligns and truncates as a unit.
 
 ## Run style
 
-The style props of a run: paragraph defaults on `<text>`, overrides on
-`<span>`.
+These are the style props of a run. On `<text>`, they are the defaults of the
+paragraph. On `<span>`, they override these defaults.
 
 {{ decl packages/core/src/types.d.ts TextRunProps }}
 
-The cascade is intra-paragraph only. A span inherits from its enclosing span
-and then from the `<text>`; nothing inherits across the element tree, so there
-is no ambient font size to chase.
+The cascade is only in the paragraph. A span inherits from the span that it is
+in, and then from the `<text>`. No style goes through the element tree. Thus,
+there is no font size that comes from a parent `view`.
 
-`lineHeight` is the one prop with a CSS reflex worth unlearning: it is a
-multiplier of `fontSize`, not a pixel value.
+`lineHeight` is different from the usual CSS value. It is a multiplier of
+`fontSize`, not a number of pixels.
 
 ## text
 
 {{ decl packages/core/src/types.d.ts TextProps }}
 
-Paragraph-level behavior lives here: `textAlign`, `maxLines` with
-`textOverflow`, `textIndent`, and `textWrap` for line-breaking quality
-(`"balance"` for headings, `"pretty"` to avoid a lone last word).
+The props for the full paragraph are here:
+
+| Prop | What it does |
+| --- | --- |
+| `textAlign` | Aligns the lines. |
+| `maxLines`, with `textOverflow` | Cuts the text after a number of lines. |
+| `textIndent` | Indents the first line. |
+| `textWrap` | Selects the quality of the line breaks. Use `"balance"` for headings. Use `"pretty"` to prevent a last line with only one word. |
 
 `textWrap="balance"` is for a few lines. A text that breaks into more lines
 than `balanceMaxLines` keeps its usual lines, as `"wrap"` gives them. The
@@ -41,27 +46,34 @@ record of the text tells you the result of its last layout: `balanced` is
 `false` when the limit stopped the balancing. It is also `false` when
 `maxLines` cut the text, because a cut text is not balanced.
 
-An element child of a `<text>` is an inline atom, which is where the
-[layout](/core/layout/) props `float` and `clear` apply: a floated
-atom leaves the flow and the lines it overlaps wrap around it.
+An element that is a child of a `<text>` is an inline atom. The
+[layout](/core/layout/) props `float` and `clear` apply to it. An atom with
+`float` leaves the flow, and the lines that it overlaps wrap around it.
 
 ## span
 
 {{ decl packages/core/src/types.d.ts SpanProps }}
 
-Inline only: its children are text and other spans, and it has no layout box,
-which is why it is the one element with no detached form. Pointer handlers on
-a span fire for the boxes its text occupies on each line it spans, and bubble
-to the enclosing spans and the text.
+A span is always inline: it is a run of the text, and it can go over more than
+one line. Its children are text and other spans. It has
+no layout box, thus it has no detached form.
+
+The pointer handlers on a span apply to the boxes of its text, on each line
+that the span is on. The events then go up to the spans around it and to the
+text.
 
 ## Line breaking in app code
 
-A `<text>` wraps in a box. For anything else - text poured into a shape,
-parting around an obstacle that is not in the flow, continued across columns,
-fitted to a box by size, or placed glyph by glyph - the app does the breaking
-itself over words the engine shaped once:
+A `<text>` wraps in a box. For other shapes, the app breaks the lines itself,
+over words that the engine shaped one time. For example:
 
-```tsx
+- Text that fills a shape.
+- Text that goes around an obstacle that is not in the flow.
+- Text that continues in the next column.
+- Text with a size that you select to fit a box.
+- Text that you place one glyph at a time.
+
+```tsx nocheck
 let prepared = prepareText(article, { fontSize: 16, lineHeight: 1.4 })
 let cursor = 0
 for (let band of bands) {                        // any widths, in any order
@@ -72,29 +84,47 @@ for (let band of bands) {                        // any widths, in any order
 }
 ```
 
-`prepareText` returns the paragraph's wrap units (a word and its trailing
-whitespace) as columns: `prepared.advance[i]`, `width[i]` (the ink, without
-the trailing whitespace), `ascent[i]`, `descent[i]`, `start[i]` and `end[i]`
-into the text, and `hardBreak[i]`, for `prepared.length` units. `layoutNextLine`
-is a greedy breaker over those numbers: it fills one line to the width you hand
-it and returns the cursor for the next, so a circle is a stack of chords, a
-column is the same loop with a new box, and a headline that must fit is a loop
-over sizes. Each line is drawn as a `<d-text>` of exactly its own text in the
-same font.
-
-The split is what makes it usable: shaping happened once, through the shared
-word cache the drawn lines hit again, so re-breaking three paragraphs every
-frame as a shape moves costs arithmetic, not layout. `carets: true` adds each
-unit's per-grapheme x positions from that same shaping - the kerned source for
-per-glyph placement and animation, which measuring characters one at a time
-cannot give. `runs` restyles ranges, with a unit crossing a run boundary coming
-back as glued pieces that always land on one line.
-
-When every line has the same width, `breakLines` does the whole text in one
-native call, with the breaker a `<text>` uses, and returns the lines as
+`prepareText` returns the wrap units of the paragraph. A unit is a word and
+the whitespace after it. The result has `prepared.length` units, and it is in
 columns:
 
-```tsx
+| Column | What it is |
+| --- | --- |
+| `advance[i]` | The width of the unit, with the whitespace after it. |
+| `width[i]` | The width of the ink, without the whitespace after it. |
+| `ascent[i]`, `descent[i]` | The height above and below the baseline. |
+| `start[i]`, `end[i]` | The position of the unit in the text. |
+| `hardBreak[i]` | If the unit ends at a hard line break. |
+
+`layoutNextLine` is a greedy line breaker over these numbers. It fills one
+line to the width that you give, and it returns the cursor for the next line.
+Thus, you can do these things:
+
+- To fill a circle, give the width of the circle at each line.
+- To fill columns, use the same loop with a new box.
+- To make a headline fit, try different sizes in a loop.
+
+Draw each line as a `<d-text>` with exactly its own text, in the same font.
+
+The engine shapes the words only one time. It keeps them in the shared word
+cache, and the lines that you draw use this cache too. Thus, you can break
+three paragraphs again in each frame while a shape moves. This costs
+arithmetic, not a layout.
+
+`carets: true` adds the x position of each grapheme in each unit, from the same
+shaping. These positions include the kerning. Use them to place or animate
+single glyphs. If you measure one character at a time, you do not get the
+kerning.
+
+`runs` changes the style of ranges of the text. A unit that crosses the
+boundary of a run comes back as more than one piece. The pieces stay together:
+they are always on the same line.
+
+When all lines have the same width, use `breakLines`. It breaks the full text
+in one native call, with the line breaker of `<text>`. It returns the lines in
+columns:
+
+```tsx nocheck
 let lines = breakLines(prepared, width)            // or { textWrap: "balance" }
 for (let i = 0; i < lines.length; i++) {
   let text = prepared.text.slice(prepared.start[lines.from[i]], prepared.end[lines.to[i] - 1])
@@ -102,21 +132,23 @@ for (let i = 0; i < lines.length; i++) {
 }
 ```
 
-`lines.y[i]` is each line's top and `lines.totalHeight` the block's height, so
-a long text in a scroller draws only the lines in view: a binary search over
-`y` finds the first one.
+`lines.y[i]` is the top of each line. `lines.totalHeight` is the height of the
+block. Thus, a scroller with a long text can draw only the lines that are in
+view. To find the first line, do a binary search over `y`.
 
 ### Long texts
 
-The words of a prepared text stay in the shared word cache, which holds a
-long document's whole vocabulary, so preparing the same text again costs the
-lookups only. The first prepare shapes every distinct word once: on the order
-of 10 us a word on a desktop and 30 us on a mid-range phone. A document or a
-license list of thousands of distinct words is then a stall of half a second
-or more if it is prepared in one call. Prepare it a paragraph at a time, as
-the reader reaches it:
+The words of a prepared text stay in the shared word cache. The cache is large
+enough for all the different words of a long document. Thus, when you prepare
+the same text again, you pay only for the lookups.
 
-```tsx
+The first call shapes each different word one time. This takes approximately
+10 us for each word on a desktop, and 30 us on a mid-range phone.
+Some documents and license lists have thousands of different words. If you
+prepare such a text in one call, the app can stop for half a second or more.
+Prepare it one paragraph at a time, when the reader gets to that paragraph:
+
+```tsx nocheck
 let paragraphs = licenses.split("\n\n")
 let prepared: PreparedText[] = []
 function linesOf(i: number, width: number) {
@@ -125,10 +157,12 @@ function linesOf(i: number, width: number) {
 }
 ```
 
-A scroller draws the paragraphs in view and the next few; a paragraph not
-prepared yet can hold a height estimated from its length until it is. To
-prepare a long text in one go, do it once behind a drawn screen (a heading,
-a loading line), not on a frame that has to animate.
+A scroller draws the paragraphs that are in view and the next few. For a
+paragraph that you did not prepare yet, estimate the height from its length.
+
+You can also prepare a long text in one call. Do this one time, while a drawn
+screen shows a heading or a loading line. Do not do it in a frame that must
+animate.
 
 ## Streamed text
 

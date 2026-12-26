@@ -3,31 +3,38 @@ order: vocabulary elements drawing text detached layout transforms input shaders
 ---
 # Core
 
-`@solidrt/core` is the spine of SolidRT. It links SolidJS reactivity
-to the native rendertree: an element vocabulary, layout, input, frames, and
-the environment model for adapting to the device you are running on.
+`@solidrt/core` is the central package of SolidRT. It connects the
+reactivity of SolidJS to the native rendertree. It contains:
 
-If you only learn one layer, learn this one. Extensions and tools are built
-on it and are replaceable; Core is the part that changes least (SolidRT is
-in alpha, so "least" is not "never").
+- The elements.
+- The layout.
+- The input.
+- The frames.
+- The environment model. An app uses it to adapt to the device that it runs
+  on.
+
+If you learn only one layer, learn this one. The extensions and the tools
+use Core, and you can replace them. Core is the part that changes least.
+SolidRT is in alpha, thus Core can also change.
 
 ## Elements
 
-There is no DOM. JSX elements are native rendertree nodes, and the
-vocabulary is deliberately small:
+There is no DOM. A JSX element is a node of the native rendertree. The
+number of elements is small on purpose:
 
 | Element | Purpose |
 | --- | --- |
-| `window` | The app window. One per app, the root of the tree. |
-| `view` | Layout and input. Boxes, flex containers, hit targets. |
-| `text`, `span` | A shaped paragraph, and a styled run inside it. |
+| `window` | The app window. An app has one window. It is the root of the tree. |
+| `view` | Layout and input: boxes, flex containers, hit targets. |
+| `text`, `span` | A shaped paragraph, and a styled run in it. |
 | `rect`, `oval`, `line`, `path` | Painted shapes. |
+| `shader` | A box that a GPU program paints. |
 | `texture` | A GPU texture: a decoded image, a camera frame, a shader target. |
 
-Layout and paint are separate jobs, which is the one place the vocabulary
-diverges sharply from HTML. A `view` never paints, so there is no
-`backgroundColor`; you put a `rect` behind the content, and by default a
-shape fills the layout box it sits in:
+Layout and paint are separate. This is the largest difference from HTML. A
+`view` does not paint, thus it has no `backgroundColor`. To give a view a
+background, put a `rect` behind the content. By default, a shape fills the
+layout box that it is in:
 
 ```tsx
 <view padding={16} alignItems="center">
@@ -36,100 +43,131 @@ shape fills the layout box it sits in:
 </view>
 ```
 
-Each painting element also has a detached twin: `d-view`, `d-rect`,
-`d-path`, `d-text`, and so on. Detached elements are positioned by their
-parent's coordinate system rather than by layout, so changing one costs no
-reflow. Use them for anything that moves at animation frequency.
+Each element that paints also has a detached form: `d-rect`, `d-path`,
+`d-text`, and so on. A `view` also has one: `d-view`. The coordinate system
+of the parent gives the position of a detached element. The layout does not.
+Thus, a change to a detached element does not start a layout pass. Use
+detached elements for all that moves in each frame.
 
 ## Reactivity
 
-Props are reactive values, not snapshots. A signal read inside JSX
-subscribes exactly one native property to exactly one signal, and an update
-writes that property directly. Nothing re-renders, and there is no virtual
-DOM to diff:
+A prop is a reactive value, not a snapshot. When JSX reads a signal, one
+native property subscribes to that signal. An update writes only that
+property, and writes it directly. No component renders again, and there is no
+virtual DOM to compare:
 
-```tsx
+```tsx nocheck
 let [x, setX] = createSignal(0)
 
 <d-rect x={x()} w={40} h={40} color="tomato" />
 ```
 
-The reactive and control-flow vocabulary comes from SolidJS 2.0 and is
-re-exported from `@solidrt/core`, so an app imports everything from one
-place: `createSignal`, `createMemo`, `createEffect`, `createStore`,
-`onCleanup`, and the control-flow components `For`, `Show`, `Switch`,
-`Match`, `Loading`, `Errored`.
+The functions for reactivity and control flow come from SolidJS 2.0.
+`@solidrt/core` exports them again. Thus, an app imports everything from one
+place:
 
-Because props are values rather than accessors, the usual Solid rules apply:
-do not destructure props, and read reactive values inside the expression
-that uses them.
+- `createSignal`, `createMemo`, `createEffect`, `createStore` and
+  `onCleanup`.
+- The control-flow components `For`, `Show`, `Switch`, `Match`, `Loading`
+  and `Errored`.
 
-An error thrown while computing an element's props or a child expression is
-contained at that element: it keeps its last good value, the error is logged
-once with the node and source line, and the element recovers when the
-expression computes again. An error nothing claims (a throwing effect, an
-error during mount) replaces the app's window with an error window showing
-the message and stack, with a Reset that retries; the reactive system keeps
-running either way. `<Errored>` gives a subtree its own fallback.
+Props are values, not accessors. Thus, the usual rules of Solid apply:
+
+- Do not destructure props.
+- Read a reactive value in the expression that uses it.
+
+### Errors
+
+An expression that calculates a prop or a child of an element can throw an
+error. The runtime contains this error at that element:
+
+- The element keeps its last good value.
+- The runtime logs the error one time, with the node and the source line.
+- The element recovers when the expression calculates a value again.
+
+Some errors have no element that contains them, for example an error in an
+effect or an error during the mount. Then an error window replaces the window
+of the app. It shows the message and the stack, and it has a Reset button
+that tries again. The reactive system continues to run in both cases.
+
+To give a subtree its own fallback, use `<Errored>`.
 
 ## Layout
 
-Layout is flexbox, plus a line-based subset of CSS grid, over the whole
-element tree. Prop names match CSS: `flexDirection`, `alignItems`,
-`justifyContent`, `gap`, `padding`, `width`, `position`, `top`.
+The layout is flexbox, plus a line-based subset of CSS grid. It applies to
+the full element tree. The prop names are the CSS names: `flexDirection`,
+`alignItems`, `justifyContent`, `gap`, `padding`, `width`, `position`, `top`.
 
-Units are simpler than CSS. A bare number is pixels; a percentage is
-`pct(50)`, a branded value rather than a parsed string:
+The units are simpler than in CSS. A number is pixels. A percentage is
+`pct(50)`, which is a branded value and not a string to parse:
 
-```tsx
+```tsx nocheck
 <view flexDirection="row" gap={8} padding={16}>
   <view width={pct(50)} />
 </view>
 ```
 
-`position` has `relative` and `absolute` only, and an absolute element does
-not itself become a containing block: it resolves against the nearest
+`position` has only two values: `relative` and `absolute`. An absolute
+element does not become a containing block. It resolves against the nearest
 ancestor with `position="relative"`.
 
 ## Input
 
-Pointer, wheel, and key events are props on any element:
-`onPointerDown`, `onPointerMove`, `onPointerUp`, `onPointerCancel`,
-`onPointerEnter`, `onPointerLeave`, `onWheel`, `onKeyDown`, `onKeyUp`.
-Events travel from the hit leaf up to the root, and `stopPropagation()`
-ends the walk. A pointer ends with an up or a cancel, never both: the
-cancel is the system taking the touch away (a back swipe, palm rejection),
-delivered along the pressed path with the pointer's last position, so a
-press ends without firing and a drag ends without a fling. Key events
-bubble the same way, starting at the focused node - or at the window root
-when nothing is focused, so `onKeyDown` on the window is where app-global
-shortcuts live.
+Pointer, wheel and key events are props on all elements:
 
-Every input event carries `timeStamp`, in milliseconds: when the input
-happened, not when the handler ran. Time a press, the gap between two taps
-or a speed with it. A pointer move also carries `predicted`. Touch arrives
-in batches, and when one is late the runtime bridges the frame with a
-predicted position so a drag does not stall; that move has `predicted:
-true`. Draw with it, but leave it out of anything you measure or keep, such
-as a velocity or a stroke: if the finger had stopped, the next move reports
-where it really is, with an earlier `timeStamp`.
+- `onPointerDown`, `onPointerMove`, `onPointerUp`, `onPointerCancel`,
+  `onPointerEnter` and `onPointerLeave`.
+- `onWheel`.
+- `onKeyDown` and `onKeyUp`.
 
-Text entry goes to the focused node's `onTextInput`. Focusing a field never
-raises the on-screen keyboard by itself - a tap on the field (or an explicit
-`startTextInput()`) does, and never while a physical keyboard is attached.
+An event starts at the hit leaf: the deepest element at the pointer. It goes
+from there up to the root. `stopPropagation()` stops it.
 
-Coordinates are logical points, so a handler reads the same numbers on a
-high-density phone screen as on a desktop monitor.
+A pointer ends with an up or with a cancel, but never with both. A cancel
+tells you that the system took the touch away, for example for a back swipe or
+for palm rejection. The cancel goes along the pressed path,
+with the last position of the pointer. Thus, a press ends without its action,
+and a drag ends without a fling.
+
+A key event goes up in the same way. It starts at the focused node. When no
+node has the focus, it starts at the window root. Thus, put the shortcuts for
+the full app in `onKeyDown` on the window.
+
+Coordinates are logical points. Thus, a handler reads the same numbers on a
+high-density phone screen and on a desktop monitor.
+
+### Time and predicted moves
+
+Each pointer, wheel and key event has a `timeStamp`, in milliseconds. It is
+the time when the input occurred, not the time when the handler ran. Use it
+to measure a press, the time between two taps, or a speed.
+
+A pointer move also has `predicted`. Touch arrives in batches. When a batch
+is late, the runtime fills the frame with a predicted position, so that a
+drag does not stop for a moment. That move has `predicted: true`.
+
+Use a predicted move to draw. Do not use it for a value that you measure or
+keep, for example a velocity or a stroke. If the finger stopped, the next
+move gives its true position, with an earlier `timeStamp`.
+
+### Text entry
+
+Text goes to `onTextInput` of the focused node. The focus alone does not show
+the on-screen keyboard. A tap on the field shows it, and so does a call to
+`startTextInput()`. While a physical keyboard is attached, the on-screen
+keyboard does not show.
 
 ## Frames and animation
 
-`onFrame(callback)` runs before every painted frame with the frame time in
-ms, the frame count, and the display refresh rate; it returns a disposer and
-cleans itself up with the reactive scope it was called in. Rendering is
-demand-driven: the runtime does not spin a render loop when nothing changed,
-so an idle app is genuinely idle.
+`onFrame(callback)` runs before each painted frame. The callback gets the
+frame time in ms, the frame count and the refresh rate of the display.
+`onFrame` returns a function that stops it. It also stops when the reactive
+scope that called it is disposed.
 
-```tsx
+The runtime renders on demand. When nothing changes, there is no render loop,
+and the app does no work:
+
+```tsx nocheck
 let [t, setT] = createSignal(0)
 onFrame((tick) => setT(tick))
 
@@ -138,38 +176,57 @@ onFrame((tick) => setT(tick))
 
 ## Environment and devices
 
-`env` and `capabilities` describe where the app is running: `env` is what
-is observed (system theme, text scale, orientation, visibility, connected
-input devices), `capabilities` what follows from it for behavior (hover,
-touch, precise pointer, keyboard navigation, window size class). Which
-runtime modules are in this build is `Flux.capabilities`, by name. Which
-platform facilities this platform has (a file dialog, a link opener, the
-share sheet, the clipboard image, haptics) is `availability(name)`. It is
-`"available"`, `"unavailable"` or `"unknown"`, and it is reactive. Show a
-feature unless it is `"unavailable"`, and handle the `NotSupportedError`.
-Do not guess from the OS. Whether the user gives permission for the
-camera or the microphone is `permission(name)`. It is `"granted"`,
-`"denied"` or `"prompt"`, and it is reactive. There is no request call:
-when the app opens the device, the platform asks the user.
+Four sources tell you where the app runs. The first two are objects with
+reactive fields:
 
-Window-shaped values are reactive too: `windowSize()`, `safeArea()`,
-`displayScale()`, `pointsPerMm()`, `keyboardHeight()`, `windowFocused()`.
-The touch tuning of the gesture recognizers is `touch()`. Refer to
+| Source | What it tells you |
+| --- | --- |
+| `env` | The facts that the runtime sees: the system theme, the text scale, the orientation, the visibility, the connected input devices. |
+| `capabilities` | What these facts make possible: hover, touch, a precise pointer, keyboard navigation, the size class of the window. |
+| `Flux.capabilities` | The names of the runtime modules in this build. |
+| `availability(name)` | If this platform has a facility: a file dialog, a link opener, the share sheet, the clipboard image, haptics. |
+
+No runtime reports the text scale yet, thus `env.textScale` is 1 for now.
+
+`availability(name)` is `"available"`, `"unavailable"` or `"unknown"`, and it
+is reactive. Show a feature unless it is `"unavailable"`, and handle the
+`NotSupportedError`. Do not guess from the operating system.
+
+`permission(name)` tells you if the user lets the app use the camera or the
+microphone. It is `"granted"`, `"denied"` or `"prompt"`, and it is reactive.
+There is no call to request a permission. When the app opens the device, the
+platform asks the user.
+
+The other names are `exact-wake`, `notify` and `alarm`. For these, the platform
+asks when the app schedules an exact wake, or shows its first notification or
+alarm. `permission(name)` throws for a name that is off in `solidrt.uses`.
+`exact-wake` and `alarm` are off by default.
+
+### The window
+
+The values of the window are also reactive: `windowSize()`, `safeArea()`,
+`displayScale()`, `pointsPerMm()`, `keyboardHeight()` and `windowFocused()`.
+`touch()` gives the touch tuning of the gesture recognizers. Refer to
 [Input](/core/input/#logical-points).
+
+### Runtime policies
 
 The runtime selects some behaviors for the app: the frame pacing, the
 cadence hold, the snapshot raster budget, the touch tuning and the text
 rendering. These are the runtime policies. `runtimePolicies` lists them.
+
 Each policy has a reader and a setter. The reader gives the value in force
 and its `source`. The `source` tells who selected the value: the runtime,
 the platform, the app or an environment variable. To return the choice to
 the runtime, call the setter with `null`. The package file
 `agents/runtime-policies.md` gives more data.
 
-Device access follows the same reactive shape, as `create*` primitives
-imported from Core subpaths rather than an imperative API:
+### Devices
 
-```tsx
+The access to a device is reactive too. There is no imperative API. You
+import a `create*` primitive from a subpath of Core:
+
+```tsx nocheck
 import { createCamera } from "@solidrt/core/camera"
 
 let camera = createCamera()
@@ -177,112 +234,161 @@ let camera = createCamera()
 <texture src={camera.texture()} fit="cover" />
 ```
 
-The same pattern covers `@solidrt/core/microphone`, `/audio`,
-`/text-input`, `/image`, `/color`, and `/gpu`.
+The same pattern applies to `@solidrt/core/microphone`, `/audio`,
+`/video`, `/text-input`, `/image`, `/color` and `/gpu`.
 
 ## Lifecycle
 
-The runtime reports the platform's lifecycle facts and holds the platform
-open while the app acts on them; what to do with them is the app's policy.
-`onBack` is the user's back intent (prevent it for in-app navigation, or let
-it fall through to the platform's default: `background()` on Android, where
-the system keeps the app behind the others, `exit()` elsewhere). `onSuspend` fires when the app is being
-suspended and may be killed without notice (switching away on Android or
-iOS; never on desktop): persist session state there, async is fine, the
-runtime waits for the returned promise up to its deadline. `onQuit` fires
-when this app instance is ending (`exit()`, the window closing, the Android
-activity finishing) and waits the same way, inside the platform's close
-budget. `env.launch` says how this process came to run: "restored" when the
-system recreated the app from a session it ended on its own, "fresh" for a
-launch the user started. Whether to load what `onSuspend` saved is the app's
-call. `env.visibility` is only whether anything is on screen, for pausing
-animation and audio, not the persistence moment.
+The runtime tells the app about the lifecycle of the platform. The
+platform waits while the app does its work. The app decides what to do:
 
-A GPU context loss (a driver reset or update, the GPU hung by another
-process) is the runtime's to survive: it rebuilds every GPU resource behind
-the same ids and the app keeps running. `onContextRestored` then names what
-only the app can bring back - textures it created from pixels, buffers,
-manual render targets - which draw empty until re-supplied; images from
-`createImage` and everything the runtime renders itself come back on their
-own. The event's `guilty` says the driver blamed the app's own GPU work (a
-pass past its hang timeout, about 2 s on Android and Windows): the same
-pass drawn again faults again, so lower the load, since after three such
-resets within a minute the runtime stops recovering and exits with the
-cause named.
+| Hook or value | What it tells you |
+| --- | --- |
+| `onBack` | The user wants to go back. |
+| `onSuspend` | The platform suspends the app, and can stop it without notice. |
+| `onQuit` | This instance of the app ends. |
+| `env.launch` | How this process started. |
+| `env.visibility` | If the app is on the screen. |
 
-A link from outside (a custom scheme link the OS routed to the app, or one
-a dev tool sent) arrives raw: `env.launchLink` is the one this run of the
-app was started with (null without; a hot reload starts at the location
-the app last reported, see `reportLocation` in `sol:dev`), `onLink` fires
-for one arriving while the app runs. What a link names is the app's to decide, and it is untrusted input:
-validate before acting on any part of it. A router turns links into screens
-for you; without one, parse it yourself. The scheme a packed app answers to
-is its appId (`com.example.app://settings`); `registerProtocolHandler()`
-makes the install the handler for it on Linux and Windows, where nothing
-installs a single executable, and does nothing on Android, whose package
-declares the scheme. A second desktop instance started with a link hands
-it to the running one and exits.
+**`onBack`.** For navigation in the app, prevent the event. If you do not
+prevent it, the default of the platform applies. On Android, the default is
+`background()`: the system keeps the app behind the other apps. On the other
+platforms, the default is `exit()`.
+
+**`onSuspend`.** This hook runs when the user goes to a different app on
+Android or iOS. It never runs on a desktop. Save the state of the session
+here. The handler can be async: the runtime waits for the promise that it
+returns, up to a deadline.
+
+**`onQuit`.** This hook runs after `exit()`, when the window closes, or when
+the Android activity finishes. The runtime waits in the same way, in the time
+that the platform gives an app to close.
+
+**`env.launch`.** The value is `"restored"` when the system ended the app on
+its own and then made it again. The value is `"fresh"` when the user started
+the app. The app decides if it loads the data that `onSuspend` saved.
+
+**`env.visibility`.** Use this value to pause animation and audio. Do not use
+it as the time to save data.
+
+```tsx nocheck
+onSuspend(() => file("session.json").write(JSON.stringify(state)))
+if (env.launch === "restored") state = JSON.parse(await file("session.json").text())
+```
+
+### Loss of the GPU context
+
+The GPU context can get lost, for example in these conditions:
+
+- The driver resets or gets an update.
+- A different process blocks the GPU.
+
+The runtime recovers from this. It makes each GPU resource again, with the
+same id, and the app continues to run. Images from `createImage` and all that
+the runtime renders come back without work from the app.
+
+Then `onContextRestored` runs. Its event names the resources that only the
+app can fill again:
+
+- The textures that the app made from pixels.
+- The buffers.
+- The manual render targets.
+
+These resources draw empty until the app supplies their content.
+
+The `guilty` field of the event tells if the driver found the cause in the
+GPU work of the app. The cause is then a pass that ran longer than the hang
+timeout of the driver. This timeout is approximately 2 s on Android and
+Windows. The same pass causes the same fault again, thus decrease the load.
+After three such resets in one minute, the runtime does not recover again. It
+exits and names the cause.
+
+### Links into the app
+
+The operating system sends a link with a custom scheme to the app. A dev tool
+can also send a link. The app gets the link as it is:
+
+- `env.launchLink` is the link that started this run of the app. Without a
+  link, it is `null`. After a hot reload, it is the location that the app
+  reported last (refer to `reportLocation` in `sol:dev`).
+- `onLink` runs when a link arrives while the app runs.
+
+The app decides what a link means. A link is untrusted input: validate each
+part before you use it. A router changes links into screens for you. Without a
+router, parse the link in your code.
+
+The scheme of a packed app is its appId (`com.example.app://settings`). On
+Linux and Windows, no installer registers an app that is one executable. Call
+`registerProtocolHandler()` there to make this copy of the app the handler of
+the scheme. On Android, the package declares the scheme, and the call does
+nothing. On macOS, the call throws an error, because only an app bundle can
+declare a scheme. Thus, call it only on Linux and Windows.
+
+When a link starts a second instance on a desktop, that instance gives the
+link to the first instance and exits.
+
+### Links out of the app
 
 Use `openLink` to send the user out to a link: a store page, a website, a
 `mailto:` address. The platform opens it in the app that handles it. The
-promise resolves when the platform accepts the link, and rejects when the
-platform refuses it. A link of the app's own scheme comes back in through
-`onLink`. Under `sol test`, the test host records the link and opens
-nothing.
+promise resolves when the platform accepts the link. It rejects when the
+platform refuses the link. A link with the scheme of the app comes back
+through `onLink`. In `sol test`, the test host records the link and does not
+open it.
 
 ```ts
 await openLink("mailto:feedback@example.com")
 ```
 
+### Share
+
 Use `navigator.share` to give a file or a text to an app that the user
 picks: a messenger, mail, a cloud drive. Give each file as a `File`. The
 runtime writes a `File` of bytes to a file in the cache folder. For a file
-in app storage, share `await file(path).blob()`. The target app reads
-the file later, so do not delete the file after the call. The promise resolves when the user
-picks a target. It rejects with an `AbortError` when the user closes the
-sheet. Only Android has a share sheet for now:
-`availability("share")` tells if this platform has one. Show the Share
-button unless it is `"unavailable"`.
+in app storage, share `await file(path).blob()`. The target app reads the
+file later, thus do not delete the file after the call.
+
+The promise resolves when the user picks a target. It rejects with an
+`AbortError` when the user closes the sheet.
+
+Only Android has a share sheet for now. `availability("share")` tells if this
+platform has one. Show the Share button unless it is `"unavailable"`.
 
 ```ts
 let png = new File([encodeImage(await captureSnapshot(boardNode))], "board.png", { type: "image/png" })
 if (availability("share") !== "unavailable") await navigator.share({ text: "My board", files: [png] })
 ```
 
-```tsx
-onSuspend(() => file("session.json").write(JSON.stringify(state)))
-if (env.launch === "restored") state = JSON.parse(await file("session.json").text())
-```
-
 ## Reference
 
-Core's API is its types. `@solidrt/core` ships `types.d.ts` and
-`jsx-runtime.d.ts` as sources, with a doc comment on every prop that deviates
-from the CSS or DOM meaning you already expect, so these pages show those
-declarations directly rather than paraphrasing them: they say exactly what
-your editor says.
+The API of Core is its types. `@solidrt/core` ships `types.d.ts` and
+`jsx-runtime.d.ts` as sources. A prop has a doc comment when its meaning is
+different from the CSS or DOM meaning that you know. These pages show the
+declarations themselves. Thus, they tell you exactly what your editor tells
+you.
 
-They are grouped by subject, not by element. Most props live on several
-elements at once (every element takes pointer handlers, every drawing
-primitive takes paint props), so a page per element would print the same
-interface a dozen times and still not say where a prop comes from.
+The declarations are in groups by subject, not by element. Most props are on
+more than one element. For example, all elements take pointer handlers, and
+almost all drawing elements take paint props. One page for each element would
+show the same interface many times. It would also not show where a prop comes
+from.
 
-- [Element vocabulary](/core/vocabulary/) - every element and the prop
-  interfaces it takes, and what clearing a prop does
-- [Elements](/core/elements/) - `window` and `view`, the structural
-  vocabulary
-- [Drawing](/core/drawing/) - `rect`, `oval`, `line`, `path`,
-  `texture`, and the paint props they share
-- [Text](/core/text/) - `text` and `span`
-- [Detached elements](/core/detached/) - the `d-*` forms and their
-  paint-space geometry
-- [Layout](/core/layout/) - flexbox, the grid subset, and the box
-  props
-- [Transforms](/core/transforms/) - post-layout transform, opacity,
-  and scroll offsets
-- [Input](/core/input/) - handlers and the event objects they receive
-- [Shaders](/core/shaders/) - the `shader` prop on `window` and
-  `view`
-- [GPU](/core/gpu/) - textures, shader targets, pipelines and the
-  draw list from `@solidrt/core/gpu`
-- [Types](/core/types/) - the shared aliases
+- [Element vocabulary](/core/vocabulary/): each element, the prop interfaces
+  that it takes, and what occurs when you clear a prop.
+- [Elements](/core/elements/): `window` and `view`, the elements that give
+  the structure.
+- [Drawing](/core/drawing/): `rect`, `oval`, `line`, `path`, `shader`,
+  `texture`, and the paint props that they share.
+- [Text](/core/text/): `text` and `span`.
+- [Detached elements](/core/detached/): the `d-*` forms and their geometry
+  in paint space.
+- [Layout](/core/layout/): flexbox, the grid subset, and the props of the
+  box.
+- [Transforms](/core/transforms/): the transform after the layout, the
+  opacity, and the scroll offsets.
+- [Input](/core/input/): the handlers and the event objects that they get.
+- [Shaders](/core/shaders/): the `shader` prop on `window` and `view`, and
+  the `shader` element.
+- [GPU](/core/gpu/): textures, shader targets, pipelines and the draw list
+  from `@solidrt/core/gpu`.
+- [Types](/core/types/): the aliases that the props share.

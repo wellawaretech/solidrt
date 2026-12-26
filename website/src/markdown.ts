@@ -135,6 +135,7 @@ export type Rules = {
     navItem?: string;
     sidebar?: string;
     sidebarItem?: string;
+    sidebarHeading?: string;
     sidebarGroup?: string;
     sidebarGroupPlain?: string;
   };
@@ -145,7 +146,9 @@ export type PageShell = { title?: string; nav?: string; sidebar?: string };
 
 // A page as the sidebar sees it: its URL path (directory, no trailing slash;
 // "" for the site root) and its title.
-export type PageEntry = { path: string; title: string };
+// `heading` is the sidebar heading the page stands under, if its section's
+// index page groups its pages.
+export type PageEntry = { path: string; title: string; heading?: string };
 
 // The in-section sidebar for the page at `current`: every page under the same
 // top-level section, in `pages` order. Pages directly in the section come
@@ -184,9 +187,14 @@ export function buildSidebar(current: string, pages: PageEntry[], rules: Rules):
     }
   }
   let out: string[] = [];
+  let heading: string | undefined;
   for (let p of top) {
     let dir = p.path.slice(prefix.length + 1);
     if (dir && groups.has(dir)) continue;
+    if (p.heading !== heading && p.heading && page.sidebarHeading) {
+      out.push(applyTemplate(page.sidebarHeading, { text: escapeHtml(p.heading) }));
+    }
+    heading = p.heading;
     out.push(item(p));
   }
   let groupTemplate =

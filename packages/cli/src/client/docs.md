@@ -2,10 +2,19 @@
 
 {{ usage client }}
 
-The client half of [sol run](../server/docs.md), on its own. Without flags
-it attaches to the dev server of the project (or file) in the current
-directory; `--port` picks a local server by port and `--server` names any
-address, which is how a second machine joins a server started with `--lan`.
-Without a running server the client starts on its own, into the player
-(`--port` and `--server` must name a live server). A phone or tablet is
-[sol android](../android/docs.md).
+This command starts only the client part of [sol run](../server/docs.md). The
+flags select the dev server:
+
+| Flag | The client connects to |
+| --- | --- |
+| no flag | the dev server of the project (or file) in the current folder |
+| `--port <N>` | the dev server on this port of this computer |
+| `--server <host:port>` | the dev server at this address |
+
+Use `--server` to connect a second computer to a server that you started with
+`--lan`.
+
+Without a flag and without a running server, the client starts on its own and
+shows the player. With `--port` or `--server`, the server must run.
+
+For a phone or a tablet, use [sol android](../android/docs.md).

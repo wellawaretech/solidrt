@@ -205,7 +205,7 @@ moves core's peerDependencies and the scaffold's pins
   On `shader` it clips the paint shader's quad to the rounded box.
 
 - Registered JSX intrinsics: `window`, `view`, `text`, `span`, `rect`, `oval`,
-  `line`, `path`, `texture`, `shader`, `audio`, plus the `d-` variants
+  `line`, `path`, `texture`, `shader`, plus the `d-` variants
   `d-view`, `d-rect`, `d-oval`, `d-line`, `d-path`, `d-texture`, `d-shader`,
   `d-text`. Line endpoints (`x1`/`y1`/`x2`/`y2`) exist only on `d-line`; a
   laid-out `<line>` has no endpoint props and spans its layout box corner to
@@ -875,10 +875,11 @@ moves core's peerDependencies and the scaffold's pins
   runtime warns when this happens.
 
 - Device/GPU access via subpath imports: @solidrt/core/camera, /microphone,
-  /speech, /gpu. Image flow: `decodeImage(bytes)` ->
+  /audio, /video, /gpu. Image flow: `decodeImage(bytes)` ->
   `createTexture(data,w,h)` -> `<texture src={id} />`. Sampling (`filter`,
-  `wrap`, `mipmap`) is fixed at creation on every create* helper and follows
-  the id everywhere; agents/performance.md rule 2 says when to set which.
+  `wrap`, `mipmap`) is declared at creation on every create* helper and
+  follows the id everywhere; `setTextureSampling` changes all of it but
+  `mipmap` later; agents/performance.md rule 2 says when to set which.
   Pixels are premultiplied alpha from decode onward (the GPU contract);
   `decodeImage(bytes, { alpha: "straight" })` keeps the file's color under
   transparent pixels for CPU work, and `encodeImage` converts back to

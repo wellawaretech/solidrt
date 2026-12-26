@@ -1,16 +1,20 @@
 # Shaders
 
-Three places take a shader. The `shader` prop on `window` runs a program
-over the finished frame. The `shader` prop on `view` runs a program over the
-rasterized subtree of the view. The `shader` element draws a paint shader
-into the frame. All three are declarative: the shader draws while it is
-declared, and its resources go away when it is removed.
+Three places take a shader:
+
+- The `shader` prop on `window` runs a program over the finished frame.
+- The `shader` prop on `view` runs a program over the rasterized subtree of
+  the view.
+- The `shader` element draws a paint shader into the frame.
+
+All three are declarative. The shader draws while it is declared. When you
+remove it, its resources go away.
 
 The window and view programs come from the raw shading layer in
 `@solidrt/core/gpu`. Use `compileFragmentProgram` for a fragment body. Use
 `compileShader` and `linkProgram` for a vertex stage of your own. The
-`shader` element takes a paint shader from `createPaintShader` (see Paint
-below).
+`shader` element takes a paint shader from `createPaintShader` (refer to
+Paint below).
 
 ## The fragment contract
 
@@ -22,7 +26,7 @@ changes in the other two, and as a window or view program:
   also true for the window.
 - `iResolution` is the output size in physical pixels.
 - `fragColor` is the output, premultiplied.
-- The header declares these names. It is added by default. A complete
+- The header declares these names. The runtime adds it by default. A complete
   source with its own `#version` line sets `header: false`.
   `createPaintShader` has no such option: it always adds the header.
 
@@ -46,61 +50,70 @@ the comments from a tagged source. An untagged string keeps its comments.
 
 For a source that changes while the app runs, use
 `createShaderTextureMemo`. When the source changes, the memo compiles the
-new source in the background. The current texture stays on screen until
-the compile is done. Then the accessor changes to the new texture. If the
-compile fails, `onError` gets the error and the last good texture stays.
-To swap in the same effect run, set `compile: "sync"`. This stops the app
-for the time of the compile.
+new source in the background. The current texture stays on the screen until
+the compile is complete. Then the accessor changes to the new texture. If
+the compile fails, `onError` gets the error and the last good texture stays.
+To change the texture in the same effect run, set `compile: "sync"`. This
+stops the app for the time of the compile.
 
 For a window, view or paint shader, compile the new source with
-`compileFragmentProgramAsync` or `createPaintShaderAsync`. Swap the prop
+`compileFragmentProgramAsync` or `createPaintShaderAsync`. Change the prop
 when the promise resolves.
 
 ## The shared contract
 
-The window and view passes bind their input as `uniform sampler2D uSource`
-with a top-left origin, like every sampled texture in the engine, and fill
-`iResolution` by name with the pass size in physical pixels. Both fill `params` uniforms by
-name, paced to the next real repaint: a number drives a scalar, and a flat
-number array drives the declared GLSL type (2, 3 or 4 for `vec2`, `vec3`,
-`vec4`, and 16 column-major for `mat4`).
+The window pass and the view pass bind their input as
+`uniform sampler2D uSource`. Its origin is the top-left corner, as for each
+sampled texture in the engine. The two passes fill `iResolution` by name, with
+the size of the pass in physical pixels.
+
+The two passes also fill the uniforms from `params` by name, at the next real
+repaint:
+
+- A number sets a scalar.
+- A flat array of numbers sets the declared GLSL type. A `vec2`, `vec3` or
+  `vec4` takes 2, 3 or 4 numbers. A `mat4` takes 16 numbers, in column-major
+  order.
 
 ## Window
 
 {{ decl packages/core/src/types.d.ts WindowShaderProps }}
 
-The window pass draws attributeless triangles with `vertexCount` vertices
-fetched via `gl_VertexID`, defaulting to a single covering triangle.
+The window pass draws triangles without attributes. The vertex stage finds
+each vertex from `gl_VertexID`. `vertexCount` is the number of vertices. The
+default is one triangle that covers the window.
 
 ## View
 
-A boundary shader requires a snapshot boundary (`repaintBoundary="snapshot"`).
-The cost is snapshot semantics, and it is kept explicit: declared without
-one, the shader is ignored with a warning.
+The shader of a view needs a snapshot boundary
+(`repaintBoundary="snapshot"`). The costs are thus the costs of a snapshot.
+This requirement is explicit on purpose. Without the boundary, the runtime
+ignores the shader and gives a warning.
 
 {{ decl packages/core/src/types.d.ts ViewShaderProps }}
 
-The pass is split from content invalidation, so animating `params` over a
-static subtree re-runs only the pass against the cached snapshot and never
-re-rasterizes it.
+The pass is separate from the change of the content. When you animate `params`
+over a static subtree, only the pass runs again, on the stored snapshot. The
+runtime does not rasterize the subtree again.
 
-The effect samples the subtree's own pixels and nothing else. Grading,
-warping and dissolving a panel work; anything that needs what is *behind* the
-panel does not. Hit testing stays on layout geometry, so a distortion moves
-pixels, not hit targets.
+The effect samples only the pixels of the subtree. You can change the colors
+of a panel, warp it or dissolve it. You cannot use the pixels that are
+*behind* the panel. The hit test uses the geometry of the layout. Thus, a
+distortion moves the pixels, but not the hit targets.
 
-`outset` grows the rasterized canvas by a transparent margin on every side,
-for effects that write past the edge such as a glow or a drop shadow.
+`outset` adds a transparent margin on each side of the rasterized canvas. Use
+it for an effect that writes outside the edge, for example a glow or a drop
+shadow.
 
 ## Paint
 
-A paint shader is a fragment program that a `shader` element draws straight
+A paint shader is a fragment program that a `shader` element draws directly
 into the frame. It draws as one quad over the box of the element. It draws
 under the transform and the clips of the frame. It uses no offscreen texture.
 
 Make the program with `createPaintShader`. Give the id to `src`.
 
-```tsx
+```tsx nocheck
 import { createPaintShader, glsl } from "@solidrt/core/gpu"
 
 let plasma = createPaintShader(glsl`
@@ -140,5 +153,5 @@ draws that texture. A paint shader removes these costs: one render pass and
 one texture for each panel, and the resampling of that texture. It draws at
 the resolution of the box.
 
-`destroyPaintShader` frees a paint shader. Inside a reactive scope,
+`destroyPaintShader` frees a paint shader. In a reactive scope,
 `createPaintShader` frees it when the owner is disposed.

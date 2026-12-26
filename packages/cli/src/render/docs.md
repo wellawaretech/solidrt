@@ -2,11 +2,14 @@
 
 {{ usage render }}
 
-Replays an optional recorded script and writes frames, which is how an app
-produces video or deterministic screenshots with no display attached: the
-GL context comes from SDL's offscreen driver, or alloy's own EGL pbuffer
-where that driver cannot go headless, and the frames are drawn into a
-framebuffer of the renderer's own at the render's size.
+This command runs the app without a window and writes its frames as image
+files. If you give a recorded script, the command replays it. Use the command
+to make a video, or screenshots that are always the same.
+
+The computer does not need a display. The GL context comes from the offscreen
+driver of SDL. Where that driver cannot run without a display, SolidRT makes
+its own EGL pbuffer. The renderer draws the frames into its own framebuffer,
+which has the size of the render.
 
 ```sh
 sol run --capture session.json
@@ -14,40 +17,82 @@ sol render --script session.json --fps 60 --duration 5
 sol render --settle --strict --size 480x640 --duration 1 --fps 2
 ```
 
-A render has no wall clock, like an app test: time is the frames, timers
-fire with the frame their time falls in, `performance.now()` reads 0, the
-calendar starts at 2000-01-01T00:00:00Z and moves with the frames, and
-`Math.random()` is seeded (`--seed <n>` for another sequence), so two
-renders of one app write the same frames.
+## Time
 
-`--settle` runs the app to rest before the first frame is written: what it
-started has landed (a fetch, a file read, a query), no timer is due and no
-frame is demanded, so a transition the mount starts has played out. App
-time passes while it does, and the frames start from there. An app that
-never rests (a frame callback that never stops, a looping animation) fails
-the render after 5000 ms of app time, naming what still wanted frames;
-render such an app without the flag. `--strict` fails the render when the
-app logs an error, a contained one included, so a scene whose build throws
-no longer passes as an empty frame; without it, exit 0 means every frame
-was written and nothing more.
+A render does not use the real time. The time is the frames, as in an app
+test:
 
-`--link <link>` starts the app at a link (`env.launchLink`), so an app with
-a router renders the screen the link names: one deterministic screenshot
-per screen, for docs or a visual regression. `--capture` records key events
-from connected clients to a script (pointer input is not captured yet). `--size` is physical output pixels: layout runs
-at exactly that size, so frames are identical on every machine. Every frame
-follows a frame callback: frame k is the app's state after its (k+1)th
-`onFrame` call, at time (k+1)/fps; the mount state before any callback is
-drawn but never written. Frames are output to keep: each render writes them
-to a new folder, `renders/<app>-<YYYY-MM-DD-HHMMSS>/` under the directory the
-command runs from (the last segment of the appId, the local time it started),
-and prints its path; no render deletes or writes into another's.
-`-o <dir>` picks the folder instead, refused unless it is missing or empty.
-The bundle, isolates and assets the runtime runs from are staged in
-`.solidrt-data/render/`, tool state that every render wipes; the assets
-as [sol assets](../assets/docs.md) builds them.
-A project's fonts (`solidrt.fonts` in package.json) register over the
-runtime's built-in defaults, so text renders with the same fonts as under
-the dev server. The app runs in the same sandbox as under a dev client
-(`--data-root`, `-c`, the same defaults as `sol run`), so the state a dev
-session built is what the frames show.
+- A timer fires with the frame that its time falls in.
+- `performance.now()` returns 0.
+- The calendar starts at 2000-01-01T00:00:00Z and moves with the frames.
+- `Math.random()` has a fixed seed. `--seed <n>` gives a different sequence.
+
+Thus, two renders of one app write the same frames.
+
+## Wait until the app is at rest
+
+`--settle` runs the app until it is at rest, and then writes the first frame.
+An app is at rest when all of these are true:
+
+- All the work that the app started is complete, for example a fetch, a file
+  read or a query.
+- No timer is due.
+- The app demands no frame. Thus, a transition that starts at the mount is
+  complete.
+
+App time passes while the app comes to rest. The frames start from that time.
+
+Some apps never come to rest, because of a frame callback that never stops or
+an animation that repeats. For such an app, the render fails after 5000 ms of
+app time. The error names what still demanded frames. Render such an app
+without `--settle`.
+
+## Errors
+
+`--strict` makes the render fail when the app logs an error. This includes an
+error that the runtime contained. Thus, a scene that throws while it builds
+does not pass as an empty frame.
+
+Without `--strict`, exit code 0 means only that the command wrote every frame.
+
+## Start at a link
+
+`--link <link>` starts the app at a link (`env.launchLink`). An app with a
+router then renders the screen that the link names. Use this to make one
+screenshot for each screen, for documentation or to find visual changes.
+
+## Record a script
+
+`--capture` of `sol run` records the key events of the connected clients in a
+script. It does not record pointer input yet.
+
+## The frames
+
+`--size` is the size of the output in physical pixels. The layout runs at
+exactly that size. Thus, the frames are the same on every computer.
+
+Each frame comes after a frame callback. Frame k shows the app after its
+(k+1)th `onFrame` call, at time (k+1)/fps. The command draws the state before
+the first callback, but does not write it.
+
+Each render writes its frames to a new folder,
+`renders/<app>-<YYYY-MM-DD-HHMMSS>/`, and prints the path. The folder is in the
+folder where you run the command. `<app>` is the last segment of the `appId`.
+The time is the local time when the render started. A render never deletes the
+frames of a different render, and never writes into its folder.
+
+`-o <dir>` selects a different folder. That folder must be empty, or must not
+exist.
+
+## What the app gets
+
+- **Files.** The command puts the bundle, the isolates and the assets in
+  `.solidrt-data/render/`. Every render deletes this folder first, so do not
+  keep files there. The assets are the output of
+  [sol assets](../assets/docs.md).
+- **Fonts.** The app has the default fonts of the runtime. The fonts of the
+  project (`solidrt.fonts` in package.json) have priority over them. Thus, the
+  text has the same fonts as with the dev server.
+- **Data.** The app uses the same sandbox as with a dev client. The options
+  `--data-root` and `-c` have the same defaults as in `sol run`. Thus, the
+  frames show the state that a dev session made.

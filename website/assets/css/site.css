@@ -185,6 +185,15 @@ aside li {
   margin: 0;
 }
 
+/* A heading over the pages that follow it (an index page's `groups` line):
+   a label, not a link. */
+aside li.heading {
+  padding: var(--sol-spacing-lg) var(--sol-spacing-md) var(--sol-spacing-sm);
+  color: var(--sol-text-muted);
+  font-size: calc(var(--sol-caption-size) * var(--sol-prose-scale));
+  font-weight: var(--sol-label-weight);
+}
+
 /* A group: its heading row, then its members indented one step. */
 aside li > ul,
 aside details > ul {
@@ -367,8 +376,8 @@ header nav > ul:first-child {
   display: none;
 }
 
-/* The pages of the one published section, listed in the phone menu only
-   (see menuPages in build.ts). Temporary, like that list. */
+/* The pages of the current section, listed in the phone menu only (see
+   menuPages in build.ts). */
 #site-sections > .menu-page {
   display: none;
 }
@@ -397,7 +406,11 @@ header nav > ul:first-child {
     order: 2;
     flex-basis: 100%;
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
+    /* The page under it holds still, so a long menu scrolls itself. */
+    max-height: calc(100dvh - var(--sol-header-height));
+    overflow-y: auto;
   }
 
   .menu-toggle[aria-expanded="true"] + #site-sections {
@@ -419,14 +432,10 @@ header nav > ul:first-child {
     display: block;
   }
 
-  /* With the section's pages in the menu, the lone section link is left
-     out. */
+  /* The current section's pages stand indented under its link. */
   #site-sections > .menu-page {
     display: list-item;
-  }
-
-  #site-sections:has(> .menu-page) > li:not(.menu-page) {
-    display: none;
+    padding-left: var(--sol-spacing-lg);
   }
 
   /* Page links set like the sidebar's: tight rows, page titles as written. */

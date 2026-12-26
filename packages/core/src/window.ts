@@ -201,8 +201,9 @@ export function background() {
  * app, `onLink` when the app already runs. The web's name, simplified: no
  * arguments, the scheme is fixed. A packed desktop app has to call it,
  * since nothing installs a single executable (call it again after moving
- * the executable); Android and macOS packages declare the scheme, so the
- * call does nothing there. Throws when the registration cannot be written.
+ * the executable). An Android package declares the scheme, so the call does
+ * nothing there. Throws when the registration cannot be written, and on
+ * macOS, where only an app bundle can declare a scheme.
  */
 export function registerProtocolHandler() {
   nativeRegisterProtocolHandler()

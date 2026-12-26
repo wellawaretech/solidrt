@@ -135,3 +135,10 @@ entries. It does not write output.
 The reference pages describe all flags: [sol run](/tools/server/),
 [sol client](/tools/client/), [sol android](/tools/android/) and
 [sol check](/tools/check/).
+
+## Next steps
+
+- [Build a small app](/guides/first-app/): make a reading list with a
+  search and a database.
+- [Build with an AI agent](/guides/ai-agent/): let an agent see and use the
+  running app.

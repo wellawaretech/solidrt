@@ -1,34 +1,39 @@
 # Input
 
-Pointer, wheel, key and text events are props on any element. There is no
-`addEventListener` and no event registry: a handler prop is the subscription.
+Pointer, wheel, key and text events are props on all elements. There is no
+`addEventListener`, and there is no registry of events. A handler prop is the
+subscription.
 
-Events travel from the hit leaf up to the root, and `stopPropagation()` ends
-the walk.
+An event goes from the hit leaf up to the root. `stopPropagation()` stops it.
 
 ## Handlers
 
 {{ decl packages/core/src/types.d.ts InputProps }}
 
-`pointerEvents="none"` takes an element out of hit testing, and the walk skips
-it as an ancestor too, so the `parentX`/`parentY` of an event stay in the frame
-you would expect.
+`pointerEvents="none"` removes an element from the hit test. The path of an
+event also does not include that element as an ancestor. Thus, the
+`parentX`/`parentY` of an event stay in the coordinates that you expect.
 
-Focus is explicit: `setFocus(node)` moves it, `onFocus`/`onBlur` report it,
-and `focusable` only marks an element as a candidate for `getFocusables()`,
-so a focus-navigation scheme (a component set's, or your own) can enumerate
-targets without the runtime imposing one.
+The focus is explicit:
+
+- `setFocus(node)` moves the focus.
+- `onFocus` and `onBlur` report it.
+- `focusable` only marks an element as a candidate for `getFocusables()`.
+
+A component set, or your own code, can use `getFocusables()` to list the
+targets for focus navigation. The runtime does not select a navigation scheme
+for you.
 
 ## Pointer events
 
-Coordinates are logical points, so a handler reads the same numbers on a
-high-density phone screen as on a desktop monitor. Three frames are reported,
-which is what makes drag idioms short:
+Coordinates are logical points. Thus, a handler reads the same numbers on a
+high-density phone screen and on a desktop monitor. An event gives the
+position in three frames of reference. This makes the code for a drag short:
 
 {{ decl packages/core/src/types.d.ts PointerEvent }}
 
-The drag idiom is `x = parentX - grab offset`, taking the grab offset from
-`localX`/`localY` at pointer down.
+To drag an element, use `x = parentX - grab offset`. Get the grab offset from
+`localX`/`localY` at the pointer down.
 
 {{ decl packages/core/src/types.d.ts WheelEvent }}
 
@@ -48,12 +53,12 @@ tap slop, the pan slop, the double-tap slop and the swipe limits.
 `runtimePolicies.touch` (or `touch()`) gives the tuning in effect. Its
 `source` field tells where the values come from:
 
-- `"platform"`: the operating system supplies the values. Android
-  supplies them (`ViewConfiguration`): the touch slop for the tap slop
-  and the pan slop, the double-tap slop, and the minimum fling velocity
-  for the swipe velocity. Android has no swipe distance, thus the swipe
-  distance stays the runtime constant. The values follow the display
-  scale.
+- `"platform"`: the operating system supplies the values. Only Android
+  supplies them (`ViewConfiguration`). The touch slop gives the tap slop and
+  the pan slop. The double-tap slop gives the double-tap slop. The minimum
+  fling velocity gives the swipe velocity. Android has no swipe distance,
+  thus the swipe distance stays the runtime constant. The values follow the
+  display scale.
 - `"runtime"`: the operating system supplies no values. The recognizers
   use the fixed constants of the runtime in logical points. iOS, the
   desktops and a test window without the `touch` option use these. UIKit
@@ -93,25 +98,26 @@ for a finger on a touch screen.
 
 ## Key events
 
-Key events use the W3C UI Events vocabulary: `key` is the logical,
-layout-dependent value (`"a"`, `"!"`, `"Enter"`, `"ArrowLeft"`), and `code` is
-the physical key position (`"KeyA"`, `"Digit1"`).
+Key events use the names of the W3C UI Events standard. `key` is the logical
+value, which follows the keyboard layout (`"a"`, `"!"`, `"Enter"`,
+`"ArrowLeft"`). `code` is the physical position of the key (`"KeyA"`,
+`"Digit1"`).
 
 {{ decl packages/core/src/types.d.ts KeyEvent }}
 
-Routing differs from pointer events in where the walk starts: keydown and
-keyup dispatch along the focused node's ancestor chain and always end at the
-window root, and with nothing focused they go to the window root alone.
-`<window onKeyDown>` is therefore the app-global shortcut point.
+A key event starts at a different place than a pointer event. The keydown and
+the keyup start at the focused node, go through its ancestors, and always end
+at the window root. When no node has the focus, they go only to the window
+root. Thus, use `<window onKeyDown>` for the shortcuts of the full app.
 
 ## Text entry
 
-Printable characters do not arrive as key events. Text entry goes to the
-focused node's `onTextInput`:
+Do not use key events to get text. The printable characters that a user
+enters go to `onTextInput` of the focused node:
 
 {{ decl packages/core/src/types.d.ts TextEvent }}
 
-Focusing a field never raises the on-screen keyboard by itself. A tap on the
-field does, or an explicit `startTextInput()`, and never while a physical
-keyboard is attached. `textInputHints` on the node is read when a session
-starts.
+The focus alone does not show the on-screen keyboard. A tap on the field shows
+it, and so does a call to `startTextInput()`. While a physical keyboard is
+attached, the on-screen keyboard does not show. The runtime reads
+`textInputHints` of the node when a text session starts.

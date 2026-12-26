@@ -1,21 +1,26 @@
 # Element vocabulary
 
-Every JSX intrinsic and the prop interfaces it composes. `ref` is available on
-all of them and is left out here.
+This table gives each JSX element and the prop interfaces that it takes. All
+the elements also have `ref`, which the table does not show.
 
 {{ intrinsics packages/core/jsx-runtime.d.ts }}
 
-Read a row as the sum of its parts: `<rect>` takes paint props, pointer props
-and layout props, while `<d-rect>` swaps the layout props for detached
-geometry. The [reference pages](/core/#reference) cover the interfaces in
-that table.
+A row is the sum of its parts. For example, `<rect>` takes paint props,
+pointer props and layout props. `<d-rect>` takes detached geometry in place of
+the layout props. The [reference pages](/core/#reference) show the interfaces
+in the table.
 
 ## Clearing a prop
 
-Writing `undefined` (or `null`) to a prop resets it to its default - the
-value it had before anything was set, per element kind. So the reactive
-pattern `scale={style()?.scale}` is safe: when the binding clears, the
-element returns to its unset state instead of erroring. On a `span`,
-clearing a prop returns the run to inheriting from its paragraph. Content
-props are the exception: `text` on a span and `d` on a path require a value.
-A wrong-typed value is an error either way.
+To set a prop back to its default, write `undefined` or `null` to it. The
+default is the value that the prop had before you set it. It can be different
+for each type of element. Thus, the reactive pattern `scale={style()?.scale}`
+is safe. When the binding clears, the element goes back to its default, and
+there is no error.
+
+When you clear a prop on a `span`, the run inherits from its paragraph again.
+
+Content props are the exception. `text` on a span and `d` on a path must have
+a value.
+
+A value of the wrong type is always an error.

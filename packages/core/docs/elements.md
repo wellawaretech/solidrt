@@ -1,28 +1,29 @@
 # Elements
 
-The two structural elements. Neither one paints: `window` is the root, `view`
-is a box that lays out, clips, transforms and receives input. Everything
-visible comes from the [drawing](/core/drawing/) and
-[text](/core/text/) primitives inside them.
+The two elements that give the structure are `window` and `view`. They do not
+paint. `window` is the root. `view` is a box that lays out, clips, transforms
+and gets input. All that you can see comes from the
+[drawing](/core/drawing/) and [text](/core/text/) elements in them.
 
 ## window
 
-One per app, the root of the tree. It composes
-[layout](/core/layout/) props, so the window is itself the outermost
-flex container, and [pointer](/core/input/) props, which is where
-app-global key handling lives: key events always end their walk at the window
-root.
+An app has one window. It is the root of the tree. It takes these props:
+
+- The [layout](/core/layout/) props. Thus, the window is the outermost flex
+  container.
+- The [pointer](/core/input/) and key props. Key events always end at the
+  window root. Thus, handle the keys for the full app here.
 
 {{ decl packages/core/src/types.d.ts WindowProps }}
 
-The `shader` prop runs the finished frame through a GPU program as the last
-step before the screen; see [shaders](/core/shaders/).
+The `shader` prop runs a GPU program over the finished frame. This is the
+last step before the screen. Refer to [shaders](/core/shaders/).
 
 ## view
 
-A `view` never paints. There is no `backgroundColor`: you put a `rect` behind
-the content, and a shape with no geometry of its own fills the layout box it
-sits in.
+A `view` does not paint, thus it has no `backgroundColor`. Put a `rect`
+behind the content. A shape without its own geometry fills the layout box
+that it is in.
 
 ```tsx
 <view padding={16} alignItems="center">
@@ -31,32 +32,51 @@ sits in.
 </view>
 ```
 
-Its props split in two. `ViewOwnProps` is everything a view offers besides
-layout, and it is what the detached `d-view` composes on its own:
+The props of a view are in two parts. `ViewOwnProps` is all that a view has
+in addition to layout. The detached `d-view` takes only this part:
 
 {{ decl packages/core/src/types.d.ts ViewOwnProps }}
 
-The laid-out `view` is that plus the layout props:
+The laid-out `view` takes this part and the layout props:
 
 {{ decl packages/core/src/types.d.ts ViewProps }}
 
-Three of those props are worth knowing before you need them:
+These props are important:
 
-- `designSize` fits a design-space coordinate system into the element's box,
-  scaled uniformly and centered. Everything under the view - layout, paint,
-  input - happens in design units, and the view itself sizes like a
-  replaced element whose intrinsic size is the design size. It is the
-  natural wrapper for `parseSvg` output, any `d-*` subtree authored in
-  fixed units, or a whole laid-out panel that should scale rather than
-  reflow.
-- `repaintBoundary` retains the subtree's display list, and in its
-  `"snapshot"` form its rasterized pixels too (`antialias={false}`
-  rasterizes them without antialiasing). It is the lever for putting
-  heavy static content next to content that changes every frame. On a
-  `d-view` the snapshot boxes the inherited frame: the nearest laid-out
-  ancestor's box, or the design size under a `designSize` view. `freeze`
-  holds a snapshot's picture while its subtree keeps changing, for a
-  gesture over live content such as a zoom-out over live tiles or a page
-  transition.
-- `clipRadius` rounds the clip, and only does anything when `overflow` is
-  non-visible.
+### designSize
+
+`designSize` gives the view a coordinate system with a fixed design size. The
+runtime scales it to fit in the box of the element. The scale is the same on
+both axes, and the content is in the center.
+
+All that is in the view uses design units: the layout, the paint and the
+input. The view sizes itself as a replaced element does (an image in CSS). Its
+intrinsic size is the design size.
+
+Use it for these things:
+
+- The output of `parseSvg`.
+- A `d-*` subtree that you made in fixed units.
+- A full laid-out panel that must scale and keep its layout.
+
+### repaintBoundary
+
+`repaintBoundary` keeps the display list of the subtree. With the value
+`"snapshot"`, it also keeps the pixels of the subtree.
+`antialias={false}` rasterizes these pixels without antialiasing.
+
+Use a boundary when heavy static content is adjacent to content that changes
+in each frame.
+
+On a `d-view`, the snapshot has the size of the inherited frame. This is the
+box of the nearest laid-out ancestor, or the design size in a `designSize`
+view.
+
+`freeze` holds the picture of a snapshot while its subtree continues to
+change. Use it for a gesture over live content, for example a zoom-out over
+live tiles, or a page transition.
+
+### clipRadius
+
+`clipRadius` makes the corners of the clip round. It has an effect only when
+`overflow` is not `visible`.

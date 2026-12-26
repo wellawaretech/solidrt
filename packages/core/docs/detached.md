@@ -1,13 +1,14 @@
 # Detached elements
 
-Every painting element has a detached twin: `d-view`, `d-rect`, `d-oval`,
-`d-line`, `d-path`, `d-text`, `d-texture`. A detached element has no layout
-box. It is not part of the layout at all, and instead owns its geometry in
-paint-space pixels, positioned in the coordinate system of its parent.
+Each element that paints has a detached form: `d-rect`, `d-oval`, `d-line`,
+`d-path`, `d-text`, `d-texture` and `d-shader`. A `view` has one too:
+`d-view`. A detached element has no layout box, and it is not part of the
+layout. It has its own geometry, in pixels of the paint space. The coordinate
+system of its parent gives its position.
 
-That is the whole idea, and the reason to reach for one:
+This is the reason to use one:
 
-```tsx
+```tsx nocheck
 let [x, setX] = createSignal(0)
 onFrame((now) => setX(Math.sin(now / 500) * 100))
 
@@ -16,75 +17,83 @@ onFrame((now) => setX(Math.sin(now / 500) * 100))
 </view>
 ```
 
-Moving that rect writes one number to one native property. Nothing reflows,
-because there is nothing in the layout to reflow. The same content as a
-laid-out `<rect>` with `left={x()}` would put the layout engine on the path of
-every frame.
+To move this rect, the app writes one number to one native property. No
+layout pass starts, because the rect is not in the layout. With a laid-out
+`<rect>` and `left={x()}`, each frame would start a layout pass.
 
-**The layout form is the default: most of a screen - structure, panels,
-labels, anything a flex or grid arrangement should place - is laid-out
-elements.** Reach for the detached form for anything that moves at animation
-frequency, and for free-form geometry drawn at coordinates - a chart's marks,
-a diagram, an svg drawing, a particle field. A `designSize` view is not such
-a reason: laid-out children resolve in design units too, so even a
-fixed-design screen is built from laid-out elements, with detached geometry
-only where content is genuinely drawn rather than arranged.
+**The layout form is the default.** Use laid-out elements for most of a
+screen: the structure, the panels and the labels. Use them for all that a
+flex or grid arrangement places.
+
+Use the detached form for these things:
+
+- All that moves in each frame.
+- Free geometry that you draw at coordinates: the marks of a chart, a
+  diagram, an SVG drawing, a particle field.
+
+A `designSize` view is not a reason to use the detached form. The laid-out
+children of that view also resolve in design units. Thus, you build a screen
+with a fixed design from laid-out elements too. Use detached geometry only
+for content that you draw, not for content that you arrange.
 
 ## What changes
 
-A detached element composes exactly the same paint, text and pointer props as
-its layout twin. One thing is swapped: the [layout](/core/layout/)
-props are replaced by geometry props.
+A detached element takes the same paint, text and pointer props as its layout
+form. Only one thing is different: geometry props replace the
+[layout](/core/layout/) props.
 
 | | Layout form | Detached form |
 | --- | --- | --- |
-| Position | flex or grid placement, `top`/`left`, margins | `x`, `y` in the parent's coordinates |
-| Size | `width`/`height` and the box it is given | `w`, `h`, defaulting to the inherited box |
-| Costs a reflow | yes | no |
+| Position | flex or grid placement, `top`/`left`, margins | `x`, `y` in the coordinates of the parent |
+| Size | `width`/`height` and the box that it gets | `w`, `h`, with the inherited box as the default |
+| A change starts a layout pass | yes | no |
 
-`d-view` is the container case: it composes `ViewOwnProps` directly (see
-[elements](/core/elements/)), so it still transforms, clips and
-takes input, but a layout prop on it is dropped with a one-time warning
-rather than silently ignored.
+`d-view` is the container. It takes `ViewOwnProps` directly (refer to
+[elements](/core/elements/)). Thus, it transforms, clips and takes input as a
+`view` does. A `d-view` drops a layout prop and gives a warning one time.
 
-`<span>` has no detached form, since an inline run never has a box of its own
-to detach from.
+`<span>` has no detached form. A run in a line never has a box of its own,
+thus it has nothing to detach from.
 
 ## Geometry
 
-Detached geometry is paint-space pixels and never affects layout. The
-reverse holds too: a laid-out tile holding only detached geometry must not
-be allowed to flex-shrink (wrap the row, or give it `flexShrink={0}`),
-since the box shrinks and the geometry does not.
+Detached geometry is in pixels of the paint space, and it never has an effect
+on the layout.
+
+When a laid-out tile contains only detached geometry, do not let the tile
+shrink in a flex row. The box shrinks, but the geometry does not. Wrap the
+row, or give the tile `flexShrink={0}`.
 
 {{ decl packages/core/src/types.d.ts PositionProps }}
 
-Most primitives add a size, defaulting to the box they inherit from their
-ancestor, so a `d-rect` with only `x`/`y` still has something to draw:
+Most of the elements add a size. The default size is the box that the element
+inherits from its ancestor. Thus, a `d-rect` with only `x`/`y` still has a
+size to draw:
 
 {{ decl packages/core/src/types.d.ts GeometryProps }}
 
-`d-oval` measures its box rather than a radius:
+`d-oval` takes the size of its box, not a radius:
 
 {{ decl packages/core/src/types.d.ts OvalGeometryProps }}
 
 ### The anchor
 
-`d-rect`, `d-oval`, `d-texture` and `d-shader` place their box by its
-top-left corner unless told otherwise. `anchorX`/`anchorY` name another
-point of the box, as a fraction of it, to sit on `x`/`y`: the box's origin
-is `(x - anchorX * w, y - anchorY * h)`. Paint, hit testing and bounds all
-use the placed box, and a texture's `fit` maps its pixels inside it.
+By default, the top-left corner of the box of a `d-rect`, `d-oval`,
+`d-texture` or `d-shader` is at `x`/`y`. `anchorX`/`anchorY` select a
+different point of the box to put there. Give them as a fraction of the box.
+The origin of the box is then `(x - anchorX * w, y - anchorY * h)`. The paint,
+the hit test and the bounds all use this box. The `fit` of a texture maps its
+pixels in this box.
 
 {{ decl packages/core/src/types.d.ts AnchorProps }}
 
-The anchor is a fact about the drawing: the shoulder of an arm part, the
-feet of a character. A cut-out figure is a tree of joints, one `d-view`
-per joint, each part at `0, 0` with its anchor, so the part sits on the
-joint and turns about it with no offset arithmetic (a `d-view`'s origin is
-its own `0, 0`):
+The anchor is a property of the drawing, for example the shoulder of an arm
+part, or the feet of a character. A cut-out figure is a tree of joints, with
+one `d-view` for each joint. Each part is at `0, 0` with its anchor. Thus, the
+part sits on the joint and turns about it. You do not calculate an offset,
+because the origin of a `d-view` is its own `0, 0`:
 
-```tsx
+```tsx nocheck
 // Each part: its rect in the sheet, its size, and where its joint is.
 const PARTS = {
   upper: { srcX: 0, srcY: 0, srcW: 60, srcH: 20, w: 60, h: 20, anchorX: 0.1, anchorY: 0.5 },
@@ -100,37 +109,59 @@ const ELBOW = 48
 </d-view>
 ```
 
-A frame a sheet packer cropped (trimmed) is drawn from its crop: pass the
-crop as `srcX`/`srcY`/`srcW`/`srcH` and `w`/`h`, and an anchor relative to
-the crop. With the frame's anchor `frameAnchorX` over its untrimmed
-`sourceW`, and the crop `cropW` wide at `offsetX` inside it:
-`anchorX = (frameAnchorX * sourceW - offsetX) / cropW`, and the same on y.
-Core knows no frames; `@solidrt/2d` applies trims itself.
+A sheet packer can crop (trim) a frame. Draw such a frame from its crop:
 
-`d-text` is boxed or anchored. Boxed, it wraps at `w` or at the inherited
-box, and `textAlign` aligns lines inside that width. Anchored (`anchorX`
-set to `"start"`, `"middle"` or `"end"`), `x` is a point on the line (SVG's
-`text-anchor`) and the text does not wrap unless given a `w`; that is the
-form for labels. Text's anchor takes keywords, not fractions: its
-references are its lines, not a box. Its reported bounds are the laid-out
-paragraph, with `w`/`h` overriding a side each:
+1. Give the crop as `srcX`/`srcY`/`srcW`/`srcH` and `w`/`h`.
+2. Give an anchor that is relative to the crop.
+
+To calculate that anchor, use these values:
+
+- `frameAnchorX`: the anchor of the frame, as a fraction of its untrimmed
+  width `sourceW`.
+- `cropW`: the width of the crop.
+- `offsetX`: the position of the crop in the untrimmed frame.
+
+The anchor is `anchorX = (frameAnchorX * sourceW - offsetX) / cropW`. Do the
+same on y. Core does not know frames. `@solidrt/2d` applies the trim itself.
+
+### Text
+
+`d-text` has a box or an anchor:
+
+| Form | Position | Wrap | Alignment |
+| --- | --- | --- | --- |
+| With a box (no `anchorX`) | `x`/`y` is the corner of the box. | At `w`, or at the inherited box. | `textAlign` aligns the lines in that width. |
+| With an anchor (`anchorX` is `"start"`, `"middle"` or `"end"`) | `x` is a point on the line, as `text-anchor` in SVG. | No wrap, unless you give a `w`. | Without a `w`, `textAlign` defaults to the side of the anchor. |
+
+Use the form with an anchor for labels. The anchor of a text takes keywords,
+not fractions. It refers to the lines of the text, not to a box. The bounds
+that a `d-text` reports are those of the laid-out paragraph. `w` and `h` each
+replace one side of the bounds:
 
 {{ decl packages/core/src/types.d.ts TextGeometryProps }}
 
-`d-path` takes only a position, since its size is whatever its `d` string
-draws. `d-line` has no width and height either: its geometry is its two
-endpoints (or, as a polyline, its `points`), offset as a whole by `x`/`y`,
-which is what makes it the primitive to reach for when the geometry moves.
-Both report their bounds
-(getBoundingBox, the tree, a capture) as that geometry plus the stroke, not
-the inherited box:
+### Paths and lines
+
+`d-path` takes only a position. Its `d` string gives its size.
+
+`d-line` also has no width and height. Its geometry is its two endpoints, or
+the `points` of a polyline. `x`/`y` moves all of it. Thus, use a `d-line` for
+geometry that moves.
+
+A `d-path` and a `d-line` report this geometry plus the stroke as their
+bounds, not the inherited box. This applies to `getBoundingBox`, to the tree
+and to a capture:
 
 {{ decl packages/core/src/types.d.ts LineGeometryProps }}
 
 ## The other x and y
 
-`x` and `y` also appear on [transform](/core/transforms/) props,
-where they mean a post-layout subtree translation and exist on laid-out views
-too. The two never collide on one element: on a `d-*` primitive `x`/`y` is
-where the geometry is drawn, and on a `view` or `d-view` it is a translation
-applied to the whole subtree. Both are cheap; neither triggers layout.
+`x` and `y` are also [transform](/core/transforms/) props. There, they move
+the full subtree after the layout, and laid-out views have them too. The two
+meanings are never on the same element:
+
+- On a `d-*` element that paints, `x`/`y` is the position where it draws its
+  geometry.
+- On a `view` or a `d-view`, `x`/`y` moves the full subtree.
+
+Both are fast. They do not start a layout pass.

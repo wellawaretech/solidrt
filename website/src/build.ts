@@ -4,8 +4,9 @@
 // docs/ is markdown only and its tree is the site: a directory is a section
 // (and a sidebar group), a file is a page, and a name starting with "_" is not
 // published. Siblings are ordered by their directory's index.md: an `order:`
-// line in its frontmatter naming them, else the order it first links them,
-// else by name. The top nav is the top-level directories, in that same order.
+// line in its frontmatter naming them, else a `groups:` line that also puts
+// them under headings in the sidebar, else the order it first links them, else
+// by name. The top nav is the top-level directories, in that same order.
 // Everything else the site needs (css, icon) lives in assets/ and is copied
 // byte-for-byte. Generated pages (the References) join the same page list, so
 // the in-section sidebar lists hand-written and generated pages alike.
@@ -50,7 +51,7 @@ const MOUNTS: Record<string, Mount> = {
 };
 // Top-level sections put on the site, beside the landing page. The others are
 // not published yet.
-const PUBLISHED = ["guides"];
+const PUBLISHED = ["guides", "core", "tools"];
 const ASSETS_DIR = "assets";
 const OUT_DIR = "dist/site";
 const TEMPLATE = "template.json";
@@ -69,7 +70,9 @@ function pageTitle(own: string | undefined): string {
 // Optional leading "---" frontmatter, as flat key/value lines: `nav` is the
 // label this page takes in the nav and sidebar when its h1 is not the right
 // one there, and `order` (index pages only) names the sibling pages in order.
-type Front = { nav?: string; order?: string };
+// `groups` (index pages only) names them in order under sidebar headings:
+// `Start: basics dev-loop | Build: assets animation`.
+type Front = { nav?: string; order?: string; groups?: string };
 function frontmatter(source: string): { front: Front; body: string } {
   let end = source.startsWith("---\n") ? source.indexOf("\n---\n", 3) : -1;
   if (end < 0) return { front: {}, body: source };
@@ -87,12 +90,24 @@ function urlOf(rel: string): string {
   return rel.replace(/\/index\.md$/, "").replace(/\.md$/, "");
 }
 
+// The groups of an index page's `groups` line: each heading, with the URL
+// segments of its pages.
+function groupsOf(front: Front, rel: string): { heading: string; names: string[] }[] {
+  return (front.groups?.split("|") ?? []).map((group) => {
+    let match = group.match(/^([^:]+):(.+)$/);
+    if (!match) throw new Error(`docs${rel}: a group is "Heading: page page", not "${group.trim()}"`);
+    return { heading: match[1]!.trim(), names: match[2]!.trim().split(/\s+/) };
+  });
+}
+
 // The order a directory's index.md gives its children, by URL segment: the
-// frontmatter `order` list, else the order of its first links to them.
+// frontmatter `order` list, the pages of its `groups`, else the order of its
+// first links to them.
 async function orderOf(rel: string): Promise<string[]> {
   let source = await file(sourceFile(rel + "/index.md")).text().catch(() => "");
   let { front, body } = frontmatter(rewriteLinks(rel + "/index.md", source));
   if (front.order) return front.order.split(/\s+/);
+  if (front.groups) return groupsOf(front, rel + "/index.md").flatMap((group) => group.names);
   let here = rel + "/";
   let names: string[] = [];
   for (let match of body.matchAll(/(?:\]\(|href=")(\/[^)"#?]*)/g)) {
@@ -208,11 +223,22 @@ async function render(): Promise<Site> {
   type Source = { url: string; body: string; own?: string; label: string };
   let sources: Source[] = [];
   let authored: string[] = [];
+  // The sidebar heading of each page an index page's `groups` line names, and
+  // the sections that have such a line: there every page needs a heading.
+  let headings = new Map<string, string>();
+  let grouped = new Set<string>();
   for (let rel of await walk("")) {
     let { front, body } = frontmatter(rewriteLinks(rel, await file(sourceFile(rel)).text()));
     let url = urlOf(rel);
     let own = h1Of(body);
     authored.push(body);
+    for (let { heading, names } of groupsOf(front, rel)) {
+      grouped.add(url);
+      for (let name of names) {
+        if (headings.has(`${url}/${name}`)) throw new Error(`docs${rel}: ${name} is in two groups`);
+        headings.set(`${url}/${name}`, heading);
+      }
+    }
     // A composed section's index is a package README; the section label is
     // the mount's, not the README's h1.
     let mount = mountOf(rel);
@@ -224,6 +250,12 @@ async function render(): Promise<Site> {
       label: front.nav ?? sectionLabel ?? own ?? url.slice(url.lastIndexOf("/") + 1),
     });
   }
+  let urls = new Set(sources.map((s) => s.url));
+  for (let url of headings.keys()) if (!urls.has(url)) throw new Error(`A groups line names ${url}, which is no page`);
+  for (let url of urls) {
+    let parent = url.slice(0, url.lastIndexOf("/"));
+    if (grouped.has(parent) && !headings.has(url)) throw new Error(`${url} is in no group of docs${parent}/index.md`);
+  }
   let allGenerated = await referencePages();
   let unpublished = new Set(
     [...sources.map((s) => s.url), ...allGenerated.map((g) => g.path)].filter((url) => !published(url)),
@@ -232,16 +264,21 @@ async function render(): Promise<Site> {
   let generated = allGenerated.filter((g) => published(g.path));
 
   let pages: PageEntry[] = [
-    ...shown.map((s) => ({ path: s.url, title: s.label })),
+    ...shown.map((s) => ({ path: s.url, title: s.label, heading: headings.get(s.url) })),
     ...generated.map((g) => ({ path: g.path, title: g.title })),
   ];
   // The nav is the section index pages: one path segment, in document order.
   let nav = pages.filter((p) => p.path.length > 1 && !p.path.includes("/", 1));
-  // Temporary, while only one section is published: the phone menu lists
-  // that section's pages, so it does not open on a lone link to click
-  // through. Remove once a second section is published.
-  let menuPages = nav.length === 1 ? pages.filter((p) => p.path.startsWith(nav[0]!.path + "/")) : [];
-  let headerNav = (current: string) => buildNav(current, nav, rules) + "\n          " + buildNav(current, menuPages, rules, "menu-page");
+  // The phone menu also lists the pages of the current section, below its
+  // link: there the sidebar is hidden, or it would push the article down.
+  let headerNav = (current: string) =>
+    nav
+      .map((section) => {
+        let below = (path: string) => path.startsWith(section.path + "/");
+        let menuPages = below(current + "/") ? pages.filter((p) => below(p.path)) : [];
+        return buildNav(current, [section], rules) + "\n          " + buildNav(current, menuPages, rules, "menu-page");
+      })
+      .join("\n          ");
 
   // Pass 2: render.
   for (let s of shown) {

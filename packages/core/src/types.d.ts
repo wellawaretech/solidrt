@@ -231,7 +231,8 @@ export interface FilterProps {
   invert?: number
 }
 
-/** A percentage value, from `pct(50)`. Resolves against the element box. */
+/** A percentage value, from `pct(50)`. A layout length resolves it against the
+ * containing block, an origin against the element's box. */
 export type Pct = { readonly __unit: "pct"; v: number }
 
 // One axis of the transform origin (the point rotate/scale/3D pivot around),

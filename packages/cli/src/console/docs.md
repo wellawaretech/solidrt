@@ -2,13 +2,17 @@
 
 {{ usage console }}
 
-The dev console: the dev servers running on this machine, the clients
-attached to each, and a button to start a local client for one. It is not
-served by a dev server: the CLI ships the console pre-compiled
-(`dist/console.solapp`, see [sol pack --app](../pack/docs.md)) and this
-command starts the `solidrt` runner on that file, so it opens at once and
-runs the same whether a project is open or not.
+The dev console shows the dev servers that run on this computer, and the
+clients that are connected to each one. It has a button that starts a local
+client for a server.
 
-In a checkout the file is built with `make -C packages/cli
-dist/console.solapp`; rerun it after editing `apps/console`. Everything
-after `--` reaches the console as its arguments.
+No dev server serves the console. The CLI ships the console as a compiled
+file, `dist/console.solapp` (refer to [sol pack --app](../pack/docs.md)). This
+command starts the `solidrt` runner on that file. Thus, the console opens
+immediately, and it runs the same with or without an open project.
+
+In a checkout of the repository, build the file with
+`make -C packages/cli dist/console.solapp`. Build it again after you edit
+`apps/console`.
+
+The console gets everything after `--` as its arguments.
