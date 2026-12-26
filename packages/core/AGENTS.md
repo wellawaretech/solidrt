@@ -195,7 +195,9 @@ moves core's peerDependencies and the scaffold's pins
 
 - Paint color is the `color` prop (a CSS color string). There is NO `fill`,
   `stroke`, or `background` prop (some older doc examples are wrong about this).
-  Outlines: `drawStyle="stroke"` (or "stroke-and-fill") plus `strokeWidth`.
+  Outlines: `drawStyle="stroke"` (or "stroke-and-fill") plus `strokeWidth`
+  on a shape; `outline={{ color, width }}` on a `<text>`, which has no stroke
+  props. A `<texture>` has no `color`: `opacity` fades it.
   A `<rect>` that takes its geometry from its box (no `x`/`y`/`w`/`h`)
   paints its stroke at a whole number of device pixels, rounded down, at
   least one: 1 px at a 1.5x display is 1 device pixel.
@@ -282,8 +284,8 @@ moves core's peerDependencies and the scaffold's pins
   - `TransformProps` - x, y, scale/scaleX/scaleY (scale multiplies the axes),
     rotate/rotateX/rotateY, perspective, originX/originY, transform (an
     outermost matrix sextet), scrollX/scrollY. Applied at paint/composite; NO reflow.
-  - `PaintProps` - color, drawStyle, strokeWidth, blendMode, radius. Also no
-    reflow.
+  - Paint - color, blendMode, drawStyle, strokeWidth, radius, a text's
+    outline, a texture's opacity. Also no reflow.
   So to MOVE or animate an element - dragging, transitions, per-frame motion -
   translate it with the transform `x`/`y` (or scale/rotate), never by animating
   `left`/`top`/`margin`/`width`. Common trap: `left`/`top` read like "position"

@@ -454,9 +454,8 @@ pub struct Batch {
   /// The fixed-function blend mode the run draws by (blend.rs
   /// `gl_factors`), a key like `stencil`: a run takes a draw only of its
   /// own mode. A quad run's is its ops' paint's, a mesh run's its draw's;
-  /// source-over for every glyph, paint shader, shadow, clip and marker
-  /// batch. Never
-  /// a shader mode: an op under one draws source-over inside a layer of its
+  /// source-over for every paint shader, shadow, clip and marker batch.
+  /// Never a shader mode: an op under one draws source-over inside a layer of its
   /// own (`Layer::blend`).
   pub blend: BlendMode,
 }
@@ -549,9 +548,9 @@ pub struct Layer {
   /// The alpha was folded into the content's colors and no layer is drawn:
   /// no marker batch refers to this entry.
   pub folded: bool,
-  /// How the composite blends with the destination: source-over for a
-  /// group's opacity, a backdrop and a blur; for the implicit layer around
-  /// one op (`layered`, alpha 1), the op's mode: a shader mode (blend.rs
+  /// How the composite blends with the destination: the paint's mode for a
+  /// `save_layer`; source-over for a nested list's opacity and a backdrop;
+  /// for the implicit layer around one op (`layered`, alpha 1), the op's mode: a shader mode (blend.rs
   /// `shader_mode`), composited by the composite program against a copy of
   /// the destination under `rect`, or, around an op whose paint has a color
   /// filter or a mask blur (`masked`), any fixed-function mode, which the
@@ -1008,10 +1007,16 @@ impl Walked {
   // Append one glyph op's surviving `instances` over the atlas `atlas`
   // (sampled linearly) under `policy`. The run joins the current batch
   // when that batch is a glyph run over the same atlas under the same
-  // policy at the same stencil depth, whatever either's gradient: the glyph
-  // program reads the gradient per instance. A glyph run draws source-over,
-  // so it joins only a source-over batch.
-  fn push_glyphs(&mut self, instances: &[Instance], atlas: glow::NativeTexture, policy: CoveragePolicy, stencil: u8) {
+  // policy at the same stencil depth and in the same blend mode, whatever
+  // either's gradient: the glyph program reads the gradient per instance.
+  fn push_glyphs(
+    &mut self,
+    instances: &[Instance],
+    atlas: glow::NativeTexture,
+    policy: CoveragePolicy,
+    stencil: u8,
+    blend: BlendMode,
+  ) {
     if instances.is_empty() {
       return;
     }
@@ -1023,7 +1028,7 @@ impl Walked {
         && last.texture == texture
         && last.policy == Some(policy)
         && last.stencil == stencil
-        && last.blend == BlendMode::SourceOver
+        && last.blend == blend
     };
     let sealed = self.sealed;
     match self.batches.last_mut().filter(|last| !sealed && joins(last)) {
@@ -1037,7 +1042,7 @@ impl Walked {
         gradient: None,
         paint: None,
         stencil,
-        blend: BlendMode::SourceOver,
+        blend,
       }),
     }
     self.boxes.extend(instances.iter().map(device_box));
@@ -1175,8 +1180,9 @@ struct Saved {
 /// `masked` and `walk_ops` make it; `open_layer` keeps it in the layer's
 /// grid, the device blur over 2^`prescale`, in `Open::effect`), for a
 /// backdrop layer the bounds it starts from, in the space of the op that
-/// opened it, and the levels its content draws prescaled by
-/// (`Layer::prescale`, `masked`'s alone).
+/// opened it, the levels its content draws prescaled by
+/// (`Layer::prescale`, `masked`'s alone), and whether it is a layer even
+/// when it changes nothing (`save_isolated_layer`).
 #[derive(Clone, Copy)]
 struct Effect {
   alpha: f32,
@@ -1185,19 +1191,34 @@ struct Effect {
   blur: Option<DeviceBlur>,
   backdrop: Option<Rect>,
   prescale: u32,
+  isolated: bool,
 }
 
 impl Effect {
   // A group's opacity alone.
   fn opacity(alpha: f32) -> Effect {
-    Effect { alpha, blend: BlendMode::SourceOver, matrix: None, blur: None, backdrop: None, prescale: 0 }
+    Effect {
+      alpha,
+      blend: BlendMode::SourceOver,
+      matrix: None,
+      blur: None,
+      backdrop: None,
+      prescale: 0,
+      isolated: false,
+    }
   }
 
   // Whether the layer would composite its content back unchanged: alpha 1,
   // source-over, no matrix, no blur. A backdrop layer then composites the
-  // target's own pixels back, which changes nothing either.
+  // target's own pixels back, which changes nothing either. An isolated
+  // one keeps its content's own modes off the target: never an identity
+  // (it folds when its content is source-over, `fold_layer`).
   fn is_identity(&self) -> bool {
-    self.alpha >= 1.0 && self.blend == BlendMode::SourceOver && self.matrix.is_none() && self.blur.is_none()
+    !self.isolated
+      && self.alpha >= 1.0
+      && self.blend == BlendMode::SourceOver
+      && self.matrix.is_none()
+      && self.blur.is_none()
   }
 }
 
@@ -1397,9 +1418,9 @@ fn walk_ops(ops: &[Op], state: &mut State, stack: &mut Vec<Saved>, ramps: &mut R
     }
     match op {
       Op::Save => stack.push(Saved { state: *state, layer: None }),
-      Op::SaveLayer { alpha, matrix, blur } => {
+      Op::SaveLayer { alpha, blend, matrix, blur, isolated } => {
         let blur = blur.as_ref().and_then(|b| device_blur(&state.matrix, b));
-        let effect = Effect { matrix: *matrix, blur, ..Effect::opacity(*alpha) };
+        let effect = Effect { blend: *blend, matrix: *matrix, blur, isolated: *isolated, ..Effect::opacity(*alpha) };
         open_layer(effect, state, stack, out)
       }
       Op::SaveBackdropLayer { bounds, alpha, matrix, blur } => {
@@ -1466,8 +1487,10 @@ fn walk_ops(ops: &[Op], state: &mut State, stack: &mut Vec<Saved>, ramps: &mut R
           push_texture(state, texture, src, dst, *sampling, *alpha, blend, out)
         })
       }
-      Op::DrawGlyphs { atlas, run, color, policy, gradient } => {
-        push_glyphs(state, atlas, run.quads(), &run.bounds(), *color, *policy, gradient.as_ref(), ramps, out)
+      Op::DrawGlyphs { atlas, run, color, policy, gradient, blend } => {
+        blended(*blend, None, state, stack, out, |state, out, blend| {
+          push_glyphs(state, atlas, run.quads(), &run.bounds(), *color, *policy, gradient.as_ref(), blend, ramps, out)
+        })
       }
       Op::DrawShader { rect, shader, params, inputs } => push_paint(state, rect, shader, params, inputs, out),
       Op::DrawPath { path, style, color, source, blend, matrix, mask_blur } => {
@@ -1818,7 +1841,9 @@ fn unwind(stack: &mut Vec<Saved>, base: usize, state: &mut State, out: &mut Walk
 // layer's device rect is known here: its bounds under the map
 // (`Projective::bounds`), the clip box for a corner behind the eye, cut to
 // the clip box (which lies within the target). At alpha 0 (a group faded
-// to nothing, as a nested list at opacity 0 is skipped in `walk_ops`) no
+// to nothing, as a nested list at opacity 0 is skipped in `walk_ops`; under
+// a mode that clears the destination it still composites), and under
+// Destination at any alpha, no
 // layer opens: a plain save whose inner clip box is empty, so every draw
 // inside is culled, and the matching restore pops it as a plain save. An
 // effect that changes nothing (`Effect::is_identity`, a backdrop with no
@@ -1830,7 +1855,8 @@ fn unwind(stack: &mut Vec<Saved>, base: usize, state: &mut State, out: &mut Walk
 // target are the opening ones over k, fractional (`to_grid`), and the
 // layer's blur is the device blur over k.
 fn open_layer(effect: Effect, state: &mut State, stack: &mut Vec<Saved>, out: &mut Walked) {
-  if effect.alpha <= 0.0 {
+  let draws_nothing = effect.alpha <= 0.0 && keeps_destination(effect.blend);
+  if draws_nothing || effect.blend == BlendMode::Destination {
     stack.push(Saved { state: *state, layer: None });
     state.clip = Box2D::zero();
     return;
@@ -2473,7 +2499,8 @@ fn oval_path(bounds: &Rect) -> Path {
 
 // `gradient` drawn with `rows` from the quad's local space, at the ramp row
 // `ramps` gives it; None, warned once, when every row is taken this frame,
-// and the draw then takes its solid color.
+// and the draw then takes its solid color, faded by the gradient's mean
+// alpha (`stand_in`).
 fn gradient_instance(ramps: &mut RampTable, gradient: &Arc<RampGradient>, rows: Affine) -> Option<GradientInstance> {
   let Some(row) = ramps.row(gradient) else {
     warn_once!(
@@ -2482,6 +2509,12 @@ fn gradient_instance(ramps: &mut RampTable, gradient: &Arc<RampGradient>, rows: 
     return None;
   };
   Some(GradientInstance { gradient: gradient.clone(), rows, row })
+}
+
+// The premultiplied `color` a draw takes in place of `gradient`.
+fn stand_in(color: Premultiplied, gradient: &RampGradient) -> Premultiplied {
+  let alpha = gradient.mean_alpha();
+  color.map(|c| c * alpha)
 }
 
 // The map and the device clip of a draw covering `rect` under the current
@@ -2641,6 +2674,10 @@ fn push_shape(
   let gradient = match source {
     Some(Source::Gradient(g)) => gradient_instance(ramps, g, [g.x_row, g.y_row]),
     _ => None,
+  };
+  let color = match source {
+    Some(Source::Gradient(g)) if gradient.is_none() => stand_in(color, g),
+    _ => color,
   };
   let image = match source {
     Some(Source::Image(image)) => Some(image),
@@ -3081,10 +3118,15 @@ fn push_line(
   let p = Projective::from_matrix(&line_map.to_3d().then(&state.matrix));
   let Some(clip) = placed_under(state, &p, &local) else { return };
   let tex = [cap_value(cap), len, 0.0, 0.0];
+  let source = gradient;
   let gradient =
-    gradient.and_then(|g| gradient_instance(ramps, g, affine::compose([g.x_row, g.y_row], affine::of_2d(&line_map))));
-  // The ramp sample is premultiplied in the program: the alpha fades it.
-  let color = if gradient.is_some() { [color[3]; 4] } else { color };
+    source.and_then(|g| gradient_instance(ramps, g, affine::compose([g.x_row, g.y_row], affine::of_2d(&line_map))));
+  let color = match (source, &gradient) {
+    (Some(g), None) => stand_in(color, g),
+    // The ramp sample is premultiplied in the program: the alpha fades it.
+    (_, Some(_)) => [color[3]; 4],
+    (None, None) => color,
+  };
   let rows = gradient_rows(gradient.as_ref());
   let quad = Quad { rect: local, kind: KIND_LINE, stroke: width, color, tex, radii: [0.0; 4], rows };
   let class = gradient.as_ref().map(GradientInstance::class);
@@ -3154,7 +3196,9 @@ fn push_texture(
 // a texture quad), its color the run's `color`, straight alpha. A
 // `gradient` takes one ramp row per run and its own rows on every quad
 // (the quads are in the op's space); past the ramp table's rows the run
-// draws its solid color.
+// draws its solid color. `blend` is a fixed-function mode that keeps the
+// destination under a zero source (`draw_glyphs`), so a transparent run
+// draws nothing under every mode it can have.
 #[allow(clippy::too_many_arguments)]
 fn push_glyphs(
   state: &State,
@@ -3164,13 +3208,19 @@ fn push_glyphs(
   color: [f32; 4],
   policy: CoveragePolicy,
   gradient: Option<&Arc<RampGradient>>,
+  blend: BlendMode,
   ramps: &mut RampTable,
   out: &mut Walked,
 ) {
   if quads.is_empty() || color[3] == 0.0 || placed(state, bounds).is_none() {
     return;
   }
-  let gradient = gradient.and_then(|g| gradient_instance(ramps, g, [g.x_row, g.y_row]));
+  let source = gradient;
+  let gradient = source.and_then(|g| gradient_instance(ramps, g, [g.x_row, g.y_row]));
+  let color = match (source, &gradient) {
+    (Some(g), None) => [color[0], color[1], color[2], color[3] * g.mean_alpha()],
+    _ => color,
+  };
   let rows = gradient_rows(gradient.as_ref());
   // An atlas's size is never zero, as for any texture (see `push_texture`).
   let size = atlas.size();
@@ -3192,7 +3242,7 @@ fn push_glyphs(
     };
     instances.push(instance(state, &p, clip, quad));
   }
-  out.push_glyphs(&instances, atlas.name(), policy, state.depth);
+  out.push_glyphs(&instances, atlas.name(), policy, state.depth, blend);
   instances.clear();
   out.glyphs = instances;
 }
@@ -3289,7 +3339,7 @@ fn push_path(
         // The ramp sample is premultiplied in the program: the alpha fades it.
         [color[3]; 4]
       }
-      None => color,
+      None => stand_in(color, g),
     },
     None => color,
   };

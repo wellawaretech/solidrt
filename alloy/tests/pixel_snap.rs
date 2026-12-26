@@ -33,6 +33,8 @@
 //!
 //! Run: cargo test -p alloy --test pixel_snap
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, DrawStyle, ISize};
 use alloy::rendertree::composite::{paint_phase, PaintStats};
@@ -320,6 +322,7 @@ fn inked_rows(pixels: &[u8], w: u32) -> Vec<u32> {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app =

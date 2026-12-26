@@ -12,7 +12,8 @@ use crate::renderer::walk::{
   TILE_REPEAT,
 };
 use crate::{
-  affine, Affine, Color, ColorSource, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient, RAMP_WIDTH,
+  affine, Affine, BlendMode, Color, ColorSource, CoveragePolicy, GlyphQuad, GlyphRun, GradientKind, RampGradient,
+  RAMP_WIDTH,
 };
 use crate::{DisplayListBuilder, DrawStyle, ISize, Paint, Point, Rect, RoundingRadii, Size, TileMode};
 use std::sync::Arc;
@@ -97,6 +98,10 @@ fn programs(out: &Walked) -> Vec<(usize, usize, BatchProgram, Option<GradientCla
 fn kind(instance: &Instance) -> f32 {
   instance.offset_kind_stroke[2]
 }
+
+// How far the mean alpha of a ramp may sit from its stops' own: the ramp is
+// sampled at texel centers, in 8 bits.
+const MEAN_ALPHA_SLACK: f32 = 0.01;
 
 #[test]
 fn invert_round_trips_a_translate_scale_map() {
@@ -426,6 +431,35 @@ fn gradients_past_the_ramp_rows_draw_the_paint_color() {
 }
 
 #[test]
+fn a_gradient_past_the_ramp_rows_keeps_its_alpha() {
+  // The paint is opaque and the stops are not: the color that stands in
+  // for the ramp fades by the stops' mean.
+  let quad = rect(0.0, 0.0, 10.0, 10.0);
+  let clear = Color::new_srgba(1.0, 0.0, 0.0, 0.0);
+  let faded = || {
+    let source = ColorSource::linear_gradient(
+      Point::zero(),
+      Point::new(AXIS, 0.0),
+      &[clear, RED],
+      &[0.0, 1.0],
+      TileMode::Clamp,
+      None,
+    );
+    let mut paint = Paint::default();
+    paint.set_color(RED).set_color_source(&source);
+    paint
+  };
+  let mut b = DisplayListBuilder::new(None);
+  for _ in 0..=RAMP_ROWS {
+    b.draw_rect(&quad, &faded());
+  }
+  let out = walked(b);
+  let last = out.instances.last().expect("every rect draws");
+  assert!((last.color[3] - 0.5).abs() < MEAN_ALPHA_SLACK, "{:?}", last.color);
+  assert!((last.color[0] - 0.5).abs() < MEAN_ALPHA_SLACK, "premultiplied: {:?}", last.color);
+}
+
+#[test]
 fn a_glyph_gradient_carries_the_ops_rows() {
   let atlas = test_texture(3, ISize::new(64, 32));
   let gradient = Arc::new(
@@ -447,6 +481,7 @@ fn a_glyph_gradient_carries_the_ops_rows() {
     [1.0; 4],
     CoveragePolicy::default(),
     Some(&gradient),
+    BlendMode::SourceOver,
   );
   let out = walked(b);
   assert_eq!(out.batches.len(), 1);

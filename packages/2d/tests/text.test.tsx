@@ -17,8 +17,9 @@ import type { DecodedImage } from "@solidrt/core"
 import { readTexture } from "@solidrt/core/gpu"
 import type { TextureId } from "@solidrt/core/gpu"
 import { fontAtlas, glyphCells } from "flux:font"
-import { addGroup, addText, createAtlas, createSpriteFont, createSpriteLayer, destroy, fullFrame, addSprite, getSprite, setText, SpriteLayer, Text2d, worldPosition } from "../src/index.ts"
-import type { SpriteFont, SpriteLayerHandle, TextRun } from "../src/index.ts"
+import { addGroup, addText, createAtlas, createSpriteFont, createSpriteLayer, destroy, fullFrame, addSprite, getSprite, maxOutline, setInstanceStyle, setSprite, unlit, setText, SpriteLayer, Text2d, worldPosition } from "../src/index.ts"
+import { SPRITE_FLOATS } from "../src/layer.ts"
+import type { AddTextOptions, SpriteFont, SpriteLayerHandle, SpriteLayerOptions, TextRun } from "../src/index.ts"
 
 const SIZE = 128
 // The mask font's pixel size: cells at this many texels per em, drawn 1:1.
@@ -196,7 +197,7 @@ test("a run under a mirroring group reads back as the mirror of the same run", a
 
 test("a paint-only setText re-writes the sprites without shaping", async app => {
   let { run, font } = await mounted(app, () => {
-    let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "text-paint" })
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "msdf", chars: false, label: "text-paint" })
     let layer = createSpriteLayer([font.atlas], { capacity: 32, label: "text-paint" })
     let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-paint" })
     let run = addText(layer, { font, text: "Hi", x: SIZE / 2, y: SIZE / 2, tint: [1, 1, 1, 1] })
@@ -214,7 +215,7 @@ test("a paint-only setText re-writes the sprites without shaping", async app => 
   let places = sprites.map(s => [s._x, s._y])
   let width = run.width
   // Tint, outline and order change: the sprites take them where they are.
-  setText(run, { tint: [1, 0, 0, 0.5], outline: { color: [0, 0, 1], width: 2 }, renderOrder: 3 })
+  setText(run, { tint: [1, 0, 0, 0.5], outline: { color: [0, 0, 1, 1], width: 1 }, renderOrder: 3 })
   expect(shaped).toBe(0)
   expect(run.sprites).toEqual(sprites)
   expect(run.sprites.map(s => [s._x, s._y])).toEqual(places)
@@ -223,7 +224,7 @@ test("a paint-only setText re-writes the sprites without shaping", async app => 
   expect(getSprite(run.sprites[0]!)!.renderOrder).toBe(3)
   // The whole style passed again with the same values, as a component
   // effect does: nothing to do.
-  setText(run, { text: "Hi", tint: [1, 0, 0, 0.5], outline: { color: [0, 0, 1], width: 2 }, renderOrder: 3 })
+  setText(run, { text: "Hi", tint: [1, 0, 0, 0.5], outline: { color: [0, 0, 1, 1], width: 1 }, renderOrder: 3 })
   expect(shaped).toBe(0)
   // A layout key that differs shapes once, paint keys riding along.
   setText(run, { text: "Hip", tint: [0, 1, 0, 1] })
@@ -257,7 +258,7 @@ test("an sdf atlas decodes its field: a sharp edge at 2x and an outline ring", a
   // zoom 1, so as many screen pixels; the sprite's own magnification of
   // its cell does not widen it): a ring outside the disc, blue inside it
   // still.
-  layer._outline(sprite, 1, 0, 0, OUTLINE_PX)
+  layer._outline([sprite], [1, 0, 0, 1], OUTLINE_PX)
   await app.frame()
   let ring = pixel(view.texture, c + edge + OUTLINE_PX / 2, c)
   expect(ring[0]).toBeGreaterThanOrEqual(255 - CHANNEL_SLACK)
@@ -265,6 +266,21 @@ test("an sdf atlas decodes its field: a sharp edge at 2x and an outline ring", a
   expect(ring[3]).toBeGreaterThanOrEqual(255 - CHANNEL_SLACK)
   expect(pixel(view.texture, c, c)).toEqual([0, 0, 255, 255])
   expect(pixel(view.texture, c + edge + OUTLINE_PX + EDGE_MARGIN, c)[3]).toBeLessThanOrEqual(CHANNEL_SLACK)
+  // Fill and outline fade each on its own, and the outline never shows
+  // through the fill.
+  layer._outline([sprite], [1, 0, 0, 0.5], OUTLINE_PX)
+  for (let [alpha, center] of [
+    [1, [0, 0, 255, 255]],
+    [0.5, [0, 0, 128, 128]],
+    [0, [0, 0, 0, 0]],
+  ] as [number, number[]][]) {
+    setSprite(sprite, { tint: [0, 0, 1, alpha] })
+    await app.frame()
+    let middle = pixel(view.texture, c, c)
+    let band = pixel(view.texture, c + edge + OUTLINE_PX / 2, c)
+    for (let [i, want] of center.entries()) expect(Math.abs(middle[i]! - want)).toBeLessThanOrEqual(CHANNEL_SLACK)
+    for (let [i, want] of [128, 0, 0, 128].entries()) expect(Math.abs(band[i]! - want)).toBeLessThanOrEqual(CHANNEL_SLACK)
+  }
   // A colour atlas layer still draws as before beside it: the field as
   // plain texels would be a grey disc, which is not what an sdf layer
   // shows.
@@ -384,7 +400,7 @@ test("a text run over msdf cells is sharp at twice the face size and wears its o
     let font = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX, fontWeight: 700 }, { cells: "msdf", chars: false, label: "text-msdf" })
     let layer = createSpriteLayer([font.atlas], { capacity: 32, label: "text-msdf" })
     let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "text-msdf" })
-    let run = addText(layer, { font, text: "H", x: 8, y: 8, fontSize: FONT_PX * MSDF_SCALE, tint: [1, 0, 0, 1], outline: { color: [0, 0, 1], width: TEXT_OUTLINE_PX } })
+    let run = addText(layer, { font, text: "H", x: 8, y: 8, fontSize: FONT_PX * MSDF_SCALE, tint: [1, 0, 0, 1], outline: { color: [0, 0, 1, 1], width: TEXT_OUTLINE_PX } })
     return { font, layer, view, run, texture: view.texture }
   })
   expect(font.atlas.sdf).toEqual({ range: MSDF_RANGE })
@@ -439,7 +455,7 @@ test("a run whose group died another way leaves its font, and its cells landing 
   // A live sprite takes the slot and wears an outline ring.
   let sprite = addSprite(layer, { x: SIZE / 2, y: SIZE / 2, w: FIELD * ZOOM, h: FIELD * ZOOM, frame: fullFrame(field), tint: [0, 0, 1, 1] })
   expect(sprite._slot).toBe(slot)
-  layer._outline(sprite, 1, 0, 0, OUTLINE_PX)
+  layer._outline([sprite], [1, 0, 0, 1], OUTLINE_PX)
   let ringAt = SIZE / 2 + RADIUS * ZOOM + OUTLINE_PX / 2
   await app.frame()
   let first = run._layout.glyphs[0]!
@@ -599,4 +615,339 @@ test("a run whose group is destroyed lets go of its glyphs at once, so they can 
   let ids = Uint16Array.from(drawn.map(([, id]) => id))
   expect(Array.from(glyphCells(font.id, faces, ids).ready)).toEqual(drawn.map(() => 0))
   for (let pair of drawn) expect(font.glyph(...pair)).toBe(null)
+})
+
+test("an outline its font has no room for throws, and names what fits", async app => {
+  let { layer, msdf, mask, texture } = await mounted(app, () => {
+    let msdf = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { chars: false, label: "outline-msdf" })
+    let mask = createSpriteFont({ fontFamily: "sans", fontSize: FONT_PX }, { cells: "mask", chars: false, label: "outline-mask" })
+    let layer = createSpriteLayer([msdf.atlas, mask.atlas], { capacity: 32, label: "outline-throws" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "outline-throws" })
+    return { layer, msdf, mask, texture: view.texture }
+  })
+  expect(texture).toBeGreaterThan(0)
+  // Half the range at the cell's size, scaled to the run's.
+  let widest = (MSDF_RANGE / 2 / MSDF_SIZE) * FONT_PX
+  expect(maxOutline(msdf)).toBeCloseTo(widest, 5)
+  expect(maxOutline(msdf, 2 * FONT_PX)).toBeCloseTo(2 * widest, 5)
+  expect(maxOutline(mask)).toBe(0)
+  let color: [number, number, number, number] = [0, 0, 0, 1]
+  let run = addText(layer, { font: msdf, text: "a", x: 0, y: 0, outline: { color, width: widest } })
+  expect(() => setText(run, { outline: { color, width: widest + 0.1 } })).toThrow(/at most 2\.67 at fontSize 32/)
+  // The run keeps the style it had, and a larger size has more room.
+  setText(run, { fontSize: 2 * FONT_PX, outline: { color, width: 2 * widest } })
+  expect(() => setText(run, { fontSize: FONT_PX })).toThrow(/at most 2\.67/)
+  expect(() => addText(layer, { font: mask, text: "a", x: 0, y: 0, outline: { color, width: 1 } })).toThrow(/"msdf" cells/)
+  // No line is no line, on any font.
+  addText(layer, { font: mask, text: "a", x: 0, y: 0, outline: { color, width: 0 } })
+  let three = [0, 0, 0] as unknown as typeof color
+  expect(() => setText(run, { outline: { color: three, width: 1 } })).toThrow(/\[r, g, b, a\]/)
+})
+
+// The size and the outline of the same letter as an element and as a run,
+// and how far the two may differ: each is measured in coverage across a
+// row, where a glyph's antialiasing cancels out.
+const COMPARED_PX = 72
+const COMPARED_OUTLINE = 5
+const COMPARED_SLACK = 0.35
+
+test("a run's outline is as wide as a <text>'s", async app => {
+  let text = app.ref()
+  let texture!: TextureId
+  let run!: TextRun
+  let color = "#0000ff"
+  await app.mount(() => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: COMPARED_PX }, { chars: false, label: "outline-same" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 4, label: "outline-same" })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "outline-same" })
+    texture = view.texture
+    run = addText(layer, { font, text: "l", x: SIZE / 2, y: 8, fontSize: COMPARED_PX, tint: [1, 0, 0, 1], outline: { color: [0, 0, 1, 1], width: COMPARED_OUTLINE } })
+    return (
+      <view>
+        <texture src={texture} width={SIZE} height={SIZE} />
+        <view ref={text} width={SIZE} height={SIZE} padding={8} alignItems="center">
+          <text fontSize={COMPARED_PX} color="#ff0000" outline={{ color, width: COMPARED_OUTLINE }}>
+            l
+          </text>
+        </view>
+      </view>
+    )
+  })
+  await app.settle()
+  await app.frame()
+  expect(run.sprites[0]!._visible).toBe(true)
+  // The blue and the red across the row through the letter's middle.
+  let across = ({ width, data }: { width: number; data: Uint8Array | Uint8ClampedArray }) => {
+    let row = 8 + Math.round(COMPARED_PX * 0.75)
+    let sum = { red: 0, blue: 0 }
+    for (let x = 0; x < width; x++) {
+      sum.red += data[(row * width + x) * 4]! / 255
+      sum.blue += data[(row * width + x) * 4 + 2]! / 255
+    }
+    return sum
+  }
+  let element = across(text.pixels())
+  let sprite = across(readTexture(texture))
+  expect(Math.abs(element.blue - 2 * COMPARED_OUTLINE)).toBeLessThanOrEqual(COMPARED_SLACK)
+  expect(Math.abs(sprite.blue - element.blue)).toBeLessThanOrEqual(COMPARED_SLACK)
+  expect(Math.abs(sprite.red - element.red)).toBeLessThanOrEqual(COMPARED_SLACK)
+})
+
+// Letters this close, in layer pixels less than the face sets them: the gap
+// between two of them is narrower than TEXT_OUTLINE_PX.
+const TIGHT = -10
+const TIGHT_PX = FONT_PX * MSDF_SCALE
+
+/** A layer over the msdf font with a view on it, mounted. */
+async function lettersLayer(app: TestApp, opts: SpriteLayerOptions = {}) {
+  return await mounted(app, () => {
+    let font = createSpriteFont({ fontFamily: "sans", fontSize: TIGHT_PX, fontWeight: 700 }, { label: "tight" })
+    let layer = createSpriteLayer([font.atlas], { capacity: 4, label: "tight", ...opts })
+    let view = layer.createView({ width: SIZE, height: SIZE, clearColor: [0, 0, 0, 0], label: "tight" })
+    return { font, layer, view, texture: view.texture }
+  })
+}
+
+/** A copy of the view's pixels after the next frame. */
+async function shot(app: TestApp, texture: TextureId): Promise<Uint8ClampedArray> {
+  await app.settle()
+  await app.frame()
+  return Uint8ClampedArray.from(readTexture(texture).data)
+}
+
+/** The x of the ink's quarters across the view: a point in each of the two
+ * letters of a run. */
+async function lettersMiddles(app: TestApp, texture: TextureId): Promise<[number, number]> {
+  let data = await shot(app, texture)
+  let inked: number[] = []
+  for (let x = 0; x < SIZE; x++) for (let y = 0; y < SIZE; y++) if (data[(y * SIZE + x) * 4 + 3]! > INK && inked.at(-1) !== x) inked.push(x)
+  let [from, to] = [inked[0]!, inked.at(-1)!]
+  return [from + (to - from) / 4, to - (to - from) / 4]
+}
+
+const RED: [number, number, number, number] = [1, 0, 0, 1]
+const BLUE: [number, number, number, number] = [0, 0, 1, 1]
+const TIGHT_OUTLINE = { color: BLUE, width: TEXT_OUTLINE_PX }
+
+/** That every letter of `outlined` stands as in `plain`: the red is the same
+ * in every pixel, the letters' edges among them. And that the outline drew. */
+function expectLettersOnTop(plain: Uint8ClampedArray, outlined: Uint8ClampedArray, what: string): void {
+  let blue = 0
+  for (let at = 0; at < plain.length; at += 4) {
+    if (Math.abs(plain[at]! - outlined[at]!) > CHANNEL_SLACK) {
+      let pixel = at / 4
+      throw new Error(`${what}: red ${outlined[at]} for ${plain[at]} at ${pixel % SIZE}, ${Math.floor(pixel / SIZE)}`)
+    }
+    if (outlined[at + 2]! > INK) blue++
+  }
+  expect(blue).toBeGreaterThan(0)
+}
+
+for (let orderBy of [undefined, "renderOrder", "y"] as const) {
+  test(`the outlines of a run lie under all its letters in every pose, ordered by ${orderBy ?? "slot"}`, async app => {
+    let { font, layer, texture } = await lettersLayer(app, { orderBy })
+    // "Hp" also has letters whose own centers differ in y. The last spacing
+    // sets each letter over the one before it, as a connected script does.
+    for (let [rotation, letterSpacing] of [[0, TIGHT], [0.4, TIGHT], [Math.PI, TIGHT], [0, 2 * TIGHT]] as const) {
+      let style: AddTextOptions = { font, text: "HpH", x: SIZE / 2, y: SIZE / 2, anchorX: "middle", anchorY: "middle", rotation, letterSpacing, tint: RED }
+      let what = `turned ${rotation}, spaced ${letterSpacing}`
+      let run = addText(layer, style)
+      let plain = await shot(app, texture)
+      // An outline that comes later, one there from the start, a longer
+      // text in recycled slots, and none again.
+      setText(run, { outline: TIGHT_OUTLINE })
+      expectLettersOnTop(plain, await shot(app, texture), what)
+      setText(run, { text: "H", x: 0 })
+      setText(run, { text: "HpH", x: SIZE / 2 })
+      expectLettersOnTop(plain, await shot(app, texture), `${what}, grown`)
+      setText(run, { outline: null })
+      expect(await shot(app, texture)).toEqual(plain)
+      destroy(run)
+      run = addText(layer, { ...style, outline: TIGHT_OUTLINE })
+      expectLettersOnTop(plain, await shot(app, texture), `${what}, outlined from the start`)
+      destroy(run)
+      expect((await shot(app, texture)).every(v => v === 0)).toBe(true)
+      expect(layer.count).toBe(0)
+    }
+    // The outlines' slots recycle too: six records at most lived at once.
+    expect(layer._records.length / SPRITE_FLOATS).toBe(8)
+  })
+}
+
+test("ordered by y a run sorts as one, at its group's y, and its letters pick where they draw", async app => {
+  let { font, layer, texture } = await lettersLayer(app, { orderBy: "y" })
+  let run = addText(layer, { font, text: "Hp", x: 8, y: 40, tint: RED })
+  let same = await lettersMiddles(app, texture)
+  for (let y of [40, 60]) {
+    setText(run, { y })
+    await shot(app, texture)
+    expect(run.sprites.map(s => worldPosition(s))).toEqual([[8, y], [8, y]])
+    expect(same.map(x => layer.pick(x, y + TIGHT_PX * 0.7)[0])).toEqual([...run.sprites])
+  }
+})
+
+test("the two records of an outlined glyph meet without a seam and move, pick and go as one sprite", async app => {
+  let { font, layer, texture } = await lettersLayer(app)
+  let run = addText(layer, { font, text: "HH", x: 4, y: 8, letterSpacing: TIGHT, tint: RED, outline: TIGHT_OUTLINE })
+  let row = async () => {
+    let data = await shot(app, texture)
+    let [, y] = worldPosition(run.sprites[0]!)!
+    return Array.from({ length: SIZE }, (_, x) => data[(Math.round(y - run.sprites[0]!._h / 4) * SIZE + x) * 4 + 3]!)
+  }
+  // From the first pixel all outline to the inside of the first stem, clear
+  // of the second letter's outline: outline, edge, letter, at four places in
+  // a pixel.
+  let inward = async () => {
+    let covered = await row()
+    let from = covered.findIndex(a => a >= 255 - CHANNEL_SLACK)
+    return covered.slice(from, from + 2 * TEXT_OUTLINE_PX)
+  }
+  for (let x of [4, 4.25, 4.5, 4.75]) {
+    setText(run, { x, tint: RED })
+    expect(Math.min(...(await inward()))).toBeGreaterThanOrEqual(255 - CHANNEL_SLACK)
+    // Around a see-through letter, no pixel is fainter than the letter.
+    setText(run, { tint: [1, 0, 0, 0.5] })
+    let faint = await inward()
+    expect(Math.min(...faint)).toBeGreaterThanOrEqual(127 - CHANNEL_SLACK)
+    expect(faint.at(-1)).toBeLessThanOrEqual(128)
+  }
+  setText(run, { x: 4, tint: RED })
+  let covered = await row()
+  let right = Math.round(worldPosition(run.sprites[1]!)![0])
+  // One sprite per glyph, whichever way it is found.
+  expect(layer.count).toBe(2)
+  expect(run.sprites.length).toBe(2)
+  let [px, py] = worldPosition(run.sprites[1]!)!
+  expect(layer.pick(px, py)).toEqual([run.sprites[1]!])
+  // The app hides one letter: its outline goes with it.
+  setSprite(run.sprites[1]!, { visible: false })
+  expect((await row())[right + Math.round(run.sprites[1]!._w / 4)]).toBe(0)
+  setSprite(run.sprites[1]!, { visible: true })
+  expect(await row()).toEqual(covered)
+  // A tint of one letter leaves its outline as it was.
+  setSprite(run.sprites[1]!, { tint: [0, 1, 0, 1] })
+  expect(await row()).toEqual(covered)
+})
+
+/** That in every pixel the red letters touch, the blue outline covers what
+ * they leave: `letter` and `outline` are what a pixel full of each reads. */
+function expectShared(data: Uint8ClampedArray, letter: number, outline: number): void {
+  let touched = 0
+  for (let at = 0; at < data.length; at += 4) {
+    if (data[at]! <= CHANNEL_SLACK) continue
+    touched++
+    let sum = data[at]! / letter + data[at + 2]! / outline
+    // Two rounded channels, each scaled up from its share.
+    if (Math.abs(sum - 255) > CHANNEL_SLACK * (1 / letter + 1 / outline)) throw new Error(`red ${data[at]} and blue ${data[at + 2]} cover ${sum} at ${at / 4}`)
+  }
+  expect(touched).toBeGreaterThan(0)
+}
+
+test("the widest outline ends inside its cell", async app => {
+  let { font, layer, view, texture } = await lettersLayer(app)
+  let run = addText(layer, { font, text: "o", x: 8, y: 0, tint: RED, outline: { color: BLUE, width: maxOutline(font, TIGHT_PX) } })
+  for (let zoom of [2, 1, 0.5]) {
+    view.setCamera({ zoom })
+    let data = await shot(app, texture)
+    let sprite = run.sprites[0]!
+    let [x, y] = worldPosition(sprite)!
+    // The pixel in the corner of the glyph's quad, far from the round letter.
+    let [left, top] = [(x - sprite._w / 2) * zoom, (y - sprite._h / 2) * zoom].map(Math.ceil) as [number, number]
+    expect(data[(top * SIZE + left) * 4 + 3]!).toBeLessThanOrEqual(CHANNEL_SLACK)
+    expect(data.some((v, i) => i % 4 === 2 && v > INK)).toBe(true)
+  }
+})
+
+test("a layer tint fades letters and outlines without the outline showing through", async app => {
+  let { font, layer, texture } = await lettersLayer(app)
+  let run = addText(layer, { font, text: "HH", x: 4, y: 8, tint: RED })
+  layer.setTint([0.5, 0.5, 0.5, 0.5])
+  let plain = await shot(app, texture)
+  setText(run, { outline: TIGHT_OUTLINE })
+  expectLettersOnTop(plain, await shot(app, texture), "a faded layer")
+  // Letter and outline share out each pixel: what the letter leaves is the
+  // outline's, on its edge and inside it.
+  expectShared(await shot(app, texture), 0.5, 0.5)
+  layer.setTint([1, 1, 1, 1])
+  setText(run, { tint: [1, 0, 0, 0.5] })
+  expectShared(await shot(app, texture), 0.5, 1)
+})
+
+// What a letter keeps of itself must not depend on what draws it: the stock
+// look, one that a surface could fade, and one with a record of its own.
+const LOOKS = {
+  stock: () => unlit(),
+  surface: () => unlit({ surface: "void surface(inout Sprite s) { }", label: "look" }),
+  "style record": () => unlit({ instanceBuffers: [{ attributes: [{ name: "iLook", format: "float32" }] }], label: "look-style" }),
+}
+for (let [name, look] of Object.entries(LOOKS)) {
+  test(`letters set over each other keep every pixel under an outline: ${name}`, async app => {
+    let { font, layer, texture } = await lettersLayer(app, { material: look() })
+    let run = addText(layer, { font, text: "HpH", x: 4, y: 20, letterSpacing: 2 * TIGHT, tint: RED })
+    let plain = await shot(app, texture)
+    setText(run, { outline: TIGHT_OUTLINE })
+    expectLettersOnTop(plain, await shot(app, texture), name)
+  })
+}
+
+test("an outline throws on a layer whose blend cannot draw one", async app => {
+  let { font, layer } = await lettersLayer(app, { material: unlit({ blend: "multiply" }) })
+  let run = addText(layer, { font, text: "l", tint: RED })
+  expect(() => setText(run, { outline: TIGHT_OUTLINE })).toThrow(/blends "alpha" or "add"; this one blends "multiply"/)
+})
+
+test("on a layer that adds, a letter and its outline each add their own share", async app => {
+  let { font, layer, texture } = await lettersLayer(app, { material: unlit({ blend: "add" }) })
+  let run = addText(layer, { font, text: "l", x: 40, y: 20, tint: RED })
+  let plain = await shot(app, texture)
+  setText(run, { outline: TIGHT_OUTLINE })
+  let outlined = await shot(app, texture)
+  expectLettersOnTop(plain, outlined, "add")
+  // At every pixel the two shares add up to one at most.
+  for (let at = 0; at < plain.length; at += 4) expect(outlined[at]! + outlined[at + 2]!).toBeLessThanOrEqual(255 + CHANNEL_SLACK)
+})
+
+test("a glyph's style record reaches its outline and follows it to another slot", async app => {
+  let material = unlit({
+    instanceBuffers: [{ attributes: [{ name: "iFade", format: "float32" }] }],
+    instanceStyle: [1],
+    surface: "void surface(inout Sprite s) { s.color *= vFade; }",
+    label: "fade",
+  })
+  let { font, layer, texture } = await lettersLayer(app, { material })
+  let run = addText(layer, { font, text: "HH", x: 4, y: 8, tint: RED })
+  setInstanceStyle(run.sprites[0]!, [0])
+  // Ink in each letter's half of the view, the first letter's faded out.
+  let halves = async () => {
+    await shot(app, texture)
+    let middle = (worldPosition(run.sprites[0]!)![0] + worldPosition(run.sprites[1]!)![0]) / 2
+    return [inkIn(texture, 0, 0, middle, SIZE), inkIn(texture, middle, 0, SIZE, SIZE)]
+  }
+  let [gone, there] = await halves()
+  expect(gone).toBe(0)
+  setText(run, { outline: TIGHT_OUTLINE })
+  let [outlinedGone, outlinedThere] = await halves()
+  expect(outlinedGone).toBe(0)
+  expect(outlinedThere).toBeGreaterThan(there!)
+  // Faded by half, the letter shows no outline through it.
+  setInstanceStyle(run.sprites[0]!, [0.5])
+  let half = await shot(app, texture)
+  let inside = 0
+  for (let at = 0; at < half.length; at += 4) {
+    if (half[at]! < 127 || half[at]! > 128) continue
+    inside++
+    expect(half[at + 2]!).toBeLessThanOrEqual(CHANNEL_SLACK)
+  }
+  expect(inside).toBeGreaterThan(0)
+  setInstanceStyle(run.sprites[0]!, [0])
+  // A longer text moves the slots, and a write while outlined.
+  setText(run, { text: "HHl" })
+  setText(run, { text: "HH" })
+  expect((await halves())[0]).toBe(0)
+  setInstanceStyle(run.sprites[0]!, [1])
+  setInstanceStyle(run.sprites[1]!, [0])
+  let [back, faded] = await halves()
+  // The same letter at another part of a pixel: its ink within a hundredth.
+  expect(Math.abs(back! / outlinedThere! - 1)).toBeLessThan(0.01)
+  expect(faded).toBe(0)
 })

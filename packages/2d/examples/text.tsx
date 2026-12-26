@@ -21,7 +21,7 @@
 // box and sprite count, and the font atlas as it is now.
 import { createEffect, createInputMap, createPointerFeed, decodeImage, displayScale, onFrame, render, windowSize } from "@solidrt/core"
 import { addSprite, addText, camera2dActions, camera2dBindings, createAtlas, createCamera2d, createSpriteFont, createSpriteLayer, feedPointer, fitOversample, grid, setText, SpriteLayer, Text2d } from "@solidrt/2d"
-import type { Camera2dHandle, SpriteFont, TextRun, ViewHandle } from "@solidrt/2d"
+import type { Camera2dHandle, SpriteFont, TextOutline, TextRun, ViewHandle } from "@solidrt/2d"
 import { registerDebug } from "sol:dev"
 import logoBytes from "./logo.png" with { type: "binary" }
 
@@ -42,7 +42,8 @@ const MAX_DT = 0.1
 const SPRITE_TINT: [number, number, number, number] = [0.6, 0.7, 0.9, 1]
 const LABEL_TINT: [number, number, number, number] = [0.93, 0.96, 1, 1]
 const COUNTER_TINT: [number, number, number, number] = [1, 0.85, 0.4, 1]
-const OUTLINE: { color: [number, number, number]; width: number } = { color: [0.05, 0.05, 0.09], width: 2 }
+// The widest outline the font's cells have room for at LABEL_PX (see maxOutline).
+const OUTLINE: TextOutline = { color: [0.05, 0.05, 0.09, 1], width: 1.5 }
 const NAMES = ["Alder", "Birch", "Cedar", "Elm", "Fir", "Hazel", "Larch", "Maple", "Oak", "Pine", "Rowan", "Spruce", "Willow", "Yew", "Aspen"]
 
 let cam!: Camera2dHandle

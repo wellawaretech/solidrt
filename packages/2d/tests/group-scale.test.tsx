@@ -227,7 +227,7 @@ for (let [name, c] of [
         let { layer, view } = layerOf(label, atlas)
         let group = addGroup(layer, { x: MID, y: MID, scale: c.scale })
         let sprite = addSprite(layer, { x: 2.3, y: -1.6, w: 9, h: 40, rotation: 0.9, frame: fullFrame(atlas), parent: group })
-        if (c.field) layer._outline(sprite, 1, 0, 0, OUTLINE)
+        if (c.field) layer._outline([sprite], [1, 0, 0, 1], OUTLINE)
         return view
       }
       let hull = draw(meshed, "hull-scale")

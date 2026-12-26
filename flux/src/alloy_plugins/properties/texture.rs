@@ -1,4 +1,4 @@
-use super::{decode_params, describe, opt, opt_f32, opt_finite_f32, opt_radius, str_of};
+use super::{decode_params, describe, opt, opt_f32, opt_finite_f32, opt_radius, paint, str_of};
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::Damage;
 use alloy::rendertree::{TargetParams, Texture, TextureFit};
@@ -44,6 +44,8 @@ pub fn apply(
     "h" => tex.set_h(opt_f32(value, "h")?),
     "anchorX" => tex.set_anchor_x(opt_finite_f32(value, "anchorX")?),
     "anchorY" => tex.set_anchor_y(opt_finite_f32(value, "anchorY")?),
+    "blendMode" => tex.set_blend_mode(paint::blend_mode_of(value)?),
+    "opacity" => tex.set_opacity(opt_f32(value, "opacity")?),
     "radius" => tex.set_radius(opt_radius(value, "radius")?),
     // Params are target state, written through the GPU channel like the
     // imperative setTargetParams (one write path; unknown names, arities,

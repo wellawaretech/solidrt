@@ -34,7 +34,8 @@ backgrounds, for content that moves in each frame, and for shapes that you
 draw at coordinates, for example a chart.
 
 All shapes use the same paint props: `color` (a color or a gradient),
-`drawStyle` (fill, stroke or both), the stroke props and `blendMode`.
+`drawStyle` (fill, stroke or both), the stroke props and `blendMode`. A text
+has `outline` as its stroke. An image has `opacity`.
 
 The layout is flexbox and a subset of CSS grid. The prop names are the CSS
 names, for example `flexDirection`, `gap` and `padding`.

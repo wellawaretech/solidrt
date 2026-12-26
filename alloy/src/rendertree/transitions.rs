@@ -755,6 +755,7 @@ impl Element {
         Some([a, b, c, d]) if a == b && b == c && c == d => Some(a),
         Some(_) => None,
       },
+      (ElementKind::Texture(t), Opacity) => Some(t.opacity.unwrap_or(1.0)),
       (ElementKind::Texture(t), SrcX) => Some(t.src_x.unwrap_or(0.0)),
       (ElementKind::Texture(t), SrcY) => Some(t.src_y.unwrap_or(0.0)),
       // Crop size defaults to the texture's own, unknowable here: animate
@@ -832,7 +833,7 @@ impl Element {
       (ElementKind::Line(l), X2) if detached => l.x2,
       (ElementKind::Line(l), Y2) if detached => l.y2,
 
-      (_, StrokeWidth) => self.kind.paint().map(|p| p.stroke_width),
+      (kind, StrokeWidth) if kind.has_stroke() => kind.paint().map(|p| p.stroke_width),
 
       _ => None,
     };
@@ -906,6 +907,7 @@ impl Element {
       (ElementKind::View(view), OriginY) => view.set_origin_y(Some(OriginCoord::Px(v))),
       (ElementKind::View(view), Perspective) => view.set_perspective(Some(v)),
       (ElementKind::View(view), ClipRadius) => view.set_clip_radius(Some([v.max(0.0); 4])),
+      (ElementKind::Texture(t), Opacity) => t.set_opacity(Some(v)),
       (ElementKind::Texture(t), SrcX) => t.set_src_x(Some(v)),
       (ElementKind::Texture(t), SrcY) => t.set_src_y(Some(v)),
       (ElementKind::Texture(t), SrcW) => t.set_src_w(Some(v)),
@@ -963,7 +965,7 @@ impl Element {
       (ElementKind::Line(l), X2) if detached => l.set_x2(Some(v)),
       (ElementKind::Line(l), Y2) if detached => l.set_y2(Some(v)),
 
-      (kind, StrokeWidth) => match kind.paint_mut() {
+      (kind, StrokeWidth) if kind.has_stroke() => match kind.paint_mut() {
         Some(p) => p.set_stroke_width(Some(v.max(0.0))),
         None => Damage::None,
       },

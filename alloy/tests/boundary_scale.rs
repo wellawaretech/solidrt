@@ -46,6 +46,8 @@
 //!
 //! Run: cargo test -p alloy --test boundary_scale
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
 use alloy::rendertree::composite::{paint_phase, render, PaintStats};
@@ -1828,6 +1830,7 @@ fn pair_track_case(
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

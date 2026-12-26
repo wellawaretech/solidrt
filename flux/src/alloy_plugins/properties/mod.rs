@@ -50,7 +50,8 @@ use crate::alloy_plugins::value::PropValue;
 use alloy::renderer::Color;
 use alloy::rendertree::text::layout::{Clear, Side};
 use alloy::rendertree::{
-  BoundaryMode, Damage, Element, ElementKind, FilterState, PointerEvents, ShadowState, TargetParams, TransitionConfig,
+  BoundaryMode, Damage, Element, ElementKind, FilterState, PointerEvents, ShadowState, TargetParams, TextOutline,
+  TransitionConfig,
 };
 
 // Returns Ok(damage) on success; Err(message) for an unknown property or a
@@ -335,9 +336,11 @@ pub fn apply_jsx(
     return Ok(damage);
   }
 
-  if let Some(paint) = el.kind.paint_mut() {
-    if let Some(damage) = paint::apply(paint, name, value)? {
-      return Ok(damage);
+  if paint::takes(&el.kind, name) {
+    if let Some(paint) = el.kind.paint_mut() {
+      if let Some(damage) = paint::apply(paint, name, value)? {
+        return Ok(damage);
+      }
     }
   }
 
@@ -369,6 +372,19 @@ pub fn apply_jsx(
       return Err(format!(
         "Unknown property '{name}': a {container} has no paint; put the fill on a child <rect> (or <d-rect>) covering it"
       ));
+    }
+  }
+
+  // The paint props a kind with something to draw does not take.
+  if paint::is_paint_prop(name) {
+    let hint = match el.kind {
+      ElementKind::Text(_) => Some("a text has no stroke; `outline` draws a line around its letters"),
+      ElementKind::Rectangle(_) | ElementKind::Oval(_) => Some("only a line and a path have stroke joins"),
+      ElementKind::Texture(_) => Some("a texture draws its own pixels; `opacity` fades it"),
+      _ => None,
+    };
+    if let Some(hint) = hint {
+      return Err(format!("Unknown property '{name}': {hint}"));
     }
   }
 
@@ -685,6 +701,31 @@ pub(super) fn decode_shadow(value: &PropValue, allow_spread: bool) -> Result<Opt
     _ => return Err("shadow.color is required".to_string()),
   };
   Ok(Some(ShadowState { dx, dy, blur, spread, color }))
+}
+
+// { color, width } line around a text's letters; null clears. Both are
+// required: there is no currentColor to inherit, and a width has no default
+// that fits every font size.
+pub(super) fn decode_outline(value: &PropValue) -> Result<Option<TextOutline>, String> {
+  if value.is_null() {
+    return Ok(None);
+  }
+  let entries =
+    value.as_map().ok_or_else(|| format!("outline must be an object {{ color, width }}, got {}", describe(value)))?;
+  for (k, _) in entries {
+    if !matches!(k.as_str(), "color" | "width") {
+      return Err(format!("Unknown outline key '{k}'; expected color or width"));
+    }
+  }
+  let field = |key: &str| match value.get(key) {
+    Some(v) if !v.is_null() => Ok(v),
+    _ => Err(format!("outline.{key} is required")),
+  };
+  let width = f32_of(field("width")?, "outline.width")?;
+  if !(width.is_finite() && width >= 0.0) {
+    return Err(format!("outline.width must be finite and non-negative, got {width}"));
+  }
+  Ok(Some(TextOutline { color: decode_color(field("color")?)?, width }))
 }
 
 // { blur?, grayscale?, sepia?, saturate?, hueRotate?, brightness?,

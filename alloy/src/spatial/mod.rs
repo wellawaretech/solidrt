@@ -772,12 +772,28 @@ impl InstanceProjection {
 /// coalesced dirty range per buffer, so a thousand nodes moved by one
 /// producer step cost one buffer write. A hidden node's slot takes the
 /// projection's hidden record (zero scale collapses the instance); so
-/// does an unbound or destroyed node's.
+/// does an unbound or destroyed node's. `twin` is a second slot of the same
+/// buffer that takes the same record and the same cull box: one node drawn
+/// twice, at two places of the draw order (a glyph's outline under its run's
+/// letters).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InstanceRecordSink {
   pub buffer: u64,
   pub index: u32,
+  pub twin: Option<u32>,
   pub projection: InstanceProjection,
+}
+
+impl InstanceRecordSink {
+  /// The slots the record goes to.
+  pub fn slots(&self) -> impl Iterator<Item = usize> {
+    [Some(self.index), self.twin].into_iter().flatten().map(|slot| slot as usize)
+  }
+
+  /// How many slots the buffer needs to hold the record.
+  pub fn extent(&self) -> usize {
+    self.index.max(self.twin.unwrap_or(0)) as usize + 1
+  }
 }
 
 /// Routes the node's world matrix, post-multiplied by a constant matrix,
@@ -889,6 +905,16 @@ impl InstanceGroup {
       while boxes.len() < slots * CELL_BOX_FLOATS {
         boxes.extend_from_slice(&CellBox::EMPTY.floats());
       }
+    }
+  }
+
+  /// Stage slot `index`'s record; a no-op when it is unchanged.
+  fn stage(&mut self, index: usize, values: &[f32]) {
+    let at = index * self.stride();
+    let slot = &mut self.values[at..at + values.len()];
+    if slot != values {
+      slot.copy_from_slice(values);
+      self.mark(at, at + values.len());
     }
   }
 
@@ -3507,6 +3533,9 @@ impl Spatial {
       if sinks[..k].iter().any(|other| other.buffer == sink.buffer) {
         return Err(format!("instance buffer {} is bound twice on one node", sink.buffer));
       }
+      if sink.twin == Some(sink.index) {
+        return Err(format!("instance record slot {} is bound twice on one node", sink.index));
+      }
       if sink.projection != sinks[0].projection {
         return Err("instance record levels must share one projection".to_string());
       }
@@ -3538,7 +3567,7 @@ impl Spatial {
         ));
       }
       group.anchor = anchor;
-      group.reserve(sink.index as usize + 1);
+      group.reserve(sink.extent());
       group.refs += 1;
     }
     for old in std::mem::take(&mut self.nodes[i as usize].records) {
@@ -3864,9 +3893,7 @@ impl Spatial {
   fn stage_pose(&mut self, i: u32, rec: &InstanceRecordSink, m: Option<&Mat4>) {
     let Some(m) = m else {
       self.stage_record(rec, rec.projection.hidden());
-      if let Some(group) = self.instances.get_mut(&rec.buffer) {
-        group.stage_box(rec.index as usize, CellBox::EMPTY);
-      }
+      self.stage_cell(rec, CellBox::EMPTY);
       if self.nodes[i as usize].clamps {
         self.set_staged_reach(i, 0.0);
       }
@@ -3916,9 +3943,7 @@ impl Spatial {
       return;
     };
     if collapsed {
-      if let Some(group) = self.instances.get_mut(&rec.buffer) {
-        group.stage_box(rec.index as usize, CellBox::EMPTY);
-      }
+      self.stage_cell(rec, CellBox::EMPTY);
       return;
     }
     // Without an anchor the record frame is the world shifted by the
@@ -3949,35 +3974,36 @@ impl Spatial {
       None => [-CULL_UNBOUNDED, -CULL_UNBOUNDED, -CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED, CULL_UNBOUNDED],
     };
     let cell = CellBox { bounds, px: reach as f32 };
-    if let Some(group) = self.instances.get_mut(&rec.buffer) {
-      group.stage_box(rec.index as usize, cell);
-    }
+    self.stage_cell(rec, cell);
   }
 
   /// Drop one record sink's claim on its group: the slot hides at the
   /// next flush, and the group itself is dropped there once unreferenced.
   fn release_record(&mut self, sink: &InstanceRecordSink) {
     if let Some(group) = self.instances.get_mut(&sink.buffer) {
-      let stride = group.stride();
-      let at = sink.index as usize * stride;
       let hidden = group.projection.hidden();
-      if group.values[at..at + stride] != *hidden {
-        group.values[at..at + stride].copy_from_slice(hidden);
-        group.mark(at, at + stride);
+      for slot in sink.slots() {
+        group.stage(slot, hidden);
+        group.stage_box(slot, CellBox::EMPTY);
       }
-      group.stage_box(sink.index as usize, CellBox::EMPTY);
       group.refs = group.refs.saturating_sub(1);
     }
   }
 
-  /// Stage one record slot's fresh values; a no-op when they are unchanged.
+  /// Stage a record's fresh values in its slots.
   fn stage_record(&mut self, sink: &InstanceRecordSink, values: &[f32]) {
     if let Some(group) = self.instances.get_mut(&sink.buffer) {
-      let at = sink.index as usize * group.stride();
-      let slot = &mut group.values[at..at + values.len()];
-      if slot != values {
-        slot.copy_from_slice(values);
-        group.mark(at, at + values.len());
+      for slot in sink.slots() {
+        group.stage(slot, values);
+      }
+    }
+  }
+
+  /// Stage a record's cull box in its slots.
+  fn stage_cell(&mut self, sink: &InstanceRecordSink, cell: CellBox) {
+    if let Some(group) = self.instances.get_mut(&sink.buffer) {
+      for slot in sink.slots() {
+        group.stage_box(slot, cell);
       }
     }
   }

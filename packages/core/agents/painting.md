@@ -21,7 +21,11 @@ shader. Escalate the element the content calls for, never the whole screen.
    (createLinearGradient / createRadialGradient) and which honour
    `blendMode`, plus `parseSvg` to draw a whole SVG document as one
    subtree. Free-form shapes, decoration, diagrams, charts, anything
-   positioned rather than flowed. Examples: parse-svg, detached-positioning,
+   positioned rather than flowed. A title is a `<text>` with a gradient
+   `color` and an `outline` (`{ color, width }`, outside the letters and
+   never through them; `color="transparent"` leaves the outline alone).
+   Its `width` makes a new set of glyphs per value, so animate the colors,
+   not the width. Examples: parse-svg, detached-positioning,
    text-paint-styling.
 3. GPU shaders and textures - `createPaintShader` and a `<shader>` draw a
    fragment shader straight into the frame (moving gradients, noise, glow,

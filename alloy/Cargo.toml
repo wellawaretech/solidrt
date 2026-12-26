@@ -107,6 +107,9 @@ harness = false
 name = "target_damage"
 harness = false
 [[test]]
+name = "text_outline"
+harness = false
+[[test]]
 name = "texture_paint"
 harness = false
 [[test]]

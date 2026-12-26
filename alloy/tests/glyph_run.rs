@@ -11,8 +11,10 @@
 //!
 //! Run: cargo test -p alloy --test glyph_run
 
+mod common;
+
 use alloy::renderer::prelude::*;
-use alloy::renderer::{DisplayListBuilder, ISize, Texture, TileMode};
+use alloy::renderer::{BlendMode, DisplayListBuilder, ISize, Texture, TileMode};
 use alloy::rendertree::text::glyphs::{
   AtlasPacker, CellKind, CellRequest, Fallback, FontSet, GlyphAtlas, Hint, Rasterizer, ShapeStyle, ShapedGlyphs,
 };
@@ -191,7 +193,7 @@ fn draw_runs(ctx: &alloy::Context, atlas: &Texture, runs: &[Run], policy: Covera
     // The contract takes the run shared, as a text keeps it.
     let quads = GlyphRun::new(run.quads.clone());
     let gradient = run.gradient.clone().map(Arc::new);
-    b.draw_glyphs(atlas, &quads, run.color, policy, gradient.as_ref());
+    b.draw_glyphs(atlas, &quads, run.color, policy, gradient.as_ref(), BlendMode::SourceOver);
   }
   let dl = b.build().expect("a builder always builds a list");
   let frame = ctx.render_display_list_to_texture(&dl, FRAME_W, FRAME_H, AA).expect("frame rasterization");
@@ -215,6 +217,7 @@ fn solid(quads: Vec<GlyphQuad>, color: [f32; 4]) -> Run {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app =
@@ -238,6 +241,7 @@ fn main() {
       phase: 0.0,
       darken: 0.0,
       hint: Hint::Off,
+      outline: 0.0,
       glyphs: shaped.glyphs.iter().map(|g| g.id).collect(),
     };
     let cells = Rasterizer::default().rasterize(face.bytes(), face.styles(), &request).expect("a font");

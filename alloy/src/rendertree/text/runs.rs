@@ -91,6 +91,8 @@ pub struct RunStyle {
   pub line_height: f32,
   /// Extra advance after every character, in pixels (CSS letter-spacing).
   pub letter_spacing: f32,
+  /// The color or gradient alone (`PaintState::source`): the blend mode and
+  /// the outline are the paragraph's.
   pub paint: PaintState,
 }
 
@@ -167,7 +169,7 @@ impl RunOverrides {
       font_stretch: self.font_stretch.unwrap_or(text.font_stretch),
       line_height: self.line_height.unwrap_or(text.line_height),
       letter_spacing: self.letter_spacing.unwrap_or(text.letter_spacing),
-      paint: self.paint.clone().unwrap_or_else(|| text.paint.clone()),
+      paint: self.paint.as_ref().unwrap_or(&text.paint).source(),
     }
   }
 }

@@ -77,8 +77,8 @@ pub use contract::Target;
 pub use glyphs::{CoverageMode, CoveragePolicy, GlyphQuad, GlyphRun};
 pub use gradient::{affine, Affine, GradientKind, RampGradient, RAMP_WIDTH};
 pub use renderer::{
-  check_paint_source, ColorFilter, ColorSource, DisplayList, DisplayListBuilder, ImageFilter, MaskFilter, Paint,
-  PaintShader, Path, PathBuilder, PendingPaintShader, Renderer, ShaderInput, Texture,
+  blend::keeps_destination, check_paint_source, ColorFilter, ColorSource, DisplayList, DisplayListBuilder, ImageFilter,
+  MaskFilter, Paint, PaintShader, Path, PathBuilder, PendingPaintShader, Renderer, ShaderInput, Texture,
 };
 pub use vocab::*;
 

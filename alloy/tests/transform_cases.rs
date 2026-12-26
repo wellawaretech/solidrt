@@ -44,8 +44,8 @@ mod common;
 
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
-  Color, ColorSource, DisplayList, DisplayListBuilder, DrawStyle, FillType, ISize, Matrix, Paint, Path, PathBuilder,
-  Point, Rect, RoundingRadii, Size, StrokeCap, Texture, TextureSampling, TileMode,
+  BlendMode, Color, ColorSource, DisplayList, DisplayListBuilder, DrawStyle, FillType, ISize, Matrix, Paint, Path,
+  PathBuilder, Point, Rect, RoundingRadii, Size, StrokeCap, Texture, TextureSampling, TileMode,
 };
 use alloy::{Context, CoveragePolicy, GlyphQuad, GlyphRun, SamplerState, TextureFormat};
 
@@ -272,6 +272,7 @@ fn draw_calls(ctx: &Context, draw: impl FnOnce()) -> u64 {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(
@@ -362,7 +363,8 @@ fn main() {
     let pixels = render(
       &ctx,
       &list(|b| {
-        b.transform(&m).draw_glyphs(&atlas, &quads, [1.0; 4], CoveragePolicy::default(), None);
+        let (policy, blend) = (CoveragePolicy::default(), BlendMode::SourceOver);
+        b.transform(&m).draw_glyphs(&atlas, &quads, [1.0; 4], policy, None, blend);
       }),
     );
     save("glyphs", &pixels);

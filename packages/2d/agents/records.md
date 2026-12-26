@@ -6,9 +6,9 @@ builds on.
 
 ## The records layer
 
-The records layer (`createRecordLayer`) keeps the old model whole: 20
+The records layer (`createRecordLayer`) keeps the old model whole: 21
 JS-owned floats per sprite `[cx, cy, w, h, u0, v0, u1, v1, rot, tint
-rgba, minScreenPx, maxScreenPx, atlas, outline rgb, outlineWidth]`
+rgba, minScreenPx, maxScreenPx, atlas, outlineWidth, outline rgba]`
 (`INSTANCE_FLOATS`; `atlas` is the frame's texture as its index in
 `layer.atlases`; the outline is read by a distance-field atlas only), draw order =
 insertion order (or key order with `orderBy` - see below), remove
@@ -36,8 +36,8 @@ the 3d instance streams run on too; this file only decides what to
 mark and when to flush. The node layer speaks the same two verbs over
 its SPRITE records: `records(spriteLayer)` is the sprite mirror
 (`SPRITE_FLOATS` floats per slot: `[u0, v0, u1, v1, tint rgba,
-renderOrder, minScreenPx, maxScreenPx, atlas, outline rgb,
-outlineWidth, box]`, slot-indexed, poses stay the core's; the box is the
+renderOrder, minScreenPx, maxScreenPx, atlas, outlineWidth, outline
+rgba, box]`, slot-indexed, poses stay the core's; the box is the
 anchor, the frame's trim and the flips composed, zeros for a centered,
 untrimmed sprite, which the sprite verbs own - a raw writer that changes
 a frame's anchor or trim, or flips an off-center or trimmed sprite, goes

@@ -130,6 +130,14 @@ impl RampGradient {
     Some(out)
   }
 
+  /// The mean alpha along the ramp, in 0..1: what fades the solid color
+  /// drawn in place of a gradient that has no ramp row, so a scrim's
+  /// stand-in is no opaque block.
+  pub fn mean_alpha(&self) -> f32 {
+    let sum: u32 = self.ramp.iter().map(|texel| texel[3] as u32).sum();
+    sum as f32 / (self.ramp.len().max(1) as f32 * u8::MAX as f32)
+  }
+
   /// A linear gradient from `start` to `end` in the gradient's own space,
   /// `to_space` mapping the op's space into it: the parameter is
   /// t = ((q - start) . d) / |d|^2 over the gradient-space point q, with

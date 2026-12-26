@@ -595,7 +595,7 @@ test("a custom vertex stage that does not place through spritePlace throws at th
     in vec4 iUv;
     in vec4 iTint;
     in vec2 iScreenPx;
-    in float iAtlas;
+    in vec2 iAtlas;
     in vec4 iOutline;
     ${SPRITE_VARYINGS}
     ${SCREEN_SIZE_GLSL}

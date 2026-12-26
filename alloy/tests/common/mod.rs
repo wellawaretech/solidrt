@@ -6,8 +6,24 @@
 //! `cargo test -p alloy --test <name> -- --save <dir>` writes each picture
 //! as a PNG into `<dir>`.
 
+// Each binary uses its own part of this.
+#![allow(dead_code)]
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+/// End the process with a failure at the first panic, on whatever thread:
+/// what every GL test calls first in its `main`. A check runs in the
+/// closure `App::run` puts on the UI thread, and a headless `App` only
+/// winds down when that thread panics (its host reports the run), so
+/// without this a failed check ends as a passed test.
+pub fn fail_on_panic() {
+  let default_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    default_hook(info);
+    std::process::exit(1);
+  }));
+}
 
 /// The directory after `--save` among the binary's arguments, read once;
 /// None for a plain run.

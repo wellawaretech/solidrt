@@ -790,7 +790,7 @@ fn shared_slots_follow_rotation_zero_on_unbind_and_drop_their_group() {
 use crate::spatial::{InstanceProjection, InstanceRecordSink};
 
 fn record(buffer: u64, index: u32) -> Option<InstanceRecordSink> {
-  Some(InstanceRecordSink { buffer, index, projection: InstanceProjection::Pose2D })
+  Some(InstanceRecordSink { buffer, index, twin: None, projection: InstanceProjection::Pose2D })
 }
 
 #[test]
@@ -819,6 +819,55 @@ fn pose_records_decompose_world_and_preserve_mirroring() {
   assert!((values[3] - 2.0).abs() < 1e-5 && (values[4] + 3.0).abs() < 1e-5, "mirror scale {values:?}");
   assert!(values[5].abs() < 1e-6, "a mirror is no shear {values:?}");
   assert!((values[6] - 2.0).abs() < 1e-5, "a mirror keeps the side {values:?}");
+}
+
+/// A record with a twin slot: both slots take the pose and the box, a rebind
+/// moves them, and a hidden or destroyed node leaves none of them drawn.
+#[test]
+fn a_twin_slot_takes_the_record_of_its_node() {
+  const STRIDE: usize = 7;
+  let twin = |index, twin| InstanceRecordSink { twin: Some(twin), ..record(4, index).expect("a sink") };
+  let mut s = Spatial::new();
+  s.set_instance_boxes(4, true);
+  let node = s.create([10.0, 20.0, 0.0], Q, [2.0, 3.0, 1.0], true);
+  s.set_bounds(node, Some([-0.5, -0.5, 0.0, 0.5, 0.5, 0.0])).expect("bounds");
+  assert!(s.set_instance_record(node, Some(twin(1, 1)), None).is_err(), "one slot twice");
+  s.set_instance_record(node, Some(twin(2, 0)), None).expect("bind");
+  assert_eq!(s.records_extent(4), Some(3 * STRIDE), "the higher slot fits");
+  // What the slots hold after a flush, the hidden record as None.
+  let mut held = [0.0f32; 3 * STRIDE];
+  let mut drawn = |s: &mut Spatial| {
+    let mut boxed = Vec::new();
+    for write in flush(s) {
+      match write {
+        Write::Instances { buffer: 4, first, values } => {
+          held[first as usize..first as usize + values.len()].copy_from_slice(&values)
+        }
+        Write::Boxes { buffer: 4, boxes } => boxed = boxes,
+        _ => panic!("expected instances"),
+      }
+    }
+    // A slot that draws has the node's cull box, another the empty one.
+    let floats = boxed.len() / (held.len() / STRIDE);
+    for (record, cell) in held.chunks(STRIDE).zip(boxed.chunks(floats)) {
+      assert_eq!(cell[0] <= cell[3], record[3] != 0.0, "{cell:?}");
+    }
+    held.chunks(STRIDE).map(|r| (r[3] != 0.0).then(|| (r[0], r[1], r[3], r[4]))).collect::<Vec<_>>()
+  };
+  let pose = Some((10.0, 20.0, 2.0, 3.0));
+  assert_eq!(drawn(&mut s), [pose, None, pose]);
+  // The slots of a rebind may overlap the ones it leaves.
+  s.set_instance_record(node, Some(twin(1, 2)), None).expect("rebind");
+  assert_eq!(drawn(&mut s), [None, pose, pose]);
+  s.set_transform(node, [11.0, 20.0, 0.0], Q, [2.0, 3.0, 1.0]).expect("move");
+  let moved = Some((11.0, 20.0, 2.0, 3.0));
+  assert_eq!(drawn(&mut s), [None, moved, moved]);
+  s.set_visible(node, false).expect("hide");
+  assert_eq!(drawn(&mut s), [None, None, None]);
+  s.set_visible(node, true).expect("show");
+  assert_eq!(drawn(&mut s), [None, moved, moved]);
+  s.destroy(node).expect("destroy");
+  assert_eq!(drawn(&mut s), [None, None, None]);
 }
 
 /// The plane 2x2 a Pose2D record rebuilds: [m0, m1, m4, m5].
@@ -961,7 +1010,7 @@ fn retargeting_records_republishes_whole_to_the_new_buffer() {
 }
 
 fn matrix(buffer: u64, index: u32) -> Option<InstanceRecordSink> {
-  Some(InstanceRecordSink { buffer, index, projection: InstanceProjection::Matrix })
+  Some(InstanceRecordSink { buffer, index, twin: None, projection: InstanceProjection::Matrix })
 }
 
 #[test]
@@ -3286,7 +3335,7 @@ fn a_floored_billboard_reaches_by_its_column_lengths_and_both_readers_agree_unde
   s.set_screen_clamp(leaf, FLOOR, 0.0).expect("floor");
   s.set_instance_record(
     leaf,
-    Some(InstanceRecordSink { buffer: 5, index: 0, projection: InstanceProjection::Pose2D }),
+    Some(InstanceRecordSink { buffer: 5, index: 0, twin: None, projection: InstanceProjection::Pose2D }),
     Some(anchor),
   )
   .expect("bind");

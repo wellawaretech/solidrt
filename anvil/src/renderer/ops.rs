@@ -70,12 +70,16 @@ pub(super) enum Op {
   Save,
   /// A save whose content draws offscreen and composites as one, faded by
   /// `alpha` (straight, 0..1): group opacity; its pixels run through `blur`
-  /// before the composite and through the color `matrix` in it. The
-  /// matching `Restore` closes it (the walk knows what it pops).
+  /// before the composite and through the color `matrix` in it, and the
+  /// composite blends with what is beneath by `blend`. `isolated`, it is a
+  /// layer whatever those are (`save_isolated_layer`). The matching
+  /// `Restore` closes it (the walk knows what it pops).
   SaveLayer {
     alpha: f32,
+    blend: BlendMode,
     matrix: Option<ColorMatrix>,
     blur: Option<Blur>,
+    isolated: bool,
   },
   /// A save whose layer starts from the target's pixels under `bounds`
   /// (local, within the clip in effect), run through `blur`; the content
@@ -190,7 +194,8 @@ pub(super) enum Op {
     matrix: Option<ColorMatrix>,
   },
   /// A glyph run: its quads over `atlas`, whose red channel is coverage,
-  /// under `policy`, colored by `color` or along `gradient`. The run's
+  /// under `policy`, colored by `color` or along `gradient`, blended by
+  /// `blend` (a mode that keeps the destination, see `draw_glyphs`). The run's
   /// bounds are the quads' union in the op's space, so the walk rejects a
   /// whole run that falls outside the clip before it looks at a glyph.
   DrawGlyphs {
@@ -200,6 +205,7 @@ pub(super) enum Op {
     color: [f32; 4],
     policy: CoveragePolicy,
     gradient: Option<Arc<RampGradient>>,
+    blend: BlendMode,
   },
   /// A paint shader's quad over `rect`, its params and inputs shared with
   /// the recorder's caller.

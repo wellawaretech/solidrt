@@ -394,11 +394,12 @@ impl Context {
     for sink in &sinks {
       let size = self.gpu_buffer_len(sink.buffer)?;
       let stride = sink.projection.floats() as usize;
-      let need = (sink.index as usize + 1) * stride * 4;
+      let need = sink.extent() * stride * 4;
       if need > size {
         return Err(format!(
           "instance record slot {} ends at byte {need}, buffer {} has {size}",
-          sink.index, sink.buffer
+          sink.extent() - 1,
+          sink.buffer
         ));
       }
     }

@@ -10,6 +10,8 @@
 //!
 //! Run: cargo test -p alloy --test draw_list
 
+mod common;
+
 use alloy::renderer::ISize;
 use alloy::TextureBinding;
 
@@ -106,6 +108,7 @@ fn vec3(r: f32, g: f32, b: f32) -> alloy::ParamValue {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

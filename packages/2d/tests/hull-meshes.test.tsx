@@ -33,7 +33,7 @@ const FIELD_RANGE = 6
 // 8-bit rounding slack on a read-back channel: the hull and the quad
 // interpolate the same affine uv from different vertices.
 const CHANNEL_SLACK = 2
-// Float offset of the outline in a record (records.ts).
+// Float offset of the outline in a record (records.ts): a width, then rgba.
 const OUTLINE_FIELD = 16
 // The solid material's painted pixels on a hull layer, at most this share
 // of the quad layer's: the blob covers about half its frame.
@@ -113,7 +113,7 @@ type Case = {
   kind: Kind
   material?: () => Material
   /** The sprites, `frame` an index into the sheet's cells. */
-  sprites: (Omit<SpriteOptions, "frame"> & { frame: number; outline?: [number, number, number, number] })[]
+  sprites: (Omit<SpriteOptions, "frame"> & { frame: number; outline?: [width: number, r: number, g: number, b: number, a: number] })[]
   camera?: { x?: number; y?: number; zoom?: number; rotation?: number }
 }
 
@@ -201,8 +201,8 @@ test("a distance-field sprite with an outline: the push covers the outline", asy
     atlas: { sdf: { range: FIELD_RANGE } },
     kind: "record",
     sprites: [
-      { frame: 0, x: 40.4, y: 40.6, w: 64, h: 64, tint: [1, 0.8, 0.2, 1], outline: [0.1, 0.2, 0.9, 4] },
-      { frame: 0, x: 96.3, y: 92.2, w: 40, h: 40, tint: [0.2, 1, 0.4, 1], outline: [1, 0, 0, 2], flipX: true },
+      { frame: 0, x: 40.4, y: 40.6, w: 64, h: 64, tint: [1, 0.8, 0.2, 1], outline: [4, 0.1, 0.2, 0.9, 1] },
+      { frame: 0, x: 96.3, y: 92.2, w: 40, h: 40, tint: [0.2, 1, 0.4, 1], outline: [2, 1, 0, 0, 1], flipX: true },
     ],
   })
   expectSame("sdf outline", hull, quad)

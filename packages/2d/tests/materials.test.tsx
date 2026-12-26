@@ -242,14 +242,14 @@ test("a custom vertex stage under the stock fragment, and a fragment of its own 
       in vec4 iUv;
       in vec4 iTint;
       in vec2 iScreenPx;
-      in float iAtlas;
+      in vec2 iAtlas;
       in vec4 iOutline;
       ${SPRITE_VARYINGS}
       ${SCREEN_SIZE_GLSL}
       void main() {
         float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);
         vec2 size = iScale * clampScale;
-        vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+        vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iAtlas.y * uCamera.z * clampScale, iUv);
         vec2 corner = spritePlace(unit) * size;
         vec2 center = iPos + vec2(${(SIZE / 4).toFixed(1)}, 0.0);
         float rot = iRot;
@@ -297,14 +297,14 @@ const COMPOSED_STAGE = glsl`
   in vec4 iUv;
   in vec4 iTint;
   in vec2 iScreenPx;
-  in float iAtlas;
+  in vec2 iAtlas;
   in vec4 iOutline;
   ${SPRITE_VARYINGS}
   ${SCREEN_SIZE_GLSL}
   void main() {
     float clampScale = screenSizeScale(spriteClampSide(iScale), uCamera.z, iScreenPx);
     vec2 size = iScale * clampScale;
-    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iAtlas.y * uCamera.z * clampScale, iUv);
     vec2 corner = spritePlace(unit) * size;
     vec2 center = iPos;
     float rot = iRot;

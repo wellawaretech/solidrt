@@ -247,6 +247,36 @@ fn hash_matrix<H: Hasher>(m: &Matrix, state: &mut H) {
 }
 
 impl PaintState {
+  // The color or the gradient alone, every other field at its default: what
+  // tells one run of a text from another. The rest of a text's paint (its
+  // blend mode) is the paragraph's.
+  pub fn source(&self) -> PaintState {
+    PaintState { color: self.color, gradient: self.gradient.clone(), ..PaintState::default() }
+  }
+
+  // Whether `other` has the same source, whatever its other fields.
+  pub fn same_source(&self, other: &PaintState) -> bool {
+    self.color == other.color && self.gradient == other.gradient
+  }
+
+  // Whether every pixel the source paints is opaque, and whether none shows.
+  pub fn is_opaque(&self) -> bool {
+    self.alphas().all(|a| a >= 1.0)
+  }
+  pub fn is_transparent(&self) -> bool {
+    self.alphas().all(|a| a <= 0.0)
+  }
+
+  // The source's alphas: the stops', else the color's.
+  fn alphas(&self) -> impl Iterator<Item = f32> + '_ {
+    let stops: &[GradientStop] = match &self.gradient {
+      Some(Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. }) => stops,
+      None => &[],
+    };
+    let solid = stops.is_empty().then_some(self.color.alpha);
+    stops.iter().map(|s| s.color.alpha).chain(solid)
+  }
+
   // For paints with no box-relative gradient (solids and SVG's absolute
   // gradients). A box-relative gradient reaching here has no bounds to resolve
   // against, so it is skipped and the solid fallback color shows.
@@ -263,7 +293,8 @@ impl PaintState {
   }
 
   // The paint-op counters' classification of this paint (see counters.rs):
-  // every draw builds its Paint through the two entries above.
+  // every draw of a PaintState builds its Paint through the two entries
+  // above; a texture and a text's layers and cuts note their own.
   fn note(&self) {
     crate::rendertree::counters::note_paint(self.gradient.is_some(), self.blend_mode != BlendMode::SourceOver);
   }
@@ -346,6 +377,12 @@ impl PaintState {
     if let Some(gradient) = &self.gradient {
       if let Some(source) = gradient.to_color_source(bounds) {
         paint.set_color_source(&source);
+        // The paint's alpha fades a gradient whose stops carry their own:
+        // `color` is their average, the stand-in for a gradient that has
+        // no parameter.
+        if paint.has_gradient() {
+          paint.set_color(Color { alpha: 1.0, ..self.color });
+        }
       }
     }
     paint.set_draw_style(self.draw_style);

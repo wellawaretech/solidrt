@@ -136,7 +136,7 @@ fn every_recording_op_builds_a_list() {
   b.restore();
   b.save_backdrop_layer(&rect(0.0, 0.0, 20.0, 20.0), None, None);
   b.restore();
-  b.draw_glyphs(&atlas, &glyphs, white, CoveragePolicy::default(), None);
+  b.draw_glyphs(&atlas, &glyphs, white, CoveragePolicy::default(), None, BlendMode::SourceOver);
   b.restore();
   let list = b.build().expect("the list builds");
 
@@ -188,6 +188,7 @@ fn every_recording_op_builds_a_list() {
       color: white,
       policy: CoveragePolicy::default(),
       gradient: false,
+      blend: BlendMode::SourceOver,
     },
     Op::Restore,
   ];

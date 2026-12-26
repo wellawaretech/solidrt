@@ -147,8 +147,8 @@ shear a per-axis group scale gives a turned sprite, the side what the
 screen-size clamp measures) written ONLY by the core (each sprite node's
 Pose2D record sink; one coalesced buffer write per flush however many
 nodes moved), slot 1 the SPRITE record `[u0, v0, u1, v1, tint rgba,
-renderOrder, minScreenPx, maxScreenPx, atlas, outline rgb,
-outlineWidth, box]` (`SPRITE_FLOATS`, 20; the box is the anchor, the
+renderOrder, minScreenPx, maxScreenPx, atlas, outlineWidth, outline
+rgba, box]` (`SPRITE_FLOATS`, 21; the box is the anchor, the
 trim and the flips composed, see Anchors and trims), JS-owned through the sprite verbs
 and published through the zero-copy write lease, and after them the
 material's STYLE streams, one per instance buffer it declares (app-owned

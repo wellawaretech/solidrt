@@ -102,7 +102,8 @@ order, so nothing sorts.
   layers bind one record buffer, the node layer a pose and a sprite
   buffer, with the same attribute NAMES on both (iPos, iRot, iScale,
   iUv, iTint, iScreenPx, iAtlas, iOutline), so one vertex stage
-  serves every layer kind. The node layer's pose record also carries
+  serves every layer kind. `iAtlas` is a vec2: the sampler index, and the
+  outline's width in world pixels; `iOutline` is the outline's rgba. The node layer's pose record also carries
   the skew (the shear a per-axis group scale gives a turned sprite) and
   the clamp side, one attribute `iSkewSide`, which the layer's
   prepended pose source reads, never a stage: `spriteAxes(rot, axisX,
@@ -142,12 +143,17 @@ order, so nothing sorts.
   `vec2 spriteCorner(vec2 size, float zoom, float outlinePx, vec4 uv)`,
   the vertex in unit-quad space (-0.5..0.5 over the frame). Call it with
   `spriteQuadSize(size)` of the drawn world size (`iScale *
-  clampScale`), `uCamera.z`, the outline in screen pixels (`iOutline.a *
+  clampScale`), `uCamera.z`, the outline in screen pixels (`iAtlas.y *
   uCamera.z * clampScale`, 0 without one) and `iUv`, then place
   `corner = spritePlace(unit) * size` and map the uv through `unit`
   (SPRITE_VERTEX_BODY reads it): on a quad layer it is the quad's
   corner, on a hull layer (an atlas with `mesh: "hull"`) the frame's
   mesh point pushed out and mirrored, so one stage serves both.
+- A vertex stage on a layer with outlined text runs passes the outline on
+  with its signs: `vOutlineColor = iOutline` and `vOutlinePx = iAtlas.y *
+  uCamera.z * clampScale` (SPRITE_VERTEX_BODY does). An outlined glyph is two
+  records, and the signs tell them apart. A stage that writes zeros draws the
+  letter twice.
 - A stage that maps its corner to the world by hand, instead of
   ending in `SPRITE_VERTEX_BODY`, calls `spriteAxes(rot, axisX,
   axisY)` and places `center + corner.x * axisX + corner.y * axisY`; a

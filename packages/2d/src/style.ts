@@ -89,6 +89,13 @@ export function writeStyle(style: StyleStream, slot: number, values: ArrayLike<n
   style.stream.mark(slot, slot + 1)
 }
 
+/** Copy slot `from`'s record to slot `to` and mark it. */
+export function copyStyle(style: StyleStream, from: number, to: number): void {
+  let stride = style.stream.stride
+  style.stream.bytes.copyWithin(to * stride, from * stride, (from + 1) * stride)
+  style.stream.mark(to, to + 1)
+}
+
 /** Shift slots [from, to) down to `from - 1` (a records layer's destroy)
  * and mark the moved range. */
 export function shiftStyle(style: StyleStream, from: number, to: number): void {

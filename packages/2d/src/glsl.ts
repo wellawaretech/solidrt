@@ -12,7 +12,7 @@
 // contract), so the mapping carries NO flip anywhere - do not add one.
 // The stage reads its attributes BY NAME from whichever instance buffers
 // the layer binds, which is why the two record layouts below share
-// names: the records layer and the tile layer bind the 20-float
+// names: the records layer and the tile layer bind the 21-float
 // RECORD_ATTRIBUTES, the node layer binds the core-written
 // POSE_ATTRIBUTES (slot 0, the Pose2D record [x, y, angle, sx, sy, skew,
 // side])
@@ -35,7 +35,7 @@
 // The layer prepends the set to whatever fragment the material carries,
 // so a fragment never names a sampler or branches on an atlas itself.
 //
-// `outline` is rgb plus a width in WORLD pixels; the vertex stage turns
+// `outline` is a width in WORLD pixels and an rgba; the vertex stage turns
 // the width into screen pixels through the camera zoom and the
 // screen-size clamp, so an outline scales with its glyph. A colour atlas
 // ignores it. The vertex stage applies the screen-size clamp
@@ -75,10 +75,12 @@ export const POSE_ATTRIBUTES: VertexAttribute[] = [
   { name: "iSkewSide", format: "float32x2" },
 ]
 
-/** The JS-written sprite record of the node layer (slot 1, 20 floats):
+/** The JS-written sprite record of the node layer (slot 1, 21 floats):
  * [u0, v0, u1, v1, tintR, tintG, tintB, tintA, renderOrder, minScreenPx,
- * maxScreenPx, atlas, outlineR, outlineG, outlineB, outlineWidth, box
- * left, top, right, bottom]. The box (`iBox`) is the drawn quad's edges
+ * maxScreenPx, atlas, outlineWidth, outlineR, outlineG, outlineB, outlineA,
+ * box left, top, right, bottom]. `iAtlas` takes the atlas index and, beside
+ * it, the outline's width: an attribute of its own would leave a material
+ * one slot less. The box (`iBox`) is the drawn quad's edges
  * in box units about the pose position, the anchor, the frame's trim and
  * the flips composed (spritePlace), stored as offsets from the centered
  * quad [-0.5, -0.5, 0.5, 0.5], so zeros are a centered, untrimmed sprite. */
@@ -87,15 +89,15 @@ export const SPRITE_ATTRIBUTES: VertexAttribute[] = [
   { name: "iTint", format: "float32x4" },
   { name: "iRenderOrder", format: "float32" },
   { name: "iScreenPx", format: "float32x2" },
-  { name: "iAtlas", format: "float32" },
+  { name: "iAtlas", format: "float32x2" },
   { name: "iOutline", format: "float32x4" },
   { name: "iBox", format: "float32x4" },
 ]
 
-/** The records layer's and the tile layer's one record (20 floats):
+/** The records layer's and the tile layer's one record (21 floats):
  * [cx, cy, w, h, u0, v0, u1, v1, rot, tintR, tintG, tintB, tintA,
- * minScreenPx, maxScreenPx, atlas, outlineR, outlineG, outlineB,
- * outlineWidth]. */
+ * minScreenPx, maxScreenPx, atlas, outlineWidth, outlineR, outlineG,
+ * outlineB, outlineA]. */
 export const RECORD_ATTRIBUTES: VertexAttribute[] = [
   { name: "iPos", format: "float32x2" },
   { name: "iScale", format: "float32x2" },
@@ -103,7 +105,7 @@ export const RECORD_ATTRIBUTES: VertexAttribute[] = [
   { name: "iRot", format: "float32" },
   { name: "iTint", format: "float32x4" },
   { name: "iScreenPx", format: "float32x2" },
-  { name: "iAtlas", format: "float32" },
+  { name: "iAtlas", format: "float32x2" },
   { name: "iOutline", format: "float32x4" },
 ]
 
@@ -337,7 +339,7 @@ export function spriteCornerSource(atlases: readonly AtlasShading[], hull: boole
     // The screen part is divided by the skew grip as well: a shear
     // shortens a local distance by up to that factor on the way to the
     // world, and the push must still clear the edge there.
-    float push = (${edgePx.toFixed(1)} + outlinePx) / (zoom * spriteSkewGrip()) + 0.5 * length(extent) / ${MESH_LATTICE.toFixed(1)};
+    float push = (${edgePx.toFixed(1)} + abs(outlinePx)) / (zoom * spriteSkewGrip()) + 0.5 * length(extent) / ${MESH_LATTICE.toFixed(1)};
     vec2 e1 = normalize(p - a);
     vec2 e2 = normalize(b - p);
     vec2 n1 = vec2(e1.y, -e1.x);
@@ -361,15 +363,17 @@ export const VERTEX_UNIFORMS: readonly string[] = ["uCamera", "uCameraRot", "uVi
  * needs: what a custom vertex stage declares beside its own `in`s.
  * vUv is the sample uv, vFrame the frame's UV rect (flat), vTint the
  * sprite's tint, vAtlas the sampler index (flat), vOutlineColor and
- * vOutlinePx the outline a distance-field atlas draws (flat; write
- * zeros when the stage has no outline).
+ * vOutlinePx the outline a distance-field atlas draws (flat; their signs
+ * tell the records of an outlined glyph apart, so pass them on as they
+ * come. A stage that writes zeros draws no outline, and an outlined glyph's
+ * letter twice).
  */
 export const SPRITE_VARYINGS = glsl`
   out vec2 vUv;
   flat out vec4 vFrame;
   out vec4 vTint;
   flat out int vAtlas;
-  flat out vec3 vOutlineColor;
+  flat out vec4 vOutlineColor;
   flat out float vOutlinePx;
   uniform vec2 uViewport;
   uniform vec4 uCamera;
@@ -408,11 +412,11 @@ export const SPRITE_VERTEX_BODY = glsl`
     vUv = mix(iUv.xy, iUv.zw, unit + 0.5);
     vFrame = iUv;
     vTint = iTint;
-    vAtlas = int(iAtlas);
-    vOutlineColor = iOutline.rgb;
+    vAtlas = int(iAtlas.x);
+    vOutlineColor = iOutline;
     // World pixels to screen pixels: the camera zoom, and the clamp the
     // quad itself scaled by.
-    vOutlinePx = iOutline.a * uCamera.z * clampScale;
+    vOutlinePx = iAtlas.y * uCamera.z * clampScale;
 `
 
 /** The GLSL type a vertex format feeds (its kind and component count):
@@ -467,7 +471,7 @@ export function unlitVertex(forwards: readonly VertexAttribute[] = []): string {
   in vec4 iUv;
   in vec4 iTint;
   in vec2 iScreenPx;
-  in float iAtlas;
+  in vec2 iAtlas;
   in vec4 iOutline;
   ${ins}${outs}${SPRITE_VARYINGS}
   ${SCREEN_SIZE_GLSL}
@@ -478,7 +482,7 @@ export function unlitVertex(forwards: readonly VertexAttribute[] = []): string {
       gl_Position = SPRITE_NOWHERE;
       return;
     }
-    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iOutline.a * uCamera.z * clampScale, iUv);
+    vec2 unit = spriteCorner(spriteQuadSize(size), uCamera.z, iAtlas.y * uCamera.z * clampScale, iUv);
     vec2 corner = spritePlace(unit) * size;
     vec2 center = iPos;
     float rot = iRot;
@@ -612,7 +616,7 @@ export function skinnedVertex(forwards: readonly VertexAttribute[] = []): string
     vFrame = aFrame * page.yzyz;
     vTint = tint;
     vAtlas = int(page.x);
-    vOutlineColor = vec3(0.0);
+    vOutlineColor = vec4(0.0);
     vOutlinePx = 0.0;
     ${writes}
   }
@@ -647,7 +651,7 @@ export function atlasBindings(atlases: readonly TextureId[]): TextureBindings {
  *   atlas; }`: the contract. `color` is the stock result for the
  *   fragment, premultiplied, before the layer tint: the atlas texel
  *   times the instance tint for a colour atlas, the decoded field (the
- *   tint as the fill, the outline under it) for a distance-field one;
+ *   tint as the fill, the outline around it) for a distance-field one;
  *   `uv` the sample uv, `frame` the frame's UV rect, `tint` the
  *   instance tint, `atlas` the sampler index;
  * - `Sprite spriteOf()`: fills the struct for this fragment. Takes the
@@ -682,7 +686,18 @@ export function atlasBindings(atlases: readonly TextureId[]): TextureBindings {
  * (floored at 1, so a glyph far below its texel size fades instead of
  * vanishing), the median of rgb is the edge, and when the instance
  * carries an outline the true field in alpha, pushed out by the
- * outline's screen pixels, paints the outline colour under the fill.
+ * outline's screen pixels, is the outer edge of the outline. Fill and
+ * outline each cover their own share of a pixel, at their own alpha: the
+ * outline never shows through the fill, and a transparent tint leaves the
+ * outline alone. A text run draws a glyph from two records, so that the
+ * outlines of all its glyphs lie under all its letters: a negative width is
+ * the outline alone, a negative outline alpha the letter alone. The two add
+ * up to what one record draws, with no seam: the letter lets `1 - alpha` of
+ * what lies under it through, so the outline record divides its share by that
+ * (`covers`: a material that blends source-over; under "add" the two add up
+ * as they are, and a run throws under any other blend). It knows the tint and
+ * the layer tint. Where a surface fades the letter further, a pixel on the
+ * letter's edge gets up to a quarter more outline.
  *
  * On a HULL layer (`hull`) spriteOf also discards a fragment outside the
  * frame rect: the vertex stage's push may leave the frame quad
@@ -690,7 +705,7 @@ export function atlasBindings(atlases: readonly TextureId[]): TextureBindings {
  * corner the unclamped polygon covered. The discard follows the
  * derivatives, so they stay in uniform control flow.
  */
-export function spriteSource(atlases: readonly AtlasShading[], hull = false): string {
+export function spriteSource(atlases: readonly AtlasShading[], hull = false, covers = true): string {
   if (!Array.isArray(atlases) || atlases.length === 0) throw new Error(`spriteSource: atlases must be a non-empty list, got ${JSON.stringify(atlases)}`)
   let samplers = ""
   atlases.forEach((_, i) => (samplers += `uniform sampler2D ${atlasUniform(i)};\n  `))
@@ -715,7 +730,7 @@ export function spriteSource(atlases: readonly AtlasShading[], hull = false): st
   flat in vec4 vFrame;
   in vec4 vTint;
   flat in int vAtlas;
-  flat in vec3 vOutlineColor;
+  flat in vec4 vOutlineColor;
   flat in float vOutlinePx;
   ${samplers}uniform vec4 uTint;
 
@@ -752,19 +767,26 @@ export function spriteSource(atlases: readonly AtlasShading[], hull = false): st
     return max(0.5 * dot(unitRange, screenTexSize), 1.0);
   }
 
+  // Below this the letter hides what is under it: the quotient would be 0/0.
+  const float OUTLINE_LET_THROUGH_MIN = 0.001;
+
   vec4 spriteField(sampler2D atlas, float range, vec2 uv) {
     vec4 t = spriteTap(atlas, uv);
     float px = spriteScreenPxRange(atlas, range);
     float fill = clamp((spriteMedian3(t.rgb) - 0.5) * px + 0.5, 0.0, 1.0);
-    vec3 rgb = vTint.rgb;
-    float coverage = fill;
-    if (vOutlinePx > 0.0) {
-      float outline = clamp((t.a - 0.5) * px + vOutlinePx + 0.5, 0.0, 1.0);
-      coverage = max(fill, outline);
-      rgb = mix(vOutlineColor, vTint.rgb, fill);
+    vec4 color = vec4(vTint.rgb, 1.0) * (vTint.a * fill);
+    if (vOutlinePx != 0.0) {
+      // The field ends half a range out, and the outer edge needs half a
+      // pixel of it: a wider reach would fill the cell to its corners.
+      float reach = min(abs(vOutlinePx), 0.5 * px - 0.5);
+      float outer = clamp((t.a - 0.5) * px + reach + 0.5, 0.0, 1.0);
+      vec4 outline = vec4(vOutlineColor.rgb, 1.0) * (abs(vOutlineColor.a) * (max(fill, outer) - fill));
+      // The outline record and the letter record of a text run's glyph.
+      if (vOutlinePx < 0.0) return outline${covers ? " / max(1.0 - vTint.a * uTint.a * fill, OUTLINE_LET_THROUGH_MIN)" : ""};
+      if (vOutlineColor.a < 0.0) return color;
+      color += outline;
     }
-    float a = coverage * vTint.a;
-    return vec4(rgb * a, a);
+    return color;
   }
 
   vec4 spriteSample(vec2 uv) {

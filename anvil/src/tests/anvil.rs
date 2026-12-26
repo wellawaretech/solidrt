@@ -944,7 +944,14 @@ fn a_glyph_run_walks_into_glyph_instances() {
   let color = [1.0, 0.5, 0.0, 0.5];
   let policy = CoveragePolicy::default();
   let mut b = DisplayListBuilder::new(None);
-  b.translate(10.0, 20.0).draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(2.0, 3.0, 16.0)]), color, policy, None);
+  b.translate(10.0, 20.0).draw_glyphs(
+    &atlas,
+    &GlyphRun::new(vec![glyph(2.0, 3.0, 16.0)]),
+    color,
+    policy,
+    None,
+    BlendMode::SourceOver,
+  );
   let out = walked_all(b);
   assert_eq!(out.instances.len(), 1);
   let i = &out.instances[0];
@@ -984,6 +991,7 @@ fn glyph_runs_are_rejected_whole_and_per_quad() {
     WHITE,
     policy,
     None,
+    BlendMode::SourceOver,
   );
   let out = walked_all(b);
   assert!(out.instances.is_empty());
@@ -998,6 +1006,7 @@ fn glyph_runs_are_rejected_whole_and_per_quad() {
     WHITE,
     policy,
     None,
+    BlendMode::SourceOver,
   );
   let out = walked(b);
   assert_eq!(out.len(), 1);
@@ -1007,9 +1016,9 @@ fn glyph_runs_are_rejected_whole_and_per_quad() {
   let mut b = DisplayListBuilder::new(None);
   let clear = [1.0, 1.0, 1.0, 0.0];
   let empty = GlyphRun::new(Vec::new());
-  b.draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(0.0, 0.0, 0.0)]), clear, policy, None)
-    .draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(5.0, 0.0, 4.0)]), WHITE, policy, None)
-    .draw_glyphs(&atlas, &empty, WHITE, policy, None);
+  b.draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(0.0, 0.0, 0.0)]), clear, policy, None, BlendMode::SourceOver)
+    .draw_glyphs(&atlas, &GlyphRun::new(vec![glyph(5.0, 0.0, 4.0)]), WHITE, policy, None, BlendMode::SourceOver)
+    .draw_glyphs(&atlas, &empty, WHITE, policy, None, BlendMode::SourceOver);
   let out = walked(b);
   assert_eq!(out.len(), 1);
   assert_eq!(out[0].rect[0], 5.0);
@@ -1026,7 +1035,9 @@ fn glyph_runs_and_shapes_take_separate_batches() {
   // first fill batch in front of the run (the join rule of `Walked::push`).
   let over = rect(0.0, 8.0, 10.0, 10.0);
   let mut b = DisplayListBuilder::new(None);
-  b.draw_rect(&quad, &opaque()).draw_glyphs(&atlas, &word(0.0), WHITE, policy, None).draw_rect(&over, &opaque());
+  b.draw_rect(&quad, &opaque())
+    .draw_glyphs(&atlas, &word(0.0), WHITE, policy, None, BlendMode::SourceOver)
+    .draw_rect(&over, &opaque());
   let out = walked_all(b);
   assert_eq!(out.batches, vec![fills(0, 1), glyphs(1, 2, &atlas, policy), fills(3, 1)]);
   let (glyph_quads, shape_quads) = (2, 2);
@@ -1034,14 +1045,28 @@ fn glyph_runs_and_shapes_take_separate_batches() {
 
   // Two runs with the same policy and nothing between them: one batch.
   let mut b = DisplayListBuilder::new(None);
-  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None).draw_glyphs(&atlas, &word(20.0), WHITE, policy, None);
+  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None, BlendMode::SourceOver).draw_glyphs(
+    &atlas,
+    &word(20.0),
+    WHITE,
+    policy,
+    None,
+    BlendMode::SourceOver,
+  );
   let out = walked_all(b);
   assert_eq!(out.batches, vec![glyphs(0, 4, &atlas, policy)]);
 
   // A policy change splits the run.
   let naive = CoveragePolicy { mode: CoverageMode::Naive, ..policy };
   let mut b = DisplayListBuilder::new(None);
-  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None).draw_glyphs(&atlas, &word(20.0), WHITE, naive, None);
+  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None, BlendMode::SourceOver).draw_glyphs(
+    &atlas,
+    &word(20.0),
+    WHITE,
+    naive,
+    None,
+    BlendMode::SourceOver,
+  );
   let out = walked_all(b);
   assert_eq!(out.batches, vec![glyphs(0, 2, &atlas, policy), glyphs(2, 2, &atlas, naive)]);
 }
@@ -1053,11 +1078,11 @@ fn glyph_runs_join_whatever_their_gradient() {
   let quad = rect(0.0, 0.0, 10.0, 10.0);
   let g = Arc::new(gradient());
   let mut b = DisplayListBuilder::new(None);
-  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None)
-    .draw_glyphs(&atlas, &word(20.0), WHITE, policy, Some(&g))
-    .draw_glyphs(&atlas, &word(40.0), WHITE, policy, None)
+  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None, BlendMode::SourceOver)
+    .draw_glyphs(&atlas, &word(20.0), WHITE, policy, Some(&g), BlendMode::SourceOver)
+    .draw_glyphs(&atlas, &word(40.0), WHITE, policy, None, BlendMode::SourceOver)
     .draw_rect(&quad, &opaque())
-    .draw_glyphs(&atlas, &word(60.0), WHITE, policy, None);
+    .draw_glyphs(&atlas, &word(60.0), WHITE, policy, None, BlendMode::SourceOver);
   let out = walked_all(b);
   assert_eq!(out.instances.len(), 9);
   // The glyph program reads the gradient per instance: the solid and the
@@ -1086,9 +1111,9 @@ fn an_image_between_glyph_runs_splits_them() {
   let quad = rect(0.0, 0.0, 10.0, 10.0);
   let linear = TextureSampling::Linear;
   let mut b = DisplayListBuilder::new(None);
-  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None)
+  b.draw_glyphs(&atlas, &word(0.0), WHITE, policy, None, BlendMode::SourceOver)
     .draw_texture_rect(&image, &quad, &quad, linear, None)
-    .draw_glyphs(&atlas, &word(20.0), WHITE, policy, None);
+    .draw_glyphs(&atlas, &word(20.0), WHITE, policy, None, BlendMode::SourceOver);
   let out = walked_all(b);
   assert_eq!(
     out.batches,

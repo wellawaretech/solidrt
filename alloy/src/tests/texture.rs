@@ -89,24 +89,22 @@ fn degenerate_sizes_pass_through() {
   });
 }
 
-// The texture element is the one raster kind in the tree, and it reaches its
-// paint through the same accessor the vector kinds do. Without this arm the
-// property adapter never offers a paint prop to a texture and `blendMode`
-// comes back as an unknown property.
+// A texture has no paint, only the two parts of one its draw takes: its
+// opacity is the alpha, whatever the source, and it blends.
 #[test]
-fn texture_exposes_its_paint() {
+fn a_texture_draws_at_its_opacity_by_its_mode() {
   use crate::renderer::BlendMode;
   use crate::rendertree::{Damage, ElementKind, Texture};
 
-  let mut kind = ElementKind::Texture(Texture::default());
-  let paint = kind.paint_mut().expect("texture kind exposes a paint");
-  assert_eq!(paint.blend_mode, BlendMode::SourceOver);
-  assert_eq!(paint.set_blend_mode(Some(BlendMode::Plus)), Damage::Paint);
-
-  match &kind {
-    ElementKind::Texture(tex) => assert_eq!(tex.paint.blend_mode, BlendMode::Plus),
-    _ => panic!("kind changed"),
-  }
+  let mut texture = Texture::default();
+  let of = |t: &Texture| (t.opacity, t.blend_mode);
+  assert_eq!(of(&texture), (None, None));
+  assert_eq!(texture.set_opacity(Some(0.5)), Damage::Paint);
+  assert_eq!(texture.set_blend_mode(Some(BlendMode::Plus)), Damage::Paint);
+  assert_eq!(of(&texture), (Some(0.5), Some(BlendMode::Plus)));
+  texture.set_opacity(Some(7.0));
+  assert_eq!(texture.opacity, Some(1.0), "an opacity is held to 0..1");
+  assert!(ElementKind::Texture(texture).paint().is_none());
 }
 
 // SamplerState::parse is the validation gate for the app-facing filter/wrap
