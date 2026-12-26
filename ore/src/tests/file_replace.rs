@@ -77,8 +77,7 @@ fn read_only_link(target: &Path, link: &Path) -> Option<()> {
   use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
   };
-  if let Err(e) = std::os::windows::fs::symlink_file(target, link) {
-    eprintln!("no symlink in this run ({e}): the read-only link case is not checked");
+  if !super::symlink(target, link) {
     return None;
   }
   let file = std::fs::OpenOptions::new()

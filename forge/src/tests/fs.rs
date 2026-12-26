@@ -1,4 +1,4 @@
-use super::TempDir;
+use super::{symlink, TempDir};
 use crate::fs::FileWindow;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::Duration;
@@ -664,20 +664,17 @@ async fn an_atomic_write_leaves_a_file_at_its_temporary_name() {
   }
 }
 
-/// Make a symlink at `link` to `target`; false where this run may not (a
-/// privilege Windows asks for), and the case is not checked.
-fn symlink(target: &std::path::Path, link: &std::path::Path) -> bool {
-  #[cfg(unix)]
-  let made = std::os::unix::fs::symlink(target, link);
-  #[cfg(windows)]
-  let made = std::os::windows::fs::symlink_file(target, link);
-  match made {
-    Ok(()) => true,
-    Err(e) if cfg!(windows) => {
-      eprintln!("no symlink in this run ({e}): the case is not checked");
-      false
-    }
-    Err(e) => panic!("symlink: {e}"),
+// Windows answers for a folder with a refused access, not with a taken name.
+#[tokio::test]
+async fn an_atomic_write_passes_a_folder_at_its_temporary_name() {
+  for options in [ATOMIC, PRIVATE_ATOMIC] {
+    let dir = blob_dir("taken-folder");
+    let target = dir.join("t.txt");
+    let planted = next_temporaries(&target, crate::fs::MAX_TEMPORARY_NAMES / 2);
+    planted.iter().for_each(|name| std::fs::create_dir(name).expect("plant"));
+    write(&target.to_string_lossy(), b"new", options).await.expect("write");
+    assert_eq!(text(&target), "new");
+    assert!(planted.iter().all(|name| name.is_dir()));
   }
 }
 
@@ -849,19 +846,16 @@ async fn a_content_document_cannot_be_private() {
 
 // A symlink to a missing file: the write makes the file it names, as one
 // that is not private does.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_private_write_through_a_dangling_symlink_creates_its_target() {
   let dir = blob_dir("private-dangling");
   let blob = Blob::from_bytes(&b"secret"[..]);
-  let link = |name: &str| {
-    let (link, target) = (dir.join(format!("{name}.link")), dir.join(name));
-    std::os::unix::fs::symlink(name, &link).expect("link");
-    (link, target)
-  };
-  let (bytes_link, bytes_target) = link("bytes");
+  let paths = |name: &str| (dir.join(format!("{name}.link")), dir.join(name));
+  let ((bytes_link, bytes_target), (blob_link, blob_target)) = (paths("bytes"), paths("blob"));
+  if !symlink("bytes".as_ref(), &bytes_link) || !symlink("blob".as_ref(), &blob_link) {
+    return;
+  }
   write(&bytes_link.to_string_lossy(), b"secret", PRIVATE_IN_PLACE).await.expect("bytes");
-  let (blob_link, blob_target) = link("blob");
   write_blob(&blob_link.to_string_lossy(), &blob, PRIVATE_IN_PLACE).await.expect("a blob");
   for (link, target) in [(bytes_link, bytes_target), (blob_link, blob_target)] {
     assert!(std::fs::symlink_metadata(&link).expect("meta").is_symlink());
@@ -926,4 +920,23 @@ async fn a_dropped_private_write_removes_a_file_it_made() {
   }
   drop(write);
   gone(|| !path.exists()).await;
+}
+
+// The file this write made is gone: another writer renamed its own over it.
+#[tokio::test]
+async fn a_dropped_private_write_leaves_a_file_that_took_the_place_of_its_own() {
+  let dir = blob_dir("private-replaced");
+  let path = dir.join("key");
+  let name = path.to_string_lossy().into_owned();
+  let mut first = Box::pin(crate::fs::pour_private(&name, HalfSource::stream(false), |e| e));
+  while !std::fs::read(&path).is_ok_and(|bytes| bytes == b"half") {
+    tokio::select! {
+      biased;
+      _ = first.as_mut() => panic!("the source never ends"),
+      _ = tokio::task::yield_now() => {}
+    }
+  }
+  write(&name, b"theirs", PRIVATE_ATOMIC).await.expect("the other writer");
+  drop(first);
+  assert_eq!(text(&path), "theirs");
 }

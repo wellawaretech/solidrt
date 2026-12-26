@@ -22,8 +22,8 @@
 //! listener (`signal`), haptic feedback (`haptics`), wakes (`wake`: the app woken at
 //! a time, its schedule file and the OS's or a timer's arm), notifications
 //! (`notify`: what the OS shows the person, now or at a time), the clipboard, Android's content
-//! providers (`content`), a file's identity (`file_id`), replacing a file by
-//! a rename (`file_replace`), a file only its owner reads (`file_private`),
+//! providers (`content`), a file's identity (`file_id`), making a file that was
+//! not there (`file_new`), replacing a file by a rename (`file_replace`), a file only its owner reads (`file_private`),
 //! the audio devices
 //! (`audio`: the playback device, the converter, the recording device),
 //! the camera (`camera`), the user folders, the power state, thread
@@ -71,6 +71,7 @@ pub mod display;
 pub mod display_vsync;
 pub mod event;
 pub mod file_id;
+pub mod file_new;
 pub mod file_private;
 pub mod file_replace;
 pub mod folders;

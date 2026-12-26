@@ -62,6 +62,7 @@ The `sol` CLI, the dev server, MCP, debug commands, examples and probes.
 - ore child on Windows (`resume` in ore/src/child.rs): call `ResumeThread` until the count it answers is 1 or less (bounded by the system's 127), so a child a third party suspended again is not left suspended in its job; compile and run it on the Windows PC (written once on 2026-12-23, taken out unbuilt).
 alloy, forge, flux, lattice.
 
+- forge/src/cache.rs, lattice/src/go/config.rs, lattice/src/go/store.rs and ore/src/link/registration.rs each make their own temporary at a predictable name without create-new, in folders only the user writes: write through the one atomic write (`forge::fs::write` with `atomic`; for ore, `ore::file_new` and `ore::file_replace`).
 - The pref org "SolidRT" is a literal in lattice/src/storage.rs and lattice/src/gl_libs.rs: one constant (lib.rs uses the same word as a window title, a different meaning).
 - GPU context-loss recovery on macOS: the forced loss (`/gpu?lose=1`, ANGLE-Metal) with `probes/context-loss-probe.tsx` on the Mac builder, the window-recreation path there (okf/done/gpu-context-loss.md; Windows passed 2026-10-15).
 - GPU context-loss recovery on the Android emulator: NOT possible as written (checked 2026-10-19): the emulator's GL is its own GLES translator, not ANGLE, with no `GL_CHROMIUM_lose_context` and no reset notification; the Android recreate path was verified on the SM-T500 instead (okf/backlog/splat-adreno-gpu-fault.md). A real Mali device with a forced loss is the open Android check.

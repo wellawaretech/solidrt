@@ -1,7 +1,8 @@
 use std::io::Write;
 use std::path::Path;
 
-use super::TempDir;
+use super::{symlink, TempDir};
+use crate::file_new;
 use crate::file_private::{self, Opened, Owner};
 
 /// Whether only the owner reads the file at `path`: the permission bits (the
@@ -122,12 +123,27 @@ fn a_new_file_is_owner_only() {
   let dir = TempDir::new("file-private-new");
   let path = dir.join("key");
   let Opened { mut file, made } = file_private::open(&path).expect("open");
-  assert!(made);
+  assert!(made.is_some());
   assert!(owner_only(&path));
   file.write_all(b"secret").expect("write");
   drop(file);
   assert!(owner_only(&path));
   assert_eq!(std::fs::read(&path).expect("read"), b"secret");
+}
+
+/// From the moment it exists: what `create_new` would still set is not set
+/// yet here.
+#[test]
+fn a_new_file_is_owner_only_before_anything_is_set_on_it() {
+  let dir = TempDir::new("file-private-moment");
+  let path = dir.join("key");
+  let mut looked = false;
+  let look = |_: &std::fs::File| {
+    looked = owner_only(&path);
+    Ok(())
+  };
+  let _new = file_private::create_kept(&path, look).expect("create");
+  assert!(looked);
 }
 
 /// A file that others could read is narrowed and cut, before the content
@@ -138,7 +154,7 @@ fn an_existing_wider_file_is_narrowed() {
   let path = dir.join("key");
   write_open_to_all(&path, b"old");
   let Opened { mut file, made } = file_private::open(&path).expect("open");
-  assert!(!made);
+  assert!(made.is_none());
   assert!(owner_only(&path));
   assert_eq!(std::fs::read(&path).expect("read"), b"");
   file.write_all(b"secret").expect("write");
@@ -229,32 +245,87 @@ fn a_failed_write_removes_only_a_file_it_made() {
   assert!(path.exists());
 }
 
+/// Another writer's file, renamed over the one this write made, is not this
+/// write's to remove.
+#[test]
+fn a_failure_leaves_a_file_that_took_the_place_of_its_own() {
+  let dir = TempDir::new("file-private-replaced");
+  let (path, other) = (dir.join("key"), dir.join("other"));
+  let replace = || {
+    std::fs::write(&other, b"theirs").expect("write");
+    crate::file_replace::replace(&other, &path).expect("replace");
+    Err(std::io::Error::other("failed"))
+  };
+  file_private::fill(&path, |_| replace()).expect_err("failed");
+  assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
+  std::fs::remove_file(&path).expect("remove");
+  file_private::create_kept(&path, |_| replace()).expect_err("failed");
+  assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
+}
+
+/// The file was there for the create-new and gone for the open after it.
+#[test]
+fn a_file_that_goes_away_between_the_two_opens_is_made() {
+  let dir = TempDir::new("file-private-gone");
+  let path = dir.join("key");
+  std::fs::write(&path, b"old").expect("write");
+  let opened = file_private::open_around(&path, || std::fs::remove_file(&path).expect("remove")).expect("open");
+  assert!(opened.made.is_some());
+  assert!(owner_only(&path));
+}
+
+#[test]
+fn a_symlink_to_a_missing_file_ends_the_rounds() {
+  let dir = TempDir::new("file-private-rounds");
+  let path = dir.join("key");
+  if !symlink(&dir.join("missing"), &path) {
+    return;
+  }
+  let mut rounds = 0;
+  let error = file_private::open_around(&path, || rounds += 1).expect_err("missing");
+  assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+  assert_eq!(rounds, file_private::MAX_OPEN_ROUNDS);
+}
+
+/// Both ways to make a file say `AlreadyExists` for what is at `path`.
+fn both_find_it_taken(path: &Path) {
+  let errors = [file_private::create_new(path), file_new::create(path)].map(|made| made.expect_err("taken"));
+  for error in errors {
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{error}");
+  }
+}
+
+#[test]
+fn a_folder_takes_the_name() {
+  let dir = TempDir::new("file-private-taken-folder");
+  let path = dir.join("key");
+  std::fs::create_dir(&path).expect("create the folder");
+  both_find_it_taken(&path);
+  assert!(path.is_dir());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_takes_the_name() {
+  let dir = TempDir::new("file-private-taken-junction");
+  let (path, elsewhere) = (dir.join("key"), dir.join("elsewhere"));
+  std::fs::create_dir(&elsewhere).expect("create the folder");
+  let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).args([&path, &elsewhere]).output();
+  assert!(made.expect("mklink").status.success());
+  both_find_it_taken(&path);
+  // One that leads nowhere is there all the same.
+  std::fs::remove_dir(&elsewhere).expect("remove the folder");
+  both_find_it_taken(&path);
+}
+
 /// A new file never follows a symlink somebody left at its name.
 #[test]
 fn create_new_refuses_a_name_that_is_taken() {
   let dir = TempDir::new("file-private-taken");
   let path = dir.join("key");
   std::fs::write(&path, b"old").expect("write");
-  let error = file_private::create_new(&path).expect_err("taken");
-  assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+  both_find_it_taken(&path);
   assert_eq!(std::fs::read(&path).expect("read"), b"old");
-}
-
-/// Make a symlink at `link` to `target`; false where this run may not (a
-/// privilege Windows asks for), and the case is not checked.
-fn symlink(target: &Path, link: &Path) -> bool {
-  #[cfg(unix)]
-  let made = std::os::unix::fs::symlink(target, link);
-  #[cfg(windows)]
-  let made = std::os::windows::fs::symlink_file(target, link);
-  match made {
-    Ok(()) => true,
-    Err(e) if cfg!(windows) => {
-      eprintln!("no symlink in this run ({e}): the case is not checked");
-      false
-    }
-    Err(e) => panic!("symlink: {e}"),
-  }
 }
 
 #[test]
@@ -264,8 +335,7 @@ fn create_new_does_not_follow_a_symlink() {
   if !symlink(&elsewhere, &path) {
     return;
   }
-  let error = file_private::create_new(&path).expect_err("taken");
-  assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+  both_find_it_taken(&path);
   assert!(!elsewhere.exists());
 }
 
@@ -297,7 +367,7 @@ mod access_lists {
   fn a_new_file_takes_none_from_its_folder() {
     let dir = shared_folder("file-private-acl-new");
     let path = dir.join("key");
-    file_private::create_kept(&path, |_| Ok(())).expect("create");
+    let _new = file_private::create_kept(&path, |_| Ok(())).expect("create");
     assert_eq!(entries(&path), 0);
     assert!(owner_only(&path));
   }

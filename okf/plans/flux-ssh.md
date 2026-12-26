@@ -755,7 +755,7 @@ of the handler refuses explicitly.
 
 ### 7. `private: true`
 
-- `ore::file_private::open(path) -> io::Result<Opened { file, made }>` gives
+- `ore::file_private::open(path) -> io::Result<Opened { made, file }>` gives
   an empty file that only the owner reads, and says whether it made it. It
   makes the file with `create_new` first, and opens the existing one only
   when that answers `AlreadyExists`. `write` calls it.
@@ -764,7 +764,10 @@ of the handler refuses explicitly.
   effective user id; Windows: `TokenUser` or `TokenOwner`, so an elevated
   process can write its own file again). Else the open fails and the file
   keeps its content: another owner can open the file up again.
-- A failure after the file was made removes it, so no empty key stays.
+- A failure after the file was made removes it, so no empty key stays. The
+  guard for that is `ore::file_new::NewFile`: it removes the file only while
+  the path still names the one that was made (`ore::file_id`), so another
+  writer's file, renamed over it meanwhile, stays.
 - Windows, all through `windows-sys` 0.101.0 with the added feature
   `Win32_Security_Authorization`:
 
@@ -791,8 +794,11 @@ of the handler refuses explicitly.
   `commit` of a private one does not copy the target's permissions. A
   `content://` path rejects.
 - flux reads `private` with `bool_opt` (`flux/src/forge_plugins/file.rs`).
-- `lattice/src/go/tunnel.rs`: the tunnel's key is a private file. When the
-  write is refused, the key is not written at all: it holds for that run.
+- The two tunnel keys, `lattice/src/go/tunnel.rs` (the dev client) and
+  `packages/cli/src/server/tunnel.ts` (the dev server), are private files,
+  written with `atomic`. The first load of a run writes the key back, which
+  makes the file of an earlier build private. When the write is refused, a new
+  key is not written at all: it holds for that run.
 
 ### 8. Features and manifests
 
@@ -956,7 +962,7 @@ overturn, with the surface review. The item did not say these.
 | `kill()` after a timeout of `spawn()` | As `flux:subprocess` |
 | A key with an extreme cost is `format` | Input from outside |
 | Every packed iOS app with `internet` has a text for the local network prompt | iOS shows it only when the app connects there |
-| `private` rejects for a file of another user and on a file system that keeps no permissions (FAT, some mounts and shares). The dev player then keeps its tunnel key for that run only, has a new identity on the next run, and logs one warning | Such a file is not private, whatever the write sets. A plain file in its place would hide that |
+| `private` rejects for a file of another user and on a file system that keeps no permissions (FAT, some mounts and shares). The dev player and the dev server then keep a new tunnel key for that run only, have a new identity (a new ticket) on the next run, and log one warning | Such a file is not private, whatever the write sets. A plain file in its place would hide that |
 | The server sees `SSH-2.0-SolidRT` | russh would show its name and version |
 
 ### Risks

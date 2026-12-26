@@ -68,37 +68,59 @@ impl Drop for TempDir {
   }
 }
 
-#[test]
-fn an_identity_is_kept_for_the_next_run() {
+#[tokio::test]
+async fn an_identity_is_kept_for_the_next_run() {
   let dir = TempDir::new("kept");
   let file = dir.0.join("p2p.key");
   let first = Identity::new(Some(file.clone()));
-  assert_eq!(first.load(), None);
-  first.keep(KEY_HEX);
-  assert_eq!(first.load(), decode_hex(KEY_HEX));
-  assert_eq!(Identity::new(Some(file)).load(), decode_hex(KEY_HEX));
+  assert_eq!(first.load().await, None);
+  first.keep(KEY_HEX).await;
+  assert_eq!(first.load().await, decode_hex(KEY_HEX));
+  assert_eq!(Identity::new(Some(file)).load().await, decode_hex(KEY_HEX));
 }
 
 /// The key is never in a file that is not private: the identity holds for
 /// this run, and the next one has none. A folder in the file's place stands
-/// for every file that refuses to be private.
-#[test]
-fn an_identity_its_file_refuses_lives_for_this_run() {
+/// for every file that cannot be private.
+#[tokio::test]
+async fn an_identity_its_file_refuses_lives_for_this_run() {
   let dir = TempDir::new("refused");
   let file = dir.0.join("p2p.key");
   std::fs::create_dir(&file).expect("create the folder");
   let this_run = Identity::new(Some(file.clone()));
-  this_run.keep(KEY_HEX);
-  assert_eq!(this_run.load(), decode_hex(KEY_HEX));
-  assert_eq!(Identity::new(Some(file.clone())).load(), None);
+  this_run.keep(KEY_HEX).await;
+  assert_eq!(this_run.load().await, decode_hex(KEY_HEX));
+  assert_eq!(Identity::new(Some(file.clone())).load().await, None);
   assert!(file.is_dir());
   assert_eq!(std::fs::read_dir(&dir.0).expect("list").count(), 1);
 }
 
-#[test]
-fn an_identity_without_storage_lives_for_this_run() {
+#[tokio::test]
+async fn an_identity_without_storage_lives_for_this_run() {
   let this_run = Identity::new(None);
-  assert_eq!(this_run.load(), None);
-  this_run.keep(KEY_HEX);
-  assert_eq!(this_run.load(), decode_hex(KEY_HEX));
+  assert_eq!(this_run.load().await, None);
+  this_run.keep(KEY_HEX).await;
+  assert_eq!(this_run.load().await, decode_hex(KEY_HEX));
+}
+
+/// The key file of an earlier build has the permissions of its folder; the
+/// first load of a run makes it private.
+#[tokio::test]
+async fn an_identity_others_can_read_is_made_private() {
+  let dir = TempDir::new("narrowed");
+  let file = dir.0.join("p2p.key");
+  std::fs::write(&file, KEY_HEX).expect("write");
+  let before = ore::file_id::of(&file);
+  assert_eq!(Identity::new(Some(file.clone())).load().await, decode_hex(KEY_HEX));
+  assert_eq!(std::fs::read_to_string(&file).expect("read"), KEY_HEX);
+  // Who reads it is `forge::fs`'s to test, on each platform: a private
+  // write makes a new file.
+  assert_ne!(ore::file_id::of(&file), before);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    const PERMISSION_BITS: u32 = 0o777;
+    let mode = std::fs::metadata(&file).expect("meta").permissions().mode();
+    assert_eq!(mode & PERMISSION_BITS, 0o600);
+  }
 }

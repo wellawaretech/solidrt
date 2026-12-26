@@ -131,3 +131,24 @@ impl Drop for Below {
     }
   }
 }
+
+/// Make a symlink at `link` to `target`; false where this run may not (a
+/// privilege Windows asks for), and the case is not checked. In CI, which
+/// has the privilege, that is a failure.
+pub(crate) fn symlink(target: &std::path::Path, link: &std::path::Path) -> bool {
+  use std::io::Write;
+  #[cfg(unix)]
+  let made = std::os::unix::fs::symlink(target, link);
+  #[cfg(windows)]
+  let made = std::os::windows::fs::symlink_file(target, link);
+  match made {
+    Ok(()) => true,
+    Err(e) if cfg!(windows) && std::env::var_os("CI").is_none() => {
+      // Not `eprintln`, which the harness keeps back from a passing test.
+      let line = format!("no symlink in this run ({e}): the case is not checked\n");
+      let _ = std::io::stderr().write_all(line.as_bytes());
+      false
+    }
+    Err(e) => panic!("symlink: {e}"),
+  }
+}

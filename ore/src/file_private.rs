@@ -4,7 +4,8 @@
 //! leaves it readable in between, under the usual umask).
 //!
 //! When the file cannot be made private, the open fails. A file it made is
-//! removed again, and an existing one keeps its content. It fails for:
+//! removed again, unless another one took its place (`file_new`), and an
+//! existing one keeps its content. It fails for:
 //!
 //! - an existing file of another user, who could open it up again;
 //! - something that is no regular file (a pipe, a device);
@@ -28,6 +29,8 @@ use std::fs::File;
 use std::io::{Error, ErrorKind, Result, Write};
 use std::path::Path;
 
+use crate::file_new::{self, NewFile};
+
 #[cfg(unix)]
 use unix as os;
 #[cfg(windows)]
@@ -37,43 +40,57 @@ use windows as os;
 pub(crate) use os::Owner;
 
 /// A file `open` gave.
+#[derive(Debug)]
 pub struct Opened {
+  /// Set when this open made the file: it was not there before, and is
+  /// removed again unless the caller keeps it.
+  pub made: Option<NewFile>,
   pub file: File,
-  /// This open made the file: it was not there before.
-  pub made: bool,
 }
 
 /// Make the file at `path`, private (see the module doc for what that is on
 /// each platform), and open it for writing; blocking. `AlreadyExists` when
 /// anything is at `path`, a symlink too, whatever it leads to.
-pub fn create_new(path: &Path) -> Result<File> {
+pub fn create_new(path: &Path) -> Result<(NewFile, File)> {
   create_kept(path, os::keep_private)
 }
 
-/// `create_new` with `keep` in place of what makes the file private: a file
-/// it refuses is removed.
-pub(crate) fn create_kept(path: &Path, keep: impl FnOnce(&File) -> Result<()>) -> Result<File> {
-  let file = os::create_new(path)?;
-  match keep(&file) {
-    Ok(()) => Ok(file),
-    Err(e) => {
-      drop(file);
-      let _ = std::fs::remove_file(path);
-      Err(e)
-    }
-  }
+/// `create_new` with `keep` in place of what makes sure of the new file: a
+/// file it refuses is removed.
+pub(crate) fn create_kept(path: &Path, keep: impl FnOnce(&File) -> Result<()>) -> Result<(NewFile, File)> {
+  let file = os::create_new(path).map_err(|e| file_new::taken(path, e))?;
+  let made = NewFile::new(path, &file);
+  keep(&file)?;
+  Ok((made, file))
 }
+
+/// The most rounds `open` takes when the file at the path goes away each
+/// time between the two opens: another writer that makes and removes it in
+/// step with this one. A symlink to a missing file takes them all.
+pub(crate) const MAX_OPEN_ROUNDS: usize = 8;
 
 /// Open the file at `path` for writing, empty and private, making it if
 /// missing; blocking. A symlink is followed to a file that exists; one to a
 /// missing file is a `NotFound`.
 pub fn open(path: &Path) -> Result<Opened> {
-  match create_new(path) {
-    Ok(file) => Ok(Opened { file, made: true }),
-    Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-      Ok(Opened { file: open_existing(path, &os::Owner::this_process()?)?, made: false })
+  open_around(path, || ())
+}
+
+/// `open`, with `between` run each time the path was taken, before the file
+/// there is opened.
+pub(crate) fn open_around(path: &Path, mut between: impl FnMut()) -> Result<Opened> {
+  let mut round = 1;
+  loop {
+    match create_new(path) {
+      Ok((made, file)) => return Ok(Opened { made: Some(made), file }),
+      Err(e) if e.kind() == ErrorKind::AlreadyExists => between(),
+      Err(e) => return Err(e),
     }
-    Err(e) => Err(e),
+    match open_existing(path, &os::Owner::this_process()?) {
+      Ok(file) => return Ok(Opened { made: None, file }),
+      Err(e) if e.kind() == ErrorKind::NotFound && round < MAX_OPEN_ROUNDS => round += 1,
+      Err(e) => return Err(e),
+    }
   }
 }
 
@@ -101,13 +118,13 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// `write` with `write` in place of the bytes.
 pub(crate) fn fill(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+  // In this order: the file is still open when a failure drops `made`.
   let Opened { mut file, made } = open(path)?;
-  let written = write(&mut file);
-  drop(file);
-  if written.is_err() && made {
-    let _ = std::fs::remove_file(path);
+  write(&mut file)?;
+  if let Some(made) = made {
+    made.keep();
   }
-  written
+  Ok(())
 }
 
 /// The error on a file system that does not keep what private needs.
@@ -192,7 +209,7 @@ mod unix {
 mod access_list {
   use std::ffi::{c_char, c_int, c_uint, c_void, CString};
   use std::fs::File;
-  use std::io::{Error, Result};
+  use std::io::{Error, ErrorKind, Result};
   use std::os::fd::{AsRawFd, FromRawFd};
   use std::os::unix::ffi::OsStrExt;
   use std::path::Path;
@@ -282,11 +299,19 @@ mod access_list {
       check(filesec_set_property(security.0.as_ptr(), FILESEC_ACL, (&raw const list.0).cast()))?;
     }
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC;
-    // SAFETY: a NUL-terminated name and a live `filesec_t`.
-    match unsafe { openx_np(name.as_ptr(), flags, security.0.as_ptr()) } {
-      -1 => Err(Error::last_os_error()),
-      // SAFETY: a descriptor the call just returned, owned by nothing else.
-      fd => Ok(unsafe { File::from_raw_fd(fd) }),
+    loop {
+      // SAFETY: a NUL-terminated name and a live `filesec_t`.
+      match unsafe { openx_np(name.as_ptr(), flags, security.0.as_ptr()) } {
+        -1 => {
+          let error = Error::last_os_error();
+          // A signal cut the open short, as std's own open tries again.
+          if error.kind() != ErrorKind::Interrupted {
+            return Err(error);
+          }
+        }
+        // SAFETY: a descriptor the call just returned, owned by nothing else.
+        fd => return Ok(unsafe { File::from_raw_fd(fd) }),
+      }
     }
   }
 

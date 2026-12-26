@@ -34,43 +34,58 @@ impl Drop for Tunnel {
 }
 
 /// The client's p2p identity: a private key, as 64 hex chars in
-/// <client_dir>/identity/p2p.key, a file only its owner reads
-/// (`ore::file_private`). Every tunnel bind takes it, so the dev server sees
+/// <client_dir>/identity/p2p.key, a file only its owner reads (a `private`
+/// write of `forge::fs`). Every tunnel bind takes it, so the dev server sees
 /// one stable node id for this client across restarts. A key the file cannot
-/// keep (a file of another user, a file system without permissions) is never
-/// written where others can read it: it lives for this run only.
+/// keep (on a file system without permissions) is never written where others
+/// can read it: it lives for this run only.
 pub(crate) struct Identity {
   /// None when the client has no storage.
   file: Option<PathBuf>,
-  this_run: OnceLock<[u8; 32]>,
+  /// The key of this run, once there is one.
+  key: OnceLock<[u8; 32]>,
 }
 
 impl Identity {
   pub(crate) fn new(file: Option<PathBuf>) -> Identity {
-    Identity { file, this_run: OnceLock::new() }
+    Identity { file, key: OnceLock::new() }
   }
 
   /// None when there is no key yet (or the file holds none): the bind makes
-  /// one, for `keep`.
-  pub(crate) fn load(&self) -> Option<[u8; 32]> {
-    self.this_run.get().copied().or_else(|| {
-      let text = std::fs::read_to_string(self.file.as_ref()?).ok()?;
-      decode_hex(text.trim())
-    })
+  /// one, for `keep`. The first load of a run writes the key back: an
+  /// earlier build made the file with the permissions of its folder, and no
+  /// file says who reads it in a way that is the same on each platform.
+  pub(crate) async fn load(&self) -> Option<[u8; 32]> {
+    if let Some(key) = self.key.get() {
+      return Some(*key);
+    }
+    let text = std::fs::read_to_string(self.file.as_ref()?).ok()?;
+    let key = decode_hex(text.trim())?;
+    if self.key.set(key).is_ok() {
+      if let Err(why) = self.write(text.trim()).await {
+        log::warn!("[sgo] The file of the p2p key cannot be made private, so others may read the key: {why}");
+      }
+    }
+    self.key.get().copied()
   }
 
-  /// Keep a new key in the file, or for this run. `load` finds it from then
-  /// on, so the warning comes once.
-  pub(crate) fn keep(&self, hex: &str) {
-    let written = match &self.file {
-      Some(file) => ore::file_private::write(file, hex.as_bytes()).map_err(|e| e.to_string()),
-      None => Err("the client has no storage".to_string()),
-    };
-    let Err(why) = written else { return };
-    log::warn!("[sgo] The p2p key is not saved, so this client has a new identity on its next run: {why}");
-    if let Some(key) = decode_hex(hex) {
-      self.this_run.get_or_init(|| key);
+  /// Keep a new key for this run, and in the file for the next ones. `load`
+  /// finds it from then on, so the warning comes once.
+  pub(crate) async fn keep(&self, hex: &str) {
+    let Some(key) = decode_hex(hex) else { return };
+    if self.key.set(key).is_err() {
+      return;
     }
+    if let Err(why) = self.write(hex).await {
+      log::warn!("[sgo] The p2p key is not saved, so this client has a new identity on its next run: {why}");
+    }
+  }
+
+  /// Atomic: a crash in the middle of it does not lose the key.
+  async fn write(&self, hex: &str) -> Result<(), String> {
+    let file = self.file.as_ref().ok_or("the client has no storage")?;
+    let options = forge::fs::WriteOptions { atomic: true, private: true };
+    forge::fs::write(&file.to_string_lossy(), hex.as_bytes(), options).await
   }
 }
 
@@ -99,10 +114,10 @@ pub async fn start(ticket: String) -> Result<(SocketAddr, Tunnel), String> {
   // default-route IPv4). An
   // ephemeral bind port is fine here - the dialer is never itself dialed.
   // The secret is the client's stable identity.
-  let secret = identity().load();
+  let secret = identity().load().await;
   let endpoint = forge::p2p::Endpoint::bind(forge::p2p::BindOptions { secret, ..Default::default() }).await?;
   if secret.is_none() {
-    identity().keep(&endpoint.secret_key_hex());
+    identity().keep(&endpoint.secret_key_hex()).await;
   }
   let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("bind loopback: {e}"))?;
   let addr = listener.local_addr().map_err(|e| format!("loopback addr: {e}"))?;

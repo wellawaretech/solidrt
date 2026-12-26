@@ -12,6 +12,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+use ore::file_new::NewFile;
+use ore::file_private::Opened;
+
 use crate::blob::Blob;
 use crate::seek::SeekableReader;
 use crate::stream::ByteStream;
@@ -392,31 +395,6 @@ async fn blocking<T: Send + 'static>(
   tokio::task::spawn_blocking(work).await?
 }
 
-/// A file this write made, removed on drop unless the write kept it.
-struct NewFile {
-  path: PathBuf,
-  kept: bool,
-}
-
-impl NewFile {
-  fn new(path: PathBuf) -> NewFile {
-    NewFile { path, kept: false }
-  }
-
-  fn keep(mut self) {
-    self.kept = true;
-  }
-}
-
-impl Drop for NewFile {
-  fn drop(&mut self) {
-    if !self.kept {
-      // One unlink: no wait worth moving off this thread.
-      let _ = std::fs::remove_file(&self.path);
-    }
-  }
-}
-
 // Distinguishes the temporary files of atomic writes in flight at once in
 // this process (two writers of one target must not share a temporary).
 pub(crate) static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -459,10 +437,10 @@ impl AtomicWrite {
       let temp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
       let made = match private {
         true => ore::file_private::create_new(&temp),
-        false => std::fs::OpenOptions::new().write(true).create_new(true).open(&temp),
+        false => ore::file_new::create(&temp),
       };
       match made {
-        Ok(file) => return Ok((AtomicWrite { target, temp: NewFile::new(temp), private }, file)),
+        Ok((temp, file)) => return Ok((AtomicWrite { target, temp, private }, file)),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
       }
@@ -479,12 +457,12 @@ impl AtomicWrite {
   async fn commit(self) -> Result<(), std::io::Error> {
     if !self.private {
       if let Ok(meta) = tokio::fs::metadata(&self.target).await {
-        tokio::fs::set_permissions(&self.temp.path, meta.permissions()).await?;
+        tokio::fs::set_permissions(self.temp.path(), meta.permissions()).await?;
       }
     }
     let AtomicWrite { target, temp, .. } = self;
     blocking(move || {
-      ore::file_replace::replace(&temp.path, &target)?;
+      ore::file_replace::replace(temp.path(), &target)?;
       temp.keep();
       Ok(())
     })
@@ -554,35 +532,35 @@ pub(crate) async fn write_blob_within(
   if options.atomic && !is_content_uri(path) {
     check_writable(path, "write").map_err(std::io::Error::other)?;
     let (atomic, file) = AtomicWrite::begin(path, options.private).await.map_err(err)?;
-    pour(tokio::fs::File::from_std(file), blob.stream(), err).await?;
+    pour(&mut tokio::fs::File::from_std(file), blob.stream(), err).await?;
     return atomic.commit().await.map_err(err);
   }
   let source = staged(path, blob, memory_max, "write").await?;
   if is_content_uri(path) {
-    return pour(open_content(path, OpenMode::Write).await?, source, err).await;
+    return pour(&mut open_content(path, OpenMode::Write).await?, source, err).await;
   }
   check_writable(path, "write").map_err(std::io::Error::other)?;
   if !options.private {
-    return pour(tokio::fs::File::create(path).await.map_err(err)?, source, err).await;
+    return pour(&mut tokio::fs::File::create(path).await.map_err(err)?, source, err).await;
   }
   pour_private(path, source, err).await
 }
 
 /// Write `source` to the file at `path` in place, private from before the
-/// bytes go in. A write that fails, or is dropped, removes a file it made.
+/// bytes go in. A write that fails, or is dropped, removes a file it made,
+/// if the path still names that one.
 pub(crate) async fn pour_private(
   path: &str,
   source: ByteStream,
   err: impl Fn(std::io::Error) -> std::io::Error,
 ) -> Result<(), std::io::Error> {
   let target = written_file(path).await.map_err(&err)?;
-  let (made, file) = blocking(move || {
-    let opened = ore::file_private::open(&target)?;
-    Ok((opened.made.then(|| NewFile::new(target)), opened.file))
-  })
-  .await
-  .map_err(&err)?;
-  pour(tokio::fs::File::from_std(file), source, err).await?;
+  let Opened { file, made } = blocking(move || ore::file_private::open(&target)).await.map_err(&err)?;
+  let mut file = tokio::fs::File::from_std(file);
+  // Locals drop last to first: `made` looks at the path while the file is
+  // still open, so no other file can have its number.
+  let made = made;
+  pour(&mut file, source, err).await?;
   if let Some(made) = made {
     made.keep();
   }
@@ -605,11 +583,11 @@ pub(crate) async fn append_blob_within(path: &str, blob: &Blob, memory_max: u64)
     check_writable(path, "append").map_err(std::io::Error::other)?;
   }
   let source = staged(path, blob, memory_max, "append").await?;
-  let file = match is_content_uri(path) {
+  let mut file = match is_content_uri(path) {
     true => open_content(path, OpenMode::Append).await?,
     false => tokio::fs::OpenOptions::new().create(true).append(true).open(path).await.map_err(err)?,
   };
-  pour(file, source, err).await
+  pour(&mut file, source, err).await
 }
 
 /// What a copy in place to `path` reads, decided before the target is
@@ -683,7 +661,7 @@ async fn open_content(path: &str, mode: OpenMode) -> Result<tokio::fs::File, std
 /// Write every chunk of `stream` to `file` and flush it (see `append` on
 /// why the flush matters). `err` names a failure of the file.
 async fn pour(
-  mut file: tokio::fs::File,
+  file: &mut tokio::fs::File,
   mut stream: ByteStream,
   err: impl Fn(std::io::Error) -> std::io::Error,
 ) -> Result<(), std::io::Error> {
