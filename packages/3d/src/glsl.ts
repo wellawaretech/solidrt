@@ -1,5 +1,5 @@
 // The exported lighting GLSL: string constants an app composes into its
-// own shaderMaterial sources with plain template literals - the same
+// own shaderMaterial sources with `glsl`-tagged templates - the same
 // pieces the package's lit materials are built from (sceneSource is the
 // whole scene in one set; the phong, standard and unlit programs are
 // assembled from it), so a custom material never becomes second-class

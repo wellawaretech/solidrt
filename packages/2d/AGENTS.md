@@ -518,7 +518,9 @@ dispatch.ts, oversample-math.ts, tiles-math.ts (the
 tile grid's chunk and slot math, tests/tiles.test.ts) and text-layout.ts
 (glyph placement over prepared units, tests/text-layout.test.ts) are pure
 (no GPU imports) BY DESIGN so they can be checked headless; keep them
-that way. atlas-map.ts (the packer maps to the frame table) is pure the
+that way. Shader text in a pure module takes the `glsl` tag from
+`@solidrt/core/shaders`, which has no GPU import.
+atlas-map.ts (the packer maps to the frame table) is pure the
 same way and more: it is the build-time entry `@solidrt/2d/atlas-map`,
 which no runtime entry imports and which imports nothing but types,
 map-text.ts (what counts as spacing in a map; shared with the tool,

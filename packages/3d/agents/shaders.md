@@ -6,7 +6,8 @@ first: it carries the model this file builds on.
 ## Lighting GLSL
 
 Lighting GLSL (`@solidrt/3d/glsl`): exported string constants composed
-into shaderMaterial sources with plain template literals - `LIT_VERTEX`
+into shaderMaterial sources with `glsl`-tagged templates (the tag is
+core's, from `@solidrt/core/gpu`) - `LIT_VERTEX`
 (the standard vertex stage: clip position plus vWorldPos/vNormal/vUv
 varyings, normals via mat3(uNormal)), `LIT_VERTEX_COLORED` (the same
 plus the colored layout's aColor forwarded raw as vColor - using it makes

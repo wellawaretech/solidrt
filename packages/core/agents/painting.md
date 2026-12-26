@@ -26,7 +26,9 @@ shader. Escalate the element the content calls for, never the whole screen.
 3. GPU shaders and textures - `createPaintShader` and a `<shader>` draw a
    fragment shader straight into the frame (moving gradients, noise, glow,
    a background that is alive): the default for a program that only
-   generates the pixels of its own box, with no offscreen texture.
+   generates the pixels of its own box, with no offscreen texture. Write
+   the source with the `glsl` tag, ``createPaintShader(glsl`...`)``, here
+   and for every shader below.
    `createShaderTexture` puts a fragment shader in a `<texture>` instead,
    for output something else samples or a pass that samples its own
    output (feedback, chains, dissolves of a texture);

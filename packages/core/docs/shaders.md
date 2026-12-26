@@ -30,6 +30,18 @@ A raw window program has its own vertex stage. That vertex stage must flip
 the v coordinate, because the window framebuffer is y-up. A raw view
 program does not flip.
 
+## The glsl tag
+
+Write each inline GLSL source with the `glsl` tag. Use the tag for a full
+shader and for a piece that you put into a shader. The tag returns the source
+unchanged. Editors use the tag to highlight GLSL. A production build removes
+the comments from a tagged source. An untagged string keeps its comments.
+
+| Import from | Use it in |
+| --- | --- |
+| `@solidrt/core/gpu` | Code that also makes shaders or textures. |
+| `@solidrt/core/shaders` | A module that must not import the GPU or the UI, for example a module that a flux test loads. |
+
 ## Live coding
 
 For a source that changes while the app runs, use
@@ -89,6 +101,8 @@ under the transform and the clips of the frame. It uses no offscreen texture.
 Make the program with `createPaintShader`. Give the id to `src`.
 
 ```tsx
+import { createPaintShader, glsl } from "@solidrt/core/gpu"
+
 let plasma = createPaintShader(glsl`
   uniform float uTime;
   void main() {

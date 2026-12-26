@@ -85,7 +85,7 @@ draws once per interleaved JS-written record, the shape for particles and
 every fleet only JS can step (`examples/instanced.tsx`). And
 `@solidrt/3d/glsl` exports the lighting pieces (hemisphere, lambert,
 blinn, fresnel, a standard vertex stage) to compose your own lit looks
-from plain template literals.
+from `glsl`-tagged templates.
 
 In the package: materials (`unlit`, Blinn-Phong `phong`, metal/rough
 `standard` with surface maps and image-based lighting, `sprite` for

@@ -29,6 +29,10 @@ read a failure.
   test and runs on the dev client, headless, with no wall clock. Pure
   logic (a parser, a route matcher, a reducer) is a flux test; anything
   that mounts UI, sends input, or needs time to pass is an app test.
+  Pure means no GPU and no UI import, not no `@solidrt` import: core has
+  entries that keep a test on `flux`. A module of shader sources imports
+  the `glsl` tag from `@solidrt/core/shaders`; the same tag from
+  `@solidrt/core/gpu` makes the test an app test.
 - Nothing waits, nothing retries. A flaky test is a bug in the test or in
   the harness, never a rate to manage.
 

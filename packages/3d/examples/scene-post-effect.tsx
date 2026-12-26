@@ -17,7 +17,7 @@
 // A `maxPixels` next to `renderScale` would hold the scene's cost on any
 // display; scene-views.tsx shows the fixed-size form.
 import { createSignal, onFrame, pct, render } from "@solidrt/core"
-import { createShaderTextureMemo } from "@solidrt/core/gpu"
+import { createShaderTextureMemo, glsl } from "@solidrt/core/gpu"
 import { box, Group, Mesh, PerspectiveCamera, plane, Scene, sphere, unlit } from "@solidrt/3d"
 
 // Device pixels the scene renders per on-screen pixel, each axis.
@@ -25,7 +25,7 @@ const RENDER_SCALE = 2
 
 // vUV, iResolution, and fragColor come from the standard shader-texture
 // preamble; uSource is bound via the `textures` option.
-const POST = `
+const POST = glsl`
   uniform sampler2D uSource;
   void main() {
     vec2 c = vUV - 0.5;

@@ -884,6 +884,16 @@ moves core's peerDependencies and the scaffold's pins
   transparent pixels for CPU work, and `encodeImage` converts back to
   straight for the file.
 
+- Write every inline GLSL source with the `glsl` tag:
+  ``createPaintShader(glsl`...`)``. This holds for whole shaders and for
+  the pieces you splice into one (`prelude`, `surface`, a shared
+  function). Import it from `@solidrt/core/gpu`, or from
+  `@solidrt/core/shaders` in a module that must stay pure: that entry has
+  no GPU or UI imports, so the module still runs in a flux test. Never
+  leave a shader untagged, or define a tag of your own, to avoid the
+  import. The tag returns the source unchanged; editors highlight by it,
+  and a production build leaves the comments in an untagged string.
+
 - Compressed textures, for anything that holds many or large textures (a
   3D model, a tile set): ship ONE KTX2 file per image and let each device
   turn it into the block format its GPU samples, a quarter of the memory

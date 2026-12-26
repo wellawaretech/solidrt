@@ -40,7 +40,9 @@ order, so nothing sorts.
   another uv (the pick, the frame clamp, the field decode, the tint),
   so a scroll is `spriteSample(mix(s.frame.xy, s.frame.zw,
   fract(t)))` - the clamp into the frame still applies, so a wrap is
-  `fract` in FRAME space. One program per distinct source, cached for
+  `fract` in FRAME space. Write `prelude`, `surface` and the class
+  form's stages with the `glsl` tag from `@solidrt/core/gpu`. One
+  program per distinct source, cached for
   the app's lifetime like 3d's.
 - PER-SPRITE DATA: `instanceBuffers: [{ attributes: [{ name, format }]
   }]` on either form declares the material's STYLE record(s), one

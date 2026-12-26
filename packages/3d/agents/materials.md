@@ -109,7 +109,9 @@ off (one way; `setCulling` turns it back on). `examples/sprites.tsx`.
 
 `shaderMaterial({ vertex, fragment, params?, textures?, depth?,
 depthWrite?, blend?, cull?, label? })` - your own GLSL, the
-custom-look escape hatch. The STANDARD UNIFORM SET: the vertex stage
+custom-look escape hatch. Write both stages, and a stock material's
+`prelude` and `surface`, with the `glsl` tag from `@solidrt/core/gpu`.
+The STANDARD UNIFORM SET: the vertex stage
 MUST declare and use `uniform mat4 uModel` (the mesh's world matrix,
 per entry) and `uniform mat4 uViewProj` (the camera, shared
 target-level params) - transform with

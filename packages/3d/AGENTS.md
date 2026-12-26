@@ -223,7 +223,9 @@ be checked headless and run under bun:
 conversion scripts), and
 `tests/model-data.test.ts` imports it under `sol test`, on the bare flux
 binary, so a gui or `sol:` import creeping into any of them fails there
-(a headless `flux:` import would not); keep them that way.
+(a headless `flux:` import would not); keep them that way. Shader text in
+a pure module (`glsl.ts`) takes the `glsl` tag from
+`@solidrt/core/shaders`, which has no GPU import.
 `src/splat-data.ts` re-exports `splat-file.ts` and `splat-bake.ts` as its
 own published entry the same way (`@solidrt/3d/splat`, guarded by
 `tests/splat-data.test.ts`), and `src/environment-data.ts` re-exports
