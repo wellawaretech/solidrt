@@ -7,8 +7,9 @@ use pkcs8::der::{self, Decode, Header, SliceReader};
 use pkcs8::pkcs5::pbes2::Kdf as Pbes2Kdf;
 use pkcs8::{EncryptedPrivateKeyInfoRef, PrivateKeyInfoRef};
 use russh::keys::key::safe_rng;
+use russh::keys::ssh_key::private::{EcdsaKeypair, Ed25519Keypair, KeypairData};
 use russh::keys::ssh_key::{self, Kdf, LineEnding};
-use russh::keys::{decode_secret_key, Algorithm, EcdsaCurve, HashAlg, PrivateKey, PublicKey};
+use russh::keys::{decode_secret_key, EcdsaCurve, HashAlg, PrivateKey, PublicKey};
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
@@ -156,13 +157,6 @@ impl KeyType {
       _ => Err(format!("unknown type '{name}' (ssh-ed25519, ecdsa-sha2-nistp256)")),
     }
   }
-
-  fn algorithm(self) -> Algorithm {
-    match self {
-      KeyType::Ed25519 => Algorithm::Ed25519,
-      KeyType::EcdsaP256 => Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
-    }
-  }
 }
 
 /// A new key. `Debug` does not show the private half.
@@ -195,8 +189,16 @@ pub fn generate_key(key_type: KeyType, comment: &str) -> Result<GeneratedKey, St
     return Err("the comment has a line break or a control character".to_string());
   }
   let failed = "the key could not be made";
-  let mut key = PrivateKey::random(&mut safe_rng(), key_type.algorithm()).map_err(|_| failed.to_string())?;
-  key.set_comment(comment);
+  // Not `PrivateKey::random`: it brings the key generation of every type into
+  // the program.
+  let mut rng = safe_rng();
+  let pair = match key_type {
+    KeyType::Ed25519 => KeypairData::from(Ed25519Keypair::random(&mut rng)),
+    KeyType::EcdsaP256 => {
+      KeypairData::from(EcdsaKeypair::random(&mut rng, EcdsaCurve::NistP256).map_err(|_| failed.to_string())?)
+    }
+  };
+  let key = PrivateKey::new(pair, comment).map_err(|_| failed.to_string())?;
   Ok(GeneratedKey {
     info: KeyInfo::of(key.public_key(), comment).map_err(|_| failed.to_string())?,
     private_key: key.to_openssh(LineEnding::LF).map_err(|_| failed.to_string())?,

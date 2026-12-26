@@ -363,8 +363,8 @@ thread of its own over loopback. One 4 MiB message, median;
   2.2 MB with the always-on algorithms and AES, 3.4 MB with ECDH, ML-KEM,
   ECDSA, RSA and encrypted keys. Upper bounds: the program holds a server
   too, and `kex-dh` and `hash-sha1` were not in it.
-- As built, the production runtime on Linux x86-64 grows from 80.5 to
-  85.2 MB, stripped (1.8 MB more with gzip). About 1 MB of it is
+- As built, the production runtime on Linux x86-64 grows from 80.6 to
+  85.1 MB, stripped (1.7 MB more with gzip). About 1 MB of it is
   `forge::ssh` and the plugin, not the library.
 - As built, from JavaScript against `forge::ssh` alone, over the loopback
   (x86-64, release): 4 MiB out 4.6 ms against 2.9 ms, 4 MiB in 5.1 ms
