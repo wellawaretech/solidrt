@@ -11,7 +11,7 @@ use crate::net::*;
 use crate::stream::ByteStream;
 use crate::tls::*;
 
-use super::net::{assert_runs_while_the_host_is_blocked, echo_server};
+use super::net::{assert_a_banner_survives_the_move, assert_runs_while_the_host_is_blocked, echo_server, BannerServer};
 
 // The fixtures and how they were made: data/tls/README.md. The fetch tests
 // use them too.
@@ -386,6 +386,16 @@ fn a_moved_tls_stream_runs_while_the_host_is_blocked() {
   let config = client_config(&private_ca_client()).expect("client config");
   let name = server_name("localhost").expect("name");
   assert_runs_while_the_host_is_blocked(connect_tls("127.0.0.1", port, CONNECT_MS, config, name, None));
+}
+
+#[test]
+fn a_banner_in_a_tls_stream_survives_the_move() {
+  let config = server_config_of(SERVER, SERVER_KEY, ClientAuth::None, &[]);
+  let server = BannerServer::start(listen_tls("127.0.0.1", 0, config));
+  let port = server.port;
+  let config = client_config(&private_ca_client()).expect("client config");
+  let name = server_name("localhost").expect("name");
+  assert_a_banner_survives_the_move(server, connect_tls("127.0.0.1", port, CONNECT_MS, config, name, None));
 }
 
 // ---- generated certificates --------------------------------------------------

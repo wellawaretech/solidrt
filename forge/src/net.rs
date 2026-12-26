@@ -376,6 +376,12 @@ impl Conn {
     };
     let Some(read) = self.read.take() else {
       *write_slot = Some(write);
+      drop(write_slot);
+      // A close() while the slot was locked could not drop the half.
+      if self.closing.is_closed() {
+        self.release();
+        return Err(format!("{api}: {}", self.write_closed()));
+      }
       return Err(format!("{api}: the connection's read side has ended"));
     };
     // Ends the old view and its writes; the halves are out of their slots

@@ -273,6 +273,40 @@ async fn a_refused_take_takes_nothing() {
   assert_eq!(soon(next_chunk(&mut server.readable())).await, Ok(Some(b"still here".to_vec())));
 }
 
+/// The half a refused take puts back does not outlive a `close()` that found
+/// its slot locked: the peer sees the end while the `Conn` is still held.
+#[test]
+fn a_close_during_a_refused_take_ends_the_connection() {
+  /// The two calls meet in a window of some instructions, so they are tried
+  /// often, the close a little later each time.
+  const ROUNDS: usize = 1000;
+  const MAX_DELAY_SPINS: usize = 200;
+  let host = host();
+  for round in 0..ROUNDS {
+    let (client, server) = host.block_on(async {
+      let (client, server) = pair().await;
+      server.close_write().await.expect("half-close");
+      assert_eq!(soon(next_chunk(&mut client.readable())).await, Ok(None));
+      (client, server)
+    });
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+      scope.spawn(|| {
+        start.wait();
+        for _ in 0..round % MAX_DELAY_SPINS {
+          std::hint::spin_loop();
+        }
+        client.close();
+      });
+      start.wait();
+      assert!(host.block_on(client.take("take")).is_err());
+    });
+    let end = host.block_on(async { soon(next_chunk(&mut server.readable())).await });
+    assert_eq!(end, Ok(None), "round {round}");
+    drop(client);
+  }
+}
+
 /// An echo server on a thread and runtime of its own, for one connection to
 /// the listener `listen` binds; the port it is on.
 pub(super) fn echo_server(listen: impl Future<Output = Result<Listener, String>> + Send + 'static) -> u16 {
@@ -327,6 +361,82 @@ pub(super) fn assert_runs_while_the_host_is_blocked(connect: impl Future<Output 
   drop(host);
 }
 
+/// A server that speaks once and first, as SSH's do, on a thread and
+/// runtime of its own, for one connection to the listener `listen` binds.
+pub(super) struct BannerServer {
+  pub(super) port: u16,
+  go: std::sync::mpsc::Sender<()>,
+  sent: std::sync::mpsc::Receiver<()>,
+}
+
+const BANNER: &[u8] = b"SSH-2.0-test\r\n";
+
+impl BannerServer {
+  pub(super) fn start(listen: impl Future<Output = Result<Listener, String>> + Send + 'static) -> BannerServer {
+    let (port_tx, port_rx) = std::sync::mpsc::channel();
+    let (go, on_go) = std::sync::mpsc::channel();
+    let (on_sent, sent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      host().block_on(async {
+        let listener = listen.await.expect("listen");
+        port_tx.send(listener.local_addr().expect("bound address").port()).expect("report the port");
+        let Ok(Some(conn)) = listener.accept().await else { return };
+        on_go.recv().expect("the client is connected");
+        conn.write(BANNER.to_vec()).await.expect("write the banner");
+        on_sent.send(()).expect("report the banner");
+        // Nothing more, and the connection open, until the client is gone.
+        let _ = next_chunk(&mut conn.readable()).await;
+      });
+    });
+    BannerServer { port: port_rx.recv().expect("the banner server is up"), go, sent }
+  }
+
+  /// Send the banner, and wait until it is on its way.
+  fn speak(&self) {
+    self.go.send(()).expect("the server waits for the word");
+    self.sent.recv().expect("the banner is sent");
+  }
+}
+
+/// Open a connection to `server` on a `host`, let the banner come in
+/// unread, and only then move the stream: the I/O runtime has to find bytes
+/// that no new event of the socket announces.
+pub(super) fn assert_a_banner_survives_the_move(
+  server: BannerServer,
+  connect: impl Future<Output = Result<Conn, String>>,
+) {
+  /// Wide enough for a loaded machine.
+  const BUDGET: Duration = Duration::from_secs(5);
+  let host = host();
+  let conn = host.block_on(connect).expect("connect");
+  server.speak();
+  let mut carrier = host.block_on(async {
+    let mut carrier = conn.take("take").await.expect("take");
+    let socket = match &mut carrier {
+      Carrier::Tcp(stream) => stream,
+      #[cfg(feature = "tls")]
+      Carrier::Tls(stream) => stream.get_mut().0,
+    };
+    // Looked at and left there: it is in the socket now.
+    soon(socket.peek(&mut [0u8])).await.expect("the banner comes in");
+    carrier
+  });
+  let (tx, rx) = std::sync::mpsc::channel();
+  io_runtime::handle().spawn(async move {
+    carrier.rehome().expect("rehome");
+    let mut banner = [0u8; BANNER.len()];
+    let read = match &mut carrier {
+      Carrier::Tcp(stream) => stream.read_exact(&mut banner).await,
+      #[cfg(feature = "tls")]
+      Carrier::Tls(stream) => stream.read_exact(&mut banner).await,
+    };
+    let _ = tx.send(read.map(|_| banner).map_err(|e| e.to_string()));
+  });
+  let read = rx.recv_timeout(BUDGET).expect("the banner is read while the host's thread is blocked");
+  assert_eq!(read.as_ref().map(|banner| &banner[..]), Ok(BANNER));
+  drop(host);
+}
+
 async fn round_trips(mut stream: impl AsyncRead + AsyncWrite + Unpin) {
   /// Enough that every one but the first waits for a new event of the socket.
   const ROUND_TRIPS: u8 = 50;
@@ -343,4 +453,11 @@ async fn round_trips(mut stream: impl AsyncRead + AsyncWrite + Unpin) {
 fn a_moved_plain_stream_runs_while_the_host_is_blocked() {
   let port = echo_server(listen("127.0.0.1", 0));
   assert_runs_while_the_host_is_blocked(connect("127.0.0.1", port, 1000));
+}
+
+#[test]
+fn a_banner_in_a_plain_stream_survives_the_move() {
+  let server = BannerServer::start(listen("127.0.0.1", 0));
+  let port = server.port;
+  assert_a_banner_survives_the_move(server, connect("127.0.0.1", port, 1000));
 }
