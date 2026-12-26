@@ -78,6 +78,7 @@ run/server/demo options:
                          the default-route IPv4 only (every IPv4 without a default route); all, every
                          interface (when the default route is a VPN, or the client is on another of
                          this machine's networks)
+      --stats            Show the debug stats overlay on every client (FPS, memory, frame timings)
       --raw-assets       Serve assets/ as it is: no tool converts a file (sol demo passes it)
       -- <args...>       Everything after -- reaches the app on every client (flux:process argv)
 
@@ -89,7 +90,6 @@ run options:
 
 run/client options:
       --size <WxH>       Window size in logical points (default: the project's windowSize, else 1280x720)
-      --stats            Show the debug stats overlay (FPS, memory, frame timings)
       --data-root <dir>  Client data root (default: ~/.solidrt/clients)
   -c, --client <N>       Client number: its own data tree under the data root (default: 0)
 
@@ -135,7 +135,7 @@ bundle options:
                          .sol.js, its own directory)
       --stdout           Write bundle to stdout
       --json             Write the bundle, its manifest and its isolates as one JSON object
-                         to stdout (the dev server's rebuild; --server <host:port> names it)
+                         to stdout (the dev server's rebuild)
 
 assets options:
   -d, --dev              Convert for the dev profile: a production-only tool (cli/strip-glsl)

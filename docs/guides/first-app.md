@@ -202,8 +202,8 @@ export function BookList(props: { onOpen?: (key: string) => void }) {
 
 - `Loading` shows its `fallback` until the first result of the query is
   there.
-- `shown` is a plain function, not a signal. It reads two signals, so the list changes
-  when the query or the switch changes.
+- `shown` is a plain function, not a signal. It reads two signals, so the list
+  changes when the query or the switch changes.
 - `keyed` tells `For` which value identifies a row. Each time the query
   runs, it makes new row objects. With a key, the rows on the screen stay.
   Without a key, `For` makes all rows again. With `keyed`, the row is a
@@ -324,8 +324,8 @@ render(() => (
 
 `SafeArea` keeps the content away from the notch and the system bars of a
 phone. It covers the top and the bottom. For a phone on its side, set `left`
-and `right` too. A `Window` paints no background, so you give it the background color
-of the theme.
+and `right` too. A `Window` paints no background, so you give it the
+background color of the theme.
 
 Save the file. Then do this procedure:
 

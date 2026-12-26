@@ -8,7 +8,7 @@ use crate::renderer::Color;
 // (okf/backlog/css-colors-in-rust.md).
 
 /// Parse a CSS color string (hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`,
-/// `hwb()`, named colors) into an sRGB Color. The error names the offending
+/// `hwb()`, `lab()`, `oklch()`, `color()`, named colors) into an sRGB Color. The error names the offending
 /// string; callers surface it at the write site (throw-in-dev policy).
 pub fn parse_css(s: &str) -> Result<Color, String> {
   let c = csscolorparser::parse(s).map_err(|_| format!("Invalid color \"{s}\""))?;

@@ -91,7 +91,7 @@ move heavy calculations to WebAssembly or to Rust.
 
 To set the style, you use props on elements, not stylesheets. A `view` does
 not paint. Thus, for a background, put a `<d-rect>` in the view. Do not use
-`background-color`. The [element vocabulary](/core/vocabulary/) shows all
+`background-color`. The page [Elements](/core/elements/) shows all
 elements.
 
 There are no DevTools. In place of DevTools, `sol mcp` lets a coding agent

@@ -1,14 +1,43 @@
 # Transforms
 
-The runtime applies the transform props after the layout, when it composites
-the frame. A change does not record the content again, and it does not start a
-layout pass. This is true for a laid-out `view` and for a `d-view`. Thus,
-these are the props to animate.
+The transform props move, turn and scale a [view](/core/view/) with all that is
+in it. `view` and `d-view` have them.
 
-They are part of `ViewOwnProps`, thus `view` and `d-view` both have them.
-Refer to [elements](/core/elements/).
+```tsx picture=transforms size=380x130
+<view flexDirection="row" gap={50} padding={15}>
+  <view width={60} height={60} rotate={0.3}>
+    <d-rect color="tomato" radius={8} />
+  </view>
+  <view width={60} height={60} scale={1.3}>
+    <d-rect color="#3b82f6" radius={8} />
+  </view>
+  <view width={60} height={60} rotateY={0.9} perspective={200}>
+    <d-rect color="#facc15" radius={8} />
+  </view>
+</view>
+```
 
-{{ decl packages/core/src/types.d.ts TransformProps }}
+![A square that is turned, a larger square, and a square in perspective](/images/core/transforms@2x.png)
+
+The runtime applies them after the layout. A change does not start a layout
+pass, and it does not draw the content again. Thus, these are the props to
+animate.
+
+{{ fields packages/core/src/types.d.ts TransformProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `x`, `y` | `0` | Moves the view, in pixels. |
+| `rotate` | `0` | Turns the view clockwise, in radians. |
+| `scale` | `1` | Scales the view on both axes. |
+| `scaleX`, `scaleY` | `1` | Scales the view on one axis. `scaleX={-1}` is a mirror. |
+| `rotateX`, `rotateY` | `0` | Turns the view in 3D, in radians. Set `perspective` too, or the view only looks smaller on one axis. |
+| `perspective` | none | The distance of the viewer, in pixels. A small number gives a strong effect. |
+| `originX` | the center | The point to turn and scale about, on x. Refer to [Origin](#origin). |
+| `originY` | the center | The same, on y. |
+| `transform` | none | A matrix. Refer to [The transform frame](#the-transform-frame). |
+| `opacity` | `1` | Fades the view, from 0 to 1. Refer to [Opacity](#opacity). |
+| `scrollX`, `scrollY` | `0` | Moves the content of the view in its box, in pixels. A positive value moves it to the left or up. |
 
 ## Composition order
 
@@ -81,19 +110,14 @@ scalar props in it.
 ## Origin
 
 `originX` and `originY` are the point that the rotation and the scale turn
-about. There is one prop for each axis, as for `x` and `y`.
+about. A number is pixels, from the top left of the box. `pct(50)` and the words
+`"left"`, `"center"`, `"right"`, `"top"` and `"bottom"` follow the size of the
+box.
 
-{{ decl packages/core/src/types.d.ts OriginX }}
-
-{{ decl packages/core/src/types.d.ts OriginY }}
-
-An origin in percent follows the size of the layout box. You write no
-reactive code for it.
-
-A `d-view` has no box. Thus, its default origin is its local `(0,0)`. This is
-also the origin of the coordinates of its children. On a `d-view`, `pct()` and
-the keywords resolve against the inherited box, which is usually not what you
-want. To turn a `d-view` about its content, set the origin in pixels.
+A `d-view` has no box. Thus, its default origin is its own `0, 0`, which is also
+the origin of its children. To turn a `d-view` about a different point, set the
+origin in pixels. Do not use `pct()` or a word on a `d-view`. They apply to the
+[inherited box](/core/detached/#inherited-box).
 
 ## Opacity
 

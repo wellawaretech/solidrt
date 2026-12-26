@@ -109,35 +109,96 @@ must call the related `destroy*` function. In a reactive scope,
 `label` names the resource in the GPU inventory of the dev tools and in the
 log messages of the engine.
 
+### Textures from pixels
+
+`createTexture` uploads an image one time. RGBA pixels are premultiplied, as
+`decodeImage` gives them. An array with the wrong length throws an error.
+
 {{ decl packages/core/src/gpu.ts createTexture }}
 
+`createMutableTexture` makes a texture that you change later with
+`uploadTexture(id, data)`. With `null`, it only reserves the memory. Write the
+pixels before you use such a texture.
+
+{{ decl packages/core/src/gpu.ts createMutableTexture }}
+
+`createCubeTexture` takes six square faces, in this order: +X, -X, +Y, -Y, +Z,
+-Z. You can also give all mip levels, as an array of six faces for each level.
+Refer to [Cube maps](#cube-maps).
+
 {{ decl packages/core/src/gpu.ts createCubeTexture }}
+
+`createTexture3D` takes all slices in one array, slice 0 first.
+`createArrayTexture` does the same for its layers. Refer to
+[3D textures and array textures](#3d-textures-and-array-textures).
 
 {{ decl packages/core/src/gpu.ts createTexture3D }}
 
 {{ decl packages/core/src/gpu.ts createArrayTexture }}
 
-{{ decl packages/core/src/gpu.ts createMutableTexture }}
+### Textures from a shader
+
+`createShaderTexture` compiles a fragment shader and renders it into a texture.
+`params` sets the first values of the uniforms.
 
 {{ decl packages/core/src/gpu.ts createShaderTexture }}
 
-{{ decl packages/core/src/gpu.ts createPipelineTexture }}
-
-{{ decl packages/core/src/gpu.ts createShaderTarget }}
-
-{{ decl packages/core/src/gpu.ts createDrawTarget }}
+`createShaderTextureMemo` does the same for a shader that changes. `spec` is a
+function that reads signals. A change of the size or the params keeps the id. A
+change of the source compiles a new texture, and the accessor then gives its
+id. With `onError`, the last good texture stays when the new source has an
+error.
 
 {{ decl packages/core/src/gpu.ts createShaderTextureMemo }}
 
 {{ decl packages/core/src/gpu.ts ShaderSpec }}
 
+### Textures from geometry
+
+`createPipelineTexture` draws your own vertices with your own two shaders. The
+`buffers` option gives the layout of the vertices and their buffer.
+
+{{ decl packages/core/src/gpu.ts createPipelineTexture }}
+
+`createShaderTarget` makes a target over a pipeline that you already have. It
+compiles nothing.
+
+{{ decl packages/core/src/gpu.ts createShaderTarget }}
+
+`createDrawTarget` makes a target for a list of draws. Add them with `addDraw`.
+With `depth: true`, all the draws share one depth buffer. With
+`depth: "texture"`, a shader can also sample that depth, for example for
+shadows.
+
+{{ decl packages/core/src/gpu.ts createDrawTarget }}
+
+These options apply to the targets:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `render` | `"auto"` | With `"manual"`, only `renderTarget(id)` renders the target. |
+| `loadOp` | `"clear"` | With `"load"`, a manual target keeps its last picture below the new one. |
+| `clearColor` | transparent | The color of the target before the first draw. |
+| `samples` | `1` | Smooth edges: 2, 4 or 8 samples for each pixel. Not with `loadOp: "load"` or `depth: "texture"`. |
+
 ## Buffers
+
+`createBuffer` makes a buffer from an array, or an empty buffer of a number of
+bytes:
 
 {{ decl packages/core/src/gpu.ts createBuffer }}
 
-{{ decl packages/core/src/gpu.ts beginBufferWrite }}
+`writeBuffer` replaces a part of it, from `byteOffset`. All targets that draw
+from the buffer render again:
 
 {{ decl packages/core/src/gpu.ts writeBuffer }}
+
+`beginBufferWrite` is faster for a buffer that changes in each frame. It gives an
+array over the memory of the runtime. Write all the values, and then call
+`endBufferWrite(id)`. The array has old content at the start, and it is empty
+after the end:
+
+{{ decl packages/core/src/gpu.ts beginBufferWrite }}
 
 The size of a buffer is fixed when you create it. The buffers of an entry are
 not fixed. `setDraw` (for a target with one draw) and `setDrawBuffers` (for an

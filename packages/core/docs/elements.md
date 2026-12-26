@@ -1,82 +1,100 @@
 # Elements
 
-The two elements that give the structure are `window` and `view`. They do not
-paint. `window` is the root. `view` is a box that lays out, clips, transforms
-and gets input. All that you can see comes from the
-[drawing](/core/drawing/) and [text](/core/text/) elements in them.
+A SolidRT app is a tree of elements. There is no DOM: each JSX element is a
+node in the native render tree. There are ten:
 
-## window
+| Element | What it is for | Detached form |
+| --- | --- | --- |
+| [window](/core/window/) | The window of the app. It is the root of the tree. | none |
+| [view](/core/view/) | A box that arranges, moves and clips other elements. | `d-view` |
+| [text](/core/text/) | A paragraph. | `d-text` |
+| [span](/core/text/#span) | A part of a text with its own style. | none |
+| [rect](/core/rect/) | A rectangle: a background, a border, a bar. | `d-rect` |
+| [oval](/core/oval/) | A circle or an ellipse. | `d-oval` |
+| [line](/core/line/) | A segment, or a polyline through many points. | `d-line` |
+| [path](/core/path/) | A free shape, from an SVG path string. | `d-path` |
+| [texture](/core/texture/) | An image, a camera, a video, or the output of a shader. | `d-texture` |
+| [shader](/core/shader/) | A box that a GPU program fills. | `d-shader` |
 
-An app has one window. It is the root of the tree. It takes these props:
+The layout places the elements in the first column. A
+[detached](/core/detached/) element has its own position.
 
-- The [layout](/core/layout/) props. Thus, the window is the outermost flex
-  container.
-- The [pointer](/core/input/) and key props. Key events always end at the
-  window root. Thus, handle the keys for the full app here.
+The pictures on these pages show the result of the code above them, on a dark
+background.
 
-{{ decl packages/core/src/types.d.ts WindowProps }}
+## Shared props
 
-The `shader` prop runs a GPU program over the finished frame. This is the
-last step before the screen. Refer to [shaders](/core/shaders/).
+Many elements take the same props. Each group has its own page:
 
-## view
+| Group | On these elements |
+| --- | --- |
+| [Layout](/core/layout/) | All elements, but not the detached forms and `span`. |
+| [Paint](/core/paint/) | `text`, `rect`, `oval`, `line`, `path`, `texture`, and their detached forms. |
+| [Transforms](/core/transforms/) | `view` and `d-view`. |
+| [Transitions](/core/transitions/) | All elements, but not `span`. |
+| [Input](/core/input/) | All elements. |
 
-A `view` does not paint, thus it has no `backgroundColor`. Put a `rect`
-behind the content. A shape without its own geometry fills the layout box
-that it is in.
+To turn or to scale a shape, put it in a `d-view`. The shapes have no
+transforms of their own.
+
+## ref
+
+All elements take a `ref`. It gives you the node, for example to measure it or
+to move the focus to it:
 
 ```tsx
-<view padding={16} alignItems="center">
-  <rect color="#1b2440" radius={12} />
-  <text color="white">Boxed</text>
-</view>
+import { setFocus } from "@solidrt/core"
+
+function Field() {
+  let node!: { id: number }
+  return (
+    <view
+      ref={node}
+      height={40}
+      onPointerDown={() => setFocus(node.id)}
+    >
+      <d-rect color="#1b2440" radius={8} />
+    </view>
+  )
+}
 ```
 
-The props of a view are in two parts. `ViewOwnProps` is all that a view has
-in addition to layout. The detached `d-view` takes only this part:
+A `ref` can also be a function. It gets the node.
 
-{{ decl packages/core/src/types.d.ts ViewOwnProps }}
+## Clear a prop
 
-The laid-out `view` takes this part and the layout props:
+To set a prop back to its default, write `undefined` or `null` to it. Thus, a
+prop can come from a value that is not always there:
 
-{{ decl packages/core/src/types.d.ts ViewProps }}
+```tsx nocheck
+<view scale={style()?.scale}>
+```
 
-These props are important:
+These props are the exceptions. They must have a value:
 
-### designSize
+- The `d` of a `path`.
+- The `title` and the `fullscreen` of a `window`.
 
-`designSize` gives the view a coordinate system with a fixed design size. The
-runtime scales it to fit in the box of the element. The scale is the same on
-both axes, and the content is in the center.
+The `params` of a `texture` and a `shader` have no default. A cleared `params`
+keeps its last values.
 
-All that is in the view uses design units: the layout, the paint and the
-input. The view sizes itself as a replaced element does (an image in CSS). Its
-intrinsic size is the design size.
+A value of the wrong type throws an error.
 
-Use it for these things:
+## Logo
 
-- The output of `parseSvg`.
-- A `d-*` subtree that you made in fixed units.
-- A full laid-out panel that must scale and keep its layout.
+`Logo` is not an element, but a component of Core. It draws the SolidRT logo:
 
-### repaintBoundary
+```tsx picture=logo size=380x130
+import { Logo } from "@solidrt/core"
 
-`repaintBoundary` keeps the display list of the subtree. With the value
-`"snapshot"`, it also keeps the pixels of the subtree.
-`antialias={false}` rasterizes these pixels without antialiasing.
+<Logo size={90} />
+```
 
-Use a boundary when heavy static content is adjacent to content that changes
-in each frame.
+![The SolidRT logo](/images/core/logo@2x.png)
 
-On a `d-view`, the snapshot has the size of the inherited frame. This is the
-box of the nearest laid-out ancestor, or the design size in a `designSize`
-view.
+{{ fields packages/core/src/logo.tsx LogoProps }}
 
-`freeze` holds the picture of a snapshot while its subtree continues to
-change. Use it for a gesture over live content, for example a zoom-out over
-live tiles, or a page transition.
-
-### clipRadius
-
-`clipRadius` makes the corners of the clip round. It has an effect only when
-`overflow` is not `visible`.
+| Prop | Default | Description |
+| --- | --- | --- |
+| `size` | `100` | The width and the height, in pixels. |
+| `animation` | `"none"` | `"once"` shows the parts one after the other. `"loop"` repeats this. |

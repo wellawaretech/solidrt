@@ -379,6 +379,13 @@ jobs:
           SOLIDRT_REQUIRE_DEV_CLIENT: "1"
         run: bun packages/cli/src/main.ts test packages/cli/tests/asset-flows.test.ts packages/cli/tests/atlas-stage.test.ts
 
+      # The site build checks the docs against their sources: a prop, a sol
+      # option or a command that no table names fails it. Its generator runs
+      # on the flux binary built above.
+      - name: Build the website
+        if: ${{ !cancelled() }}
+        run: make -C website build
+
   # The runtime scaffold as shipped: `sol init --runtime` writes a custom
   # runtime into a temp app, its lattice line is pointed at this checkout
   # and the player is built and tested, on the same four platforms (darwin in

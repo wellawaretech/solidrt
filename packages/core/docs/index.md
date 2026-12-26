@@ -1,5 +1,5 @@
 ---
-order: vocabulary elements drawing text detached layout transforms input shaders gpu types
+groups: Elements: elements window view text rect oval line path texture shader detached | Shared props: layout paint transforms transitions input | Text and GPU: line-breaks shaders gpu
 ---
 # Core
 
@@ -22,32 +22,35 @@ SolidRT is in alpha, thus Core can also change.
 There is no DOM. A JSX element is a node of the native rendertree. The
 number of elements is small on purpose:
 
-| Element | Purpose |
+| Element | What it is for |
 | --- | --- |
-| `window` | The app window. An app has one window. It is the root of the tree. |
-| `view` | Layout and input: boxes, flex containers, hit targets. |
-| `text`, `span` | A shaped paragraph, and a styled run in it. |
-| `rect`, `oval`, `line`, `path` | Painted shapes. |
-| `shader` | A box that a GPU program paints. |
-| `texture` | A GPU texture: a decoded image, a camera frame, a shader target. |
+| [window](/core/window/) | The app window. An app has one window. It is the root of the tree. |
+| [view](/core/view/) | Layout and input: boxes, flex containers, hit targets. |
+| [text and span](/core/text/) | A paragraph, and a part of it with its own style. |
+| [rect](/core/rect/), [oval](/core/oval/), [line](/core/line/), [path](/core/path/) | Shapes. |
+| [texture](/core/texture/) | A GPU texture: a decoded image, a camera frame, a shader target. |
+| [shader](/core/shader/) | A box that a GPU program paints. |
 
 Layout and paint are separate. This is the largest difference from HTML. A
 `view` does not paint, thus it has no `backgroundColor`. To give a view a
-background, put a `rect` behind the content. By default, a shape fills the
-layout box that it is in:
+background, put a `d-rect` behind the content. Without a size of its own, it
+fills the view that it is in:
 
-```tsx
+```tsx picture=boxed size=380x100
 <view padding={16} alignItems="center">
-  <rect color="#1b2440" radius={12} />
+  <d-rect color="#1b2440" radius={12} />
   <text color="white">Boxed</text>
 </view>
 ```
+
+![A word on a dark card](/images/core/boxed@2x.png)
 
 Each element that paints also has a detached form: `d-rect`, `d-path`,
 `d-text`, and so on. A `view` also has one: `d-view`. The coordinate system
 of the parent gives the position of a detached element. The layout does not.
 Thus, a change to a detached element does not start a layout pass. Use
-detached elements for all that moves in each frame.
+[detached elements](/core/detached/) for backgrounds, for drawings, and for all
+that moves in each frame.
 
 ## Reactivity
 
@@ -99,7 +102,8 @@ the full element tree. The prop names are the CSS names: `flexDirection`,
 `alignItems`, `justifyContent`, `gap`, `padding`, `width`, `position`, `top`.
 
 The units are simpler than in CSS. A number is pixels. A percentage is
-`pct(50)`, which is a branded value and not a string to parse:
+`pct(50)` or the string `"50%"`. `pct` is faster, because the runtime does not
+parse a string:
 
 ```tsx nocheck
 <view flexDirection="row" gap={8} padding={16}>
@@ -108,8 +112,7 @@ The units are simpler than in CSS. A number is pixels. A percentage is
 ```
 
 `position` has only two values: `relative` and `absolute`. An absolute
-element does not become a containing block. It resolves against the nearest
-ancestor with `position="relative"`.
+element is positioned in its parent.
 
 ## Input
 
@@ -273,7 +276,9 @@ it as the time to save data.
 
 ```tsx nocheck
 onSuspend(() => file("session.json").write(JSON.stringify(state)))
-if (env.launch === "restored") state = JSON.parse(await file("session.json").text())
+if (env.launch === "restored") {
+  state = await file("session.json").json()
+}
 ```
 
 ### Loss of the GPU context
@@ -355,40 +360,24 @@ Only Android has a share sheet for now. `availability("share")` tells if this
 platform has one. Show the Share button unless it is `"unavailable"`.
 
 ```ts
-let png = new File([encodeImage(await captureSnapshot(boardNode))], "board.png", { type: "image/png" })
-if (availability("share") !== "unavailable") await navigator.share({ text: "My board", files: [png] })
+let pixels = encodeImage(await captureSnapshot(boardNode))
+let png = new File([pixels], "board.png", { type: "image/png" })
+if (availability("share") !== "unavailable") {
+  await navigator.share({ text: "My board", files: [png] })
+}
 ```
 
 ## Reference
 
-The API of Core is its types. `@solidrt/core` ships `types.d.ts` and
-`jsx-runtime.d.ts` as sources. A prop has a doc comment when its meaning is
-different from the CSS or DOM meaning that you know. These pages show the
-declarations themselves. Thus, they tell you exactly what your editor tells
-you.
+- **Elements.** Each [element](/core/elements/) has a page with examples and
+  its props. The page also describes its detached form.
+- **Shared props.** Many elements take the same props. These pages describe
+  them: [Layout](/core/layout/), [Paint](/core/paint/),
+  [Transforms](/core/transforms/), [Transitions](/core/transitions/) and
+  [Input](/core/input/).
+- **Text and GPU.** [Custom line breaks](/core/line-breaks/) is for text in a
+  shape. [Shaders](/core/shaders/) and [GPU](/core/gpu/) are for your own GPU
+  programs.
 
-The declarations are in groups by subject, not by element. Most props are on
-more than one element. For example, all elements take pointer handlers, and
-almost all drawing elements take paint props. One page for each element would
-show the same interface many times. It would also not show where a prop comes
-from.
-
-- [Element vocabulary](/core/vocabulary/): each element, the prop interfaces
-  that it takes, and what occurs when you clear a prop.
-- [Elements](/core/elements/): `window` and `view`, the elements that give
-  the structure.
-- [Drawing](/core/drawing/): `rect`, `oval`, `line`, `path`, `shader`,
-  `texture`, and the paint props that they share.
-- [Text](/core/text/): `text` and `span`.
-- [Detached elements](/core/detached/): the `d-*` forms and their geometry
-  in paint space.
-- [Layout](/core/layout/): flexbox, the grid subset, and the props of the
-  box.
-- [Transforms](/core/transforms/): the transform after the layout, the
-  opacity, and the scroll offsets.
-- [Input](/core/input/): the handlers and the event objects that they get.
-- [Shaders](/core/shaders/): the `shader` prop on `window` and `view`, and
-  the `shader` element.
-- [GPU](/core/gpu/): textures, shader targets, pipelines and the draw list
-  from `@solidrt/core/gpu`.
-- [Types](/core/types/): the aliases that the props share.
+The types of `@solidrt/core` are in `types.d.ts`. Your editor shows them, with
+more details for each prop.

@@ -2,6 +2,9 @@
 
 {{ usage assets }}
 
+This command converts the files in the `assets/` folder of the project into
+the files that the app receives.
+
 The app names the file that the artist exported, for example `assets/car.glb`
 or `assets/sky.hdr`. Under the same path, the app receives the format of the
 runtime, for example a `.sol3m` or a `.sol3e`. A loader identifies the format
@@ -16,6 +19,16 @@ assets/car.glb  3d/model -> sol3m  converted in 4.1 s
 assets/car.bin  used by assets/car.gltf, not shipped
 assets/sky.hdr  3d/environment -> sol3e  fresh
 ```
+
+## Options
+
+{{ options assets }}
+
+| Option | Description |
+| --- | --- |
+| `-o, --output <dir>` | Writes all the files that ship to `<dir>/assets/`. The folder must be empty, absent, or the output of an earlier run. |
+| `-d, --dev` | Converts for development: the tools that are only for production do not run. The default is production. |
+| `--json` | Prints the files that ship as one JSON object. The lines about the conversion go to stderr. |
 
 ## Which tool converts a file
 
@@ -64,13 +77,10 @@ A file that a conversion consumed does not ship. Examples are the `.bin` file
 and the images of a `.gltf` file.
 
 Each project has one cache for the converted files, `.solidrt-data/assets/`.
-The dev server, `sol test`, `sol render` and `sol pack` share it. A second run
-of any of them converts nothing. Thus, the files that you test are the files
-that ship.
-
-`--output <dir>` writes all the files that ship to `<dir>/assets/`: the
-converted files and the others. The build of
-the demos uses this option. `--json` prints the list of the files as JSON.
+The dev server, `sol test`, `sol render` and `sol pack` share it, and convert
+only what changed. Thus, the models and the images that you test are the ones
+that ship. A shader file is different: only a production build removes its
+comments.
 
 To write your own tool, read `agents/tools.md` of the CLI. To run a tool by
 hand, refer to [sol tool](../tool/docs.md).

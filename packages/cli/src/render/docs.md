@@ -17,6 +17,27 @@ sol render --script session.json --fps 60 --duration 5
 sol render --settle --strict --size 480x640 --duration 1 --fps 2
 ```
 
+## Options
+
+{{ options render }}
+
+| Option | Description |
+| --- | --- |
+| `-o, --output <dir>` | The folder for the frames, which are PNG files. Refer to [The frames](#the-frames). |
+| `--size <WxH>` | The size of a frame in physical pixels. The default is 1280x720. |
+| `--fps <N>` | The number of frames per second. The default is 60. |
+| `--duration <N>` | The duration in seconds. It can have a fraction. The default is 1. |
+| `--script <file>` | A recorded script to replay. |
+| `--link <link>` | Starts the app at a link. Refer to [Start at a link](#start-at-a-link). |
+| `--settle` | Waits until the app is at rest before the first frame. |
+| `--strict` | Makes the render fail when the app logs an error. |
+| `--seed <n>` | Gives `Math.random()` a different sequence. The default is 0. |
+| `-c, --client <N>` | The client number. Each number has its own data. The default is 0. |
+| `--data-root <dir>` | The folder with the data of the local clients. The default is `~/.solidrt/clients`. |
+| `--project` | Uses the file as the entry of the project in the current folder. |
+| `--file` | Uses the file alone and ignores the project in the current folder. |
+| `-- <args...>` | Everything after `--` goes to the app as its arguments. |
+
 ## Time
 
 A render does not use the real time. The time is the frames, as in an app
@@ -76,12 +97,13 @@ Each frame comes after a frame callback. Frame k shows the app after its
 the first callback, but does not write it.
 
 Each render writes its frames to a new folder,
-`renders/<app>-<YYYY-MM-DD-HHMMSS>/`, and prints the path. The folder is in the
+`renders/<app>-<YYYY-MM-DD-HHMMSS>/`, and prints the path. The frames are PNG
+files with a number: `frame-000000.png`, `frame-000001.png`. The folder is in the
 folder where you run the command. `<app>` is the last segment of the `appId`.
 The time is the local time when the render started. A render never deletes the
 frames of a different render, and never writes into its folder.
 
-`-o <dir>` selects a different folder. That folder must be empty, or must not
+`--output <dir>` selects a different folder. That folder must be empty, or must not
 exist.
 
 ## What the app gets
@@ -94,5 +116,5 @@ exist.
   project (`solidrt.fonts` in package.json) have priority over them. Thus, the
   text has the same fonts as with the dev server.
 - **Data.** The app uses the same sandbox as with a dev client. The options
-  `--data-root` and `-c` have the same defaults as in `sol run`. Thus, the
+  `--data-root` and `--client` have the same defaults as in `sol run`. Thus, the
   frames show the state that a dev session made.

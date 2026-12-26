@@ -125,8 +125,8 @@ function startCatalog(status = 200) {
 }
 ```
 
-`serve` starts a server in the test. With `startCatalog(500)`, you can test what
-the user sees when the search fails:
+`serve` starts a server in the test. With `startCatalog(500)`, you can test
+what the user sees when the search fails:
 
 ```tsx file=tests/reading-list.test.tsx from=examples/reading-list part
 test("a failed search shows the error and can start again", async (app) => {
@@ -165,8 +165,7 @@ test("a link opens the screen of a book", async (app) => {
 ```
 
 `app.link` sends a link as the operating system does. Use the `appId` of your
-own app. `app.back` is the
-Back button of the device.
+own app. `app.back` is the Back button of the device.
 
 ## Test one component
 

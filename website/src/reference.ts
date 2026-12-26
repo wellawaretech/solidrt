@@ -42,6 +42,60 @@ function declaredIn(rel: string): string {
 
 export type Declaration = { name: string; exported: boolean; extends: string[]; source: string };
 
+// Where the bracket that opens at `open` closes. An arrow closes nothing.
+function closeOf(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if ("([{<".includes(text[i]!)) depth++;
+    else if (")]}>".includes(text[i]!) && text.slice(i - 1, i + 1) !== "=>" && --depth === 0) return i;
+  }
+  throw new Error(`a bracket that does not close: ${text.slice(0, text.indexOf("\n"))}`);
+}
+
+// Where a line of a type leaves it open, and where the next one goes on.
+const TYPE_OPEN = /(?:[=|&?:,]|\bextends)\s*$/;
+const TYPE_GOES_ON = /^\s*(?:[|&?:]|extends\b)/;
+
+// How many lines an interface, a type alias or a class takes.
+function typeLines(text: string, kind: string): number {
+  // Comments blanked, their line breaks kept: they hold brackets and prose.
+  let blank = (match: string, quoted?: string) => quoted ?? match.replace(/[^\n]/g, " ");
+  let lines = text.replace(/("(?:[^"\\\n]|\\.)*"|`[^`]*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, blank).split("\n");
+  // The code of a class can compare with < and >.
+  let [opens, closes] = kind === "class" ? ["([{", ")]}"] : ["([{<", ")]}>"];
+  let depth = 0;
+  let braces = kind === "type";
+  for (let [at, line] of lines.entries()) {
+    for (let ch of line.replace(/=>/g, "")) {
+      if (opens.includes(ch)) depth++;
+      else if (closes.includes(ch)) depth--;
+      if (ch === "{") braces = true;
+    }
+    let next = lines.slice(at + 1).find((l) => l.trim() !== "") ?? "";
+    if (depth <= 0 && braces && !TYPE_OPEN.test(line) && !TYPE_GOES_ON.test(next)) return at + 1;
+  }
+  return lines.length;
+}
+
+// The end of a function's signature: after the parameter list, and after the
+// return type if it has one. `at` is the end of the function's name.
+function signatureEnd(text: string, at: number): number {
+  if (text[at] === "<") at = closeOf(text, at) + 1;
+  at = closeOf(text, text.indexOf("(", at)) + 1;
+  if (!/^\s*:/.test(text.slice(at))) return at;
+  // The type goes on to the body's brace or the end of the line. A brace at
+  // its start, or after an operator or an `is`, is a type of its own.
+  let isType = true;
+  for (at = text.indexOf(":", at) + 1; at < text.length; at++) {
+    let ch = text[at]!;
+    if (ch === " ") continue;
+    if (ch === "\n" || ch === ";" || (ch === "{" && !isType && !text.slice(0, at).endsWith(" is "))) break;
+    if ("([{<".includes(ch)) at = closeOf(text, at);
+    isType = "|&".includes(ch) || (ch === ">" && text[at - 1] === "=");
+  }
+  return text.slice(0, at).trimEnd().length;
+}
+
 // Top-level declarations of a TypeScript source, each with the comment block
 // directly above it (no blank line between). `interface` / `type` /
 // `class` run to the line that closes their top-level brace (or are a single
@@ -65,22 +119,23 @@ export function splitDeclarations(source: string): Map<string, Declaration> {
     let end = i;
     let body: string;
     if (kind === "function" || kind === "const" || kind === "let") {
-      // Signature: lines continue while they end in "(" or "," (an open
-      // parameter list); the line that ends in the body's or value's opening
-      // brace, or in nothing special, closes it. The opener is cut off.
-      while (end < lines.length - 1 && /[(,]\s*$/.test(lines[end]!)) end++;
-      body = lines.slice(i, end + 1).join("\n").replace(/\s*(=\s*)?[{[(]\s*$/, "");
-    } else {
-      let depth = 0;
-      for (; end < lines.length; end++) {
-        let line = lines[end]!;
-        for (let ch of line) {
-          if (ch === "{") depth++;
-          else if (ch === "}") depth--;
-        }
-        if (depth <= 0 && (line.includes("}") || !line.includes("{"))) break;
+      // Signature: a function runs to the end of its return type, anything
+      // else is one line. The body, or the opener of the value, is cut off.
+      if (kind === "function") {
+        let text = lines.slice(i).join("\n");
+        body = text.slice(0, signatureEnd(text, head[0].length));
+        end = i + body.split("\n").length - 1;
+      } else {
+        body = lines[i]!.replace(/\s*=\s*[\w.\s]*[{[(]+\s*$|\s*[{[(]\s*$/, "");
       }
+    } else {
+      end = i + typeLines(lines.slice(i).join("\n"), kind) - 1;
       body = lines.slice(i, end + 1).join("\n");
+    }
+    // A global is an interface and a value of one name: the interface says more.
+    if ((kind === "const" || kind === "let") && out.has(head[3]!)) {
+      i = end + 1;
+      continue;
     }
     let comment = start < i ? lines.slice(start, i).join("\n") + "\n" : "";
     out.set(head[3]!, {

@@ -2,6 +2,8 @@
 
 {{ usage tool }}
 
+This command runs a tool, or lists the installed tools.
+
 A tool is a script that runs on your computer, not in the app. Most tools
 convert a file into the format of the runtime. For example, `3d/model`
 converts a glTF model. The packages of SolidRT ship tools, and a project can

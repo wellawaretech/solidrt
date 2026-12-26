@@ -413,8 +413,8 @@ moves core's peerDependencies and the scaffold's pins
   frame rate; only the first shaping cost anything. A long text (thousands
   of distinct words: a document, license notices) costs that first shaping
   for every distinct word, half a second or more on a phone in one call:
-  prepare it per paragraph as the reader reaches it (docs/text.md, "Long
-  texts").
+  prepare it per paragraph as the reader reaches it (docs/line-breaks.md,
+  "Long texts").
   `carets: true` adds every unit's per-grapheme x positions as one table
   (`prepared.carets.first[i]` to `first[i + 1]` index `offset` and `x`) -
   the ONLY kerned per-glyph source; per-character `measureText` drops

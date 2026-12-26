@@ -117,8 +117,8 @@ shows on all screens except the list.
 
 `router.back()` removes the top screen. When a link starts the app at a book,
 there is no screen below it, and `router.back()` returns `false`. The same
-occurs when the dev server loads the app again. For this, `useBack` goes to
-the list.
+occurs when the dev server loads the app again. In these cases,
+`useBack` goes to the list.
 
 ## 4. Make the screens
 

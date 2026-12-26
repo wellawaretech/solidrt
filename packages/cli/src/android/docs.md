@@ -17,6 +17,25 @@ prints the id of the client.
 - **No running server.** The client starts on its own and shows the player.
   With `--port`, the server must run.
 
+## Options
+
+{{ options android }}
+
+| Option | Description |
+| --- | --- |
+| `--device <serial>` | Selects one device. Refer to [Select a device](#select-a-device). |
+| `--port <N>` | Selects the dev server on this port of this computer. |
+| `--env NAME=value` | Sets an environment variable for the client. You can use it more than one time. |
+| `--install` | Installs the client again, also when it is up to date. |
+| `--restart` | Stops the client and starts it again. Refer to [Restart the client](#restart-the-client). |
+| `--apk` | Packs, installs and starts the app, not the client. Refer to [Install the app](#install-the-app). |
+| `--force` | Uninstalls an app that blocks the installation, without a question. This deletes the data of that app. |
+| `--census` | Measures the frames on the screen. Refer to [Measure the frames on the screen](#measure-the-frames-on-the-screen). |
+
+You cannot use `--restart` together with `--apk`, `--install`, `--force`,
+`--census` or an APK file. You cannot use `--apk` together with `--install` or
+`--census`.
+
 ## Select a device
 
 When more than one device is connected, the command asks which devices to use.
@@ -107,11 +126,16 @@ SolidRT uses these figures for every decision about frame pacing and paint
 cost on Android. The compositor makes the record, so an error in a counter of
 the runtime cannot change it.
 
-| Option | Effect |
+These options are for `--census` only:
+
+{{ options android }}
+
+| Option | Description |
 | --- | --- |
-| `--clear` | deletes the history before the measurement |
-| `--seconds <N>` | waits this time before it reads the record |
-| `--layer <name>` | selects a layer by a part of its name, to measure a different surface |
+| `--clear` | Deletes the history before the measurement. |
+| `--seconds <N>` | Waits this number of seconds before it reads the record. |
+| `--layer <name>` | Selects a layer by a part of its name, to measure a different surface. |
+| `--json` | Prints the figures as JSON. |
 
 To measure one interaction, run `sol android --census --clear --seconds 5`.
 Use the app during this time, by hand or with the control API. Without

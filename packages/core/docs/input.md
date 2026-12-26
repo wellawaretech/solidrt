@@ -5,18 +5,72 @@ Pointer, wheel, key and text events are props on all elements. There is no
 subscription.
 
 An event goes from the hit leaf up to the root. `stopPropagation()` stops it.
+Enter and leave are different: each element gets its own.
 
 ## Handlers
 
-{{ decl packages/core/src/types.d.ts InputProps }}
+{{ fields packages/core/src/types.d.ts InputProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `onPointerDown`, `onPointerUp` | none | A finger or a button goes down, and up. |
+| `onPointerMove` | none | The pointer moves. |
+| `onPointerEnter`, `onPointerLeave` | none | The pointer enters the element, and leaves it. |
+| `onPointerCancel` | none | The system took the pointer away, for example for a back swipe. No up follows. |
+| `onWheel` | none | The mouse wheel or the touchpad scrolls. |
+| `onKeyDown`, `onKeyUp` | none | A key goes down, and up. Refer to [Key events](#key-events). |
+| `onTextInput` | none | The user enters text. Refer to [Text entry](#text-entry). |
+| `onFocus`, `onBlur` | none | The element gets the focus, and loses it. |
+| `focusable` | `false` | Puts the element in the list of `getFocusables()`. |
+| `pointerEvents` | from the parent | `"auto"` makes the element and its children targets. `"none"` lets the pointer go through all of them. `"all"` makes them one target. |
+| `cursor` | the arrow | The mouse cursor over the element: the name of a shape, `"none"`, or a cursor from `createCursor`. |
+| `textInputHints` | from the system | Settings for the keyboard: `type`, `capitalize`, `autocorrect` and `multiline`. |
+
+There is no `onClick`. An up also comes at the end of a drag. For a button, use
+`createTap`:
+
+```tsx
+import { createTap } from "@solidrt/core"
+
+function Button(props: { label: string; onTap: () => void }) {
+  let tap = createTap({ onTap: () => props.onTap() })
+  return (
+    <view
+      ref={tap.ref}
+      {...tap.handlers}
+      padding={12}
+      cursor="pointer"
+    >
+      <d-rect
+        color={tap.pressed() ? "#1d4ed8" : "#3b82f6"}
+        radius={8}
+      />
+      <text color="white">{props.label}</text>
+    </view>
+  )
+}
+```
+
+Core also has `createDoubleTap`, `createLongPress`, `createPan`, `createSwipe`
+and `createTransform` (move, pinch and turn with two fingers).
+
+These two props are also on all elements:
+
+{{ fields packages/core/src/types.d.ts NodeProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `label` | none | A name for tests and tools: `find({ label })` finds the element. It has no effect on the screen. |
+| `pixelSnap` | `true` | `false` stops the rounding to whole pixels, for this element and all in it. Refer to [Pixel snapping](/guides/animation/#pixel-snapping). |
 
 `pointerEvents="none"` removes an element from the hit test. The path of an
 event also does not include that element as an ancestor. Thus, the
-`parentX`/`parentY` of an event stay in the coordinates that you expect.
+`parentX`/`parentY` of an event stay in the coordinates that you expect. A child
+with `"auto"` or `"all"` is a target again.
 
 The focus is explicit:
 
-- `setFocus(node)` moves the focus.
+- `setFocus(node.id)` moves the focus.
 - `onFocus` and `onBlur` report it.
 - `focusable` only marks an element as a candidate for `getFocusables()`.
 
@@ -30,12 +84,34 @@ Coordinates are logical points. Thus, a handler reads the same numbers on a
 high-density phone screen and on a desktop monitor. An event gives the
 position in three frames of reference. This makes the code for a drag short:
 
-{{ decl packages/core/src/types.d.ts PointerEvent }}
+{{ fields packages/core/src/types.d.ts PointerEvent }}
+
+| Field | Description |
+| --- | --- |
+| `clientX`, `clientY` | The position in the window. |
+| `localX`, `localY` | The position in the element that has the handler. |
+| `parentX`, `parentY` | The position in the parent of that element: the coordinates of its own `x` and `y`. |
+| `movementX`, `movementY` | The movement after the previous move event. |
+| `pointerId` | The number of the finger or the mouse. |
+| `pointerType` | The type of the pointer. |
+| `button` | The button that went down or up. `0` is the primary button. |
+| `shiftKey`, `ctrlKey`, `altKey`, `metaKey` | If the user holds this key. |
+| `timeStamp` | When the input occurred, in ms. Compare it only with other events. |
+| `predicted` | `true` for a move that the runtime predicted. Refer to [Predicted moves](/core/#time-and-predicted-moves). |
+| `target` | The id of the deepest element at the pointer. |
+| `currentTarget` | The id of the element whose handler runs. |
+| `stopPropagation` | Stops the event. The elements around this one do not get it. |
 
 To drag an element, use `x = parentX - grab offset`. Get the grab offset from
 `localX`/`localY` at the pointer down.
 
-{{ decl packages/core/src/types.d.ts WheelEvent }}
+A wheel event has the same fields, and these two:
+
+{{ fields packages/core/src/types.d.ts WheelEvent }}
+
+| Field | Description |
+| --- | --- |
+| `deltaX`, `deltaY` | How far to scroll, in pixels. |
 
 ## Logical points
 
@@ -65,7 +141,16 @@ tap slop, the pan slop, the double-tap slop and the swipe limits.
   supplies no values, and the constants are in iOS points.
 - `"app"`: the app overrides the values with `setTouch`.
 
-{{ decl packages/core/src/touch.ts TouchMetrics }}
+{{ fields packages/core/src/touch.ts TouchMetrics }}
+
+| Field | Without a platform value | Description |
+| --- | --- | --- |
+| `tapSlop` | `10` | How far a finger can move in a tap. |
+| `panSlop` | `8` | How far a finger moves before a drag starts. |
+| `doubleTapSlop` | `100` | The largest distance between the two taps of a double tap. |
+| `swipeMinDistance` | `24` | The smallest distance of a swipe. |
+| `swipeMinVelocity` | `300` | The lowest speed of a swipe, in points per second. |
+| `source` | `"runtime"` | Where the values come from. |
 
 To override a value, call `setTouch({ tapSlop: 16 })`. The fields that you
 do not name keep their values. To remove the override, call
@@ -103,7 +188,18 @@ value, which follows the keyboard layout (`"a"`, `"!"`, `"Enter"`,
 `"ArrowLeft"`). `code` is the physical position of the key (`"KeyA"`,
 `"Digit1"`).
 
-{{ decl packages/core/src/types.d.ts KeyEvent }}
+{{ fields packages/core/src/types.d.ts KeyEvent }}
+
+| Field | Description |
+| --- | --- |
+| `key` | The logical value of the key. |
+| `code` | The physical position of the key. |
+| `repeat` | `true` when the user holds the key and the event repeats. |
+| `shiftKey`, `ctrlKey`, `altKey`, `metaKey` | If the user holds this key. |
+| `timeStamp` | When the input occurred, in ms. Compare it only with other events. |
+| `target` | The id of the element with the focus, or of the window. |
+| `currentTarget` | The id of the element whose handler runs. |
+| `stopPropagation` | Stops the event. The elements around this one do not get it. |
 
 A key event starts at a different place than a pointer event. The keydown and
 the keyup start at the focused node, go through its ancestors, and always end
@@ -115,7 +211,11 @@ root. Thus, use `<window onKeyDown>` for the shortcuts of the full app.
 Do not use key events to get text. The printable characters that a user
 enters go to `onTextInput` of the focused node:
 
-{{ decl packages/core/src/types.d.ts TextEvent }}
+{{ fields packages/core/src/types.d.ts TextEvent }}
+
+| Field | Description |
+| --- | --- |
+| `text` | The characters that the user entered. |
 
 The focus alone does not show the on-screen keyboard. A tap on the field shows
 it, and so does a call to `startTextInput()`. While a physical keyboard is

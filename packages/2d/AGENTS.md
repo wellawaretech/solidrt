@@ -377,8 +377,8 @@ through `spritePlace` (agents/materials.md). Record and tile layers have
 neither: `anchorX`/`anchorY` throw on a record layer, and a trimmed
 frame throws at the write on a record layer and a tile layer, naming
 the node layer. Core's `d-texture` draws only the rect it is given; its
-own `anchorX`/`anchorY` and the crop formula are core's
-docs/detached.md.
+own `anchorX`/`anchorY` are in core's docs/detached.md and the crop
+formula in its docs/texture.md.
 
 ### Bringing a sprite pack in
 

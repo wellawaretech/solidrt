@@ -20,7 +20,8 @@ list passes the typecheck and has no effect, with no warning.
 
 The one that bites first is `label`: a test names a control that has no text
 with `find({ label })`, and a `<Switch>` or a `<View label="...">` cannot be
-found. `pixelSnap`, from core's `NodeProps`, is dropped in the same way. The example `examples/reading-list` wraps its Switch in core's
+found. `pixelSnap`, from core's `NodeProps`, is dropped in the same way. The
+example `examples/reading-list` wraps its Switch in core's
 `<view label="...">` for this reason.
 
 ## Done looks like

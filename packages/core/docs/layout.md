@@ -1,50 +1,175 @@
 # Layout
 
-The layout is flexbox, plus a line-based subset of CSS grid. It applies to the
-full element tree. The prop names are the CSS names. Thus, `flexDirection`,
-`alignItems`, `justifyContent`, `gap`, `padding` and `width` have the meaning
-that you know.
+The layout gives each element a box. It is flexbox, plus a part of CSS grid.
+The prop names are the names of CSS, and they have the same meaning.
 
-These props are on `window`, on `view`, and on the layout form of all the
-drawing and text elements. They are not on the
-[detached](/core/detached/) forms, which have their own geometry.
+```tsx picture=layout size=380x150
+<view
+  width={340}
+  height={110}
+  padding={12}
+  gap={12}
+  flexDirection="row"
+>
+  <d-rect color="#1b2440" radius={12} />
+  <view width={80}>
+    <d-rect color="#3b82f6" radius={8} />
+  </view>
+  <view flex={1} gap={12}>
+    <view flex={1}>
+      <d-rect color="tomato" radius={8} />
+    </view>
+    <view flex={1}>
+      <d-rect color="#facc15" radius={8} />
+    </view>
+  </view>
+</view>
+```
+
+![A row with a fixed column and a column that fills the space](/images/core/layout@2x.png)
+
+`window`, `view`, and the layout form of all other elements take these props.
+The [detached](/core/detached/) forms and `span` do not take them.
+
+These defaults are different from the defaults of a web page:
+
+- A `view` and the `window` are flex containers, and their children are in a
+  column.
+- `width` and `height` include the padding, as with `box-sizing: border-box`.
+- `position` is `"relative"`.
 
 ## Units
 
-A number is pixels. A percentage is `pct(50)`, which is a branded value and
-not a string to parse. The string form `"50%"` is also permitted, so that CSS
-that you paste continues to work.
-
-```tsx nocheck
-<view flexDirection="row" gap={8} padding={16}>
-  <view width={pct(50)} />
-</view>
-```
+A number is pixels: logical pixels, which do not depend on the density of the
+screen. `pct(50)` is 50 percent. The string `"50%"` is also permitted.
 
 {{ decl packages/core/src/types.d.ts Dimension }}
 
 {{ decl packages/core/src/types.d.ts LengthPercentage }}
 
-## The box
+`pct` comes from `@solidrt/core`. A percentage applies to the box of the
+parent, as in CSS.
 
-{{ decl packages/core/src/types.d.ts LayoutProps }}
+## Box
 
-Two parts are different from CSS:
+{{ fields packages/core/src/types.d.ts LayoutProps }}
 
-- **`position`** has only two values: `relative` and `absolute`. An absolute
-  element does not become a containing block. It resolves against the nearest
-  ancestor with `position="relative"`.
-- **`float` and `clear`** are not for page layout. They apply to an element
-  that is a child of a `<text>`. There, the element is an inline atom, and the
-  lines wrap around it.
+| Prop | Default | Description |
+| --- | --- | --- |
+| `width`, `height` | `"auto"` | The size of the box. |
+| `minWidth`, `minHeight` | `"auto"` | The smallest size. |
+| `maxWidth`, `maxHeight` | `"auto"` | The largest size. |
+| `aspectRatio` | none | The width divided by the height. It sets the side that has no size. |
+| `padding` | `0` | The space between the edge of the box and its content. |
+| `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft` | from `padding` | The space on one side. |
+| `margin` | `0` | The space around the box. `"auto"` takes the space that is left. |
+| `marginTop`, `marginRight`, `marginBottom`, `marginLeft` | from `margin` | The space on one side. |
+| `display` | `"flex"` | How a `view` arranges its children. `"none"` removes the element from the screen and from the layout. |
+| `position` | `"relative"` | `"absolute"` takes the element out of the row or the column. Refer to [Position](#position). |
+| `top`, `right`, `bottom`, `left` | `"auto"` | The distance to the sides of the box that the element is positioned in. |
+| `overflow` | `"visible"` | What happens to content that is larger than the box. All other values clip it. |
+| `overflowX`, `overflowY` | from `overflow` | The same, for one axis. |
+| `contain` | none | `"size"` makes the box independent of its content. Refer to [contain](#contain). |
+| `float` | none | Only for an element in a `text`: puts it at one side. Refer to [Text](#text). |
+| `clear` | none | Only for an element in a `text`: puts it below the floats of that side. |
+
+`"scroll"` clips the content, but it does not scroll it. To scroll, change
+[scrollX and scrollY](/core/transforms/), or use the `ScrollView` of
+[Components](/extensions/components/).
+
+## Position
+
+An absolute element is positioned in its parent. `top`, `left`, `right` and
+`bottom` are distances from the sides of the parent, and a percentage is a part
+of the size of the parent. This is simpler than CSS, where the `position` of
+the parent has an effect.
+
+There is no `"fixed"` and no `"sticky"`. For a layer above the app, use the
+`Portal` of [Components](/extensions/components/).
 
 ## Flexbox
 
-{{ decl packages/core/src/types.d.ts FlexboxProps }}
+{{ fields packages/core/src/types.d.ts FlexboxProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `flexDirection` | `"column"` | The main axis: the direction of the children. |
+| `flexWrap` | `"nowrap"` | If children that do not fit go to a next line. |
+| `justifyContent` | start | The position of the children on the main axis. |
+| `alignItems` | `"stretch"` | The position of the children on the other axis. |
+| `alignContent` | `"stretch"` | The position of the lines, when the children wrap. |
+| `alignSelf` | from `alignItems` | The position of this child on the other axis. |
+| `gap` | `0` | The space between the children. |
+| `rowGap`, `columnGap` | from `gap` | The space between the lines, and between the columns. |
+| `flex` | none | The short form of the next three props. `flex={1}` takes the space that is left. |
+| `flexGrow` | `0` | The part of the space that is left that this child takes. |
+| `flexShrink` | `1` | How much this child gives when there is too little space. |
+| `flexBasis` | `"auto"` | The size before the child grows or shrinks. |
 
 ## Grid
 
-{{ decl packages/core/src/types.d.ts GridProps }}
+Set `display="grid"`. The grid has lines with numbers. A track is a number,
+`"100px"`, `"1fr"` or `"auto"`. Percentages, `repeat()`, `minmax()`, named lines
+and areas are not there.
+
+```tsx picture=layout-grid size=380x150
+<view
+  display="grid"
+  gridTemplateColumns="1fr 1fr 1fr"
+  gap={10}
+  height={110}
+>
+  <view gridColumnStart={1} gridColumnEnd={3}>
+    <d-rect color="#3b82f6" radius={8} />
+  </view>
+  <view>
+    <d-rect color="tomato" radius={8} />
+  </view>
+  <view>
+    <d-rect color="#facc15" radius={8} />
+  </view>
+  <view gridColumnStart={2} gridColumnEnd={4}>
+    <d-rect color="#4ade80" radius={8} />
+  </view>
+</view>
+```
+
+![A grid of three columns with two cells that are two columns wide](/images/core/layout-grid@2x.png)
+
+{{ fields packages/core/src/types.d.ts GridProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `gridTemplateColumns`, `gridTemplateRows` | none | The sizes of the tracks, for example `"1fr 2fr"`. |
+| `gridAutoColumns`, `gridAutoRows` | from the content | The size of the tracks that the template does not have, in pixels. |
+| `gridAutoFlow` | `"row"` | The order in which children without a position fill the grid. |
+| `gridColumnStart`, `gridColumnEnd` | next cell | The vertical lines where the child starts and ends. |
+| `gridRowStart`, `gridRowEnd` | next cell | The horizontal lines where the child starts and ends. |
+
+## contain
+
+With `contain="size"`, the content of an element does not make its box larger.
+The box has only the size that its props and its parent give it.
+
+Use it for an element that must fill the space that is left, but whose content
+can be larger. On the web, `minHeight: 0` has this function.
+
+## Text
+
+`float` and `clear` are only for an element in a `text`. The element goes to one
+side, and the lines wrap around it. `clear` starts a new line below the floats.
+
+```tsx picture=layout-float size=380x150
+<text color="#e5e7eb" fontSize={16} lineHeight={1.35}>
+  <view float="left" width={64} height={64} marginRight={12}>
+    <d-rect color="tomato" radius={8} />
+  </view>
+  The lines of this paragraph go around the picture on the left. Below
+  the picture, they use the full width of the box again.
+</text>
+```
+
+![A paragraph that goes around a square](/images/core/layout-float@2x.png)
 
 ## Measuring
 
@@ -53,7 +178,7 @@ functions read the most recent layout:
 
 | Function | What it returns |
 | --- | --- |
-| `getBoundingBox(node)` | The box as `{ x, y, width, height }`, with all transforms applied. It is relative to the nearest ancestor with `position="relative"`, or to the window if there is no such ancestor. Before the first layout, it returns `null`. |
+| `getBoundingBox(node)` | The box as `{ x, y, width, height }`, with all transforms applied. It is relative to the nearest ancestor on which the app set `position="relative"`. If there is no such ancestor, it is relative to the window. Before the first layout, it returns `null`. |
 | `getBoundingBoxViewport(node)` | The same box, but always relative to the window. The `clientX`/`clientY` of a pointer event use the same space. |
 
 The two functions read a snapshot. They are not reactive.

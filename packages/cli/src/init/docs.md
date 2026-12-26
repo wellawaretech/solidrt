@@ -2,7 +2,7 @@
 
 {{ usage init }}
 
-Makes a new SolidRT project in a new folder. The usual way to run it is
+This command makes a new SolidRT project in a new folder. The usual way to run it is
 `bun create solidrt <dir>`. That command runs `sol init`, and you install
 nothing before it.
 
@@ -27,6 +27,14 @@ The command writes these files, and then installs the dependencies:
 | `.mcp.json` | The connection between Claude Code and the running app. Refer to [sol mcp](../mcp/docs.md) |
 | `README.md` | The first steps and the scripts |
 | `.gitignore` | The folders that git must ignore |
+
+## Options
+
+{{ options init }}
+
+| Option | Description |
+| --- | --- |
+| `--runtime` | Adds a runtime of your own. Refer to [A project with its own runtime](#a-project-with-its-own-runtime). |
 
 ## A project with its own runtime
 

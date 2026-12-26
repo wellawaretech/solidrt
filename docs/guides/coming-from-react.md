@@ -68,5 +68,5 @@ JSX, or in `createMemo`.
 Import all names from `@solidrt/core`, not from `solid-js`. `@solidrt/core`
 exports the reactive and control-flow names again, together with the
 elements and the remaining parts of Core. The elements are native nodes, not
-DOM elements. Thus, there is no `className`, `style` or `onClick`. The
-[element vocabulary](/core/vocabulary/) shows what to use.
+DOM elements. Thus, there is no `className`, `style` or `onClick`. The page
+[Elements](/core/elements/) shows what to use.

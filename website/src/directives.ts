@@ -6,14 +6,20 @@
 // unreadable file, missing symbol) fails the build: it names a declaration by
 // hand, so a rename in the source must not silently blank a page.
 //
+// A prop table is written by hand, and checked: the directive above it names
+// where the props come from, the build adds the Type column from the source,
+// and a prop the table lacks, or a row that names no prop, fails the build. An
+// options table of a sol command is checked in the same way.
+//
 // Paths are repo-relative, and readable as-is by someone browsing docs/ raw,
 // which is the whole reason the path is in the directive rather than implied.
 // One caveat, worth the simplicity: a directive is replaced wherever it appears,
 // including inside a fenced code block, so a page cannot show one literally.
 
 import { file } from "flux:fs";
-import { escapeHtml, highlight } from "./markdown.ts";
+import { escapeHtml, highlight, slugOf } from "./markdown.ts";
 import { splitDeclarations, type Declaration } from "./reference.ts";
+import { aliasOf, membersOf, stripComments, type Member } from "./members.ts";
 
 const ROOT = "..";
 
@@ -32,11 +38,17 @@ function code(source: string): string {
 // -- The CLI's usage text ---------------------------------------------------
 
 // The CLI keeps its whole usage text in one template (src/lib/usage.ts): a
-// "Commands:" table, then "<name>[/<name>] options:" blocks. That text is the
-// source, so a command documents itself the moment it is added there.
+// "Commands:" table, then blocks of options for one command or several. A
+// page shows the command line from it, and its options tables are checked
+// against it.
 const CLI_ARGS = "packages/cli/src/lib/usage.ts";
+// An option of a block, as the usage text spells it: `-o, --output <dir>`.
+const OPTION = /^ {2,6}(-.*?)(?: {2,}|$)/;
+// The options in the block that tells what a command works on, where each one
+// follows the file argument.
+const FILE_OPTION = /<file> (--\w+)/;
 
-type Command = { name: string; args: string; summary: string; options: { heading: string; text: string }[] };
+type Command = { name: string; args: string; options: Set<string> };
 
 let commands: Map<string, Command> | undefined;
 async function commandsOf(): Promise<Map<string, Command>> {
@@ -44,124 +56,409 @@ async function commandsOf(): Promise<Map<string, Command>> {
   let source = await file(ROOT + "/" + CLI_ARGS).text();
   let usage = source.match(/const USAGE = `Usage: sol[^`]*`/)?.[0].slice("const USAGE = `".length, -1) ?? "";
   let [, commandsText = "", optionsText = ""] = usage.match(/Commands:\n([\s\S]*?)\n\n([\s\S]*)/) ?? [];
-  let blocks = optionsText
-    .split("\n\n")
-    .map((block) => block.match(/^(\S+) options:\n([\s\S]*)$/))
-    .filter((m): m is RegExpMatchArray => m !== null)
-    .map((m) => ({ names: m[1]!.split("/"), heading: `${m[1]} options`, text: m[2]! }));
   commands = new Map();
   for (let line of commandsText.split("\n")) {
     let m = line.match(/^\s+(\S+)(.*?)\s{2,}(.+)$/);
-    if (!m) continue;
-    commands.set(m[1]!, {
-      name: m[1]!,
-      args: m[2]!.trim(),
-      summary: m[3]!.trim(),
-      options: blocks.filter((b) => b.names.includes(m![1]!)).map(({ heading, text }) => ({ heading, text })),
-    });
+    if (m) commands.set(m[1]!, { name: m[1]!, args: m[2]!.trim(), options: new Set() });
+  }
+  for (let block of optionsText.split("\n\n")) {
+    let [, names, title, text] = block.match(/^([a-z/]+)( options:|: what the command works on)\n([\s\S]*)$/) ?? [];
+    // "Global options:" is about sol itself.
+    if (!names && block.startsWith("Global options:")) continue;
+    if (!names) throw new Error(`${CLI_ARGS} has a block that is no list of options: ${block.split("\n")[0]}`);
+    let spelling = title === " options:" ? OPTION : FILE_OPTION;
+    let options = text!.split("\n").flatMap((line) => line.match(spelling)?.[1] ?? []);
+    for (let name of names.split("/")) {
+      let command = commands.get(name);
+      if (!command) throw new Error(`${CLI_ARGS} has options for ${name}, which is no command`);
+      for (let option of options) command.options.add(option);
+    }
   }
   return commands;
+}
+
+async function commandOf(name: string): Promise<Command> {
+  let command = (await commandsOf()).get(name);
+  if (!command) throw new Error(`no command ${name} in ${CLI_ARGS}`);
+  return command;
 }
 
 // Drop what was read from sources, so a dev rebuild reads them again.
 export function clearSourceCache(): void {
   parsed.clear();
   commands = undefined;
+  elements = undefined;
 }
 
-type Provider = (args: string[]) => Promise<string>;
+// -- Prop tables --------------------------------------------------------------
+
+// The JSX elements, each a sum of the interfaces in TYPES.
+const ELEMENTS = "packages/core/jsx-runtime.d.ts";
+const TYPES = "packages/core/src/types.d.ts";
+// Exported for the checker, not for a reader: ElementChildrenAttribute tells
+// TypeScript which prop gets the JSX children, and Pct is a brand that only
+// `pct()` makes, which the Layout page explains.
+const NOT_FOR_READERS = ["ElementChildrenAttribute", "Pct"];
+// In every element's sum: the `ref` callback, which the Elements page explains.
+const REF_INTERFACE = "ElementRef";
+// A word of a type up to this long stays on one line in the Type column.
+const UNBROKEN_TYPE_WORD = 28;
+
+/** A page as the directives see it, before any of them is resolved. */
+export type DirectivePage = { url: string; body: string };
+
+type Prop = Member & { owner: string };
+
+// Every prop of the interfaces, inherited ones included. The first interface
+// that has a prop wins, as the most derived one does in TypeScript.
+async function propsOf(path: string, names: string[]): Promise<Map<string, Prop>> {
+  let declarations = await declarationsOf(path);
+  let out = new Map<string, Prop>();
+  for (let name of names) {
+    let declaration = declarations.get(name);
+    if (!declaration) throw new Error(`no declaration ${name} in ${path}`);
+    for (let member of membersOf(declaration.source))
+      if (!out.has(member.name)) out.set(member.name, { ...member, owner: name });
+    for (let [prop, inherited] of await propsOf(path, declaration.extends))
+      if (!out.has(prop)) out.set(prop, inherited);
+  }
+  return out;
+}
+
+let elements: Map<string, string[]> | undefined;
+async function elementsOf(): Promise<Map<string, string[]>> {
+  if (elements) return elements;
+  let source = await file(ROOT + "/" + ELEMENTS).text();
+  let block = source.match(/interface IntrinsicElements \{[\s\S]*?\n  \}/)?.[0];
+  if (!block) throw new Error(`no IntrinsicElements map in ${ELEMENTS}`);
+  elements = new Map(
+    membersOf(block).map((m) => [m.name, m.type.split("&").map((s) => s.trim()).filter((s) => s !== REF_INTERFACE)]),
+  );
+  return elements;
+}
+
+const DIRECTIVE = /^\{\{ *(.+?) *\}\}$/gm;
+const TABLE_AFTER = /^\n+((?:\|.*(?:\n|$))+)/;
+const OPTIONS_TABLE = /^\{\{ *options +(.+?) *\}\}\n+((?:\|.*(?:\n|$))+)/gm;
+
+function cellsOf(row: string): string[] {
+  return row.replace(/^\|\s*|\s*\|$/g, "").split(/\s*(?<!\\)\|\s*/);
+}
+
+// What the first cell of a row names: its code words.
+function namesIn([first]: string[]): string[] {
+  return [...first!.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.replace(/\\\|/g, "|"));
+}
+
+// The options that the tables name: by the URL of the page, then by command.
+let optionRows = new Map<string, Map<string, Set<string>>>();
+
+// Where the pages explain each name: the page and the heading above it. A type
+// in a prop table links there; a type no page explains is written out.
+let explained = new Map<string, { url: string; anchor: string; how: "decl" | "values" | "fields" }>();
+// The names of TYPES that reach a reader: explained, on an element's page, or
+// written out in a Type column.
+let shown = new Set<string>();
+
+/** Read which declarations the pages explain. Runs before resolveDirectives. */
+export function indexDirectives(pages: DirectivePage[]): void {
+  explained.clear();
+  shown.clear();
+  optionRows.clear();
+  for (let { url, body } of pages) {
+    let rowsOf = new Map<string, Set<string>>();
+    optionRows.set(url, rowsOf);
+    for (let [, names, table] of body.matchAll(OPTIONS_TABLE)) {
+      let options = table!.trimEnd().split("\n").slice(2).flatMap((row) => namesIn(cellsOf(row)));
+      for (let name of names!.split(/\s+/)) {
+        let rows = rowsOf.get(name) ?? new Set<string>();
+        for (let option of options) {
+          if (rows.has(option)) throw new Error(`${url}: ${option} of sol ${name} is in two rows`);
+          rows.add(option);
+        }
+        rowsOf.set(name, rows);
+      }
+    }
+    let anchor = "";
+    for (let line of body.split("\n")) {
+      let heading = line.match(/^##+ (.+)$/);
+      if (heading) anchor = "#" + slugOf(heading[1]!);
+      let match = line.match(/^\{\{ *(decl|values|fields) +\S+ +(.+?) *\}\}$/);
+      if (!match) continue;
+      for (let name of match[2]!.split(/\s+/)) {
+        explained.set(name, { url, anchor, how: match[1] as "decl" | "values" | "fields" });
+        shown.add(name);
+      }
+    }
+  }
+}
+
+// Text as it stands in a table cell: everything markdown or HTML could read
+// is an entity.
+function literal(text: string): string {
+  return text.replace(/[^\w .,:;=-]|_/g, (ch) => `&#${ch.codePointAt(0)};`);
+}
+
+// A type as the Type column shows it: a name that a page explains is a link,
+// any other alias of the file is written out, and the forms that only help the
+// checker are simplified.
+async function typeCell(path: string, type: string, url: string): Promise<string> {
+  let declarations = await declarationsOf(path);
+  let write = (text: string): string =>
+    text.replace(/"[^"]*"|[A-Za-z_]\w*/g, (name, at: number) => {
+      let declaration = declarations.get(name);
+      if (!declaration || explained.has(name)) return name;
+      let alias = aliasOf(declaration.source);
+      if (alias === undefined) return name;
+      shown.add(name);
+      let written = write(alias);
+      let binds = /^(\[\]| &)/.test(text.slice(at + name.length)) || text.slice(0, at).endsWith("& ");
+      return binds && written.includes(" | ") ? `(${written})` : written;
+    });
+  let text = write(type)
+    .replace(/\(string & \{\}\)/g, "string")
+    .replace(/Omit<(\w+), [^>]*>/g, "$1");
+  let words = text.split(" ").map((word) => {
+    let html = "";
+    let at = 0;
+    for (let match of word.matchAll(/"[^"]*"|[A-Za-z_]\w*/g)) {
+      let target = explained.get(match[0]);
+      if (!target) continue;
+      let href = (target.url === url ? "" : target.url + "/") + target.anchor;
+      html += literal(word.slice(at, match.index)) + `<a href="${href}">${literal(match[0])}</a>`;
+      at = match.index! + match[0].length;
+    }
+    html += literal(word.slice(at));
+    return word.length <= UNBROKEN_TYPE_WORD ? `<span class="nobr">${html}</span>` : html;
+  });
+  return `<code>${words.join(" ")}</code>`;
+}
+
+// The hand-written table with its Type column added. `props` are the props a
+// row can name; returns the ones the rows did name.
+async function withTypes(path: string, table: string, props: Map<string, Prop>, url: string) {
+  let [head, rule, ...rows] = table.trimEnd().split("\n");
+  let join = ([first, ...rest]: string[], type: string) => `| ${[first, type, ...rest].join(" | ")} |`;
+  let columns = cellsOf(head!).length;
+  let named = new Set<string>();
+  let out = [join(cellsOf(head!), "Type"), join(cellsOf(rule!), "---")];
+  for (let row of rows) {
+    let own = cellsOf(row);
+    if (own.length !== columns) throw new Error(`the row "${row}" has ${own.length} cells, not ${columns}`);
+    let names = namesIn(own);
+    if (names.length === 0) throw new Error(`the row "${row}" names no prop`);
+    let types = new Set<string>();
+    for (let name of names) {
+      let prop = props.get(name);
+      if (!prop) throw new Error(`${name} is no prop here`);
+      if (named.has(name)) throw new Error(`${name} is in two rows`);
+      named.add(name);
+      types.add(await typeCell(path, prop.type, url));
+    }
+    if (types.size > 1) throw new Error(`${names.join(", ")} have different types and need rows of their own`);
+    out.push(join(own, [...types][0]!));
+  }
+  return { markdown: propsTable(out.join("\n")), named };
+}
+
+// The class is for the phone, where each row becomes a block (site.css). The
+// header row is not there, so a third of four cells, the default, needs its
+// header as a label.
+function propsTable(table: string): string {
+  let [, , third, last] = cellsOf(table.slice(0, table.indexOf("\n")));
+  // A CSS string in an HTML attribute.
+  let text = (third ?? "").replace(/['\\]/g, "\\$&");
+  let label = last === undefined ? "" : ` style="--label: '${literal(text)}: '"`;
+  return `\n<div class="props"${label}>\n\n${table.trimEnd()}\n\n</div>\n`;
+}
+
+// The names of the element tables of a page: each element, with the props its
+// tables named.
+type ElementTables = Map<string, Set<string>>;
+
+// The fields of `shared`, which `taker` takes too, are explained on the page
+// or on one to which it links.
+function checkShared(shared: string, taker: string, { url, body }: DirectivePage): void {
+  let page = explained.get(shared);
+  if (page?.how !== "fields") throw new Error(`${taker} takes ${shared}, which no page has a table of`);
+  if (page.url !== url && !body.includes(`](${page.url}/`))
+    throw new Error(`${taker} takes ${shared}, and the page has no link to ${page.url}/`);
+}
+
+// What the page `url` still owes its elements: every prop of theirs is in a
+// table of the page, or on the page that explains its interface, to which this
+// one links.
+async function checkElements(url: string, body: string, tables: ElementTables): Promise<void> {
+  for (let [element, named] of tables) {
+    let interfaces = (await elementsOf()).get(element)!;
+    for (let name of interfaces) shown.add(name);
+    let props = await propsOf(TYPES, interfaces);
+    for (let [name, { owner }] of props) {
+      shown.add(owner);
+      if (named.has(name)) continue;
+      let shared = explained.get(owner);
+      if (shared?.how !== "fields") throw new Error(`${name} of <${element}> (${owner}) is in no table`);
+      checkShared(owner, `<${element}>`, { url, body });
+    }
+  }
+}
+
+type Resolved = { html: string; consumed?: number };
+// `rest` is what follows the directive on the page.
+type Context = { url: string; body: string; rest: string; tables: ElementTables };
+type Provider = (args: string[], context: Context) => Promise<Resolved>;
+
+function tableIn(context: Context): { table: string; consumed: number } {
+  let match = context.rest.match(TABLE_AFTER);
+  if (!match) throw new Error("a table must follow");
+  return { table: match[1]!, consumed: match[0].length };
+}
 
 let providers: Record<string, Provider> = {
-  // {{ decl <path> <Symbol> }} - one declaration with its doc comment.
+  // {{ decl <path> <Symbol> }} - one declaration, without its comments: the
+  // page explains it.
   async decl([path, name]) {
     if (!path || !name) throw new Error("decl takes <path> <Symbol>");
     let declaration = (await declarationsOf(path)).get(name);
     if (!declaration) throw new Error(`no declaration ${name} in ${path}`);
-    return code(declaration.source);
+    // The module's own import prefix and the export say nothing to a reader.
+    return { html: code(stripComments(declaration.source).replace(/^export /, "").replace(/\bgpu\./g, "")) };
   },
 
-  // {{ intrinsics <path> }} - the JSX element vocabulary as a table, from the
-  // IntrinsicElements map. `ElementRef` (the `ref` callback every element
-  // takes) is dropped from each composition as noise.
-  async intrinsics([path]) {
-    if (!path) throw new Error("intrinsics takes <path>");
-    let source = await file(ROOT + "/" + path!).text();
-    let block = source.match(/interface IntrinsicElements \{([\s\S]*?)\n  \}/)?.[1];
-    if (!block) throw new Error(`no IntrinsicElements map in ${path}`);
-    let rows = [...block.matchAll(/^\s+"?([a-z-]+)"?: (.+)$/gm)].map((m) => {
-      let composition = m[2]!
-        .split("&")
-        .map((s) => s.trim())
-        .filter((s) => s !== "ElementRef")
-        .join(" &amp; ");
-      return `<tr><td><code>&lt;${m[1]}&gt;</code></td><td><code>${composition}</code></td></tr>`;
-    });
-    if (rows.length === 0) throw new Error(`no elements in the IntrinsicElements map of ${path}`);
-    return (
-      "<table>\n<thead><tr><th>Element</th><th>Props</th></tr></thead>\n<tbody>\n" +
-      rows.join("\n") +
-      "\n</tbody>\n</table>\n"
+  // {{ values <path> <Alias> }} - the strings of a union, as a line of code
+  // words: for one too long for a Type column.
+  async values([path, name]) {
+    if (!path || !name) throw new Error("values takes <path> <Alias>");
+    let alias = aliasOf((await declarationsOf(path)).get(name)?.source ?? "");
+    let values = [...(alias ?? "").matchAll(/"[^"]*"/g)].map((m) => m[0]);
+    if (values.length === 0) throw new Error(`no union of strings ${name} in ${path}`);
+    return { html: `<p>${values.map((v) => `<code class="nobr">${escapeHtml(v)}</code>`).join(" ")}</p>\n` };
+  },
+
+  // {{ fields <path> <Interface>... }} - the table below it, of the fields the
+  // interfaces declare themselves (`Interface.member` for the fields of an
+  // object type written in place). All of them must be in it.
+  async fields([path, ...names], context) {
+    if (!path || names.length === 0) throw new Error("fields takes <path> <Interface>...");
+    let declarations = await declarationsOf(path);
+    let props = new Map<string, Prop>();
+    for (let name of names) {
+      let [owner, inner] = name.split(".") as [string, string?];
+      let declaration = declarations.get(owner);
+      if (!declaration) throw new Error(`no declaration ${owner} in ${path}`);
+      for (let base of inner ? [] : declaration.extends) checkShared(base, owner, context);
+      let members = membersOf(declaration.source);
+      if (inner) members = membersOf(members.find((m) => m.name === inner)?.source ?? "");
+      if (members.length === 0) throw new Error(`${name} has no fields`);
+      for (let member of members) if (!props.has(member.name)) props.set(member.name, { ...member, owner });
+    }
+    let { table, consumed } = tableIn(context);
+    let { markdown, named } = await withTypes(path, table, props, context.url);
+    let missing = [...props.keys()].filter((name) => !named.has(name));
+    if (missing.length > 0) throw new Error(`not in the table: ${missing.join(", ")}`);
+    return { html: markdown, consumed };
+  },
+
+  // {{ element <name>... }} - the table below it, of props that each of the
+  // JSX elements takes. A page can have several; checkElements looks at them
+  // together.
+  async element(names, context) {
+    if (names.length === 0) throw new Error("element takes <name>...");
+    let all: Map<string, Prop>[] = [];
+    for (let name of names) {
+      let interfaces = (await elementsOf()).get(name);
+      if (!interfaces) throw new Error(`no element ${name} in ${ELEMENTS}`);
+      all.push(await propsOf(TYPES, interfaces));
+    }
+    let common = new Map(
+      [...all[0]!].filter(([name, prop]) => all.every((props) => props.get(name)?.type === prop.type)),
     );
+    let { table, consumed } = tableIn(context);
+    let { markdown, named } = await withTypes(TYPES, table, common, context.url);
+    for (let name of names) {
+      let before = context.tables.get(name) ?? new Set<string>();
+      context.tables.set(name, new Set([...before, ...named]));
+    }
+    return { html: markdown, consumed };
   },
 
-  // {{ usage <command> }} - one sol command: its synopsis, its summary, and
-  // every option block of the usage text that names it.
-  async usage([name]) {
+  // {{ usage <command> }} - the command line of a sol command. Every option of
+  // the command must be in its options tables on the page. A command without
+  // a table must link to a page where the tables of one command have them all.
+  async usage([name], { url, body }) {
     if (!name) throw new Error("usage takes <command>");
-    let command = (await commandsOf()).get(name);
-    if (!command) throw new Error(`no command ${name} in ${CLI_ARGS}`);
-    let pre = (text: string) => `<pre><code>${escapeHtml(text)}</code></pre>\n`;
-    return (
-      pre(`sol ${command.name}${command.args ? " " + command.args : ""}`) +
-      `<p>${escapeHtml(command.summary)}.</p>\n` +
-      command.options.map((o) => `<p><small>${escapeHtml(o.heading)}</small></p>\n` + pre(o.text)).join("")
-    );
+    let command = await commandOf(name);
+    let missingIn = (rows: Set<string>) => [...command.options].filter((option) => !rows.has(option));
+    let own = optionRows.get(url)?.get(name);
+    let linked = [...optionRows].filter(([page]) => body.includes(`](${page}/`)).flatMap(([, rowsOf]) => [...rowsOf.values()]);
+    if (own || !linked.some((rows) => missingIn(rows).length === 0)) {
+      let missing = missingIn(own ?? new Set());
+      if (missing.length > 0) throw new Error(`in no options table: ${missing.join(", ")}`);
+    }
+    return { html: `<pre><code>${escapeHtml(`sol ${command.name} ${command.args}`.trimEnd())}</code></pre>\n` };
+  },
+
+  // {{ options <command>... }} - the table below it, of options that each of
+  // the commands takes, spelled as the usage text spells them.
+  async options(names, context) {
+    if (names.length === 0) throw new Error("options takes <command>...");
+    let { table, consumed } = tableIn(context);
+    for (let row of table.trimEnd().split("\n").slice(2)) {
+      let options = namesIn(cellsOf(row));
+      if (options.length === 0) throw new Error(`the row "${row}" names no option`);
+      for (let option of options) {
+        for (let name of names)
+          if (!(await commandOf(name)).options.has(option)) throw new Error(`${option} is no option of sol ${name}`);
+      }
+    }
+    return { html: propsTable(table), consumed };
   },
 };
 
 /** Resolve every directive in a page body. `doc` names the page in errors. */
-export async function resolveDirectives(body: string, doc: string): Promise<string> {
+export async function resolveDirectives({ url, body }: DirectivePage, doc: string): Promise<string> {
   let out = "";
   let at = 0;
-  for (let match of body.matchAll(/^\{\{ *(.+?) *\}\}$/gm)) {
+  let tables: ElementTables = new Map();
+  for (let match of body.matchAll(DIRECTIVE)) {
     let [name, ...args] = match[1]!.split(/\s+/);
     let provider = providers[name ?? ""];
     if (!provider) throw new Error(`${doc}: unknown pull directive "${name}"`);
-    let html: string;
+    let end = match.index! + match[0].length;
+    let resolved: Resolved;
     try {
-      html = await provider(args);
+      resolved = await provider(args, { url, body, rest: body.slice(end), tables });
     } catch (error) {
       throw new Error(`${doc}: {{ ${match[1]} }}: ${(error as Error).message}`);
     }
-    out += body.slice(at, match.index) + html;
-    at = match.index! + match[0].length;
+    out += body.slice(at, match.index) + resolved.html;
+    at = end + (resolved.consumed ?? 0);
+  }
+  try {
+    await checkElements(url, body, tables);
+  } catch (error) {
+    throw new Error(`${doc}: ${(error as Error).message}`);
   }
   return out + body.slice(at);
 }
 
-// What the pages pulled, per provider: the second word of each directive.
-function pulledBy(provider: string, bodies: string[], where?: string): Set<string> {
-  let out = new Set<string>();
-  let pattern = new RegExp(`^\\{\\{ *${provider} +(\\S+)(?: +(\\S+))? *\\}\\}$`, "gm");
-  for (let body of bodies)
-    for (let match of body.matchAll(pattern))
-      if (where === undefined) out.add(match[1]!);
-      else if (match[1] === where && match[2]) out.add(match[2]);
-  return out;
+/** Elements that no page has a table of. */
+export async function undocumentedElements(bodies: string[]): Promise<string[]> {
+  let named = new Set(bodies.flatMap((body) => [...body.matchAll(/^\{\{ *element +(.+?) *\}\}$/gm)].flatMap((m) => m[1]!.split(/\s+/))));
+  return [...(await elementsOf()).keys()].filter((name) => !named.has(name));
 }
 
 /**
- * Exported declarations of `path` that no page pulled, for the build to report:
- * with pages naming what they show, a new type is otherwise documented nowhere.
+ * Exported declarations of the element types that reach no page, for the build
+ * to report. Runs after every page is resolved.
  */
-export async function unpulled(path: string, bodies: string[]): Promise<string[]> {
-  let pulled = pulledBy("decl", bodies, path);
-  let all = await declarationsOf(path);
-  return [...all.values()].filter((d) => d.exported && !pulled.has(d.name)).map((d) => d.name);
+export async function unshownTypes(): Promise<string[]> {
+  let all = await declarationsOf(TYPES);
+  return [...all.values()].filter((d) => d.exported && !shown.has(d.name) && !NOT_FOR_READERS.includes(d.name)).map((d) => d.name);
 }
 
-/** Likewise for sol commands: one the CLI offers and no page shows. */
+/** Sol commands the CLI offers and no page shows. */
 export async function undocumentedCommands(bodies: string[]): Promise<string[]> {
-  let pulled = pulledBy("usage", bodies);
+  let pulled = new Set(bodies.flatMap((body) => [...body.matchAll(/^\{\{ *usage +(\S+) *\}\}$/gm)].map((m) => m[1]!)));
   return [...(await commandsOf()).keys()].filter((name) => !pulled.has(name));
 }

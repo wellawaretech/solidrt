@@ -36,10 +36,36 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+// The site's PNG files by URL path, for the size each one shows at.
+let pngs = new Map<string, Uint8Array>();
+export function setImages(files: Map<string, Uint8Array>): void {
+  pngs = files;
+}
+
+// Where a PNG file holds its width and its height, as big-endian integers.
+const PNG_WIDTH_AT = 16;
+const PNG_HEIGHT_AT = 20;
+
+// The size attributes of an image. One named `name@2x.png` has twice the
+// pixels it shows at.
+function sizeOf(href: string): string {
+  let png = pngs.get(href);
+  if (!png) return "";
+  let view = new DataView(png.buffer, png.byteOffset);
+  let scale = /@2x\.png$/.test(href) ? 2 : 1;
+  return ` width="${view.getUint32(PNG_WIDTH_AT) / scale}" height="${view.getUint32(PNG_HEIGHT_AT) / scale}"`;
+}
+
+/** The id of a heading, from its markdown. */
+export function slugOf(heading: string): string {
+  return heading.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
 // An identifier in inline code is kept whole: `d-texture` never splits at the
 // hyphen, `getBoundingBoxViewport` never mid-word. Other tokens (paths, `::`
-// chains) keep their break points, so a long one cannot widen a phone page.
-const IDENTIFIER = /^[\w$-]+$/;
+// chains) keep their break points, so a long one cannot widen a phone page. A
+// string that is one word (`"round"`) stays whole too.
+const IDENTIFIER = /^(?:&quot;)?[\w$-]+(?:&quot;)?$/;
 
 function unbrokenTokens(html: string): string {
   return html
@@ -60,7 +86,7 @@ function buildRenderer(
       return applyTemplate(heading, {
         text,
         depth,
-        slug: raw.toLowerCase().replace(/\s+/g, "-"),
+        slug: slugOf(raw),
       });
     };
 
@@ -83,7 +109,7 @@ function buildRenderer(
   let image = elements.image;
   if (image)
     r.image = ({ href, title, text }) =>
-      applyTemplate(image, { href, title: title ?? "", text });
+      applyTemplate(image, { href, title: title ?? "", text: escapeHtml(text), size: sizeOf(href) });
 
   // The language is the info string's first word: the rest are flags for
   // tooling (`tsx nocheck`, scripts/check-docs-snippets.ts).

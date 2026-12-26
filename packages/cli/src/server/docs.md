@@ -9,18 +9,48 @@ new client.
 
 {{ usage run }}
 
+## Options
+
+These options are for `sol run` and `sol server`:
+
+{{ options run server }}
+
+| Option | Description |
+| --- | --- |
+| `--port <N>` | The port of the server. Refer to [Ports and networks](#ports-and-networks). |
+| `--lan` | Lets other devices on your network connect. The terminal shows the address as a QR code. |
+| `--tunnel` | Lets clients with the ticket of the server connect. They must be able to reach an address in the ticket. |
+| `--tunnel-addresses <auto\|all>` | The addresses in the ticket of `--tunnel`. The default is `auto`, the address of the default route. |
+| `--proxy-http` | Sends the `fetch` calls of the app through the dev server, which caches the responses. |
+| `--capture <file>` | Records the key events of the clients in a script, for [sol render](../render/docs.md). |
+| `--stats` | Shows the stats overlay on every client: the frame rate, the memory and the frame times. |
+| `--raw-assets` | Serves the files in `assets/` without a conversion. |
+| `--project` | Uses the file as the entry of the project in the current folder. |
+| `--file` | Uses the file alone and ignores the project in the current folder. |
+| `-- <args...>` | Everything after `--` goes to the app on every client as its arguments. |
+
+These options are for `sol run` only, because they are for its client:
+
+{{ options run }}
+
+| Option | Description |
+| --- | --- |
+| `--size <WxH>` | The size of the window in logical points. The default is the `windowSize` of the project, or 1280x720. |
+| `-c, --client <N>` | The client number. Each number has its own data. The default is 0. |
+| `--data-root <dir>` | The folder with the data of the local clients. The default is `~/.solidrt/clients`. |
+| `--ios` | Runs the app in the iOS simulator. Refer to [The iOS simulator](#the-ios-simulator). |
+| `--device <id>` | Selects the simulator for `--ios`, when more than one runs. |
+
+With `--ios`, you cannot use `--size`, `--client` and `--data-root`.
+
 ## What the server serves
 
 To serve the project, run the command from the project root. The entry is
 `solidrt.entry` in package.json. The default is `src/index.tsx`.
 
 To serve one file outside a project, run `sol run <file>`. In a project root, a
-file argument can have two meanings. Thus, it needs one of these flags:
-
-| Flag | Meaning |
-| --- | --- |
-| `--project` | the project, with this file as its entry |
-| `--file` | only the file |
+file argument can have two meanings. Thus, you must add `--project` or `--file`,
+and not both.
 
 The command does not look in the folders above for a package.json.
 
@@ -134,7 +164,7 @@ The development state is in `~/.solidrt/`:
 | `servers/<key hash>/` | the registry record, the last port and the tunnel key of one server |
 | `clients/client<N>/` | the data of a local client |
 
-`-c <N>` selects the client number. The default is 0. In the folder of a
+`--client <N>` selects the client number. In the folder of a
 client, each app has its own storage. Thus, two projects can use client 0.
 
 ## The prompt

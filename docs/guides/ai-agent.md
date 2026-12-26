@@ -46,8 +46,8 @@ For example, this is the complete `.cursor/mcp.json`:
 ```
 
 For the other agents, use the same name, command and arguments, in the format
-of the file. We tested only Claude Code. If the
-connection does not work, see the documentation of your agent.
+of the file. We tested only Claude Code. If the connection does not work, see
+the documentation of your agent.
 
 ## 3. Give it a task
 
@@ -64,8 +64,8 @@ the window.
 
 The project has a file `AGENTS.md`. It tells the agent how SolidRT is
 different from a web framework. It also names the file to read before each
-type of work. Each SolidRT package also has an `AGENTS.md`, for the version that you
-installed.
+type of work. Each SolidRT package also has an `AGENTS.md`, for the version
+that you installed.
 
 Write the rules of your own project in `AGENTS.md` too. If your agent reads
 a different file, refer to `AGENTS.md` from there.

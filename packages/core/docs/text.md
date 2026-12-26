@@ -1,192 +1,198 @@
-# Text
+# text
 
-`<text>` is a shaped paragraph, and `<span>` is a styled run in it. The engine
-does the layout and the shaping of the text itself. There is no browser. A
-paragraph is one element, and it wraps, aligns and truncates as one unit.
+Also available as `d-text`, the [detached](/core/detached/) form.
 
-```tsx
-<text fontSize={16} maxLines={2} textOverflow="ellipsis">
-  Weather for <span fontWeight={700}>Tuesday</span>
+A `text` is one paragraph. It wraps, aligns and cuts its lines. For a different
+style in a part of the text, put a `span` in it:
+
+```tsx picture=text size=380x120
+<text color="#e5e7eb" fontSize={18} lineHeight={1.4}>
+  Rain until noon, then{" "}
+  <span color="#facc15" fontWeight={700}>sun</span>
+  {" "}with a light wind from the{" "}
+  <span fontStyle="italic">south-west</span>.
 </text>
 ```
 
-## Run style
+![A paragraph with a yellow word and an italic word](/images/core/text@2x.png)
 
-These are the style props of a run. On `<text>`, they are the defaults of the
-paragraph. On `<span>`, they override these defaults.
+Use `d-text` for a label that you draw at a position, for example in a chart.
+`anchorX` sets which part of the text is at `x`:
 
-{{ decl packages/core/src/types.d.ts TextRunProps }}
+```tsx picture=d-text size=380x120
+<view height={80}>
+  <d-line x1={170} y1={0} x2={170} y2={80} color="#475569" />
+  <d-text
+    x={170} y={0} anchorX="start" fontSize={16} color="white"
+  >
+    start
+  </d-text>
+  <d-text
+    x={170} y={28} anchorX="middle" fontSize={16} color="white"
+  >
+    middle
+  </d-text>
+  <d-text
+    x={170} y={56} anchorX="end" fontSize={16} color="white"
+  >
+    end
+  </d-text>
+</view>
+```
 
-The cascade is only in the paragraph. A span inherits from the span that it is
-in, and then from the `<text>`. No style goes through the element tree. Thus,
-there is no font size that comes from a parent `view`.
+![Three labels: to the right of a line, on it, and to the left of it](/images/core/d-text@2x.png)
 
-`lineHeight` is different from the usual CSS value. It is a multiplier of
-`fontSize`, not a number of pixels.
+Write the text as children. JSX removes the spaces at the end of a source line.
+Use `{" "}` to keep one.
 
-## text
+## Props
 
-{{ decl packages/core/src/types.d.ts TextProps }}
+These props are for the full paragraph:
 
-The props for the full paragraph are here:
+{{ element text d-text }}
 
-| Prop | What it does |
-| --- | --- |
-| `textAlign` | Aligns the lines. |
-| `maxLines`, with `textOverflow` | Cuts the text after a number of lines. |
-| `textIndent` | Indents the first line. |
-| `textWrap` | Selects the quality of the line breaks. Use `"balance"` for headings. Use `"pretty"` to prevent a last line with only one word. |
+| Prop | Default | Description |
+| --- | --- | --- |
+| `children` | none | The text, spans, and elements that stand in the line. |
+| `color` | gray | The color or the gradient of the text. |
+| `textAlign` | `"left"` | Aligns the lines in the width of the text. With `anchorX` and no `w`, the default is the side of the anchor. |
+| `maxLines` | no limit | Cuts the text after this number of lines. |
+| `textOverflow` | `"clip"` | How a cut text ends. `"ellipsis"` adds three dots. Any other string goes in their place. |
+| `overflowWrap` | `"anywhere"` | A word that is too long for the line breaks. With `"normal"`, it goes out of the box. |
+| `textIndent` | `0` | Indents the first line, in pixels. A negative value indents all other lines. |
+| `textWrap` | `"wrap"` | How the runtime selects the line breaks. Refer to [Line breaks](#line-breaks). |
+| `balanceMaxLines` | `6` | The largest number of lines that `textWrap="balance"` balances. |
 
-`textWrap="balance"` is for a few lines. A text that breaks into more lines
-than `balanceMaxLines` keeps its usual lines, as `"wrap"` gives them. The
-default limit is 6. Set a larger number to balance a longer text. Set
-`Infinity` to balance a text of any length. Then each change to the text
-breaks all of its lines again, one time for each balancing step. The tree
-record of the text tells you the result of its last layout: `balanced` is
-`false` when the limit stopped the balancing. It is also `false` when
-`maxLines` cut the text, because a cut text is not balanced.
+These style props are for a `text` and for a `span`:
 
-An element that is a child of a `<text>` is an inline atom. The
-[layout](/core/layout/) props `float` and `clear` apply to it. An atom with
-`float` leaves the flow, and the lines that it overlaps wrap around it.
+{{ fields packages/core/src/types.d.ts TextRunProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
+| `fontFamily` | `"sans"` | `"sans"`, `"serif"`, `"mono"`, or the name of a font of the app. An unknown name gives `"sans"`. |
+| `fontSize` | `20` | The size, in pixels. |
+| `lineHeight` | from the font | A multiple of `fontSize`, for example `1.4`. **It is not a number of pixels.** |
+| `fontWeight` | `400` | The thickness of the letters. |
+| `fontStyle` | `"normal"` | Selects the italic form. |
+| `fontStretch` | `100` | The width of the letters, in percent. It needs a font with a width axis. |
+| `letterSpacing` | `0` | Extra space after each character, in pixels. |
+| `textDecoration` | `"none"` | Draws a line below the text, in the color of the text. |
+| `textUnderlineOffset` | from the font | The distance from the baseline to the underline, in pixels. |
+| `textDecorationThickness` | from the font | The thickness of the underline, in pixels. |
+
+The two forms also take these props:
+
+- [Paint](/core/paint/): only `color` has an effect on a text.
+- [Input](/core/input/): pointer, wheel and key handlers, `cursor`, `label`.
+- [Transitions](/core/transitions/): `transition` animates a change of a prop,
+  for example `color`.
+
+A `text` does not get a style from the elements around it. There is no font
+size that comes from a parent `view`. Make a component for each text style of
+your app.
 
 ## span
 
-{{ decl packages/core/src/types.d.ts SpanProps }}
+A `span` gives a part of a `text` its own style. It has no box: it wraps with
+the text around it. You can put a `span` in a `span`. It has no detached form.
 
-A span is always inline: it is a run of the text, and it can go over more than
-one line. Its children are text and other spans. It has
-no layout box, thus it has no detached form.
+{{ element span }}
 
-The pointer handlers on a span apply to the boxes of its text, on each line
-that the span is on. The events then go up to the spans around it and to the
-text.
+| Prop | Default | Description |
+| --- | --- | --- |
+| `children` | none | Text and other spans. |
+| `color` | from its parent | The color or the gradient of this part. |
 
-## Line breaking in app code
+A `span` also takes the style props in the table above, and the
+[input](/core/input/) props. A style that you do not set, or that you clear, comes from
+the `text` or the `span` that it is in.
+A handler on a `span` gets the events of its own words. Thus, a link in a text
+is a `span`:
 
-A `<text>` wraps in a box. For other shapes, the app breaks the lines itself,
-over words that the engine shaped one time. For example:
-
-- Text that fills a shape.
-- Text that goes around an obstacle that is not in the flow.
-- Text that continues in the next column.
-- Text with a size that you select to fit a box.
-- Text that you place one glyph at a time.
-
-```tsx nocheck
-let prepared = prepareText(article, { fontSize: 16, lineHeight: 1.4 })
-let cursor = 0
-for (let band of bands) {                        // any widths, in any order
-  let line = layoutNextLine(prepared, cursor, band.w)
-  if (!line) break
-  lines.push({ ...band, w: line.width, text: prepared.text.slice(line.start, line.end) })
-  cursor = line.cursor                            // the next box continues here
-}
+```tsx picture=span size=380x80
+<text color="#e5e7eb" fontSize={18}>
+  Read the{" "}
+  <span
+    color="#60a5fa" textDecoration="underline" cursor="pointer"
+    onPointerDown={() => console.log("license")}
+  >
+    license
+  </span>{" "}
+  before you continue.
+</text>
 ```
 
-`prepareText` returns the wrap units of the paragraph. A unit is a word and
-the whitespace after it. The result has `prepared.length` units, and it is in
-columns:
+![A sentence with an underlined link](/images/core/span@2x.png)
 
-| Column | What it is |
+## Elements in a line
+
+An element in a `text` stands in the line, as a word does. Use it for an icon.
+Add margins for the space around it:
+
+```tsx picture=text-inline size=380x80
+<text color="#e5e7eb" fontSize={18}>
+  The build is
+  <oval
+    width={12} height={12} color="#4ade80" marginLeft={8}
+    marginRight={6}
+  />
+  green again.
+</text>
+```
+
+![A sentence with a green dot in it](/images/core/text-inline@2x.png)
+
+With `float="left"` or `float="right"`, the element goes to that side, and the
+lines wrap around it. Refer to [Layout](/core/layout/#text).
+
+## Line breaks
+
+A `text` breaks its lines at the width of its box. `textWrap` selects how:
+
+| Value | What it does |
 | --- | --- |
-| `advance[i]` | The width of the unit, with the whitespace after it. |
-| `width[i]` | The width of the ink, without the whitespace after it. |
-| `ascent[i]`, `descent[i]` | The height above and below the baseline. |
-| `start[i]`, `end[i]` | The position of the unit in the text. |
-| `hardBreak[i]` | If the unit ends at a hard line break. |
+| `"wrap"` | Fills each line. |
+| `"balance"` | Makes the lines almost equal in length. Use it for headings. |
+| `"pretty"` | Prevents a last line with only one word. |
 
-`layoutNextLine` is a greedy line breaker over these numbers. It fills one
-line to the width that you give, and it returns the cursor for the next line.
-Thus, you can do these things:
+`"balance"` is for short texts. A text with more lines than `balanceMaxLines`
+wraps as with `"wrap"`. `Infinity` removes this limit, but then each change of
+a long text costs more. A text that `maxLines` cuts is not balanced.
 
-- To fill a circle, give the width of the circle at each line.
-- To fill columns, use the same loop with a new box.
-- To make a headline fit, try different sizes in a loop.
+For text in a different shape than a box, refer to
+[Custom line breaks](/core/line-breaks/).
 
-Draw each line as a `<d-text>` with exactly its own text, in the same font.
+## Position and size
 
-The engine shapes the words only one time. It keeps them in the shared word
-cache, and the lines that you draw use this cache too. Thus, you can break
-three paragraphs again in each frame while a shape moves. This costs
-arithmetic, not a layout.
+A `text` gets its box from the [layout](/core/layout/). Its height follows from
+its lines.
 
-`carets: true` adds the x position of each grapheme in each unit, from the same
-shaping. These positions include the kerning. Use them to place or animate
-single glyphs. If you measure one character at a time, you do not get the
-kerning.
+A `d-text` takes these props, in the coordinates of its parent:
 
-`runs` changes the style of ranges of the text. A unit that crosses the
-boundary of a run comes back as more than one piece. The pieces stay together:
-they are always on the same line.
+{{ element d-text }}
 
-When all lines have the same width, use `breakLines`. It breaks the full text
-in one native call, with the line breaker of `<text>`. It returns the lines in
-columns:
+| Prop | Default | Description |
+| --- | --- | --- |
+| `x`, `y` | `0` | The top left of the text. With `anchorX`, `x` is the anchor point. |
+| `anchorX` | none | Puts the start, the middle or the end of each line at `x`. |
+| `w` | [inherited](/core/detached/#inherited-box) | The width to wrap at. With `anchorX`, there is no default, and the text does not wrap. |
+| `h` | from the lines | Changes only the height that `getBoundingBox` reports. |
 
-```tsx nocheck
-let lines = breakLines(prepared, width)            // or { textWrap: "balance" }
-for (let i = 0; i < lines.length; i++) {
-  let text = prepared.text.slice(prepared.start[lines.from[i]], prepared.end[lines.to[i] - 1])
-  rows.push({ y: lines.y[i], text })
-}
-```
+Without `anchorX`, `textAlign="right"` aligns to the right side of the width
+`w`, not to `x`. For a label that ends at `x`, use `anchorX="end"`.
 
-`lines.y[i]` is the top of each line. `lines.totalHeight` is the height of the
-block. Thus, a scroller with a long text can draw only the lines that are in
-view. To find the first line, do a binary search over `y`.
+## Text that grows
 
-### Long texts
+You can put a chat answer or a log in one `text`, and add to it. When the text
+changes, the runtime works from the paragraph that changed to the end. A
+paragraph ends at a `\n`. Thus, an addition costs the last paragraph, not the
+full text.
 
-The words of a prepared text stay in the shared word cache. The cache is large
-enough for all the different words of a long document. Thus, when you prepare
-the same text again, you pay only for the lookups.
+These changes cost the full text:
 
-The first call shapes each different word one time. This takes approximately
-10 us for each word on a desktop, and 30 us on a mid-range phone.
-Some documents and license lists have thousands of different words. If you
-prepare such a text in one call, the app can stop for half a second or more.
-Prepare it one paragraph at a time, when the reader gets to that paragraph:
+- A new width, or a different font.
+- A change in a text that has no `\n`.
 
-```tsx nocheck
-let paragraphs = licenses.split("\n\n")
-let prepared: PreparedText[] = []
-function linesOf(i: number, width: number) {
-  prepared[i] ??= prepareText(paragraphs[i], font)
-  return breakLines(prepared[i], width)
-}
-```
-
-A scroller draws the paragraphs that are in view and the next few. For a
-paragraph that you did not prepare yet, estimate the height from its length.
-
-You can also prepare a long text in one call. Do this one time, while a drawn
-screen shows a heading or a loading line. Do not do it in a frame that must
-animate.
-
-## Streamed text
-
-Streamed text is text that grows a few words at a time: a chat answer, a
-log, live captions. You can put it in one `<text>`. When the content
-changes, the `<text>` prepares and breaks its lines again from the
-paragraph where the change starts. A paragraph ends at a `\n`. The lines
-before that paragraph keep their breaks and their glyphs. The `<text>`
-draws only the lines that are near the screen. Thus an append costs the
-last paragraph and the new words, not the full text.
-
-Some changes still cost the full text:
-
-- A paragraph with no `\n` in it. Each change to it breaks all of its
-  lines again.
-- A new width, or a change of the font. All lines break again.
-- A change in the middle of the text. All lines from that paragraph to the
-  end break again.
-
-The full string also goes from JS to the engine on each change.
-
-You can also put each paragraph or block in a `<text>` of its own, with a
-`<For>` over the blocks. Only the last block changes. The engine does not
-touch a block that is complete. But each change costs a layout-cache lookup
-for each block in the same container. Thus keep each container to hundreds
-of blocks: use one container for each message, not one for all of the
-history. `examples/text-stream.tsx` shows the two forms.
+You can also use one `text` for each paragraph, in a `<For>`. Then keep the
+number of paragraphs in one view below some hundreds. The example
+`packages/core/examples/text-stream.tsx` shows both.

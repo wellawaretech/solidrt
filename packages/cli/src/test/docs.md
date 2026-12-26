@@ -28,6 +28,18 @@ sol test --only app            # one layer: the app tests (or `flux`)
 sol test --durations           # every test with the time it took
 ```
 
+## Options
+
+{{ options test }}
+
+| Option | Description |
+| --- | --- |
+| `--filter <text>` | Runs only the tests with this text in their name. |
+| `--only <flux\|app>` | Runs only the flux tests or only the app tests. |
+| `--seed <n>` | Gives `Math.random()` a different sequence. The default is 0. |
+| `--durations` | Lists the time of every test. |
+| `-- <args...>` | Everything after `--` goes to the test files as their arguments. |
+
 ## Write a test
 
 Put a test file in the `tests/` folder of its package or project, never next to
@@ -219,8 +231,8 @@ lists the texts and the labels that are there.
 ### Send input
 
 `app.tap`, `app.drag`, `app.key`, `app.type` and `app.input` send input. The
-events have the same form as the events of the MCP tool `send_input`. If something covers the
-node of a tap, the tap fails and the error names the cover.
+events have the same form as the events of the MCP tool `send_input`. If
+something covers the node of a tap, the tap fails and the error names the cover.
 
 The data folder and the fetch cache are empty at the start of every test.
 

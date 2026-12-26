@@ -16,13 +16,34 @@ select a different form:
 
 `<name>` is the last segment of the `appId`. By default, each output goes into
 the `dist/` folder, which git ignores. It never goes next to the source files.
-`--output` selects a different path.
+`--output` selects a different path. With `--apk`, the command adds the ABI to
+the name that you give: `app.apk` becomes `app-<abi>.apk`.
 
-`--flux` packs a script for the [Flux runtime](/runtime/) alone.
+You can use only one of these options at a time.
+
+`--flux` packs a script for the [Flux runtime](/runtime/) alone. It makes one
+executable file, `dist/<script name>`, in the folder of the script. You cannot
+use it together with `--folder`, `--app`, `--apk` or `--ios`.
 
 Every form ships the assets as [sol assets](../assets/docs.md) builds them. A
 converted file has the path of its source. A file that a conversion consumed
 does not ship.
+
+## Options
+
+{{ options pack }}
+
+| Option | Description |
+| --- | --- |
+| `-o, --output <name>` | The path of the output. |
+| `-m, --minify` | Makes the bundle smaller. |
+| `--folder` | Makes a folder and not one file. |
+| `--app` | Makes a `.solapp` file. Refer to [The app without a runner](#the-app-without-a-runner). |
+| `--apk` | Makes APKs. Refer to [Android](#android). |
+| `--ios --simulator` | Makes an iOS app bundle. Refer to [iOS simulator](#ios-simulator). |
+| `-f, --flux` | Packs a script for the Flux runtime alone. The entry must be a `.ts` or `.js` file. |
+| `--project` | Uses the file as the entry of the project in the current folder. |
+| `--file` | Uses the file alone and ignores the project in the current folder. |
 
 ## The app without a runner
 
@@ -257,9 +278,9 @@ backup.
 
 ## Links into the app
 
-The `appId` is also the scheme of the links into the packed app. For example, `com.example.app://settings` opens the app. On a cold start, the app
-reads the link from `env.launchLink`. While the app runs, `onLink` gets the
-link.
+The `appId` is also the scheme of the links into the packed app. For example,
+`com.example.app://settings` opens the app. On a cold start, the app reads the
+link from `env.launchLink`. While the app runs, `onLink` gets the link.
 
 - **Android.** The APK declares the scheme in its manifest.
 - **Linux and Windows.** The executable registers itself when the app calls

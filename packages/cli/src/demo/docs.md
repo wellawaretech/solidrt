@@ -2,6 +2,8 @@
 
 {{ usage demo }}
 
+This command runs a demo of a SolidRT package, or lists the demos.
+
 The SolidRT packages have demos. The CLI ships all of them as finished
 bundles. Thus, every installation has all the demos, also when the packages
 are not installed. Without an argument, the command prints a list with
@@ -13,8 +15,8 @@ numbers:
 ```
 
 `sol demo 1` runs the first demo. It starts a dev server and a local client
-window, as [sol run](../server/docs.md) does for a project. The server options
-are the same: `--lan` (to connect a device), `--port` and `--tunnel`. The
+window, as [sol run](../server/docs.md) does for a project. The options of the
+server are the same, for example `--lan` to connect a device. The
 [console](../console/docs.md) shows a demo that runs as it shows any other
 app, with its tree, its stats and its control API.
 

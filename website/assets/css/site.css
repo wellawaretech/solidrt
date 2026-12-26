@@ -707,8 +707,11 @@ td {
   padding: var(--sol-spacing-md) var(--sol-spacing-lg);
   text-align: left;
   vertical-align: top;
-  /* Lets a cell of long inline code break, so the table narrows to fit a
-     phone instead of widening the page; with room to spare nothing breaks. */
+}
+
+/* Lets a cell of long inline code break, so the table narrows to fit a phone
+   instead of widening the page; with room to spare nothing breaks. */
+td code {
   overflow-wrap: anywhere;
 }
 
@@ -717,13 +720,12 @@ th {
   font-weight: var(--sol-label-weight);
   color: var(--sol-text-muted);
   background: var(--sol-panel-stroke);
-  /* A header is a short label, never long code: it breaks between words
-     only, so a squeezed column cannot split one mid-word. */
-  overflow-wrap: normal;
 }
 
 /* A token of inline code (see unbrokenTokens in markdown.ts): the code
-   breaks between tokens, never inside one. */
+   breaks between tokens, never inside one. The name in a prop table never
+   breaks at all. */
+.props td:first-child code,
 .nobr {
   white-space: nowrap;
 }
@@ -754,5 +756,29 @@ img {
   main {
     padding-left: var(--sol-spacing-lg);
     padding-right: var(--sol-spacing-lg);
+  }
+
+  /* A prop table has more columns than a phone has space for: each row
+     becomes a block, the name, the type and the default above the
+     description. */
+  .props :is(table, tbody, tr, td) {
+    display: block;
+  }
+
+  .props thead {
+    display: none;
+  }
+
+  .props tr {
+    padding: var(--sol-spacing-md) var(--sol-spacing-lg);
+  }
+
+  .props td {
+    padding: 0 0 var(--sol-spacing-sm);
+  }
+
+  .props td:nth-child(3):not(:last-child)::before {
+    content: var(--label);
+    color: var(--sol-text-muted);
   }
 }

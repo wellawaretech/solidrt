@@ -5,7 +5,7 @@ Three places take a shader:
 - The `shader` prop on `window` runs a program over the finished frame.
 - The `shader` prop on `view` runs a program over the rasterized subtree of
   the view.
-- The `shader` element draws a paint shader into the frame.
+- The [shader](/core/shader/) element draws a paint shader into the frame.
 
 All three are declarative. The shader draws while it is declared. When you
 remove it, its resources go away.
@@ -13,8 +13,7 @@ remove it, its resources go away.
 The window and view programs come from the raw shading layer in
 `@solidrt/core/gpu`. Use `compileFragmentProgram` for a fragment body. Use
 `compileShader` and `linkProgram` for a vertex stage of your own. The
-`shader` element takes a paint shader from `createPaintShader` (refer to
-Paint below).
+`shader` element takes a paint shader from `createPaintShader`.
 
 ## The fragment contract
 
@@ -77,11 +76,19 @@ repaint:
 
 ## Window
 
-{{ decl packages/core/src/types.d.ts WindowShaderProps }}
+{{ fields packages/core/src/types.d.ts WindowShaderProps }}
 
-The window pass draws triangles without attributes. The vertex stage finds
-each vertex from `gl_VertexID`. `vertexCount` is the number of vertices. The
-default is one triangle that covers the window.
+| Field | Default | Description |
+| --- | --- | --- |
+| `program` | required | The program from `compileFragmentProgram` or `linkProgram`. |
+| `params` | none | The values of the uniforms, by name. |
+| `textures` | none | Extra textures for the `sampler2D` inputs, by name. |
+| `previous` | `false` | Keeps the previous frame for the program, as `uniform sampler2D uPrevious`. It costs one more texture of the size of the window. |
+| `vertexCount` | `3` | The number of vertices, for a program with its own vertex stage. |
+
+Declare `uPrevious` only together with `previous`. The window pass draws
+triangles without attributes. The vertex stage finds each vertex from
+`gl_VertexID`. The default is one triangle that covers the window.
 
 ## View
 
@@ -90,7 +97,15 @@ The shader of a view needs a snapshot boundary
 This requirement is explicit on purpose. Without the boundary, the runtime
 ignores the shader and gives a warning.
 
-{{ decl packages/core/src/types.d.ts ViewShaderProps }}
+{{ fields packages/core/src/types.d.ts ViewShaderProps }}
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `program` | required | The program from `compileFragmentProgram` or `linkProgram`. |
+| `params` | none | The values of the uniforms, by name. |
+| `textures` | none | Extra textures for the `sampler2D` inputs, by name. |
+| `outset` | `0` | A transparent margin around the view that the program can draw in, in pixels. |
+| `previous` | `false` | Keeps the picture from before the last change of the content, as `uniform sampler2D uPrevious`. |
 
 The pass is separate from the change of the content. When you animate `params`
 over a static subtree, only the pass runs again, on the stored snapshot. The
@@ -108,38 +123,8 @@ shadow.
 ## Paint
 
 A paint shader is a fragment program that a `shader` element draws directly
-into the frame. It draws as one quad over the box of the element. It draws
-under the transform and the clips of the frame. It uses no offscreen texture.
-
-Make the program with `createPaintShader`. Give the id to `src`.
-
-```tsx nocheck
-import { createPaintShader, glsl } from "@solidrt/core/gpu"
-
-let plasma = createPaintShader(glsl`
-  uniform float uTime;
-  void main() {
-    vec2 p = vUV * 2.0 - 1.0;
-    fragColor = vec4(vec3(0.5 + 0.5 * sin(p.x * 6.0 + uTime)), 1.0);
-  }
-`)
-
-<shader src={plasma} params={{ uTime: t() }} width={240} height={160} />
-```
-
-The fragment contract is the contract of `createShaderTexture`. Thus a source
-for a shader texture works without changes:
-
-- `vUV` is 0..1 over the box. Its origin is the top-left corner.
-- `iResolution` is the box in device pixels.
-- `fragColor` is premultiplied. The runtime composites it source-over.
-- `params` sets the uniforms by name. `textures` sets the `sampler2D` inputs
-  by name.
-- The source has no `#version` line. The runtime supplies the header.
-- Read the position from `vUV` or `vUV * iResolution`. Do not read
-  `gl_FragCoord`: in the frame it is the window pixel, not the box pixel.
-
-{{ decl packages/core/src/types.d.ts ShaderProps }}
+into the frame. It uses no offscreen texture. The page of the
+[shader](/core/shader/) element shows an example and lists the props.
 
 Use the correct route for each program:
 

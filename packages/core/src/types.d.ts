@@ -85,10 +85,8 @@ type LengthPercentage = number | Pct | `${number}%`
 export interface LayoutProps extends FlexboxProps, GridProps {
   display?: "block" | "flex" | "grid" | "none"
   /**
-   * No "fixed" or "sticky". Unlike CSS, `absolute` does not itself become a
-   * containing block: an absolute element resolves against the nearest
-   * ancestor with `position: relative`, so a chain of absolute elements
-   * resolves against whatever relative element is above all of them.
+   * No "fixed" or "sticky". An absolute element resolves against its parent,
+   * whatever the parent's own position is.
    */
   position?: "relative" | "absolute"
   /**
@@ -154,8 +152,8 @@ export interface LayoutProps extends FlexboxProps, GridProps {
 
 /**
  * A CSS color string: hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), `rgb()`/`rgba()`,
- * `hsl()`/`hsla()`, `hwb()`, or a named color. The CSS Color 4 functions -
- * `color-mix()`, `oklch()`, `lab()`, `color()` - are not parsed and throw
+ * `hsl()`/`hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`,
+ * `color(srgb ...)`, or a named color. `color-mix()` and `currentColor` throw
  * `Invalid color`. To mix two colors, `mixColors(a, b, t)` (oklab, returns
  * hex); for a color at a given opacity, `withAlpha(color, a)` (returns
  * `#rrggbbaa`); `parseColor` gives the packed u32 the prop also accepts.
@@ -913,7 +911,6 @@ export interface WindowShaderProps {
 // runtime); the layout `view` adds LayoutProps below.
 export interface ViewOwnProps extends TransformProps, InputProps {
   children?: Children
-  trace?: boolean
   /**
    * Design-space size `[w, h]` (both positive) for the children: everything
    * under the view - layout, paint, input - happens in that coordinate space,

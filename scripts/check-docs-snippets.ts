@@ -24,10 +24,16 @@
 //   ```tsx file=src/debug.ts with=examples/reading-list
 //     the block is a file the reader adds to that app: the app's shown
 //     sources are staged beside it, and the app itself does not have it.
+//   A page with a file= block that has no from= and no with= builds an app
+//   that is complete by itself: nothing is staged beside its blocks.
 //   ```tsx file=tests/app.test.tsx from=examples/reading-list part
 //     the block is a part of that file: it must occur in it. The parts of
 //     a file are joined in page order and checked as that file, so a reader
 //     who copies them has all the imports.
+// A block can also be the source of the picture below it:
+//   ```tsx picture=rect size=320x140
+//     scripts/build-docs-pictures.ts makes the picture from the block, and a
+//     block that changed after its picture was made fails here.
 // Any other word on the fence is an error, as are an empty, an unclosed and
 // an indented block: each would pass unchecked. Exits 1 naming each page that fails.
 
@@ -35,21 +41,12 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Glob } from "bun"
+import { PAGES, extractBlocks, moduleOf, pictureProblem, type Block } from "./docs-blocks.ts"
 
 let REPO = join(dirname(fileURLToPath(import.meta.url)), "..")
-// The pages with checked blocks: the website's own, and the package docs that
-// it publishes in simplified English (PUBLISHED in website/src/build.ts).
-let PAGES = ["docs/**/*.md", "packages/core/docs/*.md", "packages/cli/README.md", "packages/cli/src/*/docs.md"]
 let STAGE = join(REPO, ".solidrt-data", "docs-snippets")
 let SOL = join(REPO, "packages", "cli", "src", "main.ts")
 
-// The fence opener of a checked block, with its info string's words.
-let FENCE_OPEN = /^```tsx(?:\s+(.*))?$/
-let FENCE_INDENTED = /^\s+```tsx/
-let FENCE_CLOSE = /^```\s*$/
-let OPT_OUT = "nocheck"
-// The block is an excerpt of the file it names, not the whole of it.
-let PART = "part"
 // How many pages are checked at the same time: each check is a bundler and a
 // typechecker of its own.
 const CHECKS_AT_ONCE = 4
@@ -60,45 +57,16 @@ let APP = "app"
 let ASSET_IMPORT = /from\s+["'](\.{1,2}\/[^"']+\.\w+)["']/g
 let SOURCE_EXTENSION = /\.(tsx?|jsx?)$/
 
-type Block = { page: string; line: number; code: string; file?: string; from?: string; with?: string; part: boolean }
-
-// The checked blocks of a page, and what is wrong with its fences.
-function extractBlocks(page: string, markdown: string): { blocks: Block[]; problems: string[] } {
-  let blocks: Block[] = []
-  let problems: string[] = []
-  let open: { line: number; words: string[]; body: string[] } | null = null
-  for (let [index, line] of markdown.split("\n").entries()) {
-    let at = `${page}:${index + 1}`
-    if (!open) {
-      let match = FENCE_OPEN.exec(line)
-      if (match) open = { line: index + 1, words: (match[1] ?? "").split(/\s+/).filter(Boolean), body: [] }
-      else if (FENCE_INDENTED.test(line)) problems.push(`${at}: an indented tsx block is not checked`)
-    } else if (FENCE_CLOSE.test(line)) {
-      let block: Block = { page, line: open.line, code: open.body.join("\n"), part: false }
-      let optOut = false
-      for (let word of open.words) {
-        let [key, value] = word.split("=")
-        if (word === OPT_OUT) optOut = true
-        else if (word === PART) block.part = true
-        else if (key === "file" && value) block.file = value
-        else if (key === "from" && value) block.from = value
-        else if (key === "with" && value) block.with = value
-        else problems.push(`${page}:${open.line}: unknown fence word "${word}"`)
-      }
-      if (!optOut) blocks.push(block)
-      open = null
-    } else {
-      open.body.push(line)
-    }
-  }
-  if (open) problems.push(`${page}:${open.line}: the block is not closed`)
-  return { blocks, problems }
-}
-
 // What is wrong with a block that names a file of an example app: null when
 // the file holds the block, whole or as a part.
 function drift(block: Block): string | null {
   if (block.code.trim() === "") return "the block is empty"
+  if (block.with) {
+    if (block.from) return "with and from exclude each other"
+    if (!block.file) return "with needs file=<path>"
+    if (!existsSync(join(REPO, block.with, "src"))) return `${block.with} is no app`
+    if (existsSync(join(REPO, block.with, block.file))) return `${block.with}/${block.file} exists: use from=`
+  }
   if (!block.from) return block.part ? "part needs from=<app>" : null
   if (!block.file) return "from needs file=<path>"
   let path = join(REPO, block.from, block.file)
@@ -116,7 +84,11 @@ function drift(block: Block): string | null {
 function stagePage(page: string, blocks: Block[], shown: Map<string, Set<string>>): string {
   let dir = join(STAGE, page.replace(/\.md$/, ""))
   mkdirSync(dir, { recursive: true })
-  for (let from of new Set(blocks.flatMap((block) => block.from ?? block.with ?? []))) {
+  // A page with a file of its own (no from, no with) builds an app that is
+  // complete by itself: a file that only another page shows is missing there.
+  let complete = blocks.some((block) => block.file && !block.from && !block.with)
+  let apps = complete ? [] : blocks.flatMap((block) => block.from ?? block.with ?? [])
+  for (let from of new Set(apps)) {
     for (let path of shown.get(from) ?? []) {
       mkdirSync(dirname(join(dir, APP, path)), { recursive: true })
       cpSync(join(REPO, from, path), join(dir, APP, path))
@@ -126,7 +98,7 @@ function stagePage(page: string, blocks: Block[], shown: Map<string, Set<string>
   for (let block of blocks) {
     let name = block.file ? join(APP, block.file) : `block-${block.line}.tsx`
     let before = block.part ? (modules.get(name) ?? "") : ""
-    modules.set(name, `${before}// ${page}:${block.line}\n${block.code}\n`)
+    modules.set(name, `${before}// ${page}:${block.line}\n${moduleOf(block)}\n`)
   }
   for (let [name, code] of modules) {
     mkdirSync(dirname(join(dir, name)), { recursive: true })
@@ -161,10 +133,11 @@ let fail = (page: string, message: string) => {
 }
 let pages = new Map<string, Block[]>()
 for (let page of PAGES.flatMap((pattern) => [...new Glob(pattern).scanSync({ cwd: REPO })]).sort()) {
-  let { blocks, problems } = extractBlocks(page, readFileSync(join(REPO, page), "utf8"))
+  let markdown = readFileSync(join(REPO, page), "utf8")
+  let { blocks, problems } = extractBlocks(page, markdown)
   for (let problem of problems) fail(page, problem)
   for (let block of blocks) {
-    let problem = drift(block)
+    let problem = drift(block) ?? pictureProblem(block, markdown)
     if (problem) fail(page, `${page}:${block.line}: ${problem}`)
   }
   if (blocks.length > 0) pages.set(page, blocks)

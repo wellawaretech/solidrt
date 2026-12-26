@@ -30,6 +30,14 @@ are the tools of the server:
 | Assets | `get_assets` | read what each file in `assets/` ships as |
 | Debug commands | `list_debug`, `call_debug` | list and call the debug commands that the app itself registers |
 
+## Options
+
+{{ options mcp }}
+
+| Option | Description |
+| --- | --- |
+| `--port <N>` | Connects to the dev server on this port. The default is the dev server of the project in the current folder. |
+
 ## Connect an agent
 
 A new project contains an `.mcp.json`. Thus, Claude Code attaches to your

@@ -145,8 +145,8 @@ render(() => (
 - `policy.layout` is `"twoPane"` in an expanded window, and `"singlePane"`
   in all others. `SplitView` uses it. The Back button uses it too, because
   only one part needs that button.
-- `onBack` runs when the user pushes the Back button of an Android phone.
-  `preventDefault` stops the default, which is to leave the app.
+- `onBack` runs when the user pushes Back, for example on an Android phone or
+  on a gamepad. `preventDefault` stops the default, which is to leave the app.
 - `selected` is outside the components. Thus, the selection stays when the
   window becomes smaller or larger.
 - `env.systemTheme` changes when the user changes the setting.

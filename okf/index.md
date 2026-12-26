@@ -491,6 +491,10 @@ Shaped, not started.
   throws a TypeError on its first run; scan the program with TypeScript 7's
   checker (async API), with dominating guards and a package.json polyfills
   opt-out, and close the false positives and negatives three reviews found.
+- **[sol bundle and sol assets get some output options wrong](backlog/cli-bundle-output-modes.md)** [2026-12-26]
+  sol bundle --compile fails on its own earlier output, --flux ignores --json,
+  --stdout with a prebuilt bundle writes a file, and sol assets --json
+  --output prints a line after the JSON.
 - **[Check the clipboard image on Windows and macOS](backlog/clipboard-image-windows-bitmap.md)** [2026-11-11]
   "The clipboard image read falls back to a Windows bitmap (CF_DIB, read as
   image/bmp and converted to PNG on the JS thread) but has only been compiled,
@@ -959,6 +963,11 @@ Shaped, not started.
   Windows runner would lose Authenticode the same way; embed the pack inside
   the executable image (Mach-O segment, PE resource) and re-sign after
   packing.
+- **[Constant params throw when src is reactive](backlog/params-before-reactive-src.md)** [2026-12-26]
+  A texture or shader element applies constant props before reactive ones, so
+  params={{ ... }} beside src={id()} is checked against no shader and throws
+  "set src before params", whatever the order in the JSX; the element should
+  hold the params until src is set.
 - **[Apply SVG clipPath in parseSvg](backlog/parse-svg-clip-path.md)** [2026-11-01]
   parseSvg drops clipPath (usvg resolves it, forge never reads it) and the
   render tree has no path clip at all (the renderer has no path clip, overflow
@@ -1225,6 +1234,10 @@ Shaped, not started.
   textDecorationStyle (solid, double, dotted, dashed, wavy), all cascading
   through spans like the other run props, drawn by the same self-drawn
   per-line mechanism with strikeout metrics from the font.
+- **[A text ignores the paint props its type accepts](backlog/text-ignores-paint-props.md)** [2026-12-26]
+  text and d-text extend PaintProps, but the text renderer reads only color,
+  so blendMode, drawStyle and the stroke props typecheck and do nothing;
+  either the glyph pass honors them or the type drops them.
 - **[Center single-line labels by their cap band](backlog/text-label-centering.md)** [2026-09-27]
   Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px
   base, 0 at 14px), because the line leading splits in proportion to ascent
@@ -1326,6 +1339,10 @@ Shaped, not started.
   (a test, a render) has no replay at all. Several core readers of sticky
   facts still write the replay into a fresh signal, so their first read
   outside a flush reads the default even when the fact is there.
+- **[title and fullscreen of a window refuse null](backlog/window-props-refuse-null.md)** [2026-12-26]
+  Almost every prop goes back to its default when it is written undefined or
+  null, except the window's title and fullscreen (and a path's d, which has no
+  default); they throw and the error window replaces the app.
 - **[No window under SDL's x11 driver on an NVIDIA Wayland desktop](backlog/x11-driver-window-fails-nvidia-egl.md)** [2026-12-23]
   With SDL_VIDEO_DRIVER=x11 (XWayland) on a Hyprland desktop with an NVIDIA
   RTX 3070 and driver 620.85.02, the runtime's window open fails with "Could

@@ -15,4 +15,10 @@ In a checkout of the repository, build the file with
 `make -C packages/cli dist/console.solapp`. Build it again after you edit
 `apps/console`.
 
-The console gets everything after `--` as its arguments.
+## Options
+
+{{ options console }}
+
+| Option | Description |
+| --- | --- |
+| `-- <args...>` | Everything after `--` goes to the console as its arguments. |

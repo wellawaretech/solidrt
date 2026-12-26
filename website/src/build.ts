@@ -23,16 +23,20 @@ import {
   renderPage,
   buildNav,
   buildSidebar,
+  setImages,
   type PageEntry,
   type Rules,
 } from "./markdown.ts";
-import { clearSourceCache, resolveDirectives, undocumentedCommands, unpulled } from "./directives.ts";
+import {
+  clearSourceCache,
+  indexDirectives,
+  resolveDirectives,
+  undocumentedCommands,
+  undocumentedElements,
+  unshownTypes,
+} from "./directives.ts";
 import { referencePages } from "./reference.ts";
 import { tokensCss } from "./tokens.ts";
-
-// Source whose whole exported surface belongs on the site, checked after the
-// build: pages name what they show, so nothing lists a new type by itself.
-const COVERED = "packages/core/src/types.d.ts";
 
 const DOCS_DIR = "../docs";
 // The page for an unknown path. Its "_" keeps it out of the tree; the build
@@ -218,9 +222,12 @@ async function render(): Promise<Site> {
   let rules: Rules = await file(TEMPLATE).json();
   configureMarked(rules);
   let site: Site = new Map();
+  await readTree(ASSETS_DIR, site);
+  let assets = site.size;
+  setImages(new Map([...site].filter((entry): entry is [string, Uint8Array] => entry[0].endsWith(".png"))));
 
   // Pass 1: collect every page (body, url, label) so each render knows its section.
-  type Source = { url: string; body: string; own?: string; label: string };
+  type Source = { url: string; rel: string; body: string; own?: string; label: string };
   let sources: Source[] = [];
   let authored: string[] = [];
   // The sidebar heading of each page an index page's `groups` line names, and
@@ -245,11 +252,14 @@ async function render(): Promise<Site> {
     let sectionLabel = mount && !("dir" in mount[1]) && rel === mount[0] + "/index.md" ? mount[1].label : undefined;
     sources.push({
       url,
-      body: await resolveDirectives(body, "docs" + rel),
+      rel,
+      body,
       own,
       label: front.nav ?? sectionLabel ?? own ?? url.slice(url.lastIndexOf("/") + 1),
     });
   }
+  indexDirectives(sources);
+  for (let source of sources) source.body = await resolveDirectives(source, "docs" + source.rel);
   let urls = new Set(sources.map((s) => s.url));
   for (let url of headings.keys()) if (!urls.has(url)) throw new Error(`A groups line names ${url}, which is no page`);
   for (let url of urls) {
@@ -296,9 +306,6 @@ async function render(): Promise<Site> {
   let notFoundPage = { title: pageTitle(notFoundTitle), nav: headerNav(""), sidebar: "" };
   site.set("/404.html", unlinkUnpublished(await markdownToHtml(notFound, rules, notFoundPage), unpublished));
 
-  let before = site.size;
-  await readTree(ASSETS_DIR, site);
-  let assets = site.size - before;
   site.set("/css/tokens.css", tokensCss());
 
   console.log(
@@ -306,10 +313,12 @@ async function render(): Promise<Site> {
       ` (${unpublished.size} pages not published)`,
   );
 
-  let missing = await unpulled(COVERED, authored);
-  if (missing.length > 0) console.log(`Not shown anywhere, from ${COVERED}: ${missing.join(", ")}`);
+  let missingElements = await undocumentedElements(authored);
+  if (missingElements.length > 0) throw new Error(`No page has a table of these elements: ${missingElements.join(", ")}`);
+  let missing = await unshownTypes();
+  if (missing.length > 0) console.log(`Not shown anywhere, from the element types: ${missing.join(", ")}`);
   let missingCommands = await undocumentedCommands(authored);
-  if (missingCommands.length > 0) console.log(`Not shown anywhere, sol commands: ${missingCommands.join(", ")}`);
+  if (missingCommands.length > 0) throw new Error(`No page shows these sol commands: ${missingCommands.join(", ")}`);
   return site;
 }
 
