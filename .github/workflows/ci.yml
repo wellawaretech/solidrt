@@ -166,6 +166,17 @@ jobs:
       - name: Test forge, interpreted wasm lane
         run: cargo test -p forge --features video-encode,wasm,http,p2p,p2p-relay,barcode,intl,ssh -- --test-threads=1
 
+      # forge::ssh against an OpenSSH and a Dropbear server, both pinned: the
+      # tests above log in to a server made with forge's own SSH library, and
+      # two sides that share a mistake agree. One platform: what differs from
+      # server to server is the protocol, not the machine under it.
+      - name: Start the SSH servers
+        if: matrix.platform == 'linux'
+        run: .github/scripts/ssh-test-servers.sh
+      - name: Test forge::ssh against them
+        if: matrix.platform == 'linux'
+        run: cargo test -p forge --lib --features video-encode,wasm-native,http,p2p,p2p-relay,barcode,intl,ssh -- --ignored ssh::real --test-threads=1
+
       # ore, the OS layer under forge, built here already: its per-platform
       # code (the signal sources and their default action among it) on each
       # platform. Linux x64 runs it in `check` (the workspace test).

@@ -39,11 +39,11 @@ const STILL_BYTES: usize = 32 * 1024;
 /// A wait that no test sees the end of.
 pub(super) const FOREVER: Duration = Duration::from_secs(3600);
 
-fn code(code: u32) -> Exit {
+pub(super) fn code(code: u32) -> Exit {
   Exit { code: Some(code), signal: None }
 }
 
-fn signal(name: &str) -> Exit {
+pub(super) fn signal(name: &str) -> Exit {
   Exit { code: None, signal: Some(name.into()) }
 }
 
@@ -54,7 +54,7 @@ pub(super) fn server_with(change: impl FnOnce(&mut ServerOptions)) -> TestServer
   server(options)
 }
 
-async fn spawn_with(session: &Session, line: &str, options: CommandOptions) -> Result<Child, SshError> {
+pub(super) async fn spawn_with(session: &Session, line: &str, options: CommandOptions) -> Result<Child, SshError> {
   session.command(line, options).expect("a command").spawn().await
 }
 
@@ -62,11 +62,15 @@ pub(super) async fn spawn(session: &Session, line: &str) -> Child {
   spawn_with(session, line, CommandOptions::default()).await.expect("the command runs")
 }
 
-async fn output(session: &Session, line: &str, options: CommandOptions) -> Result<CommandOutput, OutputError> {
+pub(super) async fn output(
+  session: &Session,
+  line: &str,
+  options: CommandOptions,
+) -> Result<CommandOutput, OutputError> {
   session.command(line, options).expect("a command").output().await
 }
 
-fn shell(env: &[(&str, &str)], pty: Option<Pty>) -> ShellOptions {
+pub(super) fn shell(env: &[(&str, &str)], pty: Option<Pty>) -> ShellOptions {
   let env = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
   ShellOptions::new(env, pty, UnreadLimits::default()).expect("the options")
 }
@@ -94,7 +98,7 @@ pub(super) async fn until_error(mut stream: ByteStream) -> (Vec<u8>, std::io::Er
 }
 
 /// The next line of `stream`.
-async fn line(stream: &mut ByteStream) -> String {
+pub(super) async fn line(stream: &mut ByteStream) -> String {
   let mut line = Vec::new();
   while !line.ends_with(b"\n") {
     line.extend_from_slice(&next(stream).await.expect("a line").expect("a line"));
@@ -131,7 +135,7 @@ async fn stops_at(session: &Session, count: impl Fn() -> usize) -> usize {
 }
 
 #[track_caller]
-fn assert_same(got: &[u8], wanted: &[u8]) {
+pub(super) fn assert_same(got: &[u8], wanted: &[u8]) {
   assert_eq!(got.len(), wanted.len());
   assert!(got == wanted, "other bytes came back");
 }

@@ -989,12 +989,17 @@ can stand between two sides whose keys belong to both.
 | `private` | The mode, or on Windows one entry with the user's SID and the protected flag | `std::fs::write`; copy the permissions |
 
 **Real servers in CI.** `.github/scripts/ssh-test-servers.sh` installs
-`openssh-server` and `dropbear-bin` with apt (24.04 has 9.6p1 and 2022.83),
-makes a user with a password and a key, starts both on loopback ports, and
-writes the address, user and key path to `$GITHUB_ENV`. `real.rs` reads them
-and fails when one is not there. The versions are the image's, as for every
-apt package of CI. Locally the script runs in an Ubuntu container, never on
-the developer's own account. The plan ran its probe against both this way.
+`openssh-server` 9.6p1 and `dropbear-bin` 2022.83, makes a user with a
+password and a key, starts both on loopback ports, and writes the address, the
+fingerprint of the host key, the user and the key path to `$GITHUB_ENV`.
+`real.rs` reads them and fails when one is not there. The package versions are
+exact pins, and they come from a dated snapshot of the Ubuntu archive
+(`snapshot.ubuntu.com`): the live archive drops a version with its next
+update, and a pin to it would break CI on that day. `.github/TOOLCHAIN.md`
+holds the pins. The step runs on the x64 Linux runner only: what differs from
+server to server is the protocol, not the machine. Locally the script runs in
+an Ubuntu container, never on the developer's own account. The plan ran its
+probe against both this way.
 
 ### Constants
 

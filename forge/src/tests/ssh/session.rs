@@ -62,7 +62,7 @@ pub(super) fn password(text: &str) -> Auth {
   Auth::Password(Zeroizing::new(text.into()))
 }
 
-fn private_key(text: &str, passphrase: Option<&str>) -> Auth {
+pub(super) fn private_key(text: &str, passphrase: Option<&str>) -> Auth {
   Auth::Key { text: Zeroizing::new(text.into()), passphrase: passphrase.map(|text| Zeroizing::new(text.into())) }
 }
 
@@ -112,7 +112,7 @@ pub(super) fn passed(result: Result<Session, SshError>) -> Session {
 }
 
 #[track_caller]
-fn failed(result: Result<Session, SshError>, code: SshErrorCode) -> SshError {
+pub(super) fn failed(result: Result<Session, SshError>, code: SshErrorCode) -> SshError {
   match result {
     Ok(_) => panic!("the login must fail with {}", code.as_str()),
     Err(error) => {
@@ -122,7 +122,7 @@ fn failed(result: Result<Session, SshError>, code: SshErrorCode) -> SshError {
   }
 }
 
-fn methods(error: &SshError) -> Vec<&str> {
+pub(super) fn methods(error: &SshError) -> Vec<&str> {
   error.auth_methods.as_ref().expect("the server's methods").iter().map(String::as_str).collect()
 }
 
