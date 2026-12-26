@@ -17,6 +17,8 @@
 //!
 //! Run: cargo test -p alloy --test gpu_pause
 
+mod common;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -68,6 +70,7 @@ fn window_center(ctx: &alloy::Context) -> [u8; 4] {
 }
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

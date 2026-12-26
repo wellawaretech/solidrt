@@ -19,6 +19,8 @@
 //!
 //! Run: cargo test -p alloy --test mask_blur
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{
   ClipOperation, Color, DisplayListBuilder, FillType, ISize, MaskFilter, Paint, PathBuilder, Point, Rect, Size,
@@ -128,6 +130,7 @@ fn compare(
 }
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

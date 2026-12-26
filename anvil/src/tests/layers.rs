@@ -212,7 +212,7 @@ fn a_glyph_run_folds_into_its_straight_alpha() {
   let white = [1.0, 1.0, 1.0, 1.0];
   let mut b = DisplayListBuilder::new(None);
   b.save_layer(&Rect::zero(), Some(&paint(HALF)));
-  b.draw_glyphs(&atlas, &quads, white, CoveragePolicy::default(), None);
+  b.draw_glyphs(&atlas, &quads, white, CoveragePolicy::default(), None, BlendMode::SourceOver);
   b.restore();
   let out = walked(b);
   assert_eq!(programs(&out), [(BatchProgram::Glyph, 0)]);
@@ -451,7 +451,7 @@ fn no_instance_joins_across_a_layer_marker() {
   b.save_layer(&Rect::zero(), Some(&paint(HALF)));
   overlapping(&mut b);
   b.restore();
-  b.draw_glyphs(&atlas, &quads, [1.0; 4], CoveragePolicy::default(), None);
+  b.draw_glyphs(&atlas, &quads, [1.0; 4], CoveragePolicy::default(), None, BlendMode::SourceOver);
   b.draw_rect(&rect(80.0, 80.0, 5.0, 5.0), &opaque());
   let out = walked(b);
   assert_eq!(

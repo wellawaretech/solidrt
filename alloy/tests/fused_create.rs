@@ -13,6 +13,8 @@
 //!
 //! Run: cargo test -p alloy --test fused_create
 
+mod common;
+
 use alloy::renderer::ISize;
 use alloy::{DrawSpec, PipelineDesc, PipelineSpec, SamplerState, ShaderStage, TargetSpec, COVERING_TRIANGLE_VERTICES};
 
@@ -100,6 +102,7 @@ fn expect_err(result: Result<u64, String>, wanted: &[&str], what: &str) {
 }
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

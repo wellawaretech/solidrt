@@ -14,7 +14,7 @@ use crate::{CaptureDone, CaptureInfo};
 
 // Large finite extent used to leave one axis effectively unclipped when only the
 // other axis has non-visible overflow. clip_rect requires a finite rectangle.
-pub(super) const CLIP_INF: f32 = 1.0e7;
+pub(crate) const CLIP_INF: f32 = 1.0e7;
 
 // Runs taffy layout. Safe to call repeatedly: taffy's per-node cache makes
 // a second call cheap when nothing has been invalidated since the previous run.

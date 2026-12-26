@@ -369,6 +369,7 @@ fn an_italic_axis_draws_the_italic_instance() {
       phase: 0.0,
       darken: 0.0,
       hint: Hint::Off,
+      outline: 0.0,
       glyphs: vec![o],
     };
     Rasterizer::default().rasterize(face.bytes(), face.styles(), &request).expect("a font").remove(0)
@@ -435,6 +436,7 @@ fn mask_cell_holds_the_glyph_coverage() {
     phase: 0.0,
     darken: 0.0,
     hint: Hint::Off,
+    outline: 0.0,
     glyphs: vec![glyph],
   };
   let cells = Rasterizer::default().rasterize(&noto_bytes(), face.styles(), &request).expect("a font");
@@ -631,6 +633,7 @@ fn msdf_cell_holds_the_glyph_as_a_field() {
     phase: 0.0,
     darken: 0.0,
     hint: Hint::Off,
+    outline: 0.0,
     glyphs: vec![shaped.glyphs[0].id],
   };
   let cells = Rasterizer::default().rasterize(&noto_bytes(), face.styles(), &request).expect("a font");
@@ -684,6 +687,7 @@ fn blank_glyphs_are_empty_cells_that_take_no_atlas_space() {
       phase: 0.0,
       darken: 0.0,
       hint: Hint::Off,
+      outline: 0.0,
       glyphs: vec![space],
     };
     let cells = Rasterizer::default().rasterize(&noto_bytes(), face.styles(), &request).expect("a font");
@@ -891,6 +895,7 @@ fn cell_job(fonts: &FontSet, owner: u64, glyph: u16, done: Box<dyn FnOnce() + Se
     phase: 0.0,
     darken: 0.0,
     hint: Hint::Off,
+    outline: 0.0,
     glyphs: vec![glyph],
   };
   CellJob {
@@ -955,6 +960,7 @@ fn a_mask_at_a_subpixel_phase_shifts_its_coverage() {
     phase,
     darken: 0.0,
     hint: Hint::Off,
+    outline: 0.0,
     glyphs: vec![stem],
   };
   let mut rasterizer = Rasterizer::default();
@@ -965,6 +971,48 @@ fn a_mask_at_a_subpixel_phase_shifts_its_coverage() {
   assert_ne!(whole.pixels, half.pixels);
   let ink = |cell: &Cell| cell.pixels.iter().map(|&a| a as u32).sum::<u32>();
   assert!((ink(&whole) as i32 - ink(&half) as i32).abs() < ink(&whole) as i32 / 10, "the ink is the same");
+}
+
+// The outline widths of the silhouette test, in pixels: under half a pixel,
+// where the letter and the line share the edge's pixels, and over it.
+const SILHOUETTE_WIDTHS: [f32; 4] = [0.25, 0.4, 0.8, 3.0];
+// How far a silhouette's mean width over the phases may sit from the
+// letter's own plus the outline on both sides, in pixels.
+const SILHOUETTE_TOLERANCE: f32 = 0.1;
+
+#[test]
+fn a_silhouette_is_the_letter_grown_by_the_outline() {
+  let fonts = fonts(&[noto()]);
+  let face = fonts.face(0).expect("face");
+  let stem = shape_one(&fonts, "l", SIZE).glyphs[0].id;
+  let mut rasterizer = Rasterizer::default();
+  // The width of the upright "l", as the coverage of its middle row.
+  let mut stem_width = |outline: f32, phase: f32| {
+    let request = CellRequest {
+      kind: CellKind::Mask { ppem: SIZE },
+      weight: face.weight_setting(400),
+      width: None,
+      italic: None,
+      synthetic_bold: false,
+      synthetic_italic: false,
+      phase,
+      darken: 0.0,
+      hint: Hint::Off,
+      outline,
+      glyphs: vec![stem],
+    };
+    let cell = rasterizer.rasterize(&noto_bytes(), face.styles(), &request).expect("a font").remove(0);
+    let row = cell.height as usize / 2 * cell.width as usize;
+    cell.pixels[row..row + cell.width as usize].iter().map(|&c| c as f32 / 255.0).sum::<f32>()
+  };
+  for outline in SILHOUETTE_WIDTHS {
+    let grown: f32 = (0..PHASES)
+      .map(|phase| phase as f32 / PHASES as f32)
+      .map(|phase| stem_width(outline, phase) - stem_width(0.0, phase))
+      .sum::<f32>()
+      / PHASES as f32;
+    assert!((grown - 2.0 * outline).abs() <= SILHOUETTE_TOLERANCE, "an outline of {outline} px a side adds {grown} px");
+  }
 }
 
 // How much more ink a synthetic bold adds to a regular "l" at SIZE, at
@@ -986,6 +1034,7 @@ fn synthetic_bold_and_italic_restyle_the_outline() {
     phase: 0.0,
     darken: 0.0,
     hint: Hint::Off,
+    outline: 0.0,
     glyphs: vec![stem],
   };
   let mut rasterizer = Rasterizer::default();
@@ -1529,6 +1578,7 @@ fn hinting_snaps_the_cap_height_to_a_pixel_row() {
     phase: 0.0,
     darken: 0.0,
     hint,
+    outline: 0.0,
     glyphs: vec![glyph],
   };
   let mut rasterizer = Rasterizer::default();
@@ -1579,6 +1629,7 @@ fn a_synthetic_outset_grows_a_hinted_axis_by_whole_pixels() {
     phase: 0.0,
     darken: 0.0,
     hint,
+    outline: 0.0,
     glyphs: vec![stem],
   };
   let mut rasterizer = Rasterizer::default();

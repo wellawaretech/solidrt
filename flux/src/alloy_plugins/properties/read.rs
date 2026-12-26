@@ -17,6 +17,7 @@ use alloy::rendertree::{
 
 /// A read-back property value, kept engine- and serializer-free: the caller
 /// (the dev connection) maps these onto its own JSON.
+#[derive(Debug, PartialEq)]
 pub enum ReadValue {
   Num(f64),
   Int(i64),
@@ -179,6 +180,9 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       }
       num(&mut out, "textUnderlineOffset", text.underline_offset);
       num(&mut out, "textDecorationThickness", text.underline_thickness);
+      if let Some(line) = text.outline {
+        out.push(("outline", ReadValue::Str(format!("{} {}", line.width, color_hex(line.color)))));
+      }
     }
     ElementKind::Span(_) => {} // its text already rides the snapshot
     ElementKind::Shader(sh) => {
@@ -216,6 +220,10 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       num(&mut out, "srcW", tex.src_w);
       num(&mut out, "srcH", tex.src_h);
       geometry(&mut out, &tex.geometry);
+      num(&mut out, "opacity", tex.opacity);
+      if let Some(mode) = tex.blend_mode {
+        out.push(("blendMode", ReadValue::Str(blend_mode_name(mode).into())));
+      }
       if let Some(r) = tex.radius {
         out.push(("radius", ReadValue::Nums(r.iter().map(|v| *v as f64).collect())));
       }

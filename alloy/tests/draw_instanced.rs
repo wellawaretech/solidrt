@@ -9,6 +9,8 @@
 //!
 //! Run: cargo test -p alloy --test draw_instanced
 
+mod common;
+
 use alloy::renderer::ISize;
 
 const W: u32 = 128;
@@ -134,6 +136,7 @@ fn target_spec() -> alloy::TargetSpec {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

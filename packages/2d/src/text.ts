@@ -1,5 +1,6 @@
 // Text runs in a sprite layer: a string drawn as one group of glyph
-// sprites, one per glyph, from a sprite font's atlas. The engine shapes
+// sprites, one per glyph, from a sprite font's atlas (an outlined glyph has
+// a second record under all the run's letters, see SpriteLayer._outline). The engine shapes
 // the text (kerning is its own), `layoutText` places the glyphs, and each
 // becomes an ordinary sprite under the run's group - so camera, tint,
 // `orderBy`, picking, transitions and bubbled pointer events already work,
@@ -26,6 +27,9 @@ import type { SpriteFont } from "./font.ts"
 import { layoutText } from "./text-layout.ts"
 import type { GlyphPlacement, TextAlign, TextAnchor, TextAnchorY, TextLayout } from "./text-layout.ts"
 
+/** A run's outline: its colour, RGBA 0..1, and its width in layer pixels. */
+export type TextOutline = { color: [number, number, number, number]; width: number }
+
 /** The run's own fields: what `addText` takes beyond the group's pose and
  * what `setText` changes (re-laying the run out). */
 export type TextStyle = {
@@ -47,11 +51,15 @@ export type TextStyle = {
   /** The fill, RGBA 0..1 (default opaque white). */
   tint?: [number, number, number, number]
   /**
-   * An outline under the glyphs (an msdf font only; a mask font ignores
-   * it): its colour and width in layer pixels at the run's size. Null for
-   * none.
+   * A line around the letters (null for none), a `<text>`'s `outline`:
+   * `width` is in layer pixels, the units of `fontSize`, all of it outside
+   * the letter's edge, and `color` is RGBA 0..1. It never shows through its
+   * letter, and `tint`'s alpha does not fade it: a tint of alpha 0 leaves
+   * the outline alone. Needs an "msdf" font; throws on a "mask" one, on a
+   * width past the room its cells have (`maxOutline`), and on a layer whose
+   * material blends other than "alpha" or "add".
    */
-  outline?: { color: [number, number, number]; width: number } | null
+  outline?: TextOutline | null
   /** The draw-order key of every glyph (see SpriteOptions.renderOrder). */
   renderOrder?: number
 }
@@ -181,7 +189,7 @@ export function setText(run: TextRun, opts: Partial<TextStyle> & TextPose): void
   }
   if (reshape) relayout(state, next)
   else if (repaint) {
-    checkStyle(next)
+    checkStyle(state, next)
     state._style = next
     paint(state)
   }
@@ -199,7 +207,7 @@ function sameStyleValue(key: keyof TextStyle, a: unknown, b: unknown): boolean {
   if (key === "outline" && a != null && b != null) {
     let { color: ca, width: wa } = a as NonNullable<TextStyle["outline"]>
     let { color: cb, width: wb } = b as NonNullable<TextStyle["outline"]>
-    return wa === wb && ca[0] === cb[0] && ca[1] === cb[1] && ca[2] === cb[2]
+    return wa === wb && ca.length === cb.length && ca.every((c, i) => c === cb[i])
   }
   return false
 }
@@ -207,7 +215,7 @@ function sameStyleValue(key: keyof TextStyle, a: unknown, b: unknown): boolean {
 
 // Shape, break and place: the layout from the style, then the sprites.
 function relayout(run: RunState, style: TextStyle): void {
-  checkStyle(style)
+  checkStyle(run, style)
   run._style = style
   run.text = style.text
   let fontSize = style.fontSize ?? run.font.fontSize
@@ -228,23 +236,24 @@ function relayout(run: RunState, style: TextStyle): void {
 
 // The paint fields of the run's style, as every glyph sprite takes them.
 function paintOf(style: TextStyle) {
-  return { tint: style.tint ?? [1, 1, 1, 1], outline: style.outline ?? null, renderOrder: style.renderOrder ?? 0 }
+  return { tint: style.tint ?? [1, 1, 1, 1], renderOrder: style.renderOrder ?? 0 }
 }
 
-// Write a sprite's outline from the style (none clears it).
-function writeOutline(layer: SpriteLayer, sprite: Sprite, outline: TextStyle["outline"]): void {
-  if (outline != null) layer._outline(sprite, outline.color[0], outline.color[1], outline.color[2], outline.width)
-  else layer._outline(sprite, 0, 0, 0, 0)
+// What a sprite without an outline holds: a width of 0 draws none.
+const NO_OUTLINE: TextOutline = { color: [0, 0, 0, 0], width: 0 }
+
+// Write the glyphs' outline from the style (none clears it).
+function writeOutline(run: RunState): void {
+  let { color, width } = run._style.outline ?? NO_OUTLINE
+  run.layer._outline(run.sprites, color, width)
 }
 
 // Re-paint the glyph sprites in place: the layout, the pool and the
 // pending cells all stand, only tint, outline and order are written.
 function paint(run: RunState): void {
-  let { tint, outline, renderOrder } = paintOf(run._style)
-  for (let sprite of run.sprites) {
-    setSprite(sprite, { tint, renderOrder })
-    writeOutline(run.layer, sprite, outline)
-  }
+  let { tint, renderOrder } = paintOf(run._style)
+  for (let sprite of run.sprites) setSprite(sprite, { tint, renderOrder })
+  writeOutline(run)
 }
 
 // Write every glyph sprite from the layout and the font's cells: a cell
@@ -255,7 +264,7 @@ function place(run: RunState): void {
   let fontSize = style.fontSize ?? font.fontSize
   // Cells are made at `font.size` texels per em; the run draws at fontSize.
   let scale = fontSize / font.size
-  let { tint, outline, renderOrder } = paintOf(style)
+  let { tint, renderOrder } = paintOf(style)
   let placements = run._layout.glyphs
   run._pending = []
   let missing: [number, number][] = []
@@ -275,9 +284,14 @@ function place(run: RunState): void {
     let drawn = scale > 0 && glyph !== null && glyph.width > 0 && glyph.height > 0
     let w = drawn ? glyph!.width * scale : 0
     let h = drawn ? glyph!.height * scale : 0
+    let left = p.x + (drawn ? glyph!.left * scale : 0)
+    let top = p.y - (drawn ? glyph!.top * scale : 0)
     let fields = {
-      x: p.x + (drawn ? glyph!.left * scale + w / 2 : 0),
-      y: p.y + (drawn ? -glyph!.top * scale + h / 2 : 0),
+      // By world y a run sorts as one, at its group's place: every glyph
+      // stands there, and its anchor puts the box where the letter goes.
+      ...(layer._byY
+        ? { x: 0, y: 0, anchorX: drawn ? -left / w : null, anchorY: drawn ? -top / h : null }
+        : { x: left + w / 2, y: top + h / 2 }),
       w,
       h,
       frame: drawn ? glyph!.frame : undefined,
@@ -292,11 +306,11 @@ function place(run: RunState): void {
     } else {
       setSprite(sprite, fields)
     }
-    writeOutline(layer, sprite, outline)
     used++
   }
   for (let i = used; i < sprites.length; i++) destroy(sprites[i]!)
   sprites.length = used
+  writeOutline(run)
   hold(run)
   if (missing.length > 0) font.request(missing)
 }
@@ -324,17 +338,42 @@ function hold(run: RunState): void {
   run._held = held
 }
 
-function checkStyle(style: TextStyle): void {
+/** The widest outline a run of `font` at `fontSize` can wear, in layer
+ * pixels: a distance field knows the distance to the edge up to half its
+ * range, so past that there is no edge to draw (and the last half screen
+ * pixel holds the outer edge's own ramp). 0 for a mask font, whose
+ * cells hold no distances. */
+export function maxOutline(font: SpriteFont, fontSize: number = font.fontSize): number {
+  return font.atlas.sdf === undefined ? 0 : ((font.atlas.sdf.range / 2) * fontSize) / font.size
+}
+
+function checkStyle({ font, layer }: TextRun, style: TextStyle): void {
   if (typeof style.text !== "string") throw new Error(`text: text must be a string, got ${typeof style.text}`)
   if (style.fontSize !== undefined && !(style.fontSize >= 0 && Number.isFinite(style.fontSize))) {
     throw new Error(`text: fontSize must be a non-negative number, got ${style.fontSize}`)
   }
   if (style.outline != null) {
     let { color, width } = style.outline
-    if (!(Array.isArray(color) && color.length === 3 && color.every(c => c >= 0 && c <= 1))) {
-      throw new Error(`text: outline.color must be [r, g, b] in 0..1, got ${JSON.stringify(color)}`)
+    if (!(Array.isArray(color) && color.length === 4 && color.every(c => c >= 0 && c <= 1))) {
+      throw new Error(`text: outline.color must be [r, g, b, a] in 0..1, got ${JSON.stringify(color)}`)
     }
     if (!(width >= 0 && Number.isFinite(width))) throw new Error(`text: outline.width must be >= 0, got ${width}`)
+    if (width > 0) {
+      if (font.atlas.sdf === undefined) throw new Error(`text: an outline needs a font with "msdf" cells; this one has "mask" cells`)
+      let { blend } = layer.material
+      if (blend !== "alpha" && blend !== "add") {
+        throw new Error(`text: an outline needs a layer whose material blends "alpha" or "add"; this one blends "${blend}"`)
+      }
+      let fontSize = style.fontSize ?? font.fontSize
+      let max = maxOutline(font, fontSize)
+      // A run at fontSize 0 draws nothing, its outline neither.
+      if (fontSize > 0 && width > max) {
+        throw new Error(
+          `text: outline.width ${width} is past the font's distance range: at most ${max.toFixed(2)} at fontSize ${fontSize}; ` +
+            `create the font with a larger \`range\` for a wider outline`,
+        )
+      }
+    }
   }
   if (style.tint !== undefined && !(style.tint.length === 4 && style.tint.every(c => c >= 0 && c <= 1))) {
     throw new Error(`text: tint must be [r, g, b, a] in 0..1, got ${JSON.stringify(style.tint)}`)

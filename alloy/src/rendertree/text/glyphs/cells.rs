@@ -34,7 +34,7 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
-use zeno::{Fill, Format, Mask, Origin, Placement, Scratch, Vector};
+use zeno::{Fill, Format, Join, Mask, Origin, Placement, Scratch, Stroke, Style, Vector};
 
 /// Bytes per texel of a distance-field cell: rgba8, three field channels
 /// and the true distance in alpha.
@@ -187,6 +187,10 @@ pub struct CellRequest {
   /// How the outline is hinted (the low-DPI policy). A mask only; a
   /// distance field is unhinted whatever this says.
   pub hint: Hint,
+  /// The width in pixels of the outline the cell holds beside the letter: a
+  /// silhouette, the glyph grown by this on every side with round corners.
+  /// 0 is the glyph alone. A mask only, like `hint`.
+  pub outline: f32,
   pub glyphs: Vec<u16>,
 }
 
@@ -280,7 +284,10 @@ impl Rasterizer {
         outline.skew(SYNTHETIC_ITALIC_DEGREES);
       }
       let cell = match request.kind {
-        CellKind::Mask { .. } => Some(mask_cell(glyph, &outline, request.phase, &mut self.scratch)),
+        CellKind::Mask { .. } if request.outline > 0.0 => {
+          Some(silhouette_cell(glyph, &outline, request.outline, request.phase, &mut self.scratch))
+        }
+        CellKind::Mask { .. } => Some(mask_cell(glyph, &outline, Fill::NonZero, request.phase, &mut self.scratch)),
         CellKind::Msdf { range, .. } => msdf_cell(glyph, outline.commands(), range),
       };
       if let Some(cell) = cell {
@@ -303,11 +310,17 @@ fn snapped_outset(outset: f32, hint: Hint) -> (f32, f32) {
   (if hint.snaps_x() { snapped } else { outset }, if hint.snaps_y() { snapped } else { outset })
 }
 
-/// The coverage mask of `outline` at the subpixel `phase`, one byte a
-/// texel; a blank outline is an empty cell. The box is the outline's
-/// bounds at the phase rounded out to pixels, placed y up from the
+/// The coverage mask of `outline` drawn in `style` at the subpixel `phase`,
+/// one byte a texel; a blank outline is an empty cell. The box is the drawn
+/// shape's bounds at the phase rounded out to pixels, placed y up from the
 /// baseline (zeno's bottom-left origin).
-fn mask_cell(glyph: u16, outline: &Outline, phase: f32, scratch: &mut Scratch) -> Cell {
+fn mask_cell<'a>(
+  glyph: u16,
+  outline: &Outline,
+  style: impl Into<Style<'a>>,
+  phase: f32,
+  scratch: &mut Scratch,
+) -> Cell {
   let mut coverage = Vec::new();
   let mut placement = Placement::default();
   if !outline.is_empty() {
@@ -317,7 +330,7 @@ fn mask_cell(glyph: u16, outline: &Outline, phase: f32, scratch: &mut Scratch) -
     placement = Mask::with_scratch(outline.commands(), scratch)
       .format(Format::Alpha)
       .origin(Origin::BottomLeft)
-      .style(Fill::NonZero)
+      .style(style)
       .offset(offset)
       .render_offset(offset)
       .inspect(|format, width, height| coverage.resize(format.buffer_size(width, height), 0))
@@ -332,4 +345,34 @@ fn mask_cell(glyph: u16, outline: &Outline, phase: f32, scratch: &mut Scratch) -
     top: placement.top,
     pixels: coverage,
   }
+}
+
+/// `outline` grown by `width` pixels on every side, as one mask: the glyph
+/// and a stroke of twice the width along its edge, whose outer half is the
+/// growth. Round joins, so the grown edge is at `width` everywhere, as a
+/// distance field's is. The two are combined per texel as `1 - (1 - f)(1 -
+/// s)`: along the edge both cover a pixel in part, and their maximum would
+/// fall short of the shape's own coverage (measured in
+/// okf/done/text-ignores-paint-props.md). The stroke's box holds the
+/// glyph's, whatever the two round out to.
+fn silhouette_cell(glyph: u16, outline: &Outline, width: f32, phase: f32, scratch: &mut Scratch) -> Cell {
+  let mut stroke = Stroke::new(2.0 * width);
+  stroke.join(Join::Round);
+  let mut grown = mask_cell(glyph, outline, stroke, phase, scratch);
+  let fill = mask_cell(glyph, outline, Fill::NonZero, phase, scratch);
+  if fill.width == 0 || grown.width == 0 {
+    return grown;
+  }
+  let (dx, dy) = (fill.left - grown.left, grown.top - fill.top);
+  for (y, row) in fill.pixels.chunks_exact(fill.width as usize).enumerate() {
+    for (x, &f) in row.iter().enumerate() {
+      let (gx, gy) = (x as i32 + dx, y as i32 + dy);
+      if gx < 0 || gy < 0 || gx >= grown.width as i32 || gy >= grown.height as i32 {
+        continue;
+      }
+      let texel = &mut grown.pixels[gy as usize * grown.width as usize + gx as usize];
+      *texel = 255 - ((255 - f as u32) * (255 - *texel as u32) / 255) as u8;
+    }
+  }
+  grown
 }

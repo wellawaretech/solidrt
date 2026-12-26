@@ -11,6 +11,8 @@
 //!
 //! Run: cargo test -p alloy --test depth_texture
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{DisplayListBuilder, ISize, Point, Rect, Size, TextureSampling};
 
@@ -96,6 +98,7 @@ fn depth_grey(z: f32) -> u8 {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

@@ -944,6 +944,9 @@ const HALF_PIXEL: f32 = 0.5;
 // The underline offset below the baseline of the second sweep: far below
 // the ink.
 const LOW_UNDERLINE: f32 = 6.0;
+// The outline of the third sweep, wider than a line is high: it reaches into
+// view off a line whose letters and underline do not.
+const LINE_WIDE_OUTLINE: f32 = 24.0;
 
 // What a frame shows of the text in device pixels: its glyph instances
 // that reach the window (snapped to a sixteenth of a pixel) and the
@@ -968,7 +971,7 @@ fn shown(dl: &DisplayList) -> (Vec<[i64; 4]>, Vec<[i64; 4]>) {
     .collect();
   let mut underlines: Vec<[i64; 4]> = placed(dl.ops())
     .iter()
-    .filter(|p| matches!(p.op, Op::DrawRect { .. }))
+    .filter(|p| matches!(p.op, Op::DrawRect { .. } | Op::DrawRoundedRect { .. }))
     .filter_map(|p| p.device_rect())
     .filter(|r| r.intersects(&window))
     .map(snap)
@@ -985,11 +988,15 @@ fn shown(dl: &DisplayList) -> (Vec<[i64; 4]>, Vec<[i64; 4]>) {
 #[test]
 fn a_culled_record_draws_what_a_whole_record_draws_at_the_cull_edge() {
   let content = vec!["AAAA BBBB"; CAPITALS_PARAGRAPHS].join("\n");
-  for offset in [None, Some(LOW_UNDERLINE)] {
+  for (offset, outline) in [(None, 0.0), (Some(LOW_UNDERLINE), 0.0), (None, LINE_WIDE_OUTLINE)] {
     let make = |recording: bool| {
       let mut stage = long_stage(recording);
       stage.set_text(LONG, content.clone());
       underline(&mut stage, offset);
+      stage.tree.edit(LONG, |el| match &mut el.kind {
+        ElementKind::Text(text) => text.set_outline(Some(TextOutline { color: BLUE, width: outline })),
+        _ => panic!("a text"),
+      });
       stage.rest();
       stage
     };
@@ -1009,7 +1016,7 @@ fn a_culled_record_draws_what_a_whole_record_draws_at_the_cull_edge() {
         let (b, _) = whole.frame();
         let (got, want) = (shown(&a), shown(&b));
         assert!(!want.1.is_empty(), "underlines in view at {y}");
-        assert_eq!(got, want, "offset {offset:?}, scrolled {y}");
+        assert_eq!(got, want, "offset {offset:?}, outline {outline}, scrolled {y}");
         compared += 1;
         y += HALF_PIXEL;
       }
@@ -1167,3 +1174,181 @@ const WIDE_UNIT_CHARS: usize = 120;
 // cells than an atlas at rest has room for at its first growth or its
 // second, so the append moves it whatever the warm-up left free.
 const UNSEEN_GLYPHS: [std::ops::Range<u32>; 4] = [0x100..0x250, 0x391..0x3C9, 0x410..0x500, 0x1E00..0x1F00];
+
+// The outline of the tests, and a wider one.
+const OUTLINE_WIDTH: f32 = 2.0;
+const WIDER_OUTLINE: f32 = 3.0;
+const BLUE: crate::renderer::Color = crate::renderer::Color::new_srgba(0.0, 0.0, 1.0, 1.0);
+
+fn edit_first(stage: &mut Stage, edit: impl FnOnce(&mut Text) -> Damage) {
+  stage.tree.edit(FIRST, |el| match &mut el.kind {
+    ElementKind::Text(text) => edit(text),
+    _ => panic!("node {FIRST} is a text"),
+  });
+}
+
+fn outline_first(stage: &mut Stage, color: crate::renderer::Color, width: f32) {
+  edit_first(stage, |text| text.set_outline(Some(TextOutline { color, width })));
+}
+
+// The first text alone, at rest.
+fn lone_stage() -> Stage {
+  let mut stage = Stage::new();
+  stage.tree.delete_node(HOLDER, SECOND).expect("delete");
+  stage.rest();
+  stage
+}
+
+// The glyph and layer ops of the frame: a layer's alpha and mode, a run's
+// color and mode, a rect's mode.
+fn coats(dl: &DisplayList) -> Vec<String> {
+  flat(dl.ops())
+    .into_iter()
+    .filter_map(|op| match op {
+      Op::SaveLayer { paint: Some(p), .. } => Some(format!("layer {} {:?}", p.color.alpha, p.blend_mode)),
+      Op::DrawGlyphs { color: [r, _, b, a], blend, .. } => Some(format!("glyphs r{r} b{b} a{a} {blend:?}")),
+      Op::DrawRect { paint: p, .. } => Some(format!("line a{} {:?}", p.color.alpha, p.blend_mode)),
+      Op::DrawRoundedRect { paint: p, .. } => Some(format!("grown line a{} {:?}", p.color.alpha, p.blend_mode)),
+      _ => None,
+    })
+    .collect()
+}
+
+// An outline's color and the blend mode are read at the draw, its width
+// makes the silhouettes: the letters are kept through all of them.
+#[test]
+fn an_outline_change_keeps_the_letters() {
+  let mut stage = lone_stage();
+  let letters = runs(&stage.rest()).remove(0);
+  glyphs_placed();
+  outline_first(&mut stage, BLUE, OUTLINE_WIDTH);
+  let outlined = runs(&stage.frame().0);
+  assert_eq!((outlined.len(), glyphs_placed()), (2, 5), "five silhouettes under the kept letters");
+  assert!(Arc::ptr_eq(&outlined[1], &letters), "the letters were remade");
+  assert!(!stage.settle_warm(), "an outline's style is not warmed");
+
+  // At the renderer's own cost: no cell looked up, every quad kept.
+  let faded = crate::renderer::Color { alpha: 0.5, ..BLUE };
+  outline_first(&mut stage, faded, OUTLINE_WIDTH);
+  edit_first(&mut stage, |text| text.paint.set_blend_mode(Some(crate::renderer::BlendMode::Multiply)));
+  let recolored = runs(&stage.frame().0);
+  assert!(same_runs(&recolored, &outlined), "a new outline color or blend mode remade quads");
+  assert_eq!(glyphs_placed(), 0);
+
+  outline_first(&mut stage, BLUE, WIDER_OUTLINE);
+  let wider = runs(&stage.frame().0);
+  assert!(Arc::ptr_eq(&wider[1], &letters), "a new width remade the letters");
+  assert!(!Arc::ptr_eq(&wider[0], &outlined[0]), "a new width kept the silhouettes");
+  // One device px and more per side is a wider cell.
+  let grown = 2.0 * (WIDER_OUTLINE - OUTLINE_WIDTH) * HIDPI;
+  assert!(wider[0][0].dst[2] >= outlined[0][0].dst[2] + grown - 1.0, "{:?}", wider[0][0]);
+
+  edit_first(&mut stage, |text| text.set_outline(None));
+  let plain = runs(&stage.frame().0);
+  assert!(plain.len() == 1 && Arc::ptr_eq(&plain[0], &letters), "the outline went, the letters stayed");
+}
+
+// The draws of each row of the plan's table, bottom up.
+#[test]
+fn the_letters_alpha_and_the_outlines_choose_the_draws() {
+  let red = |alpha: f32| crate::renderer::Color::new_srgba(1.0, 0.0, 0.0, alpha);
+  let drawn = |letters: f32, outline: f32| {
+    let mut stage = lone_stage();
+    edit_first(&mut stage, |text| text.paint.set_color(Some(red(letters))));
+    outline_first(&mut stage, crate::renderer::Color { alpha: outline, ..BLUE }, OUTLINE_WIDTH);
+    let (dl, _) = stage.frame();
+    coats(&dl)
+  };
+  let (line, cut) = ("glyphs r0 b1 a1 SourceOver", "glyphs r1 b0 a1 DestinationOut");
+  assert_eq!(drawn(1.0, 1.0), [line, "glyphs r1 b0 a1 SourceOver"]);
+  assert_eq!(drawn(1.0, 0.5), ["layer 0.5 SourceOver", line, "glyphs r1 b0 a1 SourceOver"]);
+  assert_eq!(drawn(0.0, 0.5), ["layer 0.5 SourceOver", line, cut]);
+  assert_eq!(drawn(0.25, 0.5), ["layer 1 SourceOver", "glyphs r1 b0 a0.25 SourceOver", "layer 0.5 Plus", line, cut]);
+}
+
+// The paragraph's blend mode is one layer around every draw, spans of
+// another color and underlines too, and no draw inside blends on its own.
+#[test]
+fn a_blended_text_is_one_layer() {
+  let mut stage = lone_stage();
+  edit_first(&mut stage, |text| {
+    let span = |word: &str, paint: Option<PaintState>| TextRun {
+      text: word.to_string(),
+      overrides: RunOverrides { paint, underline: Some(true), ..RunOverrides::default() },
+      ..TextRun::default()
+    };
+    let mut blue = PaintState::default();
+    blue.set_color(Some(BLUE));
+    text.runs = vec![span("Hel", None), span("lo", Some(blue))];
+    text.paint.set_color(Some(crate::renderer::Color::new_srgba(1.0, 0.0, 0.0, 1.0)));
+    text.paint.set_blend_mode(Some(crate::renderer::BlendMode::Multiply));
+    Damage::Layout
+  });
+  let (dl, _) = stage.frame();
+  assert_eq!(
+    coats(&dl),
+    [
+      "layer 1 Multiply",
+      "glyphs r1 b0 a1 SourceOver",
+      "glyphs r0 b1 a1 SourceOver",
+      "line a1 SourceOver",
+      "line a1 SourceOver"
+    ]
+  );
+  // With an outline, under both spans and both lines, in the same layer.
+  outline_first(&mut stage, BLUE, OUTLINE_WIDTH);
+  let (dl, _) = stage.frame();
+  let coats = coats(&dl);
+  assert_eq!(
+    coats[..4],
+    ["layer 1 Multiply", "glyphs r0 b1 a1 SourceOver", "grown line a1 SourceOver", "grown line a1 SourceOver"]
+  );
+  assert_eq!(coats.len(), 8, "{coats:?}");
+}
+
+// An outline wide enough that a silhouette at its own size is over what an
+// atlas can hold.
+const HUGE_OUTLINE: f32 = 3000.0;
+// What a cell's box takes past its shape, rounded out to whole texels.
+const CELL_ROUNDING: f32 = 2.0;
+
+// A silhouette counts with its outline against the largest cell: past it
+// the cell is made smaller and its quad stretched, the letters' cells keep
+// their size.
+#[test]
+fn a_huge_silhouette_stretches_a_capped_cell() {
+  let mut stage = lone_stage();
+  let letters = runs(&stage.rest()).remove(0);
+  outline_first(&mut stage, BLUE, HUGE_OUTLINE);
+  let outlined = runs(&stage.frame().0);
+  assert_eq!(outlined.len(), 2, "the silhouettes have cells");
+  let silhouette = outlined[0][0];
+  assert!(silhouette.src[2] <= text::glyphs::MAX_MASK_PPEM + CELL_ROUNDING, "{silhouette:?}");
+  assert!(silhouette.dst[2] >= 2.0 * HUGE_OUTLINE * HIDPI, "{silhouette:?}");
+  // Its cell moved the atlas, so the letters' cells sit elsewhere in it;
+  // the letters themselves stay as large and where they were.
+  let places = |quads: &Arc<[GlyphQuad]>| quads.iter().map(|q| (q.dst, [q.src[2], q.src[3]])).collect::<Vec<_>>();
+  assert_eq!(places(&outlined[1]), places(&letters));
+}
+
+// What the stats call a blend: the layer a text blends through, and the
+// letters cut out of their outline.
+#[test]
+fn a_texts_blends_are_counted() {
+  let blends = |change: fn(&mut Text) -> Damage| {
+    let mut stage = lone_stage();
+    edit_first(&mut stage, change);
+    counters::take();
+    stage.frame();
+    counters::take().blends
+  };
+  assert_eq!(blends(|_| Damage::Paint), 0);
+  assert_eq!(blends(|t| t.paint.set_blend_mode(Some(crate::renderer::BlendMode::Multiply))), 1);
+  assert_eq!(
+    blends(|t| {
+      t.paint.set_color(Some(crate::renderer::Color::new_srgba(0.0, 0.0, 0.0, 0.0)));
+      t.set_outline(Some(TextOutline { color: BLUE, width: OUTLINE_WIDTH }))
+    }),
+    1
+  );
+}

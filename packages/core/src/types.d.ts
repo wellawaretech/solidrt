@@ -165,15 +165,20 @@ export type DrawStyle = "fill" | "stroke" | "stroke-and-fill"
 export type StrokeCap = "butt" | "round" | "square"
 export type StrokeJoin = "miter" | "round" | "bevel"
 
+/** What every shape paints with. */
 export interface PaintProps {
   // A solid color, or a gradient from createLinearGradient/createRadialGradient.
   color?: Color | Gradient
+  /** How the shape blends with what is beneath it; default "source-over". */
   blendMode?: BlendMode
+}
+
+/** The stroke of a shape. On a `rect` and an `oval` the cap is the ends of
+ * the dashes; neither has a joint to choose (see StrokeJoinProps). */
+export interface StrokeProps {
   /** Default "fill"; "stroke" on line, whose segment has no interior (see LineProps). */
   drawStyle?: DrawStyle
   strokeCap?: StrokeCap
-  strokeJoin?: StrokeJoin
-  strokeMiter?: number
   /**
    * Stroke thickness in logical px; default 1 (SVG's). 0 draws no stroke at
    * all, like CSS `border-width: 0` - never a hairline - so a stroke-only
@@ -183,6 +188,13 @@ export interface PaintProps {
    * device pixel.
    */
   strokeWidth?: number
+}
+
+/** The corners of a stroke that has some: a `line` with `points`, a `path`. */
+export interface StrokeJoinProps {
+  strokeJoin?: StrokeJoin
+  /** How far a miter corner may reach, in stroke widths; past it the corner is a bevel. */
+  strokeMiter?: number
 }
 
 /**
@@ -1126,7 +1138,7 @@ export interface ViewProps extends ViewOwnProps, LayoutProps {}
 // the box for a clip to cut. `path` and `line` strokes stay centered on their
 // geometry - there the geometry is the stroke, not a box. A dashed stroke
 // dashes that same inset outline (see DashProps).
-export interface RectProps extends PaintProps, InputProps, DashProps {
+export interface RectProps extends PaintProps, StrokeProps, InputProps, DashProps {
   // Corner radius, measured on the box (the stroke's outer edge). A single
   // number applies to all four corners; an array is [top-left, top-right,
   // bottom-right, bottom-left] (CSS border-radius order).
@@ -1135,7 +1147,7 @@ export interface RectProps extends PaintProps, InputProps, DashProps {
 }
 
 // Strokes paint inside the box, same as `RectProps`.
-export interface OvalProps extends PaintProps, InputProps, DashProps {
+export interface OvalProps extends PaintProps, StrokeProps, InputProps, DashProps {
   shadow?: ShadowProps
 }
 
@@ -1192,7 +1204,7 @@ export interface DashProps {
 // fill). On a polyline "fill" and "stroke-and-fill" fill the polygon
 // (nonzero, implicitly closed) and hit-test its interior; on the two-point
 // form fill has no effect, a segment has no interior.
-export interface LineProps extends PaintProps, InputProps, DashProps {
+export interface LineProps extends PaintProps, StrokeProps, StrokeJoinProps, InputProps, DashProps {
   /**
    * Polyline vertices as a flat [x0, y0, x1, y1, ...] in the element's local
    * space (the space x1..y2 use). Takes precedence over the endpoints while
@@ -1217,7 +1229,7 @@ export interface LineProps extends PaintProps, InputProps, DashProps {
  * points) plus the stroke's reach, at a `d-path`'s x/y - not its layout box
  * or the inherited one.
  */
-export interface PathProps extends PaintProps, InputProps, DashProps {
+export interface PathProps extends PaintProps, StrokeProps, StrokeJoinProps, InputProps, DashProps {
   d?: string
   fillRule?: "nonzero" | "evenodd"
   /** Shadows the drawn silhouette (fill and/or stroke); `spread` is rejected here. */
@@ -1293,8 +1305,46 @@ export interface SpanProps extends TextRunProps, InputProps {
   color?: Color | Gradient
 }
 
-export interface TextProps extends PaintProps, InputProps, TextRunProps {
+/**
+ * A line around the letters of a text: `width` is in logical px, the units
+ * of `fontSize`, all of it outside the letters' edge, with round corners.
+ */
+export interface TextOutline {
+  color: Color
+  width: number
+}
+
+/**
+ * The blend modes of a text: all but the ones that clear what is beneath a
+ * text's whole area and not only beneath its letters, which throw.
+ * "destination-out" is the one that cuts a text out of what is beneath it.
+ */
+export type TextBlendMode = Exclude<
+  BlendMode,
+  "clear" | "source" | "source-in" | "source-out" | "destination-in" | "destination-atop" | "modulate"
+>
+
+export interface TextProps extends InputProps, TextRunProps {
   children?: Children
+  // A solid color, or a gradient from createLinearGradient/createRadialGradient.
+  color?: Color | Gradient
+  /**
+   * How the text blends with what is beneath it (default "source-over"), as
+   * one picture: its letters, spans, underlines and outline together, so a
+   * mode applies once where they overlap. Any other mode than the default
+   * draws the text through a layer. The elements in its lines blend for
+   * themselves.
+   */
+  blendMode?: TextBlendMode
+  /**
+   * A line around the letters, under all of them; a width of 0 or `null` is
+   * none, a negative or non-finite one throws. It never shows through a
+   * letter, whatever the alpha of `color`: a transparent text with an
+   * outline is hollow. The spans and the underlines take it too. It changes
+   * no layout, hit test or reported bounds. Not animatable: each width is a
+   * new set of glyphs to make, a color costs nothing.
+   */
+  outline?: TextOutline | null
   textAlign?: TextAlign
   maxLines?: number
   /**
@@ -1337,16 +1387,19 @@ export interface TextProps extends PaintProps, InputProps, TextRunProps {
 }
 
 /**
- * A raster draw uses only part of a paint. `blendMode` applies, which is how
- * two GPU layers composite in the tree (a solid pass plus an additive pass)
- * without a hand-written compositing shader. `color` contributes its alpha
- * only, as an opacity multiplier; its RGB does not tint, and a gradient does
- * not replace the texture. `drawStyle` and the stroke props have no effect.
- * Texture alpha is premultiplied, so additive modes need no manual
+ * Texture alpha is premultiplied, so additive blend modes need no manual
  * premultiplication.
  */
-export interface TextureProps extends PaintProps, InputProps {
+export interface TextureProps extends InputProps {
   src?: TextureId
+  /**
+   * How the texture blends with what is beneath it (default "source-over"):
+   * two GPU layers composite in the tree (a solid pass plus an additive
+   * pass) without a hand-written compositing shader.
+   */
+  blendMode?: BlendMode
+  /** Fades the texture, 0..1 (default 1), as a view's `opacity` does. Animatable. */
+  opacity?: number
   /**
    * Corner radius, as on a rect: the image is drawn as a rounded rect filled
    * with the texture, in one draw and with no clip, so a frosted or image

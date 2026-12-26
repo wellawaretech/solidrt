@@ -12,7 +12,7 @@ use crate::renderer::ramps::RampTable;
 use crate::renderer::walk::{walk, BatchProgram, Walked};
 use crate::renderer::{blit_rect, report, test_texture, Frame, COMPOSITE_BLEND};
 use crate::{BlendMode, Color, DisplayListBuilder, FillType, ISize, Paint, PathBuilder, Point, Rect, RoundingRadii};
-use crate::{ClipOperation, DrawStyle, Size, TextureSampling};
+use crate::{ClipOperation, CoveragePolicy, DrawStyle, GlyphQuad, GlyphRun, Size, TextureSampling};
 use euclid::default::{Box2D, Point2D};
 
 // The target every walk here draws into, in device pixels.
@@ -21,6 +21,10 @@ const TARGET: f32 = 100.0;
 // The texture the texture quad case samples: its GL name and side.
 const TEXTURE_NAME: u32 = 9;
 const TEXTURE_SIDE: i64 = 16;
+
+// The atlas the glyph runs sample: its GL name and side.
+const ATLAS_NAME: u32 = 10;
+const ATLAS_SIDE: i64 = 64;
 
 // The group alpha of the opacity layer case.
 const HALF: f32 = 0.5;
@@ -282,6 +286,100 @@ fn a_layer_holding_another_fixed_mode_does_not_fold() {
   // transparent pixels.
   assert!(!out.layers[0].folded);
   assert_eq!(out.batches[1].blend, BlendMode::Clear);
+}
+
+// A `save_layer` paint at alpha 1 with the blend mode `mode` alone.
+fn group(mode: BlendMode) -> Paint {
+  let mut paint = Paint::default();
+  paint.set_color(Color::new_srgba(0.0, 0.0, 0.0, 1.0)).set_blend_mode(mode);
+  paint
+}
+
+#[test]
+fn a_group_composites_by_its_paints_mode() {
+  // A fixed-function mode and a shader mode: the content draws source-over
+  // in one layer, which blends once. At alpha 1 too, and never folded.
+  for mode in [BlendMode::Plus, BlendMode::DestinationOut, BlendMode::Multiply] {
+    let mut b = DisplayListBuilder::new(None);
+    b.save_layer(&Rect::zero(), Some(&group(mode)));
+    b.draw_rect(&rect(10.0, 10.0, 20.0, 20.0), &paint(BlendMode::SourceOver));
+    b.draw_rect(&rect(20.0, 20.0, 20.0, 20.0), &paint(BlendMode::SourceOver));
+    b.restore();
+    let out = walked(b);
+    assert_eq!(out.layers.len(), 1, "{mode:?}");
+    let layer = &out.layers[0];
+    assert_eq!((layer.blend, layer.folded), (mode, false));
+    assert_eq!(layer.rect, ibox(10, 10, 40, 40), "{mode:?}");
+    assert_eq!(batches(&out)[1], (BatchProgram::Fill, 2, BlendMode::SourceOver), "{mode:?}");
+  }
+}
+
+#[test]
+fn an_isolated_group_keeps_its_contents_modes_off_the_target() {
+  let clearing = |isolated: bool| {
+    let (bounds, plain) = (Rect::zero(), group(BlendMode::SourceOver));
+    let mut b = DisplayListBuilder::new(None);
+    match isolated {
+      true => b.save_isolated_layer(&bounds, &plain),
+      false => b.save_layer(&bounds, Some(&plain)),
+    };
+    b.draw_rect(&rect(10.0, 10.0, 20.0, 20.0), &paint(BlendMode::DestinationOut));
+    b.restore();
+    walked(b)
+  };
+  // A paint that changes nothing is no layer, unless one is asked for.
+  assert!(clearing(false).layers.is_empty());
+  let out = clearing(true);
+  assert_eq!(out.layers.len(), 1);
+  assert!(!out.layers[0].folded, "the cut would reach the target");
+}
+
+#[test]
+fn a_group_that_leaves_the_destination_alone_draws_nothing() {
+  let mut faded = group(BlendMode::Multiply);
+  faded.set_color(Color::new_srgba(0.0, 0.0, 0.0, 0.0));
+  for paint_of_group in [group(BlendMode::Destination), faded] {
+    let mut b = DisplayListBuilder::new(None);
+    b.save_layer(&Rect::zero(), Some(&paint_of_group));
+    b.draw_rect(&rect(10.0, 10.0, 20.0, 20.0), &paint(BlendMode::SourceOver));
+    b.restore();
+    let out = walked(b);
+    assert!(out.instances.is_empty() && out.batches.is_empty() && out.layers.is_empty());
+  }
+}
+
+#[test]
+fn glyph_runs_join_in_one_blend_mode_only() {
+  let atlas = test_texture(ATLAS_NAME, ISize::new(ATLAS_SIDE, ATLAS_SIDE));
+  let glyph = |x: f32| GlyphRun::new(vec![GlyphQuad { dst: [x, 10.0, 8.0, 10.0], src: [0.0, 0.0, 8.0, 10.0] }]);
+  let policy = CoveragePolicy::default();
+  let modes = [BlendMode::SourceOver, BlendMode::DestinationOut, BlendMode::DestinationOut, BlendMode::Multiply];
+  let mut b = DisplayListBuilder::new(None);
+  for (i, mode) in modes.into_iter().enumerate() {
+    b.draw_glyphs(&atlas, &glyph(10.0 * i as f32), [1.0; 4], policy, None, mode);
+  }
+  let out = walked(b);
+  assert_eq!(
+    batches(&out),
+    [
+      (BatchProgram::Glyph, 1, BlendMode::SourceOver),
+      (BatchProgram::Glyph, 2, BlendMode::DestinationOut),
+      (BatchProgram::LayerBegin, 0, BlendMode::SourceOver),
+      (BatchProgram::Glyph, 1, BlendMode::SourceOver),
+      (BatchProgram::LayerEnd, 0, BlendMode::SourceOver)
+    ]
+  );
+  assert_eq!(out.layers[0].blend, BlendMode::Multiply);
+}
+
+#[test]
+fn a_glyph_run_under_a_clearing_mode_draws_source_over() {
+  // A run writes zero around its ink: under Source its quads would clear.
+  let atlas = test_texture(ATLAS_NAME, ISize::new(ATLAS_SIDE, ATLAS_SIDE));
+  let run = GlyphRun::new(vec![GlyphQuad { dst: [10.0, 10.0, 8.0, 10.0], src: [0.0, 0.0, 8.0, 10.0] }]);
+  let mut b = DisplayListBuilder::new(None);
+  b.draw_glyphs(&atlas, &run, [1.0; 4], CoveragePolicy::default(), None, BlendMode::Source);
+  assert_eq!(batches(&walked(b)), [(BatchProgram::Glyph, 1, BlendMode::SourceOver)]);
 }
 
 #[test]

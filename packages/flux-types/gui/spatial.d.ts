@@ -1026,8 +1026,11 @@ declare module "flux:spatial" {
    * instance); so does an unbound or destroyed node's. Validated at bind
    * time: the buffer must exist and the slot must fit its byte size.
    * Rebinding replaces the node's record sink; the abandoned slot zeroes.
+   * `twin` is a second slot of the same buffer that takes the same record
+   * and the same cull box: one node drawn twice, at two places of the draw
+   * order.
    */
-  export function bindPoseRecord(node: NodeId, buffer: BufferId, index: number): void
+  export function bindPoseRecord(node: NodeId, buffer: BufferId, index: number, twin?: number): void
   /**
    * Route the node's world matrix to record slot `index` of vertex buffer
    * `buffer` as 16 floats (one column-major mat4) at float offset

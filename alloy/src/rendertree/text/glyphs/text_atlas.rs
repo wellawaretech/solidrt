@@ -151,8 +151,10 @@ impl TextRendering {
 /// One face at one size, weight, width, style, darkening and hinting: what
 /// a run's glyphs are made as. `ppem` is the device pixels per em (the
 /// run's size times the layer's scale), `stretch` the width axis
-/// percentage and `darken` the stem darkening in em per side, each kept as
-/// the float's bits so equal values make equal keys.
+/// percentage, `darken` the stem darkening in em per side and `outline` the
+/// width in device pixels of the outline a silhouette holds beside the
+/// letter (0: the letter alone), each kept as the float's bits so equal
+/// values make equal keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StyleKey {
   pub face: FaceId,
@@ -162,11 +164,31 @@ pub struct StyleKey {
   pub italic: bool,
   darken: u32,
   pub hint: Hint,
+  outline: u32,
 }
 
 impl StyleKey {
   pub fn new(face: FaceId, ppem: f32, weight: u16, stretch: f32, italic: bool, darken_em: f32, hint: Hint) -> Self {
-    Self { face, ppem: ppem.to_bits(), weight, stretch: stretch.to_bits(), italic, darken: darken_em.to_bits(), hint }
+    Self {
+      face,
+      ppem: ppem.to_bits(),
+      weight,
+      stretch: stretch.to_bits(),
+      italic,
+      darken: darken_em.to_bits(),
+      hint,
+      outline: 0f32.to_bits(),
+    }
+  }
+
+  /// The style whose cells are this one's silhouettes, the letters with an
+  /// outline of `width` device pixels around them.
+  pub fn with_outline(self, width: f32) -> Self {
+    Self { outline: width.to_bits(), ..self }
+  }
+
+  pub fn outline(&self) -> f32 {
+    f32::from_bits(self.outline)
   }
 
   pub fn ppem(&self) -> f32 {
@@ -644,6 +666,7 @@ pub(crate) fn request(face: &Face, style: StyleKey, phase: u8, glyphs: Vec<u16>)
     phase: phase as f32 / PHASES as f32,
     darken: ppem * style.darken_em(),
     hint: style.hint,
+    outline: style.outline(),
     glyphs,
   }
 }

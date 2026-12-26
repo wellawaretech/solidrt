@@ -10,6 +10,7 @@
 //! (`crate::oplog`), one cfg'd statement per forwarder beside the
 //! executable push.
 
+use super::blend::keeps_destination;
 use super::mesh::{MeshStyle, MINIMUM_MITER};
 use super::ops::{premultiply, Blur, Image, Op, Premultiplied, Radii, Source};
 pub use super::path::{Path, PathBuilder};
@@ -255,20 +256,41 @@ impl contract::DisplayListBuilder for DisplayListBuilder {
   fn save_layer(&mut self, bounds: &Rect, paint: Option<&Paint>) -> &mut Self {
     // The bounds are not read: the rendertree passes an infinite rect, and
     // the walk bounds a layer by its content. The layer takes the paint's
-    // alpha, its color filter's matrix and its image filter's blur. A group
-    // with no effect (no paint, or alpha 1 and no filter) is no group: a
-    // plain save, so the matching restore still pops.
-    let layer = paint.filter(|p| p.color.alpha < 1.0 || p.color_filter.is_some() || p.image_filter.is_some());
+    // alpha, its color filter's matrix, its image filter's blur and its
+    // blend mode. A group with no effect (no paint, or alpha 1, no filter
+    // and source-over) is no group: a plain save, so the matching restore
+    // still pops.
+    let layer = paint.filter(|p| {
+      p.color.alpha < 1.0
+        || p.color_filter.is_some()
+        || p.image_filter.is_some()
+        || p.blend_mode != BlendMode::SourceOver
+    });
     match layer {
       Some(p) => self.ops.push(Op::SaveLayer {
         alpha: p.color.alpha.clamp(0.0, 1.0),
+        blend: p.blend_mode,
         matrix: p.color_filter.as_ref().map(|f| f.matrix),
         blur: p.image_filter.as_ref().map(blur_of),
+        isolated: false,
       }),
       None => self.ops.push(Op::Save),
     }
     #[cfg(any(test, feature = "oplog"))]
     self.log.push(LogOp::SaveLayer { bounds: *bounds, paint: paint.map(|p| p.log) });
+    self
+  }
+
+  fn save_isolated_layer(&mut self, bounds: &Rect, paint: &Paint) -> &mut Self {
+    self.ops.push(Op::SaveLayer {
+      alpha: paint.color.alpha.clamp(0.0, 1.0),
+      blend: paint.blend_mode,
+      matrix: paint.color_filter.as_ref().map(|f| f.matrix),
+      blur: paint.image_filter.as_ref().map(blur_of),
+      isolated: true,
+    });
+    #[cfg(any(test, feature = "oplog"))]
+    self.log.push(LogOp::SaveLayer { bounds: *bounds, paint: Some(paint.log) });
     self
   }
 
@@ -543,13 +565,21 @@ impl contract::DisplayListBuilder for DisplayListBuilder {
     color: [f32; 4],
     policy: CoveragePolicy,
     gradient: Option<&Arc<RampGradient>>,
+    blend: BlendMode,
   ) -> &mut Self {
+    let blend = if blend == BlendMode::Destination || keeps_destination(blend) {
+      blend
+    } else {
+      unsupported!("a blend mode that clears the destination on a glyph run", "the run draws source-over");
+      BlendMode::SourceOver
+    };
     self.ops.push(Op::DrawGlyphs {
       atlas: atlas.clone(),
       run: run.clone(),
       color,
       policy,
       gradient: gradient.cloned(),
+      blend,
     });
     #[cfg(any(test, feature = "oplog"))]
     self.log.push(LogOp::DrawGlyphs {
@@ -558,6 +588,7 @@ impl contract::DisplayListBuilder for DisplayListBuilder {
       color,
       policy,
       gradient: gradient.is_some(),
+      blend,
     });
     self
   }
@@ -656,6 +687,10 @@ impl contract::Paint for Paint {
       self.log.color_source = true;
     }
     self
+  }
+
+  fn has_gradient(&self) -> bool {
+    self.gradient.is_some()
   }
 
   fn set_draw_style(&mut self, style: DrawStyle) -> &mut Self {

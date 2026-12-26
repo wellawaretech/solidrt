@@ -55,6 +55,8 @@ These props are for the full paragraph:
 | --- | --- | --- |
 | `children` | none | The text, spans, and elements that stand in the line. |
 | `color` | gray | The color or the gradient of the text. |
+| `outline` | none | A line around the letters: `{ color, width }`. Refer to [Outline and blend mode](#outline-and-blend-mode). |
+| `blendMode` | `"source-over"` | How the text combines with the pixels below it. Refer to [Outline and blend mode](#outline-and-blend-mode). |
 | `textAlign` | `"left"` | Aligns the lines in the width of the text. With `anchorX` and no `w`, the default is the side of the anchor. |
 | `maxLines` | no limit | Cuts the text after this number of lines. |
 | `textOverflow` | `"clip"` | How a cut text ends. `"ellipsis"` adds three dots. Any other string goes in their place. |
@@ -82,7 +84,6 @@ These style props are for a `text` and for a `span`:
 
 The two forms also take these props:
 
-- [Paint](/core/paint/): only `color` has an effect on a text.
 - [Input](/core/input/): pointer, wheel and key handlers, `cursor`, `label`.
 - [Transitions](/core/transitions/): `transition` animates a change of a prop,
   for example `color`.
@@ -123,6 +124,61 @@ is a `span`:
 ```
 
 ![A sentence with an underlined link](/images/core/span@2x.png)
+
+## Outline and blend mode
+
+`outline` draws a line around the letters. Use it for a text on a picture, or
+for a title:
+
+```tsx picture=text-outline size=380x170
+<view gap={6} alignItems="center">
+  <text
+    fontSize={44} fontWeight={800} color="#facc15"
+    outline={{ color: "#7c2d12", width: 3 }}
+  >
+    Level 7
+  </text>
+  <text
+    fontSize={44} fontWeight={800} color="transparent"
+    outline={{ color: "#60a5fa", width: 2 }}
+  >
+    Game over
+  </text>
+</view>
+```
+
+![A yellow title with a brown outline, and a title with an outline only](/images/core/text-outline@2x.png)
+
+{{ fields packages/core/src/types.d.ts TextOutline }}
+
+| Field | Description |
+| --- | --- |
+| `color` | The color of the line. |
+| `width` | The width of the line, in the units of `fontSize`. `0` draws no line. A negative width throws an error. |
+
+The full width of the line is outside the letters, and its corners are round.
+The line is below all letters, and never shows through a letter. Thus, a text
+with `color="transparent"` shows only its outline. The alpha of `color` and the
+alpha of the outline have no effect on each other.
+
+The spans and the underlines of the text get the same outline. The outline has
+no effect on the layout, on the pointer events, or on `getBoundingBox`.
+
+A change of the color costs nothing. A change of the width makes new glyphs.
+Thus, do not change the width in each frame. A transition does not animate it.
+
+{{ decl packages/core/src/types.d.ts TextBlendMode }}
+
+`blendMode` combines the full text with the pixels below it, as one picture:
+the letters, the spans, the underlines and the outline. The elements in its
+lines have their own `blendMode`. A mode that is not `"source-over"` needs an
+extra layer for the text.
+
+The modes that `TextBlendMode` excludes clear the full box of a text, and not
+only the shape of its letters. They throw an error. To cut a text out of the
+pixels below it, use `"destination-out"`. Put the text and these pixels in one
+[view](/core/view/#repaintboundary) with `repaintBoundary="snapshot"`. If not,
+the text also cuts a hole in all that is behind them.
 
 ## Elements in a line
 

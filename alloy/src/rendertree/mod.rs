@@ -25,8 +25,8 @@ pub use layout::{base_style, LayoutContext, LayoutData};
 pub use platform::{FontPayload, PlatformContext};
 pub use router::{InputEvent, PointerKey, PointerRouter, RoutedKind, RoutedPointer};
 pub use text::{
-  FontStyle, FontWeight, OverflowWrap, RunOverrides, RunStyle, Span, Text, TextAlignment, TextAnchor, TextOverflow,
-  TextRun, ATOM_CHAR,
+  FontStyle, FontWeight, OverflowWrap, RunOverrides, RunStyle, Span, Text, TextAlignment, TextAnchor, TextOutline,
+  TextOverflow, TextRun, ATOM_CHAR,
 };
 pub use transitions::{
   AnimKind, AnimProp, AnimValue, Curve, Endpoint, Lifecycle, Slide, TransitionConfig, TransitionEntry, TransitionSpec,
@@ -325,8 +325,11 @@ impl ElementKind {
       ElementKind::Line(l) => Some(&mut l.paint),
       ElementKind::Path(p) => Some(&mut p.paint),
       ElementKind::Text(t) => Some(&mut t.paint),
-      ElementKind::Texture(t) => Some(&mut t.paint),
-      ElementKind::Window(_) | ElementKind::View(_) | ElementKind::Span(_) | ElementKind::Shader(_) => None,
+      ElementKind::Window(_)
+      | ElementKind::View(_)
+      | ElementKind::Span(_)
+      | ElementKind::Texture(_)
+      | ElementKind::Shader(_) => None,
     }
   }
 
@@ -338,9 +341,24 @@ impl ElementKind {
       ElementKind::Line(l) => Some(&l.paint),
       ElementKind::Path(p) => Some(&p.paint),
       ElementKind::Text(t) => Some(&t.paint),
-      ElementKind::Texture(t) => Some(&t.paint),
-      ElementKind::Window(_) | ElementKind::View(_) | ElementKind::Span(_) | ElementKind::Shader(_) => None,
+      ElementKind::Window(_)
+      | ElementKind::View(_)
+      | ElementKind::Span(_)
+      | ElementKind::Texture(_)
+      | ElementKind::Shader(_) => None,
     }
+  }
+
+  /// Whether the kind draws the stroke of its paint (draw style, width,
+  /// cap): the shapes. A text's paint has none, its line is its outline.
+  pub fn has_stroke(&self) -> bool {
+    matches!(self, ElementKind::Rectangle(_) | ElementKind::Oval(_) | ElementKind::Line(_) | ElementKind::Path(_))
+  }
+
+  /// Whether that stroke has corners the paint's join and miter shape: a
+  /// polyline's and a path's.
+  pub fn has_stroke_joins(&self) -> bool {
+    matches!(self, ElementKind::Line(_) | ElementKind::Path(_))
   }
 
   /// Kinds sized by their own geometry (leaves), as opposed to container kinds

@@ -2,8 +2,7 @@
 // one run per wrap unit, so it draws decorations itself, one rect per line,
 // from the fonts' own metrics (read per face at registration, see
 // glyphs::Face::underline).
-use crate::renderer::prelude::*;
-use crate::renderer::{DisplayListBuilder, Point, Rect, Size};
+use crate::renderer::{Point, Rect, Size};
 use crate::rendertree::text::layout::{Layout, PlacedRun};
 use crate::rendertree::PaintState;
 use std::ops::Range;
@@ -47,11 +46,13 @@ impl Underline {
 /// baseline, which sits between the line's top and the tallest line's
 /// height below it, and the lines are in y order: two binary searches give
 /// a range that holds every line whose underline meets the cull rect's
-/// rows (a line or two more, never fewer). Across, nothing is culled.
+/// rows (a line or two more, never fewer). `outline` is how far a line's
+/// outline reaches past it. Across, nothing is culled.
 pub fn lines_in_view<'a>(
   layout: &Layout,
   origin: Point,
   cull: Option<Rect>,
+  outline: f32,
   underlines: impl Iterator<Item = &'a Underline>,
 ) -> Range<usize> {
   let Some(cull) = cull else { return 0..layout.lines.len() };
@@ -60,21 +61,28 @@ pub fn lines_in_view<'a>(
   if above > below {
     return 0..0;
   }
-  let (top, bottom) = (cull.min_y() - origin.y, cull.max_y() - origin.y);
+  let (top, bottom) = (cull.min_y() - origin.y - outline, cull.max_y() - origin.y + outline);
   let first = layout.lines.partition_point(|l| l.y + layout.tallest + below < top);
   let end = layout.lines.partition_point(|l| l.y + above <= bottom);
   first..end.max(first)
 }
 
-/// Draw the underlines of the lines `lines` of `layout` at `origin` (a
-/// text draws those that can be seen, `lines_in_view`). `underline_of` answers a
+/// One underline as it draws: its rect in the walk's frame and the source
+/// it takes its color from.
+pub struct UnderlineRect<'a> {
+  pub rect: Rect,
+  pub paint: &'a PaintState,
+}
+
+/// Append to `out` the underlines of the lines `lines` of `layout` at
+/// `origin` (a text draws those that can be seen, `lines_in_view`). `underline_of` answers a
 /// placed run with its underline and paint (None: not underlined, or an
 /// atom), `ink_of` with its ink width. Maximal runs of adjacent underlined
 /// runs with the same geometry and paint on a line become one rect from the
 /// first run's start to the last run's ink end, so spaces inside are covered
 /// and trailing whitespace hangs, as a browser's decoration does per line.
-pub fn draw_underlines<'a>(
-  builder: &mut DisplayListBuilder,
+pub fn push_underlines<'a>(
+  out: &mut Vec<UnderlineRect<'a>>,
   origin: Point,
   layout: &Layout,
   lines: Range<usize>,
@@ -112,8 +120,7 @@ pub fn draw_underlines<'a>(
         Point::new(origin.x + start, baseline + underline.offset),
         Size::new(end - start, underline.thickness),
       );
-      crate::rendertree::counters::note_draw();
-      builder.draw_rect(&rect, &paint.to_paint());
+      out.push(UnderlineRect { rect, paint });
       i = j;
     }
   }

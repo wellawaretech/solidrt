@@ -1620,3 +1620,156 @@ fn d_text_places_x_with_anchor_x() {
   let err = apply("text", "anchorX", text("middle")).unwrap_err();
   assert!(err.starts_with("Detached-only"), "{err}");
 }
+
+// Every blend mode a text takes, and the seven that clear a text's box.
+const TEXT_BLEND_MODES: usize = 22;
+const CLEARING_BLEND_MODES: [&str; 7] =
+  ["clear", "source", "source-in", "source-out", "destination-in", "destination-atop", "modulate"];
+
+// The paint props go to the kinds that draw them, and to no other: a name
+// with no effect is an unknown one, which core warns of, and says what to
+// write instead.
+#[test]
+fn a_paint_prop_a_kind_does_not_draw_is_unknown() {
+  let written = |name: &str| match name {
+    "color" => num(f64::from(0xff00_00ff_u32)),
+    "blendMode" => text("plus"),
+    "drawStyle" => text("stroke"),
+    "strokeCap" | "strokeJoin" => text("round"),
+    _ => num(2.0),
+  };
+  let (stroke, joins) = (["drawStyle", "strokeWidth", "strokeCap"], ["strokeJoin", "strokeMiter"]);
+  for form in ["", "d-"] {
+    let kind = |name: &str| format!("{form}{name}");
+    for shape in ["rect", "oval", "line", "path"] {
+      for name in ["color", "blendMode"].iter().chain(&stroke) {
+        assert_eq!(apply(&kind(shape), name, written(name)), Ok(Damage::Paint), "{form}{shape} {name}");
+      }
+    }
+    for name in joins {
+      for shape in ["line", "path"] {
+        assert_eq!(apply(&kind(shape), name, written(name)), Ok(Damage::Paint), "{form}{shape} {name}");
+      }
+      for shape in ["rect", "oval"] {
+        let err = apply(&kind(shape), name, written(name)).unwrap_err();
+        assert!(err.starts_with(&format!("Unknown property '{name}'")) && err.contains("stroke joins"), "{err}");
+      }
+    }
+    for name in stroke.iter().chain(&joins) {
+      let err = apply(&kind("text"), name, written(name)).unwrap_err();
+      assert!(err.starts_with(&format!("Unknown property '{name}'")) && err.contains("`outline`"), "{err}");
+    }
+    for name in ["color"].iter().chain(&stroke).chain(&joins) {
+      let err = apply(&kind("texture"), name, written(name)).unwrap_err();
+      assert!(err.starts_with(&format!("Unknown property '{name}'")) && err.contains("`opacity`"), "{err}");
+    }
+  }
+}
+
+#[test]
+fn a_text_takes_an_outline() {
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  let mut el = Element::from_kind("text").expect("known kind");
+  let outline = |el: &Element| match &el.kind {
+    ElementKind::Text(text) => text.outline.map(|o| (o.color.red, o.color.alpha, o.width)),
+    _ => panic!("a text element"),
+  };
+  let (red, line) = (num(f64::from(0xff00_00ff_u32)), "outline");
+  let value = map(&[("color", red.clone()), ("width", num(1.5))]);
+  assert_eq!(apply_el(&mut el, line, value), Ok(Damage::Paint));
+  assert_eq!(outline(&el), Some((1.0, 1.0, 1.5)));
+  assert!(read_jsx(&el).iter().any(|(name, v)| *name == line && *v == ReadValue::Str("1.5 #ff0000ff".into())));
+  // A width of 0 is a value like another: it draws none.
+  assert_eq!(apply_el(&mut el, line, map(&[("color", text("red")), ("width", num(0.0))])), Ok(Damage::Paint));
+  assert_eq!(outline(&el), Some((1.0, 1.0, 0.0)));
+  assert_eq!(apply_el(&mut el, line, PropValue::Null), Ok(Damage::Paint));
+  assert_eq!(outline(&el), None);
+
+  let refused = [
+    (map(&[("width", num(1.0))]), "outline.color is required"),
+    (map(&[("color", red.clone())]), "outline.width is required"),
+    (map(&[("color", red.clone()), ("width", num(-1.0))]), "outline.width must be finite and non-negative, got -1"),
+    (map(&[("color", red.clone()), ("width", num(f64::NAN))]), "outline.width must be finite and non-negative"),
+    (map(&[("color", red.clone()), ("width", num(f64::INFINITY))]), "outline.width must be finite and non-negative"),
+    (map(&[("color", red.clone()), ("width", text("2px"))]), "outline.width must be a number"),
+    (map(&[("color", red), ("width", num(1.0)), ("blur", num(1.0))]), "Unknown outline key 'blur'"),
+    (num(2.0), "outline must be an object"),
+  ];
+  for (value, want) in refused {
+    let err = apply_el(&mut el, line, value).unwrap_err();
+    assert!(err.starts_with(want), "{err}");
+  }
+  assert_eq!(outline(&el), None, "a refused outline changes nothing");
+  assert!(apply("span", line, PropValue::Null).unwrap_err().starts_with("Unknown property 'outline'"));
+}
+
+#[test]
+fn a_text_blends_by_the_modes_that_keep_what_is_beneath_its_box() {
+  let modes = [
+    "destination",
+    "source-over",
+    "destination-over",
+    "destination-out",
+    "source-atop",
+    "xor",
+    "plus",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "multiply",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+  ];
+  assert_eq!(modes.len(), TEXT_BLEND_MODES);
+  for mode in modes {
+    assert_eq!(apply("text", "blendMode", text(mode)), Ok(Damage::Paint), "{mode}");
+  }
+  assert_eq!(apply("text", "blendMode", PropValue::Null), Ok(Damage::Paint));
+  for mode in CLEARING_BLEND_MODES {
+    let err = apply("text", "blendMode", text(mode)).unwrap_err();
+    // Not an unknown property: a bad value, which core rethrows.
+    assert!(err.starts_with(&format!("blendMode \"{mode}\"")) && err.contains("destination-out"), "{err}");
+    assert_eq!(apply("rect", "blendMode", text(mode)), Ok(Damage::Paint), "a shape's box is its shape");
+  }
+}
+
+#[test]
+fn a_texture_takes_an_opacity_and_a_blend_mode() {
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  let mut el = Element::from_kind("texture").expect("known kind");
+  assert_eq!(apply_el(&mut el, "opacity", num(0.25)), Ok(Damage::Paint));
+  assert_eq!(apply_el(&mut el, "blendMode", text("plus")), Ok(Damage::Paint));
+  let read = read_jsx(&el);
+  assert!(read.contains(&("opacity", ReadValue::Num(0.25))), "{read:?}");
+  assert!(read.contains(&("blendMode", ReadValue::Str("plus".into()))), "{read:?}");
+  let animated = |el: &Element| match el.anim_value(AnimProp::Opacity) {
+    Some(AnimValue::Scalar(v)) => v,
+    _ => panic!("an opacity animates"),
+  };
+  assert_eq!(animated(&el), 0.25);
+  assert_eq!(el.set_anim_value(AnimProp::Opacity, AnimValue::Scalar(0.5)), Damage::Paint);
+  assert_eq!(animated(&el), 0.5);
+  for name in ["opacity", "blendMode"] {
+    assert_eq!(apply_el(&mut el, name, PropValue::Null), Ok(Damage::Paint));
+  }
+  assert!(read_jsx(&el).iter().all(|(name, _)| !matches!(*name, "opacity" | "blendMode")));
+}
+
+#[test]
+fn a_stroke_width_animates_on_a_shape_only() {
+  for (kind, animates) in [("rect", true), ("oval", true), ("line", true), ("path", true), ("text", false)] {
+    let mut el = Element::from_kind(kind).expect("known kind");
+    assert_eq!(el.anim_value(AnimProp::StrokeWidth).is_some(), animates, "{kind}");
+    let written = el.set_anim_value(AnimProp::StrokeWidth, AnimValue::Scalar(3.0));
+    assert_eq!(written == Damage::Paint, animates, "{kind}");
+  }
+}

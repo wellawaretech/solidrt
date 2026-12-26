@@ -175,8 +175,15 @@ pub trait DisplayListBuilder: Sized {
   fn save(&mut self) -> &mut Self;
   /// Push state and open a layer over `bounds`: the draws until the
   /// matching restore render offscreen and composite as one with `paint`
-  /// (its alpha as group opacity, its filters over the group).
+  /// (its alpha as group opacity, its filters over the group, its blend
+  /// mode against what is beneath the group). A mode that clears the
+  /// destination under a transparent source clears within the content's box.
   fn save_layer(&mut self, bounds: &Rect, paint: Option<&super::Paint>) -> &mut Self;
+  /// `save_layer` that is a layer also when `paint` changes nothing (alpha
+  /// 1, source-over, no filter), where `save_layer` is a plain save: for
+  /// draws that blend with each other by a mode of their own and must not
+  /// reach what is beneath the group (CSS `isolation: isolate`).
+  fn save_isolated_layer(&mut self, bounds: &Rect, paint: &super::Paint) -> &mut Self;
   /// `save_layer` whose layer starts from the pixels already beneath
   /// `bounds` (within the clip in effect), run through `filter` when one
   /// is given; the restore paints them back with `paint`. A backdrop
@@ -222,8 +229,11 @@ pub trait DisplayListBuilder: Sized {
   /// `color`, or from `gradient` evaluated at the quad's position in the
   /// current space. `color` is the run's color, straight alpha in 0..1 (the
   /// program premultiplies); under a gradient only its alpha counts, and a
-  /// run whose alpha is 0 draws nothing. Drawn source-over, premultiplied;
-  /// the sampling is linear. What a `<text>` records per paint run of a
+  /// run whose alpha is 0 draws nothing. Blended by `blend`, premultiplied.
+  /// A run writes zero around its ink, so it takes only a mode that leaves
+  /// the destination unchanged there (blend.rs `keeps_destination`, and
+  /// Destination, which draws nothing); under any other it warns and draws
+  /// source-over. The sampling is linear. What a `<text>` records per paint run of a
   /// block of lines. The run (its quads and their bounds, made together)
   /// and its gradient are shared, not copied: a retained recording and a
   /// text that keeps its runs hold the one slice the text made, and a
@@ -235,6 +245,7 @@ pub trait DisplayListBuilder: Sized {
     color: [f32; 4],
     policy: CoveragePolicy,
     gradient: Option<&Arc<RampGradient>>,
+    blend: BlendMode,
   ) -> &mut Self;
   /// The paint shader `shader` drawn as one quad over `rect` in the current
   /// space, under the transform and the clips in effect. The fragment
@@ -278,6 +289,9 @@ pub trait Paint: Default {
   /// Paint from `source` instead of the color; the color's alpha still
   /// fades it.
   fn set_color_source(&mut self, source: &super::ColorSource) -> &mut Self;
+  /// Whether the source set last is a gradient that draws: false for an
+  /// image, and for a degenerate gradient, in whose place the color draws.
+  fn has_gradient(&self) -> bool;
   fn set_draw_style(&mut self, style: DrawStyle) -> &mut Self;
   fn set_blend_mode(&mut self, mode: BlendMode) -> &mut Self;
   fn set_stroke_width(&mut self, width: f32) -> &mut Self;

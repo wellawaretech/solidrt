@@ -1229,10 +1229,12 @@ Shaped, not started.
   textDecorationStyle (solid, double, dotted, dashed, wavy), all cascading
   through spans like the other run props, drawn by the same self-drawn
   per-line mechanism with strikeout metrics from the font.
-- **[A text ignores the paint props its type accepts](backlog/text-ignores-paint-props.md)** [2026-12-26]
-  text and d-text extend PaintProps, but the text renderer reads only color,
-  so blendMode, drawStyle and the stroke props typecheck and do nothing;
-  either the glyph pass honors them or the type drops them.
+- **[A new text style stalls the frame once the glyph atlas is full](backlog/text-full-atlas-stalls-new-styles.md)** [2026-12-26]
+  With the text atlas full at its 4096x4096 cap, the first frame of every new
+  style (a size, a weight, a face) paints for 150 to 800 ms on a fast desktop,
+  because its cells are made room for by one eviction and repack after
+  another. Below the cap a new style paints in about 0.5 ms, and a growth of
+  the atlas costs 5 to 40 ms.
 - **[Center single-line labels by their cap band](backlog/text-label-centering.md)** [2026-09-27]
   Labels sit visibly low in their boxes at some font sizes (1.5px at a 15px
   base, 0 at 14px), because the line leading splits in proportion to ascent
@@ -3919,6 +3921,13 @@ Finished, kept for the reasoning.
   has drawn. The rule becomes the one every renderer uses - a frame that draws
   text has all of its glyphs, a cold style makes its frame late and never
   incomplete - and the warm-up is kept as what it is, an optimization.
+- **[A text blends and takes an outline, and every element accepts only the paint props it draws](done/text-ignores-paint-props.md)** [2026-12-26]
+  Done 2026-12-26 - a <text> takes blendMode (one layer around the text) and
+  outline (a color and a width, all of it outside the letters and under all of
+  them, in core and in Text2d); PaintProps split, so a prop that an element
+  does not draw no longer typechecks; a texture fades by opacity; a
+  see-through gradient fades by its alpha once, not twice; before, a text took
+  blendMode, drawStyle and the stroke props and ignored them.
 - **[Inline styled runs in <text> via <span>](done/text-inline-spans.md)** [2026-08-16]
   A paragraph cannot mix styles, so a bold lead-in or inline code is laid out
   a word at a time in a wrapping row; Impeller shapes styled runs natively, so

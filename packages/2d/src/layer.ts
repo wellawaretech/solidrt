@@ -70,7 +70,7 @@ import { planeSingular, pointInPlacedBox } from "./pick.ts"
 import { atlasBindings, MESH_ATTRIBUTES, POSE_ATTRIBUTES, SPRITE_ATTRIBUTES } from "./glsl.ts"
 import { materialSamplers, unlit } from "./material.ts"
 import type { Material } from "./material.ts"
-import { blankStyle, createStyleStreams, growStyle } from "./style.ts"
+import { blankStyle, copyStyle, createStyleStreams, growStyle } from "./style.ts"
 import type { StyleStream } from "./style.ts"
 import { createViews } from "./views.ts"
 import type { ViewHandle, ViewOptions, Views } from "./views.ts"
@@ -85,12 +85,12 @@ export const POSE_FLOATS = 7
 const POSE_Y_FIELD = 1
 /** Floats per sprite record (the node layer's slot 1, SPRITE_ATTRIBUTES):
  * [u0, v0, u1, v1, tintR, tintG, tintB, tintA, renderOrder, minScreenPx,
- * maxScreenPx, atlas, outlineR, outlineG, outlineB, outlineWidth, box
- * left, top, right, bottom]; a hull layer's carries MESH_FLOATS more, the
+ * maxScreenPx, atlas, outlineWidth, outlineR, outlineG, outlineB, outlineA,
+ * box left, top, right, bottom]; a hull layer's carries MESH_FLOATS more, the
  * frame's mesh, after these. The box is the anchor, the frame's trim and
  * the flips composed (writeBox in frames.ts), zeros for a centered,
  * untrimmed sprite. */
-export const SPRITE_FLOATS = 20
+export const SPRITE_FLOATS = 21
 
 // Float offset of renderOrder in a sprite record - what `orderBy: "renderOrder"`
 // keys on.
@@ -98,16 +98,21 @@ const SPRITE_KEY_FIELD = 8
 // Float offsets of the screen-size clamp in a sprite record.
 const SPRITE_MIN_PX_FIELD = 9
 const SPRITE_MAX_PX_FIELD = 10
-// Float offset of the outline (rgb plus width in world pixels) a
-// distance-field atlas draws under the sprite; text runs write it, a
-// colour atlas ignores it.
+// Float offset of the outline (a width in world pixels, then rgba) a
+// distance-field atlas draws around the sprite; text runs write it, a
+// colour atlas ignores it. The two records of an outlined glyph are told
+// apart by a sign (spriteField in glsl.ts): a negative width is the outline
+// alone, a negative alpha the letter alone.
 const SPRITE_OUTLINE_FIELD = 12
+const SPRITE_OUTLINE_ALPHA_FIELD = 16
+/** Floats of an outline in a record: the width, then rgba. */
+export const OUTLINE_FLOATS = 5
 // Float offset of the atlas sampler index (the frame's texture's position
 // in the layer's atlas list).
 const SPRITE_ATLAS_FIELD = 11
 // Float offset of the composed box (iBox): the drawn quad about the pose
 // position.
-const SPRITE_BOX_FIELD = 16
+const SPRITE_BOX_FIELD = 17
 
 const RESOLVED = Promise.resolve()
 
@@ -272,11 +277,16 @@ export type Sprite = {
    * on a record layer's sprites.
    */
   readonly node: NodeId | null
-  /** Instance slot: fixed for the sprite's life on the node layer, the
+  /** Instance slot: fixed for the sprite's life on the node layer (but an
+   * outlined text run may move its glyphs among the slots it holds), the
    * shifting draw-order index on a record layer. Readable (readonly, like
    * the other underscore fields: cheap reads without getSprite's
    * allocation); writes go through setSprite. */
   readonly _slot: number
+  /** The slot an outlined glyph draws its outline from, a second record of
+   * the same node (null for every other sprite): below the slots of its
+   * run's letters, so no outline covers a letter. */
+  readonly _outlineSlot: number | null
   /** Pose mirror (node layer): what setSprite composes transforms from.
    * On a RECORD layer this mirror goes stale once records are written
    * raw - there the records array is the truth. */
@@ -631,7 +641,8 @@ export type SpriteLayerOptions = {
    * transitions or any other core producer re-sort with zero JS per
    * frame. Slots stay fixed - handles, picking and the sprite records are
    * untouched, only the draw order changes - and ties keep slot order, so
-   * sprites at equal y draw exactly as without it.
+   * sprites at equal y draw exactly as without it. A text run sorts as one,
+   * at its group's y.
    *
    * `"renderOrder"` keys on the app-owned per-sprite `renderOrder` field instead
    * (setSprite, default 0): explicit layering for painter-order scenes -
@@ -1001,10 +1012,15 @@ export type SpriteLayer = LayerBase & {
    * scopes the layer's queries in the arena shared with 3d scenes. */
   _root: NodeId
   _destroyGroup(group: GroupState, snap?: boolean): void
-  /** Write a sprite's outline (rgb 0..1 and a width in world pixels)
-   * for a distance-field atlas to draw under it; internal, the text
-   * runs' write (text.ts). A colour atlas ignores the field. */
-  _outline(sprite: Sprite, r: number, g: number, b: number, width: number): void
+  /** Whether the layer orders by world y (`orderBy: "y"`). */
+  readonly _byY: boolean
+  /** Write the outline of a text run's glyphs (rgba 0..1 and a width in
+   * world pixels; width 0 for none): internal, the text runs' write
+   * (text.ts). An outlined glyph draws from two records of its one node,
+   * the outline from `_outlineSlot` and the letter from `_slot`, and the
+   * outlines take the lowest of the run's slots: at one order key they all
+   * draw before the letters. */
+  _outline(sprites: readonly Sprite[], color: readonly [number, number, number, number], width: number): void
 }
 
 /** The stored UVs at `at` un-mirrored by the sprite's flags, over the
@@ -1304,6 +1320,53 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
     setBoxBounds(sprite.node!, left, top, spriteData[sprite._slot * stride + SPRITE_MAX_PX_FIELD]! > 0)
   }
 
+  // A slot for a record: a freed one, else the next, growing the buffers.
+  let takeSlot = (): number => {
+    let slot = freeSlots.pop() ?? highWater++
+    if (slot >= gpuCapacity) grow(gpuCapacity * 2)
+    return slot
+  }
+  let freeSlotsOf = (slot: number, outlineSlot: number | null) => {
+    freeSlots.push(slot)
+    if (outlineSlot !== null) freeSlots.push(outlineSlot)
+  }
+
+  // The outline record of an outlined glyph: the letter's, with the sign
+  // that draws the outline alone.
+  let writeOutlineRecord = (slot: number, outlineSlot: number) => {
+    let at = outlineSlot * stride
+    spriteData.copyWithin(at, slot * stride, (slot + 1) * stride)
+    spriteData[at + SPRITE_OUTLINE_FIELD] = -spriteData[at + SPRITE_OUTLINE_FIELD]!
+    spriteData[at + SPRITE_OUTLINE_ALPHA_FIELD] = -spriteData[at + SPRITE_OUTLINE_ALPHA_FIELD]!
+    sprites.mark(outlineSlot, outlineSlot + 1)
+  }
+
+  // Give the outlines of `run` the lowest of the slots it holds: every
+  // letter in one of those trades it for the slot of an outline above it.
+  // Both go in slot order, so letters that all move keep their order.
+  let orderOutlines = (run: readonly SpriteState[]) => {
+    let slots = run.flatMap(s => [s._slot, s._outlineSlot!]).sort((a, b) => a - b)
+    let firstLetter = slots[run.length]!
+    let letters = run.filter(s => s._slot < firstLetter).sort((a, b) => a._slot - b._slot)
+    if (letters.length === 0) return
+    let outlines = run.filter(s => s._outlineSlot! >= firstLetter).sort((a, b) => a._outlineSlot! - b._outlineSlot!)
+    for (let [i, letter] of letters.entries()) {
+      let outline = outlines[i]!
+      let low = letter._slot
+      let high = outline._outlineSlot!
+      spriteData.copyWithin(high * stride, low * stride, (low + 1) * stride)
+      sprites.mark(high, high + 1)
+      for (let style of styles) copyStyle(style, low, high)
+      letter._slot = high
+      outline._outlineSlot = low
+    }
+    // The outline records follow from the letters', which all stand now.
+    for (let sprite of new Set([...letters, ...outlines])) {
+      for (let style of styles) copyStyle(style, sprite._slot, sprite._outlineSlot!)
+      spatial.bindPoseRecord(sprite.node!, pose, sprite._slot, sprite._outlineSlot!)
+    }
+  }
+
   // `shape`: the written frame's frameShape (PLAIN_FRAME without a
   // frame), checked by the caller, with OWN_ANCHOR set when the write
   // carries an own anchor key (checked by the caller too). A sprite's
@@ -1415,7 +1478,10 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       spriteData[at + SPRITE_MAX_PX_FIELD] = opts.maxScreenPx
       changed = true
     }
-    if (changed) sprites.mark(sprite._slot, sprite._slot + 1)
+    if (changed) {
+      sprites.mark(sprite._slot, sprite._slot + 1)
+      if (sprite._outlineSlot !== null) writeOutlineRecord(sprite._slot, sprite._outlineSlot)
+    }
     if (bounds) placeBounds(sprite)
     if (clampMoved) clampNode(sprite)
     if (spriteData[at + SPRITE_MIN_PX_FIELD]! > 0 || spriteData[at + SPRITE_MAX_PX_FIELD]! > 0) clamped.add(sprite)
@@ -1673,12 +1739,12 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       if (fields.anchorX !== undefined || fields.anchorY !== undefined) shape |= OWN_ANCHOR
       let atlas = frameIndex("addSprite", atlasIndex, fields.frame!)
       if (opts?.parent && opts.parent.layer !== layer) throw new Error("addSprite: parent group belongs to another layer")
-      let slot = freeSlots.pop() ?? highWater++
-      if (slot >= gpuCapacity) grow(gpuCapacity * 2)
+      let slot = takeSlot()
       let sprite: SpriteState = {
         layer,
         node: null,
         _slot: slot,
+        _outlineSlot: null,
         _x: opts?.x ?? 0,
         _y: opts?.y ?? 0,
         _w: opts?.w ?? 0,
@@ -1720,20 +1786,40 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       // No outline until a text run sets one: a recycled slot would
       // otherwise leak the previous occupant's. The material's sprites
       // slots start over for the same reason.
-      spriteData.fill(0, slot * stride + SPRITE_OUTLINE_FIELD, slot * stride + SPRITE_OUTLINE_FIELD + 4)
+      spriteData.fill(0, slot * stride + SPRITE_OUTLINE_FIELD, slot * stride + SPRITE_OUTLINE_FIELD + OUTLINE_FLOATS)
       for (let style of styles) blankStyle(style, slot)
       layer._schedule()
       return sprite
     },
-    _outline(sprite, r, g, b, width) {
+    _byY: opts?.orderBy === "y",
+    _outline(run, color, width) {
       // A dead handle's slot may be another sprite's now.
-      if (sprite.layer === null) return
-      let at = sprite._slot * stride + SPRITE_OUTLINE_FIELD
-      spriteData[at] = r
-      spriteData[at + 1] = g
-      spriteData[at + 2] = b
-      spriteData[at + 3] = width
-      sprites.mark(sprite._slot, sprite._slot + 1)
+      let glyphs = run.filter(s => s.layer !== null) as SpriteState[]
+      if (glyphs.length === 0) return
+      let outlined = width > 0
+      let taken = false
+      for (let sprite of glyphs) {
+        if (outlined === (sprite._outlineSlot !== null)) continue
+        if (outlined) {
+          taken = true
+          sprite._outlineSlot = takeSlot()
+          for (let style of styles) copyStyle(style, sprite._slot, sprite._outlineSlot)
+          spatial.bindPoseRecord(sprite.node!, pose, sprite._slot, sprite._outlineSlot)
+        } else {
+          freeSlots.push(sprite._outlineSlot!)
+          sprite._outlineSlot = null
+          spatial.bindPoseRecord(sprite.node!, pose, sprite._slot)
+        }
+      }
+      if (taken) orderOutlines(glyphs)
+      for (let sprite of glyphs) {
+        let at = sprite._slot * stride
+        spriteData[at + SPRITE_OUTLINE_FIELD] = width
+        spriteData.set(color, at + SPRITE_OUTLINE_FIELD + 1)
+        spriteData[at + SPRITE_OUTLINE_ALPHA_FIELD] = -color[3]
+        sprites.mark(sprite._slot, sprite._slot + 1)
+        if (sprite._outlineSlot !== null) writeOutlineRecord(sprite._slot, sprite._outlineSlot)
+      }
       layer._schedule()
     },
     _write(sprite, opts) {
@@ -1825,15 +1911,16 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
       // nothing drawn) and recycles now. A snap undeclares first, so the
       // free is the immediate kind whatever the sprite declared.
       let slot = sprite._slot
+      let outlineSlot = sprite._outlineSlot
       if (snap && sprite._transition !== null) spatial.setTransition(node, null)
       if (spatial.exitNode(node)) {
         leaving.add(node)
         onFreed(node, () => {
           leaving.delete(node)
-          freeSlots.push(slot)
+          freeSlotsOf(slot, outlineSlot)
         })
       } else {
-        freeSlots.push(slot)
+        freeSlotsOf(slot, outlineSlot)
       }
       layer._schedule()
     },
@@ -1878,7 +1965,8 @@ export function createSpriteLayer(atlases: Atlas[], opts?: SpriteLayerOptions): 
 }
 
 /**
- * Add a sprite. Its instance slot is fixed for its life: draw order is slot
+ * Add a sprite. Its instance slot is fixed for its life (only the glyphs of
+ * an outlined text run move, among the slots of the run): draw order is slot
  * order, and a removed sprite's slot recycles to the next add - so unlike
  * the record layer there is no painter's-insertion-order guarantee across
  * removals. Opaque-or-transparent pixel art (the overwhelming case) never

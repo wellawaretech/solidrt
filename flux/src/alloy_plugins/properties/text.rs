@@ -1,6 +1,6 @@
 use alloy::rendertree::{FontStyle, FontWeight, TextAlignment};
 
-use super::{opt, opt_f32, opt_f64, opt_non_negative_f32, opt_positive_f32, paint, str_of};
+use super::{decode_outline, opt, opt_f32, opt_f64, opt_non_negative_f32, opt_positive_f32, paint, str_of};
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::text::layout::{balance_max_lines_of, Wrap};
 use alloy::rendertree::Damage;
@@ -68,6 +68,17 @@ pub fn apply(text: &mut Text, name: &str, value: &PropValue) -> Result<Option<Da
     "fontStretch" => text.set_font_stretch(opt_positive_f32(value, "fontStretch")?),
     "letterSpacing" => text.set_letter_spacing(opt_f32(value, "letterSpacing")?),
     "textDecoration" => text.set_underline(underline_of(value)?),
+    "outline" => text.set_outline(decode_outline(value)?),
+    "blendMode" => {
+      let mode = paint::blend_mode_of(value)?;
+      if mode.is_some_and(|mode| !Text::blends_by(mode)) {
+        return Err(format!(
+          "blendMode \"{}\" clears a text's whole box, not the shape of its letters; \"destination-out\" cuts a text out of what is beneath it",
+          str_of(value, "blendMode")?
+        ));
+      }
+      text.paint.set_blend_mode(mode)
+    }
     "textUnderlineOffset" => text.set_underline_offset(opt_f32(value, "textUnderlineOffset")?),
     "textDecorationThickness" => text.set_underline_thickness(opt_f32(value, "textDecorationThickness")?),
     _ => return Ok(None),

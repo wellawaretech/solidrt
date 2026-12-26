@@ -16,6 +16,8 @@
 //!
 //! Run: cargo test -p alloy --test frame_spans
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -133,6 +135,7 @@ fn check(route: &str, moved: &Moved) {
 }
 
 fn main() {
+  common::fail_on_panic();
   log::set_logger(&LOGGER).expect("install the fault log");
   log::set_max_level(log::LevelFilter::Warn);
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })

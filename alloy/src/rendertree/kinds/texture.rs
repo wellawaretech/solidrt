@@ -1,8 +1,9 @@
-use super::{DetachedBox, PaintState};
+use super::DetachedBox;
 use crate::gpu::{ParamValue, PxRect};
 use crate::renderer::prelude::*;
 use crate::renderer::{
-  ColorSource, DisplayListBuilder, Matrix, Point, Rect, RoundingRadii, Size, TextureSampling, TileMode,
+  BlendMode, Color, ColorSource, DisplayListBuilder, Matrix, Paint, Point, Rect, RoundingRadii, Size, TextureSampling,
+  TileMode,
 };
 use crate::rendertree::cull;
 use crate::rendertree::hit::{HitContext, Hittable};
@@ -172,13 +173,13 @@ pub struct Texture {
   // rounded rect filled with the texture (an image color source) instead of
   // a plain texture draw: one draw, no clip.
   pub radius: Option<[f32; 4]>,
-  // The same paint every other kind carries, so a texture composites like one:
-  // `blend_mode` is the reason it is here (stacking GPU layers additively in
-  // the tree instead of hand-writing a compositing shader pass). A raster draw
-  // uses only part of a paint - alpha multiplies opacity, blend mode composites
-  // - and ignores the color's RGB, any color source, and the stroke fields.
-  // See alloy/tests/texture_paint.rs, which asserts each of those.
-  pub paint: PaintState,
+  // How the draw composites: stacking GPU layers additively in the tree
+  // instead of hand-writing a compositing shader pass. None is source-over.
+  pub blend_mode: Option<BlendMode>,
+  // Fades the draw, 0..1; None is 1. A texture has no color to paint in: a
+  // raster draw takes the alpha of its paint and nothing else of its color
+  // (alloy/tests/texture_paint.rs).
+  pub opacity: Option<f32>,
   // How the last paint walk that built the node placed its draw (`Shown`);
   // None until a walk builds it, and after one that found no texture.
   // Written by the build, so a node inside a recording a walk replays
@@ -194,6 +195,15 @@ impl Texture {
       Point::new(self.src_x.unwrap_or(0.0), self.src_y.unwrap_or(0.0)),
       Size::new(self.src_w.unwrap_or(tex_w as f32), self.src_h.unwrap_or(tex_h as f32)),
     )
+  }
+
+  // The paint of the draw: the opacity as its alpha, and the blend mode.
+  fn paint(&self) -> Paint {
+    let blend = self.blend_mode.unwrap_or(BlendMode::SourceOver);
+    crate::rendertree::counters::note_paint(false, blend != BlendMode::SourceOver);
+    let mut paint = Paint::default();
+    paint.set_color(Color::new_srgba(1.0, 1.0, 1.0, self.opacity.unwrap_or(1.0))).set_blend_mode(blend);
+    paint
   }
 }
 
@@ -230,9 +240,7 @@ impl Buildable for Texture {
       return;
     };
 
-    // `to_paint`, not `to_paint_in`: the draw ignores color sources, so
-    // resolving a box-relative gradient would build one per frame for nothing.
-    let paint = self.paint.to_paint();
+    let paint = self.paint();
     // Display sampling follows the texture's declared filter (the renderer
     // applies it per draw; the GL-side sampler objects cover shader passes).
     let sampling = match entry.sampler().filter {
@@ -378,6 +386,16 @@ impl Texture {
   }
   pub fn set_anchor_y(&mut self, v: Option<f32>) -> Damage {
     self.geometry.anchor_y = v;
+    Damage::Paint
+  }
+  pub fn set_blend_mode(&mut self, v: Option<BlendMode>) -> Damage {
+    self.blend_mode = v;
+    Damage::Paint
+  }
+  // In the draw's own paint, so a boundary above it records it: Paint, not
+  // the Compose of a view's.
+  pub fn set_opacity(&mut self, v: Option<f32>) -> Damage {
+    self.opacity = v.map(|v| v.clamp(0.0, 1.0));
     Damage::Paint
   }
   // Paint-only: the rounding changes which pixels the draw covers, never

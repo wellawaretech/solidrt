@@ -1,6 +1,6 @@
 // The records layer: the raw escape hatch for motion only JS can compute
 // (bespoke flocking, per-frame gameplay logic over every entity at large
-// populations). Sprites are 20 JS-owned floats in one canonical
+// populations). Sprites are 21 JS-owned floats in one canonical
 // Float32Array ordered by draw order (insertion order - painter's
 // algorithm, later over earlier; `orderBy` swaps that for a core-produced
 // key order per view, records untouched); mutations batch, and the flush
@@ -10,7 +10,7 @@
 // JS-stepped population shares): the dirty record range as one buffer
 // write, under `orderBy` and `cull` too (the core keeps the records in
 // slot order and builds each view's draw list from them). A moved sprite
-// is 20 float stores plus its share of one memcpy per dirty frame; a
+// is 21 float stores plus its share of one memcpy per dirty frame; a
 // static layer publishes nothing and therefore costs nothing.
 //
 // The record vocabulary is @solidrt/3d's record mesh's, one dimension
@@ -46,20 +46,20 @@ import { FRAME_TRIMMED, frameShape, fullFrame, NOT_A_FRAME, trimError, writeFram
 import type { Frame } from "./frames.ts"
 import { atlasBindings, MESH_ATTRIBUTES, RECORD_ATTRIBUTES } from "./glsl.ts"
 import { MESH_FLOATS } from "./sprite-mesh.ts"
-import { checkParams, checkTint, cullCellSize, readFrame } from "./layer.ts"
+import { checkParams, checkTint, cullCellSize, OUTLINE_FLOATS, readFrame } from "./layer.ts"
 import type { LayerBase, Sprite, SpriteLayer, SpriteLayerOptions, SpriteOptions, SpriteState } from "./layer.ts"
 import { materialSamplers, unlit } from "./material.ts"
 import { pointInSprite } from "./pick.ts"
-import { blankStyle, createStyleStreams, growStyle, shiftStyle, writeStyle } from "./style.ts"
+import { blankStyle, copyStyle, createStyleStreams, growStyle, shiftStyle, writeStyle } from "./style.ts"
 import { createViews } from "./views.ts"
 import type { ViewOrder } from "./views.ts"
 
 // Floats per instance record:
 // [cx, cy, w, h, u0, v0, u1, v1, rot, tintR, tintG, tintB, tintA,
-//  minScreenPx, maxScreenPx, atlas, outlineR, outlineG, outlineB,
-//  outlineWidth]; a hull layer's record carries MESH_FLOATS more, the
+//  minScreenPx, maxScreenPx, atlas, outlineWidth, outlineR, outlineG,
+//  outlineB, outlineA]; a hull layer's record carries MESH_FLOATS more, the
 // frame's mesh, after these.
-export const INSTANCE_FLOATS = 20
+export const INSTANCE_FLOATS = 21
 
 // Float offset of cy in a record - what `orderBy: "y"` keys on.
 const Y_FIELD_OFFSET = 1
@@ -72,7 +72,7 @@ const MAX_PX_FIELD_OFFSET = 14
 // Float offset of the atlas sampler index (the frame's texture's position
 // in the layer's atlas list).
 const ATLAS_FIELD_OFFSET = 15
-// Float offset of the outline (rgb plus a width in world pixels) a
+// Float offset of the outline (a width in world pixels, then rgba) a
 // distance-field atlas draws under the sprite; zero on a colour atlas and
 // on every sprite the raw writer leaves alone.
 const OUTLINE_FIELD_OFFSET = 16
@@ -129,13 +129,13 @@ export type UpdateRecordsOptions = { stream?: number; first?: number; count?: nu
  * instanceStyle) until written. On a records layer the
  * layout per sprite is INSTANCE_FLOATS floats: [cx, cy, w, h, u0, v0, u1,
  * v1, rot, tintR, tintG, tintB, tintA, minScreenPx, maxScreenPx, atlas,
- * outlineR, outlineG, outlineB, outlineWidth], record i at i *
+ * outlineWidth, outlineR, outlineG, outlineB, outlineA], record i at i *
  * INSTANCE_FLOATS; `atlas` is the frame's texture as its index in the
  * layer's `atlases` list, and the outline is read only by a
- * distance-field atlas (see `Atlas.sdf`): rgb in 0..1 and a width in
- * world pixels, zero for none. On a HULL layer (an atlas with a mesh,
+ * distance-field atlas (see `Atlas.sdf`): a width in world pixels, zero
+ * for none, and rgba in 0..1. On a HULL layer (an atlas with a mesh,
  * see `Atlas.mesh`) each record is INSTANCE_FLOATS + MESH_FLOATS floats,
- * the frame's mesh field after the twenty: write it with `writeMesh(data,
+ * the frame's mesh field after them: write it with `writeMesh(data,
  * at + INSTANCE_FLOATS, frame)` beside the UVs (zeros draw the full
  * quad). Record order is draw order - unless the
  * layer was created with `orderBy`, which draws in key order while record
@@ -144,10 +144,11 @@ export type UpdateRecordsOptions = { stream?: number; first?: number; count?: nu
  *
  * On a node layer (createSpriteLayer) the records are its STYLE records,
  * SPRITE_FLOATS floats per sprite slot: [u0, v0, u1, v1, tintR, tintG,
- * tintB, tintA, renderOrder, minScreenPx, maxScreenPx, atlas, outlineR,
- * outlineG, outlineB, outlineWidth, box left, top, right, bottom], slot
- * i at i * SPRITE_FLOATS (a sprite's slot is fixed for its life; a freed
- * slot recycles), and on a hull layer SPRITE_FLOATS + MESH_FLOATS with
+ * tintB, tintA, renderOrder, minScreenPx, maxScreenPx, atlas,
+ * outlineWidth, outlineR, outlineG, outlineB, outlineA, box left, top,
+ * right, bottom], slot
+ * i at i * SPRITE_FLOATS (a sprite's slot is fixed for its life, but for
+ * the glyphs of an outlined text run, see `_slot`; a freed slot recycles), and on a hull layer SPRITE_FLOATS + MESH_FLOATS with
  * the mesh field at SPRITE_FLOATS - the pose lives in the core and is
  * written through setSprite. The box is the sprite's anchor, its frame's
  * trim and its flips composed (zeros for a centered, untrimmed sprite);
@@ -198,6 +199,7 @@ export function setInstanceStyle(sprite: Sprite, values: ArrayLike<number>): voi
   let style = layer._styles[0]
   if (style === undefined) throw new Error("setInstanceStyle: the layer's material declares no instance buffer (no style record)")
   writeStyle(style, sprite._slot, values, "setInstanceStyle")
+  if (sprite._outlineSlot !== null) copyStyle(style, sprite._slot, sprite._outlineSlot)
   layer._schedule()
 }
 
@@ -390,7 +392,7 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
     return frameIndex(verb, atlasIndex, frame)
   }
   // Record layout: [cx, cy, w, h, u0, v0, u1, v1, rot, tintR, tintG, tintB,
-  // tintA, minScreenPx, maxScreenPx, atlas, outline rgb + width], then the
+  // tintA, minScreenPx, maxScreenPx, atlas, outline width + rgba], then the
   // mesh on a hull layer.
   let writeRecord = (sprite: SpriteState, opts: SpriteOptions, atlas: number) => {
     let at = sprite._slot * stride
@@ -540,6 +542,7 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
         layer,
         node: null,
         _slot: index,
+        _outlineSlot: null,
         _x: 0,
         _y: 0,
         _w: 0,
@@ -561,7 +564,7 @@ export function createRecordLayer(atlases: Atlas[], opts?: RecordLayerOptions): 
       writeRecord(sprite, record, atlas)
       // No outline until a raw writer sets one: the slot may hold a
       // shifted-out sprite's record otherwise.
-      layer._records.fill(0, index * stride + OUTLINE_FIELD_OFFSET, index * stride + OUTLINE_FIELD_OFFSET + 4)
+      layer._records.fill(0, index * stride + OUTLINE_FIELD_OFFSET, index * stride + OUTLINE_FIELD_OFFSET + OUTLINE_FLOATS)
       // The material's style slot starts blank for the same reason.
       for (let s of styles) blankStyle(s, index)
       markRecords(layer, index, index + 1)

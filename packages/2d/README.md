@@ -49,7 +49,7 @@ transitions, groups, picking and the collision queries reach it with no
 per-frame JS: a sprite write is a target the core animates toward, and
 the core writes the pose buffer itself. For motion only JS can compute at
 scale (a flock, a particle sim), the records layer is the escape hatch:
-twenty JS-owned floats per sprite in one `Float32Array`, published by
+twenty-one JS-owned floats per sprite in one `Float32Array`, published by
 dirty range with the same `records`/`updateRecords`/`setRecordCount`
 verbs as `@solidrt/3d`'s record mesh - ten thousand float stores and one
 buffer write, not twenty thousand FFI calls.

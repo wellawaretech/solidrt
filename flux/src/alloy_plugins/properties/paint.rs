@@ -3,16 +3,34 @@ use alloy::renderer::{BlendMode, DrawStyle, Matrix, Point, StrokeCap, StrokeJoin
 use super::{decode_color, f32_of, opt, opt_f32, str_of};
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::Damage;
-use alloy::rendertree::{Gradient, GradientStop, GradientUnits, PaintState};
+use alloy::rendertree::{ElementKind, Gradient, GradientStop, GradientUnits, PaintState};
+
+// The names of the stroke of a paint and of its corners.
+fn is_stroke_prop(name: &str) -> bool {
+  matches!(name, "drawStyle" | "strokeWidth" | "strokeCap")
+}
+fn is_stroke_join_prop(name: &str) -> bool {
+  matches!(name, "strokeJoin" | "strokeMiter")
+}
+
+// Whether `name` is one of the paint props `apply` decodes: the hint for a
+// paint write on a kind that does not take it keys off this.
+pub(super) fn is_paint_prop(name: &str) -> bool {
+  matches!(name, "color" | "blendMode") || is_stroke_prop(name) || is_stroke_join_prop(name)
+}
+
+// Whether `kind` draws what `name` sets on its paint: PaintProps,
+// StrokeProps and StrokeJoinProps of core's types.
+pub(super) fn takes(kind: &ElementKind, name: &str) -> bool {
+  match name {
+    _ if is_stroke_prop(name) => kind.has_stroke(),
+    _ if is_stroke_join_prop(name) => kind.has_stroke_joins(),
+    _ => true,
+  }
+}
 
 // Null resets any of these to the PaintState default (see the Option setters
 // in alloy); the decoded vocabulary is unchanged otherwise.
-// Whether `name` is one of the paint props `apply` decodes: the hint for a
-// paint write on a kind without paint (a view) keys off this.
-pub(super) fn is_paint_prop(name: &str) -> bool {
-  matches!(name, "color" | "strokeWidth" | "strokeMiter" | "drawStyle" | "strokeCap" | "strokeJoin" | "blendMode")
-}
-
 pub fn apply(paint: &mut PaintState, name: &str, value: &PropValue) -> Result<Option<Damage>, String> {
   Ok(Some(match name {
     // `color` carries either a solid (a packed-u32 number) or a gradient created
@@ -48,7 +66,7 @@ pub fn apply(paint: &mut PaintState, name: &str, value: &PropValue) -> Result<Op
         v => return Err(format!("Unknown strokeJoin \"{v}\"; expected miter, round or bevel")),
       })
     })?),
-    "blendMode" => paint.set_blend_mode(opt(value, |v| decode_blend_mode(str_of(v, "blendMode")?))?),
+    "blendMode" => paint.set_blend_mode(blend_mode_of(value)?),
     _ => return Ok(None),
   }))
 }
@@ -142,6 +160,10 @@ fn decode_stops(gradient: &PropValue) -> Result<Vec<GradientStop>, String> {
 
 fn field_f32(map: &PropValue, key: &str) -> Result<f32, String> {
   f32_of(map.get(key).ok_or_else(|| format!("Gradient missing '{key}'"))?, key)
+}
+
+pub(super) fn blend_mode_of(value: &PropValue) -> Result<Option<BlendMode>, String> {
+  opt(value, |v| decode_blend_mode(str_of(v, "blendMode")?))
 }
 
 fn decode_blend_mode(s: &str) -> Result<BlendMode, String> {

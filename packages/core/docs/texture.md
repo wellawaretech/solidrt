@@ -20,7 +20,7 @@ function Logos() {
           src={image()} srcX={24} srcY={24} srcW={48} srcH={48}
           width={90} height={90} radius={45}
         />
-        <texture src={image()} width={90} height={90} color="#fff4" />
+        <texture src={image()} width={90} height={90} opacity={0.3} />
       </view>
     </Loading>
   )
@@ -66,15 +66,15 @@ function Part() {
 | `radius` | `0` | The corner radius. An array gives each corner: top left, top right, bottom right, bottom left. |
 | `srcX`, `srcY` | `0` | The top left of the part to show, in pixels of the texture. |
 | `srcW`, `srcH` | the size of the texture | The size of the part to show, in pixels of the texture. Set them when you set `srcX` or `srcY`. |
-| `color` | opaque | Only its alpha has an effect: it makes the image transparent. |
+| `opacity` | `1` | From 0 to 1. A lower value makes the image more transparent. |
+| `blendMode` | `"source-over"` | How the pixels combine with the pixels below them. Use it for two textures that are on top of each other. Refer to [Blend modes](/core/paint/#blend-modes). |
 | `params` | none | The uniforms of the shader target in `src`. Refer to [Uniforms](/core/gpu/#uniforms). |
 
 The two forms also take these props:
 
-- [Paint](/core/paint/): `blendMode` combines two textures that are on top of
-  each other. `drawStyle` and the stroke props have no effect.
 - [Input](/core/input/): pointer, wheel and key handlers, `cursor`, `label`.
-- [Transitions](/core/transitions/): `transition` animates a change of a prop.
+- [Transitions](/core/transitions/): `transition` animates a change of a prop,
+  for example `opacity`.
 
 Without a `src`, the element holds the `params`, and writes them when the `src`
 arrives. A target that does not have one of the names throws an error.

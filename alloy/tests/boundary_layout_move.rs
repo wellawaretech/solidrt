@@ -20,6 +20,8 @@
 //!
 //! Run: cargo test -p alloy --test boundary_layout_move
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
 use alloy::rendertree::composite::{paint_phase, PaintStats};
@@ -316,6 +318,7 @@ fn list_case(ctx: &alloy::Context, display_scale: f32, all: &mut Vec<String>) {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

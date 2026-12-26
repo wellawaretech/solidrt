@@ -148,13 +148,14 @@ pub enum Op {
   /// A glyph run: no atlas handle and no quads, as for a texture draw;
   /// `bounds` is the union of the quads' `dst` (an empty rect for no
   /// quads), `quads` their count, `color` the run's straight-alpha color,
-  /// `gradient` whether one was passed.
+  /// `gradient` whether one was passed, `blend` the mode it draws by.
   DrawGlyphs {
     bounds: Rect,
     quads: usize,
     color: [f32; 4],
     policy: CoveragePolicy,
     gradient: bool,
+    blend: BlendMode,
   },
   /// A paint shader's quad: no handle, no params and no inputs, as for a
   /// texture draw.

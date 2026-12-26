@@ -2600,10 +2600,10 @@ fn set_spring_force(ctx: Ctx<'_>, id: u64, force: TypedArray<'_, f32>) -> rquick
 /// Bind the node's instance-record sink with the 2D pose projection: the
 /// flush writes [x, y, angle, sx, sy, skew, side] (`InstanceProjection::Pose2D`;
 /// the side 0 while the node does not clamp)
-/// to record slot `index` of vertex buffer `buffer`, batched into one
-/// buffer write per flush.
-fn bind_pose_record(ctx: Ctx<'_>, id: u64, buffer: u64, index: u32) -> rquickjs::Result<()> {
-  let sink = InstanceRecordSink { buffer, index, projection: InstanceProjection::Pose2D };
+/// to record slot `index` of vertex buffer `buffer`, and to slot `twin` when
+/// given, batched into one buffer write per flush.
+fn bind_pose_record(ctx: Ctx<'_>, id: u64, buffer: u64, index: u32, twin: OptArg<u32>) -> rquickjs::Result<()> {
+  let sink = InstanceRecordSink { buffer, index, twin: twin.0, projection: InstanceProjection::Pose2D };
   super::gui(&ctx)
     .alloy
     .spatial_bind_records(id, vec![sink], None)
@@ -2625,7 +2625,7 @@ fn bind_matrix_record(
   }
   let sinks = buffers
     .into_iter()
-    .map(|buffer| InstanceRecordSink { buffer, index, projection: InstanceProjection::Matrix })
+    .map(|buffer| InstanceRecordSink { buffer, index, twin: None, projection: InstanceProjection::Matrix })
     .collect();
   super::gui(&ctx)
     .alloy

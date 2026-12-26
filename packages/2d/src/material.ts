@@ -116,7 +116,9 @@ export type ShaderMaterialClassOptions = {
    * writes them). Declare any of the layer's record attributes by name
    * (iPos, iRot, iScale, iUv, iTint, iScreenPx, iAtlas, iOutline - the
    * same names on every layer kind) and your own instance buffers';
-   * undeclared ones are skipped. The vertex itself comes from
+   * undeclared ones are skipped. `iAtlas` is the sampler index and the
+   * outline's width in world pixels, `iOutline` its colour. The vertex
+   * itself comes from
    * `spriteCorner(spriteQuadSize(size), zoom, outlinePx, iUv)`, which the
    * layer prepends (the quad's corner, or a hull layer's mesh point), and
    * MUST be placed with `spritePlace(unit) * size` (the sprite's anchor,
@@ -345,7 +347,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     let program = programs.get(key)
     if (program === undefined) {
       let vs = compileShader("vertex", spritePoseSource(skewed) + spriteCornerSource(atlases, hull, placed) + opts.vertex, { header: true })
-      let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
+      let fs = compileShader("fragment", spriteSource(atlases, hull, blend === "alpha") + opts.fragment, { header: true })
       program = linkProgram(vs, fs, { label })
       destroyShader(vs)
       destroyShader(fs)
@@ -367,7 +369,7 @@ export function shaderMaterialClass(opts: ShaderMaterialClassOptions): ShaderMat
     if (program === undefined) {
       let stage = opts.skinVertex ?? skinnedVertex(instanceBuffers?.flatMap(b => b.attributes) ?? [])
       let vs = compileShader("vertex", spritePoseSource(true) + spriteCornerSource(atlases, false, false) + stage, { header: true })
-      let fs = compileShader("fragment", spriteSource(atlases, hull) + opts.fragment, { header: true })
+      let fs = compileShader("fragment", spriteSource(atlases, hull, blend === "alpha") + opts.fragment, { header: true })
       program = linkProgram(vs, fs, { label: `${label}-skinned` })
       destroyShader(vs)
       destroyShader(fs)

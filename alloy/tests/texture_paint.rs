@@ -1,10 +1,9 @@
-//! What a Paint does to `draw_texture_rect`, which is what the texture
-//! element's PaintState can and cannot express.
+//! What a Paint does to `draw_texture_rect`, which is why the texture
+//! element takes an opacity and a blend mode and no other paint prop.
 //!
 //! Verified here, on the real GL path:
 //!   - the paint's RGB is ignored; only its alpha reaches the draw, as an
-//!     opacity multiplier. This is what makes PaintState safe to adopt at all:
-//!     PaintState::default() carries grey 0.5, and it leaves pixels untouched.
+//!     opacity multiplier.
 //!   - a gradient color source is ignored (the texture is the source).
 //!   - drawStyle and the stroke fields are ignored.
 //!   - blendMode reaches the draw and composites against the target.
@@ -107,12 +106,12 @@ const CASES: [Case; 9] = [
     why: "the paint's RGB does not tint the texture",
   },
   Case {
-    what: "color grey 0.5 (PaintState::default)",
+    what: "color grey 0.5",
     quadrant: Q_WHITE,
     backdrop: BLACK,
     paint: || Some(fill(Color { red: 0.5, green: 0.5, blue: 0.5, ..WHITE })),
     expected: (255, 255, 255, 255),
-    why: "PaintState's default color is inert here, so adopting it changes nothing",
+    why: "a gray does not darken the texture either",
   },
   Case {
     what: "color white alpha 0.5",
@@ -205,6 +204,7 @@ fn check(pixels: &[u8], scale: u32, index: usize, case: &Case) {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

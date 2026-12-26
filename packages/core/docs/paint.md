@@ -1,24 +1,42 @@
 # Paint
 
-The elements that draw share these props: [text](/core/text/),
+The elements that draw share the props on this page: [text](/core/text/),
 [rect](/core/rect/), [oval](/core/oval/), [line](/core/line/),
 [path](/core/path/) and [texture](/core/texture/), with their detached forms.
-Two of them do not use all the props:
+Each element takes only the props that have an effect on it:
 
-- A `text` uses only `color`.
-- A `texture` uses only `blendMode` and the alpha of `color`.
+| Element | `color` | `blendMode` | Stroke | Corners of the stroke |
+| --- | --- | --- | --- | --- |
+| `rect`, `oval` | yes | yes | yes | no |
+| `line`, `path` | yes | yes | yes | yes |
+| `text` | yes | [most modes](/core/text/#outline-and-blend-mode) | no, it has an [outline](/core/text/#outline-and-blend-mode) | no |
+| `texture` | no, it has an [opacity](/core/texture/#props) | yes | no | no |
 
 {{ fields packages/core/src/types.d.ts PaintProps }}
 
 | Prop | Default | Description |
 | --- | --- | --- |
 | `color` | gray | A [color](#color) or a [gradient](#gradients). |
+| `blendMode` | `"source-over"` | How the color combines with the pixels below it. Refer to [Blend modes](#blend-modes). |
+
+These props are for the stroke:
+
+{{ fields packages/core/src/types.d.ts StrokeProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
 | `drawStyle` | `"fill"` | Selects the fill, the stroke, or both. The default of a `line` is `"stroke"`. |
 | `strokeWidth` | `1` | The width of the stroke, in pixels. `0` draws no stroke. |
-| `strokeCap` | `"butt"` | The shape of the ends of a line. |
+| `strokeCap` | `"butt"` | The shape of the ends of a line, and of each dash. |
+
+These props are for the corners of the stroke of a `line` and a `path`:
+
+{{ fields packages/core/src/types.d.ts StrokeJoinProps }}
+
+| Prop | Default | Description |
+| --- | --- | --- |
 | `strokeJoin` | `"miter"` | The shape of the corners of a line. |
 | `strokeMiter` | `4` | How far a sharp `"miter"` corner can go out, as a multiple of the width. Above this limit, the runtime cuts the corner. |
-| `blendMode` | `"source-over"` | How the color combines with the pixels below it. Refer to [Blend modes](#blend-modes). |
 
 There is no `fill`, `stroke` or `background` prop. A shape with a fill and a
 stroke in different colors is two shapes.

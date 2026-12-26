@@ -34,6 +34,8 @@
 //!
 //! Run: cargo test -p alloy --test boundary_switch
 
+mod common;
+
 use alloy::renderer::prelude::*;
 use alloy::renderer::{Color, DisplayListBuilder, ISize};
 use alloy::rendertree::composite::{paint_phase, PaintStats};
@@ -869,6 +871,7 @@ fn mix_program(ctx: &alloy::Context) -> u64 {
 const FPS: u32 = 60;
 
 fn main() {
+  common::fail_on_panic();
   let platform = ore::platform::Platform::init(ore::platform::PlatformConfig { app_id: "solidrt", headless: true })
     .expect("Failed to initialize the platform");
   let app = alloy::setup(

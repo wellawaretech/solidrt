@@ -2,19 +2,21 @@ mod decoration;
 pub mod glyphs;
 pub(crate) mod gradient;
 pub mod layout;
+mod outline;
 mod runs;
 mod shape;
 mod words;
 
 pub use decoration::{Underline, UnderlineMetrics};
 pub use glyphs::Fallback;
+pub use outline::TextOutline;
 pub use runs::{FontStyle, FontWeight, RunOverrides, RunStyle, Span, TextAlignment, TextRun, ATOM_CHAR};
 pub use shape::{prepare_units, CaretColumns, GlyphColumns, PreparedColumns, PreparedRun, PreparedUnit};
 pub use words::{CaretStop, ShapedWord, WordCache};
 
-use crate::gpu::{GlyphQuad, GlyphRun, RampGradient};
+use crate::gpu::{GlyphQuad, GlyphRun};
 use crate::renderer::prelude::*;
-use crate::renderer::{DisplayListBuilder, Point, Rect, Size, Texture};
+use crate::renderer::{keeps_destination, BlendMode, DisplayListBuilder, Point, Rect, Size, Texture};
 use crate::rendertree::text::glyphs::{split_phase, weight_value, Face, FaceQuery, Hint, StyleKey, MAX_MASK_PPEM};
 use crate::rendertree::text::layout::{PlacedRun, Wrap, BALANCE_MAX_LINES};
 use crate::rendertree::{
@@ -22,10 +24,10 @@ use crate::rendertree::{
   PaintState, PlatformContext,
 };
 use crate::Context;
+use outline::{straight, Drawn, DrawnGlyphs, Letters, RunRamp};
 use shape::OwnedCache;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
-use std::sync::Arc;
 use taffy::{AvailableSpace, Display, Style};
 
 // Shaping bound: at most this many widths cached per text node. A layout pass
@@ -155,7 +157,11 @@ pub struct Text {
   pub y: Option<f32>,
   pub w: Option<f32>,
   pub h: Option<f32>,
+  // The color or gradient every run without one of its own takes, and the
+  // mode the whole text blends by (Drawn::draw); no stroke field draws.
   pub paint: PaintState,
+  // The line around the letters, under all of them; a width of 0 is none.
+  pub outline: Option<TextOutline>,
   // The run metrics per wrap-unit piece (measured once per key through the
   // shared word cache; the shaped words themselves live only in that
   // cache) plus the line layouts derived from them, keyed by width. Shaping
@@ -207,6 +213,7 @@ impl Default for Text {
       w: None,
       h: None,
       paint: PaintState::default(),
+      outline: None,
       owned: RefCell::new(OwnedCache::default()),
       raster: RefCell::new(None),
       scale_seen: Cell::new(None),
@@ -220,14 +227,28 @@ impl Default for Text {
 
 // Where a record's quads are laid out (Text::glyph_quads): the text's own
 // box (what a gradient resolves against), the raster box's origin relative
-// to the text origin, the raster scale, and whether the cells are hinted.
+// to the text origin, the raster scale, whether the cells are hinted, and
+// the outline's width in logical px (0: no silhouettes).
 #[derive(Clone, Copy)]
 struct BlockQuads {
   content: Size,
   box_origin: Point,
   scale: f32,
   hinted: bool,
+  outline: f32,
 }
+
+// Which of the blocks passed to Text::glyph_quads get which quads: the
+// letters from block `letters` on, the silhouettes from block `outline` on.
+#[derive(Clone, Copy)]
+struct MakeFrom {
+  letters: usize,
+  outline: usize,
+}
+
+// The gradients resolved for a text so far, by the paint each is of (None:
+// a solid paint, or a gradient with no parameter).
+type RunRamps = Vec<(PaintState, Option<RunRamp>)>;
 
 // One drawn run of a line: a line's adjacent pieces in one style whose
 // positions are the sum of their advances, joined into one string (see
@@ -250,20 +271,30 @@ struct LineRun {
 struct RecordedRun {
   run: GlyphRun,
   color: [f32; 4],
-  gradient: Option<Arc<RampGradient>>,
+  gradient: Option<RunRamp>,
   paint: PaintState,
   styles: Vec<usize>,
 }
 
 /// One block of a text's glyph record: the lines `first..` up to the next
 /// multiple of `GLYPH_BLOCK_LINES`, as one run per paint in first-use order
-/// within the block, and the union of the runs' bounds in the record's
-/// pixels (None for a block with no ink), the one test a frame makes to
-/// draw it or not.
+/// within the block, under them the silhouettes of all its letters as one
+/// run when the text has an outline (its color is the outline's, read at
+/// the draw), and the union of the runs' bounds in the record's pixels
+/// (None for a block with no ink), the one test a frame makes to draw it
+/// or not.
 #[derive(Clone)]
 struct RecordedBlock {
   runs: Vec<RecordedRun>,
+  outline: Option<GlyphRun>,
   bounds: Option<Rect>,
+}
+
+impl RecordedBlock {
+  fn new(runs: Vec<RecordedRun>, outline: Option<GlyphRun>) -> Self {
+    let bounds = runs.iter().map(|r| &r.run).chain(&outline).map(GlyphRun::bounds).reduce(|a, b| a.union(&b));
+    RecordedBlock { runs, outline, bounds }
+  }
 }
 
 /// What the last build of a `<text>` drew (okf/done/own-renderer.md,
@@ -306,6 +337,9 @@ struct TextRaster {
   /// The text atlas generation the placements were read at
   /// (`PlatformContext::text_atlas_generation`): a move re-reads them.
   atlas_generation: u64,
+  /// The outline's width the silhouettes were made at, logical px (0:
+  /// none). Another width makes them again and keeps the letters.
+  outline: f32,
   /// This record's id among the text's (`Text::makes`): the layout it was
   /// made from holds it (`OwnedLayout::made`).
   make: u64,
@@ -479,11 +513,12 @@ fn composite_scale(ctx: &BuildContext<'_>) -> f32 {
   grid::scale(&ctx.grid).unwrap_or_else(|| ctx.platform.display_scale())
 }
 
-// A paint's color as a glyph run's, straight alpha (`draw_glyphs`); under a
-// gradient only its alpha counts (the program reads the color off the ramp).
-fn run_color(paint: &PaintState) -> [f32; 4] {
-  let c = paint.color;
-  [c.red, c.green, c.blue, c.alpha]
+// A run's color as its glyphs draw it, straight alpha. Under a gradient
+// that resolved to `ramp` only the alpha counts (the program reads the
+// color off the ramp), and the stops carry their own.
+fn run_color(paint: &PaintState, ramp: Option<&RunRamp>) -> [f32; 4] {
+  let [r, g, b, a] = straight(paint.color);
+  [r, g, b, if ramp.is_some() { 1.0 } else { a }]
 }
 
 impl Buildable for Text {
@@ -503,14 +538,36 @@ impl Buildable for Text {
     self.balanced.set(owned.layouts[index].balanced);
     let pieces = owned.pieces_for(index);
     let layout = &owned.layouts[index].layout;
-    self.record_glyphs(ctx, builder, origin, owned, index);
+    let glyphs = self.record_glyphs(ctx, origin, owned, index);
     // CSS decorating boxes: the text's underline is one line in its own
     // style under everything (atoms excepted); a span's underline is its
     // own line in the span's style. Both may cover a run.
     let spans_underlined = self.runs.iter().any(|r| r.overrides.underline == Some(true));
+    let raster = self.raster.borrow();
+    let mut drawn = Drawn {
+      glyphs: glyphs.zip(raster.as_ref()).map(|((atlas, origin), raster)| DrawnGlyphs {
+        atlas,
+        blocks: &raster.blocks,
+        origin,
+        scale: raster.scale,
+        cull: ctx.cull,
+        policy: ctx.platform.coverage_policy(),
+      }),
+      underlines: &[],
+    };
+    // The text's own paint draws its underline and the ellipsis, whatever
+    // paints its spans have.
+    let own_paint = (self.underline || layout.ellipsis.is_some()).then_some(&self.paint);
+    let run_paints = self.runs.iter().filter(|r| r.atom.is_none()).map(|r| self.paint_of(r));
+    let letters = Letters::of(run_paints.chain(own_paint));
+    let draw = |drawn: &Drawn<'_>, builder: &mut DisplayListBuilder| {
+      drawn.draw(builder, self.drawn_outline(), letters, self.paint.blend_mode)
+    };
     if !self.underline && !spans_underlined {
+      draw(&drawn, builder);
       return;
     }
+    let mut underlines = Vec::new();
     let fonts = ctx.platform.glyphs();
     let underline_metrics = |style: &RunStyle| {
       fonts
@@ -548,10 +605,11 @@ impl Buildable for Text {
       .collect();
     // The lines whose underlines can meet what the walk can see, whatever
     // glyph blocks it drew: an underline reaches below its line's ink.
-    let lines = decoration::lines_in_view(layout, origin, ctx.cull, own.iter().chain(spans.iter().flatten()));
+    let outline = self.drawn_outline().map_or(0.0, |o| o.width);
+    let lines = decoration::lines_in_view(layout, origin, ctx.cull, outline, own.iter().chain(spans.iter().flatten()));
     if let Some(underline) = own {
-      decoration::draw_underlines(
-        builder,
+      decoration::push_underlines(
+        &mut underlines,
         origin,
         layout,
         lines.clone(),
@@ -567,8 +625,10 @@ impl Buildable for Text {
         }
         spans[shaped.style].map(|underline| (underline, &styles[shaped.style].paint))
       };
-      decoration::draw_underlines(builder, origin, layout, lines, underline_of, ink_of);
+      decoration::push_underlines(&mut underlines, origin, layout, lines, underline_of, ink_of);
     }
+    drawn.underlines = &underlines;
+    draw(&drawn, builder);
   }
 }
 
@@ -684,11 +744,10 @@ impl Text {
   fn record_glyphs(
     &self,
     ctx: &mut BuildContext<'_>,
-    builder: &mut DisplayListBuilder,
     origin: Point,
     owned: &OwnedCache,
     index: usize,
-  ) {
+  ) -> Option<(Texture, Point)> {
     let composite = composite_scale(ctx);
     // At rest when the scale held over the rest looks, or when an enclosing
     // recording decided so for its record walk.
@@ -726,7 +785,11 @@ impl Text {
     let display_scale = ctx.platform.display_scale();
     let at_end = ctx.scale_target != 1.0 && scale_held(scale, composite * ctx.scale_target);
     let hinted = hints && (at_rest || steady || scale == display_scale || at_end);
-    let Some((rect, _, _)) = Self::raster_box(owned, index, scale) else { return };
+    // The box without the outline: it places the quads and cuts nothing off
+    // (they reach past it), and a new outline width then leaves the
+    // letters' quads where they are.
+    let (rect, _, _) = Self::raster_box(owned, index, scale, 0.0)?;
+    let outline = self.drawn_outline().map_or(0.0, |o| o.width);
     ctx.scale_bound += 1;
     let entry = &owned.layouts[index];
     let width = entry.width;
@@ -776,7 +839,9 @@ impl Text {
     // went. While the live texts' cells fit the cap that settles within two
     // frames; when they exceed it (an overflow), the texts take turns in
     // the atlas and re-make a share of their cells every frame.
-    let current = raster.as_ref().is_some_and(|l| keep == blocks && l.blocks.len() == blocks);
+    // The silhouettes of the kept blocks stay while the outline's width does.
+    let keep_outline = if raster.as_ref().is_some_and(|l| l.outline == outline) { keep } else { 0 };
+    let current = raster.as_ref().is_some_and(|l| keep_outline == blocks && l.blocks.len() == blocks);
     let (made, atlas_id) = if current {
       (None, ctx.platform.text_atlas_texture_id())
     } else {
@@ -784,12 +849,15 @@ impl Text {
       // kept block records its runs without them.
       let styles = self.run_styles();
       let mut gradients = Vec::new();
-      let make = |from: usize, gradients: &mut Vec<_>| {
-        let block_runs = self.block_line_runs(owned, index, from);
-        let quads = BlockQuads { content, box_origin: rect.origin, scale, hinted };
-        self.glyph_quads(ctx.platform, ctx.alloy, &styles, &block_runs, &quads, gradients)
+      let make = |letters: usize, outlined: usize, gradients: &mut RunRamps| {
+        // The silhouettes are never kept past the letters.
+        let block_runs = self.block_line_runs(owned, index, outlined);
+        let from = MakeFrom { letters: letters - outlined, outline: 0 };
+        let quads = BlockQuads { content, box_origin: rect.origin, scale, hinted, outline };
+        self.glyph_quads(ctx.platform, ctx.alloy, &styles, &block_runs, &quads, from, gradients)
       };
-      let (mut new_blocks, mut atlas_id, mut placed) = make(keep, &mut gradients);
+      let mut keep_outline = keep_outline;
+      let (mut new_blocks, mut atlas_id, mut placed) = make(keep, keep_outline, &mut gradients);
       // The generation read after the call: its ensure may have grown or
       // repacked the atlas, and these placements are into the texture
       // after that move. A move during the make leaves the kept blocks'
@@ -797,21 +865,19 @@ impl Text {
       let after = ctx.platform.text_atlas_generation();
       let mut keep = keep;
       if keep > 0 && after != atlas_generation {
-        keep = 0;
+        (keep, keep_outline) = (0, 0);
         gradients.clear();
-        (new_blocks, atlas_id, placed) = make(0, &mut gradients);
+        (new_blocks, atlas_id, placed) = make(0, 0, &mut gradients);
       }
       let atlas_generation = ctx.platform.text_atlas_generation();
-      (Some((keep, new_blocks, gradients, placed, atlas_generation)), atlas_id)
+      (Some((keep, keep_outline, new_blocks, gradients, placed, atlas_generation)), atlas_id)
     };
     // The atlas handle read from the registry every build: a growth or a
     // repack replaced the registry entry with a new texture, which the
     // placements are into. None when the GPU refused the atlas (logged
     // there): nothing to draw this frame, and nothing recorded.
-    let Some(atlas) = atlas_id.and_then(|id| ctx.alloy.textures.get(id)).and_then(|e| e.handle.clone()) else {
-      return;
-    };
-    if let Some((keep, new_blocks, gradients, placed, atlas_generation)) = made {
+    let atlas = atlas_id.and_then(|id| ctx.alloy.textures.get(id)).and_then(|e| e.handle.clone())?;
+    if let Some((keep, keep_outline, mut new_blocks, gradients, placed, atlas_generation)) = made {
       crate::rendertree::counters::note_text_raster_made();
       crate::rendertree::counters::note_glyphs_placed(placed);
       let mut kept: Vec<RecordedBlock> = raster.take().map(|l| l.blocks).unwrap_or_default();
@@ -825,19 +891,26 @@ impl Text {
           Some((_, g)) => g.clone(),
           None => {
             let g = run.paint.gradient.as_ref().and_then(|g| gradient::layer_gradient(g, content, rect.origin, scale));
-            let g = g.map(Arc::new);
+            let g = g.map(RunRamp::new);
             gradients.push((run.paint.clone(), g.clone()));
             g
           }
         };
+        run.color = run_color(&run.paint, shared.as_ref());
         run.gradient = shared;
+      }
+      // The blocks that keep their letters and take new silhouettes.
+      let outlines = new_blocks.drain(..keep - keep_outline).map(|b| b.outline);
+      for (block, outline) in kept[keep_outline..].iter_mut().zip(outlines) {
+        *block = RecordedBlock::new(std::mem::take(&mut block.runs), outline);
       }
       kept.extend(new_blocks);
       let make = self.makes.get() + 1;
       self.makes.set(make);
       entry.made.set(make);
       entry.kept.set(lines);
-      *raster = Some(TextRaster { rect, scale, width, rendering, hinted, atlas_generation, make, blocks: kept });
+      *raster =
+        Some(TextRaster { rect, scale, width, rendering, hinted, atlas_generation, outline, make, blocks: kept });
     }
     let raster = raster.as_ref().expect("built above");
     // An unhinted raster on a display that hints was made while the scale
@@ -871,23 +944,17 @@ impl Text {
     if let Some(shift) = grid::shift(&ctx.grid, origin) {
       origin += shift;
     }
-    let policy = ctx.platform.coverage_policy();
-    builder.save();
-    builder.translate(origin.x, origin.y);
-    builder.scale(1.0 / raster.scale, 1.0 / raster.scale);
-    for block in &raster.blocks {
-      let Some(bounds) = block.bounds else { continue };
-      // The block's ink in the walk's frame, against what can be seen.
-      let seen = Rect::new(origin + bounds.origin.to_vector() / raster.scale, bounds.size / raster.scale);
-      if ctx.cull.is_some_and(|cull| !cull.intersects(&seen)) {
-        continue;
-      }
-      for run in &block.runs {
-        crate::rendertree::counters::note_draw();
-        builder.draw_glyphs(&atlas, &run.run, run.color, policy, run.gradient.as_ref());
-      }
-    }
-    builder.restore();
+    Some((atlas, origin))
+  }
+
+  // The paint a run takes its color from: its span's, else the text's.
+  fn paint_of<'a>(&'a self, run: &'a TextRun) -> &'a PaintState {
+    run.overrides.paint.as_ref().unwrap_or(&self.paint)
+  }
+
+  // The outline when it draws: one with a width.
+  fn drawn_outline(&self) -> Option<TextOutline> {
+    self.outline.filter(|o| o.width > 0.0)
   }
 
   // Bring the kept blocks' runs' paints up to the text's current ones, for
@@ -907,22 +974,22 @@ impl Text {
       let mut current: Option<&PaintState> = None;
       for &i in &run.styles {
         let Some(text_run) = self.runs.get(i) else { return false };
-        let paint = text_run.overrides.paint.as_ref().unwrap_or(&self.paint);
+        let paint = self.paint_of(text_run);
         match current {
           None => current = Some(paint),
-          Some(other) if other == paint => {}
+          Some(other) if other.same_source(paint) => {}
           Some(_) => return false,
         }
       }
       let Some(paint) = current else { return false };
-      if *paint == run.paint {
+      if run.paint.same_source(paint) {
         continue;
       }
       if paint.gradient != run.paint.gradient {
         return false;
       }
-      run.color = run_color(paint);
-      run.paint = paint.clone();
+      run.color = run_color(paint, run.gradient.as_ref());
+      run.paint = paint.source();
     }
     true
   }
@@ -944,13 +1011,14 @@ impl Text {
     self.prepare_owned(platform, &mut owned);
     let index = self.owned_layout(platform, &mut owned, width);
     let owned = &*owned;
-    let (rect, tex_w, tex_h) = Self::raster_box(owned, index, scale)?;
+    let outline = self.drawn_outline().map_or(0.0, |o| o.width);
+    let (rect, tex_w, tex_h) = Self::raster_box(owned, index, scale, outline)?;
     let content = Size::new(width, owned.layouts[index].layout.height);
     let styles = self.run_styles();
     let block_runs = self.block_line_runs(owned, index, 0);
     let into = previous.filter(|p| p.tex_w == tex_w && p.tex_h == tex_h).map(|p| &p.texture);
     let hinted = scale == platform.display_scale();
-    let quads = BlockQuads { content, box_origin: rect.origin, scale, hinted };
+    let quads = BlockQuads { content, box_origin: rect.origin, scale, hinted, outline };
     let texture = match self.rasterize_runs(platform, alloy, &styles, &block_runs, &quads, tex_w, tex_h, into) {
       Ok(drawn) => drawn?,
       Err(e) => {
@@ -964,12 +1032,13 @@ impl Text {
   // The box the glyph quads of the layout at `index` are laid out in,
   // relative to the text origin (logical px): the lines plus a line height
   // of slack on every side, since ink overhangs its line box (italics,
-  // descenders), as painted_extent reckons; and its size in texels at
-  // `scale`. None when there is nothing to draw into.
-  fn raster_box(owned: &OwnedCache, index: usize, scale: f32) -> Option<(Rect, u32, u32)> {
+  // descenders), as painted_extent reckons, and the outline's width past
+  // that; and its size in texels at `scale`. None when there is nothing to
+  // draw into.
+  fn raster_box(owned: &OwnedCache, index: usize, scale: f32, outline: f32) -> Option<(Rect, u32, u32)> {
     let layout = &owned.layouts[index].layout;
     let width = owned.layouts[index].width;
-    let slack = layout.tallest;
+    let slack = layout.tallest + outline;
     let rect = Rect::new(
       Point::new(-slack, -slack),
       Size::new(width.max(layout.width) + 2.0 * slack, layout.height + 2.0 * slack),
@@ -1002,16 +1071,28 @@ impl Text {
     tex_h: u32,
     into: Option<&Texture>,
   ) -> Result<Option<Texture>, String> {
-    let (blocks, atlas_id, _) = self.glyph_quads(platform, alloy, styles, block_runs, quads, &mut Vec::new());
+    let from = MakeFrom { letters: 0, outline: 0 };
+    let (blocks, atlas_id, _) = self.glyph_quads(platform, alloy, styles, block_runs, quads, from, &mut Vec::new());
     // The atlas handle the tree walk draws from (see record_glyphs).
     let Some(atlas) = atlas_id.and_then(|id| alloy.textures.get(id)).and_then(|e| e.handle.clone()) else {
       return Ok(None);
     };
-    let policy = platform.coverage_policy();
+    let glyphs = DrawnGlyphs {
+      atlas,
+      blocks: &blocks,
+      origin: Point::zero(),
+      scale: 1.0,
+      cull: None,
+      policy: platform.coverage_policy(),
+    };
     let mut builder = DisplayListBuilder::new(None);
-    for run in blocks.iter().flat_map(|b| &b.runs) {
-      builder.draw_glyphs(&atlas, &run.run, run.color, policy, run.gradient.as_ref());
-    }
+    // There is nothing beneath the text in its own image to blend with.
+    Drawn { glyphs: Some(glyphs), underlines: &[] }.draw(
+      &mut builder,
+      self.drawn_outline(),
+      Letters::of(styles.iter().map(|s| &s.paint)),
+      BlendMode::SourceOver,
+    );
     let dl = builder.build().ok_or_else(|| "the text's list did not build".to_string())?;
     match into {
       Some(texture) => {
@@ -1064,7 +1145,10 @@ impl Text {
   // font-size: 0). A run above `MAX_MASK_PPEM` draws cells made at that
   // size, unhinted at phase 0, stretched to its own at float positions:
   // the glyph program samples them linearly, as it does a text under a
-  // moving scale.
+  // moving scale. With an outline each block also gets the silhouettes of
+  // its letters, as one run: each in the letter's place, made in the
+  // letter's style grown by the width. `from` says which blocks get which.
+  #[allow(clippy::too_many_arguments)]
   fn glyph_quads(
     &self,
     platform: &PlatformContext,
@@ -1072,9 +1156,10 @@ impl Text {
     styles: &[RunStyle],
     block_runs: &[Vec<LineRun>],
     quads: &BlockQuads,
-    gradients: &mut Vec<(PaintState, Option<Arc<RampGradient>>)>,
+    from: MakeFrom,
+    gradients: &mut RunRamps,
   ) -> (Vec<RecordedBlock>, Option<u64>, u32) {
-    let BlockQuads { content, box_origin, scale, hinted } = *quads;
+    let BlockQuads { content, box_origin, scale, hinted, outline } = *quads;
     let fonts = platform.glyphs();
     let mut words = platform.words();
     let mut atlas = platform.text_atlas();
@@ -1093,8 +1178,8 @@ impl Text {
     let warm = native;
     // A glyph's quad before its placement is known: its cell key, where
     // the quad goes (its pixel x and baseline y; for a stretched cell its
-    // exact x and the stretch, cell to device) and which block and group it
-    // joins.
+    // exact x and the stretch, cell to device), which block it joins, and
+    // which group of it (None: its silhouettes).
     struct Slot {
       style: StyleKey,
       phase: u8,
@@ -1103,7 +1188,7 @@ impl Text {
       baseline: f32,
       stretch: Option<(f32, f32)>,
       block: usize,
-      group: usize,
+      group: Option<usize>,
     }
     let mut slots: Vec<Slot> = Vec::new();
     // Per (style key, phase): the glyph ids to ensure, and whether the
@@ -1125,8 +1210,15 @@ impl Text {
         if ppem <= 0.0 {
           continue;
         }
-        // Above the mask cap: the cap's cells, stretched by `k`.
-        let capped = (ppem > MAX_MASK_PPEM).then_some(ppem / MAX_MASK_PPEM);
+        // Above the mask cap: the cap's cells, stretched by `k`. A
+        // silhouette counts with the outline on both sides, on its own: the
+        // letters keep their sharpness, and no cell outgrows the atlas.
+        let grow = outline * scale;
+        let capped = |size: f32| (size > MAX_MASK_PPEM).then_some(size / MAX_MASK_PPEM);
+        let coats = [
+          (b >= from.outline && grow > 0.0).then_some((grow, capped(ppem + 2.0 * grow))),
+          (b >= from.letters).then_some((0.0, capped(ppem))),
+        ];
         let Some(word) = words.get_or_shape(&fonts, &run.text, style, Fallback::Registered) else { continue };
         let primary = fonts.resolve(&style.font_family, &FaceQuery::of(style));
         let weight = weight_value(style.font_weight);
@@ -1144,7 +1236,7 @@ impl Text {
             .gradient
             .as_ref()
             .and_then(|g| gradient::layer_gradient(g, content, box_origin, scale))
-            .map(Arc::new);
+            .map(RunRamp::new);
           gradients.push((style.paint.clone(), gradient));
         }
         if !groups[group].styles.contains(&run.style) {
@@ -1152,40 +1244,42 @@ impl Text {
         }
         let x0 = (run.x - box_origin.x) * scale;
         let baseline = (run.y + word.metrics.ascent - box_origin.y) * scale;
-        for g in &word.glyphs.glyphs {
-          let x = x0 + g.x * scale;
-          let (px, phase, key, stretch) = match capped {
-            Some(k) => {
-              let key = StyleKey::new(g.face, MAX_MASK_PPEM, weight, style.font_stretch, italic, darken_em, Hint::Off);
-              (0, 0, key, Some((x, k)))
+        for (coat, stretched) in coats.into_iter().flatten() {
+          let silhouette = coat > 0.0;
+          for g in &word.glyphs.glyphs {
+            let x = x0 + g.x * scale;
+            let key =
+              |ppem: f32, hint: Hint| StyleKey::new(g.face, ppem, weight, style.font_stretch, italic, darken_em, hint);
+            let (px, phase, key, stretch) = match stretched {
+              Some(k) => (0, 0, key(ppem / k, Hint::Off).with_outline(coat / k), Some((x, k))),
+              None => {
+                // A fully hinted cell has its stems on whole pixels: one
+                // phase, the quad at the nearest pixel.
+                let (px, phase) = if hint == Hint::Full { (x.round() as i32, 0) } else { split_phase(x) };
+                (px, phase, key(ppem, hint).with_outline(coat), None)
+              }
+            };
+            // A stretched style is the text's own size, not one other texts
+            // share, and an outline is one title's: neither is warmed.
+            let warm_face = warm && stretched.is_none() && !silhouette && primary == Some(g.face);
+            match buckets.iter_mut().find(|(k, p, _, _)| *k == key && *p == phase) {
+              Some(bucket) => {
+                bucket.2.push(g.id);
+                bucket.3 |= warm_face;
+              }
+              None => buckets.push((key, phase, vec![g.id], warm_face)),
             }
-            None => {
-              // A fully hinted cell has its stems on whole pixels: one phase,
-              // the quad at the nearest pixel.
-              let (px, phase) = if hint == Hint::Full { (x.round() as i32, 0) } else { split_phase(x) };
-              (px, phase, StyleKey::new(g.face, ppem, weight, style.font_stretch, italic, darken_em, hint), None)
-            }
-          };
-          // A stretched style is the text's own size, not one other texts
-          // share: not warmed.
-          let warm_face = warm && capped.is_none() && primary == Some(g.face);
-          match buckets.iter_mut().find(|(k, p, _, _)| *k == key && *p == phase) {
-            Some(bucket) => {
-              bucket.2.push(g.id);
-              bucket.3 |= warm_face;
-            }
-            None => buckets.push((key, phase, vec![g.id], warm_face)),
+            slots.push(Slot {
+              style: key,
+              phase,
+              id: g.id,
+              px,
+              baseline: baseline + g.y * scale,
+              stretch,
+              block: b,
+              group: (!silhouette).then_some(group),
+            });
           }
-          slots.push(Slot {
-            style: key,
-            phase,
-            id: g.id,
-            px,
-            baseline: baseline + g.y * scale,
-            stretch,
-            block: b,
-            group,
-          });
         }
       }
       blocks.push(groups);
@@ -1194,6 +1288,7 @@ impl Text {
       atlas.ensure(&fonts, *key, *phase, ids, *warm_face);
     }
     let texture = atlas.flush(alloy);
+    let mut silhouettes: Vec<Vec<GlyphQuad>> = vec![Vec::new(); blocks.len()];
     let mut placed = 0u32;
     for slot in slots {
       let Some(p) = atlas.placement(slot.style, slot.phase, slot.id) else { continue };
@@ -1210,26 +1305,32 @@ impl Text {
       };
       placed += 1;
       let quad = GlyphQuad { dst, src: [p.x as f32, p.y as f32, p.width as f32, p.height as f32] };
-      blocks[slot.block][slot.group].quads.push(quad);
+      match slot.group {
+        Some(group) => blocks[slot.block][group].quads.push(quad),
+        None => silhouettes[slot.block].push(quad),
+      }
     }
     // A group with no quads (blank glyphs only) draws nothing and is not
     // kept.
     let blocks = blocks
       .into_iter()
-      .map(|groups| {
+      .zip(silhouettes)
+      .map(|(groups, silhouettes)| {
         let runs: Vec<RecordedRun> = groups
           .into_iter()
           .filter(|g| !g.quads.is_empty())
-          .map(|g| RecordedRun {
-            run: GlyphRun::new(g.quads),
-            color: run_color(g.paint),
-            gradient: gradients.iter().find(|(p, _)| p == g.paint).and_then(|(_, gradient)| gradient.clone()),
-            paint: g.paint.clone(),
-            styles: g.styles,
+          .map(|g| {
+            let gradient = gradients.iter().find(|(p, _)| p == g.paint).and_then(|(_, gradient)| gradient.clone());
+            RecordedRun {
+              run: GlyphRun::new(g.quads),
+              color: run_color(g.paint, gradient.as_ref()),
+              gradient,
+              paint: g.paint.clone(),
+              styles: g.styles,
+            }
           })
           .collect();
-        let bounds = runs.iter().map(|r| r.run.bounds()).reduce(|a, b| a.union(&b));
-        RecordedBlock { runs, bounds }
+        RecordedBlock::new(runs, (!silhouettes.is_empty()).then(|| GlyphRun::new(silhouettes)))
       })
       .collect();
     (blocks, texture, placed)
@@ -1284,9 +1385,14 @@ impl Text {
   /// The gradients of the glyph record's runs (a test's read), by
   /// reference, in block and run order.
   #[cfg(test)]
-  pub(crate) fn record_gradients(&self) -> Vec<Arc<RampGradient>> {
+  pub(crate) fn record_gradients(&self) -> Vec<std::sync::Arc<crate::gpu::RampGradient>> {
     let raster = self.raster.borrow();
-    raster.iter().flat_map(|r| &r.blocks).flat_map(|b| &b.runs).filter_map(|r| r.gradient.clone()).collect()
+    raster
+      .iter()
+      .flat_map(|r| &r.blocks)
+      .flat_map(|b| &b.runs)
+      .filter_map(|r| r.gradient.as_ref().map(|g| g.ramp.clone()))
+      .collect()
   }
 
   /// The raster scale the last build chose (a test's read).
@@ -1394,8 +1500,9 @@ impl Text {
     let index = self.owned_layout(platform, &mut owned, width);
     let layout = &owned.layouts[index].layout;
     // Ink overhangs its line box (italics, descenders, an underline pushed
-    // below the last line); a line height of slack on every side covers it.
-    let slack = layout.tallest;
+    // below the last line); a line height of slack on every side covers it,
+    // and an outline grows whatever is drawn by its width.
+    let slack = layout.tallest + self.drawn_outline().map_or(0.0, |o| o.width);
     Some(Rect::new(origin, Size::new(width.max(layout.width), layout.height)).inflate(slack, slack))
   }
 
@@ -1422,7 +1529,7 @@ impl Text {
       font_stretch: self.font_stretch,
       line_height: self.line_height,
       letter_spacing: self.letter_spacing,
-      paint: self.paint.clone(),
+      paint: self.paint.source(),
     }
   }
 
@@ -1502,6 +1609,16 @@ impl Text {
       .map(|p| self.runs[pieces.pieces[p.run].style].node)
   }
 
+  /// Whether a text can blend by `mode`: every mode but those that clear
+  /// what is beneath a transparent pixel. A text is one picture the size of
+  /// its box, so they would clear the whole box and not the letters' shape.
+  pub fn blends_by(mode: BlendMode) -> bool {
+    keeps_destination(mode)
+  }
+  pub fn set_outline(&mut self, outline: Option<TextOutline>) -> Damage {
+    self.outline = outline;
+    Damage::Paint
+  }
   pub fn set_underline(&mut self, on: Option<bool>) -> Damage {
     self.underline = on.unwrap_or(false);
     Damage::Paint
