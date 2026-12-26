@@ -2,6 +2,8 @@
 // bytes to keep the focus on write itself.
 import { expect, test } from "flux:test"
 import { dir, file } from "flux:fs"
+import { platform } from "flux:process"
+import { command } from "flux:subprocess"
 
 test("writes a string", async () => {
   await file("s.txt").write("content here")
@@ -38,6 +40,48 @@ test("rejects an invalid data type", async () => {
   // @ts-expect-error a number is no data; write has to say so at runtime too
   expect(() => file("never.txt").write(123)).toThrow(
     "data must be a string, a Uint8Array or a Blob",
+  )
+  expect(await file("never.txt").exists()).toBe(false)
+})
+
+// Whether only this user reads the file, as the system's own tool reports
+// it: the mode, or on Windows one access entry, full and not inherited.
+async function ownerOnly(name: string): Promise<boolean> {
+  let [tool, ...args] = platform === "win32" ? ["icacls", name] : ["ls", "-l", name]
+  let stdout = String((await command(tool, args).output()).stdout)
+  if (platform !== "win32") return stdout.startsWith("-rw-------")
+  let entries = stdout.split("\n").filter((line) => line.includes(":("))
+  let [entry = ""] = entries
+  return entries.length === 1 && entry.trimEnd().endsWith(":(F)") && !entry.includes("(I)")
+}
+
+for (let atomic of [false, true]) {
+  test(`a private write is for the owner only${atomic ? ", with atomic" : ""}`, async () => {
+    let fresh = `fresh-${atomic}.key`
+    await file(fresh).write("secret", { atomic, private: true })
+    expect(await file(fresh).text()).toBe("secret")
+    expect(await ownerOnly(fresh)).toBe(true)
+
+    // A file made without it is narrowed; a Blob takes the same path.
+    let old = `old-${atomic}.key`
+    await file(old).write("a longer old content", { private: false })
+    if (platform !== "win32") await command("chmod", ["644", old]).output()
+    expect(await ownerOnly(old)).toBe(false)
+    await file(old).write(new Blob(["sec", "ret"]), { atomic, private: true })
+    expect(await file(old).text()).toBe("secret")
+    expect(await ownerOnly(old)).toBe(true)
+  })
+}
+
+test("a content document cannot be private", async () => {
+  let document = file("content://provider/document/1")
+  await expect(document.write("secret", { private: true })).rejects.toThrow("cannot be private")
+})
+
+test("rejects an option that is no boolean", async () => {
+  // @ts-expect-error private is a boolean; write has to say so at runtime too
+  expect(() => file("never.txt").write("x", { private: 0o600 })).toThrow(
+    "write: private must be a boolean",
   )
   expect(await file("never.txt").exists()).toBe(false)
 })

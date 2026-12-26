@@ -56,20 +56,20 @@ async fn rename_moves_files_and_dirs() {
   let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
 
   // A file moves: the source is gone, the contents arrive under the new name.
-  crate::fs::write(&at("draft.txt"), b"hello").await.expect("write draft");
+  write(&at("draft.txt"), b"hello", IN_PLACE).await.expect("write draft");
   crate::fs::rename(&at("draft.txt"), &at("final.txt")).await.expect("rename file");
   assert!(!crate::fs::file_exists(&at("draft.txt")).await);
   assert_eq!(crate::fs::read(&at("final.txt")).await.expect("read final"), b"hello");
 
   // A directory moves whole, with what is inside it.
   crate::fs::create_dir(&at("old/inner")).await.expect("create dir");
-  crate::fs::write(&at("old/inner/note.txt"), b"kept").await.expect("write nested");
+  write(&at("old/inner/note.txt"), b"kept", IN_PLACE).await.expect("write nested");
   crate::fs::rename(&at("old"), &at("new")).await.expect("rename dir");
   assert!(!crate::fs::dir_exists(&at("old")).await);
   assert_eq!(crate::fs::read(&at("new/inner/note.txt")).await.expect("read moved"), b"kept");
 
   // An existing target is replaced, not refused (what the OS rename does).
-  crate::fs::write(&at("other.txt"), b"replacement").await.expect("write other");
+  write(&at("other.txt"), b"replacement", IN_PLACE).await.expect("write other");
   crate::fs::rename(&at("other.txt"), &at("final.txt")).await.expect("rename over target");
   assert_eq!(crate::fs::read(&at("final.txt")).await.expect("read replaced"), b"replacement");
 
@@ -87,13 +87,13 @@ async fn rm_removes_a_file_and_a_tree_as_node_does() {
   let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
   let recursive = RmOptions { recursive: true, force: false };
 
-  crate::fs::write(&at("one.txt"), b"x").await.expect("write file");
+  write(&at("one.txt"), b"x", IN_PLACE).await.expect("write file");
   crate::fs::rm(&at("one.txt"), RmOptions::default()).await.expect("rm a file");
   assert!(!crate::fs::file_exists(&at("one.txt")).await);
 
   crate::fs::create_dir(&at("tree/a/b")).await.expect("create tree");
-  crate::fs::write(&at("tree/a/b/deep.txt"), b"x").await.expect("write deep");
-  crate::fs::write(&at("tree/top.txt"), b"x").await.expect("write top");
+  write(&at("tree/a/b/deep.txt"), b"x", IN_PLACE).await.expect("write deep");
+  write(&at("tree/top.txt"), b"x", IN_PLACE).await.expect("write top");
   // Without recursive a directory is an error, and it stays whole.
   let refused = crate::fs::rm(&at("tree"), RmOptions::default()).await;
   assert!(refused.is_err_and(|e| e.contains("recursive")), "a directory needs recursive");
@@ -116,7 +116,7 @@ async fn rm_follows_no_symlink() {
   let dir = TempDir::new("fs-rm-link");
   let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
   crate::fs::create_dir(&at("kept")).await.expect("create kept");
-  crate::fs::write(&at("kept/file.txt"), b"x").await.expect("write kept");
+  write(&at("kept/file.txt"), b"x", IN_PLACE).await.expect("write kept");
   std::os::unix::fs::symlink(dir.join("kept"), dir.join("link")).expect("link to kept");
   crate::fs::rm(&at("link"), RmOptions::default()).await.expect("rm a link without recursive");
   assert!(std::fs::symlink_metadata(dir.join("link")).is_err(), "the link is gone");
@@ -344,7 +344,10 @@ fn glob_of_a_packed_mount_matches_its_index() {
 // --- blob writes ---
 
 use crate::blob::{Blob, BlobError};
-use crate::fs::{append_blob, append_blob_within, write_atomic, write_blob, write_blob_within};
+use crate::fs::{append_blob, append_blob_within, write, write_blob, write_blob_within, WriteOptions};
+
+const IN_PLACE: WriteOptions = WriteOptions { atomic: false, private: false };
+const ATOMIC: WriteOptions = WriteOptions { atomic: true, private: false };
 
 // A fresh directory for one blob-write test.
 fn blob_dir(tag: &str) -> TempDir {
@@ -375,7 +378,7 @@ async fn a_write_in_place_reads_a_blob_of_the_target_first() {
   std::fs::write(&target, b"keep me").expect("write");
   let own = file_blob(&target).await;
   let path = target.to_string_lossy().into_owned();
-  write_blob(&path, &Blob::concat([own.clone(), Blob::from_bytes(&b"!"[..])]), false).await.expect("write");
+  write_blob(&path, &Blob::concat([own.clone(), Blob::from_bytes(&b"!"[..])]), IN_PLACE).await.expect("write");
   assert_eq!(text(&target), "keep me!");
   // An append of the target appends the file as it was.
   let own = file_blob(&target).await;
@@ -394,8 +397,8 @@ async fn a_changed_source_leaves_the_target_untouched() {
   let target = dir.join("dst.txt");
   std::fs::write(&target, b"untouched").expect("write");
   let path = target.to_string_lossy().into_owned();
-  for atomic in [false, true] {
-    let error = write_blob(&path, &stale, atomic).await.expect_err("stale");
+  for options in [IN_PLACE, ATOMIC] {
+    let error = write_blob(&path, &stale, options).await.expect_err("stale");
     assert!(matches!(BlobError::of(&error), BlobError::NotReadable(_)), "{error}");
     assert_eq!(text(&target), "untouched");
   }
@@ -412,7 +415,7 @@ async fn a_blob_of_the_target_over_the_memory_cap_fails_before_the_target_is_tou
   std::fs::write(&target, b"0123456789").expect("write");
   let own = file_blob(&target).await;
   let path = target.to_string_lossy().into_owned();
-  let error = write_blob_within(&path, &own, false, 4).await.expect_err("over the cap");
+  let error = write_blob_within(&path, &own, IN_PLACE, 4).await.expect_err("over the cap");
   assert!(error.to_string().contains("more than 4"), "{error}");
   assert!(error.to_string().contains("write with atomic"), "{error}");
   let error = append_blob_within(&path, &own, 4).await.expect_err("over the cap");
@@ -422,10 +425,10 @@ async fn a_blob_of_the_target_over_the_memory_cap_fails_before_the_target_is_tou
   // Another file of any size streams in place; `atomic` takes any size.
   let other = dir.join("other.txt");
   std::fs::write(&other, b"other bytes").expect("write");
-  write_blob_within(&path, &file_blob(&other).await, false, 4).await.expect("streamed");
+  write_blob_within(&path, &file_blob(&other).await, IN_PLACE, 4).await.expect("streamed");
   assert_eq!(text(&target), "other bytes");
   let own = file_blob(&target).await;
-  write_blob_within(&path, &Blob::concat([own.clone(), own]), true, 4).await.expect("atomic");
+  write_blob_within(&path, &Blob::concat([own.clone(), own]), ATOMIC, 4).await.expect("atomic");
   assert_eq!(text(&target), "other bytesother bytes");
 }
 
@@ -440,7 +443,7 @@ async fn only_the_parts_that_read_the_target_are_read_first() {
   // The target's 4 bytes are read first, within the cap; the other file
   // streams, whatever its size.
   let blob = Blob::concat([file_blob(&target).await, file_blob(&other).await]);
-  write_blob_within(&path, &blob, false, 4).await.expect("within the cap");
+  write_blob_within(&path, &blob, IN_PLACE, 4).await.expect("within the cap");
   assert_eq!(text(&target), "0123other bytes");
   let blob = Blob::concat([file_blob(&other).await, file_blob(&dir.join("t.txt")).await.slice(0, 4)]);
   append_blob_within(&path, &blob, 4).await.expect("within the cap");
@@ -455,11 +458,11 @@ async fn an_atomic_write_through_a_dangling_symlink_creates_its_target() {
   let link = dir.join("link.txt");
   std::os::unix::fs::symlink("made.txt", &link).expect("symlink");
   let link_path = link.to_string_lossy().into_owned();
-  write_blob(&link_path, &Blob::from_bytes(&b"blob"[..]), true).await.expect("atomic blob");
+  write_blob(&link_path, &Blob::from_bytes(&b"blob"[..]), ATOMIC).await.expect("atomic blob");
   assert!(std::fs::symlink_metadata(&link).expect("meta").file_type().is_symlink());
   assert_eq!(text(&made), "blob");
   std::fs::remove_file(&made).expect("remove");
-  write_atomic(&link_path, b"bytes").await.expect("atomic");
+  write(&link_path, b"bytes", ATOMIC).await.expect("atomic");
   assert!(std::fs::symlink_metadata(&link).expect("meta").file_type().is_symlink());
   assert_eq!(text(&made), "bytes");
   assert!(temporaries(&dir).is_empty());
@@ -474,10 +477,10 @@ async fn an_atomic_write_keeps_the_target_read_only() {
   permissions.set_readonly(true);
   std::fs::set_permissions(&target, permissions).expect("set read-only");
   let path = target.to_string_lossy().into_owned();
-  write_atomic(&path, b"after").await.expect("atomic write");
+  write(&path, b"after", ATOMIC).await.expect("atomic write");
   assert_eq!(text(&target), "after");
   assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
-  write_blob(&path, &Blob::concat([Blob::from_bytes(&b"a"[..]), Blob::from_bytes(&b"b"[..])]), true)
+  write_blob(&path, &Blob::concat([Blob::from_bytes(&b"a"[..]), Blob::from_bytes(&b"b"[..])]), ATOMIC)
     .await
     .expect("blob");
   assert_eq!(text(&target), "ab");
@@ -499,7 +502,7 @@ async fn concurrent_atomic_writes_of_a_read_only_file_keep_it_read_only() {
   std::fs::set_permissions(&target, permissions).expect("set read-only");
   let path = target.to_string_lossy().into_owned();
   for _ in 0..ROUNDS {
-    let (a, b) = tokio::join!(write_atomic(&path, b"a"), write_atomic(&path, b"b"));
+    let (a, b) = tokio::join!(write(&path, b"a", ATOMIC), write(&path, b"b", ATOMIC));
     a.expect("the first write");
     b.expect("the second write");
     assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
@@ -520,7 +523,7 @@ async fn a_failed_atomic_write_over_a_read_only_target_leaves_it_and_no_temporar
   let mut permissions = original.clone();
   permissions.set_readonly(true);
   std::fs::set_permissions(&target, permissions).expect("set read-only");
-  assert!(write_atomic(&target.to_string_lossy(), b"after").await.is_err());
+  assert!(write(&target.to_string_lossy(), b"after", ATOMIC).await.is_err());
   assert!(std::fs::metadata(&target).expect("meta").permissions().readonly());
   assert!(temporaries(&dir).is_empty());
   std::fs::set_permissions(&target, original).expect("restore the permissions");
@@ -538,8 +541,8 @@ async fn a_write_in_place_to_a_read_only_file_rejects_and_a_rename_replaces_it()
   // Permissions do not bind every user (root on unix): there the OS opens
   // the file for writing, and in place has nothing to reject.
   if std::fs::OpenOptions::new().write(true).open(&target).is_err() {
-    assert!(crate::fs::write(&path, b"after").await.is_err());
-    assert!(write_blob(&path, &Blob::from_bytes(&b"after"[..]), false).await.is_err());
+    assert!(write(&path, b"after", IN_PLACE).await.is_err());
+    assert!(write_blob(&path, &Blob::from_bytes(&b"after"[..]), IN_PLACE).await.is_err());
     assert!(crate::fs::append(&path, b"after").await.is_err());
     assert_eq!(text(&target), "before");
   }
@@ -564,8 +567,8 @@ async fn writes_keep_a_symlink_a_hard_link_and_the_mode() {
   let link_path = link.to_string_lossy().into_owned();
   // Atomic through the link: the file it leads to is replaced, the link and
   // the mode stay.
-  write_atomic(&link_path, b"atomic").await.expect("atomic");
-  write_blob(&link_path, &Blob::concat([Blob::from_bytes(&b"blob "[..]), file_blob(&real).await]), true)
+  write(&link_path, b"atomic", ATOMIC).await.expect("atomic");
+  write_blob(&link_path, &Blob::concat([Blob::from_bytes(&b"blob "[..]), file_blob(&real).await]), ATOMIC)
     .await
     .expect("atomic blob");
   assert!(std::fs::symlink_metadata(&link).expect("meta").file_type().is_symlink());
@@ -574,7 +577,7 @@ async fn writes_keep_a_symlink_a_hard_link_and_the_mode() {
   // In place through a hard link of the target: read first, the file kept.
   let hard = dir.join("hard.txt");
   std::fs::hard_link(&real, &hard).expect("hard link");
-  write_blob(&real.to_string_lossy(), &Blob::concat([file_blob(&hard).await, Blob::from_bytes(&b"+"[..])]), false)
+  write_blob(&real.to_string_lossy(), &Blob::concat([file_blob(&hard).await, Blob::from_bytes(&b"+"[..])]), IN_PLACE)
     .await
     .expect("in place");
   assert_eq!(text(&real), "blob atomic+");
@@ -593,7 +596,7 @@ async fn a_dropped_atomic_write_removes_its_temporary() {
   let part = bytes::Bytes::from(vec![7u8; PART_BYTES]);
   let blob = Blob::concat((0..PARTS).map(|_| Blob::from_bytes(part.clone())));
   let path = target.to_string_lossy().into_owned();
-  let mut write = Box::pin(write_blob(&path, &blob, true));
+  let mut write = Box::pin(write_blob(&path, &blob, ATOMIC));
   let mut seen = false;
   for _ in 0..100_000 {
     tokio::select! {
@@ -610,4 +613,135 @@ async fn a_dropped_atomic_write_removes_its_temporary() {
   drop(write);
   assert!(temporaries(&dir).is_empty());
   assert!(!target.exists());
+}
+
+// --- private writes ---
+
+const PRIVATE_IN_PLACE: WriteOptions = WriteOptions { atomic: false, private: true };
+const PRIVATE_ATOMIC: WriteOptions = WriteOptions { atomic: true, private: true };
+
+/// Whether only the owner reads the file at `path`, as the system reports
+/// it: the permission bits.
+#[cfg(unix)]
+fn owner_only(path: &std::path::Path) -> bool {
+  use std::os::unix::fs::PermissionsExt;
+  std::fs::metadata(path).expect("meta").permissions().mode() & 0o777 == 0o600
+}
+
+/// Whether only the owner reads the file at `path`, as the system reports
+/// it: one access entry, this user's, full and not inherited (`(I)`).
+#[cfg(windows)]
+fn owner_only(path: &std::path::Path) -> bool {
+  let output = |command: &mut std::process::Command| {
+    let out = command.output().expect("run the tool");
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).to_lowercase()
+  };
+  let user = output(&mut std::process::Command::new("whoami"));
+  let listed = output(std::process::Command::new("icacls").arg(path));
+  let entries: Vec<&str> = listed.lines().filter(|line| line.contains(":(")).collect();
+  matches!(entries[..], [entry] if entry.trim_end().ends_with(&format!("{}:(f)", user.trim())))
+}
+
+/// A file at `path` that others read too.
+fn write_open_to_all(path: &std::path::Path, bytes: &[u8]) {
+  std::fs::write(path, bytes).expect("write");
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+  }
+  assert!(!owner_only(path));
+}
+
+#[tokio::test]
+async fn a_private_write_is_for_the_owner_only() {
+  let dir = blob_dir("private");
+  let blob = Blob::from_bytes(&b"secret"[..]);
+  for (at, options) in [PRIVATE_IN_PLACE, PRIVATE_ATOMIC].into_iter().enumerate() {
+    let new = |name: &str| dir.join(format!("{name}{at}.key"));
+    let old = |name: &str| {
+      let path = new(name);
+      write_open_to_all(&path, b"a longer old content");
+      path
+    };
+    for path in [new("new"), old("old")] {
+      write(&path.to_string_lossy(), b"secret", options).await.expect("write");
+      assert_eq!(text(&path), "secret");
+      assert!(owner_only(&path), "{options:?} {}", path.display());
+    }
+    for path in [new("new-blob"), old("old-blob")] {
+      write_blob(&path.to_string_lossy(), &blob, options).await.expect("write the blob");
+      assert_eq!(text(&path), "secret");
+      assert!(owner_only(&path), "{options:?} {}", path.display());
+    }
+  }
+  assert!(temporaries(&dir).is_empty());
+}
+
+// The file that takes the bytes is private while they go in, not only once
+// the write is done.
+#[tokio::test]
+async fn a_private_write_is_private_while_it_runs() {
+  /// The parts of the blob, each written by its own blocking write, so the
+  /// copy is in flight long enough to be looked at.
+  const PARTS: usize = 64;
+  const PART_BYTES: usize = 1024 * 1024;
+  const SECRET: u8 = 7;
+  let part = bytes::Bytes::from(vec![SECRET; PART_BYTES]);
+  let blob = Blob::concat((0..PARTS).map(|_| Blob::from_bytes(part.clone())));
+  let starts_secret = |path: &std::path::Path| {
+    let mut first = [0u8];
+    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut first)).is_ok() && first == [SECRET]
+  };
+  for options in [PRIVATE_IN_PLACE, PRIVATE_ATOMIC] {
+    let dir = blob_dir(if options.atomic { "private-temporary" } else { "private-in-place" });
+    let target = dir.join("big.key");
+    write_open_to_all(&target, b"old");
+    let path = target.to_string_lossy().into_owned();
+    let mut write = Box::pin(write_blob(&path, &blob, options));
+    let taking = loop {
+      tokio::select! {
+        biased;
+        _ = write.as_mut() => panic!("the write finished before it could be looked at"),
+        _ = tokio::task::yield_now() => {}
+      }
+      let taking = match options.atomic {
+        true => temporaries(&dir).first().map(|name| dir.join(name)),
+        false => Some(target.clone()),
+      };
+      if let Some(taking) = taking.filter(|path| starts_secret(path)) {
+        break taking;
+      }
+    };
+    assert!(owner_only(&taking), "{options:?}");
+    drop(write);
+  }
+}
+
+// `atomic` keeps the permissions of the file it replaces, the read-only flag
+// among them; a private write gives the file its own.
+#[tokio::test]
+async fn a_private_atomic_write_does_not_keep_the_target_read_only() {
+  let dir = blob_dir("private-readonly");
+  let target = dir.join("ro.key");
+  std::fs::write(&target, b"before").expect("write");
+  let mut permissions = std::fs::metadata(&target).expect("meta").permissions();
+  permissions.set_readonly(true);
+  std::fs::set_permissions(&target, permissions).expect("set read-only");
+  write(&target.to_string_lossy(), b"after", PRIVATE_ATOMIC).await.expect("atomic write");
+  assert_eq!(text(&target), "after");
+  assert!(!std::fs::metadata(&target).expect("meta").permissions().readonly());
+  assert!(owner_only(&target));
+}
+
+#[tokio::test]
+async fn a_content_document_cannot_be_private() {
+  const DOCUMENT: &str = "content://provider/document/1";
+  for options in [PRIVATE_IN_PLACE, PRIVATE_ATOMIC] {
+    let error = write(DOCUMENT, b"secret", options).await.expect_err("bytes");
+    assert!(error.contains("cannot be private"), "{error}");
+    let error = write_blob(DOCUMENT, &Blob::from_bytes(&b"secret"[..]), options).await.expect_err("a blob");
+    assert!(error.to_string().contains("cannot be private"), "{error}");
+  }
 }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::pending::PendingOps;
-use crate::plugins::marshal::{define_field, string_opt, with_in_flight, CopyBytes, OptArg};
+use crate::plugins::marshal::{bool_opt, define_field, string_opt, with_in_flight, CopyBytes, OptArg};
 use crate::plugins::seekable::SeekableSource;
 use crate::plugins::value::Neutral;
 use crate::standards_plugins::blob::{blob_of, new_file, now_ms, BlobResult};
@@ -175,8 +175,8 @@ pub(crate) fn build_file_named<'js>(
   )?;
   define_field(&obj, "blob", blob_fn)?;
 
-  // write(data, { atomic }): in place, or through a temporary file renamed
-  // over the target so a reader never sees a half-written one. A Blob is
+  // write(data, { atomic, private }): in place, or through a temporary file
+  // renamed over the target; as it was, or for its owner alone. A Blob is
   // copied to the file part by part, never through JS (`fs::write_blob`).
   let write_fn = Function::new(
     ctx.clone(),
@@ -184,17 +184,19 @@ pub(crate) fn build_file_named<'js>(
       let path = path.clone();
       move |ctx: Ctx<'_>, data: Value<'_>, options: OptArg<Object<'_>>| -> rquickjs::Result<Promised<_>> {
         let data = payload(&data, "write")?;
-        let atomic = match options.0 {
-          Some(opts) => opts.get::<_, Option<bool>>("atomic")?.unwrap_or(false),
-          None => false,
+        let options = match &options.0 {
+          Some(opts) => fs::WriteOptions {
+            atomic: bool_opt(opts.ctx(), opts, "atomic", "write")?.unwrap_or(false),
+            private: bool_opt(opts.ctx(), opts, "private", "write")?.unwrap_or(false),
+          },
+          None => fs::WriteOptions::default(),
         };
         let path = path.clone();
         let hold = PendingOps::of(&ctx).in_flight("file");
         Ok(Promised(async move {
           let written = match data {
-            Payload::Bytes(bytes) if atomic => fs::write_atomic(&path, &bytes).await.map_err(BlobError::Io),
-            Payload::Bytes(bytes) => fs::write(&path, &bytes).await.map_err(BlobError::Io),
-            Payload::Blob(blob) => fs::write_blob(&path, &blob, atomic).await.map_err(stream_error),
+            Payload::Bytes(bytes) => fs::write(&path, &bytes, options).await.map_err(BlobError::Io),
+            Payload::Blob(blob) => fs::write_blob(&path, &blob, options).await.map_err(stream_error),
           };
           drop(hold);
           BlobResult(written)

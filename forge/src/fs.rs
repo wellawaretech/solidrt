@@ -327,8 +327,30 @@ pub async fn read_range(path: &str, offset: u64, length: u64) -> Result<Vec<u8>,
   }
 }
 
-/// Write bytes to a file, truncating any existing contents.
-pub async fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
+/// How `write` and `write_blob` replace a file's contents. The default is in
+/// place, the file and its permissions kept.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WriteOptions {
+  /// A reader never sees a half-written file: the bytes go to a temporary
+  /// file beside the target, which is then renamed over it (the OS rename is
+  /// atomic on one file system). The target is the file a symlink leads to,
+  /// so the link stays a link, and the temporary takes the target's
+  /// permissions before the rename (without `private`): a read-only file is
+  /// replaced and stays read-only, on every platform (`ore::file_replace`).
+  /// A failed write removes the temporary; a crash mid-write leaves the old
+  /// file whole and a stray temporary beside it. A content document has no
+  /// rename: the provider truncates and writes in place.
+  pub atomic: bool,
+  /// Only the owner reads the file, from before the bytes go in
+  /// (`ore::file_private`). With `atomic` this is the temporary, and the
+  /// target's permissions are not kept. A content document has no
+  /// permissions of its own, so there it is an error.
+  pub private: bool,
+}
+
+/// Write bytes to a file, replacing any existing contents.
+pub async fn write(path: &str, bytes: &[u8], options: WriteOptions) -> Result<(), String> {
+  check_options(path, options)?;
   if is_content_uri(path) {
     let (path, bytes) = (path.to_string(), bytes.to_vec());
     return with_content(move || {
@@ -337,27 +359,41 @@ pub async fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
     .await;
   }
   check_writable(path, "write")?;
-  tokio::fs::write(path, bytes).await.map_err(|e| format!("write {path}: {e}"))
+  let err = |e: std::io::Error| format!("write {path}: {e}");
+  if !options.atomic {
+    return put(Path::new(path), bytes, options.private).await.map_err(err);
+  }
+  let atomic = AtomicWrite::begin(path, options.private).await.map_err(err)?;
+  put(&atomic.temp, bytes, options.private).await.map_err(err)?;
+  atomic.commit().await.map_err(err)
 }
 
-/// Write bytes to a file so that a reader never sees a half-written one: the
-/// bytes go to a temporary file beside the target, which is then renamed
-/// over it (the OS rename is atomic on one file system). The target is the
-/// file a symlink leads to, so the link stays a link, and the temporary
-/// takes the target's permissions before the rename: a read-only file is
-/// replaced and stays read-only, on every platform (`ore::file_replace`).
-/// A failed write removes the temporary; a crash mid-write leaves the old
-/// file whole and a stray temporary beside it.
-pub async fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
-  // A document has no rename: the provider truncates and writes in place.
-  if is_content_uri(path) {
-    return write(path, bytes).await;
+/// Refuse a private write of a content document: who may read it is its
+/// provider's to say.
+fn check_options(path: &str, options: WriteOptions) -> Result<(), String> {
+  if options.private && is_content_uri(path) {
+    return Err(format!("write {path}: a content document cannot be private (its provider decides who reads it)"));
   }
-  check_writable(path, "write")?;
-  let err = |e: std::io::Error| format!("write {path}: {e}");
-  let atomic = AtomicWrite::begin(path).await.map_err(err)?;
-  tokio::fs::write(&atomic.temp, bytes).await.map_err(err)?;
-  atomic.commit().await.map_err(err)
+  Ok(())
+}
+
+/// The file at `path` with `bytes` as its contents, private or not.
+async fn put(path: &Path, bytes: &[u8], private: bool) -> Result<(), std::io::Error> {
+  if !private {
+    return tokio::fs::write(path, bytes).await;
+  }
+  let (path, bytes) = (path.to_path_buf(), bytes.to_vec());
+  tokio::task::spawn_blocking(move || ore::file_private::write(&path, &bytes)).await?
+}
+
+/// The file at `path` opened for writing, empty, private or not.
+async fn create(path: &Path, private: bool) -> Result<tokio::fs::File, std::io::Error> {
+  if !private {
+    return tokio::fs::File::create(path).await;
+  }
+  let path = path.to_path_buf();
+  let file = tokio::task::spawn_blocking(move || ore::file_private::open(&path)).await??;
+  Ok(tokio::fs::File::from_std(file))
 }
 
 // Distinguishes the temporary files of atomic writes in flight at once in
@@ -370,6 +406,8 @@ static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 struct AtomicWrite {
   target: PathBuf,
   temp: PathBuf,
+  /// The temporary is private, and its permissions stay.
+  private: bool,
   committed: bool,
 }
 
@@ -377,7 +415,7 @@ impl AtomicWrite {
   /// The temporary for `path`: beside the file a symlink leads to, which is
   /// what the rename replaces (the link stays). A dangling symlink leads to
   /// the file it names, which the rename creates, as a write in place does.
-  async fn begin(path: &str) -> Result<AtomicWrite, std::io::Error> {
+  async fn begin(path: &str, private: bool) -> Result<AtomicWrite, std::io::Error> {
     let target = match tokio::fs::canonicalize(path).await {
       Ok(target) => target,
       Err(_) => link_target(Path::new(path)).await?,
@@ -389,15 +427,17 @@ impl AtomicWrite {
     }
     let seq = ATOMIC_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
-    Ok(AtomicWrite { target, temp, committed: false })
+    Ok(AtomicWrite { target, temp, private, committed: false })
   }
 
   /// Give the temporary the target's permissions (when the target exists:
-  /// the unix mode, the Windows read-only flag) and rename it over the
-  /// target, a read-only one too (`ore::file_replace`).
+  /// the unix mode, the Windows read-only flag), unless it is private, and
+  /// rename it over the target, a read-only one too (`ore::file_replace`).
   async fn commit(mut self) -> Result<(), std::io::Error> {
-    if let Ok(meta) = tokio::fs::metadata(&self.target).await {
-      tokio::fs::set_permissions(&self.temp, meta.permissions()).await?;
+    if !self.private {
+      if let Ok(meta) = tokio::fs::metadata(&self.target).await {
+        tokio::fs::set_permissions(&self.temp, meta.permissions()).await?;
+      }
     }
     let (temp, target) = (self.temp.clone(), self.target.clone());
     tokio::task::spawn_blocking(move || ore::file_replace::replace(&temp, &target)).await??;
@@ -443,8 +483,8 @@ pub const BLOB_COPY_MEMORY_MAX_BYTES: u64 = crate::stream::BODY_READ_MAX_BYTES;
 
 /// Write the bytes of `blob` to a file, replacing its contents, part by
 /// part (a file part read from disk as it is copied, never through a
-/// script). With `atomic` (a path; a content document has no rename), as
-/// `write_atomic`: through a temporary file renamed over the target, any
+/// script). With `atomic` (a path; a content document has no rename),
+/// through a temporary file renamed over the target, any
 /// size, the target whole whatever fails. Without it, in place, the file
 /// itself kept (its links, its permissions): every file part's snapshot is
 /// checked before the target is cut, and the parts that may read the
@@ -452,22 +492,23 @@ pub const BLOB_COPY_MEMORY_MAX_BYTES: u64 = crate::stream::BODY_READ_MAX_BYTES;
 /// `BLOB_COPY_MEMORY_MAX_BYTES` of them; the other parts stream. A source
 /// that changes during the copy then cuts the target short. A failed read keeps its `BlobError`
 /// (`BlobError::of`); a file error names the path.
-pub async fn write_blob(path: &str, blob: &Blob, atomic: bool) -> Result<(), std::io::Error> {
-  write_blob_within(path, blob, atomic, BLOB_COPY_MEMORY_MAX_BYTES).await
+pub async fn write_blob(path: &str, blob: &Blob, options: WriteOptions) -> Result<(), std::io::Error> {
+  write_blob_within(path, blob, options, BLOB_COPY_MEMORY_MAX_BYTES).await
 }
 
 /// `write_blob` with `memory_max` in place of `BLOB_COPY_MEMORY_MAX_BYTES`.
 pub(crate) async fn write_blob_within(
   path: &str,
   blob: &Blob,
-  atomic: bool,
+  options: WriteOptions,
   memory_max: u64,
 ) -> Result<(), std::io::Error> {
   let err = |e: std::io::Error| std::io::Error::other(format!("write {path}: {e}"));
-  if atomic && !is_content_uri(path) {
+  check_options(path, options).map_err(std::io::Error::other)?;
+  if options.atomic && !is_content_uri(path) {
     check_writable(path, "write").map_err(std::io::Error::other)?;
-    let atomic = AtomicWrite::begin(path).await.map_err(err)?;
-    let file = tokio::fs::File::create(&atomic.temp).await.map_err(err)?;
+    let atomic = AtomicWrite::begin(path, options.private).await.map_err(err)?;
+    let file = create(&atomic.temp, options.private).await.map_err(err)?;
     pour(file, blob.stream(), err).await?;
     return atomic.commit().await.map_err(err);
   }
@@ -476,7 +517,7 @@ pub(crate) async fn write_blob_within(
     true => open_content(path, OpenMode::Write).await?,
     false => {
       check_writable(path, "write").map_err(std::io::Error::other)?;
-      tokio::fs::File::create(path).await.map_err(err)?
+      create(Path::new(path), options.private).await.map_err(err)?
     }
   };
   pour(file, source, err).await

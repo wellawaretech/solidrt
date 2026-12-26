@@ -458,8 +458,9 @@ declare module "flux:net" {
    * (`isCa: true`) and issues each device a certificate with it
    * (`issuer`); clients trust the CA through `caCerts`.
    *
-   * The runtime stores nothing: keep the PEM yourself (with `flux:fs`) and
-   * load it on the next run, or the identity changes. Synchronous: a P-256
+   * The runtime stores nothing: keep the PEM yourself (with `flux:fs`, the
+   * key as `write(key, { private: true })`) and load it on the next run, or
+   * the identity changes. Synchronous: a P-256
    * key takes well under a millisecond. The verb is Web Crypto's
    * (`generateKey`). Throws for options that do not fit (no names, an
    * `issuer` that does not parse).

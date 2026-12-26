@@ -235,7 +235,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Intl and Date agree on the local zone (per zone through TZ on Unix,
       # the present moment in the system zone on Windows), and ore's system
-      # zone fact on this OS (ore's other tests run on Linux only).
+      # zone fact on this OS (ore's other tests run in `check` on Linux
+      # x64 and in test-forge elsewhere).
       - name: Test Intl against Date
         run: cargo test -p flux --features intl --test intl_zone
       - name: Test the time zone fact

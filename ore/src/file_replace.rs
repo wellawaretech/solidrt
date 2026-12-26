@@ -101,9 +101,10 @@ pub(crate) mod windows {
   }
 
   /// The verbatim spelling (`\\?\`) of an absolute path, as wide
-  /// characters: a full path, as the rename takes it without a directory
-  /// handle, and one past the classic length limit too.
-  fn verbatim(path: &Path) -> Vec<u16> {
+  /// characters, without a NUL at the end: a full path, as the rename takes
+  /// it without a directory handle, and one past the classic length limit
+  /// too.
+  pub(crate) fn verbatim(path: &Path) -> Vec<u16> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     let text = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
     let starts = |prefix: &str| wide.starts_with(&text(prefix));
