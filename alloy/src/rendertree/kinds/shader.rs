@@ -19,8 +19,10 @@ use taffy::{Display, Style};
 /// frame's transform and clips. The element holds ids and values only; the
 /// build resolves the shader and its inputs through the registries, and
 /// the caller validates params and inputs against the shader's uniforms
-/// before it sets them (`Context::validate_paint_params`,
-/// `validate_paint_inputs`), since the tree does not.
+/// (`Context::validate_paint_params`, `validate_paint_inputs`), since the
+/// tree does not: before it sets them, and for those set while the element
+/// had no shader (`unchecked_params`, `unchecked_textures`) before it sets
+/// the shader.
 #[derive(Clone, Debug, Default)]
 pub struct Shader {
   /// The paint shader id; None draws nothing.
@@ -31,6 +33,10 @@ pub struct Shader {
   /// The sampler2D inputs: the uniform name, the texture id and its
   /// per-binding sampling override.
   pub textures: Vec<TextureBinding>,
+  // Whether `params` and `textures` were set while there was no shader to
+  // check them against, and none was set since.
+  params_unchecked: bool,
+  textures_unchecked: bool,
   /// Corner radii [top-left, top-right, bottom-right, bottom-left], CSS
   /// border-radius order, like Rectangle's: a rounded clip around the draw.
   pub radius: Option<[f32; 4]>,
@@ -47,6 +53,20 @@ impl Shader {
   /// The texture ids the inputs sample.
   pub fn input_ids(&self) -> impl Iterator<Item = u64> + '_ {
     self.textures.iter().map(|b| b.id)
+  }
+
+  /// The params no shader's uniforms were checked for yet, to validate
+  /// before the next `set_src`; None when there are none.
+  pub fn unchecked_params(&self) -> Option<Vec<(String, ParamValue)>> {
+    self
+      .params_unchecked
+      .then(|| self.params.iter().map(|p| (p.name.clone(), ParamValue::Array(p.value.clone()))).collect())
+  }
+
+  /// The inputs no shader's uniforms were checked for yet, to validate
+  /// before the next `set_src`; None when there are none.
+  pub fn unchecked_textures(&self) -> Option<&[TextureBinding]> {
+    self.textures_unchecked.then_some(self.textures.as_slice())
   }
 }
 
@@ -132,19 +152,26 @@ impl Measurable for Shader {
 
 impl Shader {
   // Which shader draws never changes the element box. None clears it; the
-  // null-vs-number decoding happens in the binding layer.
+  // null-vs-number decoding happens in the binding layer, and so does the
+  // check of the held params and inputs against a shader they have not met.
   pub fn set_src(&mut self, id: Option<u64>) -> Damage {
     self.shader_id = id;
+    if id.is_some() {
+      self.params_unchecked = false;
+      self.textures_unchecked = false;
+    }
     Damage::Paint
   }
   // Converted to the renderer's params here, once: a build records the
   // shared slice by reference.
   pub fn set_params(&mut self, params: Vec<(String, ParamValue)>) -> Damage {
+    self.params_unchecked = self.shader_id.is_none() && !params.is_empty();
     self.params =
       params.into_iter().map(|(name, value)| ShaderParam { name, value: value.components().to_vec() }).collect();
     Damage::Paint
   }
   pub fn set_textures(&mut self, textures: Vec<TextureBinding>) -> Damage {
+    self.textures_unchecked = self.shader_id.is_none() && !textures.is_empty();
     self.textures = textures;
     Damage::Paint
   }

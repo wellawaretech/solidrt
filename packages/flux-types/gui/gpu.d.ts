@@ -1718,6 +1718,17 @@ declare module "flux:gpu" {
    */
   export function setTargetParams(target: TextureId, params: ShaderParams): void
   /**
+   * {@link setTargetParams} for values that belong with another target's
+   * program: those of a source still compiling, written to the target shown
+   * until it lands. `target` gets the values it takes. A name its program
+   * does not declare, and a value of another size, is skipped without a
+   * report; so is every value when `target` is no render target. A value
+   * that is no number and no list of numbers still throws. To write a
+   * target its own params, use {@link setTargetParams}, which reports a
+   * wrong name.
+   */
+  export function carryTargetParams(target: TextureId, params: ShaderParams): void
+  /**
    * Rebind a target's target-level sampler2D inputs by uniform name, on any
    * target kind - {@link setTargetParams}'s sampler analog. Bindings not
    * named keep their current source, so a single input can be retargeted

@@ -5,11 +5,11 @@
 
 use std::sync::mpsc::{channel, Receiver};
 
-use crate::alloy_plugins::properties::apply_jsx;
 use crate::alloy_plugins::properties::transition::{anim_prop, decode_node_entry, decode_stagger, LaneRule};
+use crate::alloy_plugins::properties::{apply_jsx, PaintCheck};
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::{
-  AnimProp, AnimValue, Curve, Damage, Element, ElementKind, TransitionEntry, TransitionSpec, Window,
+  AnimProp, AnimValue, Curve, Damage, Element, ElementKind, TargetParams, TransitionEntry, TransitionSpec, Window,
   DEFAULT_STROKE_WIDTH,
 };
 use alloy::AlloyCommand;
@@ -169,6 +169,7 @@ fn undefined_param_entries_marshal_as_null_and_are_skipped() {
       &value,
       &tx,
       &|_, params| {
+        let (TargetParams::Write(params) | TargetParams::Carry(params)) = params;
         *seen.borrow_mut() = params.iter().map(|(k, _)| k.clone()).collect();
         Ok(())
       },
@@ -503,6 +504,7 @@ fn texture_params_route_to_the_gpu_channel() {
     &map(&[("uTime", num(1.5))]),
     &tx,
     &|id, params| {
+      let TargetParams::Write(params) = params else { panic!("a params write is no carry") };
       *seen.borrow_mut() = Some((id, params.len(), params[0].0.clone()));
       Ok(())
     },
@@ -513,10 +515,105 @@ fn texture_params_route_to_the_gpu_channel() {
   assert_eq!(*seen.borrow(), Some((7, 1, "uTime".to_string())));
 }
 
+// The writes a `<texture>` sends the GPU channel for the given props, in
+// order: the target, whether it is a carry, and the param names. `refused`
+// is the one target that takes nothing.
+fn texture_writes(el: &mut Element, props: &[(&str, PropValue)], refused: u64) -> Vec<(u64, bool, Vec<String>)> {
+  let seen = std::cell::RefCell::new(Vec::new());
+  let (tx, _rx) = channel();
+  for (name, value) in props {
+    let route = |id: u64, params: TargetParams<'_>| {
+      if id == refused {
+        return Err(format!("target {id} not found"));
+      }
+      let (carry, list) = match params {
+        TargetParams::Write(list) => (false, list),
+        TargetParams::Carry(list) => (true, list),
+      };
+      seen.borrow_mut().push((id, carry, list.iter().map(|(name, _)| name.clone()).collect()));
+      Ok(())
+    };
+    let _ = apply_jsx(el, name, value, &tx, &route, &|_, _| Ok(()));
+  }
+  seen.into_inner()
+}
+
+const NO_TARGET: u64 = 99;
+
 #[test]
-fn texture_params_before_src_name_the_fix() {
-  let err = apply("texture", "params", map(&[("uTime", num(1.0))])).unwrap_err();
-  assert!(err.contains("set src before params"), "{err}");
+fn texture_params_before_src_are_written_with_the_src() {
+  let mut el = Element::from_kind("texture").expect("known kind");
+  let params = map(&[("uTime", num(1.0))]);
+  assert_eq!(texture_writes(&mut el, &[("params", params)], NO_TARGET), vec![], "nothing to write to yet");
+  let written = texture_writes(&mut el, &[("src", num(7.0))], NO_TARGET);
+  assert_eq!(written, vec![(7, false, vec!["uTime".to_string()])], "a write, so an unknown name is an error");
+}
+
+#[test]
+fn texture_src_refuses_params_its_target_does_not_take() {
+  let mut el = Element::from_kind("texture").expect("known kind");
+  apply_el(&mut el, "params", map(&[("uTime", num(1.0))])).expect("params are held");
+  let (tx, _rx) = channel();
+  let refuse = |id: u64, _: TargetParams<'_>| Err(format!("target {id} not found"));
+  let err = apply_jsx(&mut el, "src", &num(NO_TARGET as f64), &tx, &refuse, &|_, _| Ok(())).unwrap_err();
+  assert_eq!(err, "params do not fit src 99: target 99 not found");
+  let ElementKind::Texture(tex) = &el.kind else { panic!("a texture element") };
+  assert_eq!(tex.texture_id, None, "a refused src leaves the element as it was");
+  // The params have met no target yet: the next one has to take them all.
+  let written = texture_writes(&mut el, &[("src", num(7.0))], NO_TARGET);
+  assert_eq!(written, vec![(7, false, vec!["uTime".to_string()])]);
+}
+
+#[test]
+fn texture_params_carry_over_to_the_next_target() {
+  let mut el = Element::from_kind("texture").expect("known kind");
+  let written = texture_writes(
+    &mut el,
+    &[
+      ("src", num(7.0)),
+      ("params", map(&[("uTime", num(1.0))])),
+      ("src", num(7.0)),
+      ("src", num(8.0)),
+      ("src", PropValue::Null),
+      ("src", num(9.0)),
+    ],
+    NO_TARGET,
+  );
+  let names = || vec!["uTime".to_string()];
+  assert_eq!(written, vec![(7, false, names()), (8, true, names()), (9, true, names())]);
+}
+
+#[test]
+fn texture_params_read_back() {
+  use crate::alloy_plugins::properties::{read_jsx, ReadValue};
+  let mut el = Element::from_kind("texture").expect("known kind");
+  apply_el(&mut el, "params", map(&[("uTime", num(1.5)), ("uSize", PropValue::List(vec![num(2.0), num(3.0)]))]))
+    .expect("params applies");
+  let read = read_jsx(&el);
+  let Some((_, ReadValue::Map(params))) = read.iter().find(|(name, _)| *name == "params") else {
+    panic!("params read back")
+  };
+  let value = |name: &str| params.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+  assert!(matches!(value("uTime"), Some(ReadValue::Num(v)) if *v == 1.5));
+  assert!(matches!(value("uSize"), Some(ReadValue::Nums(v)) if *v == [2.0, 3.0]));
+}
+
+#[test]
+fn texture_params_cleared_write_nothing() {
+  let mut el = Element::from_kind("texture").expect("known kind");
+  assert_eq!(apply_el(&mut el, "params", PropValue::Null), Ok(Damage::None), "clearing needs no src");
+  let written = texture_writes(
+    &mut el,
+    &[
+      ("params", map(&[("uTime", num(1.0))])),
+      ("params", PropValue::Null),
+      ("src", num(7.0)),
+      ("params", map(&[])),
+      ("src", num(8.0)),
+    ],
+    NO_TARGET,
+  );
+  assert_eq!(written, vec![]);
 }
 
 #[test]
@@ -561,19 +658,58 @@ fn shader_rejects_a_non_numeric_src() {
 }
 
 #[test]
-fn shader_params_and_textures_before_src_name_the_fix() {
-  let err = apply("shader", "params", map(&[("uTime", num(1.0))])).unwrap_err();
-  assert!(err.contains("set src before params"), "{err}");
-  let err = apply("shader", "textures", map(&[("uNoise", num(4.0))])).unwrap_err();
-  assert!(err.contains("set src before textures"), "{err}");
-  // Clearing needs no src.
-  assert_eq!(apply("shader", "params", PropValue::Null), Ok(Damage::Paint));
-  assert_eq!(apply("shader", "textures", PropValue::Null), Ok(Damage::Paint));
+fn shader_params_and_textures_before_src_are_checked_with_the_src() {
+  use std::cell::RefCell;
+  let mut el = Element::from_kind("shader").expect("known kind");
+  let (tx, _rx) = channel();
+  let seen: RefCell<Vec<String>> = RefCell::new(Vec::new());
+  let mut write = |name: &str, value: PropValue, refuse: &str| {
+    let check = |id: u64, check: PaintCheck<'_>| {
+      let what = match check {
+        PaintCheck::Params(params) => format!("{id} params {} {:?}", params[0].0, params[0].1.components()),
+        PaintCheck::Inputs(textures) => format!("{id} inputs {} {}", textures[0].name, textures[0].id),
+      };
+      if !refuse.is_empty() && what.contains(refuse) {
+        return Err(format!("unknown uniform in {what}"));
+      }
+      seen.borrow_mut().push(what);
+      Ok(())
+    };
+    let result = apply_jsx(&mut el, name, &value, &tx, &|_, _| Ok(()), &check);
+    let ElementKind::Shader(sh) = &el.kind else { panic!("a shader element") };
+    (result, sh.shader_id, std::mem::take(&mut *seen.borrow_mut()))
+  };
+  let held = (Ok(Damage::Paint), None, vec![]);
+  assert_eq!(write("params", map(&[("uTime", num(1.5))]), ""), held);
+  assert_eq!(write("textures", map(&[("uNoise", num(4.0))]), ""), held);
+  assert_eq!(write("src", PropValue::Null, ""), held);
+  // A refused src names the uniform and leaves the element as it was.
+  for (refuse, prop) in [("uTime", "params"), ("uNoise", "textures")] {
+    let (result, src, _) = write("src", num(5.0), refuse);
+    let err = result.unwrap_err();
+    assert!(err.starts_with(&format!("{prop} do not fit src 5: ")) && err.contains(refuse), "{err}");
+    assert_eq!(src, None);
+  }
+  let checks = vec!["5 params uTime [1.5]".to_string(), "5 inputs uNoise 4".to_string()];
+  assert_eq!(write("src", num(5.0), ""), (Ok(Damage::Paint), Some(5), checks));
+  // Checked once: a later shader skips a held name it lacks, unreported.
+  assert_eq!(write("src", num(6.0), ""), (Ok(Damage::Paint), Some(6), vec![]));
+}
+
+#[test]
+fn shader_params_and_textures_cleared_need_no_check() {
+  let mut el = Element::from_kind("shader").expect("known kind");
+  let (tx, _rx) = channel();
+  for name in ["params", "textures"] {
+    assert_eq!(apply_el(&mut el, name, map(&[("uAny", num(4.0))])), Ok(Damage::Paint));
+    assert_eq!(apply_el(&mut el, name, PropValue::Null), Ok(Damage::Paint));
+  }
+  let refuse_all = |_: u64, _: PaintCheck<'_>| Err("checked".to_string());
+  assert_eq!(apply_jsx(&mut el, "src", &num(5.0), &tx, &|_, _| Ok(()), &refuse_all), Ok(Damage::Paint));
 }
 
 #[test]
 fn shader_params_and_textures_are_checked_against_src() {
-  use crate::alloy_plugins::properties::PaintCheck;
   use std::cell::RefCell;
   let mut el = Element::from_kind("shader").expect("known kind");
   apply_el(&mut el, "src", num(5.0)).expect("src applies");

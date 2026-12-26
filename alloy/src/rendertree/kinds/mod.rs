@@ -26,6 +26,6 @@ pub use path::Path;
 pub use rect::Rectangle;
 pub use shader::Shader;
 pub use shadow::ShadowState;
-pub use texture::{fit_rects, Shown, Texture, TextureFit};
+pub use texture::{fit_rects, Shown, TargetParams, Texture, TextureFit};
 pub use view::{OriginCoord, View};
 pub use window::Window;

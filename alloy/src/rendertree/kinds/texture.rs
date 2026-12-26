@@ -1,5 +1,5 @@
 use super::{DetachedBox, PaintState};
-use crate::gpu::PxRect;
+use crate::gpu::{ParamValue, PxRect};
 use crate::renderer::prelude::*;
 use crate::renderer::{
   ColorSource, DisplayListBuilder, Matrix, Point, Rect, RoundingRadii, Size, TextureSampling, TileMode,
@@ -135,9 +135,29 @@ impl Shown {
   }
 }
 
+/// A texture element's uniform values on their way to the target it shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TargetParams<'a> {
+  /// Values no target took yet: one the target does not take is an error
+  /// (`Context::set_target_params`).
+  Write(&'a [(String, ParamValue)]),
+  /// Values another target took, after a change of src: this one gets those
+  /// it takes (`Context::carry_target_params`).
+  Carry(&'a [(String, ParamValue)]),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Texture {
   pub texture_id: Option<u64>,
+  // The uniform values the element gives the target it shows. They are the
+  // target's state: the caller writes them there (Context::set_target_params)
+  // and the build never reads them. Held for a target the element is given
+  // later, which has none of them.
+  pub params: Vec<(String, ParamValue)>,
+  // Whether `params` was set while there was no target to write to, and none
+  // was set since: no target took them yet, so the first one to get them
+  // has to declare them all.
+  pub params_unwritten: bool,
   pub fit: TextureFit,
   pub src_x: Option<f32>,
   pub src_y: Option<f32>,
@@ -294,7 +314,27 @@ impl Texture {
   // the texture; the null-vs-number decoding happens in the binding layer.
   pub fn set_src(&mut self, id: Option<u64>) -> Damage {
     self.texture_id = id;
+    if id.is_some() {
+      self.params_unwritten = false;
+    }
     Damage::Layout
+  }
+  /// What the held params owe `id` when it becomes the src, for the caller
+  /// to send before `set_src`; None for the target already shown and with
+  /// nothing held.
+  pub fn params_for_src(&self, id: u64) -> Option<TargetParams<'_>> {
+    if self.texture_id == Some(id) || self.params.is_empty() {
+      return None;
+    }
+    let params = self.params.as_slice();
+    Some(if self.params_unwritten { TargetParams::Write(params) } else { TargetParams::Carry(params) })
+  }
+  // Holds the params for a later target; the write to the current one is
+  // the caller's. Target state, not element state, so no damage.
+  pub fn set_params(&mut self, params: Vec<(String, ParamValue)>) -> Damage {
+    self.params_unwritten = self.texture_id.is_none() && !params.is_empty();
+    self.params = params;
+    Damage::None
   }
   pub fn set_src_x(&mut self, v: Option<f32>) -> Damage {
     self.src_x = v;

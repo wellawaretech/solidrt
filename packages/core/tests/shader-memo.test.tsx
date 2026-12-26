@@ -10,7 +10,8 @@
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import { createRoot, createSignal, flush } from "@solidrt/core"
-import { createShaderTextureMemo, glsl, readTexture } from "../src/gpu.ts"
+import { createShaderTexture, createShaderTextureMemo, createTexture, glsl, limits, readTexture } from "../src/gpu.ts"
+import { carryTargetParams } from "flux:gpu"
 import type { ShaderSpec, TextureId } from "../src/gpu.ts"
 
 // Target side in pixels: small, a pixel is all a check reads.
@@ -177,6 +178,90 @@ test("a param only the new source declares is applied at the swap", async app =>
   await app.settle()
   expect(errors).toEqual([])
   expect(firstPixel(id())).toEqual(RED_PX)
+})
+
+test("a params value of no valid shape during a rebuild is reported once, and the rebuild lands without it", async app => {
+  let [current, setCurrent] = createSignal(spec(GREEN))
+  let errors: unknown[] = []
+  let id!: () => TextureId
+  await app.mount(() => {
+    id = createShaderTextureMemo(current, { onError: error => errors.push(error) })
+    return <texture src={id()} width={SIDE} height={SIDE} />
+  })
+  setCurrent(spec(RED_BY_PARAM, { params: { uRed: 1 } }))
+  flush()
+  setCurrent(spec(RED_BY_PARAM, { params: { uRed: "high" as unknown as number } }))
+  flush()
+  expect(errors.length).toBe(1)
+  expect((errors[0] as Error).message).toContain("uRed")
+  await app.settle()
+  expect(errors.length).toBe(1)
+  expect(firstPixel(id())).toEqual(RED_PX)
+})
+
+test("a spec with a new size and a param the shader refuses changes neither", async app => {
+  let [current, setCurrent] = createSignal(spec(RED_BY_PARAM, { params: { uRed: 1 } }))
+  let errors: unknown[] = []
+  let id!: () => TextureId
+  await app.mount(() => {
+    id = createShaderTextureMemo(current, { onError: error => errors.push(error) })
+    return <texture src={id()} width={SIDE} height={SIDE} />
+  })
+  let bigger = { width: SIDE * 2, height: SIDE * 2 }
+  setCurrent(spec(RED_BY_PARAM, { ...bigger, params: { uTypo: 1 } }))
+  flush()
+  await app.settle()
+  expect(errors.length).toBe(1)
+  expect(readTexture(id()).width).toBe(SIDE)
+  // The same during a rebuild, where the value has no valid shape.
+  setCurrent(spec(GREEN))
+  flush()
+  setCurrent(spec(GREEN, { ...bigger, params: { uRed: "high" as unknown as number } }))
+  flush()
+  expect(errors.length).toBe(2)
+  expect(readTexture(id()).width).toBe(SIDE)
+  await app.settle()
+  expect(errors.length).toBe(2)
+  expect(readTexture(id()).width).toBe(SIDE)
+  expect(firstPixel(id())).toEqual(GREEN_PX)
+})
+
+test("a size the device refuses leaves the params it came with, and the next spec sets them back", async app => {
+  let [current, setCurrent] = createSignal(spec(RED_BY_PARAM, { params: { uRed: 1 } }))
+  let errors: unknown[] = []
+  let id!: () => TextureId
+  await app.mount(() => {
+    id = createShaderTextureMemo(current, { onError: error => errors.push(error) })
+    return <texture src={id()} width={SIDE} height={SIDE} />
+  })
+  setCurrent(spec(RED_BY_PARAM, { width: limits.maxTextureSize + 1, params: { uRed: 0 } }))
+  flush()
+  expect(errors.length).toBe(1)
+  setCurrent(spec(RED_BY_PARAM, { params: { uRed: 1 } }))
+  flush()
+  await app.settle()
+  expect(errors.length).toBe(1)
+  expect(readTexture(id()).width).toBe(SIDE)
+  expect(firstPixel(id())).toEqual(RED_PX)
+})
+
+test("carryTargetParams writes what the target takes and skips the rest", async app => {
+  let id!: TextureId
+  let plain!: TextureId
+  await app.mount(() => {
+    id = createShaderTexture(RED_BY_PARAM, SIDE, SIDE)
+    plain = createTexture(new Uint8Array(SIDE * SIDE * RED_PX.length), SIDE, SIDE)
+    return <texture src={id} width={SIDE} height={SIDE} />
+  })
+  carryTargetParams(id, { uOther: 1, uRed: 1 })
+  await app.settle()
+  expect(firstPixel(id)).toEqual(RED_PX)
+  // A value of another size leaves the last one; no render target takes any.
+  carryTargetParams(id, { uRed: [0, 0] })
+  carryTargetParams(plain, { uRed: 1 })
+  await app.settle()
+  expect(firstPixel(id)).toEqual(RED_PX)
+  expect(() => carryTargetParams(id, { uRed: "high" as unknown as number })).toThrow("carryTargetParams")
 })
 
 test('compile: "sync" swaps in the same effect', async app => {

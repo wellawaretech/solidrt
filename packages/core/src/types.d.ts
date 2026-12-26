@@ -1372,12 +1372,18 @@ export interface TextureProps extends PaintProps, InputProps {
   // Shader uniform values, when src names a render target: the same channel
   // setTargetParams drives, written through it directly - prop and
   // imperative writes validate and error identically (an unknown name
-  // throws, and set src before params: a write with no src to route to
-  // throws). However often a signal writes, the target renders once per
-  // frame at the raster flush. A number drives a scalar (`float`/`int`); a
-  // flat number array (or a Float32Array / Float64Array) drives the declared
-  // GLSL type: 2/3/4 for `vec2`/`vec3`/`vec4`, 16 (column-major) for `mat4`.
-  // An undefined or null entry is skipped.
+  // throws). With no src yet the element holds the values and writes them
+  // with the first src, which throws for a name its target does not have. A
+  // later src gets them too and skips what it does not take (a name it does
+  // not have, a value of another size); when both change in one update,
+  // write src before params in the JSX, since the write checks against the
+  // target of that moment. undefined, null and an empty object let go of
+  // the values; the target keeps its last ones. However often a signal
+  // writes, the target renders once per frame at the raster flush. A number
+  // drives a scalar (`float`/`int`); a flat number array (or a Float32Array
+  // / Float64Array) drives the declared GLSL type: 2/3/4 for
+  // `vec2`/`vec3`/`vec4`, 16 (column-major) for `mat4`. An undefined or
+  // null entry is skipped.
   params?: Record<string, number | number[] | Float32Array | Float64Array>
 }
 
@@ -1403,19 +1409,21 @@ export interface TextureProps extends PaintProps, InputProps {
 export interface ShaderProps extends InputProps {
   /**
    * The paint shader id from `createPaintShader`; null draws nothing.
-   * `params` and `textures` are checked against the program current at
-   * their own write: after a change of `src`, a held name the new program
-   * lacks is skipped, not reported. Write them again after `src` changes.
+   * `params` and `textures` given before the first `src` are held and
+   * checked against its program when it arrives. They stay on the element
+   * after a change of `src`, where a held name the new program lacks, or a
+   * value of another size, is skipped, not reported.
    */
   src?: PaintShaderId | null
   /**
-   * Uniform values by name, checked against `src`'s program at the write:
-   * an unknown name or a wrong component count throws, so set `src` before
-   * `params`. A number drives a scalar (`float`/`int`); a flat number array
-   * (or a Float32Array / Float64Array) drives the declared GLSL type:
-   * 2/3/4 for `vec2`/`vec3`/`vec4`, 16 (column-major) for `mat4`. A write
-   * is a repaint of this element only. An undefined or null entry is
-   * skipped.
+   * Uniform values by name, checked against `src`'s program at the write
+   * (with no `src` yet, when it arrives): an unknown name or a wrong
+   * component count throws. When both change in one update, write `src`
+   * before `params` in the JSX, so the check meets the new program. A
+   * number drives a scalar (`float`/`int`); a flat number array (or a
+   * Float32Array / Float64Array) drives the declared GLSL type: 2/3/4 for
+   * `vec2`/`vec3`/`vec4`, 16 (column-major) for `mat4`. A write is a
+   * repaint of this element only. An undefined or null entry is skipped.
    */
   params?: Record<string, number | number[] | Float32Array | Float64Array>
   /**

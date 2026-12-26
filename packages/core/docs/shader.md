@@ -73,14 +73,14 @@ A value in `params` agrees with the type of the uniform:
 | `vec2`, `vec3`, `vec4` | An array of 2, 3 or 4 numbers. |
 | `mat4` | An array of 16 numbers, in column-major order. |
 
-The `src` must have a value before the `params`. The runtime applies constant
-props first. Thus, constant `params` with an `src` that reads a signal throw an
-error. In that case, read a signal in both, or make the element after the `src`
-is known.
+The runtime checks the names when the element has a `src`. Without a `src`, the
+element holds `params` and `textures`, and checks them when the `src` arrives.
 
-After a change of `src`, write `params` and `textures` again. Write only names
-that the new program has. An old value that you do not write again still
-applies, if the new program has its name.
+After a change of `src`, the element keeps its `params` and `textures`. The new
+program ignores a name that it does not have, and a value that does not agree
+with its type. When `params` or `textures` changes together with `src`, put
+`src` first in the JSX. The runtime writes the props in that order, and it
+checks each name against the current program.
 
 ## Position and size
 

@@ -857,26 +857,6 @@ function sameProgram(a: ShaderSpec, b: ShaderSpec): boolean {
   )
 }
 
-// Params on a memo's current id while a rebuild compiles: the old program
-// skips a name it does not declare (one only the new source has) without a
-// report. The swap replays every param onto the new id, where a refusal is
-// reported.
-function setParamsLeniently(id: gpu.TextureId, params: gpu.ShaderParams): void {
-  try {
-    gpu.setTargetParams(id, params)
-    return
-  } catch {
-    // Some name is not the old program's: write them one by one.
-  }
-  for (let [name, value] of Object.entries(params)) {
-    try {
-      gpu.setTargetParams(id, { [name]: value })
-    } catch {
-      // The old program does not take it; the new one gets it at the swap.
-    }
-  }
-}
-
 /**
  * A fragment shader whose spec is reactive: returns an accessor for the
  * current texture id (use it as `<texture src={id()} />`) and keeps the GPU
@@ -947,17 +927,22 @@ export function createShaderTextureMemo(
     if (!opts?.onError) throw error
     opts.onError(error)
   }
-  // Size and params onto the current id. `lenient` while a rebuild
-  // compiles: the old program then skips a param it does not declare.
-  let applyInPlace = (next: ShaderSpec, lenient: boolean) => {
+  // Params and size onto the current id, each recorded once it is there, so
+  // the next spec is compared with what the target has even after a throw.
+  // Params first: they are what an app gets wrong, and a refusal then leaves
+  // the target as it was. While a rebuild compiles, the params are the new
+  // program's: the old one gets those it takes (`setParams` is then
+  // carryTargetParams), and the swap, which writes them all to the new id,
+  // reports a refusal.
+  let applyInPlace = (next: ShaderSpec, setParams: typeof gpu.setTargetParams) => {
+    if (!sameRecord(next.params, current.params)) {
+      if (next.params) setParams(currentId, next.params)
+      current = { ...current, params: next.params }
+    }
     if (next.width !== current.width || next.height !== current.height) {
       gpu.setTargetSize(currentId, next.width, next.height)
+      current = { ...current, width: next.width, height: next.height }
     }
-    if (!sameRecord(next.params, current.params) && next.params) {
-      if (lenient) setParamsLeniently(currentId, next.params)
-      else gpu.setTargetParams(currentId, next.params)
-    }
-    current = { ...current, width: next.width, height: next.height, params: next.params }
   }
   let land = (issued: { spec: ShaderSpec }, made: gpu.TextureId) => {
     if (disposed || rebuild !== issued) {
@@ -994,7 +979,7 @@ export function createShaderTextureMemo(
         // Program and inputs unchanged: mutate in place, the id stays
         // stable; a rebuild still compiling is no longer wanted.
         rebuild = undefined
-        applyInPlace(next, false)
+        applyInPlace(next, gpu.setTargetParams)
         current = next
         return
       }
@@ -1011,11 +996,12 @@ export function createShaderTextureMemo(
         gpu.destroyTexture(old)
         return
       }
-      wanted = next
       if (rebuild !== undefined && sameProgram(next, rebuild.spec)) {
         // This program is compiling already: the change applies to the
-        // current id now and to the new one at the swap.
-        applyInPlace(next, true)
+        // current id now and to the new one at the swap. A throw drops the
+        // change, and the swap keeps the spec before it.
+        applyInPlace(next, gpu.carryTargetParams)
+        wanted = next
         return
       }
       // A new program. A throw at the call (a header mismatch, a size over
@@ -1025,7 +1011,8 @@ export function createShaderTextureMemo(
       let compiling = gpu.createShaderTextureAsync(next.fragmentSrc, next.width, next.height, next.params, options(next))
       let issued = { spec: next }
       rebuild = issued
-      applyInPlace(next, true)
+      wanted = next
+      applyInPlace(next, gpu.carryTargetParams)
       compiling.then(
         made => land(issued, made),
         error => fail(issued, error),

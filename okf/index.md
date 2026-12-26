@@ -963,11 +963,6 @@ Shaped, not started.
   Windows runner would lose Authenticode the same way; embed the pack inside
   the executable image (Mach-O segment, PE resource) and re-sign after
   packing.
-- **[Constant params throw when src is reactive](backlog/params-before-reactive-src.md)** [2026-12-26]
-  A texture or shader element applies constant props before reactive ones, so
-  params={{ ... }} beside src={id()} is checked against no shader and throws
-  "set src before params", whatever the order in the JSX; the element should
-  hold the params until src is set.
 - **[Apply SVG clipPath in parseSvg](backlog/parse-svg-clip-path.md)** [2026-11-01]
   parseSvg drops clipPath (usvg resolves it, forge never reads it) and the
   render tree has no path clip at all (the renderer has no path clip, overflow
@@ -3289,6 +3284,12 @@ Finished, kept for the reasoning.
   port per call from the global server registry by matching projectDir, so the
   scaffold's mcp.json never carries a port. Supersedes the 2026-08-08 scoping
   to one server per project folder and its project-local marker file.
+- **[Constant params throw when src is reactive](done/params-before-reactive-src.md)** [2026-12-26]
+  Done 2026-12-26 - a <texture> and a <shader> hold the params and textures
+  given before their first src and check them when it arrives (an unknown name
+  throws there), and a texture's params go along to the next target after a
+  change of src; before, constant params beside src={id()} threw "set src
+  before params" whatever the order in the JSX.
 - **[parseSvg replaces the svg primitive](done/parse-svg.md)** [2026-07-31T00:00:00Z]
   Remove the <svg>/<d-svg> element in favor of a parseSvg function (forge
   core, flux:svg module) returning plain draw data that JS maps to d-path

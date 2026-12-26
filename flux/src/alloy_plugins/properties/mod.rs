@@ -50,7 +50,7 @@ use crate::alloy_plugins::value::PropValue;
 use alloy::renderer::Color;
 use alloy::rendertree::text::layout::{Clear, Side};
 use alloy::rendertree::{
-  BoundaryMode, Damage, Element, ElementKind, FilterState, PointerEvents, ShadowState, TransitionConfig,
+  BoundaryMode, Damage, Element, ElementKind, FilterState, PointerEvents, ShadowState, TargetParams, TransitionConfig,
 };
 
 // Returns Ok(damage) on success; Err(message) for an unknown property or a
@@ -62,8 +62,9 @@ use alloy::rendertree::{
 // core's renderer (setTreeProperty) to warn-and-continue on name-level
 // rejections; every other Err - a bad VALUE for a known property - is
 // rethrown there, per the throw-in-dev validation policy.
-// `gpu_params` routes a texture `params` write straight to the GPU channel
-// (Context::set_target_params in production; a stub in tests): params are
+// `gpu_params` routes a texture's params straight to the GPU channel
+// (Context::set_target_params / carry_target_params in production; a stub
+// in tests), at a `params` write and at a change of `src`: params are
 // target state, not element state, so the write produces no tree damage and
 // the raster dirty flush paces any number of writes into one render per
 // frame. Content damage covers snapshot consumers.
@@ -97,7 +98,7 @@ pub fn apply_jsx(
   name: &str,
   value: &PropValue,
   cmd_tx: &Sender<AlloyCommand>,
-  gpu_params: &dyn Fn(u64, &[(String, alloy::ParamValue)]) -> Result<(), String>,
+  gpu_params: &dyn Fn(u64, TargetParams<'_>) -> Result<(), String>,
   paint_shader: &dyn Fn(u64, PaintCheck<'_>) -> Result<(), String>,
 ) -> Result<Damage, String> {
   // Element-level, kind-independent: the native-transition declaration

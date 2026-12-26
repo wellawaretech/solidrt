@@ -1097,6 +1097,7 @@ impl ModuleDef for GpuModule {
     decl.declare("removeDraw")?;
     decl.declare("setDrawParams")?;
     decl.declare("setTargetParams")?;
+    decl.declare("carryTargetParams")?;
     decl.declare("setTargetTextures")?;
     decl.declare("setTargetSize")?;
     decl.declare("setTargetSamples")?;
@@ -1159,6 +1160,7 @@ impl ModuleDef for GpuModule {
     exports.export("removeDraw", Function::new(ctx.clone(), remove_draw)?)?;
     exports.export("setDrawParams", Function::new(ctx.clone(), set_draw_params)?)?;
     exports.export("setTargetParams", Function::new(ctx.clone(), set_target_params)?)?;
+    exports.export("carryTargetParams", Function::new(ctx.clone(), carry_target_params)?)?;
     exports.export("setTargetTextures", Function::new(ctx.clone(), set_target_textures)?)?;
     exports.export("setTargetSize", Function::new(ctx.clone(), set_target_size)?)?;
     exports.export("setTargetSamples", Function::new(ctx.clone(), set_target_samples)?)?;
@@ -2320,6 +2322,16 @@ fn set_target_params(ctx: Ctx<'_>, target: u64, params: Object<'_>) -> rquickjs:
   let params = collect_params(&ctx, &params, "setTargetParams")?;
   let st = state(&ctx);
   st.gui.alloy.set_target_params(target, &params).map_err(|e| throw_str(&ctx, &format!("setTargetParams: {e}")))?;
+  st.gui.platform.request_frame();
+  Ok(())
+}
+
+// Params meant for another target: this one gets those it takes
+// (Context::carry_target_params). A value of no params shape still throws.
+fn carry_target_params(ctx: Ctx<'_>, target: u64, params: Object<'_>) -> rquickjs::Result<()> {
+  let params = collect_params(&ctx, &params, "carryTargetParams")?;
+  let st = state(&ctx);
+  st.gui.alloy.carry_target_params(target, &params);
   st.gui.platform.request_frame();
   Ok(())
 }

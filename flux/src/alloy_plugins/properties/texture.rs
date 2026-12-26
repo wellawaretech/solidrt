@@ -1,13 +1,13 @@
 use super::{decode_params, describe, opt, opt_f32, opt_finite_f32, opt_radius, str_of};
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::Damage;
-use alloy::rendertree::{Texture, TextureFit};
+use alloy::rendertree::{TargetParams, Texture, TextureFit};
 
 pub fn apply(
   tex: &mut Texture,
   name: &str,
   value: &PropValue,
-  gpu_params: &dyn Fn(u64, &[(String, alloy::ParamValue)]) -> Result<(), String>,
+  gpu_params: &dyn Fn(u64, TargetParams<'_>) -> Result<(), String>,
 ) -> Result<Option<Damage>, String> {
   Ok(Some(match name {
     "src" => {
@@ -17,6 +17,11 @@ pub fn apply(
       } else {
         Some(value.as_f64().ok_or_else(|| format!("src must be a texture id (number), got {}", describe(value)))? as u64)
       };
+      // The held params first: a src that refuses them leaves the element
+      // as it was.
+      if let Some((id, params)) = id.and_then(|id| Some((id, tex.params_for_src(id)?))) {
+        gpu_params(id, params).map_err(|e| format!("params do not fit src {id}: {e}"))?;
+      }
       tex.set_src(id)
     }
     "fit" => tex.set_fit(opt(value, |v| {
@@ -45,14 +50,16 @@ pub fn apply(
     // and non-target ids all error there). Target state is not element
     // state, so no tree damage - the raster flush renders once per frame
     // however often a signal writes, and content damage covers any
-    // enclosing snapshot boundary.
+    // enclosing snapshot boundary. The element holds them too, for a
+    // target it is given later: JSX sets constant props before reactive
+    // ones, so `params` often comes before the first `src`. Null or an
+    // empty object lets go of them; the target keeps its last values.
     "params" => {
       let params = decode_params(value)?;
-      let Some(id) = tex.texture_id else {
-        return Err("params needs a target to write to: set src before params".to_string());
-      };
-      gpu_params(id, &params)?;
-      Damage::None
+      if let Some(id) = tex.texture_id.filter(|_| !params.is_empty()) {
+        gpu_params(id, TargetParams::Write(&params))?;
+      }
+      tex.set_params(params)
     }
     _ => return Ok(None),
   }))

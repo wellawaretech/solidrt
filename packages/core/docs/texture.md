@@ -76,10 +76,17 @@ The two forms also take these props:
 - [Input](/core/input/): pointer, wheel and key handlers, `cursor`, `label`.
 - [Transitions](/core/transitions/): `transition` animates a change of a prop.
 
-The `src` must have a value before the `params`. The runtime applies constant
-props first. Thus, constant `params` with an `src` that reads a signal throw an
-error. In that case, read a signal in both, or make the element after the `src`
-is known.
+Without a `src`, the element holds the `params`, and writes them when the `src`
+arrives. A target that does not have one of the names throws an error.
+
+After a change of `src`, the new target gets the same `params`. It ignores a
+name that it does not have, and a value that does not agree with its type. When
+`params` changes together with `src`, put `src` first in the JSX. The runtime
+writes the props in that order, and it checks each name against the current
+target.
+
+The values belong to the target. When you set `params` to `undefined`, the
+target keeps its last values, but the next target gets none.
 
 ## Fit
 

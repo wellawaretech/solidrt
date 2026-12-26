@@ -23,7 +23,7 @@ pub enum ReadValue {
   Bool(bool),
   Str(String),
   Nums(Vec<f64>),
-  /// A nested object under JSX names (a `<shader>`'s params).
+  /// A nested object under JSX names (the params of a `<shader>` or a `<texture>`).
   Map(Vec<(String, ReadValue)>),
 }
 
@@ -44,6 +44,22 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
     num(o, "h", g.h);
     num(o, "anchorX", g.anchor_x);
     num(o, "anchorY", g.anchor_y);
+  };
+  // Uniform values; a one-component value reads back as the number it was
+  // written as.
+  let params = |o: &mut Vec<(&'static str, ReadValue)>, values: &mut dyn Iterator<Item = (&String, &[f32])>| {
+    let map: Vec<(String, ReadValue)> = values
+      .map(|(name, value)| {
+        let value = match value {
+          [n] => ReadValue::Num(*n as f64),
+          list => ReadValue::Nums(list.iter().map(|v| *v as f64).collect()),
+        };
+        (name.clone(), value)
+      })
+      .collect();
+    if !map.is_empty() {
+      o.push(("params", ReadValue::Map(map)));
+    }
   };
   match &element.kind {
     ElementKind::Window(win) => {
@@ -169,21 +185,7 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       if let Some(id) = sh.shader_id {
         out.push(("src", ReadValue::Int(id as i64)));
       }
-      // A one-component value reads back as the number it was written as.
-      if !sh.params.is_empty() {
-        let params = sh
-          .params
-          .iter()
-          .map(|p| {
-            let value = match p.value.as_slice() {
-              [n] => ReadValue::Num(*n as f64),
-              list => ReadValue::Nums(list.iter().map(|v| *v as f64).collect()),
-            };
-            (p.name.clone(), value)
-          })
-          .collect();
-        out.push(("params", ReadValue::Map(params)));
-      }
+      params(&mut out, &mut sh.params.iter().map(|p| (&p.name, p.value.as_slice())));
       geometry(&mut out, &sh.geometry);
       if let Some(r) = sh.radius {
         out.push(("radius", ReadValue::Nums(r.iter().map(|v| *v as f64).collect())));
@@ -193,6 +195,7 @@ pub fn read_jsx(element: &Element) -> Vec<(&'static str, ReadValue)> {
       if let Some(id) = tex.texture_id {
         out.push(("src", ReadValue::Int(id as i64)));
       }
+      params(&mut out, &mut tex.params.iter().map(|(name, value)| (name, value.components())));
       if tex.fit != TextureFit::Fill {
         out.push((
           "fit",

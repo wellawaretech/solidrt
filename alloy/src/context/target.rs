@@ -1041,6 +1041,23 @@ impl Context {
     Ok(())
   }
 
+  /// `set_target_params` for params that belong with another target's
+  /// program: ones it took, when what shows them moves on to `target`, or
+  /// ones for a program still compiling, while `target` stands in for it.
+  /// The values this one accepts are written, and a name it does not
+  /// declare or a value of another size is skipped without a report: the
+  /// write to the other target is the one to check. A `target` that is no
+  /// render target takes none.
+  pub fn carry_target_params(&self, target: u64, params: &[(String, ParamValue)]) {
+    if self.set_target_params(target, params).is_ok() {
+      return;
+    }
+    // A refused list wrote nothing: write what the target takes of it.
+    for param in params {
+      let _ = self.set_target_params(target, std::slice::from_ref(param));
+    }
+  }
+
   /// Rebind a target's target-level sampler2D inputs by uniform name,
   /// routing by target kind like `set_target_params`; bindings not named
   /// keep their current source, and the caller must request a frame. On a

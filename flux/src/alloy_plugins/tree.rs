@@ -528,7 +528,13 @@ fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) 
         &property,
         &value,
         &s.alloy_cmd_tx,
-        &|id, params| s.gui.alloy.set_target_params(id, params),
+        &|id, params| match params {
+          alloy::rendertree::TargetParams::Write(params) => s.gui.alloy.set_target_params(id, params),
+          alloy::rendertree::TargetParams::Carry(params) => {
+            s.gui.alloy.carry_target_params(id, params);
+            Ok(())
+          }
+        },
         &|id, check| match check {
           super::properties::PaintCheck::Params(params) => s.gui.alloy.validate_paint_params(id, params),
           super::properties::PaintCheck::Inputs(textures) => s.gui.alloy.validate_paint_inputs(id, textures),
