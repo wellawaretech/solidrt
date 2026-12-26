@@ -132,9 +132,10 @@ declare module "flux:ssh" {
     readonly banner: string | null
     /**
      * Resolves when the session ends, and never rejects. `error` is `null`
-     * after {@link close}. The runtime does not connect again: the app
-     * decides here. A program that reads this property runs on until the
-     * session ends, also when it has nothing else to do.
+     * after {@link close}, and when the app dropped the session. The runtime
+     * does not connect again: the app decides here. A program that reads this
+     * property runs on until the session ends, also when it has nothing else
+     * to do.
      */
     readonly closed: Promise<{ error: SshError | null }>
     /**
