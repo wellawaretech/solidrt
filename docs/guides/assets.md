@@ -183,13 +183,13 @@ names the limit. Change a file of the conversion, start a reload, or run
 `sol assets` to convert them again. Make a limit larger only when your
 conversions change many files in many steps.
 
-One more limit applies to each conversion. `maxFilesPerConversion` is the
-maximum number of files in each list of the result of one conversion: the
-files that the tool read, the files that it consumed, and its cache files.
-The default is 4096. The rules are the same as for the loop limits. If a
-result lists more files, the conversion fails and the message names the
-limit. Make the limit larger only for a source that reads more files, for
-example a model with thousands of images.
+One more limit applies to each conversion. The result of a conversion has
+three lists: the files that the tool read, the files that it consumed, and
+its cache files. `maxFilesPerConversion` is the maximum number of files in
+each list. The default is 4096. The rules are the same as for the loop
+limits. If a result lists more files, the conversion fails and the message
+names the limit. Make the limit larger only for a source that reads more
+files, for example a model with thousands of images.
 
 ## Convert by hand
 

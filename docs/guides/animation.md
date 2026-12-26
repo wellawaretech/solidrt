@@ -59,7 +59,7 @@ The props that can animate are numbers, `color` and `shadow`. For example:
 
 `from` gives the value at which an element starts when it appears. The
 element then moves to the value in its props. `exit` gives the value to
-which an element moves when it is removed. The element stays on the screen
+which an element moves when you remove it. The element stays on the screen
 until the exit is complete.
 
 ```tsx nocheck
@@ -82,24 +82,26 @@ const FADE = {
 </view>
 ```
 
-Each row slides in from the left and fades in. When a row is removed, it
+Each row slides in from the left and fades in. When you remove a row, it
 slides to the right and fades out.
 
 The object form of `exit` gives the exit its own motion. An `ease-out`
 enter looks wrong when it plays in reverse, so the exit above uses
 `ease-in`.
 
-`stagger` on the parent adds a delay to each enter and exit in it: 0 ms for
-the first row, 70 ms for the second, 140 ms for the third, and so on.
+`stagger` on the parent adds a delay to each enter and exit in it. In this
+example, the delay is 0 ms for the first row, 70 ms for the second, and
+140 ms for the third.
 
-When an element is removed, the exits of all elements in it also play. A
+When you remove an element, the exits of all elements in it also play. A
 panel can thus remove all of its rows with one exit each.
 
 ## Layout changes
 
-The layout moves an element when the content changes: a row above it is
-removed, a list changes its sequence, or a card gets more text. The
-`layout` key makes the element slide from its old box to its new box:
+The layout moves an element when the content changes. For example, you
+remove a row above it, a list changes its sequence, or a card gets more
+text. The `layout` key makes the element slide from its old box to its new
+box:
 
 ```tsx nocheck
 const SLIDE = { duration: 400, bounce: 0.15 } satisfies Transition
@@ -174,9 +176,9 @@ Use detached elements (`d-*`) for this motion. A detached element has no
 layout box, so a new value does not start a layout pass.
 
 The runtime draws a frame only when something changes. While an `onFrame`
-function is registered, the app draws each frame. Thus, stop the function
-when you do not need it. `onFrame` returns a function that stops it, and it
-stops by itself when its component is removed. For a slow change, for
+function is active, the app draws each frame. Thus, stop the function when
+you do not need it. `onFrame` returns a function that stops it. When you
+remove the component, the function also stops. For a slow change, for
 example a countdown, use `onFrame(fn, { demand: false })`: the app draws
 only when the function writes a value.
 
@@ -201,9 +203,10 @@ for example `#2a3a5580`. This costs nothing.
 The runtime draws each box and each text on whole device pixels. This keeps
 edges and text sharp. The effect on motion is as follows:
 
-- **A transition that moves an element** (`x`, `y`, `scale`, `rotate`, the
-  transform origin, `perspective` or a `layout` slide) stops the snapping
-  for that element and its children while it runs. The motion is smooth.
+- **A transition that moves an element** stops the snapping for that
+  element and its children while it runs. The motion is smooth. This
+  applies to `x`, `y`, `scale`, `rotate`, the transform origin,
+  `perspective` and a `layout` slide.
   When the transition ends, the element moves onto its pixel. This last
   move is at most one device pixel.
 - **A transition with a `delay`** does not stop the snapping during the
@@ -231,19 +234,19 @@ two rows. Do not use `pixelSnap={false}` for body text or thin lines. A
 
 ## Common errors
 
-**The first value does not animate.** All values before the first frame of
-an element are set without motion. To animate the first value, use `from`.
+**The first value does not animate.** The runtime sets all values before the
+first frame of an element without motion. To animate the first value, use
+`from`.
 
 **`stagger` on the animating element does nothing.** Put `stagger` on a
 parent. The children must declare `from` or `exit`.
 
-**An enter plays one time.** `from` plays when the element is mounted. To
+**An enter plays one time.** `from` plays when the element mounts. To
 play it again, mount the element again, for example with a keyed `<Show>`.
 
-**A tween starts again for a new target.** When a tween gets a new target,
-it starts again from the current value, with its full duration. A spring
-keeps its speed. For motion that can change direction, for example a drag
-or a toggle, use a spring.
+**A tween starts again for a new target.** The tween then starts from the
+current value, with its full duration. A spring keeps its speed. For motion
+that can change direction, for example a drag or a toggle, use a spring.
 
 **A removed element leaves the layout at once.** During its exit, the
 element stays on the screen, but its neighbors move into its space

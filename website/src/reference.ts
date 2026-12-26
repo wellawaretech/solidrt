@@ -115,6 +115,7 @@ const GROUP_BLURB: Record<string, string> = {
   modules: "The <code>flux:*</code> capability modules. Capabilities are named imports, never ambient globals.",
   standards: "The web-standard globals, with the names and shapes you already know.",
   gui: "The GUI capabilities: the render tree, devices, and the GPU surface.",
+  lattice: "The <code>sol:*</code> modules, which a SolidRT app gets in addition to Flux.",
 };
 
 function groupTitle(dir: string): string {

@@ -76,6 +76,9 @@ React Native. SolidRT also has a subset of CSS grid.
 | `expo-sqlite` | `flux:sqlite` |
 | AsyncStorage | There is no `localStorage`. Use `flux:sqlite` or `flux:fs` |
 | `expo-clipboard` | `navigator.clipboard`, for text, and for a PNG image where `Flux.availability("clipboard-image")` is `"available"` |
+| `expo-notifications`, for local notifications | `flux:notify`, on Android and Linux. There are no push notifications |
+| `expo-haptics` | `touchFeedback` from `@solidrt/core` |
+| `expo-sharing`, `Share` | `navigator.share`, only on Android |
 | `fetch` | `fetch`, the same standard API |
 
 [Runtime](/runtime/) gives the documentation for the `flux:*` modules.
@@ -109,7 +112,8 @@ with your own key. `sol pack` does not make an App Bundle yet. See
 
 ## What SolidRT does not have
 
-- No iOS build.
+- No build for iOS devices. There is a preview for the iOS simulator. On a
+  Mac, `bun run dev --ios` runs the app in the simulator.
 - No over-the-air updates, as with `expo-updates`. A new version is a new
   APK.
 - No publication to Google Play yet. See [Workflow](#workflow).

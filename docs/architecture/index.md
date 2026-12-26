@@ -1,34 +1,48 @@
 # Architecture
 
-This page shows the structure of the native side. The native side has four
-Rust crates in strict layers. You can use each crate without the crates
-above it.
+This page shows the structure of the native side. The native side has six
+Rust crates, and a small program on top of them. You can use each crate
+without the crates above it.
 
 ```
+runtime   the stock program: the solidrt and solidrt-go binaries
 lattice   application shell: hosts a SolidRT app on desktop and mobile
-flux      JavaScript runtime: QuickJS, plus plugins that marshal to the cores
-alloy     platform and rendering: SDL, anvil, GL, the rendertree, devices
-forge     engine-free cores: fs, http, sqlite, subprocess, p2p, wasm, ...
+flux      JavaScript runtime: QuickJS, plus plugins that marshal to the crates below
+alloy     the scene of the window: rendertree, layout, compositing, frame timing
+forge     portable capabilities: fs, http, sqlite, subprocess, p2p, wasm, ...
+anvil     2D renderer: draws with OpenGL ES
+ore       OS layer: window, input, GL surface, devices, notifications, ...
 ```
 
-- **forge** contains domain logic with no scripting engine in it. It has
-  the filesystem, HTTP and fetch, SQLite, subprocesses, peer-to-peer, mDNS,
-  sockets, image and SVG decoding, WebAssembly, isolates, and the event
-  bus. Each embedder can use it, with each language binding.
-- **alloy** controls the window and the pixels. It uses SDL for platform
-  windows and input, anvil for 2D drawing, and GL through glow below
-  anvil. It also contains the rendertree, which makes frames from a node
-  graph, and the device side (camera, microphone, audio, video playback,
-  gamepads).
+- **ore** is the platform boundary. It gives one contract for each OS
+  facility: the window, input, the GL surface, the audio devices, the
+  camera, the clipboard, dialogs, links, and notifications. It uses SDL
+  where possible, and native code for the rest. No other crate uses SDL.
+- **anvil** draws 2D content with OpenGL ES, through glow. It does not use
+  the other crates.
+- **forge** contains the capabilities that have the same code on all
+  platforms. It has no scripting engine in it. It has the filesystem, HTTP
+  and fetch, SQLite, subprocesses, peer-to-peer, mDNS, sockets, image and
+  SVG decoding, the audio mixer, video decoding, WebAssembly, and isolates.
+  It calls ore when a capability must use the OS.
+- **alloy** controls the scene of the window and its pixels. It contains
+  the rendertree, which makes frames from a node graph. It also contains
+  the raster thread, the spatial core, and the frame timing. It draws
+  through anvil. It gets the window, the input, and the devices from ore.
 - **flux** embeds QuickJS and gives JavaScript access to the layers below
-  it. Its plugins are in three groups. Each group marshals a different
-  layer: `standards_plugins/` for the web standards (`fetch`, `console`,
-  timers), `forge_plugins/` for the `flux:*` capability modules, and
-  `alloy_plugins/` for the GUI bindings.
-- **lattice** combines alloy and flux into the runtime that hosts an app.
-  It controls the window lifecycle, storage, the dev-server connection, and
-  the `sol:*` modules that an app gets in addition to Flux (`sol:render`,
-  `sol:events`, `sol:dev`, `sol:app`).
+  it. Its plugins are in four groups. Each group marshals a different
+  layer. `standards_plugins/` is for the web standards (`fetch`, `console`,
+  timers). `forge_plugins/` is for the `flux:*` modules of forge.
+  `ore_plugins/` is for the `flux:*` modules of ore, for example
+  `flux:link`. `alloy_plugins/` is for the GUI bindings. A separate group,
+  `test_plugins/`, is for `flux:test`.
+- **lattice** combines ore, forge, alloy and flux into the runtime that
+  hosts an app. It controls the window lifecycle, storage, the dev-server
+  connection, and the `sol:*` modules that an app gets in addition to Flux
+  (`sol:render`, `sol:events`, `sol:dev`, `sol:app`).
+- **runtime** is the program that starts lattice. A
+  [custom runtime](/guides/custom-runtime/) is the same program with your
+  own modules.
 
 Two rules keep the layers correct. These rules are necessary for the
 structure. They are not only a matter of style.
@@ -96,7 +110,8 @@ SolidRT operates on these platforms, from the same source and the same
 crates:
 
 - Desktop: Linux x64 and arm64, macOS on Apple silicon, Windows x64.
-- Android: arm64 and armv7.
+- Android: arm64, armv7 and x86_64.
+- iOS: a preview, in the simulator on a Mac with Apple silicon.
 
 Platform differences show as named capabilities, not as OS checks. This is
 true in the Rust layers and in the JavaScript API.

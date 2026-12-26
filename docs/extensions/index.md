@@ -6,10 +6,10 @@ top of each other. You can use one, some, or no extensions. You can always
 use Core directly below an extension. An extension component is only a
 component that returns Core elements.
 
-At this time, there are three extensions. The SolidRT project wrote all
-three: [Components](/extensions/components/), [2D](/extensions/2d/) and
-[3D](/extensions/3d/). Other extensions are possible, from the community and
-from companies.
+At this time, there are four extensions. The SolidRT project wrote all four:
+[Components](/extensions/components/), [2D](/extensions/2d/),
+[3D](/extensions/3d/) and [Router](/extensions/router/). Other extensions
+are possible, from the community and from companies.
 
 ## Components
 
@@ -19,9 +19,11 @@ from companies.
 widgets that you must otherwise write yourself for each app.
 
 - **Input:** `Button`, `TextInput`, `RichTextEditor`, `Checkbox`, `RadioGroup`
-  with `Radio`, `Switch`, `Slider`, `Select`, `SegmentedControl`, `Pressable`.
+  with `Radio`, `Switch`, `Slider`, `Select`, `SegmentedControl`, `Pressable`,
+  `Field`.
 - **Structure:** `Window`, `View`, `Card`, `Divider`, `ScrollView`,
-  `SplitView`, `NavShell`, `SafeArea`, `Portal`.
+  `SplitView`, `NavShell`, `SafeArea`, `Portal`, `Item`, `Carousel`,
+  `Dismissible`, `Surface`, `Density`.
 - **Content and feedback:** `Text`, `Image`, `Icon`, `Badge`, `Spinner`,
   `ProgressBar`, `Modal`, `Tooltip`, `ContextMenu`, `QrCode` (in a different
   entry, `@solidrt/components/qrcode`).
@@ -144,3 +146,39 @@ render(() => (
 To use it, select it in the scaffolder, or use `bun add @solidrt/3d`. The
 API of this extension changes more frequently than the rest of SolidRT. For
 an overview and the export surface, see [@solidrt/3d](/extensions/3d/).
+
+## Router
+
+*Status: evolving.*
+
+`@solidrt/router` makes screens into routes. A route tree connects a path,
+for example `/settings/theme`, to a screen. A stack keeps the location in
+the app. A link from the OS uses the same paths.
+
+```tsx
+import { render } from "@solidrt/core"
+import { Route, Router } from "@solidrt/router"
+
+function Home() {
+  return <text>Home</text>
+}
+
+function Settings() {
+  return <text>Settings</text>
+}
+
+render(() => (
+  <window>
+    <Router initial="/">
+      <Route path="/" component={Home} />
+      <Route path="/settings" component={Settings} />
+    </Router>
+  </window>
+))
+```
+
+This is not a web router. There is no address bar and no history API. An
+app can also show its screens without a router.
+
+To use it, select it in the scaffolder, or use `bun add @solidrt/router`.
+For the full description, see [@solidrt/router](/extensions/router/).

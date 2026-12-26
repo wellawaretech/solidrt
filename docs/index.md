@@ -313,7 +313,7 @@ order: guides core tools runtime extensions architecture
 <ul class="hero-chips">
 <li style="--dot: var(--hero-amber)">Rust engine, GPU rendering</li>
 <li style="--dot: var(--hero-blue)">SolidJS 2.0 + TypeScript</li>
-<li style="--dot: var(--hero-mint)">Linux &middot; Windows &middot; macOS &middot; Android</li>
+<li style="--dot: var(--hero-mint)">Linux &middot; Windows &middot; macOS &middot; Android &middot; iOS</li>
 </ul>
 <div class="hero-actions">
 <a href="/guides/basics/" role="button">Get started &rarr;</a>

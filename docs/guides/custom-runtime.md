@@ -15,9 +15,9 @@ runtime when you want one of these:
 
 - A smaller binary, with only the features that the app uses.
 - Your own fonts in each app on the runtime.
-- As a more advanced step, your own native code. This can be a library (an
-  inference engine, a codec, a physics solver) or a platform SDK (the
-  camera or sensor SDK of a vendor on Android).
+- As a more advanced step, your own native code. This can be a library, for
+  example an inference engine, a codec or a physics solver. It can also be
+  a platform SDK, for example the camera SDK of a vendor on Android.
 
 If your code is portable compute code that compiles to WebAssembly, the
 last item is possibly not necessary. `flux:wasm` runs the same `.wasm` file
@@ -97,8 +97,8 @@ These are the features:
 - `tls`: TLS sockets (`connectTls`, `startTls` and `listenTls` of
   `flux:net`).
 - `p2p`: peer-to-peer connections (`flux:p2p`, and the `p2p` option of
-  `serve` in `flux:http`). It also contains TLS, because the connections
-  are encrypted. A runtime without TLS removes `http`, `tls`, `p2p`
+  `serve` in `flux:http`). It also contains TLS, because it encrypts
+  the connections. A runtime without TLS removes `http`, `tls`, `p2p`
   and `p2p-relay`.
 - `p2p-relay`: the self-hosted relay (`serveRelay` of `flux:p2p`).
 - `wasm-native`: `flux:wasm` on wasmtime, which compiles a module to

@@ -18,6 +18,7 @@ The same app runs on these platforms:
 - macOS (Apple silicon).
 - Linux (x64 and arm64).
 - Android.
+- iOS: a preview, only in the simulator on a Mac.
 
 SolidRT is an engine written in Rust, and JavaScript is its scripting
 language. In Electron, the app is JavaScript, and Chromium and Node serve
@@ -69,6 +70,7 @@ the runtime modules:
 | `net` | `flux:net` |
 | `dialog` (Electron) | `flux:dialog` |
 | `clipboard` (Electron) | `navigator.clipboard` (text, and a PNG image where `Flux.availability("clipboard-image")` is `"available"`) |
+| `Notification` (Electron) | `flux:notify`, on Linux and Android |
 
 `fetch` is the same standard API. [Runtime](/runtime/) shows all modules.
 
@@ -100,5 +102,6 @@ read the live tree, the logs and screenshots of the running app. Refer to
 
 - More than one window. The `<window>` element is the root of the tree, and
   an app has one.
-- Native menus, tray icons and system notifications.
+- Native menus and tray icons.
+- System notifications on Windows and macOS.
 - Auto-update. A new version of the app is a new executable file.

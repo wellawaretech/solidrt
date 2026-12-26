@@ -139,6 +139,7 @@ serve({
 | `flux:sqlite` | SQLite. It runs on its own thread. |
 | `flux:subprocess` | Start and control processes. |
 | `flux:process` | Arguments, environment, platform, executable path, memory usage, signal handlers, a check if a process runs, and `exit`. |
+| `flux:tty` | Read lines or key presses from the terminal, and set its raw mode. |
 | `flux:wasm` | Run WebAssembly modules. A build has one of two engines. wasmi is an interpreter, and it runs on all targets. On compute, it is 4x to 88x faster than JavaScript. wasmtime (the `wasm-native` feature) compiles a module to machine code. On compute, it is 18x to 960x faster than JavaScript. |
 | `flux:isolate` | Run a module on its own thread, and call it as an object. |
 | `flux:link` | Open a link in the app of the platform that handles it: a browser, the mail app, a store. `Flux.availability("link")` tells if this platform has an opener. |
@@ -462,9 +463,9 @@ The module waits on the tap from its own thread:
 - The wait ends with `Closed` when the camera closes or the engine
   reloads.
 
-A module that reads microphone audio (for example for speech recognition
-or a keyword spotter) uses `microphone_tap(id)` to get its own reader on
-the open session. The key is the id that the app has as the `id` of the
+A module can read microphone audio, for example for speech recognition or a
+keyword spotter. It uses `microphone_tap(id)` to get its own reader on the
+open session. The key is the id that the app has as the `id` of the
 session. The module waits on the reader from its own thread:
 
 - `wait` blocks until a chunk is in the buffer.
@@ -535,8 +536,8 @@ struct), not a parameter list.
 
 A module that brings a native library must select its threads for that
 library. On Android, a library built with `-fopenmp -static-openmp` has
-its own libomp. Most prebuilt NDK inference libraries are built in this
-way. This libomp stops when the last thread that ran OpenMP ends. Then, if
+its own libomp. Most prebuilt NDK inference libraries are of this
+type. This libomp stops when the last thread that ran OpenMP ends. Then, if
 a new thread starts OpenMP again, the libomp aborts (in
 `__kmp_create_affinity_none_places`). Run such a library on one thread
 that lives as long as the process. Do not use a thread for each job or for
@@ -553,8 +554,8 @@ The build flags are the flags of the stock program
   and stripped. This build takes much more time.
 - `TEST=0` builds the player without the test host.
 
-The build strips the Android libraries at all profiles, because the APK
-contains the folder, and sol puts the libraries into the APK as they are.
+The build strips the Android libraries at all profiles. The reason is that
+sol puts the libraries from the folder into the APK as they are.
 The player `.so` goes from 70 MB to 52 MB. The symbols stay in `target/` for ndk-stack.
 
 The capabilities are not flags. They are the cargo features of lattice,
@@ -666,8 +667,8 @@ available, use its feature name. Do not guess from the OS:
 if (Flux.capabilities.includes("camera")) { /* ... */ }
 ```
 
-`Flux.capabilities` holds build facts only. It holds the modules that are
-compiled into the runtime. It does not hold a name that the project does
+`Flux.capabilities` holds build facts only. It holds the modules that
+the build put into the runtime. It does not hold a name that the project does
 not use: when `package.json` has `"uses": { "camera": false }`, the list
 has no `camera`. The list is frozen. It does not change while the process
 runs.
@@ -682,8 +683,8 @@ The names are `link`, `dialog`, `share`, `clipboard-image`, `haptics`,
 `camera`, `microphone`, `audio`, `video-encode`, `wake` and `notify`. A different
 name causes a `TypeError`. The value is one of three states:
 
-- `"available"`: the platform has the facility. A call is expected to
-  work.
+- `"available"`: the platform has the facility. A call usually
+  works.
 - `"unavailable"`: a call cannot work on this platform. The call rejects
   with a `NotSupportedError`.
 - `"unknown"`: the runtime cannot tell yet. A probe is not complete, or
@@ -712,9 +713,9 @@ There is no request call: the app asks when it opens the device. For
 the answer is `"granted"` or `"denied"`, and a `notify` of the alarm kind
 asks. The
 web has `navigator.permissions` for this question. Flux keeps the
-web's names and states, but not its shape: the answer is one
-synchronous read, the same shape as `Flux.availability`, and not a
-status object with its own events. The sticky `permission` event of
+names and the states of the web, but not the shape. The answer is one
+synchronous read, as for `Flux.availability`. It is not a status object
+with its own events. The sticky `permission` event of
 `sol:events` sends all the states at start and after each change. In a
 SolidRT app, `permission(name)` from `@solidrt/core` reads the state and
 updates the UI when it changes.
@@ -761,9 +762,15 @@ solidrt --windowless --wake test app.solapp
 - `--deadline <seconds>` sets the time limit. The default is 30 seconds.
 
 The run ends when the engine has no more work, when the entry calls
-`exit()` from `sol:app`, or at the time limit. The exit code is 0 when the
-run ends on its own or with `exit()`, 1 after an uncaught error, 2 when
-there is no background entry, and 3 at the time limit.
+`exit()` from `sol:app`, or at the time limit. The exit code
+shows how the run ended:
+
+| Exit code | Cause |
+| --- | --- |
+| 0 | The run ended on its own or with `exit()`. |
+| 1 | An uncaught error occurred. |
+| 2 | There is no background entry. |
+| 3 | The run got to the time limit. |
 
 On Android, an explicit broadcast to `com.solidrt.app.SolidRTReceiver`
 wakes the app. If the app is not open, the background entry runs with no
@@ -804,8 +811,8 @@ on("wake", (wake) => {
 When the time comes, the background entry runs. It gets one `wake` event
 with the reason `schedule` for each time that came, with `id`, `at` and
 `data`. Only these events and the events of a notification have an `id`.
-The reason `schedule` is reserved: `--wake schedule` and other wakes with
-this reason are refused.
+Only the runtime can use the reason `schedule`. It refuses
+`--wake schedule` and other wakes with this reason.
 The wakes come after the top level of the background entry has run. Thus,
 a top level that waits for a long operation also delays the wakes. If the app is open, the window also gets these events. If the app
 has no background entry, the window gets them.
@@ -860,7 +867,7 @@ await notify("standup", {
 When the user taps the notification, the app gets a `wake` event with the
 reason `notify`, the `id` of the notification, and `action`. `action` is
 `null` for a tap on the text. For a button, `action` is the id of the
-button. The reason `notify` is reserved.
+button. Only the runtime can use the reason `notify`.
 
 ```ts
 import { on } from "sol:events"
@@ -894,11 +901,13 @@ show an alarm. The desktop has no alarms.
 ## Reference
 
 The reference has one page for each declaration file. The pages are in
-three groups:
+four groups:
 
 - [Modules](/runtime/modules/): the `flux:*` capabilities.
 - [Standards](/runtime/standards/): the web-standard globals.
 - [GUI](/runtime/gui/): the render tree, the devices and the GPU surface.
+- [Lattice](/runtime/lattice/): the `sol:*` modules, which only a SolidRT
+  app gets.
 
 The pages show the declarations. `@solidrt/flux-types` has a doc comment on
 each member. Thus, the text that your editor shows on hover is also the
