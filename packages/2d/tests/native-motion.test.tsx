@@ -169,6 +169,57 @@ test("a sprite let go of before a frame had it plays no exit, and one that was i
   expect(held(node)).toBe("gone")
 })
 
+// The start pass of the frame is behind the callbacks and ahead of the late
+// ones, and an element's settle is reported while the frame is drawn: the
+// draw starts what those added, so they are in that frame too.
+const WAIT_FRAMES = 60
+for (let where of ["a late onBeforeRender", "an element's onTransitionEnd"] as const) {
+  test(`a sprite added in ${where} is in that frame, and plays its exit from the next one's callbacks`, async app => {
+    let layer!: SpriteLayer
+    let sprite: Sprite | undefined
+    let armed = false
+    let add = () => {
+      if (!armed) return
+      armed = false
+      sprite = addSprite(layer, { x: 0, y: 0, w: 4, h: 4 })
+      setTransition(sprite, { position: { duration: DURATION, curve: "linear", exit: [TARGET_X, 0] } })
+    }
+    let [at, setAt] = createSignal(0)
+    await app.mount(() => {
+      let built = world()
+      layer = built.layer
+      if (where === "a late onBeforeRender") onBeforeRender(add)
+      return (
+        <view>
+          <view
+            height={1}
+            transition={{ x: { duration: DURATION / 10, curve: "linear" } }}
+            onTransitionEnd={where === "an element's onTransitionEnd" ? add : undefined}
+            x={at()}
+          />
+          <texture src={built.texture} width={SIZE} height={SIZE} />
+        </view>
+      )
+    })
+    await app.frame()
+    armed = true
+    if (where === "an element's onTransitionEnd") setAt(TARGET_X)
+    for (let i = 0; i < WAIT_FRAMES && sprite === undefined; i++) await app.frame()
+    let node = sprite!.node!
+    let after: string | undefined
+    let stop = onFrame(() => {
+      if (after !== undefined) return
+      destroy(sprite!)
+      after = held(node)
+    })
+    await app.frame()
+    stop()
+    expect(after).toBe("leaving")
+    await app.settle()
+    expect(held(node)).toBe("gone")
+  })
+}
+
 test("a settle handler runs in the frame's turn, ahead of its onFrame callbacks", async app => {
   let { layer } = await mounted(app, world)
   let long = mover(layer)
