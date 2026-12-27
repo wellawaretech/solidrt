@@ -79,7 +79,7 @@ p2p = ["tls", "dep:iroh", "dep:netwatch"]
 p2p-relay = ["tls", "dep:iroh-relay", "dep:iroh-base", "dep:netwatch"]
 # forge::ssh (flux:ssh): the SSH client over russh, with key generation and
 # reading; the pkcs8 feature reads the envelope of an encrypted key before
-# russh decrypts it. Not a cargo default. See okf/plans/flux-ssh.md.
+# russh decrypts it. Not a cargo default. See okf/done/flux-ssh.md.
 ssh = ["dep:russh", "pkcs8/encryption"]
 # forge::ssh::test_server: the SSH server in this process that the tests run
 # against, forge's own and those of a crate that marshals forge::ssh. Acts
@@ -261,7 +261,7 @@ iroh-base = { version = "=1.7.0", default-features = false, features = ["key"], 
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"], optional = true }
 # The SSH protocol behind `ssh` (forge::ssh), on AWS-LC like forge::crypto. A
 # named exception to the rule against single-publisher crates
-# (okf/plans/flux-ssh.md, "The library"): bump it at each of its advisories
+# (okf/done/flux-ssh.md, "The library"): bump it at each of its advisories
 # (.github/TOOLCHAIN.md). The feature list leaves out compression, CBC, DSA
 # and the pre-release algorithms; `kex-dh` and `hash-sha1` serve only the
 # older names that an app lists itself (forge::ssh::algorithms).

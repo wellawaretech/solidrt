@@ -1,7 +1,8 @@
 ---
 title: flux:ssh - an SSH client in the runtime
-description: An app can reach another machine over SSH only by starting the ssh program through flux:subprocess, which iOS forbids and Android does not have; add a flux:ssh client over a forge::ssh core (commands and shells in the shape of flux:subprocess, streams in the shape of flux:net, an explicit host key, key generation), the same on every target, on the russh crate, which the maintainer accepted as an exception to the single-publisher rule.
+description: Done 2026-12-27 - flux:ssh is an SSH client over a forge::ssh core on the russh crate (which the maintainer accepted as an exception to the single-publisher rule), the same on every target - commands and shells in the shape of flux:subprocess, streams in the shape of flux:net, an explicit host key, key generation; write of flux:fs takes private; before, an app reached another machine over SSH only through the ssh program, which iOS forbids and Android does not have.
 created: 2026-12-26
+completed: 2026-12-27
 ---
 
 # flux:ssh - an SSH client in the runtime
@@ -356,7 +357,7 @@ thread of its own over loopback. One 4 MiB message, median;
 | | Send | Receive | Longest hold-up of the client's thread | Connect and login |
 |---|---|---|---|---|
 | Desktop (x86-64, under other load) | 3.0 ms | 3.0 ms | 0.9 ms | 0.9 ms |
-| Android tablet (SM-T500, arm64) | 53 ms | 60 ms | 24 ms | 14 ms |
+| Android tablet (arm64) | 53 ms | 60 ms | 24 ms | 14 ms |
 
 - 24 ms is more than a frame at 60 Hz: the session needs its own thread.
 - AES-GCM and AES-CTR are 20 to 30% faster on the tablet, too little to
@@ -1172,14 +1173,19 @@ overturn, with the surface review. The item did not say these.
 
 ### Risks
 
-- **Not run anywhere yet:** the move of a socket and the access list on
-  Windows, and builds for iOS and macOS. Commits 1 and 2 meet the first two
-  in CI; run them on a second desktop OS before their review.
+- **Second systems.** The SSH tests ran on Windows and macOS, and the iOS
+  builds passed, the example app in the simulator included. Not seen: a real
+  iOS device with its prompt for the local network, and the tests with
+  symlinks on Windows, which need a privilege that CI's runner has.
 - **The I/O thread is shared** with the media sources. A 4 MiB message held
   it for 24 ms on the tablet, and busy channels with logins beside them for
-  10 to 17 ms on the desktop, both in release. The Android run (commit 10)
-  reads the underrun counter beside that load. When it counts, SSH gets a
-  thread of its own; `io_runtime` then takes a name.
+  10 to 17 ms on the desktop, both in release. The Android run
+  (Android 12, arm64, release, over USB at 31 to 35 MiB/s) settled it: a live
+  clip at the 0.15 s floor had no buffering and no underrun beside a 64 MiB
+  transfer each way, 48 busy channels, or 8 logins at once, three runs each.
+  The longest stretch of the thread without a wait was 51 ms, and a source
+  that stalls for 130 ms does not buffer either. SSH gets no thread of its
+  own. A faster link than USB was not measured.
 - **Very small packets.** A server that sends one byte per packet has more
   framing than `SSH_AHEAD_BASE_BYTES` allows for. The read-ahead then stops,
   and the stall timer ends a session where both sides wait.

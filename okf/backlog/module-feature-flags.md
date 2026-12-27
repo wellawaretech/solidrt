@@ -216,7 +216,7 @@ check below covers it too.
 
 ## ssh
 
-Landed 2026-12-27 with [flux-ssh](../plans/flux-ssh.md), born a feature:
+Landed 2026-12-27 with [flux-ssh](../done/flux-ssh.md), born a feature:
 forge's `ssh` owns russh (`forge::ssh`), flux's gates `flux:ssh` and the
 `"ssh"` capability, lattice lists it in `default` and in `go`, and the
 `flux` and `fluxrt` binaries name it. It needs no `tls`: russh runs on the

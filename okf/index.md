@@ -110,13 +110,6 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   "Implements the update-mechanism research: data-root resolution, a
   hardlinked version store with dev-push-as-install and offline relaunch,
   assets in the manifest, then signed OTA."
-- **[flux:ssh - an SSH client in the runtime](plans/flux-ssh.md)** [2026-12-26]
-  An app can reach another machine over SSH only by starting the ssh program
-  through flux:subprocess, which iOS forbids and Android does not have; add a
-  flux:ssh client over a forge::ssh core (commands and shells in the shape of
-  flux:subprocess, streams in the shape of flux:net, an explicit host key, key
-  generation), the same on every target, on the russh crate, which the
-  maintainer accepted as an exception to the single-publisher rule.
 - **[Make a lattice git dependency build at a release tag](plans/lattice-tag-dependency-bundles.md)** [2026-10-11]
   A custom runtime depends on lattice by git tag, but the library embedded two
   bundles the JavaScript toolchain generates (untracked since v0.0.71), so
@@ -2532,6 +2525,14 @@ Finished, kept for the reasoning.
   standards/ was named for its contract, so placement was a judgment call; the
   layers are now crate-level siblings standards_plugins/, forge_plugins/ and
   alloy_plugins/, which makes it mechanical.
+- **[flux:ssh - an SSH client in the runtime](done/flux-ssh.md)** [2026-12-27]
+  Done 2026-12-27 - flux:ssh is an SSH client over a forge::ssh core on the
+  russh crate (which the maintainer accepted as an exception to the
+  single-publisher rule), the same on every target - commands and shells in
+  the shape of flux:subprocess, streams in the shape of flux:net, an explicit
+  host key, key generation; write of flux:fs takes private; before, an app
+  reached another machine over SSH only through the ssh program, which iOS
+  forbids and Android does not have.
 - **[flux web standards fidelity - Headers, Request and Response, console, timers, rejection reporting](done/flux-standards-fidelity.md)** [2026-12-21]
   flux's Headers cannot be iterated and refuses the sequence init, Response
   accepts any status and fetch takes no Request, console prints a Map as {}
