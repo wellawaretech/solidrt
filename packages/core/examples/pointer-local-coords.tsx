@@ -31,11 +31,12 @@ function App() {
           justifyContent="center"
           alignItems="center"
           onPointerDown={(e) => {
-            if (grab) return
+            if (grab || e.localX === null || e.localY === null) return
             grab = { pointer: e.pointerId, dx: e.localX, dy: e.localY }
           }}
           onPointerMove={(e) => {
-            if (!grab || e.pointerId !== grab.pointer) return
+            // No point of the parent is under the pointer: nothing to follow.
+            if (!grab || e.pointerId !== grab.pointer || e.parentX === null || e.parentY === null) return
             setPos({ x: e.parentX - grab.dx, y: e.parentY - grab.dy })
           }}
           onPointerUp={() => {

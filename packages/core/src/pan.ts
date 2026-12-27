@@ -63,7 +63,10 @@ export interface PanOptions {
 // scaled ancestor (a designSize fit) is accounted for and both the drag
 // idiom (move the node) and the content idiom (scroll what is inside it)
 // apply the delta unchanged. The event carries both frames exactly, on
-// and off the node.
+// and off the node. A move with no point in the parent's frame (behind the
+// eye of a perspective, under a scale of 0) is skipped: it gives no delta
+// and no velocity sample, and the next move that has one carries the whole
+// way from the last.
 export function createPan(options: PanOptions) {
   // Down position (window pixels) while armed; last delivered position
   // (parent frame) while active.
@@ -117,13 +120,15 @@ export function createPan(options: PanOptions) {
       }
     },
     onPointerMove: (e: PointerEvent) => {
+      let { parentX, parentY } = e
+      if (parentX === null || parentY === null) return
       if (armed === e.pointerId && past(e)) {
         if (arena.steal(e.pointerId, owner)) {
           active = e.pointerId
           armed = null
-          origin = { x: e.parentX, y: e.parentY }
+          origin = { x: parentX, y: parentY }
           tracker.reset()
-          if (!e.predicted) tracker.push(e.parentX, e.parentY, e.timeStamp)
+          if (!e.predicted) tracker.push(parentX, parentY, e.timeStamp)
           options.onPanStart?.()
         } else {
           // The arena is resolved against us; the drag belongs elsewhere.
@@ -133,9 +138,9 @@ export function createPan(options: PanOptions) {
       }
       if (active === e.pointerId && origin) {
         // The pan follows a predicted position; its velocity does not.
-        if (!e.predicted) tracker.push(e.parentX, e.parentY, e.timeStamp)
-        options.onPanMove?.(e.parentX - origin.x, e.parentY - origin.y)
-        origin = { x: e.parentX, y: e.parentY }
+        if (!e.predicted) tracker.push(parentX, parentY, e.timeStamp)
+        options.onPanMove?.(parentX - origin.x, parentY - origin.y)
+        origin = { x: parentX, y: parentY }
       }
     },
     onPointerUp: (e: PointerEvent) => {

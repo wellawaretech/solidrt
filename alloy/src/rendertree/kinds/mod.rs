@@ -27,5 +27,6 @@ pub use rect::Rectangle;
 pub use shader::Shader;
 pub use shadow::ShadowState;
 pub use texture::{fit_rects, Shown, TargetParams, Texture, TextureFit};
+pub(crate) use view::NEAR_W;
 pub use view::{OriginCoord, View};
 pub use window::Window;

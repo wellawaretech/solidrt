@@ -31,7 +31,7 @@ pub use text::{
 pub use transitions::{
   AnimKind, AnimProp, AnimValue, Curve, Endpoint, Lifecycle, Slide, TransitionConfig, TransitionEntry, TransitionSpec,
 };
-pub use tree::{Match, NodeMatch, NodeQuery, NodeSnapshot, RenderTree, SlideRemaining};
+pub use tree::{AimRegion, Hidden, Match, NodeMatch, NodeQuery, NodeSnapshot, RenderTree, SlideRemaining, Visibility};
 
 use crate::renderer::DisplayListBuilder;
 use ore::cursor::Cursor;

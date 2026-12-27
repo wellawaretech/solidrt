@@ -100,7 +100,7 @@ function App() {
     }
     sprite.onPointerUp = () => (dragging = null)
     sprite.onPointerMove = e => {
-      if (dragging === sprite) setSprite(sprite, { x: e.x, y: e.y })
+      if (dragging === sprite && e.x !== null && e.y !== null) setSprite(sprite, { x: e.x, y: e.y })
     }
     sprite.onTap = () => select(sprite)
     if (first === null) first = sprite

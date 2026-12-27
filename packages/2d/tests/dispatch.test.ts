@@ -126,6 +126,11 @@ function world() {
   }
 }
 
+// An event whose leaf has no point under the pointer.
+function nowhere(pointerId = 1): ElementPointerEvent {
+  return { ...ev(100, 100, pointerId), localX: null, localY: null, parentX: null, parentY: null }
+}
+
 function ev(localX: number, localY: number, pointerId = 1, extra: Partial<ElementWheelEvent> = {}): ElementWheelEvent {
   return {
     timeStamp: 0,
@@ -170,6 +175,21 @@ test("a hit bubbles sprite -> group -> root, the sprite constant", () => {
   leaf.onPointerDown(ev(100, 100))
   leaf.onPointerUp(ev(100, 100))
   expect("hit walk", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:up(S)", "G:up(S)", "root:up(S)", "S:tap(S#1)@100,100", "G:tap(S#1)@100,100", "root:tap(S#1)@100,100"])
+})
+
+test("a press with no point on the layer keeps its walk, x and y null, and never taps", () => {
+  let { leaf, listeners, logged } = world()
+  let seen: (number | null)[] = []
+  listeners.add({ onPointerMove: e => seen.push(e.x, e.y) })
+  leaf.onPointerDown(ev(100, 100))
+  leaf.onPointerMove(nowhere())
+  leaf.onPointerUp(nowhere())
+  expect("press without a point", logged(), ["S:down(S)", "G:down(S)", "root:down(S)", "S:move(S)", "G:move(S)", "root:move(S)", "S:up(S)", "G:up(S)", "root:up(S)"])
+  if (seen.length !== 2 || seen[0] !== null || seen[1] !== null) fail(`x and y are null, got ${seen}`)
+  // Empty space pressed and nothing under the lift is no tap of the layer.
+  leaf.onPointerDown(ev(10, 10))
+  leaf.onPointerUp(nowhere())
+  expect("lift on no point", logged(), ["root:down(-)", "root:up(-)"])
 })
 
 test("a stopped down claims the press", () => {
@@ -287,7 +307,7 @@ test("layout scaling and the camera undo", () => {
   // layer doubles, and zoom 2 halves.
   let { leaf, dispatch, listeners, state } = world()
   let scaled = dispatch.handlersFor(() => ({ width: 200, height: 100 }))
-  let seen: [number, number] | null = null
+  let seen: [number | null, number | null] | null = null
   listeners.add({ onPointerDown: e => (seen = [e.x, e.y]) })
   scaled.onPointerDown(ev(50, 50))
   scaled.onPointerUp(ev(50, 50))

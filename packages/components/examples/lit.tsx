@@ -66,7 +66,7 @@ function LightPad() {
   let node: { id: number } | undefined
   let [dragging, setDragging] = createSignal(false)
   let move = (e: PointerEvent) => {
-    if (!node) return
+    if (!node || e.localX === null || e.localY === null) return
     let box = getLayoutBox(node)
     if (!box || box.width === 0) return
     let px = (e.localX / box.width) * 2 - 1

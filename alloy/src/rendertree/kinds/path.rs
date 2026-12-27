@@ -509,6 +509,10 @@ impl Hittable for Path {
   fn is_in_bounds(&self, pt: Point, _ctx: &HitContext) -> bool {
     // The cached geometry is offset-independent; undo the draw-time translate.
     let pt = Point::new(pt.x - self.x.unwrap_or(0.0), pt.y - self.y.unwrap_or(0.0));
+    // A NaN point compares false either way: it is out.
+    if pt.x.is_nan() || pt.y.is_nan() {
+      return false;
+    }
     self.ensure_built();
     let bounds = self.bounds.borrow();
     let Some(rect) = *bounds else {

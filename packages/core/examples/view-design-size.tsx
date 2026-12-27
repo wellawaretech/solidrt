@@ -59,7 +59,7 @@ function App() {
       <view
         flex={1}
         designSize={[DESIGN_W, DESIGN_H]}
-        onPointerMove={(e) => setAt({ x: e.localX, y: e.localY })}
+        onPointerMove={(e) => setAt(e.localX === null || e.localY === null ? null : { x: e.localX, y: e.localY })}
         onPointerLeave={() => setAt(null)}
       >
         {/* No w/h, so it fills the box it inherits - which under a design size is

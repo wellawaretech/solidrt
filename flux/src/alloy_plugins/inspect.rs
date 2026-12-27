@@ -13,13 +13,24 @@ fn round2(v: f32) -> f64 {
 /// One node of the `/tree` control endpoint's record. What each field
 /// means is documented once, in packages/cli/agents/debugging.md ("The
 /// control API without MCP", the `/tree` entry); a field added here is
-/// added there. `props`, when set, is the live tree, and the fields that
-/// need it (`props`, `quad`, `exiting`/`exit`, `slide`, `timeRate`,
-/// `balanced`) come
-/// from it.
+/// added there. `tree` is the live tree the snapshot was taken of: the
+/// part of the box a user sees (`visible`) is read from it on every
+/// record, and with `props` the fields that read the live node (`props`,
+/// `quad`, `exiting`/`exit`, `slide`, `timeRate`, `balanced`) too.
 pub fn node_record(
   node: &alloy::rendertree::NodeSnapshot,
-  props: Option<&alloy::rendertree::RenderTree>,
+  tree: &alloy::rendertree::RenderTree,
+  props: bool,
+) -> serde_json::Value {
+  // One read of the tree for the whole subtree: a text's spans cost its
+  // runs once (`RenderTree::reading`).
+  tree.reading(|tree| subtree_record(node, tree, props))
+}
+
+fn subtree_record(
+  node: &alloy::rendertree::NodeSnapshot,
+  tree: &alloy::rendertree::RenderTree,
+  props: bool,
 ) -> serde_json::Value {
   let mut obj = serde_json::json!({
     "id": node.id,
@@ -39,7 +50,33 @@ pub fn node_record(
   if let Some(label) = &node.label {
     map.insert("label".into(), label.clone().into());
   }
-  if let Some(tree) = props {
+  // The part of the node's own box a user sees, only where a clipping
+  // ancestor or the window cut it (as `quad` is only where it is not the
+  // box), or `false` when nothing of it is seen; and `aim`, the point a tap
+  // reaches the node at, wherever that is not the center of the box (a cut
+  // box, a turned box, a span or a text aimed in its glyphs, a line on its
+  // stroke), or `null` when it is seen and no pointer reaches it.
+  // Children that overflow the box carry their own.
+  match tree.visibility(node.id) {
+    alloy::rendertree::Visibility::Visible { bounds, aim, cut, centered, .. } => {
+      if cut {
+        map.insert("visible".into(), box_json(bounds));
+      }
+      if !centered {
+        map.insert("aim".into(), aim_json(aim));
+      }
+    }
+    alloy::rendertree::Visibility::OutOfReach { bounds, cut, .. } => {
+      if cut {
+        map.insert("visible".into(), box_json(bounds));
+      }
+      map.insert("aim".into(), serde_json::Value::Null);
+    }
+    alloy::rendertree::Visibility::Hidden(_) => {
+      map.insert("visible".into(), false.into());
+    }
+  }
+  if props {
     if let Some(element) = tree.try_node(node.id) {
       let values = super::read_jsx(element);
       if !values.is_empty() {
@@ -102,7 +139,10 @@ pub fn node_record(
     }
   }
   if !node.children.is_empty() {
-    map.insert("children".into(), node.children.iter().map(|c| node_record(c, props)).collect::<Vec<_>>().into());
+    map.insert(
+      "children".into(),
+      node.children.iter().map(|c| subtree_record(c, tree, props)).collect::<Vec<_>>().into(),
+    );
   }
   // A depth cap cut this node's children off: surface how many exist so a
   // reader knows to descend with root=<id>.
@@ -110,6 +150,63 @@ pub fn node_record(
     map.insert("childCount".into(), node.child_count.into());
   }
   obj
+}
+
+/// A rect in window coordinates as a record's box: `{ x, y, width, height }`.
+fn box_json(rect: alloy::rendertree::Rect) -> serde_json::Value {
+  serde_json::json!({
+    "x": round2(rect.origin.x),
+    "y": round2(rect.origin.y),
+    "width": round2(rect.size.width),
+    "height": round2(rect.size.height),
+  })
+}
+
+/// A point a tap aims at, `{ x, y }`: unrounded, since a point rounded to
+/// hundredths can leave the part it was aimed into (a node a sliver wide at
+/// the edge of its clipper).
+fn aim_json(aim: alloy::rendertree::Point) -> serde_json::Value {
+  serde_json::json!({ "x": aim.x as f64, "y": aim.y as f64 })
+}
+
+/// `RenderTree::visibility` as a record: `{ box: { x, y, width, height },
+/// aim: { x, y }, cut, region }`, the bounds of the part of the node a user
+/// sees (rounded like a record's box), the point a tap reaches it at
+/// (unrounded), whether anything cut it, and the region the aim is in
+/// (`box`, `design`, `glyphs`, `stroke`); `{ box, aim: null, cut, by }` when
+/// it is seen and no pointer reaches it, its glyphs outside the frame of
+/// the text `by`; or `{ hidden, by? }`, why nothing of it is seen
+/// (`unmounted`, `not-displayed`, `exiting`, `transparent`, `empty`,
+/// `no-glyphs`, `clipped`, `behind-eye`), with `by` the node that hid it,
+/// faded it out or clipped it away.
+pub fn visibility_record(visibility: alloy::rendertree::Visibility) -> serde_json::Value {
+  use alloy::rendertree::{AimRegion, Hidden, Visibility};
+  let (reason, by) = match visibility {
+    Visibility::Visible { bounds, aim, cut, region, .. } => {
+      let region = match region {
+        AimRegion::Box => "box",
+        AimRegion::Design => "design",
+        AimRegion::Glyphs => "glyphs",
+        AimRegion::Stroke => "stroke",
+      };
+      return serde_json::json!({ "box": box_json(bounds), "aim": aim_json(aim), "cut": cut, "region": region });
+    }
+    Visibility::OutOfReach { bounds, cut, by } => {
+      return serde_json::json!({ "box": box_json(bounds), "aim": null, "cut": cut, "by": by });
+    }
+    Visibility::Hidden(Hidden::Unmounted) => ("unmounted", None),
+    Visibility::Hidden(Hidden::NotDisplayed(by)) => ("not-displayed", Some(by)),
+    Visibility::Hidden(Hidden::Exiting) => ("exiting", None),
+    Visibility::Hidden(Hidden::Transparent(by)) => ("transparent", Some(by)),
+    Visibility::Hidden(Hidden::Empty) => ("empty", None),
+    Visibility::Hidden(Hidden::NoGlyphs) => ("no-glyphs", None),
+    Visibility::Hidden(Hidden::Clipped(by)) => ("clipped", Some(by)),
+    Visibility::Hidden(Hidden::BehindEye) => ("behind-eye", None),
+  };
+  match by {
+    Some(by) => serde_json::json!({ "hidden": reason, "by": by }),
+    None => serde_json::json!({ "hidden": reason }),
+  }
 }
 
 /// The subtree as an outline: one node per line indented by depth, with its
@@ -163,8 +260,12 @@ fn outline_lines(
 /// True when the painted quad is still the axis-aligned box the snapshot
 /// already reports (top-left, top-right, bottom-right, bottom-left of its own
 /// AABB) - the untransformed common case, where emitting it would be noise.
-fn quad_is_aabb(quad: &[alloy::rendertree::Point; 4]) -> bool {
+/// A part in front of the eye that is not four corners never is.
+fn quad_is_aabb(quad: &[alloy::rendertree::Point]) -> bool {
   const EPS: f32 = 0.01;
+  if quad.len() != 4 {
+    return false;
+  }
   let eq = |a: f32, b: f32| (a - b).abs() < EPS;
   let (min_x, max_x) =
     (quad.iter().map(|p| p.x).fold(f32::MAX, f32::min), quad.iter().map(|p| p.x).fold(f32::MIN, f32::max));

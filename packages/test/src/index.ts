@@ -103,6 +103,23 @@ export interface NodeRecord {
   text?: string
   label?: string
   props?: Record<string, unknown>
+  /**
+   * The part of the box a user sees, where a clipping ancestor or the
+   * window cut it: the bounds of the box as they cut it, or `false` when
+   * nothing of it is seen. Absent when the whole box is visible.
+   */
+  visible?: false | { x: number; y: number; width: number; height: number }
+  /**
+   * The point a tap reaches the node at (unrounded), wherever that is not
+   * the center of its box: a cut node (inside the part `visible` gives), a
+   * turned box (the center of its painted shape), a text or a span (in its
+   * glyphs; a span's box is its text's frame), a line (on its stroke), a
+   * design-size view whose design area does not fill its box (in the
+   * letterboxed design area). A gesture on a locator aims there; absent, at
+   * the center of the box. Null when the node is painted but no pointer
+   * reaches it: a text or a span drawn outside the frame it is hit in.
+   */
+  aim?: { x: number; y: number } | null
   children?: NodeRecord[]
   [field: string]: unknown
 }
@@ -120,10 +137,12 @@ export interface Locator {
   /** Whether this names exactly one node right now. Never throws. */
   readonly exists: boolean
   /**
-   * Whether the node is painted where a user could see it: mounted, its
-   * painted box not cut away by a clipping ancestor or the window, and not
-   * faded out. False when the node is not there. It says nothing of what
-   * is painted over it; a tap does (it fails on a covered node).
+   * Whether the node is painted where a user could see it: mounted and
+   * displayed, its painted box not cut away by a clipping ancestor or the
+   * window, and not faded out; a span with some of its glyphs laid out.
+   * False when the node is not there. It says nothing of whether a pointer
+   * reaches it (a label drawn outside the frame it is hit in is visible),
+   * nor of what is painted over it; a tap does (it throws on both).
    */
   readonly visible: boolean
   /** The text the node shows; undefined for a node that is no text. */
@@ -607,16 +626,26 @@ export interface TestApp {
    */
   until(holds: () => boolean, options?: { maxMs?: number }): Promise<void>
   /**
-   * A tap at the node's painted center, or at a point: down, a frame (and
-   * `holdMs`, if given), up, and one frame more, so the tree is current
-   * when this returns. A mouse is moved there a frame ahead. Naming a node
-   * that something else covers at that point throws, saying what is there;
-   * a point lands on whatever is there.
+   * A tap on a node, or at a point: down, a frame (and `holdMs`, if
+   * given), up, and one frame more, so the tree is current when this
+   * returns. A mouse is moved there a frame ahead. A node is tapped at the
+   * center of the part of it that is visible: its painted box as the
+   * clipping ancestors (scrollers, hidden overflow) and the window cut it,
+   * rotated ones along their own edges; a span in its own glyphs, a line on
+   * its stroke, a design-size view in its letterboxed design area. The tap
+   * lands on the node or throws, never elsewhere: the node, something in
+   * it, or a container that captures (`pointerEvents="all"`) or that a
+   * `pointerEvents="none"` node lets the pointer through to must take the
+   * pointer there. Otherwise it throws, naming what covers the node, or the
+   * container that takes the pointer where the node's own shape (a path)
+   * misses its center; a node with no visible part throws saying why.
+   * Nothing is scrolled into view. A point lands on whatever is there.
    */
   tap(target: Locator | Point, options?: PointerOptions & { holdMs?: number }): Promise<void>
   /**
-   * A drag from one node's center (or point) to another's: down, one move
-   * per frame along the line over `durationMs` (default 300), up.
+   * A drag from one node (or point) to another: down, one move per frame
+   * along the line over `durationMs` (default 300), up. A node is aimed at
+   * as `tap` aims, and it throws as `tap` does.
    */
   drag(
     from: Locator | Point,
@@ -777,7 +806,7 @@ function locatorFields(
       get: () => {
         let ids = resolve()
         if (ids.length > 1) one()
-        return ids.length === 1 && gui.visible(ids[0]!)
+        return ids.length === 1 && "box" in visibilityOf(ids[0]!)
       },
     },
     text: { get: () => record().text },
@@ -840,33 +869,131 @@ function isLocator(target: Locator | Point): target is Locator {
   return "record" in target
 }
 
-// Where a gesture on `target` lands, and that it lands on it: the center of
-// a node's painted box, which must reach the node when it is hit tested.
+// `gui.visibility`, parsed: the part of the node a user sees and the point
+// a pointer reaches it at, the part alone where none does, or why nothing
+// of it is seen.
+type Visibility =
+  | {
+      box: { x: number; y: number; width: number; height: number }
+      aim: Point
+      cut: boolean
+      region: "box" | "design" | "glyphs" | "stroke"
+    }
+  | {
+      box: { x: number; y: number; width: number; height: number }
+      aim: null
+      cut: boolean
+      by: number
+    }
+  | {
+      hidden:
+        | "unmounted"
+        | "not-displayed"
+        | "exiting"
+        | "transparent"
+        | "empty"
+        | "no-glyphs"
+        | "clipped"
+        | "behind-eye"
+      by?: number
+    }
+
+function visibilityOf(id: number): Visibility {
+  return JSON.parse(gui.visibility(id)) as Visibility
+}
+
+// A node named by its id, for a message: as `describeNode` names its
+// record, or by the id once it is gone.
+function describeId(id: number): string {
+  let json = gui.node(id, 0)
+  return json === null ? `node #${id}` : describeNode(JSON.parse(json) as NodeRecord)
+}
+
+// Why a node is not visible, in words, for a gesture's error.
+function hiddenReason(record: NodeRecord, hidden: Exclude<Visibility, { box: unknown }>): string {
+  switch (hidden.hidden) {
+    case "behind-eye":
+      return "it is behind the eye of a perspective it is turned under"
+    case "clipped":
+      return hidden.by === (gui.path(record.id) ?? [])[0]
+        ? "it is outside the window"
+        : `${describeId(hidden.by!)} clips it away`
+    case "not-displayed":
+      return hidden.by === record.id ? "it is not displayed" : `${describeId(hidden.by!)} is not displayed`
+    case "transparent":
+      return hidden.by === record.id ? "it is faded out" : `${describeId(hidden.by!)} is faded out`
+    case "exiting":
+      return "it is on its way out"
+    case "empty":
+      return "its painted box has no area"
+    case "no-glyphs":
+      return "none of its glyphs is laid out"
+    case "unmounted":
+      return "it is not mounted"
+  }
+}
+
+// Where a gesture on `target` lands, and that it lands on it: the center
+// of the part of a node a user sees (its painted quad as its clipping
+// ancestors and the window cut it, WebDriver's in-view center point; the
+// centroid of that part, which lies inside it under a rotation too; for a
+// span, in its glyphs), which must reach the node when it is hit tested.
+// A node with no part in view, or seen only where no pointer reaches it,
+// throws, saying why; nothing scrolls it into view.
 function pointOf(target: Locator | Point, verb: string): Point {
   if (!isLocator(target)) return target
   let record = target.record
-  let at = { x: record.x + record.width / 2, y: record.y + record.height / 2 }
-  if (!gui.visible(record.id))
+  let visibility = visibilityOf(record.id)
+  if (!("box" in visibility))
     throw new Error(
-      `${verb}: ${describeNode(record)} is not visible (its painted box is ${record.width} x ${record.height} at ${record.x}, ${record.y})`,
+      `${verb}: ${describeNode(record)} is not visible: ${hiddenReason(record, visibility)} (its painted box is ${record.width} x ${record.height} at ${record.x}, ${record.y})`,
     )
-  let hit = gui.hit(at.x, at.y)
-  let landed = hit[hit.length - 1]
-  let own = gui.path(record.id) ?? []
-  // Reaching the node, something inside it, or the container it sits in
-  // (a node that takes no pointer events itself) is reaching it.
-  if (landed === undefined)
+  if (visibility.aim === null) {
+    let whose = visibility.by === record.id ? "it" : describeId(visibility.by)
     throw new Error(
-      `${verb}: nothing takes a pointer at ${at.x}, ${at.y}, the center of ${describeNode(record)}`,
-    )
-  if (!hit.includes(record.id) && !own.includes(landed)) {
-    let cover = gui.node(landed, 0)
-    let there = cover === null ? `node #${landed}` : describeNode(JSON.parse(cover) as NodeRecord)
-    throw new Error(
-      `${verb}: ${describeNode(record)} is covered at its center (${at.x}, ${at.y}) by ${there}`,
+      `${verb}: ${describeNode(record)} takes no pointer: its glyphs lie outside the frame ${whose} takes a pointer in`,
     )
   }
-  return at
+  let at = visibility.aim
+  // Where the point is in the node, for the messages, from the region the
+  // aim is in: the center of a box nothing cut (the record has no `aim`),
+  // else the part the aim was found in.
+  let [where, whereOf] =
+    record.aim === undefined
+      ? ["its center", "the center of"]
+      : {
+          glyphs: ["a point of its glyphs", "a point of the glyphs of"],
+          stroke: ["a point of its stroke", "a point of the stroke of"],
+          design: ["the center of its design area", "the center of the design area of"],
+          box: visibility.cut
+            ? ["the center of its visible part", "the center of the visible part of"]
+            : ["the center of its painted shape", "the center of the painted shape of"],
+        }[visibility.region]
+  let hit = gui.hit(at.x, at.y)
+  let landed = hit[hit.length - 1]
+  if (landed === undefined)
+    throw new Error(
+      `${verb}: nothing takes a pointer at ${at.x}, ${at.y}, ${whereOf} ${describeNode(record)}`,
+    )
+  // A gesture lands on the node or throws; it never lands elsewhere
+  // unsaid. Reaching the node or something inside it is reaching it.
+  if (hit.includes(record.id)) return at
+  // Reaching the container it sits in is reaching it in two cases only:
+  // the node takes no pointer events itself (pointerEvents "none"), or the
+  // container captures every pointer in its box (pointerEvents "all").
+  let own = gui.path(record.id) ?? []
+  if (own.includes(landed)) {
+    if (gui.pointerEvents(record.id) === "none" || gui.pointerEvents(landed) === "all") return at
+    // An ancestor takes the pointer at the aim, the node does not: its hit
+    // shape misses that point (a path, a ring), or the node lies outside
+    // the ancestor's hit box. Say what is known: the point and who took it.
+    throw new Error(
+      `${verb}: ${describeNode(record)} does not take the pointer at ${where} (${at.x}, ${at.y}); ${describeId(landed)}, which holds it, takes it there`,
+    )
+  }
+  throw new Error(
+    `${verb}: ${describeNode(record)} is covered at ${where} (${at.x}, ${at.y}) by ${describeId(landed)}`,
+  )
 }
 
 function framesFor(ms: number): number {

@@ -66,6 +66,7 @@ function Pickable(p: { name: string; color: Color; geometry: Geometry; position:
   // The floor point under the pointer at the mesh's height: the camera
   // ray through the event's scene pixel meets the plane y = mesh y.
   let floorPoint = (e: NodePointerEvent): [number, number] | null => {
+    if (e.x === null || e.y === null) return null
     let ray = scene.screenRay(e.x, e.y)
     if (Math.abs(ray.direction[1]) < 1e-6) return null
     let t = (e.mesh.position[1] - ray.origin[1]) / ray.direction[1]

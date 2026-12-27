@@ -14,7 +14,8 @@ fn place(tree: &mut RenderTree, id: u64, x: f32, y: f32, w: f32, h: f32) {
   l.computed.size = taffy::Size { width: w, height: h };
 }
 
-fn assert_xy(got: Point, x: f32, y: f32) {
+fn assert_xy(got: impl Into<Option<Point>>, x: f32, y: f32) {
+  let got = got.into().expect("a point in this frame");
   let eps = 1e-3;
   assert!((got.x - x).abs() < eps && (got.y - y).abs() < eps, "expected ({x}, {y}), got ({}, {})", got.x, got.y);
 }
@@ -706,4 +707,37 @@ fn anchored_detached_rect_hits_through_the_tree() {
   assert_eq!(ids(&tree, 70.0, 90.0), vec![1, 2]);
   assert_eq!(ids(&tree, 105.0, 105.0), vec![1]);
   assert_eq!(ids(&tree, 55.0, 90.0), vec![1]);
+}
+
+// A chain whose card in perspective has no point under the window point
+// (the pointer is behind its eye): the card and every node below get the
+// point at negative infinity, and the arrays stay as long as the chain, so
+// a frozen gesture's deliveries go on.
+#[test]
+fn locals_past_a_plane_the_point_is_behind_the_eye_of_are_negative_infinity() {
+  let mut tree = RenderTree::new();
+  tree.create_node(1, attached());
+  tree.root = Some(1);
+  place(&mut tree, 1, 0.0, 0.0, 800.0, 600.0);
+  let mut card = View::default();
+  card.set_perspective(Some(150.0));
+  card.set_rotate_y(Some(1.0));
+  tree.create_node(2, card.with_layout());
+  tree.insert_node(1, 2, None).expect("insert");
+  place(&mut tree, 2, 100.0, 100.0, 600.0, 200.0);
+  tree.create_node(3, attached());
+  tree.insert_node(2, 3, None).expect("insert");
+  place(&mut tree, 3, 50.0, 20.0, 400.0, 160.0);
+  let along = |x: usize| Point::new(x as f32 + 0.5, 200.0);
+  let card_local = |p: Point| locals_along_path(&tree, &[1, 2], p)[1];
+  // A window point a point of the card in front of the eye is painted at:
+  // a point in every frame down the chain.
+  let seen = (0..800).map(along).find(|&p| card_local(p).is_some()).expect("a window point on the card");
+  let seen = locals_along_path(&tree, &[1, 2, 3], seen);
+  assert_eq!(seen.len(), 3);
+  assert!(seen.iter().flatten().filter(|p| p.x.is_finite() && p.y.is_finite()).count() == 3, "{seen:?}");
+  // A window point only the part behind the eye would project to: none in
+  // the card's frame, nor in any frame below it.
+  let behind = (0..800).map(along).find(|&p| card_local(p).is_none()).expect("a window point behind the card's eye");
+  assert_eq!(locals_along_path(&tree, &[1, 2, 3], behind), vec![Some(behind), None, None]);
 }

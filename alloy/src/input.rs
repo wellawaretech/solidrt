@@ -8,7 +8,8 @@ use std::collections::HashMap;
 // instance - the device doesn't reset just because the app is being swapped -
 // so a host keeps one InputState for the life of the window. Anything whose
 // meaning depends on a particular app's tree (hovered node paths) belongs to
-// that app's layer instead, so it is dropped when the app is replaced.
+// that app's layer instead, so it is dropped when the app is replaced. A
+// test host's device is synthetic and starts over with each test (`clear`).
 //
 // Pointer state is keyed by PointerKey ((PointerType, u64)) so mouse / touch
 // / pen can coexist; nothing in this type assumes a single active pointer.
@@ -36,6 +37,14 @@ impl InputState {
 
   pub fn pointers(&self) -> Vec<(PointerKey, (f32, f32))> {
     self.pointers.borrow().iter().map(|(k, v)| (*k, *v)).collect()
+  }
+
+  /// Forget every pointer and the modifiers: a device that starts over,
+  /// as a test host's synthetic one does for each test, so no position
+  /// left by one test hovers the next one's tree.
+  pub fn clear(&self) {
+    self.pointers.borrow_mut().clear();
+    self.modifiers.set(Modifiers::default());
   }
 
   pub fn set_modifiers(&self, m: Modifiers) {

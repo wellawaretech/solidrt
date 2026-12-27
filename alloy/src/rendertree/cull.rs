@@ -262,12 +262,20 @@ pub(crate) fn child_frame(element: &Element, box_size: Size) -> Size {
   }
 }
 
-// What the node's own build() paints, in its box frame. Kinds default their
-// geometry to the border box (`inherited` for a detached node), text to the
-// content box - the same frames the paint walk hands BuildContext
-// (okf/done/padding-box-divergence.md). A line's and a path's bounds already
-// hold their stroke (the outset is geometry-dependent), so only AA is added.
-// Text the extent cannot be read from is unbounded.
+// What the node's own build() paints, in its box frame, and where it takes
+// the pointer when that reaches further (the hit test's descent is gated
+// on this envelope, so a hit extent outside it would be dead). Kinds
+// default their geometry to the border box (`inherited` for a detached
+// node), text to the content box - the same frames the paint walk hands
+// BuildContext (okf/done/padding-box-divergence.md). A path's bounds
+// already hold their stroke (the outset is geometry-dependent), so only AA
+// is added; a line's reach the stroke test takes (`Line::hit_reach`, at
+// least the slop) can stand past its painted stroke, so its bounds are
+// inflated to that. That is the one hit extent past paint the gate meets:
+// a node is gated only for a point outside its own hit area, and a view's
+// or a detached text's frame is the box of the nearest laid-out ancestor,
+// which that ancestor's extent holds. Text the extent cannot be read from
+// is unbounded.
 fn own_extent(element: &Element, platform: &PlatformContext, inherited: Size) -> Extent {
   let frame = element.frame_size(inherited);
   let content = element.content_box().unwrap_or(Rect::new(Point::zero(), frame));
@@ -300,7 +308,12 @@ fn own_extent(element: &Element, platform: &PlatformContext, inherited: Size) ->
       Some(r) => inflate(r, AA_OUTSET),
       None => Extent::Unbounded,
     },
-    ElementKind::Line(l) => inflate(l.local_bounds(frame), AA_OUTSET),
+    ElementKind::Line(l) => {
+      // The reach past the painted stroke's half (the outset local_bounds
+      // already holds), at least the AA fringe.
+      let past = (l.hit_reach() - l.paint.stroke_width / 2.0).max(0.0);
+      inflate(l.local_bounds(frame), past.max(AA_OUTSET))
+    }
     ElementKind::Path(p) => with_shadow(p.local_bounds(frame), AA_OUTSET, &p.shadow),
   };
   // A laid-out node's box is a harmless superset of what its own build draws

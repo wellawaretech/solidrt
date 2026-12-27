@@ -214,12 +214,40 @@ when exactly one client is connected.
     their JSX names, off-default values only - an absent or empty `props`
     means everything is at its default. Answers "is rotate/color/d applied
     right now" in one call.
+  - `visible`: the part of the node's own box a user sees, when a
+    clipping ancestor (a scroller, `overflow="hidden"`) or the window cut
+    it: `{ x, y, width, height }`, the bounds of the painted box as they
+    cut it (a rotated cut that snips a corner keeps the box's bounds), or
+    `false` when nothing of it is seen (clipped away, faded to opacity 0,
+    on its way out, not displayed, no area, behind the eye of a
+    perspective, or a span with no glyph laid out). Absent means the whole
+    box is visible. It is about the node's own box only: a child that
+    overflows it carries its own `visible`. Two places that paint can draw
+    are left out of it: a point behind the eye of perspectives at two
+    levels, and the thin strip just in front of the eye.
+  - `aim: { x, y }`: the point a tap reaches the node at (unrounded), as
+    an app test's `tap` aims, written wherever it is not the center of the
+    box: a cut node (inside the part `visible` gives), a turned box (the
+    center of its painted shape), a text or a `span` (in its glyphs: a
+    span's box is its whole text's frame), a line (on its stroke: a line
+    takes the pointer only near it), a design-size view whose design area
+    does not fill its box (in the letterboxed design area: the bars take
+    no pointer). Tap `aim` when the record has one, the center of the box
+    otherwise. `null` when the node is seen but no pointer reaches it: a
+    text or a `span` painted outside the frame it is hit in (a label drawn
+    beside a small marker).
   - `quad`: when a rotate, scale or 3D transform anywhere on the ancestor
     chain moved the node off its box, the four painted corners in window
     coordinates `[x0,y0, x1,y1, x2,y2, x3,y3]` (pre-transform top-left,
-    top-right, bottom-right, bottom-left). The box is the quad's
-    axis-aligned bounds, so under a transform it overstates the footprint:
-    read the quad for where edges landed.
+    top-right, bottom-right, bottom-left). Where a perspective puts part of
+    the box behind the eye, the corners of the part in front, cut at the
+    eye's near plane, which can be more or fewer than four; a box reaching
+    toward the eye projects far out there (up to a thousand times its
+    size), which is its true projected geometry, not an error. A point
+    behind the eye of perspectives at two levels, and the strip just in
+    front of the eye, are left out of the quad, although paint can draw
+    them. The box is the quad's axis-aligned bounds, so under a transform
+    it overstates the footprint: read the quad for where edges landed.
   - `exiting: true` on the root of a removal cascade, and
     `exit: { <prop>: "200ms ease-in delay 70ms" }` on every node of it, the
     motion in force per exiting property; freeze the clock
@@ -673,7 +701,8 @@ when exactly one client is connected.
 - POST `/input` with `{ "events": [...] }` - synthetic input through the
   real pipeline, same event shape as the `send_input` tool (tap real
   coordinates read from `/tree` just before: the window's logical size
-  follows the display it sits on, so a size read earlier can be stale).
+  follows the display it sits on, so a size read earlier can be stale;
+  tap a record's `aim` when it has one, the center of its box otherwise).
   A gesture is spelled out in one place, for this API and for app tests
   alike: a `tap` is a down and an up, the up one frame and its `holdMs`
   later, never in the same frame (a real tap is not 0 ms, and the pressed

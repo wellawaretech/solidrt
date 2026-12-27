@@ -39,9 +39,10 @@ const CARET_WIDTH = 1
 // Caret blink half-period: how long the caret shows, then hides.
 const CARET_BLINK_MS = 500
 
-// Shaping width of the placeholder: effectively unbounded, so it never wraps;
-// the viewport clips it.
-const PLACEHOLDER_SHAPE_WIDTH = 1e9
+// An x past the end of any line, for the End key on a multiline field:
+// offsetAtX answers the stop nearest to it, the line's last. Finite, because
+// offsetAtX compares distances, and every distance to Infinity is Infinity.
+const END_OF_LINE_X = 1e9
 
 /** What the shell hands renderLine for one laid-out line. */
 export type LineRender = {
@@ -196,8 +197,10 @@ export function EditorField(props: EditorFieldProps) {
   // The viewport's local point plus its scroll is a content point; the
   // nearest caret stop on the line under it. Locals are exact even on the
   // frozen down path, so a drag keeps mapping after the pointer leaves the
-  // field.
-  let offsetAt = (e: PointerEvent) => {
+  // field. Null when no point of the field is under the pointer (behind the
+  // eye of a perspective, under a scale of 0): the caret stays.
+  let offsetAt = (e: PointerEvent): number | null => {
+    if (e.localX === null || e.localY === null) return null
     let line = editor.lineAtY(e.localY + editor.scrollY())
     return editor.offsetAtX(line, e.localX + editor.scrollX())
   }
@@ -221,6 +224,7 @@ export function EditorField(props: EditorFieldProps) {
   let handleViewportPointerDown = (e: PointerEvent) => {
     if (props.disabled) return
     let offset = offsetAt(e)
+    if (offset === null) return
     buffer.setSelection(e.shiftKey ? buffer.selection().anchor : offset, offset)
     if (e.pointerType !== "touch" && (e.button == null || e.button === 0)) dragArmed = e.pointerId
     restartBlink()
@@ -233,7 +237,9 @@ export function EditorField(props: EditorFieldProps) {
       if (arena.steal(e.pointerId, dragOwner)) dragActive = e.pointerId
     }
     if (dragActive === e.pointerId) {
-      buffer.setSelection(buffer.selection().anchor, offsetAt(e))
+      let offset = offsetAt(e)
+      if (offset === null) return
+      buffer.setSelection(buffer.selection().anchor, offset)
       restartBlink()
     }
   }
@@ -283,7 +289,7 @@ export function EditorField(props: EditorFieldProps) {
       // Multiline: the current line's ends (offsetAtX at 0 / far right, so a
       // wrap boundary resolves to the position that shows on this line).
       if (props.multiline) {
-        let offset = editor.offsetAtX(editor.caretLine(), e.key === "Home" ? 0 : 1e9)
+        let offset = editor.offsetAtX(editor.caretLine(), e.key === "Home" ? 0 : END_OF_LINE_X)
         buffer.setSelection(e.shiftKey ? buffer.selection().anchor : offset, offset)
       } else {
         buffer.move(e.key === "Home" ? "start" : "end", { extend: e.shiftKey })
@@ -553,7 +559,10 @@ export function EditorField(props: EditorFieldProps) {
         onPointerCancel={handleViewportPointerEnd}
       >
         {showPlaceholder() ? (
-          <d-text w={PLACEHOLDER_SHAPE_WIDTH} {...font()} color={theme.color.textMuted} maxLines={1}>
+          // Start-anchored: the placeholder shapes at its natural width, one
+          // line that never wraps, and the viewport clips it; its box is
+          // the text's own.
+          <d-text anchorX="start" {...font()} color={theme.color.textMuted} maxLines={1}>
             {props.placeholder ?? ""}
           </d-text>
         ) : (

@@ -52,6 +52,10 @@ sparkline. The points set the size of its box:
 | `strokeWidth` | `1` | The width of the line. The points are in the center of it. |
 | `drawStyle` | `"stroke"` | With `"fill"`, a polyline is a filled polygon. A segment has no interior, thus it has no fill. |
 
+A line gets pointer events only near its stroke, not in all of its box. The
+limit is half of `strokeWidth`, but at least 2 points. The gaps between dashes
+also get the events. A filled polyline gets them in its polygon too.
+
 The two forms also take these props:
 
 - [Paint](/core/paint/): the ends and the corners of the stroke, dashes, and

@@ -27,6 +27,7 @@ use crate::Context;
 use outline::{straight, Drawn, DrawnGlyphs, Letters, RunRamp};
 use shape::OwnedCache;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use taffy::{AvailableSpace, Display, Style};
 
@@ -46,6 +47,10 @@ pub(crate) const GLYPH_BLOCK_LINES: usize = 16;
 // still draw with it as one paragraph: the breaker's pen is a running f32
 // sum of advances, so adjacent pieces differ from it by rounding only.
 const LINE_JOIN_EPSILON: f32 = 0.01;
+
+// How far a layout's width may be from the width a point is resolved at and
+// still be the layout the point is in (hit_layout).
+const HIT_LAYOUT_SLACK: f32 = 0.5;
 
 /// What happens to text cut off by `max_lines`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -116,6 +121,11 @@ pub struct Text {
   // overrides layered along its span ancestry. Resolved against this Text's
   // own fields at shape time, so a `<text>` prop change needs no resync.
   pub runs: Vec<TextRun>,
+  // Per span under this text, the runs of its subtree: a contiguous range
+  // of `runs`, since they are collected depth first. Written with `runs`
+  // (RenderTree::sync_text); what a span's pointer region reads its runs
+  // by, without a walk over every run of the text.
+  pub(crate) span_runs: HashMap<u64, Range<usize>>,
   pub font_family: String,
   pub font_size: f32,
   pub font_style: FontStyle,
@@ -190,6 +200,7 @@ impl Default for Text {
     Self {
       computed_text: String::new(),
       runs: Vec::new(),
+      span_runs: HashMap::new(),
       font_family: "sans".to_string(),
       font_size: DEFAULT_FONT_SIZE,
       font_style: FontStyle::Normal,
@@ -1567,46 +1578,79 @@ impl Text {
       .collect()
   }
 
-  /// The span whose text is under `point` (text-local, box `size`), from the
-  /// layout the last paint used; None on a miss, or when nothing has been
+  /// The span whose text is under `point` (text-local), from the layout
+  /// the last paint used: the run of `placed_runs` that holds the point,
+  /// half-open like every hit box. None on a miss, or when nothing has been
   /// laid out yet. Atoms are hit as elements, not through here.
   pub fn hit_run(&self, point: Point, content: Rect) -> Option<u64> {
+    let mut hit = None;
+    self.placed_runs(content, &mut |run, _, node| {
+      let inside = point.x >= run.min_x() && point.x < run.max_x() && point.y >= run.min_y() && point.y < run.max_y();
+      if inside {
+        hit = Some(node);
+      }
+      inside
+    });
+    hit
+  }
+
+  /// Every run of glyphs as the last paint placed it, in reading order: the
+  /// run's advance by its line's height, in the text's own frame, the index
+  /// of the text run it is of (into `self.runs`; a span's runs are its
+  /// `span_runs`) and the node it comes from (the leaf span, or the text
+  /// itself). The one placement a pointer is resolved against: `hit_run`
+  /// looks a point up in it, and the pointer region of a text or a span
+  /// (`RenderTree::pointer_region`) is made of it. `visit` answers true to
+  /// stop. Atoms are left out: they are hit as elements. Nothing before the
+  /// text is laid out at `content`'s width.
+  pub fn placed_runs(&self, content: Rect, visit: &mut dyn FnMut(Rect, usize, u64) -> bool) {
     let owned = self.owned.borrow();
     if !owned.key.as_ref().is_some_and(|k| k.matches(self)) {
-      return None;
+      return;
     }
     // The content box, matching build(): the lines were laid out at the
-    // content width and drawn from the content origin, so the lookup and the
-    // point both resolve against that box, not the border box
+    // content width and drawn from the content origin, so the runs resolve
+    // against that box, not the border box
     // (okf/done/padding-box-divergence.md).
     let width = self.shaping_width(&owned, content.size.width);
-    // Paint and hit derive the width from the same content_box() arithmetic,
-    // so the nearest layout is normally an exact match; the tolerance keeps
-    // span hits alive should a caller ever round differently, and a wrap half
-    // a pixel off resolves the same runs.
-    // A stale layout is of the text before a change: not this text's.
-    let index = owned
+    let Some(index) = Self::hit_layout(&owned, width) else { return };
+    let pieces = owned.pieces_for(index);
+    let layout = &owned.layouts[index].layout;
+    let origin = Point::new(
+      content.origin.x + self.x.unwrap_or(0.0) + self.anchor_shift(width),
+      content.origin.y + self.y.unwrap_or(0.0),
+    );
+    for line in &layout.lines {
+      for p in &layout.runs[line.first..line.end] {
+        let piece = &pieces.pieces[p.run];
+        if piece.atom {
+          continue;
+        }
+        let advance = pieces.runs[p.run].metrics.advance;
+        let run = Rect::new(Point::new(origin.x + p.x, origin.y + line.y), Size::new(advance, line.height));
+        if visit(run, piece.style, self.runs[piece.style].node) {
+          return;
+        }
+      }
+    }
+  }
+
+  // The layout a point is resolved against at `width`. Paint and hit
+  // derive the width from the same content_box() arithmetic, so the nearest
+  // layout is normally an exact match; the tolerance keeps span hits alive
+  // should a caller ever round differently, and a wrap half a pixel off
+  // resolves the same runs (HIT_LAYOUT_SLACK). A stale layout is of the
+  // text before a change: not this text's.
+  fn hit_layout(owned: &OwnedCache, width: f32) -> Option<usize> {
+    owned
       .layouts
       .iter()
       .enumerate()
-      .filter(|(_, l)| (l.width - width).abs() < 0.5 && l.stale_from.is_none())
+      .filter(|(_, l)| (l.width - width).abs() < HIT_LAYOUT_SLACK && l.stale_from.is_none())
       .min_by(|(_, a), (_, b)| {
         (a.width - width).abs().partial_cmp(&(b.width - width).abs()).expect("layout widths are finite")
       })
-      .map(|(i, _)| i)?;
-    let pieces = owned.pieces_for(index);
-    let layout = &owned.layouts[index].layout;
-    let local = point
-      - Point::new(
-        content.origin.x + self.x.unwrap_or(0.0) + self.anchor_shift(width),
-        content.origin.y + self.y.unwrap_or(0.0),
-      )
-      .to_vector();
-    let line = layout.lines.iter().find(|l| local.y >= l.y && local.y < l.y + l.height)?;
-    layout.runs[line.first..line.end]
-      .iter()
-      .find(|p| !pieces.pieces[p.run].atom && local.x >= p.x && local.x < p.x + pieces.runs[p.run].metrics.advance)
-      .map(|p| self.runs[pieces.pieces[p.run].style].node)
+      .map(|(i, _)| i)
   }
 
   /// Whether a text can blend by `mode`: every mode but those that clear

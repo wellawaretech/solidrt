@@ -94,6 +94,7 @@ import type { ActionKind, DeltaSink, InputDevice, InputSource } from "./input-ma
 import type { Vec2 } from "./input-axes"
 import { chordName, eventModifiers, mostSpecific, parseModifiers } from "./input-chord"
 import type { Modified, Modifier } from "./input-chord"
+import { pointAt } from "./gesture"
 import { createVelocityTracker } from "./velocity"
 import type { Velocity } from "./velocity"
 import { classifySwipe, SWIPE_DIRECTIONS } from "./swipe"
@@ -372,7 +373,7 @@ export function createPointerFeed(options: PointerFeedOptions = {}): PointerFeed
   }
   let box = { width: 0, height: 0 }
   let unit = () => (box.height > 0 ? box.height : 1)
-  let focalOf = (x: number, y: number): Vec2 | undefined => (box.width > 0 && box.height > 0 ? [x / box.width, y / box.height] : undefined)
+  let focalOf = (x: number | null, y: number | null): Vec2 | undefined => (x !== null && y !== null && box.width > 0 && box.height > 0 ? [x / box.width, y / box.height] : undefined)
 
   // The release velocity of the gesture that just ended, for the drag's
   // end bracket (the transform's up runs before `lifted`).
@@ -443,7 +444,9 @@ export function createPointerFeed(options: PointerFeedOptions = {}): PointerFeed
   return {
     handlers: {
       onPointerDown(e) {
-        if (downs.has(e.pointerId)) return
+        // A down on no point of the node (PointerEvent.localX) starts none
+        // of the gestures below, so no bracket opens for it either.
+        if (downs.has(e.pointerId) || pointAt(e) === null) return
         if (downs.size === 0) box = size(e)
         let button = e.button ?? PRIMARY
         landed(e, button)

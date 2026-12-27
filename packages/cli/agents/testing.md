@@ -108,11 +108,16 @@ test("a tap increments", async app => {
 - Act through the real pipeline: `app.tap(locator)`, `app.drag(from, to, {
   durationMs })`, `app.key("Enter")`, `app.type("text")`, `app.back()` (the
   user's back, into the `onBack` stack), `app.input([...])` in the control
-  API's `send_input` shape. A tap on a node that something
-  covers at its center throws and names the cover (a modal left open is a
-  real bug, not a test problem); `app.tap({ x, y })` lands on whatever is
-  there. Each verb returns after the frame its last event landed in, so
-  the tree is current when it returns.
+  API's `send_input` shape. A gesture on a locator lands at the center of
+  the part of the node that is visible (clipped by scrollers and the
+  window), throws saying why when no part is, and never scrolls. It lands
+  on the node or throws; it never lands elsewhere unsaid. A tap on a node
+  that something covers at that point throws and names the cover (a modal
+  left open is a real bug, not a test problem), and so does one whose own
+  shape (a path) misses its center: tap a point of the shape instead.
+  `app.tap({ x, y })` lands on whatever is there. Each verb returns after
+  the frame its last event landed in, so the tree is current when it
+  returns.
 - Let time pass on purpose: `await app.frame(n)` runs frames,
   `await app.advance(ms)` runs as many as cover the time, `await
   app.settle()` runs the app until it is at rest. After an action that

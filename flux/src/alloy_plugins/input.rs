@@ -8,7 +8,7 @@ use ore::input::Modifiers;
 use rquickjs::{Array, Ctx, JsLifetime, Object};
 
 use crate::emit_event;
-use crate::plugins::marshal::{define_element, define_field};
+use crate::plugins::marshal::{define_element, define_field, or_null};
 
 pub use alloy::rendertree::{InputEvent, PointerKey};
 
@@ -25,8 +25,9 @@ pub fn store_state(ctx: &Ctx<'_>) {
 }
 
 // One routed delivery as the JS pointer event object. `targets`, `localX/Y`
-// and `parentX/Y` are index-parallel (the router guarantees it); JS collapses
-// them to per-handler scalars during the dispatch walk. `time_stamp_ms` is
+// and `parentX/Y` are index-parallel (the router guarantees it), null where
+// the target's frame has no point under the pointer; JS collapses them to
+// per-handler scalars during the dispatch walk. `time_stamp_ms` is
 // the event's `timeStamp` and `predicted` its `predicted` (see `dispatch`),
 // which only a move can be: the enter and leave a predicted move causes are
 // real crossings of where the pointer is shown.
@@ -39,12 +40,13 @@ fn build_pointer_obj<'js>(ctx: &Ctx<'js>, ev: &RoutedPointer, time_stamp_ms: f64
   let local_ys = Array::new(ctx.clone()).expect("localY array");
   let parent_xs = Array::new(ctx.clone()).expect("parentX array");
   let parent_ys = Array::new(ctx.clone()).expect("parentY array");
+  let coordinate = |value: Option<f32>| or_null(ctx, value).expect("a coordinate or null");
   for (i, (&id, (local, parent))) in ev.targets.iter().zip(ev.locals.iter().zip(&ev.parents)).enumerate() {
     define_element(&targets, i, id).expect("set target");
-    define_element(&local_xs, i, local.x).expect("set localX");
-    define_element(&local_ys, i, local.y).expect("set localY");
-    define_element(&parent_xs, i, parent.x).expect("set parentX");
-    define_element(&parent_ys, i, parent.y).expect("set parentY");
+    define_element(&local_xs, i, coordinate(local.map(|p| p.x))).expect("set localX");
+    define_element(&local_ys, i, coordinate(local.map(|p| p.y))).expect("set localY");
+    define_element(&parent_xs, i, coordinate(parent.map(|p| p.x))).expect("set parentX");
+    define_element(&parent_ys, i, coordinate(parent.map(|p| p.y))).expect("set parentY");
   }
   define_field(&obj, "targets", targets).expect("set targets");
   define_field(&obj, "localX", local_xs).expect("set localX");

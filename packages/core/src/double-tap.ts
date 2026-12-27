@@ -61,6 +61,12 @@ export function createTapSequence(options: TapSequenceOptions) {
   return {
     down(e: PointerEvent) {
       let now = e.timeStamp
+      let at = pointAt(e)
+      if (at === null) {
+        // A press on no point of the node is no tap of it.
+        settle(false)
+        return
+      }
       if (first) {
         if (first.upAt === null) {
           // A second finger while the first is down: neither is a tap.
@@ -70,14 +76,14 @@ export function createTapSequence(options: TapSequenceOptions) {
         let gap = now - first.upAt
         if (gap >= DOUBLE_TAP_MIN_MS && gap <= DOUBLE_TAP_MS && !pastSlop(e, first.at, "doubleTapSlop")) {
           settle(true)
-          options.onDouble(e.pointerId, pointAt(e), { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey })
+          options.onDouble(e.pointerId, at, { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey })
           return
         }
         // Too far, too late or a bounce: the first tap stands alone and
         // this down starts over.
         settle(false)
       }
-      first = { id: e.pointerId, at: pointAt(e), downAt: now, upAt: null }
+      first = { id: e.pointerId, at, downAt: now, upAt: null }
       options.onPend?.(e.pointerId)
     },
     move(e: PointerEvent) {

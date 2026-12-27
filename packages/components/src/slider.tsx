@@ -87,8 +87,10 @@ export function Slider(props: SliderProps) {
   // lookup is needed. clientX against getBoundingBox would mix frames: the
   // box's x/y are relative to the nearest positioned ancestor, not the
   // window clientX lives in.
-  let setFromLocalX = (localX: number) => {
-    if (!track) return
+  let setFromLocalX = (localX: number | null) => {
+    // No point of the track is under the pointer (behind the eye of a
+    // perspective, under a scale of 0): the value stays.
+    if (!track || localX === null) return
     let width = getBoundingBox(track)?.width ?? 0
     if (width === 0) return
     let f = clamp(localX / width, 0, 1)

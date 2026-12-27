@@ -60,6 +60,9 @@ export type DispatchDeps = {
   listeners: Set<LayerPointerListener>
 }
 
+// A point in layer pixels.
+type LayerPoint = [x: number, y: number]
+
 type HandlerName = "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onWheel" | "onTap"
 
 // One runtime event object serves every view (SpritePointerEvent for the
@@ -68,8 +71,8 @@ type HandlerName = "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointe
 type InternalEvent = {
   sprite: Sprite | null
   currentTarget: Sprite | SpriteGroup | ViewHandle
-  x: number
-  y: number
+  x: number | null
+  y: number | null
   timeStamp: number
   predicted: boolean
   pointerId: number
@@ -153,9 +156,12 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
   }
 
   let handlersFor = (layout: (() => { width: number; height: number }) | null): LayerHandlers => {
-    let toLayer = (e: ElementPointerEvent): [number, number] => {
+    // Null when no point of the view is under the pointer
+    // (PointerEvent.localX).
+    let toLayer = (e: ElementPointerEvent): LayerPoint | null => {
       let x = e.localX
       let y = e.localY
+      if (x === null || y === null) return null
       let l = layout?.()
       let [width, height] = deps.size()
       if (l && l.width > 0 && l.height > 0) {
@@ -165,12 +171,12 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
       // Undo the camera: screen -> world.
       return unprojectCamera(deps.camera(), x, y)
     }
-    let makeEvent = (sprite: Sprite | null, x: number, y: number, e: ElementPointerEvent): InternalEvent => {
+    let makeEvent = (sprite: Sprite | null, at: LayerPoint | null, e: ElementPointerEvent): InternalEvent => {
       let event: InternalEvent = {
         sprite,
         currentTarget: sprite ?? deps.root,
-        x,
-        y,
+        x: at === null ? null : at[0],
+        y: at === null ? null : at[1],
         timeStamp: e.timeStamp,
         predicted: e.predicted,
         pointerId: e.pointerId,
@@ -188,16 +194,16 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
       }
       return event
     }
-    let topmost = (x: number, y: number): Sprite | null => deps.pick(x, y, deps.camera().zoom ?? 1)[0] ?? null
+    let topmost = (at: LayerPoint | null): Sprite | null => (at === null ? null : (deps.pick(at[0], at[1], deps.camera().zoom ?? 1)[0] ?? null))
     // Enter/leave go to one sprite directly, outside the walk: the event
     // in its sprite view.
-    let hoverEvent = (sprite: Sprite, x: number, y: number, e: ElementPointerEvent): SpritePointerEvent =>
-      makeEvent(sprite, x, y, e) as unknown as SpritePointerEvent
+    let hoverEvent = (sprite: Sprite, at: LayerPoint | null, e: ElementPointerEvent): SpritePointerEvent =>
+      makeEvent(sprite, at, e) as unknown as SpritePointerEvent
 
     return {
       onPointerDown(e) {
-        let [x, y] = toLayer(e)
-        let hit = topmost(x, y)
+        let at = toLayer(e)
+        let hit = topmost(at)
         // A down on a pointer still pressed (its up never came) drops
         // the stale press and its claim.
         let stale = presses.get(e.pointerId)
@@ -209,7 +215,7 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
         for (let p of presses.values()) p.alone = false
         let press: Press = { target: hit, claimed: false, clientX: e.clientX, clientY: e.clientY, moved: false, alone: presses.size === 0, arena: null }
         presses.set(e.pointerId, press)
-        press.claimed = !walk("onPointerDown", makeEvent(hit, x, y, e), true)
+        press.claimed = !walk("onPointerDown", makeEvent(hit, at, e), true)
         // Claim the pointer for a tap someone would hear; a refused claim
         // (another recognizer holds it) is no tap.
         if ((e.button == null || e.button === 0) && tapHeard(hit, !press.claimed)) {
@@ -218,43 +224,44 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
         }
       },
       onPointerMove(e) {
-        let [x, y] = toLayer(e)
+        let at = toLayer(e)
         let press = presses.get(e.pointerId)
         if (press) {
           if (!press.moved && pastSlop(e, press)) press.moved = true
-          walk("onPointerMove", makeEvent(press.target, x, y, e), !press.claimed)
+          walk("onPointerMove", makeEvent(press.target, at, e), !press.claimed)
           return
         }
-        let hit = topmost(x, y)
+        let hit = topmost(at)
         let prev = hover.get(e.pointerId) ?? null
         if (prev !== hit) {
-          if (prev && prev.layer) prev.onPointerLeave?.(hoverEvent(prev, x, y, e))
-          if (hit) hit.onPointerEnter?.(hoverEvent(hit, x, y, e))
+          if (prev && prev.layer) prev.onPointerLeave?.(hoverEvent(prev, at, e))
+          if (hit) hit.onPointerEnter?.(hoverEvent(hit, at, e))
           if (hit) hover.set(e.pointerId, hit)
           else hover.delete(e.pointerId)
         }
-        walk("onPointerMove", makeEvent(hit, x, y, e), true)
+        walk("onPointerMove", makeEvent(hit, at, e), true)
       },
       onPointerUp(e) {
-        let [x, y] = toLayer(e)
+        let at = toLayer(e)
         let press = presses.get(e.pointerId)
         if (!press) {
           // A press this layer never saw go down: deliver to what is
           // under it, as the element model does.
-          walk("onPointerUp", makeEvent(topmost(x, y), x, y, e), true)
+          walk("onPointerUp", makeEvent(topmost(at), at, e), true)
           return
         }
         presses.delete(e.pointerId)
         // Still holding the pointer at the lift: nothing took it.
         let held = press.arena !== null
         release(e.pointerId, press)
-        walk("onPointerUp", makeEvent(press.target, x, y, e), !press.claimed)
+        walk("onPointerUp", makeEvent(press.target, at, e), !press.claimed)
         // The tap rule: the primary button (DOM click; core's tap and
         // long-press gate the same way), the pointer kept in the arena,
         // no travel past the slop, alone for the whole press, released
-        // over the target it pressed (empty space for the layer itself).
+        // over the target it pressed (empty space for the layer itself; no
+        // point of the layer at all is over neither).
         if (e.button != null && e.button !== 0) return
-        if (!held || press.moved || !press.alone || pastSlop(e, press) || topmost(x, y) !== press.target) return
+        if (!held || press.moved || !press.alone || pastSlop(e, press) || at === null || topmost(at) !== press.target) return
         let time = e.timeStamp
         let repeat =
           lastTap !== null &&
@@ -263,7 +270,7 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
           Math.hypot(e.clientX - lastTap.cx, e.clientY - lastTap.cy) <= TAP_REPEAT_SLOP
         let count = repeat ? lastTap!.count + 1 : 1
         lastTap = { time, cx: e.clientX, cy: e.clientY, target: press.target, count }
-        let tap = makeEvent(press.target, x, y, e)
+        let tap = makeEvent(press.target, at, e)
         tap.tapCount = count
         let fire = () => {
           if (!disposed) walk("onTap", tap, !press.claimed)
@@ -271,30 +278,30 @@ export function spriteDispatch(deps: DispatchDeps): SpriteDispatch {
         if (!arena.defer(e.pointerId, fire)) fire()
       },
       onPointerCancel(e) {
-        let [x, y] = toLayer(e)
+        let at = toLayer(e)
         let press = presses.get(e.pointerId)
         if (!press) {
-          walk("onPointerCancel", makeEvent(topmost(x, y), x, y, e), true)
+          walk("onPointerCancel", makeEvent(topmost(at), at, e), true)
           return
         }
         // The press ends where it was: the walk it captured, never a tap.
         presses.delete(e.pointerId)
         release(e.pointerId, press)
-        walk("onPointerCancel", makeEvent(press.target, x, y, e), !press.claimed)
+        walk("onPointerCancel", makeEvent(press.target, at, e), !press.claimed)
       },
       onWheel(e) {
-        let [x, y] = toLayer(e)
-        let event = makeEvent(topmost(x, y), x, y, e)
+        let at = toLayer(e)
+        let event = makeEvent(topmost(at), at, e)
         event.deltaX = e.deltaX
         event.deltaY = e.deltaY
         walk("onWheel", event, true)
       },
       onPointerLeave(e) {
-        let [x, y] = toLayer(e)
+        let at = toLayer(e)
         let prev = hover.get(e.pointerId)
         if (prev) {
           hover.delete(e.pointerId)
-          if (prev.layer) prev.onPointerLeave?.(hoverEvent(prev, x, y, e))
+          if (prev.layer) prev.onPointerLeave?.(hoverEvent(prev, at, e))
         }
       },
     }

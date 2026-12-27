@@ -317,6 +317,11 @@ export interface BoundingBox {
  * own) compose fully; the box is the axis-aligned bounds of the transformed
  * quad. A detached node reports its painted box: its own w/h (or the
  * inherited box), or for `d-line` and `d-path` the geometry plus its stroke.
+ * Under a perspective that puts part of the box behind the eye, the box is
+ * the bounds of the part in front, cut at the eye's near plane (w of a
+ * thousandth): a box reaching toward the eye projects that far out, up to
+ * a thousand times its own size. That is the true projected geometry, not
+ * clamped; the window shows what of it falls inside.
  */
 export function getBoundingBox(node: { id: number }): BoundingBox | null {
   return tree.getBoundingBox(node.id)

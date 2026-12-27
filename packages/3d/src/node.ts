@@ -321,9 +321,11 @@ export type SceneEventBase = {
   /** Camera-ray distance to `point` in world units, or null with it. */
   distance: number | null
   /** Pointer position in scene pixels - project()'s coordinate space
-   * (a view's own pixels under a view leaf). */
-  x: number
-  y: number
+   * (a view's own pixels under a view leaf). Null, both together, when no
+   * point of the leaf is under the pointer: the element event's
+   * `localX`/`localY` are null then. A wheel and a tap always have one. */
+  x: number | null
+  y: number | null
   /** When the event happened, ms: the element event's `timeStamp`. */
   timeStamp: number
   /** The element event's `predicted`: a move the pointer was never
@@ -378,12 +380,16 @@ export type ScenePointerEvent = SceneEventBase & {
 }
 
 type WheelFields = {
+  x: number
+  y: number
   /** The wheel delta as the element event reports it. */
   deltaX: number
   deltaY: number
   native: ElementWheelEvent
 }
 type TapFields = {
+  x: number
+  y: number
   /** 1 for a tap, 2 for the second of a double tap (the same target,
    * within the repeat interval and distance), and so on - DOM's `detail`,
    * Unity's `clickCount`. */

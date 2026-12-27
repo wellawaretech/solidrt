@@ -55,8 +55,10 @@ export function createHoldTimer(options: HoldTimerOptions) {
         disarm()
         return
       }
+      let at = pointAt(e)
+      if (at === null) return
       let ms = options.ms?.() ?? LONG_PRESS_MS
-      armed = { id: e.pointerId, at: pointAt(e), mods: { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, button: e.button } }
+      armed = { id: e.pointerId, at, mods: { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, button: e.button } }
       timer = setTimeout(() => {
         timer = null
         let a = armed!
@@ -136,8 +138,11 @@ export function createLongPress(options: LongPressOptions) {
     },
     onPointerMove: (e: PointerEvent) => {
       if (fired === e.pointerId && last) {
-        options.onLongPressMove?.(e.parentX - last.x, e.parentY - last.y)
-        last = { x: e.parentX, y: e.parentY }
+        // No point in the parent's frame: skipped, as createPan does.
+        let { parentX, parentY } = e
+        if (parentX === null || parentY === null) return
+        options.onLongPressMove?.(parentX - last.x, parentY - last.y)
+        last = { x: parentX, y: parentY }
         return
       }
       hold.move(e)

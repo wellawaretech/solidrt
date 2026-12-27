@@ -103,7 +103,7 @@ function App() {
                 }}
                 onPointerUp={() => (pressed = false)}
                 onPointerMove={e => {
-                  if (pressed && handle) setSprite(handle, { x: e.x, y: e.y })
+                  if (pressed && handle && e.x !== null && e.y !== null) setSprite(handle, { x: e.x, y: e.y })
                 }}
                 onTap={e => {
                   if (e.shiftKey) {

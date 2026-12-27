@@ -280,7 +280,12 @@ export interface TransformProps {
   // this element's own transform, applied around its origin. Set it on the
   // element that rotates. It is not CSS's `perspective` property: on a parent
   // it gives the children no depth and no shared vanishing point. Larger
-  // values give a shallower effect.
+  // values give a shallower effect. Every element's transform is flat (CSS
+  // `transform-style: flat`): a child turned in 3D is drawn, and takes the
+  // pointer, on its parent's plane, which the parent's own transform then
+  // carries. Paint and the pointer agree except in two places: a point behind
+  // the eye of perspectives at two levels, and the thin strip just in front of
+  // the eye, can be painted but take no pointer.
   perspective?: number
   // Subtree translation in pixels, composited post-layout (no re-record, no
   // layout). Unlike the draw primitives' detached-only x/y, these exist on
@@ -353,20 +358,24 @@ export interface PointerEvent {
    * running (its transform chain undone), so it differs per node as the event
    * bubbles. Exact even when the pointer is not over the node: a drag routed
    * along the frozen down-path keeps reporting true local coordinates after
-   * leaving it.
+   * leaving it. Null, both together, when no point of the node is under the
+   * pointer: the pointer is behind the eye of a `perspective` on the node or
+   * an ancestor, or a transform on that chain collapsed (a scale of 0). That
+   * happens only to a node the pointer was on before: on an event of a press
+   * in flight (a move, the up, a cancel, a second button) and on a leave.
    */
-  localX: number
-  localY: number
+  localX: number | null
+  localY: number | null
   /**
    * Pointer position in the frame the running node's own x/y coordinates live
    * in: its parent on the hit path (the window for the root). The drag idiom
    * is `x = parentX - grab offset`, with the grab offset taken from
    * localX/localY at pointer down. The path parent skips
    * pointerEvents="none" ancestors, so it is the layout parent in ordinary
-   * trees.
+   * trees. Null, both together, when the parent's localX/localY are.
    */
-  parentX: number
-  parentY: number
+  parentX: number | null
+  parentY: number | null
   /**
    * Pointer movement since the previous move event, in logical pixels. Mouse
    * reports hardware deltas (summed, never lost, and the only motion signal
@@ -395,6 +404,12 @@ export interface PointerEvent {
 export interface WheelEvent extends PointerEvent {
   deltaX: number
   deltaY: number
+  // A wheel goes to what is under the pointer now, so it always has a
+  // point in every frame.
+  localX: number
+  localY: number
+  parentX: number
+  parentY: number
 }
 
 // Key events use the W3C UI Events vocabulary: `key` is the logical,
@@ -1204,6 +1219,12 @@ export interface DashProps {
 // fill). On a polyline "fill" and "stroke-and-fill" fill the polygon
 // (nonzero, implicitly closed) and hit-test its interior; on the two-point
 // form fill has no effect, a segment has no interior.
+//
+// A line takes the pointer near its stroke only, not anywhere in its box:
+// within half its strokeWidth of its segments, and at least 2 points from
+// them (a thin line stays tappable), dashes' gaps included; a filled
+// polyline also inside its polygon. A line that paints no stroke (a
+// strokeWidth of 0) takes none by it.
 export interface LineProps extends PaintProps, StrokeProps, StrokeJoinProps, InputProps, DashProps {
   /**
    * Polyline vertices as a flat [x0, y0, x1, y1, ...] in the element's local

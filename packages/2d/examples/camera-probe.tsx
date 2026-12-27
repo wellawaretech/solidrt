@@ -166,7 +166,8 @@ function App() {
     // TS narrows `got` to null (the write is inside the handler call above).
     let hit = got as SpritePointerEvent | null
     check(hit !== null && hit.sprite === probe, "pointer at the projected pixel hits the probe")
-    check(hit !== null && Math.abs(hit.x - 320) < 1e-6 && Math.abs(hit.y - 320) < 1e-6, `pointer event carries world coords (${hit ? `${hit.x.toFixed(3)}, ${hit.y.toFixed(3)}` : "none"})`)
+    let [x, y] = [hit?.x ?? NaN, hit?.y ?? NaN]
+    check(Math.abs(x - 320) < 1e-6 && Math.abs(y - 320) < 1e-6, `pointer event carries world coords (${x.toFixed(3)}, ${y.toFixed(3)})`)
     check(nodes.pick(320, 320)[0] === probe, "pick in world space still hits the probe")
   }
 
