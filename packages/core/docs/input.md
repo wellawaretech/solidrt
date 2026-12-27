@@ -105,13 +105,15 @@ position in three frames of reference. This makes the code for a drag short:
 To drag an element, use `x = parentX - grab offset`. Get the grab offset from
 `localX`/`localY` at the pointer down.
 
-A wheel event has the same fields, and these two:
+A wheel event has the same fields as a pointer event. These are new or
+different:
 
 {{ fields packages/core/src/types.d.ts WheelEvent }}
 
 | Field | Description |
 | --- | --- |
 | `deltaX`, `deltaY` | How far to scroll, in pixels. |
+| `localX`, `localY`, `parentX`, `parentY` | The same positions as in a pointer event, but never `null`. |
 
 ## Logical points
 

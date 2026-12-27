@@ -94,14 +94,13 @@ order: guides core tools runtime extensions architecture
   .hero-text > :nth-child(2) { animation-delay: calc(var(--hero-rise-stagger) * 1); }
   .hero-text > :nth-child(3) { animation-delay: calc(var(--hero-rise-stagger) * 2); }
   .hero-text > :nth-child(4) { animation-delay: calc(var(--hero-rise-stagger) * 3); }
-  .hero-text > :nth-child(5) { animation-delay: calc(var(--hero-rise-stagger) * 4); }
   @keyframes hero-rise {
     from {
       opacity: 0;
       transform: translateY(var(--hero-rise-from));
     }
   }
-  /* The mint label with a dash that opens the hero and each section. */
+  /* The mint label with a dash that opens each section. */
   .eyebrow {
     display: flex;
     align-items: center;
@@ -307,7 +306,6 @@ order: guides core tools runtime extensions architecture
 
 <div class="hero">
 <div class="hero-text">
-<p class="eyebrow">The Solid Runtime</p>
 <p class="hero-title" role="heading" aria-level="1"><span>One codebase.</span><span class="hero-accent">Every screen.</span></p>
 <p class="hero-lead">SolidRT lets you build cross-platform native apps with familiar web technologies. Built from the ground up for developers and AI agents to work together.</p>
 <ul class="hero-chips">
@@ -384,8 +382,8 @@ render(() => <App />)
     </li>
     <li>
       <strong>Reach the device and the network.</strong>
-      Camera, microphone, audio, video, files, HTTP, SQLite, and peer-to-peer
-      have one API on desktop and phone, built into
+      Camera, microphone, audio, video, files, HTTP, SSH, SQLite, and
+      peer-to-peer have one API on desktop and phone, built into
       <a href="/runtime/">the runtime</a>, with no plugin per platform.
     </li>
     <li>

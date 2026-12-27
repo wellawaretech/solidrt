@@ -9,8 +9,8 @@ programs there, and reads and writes their data as streams. It can also open
 a terminal, and connect to a third computer through the server.
 
 The client is part of the runtime. It does not start the `ssh` program. Thus
-it is the same on all platforms, also on iOS, where an app cannot start
-a process, and on Android, which has no `ssh` program.
+it is the same on all platforms. This includes iOS, where an app cannot start
+a process, and Android, which has no `ssh` program.
 
 The app gives all the data. `flux:ssh` does not read `~/.ssh`,
 `known_hosts`, an SSH agent or an environment variable. It does not ask the

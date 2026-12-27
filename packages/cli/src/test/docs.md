@@ -231,8 +231,19 @@ lists the texts and the labels that are there.
 ### Send input
 
 `app.tap`, `app.drag`, `app.key`, `app.type` and `app.input` send input. The
-events have the same form as the events of the MCP tool `send_input`. If
-something covers the node of a tap, the tap fails and the error names the cover.
+events have the same form as the events of the MCP tool `send_input`.
+
+A tap on a locator goes to the center of the visible part of the node. It does
+not scroll the node into view. The tap fails in these cases, and the error
+gives the cause:
+
+- No part of the node is visible.
+- Something covers the node at that point. The error names the cover.
+- The node does not get the pointer at that point. For example, the center of a
+  ring is not part of its shape.
+
+`app.drag` uses the same rules for its two ends. A tap on a point
+(`{ x, y }`) goes to the element that is there.
 
 The data folder and the fetch cache are empty at the start of every test.
 
