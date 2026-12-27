@@ -317,7 +317,8 @@ declare module "flux:spatial" {
    * when anything was written. */
   export function flush(): void
   /** The frame's start pass, core's to call after the frame callbacks and
-   * their reactive flush: start the lifecycle motion they declared (the
+   * their reactive flush, and again after each run of the post-layout
+   * handlers: start the lifecycle motion they declared (the
    * enter of a node created in the frame from its `from`, the exit of one
    * let go of), so a read in the late pass of onBeforeRender sees the pose
    * the frame draws. Running motion steps before the callbacks instead.

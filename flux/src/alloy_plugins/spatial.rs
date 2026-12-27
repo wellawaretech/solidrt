@@ -668,7 +668,9 @@ fn flush(ctx: Ctx<'_>) -> rquickjs::Result<()> {
 /// nodes created in the frame, exits of nodes let go of), the frame's
 /// start pass: core calls it after the frame callbacks and their reactive
 /// flush, before the late pass, so a late-pass read sees the pose the
-/// frame draws. Motion it started is demand: the frame is requested.
+/// frame draws, and again after the flush of each post-layout round, for
+/// the nodes its handlers created. Motion it started is demand: the frame
+/// is requested.
 fn start_transitions(ctx: Ctx<'_>) -> rquickjs::Result<()> {
   let st = super::gui(&ctx);
   if st.alloy.spatial().start_transitions() {

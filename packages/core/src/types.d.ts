@@ -701,7 +701,10 @@ export interface TransitionSpring {
   delay?: number
   /**
    * Mount-time enter animation: at the element's first attach the property
-   * snaps to this value and animates to the value it mounted with. Numbers
+   * snaps to this value and animates to the value it mounted with. The first
+   * frame that paints the element shows it at this value, wherever in the
+   * frame it was mounted (an `onLayout` or `onResize` handler included).
+   * Numbers
    * for the scalar properties; the color property takes a CSS color string
    * or packed number; the shadow property a {@link ShadowProps} object or
    * `null` for none; or a {@link TransitionEndpoint} giving the enter its
@@ -713,8 +716,9 @@ export interface TransitionSpring {
    * Removal exit animation: when an element unmounts, every `exit`
    * declared on it or under it animates its property to this value
    * (honoring `delay`), and the unmounted element stays visible, subtree
-   * and all, until the last of them settles, then frees. Same value forms
-   * as `from`, per-property only. A move never plays it, the exiting
+   * and all, until the last of them settles, then frees. An element that
+   * was never painted has nothing to animate away and frees at once. Same
+   * value forms as `from`, per-property only. A move never plays it, the exiting
    * subtree is hit-test invisible, and no onTransitionEnd fires (the
    * components are already disposed). An exiting element leaves the layout
    * flow at once: its siblings reflow as if it were gone, and it is painted
@@ -741,7 +745,10 @@ export interface TransitionTween {
   delay?: number
   /**
    * Mount-time enter animation: at the element's first attach the property
-   * snaps to this value and animates to the value it mounted with. Numbers
+   * snaps to this value and animates to the value it mounted with. The first
+   * frame that paints the element shows it at this value, wherever in the
+   * frame it was mounted (an `onLayout` or `onResize` handler included).
+   * Numbers
    * for the scalar properties; the color property takes a CSS color string
    * or packed number; the shadow property a {@link ShadowProps} object or
    * `null` for none; or a {@link TransitionEndpoint} giving the enter its
@@ -753,8 +760,9 @@ export interface TransitionTween {
    * Removal exit animation: when an element unmounts, every `exit`
    * declared on it or under it animates its property to this value
    * (honoring `delay`), and the unmounted element stays visible, subtree
-   * and all, until the last of them settles, then frees. Same value forms
-   * as `from`, per-property only. A move never plays it, the exiting
+   * and all, until the last of them settles, then frees. An element that
+   * was never painted has nothing to animate away and frees at once. Same
+   * value forms as `from`, per-property only. A move never plays it, the exiting
    * subtree is hit-test invisible, and no onTransitionEnd fires (the
    * components are already disposed). An exiting element leaves the layout
    * flow at once: its siblings reflow as if it were gone, and it is painted

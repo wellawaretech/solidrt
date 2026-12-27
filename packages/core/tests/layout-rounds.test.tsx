@@ -18,6 +18,7 @@ import {
   Show,
 } from "@solidrt/core"
 import type { BoxResizeEvent, ScrollOffset } from "@solidrt/core"
+import { render } from "flux:rendertree"
 
 // Lattice's bound (POST_LAYOUT_ROUNDS).
 const ROUNDS = 4
@@ -28,8 +29,14 @@ type Node = { id: number }
 /** The rounds of the last frame that rebuilt, and whether it was stopped. */
 function lastRounds(app: TestApp): { rounds: number; stopped: number } {
   let { window } = app.stats({ windowFrames: 1 }) as {
-    window: { postLayoutRoundsMax: number; postLayoutStopped: number }
+    window: {
+      postLayoutRoundsMax: number
+      postLayoutStopped: number
+      worst: { postLayoutRounds: number }
+    }
   }
+  // A window of one frame: that frame is its worst.
+  expect(window.worst.postLayoutRounds).toBe(window.postLayoutRoundsMax)
   return { rounds: window.postLayoutRoundsMax, stopped: window.postLayoutStopped }
 }
 
@@ -215,6 +222,77 @@ test("a handler that never settles stops at the bound, the frame paints, and the
   expect(runs).toBe(settled)
   let { width, height: tall } = await app.painted(box)
   expect([width > 0, tall > 0]).toEqual([true, true])
+})
+
+test("a chain longer than the bound goes on in the next frame, with nothing written in between", async (app) => {
+  let heights = Array.from({ length: ROUNDS + 2 }, () => createSignal(0))
+  let last = heights.length - 1
+  let told: number[] = []
+  await app.mount(() => (
+    <view width={WIDTH}>
+      {heights.map(([height], k) => (
+        <view
+          height={height()}
+          onResize={(e) => {
+            if (k === last) told.push(e.height)
+            else heights[k + 1]![1](e.height + 1)
+          }}
+        />
+      ))}
+    </view>
+  ))
+  await app.settle()
+  told.length = 0
+  heights[0]![1](50)
+  await app.frame()
+  expect([told, lastRounds(app)]).toEqual([[], { rounds: ROUNDS, stopped: 1 }])
+  // The runtime asks for the frame that goes on by itself, and that frame
+  // lays out although nothing was written since: settle runs only what is
+  // asked for.
+  await app.settle()
+  expect([told, lastRounds(app)]).toEqual([[50 + last], { rounds: 2, stopped: 0 }])
+})
+
+test("a frame drawn by the direct render export leaves its reports to the next frame", async (app) => {
+  let told: number[] = []
+  let [height, setHeight] = createSignal(10)
+  let box = app.ref()
+  await app.mount(() => (
+    <view width={WIDTH}>
+      <view ref={box} height={height()} onResize={(e) => told.push(e.height)} />
+    </view>
+  ))
+  await app.settle()
+  told.length = 0
+  setHeight(20)
+  flush()
+  render()
+  expect([box.box.height, told]).toEqual([20, []])
+  await app.settle()
+  expect(told).toEqual([20])
+
+  // Drawn three times, the last two from the list the first retained: the
+  // frame that reports is still asked for.
+  setHeight(25)
+  flush()
+  for (let k = 0; k < 3; k++) render()
+  expect(told).toEqual([20])
+  await app.settle()
+  expect(told).toEqual([20, 25])
+
+  // A write ahead of each: the frame is asked for under one reason.
+  for (let to of [30, 40, 50]) {
+    setHeight(to)
+    flush()
+    render()
+  }
+  let reasons = await app.settle({ maxMs: 0 }).then(
+    () => "none",
+    (e: unknown) => String(e),
+  )
+  expect(reasons.split("a size or scroll offset to report").length - 1).toBe(1)
+  await app.settle()
+  expect(told).toEqual([20, 25, 50])
 })
 
 test("the publish pass runs after every round", async (app) => {

@@ -108,6 +108,18 @@ fn wrong_type_names_the_received_value() {
 }
 
 #[test]
+fn a_scroll_offset_must_be_finite() {
+  for axis in ["scrollX", "scrollY"] {
+    assert!(apply("view", axis, num(-3.5)).is_ok());
+    assert!(apply("view", axis, PropValue::Null).is_ok());
+    for bad in [f64::NAN, f64::INFINITY] {
+      let err = apply("view", axis, num(bad)).unwrap_err();
+      assert!(err.starts_with(&format!("{axis} must be a finite number")), "{err}");
+    }
+  }
+}
+
+#[test]
 fn pct_values() {
   let pct = map(&[("__unit", text("pct")), ("v", num(50.0))]);
   assert_eq!(apply("view", "width", pct), Ok(Damage::Layout));

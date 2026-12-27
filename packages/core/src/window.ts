@@ -556,9 +556,11 @@ export function keyboardHeight(): number {
 // write made by a handler would otherwise reach its node a frame late. The
 // drain lives here, the way runFrame drains before renderFrame, so that no
 // handler has to flush for itself. A throwing handler skips neither the
-// handlers after it nor the flush. The publish pass (onBeforeRender) runs
-// again after the flush, for the same reason: what a handler hands an
-// extension lands in this frame's paint too.
+// handlers after it nor the flush. The rest of runFrame's order runs again
+// after the flush, for the same reason: the start pass, so that a scene node
+// a handler created is at its `from` in this frame's paint (an element's
+// enter starts in the paint pass itself), and the publish pass
+// (onBeforeRender), so that what a handler hands an extension lands in it.
 let layoutHandlers: (() => void)[] = []
 let layoutSubscribed = false
 
@@ -575,6 +577,7 @@ function runLayoutHandlers() {
   } catch (err) {
     console.error("Error in reactive flush:", err)
   }
+  startTransitions()
   runPublish()
 }
 

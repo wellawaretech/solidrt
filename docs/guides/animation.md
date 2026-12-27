@@ -60,7 +60,8 @@ The props that can animate are numbers, `color` and `shadow`. For example:
 `from` gives the value at which an element starts when it appears. The
 element then moves to the value in its props. `exit` gives the value to
 which an element moves when you remove it. The element stays on the screen
-until the exit is complete.
+until the exit is complete. An element that was never on the screen has no
+exit.
 
 ```tsx nocheck
 const SLIDE = { duration: 500, bounce: 0.2, from: -80, exit: 80 } satisfies Transition

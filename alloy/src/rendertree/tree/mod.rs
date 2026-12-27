@@ -384,8 +384,8 @@ impl RenderTree {
     // before the insert and covers the new child after the next layout.
     self.structural_damage(parent_id, child_has_layout || child_is_span);
 
-    // The enter pass (`from`) runs at the frame's advance, not here: the
-    // config and the mounted values may still be on their way.
+    // The enter pass (`from`) runs later in the frame (`start_enters`), not
+    // here: the config and the mounted values may still be on their way.
     if !self.node(node_id).lifecycle.entered {
       self.transitions.entering.push(node_id);
     }

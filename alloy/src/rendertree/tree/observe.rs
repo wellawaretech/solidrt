@@ -31,6 +31,13 @@ pub(super) struct Observed {
   offsets: NodeMap<Vector>,
 }
 
+// Whether a value is the one last reported. NaN counts as itself, unlike in a
+// float compare: a value that never equals its report is news in every round
+// of every frame.
+fn told(last: f32, now: f32) -> bool {
+  last == now || (last.is_nan() && now.is_nan())
+}
+
 impl RenderTree {
   /// Keep the registry in step with `id`'s interest. What the node has when
   /// it is first observed is not a change: a laid-out node reports its next
@@ -89,14 +96,16 @@ impl RenderTree {
   fn scrolled(&self) -> impl Iterator<Item = (u64, Vector)> + '_ {
     self.observed.offsets.iter().filter_map(|(&id, last)| {
       let offset = self.scroll_offset(id)?;
-      (offset != *last && self.observable(id)).then_some((id, offset))
+      (!(told(last.x, offset.x) && told(last.y, offset.y)) && self.observable(id)).then_some((id, offset))
     })
   }
 
   fn resized(&self) -> impl Iterator<Item = (u64, Size)> + '_ {
     self.observed.relaid.iter().filter_map(|&id| {
       let size = self.layout_box(id)?.size;
-      (self.observed.sizes.get(&id) != Some(&Some(size)) && self.observable(id)).then_some((id, size))
+      let last = self.observed.sizes.get(&id).copied().flatten();
+      let same = last.is_some_and(|last| told(last.width, size.width) && told(last.height, size.height));
+      (!same && self.observable(id)).then_some((id, size))
     })
   }
 

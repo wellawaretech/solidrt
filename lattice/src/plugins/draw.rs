@@ -255,8 +255,10 @@ impl RenderInner {
       return;
     }
     self.last_unsettled_warn.set(Some(Instant::now()));
+    // What is known is that the last round still changed something: a chain
+    // that ends right there reads the same as one that never ends.
     qtx.logger().warn(&format!(
-      "Layout did not settle in {POST_LAYOUT_ROUNDS} rounds: an onLayout, onResize or onScroll handler changes it each time it runs. The rest runs in the next frame. A handler must write only what differs"
+      "Layout or a scroll offset still changed in the last of the {POST_LAYOUT_ROUNDS} post-layout rounds of a frame, so the onLayout, onResize and onScroll handlers go on in the next one. When this repeats, a handler writes another value each time it runs: write only what differs"
     ));
   }
 
@@ -414,7 +416,9 @@ impl RenderInner {
         // cost as a live share of a moving frame period (an app reusing its
         // display list at 60 Hz showed PNT 350%) and its boundary counts as
         // current.
-        let mut b = match frame.commit().expect("Failed to submit display list") {
+        // What an earlier frame carried over runs in this one's layout phase
+        // (`lay_out`), so it is taken up here.
+        let mut b = match frame.resume().commit().expect("Failed to submit display list") {
           Commit::Reused { content_changed, damage_px } => {
             let mut s = stats.borrow_mut();
             s.note_reused();

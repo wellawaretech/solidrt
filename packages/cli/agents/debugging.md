@@ -477,8 +477,10 @@ when exactly one client is connected.
   carries its own `postLayoutRounds`): 1 is a frame whose handlers changed
   nothing, 2 to 4 one whose measurements depend on each other, each round
   after the first a second layout. `postLayoutStopped` counts the frames
-  that still had work after the fourth round: a handler that writes another
-  value every time it runs, which the log names ("Layout did not settle").
+  that still had work after the fourth round, which the log says at most once
+  a second ("Layout or a scroll offset still changed in the last of the 4
+  post-layout rounds"). One such frame is a long chain of measurements; one
+  after another is a handler that writes another value every time it runs.
   `gpuDrawSlices` counts the extra GPU submissions the submission budget
   issued by slicing heavy draws and `gpuDrawSliceWaitMs` the raster-thread
   time spent waiting on them (part of `gpuPassIssueMs`): 0 on a desktop,

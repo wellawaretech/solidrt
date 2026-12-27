@@ -453,6 +453,8 @@ fn exiting_row_pops_out_of_the_column() {
   let alloy = headless();
   layout(&mut tree, &platform, &alloy);
   assert_eq!(tree.node(3).layout_data().location().y, 100.0);
+  // Only a node that was shown has an exit to play.
+  tree.node(2).lifecycle.painted.set(true);
 
   tree.set_transition_now(0.0);
   tree.detach_node(1, 2).expect("detach");

@@ -261,7 +261,7 @@ handlers do not see its result.
 |---|---|---|
 | `position` | `() => ScrollOffset` | Where the content is drawn now (`getScrollOffset` of the viewport). Differs from `offset()` while the skin's motion runs. A snapshot, not reactive. |
 | `viewportSize` | `() => { width: number; height: number }` | The viewport's size, reactive, refreshed in every layout round. |
-| `shiftBy` | `(delta: { x?: number; y?: number }) => void` | Moves the offset and any motion in flight by the delta, velocity kept. For a correction when content before the viewport changed size. Does not change `behavior()`. A destination the shift would move below 0 stops at 0. |
+| `shiftBy` | `(delta: { x?: number; y?: number }) => void` | Moves the offset and any motion in flight by the delta, velocity kept. For a correction when content before the viewport changed size. Does not change `behavior()`. Only the destination stops at 0: motion that a shift moves past the start is painted there until it arrives. |
 
 `createScroll` measures with `getLayoutBox` instead of `getBoundingBox`, so
 that the range is in the units of the offset also under a scale or a
@@ -331,12 +331,17 @@ Semantics:
   change needs no invalidation: the mounted rows report their new sizes in
   the same round, and the others report when they mount. This is what CSS
   `contain-intrinsic-size: auto` does for `content-visibility: auto`.
-- **The anchor** is the first row whose end is past the painted offset. A
-  size change of a row before the anchor, an insert or a removal before
-  it, shifts the offset by the change (`scroll.shiftBy`). A change of the
-  anchor or after it shifts nothing. This is the rule of CSS
-  `overflow-anchor`, with the anchor picked by index and not by a
-  heuristic.
+- **The anchor** is the first row whose end is past the painted offset and
+  that was laid out before this frame. A size change of a row before the
+  anchor, an insert or a removal before it, shifts the offset by the change
+  (`scroll.shiftBy`). A change of the anchor or after it shifts nothing.
+  This is the rule of CSS `overflow-anchor`, with the anchor picked by index
+  and not by a heuristic. A row that this frame mounted cannot be the
+  anchor: the user has not seen it, and it stands between the offset and the
+  rows that the user looks at when a frame moves further than the overscan
+  (see "Decided during the work"). With no such row, after a jump down past
+  every mounted one, the anchor is the first row whose end is past the
+  offset.
 - **`scrollToIndex`** writes the offset from the table. While its motion
   runs, the target is kept as index and alignment, and a size change aims
   the motion again with an ordinary write: a spring keeps its velocity, a
@@ -400,7 +405,7 @@ Deviations and their reasons:
 
 | Crate | Addition |
 |---|---|
-| alloy (`rendertree`) | `Transitions::shift(node, prop, delta, floor) -> Option<f32>`; `RenderTree::shift_scroll(id, delta) -> Option<Vector>`; `RenderTree::scroll_offset(id) -> Option<Vector>`; `Transitions::already_headed`, by which a write equal to the running destination returns without a change; `EventInterest::RESIZE` and `SCROLL`; `RenderTree::observations() -> Vec<Observation>` and `report_observation(&Observation) -> bool` (`Observation::Resize { node, size }`, `Observation::Scroll { node, offset }`), computed over the observed nodes only; `RenderTree::layout_dirty() -> bool`; `FrameBuilder::carry_over()`. Native types only. |
+| alloy (`rendertree`) | `Transitions::shift(node, prop, delta, floor) -> Option<f32>`; `RenderTree::shift_scroll(id, delta) -> Option<Vector>`; `RenderTree::scroll_offset(id) -> Option<Vector>`; `Transitions::already_headed`, by which a write equal to the running destination returns without a change; `EventInterest::RESIZE` and `SCROLL`; `RenderTree::observations() -> Vec<Observation>` and `report_observation(&Observation) -> bool` (`Observation::Resize { node, size }`, `Observation::Scroll { node, offset }`), computed over the observed nodes only; `RenderTree::layout_dirty() -> bool`; `FrameBuilder::carry_over()` and `PendingFrame::resume()`; `RenderTree::start_enters()`, for the paint pass. Native types only. |
 | flux (`alloy_plugins/tree.rs`) | `getScrollOffset(id)`, `shiftScroll(id, dx, dy)` and the two interest bits in `sol:tree` (`packages/flux-types/gui/rendertree.d.ts`); `deliver_observations(ctx)`, which emits the bus events `nodeResize` and `nodeScroll`. Marshalling only. |
 | lattice (`plugins/draw.rs`) | The round loop, `POST_LAYOUT_ROUNDS`, the round count in the frame record and `/stats`, the warning. |
 
@@ -486,8 +491,10 @@ size in every frame (the case that now runs its handlers twice).
 
 **B1. The table.** `virtualizer-table.ts`. Flux tests: prefix sums against
 a plain loop over random updates; the window for an offset; the anchor
-correction for a change before, at and after the anchor; a rebuild after an
-insert, a removal and a replace; zero sizes and the bound; invalid sizes
+correction for a change before, at and after the anchor; the anchor of an
+offset with rows of this frame past it (the first row laid out before, not
+the first row; break: drop that condition), and with no other row past it; a
+rebuild after an insert, a removal and a replace; zero sizes and the bound; invalid sizes
 throw.
 
 **B2. The virtualizer and the list.** `createVirtualizer`, `VirtualList`.
@@ -497,9 +504,14 @@ App tests, one per row of "How the cases are handled", and:
 - in every frame of a drag, a wheel burst, a fling and an instant jump,
   the mounted rows cover the viewport (break: derive the window from
   `offset()`; the fling shows a gap);
-- two runs of one fling upward, one with exact estimates and one with
-  wrong ones, put the first visible row at the same place in every frame
-  (break: skip the shift);
+- two runs of one motion, one with exact estimates and one with wrong ones:
+  every row on the screen in two frames in a row moves by what the motion
+  moved, in every frame. The motions are a wheel burst, a fling, a drag, an
+  instant scroll of nearly a viewport and a smooth one of several, each
+  upward and downward (breaks: skip the shift; take a row of this frame as
+  the anchor, which fails the last two by up to 84 px). Start from
+  `probes/zz-review-list.test.tsx` in the lane's scratch
+  (`review-a1-a3/`), its variant OLD-ANCHOR; its motions all go up;
 - `scrollToIndex` to row 9,000 with each alignment lands on it within half
   a pixel, instant and animated.
 
@@ -518,6 +530,8 @@ focus; a `TextInput` keeps its text and focus when scrolled away.
 - `packages/core/AGENTS.md`: `onResize`, `onScroll`, `getScrollOffset`, the
   `onLayout` rounds, the `Scroll` members, the virtualizer.
   `packages/core/agents/performance.md`: long lists.
+- The list's page also has the two limits of "Decided during the work": the
+  constant estimate and the clamped fling.
 - `packages/components/AGENTS.md` and `docs/virtual-list.md`,
   `docs/scroll-view.md` (`onScroll`); the generated README.
 - `docs/guides/coming-from-react-native.md`: the `FlatList` row and the
@@ -612,11 +626,14 @@ Chosen, and what was rejected:
 8. Rows in flow with spacers and margins. Rejected: absolute positions.
 9. Last known size as the estimate, measured on every mount. Rejected: a
    cache invalidation on a width change.
-10. The anchor is the first visible row, always on. Rejected: an opt-in
-    prop, an anchor at the end as a mode.
+10. The anchor is the first visible row that was laid out before this frame,
+    always on. Rejected: the first visible row whether it was seen or not, an
+    opt-in prop, an anchor at the end as a mode.
 11. Focus keeps the focused row and its neighbours mounted. Rejected: a
     change to `focus-nav.ts`.
-12. `overscan` in px, default 250. `estimatedItemSize` optional.
+12. `overscan` in px, default 250. `estimatedItemSize` optional; the default
+    (the mean of the measured rows) is better than a constant that is far
+    off, and the docs say so.
 13. `header`, `footer`, `state()` and `initialState` are in. Node reuse,
     columns, sticky headers, `inverted` and separators are out.
 14. `createScroll` measures layout boxes. A fix beside the change.
@@ -801,22 +818,87 @@ Appended during the work.
 - **Step A3: the bound needs a frame that is a build.** The frame that stops
   at the bound has laid everything out, so the next one would present the
   retained display list and the handlers would never run again.
-  `FrameBuilder::carry_over` does not retain the list.
+  `FrameBuilder::carry_over` marks the work, and the next frame that takes it
+  up (`PendingFrame::resume`, the runner's) is a build.
 - **Step A3: a report is counted when it is delivered.** A handler may take
   out a node whose own report is next. JS frees it only at the end of the
   tick, so its handler would still be called. The tree gives the list
   (`observations`) and is asked again ahead of each one
   (`report_observation`).
-- **Step A3: open, for a decision.** A node that is mounted in a post-layout
-  round paints one frame at its mounted value before an enter animation
-  (`transition` with `from`) starts. Probe: a fade in from 0 over 200 ms
-  reads 255, 0, 21, 42 in its first frames; mounted from `onFrame` it reads
-  0, 21, 42. The enter pass runs in the frame's advance, ahead of the
-  layout. A mount from an `onLayout` handler had the same before the rounds
-  (read in the code, not probed there).
-  Every row of the list mounts in a round, so a row with an enter animation
-  shows it. Recommendation: run the enter pass at the end of each round that
-  mounted something, before step B2.
+- **Step A3: the props do not repeat a value.** The renderer writes a prop
+  when its value differs from the one it wrote last. After a shift the view
+  heads elsewhere than that value, so a scroll back to it in the same batch
+  (or the clamp of a shift past the end) wrote nothing, and the view stayed
+  where the shift had put it while `offset()` said otherwise. An instant
+  scroll to where a glide was heading did not jump, for the same reason.
+  `createScroll` looks at the view in the publish pass and writes what the
+  props left out.
+- **Step A3: a transition that starts in the paint asks for its frames
+  there.** The demand gate is ahead of the layout, so a layout slide on an app
+  at rest was asked for by nobody: the runtime's idle tick ran it, and
+  `app.settle()` returned before it.
+- **A detached node keeps its box.** `layout_box` answers with the last one,
+  and `observe()` counts it as told. So a node that is attached again at the
+  size it had reports nothing, and at another size it does; the same for a
+  handler that is added while the node is out.
+
+## Decided during the work
+
+After the review of stage A.
+
+- **An element is at its `from` in the first frame that paints it, wherever
+  in the frame it was mounted**, as CSS `@starting-style` does for an element
+  that a `ResizeObserver` callback inserts. The paint pass starts the enters
+  that are left, ahead of its layout; the advance starts its own, as before.
+  Evidence: a fade in from 0 over 200 ms, mounted in a post-layout round,
+  painted 255, 0, 21, 42; now 0, 21, 42, 64. Every row of the list mounts in a
+  round, so every row with an enter animation showed it. Rejected: a pass at
+  the end of each round, in lattice. It leaves out a mount in
+  `onTransitionEnd`, a frame that stops at the bound and flux's `render()`, and
+  it starts a node that a later round takes out. The scene nodes of 2d and
+  3d had the same fault; their start pass runs after each round. Two things
+  follow. A track that starts in the paint asks for the next frame. An
+  element that was never painted has no exit: a row that round 1 mounts and
+  round 2 takes out showed its exit from the full value. That rule is the
+  elements' only: a scene node that is let go of before it was drawn still
+  plays its exit, because the arena does not know what was drawn.
+- **The anchor was laid out before this frame.** The plan took the first row
+  whose end is past the painted offset. Evidence: the reviewer's list over the
+  stage A parts, wrong estimates (40 for rows of 30 to 89) against exact ones.
+  With the plan's rule a wheel burst, a fling and a drag are exact, but a frame
+  that moves further than the overscan (a jump, a page key, a fast spring)
+  takes a row that it has just mounted as the anchor, and pushes the rows the
+  user looks at by up to 42 px (instant) and 84 px (smooth). With the new
+  rule all five read 0.00 px. Rejected: the plan's rule; a larger overscan,
+  which moves the distance at which it fails. The probe's motions go up. For
+  a jump down past every mounted row the rule names no row; what "Semantics"
+  says for it is not probed, and the B2 test has to.
+- **A constant `estimatedItemSize` that is far off stops at the bound.**
+  Evidence: 300 for rows of 30 to 89 mounts too few rows in each round of a
+  jump; six frames stopped at the bound, with blank bands. The default, the
+  mean of the measured rows, stays, and the docs say that a constant must be
+  near the real size or be left out. Rejected: a higher bound, which every
+  handler that never settles then pays in every frame.
+- **A fling keeps the distance it was released with.** When its destination
+  was clamped at an end and the rows on the way are larger than estimated, it
+  stops short of that end. Evidence: a fling to the start from row 60, with an
+  estimate of 40, was heading for 67 and came to rest at 850, at row 14.
+  Accepted, as a documented limit: the user flings again. Rejected: aiming it
+  at the end again, which starts the tween again and shows as a change of
+  speed.
+- **Offsets are the runtime's 32-bit floats.** `createScroll` rounds what it
+  writes, so `offset()`, `position()` and `range()` agree to the last bit at
+  rest, and a chain of shifts writes back the destination the runtime
+  answered. Evidence: two shifts of 100 and 14.001953126 in one round differed
+  from it in the last bit, and the write restarted the fling: 53.5 px off, and
+  four frames late. Rejected: a tolerance in the equal-destination rule, which
+  would swallow a small write.
+- **NaN is refused at the source.** `scrollTo`, `scrollBy` and `shiftBy` throw,
+  and so do the `scrollX` and `scrollY` props, as the other props that take
+  every finite number. In the observations a value equals itself, whatever it
+  is. Evidence: an offset of NaN was reported four times in every frame, and
+  the app never came to rest. Rejected: taking it as 0, which hides the
+  mistake.
 
 ## Related
 

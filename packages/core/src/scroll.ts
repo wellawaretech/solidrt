@@ -5,9 +5,9 @@
 // "skin") that composes this, the same way createTextEditorLayout backs TextInput.
 
 import { createSignal, untrack } from "@solidjs/signals"
-import { getLayoutBox, getScrollOffset, shiftScroll } from "./core"
+import { aimScroll, getLayoutBox, getScrollOffset, shiftScroll } from "./core"
 import type { ScrollOffset } from "./types"
-import { onLayout } from "./window"
+import { onBeforeRender, onLayout } from "./window"
 import { warnOnce } from "./warn"
 
 export type ScrollAxis = "vertical" | "horizontal" | "both"
@@ -30,7 +30,9 @@ export type ScrollOptions = {
 
 export type Scroll = {
   /** Current clamped offset, as a reactive accessor. Under the skin's motion
-   * this is the destination; `position()` is where the content is drawn. */
+   * this is the destination; `position()` is where the content is drawn.
+   * Held at the runtime's precision (32-bit floats, as every property), so
+   * the two are equal at rest: a written 0.1 reads back as `Math.fround(0.1)`. */
   offset(): ScrollOffset
   /** Where the content is drawn now: the offset the viewport is painted at,
    * which differs from `offset()` while the skin's motion runs. A snapshot
@@ -47,7 +49,8 @@ export type Scroll = {
    * skin reads it to withhold its motion for an instant write. Layout
    * re-clamps leave it alone. */
   behavior(): ScrollBehavior
-  /** Scroll to an absolute offset, clamped to range. */
+  /** Scroll to an absolute offset, clamped to range: `Infinity` is the end.
+   * Throws a TypeError for NaN, and so does scrollBy. */
   scrollTo(options: ScrollToOptions): void
   /** Scroll by a delta (positive moves content up/left), clamped to range. */
   scrollBy(options: ScrollToOptions): void
@@ -55,8 +58,11 @@ export type Scroll = {
    * the glide, its velocity and its destination move along, and nothing
    * starts or ends. For a correction when content ahead of the viewport
    * changed size, so that what is on screen stays in place. Leaves
-   * `behavior()` alone. A destination it would move below 0 stops at 0; the
-   * range, which the changed content moves too, clamps at the next layout. */
+   * `behavior()` alone. Only the destination stops at 0: motion that a shift
+   * moves past the start is painted there, outside the range, until it
+   * reaches its destination. The range, which the changed content moves too,
+   * clamps the destination at the next layout. Throws a TypeError for a delta
+   * that is not finite. */
   shiftBy(delta: { x?: number; y?: number }): void
 }
 
@@ -84,15 +90,27 @@ export function createScroll(
   let canY = axis === "vertical" || axis === "both"
 
   // Mirrors the offset signal, whose writes are not readable until the
-  // flush: two scrolls in one batch add up, and a shift can tell a write
-  // that is not applied yet (the signal still holds another object).
+  // flush, so that two scrolls in one batch add up.
   let latest: ScrollOffset = { x: 0, y: 0 }
   let [offset, setOffset] = createSignal<ScrollOffset>(latest)
-  let write = (next: ScrollOffset) => {
+  // Offsets are kept as the runtime holds them (f32): the destination it
+  // answers with then equals the offset, and the value a skin writes back to
+  // the props is the one the view is already heading for.
+  let write = (x: number, y: number) => {
+    let next = { x: Math.fround(x), y: Math.fround(y) }
     if (next.x === latest.x && next.y === latest.y) return
     setOffset(next)
     latest = next
   }
+  // The offset the view's own destination is known to be, by what the last
+  // shift answered.
+  let aimed: ScrollOffset | undefined
+  // What the props may have failed to tell the view, until `aim` has looked:
+  // a skin's prop is not written again at the value it last had. After a
+  // shift the view heads elsewhere than that value, and an instant scroll to
+  // the value a glide heads for has the rest of the glide to skip.
+  let shifted = false
+  let jumped = false
   let [range, setRange] = createSignal<ScrollOffset>({ x: 0, y: 0 })
   let [viewportSize, setViewportSize] = createSignal({ width: 0, height: 0 })
   let [behavior, setBehavior] = createSignal<ScrollBehavior>("auto")
@@ -118,8 +136,14 @@ export function createScroll(
     y: canY ? Math.max(0, Math.min(y, maxY)) : 0,
   })
 
-  let set = (x: number, y: number, b: ScrollBehavior = "auto") => {
-    write(clamp(x, y))
+  // NaN has no place in the range and equals nothing, itself included.
+  let set = (api: string, x: number, y: number, b: ScrollBehavior = "auto") => {
+    if (Number.isNaN(x) || Number.isNaN(y)) {
+      throw new TypeError(`${api}: x and y must be numbers, got ${x}, ${y}`)
+    }
+    let to = clamp(x, y)
+    write(to.x, to.y)
+    if (b === "instant") jumped = true
     if (b !== lastBehavior) {
       lastBehavior = b
       setBehavior(b)
@@ -147,14 +171,34 @@ export function createScroll(
           `Give it an explicit ${axisName} or flex; maxHeight/maxWidth alone does not size it.`,
       )
     }
-    maxX = Math.max(0, cb.width - vb.width)
-    maxY = Math.max(0, cb.height - vb.height)
+    maxX = Math.fround(Math.max(0, cb.width - vb.width))
+    maxY = Math.fround(Math.max(0, cb.height - vb.height))
     let r = range()
     let rx = canX ? maxX : 0
     let ry = canY ? maxY : 0
     if (r.x !== rx || r.y !== ry) setRange({ x: rx, y: ry })
-    write(clamp(latest.x, latest.y))
+    let to = clamp(latest.x, latest.y)
+    write(to.x, to.y)
   })
+
+  // The publish pass runs behind every flush of a frame, when the props are
+  // written: see that the view heads for the offset, and write what the
+  // props left out.
+  let aim = () => {
+    if (!(shifted || jumped) || untrack(offset) !== latest) return
+    let vp = viewport()
+    let at = vp && getScrollOffset(vp)
+    let to = vp && shiftScroll(vp, 0, 0)
+    if (vp && at && to) {
+      let left = (at: number, to: number, offset: number) =>
+        to === offset ? jumped && at !== offset : shifted
+      if (canX && left(at.x, to.x, latest.x)) aimScroll(vp, "scrollX", latest.x)
+      if (canY && left(at.y, to.y, latest.y)) aimScroll(vp, "scrollY", latest.y)
+    }
+    shifted = false
+    jumped = false
+  }
+  onBeforeRender(aim, { publish: true })
 
   return {
     offset,
@@ -165,21 +209,33 @@ export function createScroll(
     range,
     viewportSize,
     behavior,
-    scrollTo: (o) => set(o.x ?? latest.x, o.y ?? latest.y, o.behavior),
-    scrollBy: (o) => set(latest.x + (o.x ?? 0), latest.y + (o.y ?? 0), o.behavior),
+    scrollTo: (o) => set("scrollTo", o.x ?? latest.x, o.y ?? latest.y, o.behavior),
+    scrollBy: (o) => set("scrollBy", latest.x + (o.x ?? 0), latest.y + (o.y ?? 0), o.behavior),
     shiftBy: (d) => {
-      let dx = canX ? (d.x ?? 0) : 0
-      let dy = canY ? (d.y ?? 0) : 0
+      let { x = 0, y = 0 } = d
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        throw new TypeError(`shiftBy: the delta must be finite numbers, got ${x}, ${y}`)
+      }
+      let dx = canX ? x : 0
+      let dy = canY ? y : 0
       if (dx === 0 && dy === 0) return
-      // A scroll of this batch has not reached the view: the view's motion
-      // is shifted all the same, and the write that follows aims it at the
-      // new offset. With none, the view's own destination is the offset, bit
-      // for bit, so that the props write it back without starting a motion.
-      let applied = untrack(offset) === latest
+      // A view that heads for the offset answers with the offset to go on
+      // with, bit for bit, so that the props write it back without starting a
+      // motion. That holds with no scroll of this batch waiting to reach the
+      // view, however many shifts are. With one, the view's motion is shifted
+      // all the same, and the write that follows aims it at the new offset.
+      // A flush since the last frame may have left the view behind: `aim` first.
+      aim()
+      let heading = aimed === latest || untrack(offset) === latest
       let vp = viewport()
       let to = vp && shiftScroll(vp, dx, dy)
-      if (applied && to) write({ x: canX ? to.x : 0, y: canY ? to.y : 0 })
-      else write({ x: Math.max(0, latest.x + dx), y: Math.max(0, latest.y + dy) })
+      if (heading && to) {
+        write(canX ? to.x : 0, canY ? to.y : 0)
+        aimed = latest
+      } else {
+        write(Math.max(0, latest.x + dx), Math.max(0, latest.y + dy))
+      }
+      shifted = true
     },
   }
 }

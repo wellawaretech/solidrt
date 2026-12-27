@@ -287,3 +287,80 @@ fn a_tree_with_nothing_to_lay_out_is_never_dirty() {
   s.layout();
   assert!(!s.tree.layout_dirty(), "a hidden root must not read as dirty for ever");
 }
+
+#[test]
+fn a_value_that_is_not_a_number_is_reported_once() {
+  let mut s = Stage::new();
+  listen(&mut s.tree, 2, EventInterest::SCROLL);
+  s.tree.edit(2, |el| el.set_anim_value(AnimProp::ScrollY, transitions::AnimValue::Scalar(f32::NAN)));
+  // `round` checks that nothing is left once it is reported.
+  let found = s.round();
+  let [Observation::Scroll { node: 2, offset }] = found[..] else { panic!("one offset, got {found:?}") };
+  assert!(offset.y.is_nan());
+  assert_eq!(s.round(), []);
+  s.tree.edit(2, |el| el.set_anim_value(AnimProp::ScrollY, transitions::AnimValue::Scalar(5.0)));
+  assert_eq!(s.round(), [scroll(2, 5.0)], "a number after it is news");
+
+  // The same for a size: a solved box takes whatever the style says.
+  listen(&mut s.tree, 3, EventInterest::RESIZE);
+  assert_eq!(s.round(), []);
+  let nan = Size::new(100.0, f32::NAN);
+  assert!(s.tree.report_observation(&Observation::Resize { node: 3, size: nan }));
+  s.tree.node_mut(3).layout.as_mut().expect("laid out").computed.size.height = f32::NAN;
+  s.tree.note_relaid(3);
+  assert!(!s.tree.has_observations(), "a size that is still not a number is no change");
+}
+
+#[test]
+fn a_node_detached_and_attached_again_reports_what_changed_meanwhile() {
+  let mut s = Stage::new();
+  listen(&mut s.tree, 3, EventInterest::RESIZE | EventInterest::SCROLL);
+  assert_eq!(s.round(), [resize(3, ROW)]);
+  // Back at the size it had: a move is not a change.
+  s.tree.detach_node(1, 3).expect("detach");
+  assert_eq!(s.round(), []);
+  s.tree.insert_node(1, 3, Some(2)).expect("insert");
+  assert_eq!(s.round(), []);
+  // What it is given while it is out waits until it is laid out again.
+  s.tree.detach_node(1, 3).expect("detach");
+  set_height(&mut s.tree, 3, 70.0);
+  s.tree.edit(3, |el| el.set_anim_value(AnimProp::ScrollY, transitions::AnimValue::Scalar(5.0)));
+  assert_eq!(s.round(), []);
+  s.tree.insert_node(1, 3, None).expect("insert");
+  assert_eq!(s.round(), [scroll(3, 5.0), resize(3, 70.0)]);
+}
+
+#[test]
+fn a_node_that_asks_while_it_is_detached_counts_the_box_it_had_as_told() {
+  let mut s = Stage::new();
+  s.layout();
+  s.tree.node(3).lifecycle.painted.set(true);
+  s.tree.detach_node(1, 3).expect("detach");
+  // What `layout_box` answers for it is what its handler starts from.
+  assert_eq!(s.tree.layout_box(3).map(|b| b.size), Some(Size::new(100.0, ROW)));
+  listen(&mut s.tree, 3, EventInterest::RESIZE);
+  s.tree.insert_node(1, 3, None).expect("insert");
+  assert_eq!(s.round(), []);
+  s.tree.detach_node(1, 3).expect("detach");
+  listen(&mut s.tree, 3, 0);
+  listen(&mut s.tree, 3, EventInterest::RESIZE);
+  set_height(&mut s.tree, 3, 70.0);
+  s.tree.insert_node(1, 3, None).expect("insert");
+  assert_eq!(s.round(), [resize(3, 70.0)]);
+}
+
+#[test]
+fn a_change_inside_a_branch_taken_out_ahead_of_the_report_is_told_when_it_is_back() {
+  let mut s = Stage::new();
+  row(&mut s.tree, 4);
+  s.tree.insert_node(3, 4, None).expect("insert");
+  listen(&mut s.tree, 4, EventInterest::RESIZE);
+  assert_eq!(s.round(), [resize(4, ROW)]);
+  set_height(&mut s.tree, 4, 30.0);
+  s.layout();
+  s.tree.detach_node(1, 3).expect("detach");
+  assert_eq!(s.tree.observations(), []);
+  // The branch comes back as it was, so the pass solves nothing inside it.
+  s.tree.insert_node(1, 3, None).expect("insert");
+  assert_eq!(s.round(), [resize(4, 30.0)]);
+}

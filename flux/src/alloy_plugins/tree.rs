@@ -530,7 +530,12 @@ fn set_property(ctx: Ctx<'_>, node_id: u64, property: String, value: Value<'_>) 
         };
         packed.or_else(parsed).map(AnimValue::Color)
       }
-      alloy::rendertree::AnimKind::Scalar => value.as_number().map(|n| AnimValue::Scalar(n as f32)),
+      // Only a number with a place to move to animates: a motion to NaN
+      // never arrives. The others go the normal way, which refuses them or
+      // sets them.
+      alloy::rendertree::AnimKind::Scalar => {
+        value.as_number().map(|n| n as f32).filter(|n| n.is_finite()).map(AnimValue::Scalar)
+      }
       alloy::rendertree::AnimKind::Shadow => {
         // Decoded as the property path decodes it, including the path
         // rule (no spread), so a refused object goes the normal way and
@@ -1170,7 +1175,8 @@ fn shift_scroll(ctx: Ctx<'_>, id: u64, dx: f64, dy: f64) -> rquickjs::Result<Val
   }
   let s = state(&ctx);
   let destination = s.tree.borrow_mut().shift_scroll(id, delta).map(JsScrollOffset);
-  if destination.is_some() {
+  // A shift by nothing asks for the destination, and draws nothing.
+  if destination.is_some() && delta != Vector::zero() {
     s.gui.platform.request_frame();
   }
   or_null(&ctx, destination)

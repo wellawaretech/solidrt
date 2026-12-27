@@ -4,7 +4,7 @@
 // worldPosition read in onFrame is this frame's pose, not the last
 // frame's; a sprite added with `from` starts its enter after the frame's
 // callbacks, so the late pass and the paint see from, never its added
-// pose; and a settle handler runs in the frame's turn ahead of its
+// pose, and one added in a post-layout round after that round's; and a settle handler runs in the frame's turn ahead of its
 // onFrame callbacks; a group's per-axis scale transition runs native
 // through a mirror and its collapsed pose. The same contract one dimension up is
 // packages/3d/tests/native-motion.test.tsx. GPU state, so this is an app
@@ -13,7 +13,7 @@
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import type { TextureId } from "@solidrt/core/gpu"
-import { onBeforeRender, onFrame } from "@solidrt/core"
+import { createSignal, onBeforeRender, onFrame } from "@solidrt/core"
 import * as spatial from "flux:spatial"
 import { addGroup, addSprite, createAtlas, createSpriteLayer, setGroup, setSprite, setTransition, worldPosition } from "../src/index.ts"
 import type { TransitionEndEvent } from "../src/index.ts"
@@ -106,6 +106,34 @@ test("a sprite added with from starts after the frame's callbacks: the late pass
   // the enter travels twice TARGET_X, so one frame is twice a mover's.
   let frameMs = 1000 / 60
   expect(Math.abs(x(sprite) - (-TARGET_X + 2 * expected(frameMs, 0)))).toBeLessThan(EPSILON)
+})
+
+test("a sprite added in a post-layout round is at its from in that frame, and moves from the next", async app => {
+  let sprite: Sprite | undefined
+  let layer!: SpriteLayer
+  let [height, setHeight] = createSignal(1)
+  await app.mount(() => {
+    let built = world()
+    layer = built.layer
+    let added = (height: number) => {
+      if (height !== 2) return
+      sprite = addSprite(layer, { x: TARGET_X, y: 0, w: 4, h: 4 })
+      setTransition(sprite, { position: { duration: DURATION, curve: "linear", from: [-TARGET_X, 0] } })
+    }
+    return (
+      <view>
+        <view height={height()} onResize={e => added(e.height)} />
+        <texture src={built.texture} width={SIZE} height={SIZE} />
+      </view>
+    )
+  })
+  await app.frame()
+  setHeight(2)
+  await app.frame()
+  expect(x(sprite!)).toBe(-TARGET_X)
+  await app.frame()
+  let frameMs = 1000 / 60
+  expect(Math.abs(x(sprite!) - (-TARGET_X + 2 * expected(frameMs, 0)))).toBeLessThan(EPSILON)
 })
 
 test("a settle handler runs in the frame's turn, ahead of its onFrame callbacks", async app => {

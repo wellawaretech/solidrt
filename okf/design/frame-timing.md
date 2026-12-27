@@ -559,7 +559,26 @@ facts (`layout_dirty`, `observations`). At the bound the frame paints what
 is laid out, logs one rate-limited warning, and hands the rest to the next
 frame, which it asks for and which is a build even when nothing else is
 written. `/stats` carries the rounds. Every host that draws takes the same
-loop (`RenderInner::render`). The model is `ResizeObserver`, whose delivery
+loop (`RenderInner::render`). The one exception is flux's direct `render()`
+export, the draw of a program without a runner: it has no hook between the
+phases, so it lays out once, paints, and leaves what the observed nodes have
+to hear to the next frame of a runner (`Build::carry_over`,
+`Frame::resume`).
+
+What a handler mounts is in that frame's paint as if the frame's own
+callbacks had mounted it. An element's enter (`from`) starts from the advance
+or, for a node attached after it, from the paint pass ahead of its layout
+(`RenderTree::start_enters`), so that the first paint of a node is at its
+`from` wherever in the frame it was attached; a scene node's starts in the
+start pass, which core runs after the flush of every round. Rejected:
+starting the enters at the end of each round, which leaves out a node that
+is mounted in `onTransitionEnd`, a frame stopped at the bound and the direct
+`render()`, and starts a node that a later round takes out. A track that
+starts in the paint asks for the next frame there (`Build::paint`): the
+demand gate is behind it. The model is `@starting-style` in CSS, for an
+element that a `ResizeObserver` callback inserts.
+
+The model of the loop is `ResizeObserver`, whose delivery
 runs after layout and before paint in a loop with a bound. Rejected: one
 extra pass whose result no handler sees (what the frame had before), and
 a loop without a bound.

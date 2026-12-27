@@ -925,6 +925,9 @@ moves core's peerDependencies and the scaffold's pins
   `range()` and `viewportSize()` are reactive. When content ahead of the
   viewport changes size, `shiftBy({ y })` keeps what is on screen in place:
   the offset, the motion in flight and its destination move by the delta.
+  `scrollTo({ y: Infinity })` is the end; a NaN throws. Offsets are 32-bit
+  floats, as the runtime holds them: compare with a tolerance, or against
+  `range()`, not against a number you computed.
 
 - Device/GPU access via subpath imports: @solidrt/core/camera, /microphone,
   /audio, /video, /gpu. Image flow: `decodeImage(bytes)` ->

@@ -397,6 +397,14 @@ export function shiftScroll(node: { id: number }, dx: number, dy: number): Scrol
 }
 
 /**
+ * Writes one axis of a view's scroll offset past its prop: for the scroll
+ * primitive, when the prop holds the value already and the view does not.
+ */
+export function aimScroll(node: { id: number }, axis: "scrollX" | "scrollY", to: number) {
+  tree.setProperty(node.id, axis, to)
+}
+
+/**
  * The texture id of a snapshot boundary's retained rasterization
  * (`repaintBoundary="snapshot"`): the subtree's pixels as a live texture any
  * GPU consumer - a `<texture>`, a shader or draw target binding, a 3d

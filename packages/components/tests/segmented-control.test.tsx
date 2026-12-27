@@ -5,7 +5,7 @@
 
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
-import { createSignal, createStore, parseColor } from "@solidrt/core"
+import { createSignal, createStore, onLayout, parseColor } from "@solidrt/core"
 import { SegmentedControl, createFocusNav, theme } from "../src/index.ts"
 
 const OPTIONS = [
@@ -101,4 +101,34 @@ test("options built inline on every read still place the indicator under the sel
   let half = CONTROL_WIDTH / names.length
   expect(indicator?.box.x).toBe(half)
   expect(indicator?.box.width).toBe(half)
+})
+
+test("the first frame queues one timer, however many layout rounds it has", async app => {
+  let [rows, setRows] = createSignal(1)
+  let timers = 0
+  let rounds = 0
+  let real = globalThis.setTimeout
+  globalThis.setTimeout = ((...args: Parameters<typeof real>) => {
+    timers++
+    return real(...args)
+  }) as typeof real
+  try {
+    await app.mount(() => {
+      onLayout(() => {
+        rounds++
+        setRows(n => Math.min(n + 1, 3))
+      })
+      return (
+        <view>
+          <view height={rows()} />
+          <SegmentedControl options={OPTIONS} defaultValue="a" />
+        </view>
+      )
+    })
+    await app.settle()
+  } finally {
+    globalThis.setTimeout = real
+  }
+  expect(rounds).toBeGreaterThan(2)
+  expect(timers).toBe(1)
 })

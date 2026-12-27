@@ -1,5 +1,6 @@
 use super::{
-  as_pct_fraction, decode_filter, decode_params, decode_texture_bindings, describe, f32_of, opt_f32, opt_radius,
+  as_pct_fraction, decode_filter, decode_params, decode_texture_bindings, describe, f32_of, opt_f32, opt_finite_f32,
+  opt_radius,
 };
 use crate::alloy_plugins::value::PropValue;
 use alloy::rendertree::Damage;
@@ -24,8 +25,8 @@ pub fn apply(view: &mut View, name: &str, value: &PropValue) -> Result<Option<Da
     "originY" => view.set_origin_y(decode_origin_axis(value)?),
     "transform" => view.set_transform(decode_transform(value)?),
     "opacity" => view.set_opacity(opt_f32(value, "opacity")?),
-    "scrollX" => view.set_scroll_x(opt_f32(value, "scrollX")?),
-    "scrollY" => view.set_scroll_y(opt_f32(value, "scrollY")?),
+    "scrollX" => view.set_scroll_x(opt_finite_f32(value, "scrollX")?),
+    "scrollY" => view.set_scroll_y(opt_finite_f32(value, "scrollY")?),
     "clipRadius" => view.set_clip_radius(opt_radius(value, "clipRadius")?),
     "designSize" => {
       if value.is_null() {

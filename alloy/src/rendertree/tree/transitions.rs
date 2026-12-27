@@ -66,18 +66,18 @@ impl RenderTree {
   /// Mount-time enter animations: a per-property `from` in the node's
   /// transition declaration snaps the property to `from` and starts a track
   /// toward the value it mounted with (with the entry's delay honored - the
-  /// element sits at `from` until the hold expires). Runs from the advance
-  /// of the frame that attached the node (insert_node queues it), after the
-  /// tick's script work and before the paint: whatever the mount tick wrote
-  /// after the insert - the config itself, the mounted values - has landed
-  /// and snapped, and the node's first painted frame is at `from`. Fires
+  /// element sits at `from` until the hold expires). Runs from
+  /// `start_enters`, after the script work that attached the node
+  /// (insert_node queues it) and before the paint: whatever the mount tick
+  /// wrote after the insert - the config itself, the mounted values - has
+  /// landed and snapped, and the node's first painted frame is at `from`. Fires
   /// on the node's first attach only; a move or reorder re-runs nothing. A
   /// property whose mounted value is unreadable (no explicit value, a
   /// gradient) skips its enter animation and simply shows the mounted
-  /// state. A node detached again before the advance enters at its next
-  /// attach; one already on its way out (removed the same tick, under an
-  /// exit root) spends its enter and leaves from its mounted state, so the
-  /// enter pass never retargets an exit track back toward the mount.
+  /// state. A node detached again before its enter ran enters at its next
+  /// attach; one already on its way out (attached under an exit root)
+  /// spends its enter and leaves from its mounted state, so the enter pass
+  /// never retargets an exit track back toward the mount.
   fn apply_enter_transitions(&mut self, node_id: u64) {
     let leaving = self.exit_root_of(node_id).is_some();
     let entries: Vec<(AnimProp, crate::rendertree::TransitionEntry)> = {
@@ -171,7 +171,10 @@ impl RenderTree {
   /// settles (`advance_transitions` -> `finish_exit`). Returns whether the
   /// node is now exiting (still linked). A subtree whose exit values all
   /// already hold (or are unreadable) detaches instantly - an exit that
-  /// animates nothing must not defer the removal.
+  /// animates nothing must not defer the removal - and so does one the
+  /// paint walk never entered (attached and removed ahead of a paint, or
+  /// only ever out of sight): nothing of it was shown, so there is nothing
+  /// to animate away.
   ///
   /// A second removal reaching a cascade in flight (the node is under an
   /// exit root already) starts nothing and keeps the node where it is: the
@@ -206,9 +209,11 @@ impl RenderTree {
 
   /// One node's share of a cascade: a track (or a held write, with the
   /// exit's delay plus the stagger slot) per declared `exit` value that
-  /// has somewhere to move. Returns whether anything started.
+  /// has somewhere to move, on a node that was shown. Returns whether
+  /// anything started.
   fn start_exit_tracks(&mut self, node_id: u64) -> bool {
     let entries: Vec<(AnimProp, crate::rendertree::TransitionEntry)> = match self.nodes.get(&node_id) {
+      Some(el) if !el.lifecycle.painted.get() => return false,
       Some(el) => match &el.transitions {
         Some(t) => t.props.iter().filter(|(_, e)| e.exit.is_some()).cloned().collect(),
         None => return false,
@@ -511,10 +516,10 @@ impl RenderTree {
   /// writes their props runs, so a child's mount-time writes land on an
   /// attached node. The one thing that animates before the first paint is
   /// an explicit enter animation (`from`, see `apply_enter_transitions`),
-  /// started at the advance after the mount tick's writes have snapped: a
-  /// write that reaches the node between that advance and the paint (a
-  /// transition-end handler's) retargets the track instead of snapping it
-  /// away.
+  /// started after the mount tick's writes have snapped (`start_enters`): a
+  /// write that reaches the node between an enter the advance started and
+  /// the paint (a transition-end or a post-layout handler's) retargets the
+  /// track instead of snapping it away.
   ///
   /// A write of the value the property is already on its way to changes
   /// nothing (`Transitions::already_headed`): a tween does not start again and a
@@ -812,6 +817,19 @@ impl RenderTree {
     std::mem::take(&mut self.transitions.settled)
   }
 
+  /// Start the enter animations of the nodes attached since the last call.
+  /// The advance calls it, and so does the paint pass ahead of its layout:
+  /// script work between the two (a transition-end or a post-layout handler)
+  /// attaches nodes as well, and a node enters in the first frame that paints
+  /// it, wherever in the frame it was attached. Both calls stamp their tracks
+  /// with the frame's clock, so the nodes of one frame share one stagger
+  /// cascade.
+  pub(crate) fn start_enters(&mut self) {
+    for node_id in std::mem::take(&mut self.transitions.entering) {
+      self.apply_enter_transitions(node_id);
+    }
+  }
+
   /// Advance every running track to the stamped animation clock, writing the
   /// interpolated values through the typed setters (damage applies as for
   /// any property write) and dropping settled tracks and tracks whose node
@@ -823,9 +841,7 @@ impl RenderTree {
   pub fn advance_transitions(&mut self) -> bool {
     // Nodes attached since the last advance start their enter animations
     // first, so a `from` snap never shows and its track advances below.
-    for node_id in std::mem::take(&mut self.transitions.entering) {
-      self.apply_enter_transitions(node_id);
-    }
+    self.start_enters();
     // Exit roots whose gate may have emptied this pass; each is checked
     // (and freed when the gate is empty) after the advance. A member moved
     // out mid-cascade queued its root ahead of time (abandon_exit).
