@@ -1306,6 +1306,13 @@ Shaped, not started.
   A texture player that was opened and never played holds an all-zero texture,
   although the clip's frame 0 is not black; a paused HTML video shows its
   first frame once it has data, so decode and latch frame 0 at open.
+- **[A virtualized list for long scrolling content](backlog/virtualized-list.md)** [2026-12-27]
+  A long list mounts a node tree for every row, because the only shape is a
+  For in a ScrollView; paint skips the rows off screen, but creating, laying
+  out and keeping them does not. First a probe of what 1k and 10k rows cost,
+  then a list component over a headless window in core that mounts the rows
+  near the viewport, with rows of unknown height and a scroll offset the
+  runtime animates.
 - **[An asset-generating script reloads the app on every write](backlog/watch-settle-asset-write-bursts.md)** [2026-09-08]
   The dev server watches the assets/ tree with a 100 ms debounce, so a
   data-prep script writing hundreds of MB over two minutes rebuilds and pushes
