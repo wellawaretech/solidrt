@@ -87,11 +87,17 @@ pub const SSH_AHEAD_BASE_BYTES: usize = 4 * 1024 * 1024;
 /// channel. Longer than a busy frame, short for a stdout that waits.
 pub const SSH_STDERR_WAIT_MS: u64 = 2000;
 
-/// How long a killed program keeps its channel, and a program that starts
-/// after it waits: a round trip and the end of a process on a slow server,
-/// short for a server that does not kill. Partway the SIGKILL goes out again
-/// (`channel::state::KILL_AGAIN_DIVISOR`).
-pub const SSH_KILL_WAIT_MS: u64 = 1000;
+/// The default time that a program waits for the ones killed before it, from
+/// the kill on: a round trip and the end of a process on a slow server, short
+/// for a server that does not kill.
+pub const SSH_WAIT_FOR_KILLED_MS: u64 = 1000;
+
+/// How long the channel of a killed program stays open for the server's
+/// report of the end: time for a second SIGKILL, which goes out partway
+/// (`channel::state::KILL_AGAIN_DIVISOR`), to reach a program that was not
+/// ready for the first one. Short, since the channel takes a place at the
+/// server.
+pub const SSH_KILLED_LINGER_MS: u64 = 1000;
 
 /// How long the server may take to open a channel, as long as to connect.
 pub const SSH_OPEN_TIMEOUT_MS: u64 = 10_000;

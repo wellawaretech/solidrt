@@ -33,8 +33,8 @@ use super::keys::{read_private_key, HostKey, HostKeyPin};
 use super::transport::{Duplex, End, Switch};
 use super::{
   SSH_BANNER_MAX_BYTES, SSH_CHANNEL_SLOTS, SSH_CLIENT_ID, SSH_CLOSE_GRACE_MS, SSH_CONNECT_TIMEOUT_MS,
-  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_KILL_WAIT_MS, SSH_MAX_PACKET_BYTES, SSH_OPEN_TIMEOUT_MS,
-  SSH_RSA_MAX_BITS, SSH_STDERR_WAIT_MS, SSH_WINDOW_BYTES,
+  SSH_KEEPALIVE_MISSED, SSH_KEEPALIVE_MS, SSH_KILLED_LINGER_MS, SSH_MAX_PACKET_BYTES, SSH_OPEN_TIMEOUT_MS,
+  SSH_RSA_MAX_BITS, SSH_STDERR_WAIT_MS, SSH_WAIT_FOR_KILLED_MS, SSH_WINDOW_BYTES,
 };
 use crate::io_runtime;
 use crate::net;
@@ -147,12 +147,17 @@ pub struct ConnectOptions {
   pub timeout: Duration,
   /// `None`: nothing bounds a dead link.
   pub keep_alive: Option<KeepAlive>,
+  /// The most time that a new program waits until the ones killed before it
+  /// are gone, from the last kill on. Zero: it does not wait, and the server
+  /// can refuse it. A server that answers has no killed program for much
+  /// longer than `SSH_KILLED_LINGER_MS`, so more than that seldom matters.
+  pub wait_for_killed: Duration,
   /// How long the server may take to open a channel, and to close one.
   pub(crate) open_timeout: Duration,
   /// `SSH_STDERR_WAIT_MS`, which a test changes.
   pub(crate) stderr_wait: Duration,
-  /// `SSH_KILL_WAIT_MS`, which a test changes.
-  pub(crate) kill_wait: Duration,
+  /// `SSH_KILLED_LINGER_MS`, which a test changes.
+  pub(crate) killed_linger: Duration,
 }
 
 impl ConnectOptions {
@@ -179,9 +184,10 @@ impl ConnectOptions {
       host_key,
       timeout: Duration::from_millis(SSH_CONNECT_TIMEOUT_MS),
       keep_alive: Some(KeepAlive::default()),
+      wait_for_killed: Duration::from_millis(SSH_WAIT_FOR_KILLED_MS),
       open_timeout: Duration::from_millis(SSH_OPEN_TIMEOUT_MS),
       stderr_wait: Duration::from_millis(SSH_STDERR_WAIT_MS),
-      kill_wait: Duration::from_millis(SSH_KILL_WAIT_MS),
+      killed_linger: Duration::from_millis(SSH_KILLED_LINGER_MS),
     })
   }
 }
@@ -651,7 +657,8 @@ impl Login {
           handle: Arc::new(handle),
           open_timeout: options.open_timeout,
           stderr_wait: options.stderr_wait,
-          kill_wait: options.kill_wait,
+          wait_for_killed: options.wait_for_killed,
+          killed_linger: options.killed_linger,
           shared: self.shared.clone(),
         },
       }),
@@ -1240,7 +1247,8 @@ pub(crate) struct Link {
   pub(crate) handle: Arc<client::Handle<Client>>,
   pub(crate) open_timeout: Duration,
   pub(crate) stderr_wait: Duration,
-  pub(crate) kill_wait: Duration,
+  pub(crate) wait_for_killed: Duration,
+  pub(crate) killed_linger: Duration,
   shared: Arc<Shared>,
 }
 

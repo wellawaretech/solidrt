@@ -662,26 +662,27 @@ fn a_close_of_the_session_sends_the_signals_first() {
   });
 }
 
-/// A session that waits `kill_wait` for a killed program.
-async fn session_killing(server: &TestServer, kill_wait: Duration) -> Session {
+/// A session whose next program waits `wait` for a killed one, which keeps its
+/// channel for `linger`.
+async fn session_killing(server: &TestServer, wait: Duration, linger: Duration) -> Session {
   let mut options = options(vec![password(PASSWORD)], pins(server));
-  options.kill_wait = kill_wait;
+  (options.wait_for_killed, options.killed_linger) = (wait, linger);
   passed(result(connect_to(server.address(), options)).await)
 }
 
 /// A server can lose a signal that comes as the program starts.
 #[test]
 fn a_program_that_lost_its_kill_gets_another_one() {
-  const KILL_WAIT: Duration = Duration::from_secs(1);
+  const WAIT: Duration = Duration::from_secs(1);
   run(async {
     let server = password_server();
-    let session = session_killing(&server, KILL_WAIT).await;
+    let session = session_killing(&server, WAIT, WAIT).await;
     let child = spawn(&session, "deaf; hang").await;
     child.signal("SIGTERM").expect("a signal");
     let started = Instant::now();
     child.kill();
     answers(&session).await;
-    assert!(started.elapsed() >= KILL_WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
+    assert!(started.elapsed() >= WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
     assert_eq!(server.record().signals, ["SIGTERM", "SIGKILL", "SIGKILL"]);
   });
 }
@@ -692,7 +693,7 @@ fn a_program_that_lost_its_kill_gets_another_one() {
 fn the_wait_for_a_killed_program_ends_with_the_report_of_its_end() {
   run(async {
     let server = password_server();
-    let session = session_killing(&server, FOREVER).await;
+    let session = session_killing(&server, FOREVER, FOREVER).await;
     spawn(&session, "stubborn; signalled; exit 3; hang").await.kill();
     answers(&session).await;
     assert_eq!(server.record().signals, ["SIGKILL"]);
@@ -703,10 +704,10 @@ fn the_wait_for_a_killed_program_ends_with_the_report_of_its_end() {
 /// the next program waits no longer than that. A connection waits for none.
 #[test]
 fn a_program_that_ignores_its_kill_loses_its_channel() {
-  const KILL_WAIT: Duration = Duration::from_millis(300);
+  const WAIT: Duration = Duration::from_millis(300);
   run(async {
     let server = password_server();
-    let session = session_killing(&server, KILL_WAIT).await;
+    let session = session_killing(&server, WAIT, WAIT).await;
     let started = Instant::now();
     for _ in 0..2 {
       spawn(&session, "stubborn; hang").await.kill();
@@ -714,11 +715,62 @@ fn a_program_that_ignores_its_kill_loses_its_channel() {
     }
     // The second one waited for the first one, and the answer for both.
     answers(&session).await;
-    assert!(started.elapsed() >= 2 * KILL_WAIT, "{:?}", started.elapsed());
+    assert!(started.elapsed() >= 2 * WAIT, "{:?}", started.elapsed());
     let record = server.record();
     assert_eq!((record.signals, record.commands.len()), (vec!["SIGKILL".to_string(); 4], 3));
     while session.channels() > 0 {
       tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+  });
+}
+
+/// The program that ran last says goodbye for a moment too.
+async fn assert_only_the_killed_one_is_left(session: &Session) {
+  while session.channels() > 1 {
+    tokio::time::sleep(Duration::from_millis(1)).await;
+  }
+  assert_eq!(session.channels(), 1);
+}
+
+/// That the next program does not wait shortens nothing for the killed one.
+#[test]
+fn a_program_that_does_not_wait_starts_beside_the_killed_one() {
+  const LINGER: Duration = Duration::from_secs(1);
+  run(async {
+    let server = password_server();
+    let session = session_killing(&server, Duration::ZERO, FOREVER).await;
+    spawn(&session, "stubborn; hang").await.kill();
+    answers(&session).await;
+    assert_only_the_killed_one_is_left(&session).await;
+
+    let session = session_killing(&server, Duration::ZERO, LINGER).await;
+    let child = spawn(&session, "deaf; hang").await;
+    let started = Instant::now();
+    child.kill();
+    answers(&session).await;
+    let record = server.until(|record| record.signals.len() == 3).await;
+    assert!(started.elapsed() >= LINGER / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
+    assert_eq!(record.signals, ["SIGKILL"; 3], "one for the first program, and two for the second");
+  });
+}
+
+/// The time of the session holds. A killed program that is gone sooner ends
+/// the wait.
+#[test]
+fn a_program_waits_as_long_as_the_session_says() {
+  const SHORT: Duration = Duration::from_millis(300);
+  run(async {
+    let server = password_server();
+    for (wait, linger) in [(SHORT, FOREVER), (FOREVER, SHORT)] {
+      let session = session_killing(&server, wait, linger).await;
+      let child = spawn(&session, "stubborn; hang").await;
+      let started = Instant::now();
+      child.kill();
+      answers(&session).await;
+      assert!(started.elapsed() >= SHORT, "{:?}", started.elapsed());
+      if linger == FOREVER {
+        assert_only_the_killed_one_is_left(&session).await;
+      }
     }
   });
 }
@@ -729,7 +781,7 @@ fn a_program_that_ignores_its_kill_loses_its_channel() {
 fn a_killed_program_that_ends_keeps_nobody_waiting() {
   run(async {
     let server = password_server();
-    let session = session_killing(&server, FOREVER).await;
+    let session = session_killing(&server, FOREVER, FOREVER).await;
     for line in ["hang", "stubborn; drain; exit 0"] {
       spawn(&session, line).await.kill();
       answers(&session).await;
@@ -744,18 +796,18 @@ fn a_killed_program_that_ends_keeps_nobody_waiting() {
 fn the_goodbye_of_a_killed_program_lasts_for_the_wait() {
   // Half of it is long for a machine under load, which opens a channel within
   // that time.
-  const KILL_WAIT: Duration = Duration::from_secs(2);
+  const WAIT: Duration = Duration::from_secs(2);
   run(async {
     let server = password_server();
     let mut options = options(vec![password(PASSWORD)], pins(&server));
-    options.open_timeout = KILL_WAIT / 2;
-    options.kill_wait = KILL_WAIT;
+    options.open_timeout = WAIT / 2;
+    (options.wait_for_killed, options.killed_linger) = (WAIT, WAIT);
     let session = passed(result(connect_to(server.address(), options)).await);
     let child = spawn(&session, "stubborn; hang").await;
     let started = Instant::now();
     child.kill();
     answers(&session).await;
-    assert!(started.elapsed() >= KILL_WAIT, "{:?}", started.elapsed());
+    assert!(started.elapsed() >= WAIT, "{:?}", started.elapsed());
     while session.channels() > 0 {
       tokio::time::sleep(Duration::from_millis(1)).await;
     }
@@ -768,12 +820,12 @@ fn the_goodbye_of_a_killed_program_lasts_for_the_wait() {
 /// of the program that was given up does not open later either.
 #[test]
 fn an_output_that_is_late_in_the_wait_starts_nothing() {
-  const KILL_WAIT: Duration = Duration::from_secs(1);
+  const WAIT: Duration = Duration::from_secs(1);
   run(async {
     let server = password_server();
-    let session = session_killing(&server, KILL_WAIT).await;
+    let session = session_killing(&server, WAIT, WAIT).await;
     spawn(&session, "stubborn; hang").await.kill();
-    let options = CommandOptions { timeout: Some(KILL_WAIT / 10), ..Default::default() };
+    let options = CommandOptions { timeout: Some(WAIT / 10), ..Default::default() };
     let error = output(&session, "say late", options).await.expect_err("it waits too long");
     assert!(matches!(&error, OutputError::Ssh(error) if error.code == SshErrorCode::Timeout), "{error}");
     assert!(error.to_string().contains("killed before it"), "{error}");
@@ -791,18 +843,18 @@ fn an_output_that_is_late_in_the_wait_starts_nothing() {
 /// lasts. The next one waits for the time of the kill and no longer.
 #[test]
 fn the_wait_for_a_killed_program_is_shorter_than_its_goodbye() {
-  const KILL_WAIT: Duration = Duration::from_millis(100);
+  const WAIT: Duration = Duration::from_millis(100);
   run(async {
     let server = password_server();
     let mut options = options(vec![password(PASSWORD)], pins(&server));
     options.open_timeout = FOREVER;
-    options.kill_wait = KILL_WAIT;
+    (options.wait_for_killed, options.killed_linger) = (WAIT, WAIT);
     options.keep_alive = None;
     let (session, relay) = relayed_with(&server, options).await;
     let child = spawn(&session, "hang").await;
     relay.drop_link();
     child.kill();
-    let options = CommandOptions { timeout: Some(10 * KILL_WAIT), ..Default::default() };
+    let options = CommandOptions { timeout: Some(10 * WAIT), ..Default::default() };
     let error = output(&session, "say late", options).await.expect_err("nobody answers");
     assert!(matches!(&error, OutputError::Ssh(error) if error.code == SshErrorCode::Timeout), "{error}");
     assert!(!error.to_string().contains("killed before it"), "{error}");
@@ -823,7 +875,7 @@ fn kill_waits_for_no_server() {
     let server = password_server();
     let mut options = options(vec![password(PASSWORD)], pins(&server));
     options.open_timeout = GOODBYE;
-    options.kill_wait = Duration::ZERO;
+    options.killed_linger = Duration::ZERO;
     let (session, relay) = relayed_with(&server, options).await;
     let writes = spawn(&session, "hang").await;
     let child = spawn(&session, "hang").await;
@@ -1311,7 +1363,7 @@ fn a_program_ends_with_its_last_handle_and_keeps_the_session_until_then() {
 fn the_test_server_counts_a_channel_that_closed_once() {
   run(async {
     let server = password_server();
-    let session = session_killing(&server, Duration::ZERO).await;
+    let session = session_killing(&server, Duration::ZERO, Duration::ZERO).await;
     for _ in 0..RACE_ROUNDS {
       spawn(&session, "hang").await.kill();
     }

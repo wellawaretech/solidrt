@@ -14,9 +14,10 @@ use tokio::time::{timeout_at, Instant};
 
 use super::{Exit, KILL};
 
-/// A killed program that did not end gets its second SIGKILL after the kill
-/// wait (`SSH_KILL_WAIT_MS`) divided by this. A larger one leaves the program
-/// less time to be ready for a signal, a smaller one less time to end.
+/// A killed program that did not end gets its second SIGKILL after the time
+/// of its channel (`SSH_KILLED_LINGER_MS`) divided by this. A larger one
+/// leaves the program less time to be ready for a signal, a smaller one less
+/// time to end.
 pub(crate) const KILL_AGAIN_DIVISOR: u32 = 2;
 
 #[derive(Default)]

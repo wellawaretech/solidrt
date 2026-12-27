@@ -667,15 +667,16 @@ impl Channels {
   /// Resolves when the programs that were killed until now are gone, and at
   /// the latest `wait` after the last kill. A program that starts sooner can
   /// be refused: the others still have their places (`MaxSessions` of
-  /// OpenSSH), and Dropbear 2022.83 closes a channel whose program it did not
-  /// start yet when another program ends.
+  /// OpenSSH), and Dropbear 2022.83 closes a channel whose program is starting
+  /// when another program ends.
   ///
   /// Gone is more than ended. OpenSSH frees the place after this side closed
   /// the channel too, once it handled all that came with the close. The
   /// answer to the ping behind the close shows that.
   pub(crate) async fn killed_are_gone(&self, wait: Duration) {
     for state in self.states() {
-      if let Some(killed) = state.killed_at() {
+      // A timer takes a moment also for a time that is over.
+      if let Some(killed) = state.killed_at().filter(|killed| killed.elapsed() < wait) {
         // The end of the time is an end of the wait too.
         let _ = timeout_at(killed + wait, state.gone.cancelled()).await;
       }
@@ -895,7 +896,7 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
       end = link.switch.ended() => return answer(Err(link.error(end))),
       // Nobody wants the program any more, so no channel opens for it.
       () = state.closing.cancelled() => return,
-      () = link.channels().killed_are_gone(link.kill_wait) => {}
+      () = link.channels().killed_are_gone(link.wait_for_killed) => {}
     }
     state.waits.store(false, Ordering::Relaxed);
   }
@@ -1316,15 +1317,15 @@ impl Pump {
           let kill_again = async {
             let _ = write.signal(to_russh(KILL)).await;
           };
-          state.end.reported_within(killed, link.kill_wait, kill_again).await;
+          state.end.reported_within(killed, link.killed_linger, kill_again).await;
         }
         if write.close().await.is_ok() {
           let _ = link.handle.send_ping().await;
         }
       }
     };
-    let wait = if self.state.killed_at().is_some() { self.link.kill_wait } else { Duration::ZERO };
-    let mut goodbye = pin!(tokio::time::timeout(self.link.open_timeout.saturating_add(wait), goodbye));
+    let linger = if self.state.killed_at().is_some() { self.link.killed_linger } else { Duration::ZERO };
+    let mut goodbye = pin!(tokio::time::timeout(self.link.open_timeout.saturating_add(linger), goodbye));
     let mut ended = pin!(self.link.switch.ended());
     let mut open = true;
     loop {
@@ -1391,10 +1392,10 @@ impl Child {
 
   /// Asks the server to kill the program (SIGKILL, after the signals before
   /// it, and once more when it does not end) and closes the channel, at the
-  /// latest after `SSH_KILL_WAIT_MS`. Here it takes effect at once: the
+  /// latest after `SSH_KILLED_LINGER_MS`. Here it takes effect at once: the
   /// streams end after what they hold, a write fails, and `status` resolves
   /// with an empty `Exit`. The next program of the session starts when this
-  /// one is gone, or after that time.
+  /// one is gone, or `ConnectOptions::wait_for_killed` after the kill.
   ///
   /// SSH gives no promise that the program ends. One that lives on keeps its
   /// place among the programs of a session (`MaxSessions` of OpenSSH). A drop

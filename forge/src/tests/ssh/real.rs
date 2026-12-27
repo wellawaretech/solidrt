@@ -20,9 +20,9 @@ use super::session::{connect_to, failed, methods, passed, password, private_key,
 use super::{run, TEST_MAX};
 use crate::ssh::channel::state::KILL_AGAIN_DIVISOR;
 use crate::ssh::{
-  connect_over, generate_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge, CommandOptions, ConnectOptions,
-  Exit, HostKeyCheck, HostKeyPin, KeyType, OutputError, Pty, Session, ShellOptions, SshError, SshErrorCode, Step,
-  UnreadLimits,
+  connect_over, generate_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge, Child, CommandOptions,
+  ConnectOptions, Exit, HostKeyCheck, HostKeyPin, KeyType, OutputError, Pty, Session, ShellOptions, SshError,
+  SshErrorCode, Step, UnreadLimits,
 };
 
 /// What goes through a program and back.
@@ -349,6 +349,45 @@ fn killed_programs_leave_room_for_the_next_one() {
   });
 }
 
+/// The next program can start before OpenSSH has room for it, when the session
+/// does not wait. What OpenSSH refuses did not run. Not so at Dropbear 2022.83:
+/// it can close the channel of a program that runs.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn openssh_does_not_run_what_it_refuses_beside_killed_programs() {
+  const ROUNDS: usize = 20;
+  run(async {
+    let server = Server::openssh();
+    let mut options = server.options(user_key());
+    options.wait_for_killed = Duration::ZERO;
+    let session = passed(result(connect_to(server.address, options)).await);
+    let other = server.session().await;
+    let file = output(&other, "mktemp", CommandOptions::default()).await.expect("a file").stdout;
+    let file = String::from_utf8(file).expect("text").trim().to_string();
+    let mut ran = 0;
+    for _ in 0..ROUNDS {
+      let mut children = Vec::new();
+      while children.len() < OPENSSH_MAX_SESSIONS {
+        match session.command("exec sleep 3010", CommandOptions::default()).expect("a command").spawn().await {
+          Ok(child) => children.push(child),
+          Err(error) => assert_eq!(error.code, SshErrorCode::Refused, "{error}"),
+        }
+      }
+      children.iter().for_each(Child::kill);
+      match output(&session, &format!("echo ran >> {file}"), CommandOptions::default()).await {
+        Ok(_) => ran += 1,
+        Err(OutputError::Ssh(error)) => assert_eq!(error.code, SshErrorCode::Refused, "{error}"),
+        Err(error) => panic!("{error}"),
+      }
+    }
+    assert!(ran < ROUNDS, "no program was refused");
+    let count =
+      output(&other, &format!("wc -l < {file}; rm {file}"), CommandOptions::default()).await.expect("a count");
+    assert_eq!(String::from_utf8(count.stdout).expect("text").trim(), ran.to_string());
+    assert_gone(&other, "sleep 3010").await;
+  });
+}
+
 /// What a program starts in a session of its own gets no signal, and holds
 /// the output of the killed one open. The server reports the end all the
 /// same, and has room for the next program at once.
@@ -356,10 +395,10 @@ fn killed_programs_leave_room_for_the_next_one() {
 #[ignore = "needs the servers of ssh-test-servers.sh"]
 fn a_program_that_gets_away_from_a_kill_holds_nobody_up() {
   // Far longer than a server takes to report the end, on a busy machine too.
-  const KILL_WAIT: Duration = Duration::from_secs(30);
+  const WAIT: Duration = Duration::from_secs(30);
   on_each(|server| async move {
     let mut options = server.options(user_key());
-    options.kill_wait = KILL_WAIT;
+    (options.wait_for_killed, options.killed_linger) = (WAIT, WAIT);
     let session = passed(result(connect_to(server.address, options)).await);
     for left in 1..=OPENSSH_MAX_SESSIONS + 1 {
       let child = spawn(&session, "setsid sh -c 'echo ready; exec sleep 3009' & wait").await;
@@ -367,7 +406,7 @@ fn a_program_that_gets_away_from_a_kill_holds_nobody_up() {
       let started = Instant::now();
       child.kill();
       assert_eq!(running(&session, "sleep 3009").await, left);
-      assert!(started.elapsed() < KILL_WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
+      assert!(started.elapsed() < WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
     }
     end(&session, "sleep 3009").await;
   });

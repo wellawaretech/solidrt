@@ -39,6 +39,20 @@ declare module "flux:ssh" {
      */
     keepAlive?: { intervalMs: number; maxMissed: number } | false
     /**
+     * The most time in ms that a new program of the session waits until the
+     * programs that were killed before it are gone. It counts from the kill.
+     * An integer of 0 or more. Default 1000.
+     *
+     * With 0 the program starts immediately, and the server can then refuse
+     * it: the call rejects with the code "refused". OpenSSH does not run what
+     * it refuses. Dropbear 2022.83 can refuse a program that runs.
+     *
+     * The runtime closes the connection to a killed program after 1 second at
+     * the latest. Thus more than 1000 has an effect only when the server
+     * answers slowly. See {@link RemoteChild.kill}.
+     */
+    waitForKilledMs?: number
+    /**
      * The algorithms to offer, best first. A list replaces the default list
      * of its class. Add an older name for an older server like this:
      * `{ kex: [...defaultAlgorithms.kex, "diffie-hellman-group14-sha1"] }`.
@@ -283,8 +297,8 @@ declare module "flux:ssh" {
      * This call does not wait. A server can refuse a new program until the
      * killed one is gone. Thus the next `output()`, `spawn()`, `shell()` or
      * `subsystem()` of this session waits for that: usually some
-     * milliseconds, and at most 1 second after the kill. Programs that run
-     * already do not wait.
+     * milliseconds, and at most {@link ConnectOptions.waitForKilledMs} after
+     * the kill. Programs that run already do not wait.
      *
      * A server can lose a signal that comes while the program starts. The
      * runtime thus sends "SIGKILL" again when the program does not end.

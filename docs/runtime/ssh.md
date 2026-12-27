@@ -62,6 +62,7 @@ These are the options:
 | `port` | 22 | The port of the server. `connectOver` ignores it. |
 | `timeoutMs` | 10000 | The time for the name lookup, the connection, the handshake and the login. The time in the functions of `auth` and `hostKey` does not count. |
 | `keepAlive` | 15000 ms, 3 times | How the session finds a connection that is dead. Refer to [The end of a session](#the-end-of-a-session). |
+| `waitForKilledMs` | 1000 | The most time that a new program waits for a program that you killed. Refer to [Start a program after `kill()`](#start-a-program-after-kill). |
 | `algorithms` | modern algorithms | A list for each class. Refer to [Algorithms](#algorithms). |
 | `signal` | none | Stops the login. It does nothing after the login. |
 
@@ -376,7 +377,8 @@ SSH does not tell the client that the program stopped. Know these limits:
 A server needs a moment to remove a program that you killed. A server can
 refuse a new program in that moment. Thus the runtime holds a new program
 back until the server tells that the killed program is gone. This is usually
-some milliseconds, and never more than 1 second after the `kill()`.
+some milliseconds, and never more than `waitForKilledMs` after the `kill()`.
+This option of `connect` is 1000 by default.
 
 ```tsx
 import type { Session } from "flux:ssh"
@@ -384,7 +386,7 @@ import type { Session } from "flux:ssh"
 export async function restart(session: Session) {
   let first = await session.command("exec sleep 60").spawn()
   first.kill() // Returns immediately.
-  // This promise can take up to 1 second more.
+  // This promise can take up to `waitForKilledMs` more.
   return session.command("exec sleep 60").spawn()
 }
 ```
@@ -398,6 +400,18 @@ export async function restart(session: Session) {
 
 The same applies after a `timeoutMs` or a `maxOutputBytes` that stopped
 a program. The time counts for the `timeoutMs` of `output()`.
+
+Set `waitForKilledMs: 0` when a new program must start immediately, for
+example on a server that does not end the programs that you kill. The server
+can then refuse the new program, and the promise rejects with the code
+`refused`. OpenSSH does not run a program that it refuses, thus you can start
+it again. Dropbear 2022.83 is different: refer to
+[Servers are different](#servers-are-different).
+
+The option does not change what occurs to the killed program. The runtime
+sends the signal again when the program does not stop, and closes the
+connection to it after 1 second at the latest. Thus a value of more than 1000
+has an effect only when the server answers slowly.
 
 ## Open a terminal
 
@@ -571,7 +585,7 @@ a server without the correction for the Terrapin attack.
 | --- | --- |
 | OpenSSH | A session can have 10 programs, terminals and subsystems at the same time (`MaxSessions` in its configuration). One more rejects with `refused`. The streams of `connect` do not count. |
 | Dropbear | It accepts no variables from `env`. |
-| Dropbear 2022.83 | It can refuse a program that starts at the moment when a different program ends. The code is `refused`, and the program did not run. Start it again. Newer versions do not do this. |
+| Dropbear 2022.83 | It can refuse a program that starts at the moment when a different program ends. The code is `refused`. The program usually did not run, but in rare cases it did. Start it again only if it can run two times. Newer versions do not do this. |
 | All | An RSA key of more than 8192 bits does not work. For the key of a server, the login rejects with `host-key`, and the error has no `hostKey`. |
 
 ## What is not there

@@ -48,6 +48,8 @@ const BEFORE_STDERR_WAIT_MS = 1500
 // How often a login is raced against a settle. A settle that ends too early
 // shows within a few of them.
 const SETTLE_ROUNDS = 40
+// How many sessions may be late in a test that needs a quick one.
+const WAIT_ROUNDS = 5
 // Garbage with cycles, made until the collector runs.
 const GARBAGE_OBJECTS = 20_000
 // In every login here that has a secret. No error may hold it.
@@ -253,6 +255,22 @@ test("kill ends the program and the connection to it, and the session goes on", 
   await until(() => server.record().closed === 1)
   expect(server.record().signals).toEqual(["SIGKILL"])
   expect((await session.command("say on").output()).stdout).toBe("on\n")
+})
+
+// A killed program that does not end gets a second signal long before the
+// session's default wait is over. A machine under load can be late, so one of
+// a few sessions has to show it.
+test("waitForKilledMs: 0 starts the next program beside the killed one", async () => {
+  let alone = false
+  for (let round = 0; round < WAIT_ROUNDS && !alone; round++) {
+    let server = serve()
+    let session = await login(server, { waitForKilledMs: 0 })
+    let child = await session.command("stubborn; hang").spawn()
+    child.kill()
+    expect((await session.command("say here").output()).stdout).toBe("here\n")
+    alone = server.record().signals.length < 2
+  }
+  expect(alone).toBe(true)
 })
 
 test("the signals before a kill go out first", async () => {
@@ -716,6 +734,10 @@ test("a wrong option throws at once and shows no value", async () => {
     ["timeoutMs", { ...good, timeoutMs: 0 }],
     ["timeoutMs", { ...good, timeoutMs: NaN }],
     ["timeoutMs", { ...good, timeoutMs: "5" }],
+    ["waitForKilledMs", { ...good, waitForKilledMs: -1 }],
+    ["waitForKilledMs", { ...good, waitForKilledMs: 0.5 }],
+    ["waitForKilledMs", { ...good, waitForKilledMs: Infinity }],
+    ["waitForKilledMs", { ...good, waitForKilledMs: "0" }],
     ["keepAlive", { ...good, keepAlive: true }],
     ["keepAlive", { ...good, keepAlive: { intervalMs: 5 } }],
     ["keepAlive.maxMissed", { ...good, keepAlive: { intervalMs: 5, maxMissed: 0 } }],

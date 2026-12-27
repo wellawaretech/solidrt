@@ -173,6 +173,18 @@ fn killed(channels: &Channels, id: u32) -> Arc<ChannelState> {
   state
 }
 
+/// Not even for the moment that a timer takes, which has whole milliseconds.
+#[test]
+fn a_wait_of_zero_is_no_wait() {
+  run_paused(async {
+    tokio::time::advance(Duration::from_micros(500)).await;
+    let channels = Channels::default();
+    killed(&channels, 1);
+    let wait = pin!(channels.killed_are_gone(Duration::ZERO)).poll(&mut Context::from_waker(Waker::noop()));
+    assert!(wait.is_ready());
+  });
+}
+
 /// OpenSSH frees the place of a program some time after it reported the end,
 /// so the report alone starts nobody.
 #[test]

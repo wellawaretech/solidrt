@@ -19,6 +19,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::io;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rquickjs::class::{JsClass, Trace};
 use rquickjs::function::MutFn;
@@ -123,6 +124,9 @@ fn read_login<'js>(fields: &Fields<'js>) -> rquickjs::Result<Login<'js>> {
   }
   if let Some(keep_alive) = read_keep_alive(fields)? {
     options.keep_alive = keep_alive;
+  }
+  if let Some(wait) = fields.whole("waitForKilledMs", "an integer of 0 or more")? {
+    options.wait_for_killed = Duration::from_millis(wait);
   }
   let signal = fields.read("signal", "an AbortSignal", |value| value.as_object().and_then(Class::from_object))?;
   Ok(Login { options, asks: Asks { host_key, challenges }, signal })
