@@ -126,7 +126,9 @@ What the dev server (`sol run` / `sol server`) is and what it serves.
   Nothing searches upward for a package.json.
 - One server per project or file. The server binds the port it had last
   time, else the first free one from 34884 up, and prints it; `--port <N>`
-  pins it. Loopback only unless `--lan`.
+  pins it. Loopback only unless `--lan`. The control API answers this
+  machine only, `--lan` or not: another one gets a 403, unless the server
+  runs with `--lan --lan-control`.
 - Dev state lives in `~/.solidrt/`: `servers/<key hash>/` holds each server's
   `live.json` (the registry record, written by the server and removed at
   exit), its remembered `port` and tunnel key; `clients/client<N>/` the
@@ -135,7 +137,7 @@ What the dev server (`sol run` / `sol server`) is and what it serves.
   A record whose process died is pruned when the next server starts, and
   resolution confirms a record against the server before using it.
 - The server is one flux process, complete on its own:
-  `flux dist/server.js [file] [--project|--file] [--port N] [--lan]
+  `flux dist/server.js [file] [--project|--file] [--port N] [--lan [--lan-control]]
   [--proxy-http] [--capture f] [--tunnel [--tunnel-addresses auto|all]] [--stats]
   [--raw-assets] [--client N ...] [-- args]`
   (src/server/args.ts). It finds the platform binaries, bun and sol through

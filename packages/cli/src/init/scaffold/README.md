@@ -18,14 +18,17 @@ own.
 
 ## Step 3: Pack your app
 
+First, set `appId` in the `"solidrt"` section of `package.json`, for example
+to `"com.example.myapp"`. Do not change it after you share the app: the
+app's storage and its Android package use this id.
+
 ```sh
 bun run pack
 ```
 
 This builds a standalone executable into `dist/` that runs without the dev
-server. `bun run pack --apk` builds an installable Android APK instead.
-Before you share it, set a stable `appId` in the `"solidrt"` section of
-`package.json` (for example `com.example.myapp`).
+server. `bun run pack --apk` builds an installable Android APK instead. An
+APK needs an `appId` with at least two parts.
 
 ## Step 4: Run it on your Android device
 

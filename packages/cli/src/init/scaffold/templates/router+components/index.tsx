@@ -4,6 +4,7 @@ import { render } from "@solidrt/core"
 import { Window } from "@solidrt/components"
 import { Router, Route } from "@solidrt/router"
 import { App } from "./app"
+import { About } from "./routes/about"
 import { Home } from "./routes/home"
 import { NotFound } from "./routes/not-found"
 
@@ -12,6 +13,7 @@ render(() => (
     <Router initial="/">
       <Route path="/" component={App}>
         <Route path="/" component={Home} />
+        <Route path="/about" component={About} />
         <Route path="/$" component={NotFound} />
       </Route>
     </Router>

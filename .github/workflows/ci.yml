@@ -399,6 +399,14 @@ jobs:
           SOLIDRT_REQUIRE_DEV_CLIENT: "1"
         run: bun packages/cli/src/main.ts test packages/cli/tests/asset-flows.test.ts packages/cli/tests/atlas-stage.test.ts
 
+      # Every starter of `sol init`: its own tests, its fit on a phone and
+      # the headless render check. test-js typechecks them without a client.
+      - name: Test the starters on the client
+        env:
+          SOLIDRT_HOME: ${{ github.workspace }}
+          SOLIDRT_REQUIRE_DEV_CLIENT: "1"
+        run: bun packages/cli/src/main.ts test packages/cli/tests/starters.test.ts
+
       # The site build checks the docs against their sources: a prop, a sol
       # option or a command that no table names fails it. Its generator runs
       # on the flux binary built above.

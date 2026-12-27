@@ -19,6 +19,7 @@ These options are for `sol run` and `sol server`:
 | --- | --- |
 | `--port <N>` | The port of the server. Refer to [Ports and networks](#ports-and-networks). |
 | `--lan` | Lets other devices on your network connect. The terminal shows the address as a QR code. |
+| `--lan-control` | With `--lan`: lets other computers use the control API too. Refer to [The control API](#the-control-api). |
 | `--tunnel` | Lets clients with the ticket of the server connect. They must be able to reach an address in the ticket. |
 | `--tunnel-addresses <auto\|all>` | The addresses in the ticket of `--tunnel`. The default is `auto`, the address of the default route. |
 | `--proxy-http` | Sends the `fetch` calls of the app through the dev server, which caches the responses. |
@@ -154,6 +155,22 @@ root. To clear this cache, delete the file.
 
 `-- <args>` gives the app its own arguments on every client. The app reads them
 as `flux:process` argv.
+
+## The control API
+
+The control API (`/__control__/`) drives the app and the server. It can read
+the logs, send input, call a debug command and stop the server. The MCP tools,
+the console and the `sol` commands use it.
+
+The server answers a control request only if the request comes from the same
+computer. It refuses all other control requests with status 403. This rule also
+applies with `--lan` and `--tunnel`. Phones and other devices can still connect
+and run the app, because a client does not use the control API.
+
+To drive the server from a different computer, for example with `sol console`,
+start it with `--lan --lan-control`. Then every device on your network can drive
+the server. Use this option only on a network that you trust. A client that
+connects through `--tunnel` cannot use the control API, also with this option.
 
 ## Where the state is
 

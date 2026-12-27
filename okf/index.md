@@ -3825,6 +3825,11 @@ Finished, kept for the reasoning.
   and adaptive icon, and the runtime boots a packed payload on Android without
   the player or the dev server; implementation notes in
   notes/standalone-apk-implementation.md.
+- **[Starters that work as documented, and a control API for this machine only](done/starters-and-control-access.md)** [2026-12-27]
+  The sol init starters fit a phone, come to rest, take a tap and (router)
+  navigate, with a test per starter in CI; --with picks the extensions without
+  a terminal; the dev server's control API answers its own machine only, --lan
+  or not, unless --lan-control opens it.
 - **[Do not embolden a static face that is already bold](done/static-bold-face-double-bold.md)** [2026-12-18]
   A static 700 face registered under its own alias and drawn with fontWeight
   700 gets synthetic bold on top of its own, because Face::synthetic_bold

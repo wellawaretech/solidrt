@@ -12,7 +12,7 @@ export function App() {
 
   return (
     <View layout={{ flex: 1 }} style={{ backgroundColor }}>
-      <SafeArea>
+      <SafeArea left right>
         <Outlet />
       </SafeArea>
     </View>

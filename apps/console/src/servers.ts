@@ -7,7 +7,7 @@
 import { dir, file } from "flux:fs"
 import { alive, execPath, homedir, pid, platform } from "flux:process"
 import { command } from "flux:subprocess"
-import { control } from "./control"
+import { control, ControlRefused } from "./control"
 
 /** A client connected to a dev server, as the server reports it. */
 export type Client = {
@@ -67,6 +67,9 @@ export type Server = {
   userInputMuted: boolean
   watchPaused: boolean
   clients: Client[] | null
+  /** Why the server refused this machine, in its own words; null when it did
+   * not. Remote servers only. */
+  refused: string | null
 }
 
 /** The dev-tool state root, or null when the runtime knows no home. */
@@ -141,6 +144,7 @@ function toServer(record: any): Server | null {
     userInputMuted: false,
     watchPaused: false,
     clients: null,
+    refused: null,
   }
 }
 
@@ -161,6 +165,7 @@ function remoteServer(host: string, port: number): Server {
     userInputMuted: false,
     watchPaused: false,
     clients: null,
+    refused: null,
   }
 }
 
@@ -210,7 +215,9 @@ async function withClients(server: Server): Promise<Server> {
       videoDriver: text(client.videoDriver),
       gpu: client.gpu && typeof client.gpu === "object" ? client.gpu : null,
     }))
-  } catch {}
+  } catch (e) {
+    if (e instanceof ControlRefused) server.refused = e.message
+  }
   return server
 }
 

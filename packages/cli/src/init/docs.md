@@ -10,9 +10,15 @@ The folder must not exist. If it exists, the command stops and changes
 nothing. Without a folder name, the command asks for one.
 
 On an interactive terminal, the command shows a list of extensions: `router`,
-`components`, `2d` and `3d`. Select the ones that you want. Without an
-interactive terminal, the project gets only `@solidrt/core`. To add an
-extension later, use `bun add`.
+`components`, `2d` and `3d`. Select the ones that you want. `--with` selects
+them without the list, for example in a script:
+
+```sh
+bun create solidrt my-app --with router,components
+```
+
+Without `--with` and without an interactive terminal, the project gets only
+`@solidrt/core`. To add an extension later, use `bun add`.
 
 The command writes these files, and then installs the dependencies:
 
@@ -21,7 +27,7 @@ The command writes these files, and then installs the dependencies:
 | `package.json` | The dependencies, the scripts, and the `solidrt` key |
 | `tsconfig.json` | The TypeScript settings |
 | `src/index.tsx` | The entry of the app. If you select `router` or `components`, it uses them |
-| `tests/app.test.tsx` | A first test. Run it with `bun run test` |
+| `tests/` | The first tests. Run them with `bun run test` |
 | `assets/` | The icon of the app, `icon.svg` and `icon.png`. All files in this folder ship with the app |
 | `AGENTS.md` | Notes for a coding agent |
 | `.mcp.json` | The connection between Claude Code and the running app. Refer to [sol mcp](../mcp/docs.md) |
@@ -34,6 +40,7 @@ The command writes these files, and then installs the dependencies:
 
 | Option | Description |
 | --- | --- |
+| `--with <names>` | The extensions of the new project, with commas between them: `router`, `components`, `2d`, `3d`. |
 | `--runtime` | Adds a runtime of your own. Refer to [A project with its own runtime](#a-project-with-its-own-runtime). |
 
 ## A project with its own runtime

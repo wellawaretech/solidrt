@@ -8,6 +8,13 @@ import type { Client, Server } from "./servers"
 
 type Params = Record<string, string | number | boolean | undefined>
 
+/** The status of a server that answers its own machine only (`sol run --lan`
+ * without --lan-control). */
+const FORBIDDEN = 403
+
+/** A server that is there and refuses this machine; the message is its own. */
+export class ControlRefused extends Error {}
+
 /** One control call: `path` under /__control__/, `params` as its query
  * string (undefined values dropped), GET unless `init` says otherwise, and
  * the JSON answer. A failing status throws the server's own `error` line -
@@ -26,6 +33,7 @@ export async function control(
   let url = `http://${server.address}:${server.port}/__control__/${path}${query ? `?${query}` : ""}`
   let resp = await fetch(url, init)
   let body = await resp.json().catch(() => null)
+  if (resp.status === FORBIDDEN && body?.error) throw new ControlRefused(body.error)
   if (!resp.ok) throw new Error(body?.error ?? `${path} failed (${resp.status})`)
   return body
 }

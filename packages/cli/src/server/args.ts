@@ -3,8 +3,8 @@
 // it or imports it) share, so it takes flags and never a config blob
 // (okf/done/sol-command-folders.md):
 //
-//   flux server.js [file] [--project|--file] [--port N] [--lan] [--proxy-http]
-//                  [--capture f] [--tunnel [--tunnel-addresses auto|all]]
+//   flux server.js [file] [--project|--file] [--port N] [--lan [--lan-control]]
+//                  [--proxy-http] [--capture f] [--tunnel [--tunnel-addresses auto|all]]
 //                  [--stats] [--minify] [--raw-assets]
 //                  [--client N [--data-root d] [--size WxH]]
 //                  [--ios-device udid --ios-bundle id [--ios-own]] [-- args]
@@ -28,6 +28,8 @@ export type ServerArgs = {
   project: boolean
   file: boolean
   lan: boolean
+  /** Answer the control API to other machines too (control-access.ts). */
+  lanControl: boolean
   proxyHttp: boolean
   tunnel: boolean
   /** Which direct addresses the tunnel ticket carries (flux:p2p ticket's
@@ -75,6 +77,7 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
     project: false,
     file: false,
     lan: false,
+    lanControl: false,
     proxyHttp: false,
     tunnel: false,
     tunnelAddresses: "auto",
@@ -115,6 +118,9 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
         break
       case "lan":
         args.lan = true
+        break
+      case "lan-control":
+        args.lanControl = true
         break
       case "proxy-http":
         args.proxyHttp = true
@@ -167,6 +173,7 @@ export function parseArgs(raw: string[] = argv): ServerArgs {
         fail(`Unknown flag: ${arg}`)
     }
   }
+  if (args.lanControl && !args.lan) fail("--lan-control needs --lan")
   if (tunnelAddressesGiven && !args.tunnel) fail("--tunnel-addresses needs --tunnel")
   if ((iosDevice === undefined) !== (iosBundle === undefined)) fail("--ios-device and --ios-bundle go together")
   if (iosDevice !== undefined && iosBundle !== undefined) {

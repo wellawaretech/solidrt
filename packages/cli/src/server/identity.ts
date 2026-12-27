@@ -20,4 +20,5 @@ export function printIdentity() {
     console.log("")
   }
   console.log(`[cli] Dev server on http://${serverUrl} serving ${config.mode} ${config.key}`)
+  if (config.lanControl) console.log("[cli] The control API is open to the network (--lan-control)")
 }

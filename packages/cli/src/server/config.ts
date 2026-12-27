@@ -34,6 +34,9 @@ export type ServerConfig = {
   port?: number
   /** Bind every interface (and announce the LAN address); default loopback. */
   lan: boolean
+  /** Answer the control API to other machines too; default this one only
+   * (control-access.ts). */
+  lanControl: boolean
   /** The address clients are told to reach this server on. */
   address: string
   proxyHttp: boolean

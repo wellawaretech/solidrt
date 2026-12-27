@@ -4,38 +4,15 @@ Edit, save, see the result. This guide starts at the end of
 [Basics](/guides/basics/). You have a project, and `bun run dev`
 runs.
 
-## Make the app respond to input
+## Change how the app responds to input
 
-The loop also works for behavior, not only for text. Replace the contents of
-`src/index.tsx` with a signal and a pointer handler:
-
-```tsx
-import { render, createSignal, safeArea } from "@solidrt/core"
-
-function App() {
-  let [count, setCount] = createSignal(0)
-  return (
-    <window>
-      <view
-        flex={1}
-        paddingTop={safeArea().top}
-        alignItems="center"
-        justifyContent="center"
-        onPointerDown={() => setCount(count() + 1)}
-      >
-        <text fontSize={24}>Tapped {count()} times</text>
-      </view>
-    </window>
-  )
-}
-
-render(() => <App />)
-```
-
-Save the file and click the window. The number increases. No component runs
-again. The JSX reads `count()`, and this read connects that one text to that
-one signal. Each update writes directly to the native node.
-[Core](/core/) gives a full description of this model.
+The loop also works for behavior, not only for text. The app from
+[Basics](/guides/basics/) has a button that counts the taps. In
+`src/index.tsx`, find `setTaps(n => n + 1)` and change it to
+`setTaps(n => n + 10)`. Save the file and click the button. The number
+increases by 10. No component runs again. The JSX reads `taps()`, and this
+read connects that one text to that one signal. Each update writes directly
+to the native node. [Core](/core/) gives a full description of this model.
 
 ## What causes a reload
 
@@ -51,7 +28,7 @@ A file in `assets/` that has a conversion converts first.
 [Assets](/guides/assets/) tells what the app receives meanwhile.
 A file that the app does not import does not cause a reload.
 
-A reload starts the app again. Thus, the count in the example above goes
+A reload starts the app again. Thus, the number of taps goes
 back to 0.
 
 The `console.log` output from the local window shows in the terminal where

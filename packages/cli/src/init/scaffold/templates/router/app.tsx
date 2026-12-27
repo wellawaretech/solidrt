@@ -12,7 +12,13 @@ export function App() {
   return (
     <>
       <d-rect color={backgroundColor} />
-      <view flex={1} paddingTop={safeArea().top} paddingBottom={safeArea().bottom}>
+      <view
+        flex={1}
+        paddingTop={safeArea().top}
+        paddingBottom={safeArea().bottom}
+        paddingLeft={safeArea().left}
+        paddingRight={safeArea().right}
+      >
         <Outlet />
       </view>
     </>

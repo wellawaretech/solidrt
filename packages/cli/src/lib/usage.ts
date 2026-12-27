@@ -54,6 +54,8 @@ Global options:
       --version          Print the sol version and exit
 
 init options:
+      --with <names>     The extensions of the new project, separated by commas: router, components,
+                         2d, 3d (default: ask on a terminal, else none)
       --runtime          The app's own runtime too: runtime/, a cargo project over lattice with a
                          starter module (runtime:hello), built with make -C runtime; with no <dir>,
                          added to the project in the current directory
@@ -71,6 +73,8 @@ run/server/bundle/pack/render: what the command works on
 run/server/demo options:
       --port <N>         Bind this port instead of the remembered/next free one
       --lan              Bind every interface and announce the LAN address (QR)
+      --lan-control      With --lan: other computers can use the control API too (input, logs, debug
+                         commands, shutdown); without it, only this computer can
       --proxy-http       Route fetch calls through the dev server (HTTP cache enabled)
       --capture <file>   Record connected clients' key events to a script file
       --tunnel           Accept ticket-paired clients through the p2p tunnel

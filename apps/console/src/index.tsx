@@ -390,6 +390,7 @@ function App() {
       return null
     }
     let probed = await probeRemote(parsed.host, parsed.port)
+    if (probed.refused) return probed.refused
     if (!probed.clients) return `No dev server answered at ${address}`
     setRemotes([...remotes(), address])
     setServers([...servers(), probed])

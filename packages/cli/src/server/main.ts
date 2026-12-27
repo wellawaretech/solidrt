@@ -44,6 +44,7 @@ import {
   ready,
   resolveQuery,
 } from "./control"
+import { controlRefusal } from "./control-access"
 import { crashReason } from "./crash"
 import { printIdentity } from "./identity"
 import { createTunnelEndpoint, TUNNEL_PROTOCOL } from "./tunnel"
@@ -105,6 +106,7 @@ let config: ServerConfig = {
   sol,
   port: args.port,
   lan: args.lan,
+  lanControl: args.lanControl,
   address: lanAddress ?? "127.0.0.1",
   proxyHttp: args.proxyHttp,
   args: args.appArgs,
@@ -234,6 +236,8 @@ async function handleRequest(req: FluxRequest, server: Server): Promise<Response
     return handleProxy(req)
   }
   if (path.startsWith("/__control__/")) {
+    let refusal = controlRefusal(server.requestIP(req), interfaces, config.lanControl)
+    if (refusal !== null) return Response.json({ error: refusal }, { status: 403 })
     // Every control response names the key this server serves, so a caller
     // that resolved the port from the registry can confirm it reached the
     // server it meant.

@@ -204,7 +204,9 @@ behavior in isolation.
   time, else the first free one from 34884 up, and prints it; `--port <N>`
   pins it. Loopback only
   unless `--lan`, which is what phones and other devices (and `sol android`
-  on a real device) need; `--tunnel` works without it.
+  on a real device) need; `--tunnel` works without it. The control API
+  answers this machine only, `--lan` or not, unless `--lan-control` opens it
+  to the network (a 403 names the flag).
 - `-c <N>` / `--client <N>` picks the client data tree (default 0). Storage
   is per app inside a tree, so two projects share client 0; only two clients
   of the same app need distinct slots.

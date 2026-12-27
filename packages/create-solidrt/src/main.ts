@@ -7,7 +7,7 @@ import pkg from "../package.json" with { type: "json" }
 
 let dir = process.argv[2]
 if (!dir || dir.startsWith("-")) {
-  console.error("Usage: bun create solidrt <dir>")
+  console.error("Usage: bun create solidrt <dir> [--with <extensions>] [--runtime]")
   process.exit(1)
 }
 

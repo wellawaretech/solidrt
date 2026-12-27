@@ -19,7 +19,8 @@ cd my-app
 
 A picker asks which extensions the app uses. For this guide, push enter.
 You then get [Core](/core/), which is in all SolidRT apps. Later, you can
-add extensions as usual dependencies.
+add extensions as usual dependencies. To select them without the picker,
+use `--with`, for example `--with router,components`.
 
 The command also installs the dependencies. Thus, you do not do a separate
 install step.
@@ -40,13 +41,30 @@ the app again.
 Open `src/index.tsx`. This file contains all of the app:
 
 ```tsx
-import { render, createLinearGradient, safeArea, Logo } from "@solidrt/core"
+import {
+  render,
+  createLinearGradient,
+  createSignal,
+  createTap,
+  safeArea,
+  windowSize,
+  Logo,
+} from "@solidrt/core"
+
+// Sizes as a part of the window's shorter side, so the screen fits a phone
+// in both orientations.
+const LOGO_SIZE = 0.4
+const TITLE_SIZE = 0.06
 
 function App() {
   let backgroundColor = createLinearGradient(0, 0, 1, 1, [
     { offset: 0, color: "#080b16" },
     { offset: 1, color: "#1d2a52" },
   ])
+  let shortSide = () => Math.min(windowSize().width, windowSize().height)
+
+  let [taps, setTaps] = createSignal(0)
+  let tap = createTap({ onTap: () => setTaps(n => n + 1) })
 
   return (
     <window title="The Solid Runtime">
@@ -58,9 +76,15 @@ function App() {
         justifyContent="center"
         paddingTop={safeArea().top}
         paddingBottom={safeArea().bottom}
+        paddingLeft={safeArea().left}
+        paddingRight={safeArea().right}
       >
-        <Logo size={300} animation="loop" />
-        <text fontSize={40} color="#ccc">The Solid Runtime</text>
+        <Logo size={shortSide() * LOGO_SIZE} animation="once" />
+        <text fontSize={shortSide() * TITLE_SIZE} color="#ccc">The Solid Runtime</text>
+        <view ref={tap.ref} {...tap.handlers} padding={12} cursor="pointer">
+          <d-rect color={tap.pressed() ? "#2b5696" : "#3f5494"} radius={8} />
+          <text fontSize={18} color="#fff">{`Taps: ${taps()}`}</text>
+        </view>
       </view>
     </window>
   )
@@ -74,8 +98,12 @@ The app has these parts:
 - A `<window>` root.
 - A gradient behind all other content.
 - A column in the center. The column does not go behind the notch.
+- A logo and a title. Their sizes come from the size of the window. Thus,
+  they fit a phone and a desktop window.
+- A button. `createTap` finds the taps. Each tap changes the signal `taps`,
+  and the text that reads the signal changes with it.
 
-Change the text and save the file. The same window loads the app again and
+Change the title and save the file. The same window loads the app again and
 shows the change.
 
 ## 4. Pack the app
@@ -101,14 +129,15 @@ bun run pack
 This command writes `dist/myapp` (`dist/myapp.exe` on Windows). This is
 one executable file that contains
 the runtime and your app. Run it as you run other programs. To make an
-Android APK, use `bun run pack --apk`. The
+Android APK, use `bun run pack --apk`. An APK must have an `appId` with a
+minimum of two parts, as in the example. The
 [sol pack](/tools/pack/) reference gives more data about the icon, the
 features that the app uses, and the other outputs.
 
 ## Next steps
 
-- [Dev loop](/guides/dev-loop/): make the app respond to input, and run
-  it on your phone. This guide also shows more about the edit, save and see
+- [Dev loop](/guides/dev-loop/): change how the app responds to input, and
+  run it on your phone. This guide also shows more about the edit, save and see
   loop.
 - [Build a small app](/guides/first-app/): make a reading list with a
   search and a database.

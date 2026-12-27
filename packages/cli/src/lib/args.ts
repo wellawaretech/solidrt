@@ -43,6 +43,7 @@ const OPTIONS = {
     file: { type: "boolean", default: false },
     project: { type: "boolean", default: false },
     lan: { type: "boolean", default: false },
+    "lan-control": { type: "boolean", default: false },
     folder: { type: "boolean", default: false },
     app: { type: "boolean", default: false },
     apk: { type: "boolean", default: false },
@@ -81,6 +82,7 @@ const OPTIONS = {
     settle: { type: "boolean", default: false },
     strict: { type: "boolean", default: false },
     runtime: { type: "boolean", default: false },
+    with: { type: "string" },
     prepare: { type: "string" },
     "raw-assets": { type: "boolean", default: false },
     "assets-json": { type: "string" },
@@ -319,6 +321,10 @@ export function validateArgs() {
   if (values.runtime && command !== "init") {
     usage("sol init [<dir>] --runtime  (--runtime is only valid with the init command)")
   }
+  // --with names the extensions of a new project.
+  if (values.with !== undefined && command !== "init") {
+    usage("sol init <dir> --with <extensions>  (--with is only valid with the init command)")
+  }
   // --only runs one layer of the tests.
   if (values.only !== undefined && command !== "test") {
     usage("sol test --only <flux|app>  (--only is only valid with the test command)")
@@ -339,5 +345,9 @@ export function validateArgs() {
   // --lan binds every interface of a server being started.
   if (values.lan && !serves) {
     usage("sol <run|server|demo> --lan  (--lan is only valid with the run, server and demo commands)")
+  }
+  // --lan-control opens the control API to the network --lan lets in.
+  if (values["lan-control"] && !(serves && values.lan)) {
+    usage("sol <run|server|demo> --lan --lan-control  (--lan-control needs --lan)")
   }
 }
