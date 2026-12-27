@@ -183,18 +183,15 @@ fn compile(engine: &wasmtime::Engine, bytes: &[u8]) -> Result<wasmtime::Module, 
   wasmtime::Module::new(engine, bytes).map_err(|e| format!("invalid wasm module: {e}"))
 }
 
-/// Serialize `module` to `path`, beside-then-rename so a crash mid-write never
-/// leaves a half artifact at the final name. Failure is logged, not returned:
-/// the module is already compiled and the cache is a convenience.
+/// Serialize `module` to `path`, so that a crash mid-write never leaves a half
+/// artifact at the final name (`ore::file_replace`). Failure is logged, not
+/// returned: the module is already compiled and the cache is a convenience.
 fn store_artifact(module: &wasmtime::Module, path: &Path) {
   let write = || -> Result<(), String> {
     let bytes = module.serialize().map_err(|e| e.to_string())?;
     let dir = path.parent().ok_or("artifact path has no directory")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let name = path.file_name().and_then(|n| n.to_str()).ok_or("artifact path has no file name")?;
-    let tmp = dir.join(format!(".tmp-{}-{name}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    ore::file_replace::write(path, &bytes).map_err(|e| e.to_string())
   };
   if let Err(e) = write() {
     log::warn!("[forge] cannot cache compiled wasm at {}: {e}", path.display());

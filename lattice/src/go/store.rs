@@ -641,13 +641,7 @@ fn load_state(app_dir: &Path) -> Option<State> {
 
 fn save_state(app_dir: &Path, state: &State) -> Result<(), String> {
   let json = serde_json::to_vec_pretty(state).map_err(|e| format!("state serialize: {e}"))?;
-  let path = app_dir.join("state.json");
-  // Per process, like a version's stage: a shared temp name lets one
-  // client rename another's half-written state into place.
-  let tmp = app_dir.join(format!("state.json.tmp-{}", std::process::id()));
-  std::fs::write(&tmp, &json).map_err(|e| format!("state write: {e}"))?;
-  std::fs::rename(&tmp, &path).map_err(|e| format!("state rename: {e}"))?;
-  Ok(())
+  ore::file_replace::write(&app_dir.join("state.json"), &json).map_err(|e| format!("state write: {e}"))
 }
 
 /// Retention: keep current + previous plus the newest other versions up to

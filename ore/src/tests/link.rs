@@ -85,7 +85,19 @@ fn a_record_only_session_writes_no_registration() {
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod freedesktop {
-  use crate::link::registration::freedesktop::{desktop_entry, exec_quote, with_default};
+  use crate::link::registration::freedesktop::{desktop_entry, exec_quote, with_default, write_atomically};
+  use crate::tests::TempDir;
+
+  /// The folder is the user's own: a file with a near name stays.
+  #[test]
+  fn a_write_touches_no_other_file_of_the_folder() {
+    let dir = TempDir::new("link-config");
+    let (list, near) = (dir.join("mimeapps.list"), dir.join("mimeapps.tmp"));
+    std::fs::write(&near, b"theirs").expect("write");
+    write_atomically(&list, b"new").expect("write");
+    assert_eq!(std::fs::read(&list).expect("read"), b"new");
+    assert_eq!(std::fs::read(&near).expect("read"), b"theirs");
+  }
   use std::path::Path;
 
   #[test]

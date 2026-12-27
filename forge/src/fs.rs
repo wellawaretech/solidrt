@@ -405,15 +405,6 @@ async fn blocking<T: Send + 'static>(
   tokio::task::spawn_blocking(work).await?
 }
 
-// Distinguishes the temporary files of atomic writes in flight at once in
-// this process (two writers of one target must not share a temporary).
-pub(crate) static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The most names an atomic write tries for its temporary. A name is free
-/// unless something else made a file there (a crashed process with the same
-/// id left one, or another user guessed it), so a few are plenty.
-pub(crate) const MAX_TEMPORARY_NAMES: usize = 32;
-
 /// An atomic write in progress: the file renamed over and the temporary
 /// beside it. Dropped before `commit` (a failed copy, or a write whose
 /// future was dropped mid-copy), it removes the temporary; drop it before
@@ -435,31 +426,11 @@ impl AtomicWrite {
     blocking(move || AtomicWrite::make(target, private)).await
   }
 
-  /// Make the temporary at a name nothing has: whatever is there, a symlink
-  /// too, is not this write's to follow, to cut or to remove.
+  /// Make the temporary at a name nothing has (`ore::file_new`).
   fn make(target: PathBuf, private: bool) -> Result<(AtomicWrite, std::fs::File), std::io::Error> {
-    let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if name.is_empty() {
-      return Err(std::io::Error::other("not a file path"));
-    }
-    for _ in 0..MAX_TEMPORARY_NAMES {
-      let seq = ATOMIC_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-      let temp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
-      let made = match private {
-        true => ore::file_private::create_new(&temp),
-        false => ore::file_new::create(&temp),
-      };
-      match made {
-        Ok((temp, file)) => return Ok((AtomicWrite { target, temp, private }, file)),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-      }
-    }
-    Err(std::io::Error::new(
-      std::io::ErrorKind::AlreadyExists,
-      format!("every name tried for the temporary file is taken ({MAX_TEMPORARY_NAMES})"),
-    ))
+    let create = if private { ore::file_private::create_new } else { ore::file_new::create };
+    let (temp, file) = ore::file_new::create_beside(&target, create)?;
+    Ok((AtomicWrite { target, temp, private }, file))
   }
 
   /// Give the temporary the target's permissions (when the target exists:

@@ -127,11 +127,6 @@ pub(crate) const REQUESTED_LOG_CAP: usize = 64;
 const FILE_NAME: &str = "notifications.json";
 /// Where a store file that does not parse is moved, beside it.
 const BROKEN_FILE_NAME: &str = "notifications.json.broken";
-/// The file a write goes to before it replaces the store's, with the
-/// process id between the two parts, so two processes never write the same
-/// temp file.
-const TEMP_FILE_PREFIX: &str = "notifications.json.";
-const TEMP_FILE_SUFFIX: &str = ".tmp";
 
 /// Why a notification call did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -526,13 +521,11 @@ pub(crate) fn set_foreground(foreground: bool) {
   FOREGROUND.store(foreground, Ordering::Release);
 }
 
-/// Write the store to its file: a temp file, then a rename over the old
-/// one. A failure is logged; the store in memory stays.
+/// Write the store to its file, whole or not at all (`file_replace`). A
+/// failure is logged; the store in memory stays.
 fn persist(open: &Open) {
-  let temp = open.dir.join(format!("{TEMP_FILE_PREFIX}{}{TEMP_FILE_SUFFIX}", std::process::id()));
   let written = std::fs::create_dir_all(&open.dir)
-    .and_then(|()| std::fs::write(&temp, open.store.encode()))
-    .and_then(|()| std::fs::rename(&temp, open.dir.join(FILE_NAME)));
+    .and_then(|()| crate::file_replace::write(&open.dir.join(FILE_NAME), open.store.encode().as_ref()));
   if let Err(e) = written {
     log::warn!("[ore] The notification store could not be written to {}: {e}", open.dir.display());
   }

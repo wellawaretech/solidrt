@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use super::TempDir;
-use crate::file_replace;
+use super::{symlink, TempDir};
+use crate::{file_new, file_replace};
 
 fn set_read_only(path: &Path) {
   let mut permissions = std::fs::metadata(path).expect("meta").permissions();
@@ -114,4 +114,62 @@ fn a_read_only_symlink_is_replaced_itself() {
     assert_eq!(std::fs::read(&target).expect("read the target"), b"target");
     assert!(!read_only(&target));
   }
+}
+
+// ---- The whole write -----------------------------------------------------------
+
+/// The next `count` names that a write of `to` tries for its temporary.
+fn next_temporaries(to: &Path, count: usize) -> Vec<std::path::PathBuf> {
+  let (made, _file) = file_new::create_beside(to, file_new::create).expect("a temporary");
+  let name = made.path().file_stem().expect("a name").to_string_lossy().into_owned();
+  let (start, number) = name.rsplit_once('.').expect("a number at the end");
+  let number: usize = number.parse().expect("a number");
+  (1..=count).map(|more| to.with_file_name(format!("{start}.{}.tmp", number + more))).collect()
+}
+
+fn names(dir: &Path) -> usize {
+  std::fs::read_dir(dir).expect("the folder").count()
+}
+
+#[test]
+fn a_write_makes_or_replaces_the_file_and_leaves_nothing_else() {
+  let dir = TempDir::new("file-replace-write");
+  let to = dir.join("state.json");
+  for text in ["the first one", "second"] {
+    file_replace::write(&to, text.as_bytes()).expect("write");
+    assert_eq!(std::fs::read_to_string(&to).expect("read"), text);
+    assert_eq!(names(&dir), 1);
+  }
+}
+
+/// What is at a name that the write tries is somebody else's: it is not
+/// followed, cut or removed.
+#[test]
+fn a_write_leaves_what_is_at_its_temporary_names() {
+  let dir = TempDir::new("file-replace-taken");
+  let (to, elsewhere) = (dir.join("state.json"), dir.join("elsewhere"));
+  std::fs::write(&elsewhere, b"theirs").expect("write");
+  for name in next_temporaries(&to, file_new::MAX_BESIDE_NAMES / 2) {
+    if !symlink(&elsewhere, &name) {
+      std::fs::write(&name, b"theirs").expect("write");
+    }
+  }
+  let before = names(&dir);
+  file_replace::write(&to, b"new").expect("write");
+  assert_eq!(std::fs::read(&elsewhere).expect("read"), b"theirs");
+  assert!(!std::fs::symlink_metadata(&to).expect("meta").is_symlink());
+  assert_eq!(std::fs::read(&to).expect("read"), b"new");
+  assert_eq!(names(&dir), before + 1);
+}
+
+#[test]
+fn a_write_that_cannot_replace_leaves_no_temporary() {
+  let dir = TempDir::new("file-replace-failed");
+  let to = dir.join("folder");
+  std::fs::create_dir(&to).expect("create the folder");
+  std::fs::write(to.join("inside"), b"theirs").expect("write");
+  file_replace::write(&to, b"new").expect_err("a folder is there");
+  assert_eq!(names(&dir), 1);
+  file_replace::write(&dir.join("missing").join("state.json"), b"new").expect_err("no folder");
+  file_replace::write(Path::new("/"), b"new").expect_err("no file name");
 }

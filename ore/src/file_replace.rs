@@ -11,8 +11,32 @@
 //! not supported), the flag is cleared just before the rename and set back
 //! if the rename fails: there a crash between the two steps, or a second
 //! writer between them, can leave the old file whole but writable.
+//!
+//! `write` is the whole of it for bytes in memory: a temporary beside the
+//! file, then the rename.
 
+use std::io::Write;
 use std::path::Path;
+
+use crate::file_new;
+
+/// Write `bytes` to `to`, so that a reader, and a crash, sees the old file or
+/// the new one; blocking. They go to a temporary beside `to` at a name that
+/// nothing has (`file_new::create_beside`), which then takes its place
+/// (`replace`): a symlink at `to` is replaced itself, and the permissions are
+/// those of a new file. A failed write removes the temporary.
+pub fn write(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+  let (temp, mut file) = file_new::create_beside(to, file_new::create)?;
+  if let Err(error) = file.write_all(bytes) {
+    // While the file is still open, so no other file can have its number.
+    drop(temp);
+    return Err(error);
+  }
+  drop(file);
+  replace(temp.path(), to)?;
+  temp.keep();
+  Ok(())
+}
 
 /// Rename `from` over `to`, replacing `to` when it exists (a read-only one
 /// too); blocking. The new file has the attributes `from` had. The error is

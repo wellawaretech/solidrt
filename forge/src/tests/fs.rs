@@ -630,23 +630,23 @@ async fn gone(is_gone: impl Fn() -> bool) {
 }
 
 // The names an atomic write of `target` is about to try for its temporary.
-fn next_temporaries(target: &std::path::Path, count: usize) -> Vec<std::path::PathBuf> {
-  let next = crate::fs::ATOMIC_WRITE_SEQ.load(std::sync::atomic::Ordering::Relaxed);
-  let name = target.file_name().expect("a name").to_string_lossy().into_owned();
-  (next..next + count as u64)
-    .map(|seq| target.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id())))
-    .collect()
+pub(super) fn next_temporaries(target: &std::path::Path, count: usize) -> Vec<std::path::PathBuf> {
+  let (made, _file) = ore::file_new::create_beside(target, ore::file_new::create).expect("a temporary");
+  let name = made.path().file_stem().expect("a name").to_string_lossy().into_owned();
+  let (start, number) = name.rsplit_once('.').expect("a number at the end");
+  let number: u64 = number.parse().expect("a number");
+  (1..=count as u64).map(|more| target.with_file_name(format!("{start}.{}.tmp", number + more))).collect()
 }
 
 /// More names than one write tries, with room for the numbers that other
 /// tests take meanwhile.
-const TAKEN_NAMES: usize = crate::fs::MAX_TEMPORARY_NAMES * 8;
+const TAKEN_NAMES: usize = ore::file_new::MAX_BESIDE_NAMES * 8;
 
 // A file that is already at the name of the temporary is somebody else's:
 // the write neither cuts it nor removes it, and takes another name.
 #[tokio::test]
 async fn an_atomic_write_leaves_a_file_at_its_temporary_name() {
-  const TAKEN: usize = crate::fs::MAX_TEMPORARY_NAMES / 2;
+  const TAKEN: usize = ore::file_new::MAX_BESIDE_NAMES / 2;
   let blob = Blob::from_bytes(&b"new"[..]);
   for options in [ATOMIC, PRIVATE_ATOMIC] {
     let dir = blob_dir("taken");
@@ -670,7 +670,7 @@ async fn an_atomic_write_passes_a_folder_at_its_temporary_name() {
   for options in [ATOMIC, PRIVATE_ATOMIC] {
     let dir = blob_dir("taken-folder");
     let target = dir.join("t.txt");
-    let planted = next_temporaries(&target, crate::fs::MAX_TEMPORARY_NAMES / 2);
+    let planted = next_temporaries(&target, ore::file_new::MAX_BESIDE_NAMES / 2);
     planted.iter().for_each(|name| std::fs::create_dir(name).expect("plant"));
     write(&target.to_string_lossy(), b"new", options).await.expect("write");
     assert_eq!(text(&target), "new");
@@ -686,7 +686,7 @@ async fn an_atomic_write_does_not_follow_a_symlink_at_its_temporary_name() {
     let dir = blob_dir("planted");
     let (target, elsewhere) = (dir.join("t.txt"), dir.join("elsewhere"));
     std::fs::write(&elsewhere, "theirs").expect("write");
-    for name in next_temporaries(&target, crate::fs::MAX_TEMPORARY_NAMES / 2) {
+    for name in next_temporaries(&target, ore::file_new::MAX_BESIDE_NAMES / 2) {
       if !symlink(&elsewhere, &name) {
         return;
       }
