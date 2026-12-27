@@ -1140,6 +1140,9 @@ struct Node {
   /// On its way out (`exit`): still painted, invisible to every query,
   /// freed when its exit tracks settle and its leaving children are gone.
   leaving: bool,
+  /// In a frame, or about to be: a start pass has run since it was created
+  /// (`start_enter_transitions`). `exit` frees one that is not at once.
+  in_frame: bool,
   /// The node's own time scale, when it declares one (`set_time_scale`):
   /// the rate of its subtree down to the next declaring node.
   time_scale: Option<f64>,
@@ -1436,6 +1439,7 @@ impl Spatial {
       visible,
       shown: false,
       leaving: false,
+      in_frame: false,
       time_scale: None,
       rate: 1.0,
       sinks: Vec::new(),
@@ -1602,6 +1606,13 @@ impl Spatial {
   /// event fires for an exit track, and a second `exit` on a leaving node
   /// changes nothing.
   ///
+  /// A node that no start pass has seen yet has been in no frame: created
+  /// and let go of between two of them, it has nothing to leave from and
+  /// plays no exit. The render tree has the same rule for its elements and
+  /// one more, for an element that was in frames and never painted; the
+  /// arena does not know what was drawn, so here every node that was in a
+  /// frame plays its exit.
+  ///
   /// Under a stagger group (an ancestor declaring `stagger_ms`) the exit
   /// does not start here: the node is leaving at once, and the advance
   /// starts every exit let go of under the group this frame in TREE order
@@ -1620,15 +1631,16 @@ impl Spatial {
       self.reach_dirty = true;
     }
     let now = self.transitions.now_ms;
-    let has_exit =
-      self.transitions.configs.get(&id).is_some_and(|c| COMPONENTS.iter().any(|&component| c.has_exit(component)));
+    let in_frame = self.nodes[i as usize].in_frame;
+    let has_exit = in_frame
+      && self.transitions.configs.get(&id).is_some_and(|c| COMPONENTS.iter().any(|&component| c.has_exit(component)));
     if has_exit && self.stagger_group_of(i).is_some() {
       self.transitions.staggered_exits.push((id, now));
       self.nodes[i as usize].leaving = true;
       self.inherit_rate(i);
       return Ok(true);
     }
-    let started = self.start_exit_tracks(i, now, 0.0);
+    let started = in_frame && self.start_exit_tracks(i, now, 0.0);
     let waiting = self.nodes[i as usize].children.iter().any(|&c| self.nodes[c as usize].leaving);
     if !started && !waiting {
       self.free_node(i);
@@ -4786,15 +4798,17 @@ impl Spatial {
   /// a write the creating tick already made. Runs first thing in the
   /// advance, so the creating tick may set the declaration and the pose in
   /// any order, and the node's first flushed transform is the `from` one.
-  /// Once per node: a freed node is skipped, one already leaving (let go
-  /// of in its creating tick) spends its enter and leaves from where it
-  /// is, and creation is the only way onto the queue.
+  /// Once per node: a freed node is skipped (let go of in its creating
+  /// tick, `exit`), so is one that is leaving already, which only waits for
+  /// a child under it, and creation is the only way onto the queue. From
+  /// here on the node is in a frame, and `exit` plays what it declares.
   fn start_enter_transitions(&mut self) {
     let now = self.transitions.now_ms;
     for id in std::mem::take(&mut self.transitions.entering) {
       let Ok(i) = self.resolve(id) else {
         continue;
       };
+      self.nodes[i as usize].in_frame = true;
       if self.nodes[i as usize].leaving {
         continue;
       }

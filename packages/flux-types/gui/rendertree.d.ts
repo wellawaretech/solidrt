@@ -417,6 +417,13 @@ declare module "flux:rendertree" {
    */
   export function shiftScroll(id: number, dx: number, dy: number): { x: number, y: number } | null
   /**
+   * Has the next layout pass solve the node again though nothing about it
+   * changed. Called in the postLayout hook it gives the frame one more round
+   * of the hook, up to the runtime's bound, for a handler that has to see
+   * the layout once more. Does nothing for an id that is not in the tree.
+   */
+  export function requestLayout(id: number): void
+  /**
    * The rate the node's native motion runs at: its `timeScale` property,
    * else the nearest declaring ancestor's, else 1 (in a removed subtree on
    * its way out, the rate of the live parent it leaves from). What JS

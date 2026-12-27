@@ -57,7 +57,8 @@ declare module "flux:spatial" {
    * torn down children-first frees root-last with each corpse in its
    * parent's frame to the end. Returns whether the node is now leaving:
    * with nothing to animate (no exit declared, every exit value already
-   * held, nothing leaving below) it frees at once and returns false, so
+   * held, a node let go of before the start pass that puts it in a frame,
+   * nothing leaving below) it frees at once and returns false, so
    * the caller cleans up synchronously and no event follows. No
    * "spatialTransitionEnd" fires for an exit track; a second exitNode on
    * a leaving node changes nothing.

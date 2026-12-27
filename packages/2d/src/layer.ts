@@ -2018,7 +2018,8 @@ export function getSprite(sprite: Sprite): Required<SpriteOptions> | null {
  * first: each component with one plays to its exit value and the sprite
  * stays drawn meanwhile, a ghost that no pick, raycast, overlap or sweep
  * sees, then frees when the last exit settles (no onTransitionEnd fires
- * for an exit: the app already let go).
+ * for an exit: the app already let go). One destroyed before a frame had
+ * it plays none: it was never seen.
  *
  * A group takes everything under it along: child sprites and groups die
  * with it. To keep a child, re-parent it out first (setParent). Exits

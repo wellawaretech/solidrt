@@ -470,6 +470,7 @@ fn split_settled_exit_frees_at_the_gates_not_the_start() {
   s.set_transition_now(0.0);
   let id = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   s.set_node_transition(id, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(id).expect("exit"));
   assert!(s.start_transitions(), "the exit starts at the start");
   s.set_transition_now(100.0);
@@ -518,6 +519,7 @@ fn exit_animates_out_and_frees_at_settle() {
   s.set_transition_now(0.0);
   let id = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   s.set_node_transition(id, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(id).expect("exit"), "an exit with somewhere to go keeps the node");
   assert!(s.leaving(id).expect("leaving"));
   s.set_transition_now(50.0);
@@ -537,13 +539,16 @@ fn exit_with_nothing_to_animate_frees_now() {
   let mut s = Spatial::new();
   s.set_transition_now(0.0);
   let plain = s.create([0.0; 3], Q, ONE, true);
+  s.start_transitions();
   assert!(!s.exit(plain).expect("exit"), "no declaration: freed at once");
   assert!(s.world(plain).is_err());
   let motion_only = s.create([0.0; 3], Q, ONE, true);
   s.set_node_transition(motion_only, all(LINEAR_100)).expect("config");
+  s.start_transitions();
   assert!(!s.exit(motion_only).expect("exit"), "no exit endpoint: freed at once");
   let held = s.create([0.0; 3], Q, ONE, true);
   s.set_node_transition(held, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(!s.exit(held).expect("exit"), "exit value already holds: freed at once");
   assert!(s.world(held).is_err());
   assert!(s.take_freed().is_empty(), "a synchronous free is the caller's to see");
@@ -579,6 +584,7 @@ fn leaving_node_is_a_ghost_to_queries() {
   s.flush(&mut Sink);
   let ray = |s: &mut Spatial| s.raycast([0.0; 3], [0.0, 0.0, -1.0], &QueryFilter::default()).expect("raycast").len();
   assert_eq!(ray(&mut s), 1, "live: struck");
+  s.start_transitions();
   assert!(s.exit(id).expect("exit"));
   s.flush(&mut Sink);
   assert_eq!(ray(&mut s), 0, "leaving: skipped, though still shown and flushed");
@@ -595,6 +601,7 @@ fn parent_frees_after_its_leaving_children() {
   s.set_node_transition(child, exit_to_x(LINEAR_100, 0.0)).expect("config");
   // Children first, as both trees tear down: the child leaves, then the
   // parent (no exit of its own) waits for it instead of freeing.
+  s.start_transitions();
   assert!(s.exit(child).expect("exit child"));
   assert!(s.exit(parent).expect("exit parent"), "a parent with a leaving child waits");
   s.set_transition_now(50.0);
@@ -618,6 +625,7 @@ fn parent_with_own_exit_waits_for_both() {
   let slow = TransitionSpec::Tween { duration_ms: 200.0, curve: Curve::Linear };
   s.set_node_transition(child, exit_to_x(slow, 0.0)).expect("config");
   s.set_node_transition(parent, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(child).expect("exit"));
   assert!(s.exit(parent).expect("exit"));
   s.set_transition_now(100.0);
@@ -639,6 +647,7 @@ fn destroy_frees_a_leaving_node_and_its_corpses_now() {
   s.set_parent(live, Some(parent)).expect("parent");
   s.set_node_transition(child, exit_to_x(LINEAR_100, 0.0)).expect("config");
   s.set_node_transition(parent, exit_to_x(LINEAR_100, 5.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(child).expect("exit"));
   assert!(s.exit(parent).expect("exit"));
   s.destroy(parent).expect("destroy");
@@ -660,6 +669,7 @@ fn destroying_the_last_corpse_frees_its_waiting_parent() {
   let child = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   s.set_parent(child, Some(parent)).expect("parent");
   s.set_node_transition(child, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(child).expect("exit"));
   assert!(s.exit(parent).expect("exit"));
   s.destroy(child).expect("destroy");
@@ -674,6 +684,7 @@ fn leaving_nodes_are_refused_as_parent_and_child() {
   let ghost = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   let live = s.create([0.0; 3], Q, ONE, true);
   s.set_node_transition(ghost, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(ghost).expect("exit"));
   assert!(s.set_parent(live, Some(ghost)).is_err(), "nothing hangs under a corpse");
   assert!(s.set_parent(ghost, Some(live)).is_err(), "a corpse stays in its frame");
@@ -717,6 +728,7 @@ fn clearing_the_declaration_of_a_leaving_node_frees_it() {
   s.set_transition_now(0.0);
   let id = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   s.set_node_transition(id, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(id).expect("exit"));
   s.set_node_transition(id, None).expect("clear");
   s.set_transition_now(16.0);
@@ -725,23 +737,68 @@ fn clearing_the_declaration_of_a_leaving_node_frees_it() {
 }
 
 #[test]
-fn exit_in_the_creating_tick_skips_the_enter() {
+fn a_node_let_go_of_before_its_first_start_pass_is_freed_at_once() {
   let mut s = Spatial::new();
   s.set_transition_now(0.0);
-  let id = s.create([100.0, 0.0, 0.0], Q, ONE, true);
-  let config = NodeTransitionConfig {
-    position: Some(position_entry(LINEAR_100, Some([0.0; 3]), Some([200.0, 0.0, 0.0]))),
-    ..Default::default()
-  };
-  s.set_node_transition(id, Some(config)).expect("config");
-  assert!(s.exit(id).expect("exit"));
+  let held = NodeMotion { spec: LINEAR_100, delay_ms: 100.0 };
+  let exits = [LINEAR_100.into(), held];
+  let group = s.create([0.0; 3], Q, ONE, true);
+  s.set_node_transition(group, stagger_group(50.0)).expect("config");
+  for motion in exits {
+    for parent in [None, Some(group)] {
+      let config = NodeTransitionConfig {
+        position: Some(NodeTransitionEntry {
+          motion: LINEAR_100.into(),
+          from: Some(NodeEndpoint { value: [0.0; 3], motion: LINEAR_100.into() }),
+          exit: Some(NodeEndpoint { value: [200.0, 0.0, 0.0], motion }),
+        }),
+        ..Default::default()
+      };
+      let id = s.create([100.0, 0.0, 0.0], Q, ONE, true);
+      s.set_parent(id, parent).expect("parent");
+      s.set_node_transition(id, Some(config)).expect("config");
+      assert!(!s.exit(id).expect("exit"), "in no frame: nothing to leave from");
+      assert!(s.world(id).is_err());
+    }
+  }
+  assert!(s.take_freed().is_empty(), "a synchronous free is the caller's to see");
+  assert!(!s.tick(), "neither an enter nor an exit runs");
+}
+
+#[test]
+fn a_slot_used_again_waits_for_a_start_pass_of_its_own() {
+  let mut s = Spatial::new();
+  s.set_transition_now(0.0);
+  let first = s.create([10.0, 0.0, 0.0], Q, ONE, true);
+  s.start_transitions();
+  s.destroy(first).expect("destroy");
+  let second = s.create([10.0, 0.0, 0.0], Q, ONE, true);
+  assert_eq!(first as u32, second as u32, "the same slot");
+  s.set_node_transition(second, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  assert!(!s.exit(second).expect("exit"));
+}
+
+#[test]
+fn a_new_parent_waits_for_a_leaving_child_without_an_exit_of_its_own() {
+  let mut s = Spatial::new();
+  s.set_transition_now(0.0);
+  let child = s.create([10.0, 0.0, 0.0], Q, ONE, true);
+  s.set_node_transition(child, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
+  // Made for a child that has been in frames, and let go of with it.
+  let parent = s.create([0.0; 3], Q, ONE, true);
+  let slow = TransitionSpec::Tween { duration_ms: 200.0, curve: Curve::Linear };
+  s.set_node_transition(parent, exit_to_x(slow, 50.0)).expect("config");
+  s.set_parent(child, Some(parent)).expect("parent");
+  assert!(s.exit(child).expect("exit"));
+  assert!(s.exit(parent).expect("exit"), "the child leaves in its frame");
   s.set_transition_now(50.0);
   s.tick();
-  assert!(
-    (pos_x(&s, id) - 150.0).abs() < 1e-3,
-    "leaves from the created pose, never from `from`; got {}",
-    pos_x(&s, id)
-  );
+  assert_eq!(pos_x(&s, parent), 0.0, "the parent has no exit to play");
+  assert!((pos_x(&s, child) - 5.0).abs() < 1e-4);
+  s.set_transition_now(100.0);
+  assert!(!s.tick());
+  assert_eq!(s.take_freed(), vec![child, parent]);
 }
 
 // Delay: an entry's or an endpoint's `delay_ms` holds the write on the
@@ -854,6 +911,7 @@ fn exit_delay_holds_then_leaves() {
     ..Default::default()
   };
   s.set_node_transition(id, Some(config)).expect("config");
+  s.start_transitions();
   assert!(s.exit(id).expect("exit"), "a held exit keeps the node");
   s.set_transition_now(50.0);
   assert!(s.tick());
@@ -881,6 +939,7 @@ fn held_exit_to_the_current_value_frees_when_due() {
     ..Default::default()
   };
   s.set_node_transition(id, Some(config)).expect("config");
+  s.start_transitions();
   assert!(s.exit(id).expect("exit"), "the hold itself keeps the node");
   s.set_transition_now(50.0);
   s.tick();
@@ -944,6 +1003,7 @@ fn stagger_spaces_exits_and_the_group_waits_for_the_last() {
     s.set_node_transition(k, exit_to_x(LINEAR_100, 0.0)).expect("config");
   }
   // The consumer's teardown order: children first, then the group.
+  s.start_transitions();
   assert!(s.exit(a).expect("exit"));
   assert!(s.exit(b).expect("exit"), "a held exit keeps the node");
   assert!(s.exit(group).expect("exit"), "the group waits on its staggered children");
@@ -1028,6 +1088,7 @@ fn staggered_exits_index_by_tree_order_whatever_the_call_order() {
     .collect();
   // A component unmount lets children go last-first; the cascade must
   // still run first-to-last, as the element tree's does.
+  s.start_transitions();
   for &k in kids.iter().rev() {
     assert!(s.exit(k).expect("exit"), "leaving at once, the exit itself waits for the advance");
     assert!(s.leaving(k).expect("leaving"));
@@ -1060,6 +1121,7 @@ fn a_deferred_exit_gates_its_node_until_it_runs() {
   let child = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   s.set_parent(child, Some(parent)).expect("parent");
   s.set_node_transition(child, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(child).expect("exit"));
   assert!(s.exit(parent).expect("exit"));
   // The corpse under it is cut short before the advance: the parent's own
@@ -1329,6 +1391,7 @@ fn a_leaving_node_ignores_its_own_declaration() {
   s.set_parent(going, Some(world)).expect("parent");
   s.set_time_scale(going, Some(0.0)).expect("scale");
   s.set_node_transition(going, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(going).expect("exit"));
   assert_eq!(s.time_rate(going).expect("rate"), 1.0, "its own freeze does not count");
   assert!(s.set_time_scale(going, Some(0.0)).is_ok(), "a later declaration is stored");
@@ -1349,6 +1412,7 @@ fn a_leaving_node_under_a_stagger_group_ignores_its_own_declaration() {
   s.set_parent(going, Some(group)).expect("parent");
   s.set_time_scale(going, Some(0.0)).expect("scale");
   s.set_node_transition(going, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(going).expect("exit"));
   assert_eq!(s.time_rate(going).expect("rate"), 1.0, "its own freeze does not count");
   assert!(!run_to(&mut s, 0.0, 150.0));
@@ -1366,6 +1430,7 @@ fn lifecycle_under_a_frozen_node_waits_for_its_time() {
   let going = s.create([10.0, 0.0, 0.0], Q, ONE, true);
   s.set_parent(going, Some(world)).expect("parent");
   s.set_node_transition(going, exit_to_x(LINEAR_100, 0.0)).expect("config");
+  s.start_transitions();
   assert!(s.exit(going).expect("exit"));
   // A node created frozen with an enter sits at its `from`.
   let coming = s.create([10.0, 0.0, 0.0], Q, ONE, true);

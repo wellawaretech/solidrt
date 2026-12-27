@@ -397,6 +397,15 @@ export function shiftScroll(node: { id: number }, dx: number, dy: number): Scrol
 }
 
 /**
+ * Has the node laid out again though nothing about it changed, which gives
+ * the frame one more round of the post-layout handlers. The scroll
+ * primitive's own tool, for a shift that comes after the round's measurement.
+ */
+export function requestLayout(node: { id: number }) {
+  tree.requestLayout(node.id)
+}
+
+/**
  * Writes one axis of a view's scroll offset past its prop: for the scroll
  * primitive, when the prop holds the value already and the view does not.
  */

@@ -398,6 +398,7 @@ impl ModuleDef for RenderTreeModule {
     decl.declare("getLayoutBox")?;
     decl.declare("getScrollOffset")?;
     decl.declare("shiftScroll")?;
+    decl.declare("requestLayout")?;
     decl.declare("timeRate")?;
     decl.declare("snapshotTexture")?;
     decl.declare("parseColor")?;
@@ -432,6 +433,7 @@ impl ModuleDef for RenderTreeModule {
     exports.export("getLayoutBox", Function::new(ctx.clone(), get_layout_box)?)?;
     exports.export("getScrollOffset", Function::new(ctx.clone(), get_scroll_offset)?)?;
     exports.export("shiftScroll", Function::new(ctx.clone(), shift_scroll)?)?;
+    exports.export("requestLayout", Function::new(ctx.clone(), request_layout)?)?;
     exports.export("timeRate", Function::new(ctx.clone(), time_rate)?)?;
     exports.export("snapshotTexture", Function::new(ctx.clone(), snapshot_texture)?)?;
     exports.export("parseColor", Function::new(ctx.clone(), parse_color)?)?;
@@ -1180,6 +1182,16 @@ fn shift_scroll(ctx: Ctx<'_>, id: u64, dx: f64, dy: f64) -> rquickjs::Result<Val
     s.gui.platform.request_frame();
   }
   or_null(&ctx, destination)
+}
+
+// Has a node laid out again (RenderTree::request_layout), and the frame that
+// does it.
+fn request_layout(ctx: Ctx<'_>, id: u64) {
+  let s = state(&ctx);
+  let known = s.tree.borrow_mut().request_layout(id);
+  if known {
+    s.gui.platform.request_frame();
+  }
 }
 
 fn snapshot_texture(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<u64> {

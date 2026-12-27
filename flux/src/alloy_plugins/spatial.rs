@@ -370,9 +370,15 @@ fn destroy_node(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<()> {
 /// Let go of a node through its declaration's exits (alloy `Spatial::exit`):
 /// returns whether it is now leaving - kept in the arena until its exits
 /// settle, then freed and reported by the "spatialNodeFreed" event - or
-/// was freed on the spot (false), the caller's cue to clean up now.
+/// was freed on the spot (false), the caller's cue to clean up now. The
+/// exits are motion like any other: the frame that steps them is requested.
 fn exit_node(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<bool> {
-  super::gui(&ctx).alloy.spatial().exit(id).map_err(|e| throw_str(&ctx, &format!("exitNode: {e}")))
+  let st = super::gui(&ctx);
+  let leaving = st.alloy.spatial().exit(id).map_err(|e| throw_str(&ctx, &format!("exitNode: {e}")))?;
+  if leaving {
+    st.platform.request_frame();
+  }
+  Ok(leaving)
 }
 
 /// The node's lifecycle state for probing: `{ leaving, shown, motion }`,

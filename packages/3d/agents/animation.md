@@ -32,7 +32,9 @@ go of the node: it stays drawn while it leaves and is a GHOST meanwhile -
 no pick, raycast, overlap, sweep or pointer event sees it - then frees
 when the last exit settles; children go first and the parent stays their
 frame until the last of them has settled, so a dying character's parts
-leave in its frame (a mixer driving its joints keeps driving them). Either
+leave in its frame (a mixer driving its joints keeps driving them). A node
+destroyed before a frame had it (in the tick that added it) plays no exit:
+it was never seen, and it frees at once. Either
 endpoint takes `{ value, duration?, curve?, bounce?, delay? }` to own its
 direction's motion (an ease-out enter, an ease-in exit), and `delay` on
 an entry holds its writes on the animation clock (a late frame catches

@@ -68,6 +68,21 @@ test("a long list opens with the selected option in view", async app => {
 
 // Options held in a store are reactive down to their fields: the row that
 // notes the selected option as the list opens reads it without a warning.
+for (let padding of [0.3, 2.45, 13.37]) {
+  test(`a long list opens with the selected option in view, its trigger at ${padding}`, async app => {
+    await app.mount(() => (
+      <view paddingTop={padding}>
+        <Select options={MANY} value="o40" />
+      </view>
+    ))
+    await app.tap(app.find({ text: "Option 40" }))
+    await app.settle()
+    // The trigger's own label and the row.
+    expect(app.findAll({ text: "Option 40" }).filter(r => r.visible).length).toBe(2)
+    expect(app.find({ text: "Option 1" }).visible).toBe(false)
+  })
+}
+
 test("a list over store-backed options opens with the selected option in view, warning nothing", async app => {
   let [store] = createStore({ options: MANY.map((o) => ({ ...o })) })
   let warnings: string[] = []

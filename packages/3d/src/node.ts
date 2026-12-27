@@ -510,6 +510,7 @@ export function remove(child: SceneNode): void {
  * component to its exit value first and stays drawn meanwhile, a ghost
  * that no pick, raycast, overlap or sweep sees, then frees when the last
  * settles (no onTransitionEnd fires for an exit: the app already let go).
+ * One destroyed before a frame had it plays none: it was never seen.
  * Children go first, each animating its own exit, and their parent - an
  * exit of its own or not - stays in the core as their frame until the
  * last of them has settled, so a dying character's parts leave in its

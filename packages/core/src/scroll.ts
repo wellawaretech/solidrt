@@ -5,7 +5,7 @@
 // "skin") that composes this, the same way createTextEditorLayout backs TextInput.
 
 import { createSignal, untrack } from "@solidjs/signals"
-import { aimScroll, getLayoutBox, getScrollOffset, shiftScroll } from "./core"
+import { aimScroll, getLayoutBox, getScrollOffset, requestLayout, shiftScroll } from "./core"
 import type { ScrollOffset } from "./types"
 import { onBeforeRender, onLayout } from "./window"
 import { warnOnce } from "./warn"
@@ -61,8 +61,11 @@ export type Scroll = {
    * `behavior()` alone. Only the destination stops at 0: motion that a shift
    * moves past the start is painted there, outside the range, until it
    * reaches its destination. The range, which the changed content moves too,
-   * clamps the destination at the next layout. Throws a TypeError for a delta
-   * that is not finite. */
+   * clamps the destination once that content is laid out. In an `onResize` or
+   * `onLayout` handler that is within the frame, for a change this round
+   * measured and for one the handler itself makes, and the order of the
+   * handlers does not matter. Throws a TypeError for a delta that is not
+   * finite. */
   shiftBy(delta: { x?: number; y?: number }): void
 }
 
@@ -136,6 +139,17 @@ export function createScroll(
     y: canY ? Math.max(0, Math.min(y, maxY)) : 0,
   })
 
+  // From a round's measurement to the end of the round: the offset as it would
+  // be without that measurement's clamp. A shift in between may be for the
+  // very change that was measured, a row that shrank, and the clamp has then
+  // taken part of it already: it counts from here instead.
+  let unclamped: ScrollOffset | undefined
+  // A shift since the last publish pass. Made in a round, it may be for a
+  // change that only the next round lays out (a handler that inserts rows and
+  // shifts by their size), so this round's range is not the one to clamp it
+  // to: the next one's is.
+  let fresh = false
+
   // NaN has no place in the range and equals nothing, itself included.
   let set = (api: string, x: number, y: number, b: ScrollBehavior = "auto") => {
     if (Number.isNaN(x) || Number.isNaN(y)) {
@@ -143,6 +157,7 @@ export function createScroll(
     }
     let to = clamp(x, y)
     write(to.x, to.y)
+    if (unclamped) unclamped = latest
     if (b === "instant") jumped = true
     if (b !== lastBehavior) {
       lastBehavior = b
@@ -151,6 +166,7 @@ export function createScroll(
   }
 
   onLayout(() => {
+    unclamped = undefined
     let vp = viewport()
     let ct = content()
     if (!vp || !ct) return
@@ -177,6 +193,8 @@ export function createScroll(
     let rx = canX ? maxX : 0
     let ry = canY ? maxY : 0
     if (r.x !== rx || r.y !== ry) setRange({ x: rx, y: ry })
+    unclamped = latest
+    if (fresh) return
     let to = clamp(latest.x, latest.y)
     write(to.x, to.y)
   })
@@ -198,7 +216,20 @@ export function createScroll(
     shifted = false
     jumped = false
   }
-  onBeforeRender(aim, { publish: true })
+  onBeforeRender(
+    () => {
+      unclamped = undefined
+      if (fresh) {
+        fresh = false
+        let vp = viewport()
+        let to = clamp(latest.x, latest.y)
+        // With nothing else to lay out there would be no next round.
+        if (vp && (to.x !== latest.x || to.y !== latest.y)) requestLayout(vp)
+      }
+      aim()
+    },
+    { publish: true },
+  )
 
   return {
     offset,
@@ -219,6 +250,13 @@ export function createScroll(
       let dx = canX ? x : 0
       let dy = canY ? y : 0
       if (dx === 0 && dy === 0) return
+      if (unclamped && unclamped !== latest) {
+        // Back to before this round's clamp; the next round clamps the sum.
+        // A flush in between has sent the view to the clamped offset.
+        if (untrack(offset) === latest) aimed = undefined
+        latest = unclamped
+        setOffset(latest)
+      }
       // A view that heads for the offset answers with the offset to go on
       // with, bit for bit, so that the props write it back without starting a
       // motion. That holds with no scroll of this batch waiting to reach the
@@ -236,6 +274,8 @@ export function createScroll(
         write(Math.max(0, latest.x + dx), Math.max(0, latest.y + dy))
       }
       shifted = true
+      fresh = true
+      if (unclamped) unclamped = latest
     },
   }
 }

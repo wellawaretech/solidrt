@@ -300,6 +300,145 @@ test("a shift past the end is clamped in its own frame, to the offset the props 
   expect([shift, scroll.offset().y, shiftScroll(viewport!.id, 0, 0)!.y]).toEqual([0, 700, 700])
 })
 
+// The primitive measures and clamps in an onLayout handler of its own, so a
+// shift from another one comes ahead of that or behind it. A list of 300 at
+// its end (200), with a row at the top that the change is about.
+const ROW = 60
+const LIST = 300
+const END = LIST - VIEWPORT
+
+type RowList = {
+  scroll: Scroll
+  heading(): number
+  at(): number
+  setRow(height: number): void
+  next: (() => void) | undefined
+  rounds: number
+}
+
+async function rowList(app: TestApp, order: "ahead of" | "behind"): Promise<RowList> {
+  let viewport: Node | undefined
+  let content: Node | undefined
+  let scroll!: Scroll
+  let [row, setRow] = createSignal(ROW)
+  let once = () => {
+    list.rounds++
+    let fn = list.next
+    list.next = undefined
+    fn?.()
+  }
+  let list: RowList = {
+    get scroll() {
+      return scroll
+    },
+    heading: () => shiftScroll(viewport!.id, 0, 0)!.y,
+    at: () => getScrollOffset(viewport!)!.y,
+    setRow,
+    next: undefined,
+    rounds: 0,
+  }
+  await app.mount(() => {
+    if (order === "ahead of") onLayout(once)
+    scroll = createScroll(
+      () => viewport,
+      () => content,
+    )
+    if (order === "behind") onLayout(once)
+    return (
+      <view
+        ref={(n: Node) => (viewport = n)}
+        width={VIEWPORT}
+        height={VIEWPORT}
+        overflow="hidden"
+        transition={GLIDE}
+        scrollY={scroll.offset().y}
+      >
+        <view ref={(n: Node) => (content = n)} flexShrink={0}>
+          <view height={row()} />
+          <view height={LIST - ROW} />
+        </view>
+      </view>
+    )
+  })
+  scroll.scrollTo({ y: Infinity })
+  await app.settle()
+  expect(list.at()).toBe(END)
+  list.rounds = 0
+  return list
+}
+
+for (let order of ["ahead of", "behind"] as const) {
+  test(`a shift ${order} the measurement is clamped to the range of its frame`, async (app) => {
+    let list = await rowList(app, order)
+    // The row grows by 10 and the shift takes 50.
+    list.next = () => list.scroll.shiftBy({ y: 50 })
+    list.setRow(ROW + 10)
+    await app.frame()
+    expect([list.next, list.scroll.offset().y, list.heading()]).toEqual([
+      undefined,
+      END + 10,
+      END + 10,
+    ])
+    // One more, whose measurement clamps.
+    expect(list.rounds).toBe(2)
+    await app.settle()
+    expect([list.at(), list.scroll.range().y]).toEqual([END + 10, END + 10])
+  })
+
+  for (let flushed of [false, true]) {
+    test(`a row that shrinks at the end takes its shift ${order} the measurement${flushed ? ", after a flush" : ""}, and nothing moves`, async (app) => {
+      let list = await rowList(app, order)
+      // Shifted to where it is, so that the last shift left it at the end.
+      list.scroll.shiftBy({ y: -1 })
+      list.scroll.shiftBy({ y: 1 })
+      // The clamp to the new end is the same correction: not made twice.
+      list.next = () => {
+        if (flushed) flush()
+        list.scroll.shiftBy({ y: -25 })
+        list.scroll.shiftBy({ y: -15 })
+      }
+      list.setRow(ROW - 40)
+      await app.frame()
+      expect([list.next, list.scroll.offset().y, list.heading()]).toEqual([
+        undefined,
+        END - 40,
+        END - 40,
+      ])
+      expect(list.rounds).toBe(1)
+      if (!flushed) expect(list.at()).toBe(END - 40)
+      await app.settle()
+      expect(list.at()).toBe(END - 40)
+    })
+  }
+
+  test(`a shift ${order} the measurement for a row that the same handler makes larger is not cut short`, async (app) => {
+    let list = await rowList(app, order)
+    list.next = () => {
+      list.setRow(ROW + 50)
+      list.scroll.shiftBy({ y: 40 })
+    }
+    list.setRow(ROW + 10)
+    await app.frame()
+    expect([list.next, list.scroll.offset().y, list.heading(), list.at()]).toEqual([
+      undefined,
+      END + 40,
+      END + 40,
+      END + 40,
+    ])
+  })
+}
+
+test("a scroll behind the measurement counts from the clamped offset, and a shift behind that from the scroll", async (app) => {
+  let list = await rowList(app, "behind")
+  list.next = () => {
+    list.scroll.scrollBy({ y: -30 })
+    list.scroll.shiftBy({ y: -5 })
+  }
+  list.setRow(ROW - 40)
+  await app.frame()
+  expect([list.scroll.offset().y, list.heading()]).toEqual([END - 75, END - 75])
+})
+
 test("a shift after a flush without a frame counts from the offset, not from the shift that a scroll took back", async (app) => {
   let list = await mounted(app, GLIDE)
   list.scroll.shiftBy({ y: 30 })

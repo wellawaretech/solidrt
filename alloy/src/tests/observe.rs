@@ -280,6 +280,19 @@ fn the_layout_is_dirty_from_a_write_that_reaches_the_root_to_the_next_pass() {
 }
 
 #[test]
+fn a_requested_layout_runs_and_changes_nothing() {
+  let mut s = Stage::new();
+  listen(&mut s.tree, 2, EventInterest::RESIZE);
+  assert_eq!(s.round(), [resize(2, ROW)]);
+  assert!(s.tree.request_layout(2));
+  assert!(s.tree.layout_dirty());
+  assert_eq!(s.round(), [], "the same size again");
+  assert!(!s.tree.layout_dirty());
+  assert!(!s.tree.request_layout(99), "not in the tree");
+  assert!(!s.tree.layout_dirty());
+}
+
+#[test]
 fn a_tree_with_nothing_to_lay_out_is_never_dirty() {
   assert!(!RenderTree::new().layout_dirty());
   let mut s = Stage::new();

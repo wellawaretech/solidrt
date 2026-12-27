@@ -331,17 +331,19 @@ Semantics:
   change needs no invalidation: the mounted rows report their new sizes in
   the same round, and the others report when they mount. This is what CSS
   `contain-intrinsic-size: auto` does for `content-visibility: auto`.
-- **The anchor** is the first row whose end is past the painted offset and
-  that was laid out before this frame. A size change of a row before the
-  anchor, an insert or a removal before it, shifts the offset by the change
-  (`scroll.shiftBy`). A change of the anchor or after it shifts nothing.
+- **The anchor** is the first row whose end is past the painted offset among
+  the rows of the window that were mounted and laid out in an earlier frame. A
+  row kept mounted outside the window (focus) does not count. When no such row
+  is past the offset (a frame that moved past every row of the window, in
+  either direction), the anchor is the first row whose end is past the offset.
+  A size change of a row before the anchor, an insert or a removal before it,
+  shifts the offset by the change (`scroll.shiftBy`). A change of the anchor
+  or after it shifts nothing.
   This is the rule of CSS `overflow-anchor`, with the anchor picked by index
   and not by a heuristic. A row that this frame mounted cannot be the
   anchor: the user has not seen it, and it stands between the offset and the
   rows that the user looks at when a frame moves further than the overscan
-  (see "Decided during the work"). With no such row, after a jump down past
-  every mounted one, the anchor is the first row whose end is past the
-  offset.
+  (see "Decided during the work").
 - **`scrollToIndex`** writes the offset from the table. While its motion
   runs, the target is kept as index and alignment, and a size change aims
   the motion again with an ordinary write: a spring keeps its velocity, a
@@ -493,9 +495,15 @@ size in every frame (the case that now runs its handlers twice).
 a plain loop over random updates; the window for an offset; the anchor
 correction for a change before, at and after the anchor; the anchor of an
 offset with rows of this frame past it (the first row laid out before, not
-the first row; break: drop that condition), and with no other row past it; a
-rebuild after an insert, a removal and a replace; zero sizes and the bound; invalid sizes
-throw.
+the first row; break: drop that condition), with only a row outside the
+window past it, and with no other row past it; a rebuild after an insert, a
+removal and a replace; zero sizes and the bound; invalid sizes throw.
+The table compares in the precision of the offset (32-bit floats), or
+`scrollToIndex` gives the anchor by index. Evidence: a jump to `top(1000)` at
+an estimate of 41.37 painted row 1000 at -8.4, because the 64-bit sum and the
+32-bit offset disagreed about which row ends past the offset. Test: a jump to
+the start of a row, for estimates whose sums do not fit 32 bits, leaves that
+row at 0 when the rows get their sizes (break: compare in 64 bits).
 
 **B2. The virtualizer and the list.** `createVirtualizer`, `VirtualList`.
 App tests, one per row of "How the cases are handled", and:
@@ -508,10 +516,11 @@ App tests, one per row of "How the cases are handled", and:
   every row on the screen in two frames in a row moves by what the motion
   moved, in every frame. The motions are a wheel burst, a fling, a drag, an
   instant scroll of nearly a viewport and a smooth one of several, each
-  upward and downward (breaks: skip the shift; take a row of this frame as
-  the anchor, which fails the last two by up to 84 px). Start from
-  `probes/zz-review-list.test.tsx` in the lane's scratch
-  (`review-a1-a3/`), its variant OLD-ANCHOR; its motions all go up;
+  upward and downward: the rows that turn out to have another size mount
+  before the offset in one direction and after it in the other. Two frames
+  with no row in common have nothing to compare, so the test also checks that
+  every motion had frames to compare (breaks: skip the shift; take a row of this
+  frame as the anchor, which fails the last two by up to 84 px);
 - `scrollToIndex` to row 9,000 with each alignment lands on it within half
   a pixel, instant and animated.
 
@@ -626,9 +635,13 @@ Chosen, and what was rejected:
 8. Rows in flow with spacers and margins. Rejected: absolute positions.
 9. Last known size as the estimate, measured on every mount. Rejected: a
    cache invalidation on a width change.
-10. The anchor is the first visible row that was laid out before this frame,
-    always on. Rejected: the first visible row whether it was seen or not, an
-    opt-in prop, an anchor at the end as a mode.
+10. The anchor is the first row whose end is past the painted offset among
+    the rows of the window that were mounted and laid out in an earlier frame.
+    A row kept mounted outside the window (focus) does not count. When no such
+    row is past the offset (a frame that moved past every row of the window,
+    in either direction), the anchor is the first row whose end is past the
+    offset. Always on. Rejected: the first visible row whether it was seen or
+    not, an opt-in prop, an anchor at the end as a mode.
 11. Focus keeps the focused row and its neighbours mounted. Rejected: a
     change to `focus-nav.ts`.
 12. `overscan` in px, default 250. `estimatedItemSize` optional; the default
@@ -859,20 +872,27 @@ After the review of stage A.
   3d had the same fault; their start pass runs after each round. Two things
   follow. A track that starts in the paint asks for the next frame. An
   element that was never painted has no exit: a row that round 1 mounts and
-  round 2 takes out showed its exit from the full value. That rule is the
-  elements' only: a scene node that is let go of before it was drawn still
-  plays its exit, because the arena does not know what was drawn.
-- **The anchor was laid out before this frame.** The plan took the first row
-  whose end is past the painted offset. Evidence: the reviewer's list over the
+  round 2 takes out showed its exit from the full value. For the scene nodes
+  of 2d and 3d the rule is the same: a node let go of before its first start
+  pass was in no frame, and is freed at once. One half stays with the
+  elements: an element that was in frames but never on the screen (mounted
+  outside the window) has no exit either. The render tree knows what it
+  painted. The arena does not know what was drawn, so there a node that was
+  in a frame plays its exit.
+- **The anchor is a row of the window that was laid out in an earlier
+  frame.** The plan took the first row whose end is past the painted offset.
+  Evidence: the reviewer's list over the
   stage A parts, wrong estimates (40 for rows of 30 to 89) against exact ones.
   With the plan's rule a wheel burst, a fling and a drag are exact, but a frame
   that moves further than the overscan (a jump, a page key, a fast spring)
   takes a row that it has just mounted as the anchor, and pushes the rows the
   user looks at by up to 42 px (instant) and 84 px (smooth). With the new
   rule all five read 0.00 px. Rejected: the plan's rule; a larger overscan,
-  which moves the distance at which it fails. The probe's motions go up. For
-  a jump down past every mounted row the rule names no row; what "Semantics"
-  says for it is not probed, and the B2 test has to.
+  which moves the distance at which it fails. After a frame that moved past
+  every row of the window, in either direction, no row of the window is from an
+  earlier frame, and one that the focus keeps mounted far away says nothing
+  about what the user looks at. The first row past the offset is the anchor
+  then.
 - **A constant `estimatedItemSize` that is far off stops at the bound.**
   Evidence: 300 for rows of 30 to 89 mounts too few rows in each round of a
   jump; six frames stopped at the bound, with blank bands. The default, the
@@ -893,6 +913,22 @@ After the review of stage A.
   from it in the last bit, and the write restarted the fling: 53.5 px off, and
   four frames late. Rejected: a tolerance in the equal-destination rule, which
   would swallow a small write.
+- **A shift does not depend on the order of the handlers.** `createScroll`
+  clamps in an `onLayout` handler of its own, so another handler shifts before
+  or after it. After it, a shift past the end stayed there, at rest (range 200,
+  offset 250), because a shift lays nothing out and no round followed; and a
+  row that shrank at the end was corrected twice, by the clamp and by its
+  shift. Now a shift counts from the offset ahead of the round's clamp. The
+  measurement of the round it is made in does not clamp it: the handler that
+  shifts may have put in the rows it shifts for, and only the next round lays
+  them out. When a shift leaves the range and nothing else asks for a round,
+  the primitive asks for one (`requestLayout` of `flux:rendertree`). Rejected:
+  a clamp in `shiftBy` against the range just measured, which cuts short a
+  shift for rows of the same handler; a rule that a shift has to come from
+  `onResize`, which leaves the two faults to the app.
+- **An exit asks for its frames.** `exitNode` started a motion and requested
+  no frame. Evidence: a sprite destroyed in an app at rest was still leaving,
+  at its start, when `app.settle()` returned.
 - **NaN is refused at the source.** `scrollTo`, `scrollBy` and `shiftBy` throw,
   and so do the `scrollX` and `scrollY` props, as the other props that take
   every finite number. In the observations a value equals itself, whatever it

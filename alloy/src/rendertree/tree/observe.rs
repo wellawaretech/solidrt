@@ -162,6 +162,19 @@ impl RenderTree {
     true
   }
 
+  /// Have a node measured again though nothing about it changed: the next
+  /// layout pass solves it and its ancestors, and the children it holds
+  /// answer from their caches. For an embedder that lays out until its
+  /// handlers settle, where one of them has to see the result once more.
+  /// False for an id that is not in the tree.
+  pub fn request_layout(&mut self, id: u64) -> bool {
+    let known = self.try_node(id).is_some();
+    if known {
+      self.invalidate_cache(id);
+    }
+    known
+  }
+
   /// Whether a layout pass would solve anything: a write since the last one
   /// reached the root (`invalidate_cache` clears up to it), or the children
   /// of a resizing node wait for a layout against its painted box. False

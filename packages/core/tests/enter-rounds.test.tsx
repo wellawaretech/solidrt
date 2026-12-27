@@ -143,7 +143,7 @@ test("an element mounted in a later round is at its from in that frame's paint",
   for (let red of await redsOf(app, row, 2, 5)) expectFade(red)
 })
 
-test("an enter that starts in the paint asks for the frames it needs, and ends once", async (app) => {
+test("an element that a transition's end mounts enters to its end value, and ends once", async (app) => {
   let row = app.ref()
   let [scale, setScale] = createSignal(1)
   let [on, setOn] = createSignal(false)
