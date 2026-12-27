@@ -328,7 +328,11 @@ moves core's peerDependencies and the scaffold's pins
   `getBoundingBoxViewport(ref)` is always window-relative (the space pointer
   `clientX`/`clientY` report in). Both are snapshot reads of the last
   computed layout, not reactive - read them in `onLayout(fn)` (fires after
-  layout, before paint) or in an event handler. The canonical shape: let
+  layout, before paint) or in an event handler. `getLayoutBox(ref)` is the
+  box in the parent's frame with no transform composed, and
+  `getScrollOffset(ref)` the offset a `<view>` is painted at now ({x, y},
+  the animated value while a scrollX/scrollY transition runs; in a frame
+  callback the last frame's, in onLayout this frame's). The canonical shape: let
   flex place the boxes, measure them in onLayout, and drive DETACHED drawing
   from the result - a d-path connector between two cards, a badge pinned to
   a bar. Two rules keep it one pass: write the measurement only to props
@@ -899,7 +903,9 @@ moves core's peerDependencies and the scaffold's pins
   `createScroll` containers need an explicit main-axis size (a height, or
   flex inside a sized parent); with neither they resolve to 0 and the
   content silently vanishes (`maxHeight` alone does not size it). The
-  runtime warns when this happens.
+  runtime warns when this happens. Its `offset()` is the destination of the
+  skin's motion, `position()` (a snapshot) where the content is drawn now;
+  `range()` and `viewportSize()` are reactive.
 
 - Device/GPU access via subpath imports: @solidrt/core/camera, /microphone,
   /audio, /video, /gpu. Image flow: `decodeImage(bytes)` ->

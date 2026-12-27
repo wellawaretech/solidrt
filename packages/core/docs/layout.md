@@ -174,15 +174,21 @@ floats.
 
 ## Measuring
 
-Get a position from the engine. Do not calculate it again in your code. Two
+Get a position from the engine. Do not calculate it again in your code. These
 functions read the most recent layout:
 
 | Function | What it returns |
 | --- | --- |
 | `getBoundingBox(node)` | The box as `{ x, y, width, height }`, with all transforms applied. It is relative to the nearest ancestor on which the app set `position="relative"`. If there is no such ancestor, it is relative to the window. Before the first layout, it returns `null`. |
 | `getBoundingBoxViewport(node)` | The same box, but always relative to the window. The `clientX`/`clientY` of a pointer event use the same space. |
+| `getLayoutBox(node)` | The box in the frame of the parent, before any transform. It is `null` for a detached node, before the first layout, and while the node is hidden. |
+| `getScrollOffset(node)` | The scroll offset `{ x, y }` at which the runtime paints a `<view>`. While a `scrollX` or `scrollY` transition runs, it is the animated value, not the destination. It is `null` for a node that is not a view. |
 
-The two functions read a snapshot. They are not reactive.
+The functions read a snapshot. They are not reactive.
+
+The runtime moves a scroll transition after the frame callbacks and before the
+layout. Thus, in `onFrame` and in an event handler, `getScrollOffset` gives the
+offset of the last frame. In `onLayout`, it gives the offset of this frame.
 
 Read them in `onLayout(fn)`. This function runs after the layout and before
 the paint. Thus, a measurement can still change what the current frame draws.

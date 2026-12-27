@@ -1864,3 +1864,25 @@ fn a_frozen_ghost_let_go_with_its_parent_is_not_left_frozen() {
   assert!(!step(&mut tree, 100.0), "nothing left running");
   assert_eq!(rect_x(&tree, 3), 0.0, "its exit was dropped");
 }
+
+// ---- The scroll offset ----
+
+#[test]
+fn scroll_offset_is_the_painted_value_not_the_destination() {
+  let mut tree = tree_with_animated_view(View::default());
+  assert_eq!(tree.scroll_offset(2), Some(Vector::zero()), "an unset offset is zero");
+  tree.set_transition_now(0.0);
+  assert!(tree.transition_write(2, AnimProp::ScrollY, Some(scalar(100.0))));
+  assert!(step(&mut tree, 25.0));
+  assert_eq!(tree.scroll_offset(2), Some(Vector::new(0.0, 25.0)));
+  assert!(!step(&mut tree, 100.0));
+  assert_eq!(tree.scroll_offset(2), Some(Vector::new(0.0, 100.0)));
+}
+
+#[test]
+fn scroll_offset_answers_for_a_view_only() {
+  let tree = tree_with_animated_rect(LINEAR_100);
+  assert_eq!(tree.scroll_offset(1), Some(Vector::zero()));
+  assert_eq!(tree.scroll_offset(2), None, "a rect does not scroll");
+  assert_eq!(tree.scroll_offset(99), None, "gone");
+}

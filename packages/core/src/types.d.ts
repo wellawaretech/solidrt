@@ -82,6 +82,12 @@ type Dimension = number | Pct | "auto" | `${number}%`
 /** Like {@link Dimension} without "auto" (e.g. gap, which has no auto value). */
 type LengthPercentage = number | Pct | `${number}%`
 
+/** A scroll offset in layout px: how far the content is moved up/left. */
+export interface ScrollOffset {
+  x: number
+  y: number
+}
+
 export interface LayoutProps extends FlexboxProps, GridProps {
   display?: "block" | "flex" | "grid" | "none"
   /**

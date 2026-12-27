@@ -392,6 +392,14 @@ declare module "flux:rendertree" {
    */
   export function getLayoutBox(id: number): { x: number, y: number, width: number, height: number } | null
   /**
+   * The scroll offset a view is painted at now: the animated value while a
+   * scrollX/scrollY transition runs. The tracks step inside the frame,
+   * after its callbacks: before that step the value is the last frame's,
+   * from the postLayout hook on it is this frame's. Null for an id that is
+   * not in the tree and for a node that is not a view.
+   */
+  export function getScrollOffset(id: number): { x: number, y: number } | null
+  /**
    * The rate the node's native motion runs at: its `timeScale` property,
    * else the nearest declaring ancestor's, else 1 (in a removed subtree on
    * its way out, the rate of the live parent it leaves from). What JS

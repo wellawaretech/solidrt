@@ -1,4 +1,4 @@
-import { callRef, createPan, createScroll, createSignal, getBoundingBoxViewport, getLayoutBox, onCleanup } from "@solidrt/core"
+import { callRef, createPan, createScroll, createSignal, onCleanup } from "@solidrt/core"
 import type { InputProps, LayoutProps, PointerEvent, Scroll, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
 import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
@@ -39,9 +39,9 @@ export interface ScrollViewProps
 // (the distance an exponential decay covers, clamped to the range) written
 // under a tween whose curve is that decay, so the runtime animates the
 // whole glide and no JS runs per frame (okf/notes/app-structure-performance.md).
-// A finger landing on a moving list holds it where it is: the animated
-// offset is read back from the boxes and written instantly, since the
-// JS-side offset is the destination, not the position. A `scrollX`/`scrollY`
+// A finger landing on a moving list holds it where it is: the offset the
+// content is drawn at (scroll.position()) is written instantly, since the
+// JS-side offset is the destination. A `scrollX`/`scrollY`
 // entry in the `transition` prop replaces the default spring; the fling
 // tween is the component's own.
 const SCROLL_SPRING = { duration: 250 }
@@ -103,26 +103,14 @@ export function ScrollView(props: ScrollViewProps) {
     onPanCancel: () => setDragging(false),
   })
   // A finger landing (any down, a tap included) holds a moving list where
-  // it is: the animated offset, read back from the boxes (window-relative,
-  // scaled back to box pixels through the untransformed layout box), is
-  // written instantly, dropping the fling or spring in flight. Nothing is
-  // written when nothing moves.
+  // it is: the offset it is drawn at is written instantly, dropping the
+  // fling or spring in flight. Nothing is written when nothing moves.
   let hold = (e: PointerEvent) => {
     setFling(false)
-    if (viewport && content) {
-      let vb = getBoundingBoxViewport(viewport)
-      let cb = getBoundingBoxViewport(content)
-      let lb = getLayoutBox(viewport)
-      if (vb && cb && lb) {
-        let scale = props.horizontal ? (lb.width > 0 ? vb.width / lb.width : 0) : lb.height > 0 ? vb.height / lb.height : 0
-        if (scale > 0) {
-          let live = (props.horizontal ? vb.x - cb.x : vb.y - cb.y) / scale
-          let cur = scroll.offset()
-          if (Math.abs(live - (props.horizontal ? cur.x : cur.y)) > LIVE_EPSILON) {
-            scroll.scrollTo(props.horizontal ? { x: live, behavior: "instant" } : { y: live, behavior: "instant" })
-          }
-        }
-      }
+    let live = scroll.position()
+    let written = scroll.offset()
+    if (Math.abs(live.x - written.x) > LIVE_EPSILON || Math.abs(live.y - written.y) > LIVE_EPSILON) {
+      scroll.scrollTo({ x: live.x, y: live.y, behavior: "instant" })
     }
     pan.handlers.onPointerDown(e)
   }

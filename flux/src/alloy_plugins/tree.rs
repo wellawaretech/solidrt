@@ -11,7 +11,7 @@ use alloy::rendertree::text::glyphs::Hint;
 use alloy::rendertree::text::layout::{Run, RunMetrics, Wrap};
 use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, PreparedRun, RunStyle};
 use alloy::rendertree::{
-  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Rect, RenderTree, Text,
+  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Rect, RenderTree, Text, Vector,
 };
 use alloy::AlloyCommand;
 use ore::cursor::{CursorFrame, CursorImage};
@@ -182,6 +182,18 @@ impl<'js> IntoJs<'js> for JsBoundingBox {
     define_field(&obj, "y", self.0.origin.y)?;
     define_field(&obj, "width", self.0.size.width)?;
     define_field(&obj, "height", self.0.size.height)?;
+    Ok(obj.into_value())
+  }
+}
+
+/// A view's scroll offset as the plain `{ x, y }` object JS reads.
+struct JsScrollOffset(Vector);
+
+impl<'js> IntoJs<'js> for JsScrollOffset {
+  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    let obj = Object::new(ctx.clone())?;
+    define_field(&obj, "x", self.0.x)?;
+    define_field(&obj, "y", self.0.y)?;
     Ok(obj.into_value())
   }
 }
@@ -368,6 +380,7 @@ impl ModuleDef for RenderTreeModule {
     decl.declare("getBoundingBox")?;
     decl.declare("getBoundingBoxViewport")?;
     decl.declare("getLayoutBox")?;
+    decl.declare("getScrollOffset")?;
     decl.declare("timeRate")?;
     decl.declare("snapshotTexture")?;
     decl.declare("parseColor")?;
@@ -400,6 +413,7 @@ impl ModuleDef for RenderTreeModule {
     exports.export("getBoundingBox", Function::new(ctx.clone(), get_bounding_box)?)?;
     exports.export("getBoundingBoxViewport", Function::new(ctx.clone(), get_bounding_box_viewport)?)?;
     exports.export("getLayoutBox", Function::new(ctx.clone(), get_layout_box)?)?;
+    exports.export("getScrollOffset", Function::new(ctx.clone(), get_scroll_offset)?)?;
     exports.export("timeRate", Function::new(ctx.clone(), time_rate)?)?;
     exports.export("snapshotTexture", Function::new(ctx.clone(), snapshot_texture)?)?;
     exports.export("parseColor", Function::new(ctx.clone(), parse_color)?)?;
@@ -1116,6 +1130,11 @@ fn get_bounding_box_viewport(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_
 
 fn get_layout_box(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
   let found = state(&ctx).tree.borrow().layout_box(id).map(JsBoundingBox);
+  or_null(&ctx, found)
+}
+
+fn get_scroll_offset(ctx: Ctx<'_>, id: u64) -> rquickjs::Result<Value<'_>> {
+  let found = state(&ctx).tree.borrow().scroll_offset(id).map(JsScrollOffset);
   or_null(&ctx, found)
 }
 

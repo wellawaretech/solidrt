@@ -2,6 +2,7 @@ import * as tree from "flux:rendertree"
 import type { TextureId } from "flux:gpu"
 import { createSignal, getOwner, onCleanup } from "@solidjs/signals"
 import { on } from "sol:events"
+import type { ScrollOffset } from "./types"
 
 let handlers = new Map<number, Map<string, Function>>()
 
@@ -366,6 +367,19 @@ export function getBoundingBoxViewport(node: { id: number }): BoundingBox | null
  */
 export function getLayoutBox(node: { id: number }): BoundingBox | null {
   return tree.getLayoutBox(node.id)
+}
+
+/**
+ * The scroll offset a `<view>` is painted at now. While a `scrollX`/`scrollY`
+ * transition runs this is the animated value, where the prop holds the
+ * destination. A snapshot read like getLayoutBox, not reactive. The runtime
+ * steps the transitions after the frame's callbacks, so in `onFrame`,
+ * `onBeforeRender` and an event handler it is the last frame's value (what
+ * the user sees), and in `onLayout` it is the value this frame paints.
+ * `null` for a node that is gone or is not a view.
+ */
+export function getScrollOffset(node: { id: number }): ScrollOffset | null {
+  return tree.getScrollOffset(node.id)
 }
 
 /**
