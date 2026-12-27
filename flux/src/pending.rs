@@ -85,7 +85,10 @@ impl PendingOps {
     self.hold(Class::InFlight, kind)
   }
 
-  /// Hold the engine for something that lasts until it is ended.
+  /// Hold the engine for something that lasts until it is ended. When a job
+  /// of the engine turns it into work in flight (a promise of the app
+  /// settles, and a native task goes on), take the `in_flight` hold in that
+  /// job, and not in the task: `settled` can look before the task is polled.
   pub(crate) fn standing(&self, kind: &'static str) -> Hold {
     self.hold(Class::Standing, kind)
   }
@@ -148,9 +151,12 @@ impl PendingOps {
     self.inner.in_flight.load(Ordering::SeqCst) == 0
   }
 
-  /// Resolves once nothing is in flight and what the finished work woke has
-  /// run: the job queue is dry and no work started or ended since. Standing
-  /// holds are not waited for.
+  /// Resolves once nothing is in flight and the jobs that the finished work
+  /// queued have run: the job queue is dry and no work started or ended
+  /// since. Standing holds are not waited for, and neither is a native task
+  /// that such a job woke: it can be polled after this looks. A task with
+  /// work left thus holds the engine as work in flight from that job on
+  /// (`standing`).
   ///
   /// Awaited in a task of the engine (`ctx.spawn`, a `Promised`). Such a
   /// task is polled only when the job queue is dry, but a task polled ahead

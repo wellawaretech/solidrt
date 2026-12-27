@@ -91,7 +91,9 @@ only the instance id and forwards to a free `*_impl` fn. Models:
 `spatial.rs`, `gpu.rs`, `tree.rs`.
 
 `plugins/` holds what the layers share: `js_error.rs` + `marshal.rs` +
-`value.rs` + `seekable.rs`, the marshalling toolkit; `js_source.rs`, the
+`options.rs` + `value.rs` + `seekable.rs`, the marshalling toolkit
+(`options.rs` reads the fields of an options argument, each with a
+`TypeError` that names the call and the field); `js_source.rs`, the
 loader of the per-engine JS sources (below); `events.rs`, the event
 bus mechanism (listener registry, sticky cache, standing hold) with no JS
 surface of its own, which forge plugins and lattice build their `on`/`once`
@@ -280,7 +282,10 @@ runs on the JS thread with `ctx` in hand, so the rejection is a plain `Error`.
   before the future is built, not inside it; `with_in_flight` and
   `with_standing` (`marshal.rs`) do both for a plain fallible future. A new
   async binding decides its class by one question: does it end without
-  anyone else acting?
+  anyone else acting? Work that waits for an answer of the app is standing
+  meanwhile, and in flight again from the job that settles the answer on
+  (`on_settled`), not from the next poll of its task: a `settle` can end
+  between the two. See `LoginHold` in `forge_plugins/ssh.rs`.
 
 ## Never panic on JS input
 

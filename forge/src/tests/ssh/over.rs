@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::task::Poll;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::super::net::host;
@@ -15,7 +15,7 @@ use super::channel::{
 };
 use super::session::{options, passed, password, password_server, pins, result, session, PASSWORD};
 use super::{run, TEST_MAX};
-use crate::net::{self, Conn, Listener};
+use crate::net::{self, Conn};
 use crate::ssh::test_server::TestServer;
 use crate::ssh::{
   connect_over, Carrier, ChannelStream, CommandOptions, Exit, Session, SshError, SshErrorCode, SSH_WINDOW_BYTES,
@@ -343,29 +343,6 @@ fn a_failed_login_over_a_connection_closes_it() {
 
 // ---- Over a connection of the host ------------------------------------------------------
 
-/// Forwards one connection to `target`, on a thread and a runtime of its own.
-fn front(listen: impl Future<Output = Result<Listener, String>> + Send + 'static, target: u16) -> u16 {
-  let (sender, port) = std::sync::mpsc::channel();
-  std::thread::spawn(move || {
-    host().block_on(async {
-      let listener = listen.await.expect("a listener");
-      sender.send(listener.local_addr().expect("its address").port()).expect("the test waits for it");
-      let Ok(Some(conn)) = listener.accept().await else { return };
-      match conn.take("front").await.expect("a fresh connection") {
-        net::Carrier::Tcp(stream) => forward(stream, target).await,
-        #[cfg(feature = "tls")]
-        net::Carrier::Tls(stream) => forward(*stream, target).await,
-      }
-    });
-  });
-  port.recv().expect("the front is up")
-}
-
-async fn forward(mut stream: impl AsyncRead + AsyncWrite + Unpin, target: u16) {
-  let mut socket = TcpStream::connect(("127.0.0.1", target)).await.expect("the server");
-  let _ = tokio::io::copy_bidirectional(&mut stream, &mut socket).await;
-}
-
 /// A session over a `Conn` of the host goes on while nothing runs on the
 /// host's thread.
 fn assert_answers_while_the_host_is_blocked(server: &TestServer, connect: impl Future<Output = Result<Conn, String>>) {
@@ -395,19 +372,48 @@ fn a_session_over_a_connection_answers_while_the_host_is_blocked() {
 }
 
 #[cfg(feature = "tls")]
-#[test]
-fn a_session_over_tls_answers_while_the_host_is_blocked() {
-  use super::super::tls::{private_ca_client, server_config_of, CONNECT_MS, SERVER, SERVER_KEY};
+mod tls {
+  use tokio::io::AsyncRead;
+
+  use super::super::super::tls::{private_ca_client, server_config_of, CONNECT_MS, SERVER, SERVER_KEY};
+  use super::*;
+  use crate::net::Listener;
   use crate::tls::{client_config, server_name, ClientAuth};
-  let server = password_server();
-  let config = server_config_of(SERVER, SERVER_KEY, ClientAuth::None, &[]);
-  let port = front(net::listen_tls("127.0.0.1", 0, config), server.address().port());
-  let config = client_config(&private_ca_client()).expect("a client config");
-  let name = server_name("localhost").expect("a name");
-  assert_answers_while_the_host_is_blocked(
-    &server,
-    net::connect_tls("127.0.0.1", port, CONNECT_MS, config, name, None),
-  );
+
+  /// Forwards one connection to `target`, on a thread and a runtime of its own.
+  fn front(listen: impl Future<Output = Result<Listener, String>> + Send + 'static, target: u16) -> u16 {
+    let (sender, port) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      host().block_on(async {
+        let listener = listen.await.expect("a listener");
+        sender.send(listener.local_addr().expect("its address").port()).expect("the test waits for it");
+        let Ok(Some(conn)) = listener.accept().await else { return };
+        match conn.take("front").await.expect("a fresh connection") {
+          net::Carrier::Tcp(stream) => forward(stream, target).await,
+          net::Carrier::Tls(stream) => forward(*stream, target).await,
+        }
+      });
+    });
+    port.recv().expect("the front is up")
+  }
+
+  pub(super) async fn forward(mut stream: impl AsyncRead + AsyncWrite + Unpin, target: u16) {
+    let mut socket = TcpStream::connect(("127.0.0.1", target)).await.expect("the server");
+    let _ = tokio::io::copy_bidirectional(&mut stream, &mut socket).await;
+  }
+
+  #[test]
+  fn a_session_over_tls_answers_while_the_host_is_blocked() {
+    let server = password_server();
+    let config = server_config_of(SERVER, SERVER_KEY, ClientAuth::None, &[]);
+    let port = front(net::listen_tls("127.0.0.1", 0, config), server.address().port());
+    let config = client_config(&private_ca_client()).expect("a client config");
+    let name = server_name("localhost").expect("a name");
+    assert_answers_while_the_host_is_blocked(
+      &server,
+      net::connect_tls("127.0.0.1", port, CONNECT_MS, config, name, None),
+    );
+  }
 }
 
 /// A peer that takes nothing more: the session ends with its keepalive.
@@ -447,6 +453,7 @@ fn a_connection_whose_peer_stops_ends_the_session() {
 #[cfg(feature = "p2p")]
 mod p2p {
   use super::super::super::p2p_accept::{bind, direct_ticket};
+  use super::tls::forward;
   use super::*;
   use crate::p2p::{ConnectOptions, Endpoint, Stream};
 

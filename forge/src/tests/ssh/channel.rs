@@ -10,7 +10,8 @@ use super::session::{
   PASSWORD, SLACK,
 };
 use super::{bytes, run};
-use crate::ssh::channel::{Backlog, Buffer, ChannelState, Channels, Plan, Start, SIGNALS};
+use crate::ssh::channel::state::KILL_AGAIN_DIVISOR;
+use crate::ssh::channel::{Backlog, Buffer, Channels, SIGNALS};
 use crate::ssh::test_program::{pattern, PATTERN_BYTES};
 use crate::ssh::test_server::{Fault, LoginRule, ServerOptions, TestServer};
 use crate::ssh::{
@@ -49,6 +50,11 @@ pub(super) fn code(code: u32) -> Exit {
 
 pub(super) fn signal(name: &str) -> Exit {
   Exit { code: None, signal: Some(name.into()) }
+}
+
+pub(super) fn channel_id(number: u32) -> ChannelId {
+  let bytes = number.to_be_bytes();
+  ChannelId::decode(&mut Decoder::new(&bytes[..]).expect("a reader")).expect("an id")
 }
 
 /// A server that differs in `change` from the one with a password.
@@ -663,22 +669,6 @@ async fn session_killing(server: &TestServer, kill_wait: Duration) -> Session {
   passed(result(connect_to(server.address(), options)).await)
 }
 
-/// Every handle can be gone before the kill, as after a start that took too
-/// long. Only the server's own word says that a program ended.
-#[test]
-fn a_kill_asks_for_the_signal_until_the_server_reported_the_end() {
-  let state = || ChannelState::new(&Plan::new(Start::Command("hang".into()), shell(&[], None)));
-  let dropped = state();
-  dropped.close();
-  dropped.kill();
-  dropped.kill();
-  assert_eq!(dropped.signals(), ["SIGKILL"]);
-  let ended = state();
-  ended.exit_reported(code(0));
-  ended.kill();
-  assert!(ended.signals().is_empty());
-}
-
 /// A server can lose a signal that comes as the program starts.
 #[test]
 fn a_program_that_lost_its_kill_gets_another_one() {
@@ -691,7 +681,7 @@ fn a_program_that_lost_its_kill_gets_another_one() {
     let started = Instant::now();
     child.kill();
     answers(&session).await;
-    assert!(started.elapsed() >= KILL_WAIT / 2, "{:?}", started.elapsed());
+    assert!(started.elapsed() >= KILL_WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
     assert_eq!(server.record().signals, ["SIGTERM", "SIGKILL", "SIGKILL"]);
   });
 }
@@ -748,7 +738,8 @@ fn a_killed_program_that_ends_keeps_nobody_waiting() {
 }
 
 /// The close goes out also when the wait for the program is longer than the
-/// time that a goodbye gets.
+/// time that a goodbye gets. The wait takes no time from the next program
+/// either: the server gets all of it to open the channel.
 #[test]
 fn the_goodbye_of_a_killed_program_lasts_for_the_wait() {
   // Half of it is long for a machine under load, which opens a channel within
@@ -760,7 +751,11 @@ fn the_goodbye_of_a_killed_program_lasts_for_the_wait() {
     options.open_timeout = KILL_WAIT / 2;
     options.kill_wait = KILL_WAIT;
     let session = passed(result(connect_to(server.address(), options)).await);
-    spawn(&session, "stubborn; hang").await.kill();
+    let child = spawn(&session, "stubborn; hang").await;
+    let started = Instant::now();
+    child.kill();
+    answers(&session).await;
+    assert!(started.elapsed() >= KILL_WAIT, "{:?}", started.elapsed());
     while session.channels() > 0 {
       tokio::time::sleep(Duration::from_millis(1)).await;
     }
@@ -1230,10 +1225,7 @@ fn a_channel_that_ends_twice_as_it_opens_ends_the_session() {
 /// for each channel is right.
 #[test]
 fn each_channel_ends_once() {
-  let id = |number: u32| {
-    let bytes = number.to_be_bytes();
-    ChannelId::decode(&mut Decoder::new(&bytes[..]).expect("a reader")).expect("an id")
-  };
+  let id = channel_id;
   let channels = Channels::default();
   channels.exit_status(id(1), 0).expect("the first one");
   channels.exit_signal(id(2), &Sig::TERM).expect("the first one of another channel");

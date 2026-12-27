@@ -18,10 +18,11 @@ use super::channel::{
 };
 use super::session::{connect_to, failed, methods, passed, password, private_key, result};
 use super::{run, TEST_MAX};
+use crate::ssh::channel::state::KILL_AGAIN_DIVISOR;
 use crate::ssh::{
   connect_over, generate_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge, CommandOptions, ConnectOptions,
   Exit, HostKeyCheck, HostKeyPin, KeyType, OutputError, Pty, Session, ShellOptions, SshError, SshErrorCode, Step,
-  UnreadLimits, SSH_KILL_WAIT_MS,
+  UnreadLimits,
 };
 
 /// What goes through a program and back.
@@ -354,15 +355,19 @@ fn killed_programs_leave_room_for_the_next_one() {
 #[test]
 #[ignore = "needs the servers of ssh-test-servers.sh"]
 fn a_program_that_gets_away_from_a_kill_holds_nobody_up() {
+  // Far longer than a server takes to report the end, on a busy machine too.
+  const KILL_WAIT: Duration = Duration::from_secs(30);
   on_each(|server| async move {
-    let session = server.session().await;
+    let mut options = server.options(user_key());
+    options.kill_wait = KILL_WAIT;
+    let session = passed(result(connect_to(server.address, options)).await);
     for left in 1..=OPENSSH_MAX_SESSIONS + 1 {
       let child = spawn(&session, "setsid sh -c 'echo ready; exec sleep 3009' & wait").await;
       assert_eq!(line(&mut child.stdout()).await, "ready");
       let started = Instant::now();
       child.kill();
       assert_eq!(running(&session, "sleep 3009").await, left);
-      assert!(started.elapsed() < Duration::from_millis(SSH_KILL_WAIT_MS), "{:?}", started.elapsed());
+      assert!(started.elapsed() < KILL_WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
     }
     end(&session, "sleep 3009").await;
   });

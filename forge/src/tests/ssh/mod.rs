@@ -3,6 +3,7 @@ use std::time::Duration;
 
 mod algorithms;
 mod channel;
+mod channel_end;
 mod error;
 mod hello;
 mod keys;

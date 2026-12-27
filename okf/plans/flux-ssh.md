@@ -462,7 +462,7 @@ its other channels while one is blocked.
 | Ten killed `sleep`, then a program (real) | It runs. |
 | 50 programs that are killed right after `spawn()` (real) | No program is left. |
 | A program that loses its first `SIGKILL` | It gets a second one, and the next program starts then. |
-| A killed program that left one in a session of its own, eleven times (real) | The next program starts at once: the wait ends with the report of the end. |
+| A killed program that left one in a session of its own, eleven times (real) | The next program starts long before the kill wait is over: the goodbye ends with the report of the end. |
 | `output()` that times out while it waits for a killed program | `timeout`, the text says it, and no channel opened. |
 | A child that the app drops (real) | The program lives on, and got no `SIGKILL`. |
 | `kill()`, then `session.close()` (real) | No program is left. |
@@ -715,13 +715,10 @@ views:
 | Field | Written by | Read by |
 |---|---|---|
 | `stdout`, `stderr`: `Mutex<Buffer>`, with the waker of the view, and a `Notify` for the pump; `Buffer` is a queue of `Bytes`, `discards`, `end` and the number of its view | The pump | The views |
-| `exit: watch<Option<Exit>>` | `Handler::exit_status`, `exit_signal`, `channel_close` | `status()` |
+| `end: ChannelEnd` (`channel/state.rs`): the exit, whether the server reported the end, when this side killed the program, and the names of the signals that were not sent yet, each once. All in one `watch`, and each event is one change of it | `Handler::exit_status`, `exit_signal` and `channel_close` report. `kill()`, a timeout and the last drop. `signal()`. A name goes out of the list after it was sent, and one task sends at a time | `status()`; the controls, the goodbye of the pump and `Session::close()`, which send the signals; the next program |
 | `adjusts: AtomicUsize` and a `Notify` | `Handler::window_adjusted` adds, the pump takes away | The stdin gate |
 | `size: watch<(u32, u32)>` | `resize()` | The controls, which send the latest |
-| `signals`: the names that were not sent yet, each once, and a `Notify`. A name goes out of the list after it was sent, and one task sends at a time | `signal()`, `kill()` | The controls, the goodbye of the pump, `Session::close()` |
 | `asked: AtomicBool` | The pump, when the request for the program is on its way | Who sends signals: without a program there is none to signal |
-| `ended: CancellationToken` | `Handler::exit_status`, `exit_signal`, `channel_close`. Not the `exit` watch, which this side sets too when it lets go | `kill()`, which signals no program that ended; the goodbye |
-| `killed: OnceLock<Instant>` | The first `kill()`, without a reported end before it | The goodbye, and the next program |
 | `waits: AtomicBool` | The task, while programs that were killed before are not gone | The text of the timeout of `output()` |
 | `closing: CancellationToken` | `kill()`, a timeout, the last drop | The pump |
 | `gone: CancellationToken` | The end of the pump | The next program |
@@ -755,10 +752,9 @@ the server's texts, up to 256 KiB, before it calls the handler, and no window
 counts them: 16384 slots of a held channel took gigabytes. So `Channels`
 keeps the ids of the channels that reported an end, and a second report,
 `exit-status` or `exit-signal`, ends the session with `protocol`. The set is
-apart from the `exit` watch, which `kill()` sets first, and from the state:
-the queue is there before the pump knows that the channel is open. After the
-pump the queue refuses messages. The other messages of the queue are data,
-which the window counts, or small.
+apart from the state of the channel: the queue is there before the pump knows
+that the channel is open. After the pump the queue refuses messages. The
+other messages of the queue are data, which the window counts, or small.
 
 **A full stderr.** russh merges consecutive data into one message of up to a
 window, and the credit goes back at once. So a bound alone also hits an app
@@ -799,6 +795,14 @@ part it waits while `adjusts` is over `SSH_ADJUST_BACKLOG`. A write after the
 channel closed, or after this side asked for that, is `refused`: its bytes
 would be lost.
 
+**The end of a program** is one value (`channel/state.rs`), because three
+sides change it from their own threads: the server reports the end, this side
+kills the program, or it lets go of it. Whoever sees the exit of a killed
+program has to see the kill too, or the next program would not wait. And a
+report has to take back the `SIGKILL` that waits, since the number of the
+process can be another's by then. Rejected: a field for each fact, where each
+pair needs an order that only a comment asks for.
+
 **Closing.** On `closing` the pump sends the signals that wait. For a program
 that was killed it then sends the end of stdin, which ends many programs that
 get no signal, and waits until the server reports the end or closes the
@@ -830,6 +834,7 @@ error of `output()`.
 |---|---|
 | `connect`, `connectOver`, `output`, `spawn`, `shell`, `subsystem`, `session.connect`, `parsePrivateKey`, a write | in flight |
 | `status()`, `session.closed`, a read of a view | standing |
+| A login that asks the app's own function | standing, for as long as the app likes. The job that settles the answer takes the hold in flight: the login has work again before its task is polled, and `settle()` can look between the two |
 
 `session.closed` is a getter. It makes its promise at the first access, and
 the future holds the `ended` watch, not the `SessionGuard`.
@@ -1047,8 +1052,8 @@ can stand between two sides whose keys belong to both.
 | A full window, the echo server, the 64 KiB window | `channel.rs` | No read-ahead; 100 slots; no gate |
 | `maxOutputBytes`, `kill`, a timeout | `channel.rs`, `ssh.test.ts`: the signals and the closed channel in the server's record. `real.rs`: no process is left | Do not close; close without the signals; `SIGKILL` first |
 | A dropped child, `session.close()` after `kill()` | `channel.rs`, `ssh.test.ts`, `real.rs` | `SIGKILL` on the drop; a close without the signals |
-| The program after a killed one | `channel.rs`: one that ends at its signal, at its stdin's end, and never. `real.rs`: ten killed programs | No wait; a wait to the end of the goodbye; a goodbye that is shorter than the wait; a wait that a reported end does not end; an open after it was given up |
-| A second `SIGKILL` | `channel.rs`: a program that ignores the first one; one whose end is reported gets no other. A kill after every handle is gone, on a `ChannelState` alone | No second one; one also after the end; a drop that counts as an end |
+| The program after a killed one | `channel.rs`: one that ends at its signal, at its stdin's end, and never; an open timeout shorter than the wait. `channel_end.rs`: the wait ends when the program is gone, not at the report. `real.rs`: ten killed programs, and one that leaves another behind | No wait; a wait for the report; a wait to the end of the goodbye; a goodbye that is shorter than the wait; a goodbye that the report does not end, before the second `SIGKILL` and after it; the time of the server from before the wait; an open after it was given up |
+| A second `SIGKILL` | `channel.rs`: a program that ignores the first one; one whose end is reported gets no other. `channel_end.rs`: when the second one goes out and when the wait ends, for a report at each time; a kill, a report and a close in every order, and what a waiter sees in the moment of each | No second one; one also after the end; no wait after it; a drop that counts as an end; the exit before the kill, or the signal after it; a `SIGKILL` that stays after the report |
 | Pins, rekey, logins, prompts | `session.rs` | Accept every key; skip step 5 of the login |
 | A goodbye past unread bytes | `transport.rs`: over a socket, the peer still sends; a peer that never closes gets the grace | Close at once |
 | A login with a key | `session.rs`: the signature is made on another thread than the I/O thread | Sign in russh's loop |

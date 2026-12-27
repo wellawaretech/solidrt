@@ -5,6 +5,7 @@
 // reaches JavaScript: the shapes, the errors, back-pressure, and that nothing
 // outlives its last handle or its engine.
 import { expect, settle, test } from "flux:test"
+import { file } from "flux:fs"
 import { isolate } from "flux:isolate"
 import {
   connect as connectTcp,
@@ -44,6 +45,9 @@ const POLL_MS = 5
 // is clearly before it.
 const STDERR_WAIT_MS = 2000
 const BEFORE_STDERR_WAIT_MS = 1500
+// How often a login is raced against a settle. A settle that ends too early
+// shows within a few of them.
+const SETTLE_ROUNDS = 40
 // Garbage with cycles, made until the collector runs.
 const GARBAGE_OBJECTS = 20_000
 // In every login here that has a secret. No error may hold it.
@@ -590,9 +594,9 @@ test("a login that the server ends does not wait for the app", async () => {
   server.close()
   expect((await atHostKey).code).toBe("disconnected")
   expect((await atPrompt).code).toBe("disconnected")
-  // What the functions do later goes nowhere.
+  // What the functions do later goes nowhere, and keeps nothing in flight.
   for (let answer of late) answer()
-  await sleep(POLL_MS)
+  await settle()
 })
 
 test("a lost connection during a login is no refused login", async () => {
@@ -866,6 +870,27 @@ test("settle does not wait for the user who answers a login", async () => {
   answers[1]!(["123"])
   await settle()
   expect(session!.authMethod).toBe("keyboard-interactive")
+})
+
+test("settle waits for a login whose answer needs work in flight", async () => {
+  // Each answer comes in the job that the last work in flight wakes. From
+  // then on only the login is left, and it goes on by itself.
+  let known = file("known-host")
+  await known.write("yes")
+  let options = {
+    hostKey: async () => (await known.exists()) && (await known.text()) === "yes",
+    auth: { keyboardInteractive: async () => [await new Blob(["123"]).text()] },
+  }
+  let server = serve({
+    logins: [{ rounds: [{ prompts: [{ text: "Code: " }], answers: ["123"] }] }],
+  })
+  for (let round = 0; round < SETTLE_ROUNDS; round++) {
+    let session: Session | undefined
+    login(server, options).then((made) => (session = made))
+    await settle()
+    expect(session instanceof Session).toBe(true)
+    session!.close()
+  }
 })
 
 // ---- Connections through the server and under a session ----------------------------------

@@ -129,9 +129,10 @@ session is the last entry that the server accepted.
 
 The function of `keyboardInteractive` gets the `prompts` of the server. It
 returns one answer for each prompt. `echo` is `false` for an answer that must
-not be visible. The server can ask more than one time. When `prompts` is
-empty, show the text in `instructions` to the user. The answer is not used
-then.
+not be visible. Do not send the password as the answer to a prompt with
+`echo: true`: such a prompt asks for something different. The server can ask
+more than one time. When `prompts` is empty, show the text in `instructions`
+to the user. The answer is not used then.
 
 Many servers ask for the password with this type of login only. Thus a login
 with a password frequently has two entries:
@@ -142,7 +143,7 @@ import type { Auth } from "flux:ssh"
 export function withPassword(password: string): Auth[] {
   return [
     { password },
-    { keyboardInteractive: ({ prompts }) => prompts.map(() => password) },
+    { keyboardInteractive: ({ prompts }) => prompts.map(({ echo }) => (echo ? "" : password)) },
   ]
 }
 ```
@@ -319,6 +320,26 @@ export async function download(session: Session, from: string, to: string) {
 to the end waits for this. When the program ends before the end of the file,
 `pipeTo` rejects with the code `refused`.
 
+`output()` keeps the full file in memory, and `maxOutputBytes` is the limit for
+it: 64 MiB by default. For a larger file, read the stream and write each part
+to the disk:
+
+```tsx
+import { file } from "flux:fs"
+import { quotePosix, type Session } from "flux:ssh"
+
+export async function downloadLarge(session: Session, from: string, to: string) {
+  let child = await session.command("cat " + quotePosix([from])).spawn()
+  await child.stderr.cancel()
+  let part = file(to + ".part")
+  await part.write("")
+  for await (let bytes of child.stdout) await part.append(bytes)
+  let { success } = await child.status()
+  if (!success) throw new Error(`The server did not read ${from}`)
+  await part.rename(to)
+}
+```
+
 When the app drops a child and its streams, the runtime does not kill the
 program. The program can continue without the app.
 
@@ -426,6 +447,9 @@ thread.
 server. A session also ends when the app drops it and all its children and
 streams.
 
+A reload during development starts the app again. Thus it ends all the
+sessions, and the app must log in again.
+
 `session.closed` resolves at the end, and it never rejects. `error` is `null`
 after `close()`. In all other cases it is the reason:
 
@@ -519,7 +543,7 @@ a server without the correction for the Terrapin attack.
 
 | Server | What to know |
 | --- | --- |
-| OpenSSH | A session can have 10 programs, terminals and streams at the same time (`MaxSessions` in its configuration). One more rejects with `refused`. |
+| OpenSSH | A session can have 10 programs, terminals and subsystems at the same time (`MaxSessions` in its configuration). One more rejects with `refused`. The streams of `connect` do not count. |
 | Dropbear | It accepts no variables from `env`. |
 | Dropbear 2022.83 | It can refuse a program that starts at the moment when a different program ends. The code is `refused`, and the program did not run. Start it again. Newer versions do not do this. |
 | All | An RSA key of more than 8192 bits does not work. For the key of a server, the login rejects with `host-key`, and the error has no `hostKey`. |

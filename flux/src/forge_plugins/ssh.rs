@@ -15,6 +15,7 @@
 // - A handle holds only Rust state, so a session closes with its last handle,
 //   a reload included.
 
+use std::cell::RefCell;
 use std::future::Future;
 use std::io;
 use std::rc::Rc;
@@ -37,7 +38,7 @@ use crate::forge_plugins::p2p::P2pStream;
 use crate::pending::{Hold, PendingOps};
 use crate::plugins::js_error::{JsResult, ThrowJs};
 use crate::plugins::js_source::{self, include_source, JsSource, SourceTag};
-use crate::plugins::marshal::{brand_check, define_field, mark_observed, or_null, with_hold, Branded, OptArg};
+use crate::plugins::marshal::{brand_check, define_field, on_settled, or_null, with_hold, Branded, OptArg};
 use crate::plugins::options::{one_or_more, text, texts, whole, Fields};
 use crate::plugins::value::Neutral;
 use crate::standards_plugins::abort::{subscribe, AbortSignal};
@@ -277,9 +278,17 @@ fn thrown<'js>(ctx: &Ctx<'js>, error: rquickjs::Error) -> Failure<'js> {
 }
 
 /// Calls `function` of the app, and waits for the promise it may answer with.
-async fn ask<'js>(ctx: &Ctx<'js>, function: &Function<'js>, question: Neutral) -> Result<Value<'js>, Failure<'js>> {
+/// `settled` runs in the job that settles it.
+async fn ask<'js>(
+  ctx: &Ctx<'js>,
+  function: &Function<'js>,
+  question: Neutral,
+  settled: impl FnOnce() + 'static,
+) -> Result<Value<'js>, Failure<'js>> {
   let answer: Value = function.call((question,)).map_err(|error| thrown(ctx, error))?;
-  mark_observed(&answer);
+  if let Some(promise) = answer.as_promise() {
+    on_settled(ctx, promise.clone(), move |_, _| settled()).map_err(|error| thrown(ctx, error))?;
+  }
   MaybePromise::from_value(answer).into_future().await.map_err(|error| thrown(ctx, error))
 }
 
@@ -288,7 +297,7 @@ async fn ask<'js>(ctx: &Ctx<'js>, function: &Function<'js>, question: Neutral) -
 /// needs an app that goes on.
 struct LoginHold {
   pending: PendingOps,
-  hold: Hold,
+  hold: Rc<RefCell<Hold>>,
 }
 
 impl LoginHold {
@@ -296,20 +305,38 @@ impl LoginHold {
 
   fn new(ctx: &Ctx<'_>) -> LoginHold {
     let pending = PendingOps::of(ctx);
-    let hold = pending.in_flight(LoginHold::KIND);
+    let hold = Rc::new(RefCell::new(pending.in_flight(LoginHold::KIND)));
     LoginHold { pending, hold }
   }
 
-  /// The app's answer to a question. A login that ends first gives its last
-  /// step in place of it.
-  async fn or_the_end<T>(&mut self, connecting: &mut Connecting, answer: impl Future<Output = T>) -> Result<T, Step> {
-    self.hold = self.pending.standing(LoginHold::KIND);
+  /// What `function` of the app answers to `question`. A login that ends
+  /// first gives its last step in place of it.
+  ///
+  /// The login is in flight again from the job that settles the app's promise
+  /// on, and not from the next poll of this: a `settle` can look between the
+  /// two (`PendingOps::settled`).
+  async fn ask<'js>(
+    &mut self,
+    ctx: &Ctx<'js>,
+    connecting: &mut Connecting,
+    function: &Function<'js>,
+    question: Neutral,
+  ) -> Result<Result<Value<'js>, Failure<'js>>, Step> {
+    // A cell of its own for each question, which the app's promise does not
+    // keep: one that settles after the login ended holds nothing.
+    self.hold = Rc::new(RefCell::new(self.pending.standing(LoginHold::KIND)));
+    let (pending, hold) = (self.pending.clone(), Rc::downgrade(&self.hold));
+    let settled = move || {
+      if let Some(hold) = hold.upgrade() {
+        hold.replace(pending.in_flight(LoginHold::KIND));
+      }
+    };
     let result = tokio::select! {
       biased;
       step = connecting.next() => Err(step),
-      answer = answer => Ok(answer),
+      answer = ask(ctx, function, question, settled) => Ok(answer),
     };
-    self.hold = self.pending.in_flight(LoginHold::KIND);
+    self.hold.replace(self.pending.in_flight(LoginHold::KIND));
     result
   }
 }
@@ -334,7 +361,7 @@ async fn steps<'js>(
       Step::HostKey(key, answer) => {
         // Only a login with the function asks.
         let Some(function) = &asks.host_key else { continue };
-        match hold.or_the_end(&mut connecting, ask(ctx, function, Neutral(key.into()))).await {
+        match hold.ask(ctx, &mut connecting, function, Neutral(key.into())).await {
           Ok(value) => match value?.as_bool() {
             Some(accepted) => answer.give(accepted),
             None => return Err(Failure::Answer(format!("{api}: hostKey must answer true or false"))),
@@ -345,7 +372,7 @@ async fn steps<'js>(
       Step::Challenge(challenge, answer) => {
         let Some(Some(function)) = asks.challenges.get(challenge.entry) else { continue };
         let question = Neutral(challenge.clone().into());
-        match hold.or_the_end(&mut connecting, ask(ctx, function, question)).await {
+        match hold.ask(ctx, &mut connecting, function, question).await {
           // A text without prompts wants no answer.
           Ok(value) if challenge.prompts.is_empty() => {
             value?;
