@@ -298,14 +298,18 @@ from JS.
 
 ## Awaiting a JS promise natively
 
-Before reading a JS-returned promise through `MaybePromise`/`into_future`,
-mark it observed: `PromiseFuture::poll` takes a fast path for already-settled
-promises that never attaches a reaction, so QuickJS's unhandled-rejection
-tracker reports a rejection you are about to handle as if nobody looked at
-it. Attach a real no-op rejection handler (a function) - NOT `undefined`,
-since `.then(_, undefined)` yields a derived promise that re-rejects with the
-same reason and is itself unhandled. See `mark_observed` in
-`forge_plugins/serve.rs`.
+A JS-returned promise read through `MaybePromise`/`into_future` counts as
+handled from the first poll on: `PromiseFuture::poll` attaches a reaction to
+a pending promise, and rquickjs marks a rejected one as handled when it reads
+the result. A promise that is polled in the turn that made it needs nothing.
+
+Call `mark_observed` (`plugins/marshal.rs`) when the first poll can come after
+the turn ends, or not at all: the future waits behind other work, or is
+dropped in a `select`. Until then QuickJS's unhandled-rejection tracker
+reports a rejection you are about to handle as if nobody looked at it. The
+handler it attaches is a real no-op function - NOT `undefined`, since
+`.then(_, undefined)` yields a derived promise that re-rejects with the same
+reason and is itself unhandled.
 
 ## Fire-and-forget callbacks
 

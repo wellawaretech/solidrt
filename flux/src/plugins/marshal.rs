@@ -327,14 +327,13 @@ pub fn attach_async_iterator<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) -> rquickjs
   define_field(obj, PredefinedAtom::SymbolAsyncIterator, Function::new(ctx.clone(), |this: This<Value<'js>>| this.0)?)
 }
 
-/// Mark a returned promise as handled at the JS-engine level before its result is
-/// read natively through `MaybePromise`/`into_future`. `PromiseFuture::poll`
-/// takes a fast path: when the promise has already settled (e.g. a handler
-/// synchronously returns `Promise.reject(e)`), it reads the result via
-/// `JS_PromiseResult` directly and never calls `.then()`/`.catch()`. QuickJS's
-/// unhandled-rejection tracker only clears when a reaction is attached, so
-/// without this a rejection we genuinely route to `error()` is still reported at
-/// the checkpoint (`plugins/rejections.rs`) as if nobody looked at it.
+/// Mark a returned promise as handled at the JS-engine level, for one whose
+/// result is read natively in a later turn or not at all. The first poll of
+/// `MaybePromise`/`into_future` marks it by itself: it attaches a reaction to
+/// a pending promise, and reads a rejected one through `Promise::result`,
+/// which marks it. Until that poll QuickJS's unhandled-rejection tracker
+/// reports the rejection at the checkpoint (`plugins/rejections.rs`) as if
+/// nobody looked at it.
 ///
 /// The reaction must be a real no-op rejection handler, not `Undefined`:
 /// `.then(_, undefined)` marks this promise handled but yields a derived promise
