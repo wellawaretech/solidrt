@@ -1,5 +1,5 @@
-import { callRef, createPan, createScroll, createSignal, onCleanup } from "@solidrt/core"
-import type { InputProps, LayoutProps, PointerEvent, Scroll, ScrollOffset, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
+import { callRef, createPan, createScroll, createSignal, onCleanup, untrack } from "@solidrt/core"
+import type { InputProps, LayoutProps, PointerEvent, Scroll, ScrollAxis, ScrollOffset, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
 import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
 import { registerScrollViewport } from "./focus-nav"
@@ -73,10 +73,12 @@ export function ScrollView(props: ScrollViewProps) {
   // wheel and by the next finger.
   let [fling, setFling] = createSignal(false)
 
+  // The axis is set at creation.
+  let axis: ScrollAxis = untrack(() => props.horizontal) ? "horizontal" : "vertical"
   let scroll = createScroll(
     () => viewport,
     () => content,
-    { axis: props.horizontal ? "horizontal" : "vertical" },
+    { axis },
   )
   callRef(() => props.scrollRef, scroll)
   // The focus navigation brings a control it focuses in the viewport into
@@ -88,7 +90,7 @@ export function ScrollView(props: ScrollViewProps) {
   // grow toward the bottom/right. The lift's velocity (parent-frame px/s,
   // zero for a rested finger) becomes the fling's destination.
   let pan = createPan({
-    axis: props.horizontal ? "horizontal" : "vertical",
+    axis,
     onPanStart: () => setDragging(true),
     onPanMove: (dx, dy) => scroll.scrollBy({ x: -dx, y: -dy }),
     onPanEnd: v => {
@@ -188,7 +190,7 @@ export function ScrollView(props: ScrollViewProps) {
   }
 
   return (
-    <view ref={props.ref} {...root()}>
+    <view ref={(n: { id: number }) => callRef(() => props.ref, n)} {...root()}>
       {hasBackground() ? (
         <d-rect
           transition={split().background}

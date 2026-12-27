@@ -8,6 +8,7 @@ import {
   anchorRow,
   anchorShift,
   createSizeTable,
+  fillWindow,
   learnEstimate,
   measureRow,
   rebuildSizeTable,
@@ -17,7 +18,7 @@ import {
   sizeBefore,
   sizeKnown,
 } from "../src/virtualizer-table.ts"
-import type { SizeTable, SizeTableOptions } from "../src/virtualizer-table.ts"
+import type { IndexRange, SizeTable, SizeTableOptions } from "../src/virtualizer-table.ts"
 
 /** Numbers from 0 to 1, the same ones in every run. */
 function random(seed: number): () => number {
@@ -314,4 +315,37 @@ test("the shift of a change of the data is what came or went ahead of the anchor
   // Other data, and no anchor.
   expect(shift("abcd", "wxyz", "c")).toBe(0)
   expect(shift("abcd", "xabcd", "-")).toBe(0)
+})
+
+test("fillWindow goes on with rows like the measured ones beside them", () => {
+  let table = createSizeTable({ count: 1000, estimatedSize: 100 })
+  // Four rows of 20 px where the estimate had 400.
+  for (let i = 500; i < 504; i++) measureRow(table, i, 20)
+  let had = { start: 500, end: 504 }
+  let from = 50_000
+  let grow = (needs: IndexRange, to = from + 400) => fillWindow(table, 0, had, needs, from, to)
+  // 320 px left: 4 rows by the estimate, 16 by their neighbours.
+  expect(grow({ start: 500, end: 508 })).toEqual({ start: 500, end: 520 })
+  // At both ends, and within the list.
+  expect(fillWindow(table, 0, had, { start: 498, end: 505 }, 49_800, 50_100)).toEqual({
+    start: 490,
+    end: 505,
+  })
+  expect(grow({ start: 500, end: 508 }, 1e6)).toEqual({ start: 500, end: 1000 })
+  // Never fewer than the estimate says.
+  for (let i = 500; i < 504; i++) measureRow(table, i, 300)
+  expect(fillWindow(table, 0, had, { start: 500, end: 508 }, from, from + 1500)).toEqual({
+    start: 500,
+    end: 508,
+  })
+  // A row whose size is known needs no guess, and other rows are no neighbours.
+  for (let i = 500; i < 504; i++) measureRow(table, i, 20)
+  measureRow(table, 504, 90)
+  expect(grow({ start: 500, end: 507 })).toEqual({ start: 500, end: 507 })
+  expect(grow({ start: 504, end: 507 })).toEqual({ start: 504, end: 507 })
+  // Rows that measured nothing: one for each pixel.
+  for (let i = 500; i < 504; i++) measureRow(table, i, 0)
+  let flat = createSizeTable({ count: 1000, estimatedSize: 100 })
+  for (let i = 500; i < 504; i++) measureRow(flat, i, 0)
+  expect(fillWindow(flat, 0, had, { start: 500, end: 508 }, from, from + 400).end).toBe(904)
 })

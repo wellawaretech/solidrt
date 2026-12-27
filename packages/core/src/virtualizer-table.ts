@@ -318,6 +318,36 @@ export function rowWindow(
   return { visible, mounted }
 }
 
+/**
+ * The rows to go on with when those of `had` were measured and leave a part of
+ * `from` to `to` open that `needs` fills by the estimate. Rows are like their
+ * neighbours (the short ones of a section, the tall ones of the next), so an
+ * open end takes as many as rows of the mean of `had` fill it with. Never
+ * fewer than `needs`, and none for rows whose size is known.
+ */
+export function fillWindow(
+  table: SizeTable,
+  lead: number,
+  had: IndexRange,
+  needs: IndexRange,
+  from: number,
+  to: number,
+): IndexRange {
+  let { count, source } = table
+  if (needs.start >= had.end || needs.end <= had.start) return needs
+  let first = lead + sizeBefore(table, had.start)
+  let last = lead + sizeBefore(table, had.end)
+  let mean = Math.max(MIN_ESTIMATE, (last - first) / (had.end - had.start))
+  let { start, end } = needs
+  if (start < had.start && source[had.start - 1] === SHARED) {
+    start = Math.min(start, Math.max(0, had.start - Math.ceil((first - from) / mean)))
+  }
+  if (end > had.end && source[had.end] === SHARED) {
+    end = Math.max(end, Math.min(count, had.end + Math.ceil((to - last) / mean)))
+  }
+  return { start, end }
+}
+
 /** A mounted row as the anchor rule sees it: `seen` once a frame has painted it. */
 export type AnchorRow = { index: number; seen: boolean }
 

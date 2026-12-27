@@ -8,6 +8,7 @@ export { TextInput, type TextInputProps, type TextInputType } from "./text-input
 export { RichTextEditor, type RichTextEditorProps } from "./rich-text-editor"
 export { createDocumentBuffer, plainDocument, ATOM, type Document, type DocumentRun, type DocumentBuffer, type DocumentBufferOptions, type Attributes, type AttributePatch } from "./rich-text-document"
 export { ScrollView, type ScrollViewProps } from "./scroll-view"
+export { VirtualList, type VirtualListProps } from "./virtual-list"
 export { Dismissible, type DismissibleProps, type DismissDirection } from "./dismissible"
 export { Carousel, type CarouselProps } from "./carousel"
 export { Pressable, type PressableProps, type PressState } from "./pressable"

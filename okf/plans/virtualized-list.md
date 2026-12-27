@@ -430,10 +430,10 @@ No GPU work: no new pass, target or shader, so no entry of
 | Case | Handling |
 |---|---|
 | Sharing `ScrollView`'s gestures | `VirtualList` renders a `<ScrollView>` and passes the rows as its children. It needs `scrollRef` (there), `onScroll` (new) and `Scroll.viewportSize()` (new). No code of `ScrollView` is copied or moved. |
-| Layout of the rows | In flow: each row is in a wrapper `<view>` with `onResize` (as `FlatList`'s cell). The space of rows not mounted is a spacer before the first and after the last mounted row, and the wrapper's leading margin between two runs. Flow layout never overlaps rows. |
+| Layout of the rows | In flow: each row is in a wrapper `<view>` with `onResize` (as `FlatList`'s cell). The space of rows not mounted is the leading margin of the next mounted row's wrapper, and a spacer after the last mounted row. Flow layout never overlaps rows. |
 | Row identity, an insert above | The rows are one keyed `<For>` over `rows()`. With the default (identity) or a key function, a row keeps its nodes and state, its size stays with its key, and the anchor rule shifts the offset by the size of what came in before the anchor. With `keyed={false}` a row belongs to its index, as in `<For>`, and nothing shifts. |
 | Focus | `pinned` is the row that holds `focusedNode()`. It and its two neighbours stay mounted, so `createFocusNav` finds the next row from a focused row that scrolled away, and Tab reaches it. Overscan mounts the row past the viewport edge, `revealInScrollViews` scrolls, the window follows. `focus-nav.ts` needs no change. A `TextInput` in a row keeps its text while it is scrolled away. |
-| Data shrinks | The table is rebuilt by key. The anchor rule shifts for what left before the anchor. `createScroll` clamps the offset to the new range with the viewport's motion, as today. |
+| Data shrinks | The table is rebuilt by key. The anchor rule shifts for what left before the anchor. `createScroll` clamps the offset to the new range with the viewport's motion, as today. When no row in view is left and the list ends before their place, the list is at its end in the same frame. |
 | Data replaced | No key survives, so nothing shifts; the offset stays, clamped. An app that wants the top calls `scrollTo({ y: 0 })`. |
 | Empty list | `fallback` shows in the content, as `<For>`. No rows, size 0. |
 | Width change | Every mounted row reports its new size in the round; one shift keeps the anchor. Unmounted rows keep the old size as estimate. |
@@ -951,6 +951,67 @@ After the review of stage A.
   is. Evidence: an offset of NaN was reported four times in every frame, and
   the app never came to rest. Rejected: taking it as 0, which hides the
   mistake.
+
+After B2.
+
+- **The header moves the rows only while it is in view.** A change of the
+  leading extent shifts the offset when the painted offset is at or past the
+  end of the header. A header in view that grows pushes the rows down, as
+  layout does. Rejected: always shifting, which scrolls a header that the user
+  looks at away.
+- **For an anchor that is gone, what follows takes its place.** The rows
+  ahead of it count for the shift, so the next row that is left starts where
+  the anchor did. Rejected: no shift, which moves every row in view by what
+  left above.
+- **Two rows with one key are told apart by their order.** The second one that
+  is mounted goes by a key object of its own while it is mounted, in
+  `VirtualRow.key` and in `resized`. Rejected: throwing, which `<For>` does not
+  do either; one record for both, which gives each the size of the other.
+- **The estimate is learned once in a frame, from the first rows that it
+  measures.** A new estimate moves every row, and a far target with them.
+  Evidence: a jump to row 9,000 stopped at the bound, because each batch moved
+  the target by the change of the mean times 9,000.
+- **After a batch the window grows by rows like the ones just measured**, not
+  by the mean of the list (`fillWindow`), and only when less than half of the
+  overscan is left; after a second batch only when the viewport is open. The
+  next frame mounts the rest. Evidence: 200 jumps in a list with sections of
+  20 px and 200 px rows. With the mean 9 frames had a blank band (up to 98 px)
+  and 55 stopped at the bound; now none, and none in 18,000 frames of random
+  inserts, removals, resizes and jumps with rows of 20 to 110 px but two that
+  reached the bound with a full picture.
+- **An instant scroll mounts its rows ahead of the first layout.** With
+  `behavior()` "instant" the offset is the one that this frame paints, so the
+  window follows it at once and not from `onScroll`, a round later. Every other
+  motion has one path, the painted offset.
+- **An instant scroll that ends at the end of the content stays at the end**
+  until the rows there have their sizes, as `scrollToIndex` keeps its row.
+  Evidence: `scrollTo({ y: Infinity })` came to rest up to 100 px short of the
+  end. A fling and a wheel are as decided above.
+- **A target in its place moves by a shift, not by a scroll.** `scrollTo` is
+  held to the range of the last layout, which does not have the spacers of the
+  sizes just taken; a shift is not. Rejected: a scroll in each round, which
+  took two more rounds near the end.
+- **A spring settles far from zero** (alloy, a commit of its own). It kept its
+  position as a 32-bit value. Past 16,384 px the steps of such a value are
+  wider than the settle threshold, and the last step to the destination rounded
+  away in every frame: a plain `ScrollView` demanded frames forever at rest. It
+  now keeps the distance that is left. Rejected: a wider threshold by the size
+  of the value, because a slow spring at a high refresh rate loses more than
+  one step.
+- **What the row function throws reaches the `Errored` boundary**, as in
+  `<For>`: the row's content is made before its wrapper. Inside the wrapper the
+  renderer contains the error in that element.
+- **A row that scrolls away plays its `exit` out of flow, at its place in the
+  content.** It shows only when the user scrolls back to it within the exit.
+  A row that was never on the screen has none. An enter animation plays when
+  the row mounts, in the overscan. Nothing is built for either.
+- **No row reports a size twice with a rounding difference in one frame.**
+  Checked with text at fractional widths, with a child sized from its row's
+  `onResize`, and with 300 multiline fields that wrap: 22,000 reports, none.
+  Nothing changed in the observer.
+- **A 2d or 3d node that is mounted behind the start pass is in that frame**,
+  its exit included: the draw runs the pass again. Two tests in `packages/2d`
+  hold it; they fail on a client without that second pass.
 
 ## Related
 
