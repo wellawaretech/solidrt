@@ -35,6 +35,7 @@ import { Surface } from "./surface"
 import { theme } from "./theme"
 import { policy } from "./policy"
 import { space } from "./spacing"
+import { PLAIN_RUN } from "./typography"
 
 // Caret thickness. Shared so the drawn caret and the scroll offset's reserved
 // edge column cannot drift apart.
@@ -511,7 +512,8 @@ export function EditorField(props: EditorFieldProps) {
       fontFamily: layoutFont().fontFamily ?? theme.text.fontFamily,
       fontSize: fontSize(),
       lineHeight: lineHeight(),
-      fontStyle: layoutFont().fontStyle,
+      ...PLAIN_RUN,
+      fontStyle: layoutFont().fontStyle ?? PLAIN_RUN.fontStyle,
       fontWeight: layoutFont().fontWeight ?? theme.text.body.weight,
     }),
     { equals: sameFont },

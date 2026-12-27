@@ -1112,13 +1112,6 @@ Shaped, not started.
   "Back to a list screen remounts it, so its scroll offset and focused row are
   lost; each stack entry should own a keyed store that lives while the entry
   is on the stack, with ScrollView opting in and focus restored on pop."
-- **[Nothing can set a default text style for a subtree](backlog/scoped-text-defaults.md)** [2026-07-26]
-  Every <text> carries its own props because the rendertree is flat
-  per-element writes with no cascade, so a raw <text> comes out unstyled;
-  planned as an additive core <TextDefaults> provider (a Solid context,
-  lexical scope) whose values the renderer writes as ordinary per-element
-  props on each <text>/<d-text> that does not set them itself, with no
-  rendertree change.
 - **[Secure storage for small secrets](backlog/secure-storage.md)** [2026-12-27]
   An app that stays signed in can keep its token only in a file (flux:fs with
   private true at best), because nothing reaches the platform's secret store;
@@ -3583,6 +3576,14 @@ Finished, kept for the reasoning.
 - **[Extend Scene/SpriteLayer fill mode with a resolution multiplier and output support](done/scene-fill-extensions.md)** [2026-10-13]
   Two additive follow-ups to fill-by-default - a dpr/resolution prop for
   supersampling on top of fill, and fill composed with a custom output leaf.
+- **[Nothing can set a default text style for a subtree](done/scoped-text-defaults.md)** [2026-12-23]
+  Every <text> carried its own props because the rendertree is flat
+  per-element writes with no cascade, so a raw <text> came out unstyled; core
+  now has an additive withTextDefaults function (a Solid context, lexical
+  scope; <TextDefaults> in components is the tag over it) whose values the
+  renderer writes as ordinary per-element props on each <text>/<d-text> that
+  does not set them itself, with no rendertree change. The components Window
+  provides the theme's body style, and Text takes the provider's color.
 - **[A scrolled column of rich text misses presents on the SM-T500](done/scroll-content-gpu-cost.md)** [2026-12-23]
   Done 2026-12-23 - the misses came from the stats bookkeeping walking the
   whole mounted tree on every rebuilt frame (2 ms of UI thread at 2800 nodes),

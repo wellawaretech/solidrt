@@ -3,13 +3,16 @@ import type { MeasureTextOptions } from "@solidrt/core"
 import { theme, type TextVariant } from "./theme"
 import { policy } from "./policy"
 
-// Resolved font props for a type-scale role, with the text policies applied:
-// spread onto a <text> or d-text. fontSize carries policy.textScale
-// (lineHeight is relative to the size, so it scales implicitly). Reactive
-// when called inside a tracked scope, like any theme/policy read. The weight
-// is the role's own: the text engine blends coverage with DirectWrite's
-// recipe, so light-on-dark text needs no compensation at any display scale.
-export function typeStyle(variant: TextVariant) {
+// The run keys the theme's type scale does not set, at the engine's own
+// defaults. The text of a component names them, so an enclosing
+// <TextDefaults> does not restyle it: the theme styles a component, and only
+// Text takes the color of the defaults. An editable field measures its text
+// with the same values it draws with.
+export const PLAIN_RUN = { fontStyle: "normal", fontStretch: 100, letterSpacing: 0 } as const
+
+// The font props of a type-scale role alone, which the Window sets as the
+// text defaults of its content.
+export function roleStyle(variant: TextVariant) {
   let role = theme.text[variant]
   return {
     fontFamily: theme.text.fontFamily,
@@ -17,6 +20,18 @@ export function typeStyle(variant: TextVariant) {
     lineHeight: role.lineHeight,
     fontWeight: role.weight,
   }
+}
+
+// Resolved font props for a type-scale role, with the text policies applied:
+// spread onto a <text> or d-text. fontSize carries policy.textScale
+// (lineHeight is relative to the size, so it scales implicitly). It is the
+// full run style, PLAIN_RUN included, so an enclosing <TextDefaults> changes
+// none of it. Reactive when called inside a tracked scope, like any
+// theme/policy read. The weight is the role's own: the text engine blends
+// coverage with DirectWrite's recipe, so light-on-dark text needs no
+// compensation at any display scale.
+export function typeStyle(variant: TextVariant) {
+  return { ...roleStyle(variant), ...PLAIN_RUN }
 }
 
 // Every role of the type scale, plus the mono family at body size for code

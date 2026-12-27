@@ -1285,7 +1285,9 @@ export type TextOverflow = "clip" | "ellipsis" | (string & {})
 /**
  * Per-run text style: the paragraph default on <text>, an override on <span>.
  * The cascade is intra-paragraph only: a span inherits from its enclosing
- * span, then from the <text>; nothing inherits across the tree.
+ * span, then from the <text>. Across the tree, `withTextDefaults` is the
+ * one default: it writes its values on each <text> and <d-text> built in it
+ * that does not set them itself.
  */
 export interface TextRunProps {
   fontFamily?: FontFamily
@@ -1416,6 +1418,29 @@ export interface TextProps extends InputProps, TextRunProps {
    */
   balanceMaxLines?: number | null
 }
+
+/**
+ * The text properties `withTextDefaults` sets for its subtree: the
+ * run props minus the decoration, plus the paint color (a gradient too).
+ * Paragraph props (`textAlign`, `maxLines`, `textOverflow`, wrap) and the
+ * decoration stay per element.
+ */
+export type TextDefaultKey =
+  | "color"
+  | "fontFamily"
+  | "fontSize"
+  | "fontWeight"
+  | "fontStyle"
+  | "fontStretch"
+  | "letterSpacing"
+  | "lineHeight"
+
+/**
+ * The defaults `withTextDefaults` takes. Per key: a value sets the default for
+ * the subtree, `undefined` takes the enclosing call's, and `null` clears it,
+ * so that subtree draws the engine default for that key.
+ */
+export type TextDefaultsOptions = { [K in TextDefaultKey]?: TextProps[K] | null }
 
 /**
  * Texture alpha is premultiplied, so additive blend modes need no manual

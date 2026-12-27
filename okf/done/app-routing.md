@@ -308,7 +308,7 @@ the engine's exec drain before module evaluation, SDL's drop event as the
 URL delivery path, the per-row `STRICT_READ_UNTRACKED` pattern, and the
 list-detail answer over a layout route. Two bugs met on the way predate
 routing and are filed on their own:
-[segmented-control-strict-read](../backlog/segmented-control-strict-read.md)
+[segmented-control-strict-read](../done/segmented-control-strict-read.md)
 and
 [player-headless-render-exits](../backlog/player-headless-render-exits.md).
 

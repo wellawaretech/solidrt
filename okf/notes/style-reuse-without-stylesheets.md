@@ -25,8 +25,14 @@ read subscribes one native property - and the repaint-boundary model stop
 holding. That rules out most of what "stylesheets" implies, and is why the
 question deserves a considered answer rather than a port of CSS.
 
-Two things genuinely missing, both scoped by that constraint:
-[scoped-text-defaults](../backlog/scoped-text-defaults.md) and
+A default text style for a subtree is `withTextDefaults` from @solidrt/core,
+and `<TextDefaults>` over it in @solidrt/components
+([scoped-text-defaults](../done/scoped-text-defaults.md)): the inheritance
+resolves in JS at the renderer, and each `<text>` under the provider gets
+the values as its own per-element property writes, so it stays inside that
+constraint. The components `Window` provides the theme's body style.
+
+One thing genuinely missing, scoped by the same constraint:
 [state-variant-selection](../backlog/state-variant-selection.md).
 
 Extracted 2026-08-13 from a deferred item that mixed this answer with the two

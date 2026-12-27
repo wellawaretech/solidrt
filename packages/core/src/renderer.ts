@@ -8,6 +8,9 @@ import * as tree from "flux:rendertree"
 import { registerStat } from "sol:dev"
 import { attachWindow, setWindowRoot } from "./window"
 import { setEventHandler, setFocusable, setTextInputHints, cleanupNode, focusCandidates, focusedNode, setFocus } from "./core"
+import { TEXT_DEFAULT_KEYS, isTextDefaultKey, textDefaultsScope } from "./text-defaults"
+import type { NodeDefaults } from "./text-defaults"
+import type { TextDefaultKey } from "./types"
 
 export { getEventHandler } from "./core"
 
@@ -27,6 +30,9 @@ interface ProxyNode {
   // True while the reactive owner that created the node lives. A held node
   // is never freed by the sweep; its owner's cleanup releases it.
   held: boolean
+  // A <text>/<d-text> built in a withTextDefaults: its scope, and
+  // the default keys the element sets itself (text-defaults.ts).
+  defaults?: NodeDefaults
 }
 
 // ------ Node lifetime --------
@@ -204,6 +210,7 @@ function destroyNode(node: ProxyNode): void {
     if (n.id === focused) setFocus(null)
     nodes.delete(n.id)
     cleanupNode(n.id)
+    n.defaults?.scope.nodes.delete(n)
   }
 }
 
@@ -348,6 +355,7 @@ const ROUTE_TREE = 0
 const ROUTE_EVENT = 1
 const ROUTE_FOCUSABLE = 2
 const ROUTE_HINTS = 3
+const ROUTE_TEXT_DEFAULT = 4
 let propRoutes = new Map<string, number>()
 
 function routeFor(name: string): number {
@@ -359,7 +367,9 @@ function routeFor(name: string): number {
         ? ROUTE_FOCUSABLE
         : name === "textInputHints"
           ? ROUTE_HINTS
-          : ROUTE_TREE
+          : isTextDefaultKey(name)
+            ? ROUTE_TEXT_DEFAULT
+            : ROUTE_TREE
     propRoutes.set(name, route)
   }
   return route
@@ -385,6 +395,23 @@ function applyProp<T>(node: ProxyNode, name: string, value: T): void {
     case ROUTE_HINTS:
       setTextInputHints(node.id, value as any)
       return
+    case ROUTE_TEXT_DEFAULT: {
+      // On a node under a text defaults provider: a non-null value is the
+      // element's own and the provider skips the key; null or undefined
+      // hands the key back to the value the node's other defaults were
+      // written from, which the provider's effect brings up to date.
+      // Elsewhere (a <span>, a text outside any provider) a plain write.
+      let defaults = node.defaults
+      if (defaults === undefined) break
+      if (value != null) {
+        defaults.explicit.add(name)
+        break
+      }
+      defaults.explicit.delete(name)
+      let fallback = defaults.written[name as TextDefaultKey]
+      setTreeProperty(node, name, fallback === undefined ? value : fallback)
+      return
+    }
   }
 
   setTreeProperty(node, name, value)
@@ -399,6 +426,17 @@ let renderer = createRenderer<ProxyNode>({
     if (elementType === "window") tree.createRoot(proxy.id)
     else tree.createNode(proxy.id, elementType)
 
+    // A <text>/<d-text> built in a withTextDefaults joins its scope
+    // before the static props apply, so a static key counts as the
+    // element's own. The values are read untracked: a <Show>/<For> callback
+    // building the text must not subscribe to them and rebuild on a change
+    // (the provider's effect writes a change).
+    let scope = elementType === "text" || elementType === "d-text" ? textDefaultsScope() : null
+    if (scope !== null) {
+      proxy.defaults = { scope, explicit: new Set(), written: untrack(scope.values) }
+      scope.nodes.add(proxy)
+    }
+
     // The universal JSX template hands static props here as an object. The
     // compiler routes children/ref expressions through their own hooks, so
     // those names only appear here in degenerate literal forms (children="hi",
@@ -407,6 +445,16 @@ let renderer = createRenderer<ProxyNode>({
     if (props) {
       for (let name in props) {
         applyProp(proxy, name, props[name])
+      }
+    }
+
+    // The defaults of the keys no static prop named (a static key wrote its
+    // value, or its default, above).
+    if (proxy.defaults !== undefined) {
+      let values = proxy.defaults.written
+      for (let key of TEXT_DEFAULT_KEYS) {
+        let value = values[key]
+        if (value !== undefined && !(props && key in props)) setTreeProperty(proxy, key, value)
       }
     }
 

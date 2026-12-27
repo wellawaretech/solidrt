@@ -1,6 +1,7 @@
 export { Window, type WindowProps } from "./window"
 export { View, type ViewProps } from "./view"
 export { Text, type TextProps, type TextColor } from "./text"
+export { TextDefaults, type TextDefaultsProps } from "./text-defaults"
 export { Image, type ImageProps } from "./image"
 export { SafeArea } from "./safe-area"
 export { TextInput, type TextInputProps, type TextInputType } from "./text-input"

@@ -1,9 +1,9 @@
-import { createEffect, displayScale, warmText } from "@solidrt/core"
+import { createEffect, displayScale, warmText, withTextDefaults } from "@solidrt/core"
 import type { InputProps, LayoutProps, WindowShaderProps } from "@solidrt/core"
 import type { StyleProps } from "./types"
 import { colorFade } from "./motion"
 import { theme } from "./theme"
-import { typeScaleStyles } from "./typography"
+import { roleStyle, typeScaleStyles } from "./typography"
 
 export interface WindowProps extends InputProps {
   children?: any
@@ -34,7 +34,12 @@ function themeFinish(): WindowShaderProps | null {
 
 // A window is the root surface: it can't be transformed or bordered, so only
 // the paint-only backgroundColor from style applies here. Its finish is the
-// theme's, or the app's own (`shader`).
+// theme's, or the app's own (`shader`). Its content sits under the theme's
+// text defaults (the body role in the text color), so a raw <text> in it
+// matches a Text; a <TextDefaults> inside overrides them per key, and `null`
+// clears a key back to the engine default. The defaults stand around the
+// window element, so the children stay child expressions of the window, which
+// contains an error one of them throws.
 export function Window(props: WindowProps) {
   // The theme's type scale warmed ahead of the first screen, and again
   // when the theme or the text policy changes it (a warmed style costs
@@ -43,30 +48,33 @@ export function Window(props: WindowProps) {
     () => typeScaleStyles(),
     styles => warmText(styles),
   )
-  return (
-    <window
-      {...props.layout}
-      title={props.title}
-      fullscreen={props.fullscreen}
-      shader={props.shader === undefined ? themeFinish() : props.shader}
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
-      onPointerDown={props.onPointerDown}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerMove={props.onPointerMove}
-      onWheel={props.onWheel}
-      onFocus={props.onFocus}
-      onBlur={props.onBlur}
-      onKeyDown={props.onKeyDown}
-      onKeyUp={props.onKeyUp}
-      onTextInput={props.onTextInput}
-      pointerEvents={props.pointerEvents}
-    >
-      {props.style?.backgroundColor != null ? (
-        <d-rect transition={colorFade()} color={props.style.backgroundColor} />
-      ) : null}
-      {props.children}
-    </window>
+  return withTextDefaults(
+    () => ({ ...roleStyle("body"), color: theme.color.text }),
+    () => (
+      <window
+        {...props.layout}
+        title={props.title}
+        fullscreen={props.fullscreen}
+        shader={props.shader === undefined ? themeFinish() : props.shader}
+        onPointerEnter={props.onPointerEnter}
+        onPointerLeave={props.onPointerLeave}
+        onPointerDown={props.onPointerDown}
+        onPointerUp={props.onPointerUp}
+        onPointerCancel={props.onPointerCancel}
+        onPointerMove={props.onPointerMove}
+        onWheel={props.onWheel}
+        onFocus={props.onFocus}
+        onBlur={props.onBlur}
+        onKeyDown={props.onKeyDown}
+        onKeyUp={props.onKeyUp}
+        onTextInput={props.onTextInput}
+        pointerEvents={props.pointerEvents}
+      >
+        {props.style?.backgroundColor != null ? (
+          <d-rect transition={colorFade()} color={props.style.backgroundColor} />
+        ) : null}
+        {props.children}
+      </window>
+    ),
   )
 }

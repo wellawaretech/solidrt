@@ -271,7 +271,7 @@ bench: `alloy/examples/text_layout_bench.rs`.
   (done through this item).
 - [text-layout-primitives](text-layout-primitives.md): the blocks this
   engine exposes to apps (`prepareText`, `layoutNextLine`).
-- [scoped-text-defaults](../backlog/scoped-text-defaults.md),
+- [scoped-text-defaults](../done/scoped-text-defaults.md),
   [dpi-aware-default-font-weight](../backlog/dpi-aware-default-font-weight.md):
   the default paragraph style is the base every run's style key layers on.
 - [app-wide-zoom](../backlog/app-wide-zoom.md): cheap re-layout at scale.

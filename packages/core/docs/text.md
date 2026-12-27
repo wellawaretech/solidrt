@@ -89,8 +89,8 @@ The two forms also take these props:
   for example `color`.
 
 A `<text>` does not get a style from the elements around it. There is no font
-size that comes from a parent `<view>`. Make a component for each text style of
-your app.
+size that comes from a parent `<view>`. To set a style for all texts in a part
+of the app, use [`withTextDefaults`](#text-defaults).
 
 ## `<span>`
 
@@ -124,6 +124,59 @@ gets the events of its own words. Thus, a link in a text is a `<span>`:
 ```
 
 ![A sentence with an underlined link](/images/core/span@2x.png)
+
+## Text defaults
+
+`withTextDefaults(defaults, build)` sets a style for each `<text>` and
+`<d-text>` that `build` makes. It returns the result of `build`:
+
+```tsx
+import { withTextDefaults } from "@solidrt/core"
+
+let panel = withTextDefaults(
+  () => ({ color: "#e5e7eb", fontFamily: "serif", fontSize: 16 }),
+  () => (
+    <view>
+      <text>Uses the three defaults.</text>
+      <text color="#facc15">Uses its own color.</text>
+    </view>
+  ),
+)
+```
+
+`defaults` is a function. When a signal in it changes, the texts change. `build`
+runs one time. Put content that changes in the JSX that `build` returns.
+
+The components extension has this function as an element, `<TextDefaults>`. Refer
+to [TextDefaults](/extensions/components/text-defaults/).
+
+{{ decl packages/core/src/text-defaults.ts withTextDefaults }}
+
+{{ decl packages/core/src/types.d.ts TextDefaultKey }}
+
+{{ decl packages/core/src/types.d.ts TextDefaultsOptions }}
+
+| Value of a key | Result |
+| --- | --- |
+| a value | The default for the texts in `build`. |
+| `undefined` | The value of the `withTextDefaults` around this one. |
+| `null` | No default. The texts use the default of the runtime. |
+
+A prop that a text sets itself has priority. If you set that prop to `null` or
+`undefined`, the text uses the default again. A `<span>` gets its style from its
+`<text>`.
+
+The runtime writes a default to each text as a usual prop. Thus, a change of a
+default animates with the `transition` of the text.
+
+The place where you write a text sets its defaults, not the place where it is
+mounted. Thus, a text in a portal keeps the defaults of the component that
+contains it.
+
+`textDefaults()` returns the defaults at the place of the call, as a
+`TextDefaultValues`. `TEXT_DEFAULT_KEYS` is the list of the keys. `measureText`,
+`prepareText` and `warmText` do not use the defaults. To measure with them, put
+`...textDefaults()` in the options.
 
 ## Outline and blend mode
 
