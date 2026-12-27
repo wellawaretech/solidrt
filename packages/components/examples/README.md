@@ -10,6 +10,12 @@ one thing - copy one and adapt it. For core primitives see
 - `theme-toggle.tsx` - a `Switch` flipping `setTheme` between `darkTheme` and
   `lightTheme`; every component recolors reactively, no remount.
 
+## Lists
+- `virtual-list.tsx` - 10,000 messages of unknown heights in a `VirtualList`,
+  with only the rows near the viewport mounted. A tour glides, jumps to a row
+  far away and inserts messages ahead of the ones on the screen; a header
+  shows `visible()` and `mounted()`.
+
 ## Data
 - `query-list.tsx` - an editable list over a reactive `createQuery`: one
   uncontrolled `TextInput` per row, keyed by the primary key, so the editors

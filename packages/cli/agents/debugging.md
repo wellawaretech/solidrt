@@ -982,9 +982,13 @@ The loop is the same as over MCP: `/reload`, then `/logs?since=`, then
   again from the paragraph it starts in. Paint is viewport-culled:
   under an `overflow="hidden"` scroller only the subtrees that can reach the
   visible box are painted, so paintMs tracks what is on screen, not what is
-  mounted (nodesPainted in get_stats shows the count). Very long lists still
-  pay for the initial mount and for memory, so windowing stays sensible at
-  the thousands-of-rows scale.
+  mounted (nodesPainted in get_stats shows the count). Every row
+  of a `<For>` still pays for its mount and its memory (a thousand small
+  rows take 2.3 s to mount on a mid-range 2020 tablet), so a list from
+  about a hundred rows on is a `VirtualList` (@solidrt/components). In the
+  tree such a list has only the rows near its viewport: a row that a query
+  does not find may be one that is not mounted, so scroll to it first
+  (`scrollToIndex` from a debug command, or a wheel event).
 - Remote images: createImage (and Image) dedupes repeated URLs, caches the
   bytes on disk, and the runtime rate-limits concurrent asset fetches per
   host - do not build your own promise cache around it. Images are fetched

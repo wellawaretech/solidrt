@@ -929,6 +929,21 @@ moves core's peerDependencies and the scaffold's pins
   floats, as the runtime holds them: compare with a tolerance, or against
   `range()`, not against a number you computed.
 
+- A list of hundreds of rows or more mounts only the rows near its viewport:
+  `<VirtualList>` in @solidrt/components, or `createVirtualizer(scroll,
+  options)` here under a scroller of your own. `options` has `count` and
+  `key` (the data), `size` (known sizes) or `estimatedSize`, `overscan`,
+  `pinned` (a row that stays mounted), `leading` and `trailing` (a header
+  and a footer) and `initialState`. The skin has three duties: render
+  `rows()` in order in a `<For>` keyed by `row.key`, each with its `gap` as
+  the margin ahead of it, and a spacer of `tail()` behind them; pass the
+  viewport's `onScroll` to `scrolled`; pass each row's `onResize` to
+  `resized(row.key, size)`. The rows on the screen then stay in place when
+  one ahead of them is measured, resized, inserted or removed.
+  `scrollToIndex(index, { align, behavior })` reaches a row that is not
+  mounted; `visible()` and `mounted()` are reactive ranges with an exclusive
+  `end`. src/virtualizer.ts documents each member.
+
 - Device/GPU access via subpath imports: @solidrt/core/camera, /microphone,
   /audio, /video, /gpu. Image flow: `decodeImage(bytes)` ->
   `createTexture(data,w,h)` -> `<texture src={id} />`. Sampling (`filter`,

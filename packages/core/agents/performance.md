@@ -317,6 +317,20 @@ Rules, in order of leverage:
    the same container costs a layout-cache lookup on every change, so keep
    such a container to hundreds of blocks.
 
+11. A long list costs its mount, not its scroll. Paint visits only what the
+   viewport shows, but every row of a `<For>` is built once: small rows of two
+   texts took 0.28 s for 100, 2.3 s for 1,000 on a mid-range 2020 tablet,
+   and 7 s and 1.1 GB for 10,000 on a desktop. From about a hundred rows on
+   mount only the rows near the viewport: `VirtualList` in
+   @solidrt/components, or `createVirtualizer` in core under a skin of your
+   own. Its cost per frame is that of the rows that come into the window,
+   so keep the row itself light: a template string (`` {`Row ${n}`} ``) is
+   one text node where `Row {n}` is more, and what a row can leave to a
+   later moment (an image decode) should not run at its mount. A constant
+   `estimatedSize` far from the real sizes costs more layout rounds and can
+   leave a blank band in the frame of a jump; the default, the mean of the
+   measured rows, does not.
+
 ## Isolates: heavy work off the JS thread
 
 A long synchronous computation (a big parse, a simulation step, a blocking

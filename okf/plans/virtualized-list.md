@@ -551,8 +551,9 @@ focus; a `TextInput` keeps its text and focus when scrolled away.
   sentence on windowing.
 - `okf/design/frame-timing.md`: the rounds in the frame's order.
 - `packages/components/examples/virtual-list.tsx`: 10,000 rows of mixed
-  heights; it scrolls on its own (a fling, a jump to an index, an insert
-  above) and shows `mounted()` and `visible()`.
+  heights; it scrolls on its own (a glide over some screens, a jump to an
+  index, an insert above; a touch ends the tour) and shows `mounted()` and
+  `visible()`.
 
 ## Measurements
 
@@ -1012,6 +1013,14 @@ After B2.
 - **A 2d or 3d node that is mounted behind the start pass is in that frame**,
   its exit included: the draw runs the pass again. Two tests in `packages/2d`
   hold it; they fail on a client without that second pass.
+- **The pin is found from the row wrappers.** The list keeps the node of each
+  mounted wrapper with its key, and walks up from `focusedNode()` to the first
+  one it knows. A list in a row of a list pins its own row and the outer one.
+  Rejected: a `tracked` focus state per row, which is a computation for each
+  row on every change of the focus.
+- **The example glides where the plan had a fling.** Only a finger flings; an
+  app has no call for it, and a synthetic gesture does not belong in an
+  example. The flings are in the tests.
 
 ## Related
 

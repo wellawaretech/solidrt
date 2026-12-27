@@ -46,7 +46,7 @@ There are two layers:
 | `<TextInput>` | `<TextInput>` | `onTextInput` |
 | `<Modal>` | `<Modal>` | |
 | `SafeAreaView` | `<SafeArea>` | `safeArea()` |
-| `<FlatList>` | `<For>` in a `<ScrollView>`, not virtualized | |
+| `<FlatList>` | `<VirtualList>` | `createVirtualizer` |
 
 The layout is flexbox, and `flexDirection` is `column` by default, as in
 React Native. SolidRT also has a subset of CSS grid.
@@ -122,7 +122,9 @@ with your own key. `sol pack` does not make an App Bundle yet. See
 - No over-the-air updates, as with `expo-updates`. A new version is a new
   APK.
 - No publication to Google Play yet. See [Workflow](#workflow).
-- No virtualized list, as with `FlatList`. `<For>` makes a node for each
-  item.
+- No columns, sticky headers or inverted order in a list. `<VirtualList>` is
+  the `FlatList` of the components extension: it mounts only the rows near the
+  viewport, and it measures them. It has no `getItemLayout`: `itemSize` gives
+  known sizes. It has no `onEndReached`: use `visible()` in an effect.
 - No accessibility support. There are no accessibility props, and screen
   readers cannot read the app.

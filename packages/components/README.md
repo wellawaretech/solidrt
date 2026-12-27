@@ -434,6 +434,8 @@ A `scrollX`/`scrollY` entry in `transition` replaces the default spring: `transi
 
 The offset moves the content by whole device pixels, under the spring and a fling too, as browsers scroll, so text stays crisp while it moves. `pixelSnap={false}` on the `ScrollView` turns the rounding off for the view and its content: the content then moves by fractions of a pixel, and text off the pixel grid is drawn softer (see `pixelSnap` in @solidrt/core).
 
+A `ScrollView` mounts all of its content. For a list of hundreds of rows or more use `VirtualList`: it is a `ScrollView` that mounts only the rows near the viewport.
+
 Long content needs no cache to scroll. Paint and the renderer visit only what the viewport shows, so a mounted list costs per frame what its visible part costs: thirty messages of rich text (2800 nodes: a view per block, spans for the styles) scroll at the display's rate on a mid-range 2020 tablet with nothing but the `ScrollView` around them. What a `repaintBoundary` adds there, measured on that tablet:
 
 - `repaintBoundary` (a recording) on each finished item takes the item's own paint walk out of a scroll frame (the UI thread at 14 percent of a core against 18) and holds no memory beyond its drawing commands. The rate was held without it.
@@ -781,7 +783,7 @@ API: `Card`, `CardProps` - typed and commented in [src/card.tsx](./src/card.tsx)
 
 ### Item
 
-A list row: `startContent` (icon, avatar, checkbox), a `label` with an optional `description` under it, and `endContent` (badge, timestamp, action) pushed to the end. String/number label and description render as themed body and muted body text; anything else as-is. The dense-data workhorse: rows compose with `<For>` inside a plain column view or `ScrollView` - there is no List wrapper, because a column IS the list. Paddings and gaps are density-scaled, so a `<Density>` region compacts rows wholesale.
+A list row: `startContent` (icon, avatar, checkbox), a `label` with an optional `description` under it, and `endContent` (badge, timestamp, action) pushed to the end. String/number label and description render as themed body and muted body text; anything else as-is. The dense-data workhorse: rows compose with `<For>` inside a plain column view or `ScrollView`, because a column IS the list; for hundreds of rows or more use a `VirtualList`, which takes the same row function. Paddings and gaps are density-scaled, so a `<Density>` region compacts rows wholesale.
 
 ```jsx
 import { Item, Badge, Icon } from "@solidrt/components"

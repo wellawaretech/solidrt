@@ -262,3 +262,26 @@ test("a TextInput in a row keeps its text and the focus while it is scrolled awa
   expect(text()).toEqual(["hello there"])
   expect(probe.scroll.offset().y).toBe(0)
 })
+
+test("a focused cell of a list in a row of a list keeps both its cell and its row", async app => {
+  let probe = await mountFocusList(app, item => (
+    <VirtualList each={Array.from({ length: 200 }, (_, i) => i)} horizontal layout={{ height: 60 }}>
+      {(cell: number) => control(`cell ${item}/${cell}`, 60)}
+    </VirtualList>
+  ))
+  await app.key("Tab")
+  await app.settle()
+  let node = focusedNode()
+  expect(focusedName()).toBe("cell 0/0")
+  await app.input([{ type: "wheel", x: 10, y: 10, deltaX: 5000, deltaY: 0 }])
+  await app.settle()
+  await app.input([{ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY: 5000 }])
+  await app.settle()
+  expect(probe.list.visible().start > 50).toBe(true)
+  expect(focusedNode()).toBe(node)
+  expect(app.find({ label: "cell 0/0" }).exists).toBe(true)
+  await app.key("ArrowRight")
+  await app.settle()
+  expect(focusedName()).toBe("cell 0/1")
+  expect(app.find({ label: "cell 0/1" }).visible).not.toBe(false)
+})
