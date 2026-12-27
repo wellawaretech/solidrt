@@ -603,6 +603,61 @@ fn kill_closes_the_channel_and_not_the_session() {
   });
 }
 
+/// The program gets no signal, from `close`, from what the app calls after it
+/// or from its timeout, and nobody waits for its end.
+#[test]
+fn close_leaves_the_program_alone_and_the_session_open() {
+  // Long enough to see that nothing waits for it, and short enough to fail.
+  const WAIT: Duration = Duration::from_secs(5);
+  const TIMEOUT: Duration = Duration::from_millis(300);
+  run(async {
+    let server = password_server();
+    let session = session_killing(&server, WAIT, WAIT).await;
+    let options = CommandOptions { timeout: Some(TIMEOUT), ..Default::default() };
+    let child = spawn_with(&session, "say ready; stubborn; hang", options).await.expect("it runs");
+    let mut stdout = child.stdout();
+    assert_eq!(line(&mut stdout).await, "ready");
+    let write = tokio::spawn(child.write(many(2 * SSH_WINDOW_BYTES as usize)));
+    let started = Instant::now();
+    child.close();
+    child.close();
+    child.kill();
+    child.signal("SIGTERM").expect("a name that SSH has");
+    child.signal("SIGNOPE").expect_err("a name that SSH does not have");
+    assert_eq!(child.status().await, Ok(Exit::default()));
+    assert!(next(&mut stdout).await.is_none(), "the stream ends");
+    assert_eq!(write.await.expect("the task").expect_err("nobody takes it").code, SshErrorCode::Refused);
+    answers(&session).await;
+    assert!(started.elapsed() < WAIT, "the next program waited");
+    tokio::time::sleep(TIMEOUT).await;
+    assert!(server.until(|record| record.closed >= 1).await.signals.is_empty());
+    // One that said how it ended, and goes on.
+    let ended = spawn(&session, "exit 5; hang").await;
+    assert_eq!(ended.status().await, Ok(code(5)));
+    ended.close();
+    assert_eq!(ended.status().await, Ok(code(5)));
+    while session.channels() > 0 {
+      tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(server.record().signals.is_empty());
+  });
+}
+
+#[test]
+fn close_sends_the_signals_before_it() {
+  run(async {
+    let server = password_server();
+    let session = session(&server).await;
+    for round in 1..=RACE_ROUNDS {
+      let child = spawn(&session, "hang").await;
+      child.signal("SIGHUP").expect("a signal");
+      child.close();
+      let signals = server.until(|record| record.closed == round).await.signals;
+      assert_eq!(signals, vec!["SIGHUP"; round]);
+    }
+  });
+}
+
 /// The names that the app sent go first, in their order, and the close comes
 /// last: the record is whole when it does.
 #[test]

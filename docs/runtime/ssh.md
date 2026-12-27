@@ -222,6 +222,67 @@ the code `key`. `keyProblem` of the error tells the reason:
 
 To ask for the passphrase before the login, call `parsePrivateKey` first.
 
+## Install the key of the app
+
+Frequently a user has only a password at first. Then log in with the password
+one time, add the key of the app to the server, and use the key from then on:
+
+```tsx
+import { file } from "flux:fs"
+import { connect, quotePosix, type Auth, type GeneratedKey, type HostKey } from "flux:ssh"
+
+// Runs in the shell of the user on the server.
+const ADD_KEY = `
+  umask 077
+  mkdir -p ~/.ssh && cd ~/.ssh && touch authorized_keys || exit 1
+  if ! grep -qxF "$key" authorized_keys; then
+    if [ -n "$(tail -c 1 authorized_keys)" ]; then echo >> authorized_keys; fi
+    printf '%s\\n' "$key" >> authorized_keys
+  fi`
+
+// `password` is the login that the user types. `ask` shows the fingerprint.
+export async function firstLogin(
+  host: string,
+  username: string,
+  password: Auth[],
+  key: GeneratedKey,
+  ask: (key: HostKey) => Promise<boolean>,
+) {
+  let first = await connect(host, { username, auth: password, hostKey: ask })
+  let added = await first
+    .command(`key=${quotePosix([key.publicKey])}${ADD_KEY}`)
+    .output()
+    .finally(() => first.close())
+  if (!added.success) throw new Error(`The server did not take the key: ${added.stderr}`)
+
+  // The same server, and now with the key.
+  let { type, fingerprint } = first.hostKey
+  let hostKey = { type, fingerprint }
+  let session = await connect(host, { username, auth: { privateKey: key.privateKey }, hostKey })
+  try {
+    await file("server-key.json").write(JSON.stringify(hostKey))
+  } catch (error) {
+    session.close()
+    throw error
+  }
+  return session
+}
+```
+
+The command prevents these errors:
+
+| Error | What prevents it |
+| --- | --- |
+| The last line of `authorized_keys` has no newline. The new key then becomes a part of that line, and the two keys do not work. | `tail` reads the last character. `echo` adds the newline. |
+| Other users can write in `~/.ssh`. The server then ignores the keys. | `umask 077` makes a new folder and a new file private. It does not change a folder that is there. |
+| The key is in the file two times after a second login with the password. | `grep` looks for the line first. |
+
+The second login shows that the key works. Keep the pin and forget the
+password only after it. The command is for a server with a POSIX shell. Some
+devices keep the keys in a different file, for example
+`/etc/dropbear/authorized_keys`. The second login then fails with the code
+`auth`.
+
 ## Run a command
 
 ```tsx
@@ -277,7 +338,7 @@ To set a variable on a server that refuses it, write it in the line:
 | `stdout`, `stderr` | A `ReadableStream` of `Uint8Array`s. |
 | `status()` | A promise of `code`, `signal` and `success` at the end of the program. |
 | `resize(cols, rows)` | Tells the program a new size of its terminal. |
-| `kill(signal?)` | Refer to [Stop a program](#stop-a-program). |
+| `kill(signal?)`, `close()` | Refer to [Stop a program](#stop-a-program). |
 
 ```tsx
 import type { Session } from "flux:ssh"
@@ -350,17 +411,21 @@ program. The program can continue without the app.
 | --- | --- |
 | `child.kill()` | Asks the server to kill the program, and ends the streams and `status()` immediately. The session stays open. |
 | `child.kill("SIGTERM")` | Asks the server to send this signal. The streams stay open until the program ends. |
+| `child.close()` | Sends no signal. Ends the streams and `status()` immediately, and the program gets the end of its `stdin`. The session stays open. Refer to [Let a program clean up](#let-a-program-clean-up). |
 | `timeoutMs` with `spawn()` | Does the same as `kill()` when the program ran for this time. |
 | `timeoutMs` with `output()` | The time starts at the call. At its end, the promise rejects with the code `timeout`, and the runtime does the same as `kill()`. |
 | `maxOutputBytes` with `output()` | At more output, the promise rejects with an `Error`, and the runtime does the same as `kill()`. |
 
-`status()` after `kill()`, and after the `timeoutMs` of `spawn()`, has no
-result: `code` and `signal` are `null`, and `success` is `false`.
+`status()` after `kill()`, after `close()`, and after the `timeoutMs` of
+`spawn()` has no result: `code` and `signal` are `null`, and `success` is
+`false`. To get the exit code of a program that reads its input, close `stdin`
+only, and wait for `status()`.
 
 SSH does not tell the client that the program stopped. Know these limits:
 
 - A server can ignore a signal.
-- After the program ended, `kill` with a name does nothing.
+- After the program ended, `kill` with a name does nothing. After `close()`,
+  `kill` does nothing.
 - Dropbear, the server on many small devices, sends the signal only to the
   first process of the line. A program that the shell started can continue.
   Start the line with `exec` to have one process: `exec sleep 60`.
@@ -371,6 +436,45 @@ SSH does not tell the client that the program stopped. Know these limits:
   session, wait for the first output of a program that you want to kill.
 - With OpenSSH, a program that continues after `kill()` keeps its place in
   the session. Refer to [Servers are different](#servers-are-different).
+
+### Let a program clean up
+
+A program cannot catch the signal of `kill()`. A shell script that has a
+`trap ... EXIT` does not run it. This is different from an `ssh` program that
+you start with `flux:subprocess`: there, `kill()` stops `ssh` on this device,
+and the script on the server continues.
+
+Use `child.close()` for a program that must clean up, for example a script
+that stops a service, runs a program and starts the service again:
+
+```sh
+trap '' PIPE
+trap 'start-service' EXIT
+stop-service
+the-program
+```
+
+`the-program` reads its `stdin`. After `child.close()`, it reads the end of the
+input and stops. Then the script starts the service again.
+
+- The program must read its `stdin`. A program that does not read it can
+  continue on the server.
+- Do not write much output after the end of the input: nobody reads it. With
+  OpenSSH, a program that writes gets the signal `SIGPIPE`, which stops it
+  before it cleans up. A script ignores that signal with `trap '' PIPE`. With
+  Dropbear, a program that writes more than 2 MiB stops until the session ends.
+- For a program that writes more, do not call `close()`. Close `stdin`, cancel
+  `stdout` and `stderr`, and wait for `status()`. The runtime then reads the
+  output and drops it.
+- With a `pty`, the server decides what the program gets. OpenSSH sends the
+  signal `SIGHUP`. Dropbear tells the program nothing. Call
+  `child.kill("SIGHUP")` before `child.close()`.
+- The next program of the session does not wait for the cleanup. With OpenSSH,
+  the script keeps its place in the session until it ends.
+- `timeoutMs` and `maxOutputBytes` kill the program. When it must clean up, do
+  not set `timeoutMs`: call `child.close()` from a timer of the app.
+
+`session.close()` has the same effect on all the programs of the session.
 
 ### Start a program after `kill()`
 
@@ -394,6 +498,7 @@ export async function restart(session: Session) {
 | What | Waits |
 | --- | --- |
 | `kill()`, and `status()` and the streams of the killed program | no |
+| Programs that start after a `child.close()` | no |
 | Programs of the session that run already | no |
 | `output()`, `spawn()`, `shell()` and `subsystem()` of the same session, after the `kill()` | yes |
 | `session.connect()`, and all other sessions | no |
@@ -585,6 +690,7 @@ a server without the correction for the Terrapin attack.
 | --- | --- |
 | OpenSSH | A session can have 10 programs, terminals and subsystems at the same time (`MaxSessions` in its configuration). One more rejects with `refused`. The streams of `connect` do not count. |
 | Dropbear | It accepts no variables from `env`. |
+| Dropbear | It takes only 24 KiB at a time by default. This limits the speed of an upload on a network with a delay, for example WiFi. Start the server with `-W 262144` for a faster upload. |
 | Dropbear 2022.83 | It can refuse a program that starts at the moment when a different program ends. The code is `refused`. The program usually did not run, but in rare cases it did. Start it again only if it can run two times. Newer versions do not do this. |
 | All | An RSA key of more than 8192 bits does not work. For the key of a server, the login rejects with `host-key`, and the error has no `hostKey`. |
 

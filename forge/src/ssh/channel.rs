@@ -555,6 +555,12 @@ impl ChannelState {
     self.close();
   }
 
+  /// This side closed the channel, with a kill or without one. A signal from
+  /// here on could still go out or not, by when the channel's task ends.
+  fn is_let_go(&self) -> bool {
+    self.closing.is_cancelled()
+  }
+
   /// When this side killed a program that the server was asked to run.
   fn killed_at(&self) -> Option<Instant> {
     self.end.killed_at().filter(|_| self.asked.load(Ordering::Relaxed))
@@ -1038,7 +1044,8 @@ async fn controls(state: &ChannelState, pty: Option<&Pty>, timeout: Option<Durat
     }
   };
   tokio::select! {
-    () = deadline => state.kill(),
+    // The host can have closed it in the same moment.
+    () = deadline => if !state.is_let_go() { state.kill() },
     // Neither has an end of its own.
     ((), ()) = async { tokio::join!(sizes, signals) } => {}
   }
@@ -1398,20 +1405,38 @@ impl Child {
   /// one is gone, or `ConnectOptions::wait_for_killed` after the kill.
   ///
   /// SSH gives no promise that the program ends. One that lives on keeps its
-  /// place among the programs of a session (`MaxSessions` of OpenSSH). A drop
-  /// of the last handle closes the channel and sends no SIGKILL.
+  /// place among the programs of a session (`MaxSessions` of OpenSSH). Nothing
+  /// happens after `close`.
   pub fn kill(&self) {
-    self.held.state.kill();
+    if !self.held.state.is_let_go() {
+      self.held.state.kill();
+    }
+  }
+
+  /// Closes the channel and leaves the program alone: it gets the signals from
+  /// before, the end of its stdin, and no other. A drop of the last handle
+  /// does the same. Here it takes effect at once, as `kill` does, and the next
+  /// program of the session waits for nothing.
+  ///
+  /// The servers differ in what the program sees. With a terminal, OpenSSH
+  /// hangs it up (SIGHUP), and Dropbear tells the program nothing. Its output
+  /// fails at OpenSSH (SIGPIPE). Dropbear goes on sending it, and nobody gives
+  /// it window any more: a program that writes more than `SSH_WINDOW_BYTES`
+  /// after the close stops there until the session ends.
+  pub fn close(&self) {
+    self.held.state.close();
   }
 
   /// Sends a signal, which a server may ignore. Dropbear loses one that
   /// comes before the program runs, which its first output shows. Nothing
-  /// goes out once the server reported the end of the program. Fails on a
-  /// name that is not in RFC 4254, 6.10.
+  /// goes out once the server reported the end of the program, or after `kill`
+  /// and `close`. Fails on a name that is not in RFC 4254, 6.10.
   pub fn signal(&self, name: &str) -> Result<(), String> {
     let known = SIGNALS.iter().find(|known| **known == name);
     let known = known.ok_or_else(|| format!("SSH has no signal {}, only {}", clip(name), SIGNALS.join(", ")))?;
-    self.held.state.end.signal(known);
+    if !self.held.state.is_let_go() {
+      self.held.state.end.signal(known);
+    }
     Ok(())
   }
 

@@ -22,7 +22,7 @@ use crate::ssh::channel::state::KILL_AGAIN_DIVISOR;
 use crate::ssh::{
   connect_over, generate_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge, Child, CommandOptions,
   ConnectOptions, Exit, HostKeyCheck, HostKeyPin, KeyType, OutputError, Pty, Session, ShellOptions, SshError,
-  SshErrorCode, Step, UnreadLimits,
+  SshErrorCode, Step, UnreadLimits, SSH_WINDOW_BYTES,
 };
 
 /// What goes through a program and back.
@@ -409,6 +409,89 @@ fn a_program_that_gets_away_from_a_kill_holds_nobody_up() {
       assert!(started.elapsed() < WAIT / KILL_AGAIN_DIVISOR, "{:?}", started.elapsed());
     }
     end(&session, "sleep 3009").await;
+  });
+}
+
+/// The line of a launcher that cleans up when its program ends, as one that
+/// stops a service and starts it again: at its end it writes `mark` to `file`.
+/// `after` runs when its program read the end of stdin.
+fn launcher(mark: &str, file: &str, after: &str) -> String {
+  format!(
+    "exec sh -c 'trap \"\" PIPE; trap \"echo {mark} >> {file}\" EXIT; echo ready; cat > /dev/null; {after}: {mark}'"
+  )
+}
+
+async fn temporary_file(session: &Session) -> String {
+  let file = output(session, "mktemp", CommandOptions::default()).await.expect("a file").stdout;
+  String::from_utf8(file).expect("text").trim().to_string()
+}
+
+/// What `file` holds, which is gone then.
+async fn take(session: &Session, file: &str) -> String {
+  let line = format!("cat {file}; rm {file}");
+  let text = output(session, &line, CommandOptions::default()).await.expect("the file").stdout;
+  String::from_utf8(text).expect("text")
+}
+
+/// The end of its stdin is what a launcher hears of `close`. SIGKILL gives a
+/// shell no time for its `trap`.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_launcher_cleans_up_after_a_close_and_not_after_a_kill() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    let file = temporary_file(&session).await;
+    for mark in ["launcher-3011", "launcher-3012", "launcher-3013"] {
+      let its_session = server.session().await;
+      let child = spawn(&its_session, &launcher(mark, &file, "")).await;
+      assert_eq!(line(&mut child.stdout()).await, "ready");
+      child.write(b"some input".to_vec()).await.expect("it reads");
+      match mark {
+        "launcher-3011" => child.close(),
+        "launcher-3012" => child.kill(),
+        _ => its_session.close(),
+      }
+      assert_gone(&session, mark).await;
+    }
+    assert_eq!(take(&session, &file).await, "launcher-3011\nlauncher-3013\n");
+  });
+}
+
+/// The way for a program that writes more after the end of its stdin than a
+/// window: at Dropbear such a program stops after a `close`.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_launcher_that_writes_much_ends_when_its_output_is_dropped() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    let file = temporary_file(&session).await;
+    let writes = format!("head -c {} /dev/zero; ", 4 * SSH_WINDOW_BYTES);
+    let child = spawn(&session, &launcher("launcher-3014", &file, &writes)).await;
+    let mut stdout = child.stdout();
+    assert_eq!(line(&mut stdout).await, "ready");
+    drop((stdout, child.stderr()));
+    child.close_stdin().await.expect("the end of stdin");
+    assert_eq!(child.status().await, Ok(code(0)));
+    assert_eq!(take(&session, &file).await, "launcher-3014\n");
+  });
+}
+
+/// OpenSSH hangs a terminal up when its channel closes, and Dropbear does not.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_program_with_a_terminal_ends_with_a_hangup_before_the_close() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    let pty = Pty::new(80, 24, None).expect("a size");
+    let options = CommandOptions { shell: shell(&[], Some(pty)), ..Default::default() };
+    // A session of its own: Dropbear 2022.83 can refuse a search that starts
+    // as the program ends.
+    let its_session = server.session().await;
+    let child = spawn_with(&its_session, "echo ready; exec sleep 3015", options).await.expect("it runs");
+    assert_eq!(line(&mut child.stdout()).await.trim_end(), "ready");
+    child.signal("SIGHUP").expect("a signal");
+    child.close();
+    assert_gone(&session, "sleep 3015").await;
   });
 }
 
