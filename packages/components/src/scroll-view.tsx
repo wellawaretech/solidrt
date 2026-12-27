@@ -3,6 +3,7 @@ import type { InputProps, LayoutProps, PointerEvent, Scroll, TransitionCurve, Tr
 import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
 import { registerScrollViewport } from "./focus-nav"
+import { POINTER_KEYS, TRANSFORM_KEYS, addSet } from "./root-props"
 
 export interface ScrollViewProps
   extends InputProps,
@@ -181,27 +182,21 @@ export function ScrollView(props: ScrollViewProps) {
     props.style?.backgroundColor != null || props.style?.borderRadius != null
   let hasBorder = () => (props.style?.borderWidth ?? 0) > 0
 
+  // The declaration first: props apply in order, and a value in the same
+  // update animates under it.
+  let root = () => {
+    let set = {
+      transition: split().root,
+      onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
+      ...props.layout,
+      pixelSnap: props.pixelSnap,
+    }
+    addSet(set, props.style, TRANSFORM_KEYS)
+    return addSet(set, props, POINTER_KEYS)
+  }
+
   return (
-    <view
-      transition={split().root}
-      onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
-      ref={props.ref}
-      {...props.layout}
-      x={props.style?.x}
-      y={props.style?.y}
-      scale={props.style?.scale}
-      rotate={props.style?.rotate}
-      opacity={props.style?.opacity}
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
-      onPointerDown={props.onPointerDown}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerMove={props.onPointerMove}
-      onWheel={props.onWheel}
-      pointerEvents={props.pointerEvents}
-      pixelSnap={props.pixelSnap}
-    >
+    <view ref={props.ref} {...root()}>
       {hasBackground() ? (
         <d-rect
           transition={split().background}

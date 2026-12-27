@@ -650,7 +650,8 @@ All five recommendations were accepted on 2026-12-27.
 
 Appended during the work.
 
-- **The cost of a row, read 2026-12-27** on release clients with the
+- **The cost of a row, read 2026-12-27, before `lane/components` was merged
+  and before step A0** (both changed `Text`), on release clients with the
   production bundle, cadence hold off. A window of 24 rows moves by two rows
   per frame and the scroll offset follows it, so the new rows are painted
   (in the first form of the probe they were off screen, and paint skipped
@@ -665,10 +666,82 @@ Appended during the work.
 
   The limit of the rule is 4.2 ms at 60 Hz. Two `Text` are about two thirds
   of what a row costs to mount. A row of core elements mounts for what a
-  reused row costs to update. Why `Text` costs this is not profiled; it
-  wraps its text in a second view and passes about 35 props, most of them
-  reactive expressions. The development bundle is about 15 percent slower
+  reused row costs to update. Why `Text` costs this is in the step A0
+  findings below. The development bundle is about 15 percent slower
   and gives the same order.
+- **Step A0: why a `Text` costs what it does**, on main with
+  `lane/components` in it. A synchronous mount of 20 texts per variant, one
+  part taken out at a time, production bundle, release clients, medians in
+  ms per text. The parts are of a `Text` with one hole in its children
+  (`row {n}`), which is what the row probe mounts; they were measured one by
+  one, so they do not add up exactly.
+
+  | Part | Tablet | Desktop | Share |
+  |---|---|---|---|
+  | The whole `Text` | 0.68 | 0.157 | |
+  | Raw `<text>`, same children (its own hole included), two static props | 0.18 | 0.038 | 26 % |
+  | The wrapper view with its 19 forwarded props and the memo for the layout | 0.19 | 0.046 | 27 % |
+  | of which the view alone, with no props | 0.02 | 0.004 | 3 % |
+  | The hole in the children: a memo, a second effect, two more text nodes | 0.14 | 0.035 | 20 % |
+  | Theme reads (about 12 reads through the store proxies) | 0.08 | 0.019 | 12 % |
+  | `policy.textScale` and `policy.motion`: the whole resolver, twice | 0.07 | 0.012 | 11 % |
+  | `splitTransition` run twice | 0.01 | 0.001 | 1 % |
+
+  Unit costs on the tablet: a node 0.018, an effect 0.038, a memo 0.036, a
+  text node of a hole about 0.03, a tracked signal read 0.004, a read of a
+  theme value about 0.015. Core's own part is small: the error guard around
+  an effect adds 0.004 and `spread` 0.009 over a bare effect, so core did
+  not change.
+
+  The policy reads had a second cost. The resolver reads the window size and
+  the gamepads, so every mounted `Text`, and every other component that reads
+  a policy, ran again on each gamepad snapshot and each step of a window
+  resize. Four resize steps ran one `Text` four times; now none.
+- **Step A0: what changed.** The default resolver's policies are one shared
+  memo each, and so are the theme's half of a type-scale role and the default
+  color fade (`shared-memo.ts`). The root view of `Text`, `View`, `Image`,
+  `ScrollView` and `Pressable` takes one spread source that names only the
+  props that are set (`root-props.ts`). An app's own resolver still runs on
+  every read, because it may read state that is not reactive.
+
+  The row probe again, two rows per frame, five interleaved runs of 40
+  frames each, JS of the move in ms, median and range:
+
+  | Row | Window | Tablet before | Tablet after | Desktop before | Desktop after |
+  |---|---|---|---|---|---|
+  | mounts, two `Text` | core | 25.4 (8.0 to 27.0) | 17.0 (9.7 to 19.0) | 1.28 (1.26 to 1.30) | 1.03 (0.95 to 1.13) |
+  | mounts, two `Text` | components | 26.5 (26.4 to 27.9) | 19.6 (6.3 to 22.0) | 1.34 (1.26 to 1.44) | 1.06 (0.99 to 1.07) |
+  | reused, two `Text` | core | 7.3 (6.5 to 8.3) | 6.3 (4.3 to 7.2) | 0.56 (0.52 to 0.64) | 0.54 (0.44 to 0.73) |
+  | reused, two `Text` | components | 7.8 (6.4 to 8.4) | 7.7 (6.8 to 8.2) | 0.54 (0.46 to 0.57) | 0.52 (0.43 to 0.54) |
+  | mounts, two raw `<text>` | core | 6.5 (5.5 to 7.5) | 6.6 (6.3 to 7.2) | 0.48 (0.44 to 0.53) | 0.47 (0.44 to 0.67) |
+  | mounts, two raw `<text>` | components | 8.0 (5.6 to 8.4) | 6.8 (6.4 to 7.6) | 0.52 (0.51 to 0.66) | 0.49 (0.47 to 0.53) |
+
+  The whole frame of a mounted row went from 31.1 to 23.5 ms and from 32.3 to
+  26.6 ms on the tablet. The low ends of the tablet's ranges are single runs
+  with the JS thread on a big core. Raw `<text>` did not change, so its
+  difference is the noise of the method.
+
+  One component mounted on its own, tablet, ms: `Text` 0.74 to 0.54, `Text`
+  with a plain string 0.60 to 0.40, `View` 0.54 to 0.45, `Pressable` 1.07 to
+  0.91 (tenth percentiles: its median flips between two clocks),
+  `ScrollView` 0.88 to 0.81, `Switch` 9.6 to 8.8.
+- **Step A0: what was rejected.**
+  - Memos over an app's own resolver: one that reads plain state would freeze.
+  - Every forwarded key in the source, set or not: 0.04 ms more per
+    component, and nothing gained. An unset prop has no transition target, so
+    the write order of a cleared prop does not matter.
+  - The text node's props as one spread source: slower than the attributes.
+  - Shared memos that hold the policies too: an app's own resolver would run
+    for each font prop of a `Text`, where it runs twice in all now.
+- **Step A0: what is left, and needs a decision.** Two rows still cost more
+  than four times the limit of 4.2 ms on the tablet.
+  - The hole in the children is now about a quarter of a `Text`. Core's
+    `insert` can join the strings of a text's children to one text node: 0.04
+    ms less per text in a probe. It changes the shaping where two runs meet (kerning
+    in `({n})`) and the number of text nodes, so it was not done. An app
+    avoids the whole cost with a template string: `{`Row ${n}`}`.
+  - The wrapper view. A `Text` without one is another tree: the `ref`, the
+    transform and the flex layout of the box go to the text node.
 - One early pass on a freshly started tablet client read 9.7 ms of JS for
   two mounted rows, and every later one 24 to 30 ms. The JS thread moves
   between the cores and the big ones stood at 1.06 of 2.0 GHz. Not explained

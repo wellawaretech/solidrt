@@ -2,6 +2,7 @@ import { withAlpha } from "@solidrt/core"
 import type { Transition } from "@solidrt/core"
 import { theme } from "./theme"
 import { policy } from "./policy"
+import { sharedMemo } from "./shared-memo"
 
 // The components' built-in motion. Every default transition in the package
 // is declared through these helpers, so timing comes from theme.motion and
@@ -20,10 +21,14 @@ const TRAVEL_BOUNCE = 0.15
 // Fraction of its size a state mark (checkmark, radio dot) grows in from.
 const MARK_FROM_SCALE = 0.4
 
-/** State-change fade for colors and opacity - also the theme cross-fade. */
+let themeFade = sharedMemo(
+  () => ({ duration: theme.motion.base, curve: "ease-out" }) satisfies Transition,
+)
+let themeColorFade = sharedMemo(() => ({ color: themeFade() }))
+
+/** State-change fade for colors and opacity - also the theme cross-fade. Shared; read-only. */
 export function fadeMotion(): Transition | undefined {
-  if (policy.motion === "none") return undefined
-  return { duration: theme.motion.base, curve: "ease-out" } satisfies Transition
+  return policy.motion === "none" ? undefined : themeFade()
 }
 
 /** Press/hover feedback fade (the overlay tints): faster than fadeMotion so a press reads as immediate. */
@@ -38,10 +43,13 @@ export function travelMotion(bounce: number = TRAVEL_BOUNCE): Transition | undef
   return { duration: theme.motion.slow, bounce } satisfies Transition
 }
 
-/** Default `{ color: fade }` declaration for a themed paint node. */
+/**
+ * Default `{ color: fade }` declaration for a themed paint node. One object
+ * until the theme changes it, so a node whose other props change does not
+ * write its transition again. Shared; read-only.
+ */
 export function colorFade(): { color: Transition } | undefined {
-  let fade = fadeMotion()
-  return fade === undefined ? undefined : { color: fade }
+  return policy.motion === "none" ? undefined : themeColorFade()
 }
 
 /** Default `{ scale: spring }` declaration for a control that shrinks on press. */

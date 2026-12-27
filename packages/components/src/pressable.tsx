@@ -4,6 +4,7 @@ import type { StyleProps, TransitionProps } from "./types"
 import { splitTransition, transitionEndFor, withTransitionDefaults } from "./types"
 import { createPress, type PressState } from "./press"
 import { colorFade, scaleFeedback } from "./motion"
+import { TRANSFORM_KEYS, addSet } from "./root-props"
 
 export type { PressState } from "./press"
 
@@ -56,12 +57,28 @@ export function Pressable(props: PressableProps) {
 
   let split = () => splitTransition(props.transition)
 
-  return (
-    <view
+  // The declaration first: props apply in order, and a value in the same
+  // update animates under it.
+  let root = () => {
+    let set = {
       // The scale default animates a style-function's press scale, so a
       // custom control built on Pressable presses like Button by default.
-      transition={withTransitionDefaults(split().root, scaleFeedback())}
-      onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
+      transition: withTransitionDefaults(split().root, scaleFeedback()),
+      onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
+      ...props.layout,
+    }
+    addSet(set, style(), TRANSFORM_KEYS)
+    Object.assign(set, press.handlers)
+    addSet(set, props, ["onWheel", "onKeyUp", "onTextInput"])
+    return Object.assign(set, {
+      focusable: props.focusable === true && props.disabled !== true,
+      pointerEvents: props.disabled ? "none" : props.pointerEvents,
+      cursor: props.cursor ?? "pointer",
+    })
+  }
+
+  return (
+    <view
       ref={(n: { id: number }) => {
         press.ref(n)
         // A ref callback runs in the element's owned scope, where a prop
@@ -70,27 +87,7 @@ export function Pressable(props: PressableProps) {
         untrack(() => props.ref)?.(n)
       }}
       repaintBoundary
-      {...props.layout}
-      x={style()?.x}
-      y={style()?.y}
-      scale={style()?.scale}
-      rotate={style()?.rotate}
-      opacity={style()?.opacity}
-      onPointerEnter={press.handlers.onPointerEnter}
-      onPointerLeave={press.handlers.onPointerLeave}
-      onPointerDown={press.handlers.onPointerDown}
-      onPointerUp={press.handlers.onPointerUp}
-      onPointerCancel={press.handlers.onPointerCancel}
-      onPointerMove={press.handlers.onPointerMove}
-      onWheel={props.onWheel}
-      onFocus={press.handlers.onFocus}
-      onBlur={press.handlers.onBlur}
-      onKeyDown={press.handlers.onKeyDown}
-      onKeyUp={props.onKeyUp}
-      onTextInput={props.onTextInput}
-      focusable={props.focusable === true && props.disabled !== true}
-      pointerEvents={props.disabled ? "none" : props.pointerEvents}
-      cursor={props.cursor ?? "pointer"}
+      {...root()}
     >
       {hasBackground() ? (
         <d-rect

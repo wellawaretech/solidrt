@@ -2,6 +2,7 @@ import { createImage, createEffect, Loading, Errored, pct } from "@solidrt/core"
 import type { ImageSource, InputProps, LayoutProps, Pct, TextureProps } from "@solidrt/core"
 import type { StyleProps, TransitionProps } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
+import { INPUT_KEYS, TRANSFORM_KEYS, addSet } from "./root-props"
 
 export interface ImageProps extends InputProps, TransitionProps {
   src: string | Uint8Array
@@ -73,32 +74,22 @@ export function Image(props: ImageProps) {
     props.fit != null ? pct(100) : typeof props.layout?.height === "number" ? props.layout.height : undefined
   let split = () => splitTransition(props.transition)
 
+  // The declaration first: props apply in order, and a value in the same
+  // update animates under it.
+  let root = () => {
+    let set = {
+      transition: split().root,
+      onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
+      ...props.layout,
+      overflow: props.style?.borderRadius != null ? "hidden" : props.layout?.overflow,
+      clipRadius: props.style?.borderRadius,
+    }
+    addSet(set, props.style, TRANSFORM_KEYS)
+    return addSet(set, props, INPUT_KEYS)
+  }
+
   return (
-    <view
-      transition={split().root}
-      onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
-      {...props.layout}
-      overflow={props.style?.borderRadius != null ? "hidden" : props.layout?.overflow}
-      clipRadius={props.style?.borderRadius}
-      x={props.style?.x}
-      y={props.style?.y}
-      scale={props.style?.scale}
-      rotate={props.style?.rotate}
-      opacity={props.style?.opacity}
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
-      onPointerDown={props.onPointerDown}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerMove={props.onPointerMove}
-      onWheel={props.onWheel}
-      onFocus={props.onFocus}
-      onBlur={props.onBlur}
-      onKeyDown={props.onKeyDown}
-      onKeyUp={props.onKeyUp}
-      onTextInput={props.onTextInput}
-      pointerEvents={props.pointerEvents}
-    >
+    <view {...root()}>
       {props.style?.backgroundColor != null ? (
         <d-rect transition={split().background} onTransitionEnd={transitionEndFor("background", props.onTransitionEnd)} color={props.style?.backgroundColor} radius={props.style?.borderRadius} />
       ) : null}

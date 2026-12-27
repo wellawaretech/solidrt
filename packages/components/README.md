@@ -138,7 +138,7 @@ setPolicy({ density: "compact" })    // pin a field, overriding the derived valu
 setPolicy({ density: undefined })    // hand it back to the resolver
 ```
 
-`setPolicyResolver((caps) => Policies)` replaces the whole system-derivation function for full custom control; `defaultPolicyResolver` is exported to wrap or extend instead of replacing it outright.
+With the default resolver, a component that reads a policy updates when that policy changes, not on each fact behind it (a step of a window resize, a gamepad snapshot). `setPolicyResolver((caps) => Policies)` replaces the whole system-derivation function for full custom control. Your resolver runs on each read of a policy, so it can also read state that is not reactive; keep it cheap. `defaultPolicyResolver` is exported to wrap or extend instead of replacing it outright.
 
 API: `policy`, `setPolicy`, `setPolicyResolver`, `defaultPolicyResolver`, `Policies`, `PolicyResolver`, `InteractionPolicy`, `DensityPolicy`, `MotionPolicy`, `NavigationPolicy`, `LayoutPolicy` - typed and commented in [src/policy.ts](./src/policy.ts).
 

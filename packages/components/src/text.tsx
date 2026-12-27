@@ -1,11 +1,12 @@
-import { createMemo, textDefaults } from "@solidrt/core"
+import { textDefaults } from "@solidrt/core"
 import type { InputProps } from "@solidrt/core"
 import type { StyleProps, TextLayoutProps, TransitionProps, TransitionViewProp } from "./types"
 import { splitTextLayout, splitTransition, transitionEndFor, withTransitionDefaults } from "./types"
 import { theme, type TextVariant } from "./theme"
 import { policy } from "./policy"
 import { colorFade } from "./motion"
-import { PLAIN_RUN } from "./typography"
+import { INPUT_KEYS, TRANSFORM_KEYS, addSet } from "./root-props"
+import { PLAIN_RUN, themeRole } from "./typography"
 
 // Semantic text colors, resolved through the theme. Curated: only tokens that
 // make sense as a text fill; style.color takes raw values for anything else.
@@ -30,17 +31,13 @@ export interface TextProps extends InputProps, TransitionProps<TransitionViewPro
 }
 
 export function Text(props: TextProps) {
-  let role = () => theme.text[props.variant ?? "body"]
-  let size = () => (props.layout?.fontSize ?? role().size) * policy.textScale
+  let role = () => themeRole(props.variant ?? "body")
+  let size = () => (props.layout?.fontSize ?? role().fontSize) * policy.textScale
   let color = () => {
     if (props.style?.color != null) return props.style.color
     if (props.color != null || props.muted) return theme.color[props.color ?? "textMuted"]
     return textDefaults().color ?? theme.color.text
   }
-
-  // Font keys live in layout (they affect measurement) but belong on the
-  // inner <text> node, not the box <view>: only the box half is spread.
-  let box = createMemo(() => splitTextLayout(props.layout, true).box)
 
   // The text node owns `color`; everything else a Text animates is on the
   // wrapper view. A shorthand or `all` reaches both.
@@ -57,42 +54,33 @@ export function Text(props: TextProps) {
     }
   }
 
+  // The declaration first: props apply in order, and a value in the same
+  // update animates under it.
+  let root = () => {
+    let set = {
+      transition: split().root,
+      onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
+      // Font keys live in layout (they affect measurement) but belong on the
+      // inner <text> node, not the box <view>.
+      ...splitTextLayout(props.layout, true).box,
+    }
+    addSet(set, props.style, TRANSFORM_KEYS)
+    return addSet(set, props, INPUT_KEYS)
+  }
+
   return (
-    <view
-      transition={split().root}
-      onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
-      ref={props.ref}
-      {...box()}
-      x={props.style?.x}
-      y={props.style?.y}
-      scale={props.style?.scale}
-      rotate={props.style?.rotate}
-      opacity={props.style?.opacity}
-      onPointerEnter={props.onPointerEnter}
-      onPointerLeave={props.onPointerLeave}
-      onPointerDown={props.onPointerDown}
-      onPointerUp={props.onPointerUp}
-      onPointerCancel={props.onPointerCancel}
-      onPointerMove={props.onPointerMove}
-      onWheel={props.onWheel}
-      onFocus={props.onFocus}
-      onBlur={props.onBlur}
-      onKeyDown={props.onKeyDown}
-      onKeyUp={props.onKeyUp}
-      onTextInput={props.onTextInput}
-      pointerEvents={props.pointerEvents}
-    >
+    <view ref={props.ref} {...root()}>
       <text
         transition={withTransitionDefaults(split().text, colorFade())}
         onTransitionEnd={transitionEndFor("root", props.onTransitionEnd)}
         color={color()}
-        fontFamily={props.layout?.fontFamily ?? theme.text.fontFamily}
+        fontFamily={props.layout?.fontFamily ?? role().fontFamily}
         fontSize={size()}
         lineHeight={props.layout?.lineHeight ?? role().lineHeight}
         fontStyle={props.layout?.fontStyle ?? PLAIN_RUN.fontStyle}
         fontStretch={PLAIN_RUN.fontStretch}
         letterSpacing={PLAIN_RUN.letterSpacing}
-        fontWeight={props.layout?.fontWeight ?? role().weight}
+        fontWeight={props.layout?.fontWeight ?? role().fontWeight}
         textAlign={props.layout?.textAlign}
         maxLines={props.layout?.maxLines}
       >
