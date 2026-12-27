@@ -191,11 +191,33 @@ fn a_file_of_another_user_is_refused_untouched() {
   let dir = TempDir::new("file-private-owner");
   let path = dir.join("key");
   write_open_to_all(&path, b"theirs");
-  let error = file_private::open_existing(&path, &Owner::another()).expect_err("another user's");
+  let theirs = crate::file_id::of_entry(&path).expect("an id");
+  let owns = |file: &std::fs::File| Ok(crate::file_id::of_open(file).as_ref() != Some(&theirs));
+  let error = file_private::open_existing(&path, owns).expect_err("another user's");
   assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
   assert!(error.to_string().contains("another user"), "{error}");
-  assert!(!owner_only(&path));
-  assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
+  is_untouched(&dir, &path);
+}
+
+/// The one file in `dir` is as `write_open_to_all` left it at `path`.
+fn is_untouched(dir: &Path, path: &Path) {
+  assert!(!owner_only(path));
+  assert_eq!(std::fs::read(path).expect("read"), b"theirs");
+  assert_eq!(std::fs::read_dir(dir).expect("the folder").count(), 1);
+}
+
+/// A file system without owners shows this process another one for its own
+/// files too. The refusal does not blame a user that is not there.
+#[test]
+fn a_file_system_that_shows_another_owner_for_all_keeps_no_permissions() {
+  let dir = TempDir::new("file-private-no-owners");
+  let path = dir.join("key");
+  write_open_to_all(&path, b"theirs");
+  let another = Owner::another();
+  let error = file_private::open_existing(&path, |file| another.owns(file)).expect_err("no owners");
+  assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+  assert!(error.to_string().contains("keeps no permissions"), "{error}");
+  is_untouched(&dir, &path);
 }
 
 /// A pipe with a reader opens; without one the open would wait for it.

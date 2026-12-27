@@ -76,8 +76,8 @@ declare module "flux:fs" {
      * and an existing file keeps its contents, when the file belongs to
      * another user (who could open it up again; with `atomic` a new file
      * takes its place), when it is no regular file, and on a file system
-     * that keeps no permissions (FAT). A write that fails leaves no new
-     * file behind.
+     * that keeps no permissions (FAT, the shared storage of Android). A
+     * write that fails leaves no new file behind.
      * On Unix the file has the mode 0600, on macOS and iOS without an
      * access list. On Windows its access list holds the user alone and
      * takes nothing from the folder. An administrator can still reach it.

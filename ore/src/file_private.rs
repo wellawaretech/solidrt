@@ -9,8 +9,11 @@
 //!
 //! - an existing file of another user, who could open it up again;
 //! - something that is no regular file (a pipe, a device);
-//! - a file system that keeps no permissions (FAT, some mounts and shares).
-//!   Such a one can answer that it set them, so the open asks what it keeps.
+//! - a file system that keeps no permissions (FAT, the shared storage of
+//!   Android, some mounts and shares). Such a one can answer that it set
+//!   them, so the open asks what it keeps. It can also show one owner for
+//!   every file, so a file that another user seems to own is compared with a
+//!   new one beside it before the refusal says whose it is.
 //!
 //! What private is, per platform:
 //!
@@ -86,7 +89,8 @@ pub(crate) fn open_around(path: &Path, mut between: impl FnMut()) -> Result<Open
       Err(e) if e.kind() == ErrorKind::AlreadyExists => between(),
       Err(e) => return Err(e),
     }
-    match open_existing(path, &os::Owner::this_process()?) {
+    let owner = os::Owner::this_process()?;
+    match open_existing(path, |file| owner.owns(file)) {
       Ok(file) => return Ok(Opened { made: None, file }),
       Err(e) if e.kind() == ErrorKind::NotFound && round < MAX_OPEN_ROUNDS => round += 1,
       Err(e) => return Err(e),
@@ -94,20 +98,37 @@ pub(crate) fn open_around(path: &Path, mut between: impl FnMut()) -> Result<Open
   }
 }
 
-/// Open the file at `path`, which `owner` has to own, and cut it once it is
-/// private.
-pub(crate) fn open_existing(path: &Path, owner: &os::Owner) -> Result<File> {
+/// Open the file at `path`, and cut it once it is private. `owns` says whether
+/// a file is this user's.
+pub(crate) fn open_existing(path: &Path, owns: impl Fn(&File) -> Result<bool>) -> Result<File> {
   let file = os::open_existing(path)?;
   if !os::is_regular(&file)? {
     return Err(Error::new(ErrorKind::InvalidInput, "it is no regular file, so it cannot be private"));
   }
   os::check_keeps_permissions(&file)?;
-  if !owner.owns(&file)? {
-    return Err(Error::new(ErrorKind::PermissionDenied, "the file belongs to another user, so it cannot be private"));
+  if !owns(&file)? {
+    return Err(match owns_new_files(path, owns) {
+      Ok(false) => keeps_no_permissions(),
+      // Without a new file to compare with, what the system says stands.
+      Ok(true) | Err(_) => {
+        Error::new(ErrorKind::PermissionDenied, "the file belongs to another user, so it cannot be private")
+      }
+    });
   }
   os::keep_private(&file)?;
   file.set_len(0)?;
   Ok(file)
+}
+
+/// Whether a file that this process makes beside the one at `path` is this
+/// user's. It is, unless the file system keeps no owners.
+fn owns_new_files(path: &Path, owns: impl Fn(&File) -> Result<bool>) -> Result<bool> {
+  // Its real path: a symlink can be in another file system than the file.
+  let (made, file) = file_new::create_beside(&path.canonicalize()?, file_new::create)?;
+  let owned = owns(&file);
+  // Before the open file (`NewFile`).
+  drop(made);
+  owned
 }
 
 /// Write `bytes` to `path` as a private file (`open`), replacing what was
@@ -159,7 +180,7 @@ mod unix {
       Owner(rustix::process::geteuid().as_raw() + 1)
     }
 
-    pub(super) fn owns(&self, file: &File) -> Result<bool> {
+    pub(crate) fn owns(&self, file: &File) -> Result<bool> {
       Ok(file.metadata()?.uid() == self.0)
     }
   }
@@ -430,7 +451,7 @@ mod windows {
       Owner(Vec::new())
     }
 
-    pub(super) fn owns(&self, file: &File) -> io::Result<bool> {
+    pub(crate) fn owns(&self, file: &File) -> io::Result<bool> {
       let (mut owner, mut descriptor): (PSID, PSECURITY_DESCRIPTOR) = (null_mut(), null_mut());
       // SAFETY: a live handle with READ_CONTROL and out pointers to locals.
       let read = unsafe {
