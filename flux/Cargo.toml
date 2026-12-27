@@ -77,8 +77,9 @@ ssh = ["forge/ssh"]
 # so no shipping runtime (fluxrt, the production solidrt) carries it.
 test = ["compile", "dep:serde_json"]
 # flux:test/ssh-server, an SSH server for the tests of flux:ssh. Not a cargo
-# default: the Makefile turns it on for the `flux` binary only. Apart from
-# `test`, because the dev client has that one and needs no SSH server.
+# default: the Makefile turns it on for the `flux` binary only, and not in the
+# publish profile. Apart from `test`, because the dev client and the published
+# `flux` have that one and need no SSH server.
 ssh-test-server = ["ssh", "test", "forge/ssh-test-server"]
 
 [dependencies]

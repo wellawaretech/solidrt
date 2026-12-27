@@ -983,7 +983,7 @@ of the handler refuses explicitly.
 | `forge/src/wire.rs:116` | `into_inner` also under `ssh` |
 | `flux/Cargo.toml` | `ssh = ["forge/ssh"]`; `ssh-test-server = ["ssh", "test", "forge/ssh-test-server"]`, apart from `test`, because the dev client has `flux/test` and needs no SSH server |
 | `flux/src/plugins/mod.rs` | `flux:ssh` in the resolver and loader (76), `"ssh"` in `BASE_CAPABILITIES` (291) |
-| `flux/Makefile:40`, `:46` | `ssh` in both lists, `ssh-test-server` in the list of the `flux` binary |
+| `flux/Makefile:40`, `:46` | `ssh` in both lists, `ssh-test-server` in the list of the `flux` binary, but not with the publish profile |
 | `lattice/Cargo.toml` | `ssh = ["flux/ssh"]`, in `default` and `go` |
 | `ore/Cargo.toml:162` | `Win32_Security_Authorization` |
 | `.github/workflows/ci.yml` | `flux/ssh` at 69 and 102; `ssh` at 165, 167, 479, 485 (done, with commit 4), 222, 493; `russh` and `ssh-key` in the tree check at 82 |
@@ -1035,8 +1035,8 @@ sockets, received bytes, commands, signals and channel closes. A `SIGKILL`
 ends a program at any step. A line with `deaf` needs two, and one with
 `stubborn` does not end.
 JavaScript reaches it as the module `flux:test/ssh-server` (`startServer`),
-behind the feature `ssh-test-server` of the `flux` binary, typed in `flux/tests/ssh-server.d.ts`
-beside `pem.d.ts`, and not in the published types.
+behind the feature `ssh-test-server` of a `flux` that is not published, typed
+in `flux/tests/ssh-server.d.ts` beside `pem.d.ts`, and not in the published types.
 
 **What russh's server cannot do.** The server that goes silent in a chosen
 phase, or hangs up, is an option of `test_server.rs` (`Fault`). The server

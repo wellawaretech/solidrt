@@ -3,7 +3,8 @@
 // server, what its programs do and what it records are forge's. Typed in
 // flux/tests/ssh-server.d.ts and not in the published types.
 //
-// Behind the `ssh-test-server` feature, which only the `flux` binary turns on.
+// Behind the `ssh-test-server` feature, which flux/Makefile turns on for a
+// `flux` that is not published.
 
 use std::cell::RefCell;
 use std::rc::Rc;

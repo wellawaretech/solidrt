@@ -1,5 +1,6 @@
 // The module `flux:test/ssh-server`: an SSH server in the process of the
-// test. Only the `flux` binary has it, so it is not in the published types.
+// test. Only a `flux` built in this repository has it, and not the published
+// one (flux/Makefile), so it is not in the published types.
 
 declare module "flux:test/ssh-server" {
   type HostKey = { type: string; fingerprint: string; publicKey: string }

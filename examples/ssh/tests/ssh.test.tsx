@@ -11,9 +11,9 @@ import { expect, test, type Locator, type TestApp } from "@solidrt/test"
 const PASSWORD = "test-password"
 const LOOPBACK = "127.0.0.1"
 
-// The program of the server. Only the `flux` binary has the module
-// flux:test/ssh-server (flux/tests/ssh-server.d.ts), so it runs in a process
-// of its own. The argument has the options, and the first line of the output
+// The program of the server. Only a `flux` built in the SolidRT repository has
+// the module flux:test/ssh-server (flux/tests/ssh-server.d.ts), and not the
+// published one. It runs in a process of its own. The argument has the options, and the first line of the output
 // the address.
 const SERVER = `
   import { argv } from "flux:process"
