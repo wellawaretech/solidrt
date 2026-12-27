@@ -910,6 +910,11 @@ Shaped, not started.
   three apps; under 200 ms and 25 percent closes the item, above it the lever
   is a per-file transform cache, and the native compiler swap returns only if
   one file alone stays over budget or the Babel plugin loses upstream support.
+- **[Clip nested 3D views at each eye when painting](backlog/nested-3d-paint-behind-the-eye.md)** [2026-12-27]
+  With two nested 3D views, a point behind the eye of both is still painted,
+  because the GPU clips on the composed w alone, where the hit test and the
+  inspection walk drop it at each level; making paint agree needs a clip per
+  level in the renderer.
 - **[Never block on a thread you do not own - deadlocks, callbacks and shared workers](backlog/no-blocking-on-foreign-threads.md)** [2026-12-19]
   forge's subprocess output() deadlocks on a child that writes while it reads,
   one decode thread serves every streaming clip, the stats read takes the
@@ -1120,6 +1125,12 @@ Shaped, not started.
   lexical scope) whose values the renderer writes as ordinary per-element
   props on each <text>/<d-text> that does not set them itself, with no
   rendertree change.
+- **[Secure storage for small secrets](backlog/secure-storage.md)** [2026-12-27]
+  An app that stays signed in can keep its token only in a file (flux:fs with
+  private true at best), because nothing reaches the platform's secret store;
+  a small per-app string store over Keychain, Android Keystore, DPAPI or
+  Credential Manager and the Secret Service, in ore with a flux module over
+  it, closes that.
 - **[SegmentedControl warns STRICT_READ_UNTRACKED per option](backlog/segmented-control-strict-read.md)** [2026-09-23]
   "Mounting a SegmentedControl logs Solid's STRICT_READ_UNTRACKED warning once
   per option (the player's settings screen shows three); the option row's For
