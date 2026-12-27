@@ -19,6 +19,7 @@ use crate::renderer::prelude::*;
 use crate::renderer::{keeps_destination, BlendMode, DisplayListBuilder, Point, Rect, Size, Texture};
 use crate::rendertree::text::glyphs::{split_phase, weight_value, Face, FaceQuery, Hint, StyleKey, MAX_MASK_PPEM};
 use crate::rendertree::text::layout::{PlacedRun, Wrap, BALANCE_MAX_LINES};
+use crate::rendertree::tree::NodeMap;
 use crate::rendertree::{
   base_style, grid, Bounded, BuildContext, Buildable, Damage, Element, ElementKind, Measurable, MeasureContext,
   PaintState, PlatformContext,
@@ -27,7 +28,6 @@ use crate::Context;
 use outline::{straight, Drawn, DrawnGlyphs, Letters, RunRamp};
 use shape::OwnedCache;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::ops::Range;
 use taffy::{AvailableSpace, Display, Style};
 
@@ -125,7 +125,7 @@ pub struct Text {
   // of `runs`, since they are collected depth first. Written with `runs`
   // (RenderTree::sync_text); what a span's pointer region reads its runs
   // by, without a walk over every run of the text.
-  pub(crate) span_runs: HashMap<u64, Range<usize>>,
+  pub(crate) span_runs: NodeMap<Range<usize>>,
   pub font_family: String,
   pub font_size: f32,
   pub font_style: FontStyle,
@@ -200,7 +200,7 @@ impl Default for Text {
     Self {
       computed_text: String::new(),
       runs: Vec::new(),
-      span_runs: HashMap::new(),
+      span_runs: NodeMap::default(),
       font_family: "sans".to_string(),
       font_size: DEFAULT_FONT_SIZE,
       font_style: FontStyle::Normal,

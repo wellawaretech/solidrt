@@ -1144,7 +1144,13 @@ impl RenderTree {
     }
     let mut text = String::new();
     let mut runs = Vec::new();
-    let mut span_runs = HashMap::new();
+    // The text's own map, refilled: a sync runs per span change, so it
+    // allocates nothing once the map has grown to the text's spans.
+    let mut span_runs = match &mut self.node_mut(text_id).kind {
+      ElementKind::Text(t) => std::mem::take(&mut t.span_runs),
+      _ => return,
+    };
+    span_runs.clear();
     let children = self.node(text_id).children.clone();
     for child_id in children {
       self.collect_runs(child_id, &RunOverrides::default(), &mut text, &mut runs, &mut span_runs);
@@ -1175,7 +1181,7 @@ impl RenderTree {
     inherited: &RunOverrides,
     text: &mut String,
     runs: &mut Vec<TextRun>,
-    span_runs: &mut HashMap<u64, Range<usize>>,
+    span_runs: &mut NodeMap<Range<usize>>,
   ) {
     let node = self.node(id);
     let ElementKind::Span(span) = &node.kind else {

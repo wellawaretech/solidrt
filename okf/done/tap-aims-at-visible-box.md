@@ -486,7 +486,8 @@ review rounds:
   included, wherever no point is behind the eye at more than one level:
   the hit test and the geometry walk drop a point behind the eye at each
   level, while the GPU clips on the composed w only, so a point behind
-  the eye at two levels can still be drawn (held for the maintainer).
+  the eye at two levels can still be drawn
+  ([nested-3d-paint-behind-the-eye](../backlog/nested-3d-paint-behind-the-eye.md)).
   The strip between w = 0 and `NEAR_W` is drawn too, far out past the
   window, and taken by neither; the perspective doc, the `/tree` docs of
   `quad` and `visible` and the `PlaneInverse` doc state both. A
@@ -527,12 +528,28 @@ review rounds:
   the review measured within 1.4e-3 points of the old path when well
   conditioned and 0.07 near a collapsed scale.
 
-  The hit test of a large tree, release build, 2000 points over 20 102
-  nodes (100 rows of 100 cells with a child each; every row turned, every
-  tenth in perspective; a tree with no paint yet, so every hit walks all
-  of it), two builds run alternately three times on the same machine,
-  best of each: 3572 ms before, 2654 ms after. The fast path for views
-  with no matrix prop more than pays for the f64 projection.
+  The cost, release builds before and after on one desktop core, run
+  alternately, best of three runs each (a probe since removed; painted
+  trees of 20 101 nodes, 100 rows of 100 cells with a rect each; 500
+  points per hit case):
+
+  | Case | Before | After |
+  |---|---|---|
+  | hit test, no transform | 4.1 us | 4.1 us |
+  | hit test, every row turned and every cell scaled | 7.7 us | 8.8 us |
+  | hit test, every row and cell in 3D (every hit walks all of it) | 583 us | 796 us |
+  | hit test, one polyline of 10 000 points | 0.04 us | 26 us |
+  | one path to locals, no transform / turned / 3D | 0.047 us | 0.048 / 0.068 / 0.072 us |
+  | paint walk, 10 000 views moved, no transform / turned / 3D | 13.0 / 10.9 / 9.6 ms | 12.0 / 11.1 / 9.5 ms |
+  | a word changed in a text of 2000 spans | 159 us | 168 us |
+
+  The 3D hit pays for the exact projection in f64 (the build before
+  answered other nodes there); the polyline for a point test over its
+  segments, where any point of its box hit it before. A hit test runs per
+  pointer event, and once per drawn frame for each pointer that hovers
+  (`refresh_hover`). The text case read 243 us as first merged: each sync
+  filled a std map of the spans' runs anew. It is a `NodeMap` the text
+  keeps and refills now.
 - **A miss is a type.** `transform_to_local` answers `Option<Point>`:
   None (behind the eye, a collapsed transform, a result that is not a
   finite point) ends the hit descent for that subtree, where a sentinel at
@@ -655,6 +672,6 @@ fix; the rotation repros failed on the box-against-box code in the
 review, and the alloy rotation tests check that the box-against-box point
 misses.
 
-Not verified: a device; a real mouse across a dev reload; a desktop look
-at a nested-3D example on the glass (the maintainer will do it; the
-agreement shown is with the snapshot the renderer paints, read back).
+The maintainer looked at a nested-3D example on a desktop display
+(2026-12-27) and found it right. Not verified: a device; a real mouse
+across a dev reload.
