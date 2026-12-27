@@ -351,6 +351,12 @@ Shaped, not started.
   Billing, WorkManager, ...) can be neither dropped nor added per runtime;
   open: what that costs each app, and how per-app configuration such as a
   Firebase project reaches the stock code."
+- **[A project's own Android Player installs beside the stock one](backlog/android-project-player-provider-conflict.md)** [2026-12-27]
+  "The Player APK that `sol android` derives for a project with a custom
+  runtime gets the project's application id and label, but keeps the names
+  that the build made from the old id, such as the authority of androidx's
+  startup provider, so Android refuses to install it on a device that has the
+  stock Player: rename them all, as the pack path does."
 - **[Control-API queries stall after the Android picker returns a pick](backlog/android-query-stall-after-picker.md)** [2026-10-15]
   On the tablet, after a file dialog pick that kept the app behind DocumentsUI
   for minutes, queries to the client (dialog state, debug list, settle) timed
