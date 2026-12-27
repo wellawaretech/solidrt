@@ -37,6 +37,7 @@ use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure, ChannelReadHalf,
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{oneshot, watch, Notify, OwnedMutexGuard};
 use tokio::task::JoinHandle;
+use tokio::time::{timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
 use super::client::{peer_name, Link, SessionGuard};
@@ -514,8 +515,14 @@ pub(crate) struct ChannelState {
   /// Whether the server was asked to run the program. Before that a signal
   /// has nobody to go to.
   asked: AtomicBool,
-  /// Whether a SIGKILL goes to the program.
-  killed: AtomicBool,
+  /// When this side killed the program.
+  killed: OnceLock<Instant>,
+  /// The server reported the end of the program, or closed the channel.
+  /// `exit` can also say that this side let go of it.
+  ended: CancellationToken,
+  /// It opens no channel yet: programs that were killed before it are not
+  /// gone.
+  waits: AtomicBool,
   /// The channel has no task any more.
   gone: CancellationToken,
   /// The size of the terminal, `None` without one.
@@ -534,7 +541,7 @@ pub(crate) struct ChannelState {
 }
 
 impl ChannelState {
-  fn new(plan: &Plan) -> ChannelState {
+  pub(crate) fn new(plan: &Plan) -> ChannelState {
     let connects = matches!(plan.start, Start::Connect { .. });
     let stderr = Side::new(plan.shell.limits.stderr);
     // A connection has no stderr, and nobody could read what a server sends
@@ -547,7 +554,9 @@ impl ChannelState {
       adjusts: Backlog::default(),
       signals: Signals::default(),
       asked: AtomicBool::new(false),
-      killed: AtomicBool::new(false),
+      killed: OnceLock::new(),
+      ended: CancellationToken::new(),
+      waits: AtomicBool::new(false),
       gone: CancellationToken::new(),
       size: plan.shell.pty.as_ref().map(|pty| watch::Sender::new((pty.cols, pty.rows))),
       connects,
@@ -576,15 +585,22 @@ impl ChannelState {
     });
   }
 
+  /// The server reported the end of the program.
+  pub(crate) fn exit_reported(&self, exit: Exit) {
+    // First: whoever sees the exit can kill, and that asks for no signal.
+    self.ended.cancel();
+    self.exited(exit);
+  }
+
   /// The server closed the channel. Its data can still be in the queue.
   fn closed_by_server(&self) {
-    self.exited(Exit::default());
+    self.exit_reported(Exit::default());
     self.over.cancel();
   }
 
   /// A write that waits or comes later fails from here on: its bytes would
   /// not arrive.
-  fn close(&self) {
+  pub(crate) fn close(&self) {
     self.exited(Exit::default());
     self.over.cancel();
     self.closing.cancel();
@@ -592,23 +608,25 @@ impl ChannelState {
 
   /// `close`, after the server is asked to end the program. A program that
   /// ended gets no signal: its process number can be another's by now.
-  fn kill(&self) {
-    self.exit.send_if_modified(|known| {
-      let runs = known.is_none();
-      if runs {
-        // Before anybody sees the exit: what starts then waits for this one.
-        self.signals.add(KILL);
-        self.killed.store(true, Ordering::Relaxed);
-        *known = Some(Exit::default());
-      }
-      runs
-    });
+  pub(crate) fn kill(&self) {
+    if !self.ended.is_cancelled() && self.killed.set(Instant::now()).is_ok() {
+      // In this order: what starts when it sees the exit waits for this
+      // program, and the answer to the signal comes too late to be the exit.
+      self.exited(Exit::default());
+      self.signals.add(KILL);
+    }
     self.close();
   }
 
-  /// Whether the server was asked to kill a program that it was asked to run.
-  fn is_killed(&self) -> bool {
-    self.killed.load(Ordering::Relaxed) && self.asked.load(Ordering::Relaxed)
+  /// When this side killed a program that the server was asked to run.
+  fn killed_at(&self) -> Option<Instant> {
+    self.killed.get().copied().filter(|_| self.asked.load(Ordering::Relaxed))
+  }
+
+  /// The signals that wait.
+  #[cfg(test)]
+  pub(crate) fn signals(&self) -> Vec<&'static str> {
+    self.signals.names().clone()
   }
 
   /// Sends the signals that wait, if there is a program that can get them.
@@ -703,15 +721,21 @@ impl Channels {
     self.open().values().cloned().collect()
   }
 
-  /// Resolves when the programs that were killed until now are gone, or are
-  /// waited for no more. A program that starts sooner can be refused: the
-  /// others still have their places (`MaxSessions` of OpenSSH), and Dropbear
-  /// 2022.83 closes a channel whose program it did not start yet when another
-  /// program ends.
-  async fn killed_are_gone(&self) {
-    let killed = self.states().into_iter().filter(|state| state.is_killed());
-    for state in killed.collect::<Vec<_>>() {
-      state.gone.cancelled().await;
+  /// Resolves when the programs that were killed until now are gone, and at
+  /// the latest `wait` after the last kill. A program that starts sooner can
+  /// be refused: the others still have their places (`MaxSessions` of
+  /// OpenSSH), and Dropbear 2022.83 closes a channel whose program it did not
+  /// start yet when another program ends.
+  ///
+  /// Gone is more than ended. OpenSSH frees the place after this side closed
+  /// the channel too, once it handled all that came with the close. The
+  /// answer to the ping behind the close shows that.
+  async fn killed_are_gone(&self, wait: Duration) {
+    for state in self.states() {
+      if let Some(killed) = state.killed_at() {
+        // The end of the time is an end of the wait too.
+        let _ = timeout_at(killed + wait, state.gone.cancelled()).await;
+      }
     }
   }
 
@@ -743,7 +767,7 @@ impl Channels {
       return Err("the server reported the end of a program twice");
     }
     if let Some(state) = self.get(id) {
-      state.exited(exit);
+      state.exit_reported(exit);
     }
     Ok(())
   }
@@ -909,8 +933,6 @@ type Ready = oneshot::Sender<Result<(), SshError>>;
 
 /// The task of a channel: opens it, runs its pump, and closes it.
 async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
-  let mut credit = Some(Credit::new(&link.switch));
-  let mut late = pin!(tokio::time::sleep(link.open_timeout));
   let mut ready = Some(ready);
   let mut answer = |result| {
     if let Some(ready) = ready.take() {
@@ -923,6 +945,21 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
     SshError::new(SshErrorCode::Timeout, text)
   };
 
+  if !matches!(plan.start, Start::Connect { .. }) {
+    state.waits.store(true, Ordering::Relaxed);
+    tokio::select! {
+      biased;
+      end = link.switch.ended() => return answer(Err(link.error(end))),
+      // Nobody wants the program any more, so no channel opens for it.
+      () = state.closing.cancelled() => return,
+      () = link.channels().killed_are_gone(link.kill_wait) => {}
+    }
+    state.waits.store(false, Ordering::Relaxed);
+  }
+
+  // The time of the server starts here: the wait above is not its own.
+  let mut late = pin!(tokio::time::sleep(link.open_timeout));
+  let mut credit = Some(Credit::new(&link.switch));
   // After the timeout it still waits: a channel that is confirmed late has
   // to be closed.
   let mut waits = true;
@@ -933,10 +970,7 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
           let (from, from_port) = SSH_ORIGIN;
           link.handle.channel_open_direct_tcpip(host, (*port).into(), from, from_port.into()).await
         }
-        Start::Command(_) | Start::Shell | Start::Subsystem(_) => {
-          link.channels().killed_are_gone().await;
-          link.handle.channel_open_session().await
-        }
+        Start::Command(_) | Start::Shell | Start::Subsystem(_) => link.handle.channel_open_session().await,
       }
     });
     let mut ended = pin!(link.switch.ended());
@@ -995,10 +1029,9 @@ async fn serve(link: Link, state: Arc<ChannelState>, plan: Plan, ready: Ready) {
       stop
     }
     Err(NotStarted::Late) => {
-      // It can run all the same, and nobody has a handle on it. Before the
-      // answer: the caller drops its handle then, which closes without a kill.
-      state.kill();
       answer(Err(timeout(&pump.asked)));
+      // It can run all the same, and nobody has a handle on it.
+      state.kill();
       Stop::Closing
     }
     Err(NotStarted::Failed(error)) => {
@@ -1314,8 +1347,9 @@ impl Pump {
 
   /// Sends the signals that wait, closes the channel at the server, and
   /// drops what still comes. A program that is killed gets the end of its
-  /// stdin too, which ends many that get no signal, and some time to end:
-  /// then the server closes the channel first.
+  /// stdin too, which ends many that get no signal, and some time to end.
+  /// Halfway it gets a second SIGKILL: OpenSSH loses one that comes before
+  /// the program has a process group of its own.
   ///
   /// russh keeps the queue of a channel that this side closed for as long as
   /// the session lives, so it has to be empty in the end: the answer to a
@@ -1324,23 +1358,26 @@ impl Pump {
   async fn say_goodbye(&mut self) {
     let state = self.state.clone();
     let link = self.link.clone();
-    let closed = Notify::new();
     let goodbye = async {
       state.send_signals().await;
       if let Some(write) = state.write.get() {
-        if state.is_killed() {
+        if let Some(killed) = state.killed_at() {
           if *state.stdin.lock().await {
             // An error is the end of the session, here and below.
             let _ = write.eof().await;
           }
-          let _ = tokio::time::timeout(link.kill_wait, closed.notified()).await;
+          if timeout_at(killed + link.kill_wait / 2, state.ended.cancelled()).await.is_err() {
+            let _ = write.signal(to_russh(KILL)).await;
+            // It gets no more time than this.
+            let _ = timeout_at(killed + link.kill_wait, state.ended.cancelled()).await;
+          }
         }
         if write.close().await.is_ok() {
           let _ = link.handle.send_ping().await;
         }
       }
     };
-    let wait = if self.state.is_killed() { self.link.kill_wait } else { Duration::ZERO };
+    let wait = if self.state.killed_at().is_some() { self.link.kill_wait } else { Duration::ZERO };
     let mut goodbye = pin!(tokio::time::timeout(self.link.open_timeout.saturating_add(wait), goodbye));
     let mut ended = pin!(self.link.switch.ended());
     let mut open = true;
@@ -1350,10 +1387,8 @@ impl Pump {
         _ = &mut ended => break,
         _ = &mut goodbye => break,
         message = self.read.wait(), if open => {
-          if matches!(message, Some(ChannelMsg::Close) | None) {
-            open = false;
-            closed.notify_one();
-          }
+          // A close shows in russh's callbacks too.
+          open = !matches!(message, Some(ChannelMsg::Close) | None);
         }
       }
     }
@@ -1409,10 +1444,11 @@ impl Child {
   }
 
   /// Asks the server to kill the program (SIGKILL, after the signals before
-  /// it) and closes the channel, at the latest after `SSH_KILL_WAIT_MS`. Here
-  /// it takes effect at once: the streams end after what they hold, a write
-  /// fails, and `status` resolves with an empty `Exit`. The next program of
-  /// the session starts when this one is gone, or after that time.
+  /// it, and once more when it does not end) and closes the channel, at the
+  /// latest after `SSH_KILL_WAIT_MS`. Here it takes effect at once: the
+  /// streams end after what they hold, a write fails, and `status` resolves
+  /// with an empty `Exit`. The next program of the session starts when this
+  /// one is gone, or after that time.
   ///
   /// SSH gives no promise that the program ends. One that lives on keeps its
   /// place among the programs of a session (`MaxSessions` of OpenSSH). A drop
@@ -1569,14 +1605,11 @@ impl Command {
     let session = self.session.clone();
     async move {
       let link = session.link().clone();
-      let late = {
-        let link = link.clone();
-        async move {
-          let Some(timeout) = timeout else { return std::future::pending().await };
-          tokio::time::sleep(timeout).await;
-          let text = format!("{}: the command took over {} ms", link.phase(), timeout.as_millis());
-          SshError::new(SshErrorCode::Timeout, text)
-        }
+      let over = link.clone();
+      let late = async move {
+        let Some(timeout) = timeout else { return std::future::pending().await };
+        tokio::time::sleep(timeout).await;
+        timeout.as_millis()
       };
       // On the I/O runtime, so a busy host does not leave stderr to grow.
       let mut run = Attached(io_runtime::handle().spawn(async move {
@@ -1585,7 +1618,14 @@ impl Command {
         let output = tokio::select! {
           biased;
           output = collect(child, runs, max) => output,
-          error = late => Err(error.into()),
+          millis = late => {
+            let why = match held.state.waits.load(Ordering::Relaxed) {
+              true => ". It did not start: it waited for a program that was killed before it",
+              false => "",
+            };
+            let text = format!("{}: the command took over {millis} ms{why}", over.phase());
+            Err(SshError::new(SshErrorCode::Timeout, text).into())
+          }
         };
         if output.is_err() {
           held.state.kill();

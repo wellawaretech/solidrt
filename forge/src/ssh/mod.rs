@@ -89,7 +89,8 @@ pub const SSH_STDERR_WAIT_MS: u64 = 2000;
 
 /// How long a killed program keeps its channel, and a program that starts
 /// after it waits: a round trip and the end of a process on a slow server,
-/// short for a server that does not kill.
+/// short for a server that does not kill. After half of it the SIGKILL goes
+/// out again, so a program has that long to be ready for a signal.
 pub const SSH_KILL_WAIT_MS: u64 = 1000;
 
 /// How long the server may take to open a channel, as long as to connect.

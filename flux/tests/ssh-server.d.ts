@@ -67,7 +67,10 @@ declare module "flux:test/ssh-server" {
     closed: number
     /** The line of each command that it ran. */
     commands: string[]
-    /** The signals that came, in order, such as "SIGTERM". */
+    /**
+     * The signals that came, in order, such as "SIGTERM". One for a program
+     * that a "SIGKILL" ended before is not here.
+     */
     signals: string[]
   }
 

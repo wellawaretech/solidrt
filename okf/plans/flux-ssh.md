@@ -236,7 +236,7 @@ declare module "flux:ssh" {
 | `pty` | Off: the bytes arrive unchanged. On: a terminal, with stderr inside stdout. `resize()` without it throws. `shell()` without it is a shell on plain streams. |
 | `stdin` | A write waits while the window is full, and while a held stdout keeps `SSH_ADJUST_BACKLOG` window adjusts unread. `close()` sends EOF and the streams stay readable. |
 | `stderr` | One that is full and not read holds stdout back for `SSH_STDERR_WAIT_MS` (2000), once. Then it gives what it holds and fails with an `Error` that names `maxUnreadStderr`, and stdout goes on. An app that wants no stderr calls `stderr.cancel()` at the start: nothing waits then. |
-| `kill()` | Asks the server for `SIGKILL`, after the signals that were asked before, and ends the app's side at once: `status()` settles, the streams end, and a write that waits or comes later rejects with `refused`. The session stays open. The runtime then closes the channel, and the next program of the session waits for that ("Closing", section 4). A program that already reported its end gets no signal. SSH does not promise that the program ends. |
+| `kill()` | Asks the server for `SIGKILL`, after the signals that were asked before, and ends the app's side at once: `status()` settles, the streams end, and a write that waits or comes later rejects with `refused`. The session stays open. A program that does not end gets a second `SIGKILL` after half of `SSH_KILL_WAIT_MS`. The runtime then closes the channel, and the next program of the session waits for that ("Closing", section 4). A program whose end the server reported gets no signal. SSH does not promise that the program ends. |
 | `kill("SIGTERM")` | Sends the signal request, which a server may ignore. Dropbear loses one that comes before the program runs: wait for its first output. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. `status()` reports the same names. A signal still goes out when `kill()`, `session.close()` or the drop of the child follows at once. |
 | `status()` | Settles when the server reports the exit. `{ code: null, signal: null, success: false }` after `kill()`, after the `timeoutMs` of `spawn()`, and for a channel closed without a report. Dropbear reports the exit after it sent the last output, so there an unread stdout larger than the window holds it back. |
 | `output()` | Rejects with `timeout` when `timeoutMs` has passed since the call: the time to open the channel and to start the program counts. Rejects with an `Error` when stdout or stderr passes `maxOutputBytes` (Node's `maxBuffer`, which counts each one too). In both cases the program is killed as `kill()` does it. It closes `stdin` after the option's bytes; `spawn()` leaves it open. |
@@ -273,7 +273,7 @@ both to every list, and an app list that names them throws.
 | An unread stderr errors past its bound | To let it stall stdout, as Go and Node do: a program that logs would stop for a stream the app never looked at. |
 | `kill(signal?)`, `pty`, `resize` | Own names here: [subprocess-and-worker-control](../backlog/subprocess-and-worker-control.md) plans the same for `Child`. The shapes here are the shapes there. |
 | `kill()`, a `timeoutMs` that passes and `output()` over its bound ask for `SIGKILL`, then close the channel | To close the channel alone, which the first version of this plan chose because "SSH has nothing stronger". That is wrong. Without a signal the program lives on, and at OpenSSH it keeps one of the 10 places of the session (`MaxSessions`), so ten timeouts make a session useless. `kill()` of `flux:subprocess` also means the end of the program. |
-| The next program waits until the killed ones are gone, for `SSH_KILL_WAIT_MS` at most | To start it at once, which a server can refuse: at OpenSSH the killed program can still have its place, and Dropbear 2022.83 closes a channel whose program it did not start yet when another program ends. To try again after a refusal: the command could then run twice. |
+| The next program waits until the killed ones are gone, until `SSH_KILL_WAIT_MS` after the kill at most | To start it at once, which a server can refuse: at OpenSSH the killed program can still have its place, and Dropbear 2022.83 closes a channel whose program it did not start yet when another program ends. To try again after a refusal: the command could then run twice. |
 | `generateKey` is sync and stores nothing | As `generateCertificate` in `flux:net`. |
 | `connectOver(stream)` | A `proxyJump` option: `session.connect()` gives a stream and `connectOver` takes one, so a jump host needs no option of its own. |
 | `connectOver` takes the runtime's own streams | Any `{ readable, writable }` pair: every packet would pass through JavaScript. |
@@ -459,7 +459,11 @@ its other channels while one is blocked.
 | `output()` past `maxOutputBytes` | Rejects; the program gets `SIGKILL` and the channel closes. |
 | `kill("SIGTERM")` (real) | `signal` is `SIGTERM`. |
 | `kill()`, `kill("SIGTERM"); kill()`, a `timeoutMs` that passes (real) | The signals arrive in this order, `SIGKILL` last, and no program is left. |
-| Ten killed `sleep 300`, then a program (real) | It runs. |
+| Ten killed `sleep`, then a program (real) | It runs. |
+| 50 programs that are killed right after `spawn()` (real) | No program is left. |
+| A program that loses its first `SIGKILL` | It gets a second one, and the next program starts then. |
+| A killed program that left one in a session of its own, eleven times (real) | The next program starts at once: the wait ends with the report of the end. |
+| `output()` that times out while it waits for a killed program | `timeout`, the text says it, and no channel opened. |
 | A child that the app drops (real) | The program lives on, and got no `SIGKILL`. |
 | `kill()`, then `session.close()` (real) | No program is left. |
 | `kill()` with a server that does not answer | `status()`, the streams and the writes settle at once; the channel is given up after its bound. |
@@ -505,14 +509,21 @@ links no `russh` and has no `"ssh"` capability, and the size row in
 - Android needs the `internet` use, which is on by default. `internet:
   false` drops the permission and no capability (`lattice/src/manifest.rs`),
   so `flux:ssh` is there and each connect fails with `unreachable`.
-- Dropbear loses a signal that comes before the program runs (15 of 15 sent
-  at once, none sent after the first output). OpenSSH does not.
+- A server can lose a signal that comes as the program starts. Dropbear does
+  before the program runs (15 of 15 sent at once, none sent after the first
+  output). OpenSSH does before the program has its process group (`killpg: No
+  such process` in its log): on a busy machine 4 of 200 programs outlived a
+  `kill()` right after `spawn()`. With the second `SIGKILL` none did, at
+  either server. A `kill()` with `session.close()` right behind it has no
+  second one: at the very start of a program both can be lost to it.
 - `kill()` is a request. A server can ignore it. Dropbear signals the first
   process of the command line only, so what a shell started can live on; a
   line that starts with `exec` has one process.
 - At OpenSSH a program that lives on after `kill()` keeps its place in the
   session. A session has 10 places by default (`MaxSessions`), and the next
-  program is `refused` when all are taken.
+  program is `refused` when all are taken. What the program started keeps no
+  place: OpenSSH reports the end of the first process, and frees the place
+  when this side closes the channel.
 - Dropbear 2022.83 can refuse a program that starts at the moment another one
   ends ("the server closed the channel at the command"). The command did not
   run. Newer versions do not do this. A program that starts after a `kill()`
@@ -709,7 +720,9 @@ views:
 | `size: watch<(u32, u32)>` | `resize()` | The controls, which send the latest |
 | `signals`: the names that were not sent yet, each once, and a `Notify`. A name goes out of the list after it was sent, and one task sends at a time | `signal()`, `kill()` | The controls, the goodbye of the pump, `Session::close()` |
 | `asked: AtomicBool` | The pump, when the request for the program is on its way | Who sends signals: without a program there is none to signal |
-| `killed: AtomicBool` | `kill()`, without an exit before it | The goodbye, and the next program |
+| `ended: CancellationToken` | `Handler::exit_status`, `exit_signal`, `channel_close`. Not the `exit` watch, which this side sets too when it lets go | `kill()`, which signals no program that ended; the goodbye |
+| `killed: OnceLock<Instant>` | The first `kill()`, without a reported end before it | The goodbye, and the next program |
+| `waits: AtomicBool` | The task, while programs that were killed before are not gone | The text of the timeout of `output()` |
 | `closing: CancellationToken` | `kill()`, a timeout, the last drop | The pump |
 | `gone: CancellationToken` | The end of the pump | The next program |
 | `over: CancellationToken` | With `closing`, `Handler::channel_close`, the end of the pump | The writes: russh wakes a write that waits for window neither when the channel closes nor when the session ends |
@@ -788,18 +801,25 @@ would be lost.
 
 **Closing.** On `closing` the pump sends the signals that wait. For a program
 that was killed it then sends the end of stdin, which ends many programs that
-get no signal, and waits until the server closes the channel, for
-`SSH_KILL_WAIT_MS` at most. Then it sends `close()`, takes and drops messages
-until `send_ping()` answers, empties the queue once more, and drops the read
-half. Without this russh keeps up to a window of bytes for the session's life.
+get no signal, and waits until the server reports the end or closes the
+channel. Half of `SSH_KILL_WAIT_MS` after the kill it sends `SIGKILL` again,
+and it waits until all of that time passed. Then it sends `close()`, takes and
+drops messages until `send_ping()` answers, empties the queue once more, and
+drops the read half. Without this russh keeps up to a window of bytes for the
+session's life.
 All of it takes at most `SSH_OPEN_TIMEOUT_MS`, and the wait of a killed
 program. What the app holds settles before it.
 
 A program (a command, a shell, a subsystem) opens its channel when the
-programs that were killed before it are gone. The answer to the ping shows
-that the server is done with their channels. A connection through the server
-waits for none: it has no program and takes no place. The wait counts for
-the timeouts of the open and of `output()`.
+programs that were killed before it are gone, and at the latest
+`SSH_KILL_WAIT_MS` after the last kill. Gone means that the ping behind the
+close is answered: OpenSSH frees the place of a program that ended only after
+it handled the close. A server that does not answer holds the next program up
+for the time of the kill, and not for the goodbye. A connection through the
+server waits for none: it has no program and takes no place. The wait counts
+for the timeout of `output()`, whose error then says it, and not for
+`SSH_OPEN_TIMEOUT_MS`, the time of the server. A program that is given up
+while it waits opens no channel.
 
 **`output()`** opens with no stderr bound of its own and reads both buffers
 at once, on the I/O runtime, up to `maxOutputBytes` each. Over the cap,
@@ -1005,7 +1025,8 @@ host keys, the login rules, the algorithm lists, the window, the variables,
 the subsystems and the shell. A command line is its own script
 (`test_program.rs`): `out 1000; say done; exit 3`. It records logins, open
 sockets, received bytes, commands, signals and channel closes. A `SIGKILL`
-ends a program at any step, unless its line holds `stubborn`.
+ends a program at any step. A line with `deaf` needs two, and one with
+`stubborn` does not end.
 JavaScript reaches it as the module `flux:test/ssh-server` (`startServer`),
 behind the feature `ssh-test-server` of the `flux` binary, typed in `flux/tests/ssh-server.d.ts`
 beside `pem.d.ts`, and not in the published types.
@@ -1026,7 +1047,8 @@ can stand between two sides whose keys belong to both.
 | A full window, the echo server, the 64 KiB window | `channel.rs` | No read-ahead; 100 slots; no gate |
 | `maxOutputBytes`, `kill`, a timeout | `channel.rs`, `ssh.test.ts`: the signals and the closed channel in the server's record. `real.rs`: no process is left | Do not close; close without the signals; `SIGKILL` first |
 | A dropped child, `session.close()` after `kill()` | `channel.rs`, `ssh.test.ts`, `real.rs` | `SIGKILL` on the drop; a close without the signals |
-| The program after a killed one | `channel.rs`: one that ends at its signal, at its stdin's end, and never. `real.rs`: ten killed programs | No wait; a wait without a bound; a goodbye that is shorter than the wait |
+| The program after a killed one | `channel.rs`: one that ends at its signal, at its stdin's end, and never. `real.rs`: ten killed programs | No wait; a wait to the end of the goodbye; a goodbye that is shorter than the wait; a wait that a reported end does not end; an open after it was given up |
+| A second `SIGKILL` | `channel.rs`: a program that ignores the first one; one whose end is reported gets no other. A kill after every handle is gone, on a `ChannelState` alone | No second one; one also after the end; a drop that counts as an end |
 | Pins, rekey, logins, prompts | `session.rs` | Accept every key; skip step 5 of the login |
 | A goodbye past unread bytes | `transport.rs`: over a socket, the peer still sends; a peer that never closes gets the grace | Close at once |
 | A login with a key | `session.rs`: the signature is made on another thread than the I/O thread | Sign in russh's loop |
@@ -1069,7 +1091,7 @@ probe against both this way.
 | `SSH_AHEAD_BASE_BYTES` | 4 MiB | Framing and control messages beside the credit |
 | `SSH_STDERR_WAIT_MS` | 2000 | Longer than a busy frame or a slow start, short for a stdout that waits |
 | `SSH_OPEN_TIMEOUT_MS` | 10000 | As the connect |
-| `SSH_KILL_WAIT_MS` | 1000 | A killed program is gone after one round trip. Longer only holds up the program after one that ignores its signal |
+| `SSH_KILL_WAIT_MS` | 1000 | A killed program is gone after one round trip. The second `SIGKILL` goes out after half of it. Longer only holds up the program after one that ignores its signals |
 | `SSH_TERM` | `xterm-256color` | The default `TERM` of a terminal |
 | `SSH_ORIGIN` | `127.0.0.1`, port 0 | Where a connection through the server says it comes from (RFC 4254, 7.2); for the server's log, and no address of the device |
 | `SSH_CONNECT_TIMEOUT_MS`, `SSH_KEEPALIVE_MS`, `SSH_KEEPALIVE_MISSED` | 10000, 15000, 3 | The defaults of the API; the last is OpenSSH's |

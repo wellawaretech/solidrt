@@ -27,7 +27,7 @@ use tokio::sync::{oneshot, watch};
 use super::algorithms::{AlgorithmChoice, Algorithms};
 use super::channel::signal_name;
 use super::keys::{generate_key, HostKey, KeyType};
-use super::test_program::{pattern, Program, Told, STDERR};
+use super::test_program::{dies_after, pattern, Program, Told, STDERR};
 use super::{SSH_MAX_PACKET_BYTES, SSH_WINDOW_BYTES};
 use crate::value::Value;
 
@@ -182,7 +182,8 @@ pub struct ServerRecord {
   pub closed: usize,
   /// The line of each command that it ran.
   pub commands: Vec<String>,
-  /// The signals that came for a channel, in order.
+  /// The signals that came for a channel, in order, without those for a
+  /// program that a SIGKILL ended before.
   pub signals: Vec<String>,
 }
 
@@ -234,6 +235,12 @@ struct Shared {
 }
 
 impl Shared {
+  fn closed(&self, counted: &AtomicBool) {
+    if !counted.swap(true, Ordering::Relaxed) {
+      self.record.send_modify(|record| record.closed += 1);
+    }
+  }
+
   fn sessions(&self) -> MutexGuard<'_, HashMap<usize, server::Handle>> {
     self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
   }
@@ -509,6 +516,9 @@ struct Slot {
   /// Taken by the program.
   channel: Option<Channel<Msg>>,
   told: watch::Sender<Told>,
+  /// Whether the record counts it as closed. A kill and the close of the
+  /// client can cross.
+  counted: Arc<AtomicBool>,
 }
 
 impl Client {
@@ -554,12 +564,13 @@ impl Client {
     let Some(channel) = slot.channel.take() else { return session.channel_failure(id) };
     session.channel_success(id)?;
     let (read, write) = channel.split();
+    slot.told.send_modify(|told| told.dies_after = dies_after(script));
     let program = Program { id, handle: session.handle(), read, write, told: slot.told.subscribe() };
     let script = script.to_string();
-    let shared = self.shared.clone();
+    let (shared, counted) = (self.shared.clone(), slot.counted.clone());
     tokio::spawn(async move {
       if program.run(&script).await {
-        shared.record.send_modify(|record| record.closed += 1);
+        shared.closed(&counted);
       }
     });
     Ok(())
@@ -665,7 +676,7 @@ impl server::Handler for Client {
       return Ok(());
     }
     let id = channel.id();
-    self.channels.insert(id, Slot { channel: Some(channel), told: watch::Sender::default() });
+    self.channels.insert(id, Slot { channel: Some(channel), told: watch::Sender::default(), counted: Arc::default() });
     match self.shared.fault {
       Some(Fault::SilentAtOpen) => {
         let shared = self.shared.clone();
@@ -769,9 +780,13 @@ impl server::Handler for Client {
   }
 
   async fn signal(&mut self, id: ChannelId, signal: Sig, _session: &mut server::Session) -> Result<(), russh::Error> {
+    // One that comes for a program that is dead goes to nobody.
+    if self.channels.get(&id).is_some_and(|slot| slot.told.borrow().is_killed()) {
+      return Ok(());
+    }
     self.shared.record.send_modify(|record| record.signals.push(signal_name(&signal)));
     self.tell(id, |told| {
-      told.killed |= matches!(signal, Sig::KILL);
+      told.kills += usize::from(matches!(signal, Sig::KILL));
       told.signal = Some(signal);
     });
     Ok(())
@@ -815,8 +830,9 @@ impl server::Handler for Client {
   }
 
   async fn channel_close(&mut self, id: ChannelId, _session: &mut server::Session) -> Result<(), russh::Error> {
-    self.channels.remove(&id);
-    self.shared.record.send_modify(|record| record.closed += 1);
+    // A connection has no slot, and no kill.
+    let counted = self.channels.remove(&id).map(|slot| slot.counted).unwrap_or_default();
+    self.shared.closed(&counted);
     Ok(())
   }
 }

@@ -341,10 +341,14 @@ SSH does not tell the client that the program stopped. Know these limits:
 - Dropbear, the server on many small devices, sends the signal only to the
   first process of the line. A program that the shell started can continue.
   Start the line with `exec` to have one process: `exec sleep 60`.
-- Dropbear loses a signal that comes before the program runs. Wait for the
-  first output before you call `kill("SIGTERM")`.
-- The next program of the session starts when the server closed the channel
-  of the program that you killed, or after 1 second.
+- A server can lose a signal that comes while the program starts. Wait for
+  the first output before you call `kill("SIGTERM")`.
+- After `kill()`, the runtime sends the signal again when the program does not
+  stop. It cannot do this after `session.close()`. Before you close the
+  session, wait for the first output of a program that you want to kill.
+- The next program of the session starts when the program that you killed is
+  gone, at most 1 second after `kill()`. This time counts for the `timeoutMs`
+  of `output()`.
 - With OpenSSH, a program that continues after `kill()` keeps its place in
   the session. Refer to [Servers are different](#servers-are-different).
 

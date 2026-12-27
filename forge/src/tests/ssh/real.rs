@@ -21,7 +21,7 @@ use super::{run, TEST_MAX};
 use crate::ssh::{
   connect_over, generate_key, AlgorithmChoice, Auth, AuthMethod, Carrier, Challenge, CommandOptions, ConnectOptions,
   Exit, HostKeyCheck, HostKeyPin, KeyType, OutputError, Pty, Session, ShellOptions, SshError, SshErrorCode, Step,
-  UnreadLimits,
+  UnreadLimits, SSH_KILL_WAIT_MS,
 };
 
 /// What goes through a program and back.
@@ -38,9 +38,9 @@ const LOOK_AGAIN: Duration = Duration::from_millis(20);
 /// The `timeout` of a command that takes longer.
 const COMMAND_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// Programs that are killed before they show that they run: fewer than
-/// `OPENSSH_MAX_SESSIONS`.
-const KILLED_AT_START: usize = 5;
+/// Programs that are killed before they show that they run. OpenSSH loses the
+/// first signal of some of them, on a busy machine more than on another.
+const KILLED_AT_START: usize = 50;
 
 /// `MaxSessions` of OpenSSH, whose default the servers keep.
 const OPENSSH_MAX_SESSIONS: usize = 10;
@@ -108,6 +108,14 @@ async fn running(session: &Session, mark: &str) -> usize {
   let search = format!("pgrep -c -u $(id -u) -f '[{first}]{rest}'");
   let done = output(session, &search, CommandOptions::default()).await.expect("the search runs");
   String::from_utf8(done.stdout).expect("text").trim().parse().expect("a count")
+}
+
+/// Ends the programs with `mark`.
+async fn end(session: &Session, mark: &str) {
+  let (first, rest) = mark.split_at(1);
+  let line = format!("pkill -u $(id -u) -f '[{first}]{rest}'");
+  assert_eq!(output(session, &line, CommandOptions::default()).await.expect("it runs").exit, code(0));
+  assert_gone(session, mark).await;
 }
 
 /// Waits until no program with `mark` is left.
@@ -332,11 +340,31 @@ fn killed_programs_leave_room_for_the_next_one() {
   on_each(|server| async move {
     let session = server.session().await;
     for _ in 0..OPENSSH_MAX_SESSIONS {
-      spawn(&session, "sleep 300").await.kill();
+      spawn(&session, "sleep 3008").await.kill();
     }
     // At once, without a refusal.
     answers(&session).await;
-    assert_eq!(running(&session, "sleep 300").await, 0);
+    assert_eq!(running(&session, "sleep 3008").await, 0);
+  });
+}
+
+/// What a program starts in a session of its own gets no signal, and holds
+/// the output of the killed one open. The server reports the end all the
+/// same, and has room for the next program at once.
+#[test]
+#[ignore = "needs the servers of ssh-test-servers.sh"]
+fn a_program_that_gets_away_from_a_kill_holds_nobody_up() {
+  on_each(|server| async move {
+    let session = server.session().await;
+    for left in 1..=OPENSSH_MAX_SESSIONS + 1 {
+      let child = spawn(&session, "setsid sh -c 'echo ready; exec sleep 3009' & wait").await;
+      assert_eq!(line(&mut child.stdout()).await, "ready");
+      let started = Instant::now();
+      child.kill();
+      assert_eq!(running(&session, "sleep 3009").await, left);
+      assert!(started.elapsed() < Duration::from_millis(SSH_KILL_WAIT_MS), "{:?}", started.elapsed());
+    }
+    end(&session, "sleep 3009").await;
   });
 }
 
@@ -366,9 +394,7 @@ fn a_dropped_program_lives_on_at_a_real_server() {
       tokio::time::sleep(LOOK_AGAIN).await;
     }
     assert_eq!(running(&session, "sleep 3007").await, 1);
-    let ended = output(&session, "pkill -u $(id -u) -f '[s]leep 3007'", CommandOptions::default()).await;
-    assert_eq!(ended.expect("it runs").exit, code(0));
-    assert_gone(&session, "sleep 3007").await;
+    end(&session, "sleep 3007").await;
   });
 }
 

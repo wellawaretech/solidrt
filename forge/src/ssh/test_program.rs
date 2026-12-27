@@ -17,9 +17,11 @@
 //! | `die` | Reports the last signal as its end |
 //! | `dies N` | Reports a signal as its end again and again, each time with a text of N bytes |
 //! | `stubborn` | Nothing. No SIGKILL ends this program |
+//! | `deaf` | Nothing. The first SIGKILL does not end this program |
 //! | `quit` | Closes the channel, whatever steps come after |
 //!
-//! A SIGKILL ends the program at any step, unless `stubborn` is one of them.
+//! A SIGKILL ends the program at any step, unless `stubborn` or `deaf` is one
+//! of them.
 //!
 //! At the end of the script the channel closes. Another step is unknown, as a
 //! program that is not there: exit code 127.
@@ -56,7 +58,25 @@ pub(super) struct Told {
   pub(super) term: String,
   pub(super) size: Option<(u32, u32)>,
   pub(super) signal: Option<Sig>,
-  pub(super) killed: bool,
+  /// The SIGKILLs that came, and how many it takes to end the program.
+  pub(super) kills: usize,
+  pub(super) dies_after: usize,
+}
+
+impl Told {
+  pub(super) fn is_killed(&self) -> bool {
+    self.dies_after > 0 && self.kills >= self.dies_after
+  }
+}
+
+/// How many SIGKILLs end the program of `script`.
+pub(super) fn dies_after(script: &str) -> usize {
+  let has = |name: &str| script.split(';').any(|step| step.trim() == name);
+  match (has("stubborn"), has("deaf")) {
+    (true, _) => usize::MAX,
+    (_, true) => 2,
+    _ => 1,
+  }
 }
 
 pub(super) struct Program {
@@ -83,11 +103,10 @@ impl Program {
   /// Returns whether a SIGKILL ended it.
   pub(super) async fn run(self, script: &str) -> bool {
     let (id, handle, mut told) = (self.id, self.handle.clone(), self.told.clone());
-    let stubborn = script.split(';').any(|step| step.trim() == "stubborn");
     tokio::select! {
       biased;
       // Fails with the end of the session.
-      Ok(_) = told.wait_for(|told| told.killed), if !stubborn => {}
+      Ok(_) = told.wait_for(Told::is_killed) => {}
       () = self.steps(script) => return false,
     }
     let _ = handle.exit_signal_request(id, Sig::KILL, false, String::new(), String::new()).await;
@@ -112,7 +131,7 @@ impl Program {
     let (name, argument) = step.split_once(' ').unwrap_or((step, ""));
     let count = argument.parse::<usize>().unwrap_or_default();
     match name {
-      "" | "stubborn" => {}
+      "" | "stubborn" | "deaf" => {}
       "out" | "err" => {
         let data = Bytes::from(pattern(count));
         for at in (0..count).step_by(WRITE_BYTES) {

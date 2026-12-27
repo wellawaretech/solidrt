@@ -279,11 +279,17 @@ declare module "flux:ssh" {
      * signal, and Dropbear sends it to the first process of the command line
      * only. With OpenSSH a program that goes on keeps its place in the
      * session, which has 10 of them by default. The next program of the
-     * session starts when the killed one is gone, or after 1 second.
+     * session starts when the killed one is gone, at most 1 second after the
+     * kill.
      *
-     * With a name: asks the server to send that signal to the program. A
-     * server can ignore it. "SIGSTOP", "SIGCONT" and the other names that
-     * SSH does not have throw a `TypeError`.
+     * A server can lose a signal that comes while the program starts. The
+     * runtime thus sends "SIGKILL" again when the program does not end.
+     * {@link Session.close} immediately after `kill()` prevents that.
+     *
+     * With a name: asks the server one time to send that signal to the
+     * program. A server can ignore it, or lose it while the program starts.
+     * "SIGSTOP", "SIGCONT" and the other names that SSH does not have throw a
+     * `TypeError`.
      */
     kill(signal?: SignalName): void
     /** Tells the program a new size of its terminal. Throws without `pty`. */
