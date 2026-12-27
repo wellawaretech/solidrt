@@ -1,4 +1,4 @@
-import { createSignal, For, Show, getBoundingBox, onCleanup, onLayout, withAlpha } from "@solidrt/core"
+import { createMemo, createSignal, For, Show, getBoundingBox, onCleanup, onLayout, withAlpha } from "@solidrt/core"
 import type { LayoutProps } from "@solidrt/core"
 import { createPress } from "./press"
 import { theme } from "./theme"
@@ -43,6 +43,9 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
   // which createSignal would read as a compute; the cast picks the value form.
   let [internal, setInternal] = createSignal<T | undefined>(props.defaultValue as Exclude<T | undefined, Function>)
   let value = () => (props.value !== undefined ? props.value : internal())
+  // Read once per change: an inline `options={[...]}` or `options={list.map(..)}`
+  // builds new objects on every read, and the segments are keyed by them.
+  let options = createMemo(() => props.options)
   let select = (v: T) => {
     if (props.value === undefined) setInternal(() => v)
     props.onChange?.(v)
@@ -58,7 +61,7 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
   // the segments read as one joined control. [tl, tr, br, bl].
   let corners = (i: number): number | [number, number, number, number] => {
     let r = radius()
-    let last = props.options.length - 1
+    let last = options().length - 1
     if (last === 0) return r
     if (i === 0) return [r, 0, 0, r]
     if (i === last) return [0, r, r, 0]
@@ -75,11 +78,13 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
   // The indicator is positioned from measured segment boxes (control-relative
   // x and width per segment), so a selection change retargets it without a
   // reflow and unequal rounding never misaligns it. Remeasured each layout.
-  // Segment nodes are keyed by option value, not by the For index: a ref
-  // callback runs in the element's owned scope, where reading the index
-  // signal warns (STRICT_READ_UNTRACKED) and would go stale on a reorder.
+  // Segment nodes are keyed by the option object, the For row's identity,
+  // not by the For index or the option's value: a ref callback reads
+  // untracked, so the index signal or a store-backed option's value read
+  // there warns (STRICT_READ_UNTRACKED) and would go stale on a reorder or
+  // a value change, while the row's object is fixed for the row's life.
   let root: { id: number } | undefined
-  let segs = new Map<T, { id: number }>()
+  let segs = new Map<Option<T>, { id: number }>()
   let [boxes, setBoxes] = createSignal<{ x: number; w: number }[]>([])
   // Which segment is pressed, so the indicator sinks under the finger on
   // its own segment only.
@@ -94,8 +99,8 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
     let r = getBoundingBox(root)
     if (!r) return
     let next: { x: number; w: number }[] = []
-    for (let i = 0; i < props.options.length; i++) {
-      let s = segs.get(props.options[i]!.value)
+    for (let i = 0; i < options().length; i++) {
+      let s = segs.get(options()[i]!)
       let b = s && getBoundingBox(s)
       if (!b) return
       next.push({ x: b.x - r.x, w: b.width })
@@ -104,7 +109,7 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
     if (cur.length !== next.length || cur.some((c, i) => c.x !== next[i]!.x || c.w !== next[i]!.w)) setBoxes(next)
     if (!placed()) setTimeout(() => setPlaced(true), 0)
   })
-  let activeIndex = () => props.options.findIndex((o) => o.value === value())
+  let activeIndex = () => options().findIndex((o) => o.value === value())
   let indicator = () => boxes()[activeIndex()]
   let indicatorPaint = () =>
     facePaint({
@@ -201,7 +206,7 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
           />
         )}
       </Show>
-      <For each={props.options}>
+      <For each={options()}>
         {(opt, i) => {
           let active = () => value() === opt.value
           let press = createPress({
@@ -210,11 +215,11 @@ export function SegmentedControl<T>(props: SegmentedControlProps<T>) {
             onPointerUp: () => setPressedValue(undefined),
             onPointerCancel: () => setPressedValue(undefined),
           })
-          onCleanup(() => segs.delete(opt.value))
+          onCleanup(() => segs.delete(opt))
           return (
             <view
               ref={(n: { id: number }) => {
-                segs.set(opt.value, n)
+                segs.set(opt, n)
                 press.ref(n)
               }}
               repaintBoundary

@@ -51,6 +51,10 @@ There are two layers:
 The layout is flexbox, and `flexDirection` is `column` by default, as in
 React Native. SolidRT also has a subset of CSS grid.
 
+Text does not inherit from a `<view>`. Use `<TextDefaults>` of the components
+extension to set a style for a subtree. In Core, this is `withTextDefaults`. The
+`<Window>` of the components extension sets the text style of the theme.
+
 ## Animation, input and the window
 
 | React Native | SolidRT |

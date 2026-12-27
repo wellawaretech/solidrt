@@ -15,7 +15,9 @@ shader. Escalate the element the content calls for, never the whole screen.
 
 1. Laid-out elements - `<view>`/`<text>`, with `<rect>` (or a filling
    `<d-rect>` child) for background, border, radius. The structure
-   of a screen, not its finish.
+   of a screen, not its finish. Set the text style once per subtree with
+   `withTextDefaults` (color, family, size, weight, line height), not on
+   every `<text>`.
 2. Vector art, detached from layout - `<d-path>`/`<d-rect>`/
    `<d-oval>`/`<d-line>`, whose `color` takes a gradient
    (createLinearGradient / createRadialGradient) and which honour

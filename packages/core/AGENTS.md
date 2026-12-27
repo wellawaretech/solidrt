@@ -380,6 +380,23 @@ moves core's peerDependencies and the scaffold's pins
   inline atom flowing with the words as one unbreakable box on the baseline;
   give it margins for spacing, since JSX trims the whitespace around it.
 
+- A text style for a subtree: `withTextDefaults(() => ({ color, fontFamily,
+  fontSize, fontWeight, fontStyle, fontStretch, letterSpacing, lineHeight }),
+  () => <view>...</view>)` returns what the second function builds and writes
+  the values on each `<text>` and `<d-text>` built in it that does not set
+  them itself (a `<span>` is left to its `<text>`); nothing else inherits
+  across the tree. The first function is reactive, the second runs once.
+  `<TextDefaults>` in @solidrt/components is the same as an element. Nested
+  calls merge per key, the nearest wins, and
+  `null` clears a key to the engine default. An explicit prop wins; set back
+  to null or undefined it hands the key back. The scope is lexical (the
+  owner tree, not the mount): a portaled text keeps the defaults of where
+  it was written, and an element built before the call (children resolved
+  with `children()` in the component body) is outside it. Call it under an
+  owner: its scope ends with the surrounding one. `measureText`/
+  `prepareText`/`warmText` do not read it: spread `textDefaults()` into
+  their options.
+
 - A `<text>` whose content changes is prepared, broken and drawn again
   from the last paragraph that starts before the change (a paragraph ends
   at a `\n`), and a long text draws only the lines near the screen:

@@ -158,7 +158,7 @@ API: `StyleProps`, `Glow`, `Glass`, `Material`, `MaterialRole`, `ElevationLevel`
 
 ## Typography helpers
 
-`typeStyle(variant)` resolves a theme type-scale role (`caption`/`label`/`body`/`title`/`heading`) to font props ready to spread onto a `<text>` or `<d-text>`: `fontSize` carries `policy.textScale`, `fontWeight` is the role's own. Reactive when called inside a tracked scope, like any theme/policy read. `Text` applies it for you; reach for the helpers when building custom text out of core primitives.
+`typeStyle(variant)` resolves a theme type-scale role (`caption`/`label`/`body`/`title`/`heading`) to font props ready to spread onto a `<text>` or `<d-text>`: `fontSize` carries `policy.textScale`, `fontWeight` is the role's own. It is the full run style: `fontStyle`, `fontStretch` and `letterSpacing` are at the engine's defaults, so an enclosing `<TextDefaults>` changes none of it. Set your own value after the spread. Reactive when called inside a tracked scope, like any theme/policy read. `Text` applies it for you; reach for the helpers when building custom text out of core primitives.
 
 `typeScaleStyles()` is the type scale as font styles (every role, plus the mono family at body size), and `warmTypeScale()` hands them to core's `warmText`, which makes their glyph cells ahead of the first screen on the text engine's worker. `Window` does this on mount and again when the theme or the text policy changes; an app that draws its own window calls it once at startup.
 
@@ -194,6 +194,8 @@ function App() {
 }
 ```
 
+Its content sits under the theme's text defaults: a `<TextDefaults>` with the family, size, line height and weight of the body role, and `theme.color.text`, so a raw `<text>` in the window draws as a body `Text` does and follows a theme switch. A `<TextDefaults>` inside overrides them per key, and `null` clears a key back to the engine default.
+
 The window takes the theme's finish (see Theming) whenever the theme has one; a theme without a finish declares no shader at all. `shader` is the window's own finish, a core window shader declaration forwarded as-is; set, it replaces the theme's, and `shader={null}` opts out of it. A window shader runs past the point snapshots read, so a finish is checked with `sol render`, not `get_snapshot`.
 
 API: `Window`, `WindowProps` - typed and commented in [src/window.tsx](./src/window.tsx).
@@ -217,9 +219,9 @@ API: `View`, `ViewProps` - typed and commented in [src/view.tsx](./src/view.tsx)
 
 ### Text
 
-Themed text in a layout box. `variant` picks a typography role from the theme's type scale (`caption`/`label`/`body`/`title`/`heading`, default `body`); `color` picks a semantic theme color (`text`, `textMuted`, `primary`, `onPrimary`, `danger`, default `text`), with `muted` as sugar for `color="textMuted"`. Font fields go in `layout` (they affect measurement) and individually override the role; `style.color` still wins over `color`.
+Themed text in a layout box. `variant` picks a typography role from the theme's type scale (`caption`/`label`/`body`/`title`/`heading`, default `body`); `color` picks a semantic theme color (`text`, `textMuted`, `primary`, `onPrimary`, `danger`), with `muted` as sugar for `color="textMuted"`; with neither, the color of the enclosing `<TextDefaults>` (the `Window` sets `text`), else `text`. Font fields go in `layout` (they affect measurement) and individually override the role; `style.color` still wins over `color`.
 
-Font sizes carry `policy.textScale` (the OS text-size preference) and weights carry the low-DPI light-on-dark compensation; use the core `<text>` primitive for text that must not scale.
+Font sizes carry `policy.textScale` (the OS text-size preference) and weights carry the low-DPI light-on-dark compensation; for text that must not scale, use a core `<text>` that sets its own `fontSize`.
 
 ```jsx
 import { Text } from "@solidrt/components"
@@ -229,9 +231,31 @@ import { Text } from "@solidrt/components"
 <Text layout={{ fontSize: 18 }} style={{ color: "#fff" }}>Custom</Text>
 ```
 
+A `<TextDefaults color={theme.color.onPrimary}>` on a filled surface recolors the `Text`s inside it that set no `color`; the variant keeps its size, weight and line height. The color is all that `Text` takes from the defaults, and the other components take nothing: the theme styles them.
+
 Note that `lineHeight` is a multiplier of `fontSize` (the theme uses 1.3-1.6), not a pixel value.
 
 API: `Text`, `TextProps`, `TextColor` - typed and commented in [src/text.tsx](./src/text.tsx).
+
+### TextDefaults
+
+`<TextDefaults color={...} fontSize={...}>` sets the text style of the raw `<text>` and `<d-text>` elements written in it that do not set it themselves: `color`, `fontFamily`, `fontSize`, `fontWeight`, `fontStyle`, `fontStretch`, `letterSpacing`, `lineHeight`. It nests per key: the nearest wins, `undefined` takes the enclosing one and `null` clears the key back to the engine default. The components are styled by the theme: a `Text` takes the color only, and the others take nothing.
+
+```jsx
+import { TextDefaults, Text, theme } from "@solidrt/components"
+
+<TextDefaults color={theme.color.onPrimary} fontSize={13}>
+  <text>13 px, in the color for a filled surface</text>
+  <text color="tomato">its own color, still 13 px</text>
+  <Text>the same color, in the size of the theme</Text>
+</TextDefaults>
+```
+
+It is core's `withTextDefaults` as an element; `textDefaults()` in core reads the values in effect, to spread into `measureText`. The `Window` sets the theme's body style this way.
+
+The region is lexical, as a `<Density>` is: an element takes the defaults of the owner that builds it, so a portaled text keeps those of where it was written. Children resolved with `children()` in a component body above a `<TextDefaults>` that the same component returns are built outside it.
+
+API: `TextDefaults`, `TextDefaultsProps` - typed and commented in [src/text-defaults.tsx](./src/text-defaults.tsx).
 
 ### Image
 
@@ -405,6 +429,8 @@ createEffect(
 The range changes whenever the content or the viewport changes size. The first fill (nothing was scrollable before it, whether it mounted with the view or arrived a second later) lands instantly, as a chat opens at its end; after that the view follows the end only if it was at the previous end, and the spring makes that follow a glide. The handle arrives during mount, outside any reactive scope, so a signal setter can be passed as the ref; holding it in a signal lets the effect track its arrival. The offset is read untracked: the policy reacts to the range, not to every scroll.
 
 A `scrollX`/`scrollY` entry in `transition` replaces the default spring: `transition={{ scrollY: { duration: 400, bounce: 0.2 } }}` (keep it a spring rather than a tween, because the wheel retargets mid-flight). The other entries animate the box itself and its background/border as on any component.
+
+The offset moves the content by whole device pixels, under the spring and a fling too, as browsers scroll, so text stays crisp while it moves. `pixelSnap={false}` on the `ScrollView` turns the rounding off for the view and its content: the content then moves by fractions of a pixel, and text off the pixel grid is drawn softer (see `pixelSnap` in @solidrt/core).
 
 Long content needs no cache to scroll. Paint and the renderer visit only what the viewport shows, so a mounted list costs per frame what its visible part costs: thirty messages of rich text (2800 nodes: a view per block, spans for the styles) scroll at the display's rate on a mid-range 2020 tablet with nothing but the `ScrollView` around them. What a `repaintBoundary` adds there, measured on that tablet:
 
@@ -945,6 +971,8 @@ import { Density, Item } from "@solidrt/components"
 ```
 
 `densityScale()` is the reactive multiplier behind it (1 / 0.85 / 0.7 for comfortable/compact/dense): the nearest `<Density>` above the calling scope, falling back to `policy.density`. Call it during component setup or inside JSX/thunks when building custom density-aware components.
+
+The region is lexical, as `<TextDefaults>` is: an element takes the density of the owner that builds it. Children resolved with `children()` in a component body above a `<Density>` that the same component returns are built outside the region.
 
 API: `Density`, `DensityProps`, `densityScale` - typed and commented in [src/density.tsx](./src/density.tsx).
 

@@ -9,3 +9,9 @@ one thing - copy one and adapt it. For core primitives see
 ## Theme
 - `theme-toggle.tsx` - a `Switch` flipping `setTheme` between `darkTheme` and
   `lightTheme`; every component recolors reactively, no remount.
+
+## Data
+- `query-list.tsx` - an editable list over a reactive `createQuery`: one
+  uncontrolled `TextInput` per row, keyed by the primary key, so the editors
+  stay mounted across the write each keystroke makes; an `Add` button and a
+  live count from a second query.

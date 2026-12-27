@@ -546,12 +546,6 @@ Shaped, not started.
   desktop wake timer misses a sleep, alloy sorts the atlas repack through
   format!, queries a GL limit on every pass and truncates the surface size,
   and anvil's oval stroke is first-order.
-- **[createQuery rows remount the editors of an editable list on each write](backlog/create-query-editable-lists.md)** [2026-09-21]
-  A reactive query returns fresh row objects on every re-run, so a default
-  (identity-keyed) For of editors over it remounts every editor on each write;
-  decided that createQuery keeps its shape and the fix is documented Solid 2.0
-  patterns (For keyed by the primary key, createProjection over the query)
-  plus a test and an example. Additive, docs and tests only.
 - **[Pin the cursor prop decode in flux's property tests](backlog/cursor-prop-decode-test.md)** [2026-09-22]
   The router side of the cursor prop is covered in alloy, but the flux decode
   (21 accepted names, the handle form, the two rejection messages) has no test
@@ -1004,9 +998,9 @@ Shaped, not started.
   a frame-by-frame read that needs no runtime code (`pixelSnap={false}` stands
   in for the unrounded mode), scroll staying rounded as every platform does
   unless the read and a look on real displays say otherwise, a `"follow"`
-  transition kind (additive) for a pinched scale's half-pixel wobble,
-  `ScrollView` forwarding `pixelSnap`, and an `unrounded` field on the tree
-  record; nothing in it breaks an API before the freeze.
+  transition kind (additive) for a pinched scale's half-pixel wobble, and an
+  `unrounded` field on the tree record (`ScrollView` already forwards
+  `pixelSnap`, step 2 is done); nothing in it breaks an API before the freeze.
 - **[Make the fence wait over a video plane adaptive](backlog/plane-adaptive-fence-wait.md)** [2026-09-12]
   An app animating over a playing video plane runs at 16 fps because every
   window present waits for its GPU work while a plane exists; wait only for
@@ -1118,24 +1112,12 @@ Shaped, not started.
   "Back to a list screen remounts it, so its scroll offset and focused row are
   lost; each stack entry should own a keyed store that lives while the entry
   is on the stack, with ScrollView opting in and focus restored on pop."
-- **[Nothing can set a default text style for a subtree](backlog/scoped-text-defaults.md)** [2026-07-26]
-  Every <text> carries its own props because the rendertree is flat
-  per-element writes with no cascade, so a raw <text> comes out unstyled;
-  planned as an additive core <TextDefaults> provider (a Solid context,
-  lexical scope) whose values the renderer writes as ordinary per-element
-  props on each <text>/<d-text> that does not set them itself, with no
-  rendertree change.
 - **[Secure storage for small secrets](backlog/secure-storage.md)** [2026-12-27]
   An app that stays signed in can keep its token only in a file (flux:fs with
   private true at best), because nothing reaches the platform's secret store;
   a small per-app string store over Keychain, Android Keystore, DPAPI or
   Credential Manager and the Secret Service, in ore with a flux module over
   it, closes that.
-- **[SegmentedControl warns STRICT_READ_UNTRACKED per option](backlog/segmented-control-strict-read.md)** [2026-09-23]
-  "Mounting a SegmentedControl logs Solid's STRICT_READ_UNTRACKED warning once
-  per option (the player's settings screen shows three); the option row's For
-  callback reads the controlled value untracked at its top, so the warning may
-  be naming a real stale read."
 - **[A shader element whose input texture changes every frame rebuilds its recordings](backlog/shader-input-content-change-rebuilds.md)** [2026-11-19]
   A <shader> over a live texture (camera, video, a per-frame target)
   re-records itself and every recording above it on each content change, so
@@ -2281,6 +2263,12 @@ Finished, kept for the reasoning.
   arena but no tap, so a row inside a core-only scroller activates on the
   release of a drag, and package controls (2d, 3d cameras) derive a tap by
   hand; wanted an arena-aware createTap in core.
+- **[createQuery rows remount the editors of an editable list on each write](done/create-query-editable-lists.md)** [2026-12-23]
+  A reactive query returns fresh row objects on every re-run, so a default
+  (identity-keyed) For of editors over it remounts every editor on each write;
+  createQuery keeps its shape, and the documented Solid 2.0 patterns (For
+  keyed by the primary key, createProjection over the query) are pinned by a
+  flux test, an app test and an example. Additive, docs and tests only.
 - **[CSS color parsing in Rust; drop colord](done/css-colors-in-rust.md)** [2026-08-19]
   Move CSS color-string parsing from the JS renderer (colord) into alloy
   (csscolorparser), so color strings cross the FFI raw and one side owns color
@@ -3588,6 +3576,14 @@ Finished, kept for the reasoning.
 - **[Extend Scene/SpriteLayer fill mode with a resolution multiplier and output support](done/scene-fill-extensions.md)** [2026-10-13]
   Two additive follow-ups to fill-by-default - a dpr/resolution prop for
   supersampling on top of fill, and fill composed with a custom output leaf.
+- **[Nothing can set a default text style for a subtree](done/scoped-text-defaults.md)** [2026-12-23]
+  Every <text> carried its own props because the rendertree is flat
+  per-element writes with no cascade, so a raw <text> came out unstyled; core
+  now has an additive withTextDefaults function (a Solid context, lexical
+  scope; <TextDefaults> in components is the tag over it) whose values the
+  renderer writes as ordinary per-element props on each <text>/<d-text> that
+  does not set them itself, with no rendertree change. The components Window
+  provides the theme's body style, and Text takes the provider's color.
 - **[A scrolled column of rich text misses presents on the SM-T500](done/scroll-content-gpu-cost.md)** [2026-12-23]
   Done 2026-12-23 - the misses came from the stats bookkeeping walking the
   whole mounted tree on every rebuilt frame (2 ms of UI thread at 2800 nodes),
@@ -3602,6 +3598,11 @@ Finished, kept for the reasoning.
   shuffled list rendered other frames on every run; closed by the render host
   seeding the context with flux's seed_random (fixed by default, sol render
   --seed <n>) and freezing the wall like a test.
+- **[SegmentedControl warns STRICT_READ_UNTRACKED per option](done/segmented-control-strict-read.md)** [2026-12-23]
+  "Mounting a SegmentedControl logged Solid's STRICT_READ_UNTRACKED warning
+  once per option; the read was in the segment's ref callback (the For index,
+  later a store-backed option's value), and Select's option row had the same
+  read. Both now read no reactive value there, pinned by app tests."
 - **[Animate shadow as one value](done/shadow-transition.md)** [2026-09-27]
   `shadow` joins the native transitions - offset, blur, spread and color move
   together on one track, an unset shadow counts as none, so elevation changes

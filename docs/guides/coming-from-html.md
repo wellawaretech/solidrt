@@ -53,6 +53,19 @@ names, for example `flexDirection`, `gap` and `padding`.
 </text>
 ```
 
+**Text does not inherit from a `<view>`.** Use `<TextDefaults>` to set a style
+for a subtree. A `<text>` that sets its own value keeps it. In an app
+without the components extension, use `withTextDefaults` from Core:
+
+```tsx
+import { TextDefaults } from "@solidrt/components"
+
+<TextDefaults color="#e8e8ea" fontSize={15}>
+  <text>Uses the defaults</text>
+  <text color="tomato">Uses its own color</text>
+</TextDefaults>
+```
+
 **A `<view>` does not paint.** There is no `backgroundColor`. Put a `<d-rect>`
 in the view, before the content:
 

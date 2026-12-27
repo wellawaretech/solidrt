@@ -22,7 +22,7 @@ Agents can do these in parallel, one lane per area, each lane in sequence. Withi
 
 - **3d**: [3d-first-person-reference-frame](../backlog/3d-first-person-reference-frame.md) S; [3d-instance-additive](../backlog/3d-instance-additive.md) M (a bundle of additive parity items); [3d-material-local-varyings](../backlog/3d-material-local-varyings.md) S; [3d-model-loader](../backlog/3d-model-loader.md) L (five independent sub-items); [3d-scene-draw-introspection](../backlog/3d-scene-draw-introspection.md) M; [3d-scene-without-own-target](../backlog/3d-scene-without-own-target.md) M; [splat-order-per-view](../backlog/splat-order-per-view.md) M; [splat-record-loose-ends](../backlog/splat-record-loose-ends.md) S
 - **devloop**: [control-api-depth-texture-read](../backlog/control-api-depth-texture-read.md) S; [dev-state-across-reloads](../backlog/dev-state-across-reloads.md) M; [diagnostics-off-raster-queue](../backlog/diagnostics-off-raster-queue.md) M; [headless-live-take-deadlock](../backlog/headless-live-take-deadlock.md) M (mechanism known); [owner-scoped-register-debug](../backlog/owner-scoped-register-debug.md) S; [render-data-and-output-safety](../backlog/render-data-and-output-safety.md) S; [snapshot-diff-helper](../backlog/snapshot-diff-helper.md) S; [watch-settle-asset-write-bursts](../backlog/watch-settle-asset-write-bursts.md) S
-- **core**: [app-wide-zoom](../backlog/app-wide-zoom.md) L (shape decided by the policy registry); [onframe-throw-dev-banner](../backlog/onframe-throw-dev-banner.md) S; [segmented-control-strict-read](../backlog/segmented-control-strict-read.md) S; [solid-diagnostics-source-location](../backlog/solid-diagnostics-source-location.md) S; [state-variant-selection](../backlog/state-variant-selection.md) S (after scoped-text-defaults); [window-facts-at-first-render](../backlog/window-facts-at-first-render.md) M
+- **core**: [app-wide-zoom](../backlog/app-wide-zoom.md) L (shape decided by the policy registry); [onframe-throw-dev-banner](../backlog/onframe-throw-dev-banner.md) S; [segmented-control-strict-read](../done/segmented-control-strict-read.md) S; [solid-diagnostics-source-location](../backlog/solid-diagnostics-source-location.md) S; [state-variant-selection](../backlog/state-variant-selection.md) S (after scoped-text-defaults); [window-facts-at-first-render](../backlog/window-facts-at-first-render.md) M
 - **flux**: [cursor-prop-decode-test](../backlog/cursor-prop-decode-test.md) S; [isolate-transfer-and-abort](../backlog/isolate-transfer-and-abort.md) M (check rquickjs 0.14 first); [outside-frame-sync-coalescing](../backlog/outside-frame-sync-coalescing.md) M; [pointer-event-interest-mask](../backlog/pointer-event-interest-mask.md) M; [position-property-special-case](../backlog/position-property-special-case.md) S; [url-global](../done/url-global.md) S
 - **2d**: [2d-atlas-runtime-packing](../backlog/2d-atlas-runtime-packing.md) M (needs a sub-rect texture upload in core first); [2d-layer-views-additive](../backlog/2d-layer-views-additive.md) M (three additive steps on the view contract); [2d-skeletal-sprites](../done/2d-skeletal-sprites.md) L (after the native clip evaluator lands); [2d-sprite-layer-view-relative-records](../backlog/2d-sprite-layer-view-relative-records.md) M (decided 2026-11-07)
 - **release**: [icon-svg-rasterization](../backlog/icon-svg-rasterization.md) S; [release-example-parity-check](../backlog/release-example-parity-check.md) S; [release-readiness-checks](../backlog/release-readiness-checks.md) M; [website-build-in-ci](../backlog/website-build-in-ci.md) S
@@ -42,13 +42,13 @@ Agents can do these in parallel, one lane per area, each lane in sequence. Withi
 - [app-runtime-config](../backlog/app-runtime-config.md): JS stack size leaves the app surface (rec: yes); flat keys, not an `engine` group (rec: flat).
 - [app-storage-vendor-path](../backlog/app-storage-vendor-path.md): The player's data folder is `com.solidrt.player` (confirm).
 - [check-honors-project-entry](../backlog/check-honors-project-entry.md): A missing entry is an error only when package.json has a `solidrt` key, else skipped (proposed).
-- [create-query-editable-lists](../backlog/create-query-editable-lists.md): Docs-only: `createQuery` gets no `key` option before the freeze (confirm).
+- [create-query-editable-lists](../done/create-query-editable-lists.md): Docs-only: `createQuery` gets no `key` option before the freeze (confirm).
 - [dev-prod-validation-policy](../backlog/dev-prod-validation-policy.md): Narrow the CLAUDE.md rule to "where an ignore is defined" (rec); `sol run` honours `validation: "warn"` (rec: yes).
 - [flex-automatic-minimum-default](../backlog/flex-automatic-minimum-default.md): Take the in-place long-word split (the one visible change) or keep word-width minimums; a dev warning for `pinned`, or the tree field only.
 - [font-styles-share-one-atlas](../backlog/font-styles-share-one-atlas.md): One `fallback` for every style now, per-style later if asked (rec).
 - [headless-color-math](../backlog/headless-color-math.md): The new crate edge forge -> anvil (rec), or a small leaf crate for the three.
 - [pixel-snap-scroll-and-js-motion](../backlog/pixel-snap-scroll-and-js-motion.md): Your look on a 1x/1.5x fling decides scroll rounding, not a threshold (agree?); `"follow"` as a bare string (rec).
-- [scoped-text-defaults](../backlog/scoped-text-defaults.md): The components `Window` provides theme text defaults (rec: yes, a visible change); components `Text` reads `textDefaults().color` (rec: yes).
+- [scoped-text-defaults](../done/scoped-text-defaults.md): The components `Window` provides theme text defaults (rec: yes, a visible change); components `Text` reads `textDefaults().color` (rec: yes).
 - [text-decoration-rest](../backlog/text-decoration-rest.md): Decoration props cascade through spans (rec); RichTextEditor draws `strike` as line-through in the same change (rec: yes).
 
 ### Open questions (24)
@@ -185,10 +185,10 @@ Every non-parked item that needs something other than the Linux desktop, by devi
 | [dev-prod-validation-policy](../backlog/dev-prod-validation-policy.md) | config | decide | - | L | planned; changes a CLAUDE.md rule |
 | [shared-config-constants](../done/shared-config-constants.md) | config | parked | - | S | collects sites until designed |
 | [app-wide-zoom](../backlog/app-wide-zoom.md) | core | ready | - | L | shape decided by the policy registry |
-| [create-query-editable-lists](../backlog/create-query-editable-lists.md) | core | decide | - | S | confirm docs-only |
+| [create-query-editable-lists](../done/create-query-editable-lists.md) | core | decide | - | S | confirm docs-only |
 | [onframe-throw-dev-banner](../backlog/onframe-throw-dev-banner.md) | core | ready | - | S |  |
-| [scoped-text-defaults](../backlog/scoped-text-defaults.md) | core | decide | - | M | planned; two questions, visible change |
-| [segmented-control-strict-read](../backlog/segmented-control-strict-read.md) | core | ready | - | S |  |
+| [scoped-text-defaults](../done/scoped-text-defaults.md) | core | decide | - | M | planned; two questions, visible change |
+| [segmented-control-strict-read](../done/segmented-control-strict-read.md) | core | ready | - | S |  |
 | [solid-diagnostics-source-location](../backlog/solid-diagnostics-source-location.md) | core | ready | - | S |  |
 | [state-variant-selection](../backlog/state-variant-selection.md) | core | ready | - | S | after scoped-text-defaults |
 | [window-facts-at-first-render](../backlog/window-facts-at-first-render.md) | core | ready | - | M |  |

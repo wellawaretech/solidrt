@@ -1,6 +1,6 @@
 ---
 title: Decide whether scroll and JS-driven motion drop pixel rounding
-description: After pixel-snap-at-draw a scroll offset still moves by whole device pixels and a value JS writes every frame (a pan, a pinch) still rounds; planned is a frame-by-frame read that needs no runtime code (`pixelSnap={false}` stands in for the unrounded mode), scroll staying rounded as every platform does unless the read and a look on real displays say otherwise, a `"follow"` transition kind (additive) for a pinched scale's half-pixel wobble, `ScrollView` forwarding `pixelSnap`, and an `unrounded` field on the tree record; nothing in it breaks an API before the freeze.
+description: After pixel-snap-at-draw a scroll offset still moves by whole device pixels and a value JS writes every frame (a pan, a pinch) still rounds; planned is a frame-by-frame read that needs no runtime code (`pixelSnap={false}` stands in for the unrounded mode), scroll staying rounded as every platform does unless the read and a look on real displays say otherwise, a `"follow"` transition kind (additive) for a pinched scale's half-pixel wobble, and an `unrounded` field on the tree record (`ScrollView` already forwards `pixelSnap`, step 2 is done); nothing in it breaks an API before the freeze.
 created: 2026-11-10
 ---
 
@@ -268,10 +268,9 @@ export type Transition = TransitionSpring | TransitionTween | TransitionFollow |
 - Observable: `onTransitionEnd({ property })` when the hold runs out, and
   `/settle` names it as a transition while it holds.
 
-**`ScrollView` forwards `pixelSnap`** to its outer view. Its props type
-has it today (`InputProps` extends `NodeProps`) and the component drops
-it, so `<ScrollView pixelSnap={false}>` is silently ignored; it is the
-per-scroller opt-out for smooth scroll. Additive.
+**`ScrollView` forwards `pixelSnap`** to its outer view (done, step 2):
+`<ScrollView pixelSnap={false}>` is the per-scroller opt-out for smooth
+scroll. Additive.
 
 **`unrounded: true` on the tree record**, on every node
 `RenderTree::unrounded` is true for (a running track that moves its box,
@@ -286,7 +285,8 @@ node record. Additive.
    tables and the maintainer's look in
    `okf/notes/scroll-whole-pixel-steps.md` (or, if the verdict flips, in
    this item's Findings). Half a day.
-2. **`ScrollView` forwards `pixelSnap`.**
+2. **`ScrollView` forwards `pixelSnap`.** Done: the forward, the doc
+   line and the test case below are in.
    `packages/components/src/scroll-view.tsx` (the outer `<view>`),
    `packages/components/docs/scroll-view.md` (one line: whole-pixel scroll
    and the opt-out), a case in

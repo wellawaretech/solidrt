@@ -1,7 +1,8 @@
 ---
 title: Nothing can set a default text style for a subtree
-description: Every <text> carries its own props because the rendertree is flat per-element writes with no cascade, so a raw <text> comes out unstyled; planned as an additive core <TextDefaults> provider (a Solid context, lexical scope) whose values the renderer writes as ordinary per-element props on each <text>/<d-text> that does not set them itself, with no rendertree change.
+description: Every <text> carried its own props because the rendertree is flat per-element writes with no cascade, so a raw <text> came out unstyled; core now has an additive withTextDefaults function (a Solid context, lexical scope; <TextDefaults> in components is the tag over it) whose values the renderer writes as ordinary per-element props on each <text>/<d-text> that does not set them itself, with no rendertree change. The components Window provides the theme's body style, and Text takes the provider's color.
 created: 2026-07-26
+completed: 2026-12-23
 ---
 
 # Nothing can set a default text style for a subtree
@@ -34,6 +35,12 @@ Not to be confused with the intra-paragraph cascade in
 Rust at shape time and does not inherit across the tree.
 
 ## Plan
+
+The plan below put `<TextDefaults>` in core. The maintainer moved it on
+2026-12-27: core is the low level and has no component of its own
+(CLAUDE.md, "JavaScript"). Core keeps the mechanism as a function,
+`withTextDefaults(defaults, build)`, and `<TextDefaults>` is a component of
+`packages/components` over it. The Outcome describes what is there.
 
 Decision: the JS-side context. Inheritance resolves in `@solidrt/core`, at
 the renderer, and reaches Rust as the same per-element property writes an
@@ -113,14 +120,16 @@ import { TextDefaults, textDefaults } from "@solidrt/core"
 - `applyProp`: a new route `ROUTE_TEXT_DEFAULT` for the eight names (the
   route cache keeps it one `Map.get` per name). On a node with
   `node.defaults`, a non-null value adds the key to `explicit` and writes.
-  A null value removes the key and writes the scope's current value, or
-  null when it has none. On every other node the route falls through to
+  A null value removes the key and writes the value from the node's
+  `written` record, or null when it has none. On every other node the route falls through to
   `setTreeProperty` unchanged.
 - One effect per provider, not per text. The compute phase is `values()`.
-  The apply phase diffs against the previous merged value and, for each
-  changed key, writes the new value (null for a removed key) to every node
-  in `nodes` whose `explicit` lacks it. It skips its first run, because
-  `createElement` already wrote the values. A theme switch then costs one
+  Each node records the merged value it was last written from
+  (`node.defaults.written`). The apply phase compares that with the new
+  value and, for each key that differs, writes it (null for a removed key)
+  unless `explicit` has the key. Comparing with the last *applied* value is
+  wrong: Solid holds the effect while a `<Loading>` waits or an update is
+  held, and nodes are built in the meantime. A theme switch then costs one
   FFI write per affected text per changed key. That is the same as the
   components' `Text` subscription today.
 - The defaults write at creation precedes a dynamic explicit prop's first
@@ -194,16 +203,78 @@ import { TextDefaults, textDefaults } from "@solidrt/core"
 
 Size: about 150 lines of TS plus tests and docs. No Rust.
 
-### Open questions for the maintainer
+### Answers
 
-1. Should the components `Window` provide theme text defaults by default
-   (step 3)? This changes how raw `<text>` looks inside existing
-   components apps, from the engine's gray 20 px to the theme body style.
-   That is the fix the item asks for, but it is a visible change.
-   Recommendation: yes. The per-subtree opt-out is `null` per key.
-2. Should the components `Text` read `textDefaults().color` when neither
-   `color` nor `muted` is given, instead of always writing
-   `theme.color.text`? Then a `<TextDefaults color={theme.color.onPrimary}>`
-   on a filled surface recolors the components `Text` inside it as well.
-   With step 3 in place, the default look stays the same. Recommendation:
-   yes, for `color` only; the variant keeps size, weight and line height.
+1. Yes: the components `Window` provides the theme's text defaults (the
+   body role and `theme.color.text`). The per-subtree opt-out is `null`
+   per key.
+2. Yes, for `color` only: the components `Text` takes
+   `textDefaults().color` when it has neither `color` nor `muted`, else
+   `theme.color.text`; the variant keeps size, weight and line height. The
+  color is all: every text of a component names the other run keys
+  (`fontStyle`, `fontStretch`, `letterSpacing`) at the engine defaults
+  (`PLAIN_RUN` in `typography.ts`, part of `typeStyle`), so a provider does
+  not restyle a component, and an editable field draws in the font it
+  measures in.
+
+## Outcome
+
+Steps 1 to 6 as planned:
+
+- `packages/core/src/text-defaults.ts`: the context, `withTextDefaults`,
+  `textDefaults()`, `TEXT_DEFAULT_KEYS`; `TextDefaultKey` and
+  `TextDefaultsOptions` in `types.d.ts`, all exported from the core index.
+  `textDefaults()` returns `TextDefaultValues`, exported too.
+- `packages/core/src/renderer.ts`: `ProxyNode.defaults`, the
+  `createElement` hook (scope joined before the static props, values read
+  untracked), `ROUTE_TEXT_DEFAULT` and the scope cleanup in `destroyNode`.
+- `packages/components/src/text-defaults.tsx`: the `<TextDefaults>` tag.
+- `packages/components/src/window.tsx` builds its `<window>` in a
+  `withTextDefaults` of the body role and `theme.color.text`. The function
+  returns the element itself, which `render()` needs as its root, and the
+  children stay child expressions of the window, so it contains their
+  errors (with the tag inside the window it did not);
+  `packages/components/src/text.tsx` takes the default color.
+- Tests: `packages/core/tests/text-defaults.test.tsx` (fourteen cases: the
+  plan's list, the `<Show>` case as a child expression and a control-flow
+  callback, and `textDefaults()` at an owner) and
+  `packages/components/tests/window-text-defaults.test.tsx` (raw text
+  under `Window`, a theme switch of color and body role, `Text` under a
+  provider, `Text` with no provider, `null` under `Window`). Each core
+  case was run against a renderer with its mechanism removed (a span
+  joining the scope, a tracked read, no fallback, no explicit set) and
+  failed; the components cases fail without the components change. No
+  existing test changed: none mounts a components `Window`.
+- Docs: core AGENTS.md (one bullet beside rich text), `agents/painting.md`
+  (tier 1), `packages/core/docs/text.md` (a "Text defaults" section; the
+  run-style paragraph no longer says nothing inherits),
+  `okf/notes/style-reuse-without-stylesheets.md`, the two guides, and the
+  components docs for `Window`, `Text` and `Density` (the lexical-scope
+  and `children()` trap, written for both).
+
+The record of a text reports neither `letterSpacing` nor `fontStretch`
+(flux `alloy_plugins/properties/read.rs`), for an explicit value as for a
+default, and a span's run style not at all, so the tests read the other
+keys and check the span through layout.
+
+## Cost
+
+Release client, production bundle, desktop, before and after in three
+alternating runs, median microseconds per element. The control does not
+touch the changed code, so its difference is the noise of the reading.
+
+| Case | Before | After |
+| --- | --- | --- |
+| `<view>` (control) | 2.40 | 2.68 |
+| `<text>`, no provider, no style props | 4.96 | 5.33 |
+| `<text>`, no provider, color and size | 6.86 | 7.38 |
+| `<text>`, two-key provider, no style props | - | 8.72 |
+| `<text>`, the five keys of `Window`, no style props | - | 9.79 |
+| components `Text`, no provider | 132.1 | 136.0 |
+| components `Text`, two-key provider | - | 145.2 |
+| components `Text`, the five keys of `Window` | - | 144.8 |
+| One size change, each text reads a signal | 5.10 | 4.96 |
+| One size change, through a provider | - | 0.88 |
+
+A `Text` in a provider pays for default writes that its own props then
+overwrite; `createElement` does not see the dynamic props that follow.
