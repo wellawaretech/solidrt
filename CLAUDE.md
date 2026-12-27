@@ -126,9 +126,19 @@ there, and a facility that needs the activity goes through
 `android::with_activity`, which answers `NoActivity` without one.
 
 ## JavaScript
-- `packages/core` SolidRT core, linking SolidJS and Lattice
+- `packages/core` SolidRT core, linking SolidJS and Lattice: the elements, and the functions and types an app reaches the runtime through
+- `packages/components` the higher-level components (buttons, fields, menus, overlays), the theme and the policies they share; a layer on core, core knows nothing of components
 - `packages/cli` SolidRT command-line developer tooling
 - `packages/router` screens as routes: a typed route tree, a stack, links in and the location out; a layer on core, core knows nothing of routes
+
+Placement: core is the low level, components the high level. Core exports
+elements (lower case) and functions, and no component of its own: Solid's
+control flow (`<For>`, `<Show>`, `<Loading>`) is passed through, not added
+to. When a component needs something only core can do, core gets the
+low-level function (`createPortal`, `createScroll`) and the component goes
+in `packages/components` as a layer on it. A component for one domain goes
+in that domain's package (`<Route>` in router). One exception stands for
+now: `<Logo>`, the brand mark, which is not a generic component.
 
 A package's AGENTS.md ships to app developers' agents: it carries the
 model, the traps every user hits, and an index of its `agents/*.md` topic

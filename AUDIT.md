@@ -67,6 +67,33 @@ Not a finding:
 - One-line adapters from one crate's trait to another crate's handle, where
   flux is the only place both crates meet.
 
+## Core exports no component of its own
+
+Rule: CLAUDE.md "Placement: core is the low level, components the high
+level". `packages/core` exports elements and functions. A generic component
+goes in `packages/components`, over a low-level function of core where it
+needs one.
+
+Scope: `packages/core/src`.
+
+How to check:
+
+- List the capitalized functions core exports:
+
+  ```sh
+  git grep -nE '^export (default )?(function|let|const) [A-Z][a-z]\w*' packages/core/src
+  ```
+
+  Each one that returns elements is a finding.
+- Read the diff of `packages/core/src/index.ts` since the last audit for a
+  capitalized name that comes from another file.
+
+Not a finding:
+
+- `<Logo>`, the one named exception.
+- What core passes through from `solid-js` (`For`, `Show`, `Loading`), and
+  the `never` stubs of names Solid 2 removed.
+
 ## rquickjs buffer accessors are called in marshal.rs only
 
 Rule: `flux/CLAUDE.md` "JS buffer bytes". rquickjs's buffer accessors
