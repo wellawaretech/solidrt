@@ -368,11 +368,36 @@ SSH does not tell the client that the program stopped. Know these limits:
 - After `kill()`, the runtime sends the signal again when the program does not
   stop. It cannot do this after `session.close()`. Before you close the
   session, wait for the first output of a program that you want to kill.
-- The next program of the session starts when the program that you killed is
-  gone, at most 1 second after `kill()`. This time counts for the `timeoutMs`
-  of `output()`.
 - With OpenSSH, a program that continues after `kill()` keeps its place in
   the session. Refer to [Servers are different](#servers-are-different).
+
+### Start a program after `kill()`
+
+A server needs a moment to remove a program that you killed. A server can
+refuse a new program in that moment. Thus the runtime holds a new program
+back until the server tells that the killed program is gone. This is usually
+some milliseconds, and never more than 1 second after the `kill()`.
+
+```tsx
+import type { Session } from "flux:ssh"
+
+export async function restart(session: Session) {
+  let first = await session.command("exec sleep 60").spawn()
+  first.kill() // Returns immediately.
+  // This promise can take up to 1 second more.
+  return session.command("exec sleep 60").spawn()
+}
+```
+
+| What | Waits |
+| --- | --- |
+| `kill()`, and `status()` and the streams of the killed program | no |
+| Programs of the session that run already | no |
+| `output()`, `spawn()`, `shell()` and `subsystem()` of the same session, after the `kill()` | yes |
+| `session.connect()`, and all other sessions | no |
+
+The same applies after a `timeoutMs` or a `maxOutputBytes` that stopped
+a program. The time counts for the `timeoutMs` of `output()`.
 
 ## Open a terminal
 

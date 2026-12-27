@@ -278,9 +278,13 @@ declare module "flux:ssh" {
      * SSH does not promise that the program ends. A server can ignore the
      * signal, and Dropbear sends it to the first process of the command line
      * only. With OpenSSH a program that goes on keeps its place in the
-     * session, which has 10 of them by default. The next program of the
-     * session starts when the killed one is gone, at most 1 second after the
-     * kill.
+     * session, which has 10 of them by default.
+     *
+     * This call does not wait. A server can refuse a new program until the
+     * killed one is gone. Thus the next `output()`, `spawn()`, `shell()` or
+     * `subsystem()` of this session waits for that: usually some
+     * milliseconds, and at most 1 second after the kill. Programs that run
+     * already do not wait.
      *
      * A server can lose a signal that comes while the program starts. The
      * runtime thus sends "SIGKILL" again when the program does not end.
