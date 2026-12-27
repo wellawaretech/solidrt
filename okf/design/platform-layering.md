@@ -113,12 +113,15 @@ callback, and they meet on rendered frames.
 
 Placement, in order:
 
-1. Does it reach the OS or SDL - anything per platform, any
+1. Is it converting values between JavaScript and Rust? flux, and
+   nothing else goes there: the logic a plugin reaches lives in one of
+   the crates below.
+2. Does it reach the OS or SDL - anything per platform, any
    `cfg(target_os)`? OS layer.
-2. Is it the scene, rendering, or frame timing? alloy: the facts and
+3. Is it the scene, rendering, or frame timing? alloy: the facts and
    their execution, never the policy choice.
-3. Is it the same code on every platform? forge.
-4. Is it how an app is hosted, or a policy choice over alloy's facts?
+4. Is it the same code on every platform? forge.
+5. Is it how an app is hosted, or a policy choice over alloy's facts?
    lattice.
 
 That makes rule 2 of the platform-layering memory enforceable: platform
