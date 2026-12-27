@@ -2,7 +2,7 @@ import { createImage, createEffect, Loading, Errored, pct } from "@solidrt/core"
 import type { ImageSource, InputProps, LayoutProps, Pct, TextureProps } from "@solidrt/core"
 import type { StyleProps, TransitionProps } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
-import { INPUT_KEYS, TRANSFORM_KEYS, addSet } from "./root-props"
+import { INPUT_KEYS, ROOT_STYLE_KEYS, addSet } from "./root-props"
 
 export interface ImageProps extends InputProps, TransitionProps {
   src: string | Uint8Array
@@ -84,7 +84,7 @@ export function Image(props: ImageProps) {
       overflow: props.style?.borderRadius != null ? "hidden" : props.layout?.overflow,
       clipRadius: props.style?.borderRadius,
     }
-    addSet(set, props.style, TRANSFORM_KEYS)
+    addSet(set, props.style, ROOT_STYLE_KEYS)
     return addSet(set, props, INPUT_KEYS)
   }
 

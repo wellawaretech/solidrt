@@ -3,7 +3,7 @@ import type { InputProps, LayoutProps, PointerEvent, Scroll, ScrollOffset, Trans
 import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
 import { registerScrollViewport } from "./focus-nav"
-import { POINTER_KEYS, TRANSFORM_KEYS, addSet } from "./root-props"
+import { POINTER_KEYS, ROOT_STYLE_KEYS, addSet } from "./root-props"
 
 export interface ScrollViewProps
   extends InputProps,
@@ -183,7 +183,7 @@ export function ScrollView(props: ScrollViewProps) {
       ...props.layout,
       pixelSnap: props.pixelSnap,
     }
-    addSet(set, props.style, TRANSFORM_KEYS)
+    addSet(set, props.style, ROOT_STYLE_KEYS)
     return addSet(set, props, POINTER_KEYS)
   }
 

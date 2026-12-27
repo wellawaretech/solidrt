@@ -6,9 +6,10 @@
 import { test, expect } from "@solidrt/test"
 import type { TestApp } from "@solidrt/test"
 import { createSignal, getFocusables, setFocus } from "@solidrt/core"
-import { Image, Pressable, ScrollView, View } from "../src/index.ts"
-import type { InputProps, LayoutProps } from "@solidrt/core"
+import { Card, Image, Pressable, ScrollView, Text, View } from "../src/index.ts"
+import type { InputProps, LayoutProps, Transition } from "@solidrt/core"
 import type { StyleProps } from "../src/types.ts"
+import { colorFade, scaleFeedback } from "../src/motion.tsx"
 
 const BOX: LayoutProps = { width: 200, height: 60 }
 const FOCUS_NAMES = ["onFocus", "onBlur", "onKeyDown", "onKeyUp", "onTextInput"] as const
@@ -162,4 +163,51 @@ test("Pressable: a style function follows the press, disabled takes no pointer, 
   expect(presses).toBe(1)
   expect(downs).toBe(1)
   expect(getFocusables()).not.toContain(child().record.id)
+})
+
+// Counts the runtime's reads of a transition spec: each write of a
+// declaration that holds it reads its duration.
+function countWrites(spec: Transition): () => number {
+  if (typeof spec === "string") throw new Error("A shorthand has no duration to count")
+  let { duration } = spec
+  let reads = 0
+  Object.defineProperty(spec, "duration", {
+    enumerable: true,
+    get: () => {
+      reads += 1
+      return duration
+    },
+  })
+  return () => reads
+}
+
+const STEPS = 10
+
+test("a built-in transition is written once, not with every change of the other props", async (app) => {
+  let fades = countWrites(colorFade()!.color)
+  let presses = countWrites(scaleFeedback()!.scale)
+  let [x, setX] = createSignal(0)
+  let style = (): StyleProps => ({
+    x: x(),
+    backgroundColor: x() % 2 === 0 ? "#336699" : "#996633",
+    borderWidth: 1,
+    borderColor: "#000000",
+  })
+  await app.mount(() => (
+    <view>
+      <View layout={BOX} style={style()} />
+      <Pressable layout={BOX} style={style()} />
+      <Text style={style()}>copy</Text>
+      <Card layout={BOX} style={style()} />
+    </view>
+  ))
+  let mounted = { fades: fades(), presses: presses() }
+  expect(mounted.fades).toBeGreaterThan(0)
+  expect(mounted.presses).toBeGreaterThan(0)
+  for (let step = 1; step <= STEPS; step++) {
+    setX(step)
+    await app.frame()
+  }
+  expect(rootView(app).findAll({ kind: "view" })[0]!.props.x).toBe(STEPS)
+  expect({ fades: fades(), presses: presses() }).toEqual(mounted)
 })

@@ -128,19 +128,21 @@ export function splitTransition<P extends string>(
  * (motion.tsx) for the properties the caller left uncovered. A caller
  * shorthand or `all` covers everything, so their intent wins wholesale;
  * `transition={null}` suppresses the built-ins too; a named entry overrides
- * the default for that property only.
+ * the default for that property only. A caller who declares nothing for the
+ * node gets `defaults` itself, not a copy: the same object is not written to
+ * the node again.
  */
 export function withTransitionDefaults(
   t: CoreTransitionProps["transition"],
-  defaults: Record<string, Transition | undefined> | undefined,
+  defaults: { [property: string]: Transition } | undefined,
 ): CoreTransitionProps["transition"] {
   if (t === null || typeof t === "string") return t
-  if (t?.all !== undefined) return t
+  if (t === undefined) return defaults as CoreTransitionProps["transition"]
+  if (t.all !== undefined) return t
   let filled: Record<string, unknown> | undefined
   for (let key in defaults) {
-    let spec = defaults[key]
-    if (spec === undefined || (t && key in t)) continue
-    ;(filled ??= {})[key] = spec
+    if (key in t) continue
+    ;(filled ??= {})[key] = defaults[key]
   }
   if (!filled) return t
   return { ...filled, ...t } as CoreTransitionProps["transition"]

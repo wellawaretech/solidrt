@@ -5,8 +5,9 @@
 // LightAxis (themeAxis), and every derived paint is interned too, so an
 // unchanged result is the same object and its JSX binding skips the write:
 // a moving light costs each face a re-derivation only when the axis steps.
-import { createLinearGradient, createMemo, createRoot, mixColors, parseColor, runWithOwner, withAlpha } from "@solidrt/core"
+import { createLinearGradient, mixColors, parseColor, withAlpha } from "@solidrt/core"
 import type { Color, Gradient, ShadowProps } from "@solidrt/core"
+import { sharedMemo } from "./shared-memo"
 import { theme } from "./theme"
 import type { Light, ShadowTone } from "./theme"
 
@@ -141,17 +142,12 @@ export function lightAxis(direction: Light["direction"]): LightAxis {
   })
 }
 
-let axisMemo: (() => LightAxis) | undefined
-
 /**
- * The theme light's axis, one memo for the app's lifetime (a detached root):
- * it re-runs as the light moves but notifies only when the axis steps, so
- * every face reading it recomputes at the step rate, not per write.
+ * The theme light's axis, one memo for the whole app: it re-runs as the
+ * light moves but notifies only when the axis steps, so every face reading
+ * it recomputes at the step rate, not per write.
  */
-export function themeAxis(): LightAxis {
-  axisMemo ??= runWithOwner(null, () => createRoot(() => createMemo(() => lightAxis(theme.light.direction))))
-  return axisMemo()
-}
+export let themeAxis: () => LightAxis = sharedMemo(() => lightAxis(theme.light.direction))
 
 /**
  * A two-stop gradient from the lit edge to the shaded one, spanning the box

@@ -2,24 +2,7 @@ import type { InputProps, LayoutProps } from "@solidrt/core"
 import type { StyleProps, TransitionProps } from "./types"
 import { splitTransition, transitionEndFor, withTransitionDefaults } from "./types"
 import { colorFade } from "./motion"
-import { INPUT_KEYS, addSet } from "./root-props"
-
-// The style keys the root view paints with; the rest go to the two rects.
-const VIEW_STYLE_KEYS = [
-  "x",
-  "y",
-  "scale",
-  "scaleX",
-  "scaleY",
-  "rotate",
-  "rotateX",
-  "rotateY",
-  "perspective",
-  "originX",
-  "originY",
-  "clipRadius",
-  "opacity",
-] as const satisfies readonly (keyof StyleProps)[]
+import { INPUT_KEYS, VIEW_STYLE_KEYS, addSet } from "./root-props"
 
 export interface ViewProps extends InputProps, TransitionProps {
   children?: any

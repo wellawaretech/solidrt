@@ -5,7 +5,7 @@ import { splitTextLayout, splitTransition, transitionEndFor, withTransitionDefau
 import { theme, type TextVariant } from "./theme"
 import { policy } from "./policy"
 import { colorFade } from "./motion"
-import { INPUT_KEYS, TRANSFORM_KEYS, addSet } from "./root-props"
+import { INPUT_KEYS, ROOT_STYLE_KEYS, addSet } from "./root-props"
 import { PLAIN_RUN, themeRole } from "./typography"
 
 // Semantic text colors, resolved through the theme. Curated: only tokens that
@@ -64,7 +64,7 @@ export function Text(props: TextProps) {
       // inner <text> node, not the box <view>.
       ...splitTextLayout(props.layout, true).box,
     }
-    addSet(set, props.style, TRANSFORM_KEYS)
+    addSet(set, props.style, ROOT_STYLE_KEYS)
     return addSet(set, props, INPUT_KEYS)
   }
 

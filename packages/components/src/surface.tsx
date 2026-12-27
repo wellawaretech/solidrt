@@ -4,7 +4,7 @@ import { theme } from "./theme"
 import { policy } from "./policy"
 import { bevelStroke, contactShadow, fadedShadow, keyShadow, sheenFill, themeAxis } from "./light"
 import { glowShadow } from "./glow"
-import { colorFade, elevationMotion, feedbackFade } from "./motion"
+import { colorFade, elevationMotion, faceMotion, feedbackFade } from "./motion"
 import type { ElevationLevel, Glow, Material, MaterialRole } from "./types"
 import { withTransitionDefaults } from "./types"
 
@@ -214,7 +214,7 @@ export function Surface(props: SurfaceProps) {
     return sheenFill(tint, theme.light, themeAxis(), material().sheen, props.pressed === true || props.sunken === true)
   }
 
-  let fillTransition = () => withTransitionDefaults(props.fillTransition, { ...colorFade(), ...elevationMotion() })
+  let fillTransition = () => withTransitionDefaults(props.fillTransition, faceMotion())
   let shadowTransition = () => elevationMotion()
   let outlineTransition = () => withTransitionDefaults(props.outlineTransition, colorFade())
   let tinted = () => props.tint !== false && (props.pressed !== undefined || props.hovered !== undefined)

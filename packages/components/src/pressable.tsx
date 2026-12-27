@@ -4,7 +4,7 @@ import type { StyleProps, TransitionProps } from "./types"
 import { splitTransition, transitionEndFor, withTransitionDefaults } from "./types"
 import { createPress, type PressState } from "./press"
 import { colorFade, scaleFeedback } from "./motion"
-import { TRANSFORM_KEYS, addSet } from "./root-props"
+import { ROOT_STYLE_KEYS, addSet } from "./root-props"
 
 export type { PressState } from "./press"
 
@@ -67,7 +67,7 @@ export function Pressable(props: PressableProps) {
       onTransitionEnd: transitionEndFor("root", props.onTransitionEnd),
       ...props.layout,
     }
-    addSet(set, style(), TRANSFORM_KEYS)
+    addSet(set, style(), ROOT_STYLE_KEYS)
     Object.assign(set, press.handlers)
     addSet(set, props, ["onWheel", "onKeyUp", "onTextInput"])
     return Object.assign(set, {
