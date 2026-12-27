@@ -1,0 +1,17 @@
+{
+  "name": "ssh",
+  "version": "0.0.0",
+  "private": true,
+  "solidrt": {
+    "appId": "com.solidrt.example.ssh",
+    "displayName": "SSH",
+    "windowSize": { "width": 640, "height": 760 }
+  },
+  "dependencies": {
+    "@solidrt/core": "workspace:*",
+    "@solidrt/components": "workspace:*"
+  },
+  "devDependencies": {
+    "@solidrt/test": "workspace:*"
+  }
+}

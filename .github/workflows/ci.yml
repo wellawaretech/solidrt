@@ -380,6 +380,7 @@ jobs:
         run: |
           bun packages/cli/src/main.ts test --only app
           bun packages/cli/src/main.ts test --only app examples/reading-list
+          bun packages/cli/src/main.ts test --only app examples/ssh
 
       # `sol run` stops whole, its dev client included: the one job with a
       # client staged. The file runs on the flux binary (the server's
