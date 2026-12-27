@@ -68,23 +68,7 @@ export type VirtualListProps<T> = VirtualListBaseProps<T> & (ByItem<T> | ByIndex
 
 type AnyRow = (item: unknown, index: unknown) => any
 
-/** What a mounted row reads: the same object for as long as the row stays, with
- * a signal for each thing that can change under it. */
-type Entry<T> = ReturnType<typeof createEntry<T>>
-
-/** The mounted rows with what each of them reads. */
-type Mounted<T> = { rows: readonly VirtualRow[]; entries: Entry<T>[] }
-
-// Written by the memo that makes them, as <For> writes the index of a row.
-const FROM_MEMO = { ownedWrite: true }
-
-function createEntry<T>({ key, index: at, gap: ahead }: VirtualRow, first: T) {
-  let [index, setIndex] = createSignal(at, FROM_MEMO)
-  let [gap, setGap] = createSignal(ahead, FROM_MEMO)
-  // In an object: an item can be a function.
-  let [item, setItem] = createSignal({ item: first }, FROM_MEMO)
-  return { key, index, setIndex, gap, setGap, item, setItem }
-}
+type Data<T> = { items: readonly T[]; count: number }
 
 const LIST_PROPS = [
   "each",
@@ -145,7 +129,6 @@ function Rows<T>(props: {
   // scroller would be.
   let direction = horizontal ? ("row" as const) : ("column" as const)
   let along = (size: BoxResizeEvent) => (horizontal ? size.width : size.height)
-  let extent = (size: number) => (horizontal ? { width: size } : { height: size })
   // Written by onResize, in a layout round.
   let [leading, setLeading] = createSignal(0)
   let [trailing, setTrailing] = createSignal(0)
@@ -153,7 +136,7 @@ function Rows<T>(props: {
   // A new object for each change, that of a store's array in place too: of a
   // store the shape is tracked and the items are read as they are needed,
   // where reading them tracked would take a node for each item of the data.
-  let data = createMemo(() => {
+  let data = createMemo<Data<T>>(() => {
     let items = list.each || []
     void (items as unknown as Record<symbol, unknown>)[$TRACK]
     return { items, count: untrack(() => items.length) }
@@ -200,42 +183,37 @@ function Rows<T>(props: {
   untrack(() => props.virtualizerRef(virtualizer))
   callRef(() => list.virtualizerRef, virtualizer)
 
-  let entries = createMemo<Mounted<T>>((old) => {
+  // The item of a row, where the row function takes it as an accessor: the row
+  // can get another one, and one that is about to go keeps the last it had.
+  type Cell = (value: { item: T }) => void
+  let cells = new Map<VirtualRow, Cell>()
+  createMemo(() => {
     let { items } = data()
-    let rows = virtualizer.rows()
-    // The rows mostly stay in order: look on from the last one found.
-    let next = 0
-    let find = (key: unknown) => {
-      let was = old?.rows ?? []
-      let i = next
-      while (i < was.length && was[i]!.key !== key) i++
-      if (i === was.length) i = was.findIndex((row) => row.key === key)
-      else next = i + 1
-      return i
+    if (cells.size === 0) return
+    for (let row of virtualizer.rows()) {
+      untrack(() => cells.get(row)?.({ item: items[row.index] as T }))
     }
-    let entries = rows.map((row) => {
-      let item = untrack(() => items[row.index] as T)
-      let i = find(row.key)
-      let entry = old?.entries[i]
-      if (!entry) return createEntry(row, item)
-      if (old!.rows[i] !== row) {
-        entry.setIndex(row.index)
-        entry.setGap(row.gap)
-      }
-      entry.setItem((was) => (Object.is(was.item, item) ? was : { item }))
-      return entry
-    })
-    return { rows, entries }
   })
+  let cellOf = (row: VirtualRow, first: T) => {
+    // In an object: an item can be a function.
+    let [cell, setCell] = createSignal(
+      { item: first },
+      { ownedWrite: true, equals: (a, b) => Object.is(a.item, b.item) },
+    )
+    cells.set(row, setCell)
+    onCleanup(() => cells.delete(row))
+    return () => cell().item
+  }
 
-  let row = (entry: Entry<T>) => {
-    let { key, index, gap } = entry
+  let row = (row: VirtualRow) => {
+    let { key } = row
     let child = untrack(() => list.children) as AnyRow
     let keyed = untrack(() => list.keyed)
-    let item = () => entry.item().item
+    let index = () => row.index
+    let first = untrack(() => data().items[row.index] as T)
     // Made here, as in a <For>: what it throws is the boundary's.
     let content = child(
-      keyed === undefined || keyed === true ? untrack(item) : item,
+      keyed === undefined || keyed === true ? first : cellOf(row, first),
       keyed === false ? untrack(index) : index,
     )
     let itemSize = () => {
@@ -255,8 +233,8 @@ function Rows<T>(props: {
         flexShrink={0}
         flexDirection={direction}
         onResize={(size) => virtualizer.resized(key, along(size))}
-        marginLeft={horizontal ? gap() : undefined}
-        marginTop={horizontal ? undefined : gap()}
+        marginLeft={horizontal ? row.gap : undefined}
+        marginTop={horizontal ? undefined : row.gap}
         width={horizontal ? itemSize() : undefined}
         height={horizontal ? undefined : itemSize()}
       >
@@ -271,8 +249,12 @@ function Rows<T>(props: {
         {list.header}
       </view>
       <Show when={data().count === 0}>{list.fallback}</Show>
-      <For each={entries().entries}>{row}</For>
-      <view flexShrink={0} {...extent(virtualizer.tail())} />
+      <For each={virtualizer.rows()}>{row}</For>
+      <view
+        flexShrink={0}
+        width={horizontal ? virtualizer.tail() : undefined}
+        height={horizontal ? undefined : virtualizer.tail()}
+      />
       <view flexShrink={0} flexDirection={direction} onResize={(size) => setTrailing(along(size))}>
         {list.footer}
       </view>

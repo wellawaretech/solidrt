@@ -304,34 +304,38 @@ function rowFrom(table: SizeTable, lead: number, offset: number): number {
   return Math.min(table.count, rowsBefore(table, lead, offset, true) + 1)
 }
 
+/** The rows that intersect the viewport. */
+export function visibleRows(
+  table: SizeTable,
+  lead: number,
+  offset: number,
+  viewport: number,
+): IndexRange {
+  let start = rowPast(table, lead, offset)
+  return { start, end: Math.max(start, rowFrom(table, lead, offset + viewport)) }
+}
+
 /**
- * The rows that an offset needs: `visible` intersect the viewport, `mounted`
- * the viewport and `overscan` px on both sides of it. No more rows are mounted
- * than the pixels they have to fill, so that a run of rows without a size does
- * not mount the whole list.
+ * The rows that an offset needs: those in the viewport and `overscan` px on
+ * both sides of it. No more of them than the pixels they have to fill, so that
+ * a run of rows without a size does not mount the whole list.
  */
-export function rowWindow(
+export function neededRows(
   table: SizeTable,
   lead: number,
   offset: number,
   viewport: number,
   overscan: number,
-): { visible: IndexRange; mounted: IndexRange } {
-  let end = offset + viewport
-  let visible = { start: rowPast(table, lead, offset), end: rowFrom(table, lead, end) }
-  let mounted = {
-    start: rowPast(table, lead, offset - overscan),
-    end: rowFrom(table, lead, end + overscan),
-  }
+): IndexRange {
+  let start = rowPast(table, lead, offset - overscan)
+  let end = Math.max(start, rowFrom(table, lead, offset + viewport + overscan))
   // An offset between two pixels reaches into one more.
   let most = Math.ceil(viewport + 2 * overscan) + 1
-  if (mounted.end - mounted.start > most) {
-    mounted.start = Math.max(mounted.start, visible.start - Math.floor(overscan))
-    mounted.end = Math.min(mounted.end, mounted.start + most)
+  if (end - start > most) {
+    start = Math.max(start, rowPast(table, lead, offset) - Math.floor(overscan))
+    end = Math.min(end, start + most)
   }
-  visible.end = Math.min(Math.max(visible.start, visible.end), mounted.end)
-  mounted.end = Math.max(mounted.start, mounted.end)
-  return { visible, mounted }
+  return { start, end }
 }
 
 /**

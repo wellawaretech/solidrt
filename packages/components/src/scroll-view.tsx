@@ -1,4 +1,4 @@
-import { callRef, createPan, createScroll, createSignal, onCleanup, untrack } from "@solidrt/core"
+import { callRef, createMemo, createPan, createScroll, createSignal, onCleanup, untrack } from "@solidrt/core"
 import type { InputProps, LayoutProps, PointerEvent, Scroll, ScrollAxis, ScrollOffset, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
 import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
@@ -171,7 +171,14 @@ export function ScrollView(props: ScrollViewProps) {
     }
     return { scrollX: SCROLL_SPRING, scrollY: SCROLL_SPRING, ...entries }
   }
-  let direction = () => (props.horizontal ? "row" : "column")
+  // Apart from the offset, which a drag writes in every frame: what the
+  // viewport takes from the props is read, and set, when it changes.
+  let steady = createMemo(() => ({
+    clipRadius: props.style?.borderRadius,
+    transition: viewportTransition(),
+    onScroll: props.onScroll,
+    direction: props.horizontal ? ("row" as const) : ("column" as const),
+  }))
   let hasBackground = () =>
     props.style?.backgroundColor != null || props.style?.borderRadius != null
   let hasBorder = () => (props.style?.borderWidth ?? 0) > 0
@@ -209,11 +216,11 @@ export function ScrollView(props: ScrollViewProps) {
         }}
         flex={1}
         overflow="hidden"
-        clipRadius={props.style?.borderRadius}
-        flexDirection={direction()}
-        transition={viewportTransition()}
+        clipRadius={steady().clipRadius}
+        flexDirection={steady().direction}
+        transition={steady().transition}
         onTransitionEnd={settled}
-        onScroll={props.onScroll}
+        onScroll={steady().onScroll}
         scrollX={scroll.offset().x}
         scrollY={scroll.offset().y}
         onPointerDown={hold}
@@ -222,7 +229,7 @@ export function ScrollView(props: ScrollViewProps) {
         onPointerCancel={pan.handlers.onPointerCancel}
         onWheel={onWheel}
       >
-        <view ref={(n: { id: number }) => (content = n)} flexShrink={0} flexDirection={direction()}>
+        <view ref={(n: { id: number }) => (content = n)} flexShrink={0} flexDirection={steady().direction}>
           {props.children}
         </view>
       </view>

@@ -11,12 +11,13 @@ import {
   fillWindow,
   learnEstimate,
   measureRow,
+  neededRows,
   rebuildSizeTable,
   rowPast,
   rowSize,
-  rowWindow,
   sizeBefore,
   sizeKnown,
+  visibleRows,
 } from "../src/virtualizer-table.ts"
 import type { IndexRange, SizeTable, SizeTableOptions } from "../src/virtualizer-table.ts"
 
@@ -114,28 +115,23 @@ test("a size that is not above zero throws, with the row it is for", () => {
 
 // ---- The window ----
 
-test("the window has the rows of the viewport and those within the overscan", () => {
+test("the rows in view, and those needed within the overscan", () => {
   let table = createSizeTable({ count: 100, size: 10 })
-  expect(rowWindow(table, 0, 200, 50, 30)).toEqual({
-    visible: { start: 20, end: 25 },
-    mounted: { start: 17, end: 28 },
-  })
+  expect(visibleRows(table, 0, 200, 50)).toEqual({ start: 20, end: 25 })
+  expect(neededRows(table, 0, 200, 50, 30)).toEqual({ start: 17, end: 28 })
   // Parts of rows count, and the ends of the data are the ends.
-  expect(rowWindow(table, 0, 205, 50, 0).visible).toEqual({ start: 20, end: 26 })
-  expect(rowWindow(table, 0, 0, 50, 30).mounted).toEqual({ start: 0, end: 8 })
-  expect(rowWindow(table, 0, 950, 50, 30).mounted).toEqual({ start: 92, end: 100 })
+  expect(visibleRows(table, 0, 205, 50)).toEqual({ start: 20, end: 26 })
+  expect(neededRows(table, 0, 0, 50, 30)).toEqual({ start: 0, end: 8 })
+  expect(neededRows(table, 0, 950, 50, 30)).toEqual({ start: 92, end: 100 })
   // What stands ahead of the rows moves them.
-  expect(rowWindow(table, 25, 0, 50, 0).visible).toEqual({ start: 0, end: 3 })
-  expect(rowWindow(table, 100, 0, 50, 30).mounted).toEqual({ start: 0, end: 0 })
+  expect(visibleRows(table, 25, 0, 50)).toEqual({ start: 0, end: 3 })
+  expect(neededRows(table, 100, 0, 50, 30)).toEqual({ start: 0, end: 0 })
   // Past the end of the data nothing is in view.
-  expect(rowWindow(table, 0, 1010, 50, 30)).toEqual({
-    visible: { start: 100, end: 100 },
-    mounted: { start: 98, end: 100 },
-  })
-  expect(rowWindow(createSizeTable({ count: 0 }), 0, 0, 50, 30)).toEqual({
-    visible: { start: 0, end: 0 },
-    mounted: { start: 0, end: 0 },
-  })
+  expect(visibleRows(table, 0, 1010, 50)).toEqual({ start: 100, end: 100 })
+  expect(neededRows(table, 0, 1010, 50, 30)).toEqual({ start: 98, end: 100 })
+  let empty = createSizeTable({ count: 0 })
+  expect(visibleRows(empty, 0, 0, 50)).toEqual({ start: 0, end: 0 })
+  expect(neededRows(empty, 0, 0, 50, 30)).toEqual({ start: 0, end: 0 })
 })
 
 test("rows without a size do not mount the whole list, and the viewport comes ahead of the overscan", () => {
@@ -143,17 +139,18 @@ test("rows without a size do not mount the whole list, and the viewport comes ah
   let overscan = 30
   let table = createSizeTable({ count: 10_000, estimatedSize: 10 })
   for (let i = 0; i < 5_000; i++) measureRow(table, i, 0)
-  let { visible, mounted } = rowWindow(table, 0, 0, viewport, overscan)
+  let visible = visibleRows(table, 0, 0, viewport)
+  let needed = neededRows(table, 0, 0, viewport, overscan)
   // The first row past offset 0 is the first one with a size.
   expect(visible).toEqual({ start: 5_000, end: 5_004 })
-  expect(mounted.start).toBe(5_000 - overscan)
-  expect(mounted.end).toBeGreaterThanOrEqual(visible.end)
-  expect(mounted.end - mounted.start).toBeLessThanOrEqual(viewport + 2 * overscan + 1)
+  expect(needed.start).toBe(5_000 - overscan)
+  expect(needed.end).toBeGreaterThanOrEqual(visible.end)
+  expect(needed.end - needed.start).toBeLessThanOrEqual(viewport + 2 * overscan + 1)
 
   // Rows of a pixel, at an offset between two of them: as many as the
   // viewport can show, plus one.
   let fine = createSizeTable({ count: 10_000, size: 1 })
-  expect(rowWindow(fine, 0, 100.5, viewport, 0).visible).toEqual({ start: 100, end: 141 })
+  expect(neededRows(fine, 0, 100.5, viewport, 0)).toEqual({ start: 100, end: 141 })
 })
 
 // ---- The anchor ----
