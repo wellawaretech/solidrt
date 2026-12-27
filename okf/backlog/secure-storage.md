@@ -50,21 +50,61 @@ Named before as missing: item 10 of the "Missing" list in
 
 ## Involved
 
-- The facility is ore's (the placement questions in CLAUDE.md: it reaches the
-  OS), with a thin module in flux `ore_plugins/` over it. JNI on Android,
-  no activity needed.
-- Prior art for the shape: `expo-secure-store`, `react-native-keychain`,
-  Electron's `safeStorage`.
-- zbus is in ore already, for the portals. A client for the Secret Service
-  over it is our own code or a new crate: to decide in the plan, by the
-  dependency rules.
+Size: medium, about that of `flux:notify`. Expected: 1,000 to 1,400 lines in
+ore, about 200 in the flux plugin and about 500 of tests, plus the `.d.ts`,
+the docs and the scaffold notes. No crate is needed that the lock file does
+not hold.
+
+The facility is ore's (the placement questions in CLAUDE.md: it reaches the
+OS), with a thin module in flux `ore_plugins/` over it. Prior art for the
+shape: `expo-secure-store`, `react-native-keychain`, Electron's `safeStorage`.
+
+There are two kinds of backend. On macOS, iOS and Linux the system keeps the
+items. On Android and Windows the system keeps the key, and ore keeps an
+encrypted file: one file format and one set of file rules for both.
+
+| Part | Size | What is there |
+|---|---|---|
+| Android | small to medium | The JNI glue (`ore/src/android.rs`, `SolidRTContext.java`), on the application context: no activity needed. The Keystore key and AES-GCM are the platform's own Java API. |
+| Windows | small | `windows-sys` is ore's already; DPAPI (`CryptProtectData`) is one more feature of it. `file_private` and `file_replace` write the file. |
+| macOS, iOS | small code, the most risk (below) | `security-framework` 3.7.0 is in both graphs, through `rustls-platform-verifier`. |
+| Linux | medium | zbus is in ore, for the portals. The Secret Service client over it (session, unlock prompt, search, create, delete) is about 300 lines of our own; a ready-made client is a new crate. |
+| Module, app id, size limit, a fake store for the tests | small to medium | The plugin pattern. The app id is lattice's (`lattice/src/storage.rs`) and has to reach the store. |
+
+## Risks
+
+- **macOS, the signature.** The Keychain ties an item to the code signature
+  of the program that made it. A packed app fails strict validation today
+  ([packed-exe-signable-container](packed-exe-signable-container.md)), and
+  an ad-hoc signature changes with each build. Expected, not checked: the
+  system asks the user again after each update of the app, or refuses. A
+  probe in the plan step decides it: a packed app sets a value, is packed
+  again with a change, and reads it. The signable container may have to
+  land first.
+- **macOS, the test machine.** A Mac that is reached only over ssh has nobody
+  to answer a Keychain prompt, and its login keychain can be locked in such a
+  session. The run against the real store needs a way around both.
+- **iOS, the entitlement.** The Keychain wants an entitlement that comes with
+  the signing. Whether the simulator build works without one is to be
+  checked. A device waits for stage 2 of the pack
+  ([ios-target](ios-target.md)).
+- **The dev player** runs many apps under one identity of the system. There
+  only our own naming by app id keeps their items apart.
 
 ## Open questions
 
-- The module's name and shape.
-- Windows: Credential Manager has a small limit per item, DPAPI encrypts a
-  file we keep. The size limit follows from this choice.
+Each with the recommendation so far; the plan decides.
+
+- The module's name and shape: `flux:secrets`, with async `get`, `set` and
+  `delete`, and an availability the app can read before it calls.
+- Windows: DPAPI with a file we keep. Credential Manager takes at most 2,560
+  bytes per item (`CRED_MAX_CREDENTIAL_BLOB_SIZE`), which is tight for a
+  token or a JWK.
+- The size limit: 64 KiB per value, to be checked against each store.
 - Whether a backup or a move to a new device carries the items (the Keychain
-  and Android differ), and which knob the app gets.
+  and Android differ), and which knob the app gets: by default the items stay
+  on the device. On Android the encrypted file goes outside `data/`, the one
+  folder that `backup: true` covers: the key never leaves the old device, so
+  a restored file could not be read.
 - An item that needs the user's presence (biometrics) to read: not in the
-  first version. The shape must leave room for it.
+  first version. An options argument on the calls leaves room for it.
