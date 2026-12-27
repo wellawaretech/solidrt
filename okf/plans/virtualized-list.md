@@ -1,13 +1,13 @@
 ---
 title: A virtualized list for long scrolling content
-description: A long list mounts a node tree for every row, because the only shape is a For in a ScrollView. The plan - first the runtime parts (the live scroll offset, a shift of a running scroll track, element resize and scroll events, post-layout rounds), then a headless virtualizer in core and a VirtualList in components that composes ScrollView; rows are measured and the offset is corrected in the frame that mounts them. Waits for the approval and for one probe reading (the cost of one row).
+description: A long list mounts a node tree for every row, because the only shape is a For in a ScrollView. The plan - first the runtime parts (the live scroll offset, a shift of a running scroll track, element resize and scroll events, post-layout rounds), then a headless virtualizer in core and a VirtualList in components that composes ScrollView; rows are measured and the offset is corrected in the frame that mounts them. Approved 2026-12-27; the components' Text gets cheaper to mount first.
 created: 2026-12-27
 ---
 
 # A virtualized list for long scrolling content
 
-State: planned, not approved. Nothing is built. Both probes ran; the TV is
-not read (see "Findings"). The cost of a row changes open question 4.
+State: approved by the maintainer on 2026-12-27, being built on
+`lane/virtual-list`. Both probes ran; the TV is not read (see "Findings").
 
 ## Problem
 
@@ -394,7 +394,7 @@ Deviations and their reasons:
 | `maintainVisibleContentPosition`, TanStack `anchorTo`, `followOnAppend` | The anchor rule is always on. "Stay at the end" is a policy against `scroll.range()` | The rounds put a policy's write in the same frame. |
 | `ItemSeparatorComponent`, `gap` | none | A row pads itself. |
 | `inverted`, columns, sticky headers | not in this item | The table is one-dimensional and `pinned` keeps a row mounted; neither rules them out. |
-| Node reuse (FlashList) | not built | It leaks the state of one row into another. The probe can overturn this (see below). |
+| Node reuse (FlashList) | not built | It leaks the state of one row into another, and the probe showed that it does not meet the threshold either (see "Findings"). |
 
 ### alloy, flux, lattice
 
@@ -444,6 +444,13 @@ before stage B builds on it. One commit per step.
 
 Every test below is proven able to fail: the implementer breaks the named
 behaviour, sees the test fail, and restores it.
+
+**A0. A cheaper `Text`.** Profile what a components `Text` costs to mount
+against a raw `<text>`, and remove what is not needed, with no change to its
+props or its behaviour. No node reuse (see the answers, point 4).
+Tests: the existing `Text` tests, and one for each behaviour the change
+could lose. Release measurement before and after with
+`list-cost-probe-kinds.tsx`, on the desktop and the tablet.
 
 **A1. The live offset.** `RenderTree::scroll_offset`, `getScrollOffset`,
 `Scroll.position()`, `Scroll.viewportSize()`. `ScrollView`'s `hold` uses
@@ -615,9 +622,9 @@ Chosen, and what was rejected:
 14. `createScroll` measures layout boxes. A fix beside the change.
 15. The 2^24 px limit is documented, not worked around.
 
-## Open questions for the maintainer
+## Answers of the maintainer
 
-Each with the recommendation.
+All five recommendations were accepted on 2026-12-27.
 
 1. **The name `onResize` for the element event.** The window function has
    the same name with another payload. Recommendation: keep `onResize`,

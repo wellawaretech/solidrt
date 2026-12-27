@@ -163,8 +163,8 @@ Decided and being worked on now. A plan nobody is working on goes back to backlo
   offset, a shift of a running scroll track, element resize and scroll events,
   post-layout rounds), then a headless virtualizer in core and a VirtualList
   in components that composes ScrollView; rows are measured and the offset is
-  corrected in the frame that mounts them. Waits for the approval and for one
-  probe reading (the cost of one row).
+  corrected in the frame that mounts them. Approved 2026-12-27; the
+  components' Text gets cheaper to mount first.
 - **[Wave - assets converted outside the runtime](plans/wave-asset-conversion.md)** [2026-12-21]
   Four items, started 2026-12-21 as the first half of a wave split in two -
   the asset build stage (the app names source files, the dev server and the
