@@ -872,6 +872,27 @@ test("settle does not wait for the user who answers a login", async () => {
   expect(session!.authMethod).toBe("keyboard-interactive")
 })
 
+test("an answer that never comes keeps nothing in flight after the login", async () => {
+  // The app keeps its promises, so nothing but the end of the login frees
+  // the hold.
+  let kept: unknown[] = []
+  let think = () => new Promise<any>((...settlers) => kept.push(settlers))
+  let server = serve({
+    logins: [{ rounds: [{ prompts: [{ text: "Code: " }], answers: ["123"] }] }],
+  })
+  let controller = new AbortController()
+  let aborted = reason(login(server, { hostKey: think, signal: controller.signal }))
+  let ended = failure(login(server, { auth: { keyboardInteractive: think } }))
+  await until(() => kept.length === 2)
+  let mine = new Error("mine")
+  controller.abort(mine)
+  expect(await aborted).toBe(mine)
+  server.close()
+  expect((await ended).code).toBe("disconnected")
+  await settle()
+  expect(kept.length).toBe(2)
+})
+
 test("settle waits for a login whose answer needs work in flight", async () => {
   // Each answer comes in the job that the last work in flight wakes. From
   // then on only the login is left, and it goes on by itself.

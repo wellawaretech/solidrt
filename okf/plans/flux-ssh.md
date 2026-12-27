@@ -237,7 +237,7 @@ declare module "flux:ssh" {
 | `stdin` | A write waits while the window is full, and while a held stdout keeps `SSH_ADJUST_BACKLOG` window adjusts unread. `close()` sends EOF and the streams stay readable. |
 | `stderr` | One that is full and not read holds stdout back for `SSH_STDERR_WAIT_MS` (2000), once. Then it gives what it holds and fails with an `Error` that names `maxUnreadStderr`, and stdout goes on. An app that wants no stderr calls `stderr.cancel()` at the start: nothing waits then. |
 | `kill()` | Asks the server for `SIGKILL`, after the signals that were asked before, and ends the app's side at once: `status()` settles, the streams end, and a write that waits or comes later rejects with `refused`. The session stays open. A program that does not end gets a second `SIGKILL` after half of `SSH_KILL_WAIT_MS`. The runtime then closes the channel, and the next program of the session waits for that ("Closing", section 4). A program whose end the server reported gets no signal. SSH does not promise that the program ends. |
-| `kill("SIGTERM")` | Sends the signal request, which a server may ignore. Dropbear loses one that comes before the program runs: wait for its first output. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. `status()` reports the same names. A signal still goes out when `kill()`, `session.close()` or the drop of the child follows at once. |
+| `kill("SIGTERM")` | Sends the signal request, which a server may ignore. Dropbear loses one that comes before the program runs: wait for its first output. A name outside RFC 4254, 6.10 (`SIGSTOP`, `SIGCONT`) throws. After the server reported the end it does nothing. `status()` reports the same names. A signal still goes out when `kill()`, `session.close()` or the drop of the child follows at once. |
 | `status()` | Settles when the server reports the exit. `{ code: null, signal: null, success: false }` after `kill()`, after the `timeoutMs` of `spawn()`, and for a channel closed without a report. Dropbear reports the exit after it sent the last output, so there an unread stdout larger than the window holds it back. |
 | `output()` | Rejects with `timeout` when `timeoutMs` has passed since the call: the time to open the channel and to start the program counts. Rejects with an `Error` when stdout or stderr passes `maxOutputBytes` (Node's `maxBuffer`, which counts each one too). In both cases the program is killed as `kill()` does it. It closes `stdin` after the option's bytes; `spawn()` leaves it open. |
 | `timeoutMs` with `spawn()` | `kill()` when the program has run for that long, as in `flux:subprocess`. |
@@ -799,9 +799,10 @@ would be lost.
 sides change it from their own threads: the server reports the end, this side
 kills the program, or it lets go of it. Whoever sees the exit of a killed
 program has to see the kill too, or the next program would not wait. And a
-report has to take back the `SIGKILL` that waits, since the number of the
-process can be another's by then. Rejected: a field for each fact, where each
-pair needs an order that only a comment asks for.
+report takes back every signal that waits, and one that is asked for later
+does not go out, since the number of the process can be another's by then.
+Rejected: a field for each fact, where each pair needs an order that only a
+comment asks for.
 
 **Closing.** On `closing` the pump sends the signals that wait. For a program
 that was killed it then sends the end of stdin, which ends many programs that
@@ -1053,7 +1054,7 @@ can stand between two sides whose keys belong to both.
 | `maxOutputBytes`, `kill`, a timeout | `channel.rs`, `ssh.test.ts`: the signals and the closed channel in the server's record. `real.rs`: no process is left | Do not close; close without the signals; `SIGKILL` first |
 | A dropped child, `session.close()` after `kill()` | `channel.rs`, `ssh.test.ts`, `real.rs` | `SIGKILL` on the drop; a close without the signals |
 | The program after a killed one | `channel.rs`: one that ends at its signal, at its stdin's end, and never; an open timeout shorter than the wait. `channel_end.rs`: the wait ends when the program is gone, not at the report. `real.rs`: ten killed programs, and one that leaves another behind | No wait; a wait for the report; a wait to the end of the goodbye; a goodbye that is shorter than the wait; a goodbye that the report does not end, before the second `SIGKILL` and after it; the time of the server from before the wait; an open after it was given up |
-| A second `SIGKILL` | `channel.rs`: a program that ignores the first one; one whose end is reported gets no other. `channel_end.rs`: when the second one goes out and when the wait ends, for a report at each time; a kill, a report and a close in every order, and what a waiter sees in the moment of each | No second one; one also after the end; no wait after it; a drop that counts as an end; the exit before the kill, or the signal after it; a `SIGKILL` that stays after the report |
+| A second `SIGKILL` | `channel.rs`: a program that ignores the first one; one whose end is reported gets no other. `channel_end.rs`: when the second one goes out and when the wait ends, for a report at each time; a kill, a report and a close in every order, and what a waiter sees in the moment of each | No second one; one also after the end; no wait after it; a drop that counts as an end; the exit before the kill, or the signal after it; a signal that stays after the report, or comes after it |
 | Pins, rekey, logins, prompts | `session.rs` | Accept every key; skip step 5 of the login |
 | A goodbye past unread bytes | `transport.rs`: over a socket, the peer still sends; a peer that never closes gets the grace | Close at once |
 | A login with a key | `session.rs`: the signature is made on another thread than the I/O thread | Sign in russh's loop |

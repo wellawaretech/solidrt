@@ -887,6 +887,21 @@ fn a_signal_reaches_the_program_and_its_end_names_it() {
   });
 }
 
+/// The channel can stay open after the end.
+#[test]
+fn a_signal_for_a_program_that_ended_goes_to_nobody() {
+  run(async {
+    let server = password_server();
+    let session = session(&server).await;
+    let child = spawn(&session, "exit 3; hang").await;
+    assert_eq!(child.status().await, Ok(code(3)));
+    child.signal("SIGTERM").expect("a signal");
+    child.signal("SIGNOPE").expect_err("no signal of SSH");
+    answers(&session).await;
+    assert_eq!(server.record().signals, [""; 0]);
+  });
+}
+
 // ---- What a program starts with ------------------------------------------------------------
 
 #[test]

@@ -399,7 +399,7 @@ fn check_options(path: &str, options: WriteOptions) -> Result<(), String> {
 
 /// Run file work on the blocking pool. Work whose caller stopped waiting
 /// still runs to its end, and what it returns is dropped there.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
   work: impl FnOnce() -> Result<T, std::io::Error> + Send + 'static,
 ) -> Result<T, std::io::Error> {
   tokio::task::spawn_blocking(work).await?

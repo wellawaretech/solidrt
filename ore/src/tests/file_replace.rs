@@ -162,9 +162,21 @@ fn a_write_leaves_what_is_at_its_temporary_names() {
   assert_eq!(names(&dir), before + 1);
 }
 
+/// Whoever holds the old file keeps all of it: a write in place would cut it.
+#[test]
+fn a_write_takes_the_place_of_the_file_and_does_not_change_it() {
+  let dir = TempDir::new("file-replace-held");
+  let (to, held) = (dir.join("state.json"), dir.join("held"));
+  std::fs::write(&to, b"old").expect("write");
+  std::fs::hard_link(&to, &held).expect("hard link");
+  file_replace::write(&to, b"new").expect("write");
+  assert_eq!(std::fs::read(&to).expect("read"), b"new");
+  assert_eq!(std::fs::read(&held).expect("read"), b"old");
+}
+
 #[test]
 fn a_write_that_cannot_replace_leaves_no_temporary() {
-  let dir = TempDir::new("file-replace-failed");
+  let dir = TempDir::new("file-replace-write-failed");
   let to = dir.join("folder");
   std::fs::create_dir(&to).expect("create the folder");
   std::fs::write(to.join("inside"), b"theirs").expect("write");

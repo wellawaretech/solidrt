@@ -73,9 +73,19 @@ fn the_kill_waits_behind_the_signals_before_it() {
   assert_eq!(end.signals(), ["SIGTERM", "SIGHUP", KILL]);
   assert_eq!(end.next_signal(), Some("SIGTERM"));
   end.sent("SIGTERM");
-  // The report takes back the kill alone: the app asked for the other.
+}
+
+/// The number of the process can be another's by then.
+#[test]
+fn no_signal_waits_for_a_program_that_ended() {
+  let end = ChannelEnd::default();
+  end.signal("SIGTERM");
+  end.kill();
   end.report(code(0));
-  assert_eq!(end.signals(), ["SIGHUP"]);
+  assert!(end.signals().is_empty(), "the ones from before");
+  end.signal("SIGTERM");
+  end.signal(KILL);
+  assert!(end.signals().is_empty(), "and the ones after it");
 }
 
 /// What a waiter finds in the moment that it is woken: nobody can come

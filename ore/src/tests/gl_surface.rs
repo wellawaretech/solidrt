@@ -96,7 +96,7 @@ fn the_platforms_egl_library_is_known_by_its_name() {
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 #[test]
 fn a_carried_file_that_is_no_library_is_refused() {
-  let dir = TempDir::new("gl-library-preload");
+  let dir = TempDir::new("gl-library-refused");
   let path = dir.join("not-a-library.bin");
   let error = preload_library(&path, b"not a library").expect_err("the loader refuses it");
   assert!(error.contains("not-a-library.bin"), "{error}");
@@ -108,7 +108,7 @@ fn a_carried_file_that_is_no_library_is_refused() {
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 #[test]
 fn nothing_is_preloaded_where_the_libraries_are_the_systems() {
-  let dir = TempDir::new("gl-library-preload");
+  let dir = TempDir::new("gl-library-of-the-system");
   let path = dir.join("libnone.so");
   preload_library(&path, b"not a library").expect("nothing to do");
   assert!(!path.exists());

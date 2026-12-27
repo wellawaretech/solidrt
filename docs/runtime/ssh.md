@@ -359,6 +359,7 @@ result: `code` and `signal` are `null`, and `success` is `false`.
 SSH does not tell the client that the program stopped. Know these limits:
 
 - A server can ignore a signal.
+- After the program ended, `kill` with a name does nothing.
 - Dropbear, the server on many small devices, sends the signal only to the
   first process of the line. A program that the shell started can continue.
   Start the line with `exec` to have one process: `exec sleep 60`.

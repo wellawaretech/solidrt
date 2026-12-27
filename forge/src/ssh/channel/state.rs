@@ -4,7 +4,7 @@
 //! it lets go of it. The three come from different threads and in any order,
 //! and each is one change of the value. So nobody sees half of one: what
 //! starts when it sees the exit of a killed program sees the kill too, and no
-//! SIGKILL waits for a program whose end the server reported.
+//! signal waits for a program whose end the server reported.
 
 use std::future::Future;
 use std::time::Duration;
@@ -30,7 +30,8 @@ struct Known {
   /// When this side killed the program.
   killed: Option<Instant>,
   /// The signals that were not sent yet, in order, and each one once: a
-  /// process cannot have the same one pending twice either.
+  /// process cannot have the same one pending twice either. Empty once the
+  /// end is reported: the number of the process can be another's by then.
   signals: Vec<&'static str>,
 }
 
@@ -42,9 +43,9 @@ impl Known {
     first
   }
 
-  /// Returns whether it did not wait already.
+  /// Returns whether it is one more that waits.
   fn signal(&mut self, name: &'static str) -> bool {
-    let new = !self.signals.contains(&name);
+    let new = !self.reported && !self.signals.contains(&name);
     if new {
       self.signals.push(name);
     }
@@ -58,14 +59,13 @@ pub(crate) struct ChannelEnd(watch::Sender<Known>);
 
 impl ChannelEnd {
   /// The server reported the end of the program, or closed the channel. The
-  /// first report wins. A SIGKILL that waits goes to nobody any more: the
-  /// number of the process can be another's by now.
+  /// first report wins. The signals that wait go to nobody any more.
   pub(crate) fn report(&self, exit: Exit) {
     self.0.send_if_modified(|known| {
       let first = !std::mem::replace(&mut known.reported, true);
       if first {
         known.exit(exit);
-        known.signals.retain(|name| *name != KILL);
+        known.signals.clear();
       }
       first
     });
@@ -89,7 +89,8 @@ impl ChannelEnd {
     });
   }
 
-  /// `name` is to go out after the signals that wait.
+  /// `name` is to go out after the signals that wait, unless the server
+  /// reported the end.
   pub(crate) fn signal(&self, name: &'static str) {
     self.0.send_if_modified(|known| known.signal(name));
   }

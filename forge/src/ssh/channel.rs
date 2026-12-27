@@ -1404,7 +1404,8 @@ impl Child {
   }
 
   /// Sends a signal, which a server may ignore. Dropbear loses one that
-  /// comes before the program runs, which its first output shows. Fails on a
+  /// comes before the program runs, which its first output shows. Nothing
+  /// goes out once the server reported the end of the program. Fails on a
   /// name that is not in RFC 4254, 6.10.
   pub fn signal(&self, name: &str) -> Result<(), String> {
     let known = SIGNALS.iter().find(|known| **known == name);

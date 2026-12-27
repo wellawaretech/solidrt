@@ -288,6 +288,7 @@ declare module "flux:ssh" {
      *
      * With a name: asks the server one time to send that signal to the
      * program. A server can ignore it, or lose it while the program starts.
+     * After the program ended, this does nothing.
      * "SIGSTOP", "SIGCONT" and the other names that SSH does not have throw a
      * `TypeError`.
      */

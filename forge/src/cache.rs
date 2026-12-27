@@ -18,6 +18,7 @@ use std::task::{Context, Poll};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
+use crate::fs::blocking;
 use crate::stream::ByteStream;
 
 /// Guards the header read against a corrupt or foreign file claiming an
@@ -209,10 +210,6 @@ async fn write_entry(
   .await?;
   evict(&dir, max_bytes).await;
   Ok(())
-}
-
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<T> {
-  tokio::task::spawn_blocking(work).await?
 }
 
 /// Returns Ok(true) on a committed body, Ok(false) on an abandoned or
