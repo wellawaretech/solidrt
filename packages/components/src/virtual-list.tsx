@@ -95,6 +95,8 @@ const LIST_PROPS = [
 export function VirtualList<T>(props: VirtualListBaseProps<T> & ByItem<T>): any
 export function VirtualList<T>(props: VirtualListBaseProps<T> & ByIndex<T>): any
 export function VirtualList<T>(props: VirtualListBaseProps<T> & ByKey<T>): any
+// Any of them, for a component that hands its props on.
+export function VirtualList<T>(props: VirtualListProps<T>): any
 export function VirtualList<T>(props: VirtualListProps<T>) {
   let scroll: Scroll
   let virtualizer: Virtualizer | undefined
