@@ -51,15 +51,15 @@ async function mounted(app: TestApp) {
         onScroll={list.scrolled}
       >
         <view ref={(n: Node) => (content = n)} flexShrink={0}>
-          <For each={list.rows()} keyed={(row) => row.key}>
+          <For each={list.rows()}>
             {(row) => {
-              let { key } = untrack(row)
+              let { key } = row
               return (
                 <view
                   ref={(n: Node) => void nodes.set(key, n)}
                   height={height(key as number)}
                   flexShrink={0}
-                  marginTop={row().gap}
+                  marginTop={row.gap}
                   onResize={(size) => list.resized(key, size.height)}
                 />
               )

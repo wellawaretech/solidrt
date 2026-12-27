@@ -145,11 +145,15 @@ function Rows<T>(props: {
   // The row that holds the focus stays, wherever the list is scrolled, with the
   // rows beside it: the focus navigation finds the next control from it.
   let wrappers = new Map<number, unknown>()
-  let pinned = createMemo(() => {
-    let node = focusedNode()
-    let inRow = node === null ? undefined : getNodePath(node).find((id) => wrappers.has(id))
-    return inRow === undefined ? undefined : wrappers.get(inRow)
-  })
+  // Told for each move of the focus, also from one control of a row to the next.
+  let pinned = createMemo(
+    () => {
+      let node = focusedNode()
+      let inRow = node === null ? undefined : getNodePath(node).find((id) => wrappers.has(id))
+      return inRow === undefined ? undefined : wrappers.get(inRow)
+    },
+    { equals: false },
+  )
 
   let virtualizer = createVirtualizer(
     untrack(() => props.scroll),

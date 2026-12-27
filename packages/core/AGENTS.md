@@ -935,8 +935,9 @@ moves core's peerDependencies and the scaffold's pins
   `key` (the data), `size` (known sizes) or `estimatedSize`, `overscan`,
   `pinned` (a row that stays mounted), `leading` and `trailing` (a header
   and a footer) and `initialState`. The skin has three duties: render
-  `rows()` in order in a `<For>` keyed by `row.key`, each with its `gap` as
-  the margin ahead of it, and a spacer of `tail()` behind them; pass the
+  `rows()` in order in a `<For>`, each with its `gap` as the margin ahead of
+  it, and a spacer of `tail()` behind them (a row is the same object while
+  it is mounted, and its `index` and `gap` are reactive); pass the
   viewport's `onScroll` to `scrolled`; pass each row's `onResize` to
   `resized(row.key, size)`. The rows on the screen then stay in place when
   one ahead of them is measured, resized, inserted or removed.

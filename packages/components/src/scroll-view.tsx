@@ -1,12 +1,37 @@
-import { callRef, createMemo, createPan, createScroll, createSignal, onCleanup, untrack } from "@solidrt/core"
-import type { InputProps, LayoutProps, PointerEvent, Scroll, ScrollAxis, ScrollOffset, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
-import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
+import {
+  callRef,
+  createMemo,
+  createPan,
+  createScroll,
+  createSignal,
+  onCleanup,
+  untrack,
+} from "@solidrt/core"
+import type {
+  InputProps,
+  LayoutProps,
+  PointerEvent,
+  Scroll,
+  ScrollAxis,
+  ScrollOffset,
+  TransitionCurve,
+  TransitionEndEvent,
+  WheelEvent,
+} from "@solidrt/core"
+import type {
+  StyleProps,
+  TransitionProps,
+  TransitionScrollProp,
+  TransitionStyleProp,
+  TransitionViewProp,
+} from "./types"
 import { splitTransition, transitionEndFor } from "./types"
 import { registerScrollViewport } from "./focus-nav"
 import { POINTER_KEYS, ROOT_STYLE_KEYS, addSet } from "./root-props"
 
 export interface ScrollViewProps
-  extends InputProps,
+  extends
+    InputProps,
     TransitionProps<TransitionViewProp | TransitionStyleProp | TransitionScrollProp> {
   children?: any
   ref?: (node: { id: number }) => void
@@ -93,14 +118,17 @@ export function ScrollView(props: ScrollViewProps) {
     axis,
     onPanStart: () => setDragging(true),
     onPanMove: (dx, dy) => scroll.scrollBy({ x: -dx, y: -dy }),
-    onPanEnd: v => {
+    onPanEnd: (v) => {
       setDragging(false)
       let speed = props.horizontal ? v.vx : v.vy
       if (speed === 0) return
       let cur = scroll.offset()
       let range = scroll.range()
       let now = props.horizontal ? cur.x : cur.y
-      let dest = Math.max(0, Math.min(now - speed / MOMENTUM_DECAY, props.horizontal ? range.x : range.y))
+      let dest = Math.max(
+        0,
+        Math.min(now - speed / MOMENTUM_DECAY, props.horizontal ? range.x : range.y),
+      )
       if (dest === now) return
       setFling(true)
       scroll.scrollTo(props.horizontal ? { x: dest } : { y: dest })
@@ -115,7 +143,10 @@ export function ScrollView(props: ScrollViewProps) {
     setFling(false)
     let live = scroll.position()
     let written = scroll.offset()
-    if (Math.abs(live.x - written.x) > LIVE_EPSILON || Math.abs(live.y - written.y) > LIVE_EPSILON) {
+    if (
+      Math.abs(live.x - written.x) > LIVE_EPSILON ||
+      Math.abs(live.y - written.y) > LIVE_EPSILON
+    ) {
       scroll.scrollTo({ x: live.x, y: live.y, behavior: "instant" })
     }
     pan.handlers.onPointerDown(e)
@@ -159,7 +190,8 @@ export function ScrollView(props: ScrollViewProps) {
   // put a spring back under the finger or the instant write.
   let viewportTransition = () => {
     let user = split().viewport
-    let entries: Record<string, unknown> = typeof user === "string" ? { all: user } : { ...(user ?? {}) }
+    let entries: Record<string, unknown> =
+      typeof user === "string" ? { all: user } : { ...(user ?? {}) }
     if (dragging() || scroll.behavior() === "instant") {
       let { scrollX, scrollY, all, ...rest } = entries
       if (all !== undefined) rest.clipRadius = all
@@ -229,7 +261,11 @@ export function ScrollView(props: ScrollViewProps) {
         onPointerCancel={pan.handlers.onPointerCancel}
         onWheel={onWheel}
       >
-        <view ref={(n: { id: number }) => (content = n)} flexShrink={0} flexDirection={steady().direction}>
+        <view
+          ref={(n: { id: number }) => (content = n)}
+          flexShrink={0}
+          flexDirection={steady().direction}
+        >
           {props.children}
         </view>
       </view>

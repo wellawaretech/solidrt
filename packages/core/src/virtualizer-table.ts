@@ -342,28 +342,38 @@ export function neededRows(
  * The rows to go on with when those of `had` were measured and leave a part of
  * `from` to `to` open that `needs` fills by the estimate. Rows are like their
  * neighbours (the short ones of a section, the tall ones of the next), so an
- * open end takes as many as rows of the mean of `had` fill it with. Never
- * fewer than `needs`, and none for rows whose size is known.
+ * open end takes as many as rows of the mean of those beside it fill it with:
+ * the ones that this frame measured there (`fresh`), or all of `had` without
+ * one. Never fewer than `needs`, and none for rows whose size is known.
  */
 export function fillWindow(
   table: SizeTable,
   lead: number,
   had: IndexRange,
+  fresh: (index: number) => boolean,
   needs: IndexRange,
   from: number,
   to: number,
 ): IndexRange {
   let { count, source } = table
   if (needs.start >= had.end || needs.end <= had.start) return needs
-  let first = lead + sizeBefore(table, had.start)
-  let last = lead + sizeBefore(table, had.end)
-  let mean = Math.max(MIN_ESTIMATE, (last - first) / (had.end - had.start))
+  let mean = (from: number, to: number) => {
+    if (from === to) return mean(had.start, had.end)
+    let px = sizeBefore(table, to) - sizeBefore(table, from)
+    return Math.max(MIN_ESTIMATE, px / (to - from))
+  }
   let { start, end } = needs
   if (start < had.start && source[had.start - 1] === SHARED) {
-    start = Math.min(start, Math.max(0, had.start - Math.ceil((first - from) / mean)))
+    let beside = had.start
+    while (beside < had.end && fresh(beside)) beside++
+    let open = lead + sizeBefore(table, had.start) - from
+    start = Math.min(start, Math.max(0, had.start - Math.ceil(open / mean(had.start, beside))))
   }
   if (end > had.end && source[had.end] === SHARED) {
-    end = Math.max(end, Math.min(count, had.end + Math.ceil((to - last) / mean)))
+    let beside = had.end
+    while (beside > had.start && fresh(beside - 1)) beside--
+    let open = to - lead - sizeBefore(table, had.end)
+    end = Math.max(end, Math.min(count, had.end + Math.ceil(open / mean(beside, had.end))))
   }
   return { start, end }
 }

@@ -797,6 +797,157 @@ test("rows without a height do not mount the whole list", async (app) => {
   expect(placeOf(probe, 0)).toBe(0)
 })
 
+// ---- What a frame costs ----
+
+/** The post-layout rounds of the last frame. */
+let roundsOf = (app: TestApp) =>
+  (app.stats({ windowFrames: 1 }) as { window: { postLayoutRoundsMax: number } }).window
+    .postLayoutRoundsMax
+
+/** Holds a finger at `from`, and gives a step that moves it by `by`. */
+async function drag(app: TestApp, from: number) {
+  let y = from
+  await app.input([pointer("down", 10, y)])
+  await app.frame()
+  return async (by: number) => {
+    y += by
+    await app.input([pointer("move", 10, y)])
+  }
+}
+
+test("a drag that brings a row in at the end lays the frame out once, whatever the row measures", async (app) => {
+  let probe = await mountList(app, { items: () => numbers(COUNT) })
+  probe.list.scrollToIndex(START_ROW, { align: "start", behavior: "instant" })
+  await app.settle()
+  let move = await drag(app, 380)
+  // The first steps fill the window that the jump left short.
+  for (let i = 0; i < 5; i++) await move(-12)
+  let came = 0
+  for (let i = 0; i < 25; i++) {
+    let mounted = probe.mounted.length
+    await move(-12)
+    came += probe.mounted.length - mounted
+    expect({ i, rounds: roundsOf(app) }).toEqual({ i, rounds: 1 })
+    expect(probe.mounted.length - mounted <= 1).toBe(true)
+  }
+  expect(came > 3).toBe(true)
+})
+
+test("a list that moves fast mounts what the viewport needs, and the rest one by one", async (app) => {
+  // Sizes that are known: nothing but the offset asks for rows.
+  let probe = await mountList(app, { items: () => numbers(COUNT), size: () => 40, itemSize: 40 })
+  let { list, scroll } = probe
+  scroll.scrollTo({ y: 40_000, behavior: "instant" })
+  await app.settle()
+  expect(list.mounted()).toEqual({ start: 993, end: 1017 })
+  let ends: number[] = []
+  for (let i = 0; i < 4; i++) {
+    scroll.scrollBy({ y: 80, behavior: "instant" })
+    await steps(app, probe, 1)
+    ends.push(list.mounted().end)
+  }
+  // Two rows a frame: one comes in until half of the overscan is left.
+  expect(ends).toEqual([1018, 1019, 1020, 1022])
+  // The others when the list has come to rest.
+  await app.advance(400)
+  expect(list.mounted()).toEqual({ start: 1001, end: 1025 })
+})
+
+test("the estimate stands while the list moves, and follows the rows when it is at rest", async (app) => {
+  // The first rows are short, the ones that follow are not.
+  let probe = await mountList(app, {
+    items: () => numbers(COUNT),
+    size: (item) => (item < 40 ? 20 : 100),
+  })
+  let { list } = probe
+  let far = () => list.rowBox(COUNT - 1).size
+  expect(far()).toBe(20)
+  let move = await drag(app, 390)
+  for (let i = 0; i < 60; i++) {
+    await move(i % 2 ? 0 : -6)
+    probe.scroll.scrollBy({ y: 40, behavior: "instant" })
+  }
+  await steps(app, probe, 1)
+  expect(far()).toBe(20)
+  let first = list.visible().start
+  let at = placeOf(probe, first)
+  await app.advance(500)
+  expect(far() > 40).toBe(true)
+  // The far rows moved, and nothing in view did.
+  expect(list.visible().start).toBe(first)
+  expect(Math.abs(placeOf(probe, first) - at) < ROUNDING).toBe(true)
+})
+
+test("a scroll to a far row lands there although the estimate stands", async (app) => {
+  let probe = await mountList(app, {
+    items: () => numbers(COUNT),
+    size: (item) => (item < 40 ? 20 : 100 + (item % 13)),
+  })
+  for (let behavior of ["instant", "smooth"] as const) {
+    probe.list.scrollToIndex(5000, { align: "start", behavior })
+    await app.settle()
+    expect(Math.abs(placeOf(probe, 5000)) < ROUNDING).toBe(true)
+    probe.list.scrollToIndex(0, { behavior: "instant" })
+    await app.settle()
+  }
+})
+
+for (let [tall, short] of [
+  [600, 12],
+  [300, 30],
+] as const) {
+  for (let estimate of [undefined, tall]) {
+    test(`rows of ${short} px ahead of rows of ${tall} px, estimate ${estimate}: no frame shows a hole`, async (app) => {
+      let size = (item: number) => (item < 2000 ? short : tall)
+      let probe = await mountList(app, {
+        items: () => numbers(4000),
+        size,
+        estimatedItemSize: estimate,
+      })
+      let { list, scroll } = probe
+      for (let back of [250, 400, 650, 1000, 3000]) {
+        for (let behavior of ["instant", "auto"] as const) {
+          list.scrollToIndex(2003, { align: "start", behavior: "instant" })
+          await app.settle()
+          scroll.scrollBy({ y: -3 * tall - back, behavior })
+          await steps(app, probe, behavior === "instant" ? 3 : 40)
+          // And on, among the short rows.
+          scroll.scrollBy({ y: -back, behavior })
+          await steps(app, probe, behavior === "instant" ? 3 : 40)
+        }
+      }
+    })
+  }
+}
+
+test("rows as wide as nobody guessed: a horizontal jump back shows no hole", async (app) => {
+  let wide = (i: number) => (scattered(i) < 0.8 ? 10 + 90 * scattered(i + 7) : 700)
+  let probe = await mountList(app, {
+    items: () => numbers(4000),
+    size: wide,
+    horizontal: true,
+    estimatedItemSize: 500,
+    layout: { width: VIEW, height: WIDTH },
+  })
+  let cover = () => {
+    let covered = 0
+    for (let node of probe.nodes.values()) {
+      let box = getBoundingBox(node)
+      if (box) covered += Math.max(0, Math.min(VIEW, box.x + box.width) - Math.max(0, box.x))
+    }
+    return covered
+  }
+  for (let i = 0; i < 60; i++) {
+    if (i % 10 === 0) {
+      probe.list.scrollToIndex(3900 - i * 40, { align: "start", behavior: "instant" })
+      await app.settle()
+    }
+    probe.scroll.scrollBy({ x: -100 - 900 * scattered(i), behavior: "instant" })
+    await app.frame()
+    expect({ i, hole: VIEW - cover() > GAP }).toEqual({ i, hole: false })
+  }
+})
+
 test("a header that grows pushes the rows only while it is in view", async (app) => {
   let [height, setHeight] = createSignal(100)
   let probe!: Probe

@@ -320,18 +320,19 @@ test("fillWindow goes on with rows like the measured ones beside them", () => {
   for (let i = 500; i < 504; i++) measureRow(table, i, 20)
   let had = { start: 500, end: 504 }
   let from = 50_000
-  let grow = (needs: IndexRange, to = from + 400) => fillWindow(table, 0, had, needs, from, to)
+  let all = () => true
+  let grow = (needs: IndexRange, to = from + 400) => fillWindow(table, 0, had, all, needs, from, to)
   // 320 px left: 4 rows by the estimate, 16 by their neighbours.
   expect(grow({ start: 500, end: 508 })).toEqual({ start: 500, end: 520 })
   // At both ends, and within the list.
-  expect(fillWindow(table, 0, had, { start: 498, end: 505 }, 49_800, 50_100)).toEqual({
+  expect(fillWindow(table, 0, had, all, { start: 498, end: 505 }, 49_800, 50_100)).toEqual({
     start: 490,
     end: 505,
   })
   expect(grow({ start: 500, end: 508 }, 1e6)).toEqual({ start: 500, end: 1000 })
   // Never fewer than the estimate says.
   for (let i = 500; i < 504; i++) measureRow(table, i, 300)
-  expect(fillWindow(table, 0, had, { start: 500, end: 508 }, from, from + 1500)).toEqual({
+  expect(fillWindow(table, 0, had, all, { start: 500, end: 508 }, from, from + 1500)).toEqual({
     start: 500,
     end: 508,
   })
@@ -344,5 +345,21 @@ test("fillWindow goes on with rows like the measured ones beside them", () => {
   for (let i = 500; i < 504; i++) measureRow(table, i, 0)
   let flat = createSizeTable({ count: 1000, estimatedSize: 100 })
   for (let i = 500; i < 504; i++) measureRow(flat, i, 0)
-  expect(fillWindow(flat, 0, had, { start: 500, end: 508 }, from, from + 400).end).toBe(904)
+  expect(fillWindow(flat, 0, had, all, { start: 500, end: 508 }, from, from + 400).end).toBe(904)
+})
+
+test("fillWindow goes by the rows that this frame measured at the open end", () => {
+  let table = createSizeTable({ count: 1000, estimatedSize: 600 })
+  // Tall rows that were there, and short ones that came in on both sides.
+  for (let i = 500; i < 510; i++) measureRow(table, i, i < 502 || i >= 508 ? 12 : 600)
+  let had = { start: 500, end: 510 }
+  let fresh = (index: number) => index < 502 || index >= 508
+  let top = sizeBefore(table, 500)
+  let bottom = sizeBefore(table, 510)
+  let needs = { start: 499, end: 511 }
+  let fill = (fresh: (index: number) => boolean) =>
+    fillWindow(table, 0, had, fresh, needs, top - 120, bottom + 240)
+  expect(fill(fresh)).toEqual({ start: 490, end: 530 })
+  // Without one of them the mean of all there are is the best guess.
+  expect(fill(() => false)).toEqual({ start: 499, end: 511 })
 })

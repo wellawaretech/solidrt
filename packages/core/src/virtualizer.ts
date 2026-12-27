@@ -140,6 +140,10 @@ const DEFAULT_OVERSCAN = 250
 // moves brings in one row in a frame while this much is there.
 const OVERSCAN_KEPT = 0.5
 
+// The post-layout rounds of a frame (lattice, POST_LAYOUT_ROUNDS). What the
+// last one changes is laid out and painted, and measured in the next frame.
+const LAST_ROUND = 4
+
 // How far the mean of the measured rows leaves the estimate before the list
 // takes it, as a part of the estimate. Below it a new estimate would lay out
 // the list again for a scroll bar that nobody sees move.
@@ -304,6 +308,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   let painted = false
   // How many rounds of this frame measured rows.
   let batches = 0
+  let round = 0
+  // The rows it measured, by the index in the basis in use.
+  let measuredNow = new Set<number>()
   // Whether the offset moved in it.
   let moving = false
   let target: Target | undefined
@@ -434,7 +441,12 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     if (batches > 0) {
       // In a round that measured rows; the frame that follows does the rest.
       if (covered(now, had, offset)) return had
-      return fillWindow(table, lead, had, needs, offset - ahead, offset + room + ahead)
+      let fresh = (index: number) => measuredNow.has(index)
+      let next = fillWindow(table, lead, had, fresh, needs, offset - ahead, offset + room + ahead)
+      // A row of another size than its estimate would push the others away, and
+      // no round is left to bring them back.
+      if (round === LAST_ROUND) next.start = Math.max(next.start, had.start)
+      return next
     }
     let apart = needs.start >= had.end || needs.end <= had.start
     let few = needs.start >= had.start - 1 && needs.end <= had.end + 1
@@ -612,6 +624,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       }
     }
     if (next === inUse) return
+    measuredNow.clear()
     let rowsBefore = inUse?.table.count ?? 0
     inUse = next
     // A change that was held back does not know what was measured meanwhile.
@@ -688,6 +701,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     let moved = stayWhile(goal, () => {
       for (let [row, size] of reported) {
         row.size = size
+        measuredNow.add(row.index)
         if (measureRow(table, row.index, size)) news = true
       }
       reported.clear()
@@ -781,8 +795,9 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     return offset === along(untrack(scroll.range)) && asked.some((to) => to > offset)
   }
 
-  /** The target of a glide to where the pinned row is in view: the focus went
-   * there from a place far away, and the rows between are not measured. */
+  /** The target of a glide that starts as a row is pinned, to where that row
+   * is in view: the focus went there from a place far away, and the rows
+   * between are not measured. */
   let toPinned = (offset: number): Target | undefined => {
     let index = untrack(pinnedIndex)
     let { table } = inUse!
@@ -794,10 +809,16 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     return { index, align: "nearest", edge, behavior, asked: [offset], fresh: false }
   }
 
+  // Another object each time that the app says which row is pinned, the one it
+  // was too.
+  let pin = createMemo(() => ({ key: options.pinned?.() }))
+  let lastPin = untrack(pin)
   let lastOffset = 0
   createEffect(
-    () => along(scroll.offset()),
-    (offset) => {
+    () => ({ offset: along(scroll.offset()), pin: pin() }),
+    ({ offset, pin }) => {
+      let pinnedNow = pin !== lastPin
+      lastPin = pin
       if (offset === lastOffset) return
       let forward = offset > lastOffset
       lastOffset = offset
@@ -808,7 +829,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
       // The view has the write already. One that it glides to is painted
       // somewhere else in this frame, and the scroll event says where.
       if (along(untrack(scroll.position)) !== offset) {
-        target ??= toPinned(offset)
+        if (pinnedNow) target ??= toPinned(offset)
         return
       }
       // The rows are there by the first layout of the frame then, with a round
@@ -850,6 +871,8 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
     waiting = false
     if (disposed) return
     painted = true
+    round = 0
+    measuredNow.clear()
     for (let row of inTree.values()) row.seen = true
     if (batches > 0) {
       batches = 0
@@ -869,6 +892,7 @@ export function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): 
   }
   onLayout(() => {
     if (!inUse) return
+    round++
     let inPlace = targetInPlace()
     let sizes = reported.size > 0
     if (sizes) measure(inPlace)
