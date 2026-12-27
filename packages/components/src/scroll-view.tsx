@@ -1,5 +1,5 @@
 import { callRef, createPan, createScroll, createSignal, onCleanup } from "@solidrt/core"
-import type { InputProps, LayoutProps, PointerEvent, Scroll, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
+import type { InputProps, LayoutProps, PointerEvent, Scroll, ScrollOffset, TransitionCurve, TransitionEndEvent, WheelEvent } from "@solidrt/core"
 import type { StyleProps, TransitionProps, TransitionScrollProp, TransitionStyleProp, TransitionViewProp } from "./types"
 import { splitTransition, transitionEndFor } from "./types"
 import { registerScrollViewport } from "./focus-nav"
@@ -19,6 +19,10 @@ export interface ScrollViewProps
    * against it. Called during mount, outside any reactive scope, so a signal
    * setter can be passed directly. */
   scrollRef?: (scroll: Scroll) => void
+  /** The offset the content is drawn at, in every frame in which it changed:
+   * the steps of a glide and a fling too, where `offset()` of the handle is
+   * their destination. Runs before the frame's paint. */
+  onScroll?: (offset: ScrollOffset) => void
 }
 
 // A scrollable region. The outer box carries layout/style/transform and the
@@ -207,6 +211,7 @@ export function ScrollView(props: ScrollViewProps) {
         flexDirection={direction()}
         transition={viewportTransition()}
         onTransitionEnd={settled}
+        onScroll={props.onScroll}
         scrollX={scroll.offset().x}
         scrollY={scroll.offset().y}
         onPointerDown={hold}

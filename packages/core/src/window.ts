@@ -8,6 +8,7 @@ import { platform } from "flux:process"
 import { openLink as nativeOpenLink, registerProtocolHandler as nativeRegisterProtocolHandler } from "flux:link"
 import type { BufferId, TextureId } from "flux:gpu"
 import { getEventHandler, focusedNode, setFocus, activateTextInput, setInterestRoot } from "./core"
+import type { BoxResizeEvent, ScrollOffset } from "./types"
 import { scanForOrphans, getNodePath } from "./renderer"
 import { drainSlices, installSliceDriver, sliceStats } from "./slice"
 import { freshPress } from "./arena"
@@ -544,14 +545,19 @@ export function keyboardHeight(): number {
 }
 
 // Post-layout handlers run in registration order from one bus subscription,
-// then pending reactive writes are flushed once. The postLayout emit is a JS
-// entry inside the frame (layout has run, paint has not), and the runtime's
-// microtask checkpoint only comes after the whole frame closure, so a signal
+// then pending reactive writes are flushed once. The runtime emits
+// postLayout once per round: after a layout pass it reports the sizes and
+// scroll offsets the observed elements have to hear (the nodeResize and
+// nodeScroll events, attachWindow) and then this event, and it starts over
+// while the handlers change the layout or an observed value, up to a bound
+// (lattice, POST_LAYOUT_ROUNDS). The postLayout emit is a JS entry inside
+// the frame (layout has run, paint has not), and the runtime's microtask
+// checkpoint only comes after the whole frame closure, so a signal
 // write made by a handler would otherwise reach its node a frame late. The
 // drain lives here, the way runFrame drains before renderFrame, so that no
 // handler has to flush for itself. A throwing handler skips neither the
 // handlers after it nor the flush. The publish pass (onBeforeRender) runs
-// once more after the flush, for the same reason: what a handler hands an
+// again after the flush, for the same reason: what a handler hands an
 // extension lands in this frame's paint too.
 let layoutHandlers: (() => void)[] = []
 let layoutSubscribed = false
@@ -572,18 +578,28 @@ function runLayoutHandlers() {
   runPublish()
 }
 
+// Subscribed with the first handler that needs it, an onLayout or an
+// element's onResize or onScroll: a screen with none runs no JS here.
+function subscribeLayout() {
+  if (layoutSubscribed) return
+  layoutSubscribed = true
+  on("postLayout", runLayoutHandlers)
+}
+
 /**
  * Fires after layout has been computed for the current frame but before paint.
  * Property writes made from this callback, direct or through signals (pending
- * reactive writes are flushed once every handler has run), are picked up by a
- * re-layout pass before painting (one extra pass; cascades beyond that paint
- * stale).
+ * reactive writes are flushed once every handler has run), are in this frame.
+ * When they change the layout, it runs again and so do the handlers, so that a
+ * handler reads the result of its own write and a chain of measurements
+ * settles before the paint: up to four rounds in a frame. A handler must
+ * therefore stand running more than once per frame, and settle: write only
+ * what differs. What is left after the last round runs in the next frame, and
+ * the runtime logs a warning. For the size of one element, its `onResize` prop
+ * says when there is something to do.
  */
 export function onLayout(fn: () => void) {
-  if (!layoutSubscribed) {
-    layoutSubscribed = true
-    on("postLayout", runLayoutHandlers)
-  }
+  subscribeLayout()
   layoutHandlers.push(fn)
   let unsubscribe = () => {
     let i = layoutHandlers.indexOf(fn)
@@ -601,7 +617,7 @@ export function onLayout(fn: () => void) {
 // frame (Unity's LateUpdate) - native motion stepped before the frame's
 // callbacks and started after them (runFrame), so a pose read here is the
 // one this frame draws. The publish handlers run after them, and
-// once more after the post-layout handlers' flush (the one other JS entry
+// again after the flush of every post-layout round (the one other JS entry
 // ahead of the paint): an extension hands its pending writes to the engine
 // there - a scene's record bytes and lights, a layer's style and pose
 // publish - so they are in the frame they were made in, the way the
@@ -647,8 +663,8 @@ function runPublish() {
 export interface BeforeRenderOptions {
   /**
    * Run in the publish pass: after every plain handler, and again after
-   * the `onLayout` handlers of a frame that has any. For handing pending
-   * state to the engine, never for deciding it.
+   * each run of the `onLayout`, `onResize` and `onScroll` handlers. For
+   * handing pending state to the engine, never for deciding it.
    */
   publish?: boolean
 }
@@ -661,17 +677,20 @@ export interface BeforeRenderOptions {
  * engine's own motion (a clip player, a node transition) has stepped to
  * this frame's pose before the frame's callbacks and started what they
  * declared (an enter from its `from`) after them, so a follow of an
- * animated node reads where it is drawn, not where it was.
+ * animated node reads where it is drawn, not where it was. That is a 2d or
+ * 3d scene's motion: an element's own `transition` steps after this, right
+ * before the layout, so follow an animated element from `onLayout` (its
+ * scroll offset: from its `onScroll`), which reads this frame's value.
  * Writes made here, to the engine or through signals, are in this frame:
  * the pending reactive writes are flushed once every handler has run.
  *
  * `{ publish: true }` registers for the publish pass instead: after every
- * plain handler, and once more after the `onLayout` handlers of a frame
- * that has any. It is where an extension hands the engine what the frame
+ * plain handler, and again after each run of the `onLayout`, `onResize` and
+ * `onScroll` handlers. It is where an extension hands the engine what the frame
  * wrote into its mirrors (a scene syncs its record buffers and lights, a
  * sprite layer its style and pose publish), so a write made anywhere in
  * the frame's JS is in that frame's paint. A publish handler must be
- * idempotent (it may run twice per frame) and must not write app state.
+ * idempotent (it may run several times per frame) and must not write app state.
  *
  * Returns a cleanup function; also auto-cleans within an owned scope.
  */
@@ -809,6 +828,8 @@ export function attachWindow(nodeId: number) {
   let unsubLeave: () => void = null!
   let unsubWheel: () => void = null!
   let unsubTransitionEnd: () => void = null!
+  let unsubNodeResize: () => void = null!
+  let unsubNodeScroll: () => void = null!
   let unsubKeyDown: () => void = null!
   let unsubKeyUp: () => void = null!
   let unsubBack: () => void = null!
@@ -1008,6 +1029,25 @@ export function attachWindow(nodeId: number) {
       }
     })
 
+    // What a layout pass or the frame's motion did to an element that has a
+    // handler for it, ahead of the postLayout event of the round. Target
+    // only, as a transition's end is. The writes of the handlers are flushed
+    // with that event, so it is subscribed even where no onLayout is.
+    let observed = (name: string, target: number, event: BoxResizeEvent | ScrollOffset) => {
+      subscribeLayout()
+      try {
+        getEventHandler(target, name)?.(event)
+      } catch (err) {
+        console.error(`Error in ${name} handler:`, err)
+      }
+    }
+    unsubNodeResize = on("nodeResize", (e: { target: number } & BoxResizeEvent) =>
+      observed("onResize", e.target, { width: e.width, height: e.height }),
+    )
+    unsubNodeScroll = on("nodeScroll", (e: { target: number } & ScrollOffset) =>
+      observed("onScroll", e.target, { x: e.x, y: e.y }),
+    )
+
     // The back stack: top down, stopping at the first handler that prevents.
     // The native triggers (the Android button, the pad's back, the dev chord)
     // carry the platform default when none does; an unconsumed Escape runs
@@ -1094,6 +1134,8 @@ export function attachWindow(nodeId: number) {
     if (unsubLeave) unsubLeave()
     if (unsubWheel) unsubWheel()
     if (unsubTransitionEnd) unsubTransitionEnd()
+    if (unsubNodeResize) unsubNodeResize()
+    if (unsubNodeScroll) unsubNodeScroll()
     if (unsubKeyDown) unsubKeyDown()
     if (unsubKeyUp) unsubKeyUp()
     if (unsubBack) unsubBack()

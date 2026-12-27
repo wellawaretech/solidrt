@@ -10,7 +10,9 @@ use taffy::{
 use super::super::tree::RenderTree;
 use super::cache::LayoutCache;
 use crate::rendertree::tree::NodeMap;
-use crate::rendertree::{replaced_size, BoundaryMode, ElementKind, Measurable, MeasureContext, PlatformContext};
+use crate::rendertree::{
+  replaced_size, BoundaryMode, ElementKind, EventInterest, Measurable, MeasureContext, PlatformContext,
+};
 
 // Whether two layouts of one node differ only in where its box sits among
 // its siblings (location, order, margin): what the node's own paint is made
@@ -445,6 +447,7 @@ impl<'a> LayoutPartialTree for LayoutContext<'a> {
     let animated = self.animated;
     let element = self.render_tree.node_mut(id);
     let slides = element.transitions.as_ref().is_some_and(|t| t.layout.is_some());
+    let observed = element.interaction.as_ref().is_some_and(|i| i.listens.has(EventInterest::RESIZE));
     let parent = element.parent;
     // The node's own retained paint is stated relative to its own origin, so
     // a move leaves it valid: a View boundary's origin is on a whole device
@@ -519,6 +522,11 @@ impl<'a> LayoutPartialTree for LayoutContext<'a> {
       self.render_tree.drop_slide(id);
     }
     self.render_tree.node_mut(id).layout_data_mut().laid_out = laid_out;
+    // Compared with what was last reported once the pass is over: an
+    // animated sub-layout may write the box again.
+    if observed && laid_out {
+      self.render_tree.note_relaid(id);
+    }
   }
 
   fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> taffy::LayoutOutput {

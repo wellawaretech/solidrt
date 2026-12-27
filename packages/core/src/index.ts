@@ -93,6 +93,8 @@ export type {
   TransitionCurve,
   TransitionPropName,
   TransitionEndEvent,
+  BoxResizeEvent,
+  ResizeProps,
   PointerEvent,
   WheelEvent,
   KeyEvent,

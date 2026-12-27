@@ -59,6 +59,12 @@ pub struct FrameRecord {
   pub paint_ms: f32,
   pub hover_ms: f32,
   pub total_ms: f32,
+  /// How often the post-layout handlers ran in the frame: once, and again
+  /// for each time they changed the layout or an observed size or offset.
+  /// 0 for a frame without a rebuild.
+  pub post_rounds: u32,
+  /// The rounds reached their bound with work left for the next frame.
+  pub post_stopped: bool,
   pub counters: LayoutCounters,
   pub nodes_painted: u32,
   /// Backdrop panels re-filtered ahead of a fading ancestor's opacity group
@@ -117,6 +123,10 @@ pub struct WindowSummary {
   /// a new raster scale, an atlas move; a recolor is not one), where the
   /// latest rebuild's `paintOps` shows one frame.
   pub text_rasters: u32,
+  /// The most post-layout rounds a frame of the window took, and how many
+  /// of its frames stopped at the bound with work left.
+  pub post_rounds_max: u32,
+  pub post_stopped: usize,
   /// The widest paint walk in the window.
   pub nodes_painted_max: u32,
   /// The UI-thread wall time of the snapshot rasters, summed over the
@@ -337,6 +347,8 @@ impl FrameHistory {
       worst,
       backdrops_prepainted: frames.iter().map(|r| r.backdrops_prepainted).sum(),
       text_rasters: frames.iter().map(|r| r.counters.text_rasters).sum(),
+      post_rounds_max: frames.iter().map(|r| r.post_rounds).max().unwrap_or(0),
+      post_stopped: frames.iter().filter(|r| r.post_stopped).count(),
       nodes_painted_max: frames.iter().map(|r| r.nodes_painted).max().unwrap_or(0),
       snapshot_raster_ms: frames.iter().map(|r| r.snapshot_raster_ms as f64).sum(),
       damage_px: frames.iter().map(|r| r.damage_px as f64).sum(),

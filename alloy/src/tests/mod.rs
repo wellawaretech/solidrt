@@ -37,6 +37,7 @@ mod layout_slides;
 mod line;
 mod liveness;
 mod microphone_ring;
+mod observe;
 mod paint;
 mod path;
 mod pixel_snap;

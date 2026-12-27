@@ -31,7 +31,9 @@ pub use text::{
 pub use transitions::{
   AnimKind, AnimProp, AnimValue, Curve, Endpoint, Lifecycle, Slide, TransitionConfig, TransitionEntry, TransitionSpec,
 };
-pub use tree::{AimRegion, Hidden, Match, NodeMatch, NodeQuery, NodeSnapshot, RenderTree, SlideRemaining, Visibility};
+pub use tree::{
+  AimRegion, Hidden, Match, NodeMatch, NodeQuery, NodeSnapshot, Observation, RenderTree, SlideRemaining, Visibility,
+};
 
 use crate::renderer::DisplayListBuilder;
 use ore::cursor::Cursor;
@@ -825,8 +827,9 @@ impl Element {
     self.interaction.get_or_insert_with(HitConfig::default).pointer_events = pointer_events;
   }
 
-  /// Sets which routed pointer deliveries this element wants (see
-  /// HitConfig::listens and router.rs gating). Pure dispatch metadata: never
+  /// Sets which deliveries this element wants (see HitConfig::listens and
+  /// router.rs gating; the tree's own `set_event_interest` also registers
+  /// what is observed). Pure dispatch metadata: never
   /// affects layout, paint, or hit testing.
   pub fn set_event_interest(&mut self, listens: EventInterest) {
     self.interaction.get_or_insert_with(HitConfig::default).listens = listens;

@@ -1,8 +1,10 @@
 mod geometry;
 mod inspect;
+mod observe;
 mod transitions;
 
 pub use inspect::{AimRegion, Hidden, Match, NodeMatch, NodeQuery, NodeSnapshot, Visibility};
+pub use observe::Observation;
 pub use transitions::SlideRemaining;
 
 use std::cell::RefCell;
@@ -112,6 +114,10 @@ pub struct RenderTree {
   // Fed by the slide diff and the advance, drained by layout/context.rs
   // animated_layouts, which re-adds the ones still in flight.
   resizing: NodeMap<Option<Size>>,
+  // The nodes whose handlers want their size or scroll offset, with what
+  // was last reported (tree/observe.rs). Reconciled with the interest bits,
+  // dropped with the node.
+  observed: observe::Observed,
   // Within `reading`: each text's placed runs, worked out once for the
   // read (hit::PlacedText), so the pointer regions of a text's every span
   // cost the text's runs once, not once per span. None outside a read.
@@ -140,6 +146,7 @@ impl RenderTree {
       damage: DamageLedger::new(),
       reflowed: Vec::new(),
       resizing: NodeMap::default(),
+      observed: observe::Observed::default(),
       read_cache: RefCell::new(None),
     }
   }
@@ -561,14 +568,15 @@ impl RenderTree {
     self.sync_span_parent(id);
   }
 
-  /// Which pointer deliveries `id`'s handlers want (`EventInterest`): pure
-  /// dispatch metadata, no damage. Errs for an unknown node.
+  /// Which deliveries `id`'s handlers want (`EventInterest`): pure dispatch
+  /// metadata, no damage. Errs for an unknown node.
   pub fn set_event_interest(&mut self, id: u64, listens: crate::rendertree::EventInterest) -> Result<(), String> {
     self.known(id)?;
     self.edit(id, |el| {
       el.set_event_interest(listens);
       Damage::None
     });
+    self.observe(id, listens);
     Ok(())
   }
 
@@ -864,6 +872,7 @@ impl RenderTree {
       self.scale_waits.borrow_mut().remove(&node_id);
       self.snapshot_deferrals.get_mut().remove(&node_id);
       self.recording_frames.get_mut().remove(&node_id);
+      self.forget_observed(node_id);
       if let Some(id) = element.snapshot_texture_id.get() {
         self.released_snapshot_textures.borrow_mut().push(id);
       }

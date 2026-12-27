@@ -11,7 +11,8 @@ use alloy::rendertree::text::glyphs::Hint;
 use alloy::rendertree::text::layout::{Run, RunMetrics, Wrap};
 use alloy::rendertree::text::{prepare_units, Fallback, PreparedColumns, PreparedRun, RunStyle};
 use alloy::rendertree::{
-  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Rect, RenderTree, Text, Vector,
+  AnimValue, Element, EventInterest, FrameDriver, Measurable, MeasureContext, Observation, Rect, RenderTree, Text,
+  Vector,
 };
 use alloy::AlloyCommand;
 use ore::cursor::{CursorFrame, CursorImage};
@@ -203,6 +204,21 @@ impl<'js> IntoJs<'js> for JsScrollOffset {
 fn color_to_packed(c: alloy::renderer::Color) -> u32 {
   let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
   (b(c.red) << 24) | (b(c.green) << 16) | (b(c.blue) << 8) | b(c.alpha)
+}
+
+/// Emit the engine event of one observation: "nodeScroll" with
+/// `{ target, x, y }`, "nodeResize" with `{ target, width, height }`. The JS
+/// side routes it to the node's onScroll or onResize handler.
+pub(crate) fn emit_observation(ctx: &Ctx<'_>, observation: &Observation) {
+  let (event, target, [(a, va), (b, vb)]) = match *observation {
+    Observation::Scroll { node, offset } => ("nodeScroll", node, [("x", offset.x), ("y", offset.y)]),
+    Observation::Resize { node, size } => ("nodeResize", node, [("width", size.width), ("height", size.height)]),
+  };
+  let obj = Object::new(ctx.clone()).expect("create observation object");
+  define_field(&obj, "target", target).expect("set target");
+  define_field(&obj, a, va).expect("set the first extent");
+  define_field(&obj, b, vb).expect("set the second extent");
+  crate::emit_event(ctx, event, obj);
 }
 
 /// Emit one "transitionEnd" engine event per settled track, payload
@@ -613,8 +629,8 @@ fn time_rate(ctx: Ctx<'_>, id: u64) -> Value<'_> {
   }
 }
 
-// Pure dispatch metadata (which pointer deliveries the node's handlers
-// want; see alloy's EventInterest): no visual change, so no frame request.
+// Pure dispatch metadata (which deliveries the node's handlers want; see
+// alloy's EventInterest): no visual change, so no frame request.
 fn set_event_interest(ctx: Ctx<'_>, node_id: u64, bits: u32) -> rquickjs::Result<()> {
   if bits & !EventInterest::KNOWN != 0 {
     return Err(rquickjs::Exception::throw_message(
@@ -657,8 +673,12 @@ fn render(ctx: Ctx<'_>) {
       Ok(super::frame::Commit::Reused { .. }) => {}
       Ok(super::frame::Commit::Build(mut b)) => {
         // The paint phase runs layout itself; the direct path has no
-        // between-phase hooks to sequence.
+        // between-phase hooks to sequence. What an observed node has to
+        // hear of it waits for the runner's next frame.
         b.paint();
+        if b.has_observations() {
+          b.carry_over("a size or scroll offset to report");
+        }
         if b.finish().is_err() {
           log::warn!("render: render thread unavailable, dropping frame");
         }

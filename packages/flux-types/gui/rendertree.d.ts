@@ -190,10 +190,13 @@ declare module "flux:rendertree" {
    */
   export function setProperty(nodeId: number, name: string, value: unknown): void
   /**
-   * Declare which pointer deliveries the node's handlers want, as a bitmask
-   * (move 1, down 2, up 4, enter 8, leave 16, wheel 32): the runtime skips
-   * building events that would reach no listener. Maintained by core's
-   * handler registry; apps do not call this directly.
+   * Declare which deliveries the node's handlers want, as a bitmask
+   * (move 1, down 2, up 4, enter 8, leave 16, wheel 32, cancel 64, resize
+   * 128, scroll 256): the runtime skips building pointer events that would
+   * reach no listener, and reports the size of the layout box and the
+   * painted scroll offset ("nodeResize", "nodeScroll") for the nodes that
+   * ask. Maintained by core's handler registry; apps do not call this
+   * directly.
    */
   export function setEventInterest(nodeId: number, bits: number): void
   /**

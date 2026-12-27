@@ -55,6 +55,9 @@ Use `<d-view>` to move or turn a group of detached elements:
 | `freeze` | `false` | Holds the picture of a snapshot while the content changes. |
 | `shader` | none | A GPU program over the snapshot of the view. Refer to [Shaders](/core/shaders/#view). |
 
+A `<view>` also takes `onScroll`, and all elements in the layout take
+`onResize`. Refer to [Measuring](/core/layout/#measuring).
+
 The two forms also take these props:
 
 - [Transforms](/core/transforms/): `x`, `y`, `rotate`, `scale`, `opacity` and

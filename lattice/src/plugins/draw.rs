@@ -20,6 +20,15 @@ use std::time::{Duration, Instant};
 
 // Slow-frame warnings are throttled to one per this interval.
 const SLOW_WARN_INTERVAL: Duration = Duration::from_secs(1);
+// How often the post-layout handlers may run in one frame. They run again
+// while their writes change the layout, or a size or an offset that a handler
+// observes, so that a chain of measurements settles before the paint; this
+// bounds a chain that never does, and its rest waits for the next frame. Four
+// is what a virtualized list takes (mount the rows of the offset, measure
+// them, correct the offset for what they turned out to be) and one more for a
+// list inside a row. Browsers bound the same loop, of ResizeObserver, by
+// depth.
+const POST_LAYOUT_ROUNDS: u32 = 4;
 // The frame-history window the HUD's GPU share is computed over, ms: the
 // HUD refreshes once a second, so its figure covers the second just shown.
 const HUD_GPU_WINDOW_MS: f64 = 1000.0;
@@ -62,6 +71,8 @@ struct RenderInner {
   // Last slow-frame warning: one line per second at most, so a sustained
   // storm reads as one warning per second in the logs, not one per frame.
   last_slow_warn: Cell<Option<Instant>>,
+  // When the last "did not settle" warning went out (`lay_out`).
+  last_unsettled_warn: Cell<Option<Instant>>,
   // Node count at the previous frame: the delta is what a slow-frame line
   // reports as nodesAdded, so a mount frame's honest build cost can be told
   // from steady-state jank.
@@ -124,6 +135,7 @@ pub fn store_state(
       on_first_frame,
       overlay_installed: Cell::new(false),
       last_slow_warn: Cell::new(None),
+      last_unsettled_warn: Cell::new(None),
       last_node_count: Cell::new(0),
       first_frame_done: Cell::new(false),
       overlay_key: Cell::new((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, None)),
@@ -188,7 +200,66 @@ impl ModuleDef for SolRenderModule {
   }
 }
 
+// What the layout phase of a rebuild took (`RenderInner::lay_out`).
+struct PostLayout {
+  // How often the post-layout handlers ran.
+  rounds: u32,
+  // The bound ended it, with work left for the next frame.
+  stopped: bool,
+}
+
 impl RenderInner {
+  /// The layout phase of a rebuild: lay out, let the handlers see the result,
+  /// and start over while they change it. A round reports what the observed
+  /// nodes have to hear (onResize, onScroll) and then emits "postLayout"
+  /// (onLayout, then the flush of everything the round wrote). The last
+  /// layout is always one the handlers have seen or, past the bound, one the
+  /// next frame shows them. No tree borrow is held while handlers run.
+  fn lay_out(
+    &self,
+    qtx: &QuickJsContext<'_>,
+    b: &mut flux::gui::frame::Build<'_>,
+    phases: &mut stats::FramePhases,
+  ) -> PostLayout {
+    let lay_out = |b: &mut flux::gui::frame::Build<'_>, layout: &mut Duration| {
+      let t = Instant::now();
+      b.layout();
+      *layout += t.elapsed();
+    };
+    lay_out(b, &mut phases.layout);
+    let mut rounds = 0;
+    let mut relaid = true;
+    while relaid || b.has_observations() {
+      if rounds == POST_LAYOUT_ROUNDS {
+        b.carry_over("post-layout work past the round bound");
+        self.warn_unsettled(qtx);
+        return PostLayout { rounds, stopped: true };
+      }
+      let t = Instant::now();
+      b.deliver_observations(qtx);
+      emit_event(qtx, "postLayout", ());
+      phases.post += t.elapsed();
+      rounds += 1;
+      relaid = b.layout_dirty();
+      if relaid {
+        lay_out(b, &mut phases.layout);
+      }
+    }
+    PostLayout { rounds, stopped: false }
+  }
+
+  // One line per interval, as for a slow frame: a loop that never settles
+  // stops at the bound in every frame.
+  fn warn_unsettled(&self, qtx: &QuickJsContext<'_>) {
+    if self.last_unsettled_warn.get().is_some_and(|t| t.elapsed() < SLOW_WARN_INTERVAL) {
+      return;
+    }
+    self.last_unsettled_warn.set(Some(Instant::now()));
+    qtx.logger().warn(&format!(
+      "Layout did not settle in {POST_LAYOUT_ROUNDS} rounds: an onLayout, onResize or onScroll handler changes it each time it runs. The rest runs in the next frame. A handler must write only what differs"
+    ));
+  }
+
   fn render(&self, qtx: &QuickJsContext<'_>) {
     let platform = &*self.platform;
     let atx = &*self.atx;
@@ -379,18 +450,7 @@ impl RenderInner {
 
         let mut phases = stats::FramePhases::default();
 
-        // Layout phase: the tree borrow is scoped to the call so onLayout
-        // handlers (which may call setProperty etc.) don't trip the RefCell.
-        let t = Instant::now();
-        b.layout();
-        phases.layout = t.elapsed();
-
-        // Post-layout hook. Handlers run synchronously and may invalidate the
-        // layout cache via setProperty; the paint phase re-runs layout to absorb
-        // those changes.
-        let t = Instant::now();
-        emit_event(qtx, "postLayout", ());
-        phases.post = t.elapsed();
+        let post = self.lay_out(qtx, &mut b, &mut phases);
 
         let t = Instant::now();
         let paint_stats = b.paint();
@@ -424,6 +484,8 @@ impl RenderInner {
             post_ms: ms(phases.post),
             paint_ms: ms(phases.paint),
             hover_ms: ms(phases.hover),
+            post_rounds: post.rounds,
+            post_stopped: post.stopped,
             total_ms: js_ms + ms(phases.layout + phases.post + phases.paint + phases.hover),
             counters,
             nodes_painted: paint_stats.nodes_painted,

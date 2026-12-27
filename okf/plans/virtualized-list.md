@@ -400,7 +400,7 @@ Deviations and their reasons:
 
 | Crate | Addition |
 |---|---|
-| alloy (`rendertree`) | `Transitions::shift(node, prop, delta, floor) -> Option<f32>`; `RenderTree::shift_scroll(id, delta) -> Option<Vector>`; `RenderTree::scroll_offset(id) -> Option<Vector>`; in `Transitions::retarget`, a write equal to the running destination returns without a change; `EventInterest::RESIZE` and `SCROLL`; `RenderTree::take_observations() -> Vec<Observation>` (`Observation::Resize { node, size }`, `Observation::Scroll { node, offset }`), computed over the observed nodes only; `RenderTree::layout_dirty() -> bool`. Native types only. |
+| alloy (`rendertree`) | `Transitions::shift(node, prop, delta, floor) -> Option<f32>`; `RenderTree::shift_scroll(id, delta) -> Option<Vector>`; `RenderTree::scroll_offset(id) -> Option<Vector>`; `Transitions::already_headed`, by which a write equal to the running destination returns without a change; `EventInterest::RESIZE` and `SCROLL`; `RenderTree::observations() -> Vec<Observation>` and `report_observation(&Observation) -> bool` (`Observation::Resize { node, size }`, `Observation::Scroll { node, offset }`), computed over the observed nodes only; `RenderTree::layout_dirty() -> bool`; `FrameBuilder::carry_over()`. Native types only. |
 | flux (`alloy_plugins/tree.rs`) | `getScrollOffset(id)`, `shiftScroll(id, dx, dy)` and the two interest bits in `sol:tree` (`packages/flux-types/gui/rendertree.d.ts`); `deliver_observations(ctx)`, which emits the bus events `nodeResize` and `nodeScroll`. Marshalling only. |
 | lattice (`plugins/draw.rs`) | The round loop, `POST_LAYOUT_ROUNDS`, the round count in the frame record and `/stats`, the warning. |
 
@@ -762,6 +762,38 @@ Appended during the work.
   steps before it. `onBeforeRender`'s doc says "native motion" for the
   second only. A follow of an animated `<view>` written in `onBeforeRender`
   is one frame behind; in `onLayout` or `onScroll` it is not.
+- **Step A2: where the equal-destination rule sits.** In the write path
+  (`transition_write`), not in `retarget`: an enter, an exit and a layout
+  slide start the motion they declare also when it ends where the property
+  is. The rule covers a held write too: one equal to it does not hold it
+  longer, and a write back to the running destination drops it. No code and
+  no test relied on a tween that starts again on an equal write.
+- **Step A2: a shift at the ends.** Where the floor stops the destination,
+  the start of the tween is solved again so that the present value still
+  moves by the whole delta. Within the last thousandths of a curve there is
+  no start to solve for, and the tween starts again from the present value.
+- **Step A2: writes of one batch add up.** A signal does not answer with a
+  write before the flush, so a second `scrollBy` of a batch replaced the
+  first. `createScroll` keeps the offset it wrote last beside the signal.
+- **Step A3: the bound needs a frame that is a build.** The frame that stops
+  at the bound has laid everything out, so the next one would present the
+  retained display list and the handlers would never run again.
+  `FrameBuilder::carry_over` does not retain the list.
+- **Step A3: a report is counted when it is delivered.** A handler may take
+  out a node whose own report is next. JS frees it only at the end of the
+  tick, so its handler would still be called. The tree gives the list
+  (`observations`) and is asked again ahead of each one
+  (`report_observation`).
+- **Step A3: open, for a decision.** A node that is mounted in a post-layout
+  round paints one frame at its mounted value before an enter animation
+  (`transition` with `from`) starts. Probe: a fade in from 0 over 200 ms
+  reads 255, 0, 21, 42 in its first frames; mounted from `onFrame` it reads
+  0, 21, 42. The enter pass runs in the frame's advance, ahead of the
+  layout. A mount from an `onLayout` handler had the same before the rounds
+  (read in the code, not probed there).
+  Every row of the list mounts in a round, so a row with an enter animation
+  shows it. Recommendation: run the enter pass at the end of each round that
+  mounted something, before step B2.
 
 ## Related
 

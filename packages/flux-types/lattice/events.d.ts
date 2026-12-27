@@ -4,7 +4,10 @@
 // by core's window.ts), "pointerFrame" (the move-batch terminator: fires after
 // all of a frame's pointer moves have dispatched, every pointer the same age -
 // multi-pointer recognizers measure there; its `timeStamp` is theirs),
-// "render" (the per-frame signal), "availability" (sticky: the platform
+// "render" (the per-frame signal), "nodeScroll" and "nodeResize" (what a
+// layout round found changed on an element with an onScroll or onResize
+// handler: `{ target, x, y }`, `{ target, width, height }`) and "postLayout"
+// (the end of that round, before the paint), "availability" (sticky: the platform
 // facts, `AvailabilityMap`), "permission" (sticky: the user's standing
 // answers, `PermissionMap`) and "wake" (why the OS, the command line, a
 // scheduled time or a tap on a notification woke the app, `Wake`).

@@ -136,7 +136,7 @@ impl<'d> PendingFrame<'d> {
     let mut builder = DisplayListBuilder::new(None);
     let scale = platform.display_scale();
     builder.scale(scale, scale);
-    Ok(Commit::Build(FrameBuilder { driver: self.driver, builder }))
+    Ok(Commit::Build(FrameBuilder { driver: self.driver, builder, retain: true }))
   }
 }
 
@@ -160,6 +160,8 @@ pub enum Commit<'d> {
 pub struct FrameBuilder<'d> {
   driver: &'d mut FrameDriver,
   builder: DisplayListBuilder,
+  // Whether `finish` keeps the list for reuse (see `carry_over`).
+  retain: bool,
 }
 
 impl FrameBuilder<'_> {
@@ -171,8 +173,16 @@ impl FrameBuilder<'_> {
     composite::paint_phase(&mut self.builder, tree, platform, alloy)
   }
 
+  /// The caller left work of this frame for the next one that no write to
+  /// the tree stands for (a hook between the phases that has more to do):
+  /// the list built here is not retained, so the next frame is a build and
+  /// runs the phases again. Asking for that frame is the caller's.
+  pub fn carry_over(&mut self) {
+    self.retain = false;
+  }
+
   /// Builds and submits the display list, retaining it for present-only
-  /// reuse. The cache key is sampled here, after the build: hooks run since
+  /// reuse (unless the frame carries work over, `carry_over`). The cache key is sampled here, after the build: hooks run since
   /// `layout` may have mutated the tree, and a first build can itself create
   /// textures. `Err` means the render thread is gone.
   pub fn finish(
@@ -183,9 +193,9 @@ impl FrameBuilder<'_> {
     present_at: std::time::Instant,
     frame: u64,
   ) -> Result<(), ()> {
-    let FrameBuilder { driver, builder } = self;
+    let FrameBuilder { driver, builder, retain } = self;
     if let Some(dl) = builder.build() {
-      driver.cache = Some(DlCache {
+      driver.cache = retain.then(|| DlCache {
         dl: dl.clone(),
         revision: tree.revision(),
         textures_generation: alloy.textures.generation(),

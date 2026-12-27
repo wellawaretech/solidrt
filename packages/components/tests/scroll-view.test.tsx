@@ -6,14 +6,15 @@
 // reaches the outer view, the per-scroller opt-out of whole-pixel scroll.
 // A finger that lands on a moving list holds it where it is drawn, at any
 // scale of the view. A shift moves the content and the glide in flight, so
-// the glide it leaves is the one it found, moved.
+// the glide it leaves is the one it found, moved. `onScroll` reports where
+// the content is drawn, not where it is going.
 // Layout and scroll offsets are GPU-side tree state, so this is an app
 // test.
 
 import { test, expect } from "@solidrt/test"
 import type { Locator, TestApp } from "@solidrt/test"
 import { createSignal, flush } from "@solidrt/core"
-import type { Scroll } from "@solidrt/core"
+import type { Scroll, ScrollOffset } from "@solidrt/core"
 import { ScrollView } from "../src/index.ts"
 
 // The viewport and the content it clips: three viewports of overflow.
@@ -239,4 +240,40 @@ test("scrolls and shifts of one batch add up", async app => {
   await app.settle()
   expect(scroll!.offset().x).toBe(0)
   expect(scroll!.position().x).toBe(0)
+})
+
+// ---- onScroll ----
+
+test("onScroll says where the content is drawn, in every frame of a glide and a drag", async app => {
+  let scroll: Scroll | undefined
+  let told: ScrollOffset[] = []
+  let list = app.ref()
+  await app.mount(() => (
+    <ScrollView
+      ref={list}
+      scrollRef={s => (scroll = s)}
+      onScroll={at => told.push(at)}
+      layout={{ width: VIEWPORT, height: VIEWPORT }}
+    >
+      <view width={VIEWPORT} height={LONG_CONTENT} />
+    </ScrollView>
+  ))
+  expect(told).toEqual([])
+  scroll!.scrollTo({ y: LONG_TARGET })
+  for (let frame = 0; frame < GLIDE_FRAMES; frame++) {
+    let before = scroll!.position().y
+    let count = told.length
+    await app.frame()
+    expect(told.length - count).toBe(scroll!.position().y === before ? 0 : 1)
+  }
+  expect(told.length).toBeGreaterThan(1)
+  expect(told.at(-1)).toEqual(scroll!.position())
+  expect(told.at(-1)!.y).toBeLessThan(scroll!.offset().y)
+  await app.settle()
+  expect(told.at(-1)).toEqual({ x: 0, y: LONG_TARGET })
+
+  let glided = told.length
+  await app.drag({ x: 1, y: FLING_FROM }, { x: 1, y: FLING_TO }, { durationMs: FLING_MS })
+  expect(told.length).toBeGreaterThan(glided)
+  expect(told.at(-1)).toEqual(scroll!.position())
 })

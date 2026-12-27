@@ -472,6 +472,13 @@ when exactly one client is connected.
   first rebuild after a load says "first frame after load" for the same
   reason (that rebuild shapes, decodes and records everything at once),
   and is still worth a look when it is hundreds of ms.
+  `postLayoutRoundsMax` is how often the frame's onLayout, onResize and
+  onScroll handlers ran, at most, in one frame of the window (`worst`
+  carries its own `postLayoutRounds`): 1 is a frame whose handlers changed
+  nothing, 2 to 4 one whose measurements depend on each other, each round
+  after the first a second layout. `postLayoutStopped` counts the frames
+  that still had work after the fourth round: a handler that writes another
+  value every time it runs, which the log names ("Layout did not settle").
   `gpuDrawSlices` counts the extra GPU submissions the submission budget
   issued by slicing heavy draws and `gpuDrawSliceWaitMs` the raster-thread
   time spent waiting on them (part of `gpuPassIssueMs`): 0 on a desktop,

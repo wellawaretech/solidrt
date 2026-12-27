@@ -11,6 +11,7 @@ import type {
   TextureProps,
   ShaderProps,
   LayoutProps,
+  ResizeProps,
   PositionProps,
   GeometryProps,
   OvalGeometryProps,
@@ -44,13 +45,13 @@ export namespace JSX {
   interface IntrinsicElements {
     window: WindowProps & ElementRef
     view: ViewProps & TransitionProps & ElementRef
-    text: TextProps & LayoutProps & TransitionProps & ElementRef
-    rect: RectProps & LayoutProps & TransitionProps & ElementRef
-    oval: OvalProps & LayoutProps & TransitionProps & ElementRef
-    line: LineProps & LayoutProps & TransitionProps & ElementRef
-    path: PathProps & LayoutProps & TransitionProps & ElementRef
-    texture: TextureProps & LayoutProps & TransitionProps & ElementRef
-    shader: ShaderProps & LayoutProps & TransitionProps & ElementRef
+    text: TextProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
+    rect: RectProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
+    oval: OvalProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
+    line: LineProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
+    path: PathProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
+    texture: TextureProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
+    shader: ShaderProps & LayoutProps & ResizeProps & TransitionProps & ElementRef
     "d-view": ViewOwnProps & TransitionProps & ElementRef
     "d-rect": RectProps & GeometryProps & TransitionProps & ElementRef
     "d-oval": OvalProps & OvalGeometryProps & TransitionProps & ElementRef

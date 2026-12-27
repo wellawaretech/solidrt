@@ -88,6 +88,31 @@ export interface ScrollOffset {
   y: number
 }
 
+/** Payload of `onResize`: the size of the element's layout box, in the units of `getLayoutBox`. */
+export interface BoxResizeEvent {
+  width: number
+  height: number
+}
+
+/** What every laid-out element reports of its layout box. */
+export interface ResizeProps {
+  /**
+   * A layout pass gave this element another layout box size; the first
+   * layout counts. Not on a move, and not for a transform: the size is the
+   * one layout solved, whatever scale the element is drawn at. A handler
+   * put on an element that is laid out already hears the next change. While
+   * the element is hidden (`display="none"`) nothing fires, and it fires on
+   * the way back only when the size is another than the last one reported.
+   *
+   * Runs after the layout and before the paint, ahead of the `onLayout`
+   * handlers: a write made here is in this frame, laid out again first
+   * when it changes the layout (see `onLayout` for how often). Delivered to
+   * this element only, no bubbling. Not to be confused with the window
+   * function `onResize(fn)`.
+   */
+  onResize?: (event: BoxResizeEvent) => void
+}
+
 export interface LayoutProps extends FlexboxProps, GridProps {
   display?: "block" | "flex" | "grid" | "none"
   /**
@@ -881,7 +906,7 @@ export interface TransitionProps {
 
 // Primitives
 
-export interface WindowProps extends LayoutProps, InputProps, TransitionProps {
+export interface WindowProps extends LayoutProps, ResizeProps, InputProps, TransitionProps {
   children?: Children
   title?: string
   fullscreen?: boolean
@@ -1162,7 +1187,20 @@ export interface ViewShaderProps {
   previous?: boolean
 }
 
-export interface ViewProps extends ViewOwnProps, LayoutProps {}
+export interface ViewProps extends ViewOwnProps, LayoutProps, ResizeProps {
+  /**
+   * The scroll offset this view is painted at changed in this frame, by
+   * whatever moved it: a step of a transition, a write of
+   * `scrollX`/`scrollY`, a shift. The payload is the painted offset, not
+   * the destination of a transition. A view mounted at an offset other than
+   * 0 reports it in its first frame.
+   *
+   * Runs after the layout and before the paint, as `onResize` does, so what
+   * depends on the offset (the rows of a list, a header that collapses)
+   * follows in the same frame. Delivered to this view only, no bubbling.
+   */
+  onScroll?: (event: ScrollOffset) => void
+}
 
 // draw primitives
 

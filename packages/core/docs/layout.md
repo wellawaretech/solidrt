@@ -190,16 +190,40 @@ The runtime moves a scroll transition after the frame callbacks and before the
 layout. Thus, in `onFrame` and in an event handler, `getScrollOffset` gives the
 offset of the last frame. In `onLayout`, it gives the offset of this frame.
 
-Read them in `onLayout(fn)`. This function runs after the layout and before
-the paint. Thus, a measurement can still change what the current frame draws.
-Use it for a connector between two laid-out cards, or for a note that is
-attached to a bar in the layout.
+### Events of one element
+
+Two props tell you when there is something to measure:
+
+| Prop | On | Event | When it runs |
+| --- | --- | --- | --- |
+| `onResize` | All elements in the layout | `{ width, height }` | The layout gave the element a different size. The first layout is also a change. The size is the size of `getLayoutBox`. |
+| `onScroll` | `<view>` | `{ x, y }` | The scroll offset at which the runtime paints the view changed. Each step of a transition is a change. |
+
+A move or a transform is not a change of size. A hidden element gets no event.
+The event goes to that element only. It does not go up to the parent.
+
+The two props run after the layout and before the paint. Thus, what they write
+is in the current frame:
+
+```tsx nocheck
+<view onResize={(e) => setColumns(Math.floor(e.width / 240))}>
+```
+
+`onResize` is also the name of a function in `@solidrt/core`. The function is
+for the size of the window.
+
+### After each layout
+
+`onLayout(fn)` runs after the layout and before the paint. Thus, a measurement
+can still change what the current frame draws. Use it when you must read more
+than one box, for example for a connector between two laid-out cards, or for a
+note that is attached to a bar in the layout.
 
 Obey these two rules:
 
 - Write the result to something that has no effect on the layout: detached
-  geometry, a `d` string, or a transform. If you write a layout prop in
-  `onLayout`, the frame needs one more layout pass.
+  geometry, a `d` string, or a transform. If you write a layout prop, the
+  layout and the handlers run again in the same frame.
 - Call `flush()` after the write. Then the write is complete before the
   runtime builds the display list.
 
@@ -212,3 +236,15 @@ onLayout(() => {
   flush()
 })
 ```
+
+### Rounds
+
+A handler of `onLayout`, `onResize` or `onScroll` can change the layout. Then
+the runtime does the layout again, and it runs the handlers again. Each time is
+a round. A frame has a maximum of four rounds. Thus, sizes that are related to
+each other are correct in the frame in which they change.
+
+A handler must be able to run more than one time in a frame. Write only a value
+that is different. If the handlers change the layout in each round, the runtime
+stops after the fourth round and paints the frame. It writes a warning to the
+log, and it continues in the next frame.

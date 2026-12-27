@@ -531,8 +531,8 @@ one frame after the paint that should have shown it, while the engine's
 own spatial flush already ran ahead of the paint - so a record mesh
 written in `onFrame` painted its new count over its old bytes. Core's
 `onBeforeRender` is the frame's late update (Unity's LateUpdate), and
-its publish pass (`{ publish: true }`) runs after it and again after the
-post-layout handlers: extensions sync there, and the microtask remains
+its publish pass (`{ publish: true }`) runs after it and again after every
+post-layout round (D11): extensions sync there, and the microtask remains
 for writes made outside a frame. Rejected: applying a record mesh's
 count inside its sync (ends the count-ahead flash, keeps the lag); a
 pre-paint event emitted from the draw (it runs past the demand gate, so
@@ -541,6 +541,28 @@ at all (a paused clock paints through `render_now` without JS, so a
 write made while paused would never publish). Three's `render()` and
 Unity's `Application.onBeforeRender` are the models. Record:
 [before-render-phase].
+
+### D11. Measurements settle before the paint, in bounded post-layout rounds
+
+A size is known only after a layout pass, and what depends on it must be in
+the paint of the same frame. After the element tracks have stepped (the
+scroll offset of the frame exists from there) a rebuild runs: layout; the
+observed sizes and scroll offsets that changed (`onResize`, `onScroll`);
+`postLayout` (the `onLayout` handlers, the reactive flush, the publish
+pass); and the same again while the handlers left the layout dirty or an
+observed value changed. Then the paint and the hover refresh follow. A round
+without a change is the last one, so a frame whose handlers change nothing
+runs them once, as it did before the rounds.
+
+The bound is lattice's (`POST_LAYOUT_ROUNDS`, 4): a policy over alloy's
+facts (`layout_dirty`, `observations`). At the bound the frame paints what
+is laid out, logs one rate-limited warning, and hands the rest to the next
+frame, which it asks for and which is a build even when nothing else is
+written. `/stats` carries the rounds. Every host that draws takes the same
+loop (`RenderInner::render`). The model is `ResizeObserver`, whose delivery
+runs after layout and before paint in a loop with a bound. Rejected: one
+extra pass whose result no handler sees (what the frame had before), and
+a loop without a bound.
 
 ## Known limits and open items
 
