@@ -795,6 +795,20 @@ Appended during the work.
     transform and the flex layout of the box go to the text node.
 
   Both change something an app sees. The recommendation is to do neither.
+- **Stage A, before and after**, release clients and production bundles,
+  cadence hold off, 120 frames a pass, the clients in turn. The median of the
+  critical path of a frame, in ms (the range over the runs' medians):
+
+  | Reading | Tablet before | Tablet after | Desktop before | Desktop after |
+  |---|---|---|---|---|
+  | glide over 200 mounted rows | 2.6 | 2.3 to 2.4 | 0.15 | 0.14 to 0.17 |
+  | drag over 200 mounted rows | 3.4 | 2.9 to 3.2 | 0.16 to 0.26 | 0.17 to 0.18 |
+  | an `onLayout` handler that writes a size in every frame | 11.5 to 12.6 | 11.3 to 12.6 | 0.54 to 0.65 | 0.56 to 0.58 |
+
+  No reading is slower by more than the noise. A glide and a drag take one
+  round. The third reading runs its handlers twice in a frame and takes two
+  rounds, as designed. The tablet's picture was checked during a glide. The
+  tablet ran bb23d260, the desktop 5b7ef653.
 - One early pass on a freshly started tablet client read 9.7 ms of JS for
   two mounted rows, and every later one 24 to 30 ms. The JS thread moves
   between the cores and the big ones stood at 1.06 of 2.0 GHz. Not explained
