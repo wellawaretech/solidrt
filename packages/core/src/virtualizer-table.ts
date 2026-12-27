@@ -46,6 +46,8 @@ export type SizeTable = {
   readonly learns: boolean
   /** The size of every row without one of its own. */
   estimate: number
+  /** The estimate is a mean, and no longer the first guess. */
+  learned: boolean
   /** By row: its own size and where that comes from. */
   readonly sizes: Float32Array
   readonly source: Uint8Array
@@ -108,6 +110,7 @@ export function rebuildSizeTable(
     fixed,
     learns: given === undefined,
     estimate: typeof given === "number" ? checked(given, name) : SEED_ESTIMATE,
+    learned: false,
     sizes: new Float32Array(count),
     source: new Uint8Array(count),
     sums: new Float64Array(count + 1),
@@ -137,7 +140,10 @@ export function rebuildSizeTable(
   if (typeof given === "function" || table.measuredCount > 0) fillTrees(table)
   // The rows that went keep their say in the mean, or a list whose data is
   // replaced would start from the seed again.
-  if (table.learns && old?.learns) table.estimate = old.estimate
+  if (table.learns && old?.learns) {
+    table.estimate = old.estimate
+    table.learned = old.learned
+  }
   return { table, moves }
 }
 
@@ -228,12 +234,22 @@ export function measureRow(table: SizeTable, index: number, size: number): boole
   return true
 }
 
+export let measuredMean = (table: SizeTable) =>
+  Math.max(MIN_ESTIMATE, Math.fround(table.measuredSum / table.measuredCount))
+
 /** Sets the estimate to the mean of the measured rows, where the app gives
- * none. */
+ * none. It moves every row that rests on it. */
 export function learnEstimate(table: SizeTable) {
   if (!table.learns || table.measuredCount === 0) return
-  let mean = table.measuredSum / table.measuredCount
-  table.estimate = Math.max(MIN_ESTIMATE, Math.fround(mean))
+  table.estimate = measuredMean(table)
+  table.learned = true
+}
+
+/** Whether the mean of the measured rows left the learned estimate by more
+ * than `ratio` of it. */
+export function estimateDrifted(table: SizeTable, ratio: number): boolean {
+  if (!table.learned || table.measuredCount === 0) return false
+  return Math.abs(measuredMean(table) - table.estimate) > ratio * table.estimate
 }
 
 export function rowSize(table: SizeTable, index: number): number {
@@ -246,8 +262,8 @@ export function sizeKnown(table: SizeTable, index: number): boolean {
 }
 
 /** The size of the rows ahead of `index`; at the count, of all rows. */
-export function sizeBefore(table: SizeTable, index: number): number {
-  let { sums, owned, estimate } = table
+export function sizeBefore(table: SizeTable, index: number, estimate = table.estimate): number {
+  let { sums, owned } = table
   let sum = 0
   let own = 0
   for (let i = index; i > 0; i -= i & -i) {

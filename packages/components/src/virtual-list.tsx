@@ -68,8 +68,23 @@ export type VirtualListProps<T> = VirtualListBaseProps<T> & (ByItem<T> | ByIndex
 
 type AnyRow = (item: unknown, index: unknown) => any
 
-/** A mounted row with its item. */
-type Entry<T> = { row: VirtualRow; item: T }
+/** What a mounted row reads: the same object for as long as the row stays, with
+ * a signal for each thing that can change under it. */
+type Entry<T> = ReturnType<typeof createEntry<T>>
+
+/** The mounted rows with what each of them reads. */
+type Mounted<T> = { rows: readonly VirtualRow[]; entries: Entry<T>[] }
+
+// Written by the memo that makes them, as <For> writes the index of a row.
+const FROM_MEMO = { ownedWrite: true }
+
+function createEntry<T>({ key, index: at, gap: ahead }: VirtualRow, first: T) {
+  let [index, setIndex] = createSignal(at, FROM_MEMO)
+  let [gap, setGap] = createSignal(ahead, FROM_MEMO)
+  // In an object: an item can be a function.
+  let [item, setItem] = createSignal({ item: first }, FROM_MEMO)
+  return { key, index, setIndex, gap, setGap, item, setItem }
+}
 
 const LIST_PROPS = [
   "each",
@@ -143,7 +158,6 @@ function Rows<T>(props: {
     void (items as unknown as Record<symbol, unknown>)[$TRACK]
     return { items, count: untrack(() => items.length) }
   })
-  let itemAt = (index: number) => untrack(() => data().items[index]!)
 
   // The row that holds the focus stays, wherever the list is scrolled, with the
   // rows beside it: the focus navigation finds the next control from it.
@@ -162,7 +176,10 @@ function Rows<T>(props: {
       get key() {
         let keyed = list.keyed ?? true
         if (keyed === false) return undefined
-        return typeof keyed === "function" ? (index: number) => keyed(itemAt(index)) : itemAt
+        let { items } = data()
+        return typeof keyed === "function"
+          ? (index: number) => keyed(items[index]!)
+          : (index: number) => items[index]
       },
       get size() {
         return list.itemSize
@@ -183,37 +200,49 @@ function Rows<T>(props: {
   untrack(() => props.virtualizerRef(virtualizer))
   callRef(() => list.virtualizerRef, virtualizer)
 
-  let entries = createMemo<Entry<T>[]>((old) => {
-    data()
-    let was = new Map(old?.map((entry) => [entry.row, entry]))
-    return virtualizer.rows().map((row) => {
-      let item = itemAt(row.index)
-      let entry = was.get(row)
-      return entry && Object.is(entry.item, item) ? entry : { row, item }
+  let entries = createMemo<Mounted<T>>((old) => {
+    let { items } = data()
+    let rows = virtualizer.rows()
+    // The rows mostly stay in order: look on from the last one found.
+    let next = 0
+    let find = (key: unknown) => {
+      let was = old?.rows ?? []
+      let i = next
+      while (i < was.length && was[i]!.key !== key) i++
+      if (i === was.length) i = was.findIndex((row) => row.key === key)
+      else next = i + 1
+      return i
+    }
+    let entries = rows.map((row) => {
+      let item = untrack(() => items[row.index] as T)
+      let i = find(row.key)
+      let entry = old?.entries[i]
+      if (!entry) return createEntry(row, item)
+      if (old!.rows[i] !== row) {
+        entry.setIndex(row.index)
+        entry.setGap(row.gap)
+      }
+      entry.setItem((was) => (Object.is(was.item, item) ? was : { item }))
+      return entry
     })
+    return { rows, entries }
   })
 
-  let row = (entry: Accessor<Entry<T>>) => {
-    let { row, item } = untrack(entry)
+  let row = (entry: Entry<T>) => {
+    let { key, index, gap } = entry
     let child = untrack(() => list.children) as AnyRow
     let keyed = untrack(() => list.keyed)
-    let index = keyed === false ? row.index : createMemo(() => entry().row.index)
-    let value = keyed === undefined || keyed === true ? item : createMemo(() => entry().item)
+    let item = () => entry.item().item
     // Made here, as in a <For>: what it throws is the boundary's.
-    let content = child(value, index)
+    let content = child(
+      keyed === undefined || keyed === true ? untrack(item) : item,
+      keyed === false ? untrack(index) : index,
+    )
     let itemSize = () => {
       let size = list.itemSize
-      if (size === undefined) return undefined
-      let { index } = entry().row
-      return typeof size === "function" ? untrack(() => size(index)) : size
-    }
-    let box = () => {
-      let size = itemSize()
-      let gap = entry().row.gap
-      return {
-        ...(horizontal ? { marginLeft: gap } : { marginTop: gap }),
-        ...(size === undefined ? undefined : extent(size)),
-      }
+      if (typeof size !== "function") return size
+      let at = index()
+      return untrack(() => size(at))
     }
     let node: number
     onCleanup(() => wrappers.delete(node))
@@ -221,12 +250,15 @@ function Rows<T>(props: {
       <view
         ref={(wrapper: { id: number }) => {
           node = wrapper.id
-          wrappers.set(node, row.key)
+          wrappers.set(node, key)
         }}
         flexShrink={0}
         flexDirection={direction}
-        {...box()}
-        onResize={(size) => virtualizer.resized(row.key, along(size))}
+        onResize={(size) => virtualizer.resized(key, along(size))}
+        marginLeft={horizontal ? gap() : undefined}
+        marginTop={horizontal ? undefined : gap()}
+        width={horizontal ? itemSize() : undefined}
+        height={horizontal ? undefined : itemSize()}
       >
         {content}
       </view>
@@ -239,9 +271,7 @@ function Rows<T>(props: {
         {list.header}
       </view>
       <Show when={data().count === 0}>{list.fallback}</Show>
-      <For each={entries()} keyed={(entry) => entry.row.key}>
-        {(entry) => row(entry)}
-      </For>
+      <For each={entries().entries}>{row}</For>
       <view flexShrink={0} {...extent(virtualizer.tail())} />
       <view flexShrink={0} flexDirection={direction} onResize={(size) => setTrailing(along(size))}>
         {list.footer}

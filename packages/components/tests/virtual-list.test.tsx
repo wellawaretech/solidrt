@@ -996,7 +996,6 @@ test("state() and initialState: the list is back where it was in its first frame
   await app.settle()
   let was = frameOf(app, probe)
   state = probe.list.state()
-  expect(state.offset).toBe(probe.scroll.offset().y)
   expect(state.sizes.get(0)).toBe(actual(0))
   let again = async (data: number[]) => {
     setOn(false)
