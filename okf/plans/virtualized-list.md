@@ -1,0 +1,696 @@
+---
+title: A virtualized list for long scrolling content
+description: A long list mounts a node tree for every row, because the only shape is a For in a ScrollView. The plan - first the runtime parts (the live scroll offset, a shift of a running scroll track, element resize and scroll events, post-layout rounds), then a headless virtualizer in core and a VirtualList in components that composes ScrollView; rows are measured and the offset is corrected in the frame that mounts them. Waits for the approval and for one probe reading (the cost of one row).
+created: 2026-12-27
+---
+
+# A virtualized list for long scrolling content
+
+State: planned, not approved. Nothing is built. Both probes ran; the TV is
+not read (see "Findings"). The cost of a row changes open question 4.
+
+## Problem
+
+An app that shows a long list (messages, a log, search results, a file
+tree) has one shape for it: a `<For>` inside a `<ScrollView>`. That mounts
+every row, on screen or not.
+
+Paint is not the problem.
+[paint-viewport-culling](../done/paint-viewport-culling.md) skips the
+subtrees outside the viewport (`alloy/src/rendertree/cull.rs`). What still
+grows with the length of the list:
+
+- the mount: the component run, the signals and one FFI write per prop, for
+  each row, before the first frame of the screen;
+- a full layout when something changes the width of every row;
+- the memory of the nodes, the shaped text and the reactive graph.
+
+None of the three is measured for a list. The gap is known: priority 5 in
+[the August project review](../notes/project-review-2026-08.md), and "No
+virtualized list" in `docs/guides/coming-from-react-native.md`.
+
+## What the item had wrong
+
+The backlog item was checked against the code. These points changed.
+
+1. **Element tracks do not step before the frame's callbacks.** The item
+   said that native motion steps before the callbacks, so that a read in a
+   frame callback gives the value the frame draws. That holds for the
+   spatial arena only (`frame::advance` in
+   `flux/src/alloy_plugins/frame.rs`). The tracks of the render tree, and
+   `scrollX`/`scrollY` is one of them, step in `tree::tick`, which
+   `frame::draw` calls. That is inside `renderFrame()`: after `onFrame`,
+   the reactive flush and `onBeforeRender`, and before the layout. A
+   headless probe confirmed it: during a tween, a read in `onFrame` and in
+   `onBeforeRender` gives the value of the frame before, and a read in
+   `onLayout` gives the value of this frame. So the first entry of JS that
+   can know the offset a frame draws is the post-layout entry.
+2. **JS already runs in every frame of a scroll.** The item said that no JS
+   runs per frame. The gestures do not, but `createScroll` registers an
+   `onLayout` handler, and the runtime emits `postLayout` in every frame
+   that rebuilds. The handler reads two boxes per scroller per frame. The
+   list adds to a JS entry that exists; it does not open one.
+3. **The hardest requirement was not named.** The item named the live offset
+   and the shift of a running track. Both are small (see below). The hard
+   part is the order measure, correct, lay out again, before the paint: a
+   row that mounts in the post-layout flush is measured by the layout pass
+   inside the paint, and no JS runs between that pass and the paint.
+4. **A write of the same destination restarts a tween.**
+   `Transitions::retarget` restarts a tween on every write, also when the
+   written value is the destination the track already has. A shift
+   operation alone is not enough: the offset signal that follows the shift
+   writes the prop again and restarts the fling.
+5. **The range event is not built.** The item recommended a native event
+   that fires when the offset leaves a range the list set. The plan uses
+   the standard shape (a scroll event per frame in which the offset
+   changed), which a scrollbar and a collapsing header need too. A
+   reactive live offset is not built either: it would cost a flush per
+   frame for every scroller.
+6. **`<Repeat>` against `<For>` is not a choice.** One keyed `<For>` over
+   the mounted rows gives the three key modes of `<For>` (identity, a key
+   function, index).
+7. **Missing requirements**: a header and a footer that scroll with the
+   rows; the neighbours of the focused row (focus navigation walks over
+   mounted rows only); a state the router can keep; a bound on the mounted
+   rows when rows measure zero; the limit of 32-bit layout coordinates;
+   `createScroll` measures with transformed boxes.
+8. **The probe is two probes.** What a `<For>` of 10,000 rows costs gives
+   the number for the docs. It decides no mechanism. What one row costs to
+   mount decides one: node reuse. Only the second must be read before the
+   approval; one probe app takes both.
+
+## Done looks like
+
+- `VirtualList` in `@solidrt/components` takes the data and a row function,
+  and mounts only the rows near the viewport. The mount time and the node
+  count do not grow with the length of the data.
+- Rows can have different sizes that the app does not know in advance. An
+  app that does know them says so (`itemSize`), and then no row is
+  measured.
+- The first visible row does not move when a row before it is measured,
+  inserted, removed or resized. This holds in every frame, also during a
+  wheel spring and a fling, and the motion keeps its velocity.
+- No blank area during a wheel burst, a drag, a fling or a jump: the rows
+  a frame needs are mounted and measured in that frame. A fast scroll
+  costs frame time, not a blank area. `overscan` is the knob for how far
+  beyond the viewport rows are mounted.
+- `scrollToIndex` works for a row that was never mounted, and lands on the
+  row also when the rows on the way have other sizes than estimated.
+- An app can read which rows are mounted and which are visible. "Load more
+  near the end" is written against that.
+- Vertical and horizontal, as `ScrollView`. The gestures are
+  `ScrollView`'s own code, not a copy.
+- Focus navigation (a TV remote, Tab) walks past the edge of the window.
+  The focused row and its neighbours stay mounted when they scroll away.
+- The React Native guide, the core and components AGENTS files and the
+  docs describe it. An example shows it with 10,000 rows and moves on its
+  own.
+- Release measurements against the probe's figures.
+
+## The hardest requirement
+
+**A row's real size is known only after a layout pass, and the correction
+must be in the paint of the same frame.**
+
+The frame today, read in `lattice/src/plugins/draw.rs`,
+`flux/src/alloy_plugins/frame.rs` and `packages/core/src/window.ts`:
+
+| Step | Where | What |
+|---|---|---|
+| 1 | `frame::advance` | Stamps the clock. Steps the spatial arena. |
+| 2 | `runFrame` | `onFrame` callbacks, reactive flush, `startTransitions`, `onBeforeRender`, flush, publish. |
+| 3 | `frame::draw`, `tree::tick` | Steps the element tracks: the scroll offset of this frame exists from here. Emits `transitionEnd`. |
+| 4 | `Build::layout` | Layout pass 1. |
+| 5 | `postLayout` | `onLayout` handlers, reactive flush, publish. |
+| 6 | `Build::paint` | Layout pass 2 (absorbs the writes of step 5), then the paint walk. |
+
+The list learns the offset in step 5 and mounts rows in the flush of step
+5. Pass 2 gives them their size. Then the frame paints. A row that enters
+before the first visible row with a size other than its estimate moves the
+visible rows by the difference in this frame. The correction can only come
+in step 5 of the next frame. That is a jump of one frame for every row that
+enters from above.
+
+### The mechanism: post-layout rounds
+
+Steps 4 and 5 become a loop with a bound:
+
+```
+layout
+round = 0
+loop:
+  observations = sizes and scroll offsets that differ from the last report
+  stop when round > 0, the layout did not run again and there are none
+  stop when round == POST_LAYOUT_ROUNDS   (they stay pending; a frame is requested)
+  deliver the observations as events, then postLayout (handlers, flush, publish)
+  round += 1
+  layout again when the handlers made the layout dirty
+paint
+```
+
+Round 1 is what every frame has today. A later round runs only when a
+handler changed the layout or an observed value changed. The list uses the
+rounds as follows:
+
+| Round | Input | What the list does |
+|---|---|---|
+| 1 | scroll event: the offset of this frame | computes the rows to mount; the flush mounts them |
+| 2 | resize events: the sizes of the new rows | stores the sizes; shifts the scroll offset by the change before the first visible row; mounts more rows when the estimate was too large |
+| 3 | scroll event of the shift; sizes of rows from round 2 | nothing, or one more correction |
+
+The paint then shows mounted, measured and corrected rows.
+
+Prior art, all the same shape (measure, correct, lay out again, before the
+paint, with a bound):
+
+- The web platform: `ResizeObserver` delivers after layout and before
+  paint, and the browser runs layout again, in a loop bounded by depth.
+- Flutter: a sliver reports `scrollOffsetCorrection` during layout, the
+  viewport runs the layout again (bounded), and `ScrollPosition.correctBy`
+  changes the offset without a notification.
+- FlashList 2: measures in a layout effect and corrects before the paint.
+- TanStack Virtual: measures with `ResizeObserver` and adjusts the scroll
+  offset for an item before the scroll offset. It skips the adjustment
+  during a smooth scroll, because the browser gives it no shift of a
+  running animation. That is the gap the shift below closes.
+
+`POST_LAYOUT_ROUNDS` is 4: mount, measure, the correction of a changed
+estimate, and one round of slack for a list inside a row. It is a private
+ceiling in lattice with an observable: the frame record carries the round
+count, `/stats` shows it, and a frame that stops at the bound logs one
+rate-limited warning. Work that is left continues in the next frame.
+
+### The shift of a running track
+
+A correction moves the content and the offset together by `d`. The track in
+flight keeps its curve: its present value, its start (a tween's `from`, a
+spring's position) and its destination move by `d`; elapsed time and
+velocity stay. A held (delayed) write moves its destination too. Prior
+art: Chrome's compositor, `ScrollOffsetAnimationCurve::ApplyAdjustment`,
+adds the adjustment to the initial and the target value.
+
+The offset signal in JS then holds the new destination, and its prop write
+follows in the same flush. So that this write does not restart the track,
+a write that equals the destination of the running track leaves the track
+as it is. That is what CSS does: a declaration that does not change the
+value starts no transition. The shift returns the new destination from the
+runtime, so the value JS writes back is bit-equal.
+
+### Each kind of motion
+
+All four go the same way: the list derives the rows from the scroll event
+only. There is no second path for writes that JS made itself.
+
+| Motion | Where the offset of the frame comes from | Round 1 | Shift |
+|---|---|---|---|
+| Drag | the pan handler writes it; the flush of step 2 applies it without a transition | scroll event with the written value | the value moves; the next pan delta is relative, so the finger keeps its row |
+| Wheel spring | `tree::tick` steps the spring | scroll event with the stepped value | position and destination move, velocity stays |
+| Fling | `tree::tick` steps the tween | scroll event with the stepped value | `from` and destination move, elapsed time stays |
+| Instant write, `scrollToIndex` | the flush of step 2, or of a round | scroll event with the written value | the value moves |
+
+A finger that lands on a moving list reads the offset with the new
+`getScrollOffset` (step 3 of the last frame, which is what the user sees)
+instead of the two bounding boxes `hold` reads today.
+
+Rejected:
+
+- **Native scroll anchoring (CSS `overflow-anchor`) in the layout pass.**
+  It corrects without JS, also in pass 2. But the runtime then changes a
+  value that JS owns, the anchor is picked by a heuristic, and the list
+  still needs every size for its own table. Two owners of one offset.
+- **Step the element tracks before the frame's JS, as the spatial arena
+  does.** Rows would mount before pass 1. It changes the write order of
+  every transition in every app, and the list would need a frame callback
+  in every frame of a scroll. Not needed once the rounds exist.
+- **Absolute row positions from JS (TanStack's shape).** A wrong estimate
+  then overlaps rows instead of moving them, and the fix is one frame
+  late: visible when a row first shows inside the viewport (a fast fling,
+  a jump).
+- **Polling the box of every mounted row in `onLayout`.** One FFI read per
+  mounted row per frame, also in frames where nothing changed.
+
+## Public API
+
+### core: elements
+
+| Prop | On | Signature | Semantics |
+|---|---|---|---|
+| `onResize` | every laid-out element | `(event: BoxResizeEvent) => void` | Fires after a layout pass gave the element another layout box size, the first layout included. `BoxResizeEvent` is `{ width: number; height: number }` in `getLayoutBox` units. Delivered before the `onLayout` handlers of that pass; a write made in the handler is in this frame. |
+| `onScroll` | `<view>` | `(event: ScrollOffset) => void` | Fires in a frame in which the offset the view is painted at changed: a step of a transition, a write, a shift. The value is the painted offset, not the destination. Delivered as `onResize` is. |
+
+Deviations from the web: an element prop and not an observer object, as
+the other element events here; `onScroll` carries the offset (React
+Native's `contentOffset`). The name `onResize` is also the name of the
+window function `onResize(fn)`, as `onPointerMove` is both a function and a
+prop.
+
+### core: functions
+
+| Function | Signature | Semantics |
+|---|---|---|
+| `getScrollOffset` | `(node: { id: number }) => ScrollOffset \| null` | The scroll offset the view is painted at now. Under a transition it is the animated value. A snapshot read, as `getLayoutBox`. In a frame callback it is the value of the last frame; in `onLayout` and `onScroll` it is the value of this frame. `null` for a node that is gone or is not a view. |
+
+`onLayout(fn)` keeps its signature. Its contract changes: after the
+handlers' writes the layout runs again and the handlers run again, up to
+`POST_LAYOUT_ROUNDS` rounds in a frame. Today: one extra pass, and the
+handlers do not see its result.
+
+### core: `Scroll` (from `createScroll`)
+
+| Member | Signature | Semantics |
+|---|---|---|
+| `position` | `() => ScrollOffset` | Where the content is drawn now (`getScrollOffset` of the viewport). Differs from `offset()` while the skin's motion runs. A snapshot, not reactive. |
+| `viewportSize` | `() => { width: number; height: number }` | The viewport's size, reactive, refreshed in every layout round. |
+| `shiftBy` | `(delta: { x?: number; y?: number }) => void` | Moves the offset and any motion in flight by the delta, velocity kept. For a correction when content before the viewport changed size. Does not change `behavior()`. A destination the shift would move below 0 stops at 0. |
+
+`createScroll` measures with `getLayoutBox` instead of `getBoundingBox`, so
+that the range is in the units of the offset also under a scale or a
+`designSize` fit.
+
+### core: the headless virtualizer
+
+```ts
+function createVirtualizer(scroll: Scroll, options: VirtualizerOptions): Virtualizer
+
+type VirtualizerOptions = {
+  count: () => number
+  /** The identity of a row. Default: the index. Keys must be unique. */
+  key?: (index: number) => unknown
+  axis?: "vertical" | "horizontal"            // default "vertical"
+  /** Known sizes: the rows get this size and are not measured. */
+  size?: number | ((index: number) => number)
+  /** Unknown sizes: the size of a row before its first measurement.
+   *  Default: the mean of the measured rows. */
+  estimatedSize?: number | ((index: number) => number)
+  /** How far beyond the viewport rows are mounted, px. Default 250. */
+  overscan?: () => number
+  /** The key of a row that stays mounted, with the row before and after. */
+  pinned?: () => unknown
+  /** The extent before row 0 and after the last row (a header, a footer). */
+  leading?: () => number
+  trailing?: () => number
+  initialState?: VirtualizerState
+}
+
+type IndexRange = { start: number; end: number }     // end is exclusive
+type VirtualRow = { index: number; key: unknown; gap: number }
+type VirtualizerState = { offset: number; sizes: Map<unknown, number> }
+type ScrollToIndexOptions = {
+  align?: "start" | "center" | "end" | "nearest"     // default "nearest"
+  behavior?: ScrollBehavior
+}
+
+type Virtualizer = {
+  /** The mounted rows in order; `gap` is the space before the row that the
+   *  rows not mounted take. Reactive. */
+  rows(): readonly VirtualRow[]
+  /** The space after the last mounted row. Reactive. */
+  tail(): number
+  /** The window of mounted rows, pinned rows aside. Reactive. */
+  mounted(): IndexRange
+  /** The rows that intersect the viewport. Reactive. */
+  visible(): IndexRange
+  /** The size of all rows, measured or estimated. Reactive. */
+  size(): number
+  /** Position and size of a row; `measured` is false for an estimate. */
+  rowBox(index: number): { start: number; size: number; measured: boolean }
+  scrollToIndex(index: number, options?: ScrollToIndexOptions): void
+  /** A copy of the offset and the known sizes, to mount the list again
+   *  where it was (`initialState`). */
+  state(): VirtualizerState
+  /** The skin reports the scroll event and each row's resize event. */
+  scrolled(offset: ScrollOffset): void
+  resized(key: unknown, size: number): void
+}
+```
+
+Semantics:
+
+- **Sizes** are kept per key. The last known size of a row is its estimate
+  when it is not mounted, and every mount measures again. So a width
+  change needs no invalidation: the mounted rows report their new sizes in
+  the same round, and the others report when they mount. This is what CSS
+  `contain-intrinsic-size: auto` does for `content-visibility: auto`.
+- **The anchor** is the first row whose end is past the painted offset. A
+  size change of a row before the anchor, an insert or a removal before
+  it, shifts the offset by the change (`scroll.shiftBy`). A change of the
+  anchor or after it shifts nothing. This is the rule of CSS
+  `overflow-anchor`, with the anchor picked by index and not by a
+  heuristic.
+- **`scrollToIndex`** writes the offset from the table. While its motion
+  runs, the target is kept as index and alignment, and a size change aims
+  the motion again with an ordinary write: a spring keeps its velocity, a
+  tween starts again from where it is. A gesture or another scroll write
+  drops the target. TanStack Virtual reconciles an index target the same
+  way. `align` takes the values of the web's `scrollIntoView` `block`.
+- **Bounds**: the table holds at most one size per item. The window holds
+  at most `(viewport + 2 * overscan)` rows, one per pixel, so rows that
+  measure zero cannot mount the whole data. `size` and `estimatedSize`
+  must be finite and above zero; another value throws.
+- The pure part (prefix sums over a Fenwick tree, the window, the anchor
+  and its correction, the rebuild on a data change) is a module without
+  runtime imports, tested on the `flux` binary without a window.
+
+### components
+
+```ts
+interface VirtualListProps<T> extends InputProps, TransitionProps<...> {   // the transition props of ScrollView
+  /** The data and the row function, as <For>: `each`, `keyed`, `fallback`
+   *  and the three child signatures of <For>. */
+  each: readonly T[] | undefined | null | false
+  keyed?: true | false | ((item: T) => unknown)
+  children: (item, index) => JSX
+  fallback?: any
+  /** Scroll with the rows, before the first and after the last. */
+  header?: any
+  footer?: any
+  horizontal?: boolean
+  itemSize?: number | ((index: number) => number)
+  estimatedItemSize?: number | ((index: number) => number)
+  overscan?: number
+  initialState?: VirtualizerState
+  ref?: (node: { id: number }) => void
+  layout?: LayoutProps
+  style?: StyleProps
+  scrollRef?: (scroll: Scroll) => void
+  virtualizerRef?: (virtualizer: Virtualizer) => void
+  onScroll?: (offset: ScrollOffset) => void
+}
+```
+
+`ScrollView` gets `onScroll?: (offset: ScrollOffset) => void`, the
+viewport's event.
+
+Deviations and their reasons:
+
+| Prior art | Here | Reason |
+|---|---|---|
+| `FlatList` `data`, `renderItem`, `keyExtractor` | `each`, `keyed`, children | The list is a `<For>` that mounts a window. One concept, one interface. |
+| The name `FlatList` | `VirtualList` | A standard name keeps the standard's contract, and this is not React Native's. `List` does not say what differs from a `<For>`. |
+| `getItemLayout`, Flutter `itemExtent` | `itemSize` | One prop for a constant and a function. |
+| TanStack `estimateSize` required; FlashList 2 has none | `estimatedItemSize` optional | Default is the mean of the measured rows. A seed constant holds only inside the first frame's rounds. |
+| `overscan` in items (TanStack), in viewports (`windowSize`) | px (Flutter `cacheExtent`, default 250) | Rows have different sizes; a distance says what is mounted. |
+| `onEndReached`, `onViewableItemsChanged` | `visible()` and `mounted()` | An app writes the policy in an effect, as scroll policies are written against `range()`. |
+| `maintainVisibleContentPosition`, TanStack `anchorTo`, `followOnAppend` | The anchor rule is always on. "Stay at the end" is a policy against `scroll.range()` | The rounds put a policy's write in the same frame. |
+| `ItemSeparatorComponent`, `gap` | none | A row pads itself. |
+| `inverted`, columns, sticky headers | not in this item | The table is one-dimensional and `pinned` keeps a row mounted; neither rules them out. |
+| Node reuse (FlashList) | not built | It leaks the state of one row into another. The probe can overturn this (see below). |
+
+### alloy, flux, lattice
+
+| Crate | Addition |
+|---|---|
+| alloy (`rendertree`) | `Transitions::shift(node, prop, delta, floor) -> Option<f32>`; `RenderTree::shift_scroll(id, delta) -> Option<Vector>`; `RenderTree::scroll_offset(id) -> Option<Vector>`; in `Transitions::retarget`, a write equal to the running destination returns without a change; `EventInterest::RESIZE` and `SCROLL`; `RenderTree::take_observations() -> Vec<Observation>` (`Observation::Resize { node, size }`, `Observation::Scroll { node, offset }`), computed over the observed nodes only; `RenderTree::layout_dirty() -> bool`. Native types only. |
+| flux (`alloy_plugins/tree.rs`) | `getScrollOffset(id)`, `shiftScroll(id, dx, dy)` and the two interest bits in `sol:tree` (`packages/flux-types/gui/rendertree.d.ts`); `deliver_observations(ctx)`, which emits the bus events `nodeResize` and `nodeScroll`. Marshalling only. |
+| lattice (`plugins/draw.rs`) | The round loop, `POST_LAYOUT_ROUNDS`, the round count in the frame record and `/stats`, the warning. |
+
+No GPU work: no new pass, target or shader, so no entry of
+`okf/notes/gpu-driver-faults.md` applies. No OS code: nothing goes to ore.
+
+## Placement
+
+| Thing | Where | Placement question |
+|---|---|---|
+| Shift, equal-destination rule, offset read, observations, layout-dirty | alloy `rendertree` | 3: the scene; facts and their execution. No JavaScript. |
+| `getScrollOffset`, `shiftScroll`, event emit | flux `alloy_plugins` | 1: converts values. |
+| Rounds and their bound | lattice | 5: a policy over alloy's facts, in the host's frame sequence. |
+| `onResize`, `onScroll` dispatch, `getScrollOffset`, `Scroll` additions | `packages/core` | core's elements and scroll primitive. |
+| `virtualizer-table.ts` (pure), `virtualizer.ts` (`createVirtualizer`) | `packages/core` | Shared logic lives in core, beside `createScroll`. |
+| `VirtualList`, `ScrollView` `onScroll` | `packages/components` | The skin. |
+
+## How the cases are handled
+
+| Case | Handling |
+|---|---|
+| Sharing `ScrollView`'s gestures | `VirtualList` renders a `<ScrollView>` and passes the rows as its children. It needs `scrollRef` (there), `onScroll` (new) and `Scroll.viewportSize()` (new). No code of `ScrollView` is copied or moved. |
+| Layout of the rows | In flow: each row is in a wrapper `<view>` with `onResize` (as `FlatList`'s cell). The space of rows not mounted is a spacer before the first and after the last mounted row, and the wrapper's leading margin between two runs. Flow layout never overlaps rows. |
+| Row identity, an insert above | The rows are one keyed `<For>` over `rows()`. With the default (identity) or a key function, a row keeps its nodes and state, its size stays with its key, and the anchor rule shifts the offset by the size of what came in before the anchor. With `keyed={false}` a row belongs to its index, as in `<For>`, and nothing shifts. |
+| Focus | `pinned` is the row that holds `focusedNode()`. It and its two neighbours stay mounted, so `createFocusNav` finds the next row from a focused row that scrolled away, and Tab reaches it. Overscan mounts the row past the viewport edge, `revealInScrollViews` scrolls, the window follows. `focus-nav.ts` needs no change. A `TextInput` in a row keeps its text while it is scrolled away. |
+| Data shrinks | The table is rebuilt by key. The anchor rule shifts for what left before the anchor. `createScroll` clamps the offset to the new range with the viewport's motion, as today. |
+| Data replaced | No key survives, so nothing shifts; the offset stays, clamped. An app that wants the top calls `scrollTo({ y: 0 })`. |
+| Empty list | `fallback` shows in the content, as `<For>`. No rows, size 0. |
+| Width change | Every mounted row reports its new size in the round; one shift keeps the anchor. Unmounted rows keep the old size as estimate. |
+| Horizontal | `horizontal` picks the axis, as `ScrollView` (set at creation). Sizes are widths. |
+| Nested scrollers | Each list is its own `ScrollView`; the pan recognizers already share by axis. A list in a row of another list needs up to two more rounds in the frame it mounts; past the bound it finishes in the next frame. A list as tall as its content inside a `ScrollView` is not virtualized by the outer scroller: the list is the scroller. Its `header` and `footer` are how other content scrolls with it. |
+| Zero-height rows | Allowed. The window bound holds. More than a window of zero rows in a row is a documented limit: filter them out of the data. |
+| The view resizes | `viewportSize()` changes in the round; the window follows in the same frame. |
+| Very long content | Layout coordinates are 32-bit. Past 2^24 px (about 260,000 rows of 64 px) positions lose whole pixels, for any content. Documented as a limit of the layout engine; the list does not rebase its coordinates. |
+| Back to a list screen | `virtualizer.state()` and `initialState` carry the offset and the sizes. [router-per-entry-retention](../backlog/router-per-entry-retention.md) only has to store the value. |
+
+## Steps
+
+Two stages on the lane branch. Stage A is the runtime; it is reviewed
+before stage B builds on it. One commit per step.
+
+Every test below is proven able to fail: the implementer breaks the named
+behaviour, sees the test fail, and restores it.
+
+**A1. The live offset.** `RenderTree::scroll_offset`, `getScrollOffset`,
+`Scroll.position()`, `Scroll.viewportSize()`. `ScrollView`'s `hold` uses
+`position()`. `createScroll` measures with `getLayoutBox`.
+Tests: an app test pins the frame order (in a tween, `onFrame` reads the
+last frame's offset and `onLayout` this frame's); a finger on a moving
+list under `scale={2}` holds within half a pixel. Break: read `offset()`
+in `hold`.
+
+**A2. The shift.** `Transitions::shift`, the equal-destination rule,
+`RenderTree::shift_scroll`, `shiftScroll`, `Scroll.shiftBy`.
+Tests: alloy unit tests (after a shift by `d` at any time, every later
+value of a tween and of a spring equals the unshifted run plus `d`; a held
+write moves; an equal write leaves `elapsed_ms`); an app test (a fling and
+a wheel spring shifted mid-flight give the unshifted run plus `d` in each
+frame, and one `onTransitionEnd`). Break: drop the equal-destination rule;
+the fling test shows a restart.
+
+**A3. Observations and rounds.** `EventInterest` bits,
+`take_observations`, `layout_dirty`, the bus events, `onResize`,
+`onScroll`, the loop in lattice, the stat and the warning, `ScrollView`
+`onScroll`. Read every `onLayout` user in `packages/`, `apps/` and `examples/`
+(19 call sites outside the tests) for a handler that must not run twice in
+a frame.
+Tests: `onResize` fires at the first layout and on a change, not on a
+move; a chain of three dependent sizes lands in one frame; a handler that
+dirties the layout forever stops at the bound, the frame paints, the stat
+counts it; `onScroll` during a tween carries this frame's offset. Break:
+set the bound to 1; the chain test needs three frames.
+Release measurement before and after: a `ScrollView` of 200 rows under a
+fling and under a drag, and a screen whose `onLayout` handler writes a
+size in every frame (the case that now runs its handlers twice).
+
+**B1. The table.** `virtualizer-table.ts`. Flux tests: prefix sums against
+a plain loop over random updates; the window for an offset; the anchor
+correction for a change before, at and after the anchor; a rebuild after an
+insert, a removal and a replace; zero sizes and the bound; invalid sizes
+throw.
+
+**B2. The virtualizer and the list.** `createVirtualizer`, `VirtualList`.
+App tests, one per row of "How the cases are handled", and:
+- 10,000 rows mount in the first frame with a node count that 100 rows
+  also give;
+- in every frame of a drag, a wheel burst, a fling and an instant jump,
+  the mounted rows cover the viewport (break: derive the window from
+  `offset()`; the fling shows a gap);
+- two runs of one fling upward, one with exact estimates and one with
+  wrong ones, put the first visible row at the same place in every frame
+  (break: skip the shift);
+- `scrollToIndex` to row 9,000 with each alignment lands on it within half
+  a pixel, instant and animated.
+
+**B3. Focus.** The pin. Tests in `focus-nav.test.tsx`: a held "down" walks
+300 rows; Tab leaves the last focusable of a row for the next row; focus a
+row, wheel away, press "down", and the row after the focused one takes
+focus; a `TextInput` keeps its text and focus when scrolled away.
+
+**B4. Docs and example.** See below.
+
+**B5. Measurements and the look.** See below.
+
+## Docs to update
+
+- `packages/core/src/types.d.ts`, `packages/flux-types/gui/rendertree.d.ts`.
+- `packages/core/AGENTS.md`: `onResize`, `onScroll`, `getScrollOffset`, the
+  `onLayout` rounds, the `Scroll` members, the virtualizer.
+  `packages/core/agents/performance.md`: long lists.
+- `packages/components/AGENTS.md` and `docs/virtual-list.md`,
+  `docs/scroll-view.md` (`onScroll`); the generated README.
+- `docs/guides/coming-from-react-native.md`: the `FlatList` row and the
+  "No virtualized list" line, with the number from the probe.
+- `packages/cli/agents/debugging.md`: the round count in `/stats`, and the
+  sentence on windowing.
+- `okf/design/frame-timing.md`: the rounds in the frame's order.
+- `packages/components/examples/virtual-list.tsx`: 10,000 rows of mixed
+  heights; it scrolls on its own (a fling, a jump to an index, an insert
+  above) and shows `mounted()` and `visible()`.
+
+## Measurements
+
+Release builds only. Desktop, the tablet and the TV.
+
+| Reading | Against |
+|---|---|
+| First frame, node count and memory of `VirtualList` with 100, 1,000 and 10,000 rows | the probe's `rows` figures |
+| Relayout after a width change | the probe's `width` figure |
+| Frames during a fling and a wheel burst: critical path p50, p95, missed presents, rounds per frame | the same on the plain `<For>` |
+| The frame of a jump to an unmounted index | the frame budget |
+| Step A3, before and after | see A3 |
+
+After the picture check, one look by the maintainer on the tablet: a fling
+up through unmeasured rows of mixed heights. What to look for: a row that
+jumps, a blank band at an edge.
+
+If the frames with a row change spend more in the second layout pass than
+the mount itself, the list may mount for a written (not animated) offset in
+the flush before pass 1. That is a second path for the same result; it is
+added only on that reading, in this item.
+
+## Probes before the approval
+
+The probes are in the lane's scratch directory
+(`../virtual-list-scratch/probe/`).
+
+**Frame order (done).** `frame-order.test.tsx`, an app test on the headless
+dev client. Reading: during a 200 ms linear tween to 400, frame 5 reads
+66.67 in `onFrame` and `onBeforeRender` and 100 in `onLayout`. It decided
+point 1 of "What the item had wrong". Step A1 keeps it as a test.
+
+**The cost of a row (done on the desktop and the tablet).** `list-cost-probe.tsx`: copy it to the root
+of a checkout and run `bun run sol run list-cost-probe.tsx --project
+--port 34899` on a release client, on the desktop, the tablet and the TV.
+Its commands, through `POST /debug?name=<cmd>`:
+
+| Command | Body | Reading |
+|---|---|---|
+| `rows` | `{"count": 100}`, then 1000, then 10000 | `mountJsMs` in the answer; then `/stats?frames=1` for the frame's `layoutMs` and `paintMs`, `nodes` and `memBytes` |
+| `width` | `{"inset": 40}` | `/stats?frames=1`: `layoutMs` of a full relayout |
+| `idle` | none | unmounts; read `memBytes` again |
+| `window` | `{"size": 24, "step": 2, "frames": 120}`, then `step` 8 and 24 | `jsMsPerRow` and `worstMoveJsMs` in the answer; `/stats?frames=120` for the frames |
+
+A drag at speed on the mounted 10,000 rows (`POST /input`) gives the frames
+of a fling on the plain list.
+
+What the reading decides:
+
+- `rows` and `width` give the number of rows from which an app needs the
+  list. It goes in the docs. It decides no mechanism.
+- `window` decides node reuse. A fling of 8,000 px/s over rows of 64 px
+  brings in two rows per frame. If two rows (the JS of the move plus the
+  rise of `layoutMs` and `paintMs` over a frame without a move) take at
+  most a quarter of the frame period on the tablet and on the TV, rows
+  mount and unmount by key, as planned. If they take more, the plan gets a
+  reuse mode (rows as slots that take another item) before the approval.
+- `step` 24 is a jump or a fast animated scroll: a whole window per frame.
+  Its reading is the documented cost of that frame.
+
+## Decisions
+
+Chosen, and what was rejected:
+
+1. Post-layout rounds with a bound of 4. Rejected: native scroll
+   anchoring, stepping tracks before the frame's JS, absolute row
+   positions, a correction one frame late.
+2. A shift of the running track, with the destination returned. Rejected:
+   a write (restarts a tween), skipping the correction during motion
+   (TanStack).
+3. A write equal to the running destination keeps the track. This changes
+   every transition: today such a write restarts a tween. Rejected: a
+   flag on the write.
+4. `onResize` and `onScroll` as element events over one observation pass.
+   Rejected: polling boxes, a native range event, a reactive live offset.
+5. One path from the scroll event to the rows. Rejected for now: a second
+   path for written offsets (see "Measurements").
+6. `VirtualList` composes `ScrollView`. Rejected: an option on
+   `ScrollView`, a copy of its gestures, a shared internal module.
+7. The API of `<For>` (`each`, `keyed`, children, `fallback`). Rejected:
+   `data`/`renderItem`, a `<Repeat>` over a range.
+8. Rows in flow with spacers and margins. Rejected: absolute positions.
+9. Last known size as the estimate, measured on every mount. Rejected: a
+   cache invalidation on a width change.
+10. The anchor is the first visible row, always on. Rejected: an opt-in
+    prop, an anchor at the end as a mode.
+11. Focus keeps the focused row and its neighbours mounted. Rejected: a
+    change to `focus-nav.ts`.
+12. `overscan` in px, default 250. `estimatedItemSize` optional.
+13. `header`, `footer`, `state()` and `initialState` are in. Node reuse,
+    columns, sticky headers, `inverted` and separators are out.
+14. `createScroll` measures layout boxes. A fix beside the change.
+15. The 2^24 px limit is documented, not worked around.
+
+## Open questions for the maintainer
+
+Each with the recommendation.
+
+1. **The name `onResize` for the element event.** The window function has
+   the same name with another payload. Recommendation: keep `onResize`,
+   with the payload type `BoxResizeEvent`; `onPointerMove` is the
+   precedent. The other candidate is `onBoxResize`.
+2. **Decision 3 changes a visible behaviour of every app**: a prop written
+   again with the value it already animates to no longer restarts a tween.
+   Recommendation: yes; it is CSS's rule and nothing in the tree relies on
+   the restart as far as the code shows. The transition tests say for sure
+   in step A2.
+3. **The `onLayout` contract changes**: handlers can run up to four times
+   in a frame. Recommendation: yes.
+4. **What to do about the cost of a row.** The threshold (a quarter of the
+   frame period for two rows) was read on the tablet. Rows that mount fail
+   it, and reused rows fail it too; most of the cost is the components'
+   `Text` (see "Findings"). Recommendation: no node reuse. Make `Text`
+   cheaper to mount, as the first step of this lane, with a reading before
+   and after. `lane/components` changes `text.tsx` too and is not merged.
+5. **Two stages in one lane**, the runtime parts reviewed first.
+   Recommendation: yes. Stage A is of use without the list.
+
+## Findings
+
+Appended during the work.
+
+- **The cost of a row, read 2026-12-27** on release clients with the
+  production bundle, cadence hold off. A window of 24 rows moves by two rows
+  per frame and the scroll offset follows it, so the new rows are painted
+  (in the first form of the probe they were off screen, and paint skipped
+  them). Medians of 60 frames, two runs, in ms:
+
+  | Row | Tablet, JS of the move | Tablet, whole frame | Desktop, JS | Desktop, frame |
+  |---|---|---|---|---|
+  | none moves (baseline) | 0.7 to 0.8 | 2.5 to 3.1 | 0.05 | 0.14 |
+  | mounts, two `Text` | 25 to 26 | 31 | 1.2 | 1.5 |
+  | reused, two `Text` | 8 | 15 | 0.5 | 0.8 |
+  | mounts, two raw `<text>` | 7 to 8.5 | 13 to 17 | 0.45 | 0.7 |
+
+  The limit of the rule is 4.2 ms at 60 Hz. Two `Text` are about two thirds
+  of what a row costs to mount. A row of core elements mounts for what a
+  reused row costs to update. Why `Text` costs this is not profiled; it
+  wraps its text in a second view and passes about 35 props, most of them
+  reactive expressions. The development bundle is about 15 percent slower
+  and gives the same order.
+- One early pass on a freshly started tablet client read 9.7 ms of JS for
+  two mounted rows, and every later one 24 to 30 ms. The JS thread moves
+  between the cores and the big ones stood at 1.06 of 2.0 GHz. Not explained
+  further.
+- **A plain `<For>`** (development bundle):
+
+  | Rows | Tablet, mount JS | Tablet, first frame | Desktop, mount JS | Desktop, first frame |
+  |---|---|---|---|---|
+  | 100 | 0.28 to 0.29 s | 14 ms | 0.05 s | 3 ms |
+  | 1,000 | 2.3 s | 164 ms | 0.54 to 0.64 s | 36 to 42 ms |
+  | 10,000 | not run | not run | 7.0 s | 492 ms |
+
+  A width change of 1,000 rows costs a frame of 89 ms on the tablet and
+  18 ms on the desktop. 10,000 rows took 1.1 GB on the desktop, and the
+  process still held 956 MB after they were unmounted. A glide over 1,000
+  mounted rows holds the refresh on both.
+- The element tracks step after the frame's JS; the spatial arena's motion
+  steps before it. `onBeforeRender`'s doc says "native motion" for the
+  second only. A follow of an animated `<view>` written in `onBeforeRender`
+  is one frame behind; in `onLayout` or `onScroll` it is not.
+
+## Related
+
+- [router-per-entry-retention](../backlog/router-per-entry-retention.md):
+  takes `state()` and `initialState`.
+- [ffi-write-batching](../backlog/ffi-write-batching.md): what one row
+  costs to mount; the probe's `window` reading belongs there too.
+- [pixel-snap-scroll-and-js-motion](../backlog/pixel-snap-scroll-and-js-motion.md):
+  the same scroll tracks. A shift can be a fraction of a pixel; the offset
+  rounds at draw as it does today.
+- [lit-list-cost](../notes/lit-list-cost.md): what the visible rows cost to
+  draw. The list does not change that figure.
