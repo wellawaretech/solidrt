@@ -704,6 +704,17 @@ Appended during the work.
   props that are set (`root-props.ts`). An app's own resolver still runs on
   every read, because it may read state that is not reactive.
 
+  The built-in transitions are shared objects too (`colorFade`,
+  `scaleFeedback`, `elevationMotion`, `faceMotion`), and
+  `withTransitionDefaults` returns the default itself when the caller
+  declares nothing for that node. So a node gets a built-in transition
+  once, and not again with every change of another prop.
+
+  The shared memos are made at module level, when the package is imported.
+  That is about 18 small memos, the listeners of `inputDevices` and
+  `gamepads`, and 2 KB in the bundle of an app that uses one component. The
+  time of it is not measured.
+
   The row probe again, two rows per frame, five interleaved runs of 40
   frames each, JS of the move in ms, median and range:
 
@@ -726,6 +737,16 @@ Appended during the work.
   0.91 (tenth percentiles: its median flips between two clocks),
   `ScrollView` 0.88 to 0.81, `Switch` 9.6 to 8.8.
 - **Step A0: what was rejected.**
+  - A shared memo made at its first read. Made under no owner, it throws in
+    dev when that read is in the callback of an effect
+    (`PRIMITIVE_IN_EFFECT_CALLBACK`). Made under one module-level owner, it
+    warns when one shared memo reads another for the first time. In both
+    forms a memo first made while an action holds its source has no committed
+    value, and a plain read of it throws `NotReadyError`.
+  - A caller's own `transition` and `onTransitionEnd` written only when they
+    change. They are written again with each change of a root prop, as
+    before. The write has no visible effect, and to stop it costs every
+    component a memo.
   - Memos over an app's own resolver: one that reads plain state would freeze.
   - Every forwarded key in the source, set or not: 0.04 ms more per
     component, and nothing gained. An unset prop has no transition target, so
@@ -733,7 +754,7 @@ Appended during the work.
   - The text node's props as one spread source: slower than the attributes.
   - Shared memos that hold the policies too: an app's own resolver would run
     for each font prop of a `Text`, where it runs twice in all now.
-- **Step A0: what is left, and needs a decision.** Two rows still cost more
+- **Step A0: what is left.** Two rows still cost more
   than four times the limit of 4.2 ms on the tablet.
   - The hole in the children is now about a quarter of a `Text`. Core's
     `insert` can join the strings of a text's children to one text node: 0.04
@@ -742,6 +763,8 @@ Appended during the work.
     avoids the whole cost with a template string: `{`Row ${n}`}`.
   - The wrapper view. A `Text` without one is another tree: the `ref`, the
     transform and the flex layout of the box go to the text node.
+
+  Both change something an app sees. The recommendation is to do neither.
 - One early pass on a freshly started tablet client read 9.7 ms of JS for
   two mounted rows, and every later one 24 to 30 ms. The JS thread moves
   between the cores and the big ones stood at 1.06 of 2.0 GHz. Not explained
