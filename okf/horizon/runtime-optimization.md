@@ -56,6 +56,16 @@ survives fat LTO; and the delta compresses better than the binary average
 (zstd-19 0.247 against 0.333), so it is +1.93 MB on the wire and the full
 +7.80 MB on disk.
 
+The SSH client is measured (2026-12-27, linux-x64-gnu, `make runtime`,
+stripped, with and without the `ssh` feature: russh 0.67.1 over the AWS-LC
+that is there already, `forge::ssh` and the plugin):
+
+| what | size |
+|---|---|
+| at `release-opt` | 69.0 MB to 72.2 MB, +3.2 MB |
+| the same with gzip | 30.3 MB to 31.6 MB, +1.3 MB |
+| at `release` | 80.6 MB to 85.1 MB, +4.5 MB |
+
 Two results from earlier audits are worth keeping in mind as method:
 a default feature of one crate (rxing pulling `image` with every format)
 weighed on the whole workspace through feature unification, and a linker

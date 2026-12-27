@@ -110,6 +110,9 @@ These are the features:
   approximately 1 MB. Without it, `Intl` is not there. The
   `toLocaleString` methods do not use their arguments, with or without
   `intl`.
+- `ssh`: the SSH client (`flux:ssh`). It adds approximately 3 MB, or
+  1.3 MB in a compressed download. It has its own encryption, so it does
+  not need `tls`.
 
 The player that you use during development has all features, whatever the
 runtime lists. Thus, `bun run dev` does not find an import of a feature

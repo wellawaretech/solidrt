@@ -27,8 +27,15 @@ const ROOT = "..";
 let parsed = new Map<string, Map<string, Declaration>>();
 async function declarationsOf(path: string): Promise<Map<string, Declaration>> {
   let cached = parsed.get(path);
-  if (!cached) parsed.set(path, (cached = splitDeclarations(await file(ROOT + "/" + path).text())));
+  if (!cached) parsed.set(path, (cached = splitDeclarations(unwrapped(await file(ROOT + "/" + path).text()))));
   return cached;
+}
+
+// The types of a `flux:*` module stand in a `declare module` block, one
+// indent deep: here they stand as the declarations of any other file do.
+const MODULE_BLOCK = /^declare module "[^"]+" \{\n([\s\S]*?)\n\}$/gm;
+function unwrapped(source: string): string {
+  return source.replace(MODULE_BLOCK, (_, body: string) => body.replace(/^  /gm, ""));
 }
 
 function code(source: string): string {

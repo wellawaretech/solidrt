@@ -166,7 +166,7 @@ Common questions, such as how an interpreted engine keeps up and why the executa
 - `ore` - the OS layer. It gives one contract for each OS facility, such as windows, input, the GL surface, audio devices, the camera, the clipboard and links. It uses SDL where possible, and native code for the rest.
 - `anvil` - the 2D renderer. It draws with OpenGL ES through glow, and does not depend on the other crates.
 - `alloy` - the scene of the window and its rendering. It contains the render tree, layout (taffy), hit testing, compositing and frame timing. It draws through anvil.
-- `forge` - the portable capabilities, with the same code on all platforms. Examples are HTTP, SQLite, files, subprocesses, peer-to-peer, and audio and video decoding.
+- `forge` - the portable capabilities, with the same code on all platforms. Examples are HTTP, SSH, SQLite, files, subprocesses, peer-to-peer, and audio and video decoding.
 - `flux` - the JavaScript runtime, built on QuickJS. It makes Ore, Alloy and Forge available through the `flux:*` modules. You can embed it or use it alone.
 - `lattice` - the SolidRT runtime. It connects Ore, Alloy, Forge and Flux, and controls the window and the frame loop. It loads the packed app in a sandbox, and adds the `sol:*` modules.
 - `runtime` - the stock program that uses Lattice (crate `solidrt`). It has two binaries:
