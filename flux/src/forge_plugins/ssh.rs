@@ -283,23 +283,46 @@ async fn ask<'js>(ctx: &Ctx<'js>, function: &Function<'js>, question: Neutral) -
   MaybePromise::from_value(answer).into_future().await.map_err(|error| thrown(ctx, error))
 }
 
+/// The hold of a login on the engine. It is work in flight, but not while the
+/// app answers a question: the app can ask the user, who takes any time and
+/// needs an app that goes on.
+struct LoginHold {
+  pending: PendingOps,
+  hold: Hold,
+}
+
+impl LoginHold {
+  const KIND: &'static str = "ssh connect";
+
+  fn new(ctx: &Ctx<'_>) -> LoginHold {
+    let pending = PendingOps::of(ctx);
+    let hold = pending.in_flight(LoginHold::KIND);
+    LoginHold { pending, hold }
+  }
+
+  /// The app's answer to a question. A login that ends first gives its last
+  /// step in place of it.
+  async fn or_the_end<T>(&mut self, connecting: &mut Connecting, answer: impl Future<Output = T>) -> Result<T, Step> {
+    self.hold = self.pending.standing(LoginHold::KIND);
+    let result = tokio::select! {
+      biased;
+      step = connecting.next() => Err(step),
+      answer = answer => Ok(answer),
+    };
+    self.hold = self.pending.in_flight(LoginHold::KIND);
+    result
+  }
+}
+
 /// Takes the steps of a login, and asks the app what the login asks. Dropped
 /// midway it ends the login and closes the socket.
 async fn steps<'js>(
   ctx: &Ctx<'js>,
   api: &str,
+  hold: &mut LoginHold,
   mut connecting: Connecting,
   asks: &Asks<'js>,
 ) -> Result<Session, Failure<'js>> {
-  // The app's answer to a question. A login that ends first gives its last
-  // step in place of it.
-  async fn or_the_end<T>(connecting: &mut Connecting, answer: impl Future<Output = T>) -> Result<T, Step> {
-    tokio::select! {
-      biased;
-      step = connecting.next() => Err(step),
-      answer = answer => Ok(answer),
-    }
-  }
   let mut last = None;
   loop {
     let step = match last.take() {
@@ -311,7 +334,7 @@ async fn steps<'js>(
       Step::HostKey(key, answer) => {
         // Only a login with the function asks.
         let Some(function) = &asks.host_key else { continue };
-        match or_the_end(&mut connecting, ask(ctx, function, Neutral(key.into()))).await {
+        match hold.or_the_end(&mut connecting, ask(ctx, function, Neutral(key.into()))).await {
           Ok(value) => match value?.as_bool() {
             Some(accepted) => answer.give(accepted),
             None => return Err(Failure::Answer(format!("{api}: hostKey must answer true or false"))),
@@ -322,7 +345,7 @@ async fn steps<'js>(
       Step::Challenge(challenge, answer) => {
         let Some(Some(function)) = asks.challenges.get(challenge.entry) else { continue };
         let question = Neutral(challenge.clone().into());
-        match or_the_end(&mut connecting, ask(ctx, function, question)).await {
+        match hold.or_the_end(&mut connecting, ask(ctx, function, question)).await {
           // A text without prompts wants no answer.
           Ok(value) if challenge.prompts.is_empty() => {
             value?;
@@ -355,7 +378,7 @@ where
   F: Future<Output = Result<Connecting, String>> + 'js,
 {
   let Login { options, asks, signal } = login;
-  let hold = PendingOps::of(&ctx).in_flight("ssh connect");
+  let mut hold = LoginHold::new(&ctx);
   let aborted = signal.as_ref().map(subscribe);
   Promised(async move {
     let aborted = async {
@@ -370,7 +393,7 @@ where
     };
     let session = async {
       let connecting = begin(options).await.map_err(Failure::Stream)?;
-      steps(&ctx, api, connecting, &asks).await
+      steps(&ctx, api, &mut hold, connecting, &asks).await
     };
     // A signal that aborted already starts nothing.
     let result = tokio::select! {

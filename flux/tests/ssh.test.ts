@@ -844,6 +844,28 @@ test("settle waits for a login and not for a program", async () => {
   expect(server.record().closed).toBe(0)
 })
 
+test("settle does not wait for the user who answers a login", async () => {
+  // Both functions ask the user here, and a user answers after the settle.
+  let answers: ((value: any) => void)[] = []
+  let ask = () => new Promise<any>((resolve) => answers.push(resolve))
+  let server = serve({
+    logins: [{ rounds: [{ prompts: [{ text: "Code: " }], answers: ["123"] }] }],
+  })
+  let session: Session | undefined
+  login(server, { hostKey: ask, auth: { keyboardInteractive: ask } }).then(
+    (made) => (session = made),
+  )
+  await settle()
+  expect(answers.length).toBe(1)
+  answers[0]!(true)
+  await settle()
+  expect(answers.length).toBe(2)
+  expect(session).toBe(undefined)
+  answers[1]!(["123"])
+  await settle()
+  expect(session!.authMethod).toBe("keyboard-interactive")
+})
+
 // ---- Connections through the server and under a session ----------------------------------
 
 // Sends back what each connection sends, until its end.
